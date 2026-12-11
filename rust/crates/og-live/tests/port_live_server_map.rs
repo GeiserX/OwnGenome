@@ -25,7 +25,6 @@ use pycompat::json::{Value, loads};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use util::*;
@@ -109,8 +108,7 @@ impl Map {
         let bin = w.dir.join("bin");
         fs::create_dir_all(bin.join("calls")).unwrap();
         let og = bin.join("og");
-        fs::write(&og, FAKE_OG).unwrap();
-        fs::set_permissions(&og, fs::Permissions::from_mode(0o755)).unwrap();
+        og_io::write_executable_script(&og, FAKE_OG, 0o755).unwrap();
         let mut payload = b"\x1f\x8b".to_vec();
         for _ in 0..1200 {
             payload.extend(0u8..=255);

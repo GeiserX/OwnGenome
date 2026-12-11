@@ -110,7 +110,8 @@ process CHIP_MUTECT2 {
     else
         echo "chip: no --chip_common_sites, so FilterMutectCalls runs without a contamination estimate." >&2
     fi
-    gatk FilterMutectCalls -R ${reference} -V unfiltered.vcf.gz --ob-priors orientation.tar.gz \$contamination \\
+    # --min-reads-per-strand 1: a change needs reads on both strands, as in step 49.
+    gatk FilterMutectCalls -R ${reference} -V unfiltered.vcf.gz --ob-priors orientation.tar.gz --min-reads-per-strand 1 \$contamination \\
         -O ${meta.id}_chip_filtered.vcf.gz
 
     printf '"%s":\\n    gatk: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml

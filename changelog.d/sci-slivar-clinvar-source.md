@@ -1,0 +1,1 @@
+- Step 31's ClinVar tier now reads the same sources as step 23, in the same order: step 6's hits, else `ClinVar_CLNSIG` from step 13's ClinVar file, else VEP's cached `CLIN_SIG`. It used to read only the cached `CLIN_SIG`, so a newer ClinVar classification was missed and an outdated one kept.

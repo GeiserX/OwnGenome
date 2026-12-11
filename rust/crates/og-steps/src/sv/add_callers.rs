@@ -17,7 +17,7 @@
 //!
 //! A call is covered when a record of the same type on the same contig
 //! overlaps it by at least `--min-overlap` of the longer of the two. Only a
-//! base record that is a call the sample carries ([`call_holds`]) covers.
+//! base record that is a call the sample carries (`call_holds`) covers.
 //! Delly's calls go in before CNVpytor's, so a deletion both make is added
 //! once. Each record names its caller in INFO SVCALLER. An added record
 //! keeps FORMAT GT of the first sample; an added Delly record that has RDCN
@@ -109,9 +109,9 @@ const STANDARD_INFO: [(&str, &str); 7] = [
 /// call counts when its e-value (`pytorP1`) is below [`MAX_EVAL`] and its
 /// share of MAPQ 0 reads (`pytorQ0`) below [`MAX_Q0`]. Step 22's
 /// `og sv survivor-prep --caller cnvpytor` applies the same two numbers.
-pub const MAX_EVAL: f64 = 0.01;
+pub(crate) const MAX_EVAL: f64 = 0.01;
 /// See [`MAX_EVAL`].
-pub const MAX_Q0: f64 = 0.5;
+pub(crate) const MAX_Q0: f64 = 0.5;
 
 /// The INFO keys an added record keeps, in this order.
 const KEPT: [&str; 4] = ["END", "SVTYPE", "CIPOS", "CIEND"];

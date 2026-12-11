@@ -11,8 +11,8 @@
 //! This module holds the rules both share, and that step 39's couple
 //! screen (`og couple screen`) applies too: the read-depth rule for a
 //! long Delly call ([`depth_contradicts`]), whether a record is a call the
-//! sample carries ([`call_holds`]) and the reciprocal-overlap index
-//! ([`OverlapIndex`]).
+//! sample carries (`call_holds`) and the reciprocal-overlap index
+//! (`OverlapIndex`).
 
 pub mod add_callers;
 pub mod consensus_check;
@@ -174,7 +174,7 @@ pub fn is_y(chrom: &str) -> bool {
 }
 
 /// The GT of a record's first sample (`./.` when there is none).
-pub fn first_gt<'a>(fields: &[&'a str]) -> &'a str {
+pub(crate) fn first_gt<'a>(fields: &[&'a str]) -> &'a str {
     if fields.len() < 10 {
         return "./.";
     }
@@ -190,7 +190,7 @@ pub fn first_gt<'a>(fields: &[&'a str]) -> &'a str {
 /// Whether a record has FILTER `PASS` or `.` and its first sample
 /// has a called alternate allele and no failing FT. Sites-only records
 /// (`n_samples` 0) have no sample filter or genotype to check.
-pub fn call_holds(fields: &[&str], n_samples: usize) -> bool {
+pub(crate) fn call_holds(fields: &[&str], n_samples: usize) -> bool {
     if !matches!(fields.get(6).copied(), Some("PASS" | ".")) {
         return false;
     }
@@ -216,7 +216,7 @@ pub fn sample_call_holds(gt: &str, ft: &str) -> bool {
 /// keeps its calls sorted by start, with the longest call's length, so a
 /// query looks only at the calls that can reach it.
 #[derive(Debug, Default)]
-pub struct OverlapIndex {
+pub(crate) struct OverlapIndex {
     groups: HashMap<(String, SvKind), Group>,
 }
 

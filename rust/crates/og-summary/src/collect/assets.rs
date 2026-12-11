@@ -131,12 +131,6 @@ pub fn parse_limit(cell: Option<&str>) -> Result<Limit, String> {
     })
 }
 
-impl Rule {
-    pub fn severity_kind(&self, key: &Key) -> Option<&str> {
-        self.severity.get(key).and_then(|a| a.kind.as_deref())
-    }
-}
-
 /// One gene of the carrier list.
 #[derive(Debug, Clone)]
 pub struct CarrierGene {
@@ -295,8 +289,7 @@ pub fn acmg_sf_rules(assets: &str) -> Result<IndexMap<String, Rule>, String> {
             if rules.contains_key(&g) {
                 return Err("the gene is on two rows".into());
             }
-            let inheritance = col(r, "inheritance")?;
-            let _ = inheritance;
+            col(r, "inheritance")?; // the column is required
             let severity = parse_alleles(col(r, "severity")?, true)?;
             let table_text = col(r, "table_text")?.unwrap_or("None").to_owned();
             let note = col(r, "note")?

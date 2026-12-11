@@ -48,8 +48,10 @@ check "the image was pulled by that digest" \
 PKG="${T}/eklipse-1.8-hdfd78af_6.conda"
 TAG=${EKLIPSE_IMAGE%@*}; TAG=${TAG##*:}
 check_eq "the image is Bioconda's build 1.8--hdfd78af_6" "$TAG" "1.8--hdfd78af_6"
-check "Bioconda's package of that build downloads" \
-  retry curl -fsSL -o "$PKG" "https://conda.anaconda.org/bioconda/noarch/eklipse-1.8-hdfd78af_6.conda"
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else Bioconda.
+check "Bioconda's package of that build downloads, with its pinned sha256" \
+  retry pinned_get "https://conda.anaconda.org/bioconda/noarch/eklipse-1.8-hdfd78af_6.conda" \
+  a47a4a9a6b00626e1aa1e161a799a6bc62d40253826ab119099dc577651046cd "$PKG"
 rm -rf "${T}/pkg"; mkdir -p "${T}/pkg"
 "${REPO}/bin/og" setup unzip "$PKG" "${T}/pkg"
 zstd -dc "${T}"/pkg/info-*.tar.zst | tar -x -C "${T}/pkg" info/recipe/meta.yaml

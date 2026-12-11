@@ -67,8 +67,13 @@ rm -rf "${GENOME_DIR:?}/${S}"
 P=HG002hifi
 D="${GENOME_DIR}/${P}/aligned_longread"
 mkdir -p "$D"
-curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${CASE_TMP}/config.yaml" "${RAW}/config.yaml"
-curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${CASE_TMP}/genome_region.bed" "${RAW}/genome_region.bed"
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else GitHub.
+# The pins are Paraphase 4.1.0's files: a new PARAPHASE_IMAGE needs new ones
+# and new mirror rows.
+check "Paraphase ${PV}'s data/38/config.yaml (sha256)" pinned_get "${RAW}/config.yaml" \
+  a08ffb59c78523b1c8e32a933a021598a939d65bcee81478aa356373386be5d1 "${CASE_TMP}/config.yaml"
+check "Paraphase ${PV}'s data/38/genome_region.bed (sha256)" pinned_get "${RAW}/genome_region.bed" \
+  ccc2538959bda02eb5586745468dbe8499450967b438f3a7f52ba4eeb9b95b74 "${CASE_TMP}/genome_region.bed"
 # The regions of the wanted families in the config ("chrN:start-end", and each
 # depth_region's [start, end] pairs on the family's chromosome) 30 kb padded,
 # and the depth windows 2 kb either side, sorted and merged.
@@ -105,8 +110,14 @@ check_ge "HiFi reads in the slice" "$(sam view -c "${P}/aligned_longread/${P}_so
 
 REF="${GENOME_DIR}/reference/paraphase_test_ref.fasta"
 cp "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta" "$REF"
-for c in chr7 chr15; do
-  curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 "${UCSC}/${c}.fa.gz" | gzip -dc | awk '/^>/ {print; next} {print toupper($0)}' >> "$REF"
+# UCSC's chr7 and chr15, held to their sha256 (from the runner's mirror folder
+# first, tests/fixtures/mirrors.tsv, else UCSC).
+for c in "chr7 455aa4c3faee9fbb952799db56a918dbc6850317c3c9c345e3b74e69d316a21a" \
+         "chr15 0e0d988d6cbdf9fe424e1847a2278aa3ff9636b08663a6dd32c046f001dcf427"; do
+  read -r c sum <<< "$c"
+  pinned_get "${UCSC}/${c}.fa.gz" "$sum" "${CASE_TMP}/${c}.fa.gz" || fail "UCSC's ${c}.fa.gz with its pinned sha256"
+  gzip -dc "${CASE_TMP}/${c}.fa.gz" | awk '/^>/ {print; next} {print toupper($0)}' >> "$REF"
+  rm -f "${CASE_TMP}/${c}.fa.gz"
 done
 sam faidx "reference/$(basename "$REF")"
 check "the stand-in reference has chr7 and chr15 of GRCh38's lengths" \

@@ -219,20 +219,13 @@ fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-fn chmod_x(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// A stand-in `scripts/run-all.sh` beside the genome folder that runs
 /// `body`, recorded in `logs/run_status.tsv` the way `run-all.sh` records
 /// itself: `cd` to the launch folder, then the script and `S1 male`.
 fn stub_run_all(g: &Genome, body: &str) {
     let launch = g.root.parent().unwrap().join("launch");
     let script = launch.join("scripts/run-all.sh");
-    fs::create_dir_all(script.parent().unwrap()).unwrap();
-    fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-    chmod_x(&script);
+    og_io::write_executable_script(&script, &format!("#!/bin/sh\n{body}\n"), 0o755).unwrap();
     let cmd = format!("cd '{}' && '{}' S1 male", s(&launch), s(&script));
     let st = fs::read_to_string(g.status())
         .unwrap()
@@ -707,12 +700,12 @@ fn refresh_clinvar_refuses_while_another_sample_runs_or_a_run_holds_the_lock() {
     let base = tmp("refresh");
     let ran = base.join("ran");
     let setup = base.join("setup.sh");
-    fs::write(&setup, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", s(&ran))).unwrap();
-    std::process::Command::new("chmod")
-        .arg("755")
-        .arg(&setup)
-        .status()
-        .unwrap();
+    og_io::write_executable_script(
+        &setup,
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", s(&ran)),
+        0o755,
+    )
+    .unwrap();
     let g = genome("refresh-g", Opt::default());
     fs::create_dir_all(g.root.join("S2/logs")).unwrap();
     fs::write(
@@ -769,19 +762,15 @@ fn refresh_clinvar_holds_the_lock_while_setup_refreshes_and_lets_it_go_before_th
     let base = tmp("refresh-held");
     let seen = base.join("seen");
     let setup = base.join("setup.sh");
-    fs::write(
+    og_io::write_executable_script(
         &setup,
-        format!(
+        &format!(
             "#!/bin/sh\n{}\n",
             probe("$3/clinvar/.refresh.lock", &seen, 1)
         ),
+        0o755,
     )
     .unwrap();
-    std::process::Command::new("chmod")
-        .arg("755")
-        .arg(&setup)
-        .status()
-        .unwrap();
     let g = genome("refresh-held-g", Opt::default());
     stub_run_all(&g, &probe(s(&g.root.join(CLINVAR_LOCK)), &seen, 20));
     let off = fix("offline.json");
@@ -1390,17 +1379,16 @@ fn a_replay_of_an_academic_prs_run_keeps_the_opt_in() {
     let g = genome("academic-replay", Opt::default());
     let launch = g.root.parent().unwrap().join("launch");
     let script = launch.join("scripts/run-all.sh");
-    fs::create_dir_all(script.parent().unwrap()).unwrap();
     let seen = g.root.parent().unwrap().join("seen.txt");
-    fs::write(
+    og_io::write_executable_script(
         &script,
-        format!(
+        &format!(
             "printf '%s\\n' \"${{PRS_ACADEMIC-unset}}\" > '{}'\n",
             s(&seen)
         ),
+        0o755,
     )
     .unwrap();
-    chmod_x(&script);
     let q = |p: &Path| s(p).replace(' ', "\\ ");
     let cmd = format!(
         "cd {} && PRS_ACADEMIC=true {} S1 male",
@@ -1499,18 +1487,17 @@ fn rerun_starts_run_all_with_the_recorded_arguments_one_by_one() {
     let g = genome("typed", Opt::default());
     let launch = g.root.parent().unwrap().join("launch dir");
     let script = launch.join("scripts/run-all.sh");
-    fs::create_dir_all(script.parent().unwrap()).unwrap();
     let seen = g.root.parent().unwrap().join("seen.txt");
-    fs::write(
+    og_io::write_executable_script(
         &script,
-        format!(
+        &format!(
             "{{ printf '%s\\n' \"$PWD\" \"${{TOOLS-unset}}\" \"${{GENOME_DIR-unset}}\" \"$#\"; \
              for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done; }} > '{}'\n",
             s(&seen)
         ),
+        0o755,
     )
     .unwrap();
-    chmod_x(&script);
     let q = |p: &Path| s(p).replace(' ', "\\ ");
     let cmd = format!(
         "cd {} && TOOLS=deepvariant\\,pharmcat {} S1 male --publish_dir out\\ dir it\\'s $'a\\tb' '' x\\;\\ touch\\ y",

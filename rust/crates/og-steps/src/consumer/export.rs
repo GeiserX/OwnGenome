@@ -54,7 +54,7 @@ use super::{
     path_join, py_repr, py_repr_list, report,
 };
 
-pub const DOC_URL: &str =
+pub(crate) const DOC_URL: &str =
     "https://github.com/GeiserX/OwnGenome/blob/main/docs/40-export-consumer.md";
 const SITES_HEADER: [&str; 7] = [
     "rsid", "chrom", "pos37", "ref37", "pos38", "ref38", "strand",

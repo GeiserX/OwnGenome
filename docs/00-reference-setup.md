@@ -389,7 +389,7 @@ The REVEL authors make the scores freely available for non-commercial use. The [
 
 Setup projects the release onto GRCh38 with `og setup revel ZIP TSV`, then compresses and indexes `revel_grch38.tsv.gz`.
 
-> **Thresholds:** ClinGen's calibration (Pejaver et al. 2022) gives REVEL >= 0.644 as PP3_Supporting, >= 0.773 as PP3_Moderate and >= 0.932 as PP3_Strong for missense variants. There is no PP3 Very Strong level. See [interpreting-results.md](interpreting-results.md#revel-rare-exome-variant-ensemble-learner) for the BP4 (benign) levels.
+> **Thresholds:** ClinGen's calibration (Pejaver et al. 2022) gives REVEL >= 0.644 as PP3_Supporting, >= 0.773 as PP3_Moderate and >= 0.932 as PP3_Strong for missense variants. There is no PP3 Very Strong level. See [results/clinvar.md](results/clinvar.md#revel-rare-exome-variant-ensemble-learner) for the BP4 (benign) levels.
 
 ### AlphaMissense — ~613 MB
 

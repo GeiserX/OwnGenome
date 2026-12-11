@@ -147,6 +147,27 @@ if [ -f "$BUILD_FILE" ]; then
   fi
 fi
 
+# Insertion and deletion probes. 23andMe and AncestryDNA write a called indel
+# as I and D letters (II, DI, DD), not as bases. bcftools' two-letter (AA)
+# genotype reader skips such a row and only counts it in "Rows skipped", and
+# the letters do not say which bases were inserted or deleted, nor whether I or
+# D is the reference state of that probe. So the converter cannot place them:
+# each one goes to ${SAMPLE}_unsupported_indels.tsv with the vendor's own
+# chromosome, position and call, and the summary counts it as not assessed.
+# The rows leave right after the vendor file is read, before any position is
+# changed (the 23andMe MT remap would move an MT probe, or drop it in a chain
+# gap). Some of these probes are clinically important (the BRCA1 and BRCA2
+# founder deletions, CFTR p.Phe508del), so a clean screen of the VCF says
+# nothing about them.
+INDEL_TSV="${RAW_DIR}/${SAMPLE}_unsupported_indels.tsv"
+printf 'rsid\tchrom\tpos\tcall\n' > "$INDEL_TSV"
+split_indel_probes() {
+  awk -F'\t' -v OFS='\t' -v indels="$INDEL_TSV" '
+    $4 ~ /[ID]/ { print $1, $2, $3, $4 >> indels; next }
+    { print }' "$CHIP_TSV" > "${CHIP_TSV}.snv"
+  mv -f "${CHIP_TSV}.snv" "$CHIP_TSV"
+}
+
 case "$FORMAT" in
   myheritage)
     INPUT="${RAW_DIR}/MyHeritage_raw_dna_data.csv"
@@ -162,6 +183,7 @@ case "$FORMAT" in
     tr -d '\r' < "$INPUT" | sed 's/"//g' | awk -F',' -v OFS='\t' '
       /^#/ || NF == 0 || tolower($1) == "rsid" { next }
       { print $1, $2, $3, $4 }' > "$CHIP_TSV"
+    split_indel_probes
     ;;
   23andme)
     if [ ! -f "$RAW_TSV" ]; then
@@ -174,6 +196,7 @@ case "$FORMAT" in
     # its first line a comment: the mark is dropped before both reads.
     BOM=$'\xEF\xBB\xBF'
     LC_ALL=C sed "1s/^${BOM}//" "$RAW_TSV" | grep -v '^#' | tr -d '\r' > "$CHIP_TSV"
+    split_indel_probes
     # 23andMe numbers its MT sites on hg19's chrM (the Yoruba sequence,
     # 16,571 bases), not on the rCRS that stage 1 reads REF from: its v5 site
     # list puts m.3243 at 3244. Each MT position moves to the rCRS through the
@@ -239,6 +262,7 @@ case "$FORMAT" in
         if (a == "0" || b == "0") { a = "-"; b = "-" }
         print $1, c, $3, a b
       }' > "$CHIP_TSV"
+    split_indel_probes
     ;;
   *)
     echo "ERROR: Unknown format '${FORMAT}'. Use: auto, 23andme, myheritage, ancestrydna" >&2
@@ -251,6 +275,13 @@ esac
 # pseudoautosomal rows (25) after Y (24).
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$CHIP_TSV" > "${CHIP_TSV}.sorted"
 mv -f "${CHIP_TSV}.sorted" "$CHIP_TSV"
+
+INDEL_COUNT=$(($(wc -l < "$INDEL_TSV") - 1))
+if [ "$INDEL_COUNT" -gt 0 ]; then
+  echo "WARNING: ${INDEL_COUNT} indel probe(s) with I/D genotypes cannot be converted and are NOT assessed." >&2
+  echo "  The I/D letters do not give the inserted or deleted bases, so these calls are" >&2
+  echo "  not in the VCF and no later step sees them. They are listed in ${INDEL_TSV}." >&2
+fi
 
 VARIANT_COUNT=$(grep -c . "$CHIP_TSV" || true)
 echo "Input: ${VARIANT_COUNT} genotyped positions"
@@ -394,29 +425,75 @@ echo "--- Stage 2: Liftover to GRCh38 (Picard LiftoverVcf, chrM kept in place) -
 # given, and the container's limit also counts the page cache. A 4 GiB heap
 # was measured with byte-identical output. Spill Picard's sort buffer after
 # 50,000 records.
-(
-  liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
-  trap 'rm -rf "$liftover_tmp"' EXIT
-  run_in --cpus 2 --memory 8g \
-    "${PICARD_IMAGE}" \
-    java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar /usr/picard/picard.jar LiftoverVcf \
-      I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
-      O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-      CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
-      R="${REF_FASTA_C}" \
-      REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-      WARN_ON_MISSING_CONTIG=true \
-      MAX_RECORDS_IN_RAM=50000 \
-      TMP_DIR="$(cpath "$liftover_tmp")"
-)
+#
+# Where GRCh38 has another reference base than GRCh37, Picard rejects the
+# record (MismatchedRefAllele) unless RECOVER_SWAPPED_REF_ALT is on. With it,
+# a biallelic SNP whose ALT is the GRCh38 base is kept with REF and ALT
+# swapped and its genotype recoded (GRCh37 0/1 stays 0/1, GRCh37 1/1 becomes
+# 0/0). Picard recovers biallelic SNPs only. The chip VCF holds GT only, so
+# there is nothing else to recode.
+# A reference call has no ALT (ALT "."), so Picard cannot swap it: a person
+# homozygous for the GRCh37 base there (0/0), or a haploid call of it (0), is
+# non-reference on GRCh38. Each such rejected record goes through Picard a
+# second time as three copies, one per other base as ALT. Only the copy whose
+# ALT is the GRCh38 base lifts (Picard checks the position, the strand and the
+# base); it comes out as 1/1, or 1 for a haploid call. The other copies are
+# rejected again. A no-call also has ALT ".", but it has no genotype to keep,
+# so it gets no copies and stays rejected. Every other reference mismatch (a
+# multiallelic record, or a call without the GRCh38 base among its alleles)
+# stays rejected too. The summary counts each kind.
+liftover() {
+  (
+    liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
+    trap 'rm -rf "$liftover_tmp"' EXIT
+    run_in --cpus 2 --memory 8g \
+      "${PICARD_IMAGE}" \
+      java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar /usr/picard/picard.jar LiftoverVcf \
+        I="/genome/${SAMPLE}/raw/${SAMPLE}_${1}.vcf.gz" \
+        O="/genome/${SAMPLE}/raw/${SAMPLE}_${2}.vcf.gz" \
+        CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
+        R="${REF_FASTA_C}" \
+        REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_${3}.vcf.gz" \
+        WARN_ON_MISSING_CONTIG=true \
+        RECOVER_SWAPPED_REF_ALT=true \
+        MAX_RECORDS_IN_RAM=50000 \
+        TMP_DIR="$(cpath "$liftover_tmp")"
+  )
+}
+liftover hg19_nuclear lifted liftover_rejected
+# The copies: a rejected reference call (ALT ".", FILTER MismatchedRefAllele,
+# GT 0/0, 0|0 or 0) with a one-base REF, once per other base as ALT, FILTER
+# and INFO cleared. The chip VCF has GT as its only FORMAT field.
+# shellcheck disable=SC2016 # awk reads its own fields.
+HOMREF_COPIES='
+  /^#/ { print; next }
+  $5 == "." && $7 ~ /(^|;)MismatchedRefAllele(;|$)/ && $4 ~ /^[ACGT]$/ \
+    && $9 == "GT" && ($10 == "0/0" || $10 == "0|0" || $10 == "0") {
+    n = split("A C G T", b, " ")
+    for (i = 1; i <= n; i++) if (b[i] != $4) { $5 = b[i]; $7 = "."; $8 = "."; print }
+  }'
+# shellcheck disable=SC2016 # The container shell expands the three arguments.
+run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
+  bash -o pipefail -c 'bcftools view "$1" | awk -F "\t" -v OFS="\t" "$3" | bcftools view -Oz -o "$2"' \
+  _ "/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_homref_copies.vcf.gz" "$HOMREF_COPIES"
+liftover homref_copies homref_rescued homref_unrescued
 
 # The lifted records and chrM in one file, sorted in the GRCh38 contig order.
+# The rescued calls start again at chr1 after the lifted file has reached
+# chrX, and a plain concat stops on a chromosome that comes back in a later
+# file. concat -a merges the indexed files by position instead.
 # Picard can serialize unfiltered nuclear records as PASS. Restore FILTER '.'
 # for every probe so the mixed output does not hide chrM from PASS-only screens.
+# shellcheck disable=SC2016 # The container shell expands the four paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
-  bcftools concat "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-    "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
-    -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
+  bash -o pipefail -c '
+    for f in "$1" "$2" "$3"; do bcftools index -f -t "$f"; done
+    bcftools concat -a "$1" "$2" "$3" -Oz -o "$4"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
 # shellcheck disable=SC2016 # The container shell expands the two paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c '
@@ -439,10 +516,29 @@ run_in "${BCFTOOLS_IMAGE}" \
   bcftools stats "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" 2>/dev/null | \
   grep "^SN" | sed 's/^SN\t0\t/  /'
 
-REJECTED_COUNT=$(run_in "${BCFTOOLS_IMAGE}" \
-  bcftools view -H "/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" 2>/dev/null | wc -l || echo "0")
-echo "  Liftover rejected: ${REJECTED_COUNT} variants"
+# count_records NAME [bcftools view options]: records of raw/<sample>_NAME.vcf.gz.
+count_records() {
+  local f=$1
+  shift
+  run_in "${BCFTOOLS_IMAGE}" \
+    bcftools view -H "$@" "/genome/${SAMPLE}/raw/${SAMPLE}_${f}.vcf.gz" 2>/dev/null | wc -l | tr -d ' '
+}
+REJECTED_COUNT=$(count_records liftover_rejected)
+SWAPPED_COUNT=$(count_records lifted -i 'INFO/SwappedAlleles=1')
+REFCHANGE_COUNT=$(count_records liftover_rejected -i 'FILTER~"MismatchedRefAllele"')
+NOCALL_COUNT=$(count_records liftover_rejected -i 'FILTER~"MismatchedRefAllele" && GT="mis"')
+RESCUED_COUNT=$(count_records homref_rescued)
+RESCUED_DIPLOID=$(count_records homref_rescued -i 'GT="AA"')
+RESCUED_HAPLOID=$(count_records homref_rescued -i 'GT="A"')
+echo "  GRCh38 reference base differs from GRCh37:"
+echo "    ${SWAPPED_COUNT} biallelic SNP call(s) kept with REF and ALT swapped"
+echo "    ${RESCUED_DIPLOID} diploid homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1)"
+echo "    ${RESCUED_HAPLOID} haploid GRCh37-reference call(s) kept as GRCh38 non-reference (1)"
+echo "    ${NOCALL_COUNT} no-call(s) left out (no genotype to keep)"
+echo "    $((REFCHANGE_COUNT - RESCUED_COUNT - NOCALL_COUNT)) reference mismatch(es) not recovered and left out (a multiallelic record, or no allele equal to the GRCh38 base)"
+echo "  Liftover rejected and left out: $((REJECTED_COUNT - RESCUED_COUNT)) variants (in ${SAMPLE}_liftover_rejected.vcf.gz, less the rescued ones)"
 echo "  chrM: ${MT_COUNT} variants kept at their rCRS positions (not lifted)"
+echo "  Indel probes (I/D genotypes): ${INDEL_COUNT} not assessed, listed in ${INDEL_TSV}"
 echo ""
 echo "You can now run pipeline steps 6, 7, 11, 25, and 27 on this VCF."
 echo "See docs/chip-data-guide.md for which steps work and their limitations."

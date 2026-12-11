@@ -76,19 +76,17 @@ fn chip_summary(data: &str) -> String {
 #[test]
 fn the_chip_limit_sentence() {
     let s = parse(&chip_summary(CHIP_CALL));
-    assert_eq!(
-        chip::limit_line(&s.section("chip")).unwrap(),
-        "Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth \
+    let lines = chip::lines(&s.section("chip"), "S").unwrap();
+    let want = "Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth \
          (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are \
-         likely missed, so no call does not rule one out."
-    );
+         likely missed, so no call does not rule one out.";
+    assert!(lines.iter().any(|l| l == want), "{lines:?}");
     let none = parse(&chip_summary(
         r#"{"calls": [], "median_depth": null, "median_limit": null, "not_covered": []}"#,
     ));
-    assert_eq!(
-        chip::limit_line(&none.section("chip")).unwrap(),
-        "No CHIP gene has the depth to find a clone: no result either way."
-    );
+    let lines = chip::lines(&none.section("chip"), "S").unwrap();
+    let want = "No CHIP gene has the depth to find a clone: no result either way.";
+    assert!(lines.iter().any(|l| l == want), "{lines:?}");
 }
 
 #[test]
@@ -309,6 +307,14 @@ fn the_vntyper_section_in_both_reports() {
     );
     let (_, page) = both(&vntyper("negative"));
     assert!(frame_of(&page, "vntyper").contains("badge-green\">negative<"));
+    // A candidate below VNtyper's reporting floor: still negative, never green.
+    let sub = vntyper("negative").replace("\"Not flagged\"", "\"subthreshold candidate\"");
+    let (_, page) = both(&sub);
+    let card = frame_of(&page, "vntyper");
+    assert!(
+        card.contains("\">negative<") && !card.contains("badge-green"),
+        "{card}"
+    );
     // Without step 52: no card, no block, and both reports list it.
     let (txt, page) = both(&summary(&[], ""));
     assert!(!page.contains("MUC1 VNTR Frameshifts") && !txt.contains("## MUC1 VNTR"));

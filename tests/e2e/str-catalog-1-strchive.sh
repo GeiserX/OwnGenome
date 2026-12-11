@@ -193,11 +193,13 @@ else
 fi
 
 # --- control: the same sample with Stranger's bundled catalog -----------------------------------
-# The checks above can fail: without the STRchive catalog no locus carries
-# its source, SAMD12 gets the bundled thresholds and no motif table is written.
+# The checks above can fail: without the STRchive catalog Stranger still
+# grades records, but no locus carries its source and no motif table is written.
 rm -f "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf"
 STRANGER_REPEATS=bundled run_step 09b-stranger.sh "$P"
 check_step_exit 09b-stranger.sh
+check_ge "control: records graded with the bundled catalog" \
+  "$(awk_count "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf" '!/^#/ && /STR_STATUS=/')" 1
 check "control: STRANGER_REPEATS=bundled names Stranger's GRCh38 catalog" has 'variant_catalog_grch38' "$(cat "$STEP_LOG")"
 check_eq "control: no record carries STRchive as its source" \
   "$(grep -v '^#' "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf" 2>/dev/null | grep -c 'SourceDisplay=STRchive' || true)" 0

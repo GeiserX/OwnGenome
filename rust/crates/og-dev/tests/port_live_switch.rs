@@ -33,6 +33,22 @@ fn failing(out: &[Outcome]) -> Vec<&'static str> {
         .collect()
 }
 
+/// Checks that run at once in one process (parallel tests share the pid) each
+/// read the code without tripping over another check's scratch folder.
+#[test]
+fn checks_at_once_each_read_the_code() {
+    let root = repo();
+    let all: Vec<_> = (0..8)
+        .map(|_| {
+            let r = root.clone();
+            std::thread::spawn(move || read_code(&r).map(|_| ()))
+        })
+        .collect();
+    for t in all {
+        assert_eq!(t.join().unwrap(), Ok(()));
+    }
+}
+
 const IDLE: &str = "every row is a step run-all.sh runs or a process of main.nf";
 
 #[test]

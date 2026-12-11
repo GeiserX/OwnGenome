@@ -17,12 +17,14 @@ name: Demo pictures
 # and its partner page on a 390 px phone. Both come back as the artifact
 # `demo-live-picture`.
 #
-# On pull requests it runs only when the picture tooling changes, so a change
-# that breaks the script turns that pull request red. It is not a required
+# On pull requests only live runs, and only when the picture tooling changes,
+# so a change that breaks it turns that pull request red. retake runs by hand. It is not a required
 # check, so the paths filter cannot leave a pull request waiting.
 #
-# Public repo: GitHub-hosted runners are free here, and this runs on pull
-# requests, so nothing in this file may use a self-hosted runner.
+# Runners: each Linux job runs where the OG_LINUX_RUNNER repo variable says
+# (a JSON label array), else on ubuntu-latest. A pull request uses our own
+# runners only when GeiserX opened it from a branch of this repo; forks and
+# bot pull requests run on ubuntu-latest.
 on:
   pull_request:
     branches: [main]
@@ -47,8 +49,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Retaking every picture takes about 16 minutes and in 29 days it never
+  # failed, so it runs by hand only. live-picture still runs on pull requests.
   retake:
-    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,7 +86,7 @@ jobs:
           retention-days: 7
 
   live-picture:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

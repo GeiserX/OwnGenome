@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The alignment read-count gate in scripts/lib/common.sh: FASTQ_RECORDS_AWK
-# (records of a FASTQ), fastp_total_reads (fastp's summary count) and
-# read_count_check (the verdict steps 02, 02a and validate-setup.sh act on).
+# (records of a FASTQ) and read_count_check (the verdict steps 02, 02a and
+# validate-setup.sh act on).
 # It checks each verdict and exit status, the table the reports read, a
 # shortfall, a surplus, READ_COUNT_CHECK=warn, unusable counts and counts
 # above 2^31. It first proves it can fail: a read_count_check that ignores
@@ -19,11 +19,11 @@ trap 'rm -rf "$WORK"' EXIT
 # The helpers alone, so the test needs neither versions.env nor GENOME_DIR.
 {
   sed -n '/^FASTQ_RECORDS_AWK=/p' "$FROM"
-  for f in fastp_total_reads read_count_mode read_count_check; do
+  for f in read_count_mode read_count_check; do
     sed -n "/^${f}() {/,/^}/p" "$FROM"
   done
 } > "${WORK}/helpers.sh"
-for f in FASTQ_RECORDS_AWK= 'fastp_total_reads() {' 'read_count_mode() {' 'read_count_check() {'; do
+for f in FASTQ_RECORDS_AWK= 'read_count_mode() {' 'read_count_check() {'; do
   grep -qF -- "$f" "${WORK}/helpers.sh" || { echo "FAIL: no ${f%% *} in ${FROM}"; exit 1; }
 done
 # shellcheck source=/dev/null
@@ -95,40 +95,6 @@ expect_eq "FASTQ_RECORDS_AWK counts records" "$(fastq 3 | awk "$FASTQ_RECORDS_AW
 expect_eq "FASTQ_RECORDS_AWK on no input" "$(: | awk "$FASTQ_RECORDS_AWK")" 0
 rc=0; fastq 2 | head -n 7 | awk "$FASTQ_RECORDS_AWK" >/dev/null 2>&1 || rc=$?
 expect_eq "FASTQ_RECORDS_AWK exits 3 on a record cut short" "$rc" 3
-FAILED=$((FAILED + BAD))
-
-# fastp's report, laid out as fastp writes it (one key per line, tabs): the
-# count is summary.after_filtering's, not before_filtering's and not
-# read1_after_filtering's.
-cat > "${WORK}/fastp.json" <<'JSON'
-{
-	"summary": {
-		"fastp_version": "1.4.0",
-		"sequencing": "paired end (151 cycles + 151 cycles)",
-		"before_filtering": {
-			"total_reads":2000,
-			"total_bases":302000
-		},
-		"after_filtering": {
-			"total_reads":1960,
-			"total_bases":290000
-		}
-	},
-	"read1_after_filtering": {
-		"total_reads":980
-	}
-}
-JSON
-BAD=0
-expect_eq "fastp_total_reads reads summary.after_filtering.total_reads" "$(fastp_total_reads "${WORK}/fastp.json")" 1960
-tr -d '\n\t ' < "${WORK}/fastp.json" > "${WORK}/oneline.json"
-expect_eq "fastp_total_reads on a one-line report" "$(fastp_total_reads "${WORK}/oneline.json")" 1960
-printf '{"summary": {"before_filtering": {"total_reads":5}}}\n' > "${WORK}/nofilter.json"
-rc=0; fastp_total_reads "${WORK}/nofilter.json" >/dev/null || rc=$?
-expect_eq "fastp_total_reads fails without an after_filtering count" "$rc" 1
-: > "${WORK}/empty.json"
-rc=0; fastp_total_reads "${WORK}/empty.json" >/dev/null || rc=$?
-expect_eq "fastp_total_reads fails on an empty file" "$rc" 1
 FAILED=$((FAILED + BAD))
 
 if [ "$FAILED" -ne 0 ]; then

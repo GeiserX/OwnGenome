@@ -8,13 +8,13 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 |---|---|---|
 | **Positions tested** | ~3 billion (entire genome) | ~600,000-700,000 (preselected SNPs) |
 | **Coverage** | 100% of sequenceable genome | ~0.02% |
-| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs only |
-| **Cannot detect** | — | Rare variants, indels, SVs, STR expansions, CNVs |
+| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs and a few selected indels |
+| **Cannot detect** | — | Rare variants, most indels, SVs, STR expansions, CNVs. A chip tests a few indels, written as I/D calls, but `chip-to-vcf.sh` cannot convert them ([indel probes](#indel-probes-are-not-assessed)) |
 | **Raw data format** | FASTQ (reads) or BAM (aligned reads) | Text file of genotypes (no reads) |
 | **Typical file size** | 60-120 GB | 10-30 MB |
 | **Cost** | $200-1,000 | $79-229 |
 
-**Bottom line:** Arrays test positions that were preselected because they are common in human populations and useful for ancestry or trait prediction. They miss the rare variants that are most likely to be clinically significant. But for pharmacogenomics and polygenic risk, common variants are exactly what you need.
+**Bottom line:** Arrays test positions that were preselected because they are common in human populations and useful for ancestry or trait prediction. They miss the rare variants that are most likely to be clinically significant. Common variants carry most of a polygenic risk score. Pharmacogenomics gets only the drug-response positions your chip version tests: rare no-function alleles and CYP2D6 copy-number changes are often missed.
 
 ---
 
@@ -29,6 +29,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 1. Go to **DNA > Manage DNA Kits**
 2. Click **Download Raw DNA data**
 3. You get a `.csv` file (~15 MB zipped)
+4. Standard MyHeritage DNA kits processed from January 2026 are low-coverage (about 2x) whole genome sequencing, not an array. Their raw data file's genotypes are likely mostly imputed, and the separate CRAM is not a 30x input. DNA Health kits stay on the array, and the DNA 360° kit is 30x sequencing, so neither is a 2x kit: see the [vendor guide](vendor-guide.md#23andme-ancestrydna-myheritage)
 
 ### AncestryDNA
 1. Go to **Settings > DNA Membership Details**
@@ -57,7 +58,7 @@ The conversion requires two stages:
 1. **Import + fix ref/alt** in a single step using `bcftools convert --tsv2vcf` with a GRCh37 reference FASTA
 2. **Liftover** coordinates from GRCh37 to GRCh38
 
-> **Why not plink?** An earlier version of this guide used plink 1.9 (`--23file`) + plink2 (`--ref-from-fa`). That pipeline silently corrupts homozygous ALT genotypes in single-sample data. The cause is the import, not the format: `--23file` sees only one allele at a homozygous site, so it writes the second allele as missing, and `--ref-from-fa` does not fill in a missing allele. A homozygous ALT call `AA` where the reference base is T came out as `REF=A ALT=. GT=0/0`. A PLINK set that declares both alleles is fixed correctly by `--ref-from-fa`. `bcftools convert --tsv2vcf` reads the reference FASTA itself, needs no second allele and handles all genotype classes correctly.
+> **Why not plink?** An earlier version of this guide used plink 1.9 (`--23file`) + plink2 (`--ref-from-fa`). That pipeline silently corrupts homozygous ALT genotypes in single-sample data. The cause is the import, not the format: `--23file` sees only one allele at a homozygous site, so it writes the second allele as missing, and `--ref-from-fa` does not fill in a missing allele. A homozygous ALT call `AA` where the reference base is T came out as `REF=A ALT=. GT=0/0`. A PLINK set that declares both alleles is fixed correctly by `--ref-from-fa`. `bcftools convert --tsv2vcf` reads the reference FASTA itself, needs no second allele and handles every SNP genotype class correctly. It does not read I/D indel calls ([below](#indel-probes-are-not-assessed)).
 
 ### Prerequisites
 
@@ -202,7 +203,8 @@ docker run --rm --user root \
     CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
     R="/genome/${REF_FASTA}" \
     REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-    WARN_ON_MISSING_CONTIG=true
+    WARN_ON_MISSING_CONTIG=true \
+    RECOVER_SWAPPED_REF_ALT=true
 
 # The lifted records and chrM in one file, in the GRCh38 contig order
 docker run --rm --user root \
@@ -221,7 +223,9 @@ docker run --rm --user root \
 echo "Done. VCF at: ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 ```
 
-**Expected output:** A bgzipped, tabix-indexed VCF on GRCh38 coordinates with ~600,000 SNPs. Some variants (~0.3%) are rejected during liftover; ~900 have swapped REF/ALT between builds.
+**Expected output:** A bgzipped, tabix-indexed VCF on GRCh38 coordinates with ~600,000 SNPs. Some variants (~0.3%) are rejected during liftover. Some of them sit where GRCh38 has another reference base than GRCh37; how many depends on the chip and the reference pair.
+
+At those sites Picard rejects a record as a reference mismatch unless `RECOVER_SWAPPED_REF_ALT=true`. With it, a biallelic SNP whose ALT is the GRCh38 base is kept with REF and ALT swapped and its genotype recoded. Picard recovers biallelic SNPs only. A reference call of the GRCh37 base (homozygous, or haploid on X or Y) has no ALT to swap: on GRCh38 it is non-reference. `chip-to-vcf.sh` lifts each such record a second time with every other base as ALT; the copy whose ALT is the GRCh38 base lifts and is kept as 1/1, or 1 for a haploid call. The manual commands above leave these records in the reject file. A no-call at such a site has no genotype to keep and stays out. Every other reference mismatch stays rejected too, such as a multiallelic record (even when its call carries the GRCh38 base) or a call with no allele equal to the GRCh38 base. The script's summary counts each kind.
 
 The VCF identifies the converter in its header and leaves both nuclear and mitochondrial probes unfiltered (FILTER `.`). The ClinVar screen can check both sets of probes. Confirm array findings with clinical testing before using them to make health decisions.
 
@@ -229,13 +233,17 @@ The VCF identifies the converter in its header and leaves both nuclear and mitoc
 
 > **23andMe / AncestryDNA:** Place your file at `${GENOME_DIR}/${SAMPLE}/raw/${SAMPLE}_raw.txt`. Both are tab-separated but not in the same layout: AncestryDNA needs its own pre-step above (two allele columns, numeric chromosome codes), which `chip-to-vcf.sh` runs for you. AncestryDNA reports two alleles on X, Y and MT, so its genotypes there are diploid; 23andMe reports one allele there for a male.
 
+#### Indel probes are not assessed
+
+23andMe and AncestryDNA test some short insertions and deletions and write the call as I and D letters (`II`, `DI`, `DD`), not as bases. Some of them are clinically important, such as the BRCA1 and BRCA2 founder deletions and CFTR p.Phe508del. The letters do not say which bases were inserted or deleted, or whether I or D is the reference state of that probe, so `chip-to-vcf.sh` cannot put them in the VCF. It writes every I/D row to `raw/${SAMPLE}_unsupported_indels.tsv` with the vendor's own rsid, chromosome, position and call (an MT probe keeps the vendor's position), prints a warning with their count, and the summary says how many were not assessed. No later step sees these calls: a clean ClinVar screen of the chip VCF says nothing about them. Read them in the vendor's own report, or confirm with a clinical test.
+
 ### Optional: Imputation
 
 Imputation can expand your 600K chip variants to ~40M by predicting untyped genotypes from population reference panels. This significantly improves PRS variant matching.
 
 1. Prepare per-chromosome VCFs from the hg19 data
 2. Upload to the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) — accepts single-sample submissions and outputs GRCh38 natively. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
-3. Download the imputed VCF, filter to R2 > 0.3, and use as your pipeline input
+3. Download the imputed VCF, filter to R2 > 0.3, and use it as the input for PRS (step 25). Keep running PharmCAT (step 7) on the chip VCF: imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured
 
 > **Note on Michigan Imputation Server:** MIS may require multiple samples per job (see [step 14 docs](14-imputation-prep.md)). TOPMed is generally more accessible for single-sample chip data. Check each server's current policies before uploading.
 
@@ -248,18 +256,18 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | Step | Name | Why It Works | Notes |
 |---|---|---|---|
 | **6** | ClinVar screen | Checks your variants against known pathogenic entries | Only sites on the chip can match. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
-| **7** | PharmCAT | Pharmacogenomic star alleles from SNP genotypes | Calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions due to missing positions. Expect 888+ missing PGx positions. Always compare with WGS results if available. |
 | **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). Large ROH (>1 MB) are detectable. |
-| **27** | CPIC lookup | Drug-gene recommendations | Works if step 7 (PharmCAT) succeeds. |
 
 ### Works with Limitations
 
 | Step | Name | Limitation |
 |---|---|---|
+| **7** | PharmCAT | Star alleles only from the drug-response positions your chip tested. It calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions. Expect 888+ missing PGx positions. A gene whose tested positions match the reference can come out normal (\*1/\*1) while an untested allele is present (limitation 3 below). CYP2D6 cannot be called: it needs copy-number evidence from reads. In the Nextflow pipeline a `chip-to-vcf.sh` VCF reaches PharmCAT only with `--allow_unfiltered true`. Always compare with WGS results if available. |
 | **13** | VEP annotation | Runs, but annotating 600K variants is much less useful than annotating 5M. The rare, potentially significant variants are the ones arrays miss. |
 | **17** | CPSR | Runs, but cancer predisposition screening on chip data has very low sensitivity. Most pathogenic variants in cancer genes are rare and not on the chip. A negative CPSR result from chip data does NOT rule out cancer predisposition. |
 | **25** | PRS | pgsc_calc gives a score a sum only when at least 75% of its variants are in your genotypes. A chip holds about 12% of the variants of the large scores (millions of variants), so those get no sum; the small ones (a few hundred variants or fewer, such as PGS000004, PGS000334 and PGS000055) can pass. Imputation (step 14) first gives the large scores a chance. A chip VCF already has your reference calls, so no gVCF is needed. |
 | **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
+| **27** | CPIC lookup | Drug-gene recommendations, only as good as step 7. A gene called with unread defining positions gets `[incomplete: positions not read: ...]` after its phenotype. A non-normal call keeps its non-normal status and its drug list. Any other call, such as a normal-looking \*1/\*1, gets the status `incomplete` and no drug guidance. Confirm any result in a clinical lab before it changes a prescription. |
 
 ### Does Not Work
 
@@ -287,7 +295,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 | Analysis | Usefulness | Confidence |
 |---|---|---|
-| **Pharmacogenomics** | Moderate-High | Calls many genes correctly, but misses some critical ones (e.g., CYP2C19, VKORC1) depending on chip version. Some calls may differ from WGS (e.g., CYP3A5). |
+| **Pharmacogenomics** | Moderate (screening) | Calls many genes, but misses some critical ones (e.g., CYP2C19, VKORC1) depending on chip version and cannot call CYP2D6. A gene can come out normal while an untested allele is present (e.g., CYP3A5). Confirm in a clinical lab before any prescribing decision. |
 | **Carrier screening** | Low-moderate | Only finds carriers for variants on the chip |
 | **Cancer predisposition** | Very low | Most pathogenic variants are rare and NOT on the chip |
 | **Polygenic risk scores** | Low-Moderate | Matches a small share of large scoring files. Raw scores differ substantially from WGS and are not comparable without a matched reference cohort. |
@@ -299,7 +307,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 |---|---|---|
 | **PRS** | High | Comparable to WGS for well-imputed regions |
 | **ClinVar screening** | Moderate | Imputed rare variants have lower confidence (check R2 scores) |
-| **PharmCAT** | High | Same as chip alone (PGx SNPs are directly genotyped) |
+| **PharmCAT** | Not improved | Run it on the chip VCF, not the imputed one. Imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured. |
 
 ### What you cannot learn regardless of imputation
 
@@ -335,7 +343,7 @@ Impute via TOPMed server
          +---> Re-run step 25 with imputed VCF (better PRS)
 ```
 
-**Minimum useful run** (takes ~15 minutes): Steps 7 + 27 (pharmacogenomics + drug recommendations). This is the single highest-value analysis you can do with chip data.
+**Minimum useful run** (takes ~15 minutes): Steps 7 + 27 (pharmacogenomics + drug recommendations). Read it as a screen: it covers only the positions on your chip, and a result needs clinical confirmation before it changes a prescription. In the Nextflow pipeline, add `--allow_unfiltered true` so PharmCAT reads the chip VCF.
 
 ---
 
@@ -349,7 +357,7 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 
 2. **PRS from chip data is reasonable but less precise** than PRS from WGS. The scoring files may reference variants that aren't on your chip and can't be imputed.
 
-3. **PharmCAT coverage depends on chip version.** With MyHeritage GSA chip data, PharmCAT called CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, and UGT1A1 — but **failed to call CYP2C19** (25 missing positions) and **VKORC1** (1 missing position), and can **miscall CYP3A5** as the reference diplotype (4 of its defining positions are missing from the chip). 23andMe v5 may cover more PGx positions. PharmCAT will report "Not called" for genes without sufficient data — this is preferable to a wrong call.
+3. **PharmCAT coverage depends on chip version.** With MyHeritage GSA chip data, PharmCAT called CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, and UGT1A1 — but **failed to call CYP2C19** (25 missing positions) and **VKORC1** (1 missing position), and can **miscall CYP3A5** as the reference diplotype (4 of its defining positions are missing from the chip). 23andMe v5 may cover more PGx positions. PharmCAT does not stop when positions are missing: it calls each gene from the positions it has. An allele defined only at a missing position cannot be called, so a gene can come out as a normal call such as \*1/\*1 when it is not. Step 27 adds `[incomplete: positions not read: ...]` to the phenotype of a gene called with unread defining positions. A non-normal call keeps its non-normal status and its drug list, though its true result can differ. Any other call, such as a normal-looking \*1/\*1, gets the status `incomplete` and no drug guidance. Step 7's `${SAMPLE}.missing_pgx_var.vcf` lists the positions it could not read. The bash step writes it to `${GENOME_DIR}/${SAMPLE}/vcf/`. The Nextflow pipeline does not publish it: the `PHARMCAT_PREPROCESS` task leaves it in its work directory (`<sample>/nextflow/work` with `run-all.sh`), so find it with `find <work directory> -name '<sample>.missing_pgx_var.vcf'` before you delete that directory. The published PharmCAT HTML report also lists the missing positions. CYP2D6 cannot be called from a chip at all.
 
 4. **Imputed genotypes are predictions, not observations.** Imputation accuracy varies by ancestry and local linkage disequilibrium. Common variants (MAF > 5%) impute well. Rare variants (MAF < 1%) impute poorly and should not be used for clinical decisions.
 

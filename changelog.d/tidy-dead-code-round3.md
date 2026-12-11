@@ -1,0 +1,1 @@
+- Internal: removed code nothing used (an unused density-bin helper in the genome map, two shell helpers behind the PCGR cache hint, and a test line that checked nothing) and folded the one-function Nextflow launch file into the watchdog library; runs and reports are unchanged.
