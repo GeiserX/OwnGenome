@@ -9,7 +9,8 @@
 # builds it. One run, two rows:
 #   1. <sample>cdnanf: the VCF with the merged BAM. The planted hit gets the
 #      verdict and the read counts step 06 gave it (flagged, 12 of 12 alt
-#      reads, 0 of 10 ref reads clipped), and no other hit is flagged.
+#      reads, 0 of 10 ref reads clipped), and no other hit is flagged. The
+#      run log carries og's summary of the check, each line with the sample.
 #   2. <sample>nobam: the VCF alone. The module still writes the table, every
 #      hit not checked with the reason "no BAM", instead of passing silently.
 # Then a control: the same run with -resume and no --gencode_exons. The planted
@@ -91,6 +92,21 @@ check_eq "12 of 12 alt reads and 0 of 10 ref reads clipped at the exon edge" "$(
 check_eq "no other hit is flagged" \
   "$(awk_count "$T1" -F'\t' -v c="$CHR" -v p="$POS" 'NR > 1 && $9 == "flagged" && !($1 == c && $2 == p)')" 0
 check "the task log names the flagged hit" grep -rqs "FLAGGED ${CHR}:${POS} " "${E2E_WORK}/nf-work-cdna" --include=.command.out
+# The run log carries that summary too, line by line with the sample's name,
+# as step 06 prints it to its log: the counts, the flagged hit, and any known
+# construct site with its caveat and hold (og cdna check prints those lines;
+# og-bam's stdout fixtures check-spliced-construct and check-both-construct
+# cover a flagged and a clear catalogue match).
+OUT=$(grep -rls --include=.command.out "FLAGGED ${CHR}:${POS} " "${E2E_WORK}/nf-work-cdna" | head -n 1)
+check "the check's task output was found" test -n "$OUT"
+missing=0
+while IFS= read -r line; do
+  line="${line#"${line%%[![:space:]]*}"}"
+  [ -n "$line" ] || continue
+  grep -qF -- "Sample '${N}': ${line}" "$STEP_LOG" || { echo "    not in the run log: ${line}"; missing=$((missing + 1)); }
+done < "${OUT:-/dev/null}"
+check_eq "every line of the check's summary is in the run log" "$missing" 0
+check "the run log names the flagged hit" grep -qF "Sample '${N}': FLAGGED ${CHR}:${POS} " "$STEP_LOG"
 
 # --- 2. no BAM: every hit not checked, with the reason ---------------------------------
 T2="${NF_OUT}/${SAMPLE}nobam/clinvar/${SAMPLE}nobam_clinvar_cdna_check.tsv"
@@ -122,6 +138,9 @@ echo "control planted row:  ${OFF_ROW}"
 check_eq "control: without --gencode_exons the planted hit is not checked, so the flagged check can fail" \
   "$(cut -f9 <<< "$OFF_ROW")" not_checked
 check_eq "control: the reason names the missing exon file" "$(cut -f10 <<< "$OFF_ROW")" "no GENCODE exons (--gencode_exons)"
+check_eq "control: without --gencode_exons the run log names no flagged hit, so its check above can fail" \
+  "$(grep -cF "Sample '${N}': FLAGGED" "${CASE_TMP}/no-exons.log" || true)" 0
+check "control: the run log still carries the check's summary" grep -qF "Sample '${N}': cDNA read check: 0 flagged" "${CASE_TMP}/no-exons.log"
 
 rm -rf "${GENOME_DIR:?}/${N}"
 finish

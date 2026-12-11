@@ -122,7 +122,10 @@ done
 # clipped exactly at an exon edge, and CPSR classes a novel variant such a
 # construct carries like any other. og cdna check --cpsr reads the rows
 # from the classification table and writes ${SAMPLE}_cpsr_cdna_check.tsv,
-# which the reports put beside each row. Same BAM and exons as step 06.
+# which the reports put beside each row. Same BAM, exons and construct
+# catalog (assets/construct_variants.tsv) as step 06: a row at a known
+# lab-construct site is named, so the reports give it the site caveat, and
+# the hold when its reads are flagged.
 CLASS_TSV="${OUTPUT_DIR}/${SAMPLE}.cpsr.grch38.classification.tsv.gz"
 CDNA_TSV="${OUTPUT_DIR}/${SAMPLE}_cpsr_cdna_check.tsv"
 BAM="${SAMPLE_DIR}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam"
@@ -139,8 +142,10 @@ else
     CDNA_ARGS=(--bam "$(cpath "$BAM")" --exons "$(cpath "$EXONS_BED")")
   fi
   # og reads the BAM itself and writes a relative path from OUTPUT_DIR.
-  run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
-    /pgp-bin/og cdna check --cpsr "$(cpath "$CLASS_TSV")" --out "${CDNA_TSV##*/}.part" "${CDNA_ARGS[@]}"
+  run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" \
+    -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
+    /pgp-bin/og cdna check --cpsr "$(cpath "$CLASS_TSV")" --out "${CDNA_TSV##*/}.part" \
+    --construct /pgp-assets/construct_variants.tsv "${CDNA_ARGS[@]}"
   mv "${CDNA_TSV}.part" "$CDNA_TSV"
 fi
 

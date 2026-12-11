@@ -180,6 +180,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         reason.text()?
                     ),
                 )
+            } else if str_val(val(val(h, "cdna"), "check")) == "flagged" {
+                // The cDNA read check flagged the reads (alt reads clipped
+                // at an exon edge, as reads of construct DNA are): a match
+                // to confirm, not a copy this genome is known to carry.
+                (
+                    format!("Unconfirmed ClinVar match in {}", text(gene)),
+                    format!(
+                        "ClinVar lists this change in {} as {}. The cDNA read check flagged its reads: most alt reads are clipped at an exon edge, as reads of construct DNA are, so this genome may not carry it. Confirm the call before reading it as {copies}.",
+                        text(gene),
+                        text_or(significance, "").to_lowercase()
+                    ),
+                )
             } else {
                 (
                     format!(
@@ -373,6 +385,27 @@ mod tests {
             "{:?}",
             evidence(&flagged)
         );
+        // The finding's own words: a flagged call is an unconfirmed match,
+        // never "this genome has one copy"; a clear one keeps them.
+        let words = |summary: &Summary| {
+            let mut found = Vec::new();
+            findings(summary, true, &mut found);
+            (found[0].title.clone(), found[0].text.clone())
+        };
+        for construct in [r#""GENEX X1Y""#, "null"] {
+            let (title, text) = words(&checked("flagged", construct));
+            assert_eq!(title, "Unconfirmed ClinVar match in GENEX", "{construct}");
+            assert!(
+                !text.contains("this genome has") && text.contains("may not carry it"),
+                "{construct}: {text}"
+            );
+            let (title, text) = words(&checked("clear", construct));
+            assert_eq!(title, "Pathogenic change in GENEX", "{construct}");
+            assert!(
+                text.contains("this genome has one copy"),
+                "{construct}: {text}"
+            );
+        }
         // Flagged reads at no construct site: no site text.
         let off_site = checked("flagged", "null");
         assert!(!card(&off_site).unwrap().lines.iter().any(|l| {

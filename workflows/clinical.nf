@@ -87,7 +87,8 @@ workflow CLINICAL {
         ch_versions  = ch_versions.mix(CPSR.out.versions)
         // Step 17's cDNA read check of CPSR's P/LP rows, with the BAM and
         // exons of step 06's check, or [] for a sample without a BAM, so its
-        // table says "not checked" and why. No construct catalog, as step 17.
+        // table says "not checked" and why. The construct catalog of step 06,
+        // as step 17 passes it: a row at a known lab-construct site is named.
         CPSR_CDNA_CHECK(
             CPSR.out.tsv_report
                 .map { meta, tsv -> [meta.id, meta, tsv] }
@@ -95,11 +96,17 @@ workflow CLINICAL {
                 .filter { row -> row[1] != null }
                 .map { row -> tuple(row[1], row[2], row[3] ? row[3][0] : [], row[3] ? row[3][1] : []) },
             ch_gencode_exons,
-            [],
+            Channel.value(file("${projectDir}/assets/construct_variants.tsv", checkIfExists: true)),
             'cpsr'
         )
         ch_cpsr_cdna = CPSR_CDNA_CHECK.out.cpsr_cdna_check
         ch_versions  = ch_versions.mix(CPSR_CDNA_CHECK.out.versions)
+        // The check's own summary in the run log, as the bash step prints
+        // it: the counts, each flagged hit, each hit at a known construct
+        // site, and the site caveat and the hold.
+        CPSR_CDNA_CHECK.out.cdna_log.subscribe { meta, f ->
+            f.readLines().findAll { it.trim() }.each { log.info "Sample '${meta.id}' (CPSR P/LP rows): ${it.trim()}" }
+        }
     }
 
     //

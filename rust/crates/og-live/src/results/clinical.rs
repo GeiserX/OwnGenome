@@ -675,16 +675,21 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Read<Finding> {
     if held.is_some() && disagreement {
         finding = finding.evidence("CPSR classification conflict", &s(COMPARE_CLASSES));
     }
-    // A row the cDNA read check flagged keeps its reads, and at a known
-    // lab-construct site the site caveat and the hold until confirmed, as
-    // the CPSR block in both reports says.
-    if flagged_reads {
-        let d = D::new(row, "sections.cpsr.data.plp[]");
+    // A row the cDNA read check flagged, or one at a known lab-construct
+    // site, keeps its reads; at such a site the site caveat, and the hold
+    // until confirmed when flagged, as the CPSR block in both reports says.
+    let d = D::new(row, "sections.cpsr.data.plp[]");
+    let site = match d.opt("cdna")? {
+        Some(c) => c.flag("construct")?,
+        None => false,
+    };
+    if flagged_reads || site {
         finding = finding.evidence("cDNA read check", &s(&cdna::cdna_text(&d)?));
-        if d.at("cdna")?.flag("construct")? {
-            finding = finding
-                .evidence("Known lab-construct site", &s(cdna::CONSTRUCT_CAVEAT))
-                .evidence("Held for confirmation", &s(cdna::CONSTRUCT_FLAGGED_HOLD));
+    }
+    if site {
+        finding = finding.evidence("Known lab-construct site", &s(cdna::CONSTRUCT_CAVEAT));
+        if flagged_reads {
+            finding = finding.evidence("Held for confirmation", &s(cdna::CONSTRUCT_FLAGGED_HOLD));
         }
     }
     finding.close_with_act = true;

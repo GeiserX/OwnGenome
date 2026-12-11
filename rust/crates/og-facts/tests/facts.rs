@@ -3240,3 +3240,89 @@ fn a_flagged_read_check_keeps_the_fact_conditional_and_a_construct_site_says_so(
         "{summary}"
     );
 }
+
+/// A GJB2 pair the carrier assessment puts on separate copies, with one
+/// allele flagged by the cDNA read check (at a known lab-construct site):
+/// no combined pair fact. The flagged allele stays its own medium fact with
+/// its reads and the construct caveat and hold, and its partner its own
+/// fact. Control: the same pair with both reads clear is one pair fact.
+#[test]
+fn a_flagged_allele_never_joins_a_supported_trans_pair() {
+    let sites = [20_189_400, 20_189_404];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr13:{pos} {reference}>{alternate}")
+    });
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"GJB2","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let cdna = |check: &str| {
+        format!(
+            r#","cdna":{{"check":"{check}","note":"possible cDNA/transgene contamination: check the reads",
+            "alt_reads":8,"alt_clipped":7,"ref_reads":6,"ref_clipped":0,"construct":"GJB2 test construct"}}}}"#
+        )
+    };
+    let hits = |first: &str| {
+        sites
+            .into_iter()
+            .enumerate()
+            .map(|(i, pos)| {
+                let h = hit("chr13", pos, "GJB2", "het", "Pathogenic", 2, None).replace(
+                    r#""clinvar_condition":"""#,
+                    r#""clinvar_condition":"Deafness, autosomal recessive 1A""#,
+                );
+                let check = if i == 0 { first } else { "clear" };
+                format!("{}{}", &h[..h.len() - 1], cdna(check))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let sections = |first: &str| {
+        format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#,
+            hits(first)
+        )
+    };
+    let (b, _) = run("trans-flagged", &sections("flagged"));
+    let facts = fact(&b, "monogenic_pathogenic", "GJB2");
+    assert_eq!(facts.len(), 2, "{facts:?}");
+    assert!(
+        facts
+            .iter()
+            .all(|f| arr(f, "variants").len() == 1
+                && !st(f, &["summary"]).contains("separate copies")),
+        "{facts:?}"
+    );
+    let flagged = facts
+        .iter()
+        .find(|f| get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(20_189_400)))
+        .expect("the flagged allele's fact");
+    assert_eq!(
+        st(flagged, &["confidence", "level"]),
+        "medium",
+        "{flagged:?}"
+    );
+    assert!(
+        st(flagged, &["confidence", "basis"]).contains("7 of 8 alt reads"),
+        "{flagged:?}"
+    );
+    assert!(
+        st(flagged, &["summary"]).contains(og_summary::CONSTRUCT_FLAGGED_HOLD),
+        "{flagged:?}"
+    );
+    // Control: both reads clear, one pair fact on separate copies.
+    let (b, _) = run("trans-clear", &sections("clear"));
+    let facts = fact(&b, "monogenic_pathogenic", "GJB2");
+    assert_eq!(facts.len(), 1, "{facts:?}");
+    assert_eq!(arr(facts[0], "variants").len(), 2);
+    assert!(st(facts[0], &["summary"]).contains("separate copies"));
+}

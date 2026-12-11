@@ -377,6 +377,66 @@ fn both_reports_render_cpsr_disagreements_and_database_versions() {
     });
 }
 
+/// Step 17's read-check table as `og cdna check --cpsr --construct` writes it
+/// for `put_cpsr`'s P/LP rows: BRCA2 clear and MSH2 flagged, each at the
+/// construct site named (empty: none), and BRCA1 flagged at no site.
+fn put_cpsr_construct_sidecar(d: &Sample, brca2_site: &str, msh2_site: &str) {
+    let header = "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site";
+    let note = "possible cDNA/transgene contamination: check the reads";
+    d.put(
+        "cpsr/S_cpsr_cdna_check.tsv",
+        format!(
+            "{header}\n\
+             13\t32340300\tG\tA\t12\t0\t10\t0\tclear\t\t{brca2_site}\n\
+             2\t47800000\tA\tG\t9\t8\t11\t0\tflagged\t{note}\t{msh2_site}\n\
+             17\t43045700\tC\tT\t10\t9\t8\t0\tflagged\t{note}\t\n"
+        ),
+    );
+}
+
+/// The CPSR construct marks come from step 17's read-check table through
+/// the collector, not from a hand-written summary: a clear row at a
+/// construct site gets the site caveat, a flagged one there the hold too,
+/// and a flagged row at no site neither, in both reports.
+#[test]
+fn cpsr_construct_sites_from_the_read_check_table_reach_both_reports() {
+    use og_render::sections::cdna::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD};
+    let d = Sample::new("report-cpsr-construct", "S");
+    put_cpsr(&d);
+    for (brca2, msh2, caveat, hold) in [
+        ("BRCA2 TEST SITE", "MSH2 TEST SITE", true, true),
+        ("BRCA2 TEST SITE", "", true, false),
+        ("", "", false, false),
+    ] {
+        put_cpsr_construct_sidecar(&d, brca2, msh2);
+        with_reports(&d, |txt, html| {
+            for report in [txt, html] {
+                let report = report.replace("&#x27;", "'").replace("&gt;", ">");
+                assert_eq!(
+                    [
+                        report.contains(CONSTRUCT_CAVEAT),
+                        report.contains(CONSTRUCT_FLAGGED_HOLD)
+                    ],
+                    [caveat, hold],
+                    "{brca2:?} {msh2:?}: {report}"
+                );
+                assert_eq!(
+                    report.contains(
+                        "reads: known lab-construct site (BRCA2 TEST SITE): clear, no sign of construct DNA in the reads"
+                    ),
+                    !brca2.is_empty(),
+                    "{brca2:?}: {report}"
+                );
+                // The flagged row at no site keeps its reads, with no site.
+                assert!(
+                    report.contains("reads: possible cDNA/transgene contamination: check the reads (9 of 10 alt reads"),
+                    "{report}"
+                );
+            }
+        });
+    }
+}
+
 #[test]
 fn cpsr_separates_confirmation_from_numeric_depth_failures() {
     use og_render::sections::{clinvar::D, cpsr};

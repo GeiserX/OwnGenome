@@ -5,7 +5,7 @@
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Summary};
 use crate::notes::CPSR_NOTE;
-use crate::sections::cdna::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD, cdna_text};
+use crate::sections::cdna::{cdna_text, construct_notes};
 use crate::sections::clinvar::{D, call_text};
 use crate::{html, text};
 
@@ -106,19 +106,18 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
             "cDNA read check of the P/LP rows (alt reads clipped at exon edges): {} flagged",
             d.s("cdna_flagged")?
         ));
-        let mut site = false;
+        // A flagged row, and a row at a known lab-construct site whatever its
+        // check, with its reads.
         for x in &plp {
             let c = x.at("cdna")?;
-            if c.at("check")?.is("flagged") {
+            if c.at("check")?.is("flagged") || c.flag("construct")? {
                 out.push(format!("  {}; reads: {}", row_text(x)?, cdna_text(x)?));
-                site |= c.flag("construct")?;
             }
         }
-        // A flagged row at a known lab-construct site: the site caveat and
-        // the hold, as step 06's log and the ClinVar card say them.
-        if site {
-            out.push(format!("  {CONSTRUCT_CAVEAT}"));
-            out.push(format!("  {CONSTRUCT_FLAGGED_HOLD}"));
+        // A row at a known lab-construct site: the site caveat, and the hold
+        // when one was flagged, as step 06's log and the ClinVar card say.
+        for note in construct_notes(&plp)? {
+            out.push(format!("  {note}"));
         }
     }
     Ok(out)

@@ -791,8 +791,13 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(&mut fact, "sensitivity", sens);
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
+        // A call the cDNA read check flagged is not confirmed in this
+        // genome, so it never joins a supported pair on separate copies: it
+        // stays its own conditional fact with its reads and caveats, and its
+        // partner its own fact.
         if matches!(category, "monogenic_pathogenic" | "acmg_sf")
             && ar_het
+            && !cdna_flagged
             && !matches!(condition, CarrierCondition::Other)
             && let Some((assessed_gene, _)) = carrier_row
             && let Some((phase::TWO, witness)) = assessment

@@ -102,6 +102,12 @@ workflow PGX {
         ch_clinvar_cdna = CLINVAR_CDNA_CHECK.out.cdna_check
         ch_clinvar_scan = CLINVAR_CDNA_CHECK.out.cdna_scan
         ch_versions     = ch_versions.mix(CLINVAR_CDNA_CHECK.out.versions)
+        // The check's own summary in the run log, as the bash step prints
+        // it: the counts, each flagged hit, each hit at a known construct
+        // site, and the site caveat and the hold.
+        CLINVAR_CDNA_CHECK.out.cdna_log.subscribe { meta, f ->
+            f.readLines().findAll { it.trim() }.each { log.info "Sample '${meta.id}': ${it.trim()}" }
+        }
     }
 
     //

@@ -332,6 +332,10 @@ process CLINVAR_SCREEN {
     --gencode_exons: the table then says "not checked" and why. construct is
     assets/construct_variants.tsv: a hit at one of its sites is named in the
     construct_site column and printed with its counts, whatever the verdict.
+    og's own summary (the counts, each flagged hit, each hit at a known
+    construct site, and the site caveat and hold) is also written to
+    <id>_<source>_cdna_check.log, which the workflow prints to the run log,
+    as step 06 prints it to its log.
     Then og cdna scan reads the reads over every exon and writes
     <id>_clinvar_cdna_scan.tsv, the loci with reads across two or more exon
     junctions; ext.cdna_scan = false skips it (the table then says so).
@@ -339,8 +343,8 @@ process CLINVAR_SCREEN {
     source 'cpsr' runs the same check on CPSR's P/LP rows instead (the
     CLINICAL workflow): hits_tsv is CPSR's classification table, read with
     og cdna check --cpsr, and the task writes cpsr/<id>_cpsr_cdna_check.tsv
-    and no scan, as scripts/17 does. construct is [] there, as scripts/17
-    passes no construct catalog.
+    and no scan, as scripts/17 does. construct is the same catalog there,
+    as scripts/17 passes it.
 
     Equivalent to: scripts/06-clinvar-screen.sh, step 4, and
     scripts/17-cpsr.sh, the cDNA read check
@@ -365,6 +369,7 @@ process CLINVAR_CDNA_CHECK {
     tuple val(meta), path("${meta.id}_clinvar_cdna_check.tsv"), emit: cdna_check,      optional: true
     tuple val(meta), path("${meta.id}_clinvar_cdna_scan.tsv"),  emit: cdna_scan,       optional: true
     tuple val(meta), path("${meta.id}_cpsr_cdna_check.tsv"),    emit: cpsr_cdna_check, optional: true
+    tuple val(meta), path("${meta.id}_${source}_cdna_check.log"), emit: cdna_log
     path "versions.yml",                                         emit: versions
 
     when:
@@ -383,7 +388,7 @@ process CLINVAR_CDNA_CHECK {
     // The scan reads every exon, whatever the rows: once per sample, with step 06.
     def scan_cmd = source == 'clinvar' ? "og cdna scan --out ${meta.id}_clinvar_cdna_scan.tsv ${scan}" : ''
     """
-    og cdna check ${rows} --out ${meta.id}_${source}_cdna_check.tsv ${cons} ${reads}
+    og cdna check ${rows} --out ${meta.id}_${source}_cdna_check.tsv ${cons} ${reads} | tee ${meta.id}_${source}_cdna_check.log
     ${scan_cmd}
 
     cat <<-END_VERSIONS > versions.yml
@@ -394,7 +399,7 @@ process CLINVAR_CDNA_CHECK {
 
     stub:
     """
-    touch ${meta.id}_${source}_cdna_check.tsv
+    touch ${meta.id}_${source}_cdna_check.tsv ${meta.id}_${source}_cdna_check.log
     ${source == 'clinvar' ? "touch ${meta.id}_clinvar_cdna_scan.tsv" : ''}
 
     cat <<-END_VERSIONS > versions.yml
