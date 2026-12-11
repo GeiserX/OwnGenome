@@ -1339,8 +1339,9 @@ fn fut2_measured(sites: &Genotyped) -> bool {
 
 /// H on red cells needs FUT1: without it (two FUT1 null copies) the ABO
 /// alleles make no A or B there. Names Bombay or para-Bombay from the
-/// secretor row, and says so in the ABO row. Para-Bombay needs a secretor
-/// row at confidence high and reads at every FUT2 site (`fut2_measured`).
+/// secretor row, and says so in the ABO row. Bombay needs a non-secretor
+/// row at confidence high (firm FUT2 null calls); para-Bombay a secretor row
+/// at confidence high and reads at every FUT2 site (`fut2_measured`).
 fn bombay(rows: &mut [Row], fut2_measured: bool) {
     let at = |rows: &[Row], s: &str| rows.iter().position(|r| r.system == s);
     let (Some(h), Some(se), Some(abo)) = (at(rows, "H"), at(rows, "Secretor"), at(rows, "ABO"))
@@ -1354,7 +1355,9 @@ fn bombay(rows: &mut [Row], fut2_measured: bool) {
     if rows[h].phenotype != hs.minus {
         return;
     }
-    let (h_label, abo_label, note) = if rows[se].phenotype == ss.minus {
+    let (h_label, abo_label, note) = if rows[se].phenotype == ss.minus
+        && rows[se].confidence == "high"
+    {
         (
             "H- (Bombay, Oh)",
             "Oh (Bombay)",
@@ -1365,6 +1368,12 @@ fn bombay(rows: &mut [Row], fut2_measured: bool) {
             "H- (para-Bombay)",
             "Para-Bombay",
             "FUT2 can make H in secretions; red cells can carry little or no H, A or B antigen",
+        )
+    } else if rows[se].phenotype == ss.minus {
+        (
+            "H-",
+            "H-deficient (Bombay subtype not determined)",
+            "H deficiency affects red-cell A and B expression; Bombay subtype not determined: the non-secretor reading rests on FUT2 null calls that are not firm (see the secretor row), so a working FUT2 (para-Bombay) is not ruled out",
         )
     } else if rows[se].phenotype == ss.plus {
         // A secretor reading is the absence of a FUT2 null call. Without

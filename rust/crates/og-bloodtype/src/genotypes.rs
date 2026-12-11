@@ -235,8 +235,10 @@ impl Reading {
 struct Quality {
     /// `GQ`, as written and as read.
     gq: Option<(String, f64)>,
-    /// `DP`, else `MIN_DP`, as written and as read.
+    /// `MIN_DP`, else `DP`, as written and as read.
     dp: Option<(String, f64)>,
+    /// `dp` is a block's `MIN_DP`, the depth of its least-read base.
+    min_dp: bool,
     /// The genotype is written with `|`.
     phased: bool,
     /// `PS`, when given and not `.`.
@@ -264,6 +266,7 @@ impl Quality {
         Quality {
             gq: num("GQ"),
             dp: num("MIN_DP").or_else(|| num("DP")),
+            min_dp: num("MIN_DP").is_some(),
             phased: gt.contains('|') && !gt.contains('/'),
             ps: get("PS").map(str::to_owned),
         }
@@ -418,8 +421,10 @@ fn info_end(info: &str) -> Option<i64> {
 
 /// What a reference block that covers a whole marker says about it: a
 /// reference call, with the block's quality, unless its genotype is not
-/// `0/0`.
-fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
+/// `0/0`. The `DP` of a block longer than one base (`one_base` false) is a
+/// typical depth over it, not the depth at the marker: some of its bases
+/// may have no reads, so only its `MIN_DP` shows reads at the marker.
+fn read_block(alleles: &[&str], quality: &Quality, filt: &str, one_base: bool) -> Reading {
     if !matches!(filt, "PASS" | "." | "RefCall") {
         return Reading::no_call(Weight::Other, format!("FILTER {filt}"));
     }
@@ -433,7 +438,7 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
         note: String::new(),
         alts: BTreeMap::new(),
         weak: quality.weak(),
-        measured: quality.measured(),
+        measured: quality.measured() && (one_base || quality.min_dp),
         phase: None,
     }
 }
@@ -508,7 +513,7 @@ fn apply_record(
         if names.iter().any(|&i| covers(i, at)) {
             for &i in names {
                 if covers(i, at) {
-                    ev[i].add(read_block(&alleles, &quality, filt));
+                    ev[i].add(read_block(&alleles, &quality, filt, block_end == Some(p)));
                 } else if at == p
                     && let Some(r) = read_record(&sites[i].row, rf, &alts, filt, &alleles, &quality)
                 {
@@ -1071,12 +1076,15 @@ mod tests {
         assert!(is_block("<*>") && is_block(".") && is_block("<NON_REF>"));
         assert!(!is_block("A,<*>") && !is_block("<DEL>"));
         let q = Quality::of(&["GT", "GQ", "MIN_DP"], &["0/0", "3", "20"], "0/0");
-        let r = read_block(&["0", "0"], &q, "PASS");
+        let r = read_block(&["0", "0"], &q, "PASS", false);
         assert_eq!(
             (r.status, r.n, r.weak.as_str()),
             (Status::Called, Some(0), "GQ 3 under 20")
         );
-        assert_eq!(read_block(&[".", "."], &q, "PASS").status, Status::NoCall);
+        assert_eq!(
+            read_block(&[".", "."], &q, "PASS", false).status,
+            Status::NoCall
+        );
     }
 
     #[test]

@@ -852,6 +852,25 @@ fn blood_groups_require_the_phenotype_column_and_follow_step_41() {
     );
 }
 
+/// Step 41's open Bombay subtype and its reason stay on the ABO row of the
+/// summary every report reads.
+#[test]
+fn the_bloodtype_section_keeps_why_the_bombay_subtype_is_open() {
+    let d = Sample::new("bombay-weak-fut2", "S");
+    put_bombay_weak_fut2(&d);
+    let summary = d.collect();
+    expect(
+        data(&summary, "bloodtype"),
+        "abo",
+        r#""H-deficient (Bombay subtype not determined)""#,
+    );
+    let abo = row(data(&summary, "bloodtype"), "systems", "system", "ABO");
+    let Value::Str(text) = at(abo, "note") else {
+        panic!("no ABO note: {abo:?}")
+    };
+    assert!(text.contains("Bombay subtype not determined: the non-secretor reading rests on FUT2 null calls that are not firm"), "{text}");
+}
+
 #[test]
 fn roh_excludes_sex_chromosomes_and_masked_bands() {
     let d = Sample::new("masked-roh", "S");

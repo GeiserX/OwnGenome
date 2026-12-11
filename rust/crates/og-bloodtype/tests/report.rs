@@ -300,6 +300,77 @@ fn h_deficiency_overrides_red_cell_abo_but_preserves_abo_genotype() {
         run(&d, &measured, None)["ABO"][..2],
         ["Para-Bombay", "A1/B"]
     );
+    // One gVCF reference block over every FUT2 marker: its DP is a typical
+    // depth over the block, and some of its bases may have no reads. Only
+    // the block's MIN_DP shows reads at each marker.
+    let fut2_markers: Vec<_> = markers
+        .values()
+        .filter(|m| m.system == "Secretor")
+        .collect();
+    let chrom = &fut2_markers[0].chrom;
+    let first = fut2_markers.iter().map(|m| m.pos).min().unwrap();
+    let last = fut2_markers
+        .iter()
+        .map(|m| m.pos + i64::try_from(m.ref_.len()).unwrap() - 1)
+        .max()
+        .unwrap();
+    let block = |format: &str, sample: &str| {
+        format!("{chrom}\t{first}\t.\tN\t<*>\t0\t.\tEND={last}\t{format}\t{sample}\n")
+    };
+    let mut median_only = records.to_vec();
+    median_only.push(block("GT:GQ:DP", "0/0:50:30"));
+    let row = run(&d, &median_only, None);
+    assert_eq!(
+        row["ABO"][..2],
+        ["H-deficient (Bombay subtype not determined)", "A1/B"],
+        "a block's DP alone: {row:?}"
+    );
+    let mut block_min = records.to_vec();
+    block_min.push(block("GT:GQ:DP:MIN_DP", "0/0:50:30:12"));
+    assert_eq!(
+        run(&d, &block_min, None)["ABO"][..2],
+        ["Para-Bombay", "A1/B"],
+        "control: a block's MIN_DP of 12 reads"
+    );
+}
+
+/// Two FUT2 null copies from weak calls read non-secretor at confidence
+/// low: the Bombay subtype stays open, as a firm secretor reading would be
+/// needed for para-Bombay and firm null calls for Bombay.
+#[test]
+fn a_weak_non_secretor_reading_leaves_the_bombay_subtype_open() {
+    let d = dir("abo-bombay-weak-fut2");
+    let records = [
+        rec("ABO_261", "1/1"),
+        rec("ABO_802", "0/0"),
+        rec("ABO_803", "0/1"),
+        rec("ABO_796", "0/1"),
+        rec("ABO_1061", "0/0"),
+        rec("FUT1_01N01", "1/1"),
+    ];
+    let mut weak = records.to_vec();
+    weak.push(recf("FUT2_01N02", "GT:GQ:DP", "1/1:5:30"));
+    let t = run(&d, &weak, None);
+    assert_eq!(t["Secretor"][2], "low", "{:?}", t["Secretor"]);
+    assert_eq!(
+        t["ABO"][..2],
+        ["H-deficient (Bombay subtype not determined)", "A1/B"]
+    );
+    assert!(
+        t["ABO"][3].contains(
+            "Bombay subtype not determined: the non-secretor reading rests on FUT2 null calls that are not firm"
+        ),
+        "{:?}",
+        t["ABO"]
+    );
+    assert_eq!(t["H"][0], "H-");
+    let mut firm = records.to_vec();
+    firm.push(recf("FUT2_01N02", "GT:GQ:DP", "1/1:50:30"));
+    assert_eq!(
+        run(&d, &firm, None)["ABO"][..2],
+        ["Oh (Bombay)", "A1/B"],
+        "control: firm null calls"
+    );
 }
 
 #[test]

@@ -950,6 +950,19 @@ pub fn put_acmg_secondary_findings(d: &Sample) {
 }
 
 pub const BLOODTYPE: &str = "bloodtype/S_bloodtype.tsv";
+
+/// Step 41's rows for two FUT1 null copies with two weak FUT2 null calls,
+/// as og-bloodtype's report tests write them: the Bombay subtype stays open.
+pub fn put_bombay_weak_fut2(d: &Sample) {
+    d.put(
+        BLOODTYPE,
+        "system\tphenotype\tgenotype\tconfidence\tnote\n\
+        H\tH-\th/h\thigh\tnull allele: FUT1 c.422G>A x2; lacks H, carried by most people (high prevalence)\n\
+        ABO\tH-deficient (Bombay subtype not determined)\tA1/B\tnot determined\tA and B on different chromosomes assumed (no phase); H deficiency affects red-cell A and B expression; Bombay subtype not determined: the non-secretor reading rests on FUT2 null calls that are not firm (see the secretor row), so a working FUT2 (para-Bombay) is not ruled out\n\
+        RhD\tD+\tRHD present\thigh\t\n\
+        Secretor\tnon-secretor\tse/se\tlow\tnull allele: FUT2 c.461G>A x2; FUT2 c.461G>A: weak call (GQ 5 under 20)\n",
+    );
+}
 pub fn put_blood_groups(d: &Sample) {
     d.put(
         BLOODTYPE,

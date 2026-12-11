@@ -1686,6 +1686,27 @@ fn blood_group_rows_use_the_same_schema_as_the_reports() {
     });
 }
 
+/// Two FUT1 null copies with weak FUT2 null calls: both reports keep why
+/// the Bombay subtype is open beside the ABO row.
+#[test]
+fn both_reports_say_why_a_weak_non_secretor_leaves_the_bombay_subtype_open() {
+    let d = Sample::new("report-bombay-weak-fut2", "S");
+    put_bombay_weak_fut2(&d);
+    with_reports(&d, |txt, html| {
+        let blood = card(html, "Blood Groups (predicted)");
+        for report in [txt, blood] {
+            has(
+                report,
+                &[
+                    "H-deficient (Bombay subtype not determined)",
+                    "Bombay subtype not determined: the non-secretor reading rests on FUT2 null calls that are not firm",
+                ],
+            );
+            assert!(!report.contains("Oh (Bombay)"), "{report}");
+        }
+    });
+}
+
 #[test]
 fn corrupt_vcf_leaves_clinvar_readable_in_both_reports() {
     let d = Sample::new("report-corrupt-vcf", "S");
