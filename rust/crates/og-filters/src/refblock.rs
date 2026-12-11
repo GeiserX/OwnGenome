@@ -11,8 +11,10 @@
 //! record at that position, when every base of the REF span lies in
 //! confident reference blocks (ALT only `<*>`, `<X>`, `<NON_REF>` or `.`;
 //! GT all 0; FILTER PASS or `.`; GQ `--min-gq` or more; read depth
-//! [`MIN_DP`] or more, MIN_DP for a block, else DP) and no other gVCF
-//! record touches the span. GT is the block's at the first base, GQ the
+//! [`MIN_DP`] or more, MIN_DP for a block, else DP), or in one-site 0/0
+//! calls that cover their own base only (FILTER PASS, `.` or `RefCall`
+//! whatever the ALT, as a DeepVariant RefCall writes it; the same GQ and
+//! depth), and no other gVCF record touches the span. GT is the block's at the first base, GQ the
 //! lowest over the span. A summary goes to stderr; exit 2 on unreadable
 //! input.
 //!
@@ -197,25 +199,30 @@ pub enum Block {
     NotConfident,
 }
 
-/// A confident reference block: ALT only block alleles, GT all 0, FILTER
-/// PASS or `.`, GQ `min_gq` or more, read depth `depth` [`MIN_DP`] or more.
+/// A confident reference record: GT all 0, GQ `min_gq` or more, read depth
+/// `depth` [`MIN_DP`] or more, and either a block (ALT only block alleles,
+/// FILTER PASS or `.`) or a `single_site` call, judged as the one-base path
+/// judges it: FILTER PASS, `.` or `RefCall`, whatever its ALT (a DeepVariant
+/// RefCall names the candidate it rejected, as in `A,<*>`). A single-site
+/// call covers its own base only.
 pub fn block(
     alt: &str,
     filter: &str,
     gt: &str,
     gq: Option<i128>,
     depth: Option<i128>,
+    single_site: bool,
     min_gq: i128,
 ) -> Block {
-    let alts_ok = alt.split(',').all(|a| BLOCK_ALTS.contains(&a));
+    let shape_ok = if single_site {
+        matches!(filter, "." | "PASS" | "RefCall")
+    } else {
+        alt.split(',').all(|a| BLOCK_ALTS.contains(&a)) && matches!(filter, "." | "PASS")
+    };
     let gt_ok = gt.split(['/', '|']).all(|a| a == "0");
     let deep = depth.is_some_and(|d| d >= MIN_DP);
     match gq {
-        Some(gq)
-            if alts_ok && gt_ok && deep && (filter == "." || filter == "PASS") && gq >= min_gq =>
-        {
-            Block::Confident { gq }
-        }
+        Some(gq) if shape_ok && gt_ok && deep && gq >= min_gq => Block::Confident { gq },
         _ => Block::NotConfident,
     }
 }
@@ -496,7 +503,7 @@ fn scan_calls(
             fmt.get("DP").copied(),
             end == pos,
         );
-        let kind = block(c[4], c[6], gt, gq, depth, min_gq);
+        let kind = block(c[4], c[6], gt, gq, depth, end == pos, min_gq);
         for j in hits {
             let t = &ts[j];
             let span = usize::try_from(t.end - t.start + 1).unwrap_or(0);
@@ -857,43 +864,66 @@ mod tests {
     #[test]
     fn red_first_a_block_at_the_floor_counts() {
         assert_eq!(
-            block("<*>", "PASS", "0/0", Some(20), Some(30), 20),
+            block("<*>", "PASS", "0/0", Some(20), Some(30), false, 20),
             Block::Confident { gq: 20 }
         );
         assert_eq!(
-            block("<*>", "PASS", "0/0", Some(19), Some(30), 20),
+            block("<*>", "PASS", "0/0", Some(19), Some(30), false, 20),
             Block::NotConfident
         );
         assert_eq!(
-            block("<NON_REF>,.", ".", "0", Some(30), Some(30), 20),
+            block("<NON_REF>,.", ".", "0", Some(30), Some(30), false, 20),
             Block::Confident { gq: 30 }
         );
         assert_eq!(
-            block("<*>", "PASS", "./.", Some(30), Some(30), 20),
+            block("<*>", "PASS", "./.", Some(30), Some(30), false, 20),
             Block::NotConfident
         );
         assert_eq!(
-            block("<*>", "LowGQ", "0/0", Some(30), Some(30), 20),
+            block("<*>", "LowGQ", "0/0", Some(30), Some(30), false, 20),
             Block::NotConfident
         );
         assert_eq!(
-            block("T,<*>", "PASS", "0/0", Some(30), Some(30), 20),
+            block("T,<*>", "PASS", "0/0", Some(30), Some(30), false, 20),
             Block::NotConfident
         );
         assert_eq!(
-            block("<*>", "PASS", "0|0", None, Some(30), 20),
+            block("<*>", "PASS", "0|0", None, Some(30), false, 20),
             Block::NotConfident
         );
         // The depth floor: MIN_DP (else DP) of 10 or more.
         assert_eq!(
-            block("<*>", "PASS", "0/0", Some(50), Some(10), 20),
+            block("<*>", "PASS", "0/0", Some(50), Some(10), false, 20),
             Block::Confident { gq: 50 }
         );
         for depth in [Some(9), Some(0), None] {
             assert_eq!(
-                block("<*>", "PASS", "0/0", Some(50), depth, 20),
+                block("<*>", "PASS", "0/0", Some(50), depth, false, 20),
                 Block::NotConfident,
                 "depth {depth:?}"
+            );
+        }
+        // A single-site call is judged as the one-base path judges it:
+        // a DeepVariant RefCall, which names the candidate it rejected,
+        // counts; a failed FILTER, a low GQ or depth, or GT 0/1 do not.
+        assert_eq!(
+            block("A,<*>", "RefCall", "0/0", Some(30), Some(25), true, 20),
+            Block::Confident { gq: 30 }
+        );
+        assert_eq!(
+            block("A,<*>", "RefCall", "0/0", Some(30), Some(25), false, 20),
+            Block::NotConfident
+        );
+        for (filter, gt, gq, depth) in [
+            ("LowQual", "0/0", 30, 25),
+            ("RefCall", "0/0", 19, 25),
+            ("RefCall", "0/0", 30, 9),
+            ("RefCall", "0/1", 30, 25),
+        ] {
+            assert_eq!(
+                block("A,<*>", filter, gt, Some(gq), Some(depth), true, 20),
+                Block::NotConfident,
+                "{filter} {gt} GQ {gq} depth {depth}"
             );
         }
         // MIN_DP first; DP only for a single-site call without a MIN_DP.

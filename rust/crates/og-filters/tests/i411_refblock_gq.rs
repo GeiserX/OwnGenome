@@ -352,23 +352,58 @@ fn a_single_site_refcall_without_min_dp_takes_its_dp() {
         let r = fill(&line.replace("\tG\t.\t", "\tG\tA,<*>\t"), &line, MIN_GQ);
         assert_eq!(at_rs4244285(&r.out).is_some(), kept, "RefCall {sample}");
     }
-    let stream: String = (94_942_200..=94_942_210)
-        .map(|p| format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n"))
-        .collect();
+    // The same RefCall record, as DeepVariant writes it (FILTER RefCall, ALT
+    // the rejected candidate and <*>), under a multi-base PharmCAT position:
+    // the fill path takes it as the one-base path does, by its own DP.
+    let stream_with = |refcall: &str| -> String {
+        (94_942_200..=94_942_210)
+            .map(|p| {
+                if p == 94_942_205 {
+                    format!("{refcall}\n")
+                } else {
+                    format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n")
+                }
+            })
+            .collect()
+    };
     for (dp, filled) in [(25, true), (6, false)] {
+        let refcall =
+            format!("chr10\t94942205\t.\tC\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP:MIN_DP\t0/0:50:{dp}:.");
         let records = format!(
             "chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942204\tGT:GQ:MIN_DP\t0/0:50:30\n\
-             chr10\t94942205\t.\tC\t<*>\t0\t.\t.\tGT:GQ:DP:MIN_DP\t0/0:50:{dp}:.\n\
+             {refcall}\n\
              chr10\t94942206\t.\tT\t<*>\t0\t.\tEND=94942210\tGT:GQ:MIN_DP\t0/0:50:30\n"
         );
-        let r = fill(&records, &stream, MIN_GQ);
+        let r = fill(
+            &records,
+            &stream_with(&refcall.replace("\tA,<*>\t", "\t.\t")),
+            MIN_GQ,
+        );
         assert_eq!(
             r.outcome.filled == vec!["CYP2C9 chr10:94942205".to_owned()],
             filled,
-            "one-site DP {dp}: {:?}",
+            "one-site RefCall DP {dp}: {:?}",
             r.outcome.filled
         );
     }
+    // Its evidence stays on its own base: with no record over the next base,
+    // the position is not filled, however deep the RefCall.
+    let refcall = "chr10\t94942205\t.\tC\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP:MIN_DP\t0/0:50:40:.";
+    let records = format!(
+        "chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942204\tGT:GQ:MIN_DP\t0/0:50:30\n\
+         {refcall}\n\
+         chr10\t94942207\t.\tT\t<*>\t0\t.\tEND=94942210\tGT:GQ:MIN_DP\t0/0:50:30\n"
+    );
+    let r = fill(
+        &records,
+        &stream_with(&refcall.replace("\tA,<*>\t", "\t.\t")),
+        MIN_GQ,
+    );
+    assert!(
+        r.outcome.filled.is_empty(),
+        "a RefCall filled a base it does not cover: {:?}",
+        r.outcome.filled
+    );
 }
 
 #[test]
