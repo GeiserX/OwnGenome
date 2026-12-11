@@ -92,11 +92,16 @@ old_run_matches() {
 $(input_stamp "$BAM")" ]
 }
 old_run_finished() { old_run_matches && [ -f "$VARIANTS" ] && [ -f "${VARIANTS}.tbi" ]; }
-old_run_configured() { old_run_matches && [ -f "${OUTPUT_DIR}/runWorkflow.py" ]; }
+# A run with its VCF is finished: resuming it would keep that VCF whatever the
+# inputs are now.
+old_run_configured() { old_run_matches && [ -f "${OUTPUT_DIR}/runWorkflow.py" ] && [ ! -f "$VARIANTS" ]; }
 strelka_run
 cache_out vcf "$VARIANTS"
 cache_out vcf_index "${VARIANTS}.tbi"
 if cache_current old_run_finished; then
+  # The receipts carry the run from here, so the record from before them
+  # cannot vouch for the workspace once an input changes.
+  rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
   echo "Strelka2 already done for ${SAMPLE}: ${VARIANTS}"
   echo "To run it again, delete ${OUTPUT_DIR}/ first."
   exit 0

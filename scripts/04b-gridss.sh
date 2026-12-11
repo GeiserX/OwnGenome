@@ -159,12 +159,12 @@ GRIDSS_ARGS=(
   --workingdir "/genome/${SAMPLE}/sv_gridss/work"
 )
 
-if [ -n "${BLACKLIST}" ] && [ -f "${BLACKLIST}" ]; then
+if [ -n "${BLACKLIST}" ] && [ -s "${BLACKLIST}" ]; then
   GRIDSS_ARGS+=(-b /genome/reference/ENCFF356LFX.bed)
 fi
 # The run as GRIDSS starts it, with the blacklist it has now (it may have just
 # been downloaded): the seal records the inputs this check saw.
-gridss_run "$([ -z "$BLACKLIST" ] || [ ! -f "$BLACKLIST" ] || echo "$BLACKLIST")"
+gridss_run "$([ -z "$BLACKLIST" ] || [ ! -s "$BLACKLIST" ] || echo "$BLACKLIST")"
 cache_start
 
 GRIDSS_ARGS+=("/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam")

@@ -151,7 +151,7 @@ motif_run() {
 # og reads the BAM itself and writes a relative path from OUTPUT_DIR.
 RFC1_FLAG=$(awk -F'\t' '!/^#/ && $8 ~ /(^|;)REPID=RFC1(;|$)/ && $8 ~ /(^|;)STR_STATUS=[^;]*(pre|full)_mutation/ {print "yes"; exit}' "$OUT_VCF")
 if [ -z "$RFC1_FLAG" ]; then
-  rm -f "$MOTIF_TSV"
+  rm -f "$MOTIF_TSV" "${MOTIF_TSV}.ogkey"
 elif motif_run "$MOTIF_TSV" && cache_hit; then
   echo "RFC1 motif count already exists: ${MOTIF_TSV}"
   echo "Delete to re-run: rm ${MOTIF_TSV}"
@@ -170,7 +170,7 @@ fi
 # catalog that names motifs, and kept, as RFC1's is, while its inputs are the
 # same; a run that writes no table leaves none and runs again next time.
 if [ "${#CAT_ARGS[@]}" -eq 0 ]; then
-  rm -f "$OTHER_TSV"
+  rm -f "$OTHER_TSV" "${OTHER_TSV}.ogkey"
 elif motif_run "$OTHER_TSV" && ! cache_hit; then
   rm -f "${OTHER_TSV}.part"
   run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
@@ -181,7 +181,7 @@ elif motif_run "$OTHER_TSV" && ! cache_hit; then
     cache_seal
     echo "Motif count of the other flagged motif loci: ${OTHER_TSV}"
   else
-    rm -f "$OTHER_TSV"
+    rm -f "$OTHER_TSV" "${OTHER_TSV}.ogkey"
   fi
 fi
 
