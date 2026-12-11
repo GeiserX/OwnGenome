@@ -328,6 +328,53 @@ const TRUNCATING: [&str; 4] = [
     "splice_acceptor_variant",
 ];
 
+/// How far outside a TTN high-PSI run (its exons, padded 2 bases for the
+/// canonical splice sites) a ClinVar P/LP variant can still change an
+/// exon's splicing: the splice region and the intronic bases to about +/-20
+/// where pathogenic non-canonical splice variants are found.
+const SPLICE_WINDOW: i128 = 20;
+
+/// VEP's terms for a variant near a splice site that is not a canonical
+/// donor or acceptor base: the record's own evidence that it may change an
+/// exon's splicing.
+const SPLICE_REGION: [&str; 4] = [
+    "splice_region_variant",
+    "splice_donor_5th_base_variant",
+    "splice_donor_region_variant",
+    "splice_polypyrimidine_tract_variant",
+];
+
+/// VEP's terms for a change to a coding exon's sequence that is not a
+/// truncating one: a record with one of these lies in an exon, so it is not
+/// an intronic variant whose distance to the exon VEP may not have tagged.
+const CODING: [&str; 9] = [
+    "missense_variant",
+    "synonymous_variant",
+    "inframe_insertion",
+    "inframe_deletion",
+    "protein_altering_variant",
+    "start_lost",
+    "stop_lost",
+    "stop_retained_variant",
+    "coding_sequence_variant",
+];
+
+/// The coding terms of a consequence (terms joined by `,` or `&`).
+fn coding(consequence: &str) -> Vec<&str> {
+    consequence
+        .split([',', '&'])
+        .filter(|t| CODING.contains(t))
+        .collect()
+}
+
+/// The splice-region terms of a consequence (terms joined by `,` or `&`).
+fn splice_region(consequence: &str) -> Vec<&str> {
+    consequence
+        .split([',', '&'])
+        .filter(|t| SPLICE_REGION.contains(t))
+        .collect()
+}
+
 /// Whether a ranked consequence (terms joined by `,`) truncates.
 fn truncating(consequence: &str) -> bool {
     consequence.split(',').any(|c| TRUNCATING.contains(&c))
@@ -347,9 +394,10 @@ pub(super) fn same_allele(a: &Key, b: &Key) -> bool {
 /// (`limit`). `Err` excludes it, and `Ok(Some)` gives a condition still
 /// needed for an ACMG finding. `high` says the candidate
 /// is a HIGH-impact record; `consequence` is its ranked HIGH consequence
-/// (for a ClinVar hit, that of its record in the clinical VCF, `None` when
-/// that VCF has no HIGH-impact record of it); `clinical` is `None` when no
-/// clinical VCF was read, else whether it holds a record of the variant.
+/// (for a ClinVar hit, that of its record in the clinical VCF, with that
+/// record's splice-region and coding terms after it, `None` when the record
+/// has none); `clinical` is `None` when no clinical VCF was read, else
+/// whether it holds a record of the variant.
 fn gate(
     gene: &str,
     rule: &Rule,
@@ -370,9 +418,10 @@ fn gate(
         Limit::None => Ok(None),
         Limit::TruncatingIn { regions, name } => {
             let rule = format!(
-                "SF v3.2 footnote f: {gene} is reported only for a nonsense, frameshift or \
-                 canonical splice variant in an exon with high PSI, and OwnGenome counts one \
-                 only in {name}"
+                "SF v3.2 footnote f reports {gene} for nonsense and frameshift variants and for \
+                 variants known to change the splicing of an exon with high PSI. OwnGenome \
+                 counts on its own only a nonsense, frameshift or canonical splice variant in \
+                 {name}"
             );
             // The bases the record's REF spans, POS to POS + len(REF) - 1: a
             // deletion that starts before a region and deletes into it (its
@@ -381,25 +430,89 @@ fn gate(
             let inside = regions
                 .iter()
                 .any(|(c, start, end)| same_chrom(&key.0, c) && *start <= last && key.1 <= *end);
-            if !inside {
-                Err(format!("{rule}: this variant lies outside them"))
-            } else if trunc {
+            // A run's ends are the outer edges of its first and last exons,
+            // so a variant just outside one is near a high-PSI exon.
+            let near = regions.iter().any(|(c, start, end)| {
+                same_chrom(&key.0, c)
+                    && start - SPLICE_WINDOW <= last
+                    && key.1 <= end + SPLICE_WINDOW
+            });
+            let place = if inside {
+                ""
+            } else {
+                " This variant lies just outside them, near the edge of a high-PSI exon."
+            };
+            let check = "check that it truncates TTN, as a nonsense or frameshift variant or \
+                         through the splicing of a high-PSI exon";
+            if inside && trunc {
                 Ok(None)
             } else if high {
-                Err(format!("{rule}: this call does not truncate the protein"))
+                Err(if inside {
+                    format!("{rule}: this call does not truncate the protein")
+                } else {
+                    format!("{rule}: this variant lies outside them")
+                })
+            } else if !near {
+                Err(format!("{rule}: this variant lies outside them"))
             } else {
+                // A ClinVar hit in or next to a run: what its record shows.
                 match clinical {
-                    Some(true) => Err(format!(
-                        "{rule}: its record in the clinical VCF does not truncate the protein"
-                    )),
-                    Some(false) => Ok(Some(format!(
-                        "{rule}. The clinical VCF holds no record of this variant, so its \
-                         consequence is not known here: check that it truncates the protein."
-                    ))),
                     None => Ok(Some(format!(
-                        "{rule}. With no clinical VCF its consequence is not known here: check \
-                         that it truncates the protein."
+                        "{rule}.{place} With no clinical VCF its consequence is not known \
+                         here: {check}."
                     ))),
+                    Some(false) => Ok(Some(format!(
+                        "{rule}.{place} The clinical VCF holds no record of this variant, so its \
+                         consequence is not known here: {check}."
+                    ))),
+                    Some(true) => {
+                        let terms = consequence.unwrap_or("");
+                        let splice = splice_region(terms);
+                        let exonic = coding(terms);
+                        if trunc {
+                            // Only outside a run: its record truncates, but
+                            // not inside the exons the rule names.
+                            Ok(Some(format!(
+                                "{rule}.{place} Its record in the clinical VCF is {terms}: {check}."
+                            )))
+                        } else if !splice.is_empty() {
+                            Ok(Some(format!(
+                                "{rule}.{place} Its record in the clinical VCF is {}, not nonsense, \
+                                 frameshift or a canonical splice site, but a P/LP variant there \
+                                 may change the splicing of a high-PSI exon: {check}.",
+                                splice.join(", ")
+                            )))
+                        } else if !exonic.is_empty() {
+                            // A coding change in an exon, with no splice
+                            // term: VEP tags the exon's last bases as a
+                            // splice region, so this one lies farther in.
+                            Err(format!(
+                                "{rule}: {} its record in the clinical VCF is {}, a coding change \
+                                 with no splice-region term",
+                                if inside {
+                                    "this variant lies in them, and"
+                                } else {
+                                    "this variant lies outside them, and"
+                                },
+                                exonic.join(", ")
+                            ))
+                        } else {
+                            // No coding and no splice term: an intronic
+                            // variant, say. VEP's splice terms stop short of
+                            // every base where a non-canonical variant can
+                            // change splicing, and the runs hold no exon
+                            // edges, so whether it lies near one is not
+                            // known: held, not set apart.
+                            Ok(Some(format!(
+                                "{rule}.{place} Its record in the clinical VCF shows no coding or \
+                                 splice-region consequence (an intronic variant, say). VEP tags \
+                                 a splice region only close to an exon (to 17 bases before an \
+                                 acceptor), but a P/LP variant up to about 21 bases before an \
+                                 exon can change its splicing, so whether this one changes the \
+                                 splicing of a high-PSI exon is not known here: {check}."
+                            )))
+                        }
+                    }
                 }
             }
         }
@@ -426,6 +539,10 @@ pub struct ClinicalVcf {
     /// truncate is told apart from one it does not hold at all. Step 23's
     /// clinical VCF has a few hundred records.
     pub held: HashSet<Key>,
+    /// The splice-region terms (`SPLICE_REGION`) of every record that has
+    /// any, by gene (`CSQ` SYMBOL): a ClinVar hit's own evidence that it may
+    /// change an exon's splicing.
+    pub splice: HashMap<Key, Vec<(String, String)>>,
 }
 
 impl ClinicalVcf {
@@ -450,12 +567,54 @@ impl ClinicalVcf {
         })
         .map_err(|e| e.unreadable(path))?;
         let held = std::mem::take(&mut scan.held);
+        let splice = std::mem::take(&mut scan.splice);
         Ok(ClinicalVcf {
             records,
             high: scan.finish(),
             held,
+            splice,
         })
     }
+}
+
+/// The `(SYMBOL, terms)` of each gene of a record line whose `CSQ` entries
+/// have splice-region ([`SPLICE_REGION`]) or coding ([`CODING`]) terms,
+/// whatever their impact: the record's own evidence of where it lies.
+fn splice_terms(fm: &[String], line: &str) -> Vec<(String, String)> {
+    let col = |name: &str| fm.iter().position(|c| c == name);
+    let (Some(cons), Some(sym)) = (col("Consequence"), col("SYMBOL")) else {
+        return Vec::new();
+    };
+    let info = line.split('\t').nth(7).unwrap_or("");
+    let Some(csq) = info.split(';').find_map(|kv| kv.strip_prefix("CSQ=")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for entry in csq.split(',') {
+        let v: Vec<&str> = entry.split('|').collect();
+        let consequence = v.get(cons).copied().unwrap_or("");
+        let gene = v.get(sym).copied().unwrap_or("");
+        if gene.is_empty() {
+            continue;
+        }
+        let mut terms = splice_region(consequence);
+        terms.extend(coding(consequence));
+        if terms.is_empty() {
+            continue;
+        }
+        match out.iter_mut().find(|(g, _)| g == gene) {
+            Some((_, have)) => {
+                for t in terms {
+                    if !have.split(',').any(|h| h == t) {
+                        have.push(',');
+                        have.push_str(t);
+                    }
+                }
+            }
+            None => out.push((gene.to_owned(), terms.join(","))),
+        }
+    }
+    out
 }
 
 /// `csq_high_impact_genes`, fed one line at a time. The floors come from
@@ -470,6 +629,7 @@ struct HighScan {
     out: IndexMap<Key, HighRecord>,
     err: Option<String>,
     held: HashSet<Key>,
+    splice: HashMap<Key, Vec<(String, String)>>,
 }
 
 impl HighScan {
@@ -490,8 +650,13 @@ impl HighScan {
                 f.get(3),
                 f.get(4),
             ) {
-                self.held
-                    .insert(((*c).to_owned(), p, (*r).to_owned(), (*a).to_owned()));
+                let key = ((*c).to_owned(), p, (*r).to_owned(), (*a).to_owned());
+                if let Some(terms) = self.fmt.as_ref().map(|fm| splice_terms(fm, line))
+                    && !terms.is_empty()
+                {
+                    self.splice.insert(key.clone(), terms);
+                }
+                self.held.insert(key);
             }
         }
         if self.err.is_some() {
@@ -1193,10 +1358,21 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 _ => None,
             }
         } else {
-            clinical_high
+            // The record's HIGH consequence, then its splice-region and
+            // coding terms:
+            // its evidence of a change to an exon's splicing.
+            let high_csq = clinical_high
                 .and_then(|h| h.get(k))
                 .and_then(|r| r.genes.get(&x.gene))
-                .cloned()
+                .cloned();
+            let splice = clinical_vcf
+                .and_then(|c| c.splice.get(k))
+                .and_then(|v| v.iter().find(|(g, _)| *g == x.gene))
+                .map(|(_, t)| t.clone());
+            match (high_csq, splice) {
+                (Some(h), Some(s)) => Some(format!("{h},{s}")),
+                (h, s) => h.or(s),
+            }
         };
         let held = if is_high {
             Some(true)
@@ -1530,6 +1706,7 @@ mod tests {
                 records: 1,
                 high: Ok(IndexMap::from([(key.clone(), record)])),
                 held: HashSet::from([key.clone()]),
+                splice: HashMap::new(),
             })
         });
         let mut context = Context::production(assets);
@@ -2130,30 +2307,141 @@ mod tests {
             )
             .is_err()
         );
-        // A ClinVar hit: its record in the clinical VCF decides; a record
-        // that does not truncate sets it apart, and a missing record leaves
-        // a condition to check before the allele can meet the rule.
-        let e = gate("TTN", &ttn, &k("chr2", 150), false, None, Some(true)).unwrap_err();
-        assert!(e.contains("does not truncate"), "{e}");
+        // A ClinVar hit: a truncating record in the clinical VCF meets the
+        // rule. SF v3.2 footnote f also reports a variant known to change
+        // the splicing of a high-PSI exon, so a P/LP hit whose record has a
+        // splice-region term is held for review, not set apart; a record
+        // with neither (a missense one, say) is set apart; a missing record
+        // or no clinical VCF leaves a condition to check.
+        let hit = |pos, consequence: Option<&str>, clinical| {
+            gate("TTN", &ttn, &k("chr2", pos), false, consequence, clinical)
+        };
+        let review = |r: Result<Option<String>, String>, words: &[&str]| match r {
+            Ok(Some(c)) => words.iter().all(|w| c.contains(w)),
+            _ => false,
+        };
+        assert!(review(
+            hit(150, Some("splice_region_variant"), Some(true)),
+            &["splice_region_variant", "splicing of a high-PSI exon"]
+        ));
+        assert!(review(
+            hit(
+                150,
+                Some("start_lost,splice_donor_5th_base_variant"),
+                Some(true)
+            ),
+            &["splice_donor_5th_base_variant"]
+        ));
+        // A coding change with no splice term lies away from the exon's
+        // edge: set apart, by what its record shows.
+        let e = hit(150, Some("missense_variant"), Some(true)).unwrap_err();
+        assert!(
+            e.contains("missense_variant, a coding change with no splice-region term"),
+            "{e}"
+        );
+        assert!(!e.contains("does not truncate"), "{e}");
+        // An intronic-only record at a junction inside a run, past the reach
+        // of VEP's splice tags (acceptor -19, say): the runs hold no exon
+        // edges, so it is held for review as not known, never set apart.
+        for terms in [None, Some("intron_variant")] {
+            let held = hit(150, terms, Some(true));
+            assert!(
+                review(
+                    held.clone(),
+                    &[
+                        "no coding or splice-region consequence",
+                        "21 bases",
+                        "not known here"
+                    ]
+                ),
+                "{terms:?}: {held:?}"
+            );
+        }
         assert_eq!(
+            hit(150, Some("stop_gained,splice_region_variant"), Some(true)),
+            Ok(None)
+        );
+        assert!(review(
+            hit(150, None, Some(false)),
+            &["holds no record", "not known"]
+        ));
+        assert!(review(
+            hit(150, None, None),
+            &["no clinical VCF", "not known"]
+        ));
+        // The rule's text keeps ACMG's words apart from OwnGenome's own
+        // counting rule.
+        assert!(
+            e.contains("known to change the splicing of an exon with high PSI"),
+            "{e}"
+        );
+        assert!(e.contains("OwnGenome counts on its own only"), "{e}");
+        // Just outside a run (a donor +5 of its edge exon, say): held for
+        // review with what its record shows, splice evidence, no record, no
+        // clinical VCF or a truncating record; set apart with none of these.
+        for pos in [205, 215, 285, 295] {
+            assert!(
+                review(
+                    hit(pos, Some("splice_donor_region_variant"), Some(true)),
+                    &["just outside them", "splice_donor_region_variant"]
+                ),
+                "{pos}"
+            );
+            assert!(
+                review(
+                    hit(pos, None, Some(false)),
+                    &["just outside them", "holds no record"]
+                ),
+                "{pos}"
+            );
+            assert!(
+                review(
+                    hit(pos, None, None),
+                    &["just outside them", "no clinical VCF"]
+                ),
+                "{pos}"
+            );
+            assert!(
+                review(
+                    hit(pos, Some("stop_gained"), Some(true)),
+                    &[
+                        "just outside them",
+                        "Its record in the clinical VCF is stop_gained"
+                    ]
+                ),
+                "{pos}"
+            );
+            let e = hit(pos, Some("synonymous_variant"), Some(true)).unwrap_err();
+            assert!(
+                e.contains("outside them") && e.contains("no splice-region"),
+                "{pos}: {e}"
+            );
+            assert!(
+                review(
+                    hit(pos, None, Some(true)),
+                    &[
+                        "just outside them",
+                        "no coding or splice-region consequence"
+                    ]
+                ),
+                "{pos}"
+            );
+        }
+        // Farther out, even a ClinVar hit with splice evidence is apart, and
+        // so is any HIGH-impact call that does not truncate.
+        assert!(hit(250, Some("splice_region_variant"), Some(true)).is_err());
+        assert!(hit(250, None, Some(false)).is_err());
+        assert!(
             gate(
                 "TTN",
                 &ttn,
-                &k("chr2", 150),
-                false,
-                Some("stop_gained,splice_region_variant"),
+                &k("chr2", 215),
+                true,
+                Some("splice_region_variant"),
                 Some(true)
-            ),
-            Ok(None)
+            )
+            .is_err()
         );
-        assert!(
-            matches!(gate("TTN", &ttn, &k("chr2", 150), false, None, Some(false)), Ok(Some(c)) if c.contains("holds no record") && c.contains("not known"))
-        );
-        assert!(
-            matches!(gate("TTN", &ttn, &k("chr2", 150), false, None, None), Ok(Some(c)) if c.contains("no clinical VCF") && c.contains("not known"))
-        );
-        // Outside the regions even a ClinVar hit with no record is apart.
-        assert!(gate("TTN", &ttn, &k("chr2", 250), false, None, Some(false)).is_err());
         let lmna = rule(Lof::Yes, Limit::MissenseNeedsCaseEvidence);
         assert!(
             matches!(gate("LMNA", &lmna, &k("chr1", 1), false, None, Some(false)), Ok(Some(c)) if c.contains("footnote e"))

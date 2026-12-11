@@ -280,13 +280,52 @@ fn ttn_counts_a_truncating_variant_in_its_exons_with_high_psi_only() {
         assert_eq!((rep, apart), if counts { (1, 0) } else { (0, 1) }, "{pos}");
     }
 
-    // A ClinVar hit counts when its record in the clinical VCF truncates,
-    // and is set apart when that record is a missense one.
+    // A ClinVar hit counts when its record in the clinical VCF truncates.
+    // A missense record, with no splice-region term, is set apart: it lies in
+    // an exon, away from the exon's edge that VEP tags as a splice region.
     let missense = record(TTN_A, "missense_variant", "MODERATE", "TTN", "0.0001", OK);
     let v = tier(vec![hit(TTN_A, "TTN")], Some(&[missense]));
     assert!(of(&v, "clinvar_hits", "TTN").is_empty(), "{v:?}");
-    let r = s(of(&v, "not_reported", "TTN")[0], "reason").to_owned();
-    assert!(r.contains("does not truncate"), "{r}");
+    let apart = of(&v, "not_reported", "TTN");
+    let r = s(apart[0], "reason").to_owned();
+    assert!(
+        r.contains("missense_variant, a coding change with no splice-region term"),
+        "{r}"
+    );
+    assert!(!apart[0].contains_key("rule_condition"), "{v:?}");
+    // An intronic record at a junction inside the run, past the reach of
+    // VEP's splice tags (acceptor -19, say): no coding and no splice term.
+    // Whether it changes a high-PSI exon's splicing is not known, so the
+    // P/LP hit is held for review, not set apart.
+    let intronic = record(TTN_A, "intron_variant", "MODIFIER", "TTN", "0.0001", OK);
+    let v = tier(vec![hit(TTN_A, "TTN")], Some(&[intronic]));
+    assert!(of(&v, "clinvar_hits", "TTN").is_empty(), "{v:?}");
+    let held = of(&v, "not_reported", "TTN");
+    assert_eq!(held.len(), 1, "{v:?}");
+    let r = s(held[0], "rule_condition").to_owned();
+    assert!(
+        r.contains("no coding or splice-region consequence") && r.contains("not known here"),
+        "{r}"
+    );
+    // A record whose consequence has a splice-region term (a missense one at
+    // the last base of an exon, say) may change the splicing of a high-PSI
+    // exon (SF v3.2 footnote f): the P/LP hit is held for review.
+    let edge = record(
+        TTN_A,
+        "missense_variant&splice_region_variant",
+        "MODERATE",
+        "TTN",
+        "0.0001",
+        OK,
+    );
+    let v = tier(vec![hit(TTN_A, "TTN")], Some(&[edge]));
+    assert!(of(&v, "clinvar_hits", "TTN").is_empty(), "{v:?}");
+    let held = of(&v, "not_reported", "TTN");
+    let r = s(held[0], "rule_condition").to_owned();
+    assert!(
+        r.contains("splice_region_variant") && r.contains("splicing of a high-PSI exon"),
+        "{r}"
+    );
     let v = tier(vec![hit(TTN_A, "TTN")], Some(&[stop(TTN_A, "TTN")]));
     let rep = of(&v, "clinvar_hits", "TTN");
     assert_eq!(rep.len(), 1, "{v:?}");
