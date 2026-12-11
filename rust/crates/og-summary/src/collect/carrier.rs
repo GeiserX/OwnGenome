@@ -246,6 +246,10 @@ impl Carrier {
         let (mut carriers, mut both, mut set_aside, mut uncertain) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (raw, (_, mut row)) in items.into_iter().zip(rows) {
+            // The carrier list keeps a 1/1 of unresolved copy number unknown.
+            if row.genotype == Genotype::HomAsCalled {
+                row.genotype = Genotype::Unknown;
+            }
             if !raw.aside
                 && row.genotype == Genotype::Het
                 && context.verified_one_copy_x_het(&raw.key)
@@ -276,7 +280,7 @@ impl Carrier {
                 match row.genotype {
                     Genotype::Hom | Genotype::Hemi => both.push(item),
                     Genotype::Het => carriers.push(item),
-                    Genotype::Unknown | Genotype::Reference => {}
+                    Genotype::Unknown | Genotype::Reference | Genotype::HomAsCalled => {}
                 }
             }
         }

@@ -112,7 +112,14 @@ pub(super) enum Genotype {
     Het,
     Hom,
     Hemi,
+    /// A 1/1 call a single-allele rule counts while the evidence that
+    /// would tell two copies from one copy beside a deletion is missing.
+    HomAsCalled,
 }
+
+/// How a counted 1/1 call with unresolved copy number is saved and shown:
+/// the caller's genotype, labelled, never "hom".
+pub const HOM_AS_CALLED: &str = "1/1 as called (one or two copies)";
 
 impl Genotype {
     pub(super) fn word(self) -> &'static str {
@@ -121,6 +128,7 @@ impl Genotype {
             Self::Het => "het",
             Self::Hom => "hom",
             Self::Hemi => "hemi",
+            Self::HomAsCalled => HOM_AS_CALLED,
         }
     }
 }
@@ -759,6 +767,10 @@ impl CombinedAlleles {
     }
 }
 
+/// The note on a 1/1 call a single-allele rule counts without the evidence
+/// that would tell two copies from one.
+pub(super) const SINGLE_HOM_NOTE: &str = "Both copies were called with this allele, but the evidence here cannot tell that from one copy with the allele and the other deleted; either way the allele is present";
+
 /// The sole inference rule. Copy-number and structural records only veto
 /// a witness. Only read-backed links establish phase between calls.
 pub(super) fn evaluate(
@@ -1080,6 +1092,13 @@ pub(super) fn evaluate(
                         .then_some(Decision::Unclear)
                 })
             };
+            // One allele is all a single-allele rule needs. A supported 1/1
+            // keeps its genotype when missing evidence leaves 1/1 against
+            // one copy over a deletion open: either way the allele is there.
+            let single_hom = rule == Rule::Single
+                && known[i] == Some(2)
+                && eligible[i]
+                && matches!(decision, Some(Decision::Unclear));
             let genotype = if reference {
                 Genotype::Reference
             } else if conflicts[i] || disputed[i] {
@@ -1088,6 +1107,8 @@ pub(super) fn evaluate(
                 Genotype::Hemi
             } else if known[i] == Some(1) {
                 Genotype::Het
+            } else if single_hom {
+                Genotype::HomAsCalled
             } else if matches!(decision, Some(Decision::Definitive(Witness::Hom(_)))) {
                 Genotype::Hom
             } else {
@@ -1107,8 +1128,13 @@ pub(super) fn evaluate(
                     && !c.predicted
                     && !c.excluded
                 {
-                    ctx.evidence
-                        .notes(&keys[i], known[i] == Some(1) && has_independent_pair)
+                    let mut notes = ctx
+                        .evidence
+                        .notes(&keys[i], known[i] == Some(1) && has_independent_pair);
+                    if single_hom {
+                        notes.push(SINGLE_HOM_NOTE.to_owned());
+                    }
+                    notes
                 } else {
                     Vec::new()
                 };
@@ -1458,6 +1484,70 @@ mod tests {
                 !evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous, &combined).rows[0].report
             );
         }
+    }
+
+    #[test]
+    fn a_supported_homozygous_call_counts_under_a_single_allele_rule_without_full_evidence() {
+        // LDLR is reported on one P/LP allele. Missing copy-number evidence
+        // leaves 1/1 against one copy over a deletion open, but either way
+        // the allele is there.
+        let key = ("19".to_owned(), 11_100_000, "C".to_owned(), "T".to_owned());
+        let disease = Disease::default();
+        let combined = CombinedAlleles::default();
+        let call = Call {
+            key: &key,
+            gt: "1/1",
+            quality: Quality {
+                gq: Some(60),
+                dp: Some(35),
+                ad: Some("0,35"),
+                ..Quality::default()
+            },
+            disease: &disease,
+            excluded: false,
+            predicted: false,
+            specific: false,
+        };
+        let mut ctx = Context {
+            source: SourceSites::Verified(BTreeMap::from([(key.clone(), 2)])),
+            evidence: Evidence {
+                tracked: true,
+                ..Evidence::default()
+            },
+            ..Context::default()
+        };
+        ctx.evidence.gap(
+            Scope::All,
+            "AnnotSV",
+            "annotsv/S.tsv",
+            "expected output is missing",
+        );
+        let calls = [call];
+        let row = &evaluate("LDLR", &calls, &[], &ctx, Rule::Single, &combined).rows[0];
+        assert!(row.report);
+        // Counted with the caller's genotype labelled, never as "hom".
+        assert!(row.genotype == Genotype::HomAsCalled);
+        assert_eq!(row.genotype.word(), HOM_AS_CALLED);
+        assert_eq!(row.decision, Some(Decision::Unclear));
+        assert!(
+            row.evidence_notes.iter().any(|n| n == SINGLE_HOM_NOTE),
+            "{:?}",
+            row.evidence_notes
+        );
+        // A recessive gene still needs the evidence for two copies.
+        let row = &evaluate("MUTYH", &calls, &[], &ctx, Rule::Recessive, &combined).rows[0];
+        assert_eq!(row.genotype.word(), "unknown");
+        // With complete evidence the call is a definitive homozygote.
+        ctx.evidence = Evidence {
+            tracked: true,
+            ..Evidence::default()
+        };
+        let row = &evaluate("LDLR", &calls, &[], &ctx, Rule::Single, &combined).rows[0];
+        assert_eq!(
+            row.decision,
+            Some(Decision::Definitive(Witness::Hom(label(&key))))
+        );
+        assert!(row.evidence_notes.is_empty());
     }
 
     #[test]
