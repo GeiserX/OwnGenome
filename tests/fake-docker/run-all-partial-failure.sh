@@ -159,31 +159,34 @@ t_txt=$(sed -n 's/^  Generated: //p' "$TXT" | head -1)
 t_html=$(grep -o 'Generated: [^<&]*' "$HTML" | head -1 | sed 's/^Generated: //; s/ *$//')
 [ -n "$t_txt" ] && [ "$t_txt" = "$t_html" ] || miss "the text report says generated '${t_txt}', the HTML report '${t_html}'"
 # The reverse: a change after summary.json was written makes it collect
-# again. Each check first makes summary.json the newest file, as step 24
-# leaves it (the run's history/ copy came after it), and waits a second, so
-# only the change it makes is newer.
-fresh() { touch "${S}/summary.json" && /bin/sleep 1; }
+# again. Each check first has step 24 collect the summary and record its key
+# (logs/summary.key), as run-all.sh leaves it, so only the change it makes
+# differs. The key is by content: tests/fake-docker/report-key.sh has the
+# cases where only times change, or only bytes.
+fresh() {
+  "${SCRIPTS}/24-html-report.sh" sample1 > "${CASE_WORK}/fresh.out" 2>&1 || fail "step 24 failed: $(tail -5 "${CASE_WORK}/fresh.out")"
+}
 rendered_from() { grep -q '^Rendering from summary.json' "${CASE_WORK}/$1.out" 2> /dev/null; }
 fresh
 run_expect 0 current "${SCRIPTS}/generate-report.sh" sample1
 rendered_from current || miss "generate-report.sh collected again, but nothing changed after summary.json was written"
-# A step output newer than summary.json.
+# A step output whose bytes changed.
 roh=$(find "$S" -name 'sample1_roh.txt' -type f | head -1)
-[ -n "$roh" ] || fail "no ROH output to touch"
+[ -n "$roh" ] || fail "no ROH output to change"
+cp -p "$roh" "${CASE_WORK}/roh.saved"
 fresh
-touch "$roh"
+printf '\n' >> "$roh"
 run_expect 0 recollect "${SCRIPTS}/generate-report.sh" sample1
+cp -p "${CASE_WORK}/roh.saved" "$roh"   # back as it was, for the cases below
 ! rendered_from recollect || miss "generate-report.sh rendered from summary.json, but a step output changed after it was written"
-touch -d '30 days ago' "$roh"   # back to its age, for the cases below
-# A file removed: its folder is newer than summary.json.
+# A file removed.
 extra="${roh%/*}/sample1_extra.txt"
 : > "$extra"
 fresh
 rm -f "$extra"
 run_expect 0 recollect-removed "${SCRIPTS}/generate-report.sh" sample1
 ! rendered_from recollect-removed || miss "generate-report.sh rendered from summary.json, but a file was removed after it was written"
-# A section's whole folder removed: only the sample folder itself is newer,
-# so the section's missing source must tell.
+# A section's whole folder removed: the section's missing source tells.
 src=$(sed -n 's|^   "source": "\([^"/]*\)/.*|\1|p' "${S}/summary.json" | head -1)
 [ -n "$src" ] && [ -d "${S}/${src}" ] || fail "summary.json names no section folder: $(grep -m3 '"source"' "${S}/summary.json")"
 fresh
@@ -198,8 +201,8 @@ mv "${S}/logs/run_status.tsv" "${CASE_WORK}/run_status.away"
 run_expect 0 recollect-status "${SCRIPTS}/generate-report.sh" sample1
 mv "${CASE_WORK}/run_status.away" "${S}/logs/run_status.tsv"
 ! rendered_from recollect-status || miss "generate-report.sh rendered from summary.json, but logs/run_status.tsv was removed after it was written"
-# A file removed from assets/ (a table the collect reads, as far as the check
-# can tell): assets/ is newer than summary.json.
+# A file removed from assets/ (a table the collect reads, as far as the key
+# can tell).
 extra="${REPO_ROOT}/assets/.fake-docker-extra"
 : > "$extra"
 fresh

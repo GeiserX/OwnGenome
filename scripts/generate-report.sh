@@ -38,18 +38,16 @@ if [ ! -f "${SAMPLE_DIR}/run_manifest.tsv" ]; then
   GENOME_DIR="$GENOME_DIR" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" generate-report.sh
 fi
 
-# summary_current: 0 when SAMPLE_DIR/summary.json is newer than everything a
-# collect reads: every file of the sample folder except what is written from
-# the summary or beside it (the reports, the search index, the charts, the
-# delta, the logs other than run_status.tsv, and nextflow/, the Nextflow launch
-# folder with work/), and bin/ (og and the tables it reads there) and assets/. Anything newer, or a
-# summary that is not there, means collect again. A subfolder newer than the
-# summary (other than logs/) had a file added or removed since, and so did
-# bin/, bin/.og/ or assets/ when it is newer. A section's source that is gone
-# (its file or its whole folder removed), or the run status the summary read,
-# means the same: collect again.
+# summary_current: 0 when SAMPLE_DIR/summary.json is the one logs/summary.key
+# records (by its digest) and report_key, the content of everything a collect
+# reads (the sample folder but for what is written from the summary, bin/ and
+# assets/), is still the key it was collected from. A file whose bytes changed,
+# one added or removed, a summary without a key, or one replaced since, means
+# collect again; a time alone does not. A section's source that is gone (its
+# file or its whole folder removed), or the run status the summary read, means
+# the same, and says so.
 summary_current() {
-  local s="${SAMPLE_DIR}/summary.json" newer src
+  local s="${SAMPLE_DIR}/summary.json" k="${SAMPLE_DIR}/logs/summary.key" src want sum
   [ -s "$s" ] && [ ! -L "$s" ] || return 1
   [ -z "$run_id" ] || grep -Fqx -e " \"run_id\": \"$run_id\"" -e " \"run_id\": \"$run_id\"," "$s" || return 1
   if grep -q '^  "status_file": true' "$s"; then
@@ -58,25 +56,18 @@ summary_current() {
   # Each section's "source", at the sections' depth of og's one-space indent.
   while IFS= read -r src; do
     case $src in *\\*) return 1 ;; esac
-    [ -e "${SAMPLE_DIR}/${src}" ] || return 1
+    if [ ! -e "${SAMPLE_DIR}/${src}" ]; then
+      echo "summary.json reads ${src}, which is gone: collecting the summary again"
+      return 1
+    fi
   done < <(sed -n 's/^   "source": "\([^"]*\)",\{0,1\}$/\1/p' "$s")
-  newer=$(cd "$SAMPLE_DIR" && find . \( -path ./nextflow -o -path ./facts -o -path ./summary.json \) -prune \
-    -o -type d ! -path . ! -path ./logs -newer summary.json -print -quit \
-    -o ! -type d -newer summary.json \
-    ! \( -path './logs/*' ! -path ./logs/run_status.tsv \) \
-    ! -name "${SAMPLE}_report.html" ! -name "${SAMPLE}_report.txt" ! -name "${SAMPLE}_search_index.json" \
-    ! -name "${SAMPLE}_charts.json" ! -name "${SAMPLE}_delta.txt" ! -name "${SAMPLE}_delta.html" \
-    ! -name "${SAMPLE}_delta.json" -print -quit) || return 1
-  [ -z "$newer" ] || return 1
-  newer=$(find "${PGP_ROOT}/bin" "${PGP_ROOT}/bin/.og" "${PGP_ROOT}/assets" -maxdepth 0 -newer "$s" -print -quit 2> /dev/null) \
-    || return 1
-  [ -z "$newer" ] || return 1
-  newer=$(find "${PGP_ROOT}/bin" "${PGP_ROOT}/bin/.og" "${PGP_ROOT}/assets" -maxdepth 1 ! -type d -newer "$s" -print -quit 2> /dev/null) \
-    || return 1
-  [ -z "$newer" ]
+  [ -f "$k" ] && IFS=$'\t' read -r want sum < "$k" || return 1
+  [ "$(GENOME_DIR=$GENOME_DIR "$(og_bin)" cache digest "$s" | cut -f1)" = "$sum" ] || return 1
+  [ "$(report_key "$SAMPLE_DIR" "$SAMPLE")" = "$want" ]
 }
 
 reuse=false
+key=
 if summary_current; then reuse=true; fi
 destination="/genome/$SAMPLE"
 stage=
@@ -91,6 +82,10 @@ if $reuse; then
   echo "Rendering from summary.json: step 24 wrote it and nothing it reads has changed since"
   from=(--summary "/genome/${SAMPLE}/summary.json")
 else
+  # The key of what the collect reads, before it reads anything; recorded
+  # beside the summary once it is in place, if nothing changed meanwhile.
+  rm -f "${SAMPLE_DIR}/logs/summary.key"
+  key=$(report_key "$SAMPLE_DIR" "$SAMPLE") || key=
   # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
   from=(--assets /pgp-assets --json "$destination/summary.json")
   [ -z "$run_id" ] || from+=(--run-id "$run_id")
@@ -119,6 +114,7 @@ if [ ! -f "$REPORT" ]; then
   echo "ERROR: the report was not written: ${REPORT}" >&2
   exit 1
 fi
+$reuse || report_key_record "$SAMPLE_DIR" "$SAMPLE" "$key"
 cat "$REPORT"
 echo ""
 echo "Report saved to: ${REPORT}"
