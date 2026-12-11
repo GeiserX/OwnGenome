@@ -6,7 +6,7 @@ name: Docs
 # so the source is "GitHub Actions" and there is no gh-pages branch. Until
 # then the deploy job fails, which is the test that the switch happened.
 #
-# Every pull request into main runs the strict site build and link checks. Every
+# Every pull request into main runs the strict site build and the link checks. Every
 # main push has a strict check too. Only pushes that change build inputs
 # rebuild and deploy the site.
 #
