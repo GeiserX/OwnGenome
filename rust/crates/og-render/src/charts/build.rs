@@ -459,6 +459,12 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
     let mut marks = Vec::new();
     let mut not_drawn = Tally::default();
     let at = "sections.roh.data.autosomal_over_5mb[]";
+    // An array run whose homozygous-reference probes mostly did not reach
+    // bcftools roh: each run drawn may be longer than shown.
+    let sparse = match get(roh, "array_probes", "sections.roh.data")? {
+        Some(a) => get(a, "inadequate", "sections.roh.data.array_probes")?.is_some_and(truthy),
+        None => false,
+    };
     let mut short = 0;
     for (i, r) in list(roh, "autosomal_over_5mb", "sections.roh.data")?
         .iter()
@@ -508,6 +514,9 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
         m.anchor = Some("roh".into());
         m.kind = Some(MarkKind::Roh);
         m.detail = format!("{mb_text} MB run of homozygosity at {reg}");
+        if sparse {
+            m.detail += "; most of the array's homozygous-reference probes were not used, so the run may be longer";
+        }
         marks.push(m);
     }
     if short > 0 {

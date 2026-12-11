@@ -776,6 +776,92 @@ fn roh_scope_sparse_all_autosomes_keep_the_whole_genome_band() {
     assert_eq!(at(&r, &["scope", "partial"]), &Value::Bool(false));
 }
 
+/// An array run of step 11: its `# Array probes with no ALT` line, ST
+/// rows on all 22 autosomes and `runs`.
+fn roh_array_summary(array_line: &str, runs: &str) -> Value {
+    let d = Dir::new("roh-array-probes");
+    let mut body = format!("# Array probes with no ALT: {array_line}\n");
+    for c in 1..=22 {
+        body.push_str(&format!("ST\tS\tchr{c}\t40000000\t0\t60\n"));
+    }
+    body.push_str(runs);
+    d.put("S/roh/S_roh.txt", body);
+    let v = summary(&d, None);
+    assert_eq!(
+        text(at(&v, &["sections", "roh", "state"])),
+        "ok",
+        "{:?}",
+        at(&v, &["sections", "roh"])
+    );
+    at(&v, &["sections", "roh", "data"]).clone()
+}
+
+#[test]
+fn roh_an_array_without_its_homref_probes_gets_no_band_or_upd_flag() {
+    let one = "RG\tS\tchr2\t10000001\t18000000\t8000000\n";
+    // No panel: every no-ALT probe was left out. Sites on all 22 autosomes
+    // would otherwise give a genome-wide band.
+    let none = roh_array_summary(
+        "300000, left out (no allele-frequency panel to give them an ALT)",
+        one,
+    );
+    assert_eq!(at(&none, &["relationship"]), &Value::Null);
+    assert_eq!(at(&none, &["scope", "partial"]), &Value::Bool(true));
+    assert!(text(at(&none, &["scope", "note"])).contains("no relationship band or UPD flag"));
+    assert_eq!(
+        at(&none, &["array_probes", "inadequate"]),
+        &Value::Bool(true)
+    );
+    assert_eq!(
+        at(&none, &["array_probes", "left_out"]),
+        &Value::Int(300_000)
+    );
+    assert!(text(at(&none, &["array_probes", "note"])).contains("no allele-frequency panel"));
+    // The panel filled most of them: the band stands.
+    let most = roh_array_summary(
+        "300000, typed 0/0: 299000, given the panel's REF,ALT and used: 250000, left out: 50000",
+        one,
+    );
+    assert_eq!(
+        at(&most, &["relationship"]),
+        &Value::Str("no sign of related parents".into())
+    );
+    assert_eq!(
+        at(&most, &["array_probes", "inadequate"]),
+        &Value::Bool(false)
+    );
+    assert_eq!(at(&most, &["array_probes", "used"]), &Value::Int(250_000));
+    // More than half left out: no band.
+    let few = roh_array_summary(
+        "300000, typed 0/0: 299000, given the panel's REF,ALT and used: 100000, left out: 200000",
+        one,
+    );
+    assert_eq!(at(&few, &["relationship"]), &Value::Null);
+    assert!(text(at(&few, &["array_probes", "note"])).contains("200000 of this array's 300000"));
+    // A run on one chromosome that would raise the UPD flag: none either.
+    let upd = "RG\tS\tchr2\t10000001\t40000000\t30000000\n";
+    assert_ne!(
+        at(
+            &roh_array_summary(
+                "300000, typed 0/0: 1, given the panel's REF,ALT and used: 300000, left out: 0",
+                upd
+            ),
+            &["upd_flag"]
+        ),
+        &Value::Null
+    );
+    assert_eq!(
+        at(
+            &roh_array_summary(
+                "300000, left out (no allele-frequency panel to give them an ALT)",
+                upd
+            ),
+            &["upd_flag"]
+        ),
+        &Value::Null
+    );
+}
+
 #[test]
 fn roh_scope_a_segment_only_file_never_establishes_scope() {
     let r = roh_scope_summary(&[], "RG\tS\tchr20\t1000001\t22000000\t21000000\n");

@@ -124,6 +124,12 @@ OG_PRS_REFERENCE_ALLELES
     fi
     echo "Markers used by bcftools roh: \$(grep -c '^ST' ${meta.id}_roh.txt || true)"
     if [ -n "\${ARRAY_LINE}" ]; then echo "\${ARRAY_LINE#\\# }"; fi
+    # The summary withholds the relationship band and the UPD flag when no
+    # panel filled the no-ALT probes or more than half were left out, as
+    # the bash step says.
+    if [ -n "\${ARRAY_LINE}" ] && [ "\${N_NOALT}" -gt 0 ] && { [ -z "\${N_FILLED:-}" ] || [ \$((2 * (N_NOALT - N_FILLED))) -gt "\${N_NOALT}" ]; }; then
+        echo "NOTE: most of this array's probes with no ALT were not used: no relationship band or UPD flag, and F_ROH is a lower bound."
+    fi
 
     # Summary: autosomal segments with 5 Mb or more outside GRCh38's
     # centromere and heterochromatin bands (MASKED_BANDS in og's step 11

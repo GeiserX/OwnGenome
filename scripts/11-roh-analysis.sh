@@ -188,3 +188,9 @@ else
     echo "      run step 11 again to use them."
   fi
 fi
+# The summary withholds the relationship band and the UPD flag when no panel
+# filled the no-ALT probes or more than half were left out (og-summary's
+# ArrayProbes::inadequate, the same rule).
+if [ -n "$ARRAY_LINE" ] && [ "$N_NOALT" -gt 0 ] && { [ -z "${N_FILLED:-}" ] || [ $((2 * (N_NOALT - N_FILLED))) -gt "$N_NOALT" ]; }; then
+  echo "NOTE: most of this array's probes with no ALT were not used: no relationship band or UPD flag, and F_ROH is a lower bound."
+fi

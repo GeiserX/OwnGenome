@@ -56,10 +56,18 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
         .len(),
         None => 0,
     };
+    let array = d.get("array_probes")?.filter(|v| truthy(v));
+    let sparse = match array {
+        Some(a) => get(a, "inadequate", &format!("{PATH}.array_probes"))?.is_some_and(truthy),
+        None => false,
+    };
     let f_roh = d.get("f_roh")?.filter(|v| num(Some(v)).is_some());
     if let Some(f) = f_roh {
         let band = match d.get("relationship")?.filter(|v| truthy(v)) {
             Some(b) => py(b)?,
+            None if sparse => {
+                "no band (most of the array's homozygous-reference probes were not used)".to_owned()
+            }
             None if scope_partial => "no band (partial or unverified chromosome scope)".to_owned(),
             None => "no band (one chromosome holds most of the runs)".to_owned(),
         };
@@ -76,6 +84,11 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
     }
     if let Some(sc) = scope
         && let Some(note) = get(sc, "note", &format!("{PATH}.scope"))?.filter(|v| truthy(v))
+    {
+        out.push(Item::Text(py(note)?));
+    }
+    if let Some(a) = array
+        && let Some(note) = get(a, "note", &format!("{PATH}.array_probes"))?.filter(|v| truthy(v))
     {
         out.push(Item::Text(py(note)?));
     }

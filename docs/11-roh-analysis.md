@@ -38,7 +38,7 @@ docker run --rm \
     | bcftools roh --AF-file /genome/${PANEL} -o /data/${SAMPLE}_roh.txt -"
 ```
 
-Without the panel the script runs `bcftools roh --AF-dflt 0.4` instead. For chip data (no `FORMAT/PL`), the script adds `-G30`. An array VCF from `chip-to-vcf.sh` writes each probe typed homozygous reference with no ALT allele, which `bcftools roh` skips. With the panel, `scripts/lib/roh-array-fill.sh` first gives each such probe the panel's REF,ALT where the panel has that SNP with the same REF, so these probes are used; without the panel they are left out (at a flat 0.4 they would make runs that are not there), and the step says how many.
+Without the panel the script runs `bcftools roh --AF-dflt 0.4` instead. For chip data (no `FORMAT/PL`), the script adds `-G30`. An array VCF from `chip-to-vcf.sh` writes each probe typed homozygous reference with no ALT allele, which `bcftools roh` skips. With the panel, `scripts/lib/roh-array-fill.sh` first gives each such probe the panel's REF,ALT where the panel has that SNP with the same REF, so these probes are used; without the panel they are left out (at a flat 0.4 they would make runs that are not there), and the step says how many. These probes are most of the homozygous calls inside a run, so when they did not reach `bcftools roh` (no panel, or more than half of them left out) runs are missed or cut short: the summary, both reports and the live page then give no relationship band and no UPD flag, call F_ROH a lower bound, and say how many probes were left out (`array_probes` in `summary.json`), and the genome chart says each run drawn may be longer.
 
 ## Allele frequencies
 

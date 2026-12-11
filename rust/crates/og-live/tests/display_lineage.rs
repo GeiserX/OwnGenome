@@ -187,3 +187,33 @@ fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
     assert!(!mito.contains(r#""Flags""#), "{mito}");
     assert!(mito.contains(r#"["m.11778G>A", "42.0%"]"#), "{mito}");
 }
+
+#[test]
+fn live_roh_card_on_a_sparse_array_says_why_there_is_no_band() {
+    let roh = card_json(
+        r#""roh": {"state": "ok", "source": "vcf/TEST_roh.txt", "data": {
+            "segments": 4, "total_mb": 12.5, "largest_mb": 8.0,
+            "autosomal_over_5mb": [{"region": "chr2:10000001-18000000", "mb": 8.0}],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 8.0, "f_roh": 0.003, "relationship": null, "upd_flag": null,
+            "scope": {
+                "source": "sites",
+                "autosomes": ["chr1", "chr2", "chr3", "chr4", "chr5", "chr6", "chr7", "chr8", "chr9", "chr10", "chr11",
+                    "chr12", "chr13", "chr14", "chr15", "chr16", "chr17", "chr18", "chr19", "chr20", "chr21", "chr22"],
+                "unmasked_bp": 2658001522,
+                "partial": true,
+                "note": "Array probes with no ALT mostly left out: no relationship band or UPD flag. Runs can be missed or cut short, so F_ROH is a lower bound."
+            },
+            "array_probes": {"no_alt": 300000, "used": 0, "left_out": 300000, "panel": false, "inadequate": true,
+                "note": "This array's 300000 probes with no ALT allele (mostly typed homozygous reference) were left out: there was no allele-frequency panel to give them an ALT. Runs made mostly of them are missed or cut short."}
+        }}"#,
+        "roh",
+    );
+    assert!(
+        roh.contains("most of the array")
+            && roh.contains("homozygous-reference probes were not used"),
+        "{roh}"
+    );
+    assert!(roh.contains("300000 probes with no ALT allele"), "{roh}");
+    assert!(!roh.contains("no sign of related parents"), "{roh}");
+}

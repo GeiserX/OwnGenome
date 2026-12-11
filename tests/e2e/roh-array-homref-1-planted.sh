@@ -63,6 +63,7 @@ check "the table counts the no-ALT probes, the filled and the left out" \
   has "^# Array probes with no ALT: 1370, typed 0/0: 1370, given the panel's REF,ALT and used: 1368, left out: 2$" "$(array_line)"
 check "the table's first line still names the AF used" has '^# AF used: global ' "$(head -n 1 "$ROH")"
 check "the step logs the markers used" has 'Markers used by bcftools roh: 2000' "$LOG"
+check "with the panel filling the no-ALT probes: the band is not withheld" lacks 'no relationship band or UPD flag' "$LOG"
 check_eq "the filled input is removed after the run" "$(find "${G}/${S}/vcf" -name "${S}_roh_input.vcf*" | wc -l | tr -d ' ')" 0
 check "the summary lists the run" has '^chr22' "$(tail -n +4 "${G}/${S}/vcf/${S}_roh_summary.txt")"
 
@@ -87,6 +88,7 @@ check_eq "no panel: per-site lines at the 632 probes with an ALT" "$(sites)" 632
 check "no panel: the table says the no-ALT probes were left out" \
   has '^# Array probes with no ALT: 1370, left out \(no allele-frequency panel' "$(array_line)"
 check "no panel: the step says a run can be missed and how to fix it" has 'were not used, so a run made' "$LOG"
+check "no panel: the step says the reports give no relationship band" has 'no relationship band or UPD flag, and F_ROH is a lower bound' "$LOG"
 mv "${G}/roh_af.off" "${G}/roh_af"
 
 finish

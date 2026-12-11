@@ -338,3 +338,48 @@ fn y_tree_null_breadth_and_conflict_columns_invent_nothing() {
         assert!(!out.contains("None"), "{out}");
     }
 }
+
+/// Step 11 on an array whose homozygous-reference probes did not reach
+/// bcftools roh (no panel): the summary as og-summary writes it.
+const ROH_ARRAY_SPARSE: &str = r#""roh": {"state": "ok", "source": "vcf/TEST_roh.txt", "data": {
+            "segments": 4, "total_mb": 12.5, "largest_mb": 8.0,
+            "autosomal_over_5mb": [{"region": "chr2:10000001-18000000", "mb": 8.0}],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 8.0, "f_roh": 0.003, "relationship": null, "upd_flag": null,
+            "scope": {
+                "source": "sites",
+                "autosomes": ["chr1", "chr2", "chr3", "chr4", "chr5", "chr6", "chr7", "chr8", "chr9", "chr10", "chr11",
+                    "chr12", "chr13", "chr14", "chr15", "chr16", "chr17", "chr18", "chr19", "chr20", "chr21", "chr22"],
+                "unmasked_bp": 2658001522,
+                "partial": true,
+                "note": "Array probes with no ALT mostly left out: no relationship band or UPD flag. Runs can be missed or cut short, so F_ROH is a lower bound."
+            },
+            "array_probes": {"no_alt": 300000, "used": 0, "left_out": 300000, "panel": false, "inadequate": true,
+                "note": "This array's 300000 probes with no ALT allele (mostly typed homozygous reference) were left out: there was no allele-frequency panel to give them an ALT. Runs made mostly of them are missed or cut short."}
+        }}"#;
+
+#[test]
+fn roh_on_a_sparse_array_says_why_there_is_no_band_in_both_reports_and_the_chart() {
+    let s = summary(ROH_ARRAY_SPARSE);
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(
+            out.contains(
+                "no band (most of the array&#x27;s homozygous-reference probes were not used)"
+            ) || out.contains(
+                "no band (most of the array's homozygous-reference probes were not used)"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("300000 probes with no ALT allele"), "{out}");
+        assert!(out.contains("F_ROH is a lower bound"), "{out}");
+        assert!(!out.contains("no sign of related parents"), "{out}");
+        assert!(
+            !out.contains("one chromosome holds most of the runs"),
+            "{out}"
+        );
+    }
+    // The genome chart's run says it may be longer.
+    assert!(page.contains("so the run may be longer"), "{page}");
+}

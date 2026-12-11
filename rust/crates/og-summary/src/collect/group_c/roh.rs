@@ -157,6 +157,55 @@ fn r1(x: f64, n: i32) -> Value {
     super::util::round(x, n)
 }
 
+/// Step 11's `# Array probes with no ALT` line of an array run: the probes
+/// with no ALT allele (mostly typed homozygous reference), how many got the
+/// panel's REF,ALT and were used, and whether there was a panel at all.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArrayProbes {
+    pub no_alt: i128,
+    pub used: i128,
+    pub panel: bool,
+}
+
+impl ArrayProbes {
+    /// The line after `# Array probes with no ALT:`, as the bash step and
+    /// the Nextflow module write it; `None` when it does not read.
+    pub fn parse(rest: &str) -> Option<ArrayProbes> {
+        let (n, tail) = rest.trim().split_once(',')?;
+        let no_alt = crate::int(n.trim()).ok()?;
+        let tail = tail.trim();
+        if tail.starts_with("left out (no allele-frequency panel") {
+            return Some(ArrayProbes {
+                no_alt,
+                used: 0,
+                panel: false,
+            });
+        }
+        let (_homref, tail) = tail.strip_prefix("typed 0/0:")?.split_once(',')?;
+        let (used, _) = tail
+            .trim()
+            .strip_prefix("given the panel's REF,ALT and used:")?
+            .split_once(',')?;
+        Some(ArrayProbes {
+            no_alt,
+            used: crate::int(used.trim()).ok()?,
+            panel: true,
+        })
+    }
+
+    pub fn left_out(&self) -> i128 {
+        (self.no_alt - self.used).max(0)
+    }
+
+    /// Too few of the array's probes reached bcftools roh to read its runs
+    /// genome-wide: no panel (every no-ALT probe left out), or more than
+    /// half of the no-ALT probes left out. Those probes are most of the
+    /// homozygous calls inside a run, so runs are missed or cut short.
+    pub fn inadequate(&self) -> bool {
+        self.no_alt > 0 && (!self.panel || 2 * self.left_out() > self.no_alt)
+    }
+}
+
 /// Step 11's bcftools roh output: runs on chrX and chrY counted apart, runs
 /// on any contig other than chr1 to chr22 left out, and the part of a run
 /// in a masked band not counted.
@@ -177,6 +226,7 @@ pub fn section(c: &Ctx<'_>) -> Out {
     let (mut assessed, mut observed) = ([false; 22], [false; 22]);
     let mut reader = crate::text_lines(&p.path).map_err(|e| super::util::os_note(&e))?;
     let mut af_used = None;
+    let mut array = None;
     let mut line = String::new();
     loop {
         line.clear();
@@ -193,6 +243,14 @@ pub fn section(c: &Ctx<'_>) -> Out {
                 && !af.is_empty()
             {
                 af_used = Some(s(af));
+            }
+            if let Some(rest) = header.strip_prefix(" Array probes with no ALT:") {
+                array = Some(ArrayProbes::parse(rest).ok_or_else(|| {
+                    format!(
+                        "{} has an unreadable array-probe line",
+                        crate::basename(&p.path)
+                    )
+                })?);
             }
             continue;
         }
@@ -259,7 +317,11 @@ pub fn section(c: &Ctx<'_>) -> Out {
     // chromosome scope, never evidence for a genome-wide interpretation.
     let covered: [bool; 22] = std::array::from_fn(|i| assessed[i] || observed[i]);
     let denominator = covered_unmasked_bp(&covered);
+    // An array whose homozygous-reference probes mostly did not reach the
+    // model: its runs are cut short, so neither the band nor the UPD flag.
+    let sparse = array.is_some_and(|a| a.inadequate());
     let complete = has_sites
+        && !sparse
         && assessed.iter().all(|yes| *yes)
         && denominator >= autosome_unmasked_bp()
         && observed
@@ -312,11 +374,45 @@ pub fn section(c: &Ctx<'_>) -> Out {
             .set("partial", Value::Bool(!complete))
             .set("note", s(if complete {
                 "Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality."
+            } else if sparse {
+                "Array probes with no ALT mostly left out: no relationship band or UPD flag. Runs can be missed or cut short, so F_ROH is a lower bound."
             } else {
                 "Partial or unverified chromosome scope: no relationship band or UPD flag. F_ROH uses only the listed chromosomes, not callable bases."
             })).val());
     if let Some(af) = af_used {
         data.put("af_used", af);
+    }
+    if let Some(a) = array {
+        let note = if !a.panel {
+            format!(
+                "This array's {} probes with no ALT allele (mostly typed homozygous reference) were left out: there was no allele-frequency panel to give them an ALT. Runs made mostly of them are missed or cut short.",
+                a.no_alt
+            )
+        } else if a.inadequate() {
+            format!(
+                "{} of this array's {} probes with no ALT allele (mostly typed homozygous reference) were left out, more than half: runs made mostly of them are missed or cut short.",
+                a.left_out(),
+                a.no_alt
+            )
+        } else {
+            format!(
+                "{} of this array's {} probes with no ALT allele were given the panel's REF,ALT and used; {} were left out.",
+                a.used,
+                a.no_alt,
+                a.left_out()
+            )
+        };
+        data.put(
+            "array_probes",
+            Obj::new()
+                .set("no_alt", Value::Int(a.no_alt))
+                .set("used", Value::Int(a.used))
+                .set("left_out", Value::Int(a.left_out()))
+                .set("panel", Value::Bool(a.panel))
+                .set("inadequate", Value::Bool(a.inadequate()))
+                .set("note", s(&note))
+                .val(),
+        );
     }
     Ok(Some((p, data.val())))
 }
