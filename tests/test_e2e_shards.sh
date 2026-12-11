@@ -161,6 +161,26 @@ n=$(E2E_SECONDS="$tie" chain count 6)
 got=$(E2E_SECONDS="$tie" chain plan "$n" | cut -f1 | sort -u | paste -sd' ' -)
 if [ "$n" = 3 ] && [ "$got" = "1 2 3" ]; then ok "plan gives each of the shards count asks for at least one case"
 else bad "count 6 gave ${n} and plan ${n} filled shards '${got}'"; fi
+# Cases of 0 seconds fill a shard too, so a level with as many units as
+# shards can still leave one empty: units go to the least loaded shard, and
+# the three 0-second singletons all land in the same one. Two groups (a
+# 4000-second root, two 1000-second sinks each) split at a 900-second floor,
+# x6 (6000) does not; count 6 says five shards, and the unsplit level (six
+# units, the same 6000-second span) filled only four.
+mkdir -p "${WORK}/zero-cases"
+for c in 01-base r1 s1a s1b r2 s2a s2b x6 z1 z2 z3; do : > "${WORK}/zero-cases/${c}.sh"; done
+printf '%s\n' "01-base${TAB}base${TAB}10${TAB}-" \
+  "r1${TAB}shard${TAB}4000${TAB}-" "s1a${TAB}shard${TAB}1000${TAB}r1" "s1b${TAB}shard${TAB}1000${TAB}r1" \
+  "r2${TAB}shard${TAB}4000${TAB}-" "s2a${TAB}shard${TAB}1000${TAB}r2" "s2b${TAB}shard${TAB}1000${TAB}r2" \
+  "x6${TAB}shard${TAB}6000${TAB}-" "z1${TAB}shard${TAB}0${TAB}-" "z2${TAB}shard${TAB}0${TAB}-" "z3${TAB}shard${TAB}0${TAB}-" \
+  > "${WORK}/zero-times.tsv"
+zero() { E2E_CASE_DIR="${WORK}/zero-cases" E2E_TIMES="${WORK}/zero-times.tsv" "$S" "$@"; }
+n=$(zero count 6)
+zero plan "$n" > "${WORK}/zero-plan.tsv"
+got=$(cut -f1 "${WORK}/zero-plan.tsv" | sort -un | paste -sd' ' -); out=
+if [ "$n" = 5 ] && [ "$got" = "1 2 3 4 5" ] && out=$(sane "${WORK}/zero-plan.tsv") && [ -z "$out" ]; then
+  ok "cases of 0 seconds fill a shard: plan gives each of the five shards count asks for a case"
+else bad "count 6 gave ${n} and plan ${n} filled shards '${got}' ${out:-}"; fi
 printf '%s\n' k1 k2 ka kb > "${WORK}/chain-select.txt"
 want="1${TAB}k1 1${TAB}k2 1${TAB}ka 2${TAB}k1${TAB}feed 2${TAB}k2${TAB}feed 2${TAB}kb"
 if [ "$(E2E_SELECT="${WORK}/chain-select.txt" E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)" = "$want" ]; then
