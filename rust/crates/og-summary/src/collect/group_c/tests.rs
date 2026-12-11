@@ -298,9 +298,8 @@ fn an_atxn1_allele_of_36_to_38_repeats_says_the_cat_pattern_decides() {
     let d = Dir::new("atxn1-36-38");
     d.put(
         "S/expansion_hunter/S_eh_stranger.vcf",
-        // The invented counts sit on their own source line, away from REPCN (personal-data scan).
-        "chr6\t16327633\t.\tA\t<STR30>,<STR37>\t.\tPASS\tREPID=ATXN1;STR_STATUS=normal,pre_mutation;STR_NORMAL_MAX=35;STR_PATHOLOGIC_MIN=39\tGT:REPCN:REPCI:SO:ADSP\t\
-         1/2:30/37:30-30/37-37:SPANNING/SPANNING:9/7\n",
+        // Synthetic repeat counts; listed in ALLOW in scripts/ci/check-personal-data.sh.
+        "chr6\t16327633\t.\tA\t<STR30>,<STR37>\t.\tPASS\tREPID=ATXN1;STR_STATUS=normal,pre_mutation;STR_NORMAL_MAX=35;STR_PATHOLOGIC_MIN=39\tGT:REPCN:REPCI:SO:ADSP\t1/2:30/37:30-30/37-37:SPANNING/SPANNING:9/7\n",
     );
     let v = summary(&d, None);
     let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
