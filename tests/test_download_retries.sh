@@ -120,7 +120,16 @@ shopt -s nullglob
 mapfile -t files < <(printf '%s\n' tests/smoke/*.sh tests/smoke/commands.tsv scripts/ci/*.sh scripts/ci/lib/*.sh \
   .github/workflows/e2e.yml .github/workflows/guard.yml .github/workflows/container-test.yml; find tests/fixtures -name '*.sh' | sort)
 if [ "${#files[@]}" -lt 50 ]; then bad "only ${#files[@]} files to scan; the path list is wrong"; fi
-found=$(scan "${files[@]}")
+# scripts/ci/build-fixture.sh runs only when the fixture is rebuilt, and a change to it needs a new
+# tests/fixtures/VERSION, so a new fixture release. Its read of md5checksums.txt gets the retry with
+# the next VERSION bump (docs/testing.md); until then that one call is exempt, nothing else there.
+# shellcheck disable=SC2016  # the call's text, never expanded
+bf_md5='scripts/ci/build-fixture.sh:[0-9]*: curl without a retry: curl -fsSL "${REF_BASE}/md5checksums.txt"'
+all=$(scan "${files[@]}")
+if ! grep -q "^${bf_md5}" <<< "$all"; then
+  bad "the build-fixture.sh md5checksums.txt exemption matches nothing: the call retries now, drop the exemption"
+fi
+found=$(grep -v "^${bf_md5}" <<< "$all" || true)
 if [ -z "$found" ]; then
   ok "${#files[@]} files: every outside curl, wget, gh release download and git clone retries"
 else
