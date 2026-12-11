@@ -505,11 +505,19 @@ mod tests {
         assert!(name.contains("PSI over 90%"), "{name}");
         assert_eq!(r["LMNA"].limit, Limit::MissenseNeedsCaseEvidence);
         // PMS2 exons 11 to 15 (MANE Select ENST00000265849, minus strand)
-        // and exon 11's canonical splice acceptor: the PMS2CL span.
+        // with exon 11's canonical splice acceptor, and exon 9
+        // (chr7:5991973-5992057) with both its canonical splice sites: the
+        // exons PMS2CL copies.
         let Limit::ParalogConfirm { regions, name } = &r["PMS2"].limit else {
             panic!("{:?}", r["PMS2"].limit)
         };
-        assert_eq!(regions, &[("chr7".to_owned(), 5_970_924, 5_987_622)]);
+        assert_eq!(
+            regions,
+            &[
+                ("chr7".to_owned(), 5_970_924, 5_987_622),
+                ("chr7".to_owned(), 5_991_971, 5_992_059),
+            ]
+        );
         assert!(name.contains("PMS2CL"), "{name}");
         let limited = r.values().filter(|x| x.limit != Limit::None).count();
         assert_eq!(limited, 3);

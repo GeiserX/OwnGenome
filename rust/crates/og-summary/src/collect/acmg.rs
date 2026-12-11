@@ -1607,8 +1607,8 @@ mod tests {
         reported[0].clone()
     }
 
-    /// A PMS2 P/LP hit in exons 11 to 15, which PMS2CL copies, waits for a
-    /// PMS2-specific test; one in exon 5 counts.
+    /// A PMS2 P/LP hit in exons 9 or 11 to 15, which PMS2CL copies, waits
+    /// for a PMS2-specific test; one in exons 5, 8 or 10 counts.
     #[test]
     fn a_pms2_hit_in_the_pms2cl_exons_goes_to_review() {
         let at = |pos| ("chr7".to_owned(), pos, "C".to_owned(), "T".to_owned());
@@ -1631,24 +1631,28 @@ mod tests {
             };
             (rows("clinvar_hits"), rows("not_reported"))
         };
-        // Exon 13.
-        let (reported, apart) = lists(5_978_650);
-        assert!(reported.is_empty(), "{reported:?}");
-        assert_eq!(apart.len(), 1, "{apart:?}");
-        let Value::Object(row) = &apart[0] else {
-            panic!("{apart:?}")
-        };
-        let Some(Value::Str(why)) = row.get("rule_condition") else {
-            panic!("{row:?}")
-        };
-        assert!(
-            why.contains("PMS2CL") && why.contains("PMS2-specific test"),
-            "{why}"
-        );
-        // Exon 5.
-        let (reported, apart) = lists(6_002_500);
-        assert_eq!(reported.len(), 1, "{reported:?}");
-        assert!(apart.is_empty(), "{apart:?}");
+        // Exon 13, exon 9, and exon 9's canonical splice donor.
+        for pos in [5_978_650, 5_992_000, 5_991_971] {
+            let (reported, apart) = lists(pos);
+            assert!(reported.is_empty(), "{pos}: {reported:?}");
+            assert_eq!(apart.len(), 1, "{pos}: {apart:?}");
+            let Value::Object(row) = &apart[0] else {
+                panic!("{apart:?}")
+            };
+            let Some(Value::Str(why)) = row.get("rule_condition") else {
+                panic!("{row:?}")
+            };
+            assert!(
+                why.contains("PMS2CL") && why.contains("PMS2-specific test"),
+                "{pos}: {why}"
+            );
+        }
+        // Exons 5, 8 and 10, which PMS2CL does not copy.
+        for pos in [6_002_500, 5_995_580, 5_989_850] {
+            let (reported, apart) = lists(pos);
+            assert_eq!(reported.len(), 1, "{pos}: {reported:?}");
+            assert!(apart.is_empty(), "{pos}: {apart:?}");
+        }
     }
 
     #[test]

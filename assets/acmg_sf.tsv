@@ -72,11 +72,12 @@
 #                   CHROM:START-END[,...] NAME (a variant at a position in one of those 1-based regions,
 #                   where short reads cannot tell the gene from a near-identical pseudogene, is reported
 #                   with the condition that a gene-specific test confirm it). PMS2's cell covers exons 11
-#                   to 15 of ENST00000265849 (MANE Select) and exon 11's canonical splice acceptor: PMS2CL
-#                   copies them, gene conversion leaves no reliable base to tell them apart in exons 12 to
-#                   15 and seven in exon 11 (Gould et al., BMC Med Genet 2018;19:176), and clinical labs
-#                   confirm a variant there with PMS2-specific long-range PCR (van der Klift et al., Hum
-#                   Mutat 2016;37:1162-1179). TTN's cell is written by og
+#                   to 15 of ENST00000265849 (MANE Select) with exon 11's canonical splice acceptor, and
+#                   exon 9 with both its canonical splice sites: PMS2CL copies them with about 98% identity
+#                   (Nakagawa et al., Cancer Res 2004;64:4721-4727), gene conversion leaves no reliable base
+#                   to tell them apart in exons 12 to 15 and seven in exon 11 (Gould et al., BMC Med Genet
+#                   2018;19:176), and clinical labs confirm a variant in exons 9 and 11 to 15 with
+#                   PMS2-specific long-range PCR (van der Klift et al., Hum Mutat 2016;37:1162-1179). TTN's cell is written by og
 #                   dev build acmg-lof: ACMG SF v3.2 counts only frameshift, nonsense and splice variants of
 #                   TTN exons with high PSI (Table 1 footnote f, citing Roberts et al., Sci Transl Med
 #                   2015;7(270):270ra6, where high is PSI > 0.9). Its regions are the 7 runs of exons that
@@ -105,7 +106,7 @@ TP53	HGNC:11998	AD	any	.	no	.	.	1.0	All P and LP	.	Li-Fraumeni syndrome	OMIM:151
 MLH1	HGNC:7127	AD	any	.	yes	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:609310; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:276300	3	yes	.
 MSH2	HGNC:7325	AD	any	.	yes	chr2:47385166-47387020 EPCAM exons 8 and 9, the 3' end (ENST00000263735)	.	1.0	All P and LP	A deletion of the 3' end of EPCAM silences MSH2 and counts as an MSH2 finding.	Lynch syndrome	OMIM:120435; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619096	3	yes	.
 MSH6	HGNC:7329	AD	any	.	no	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:614350; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0010159; mismatch repair cancer syndrome 1; MONDO:0005835; constitutional mismatch repair deficiency; cmmrd; OMIM:619097	3	yes	.
-PMS2	HGNC:9122	AD	any	.	no	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:614337; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619101	3	yes	paralog_confirm chr7:5970924-5987622 PMS2 exons 11 to 15, shared with the pseudogene PMS2CL
+PMS2	HGNC:9122	AD	any	.	no	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:614337; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619101	3	yes	paralog_confirm chr7:5970924-5987622,chr7:5991971-5992059 PMS2 exons 9 and 11 to 15, shared with the pseudogene PMS2CL
 MEN1	HGNC:7010	AD	any	.	no	.	.	1.0	All P and LP	.	multiple endocrine neoplasia type 1	OMIM:131100; multiple endocrine neoplasia type 1; multiple endocrine neoplasia 1; men1; MONDO:0007540	3	yes	.
 MUTYH	HGNC:7527	AR	biallelic	.	no	.	.	1.0	P and LP (2 variants)	.	MUTYH-associated polyposis	OMIM:608456; mutyh associated polyposis; familial adenomatous polyposis 2; adenomatous polyposis; MONDO:0012041	30	yes	.
 NF2	HGNC:7773	AD	any	.	no	.	.	1.0	All P and LP	.	NF2-related schwannomatosis	OMIM:101000; neurofibromatosis type 2; neurofibromatosis 2; schwannomatosis; MONDO:0007039	3	yes	.
