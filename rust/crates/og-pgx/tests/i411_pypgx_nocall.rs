@@ -247,6 +247,83 @@ fn a_pypgx_call_on_weak_defining_variants_is_qualified() {
     }
 }
 
+/// The comparison og pgx cpic-report writes when PharmCAT and pypgx both
+/// call CYP2C9 *1/*3 but step 32 found the defining genotype's FT failed,
+/// beside a confirmed CYP2C19 match (og-summary's and og-render's tests
+/// read it).
+const WEAK_COMPARISON: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../tests/fixtures/pgx/comparison_weak_pypgx.tsv"
+);
+
+/// A failed sample FT on the variant pypgx's call rests on: the same
+/// diplotype from PharmCAT is not agreement, so the row is `unresolved`
+/// with step 32's evidence beside it, not `Yes`. A confirmed call stays
+/// `Yes` with no evidence.
+#[test]
+fn a_matching_call_on_a_failed_genotype_is_not_counted_as_agreement() {
+    let s = Scratch::new("weak-match");
+    let rep = report(&[
+        gene("CYP2C9", "*1", "*3", "Intermediate Metabolizer", None),
+        gene("CYP2C19", "*1", "*2", "Intermediate Metabolizer", None),
+    ]);
+    let pg = s.put(
+        "pypgx.tsv",
+        "Gene\tDiplotype\tPhenotype\tDefining_variants\tDefining_filter\tQuality\n\
+         CYP2C9\t*1/*3\tIntermediate Metabolizer\t0/1 in the VCF\tnot PASS: chr10:94981296 A>C sample FT LowGQ\tok\n\
+         CYP2C19\t*1/*2\tIntermediate Metabolizer\t0/1 in the VCF\tPASS\tok\n",
+    );
+    let comp = s.0.join("comparison.tsv").to_string_lossy().into_owned();
+    let (rc, rec, _, rows) = run(&s, &rep, &["--pypgx", &pg, "--comparison", &comp]);
+    assert_eq!(rc, 0, "{rec}");
+    assert_eq!(
+        s.read("comparison.tsv"),
+        fs::read_to_string(WEAK_COMPARISON).unwrap()
+    );
+    let c9 = row(&rows, "CYP2C9").expect("CYP2C9 row");
+    assert_eq!(c9[3], "unresolved", "{c9:?}");
+    assert_eq!(c9[7], "not PASS: chr10:94981296 A>C sample FT LowGQ");
+    let c19 = row(&rows, "CYP2C19").expect("CYP2C19 row");
+    assert_eq!((c19[3].as_str(), c19[7].as_str()), ("Yes", ""));
+}
+
+/// A normal pypgx call the VCF does not confirm, for a gene PharmCAT could
+/// not call, is a WARNING that says so, not the reassuring NOTE a
+/// confirmed normal call gets.
+#[test]
+fn a_weak_normal_only_call_is_a_warning_with_its_evidence() {
+    let s = Scratch::new("weak-normal");
+    let rep = report(&[gene("CYP2C9", "Unknown", "Unknown", "No Result", None)]);
+    let table = |filter: &str| {
+        format!(
+            "Gene\tDiplotype\tPhenotype\tDefining_variants\tDefining_filter\tQuality\n\
+             CYP2C9\t*1/*1\tNormal Metabolizer\tnone\t{filter}\tlow-confidence: check the reads\n"
+        )
+    };
+    let pg = s.put("pypgx.tsv", &table("PASS"));
+    let (rc, rec, _, _) = run(&s, &rep, &["--pypgx", &pg]);
+    assert_eq!(rc, 0, "{rec}");
+    assert!(
+        rec.contains("WARNING: PharmCAT has no result for CYP2C9; pypgx (step 32) called *1/*1 (Normal Metabolizer), but the VCF does not confirm pypgx's call (low-confidence: check the reads): it may be wrong. Confirm it before you act on it."),
+        "{rec}"
+    );
+    assert!(
+        !rec.contains("NOTE: PharmCAT has no result for CYP2C9"),
+        "{rec}"
+    );
+    // Confirmed: the NOTE, no warning.
+    let pg = s.put(
+        "pypgx.tsv",
+        &table("PASS").replace("low-confidence: check the reads", "ok"),
+    );
+    let (_, rec, _, _) = run(&s, &rep, &["--pypgx", &pg]);
+    assert!(rec.contains("NOTE: PharmCAT has no result for CYP2C9; pypgx (step 32) called *1/*1 (Normal Metabolizer)."), "{rec}");
+    assert!(
+        !rec.contains("WARNING: PharmCAT has no result for CYP2C9"),
+        "{rec}"
+    );
+}
+
 const CORE_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
 
 fn cyp2c19_with_core(marker: &str) -> String {
@@ -310,7 +387,7 @@ fn a_core_dosage_conflict_keeps_both_source_diplotypes_in_the_comparison() {
         "{rec}"
     );
     assert_eq!(
-        row(&comparison, "CYP2C19").expect("both source calls are available for review"),
+        &row(&comparison, "CYP2C19").expect("both source calls are available for review")[..7],
         &[
             "CYP2C19",
             "*1/*2",
@@ -340,7 +417,7 @@ fn pypgx_does_not_call_rapid_metabolism_against_a_held_core_result() {
     );
     let c = row(&comparison, "CYP2C19").expect("review remains visible in comparison");
     assert_eq!(
-        &c[1..],
+        &c[1..7],
         [
             "*1/*2",
             "*1/*17",
@@ -369,9 +446,11 @@ fn matching_diplotypes_stay_unresolved_when_pharmcat_holds_its_call() {
         "phenotype":"Intermediate Metabolizer","variants":[{"dbSnpId":"rs4244285","call":"A/A"}]}]}"#;
     let legacy = r#"{"geneResults":[{"gene":"CYP2C19","diplotype":"*1/*2",
         "phenotype":"Intermediate Metabolizer"}]}"#;
+    // Step 32 confirmed pypgx's call: only PharmCAT's hold can unresolve it.
     let pg = s.put(
         "pypgx.tsv",
-        "Gene\tDiplotype\tPhenotype\nCYP2C19\t*1/*2\tIntermediate Metabolizer\n",
+        "Gene\tDiplotype\tPhenotype\tDefining_variants\tDefining_filter\tQuality\n\
+         CYP2C19\t*1/*2\tIntermediate Metabolizer\t0/1 in the VCF\tPASS\tok\n",
     );
     let comp = s.0.join("comparison.tsv").to_string_lossy().into_owned();
     for (layout, rep, expected) in [

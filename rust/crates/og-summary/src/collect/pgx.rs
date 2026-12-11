@@ -371,6 +371,9 @@ pub struct Pypgx {
     /// conflicts, one_tool_only, concordant.
     pub comparison: Option<[usize; 3]>,
     unresolved_comparisons: usize,
+    /// `GENE: why` for each pypgx call in the comparison the VCF does not
+    /// confirm (its `pypgx_evidence` column).
+    weak_comparisons: Vec<String>,
 }
 
 /// A JSON object key from a cell that may be `None` (`json.dumps` writes `null`).
@@ -435,7 +438,12 @@ impl Pypgx {
 
     fn count_comparison(&mut self, rows: &[DictRow]) {
         let (mut conflicts, mut one_tool, mut concordant, mut unresolved) = (0, 0, 0, 0);
+        let mut weak = Vec::new();
         for row in rows {
+            let why = stripped(row, "pypgx_evidence");
+            if !why.is_empty() {
+                weak.push(format!("{}: {why}", stripped(row, "Gene")));
+            }
             match cell(row, "Match") {
                 Some("No") => conflicts += 1,
                 Some("pypgx only" | "PharmCAT only") => one_tool += 1,
@@ -446,6 +454,7 @@ impl Pypgx {
         }
         self.comparison = Some([conflicts, one_tool, concordant]);
         self.unresolved_comparisons = unresolved;
+        self.weak_comparisons = weak;
     }
 
     fn from_rows(
@@ -545,6 +554,7 @@ impl Pypgx {
             depth_check,
             comparison: None,
             unresolved_comparisons: 0,
+            weak_comparisons: Vec::new(),
         })
     }
 
@@ -597,6 +607,17 @@ impl Pypgx {
                 counts.push((
                     "unresolved",
                     Value::Int(self.unresolved_comparisons as i128),
+                ));
+            }
+            if !self.weak_comparisons.is_empty() {
+                counts.push((
+                    "weak_pypgx",
+                    Value::Array(
+                        self.weak_comparisons
+                            .iter()
+                            .map(|w| Value::Str(w.clone()))
+                            .collect(),
+                    ),
                 ));
             }
             m.insert("comparison".into(), obj(counts));

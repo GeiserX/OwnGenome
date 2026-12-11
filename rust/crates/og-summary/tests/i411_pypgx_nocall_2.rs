@@ -93,3 +93,48 @@ fn a_diplotype_the_steps_refuse_is_not_counted() {
     assert_eq!(p.genes_total, 4);
     assert_eq!(p.genes_called, 1);
 }
+
+/// The comparison og pgx cpic-report writes when both tools call CYP2C9
+/// *1/*3 but step 32 found the defining genotype's FT failed, beside a
+/// confirmed CYP2C19 match (og-pgx's tests hold the step to this fixture):
+/// the summary counts only CYP2C19 as concordant and names CYP2C9 with
+/// step 32's evidence.
+#[test]
+fn a_comparison_match_the_vcf_does_not_confirm_is_named_not_counted() {
+    let d: PathBuf = std::env::temp_dir().join(format!(
+        "og-i411-pypgx-nocall-2-{}-weak",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    let path = d.join("S_pypgx_summary.tsv");
+    fs::write(
+        &path,
+        format!("{HEADER}CYP2C9\t*1/*3\t\t\tVCF\tok\t\t\t\t\tok\nCYP2C19\t*1/*2\t\t\tVCF\tok\t\t\t\t\tok\n"),
+    )
+    .unwrap();
+    fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/comparison_weak_pypgx.tsv"
+        ),
+        d.join("S_pharmcat_comparison.tsv"),
+    )
+    .unwrap();
+    let got = Pypgx::read(path.to_str().unwrap(), "S").unwrap();
+    fs::remove_dir_all(&d).unwrap();
+    let Value::Object(m) = got.to_json() else {
+        panic!("the pypgx block is not an object")
+    };
+    let Value::Object(c) = &m["comparison"] else {
+        panic!("no comparison: {m:?}")
+    };
+    assert_eq!(c["concordant"], Value::Int(1), "{c:?}");
+    assert_eq!(c["unresolved"], Value::Int(1), "{c:?}");
+    assert_eq!(
+        c["weak_pypgx"],
+        Value::Array(vec![Value::Str(
+            "CYP2C9: not PASS: chr10:94981296 A>C sample FT LowGQ".into()
+        )])
+    );
+}

@@ -1,0 +1,3 @@
+Gene	PharmCAT_diplotype	pypgx_diplotype	Match	Called_by	PharmCAT_phenotype	pypgx_phenotype	pypgx_evidence
+CYP2C19	*1/*2	*1/*2	Yes	both	Intermediate Metabolizer	Intermediate Metabolizer	
+CYP2C9	*1/*3	*1/*3	unresolved	both	Intermediate Metabolizer	Intermediate Metabolizer	not PASS: chr10:94981296 A>C sample FT LowGQ

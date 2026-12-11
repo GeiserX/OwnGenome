@@ -796,3 +796,9 @@ report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondr
 pgx-parse	pypgx	out/PYPGX_cpic_recommendations.txt	the pypgx summary has no evidence columns, so each pypgx WARNING line says the call was not checked against the VCF
 pgx-parse	ambiguous	out/AMBIGUOUS_cpic_recommendations.txt	the pypgx summary has no evidence columns, so each pypgx WARNING line says the call was not checked against the VCF
 pgx-parse	outside-calls	out/OUTSIDE_CALLS_cpic_recommendations.txt	the pypgx summary has no evidence columns, so each pypgx WARNING line says the call was not checked against the VCF
+pgx-parse	pypgx	comparison.tsv	the comparison carries a pypgx_evidence column; with no evidence columns in the pypgx summary each pypgx call is marked not checked against the VCF, and a match it supports is unresolved, not Yes
+pgx-parse	ambiguous	comparison.tsv	the comparison carries a pypgx_evidence column; with no evidence columns in the pypgx summary each pypgx call is marked not checked against the VCF, and a match it supports is unresolved, not Yes
+pgx-parse	labels	comparison.tsv	the comparison carries a pypgx_evidence column; with no evidence columns in the pypgx summary each pypgx call is marked not checked against the VCF, and a match it supports is unresolved, not Yes
+pgx-parse	outside-calls	comparison.tsv	the comparison carries a pypgx_evidence column; with no evidence columns in the pypgx summary each pypgx call is marked not checked against the VCF, and a match it supports is unresolved, not Yes
+pgx-parse	pypgx	stdout	a match the pypgx summary does not confirm against the VCF is not counted as concordant
+pgx-parse	labels	stdout	a match the pypgx summary does not confirm against the VCF is not counted as concordant

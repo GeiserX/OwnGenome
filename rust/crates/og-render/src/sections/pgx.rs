@@ -164,6 +164,9 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 Inline::Text(py(unresolved)?),
             ));
         }
+        if let Some(weak) = weak_pypgx(comparison, path)? {
+            body.push(stat(WEAK_PYPGX, Inline::Text(weak)));
+        }
     }
     let card = html::card(
         &sec,
@@ -605,6 +608,9 @@ pub fn cyp2d6_text(s: &Summary) -> Result<Vec<String>, Malformed> {
                         py(unresolved)?
                     ));
                 }
+                if let Some(weak) = weak_pypgx(c, p)? {
+                    w.push(format!("  {WEAK_PYPGX}: {weak}"));
+                }
                 let one = need(c, "one_tool_only", p)?;
                 if truthy(one) {
                     w.push(format!(
@@ -789,6 +795,21 @@ pub fn cyp2d6_html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards,
         files: Vec::new(),
     })
+}
+
+/// The label of the pypgx calls in the comparison the VCF does not confirm.
+const WEAK_PYPGX: &str = "pypgx calls the VCF does not confirm (not counted as agreement)";
+
+/// `GENE: why; GENE: why` from the comparison's `weak_pypgx`, if any.
+fn weak_pypgx(comparison: &Value, path: &str) -> Result<Option<String>, Malformed> {
+    let Some(list) = get(comparison, "weak_pypgx", path)?.filter(|v| truthy(v)) else {
+        return Ok(None);
+    };
+    let parts: Result<Vec<String>, Malformed> = items(Some(list), path)?
+        .iter()
+        .map(|w| text_of(w, "a weak pypgx call"))
+        .collect();
+    Ok(Some(parts?.join("; ")))
 }
 
 #[cfg(test)]

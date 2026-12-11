@@ -146,3 +146,47 @@ fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
     assert!(!line.contains("tied candidates"), "{line}");
 }
+
+/// The comparison counts og summary collect writes for
+/// tests/fixtures/pgx/comparison_weak_pypgx.tsv (its tests hold it to that
+/// fixture): the text and HTML reports name the pypgx call the VCF does not
+/// confirm, with step 32's evidence, beside the unresolved count.
+#[test]
+fn reports_name_a_pypgx_call_the_vcf_does_not_confirm() {
+    let fixture = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/pgx/comparison_weak_pypgx.tsv"
+    ))
+    .unwrap();
+    let weak: Vec<String> = fixture
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .filter(|c| !c[7].is_empty())
+        .map(|c| format!("{:?}", format!("{}: {}", c[0], c[7])))
+        .collect();
+    assert_eq!(weak.len(), 1, "{fixture}");
+    let s = summary(
+        &format!(
+            r#""pharmcat": {{"state": "ok", "data": {{}}}},
+        "pypgx": {{"state": "ok", "data": {{
+            "genes_called": 2, "genes_total": 2, "cyp2d6": "not called",
+            "comparison": {{"conflicts": 0, "one_tool_only": 0, "concordant": 1, "unresolved": 1,
+                "weak_pypgx": [{}]}}}}}}"#,
+            weak.join(", ")
+        ),
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    let line = "pypgx calls the VCF does not confirm (not counted as agreement): CYP2C9: not PASS: chr10:94981296 A&gt;C sample FT LowGQ";
+    assert!(txt.contains(&line.replace("&gt;", ">")), "{txt}");
+    assert!(
+        page.contains("pypgx calls the VCF does not confirm (not counted as agreement)"),
+        "{page}"
+    );
+    assert!(
+        page.contains("CYP2C9: not PASS: chr10:94981296 A&gt;C sample FT LowGQ"),
+        "{page}"
+    );
+}

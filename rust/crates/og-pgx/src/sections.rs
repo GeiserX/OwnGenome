@@ -192,10 +192,14 @@ pub struct Comparison {
     pub called_by: &'static str,
     pub pharmcat_phenotype: String,
     pub pypgx_phenotype: String,
+    /// What step 32 found weak in the evidence for pypgx's call (see
+    /// [`PypgxCall::weak`](crate::tables::PypgxCall)), empty when it holds
+    /// or pypgx made no call.
+    pub pypgx_evidence: String,
 }
 
 impl Comparison {
-    pub fn cells(&self) -> [&str; 7] {
+    pub fn cells(&self) -> [&str; 8] {
         [
             &self.gene,
             &self.pharmcat,
@@ -204,6 +208,7 @@ impl Comparison {
             self.called_by,
             &self.pharmcat_phenotype,
             &self.pypgx_phenotype,
+            &self.pypgx_evidence,
         ]
     }
 }
@@ -258,12 +263,21 @@ pub(crate) fn compare_with_core_hold(
             (pg_dip, pg_phen)
         };
         let pg_ok = pypgx_called(&pg_dip);
+        // A pypgx call the VCF does not confirm cannot confirm PharmCAT's:
+        // the same diplotype is not agreement, so it is not counted as such.
+        let weak = match pg {
+            Some(p) if pg_ok => p.weak.clone(),
+            _ => String::new(),
+        };
         let (matched, called_by) = match (pc_ok, pg_ok) {
             (true, true) if held_call.is_some() => ("unresolved", "unresolved"),
             (false, false) => continue,
             (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
             (false, true) => ("pypgx only", "pypgx only"),
             (true, false) => ("PharmCAT only", "PharmCAT only"),
+            (true, true) if c.is_some_and(|c| matches_call(c, &pg_dip)) && !weak.is_empty() => {
+                ("unresolved", "both")
+            }
             (true, true) if c.is_some_and(|c| matches_call(c, &pg_dip)) => ("Yes", "both"),
             (true, true) => ("No", "both"),
         };
@@ -275,6 +289,7 @@ pub(crate) fn compare_with_core_hold(
             called_by,
             pharmcat_phenotype: c.map(GeneCall::shown).unwrap_or_default(),
             pypgx_phenotype: pg_phen,
+            pypgx_evidence: weak,
         });
     }
     rows
@@ -328,6 +343,15 @@ pub fn pypgx_warnings(
             "no result".to_owned()
         };
         let (dip, phen) = (&p.diplotype, &p.phenotype);
+        if is_normal(phen) && !p.weak.is_empty() {
+            // A normal call the VCF does not confirm is no reassurance: the
+            // summary keeps only WARNING lines, so it is one, with why.
+            lines.push(format!(
+                "  WARNING: PharmCAT has {what} for {}; pypgx (step 32) called {dip} ({phen}), but the VCF does not confirm pypgx's call ({}): it may be wrong. Confirm it before you act on it.",
+                c.gene, p.weak
+            ));
+            continue;
+        }
         if is_normal(phen) {
             // pypgx's call is normal: worth knowing, nothing to review.
             lines.push(format!(

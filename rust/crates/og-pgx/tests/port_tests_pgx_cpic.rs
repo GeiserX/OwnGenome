@@ -277,9 +277,13 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
     }
     let comp = p("comparison.tsv");
     if let Some(rows) = &o.pypgx {
-        let mut text = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\n".to_owned();
+        // Step 32's current summary: each call checked against the VCF and
+        // confirmed (tests/i411_pypgx_nocall.rs covers weak evidence).
+        let mut text = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tDefining_variants\tDefining_filter\tQuality\n".to_owned();
         for (g, dl, ph) in rows {
-            text.push_str(&format!("{g}\t{dl}\t{ph}\t.\tbam\n"));
+            text.push_str(&format!(
+                "{g}\t{dl}\t{ph}\t.\tbam\t0/1 in the VCF\tPASS\tok\n"
+            ));
         }
         fs::write(p("pypgx.tsv"), text).unwrap();
         opt("--pypgx", p("pypgx.tsv"));
@@ -290,7 +294,15 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
         rc,
         rec: fs::read_to_string(p(&format!("{name}_cpic_recommendations.txt"))).unwrap(),
         rows: rows_of(&p(&format!("{name}_phenotypes.tsv"))),
-        comp: rows_of(&comp),
+        // The first seven columns; the evidence column is tested in
+        // tests/i411_pypgx_nocall.rs.
+        comp: rows_of(&comp)
+            .into_iter()
+            .map(|mut r| {
+                r.truncate(7);
+                r
+            })
+            .collect(),
     }
 }
 
@@ -1247,9 +1259,10 @@ fn single_position_labels_compare_by_meaning() {
             "Match",
             "Called_by",
             "PharmCAT_phenotype",
-            "pypgx_phenotype"
+            "pypgx_phenotype",
+            "pypgx_evidence"
         ],
-        "the comparison header ends with the two phenotype columns"
+        "the comparison header has the two phenotype columns, then step 32's evidence"
     );
 }
 

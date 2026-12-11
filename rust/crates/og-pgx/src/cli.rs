@@ -888,6 +888,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 "Called_by",
                 "PharmCAT_phenotype",
                 "pypgx_phenotype",
+                "pypgx_evidence",
             ];
             let body = tsv(std::iter::once(head).chain(rows.iter().map(|r| r.cells())));
             if let Err(e) = write_atomic(path, &body) {
