@@ -57,7 +57,7 @@ Exomiser gets 16 GB of memory by default (`EXOMISER_MEM`, in GB; Java's heap get
 
 An HPO term is an id like `HP:0001250` (Seizure) for one clinical feature. Find them in the [HPO browser](https://hpo.jax.org): search for the feature in plain words, open the term, and copy its id. The ontology is described in [Gargano et al. 2024, Nucleic Acids Research](https://doi.org/10.1093/nar/gkad1005).
 
-- **Use the most specific term that is true.** `HP:0011304` (Broad thumb) matches better than `HP:0001167` (Abnormality of the thumb). Exomiser gives credit for a near match, but a precise term separates genes better.
+- **Use the most specific term that is true.** `HP:0011304` (Broad thumb) matches better than `HP:0001172` (Abnormal thumb morphology). Exomiser gives credit for a near match, but a precise term separates genes better.
 - **Give the features that stand out, usually 3 to 10.** A feature most people have, or one with an obvious other cause, adds noise rather than signal.
 - **Leave out what is not there.** The step searches the terms you give; it does not read absent features.
 - **Clinical notes help.** If a doctor has written the features down, the words in the notes are the ones to search the browser for. A clinical geneticist can choose the terms with you.
