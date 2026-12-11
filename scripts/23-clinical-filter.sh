@@ -111,6 +111,7 @@ CONTAINER_INPUT=$(cpath "$INPUT")
 # or with ALLOW_UNFILTERED=1. Raw caller output with no PASS record stops here
 # instead of giving zero in every tier.
 pass_filter_for "$INPUT" || exit 1
+unfiltered_note "${OUTDIR}/${SAMPLE}_unfiltered.tsv"
 
 # Detect available CSQ subfields and INFO tags (header only)
 VEP_FIELDS=$(run_in "${BCFTOOLS_IMAGE}" bcftools +split-vep -l "$CONTAINER_INPUT" 2>/dev/null | cut -f2 || true)

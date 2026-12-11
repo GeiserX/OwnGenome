@@ -62,6 +62,29 @@ pub fn phase_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
+/// The caveat of a step 23 or 31 section whose VCF had no PASS record and
+/// whose FILTER `.` records were read as PASS (`unfiltered`, from
+/// `<s>_unfiltered.tsv`): no caller quality filter stands behind them. The
+/// same sentence in the text report, the HTML card and Live.
+pub fn unfiltered_text(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    let Some(u) = d.opt("unfiltered")? else {
+        return Ok(None);
+    };
+    Ok(Some(match u.s("reason")?.as_str() {
+        "array_export" => "Unfiltered input: this array (chip) export has no FILTER on any record \
+            (.), and its records were read as PASS for review. Every result here comes from a \
+            record without a caller quality filter: confirm any finding in a clinical lab."
+            .to_owned(),
+        _ => {
+            "Unfiltered input: the VCF has no PASS record, and its records with no FILTER (.) were \
+            read as PASS because ALLOW_UNFILTERED was set. Every result here comes from a record \
+            without a caller quality filter (FILTER . in the step's VCFs): confirm any finding \
+            before acting on it."
+                .to_owned()
+        }
+    }))
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "slivar", Some(TITLE))? else {
@@ -73,6 +96,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     let d = D::of(&s.section("slivar"));
     w.push(format!("  Prioritized variants: {}", d.s("prioritized")?));
+    if let Some(u) = unfiltered_text(&d)? {
+        w.push(format!("  {u}"));
+    }
     if d.has("frequency_unknown") {
         w.push(format!(
             "  Frequency unknown (prioritized, not counted as rare): {}",
@@ -142,6 +168,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         "Prioritized variants".to_owned(),
         Inline::Text(d.s_or_none("prioritized")?),
     )];
+    if let Some(u) = unfiltered_text(&d)? {
+        body.push(Line::Warn(u));
+    }
     if d.has("frequency_unknown") {
         body.push(Line::Stat(
             "Frequency unknown (not rare)".to_owned(),

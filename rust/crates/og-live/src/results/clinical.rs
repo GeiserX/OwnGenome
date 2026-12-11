@@ -61,6 +61,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         .join(" / "),
                 );
                 out.fact("Genes", cell(val(d, "genes")));
+                if let Some(u) = comphet::unfiltered_text(&D::of(&clinical))? {
+                    out.fact("Unfiltered input", u);
+                    out.attention = true;
+                }
             }
             if og_summary::secondary_findings::filtered(summary.root()) {
                 return Ok(out);
@@ -99,7 +103,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     format!("{clinvar}{suffix}"),
                 );
                 out.fact("Rare HIGH-impact predictions for review", high);
-                out.attention = ["clinvar_hits", "high_impact", "structural", "not_reported"]
+                out.attention |= ["clinvar_hits", "high_impact", "structural", "not_reported"]
                     .iter()
                     .any(|k| truthy(val(sf, k)));
             }
@@ -150,6 +154,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     ("Compound-het candidate genes", "compound_het_genes"),
                 ],
             );
+            if let Some(u) = comphet::unfiltered_text(&D::of(&sec))? {
+                out.fact("Unfiltered input", u);
+                out.attention = true;
+            }
             if get(d, "compound_het_phase").is_some() {
                 out.lines = comphet::phase_text(&D::of(&sec))?;
             }
@@ -951,6 +959,49 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    /// A step 23 or 31 note (FILTER `.` read as PASS) puts the caveat on
+    /// the step's card and marks it for attention; no note, no caveat.
+    #[test]
+    fn an_unfiltered_note_reaches_the_clinical_and_slivar_cards() {
+        let facts = |a: &Adapter| -> Vec<String> {
+            a.facts
+                .iter()
+                .map(|f| list(f).iter().map(text).collect::<Vec<_>>().join(": "))
+                .collect()
+        };
+        let plain = parse(
+            r#""clinical":{"state":"ok","data":{"variants":1,"genes":1}},
+               "slivar":{"state":"ok","data":{"prioritized":1}}"#,
+        );
+        for id in ["clinical-filter", "slivar"] {
+            let out = card(id, &plain).unwrap();
+            assert!(
+                !facts(&out).iter().any(|f| f.contains("Unfiltered")),
+                "{id}"
+            );
+            assert!(!out.attention, "{id}");
+        }
+        let noted = parse(
+            r#""clinical":{"state":"ok","data":{"variants":1,"genes":1,
+                 "unfiltered":{"reason":"allow_unfiltered"}}},
+               "slivar":{"state":"ok","data":{"prioritized":1,
+                 "unfiltered":{"reason":"array_export"}}}"#,
+        );
+        for (id, says) in [
+            ("clinical-filter", "ALLOW_UNFILTERED was set"),
+            ("slivar", "array (chip) export"),
+        ] {
+            let out = card(id, &noted).unwrap();
+            let f = facts(&out);
+            assert!(
+                f.iter()
+                    .any(|f| f.starts_with("Unfiltered input: ") && f.contains(says)),
+                "{id}: {f:?}"
+            );
+            assert!(out.attention, "{id}");
+        }
     }
 
     #[test]

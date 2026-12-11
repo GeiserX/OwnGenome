@@ -3,7 +3,9 @@
 # and FreeBayes calls carry FILTER '.', and the PASS-only tiers would report
 # zero findings and exit 0. The steps must stop with a message instead, read
 # '.' as PASS with ALLOW_UNFILTERED=1 or for an array export of chip-to-vcf,
-# and keep reading PASS only when the VCF has a PASS record.
+# and keep reading PASS only when the VCF has a PASS record. When they read
+# '.' as PASS they write <sample>_unfiltered.tsv with the reason, so the
+# reports and Live carry the caveat; a later PASS-only run removes it.
 # The hook answers the FILTER check with FILTER_ANSWER ("PASS DOT OTHER
 # CHIP": 1 when a record of that kind exists, CHIP 1 for the chip-to-vcf
 # header), `bcftools +split-vep -l` with a CSQ field list, and creates the
@@ -64,7 +66,15 @@ no_tier_ran() {
   fi
 }
 
+# note_is STEP DIR REASON: the step's unfiltered note holds REASON.
+note_is() {
+  local f="${GENOME_DIR}/sample1/$2/sample1_unfiltered.tsv"
+  [ -f "$f" ] || fail "$1 wrote no unfiltered note after reading '.' as PASS"
+  [ "$(cat "$f" 2>/dev/null)" = "$(printf 'reason\n%s' "$3")" ] || fail "$1 unfiltered note is not reason $3: $(cat "$f" 2>/dev/null)"
+}
+
 for step in 23-clinical-filter 31-slivar; do
+  case "$step" in 23-*) dir=clinical ;; *) dir=slivar ;; esac
   # Unfiltered calls, no opt-in: refused, nothing read.
   : > "$FAKE_DOCKER_LOG"
   export FILTER_ANSWER="0 1 0 0"
@@ -88,6 +98,7 @@ for step in 23-clinical-filter 31-slivar; do
   ALLOW_UNFILTERED=1 run_rc "${step}-optin" "${SCRIPTS}/${step}.sh" sample1
   output_has "${step}-optin" "ALLOW_UNFILTERED is set, so FILTER '\.' \(unfiltered\) records are read as PASS"
   docker_log_has 'bcftools view -f \.\\?,PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read '.,PASS' with ALLOW_UNFILTERED=1"
+  note_is "${step}-optin" "$dir" allow_unfiltered
 
   # An array export of chip-to-vcf: '.' read as PASS without the opt-in.
   : > "$FAKE_DOCKER_LOG"
@@ -95,6 +106,7 @@ for step in 23-clinical-filter 31-slivar; do
   run_rc "${step}-chip" "${SCRIPTS}/${step}.sh" sample1
   output_has "${step}-chip" 'is an array export'
   docker_log_has 'bcftools view -f \.\\?,PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read '.,PASS' for a chip-to-vcf export"
+  note_is "${step}-chip" "$dir" array_export
 
   # bcftools cannot read the VCF, or only its header: the step stops before
   # any tier, never reading it as a VCF without records.
@@ -129,4 +141,5 @@ for step in 23-clinical-filter 31-slivar; do
   output_lacks "${step}-pass" 'no PASS record'
   docker_log_has 'bcftools view -f PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read PASS records"
   if grep -qE 'view -f \.\\?,PASS' "$FAKE_DOCKER_LOG"; then fail "${step} read '.' records of a VCF that has PASS records"; fi
+  if [ -e "${GENOME_DIR}/sample1/${dir}/sample1_unfiltered.tsv" ]; then fail "${step} kept the unfiltered note of the earlier run on a VCF with PASS records"; fi
 done

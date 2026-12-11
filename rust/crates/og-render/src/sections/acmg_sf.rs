@@ -494,6 +494,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         String::new()
     };
     w.push(format!("  Clinical variants: {}{genes}", d.s("variants")?));
+    if let Some(u) = super::comphet::unfiltered_text(&d)? {
+        w.push(format!("  {u}"));
+    }
     if let Some(by) = d.opt("by_impact")? {
         let mut pairs = by.pairs()?;
         pairs.sort_by(|a, b| a.0.cmp(b.0));
@@ -531,6 +534,9 @@ fn counts_card(d: &D<'_>) -> Result<Card, Malformed> {
         "Total interesting variants".to_owned(),
         d.s_or_none("variants")?,
     )];
+    if let Some(u) = super::comphet::unfiltered_text(d)? {
+        body.push(Line::Warn(u));
+    }
     if d.has("genes") {
         body.push(stat("Genes".to_owned(), d.s("genes")?));
     }

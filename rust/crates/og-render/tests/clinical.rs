@@ -1320,3 +1320,78 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+/// Steps 23 and 31 read FILTER `.` records as PASS (ALLOW_UNFILTERED, or an
+/// array export) and leave `<s>_unfiltered.tsv` beside their table: the
+/// summary carries its reason, and both reports put the caveat beside the
+/// step's counts. Without the note, no caveat; a note that cannot be read
+/// fails the section instead of dropping the caveat.
+#[test]
+fn an_unfiltered_note_puts_its_caveat_in_both_reports() {
+    let t = Dir::new("unfiltered");
+    let d = t.path("S");
+    t.put(
+        &format!("{d}/clinical/S_clinical_summary.tsv"),
+        "GENE\tIMPACT\nBRCA2\tHIGH\n",
+    );
+    t.put(
+        &format!("{d}/slivar/S_slivar_summary.tsv"),
+        "SYMBOL\nBRCA2\n",
+    );
+    let optin = "ALLOW_UNFILTERED was set";
+    let chip = "this array (chip) export has no FILTER";
+
+    let v = collect(&d);
+    for sec in ["clinical", "slivar"] {
+        assert_eq!(s(at(&v, &["sections", sec, "state"])), "ok", "{sec}");
+        assert_eq!(at(&v, &["sections", sec, "data", "unfiltered"]), &NULL);
+    }
+    let (text, html) = reports(&v);
+    assert!(!text.contains("Unfiltered input"), "{text}");
+    assert!(!html.contains("Unfiltered input"));
+
+    t.put(
+        &format!("{d}/clinical/S_unfiltered.tsv"),
+        "reason\nallow_unfiltered\n",
+    );
+    t.put(
+        &format!("{d}/slivar/S_unfiltered.tsv"),
+        "reason\narray_export\n",
+    );
+    let v = collect(&d);
+    let reason = |sec| s(at(&v, &["sections", sec, "data", "unfiltered", "reason"])).to_owned();
+    assert_eq!(reason("clinical"), "allow_unfiltered");
+    assert_eq!(reason("slivar"), "array_export");
+    let (text, html) = reports(&v);
+    for (report, what) in [(&text, "text"), (&html, "HTML")] {
+        assert_eq!(report.matches(optin).count(), 1, "{what}: {report}");
+        assert_eq!(report.matches(chip).count(), 1, "{what}: {report}");
+    }
+    // Each caveat sits in its own step's block of the text report.
+    let clinical_at = text.find("Clinical variants:").unwrap();
+    let slivar_at = text.find("Prioritized variants:").unwrap();
+    let optin_at = text.find(optin).unwrap();
+    let chip_at = text.find(chip).unwrap();
+    assert!(
+        clinical_at < optin_at && optin_at.abs_diff(clinical_at) < 400,
+        "{text}"
+    );
+    assert!(
+        slivar_at < chip_at && chip_at.abs_diff(slivar_at) < 400,
+        "{text}"
+    );
+
+    for bad in [
+        "reason\n",
+        "reason\nsomething_else\n",
+        "other\nallow_unfiltered\n",
+    ] {
+        t.put(&format!("{d}/slivar/S_unfiltered.tsv"), bad);
+        let v = collect(&d);
+        assert_eq!(
+            s(at(&v, &["sections", "slivar", "state"])),
+            "unreadable",
+            "{bad:?}"
+        );
+    }
+}

@@ -40,6 +40,34 @@ fn int(n: usize) -> Value {
     Value::Int(n as i128)
 }
 
+/// Step 23's or 31's note beside its summary table (`<s>_unfiltered.tsv`,
+/// for the table `<s><suffix>`): the VCF had no PASS record, and its FILTER
+/// `.` records were read as PASS, so every result of the step comes from a
+/// record without a caller's quality filter (it keeps FILTER `.` in the
+/// step's VCFs). The note's reason: `allow_unfiltered`, or `array_export`
+/// for a chip export. A note that cannot be read is an error, never a
+/// caveat dropped.
+fn unfiltered(table: &str, suffix: &str) -> Result<Option<Value>, String> {
+    let Some(stem) = table.strip_suffix(suffix) else {
+        return Ok(None);
+    };
+    let path = format!("{stem}_unfiltered.tsv");
+    if !std::path::Path::new(&path).is_file() {
+        return Ok(None);
+    }
+    let rows = rows_or_note(&path)?;
+    let row = rows
+        .first()
+        .ok_or_else(|| format!("{path}: no row under the header"))?;
+    let reason = cell(row, "reason")
+        .filter(|r| matches!(*r, "allow_unfiltered" | "array_export"))
+        .ok_or_else(|| format!("{path}: reason is not allow_unfiltered or array_export"))?;
+    Ok(Some(Value::Object(IndexMap::from([(
+        "reason".to_owned(),
+        Value::Str(reason.to_owned()),
+    )]))))
+}
+
 /// The data of the clinical section.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clinical(pub Value);
@@ -93,6 +121,9 @@ impl Clinical {
             Value::Object(by.into_iter().map(|(k, v)| (k, int(v))).collect()),
         );
         m.insert("genes".into(), int(genes.len()));
+        if let Some(note) = unfiltered(table, "_clinical_summary.tsv")? {
+            m.insert("unfiltered".into(), note);
+        }
         if let Some(tier) = tier {
             m.insert("acmg_sf".into(), acmg::acmg_sf_with_context(tier, context)?);
         }
@@ -168,6 +199,9 @@ impl Slivar {
         };
         let rows = visible_rows(p, &["SYMBOL", "GENE"], hide)?;
         m.insert("prioritized".into(), int(rows.len()));
+        if let Some(note) = unfiltered(p, "_slivar_summary.tsv")? {
+            m.insert("unfiltered".into(), note);
+        }
         // Step 31's frequency tier: prioritized for the compound-het search, not rare.
         if rows.first().is_some_and(|r| r.get("FREQ_TIER").is_some()) {
             let n = rows

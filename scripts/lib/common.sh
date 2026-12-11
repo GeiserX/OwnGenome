@@ -420,7 +420,10 @@ wrote_vcf() {
 # '.') or when ALLOW_UNFILTERED is 1 or true (Nextflow's --allow_unfiltered);
 # any other VCF without a PASS record (raw GATK HaplotypeCaller or FreeBayes
 # calls write '.') stops the step with exit 1, and so does a VCF bcftools
-# cannot read. Needs BCFTOOLS_IMAGE.
+# cannot read. When it reads ".,PASS" it also sets UNFILTERED_REASON
+# (allow_unfiltered or array_export) for unfiltered_note: the VCF has no
+# PASS record then, so every record the step reads is unfiltered. Needs
+# BCFTOOLS_IMAGE.
 # shellcheck disable=SC2034  # PASS_FILTER is read by the step that calls this
 pass_filter_for() {
   local vcf=$1 counts n_pass n_dot n_other chip
@@ -455,6 +458,7 @@ pass_filter_for() {
     return 1
   fi
   PASS_FILTER=PASS
+  UNFILTERED_REASON=""
   if [ "$n_pass" -gt 0 ] || { [ "$n_dot" -eq 0 ] && [ "$n_other" -eq 0 ]; }; then
     return 0
   fi
@@ -462,12 +466,14 @@ pass_filter_for() {
     1|true)
       if [ "$n_dot" -gt 0 ]; then
         PASS_FILTER=".,PASS"
+        UNFILTERED_REASON=allow_unfiltered
         echo "WARNING: ${vcf} has no PASS record; ALLOW_UNFILTERED is set, so FILTER '.' (unfiltered) records are read as PASS." >&2
         return 0
       fi ;;
   esac
   if [ "$n_dot" -gt 0 ] && [ "$n_other" -eq 0 ] && [ "$chip" -eq 1 ]; then
     PASS_FILTER=".,PASS"
+    UNFILTERED_REASON=array_export
     echo "NOTICE: ${vcf} is an array export (FILTER '.' throughout); its calls are read as PASS for review. Confirm any finding in a clinical lab."
     return 0
   fi
@@ -485,6 +491,20 @@ pass_filter_for() {
     echo "ERROR: ${vcf} has no PASS record: every record failed a filter, so this step would report zero findings." >&2
   fi
   return 1
+}
+
+# unfiltered_note FILE: after pass_filter_for, record in FILE (a TSV with a
+# reason column) that the step read FILTER '.' records as PASS, so the
+# reports and Live say so beside its results: every result comes from a
+# record without a caller's quality filter, and keeps FILTER '.' in the
+# step's VCFs. Remove FILE when the step read PASS only.
+unfiltered_note() {
+  local file=$1
+  if [ "${PASS_FILTER:-PASS}" = PASS ]; then
+    rm -f "$file"
+    return 0
+  fi
+  printf 'reason\n%s\n' "$UNFILTERED_REASON" > "$file"
 }
 
 # vcf_header_samples: the sample names of the VCF header on stdin, one per
