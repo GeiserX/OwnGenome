@@ -867,3 +867,12 @@ report-render	s-sv-stale	s-sv-stale.html	the coeliac block also counts DQA1*05, 
 report-render	s-sv-stale	s-sv-stale.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	s-sv-mixed	s-sv-mixed.html	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	s-sv-mixed	s-sv-mixed.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
+pgx-refblock-fill	fixture	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	bgzip-min-gq-50	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	min-gq-51	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	crlf	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	inconsistent	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	kept-then-block	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	block-then-kept	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	same-start	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ
+pgx-refblock-fill	no-final-newline	stderr	the summary line names the read-depth floor (10) that reference blocks now need beside GQ

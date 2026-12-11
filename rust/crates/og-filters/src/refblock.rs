@@ -10,16 +10,22 @@
 //! own record as 0/0 (INFO flag `PGX_REFBLOCK`) in place of the one-base
 //! record at that position, when every base of the REF span lies in
 //! confident reference blocks (ALT only `<*>`, `<X>`, `<NON_REF>` or `.`;
-//! GT all 0; FILTER PASS or `.`; GQ `--min-gq` or more) and no other gVCF
-//! record touches the span. GT is the block's at the first base, GQ the
+//! GT all 0; FILTER PASS or `.`; GQ `--min-gq` or more; read depth
+//! [`MIN_DP`] or more, MIN_DP for a block, else DP), or in one-site 0/0
+//! calls that cover their own base only (FILTER PASS, `.` or `RefCall`
+//! whatever the ALT, as a DeepVariant RefCall writes it; the same GQ and
+//! depth), and no other gVCF record touches the span. GT is the block's at the first base, GQ the
 //! lowest over the span. A summary goes to stderr; exit 2 on unreadable
 //! input.
 //!
 //! PharmCAT ignores FILTER. Both input modes leave out calls that fail
 //! FILTER or have GQ below `--min-gq`. An explicit reference call from a
 //! regular VCF or an alternate call can lack GQ. Reference calls from the
-//! gVCF still need GQ (issue #411). A rejected alternate also blocks any
-//! overlapping reference call, including one written by block expansion.
+//! gVCF still need GQ (issue #411), and a read depth of [`MIN_DP`] or more:
+//! DeepVariant writes 0/0 blocks even where it saw few or no reads, so a
+//! reference call without that depth is left out too. A rejected alternate
+//! also blocks any overlapping reference call, including one written by
+//! block expansion.
 //! `--input-kind vcf` filters an ordinary VCF without synthesizing calls.
 //!
 //! Fixes against the Python, each with a golden in `tests/parity`:
@@ -51,6 +57,10 @@ const SPEC: Spec = Spec {
 };
 
 pub const MIN_GQ: i128 = 20;
+/// The read depth a gVCF reference call needs: FORMAT/MIN_DP for a block,
+/// else FORMAT/DP. The same floor as the PRS and imputation sites
+/// (`scripts/lib/gvcf-panel-sites.sh`).
+pub const MIN_DP: i128 = 10;
 const BLOCK_ALTS: [&str; 4] = ["<*>", "<X>", "<NON_REF>", "."];
 const FLAG: &str = "PGX_REFBLOCK";
 /// Declares the PGX_REFBLOCK flag and names the command that writes it.
@@ -189,37 +199,121 @@ pub enum Block {
     NotConfident,
 }
 
-/// A confident reference block: ALT only block alleles, GT all 0, FILTER
-/// PASS or `.`, GQ `min_gq` or more.
-pub fn block(alt: &str, filter: &str, gt: &str, gq: Option<i128>, min_gq: i128) -> Block {
-    let alts_ok = alt.split(',').all(|a| BLOCK_ALTS.contains(&a));
+/// A confident reference record: GT all 0, GQ `min_gq` or more, read depth
+/// `depth` [`MIN_DP`] or more, and either a block (ALT only block alleles,
+/// FILTER PASS or `.`) or a `single_site` call, judged as the one-base path
+/// judges it: FILTER PASS, `.` or `RefCall`, whatever its ALT (a DeepVariant
+/// RefCall names the candidate it rejected, as in `A,<*>`). A single-site
+/// call covers its own base only.
+pub fn block(
+    alt: &str,
+    filter: &str,
+    gt: &str,
+    gq: Option<i128>,
+    depth: Option<i128>,
+    single_site: bool,
+    min_gq: i128,
+) -> Block {
+    let shape_ok = if single_site {
+        matches!(filter, "." | "PASS" | "RefCall")
+    } else {
+        alt.split(',').all(|a| BLOCK_ALTS.contains(&a)) && matches!(filter, "." | "PASS")
+    };
     let gt_ok = gt.split(['/', '|']).all(|a| a == "0");
+    let deep = depth.is_some_and(|d| d >= MIN_DP);
     match gq {
-        Some(gq) if alts_ok && gt_ok && (filter == "." || filter == "PASS") && gq >= min_gq => {
-            Block::Confident { gq }
-        }
+        Some(gq) if shape_ok && gt_ok && deep && gq >= min_gq => Block::Confident { gq },
         _ => Block::NotConfident,
     }
+}
+
+/// A record's read depth: FORMAT/MIN_DP, the lowest over a block. A
+/// single-site call (no block over more than its own base) without one, such
+/// as a DeepVariant RefCall, gives FORMAT/DP instead; a block over more bases
+/// never does, as its DP need not hold at every base.
+fn depth_of(min_dp: Option<&str>, dp: Option<&str>, single_site: bool) -> Option<i128> {
+    let num = |v: Option<&str>| {
+        v.filter(|v| !matches!(*v, "." | ""))
+            .and_then(|v| pycompat::num::parse_int(v).ok())
+    };
+    num(min_dp).or_else(|| if single_site { num(dp) } else { None })
+}
+
+/// A record's GQ, MIN_DP and DP as written: the FORMAT values with one
+/// number each, which `bcftools convert --gvcf2vcf` copies onto every base
+/// of a block and `--trim-alt-alleles` leaves as they are. A base of the
+/// expanded stream that came from a block carries the block's.
+type DepthMark = [Option<String>; 3];
+
+fn depth_mark(c: &[&str]) -> DepthMark {
+    let (Some(keys), Some(vals)) = (c.get(8), c.get(9)) else {
+        return [None, None, None];
+    };
+    let get = |name: &str| {
+        keys.split(':')
+            .zip(vals.split(':'))
+            .find_map(|(k, v)| (k == name).then(|| v.to_owned()))
+    };
+    [get("GQ"), get("MIN_DP"), get("DP")]
+}
+
+/// The gVCF's reference blocks over more than one base (ALT only block
+/// alleles, GT all 0), per contig: their span, whether their MIN_DP meets
+/// [`MIN_DP`], and their [`DepthMark`]. The expanded stream writes one
+/// record per base of such a block, with the block's FORMAT and no END, so
+/// a base from one is judged by the block's MIN_DP alone. Each contig's
+/// blocks are sorted by start once read, beside the running maximum of
+/// their ends, so a lookup walks back only over blocks that can still reach
+/// the position.
+type Blocks = HashMap<String, (Vec<(i128, i128, bool, DepthMark)>, Vec<i128>)>;
+
+/// The depth a record of the expanded stream at `pos` takes from the block
+/// it came from: `None` when no reference block over `pos` has the record's
+/// [`DepthMark`] (a single-site call, such as a RefCall inside a block's
+/// span, judged by its own depth), else whether that block's MIN_DP meets
+/// [`MIN_DP`]. Two reference blocks over one base leave it ambiguous which
+/// one the record came from: `Some(false)`, so it is held.
+fn block_depth(blocks: &Blocks, chrom: &str, pos: i128, mark: &DepthMark) -> Option<bool> {
+    let (spans, reach) = blocks.get(chrom)?;
+    let mut k = spans.partition_point(|(start, ..)| *start <= pos);
+    let (mut over, mut from) = (0, None);
+    while k > 0 && reach[k - 1] >= pos {
+        k -= 1;
+        let (_, end, deep, block_mark) = &spans[k];
+        if *end >= pos {
+            over += 1;
+            if block_mark == mark {
+                from = Some(*deep);
+            }
+        }
+    }
+    from.map(|deep| deep && over == 1)
 }
 
 #[derive(PartialEq, Eq)]
 enum Call {
     Reference,
     WeakReference,
+    /// A gVCF reference call with read depth below [`MIN_DP`], or none.
+    ShallowReference,
     FilteredReference,
     FailedAlternate,
     Other,
 }
 
-fn call(c: &[&str], min_gq: i128, from_gvcf: bool) -> Call {
+/// `block` is [`block_depth`] at the record's position, for a record of the
+/// expanded stream; `None` reads the record as a single-site call.
+fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call {
     let (Some(keys), Some(vals)) = (c.get(8), c.get(9)) else {
         return Call::Other;
     };
-    let (mut gt, mut gq) = ("", None);
+    let (mut gt, mut gq, mut min_dp, mut dp) = ("", None, None, None);
     for (key, value) in keys.split(':').zip(vals.split(':')) {
         match key {
             "GT" => gt = value,
             "GQ" if !matches!(value, "." | "") => gq = Some(value),
+            "MIN_DP" => min_dp = Some(value),
+            "DP" => dp = Some(value),
             _ => {}
         }
     }
@@ -235,6 +329,13 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool) -> Call {
         }
         if weak || (from_gvcf && gq.is_none()) {
             return Call::WeakReference;
+        }
+        let deep = match block {
+            Some(deep) => deep,
+            None => depth_of(min_dp, dp, true).is_some_and(|d| d >= MIN_DP),
+        };
+        if from_gvcf && !deep {
+            return Call::ShallowReference;
         }
         return Call::Reference;
     }
@@ -307,8 +408,9 @@ fn scan_calls(
     targets: &Targets,
     min_gq: i128,
     from_gvcf: bool,
-) -> Result<(Vec<String>, Filled, Held), RefblockError> {
+) -> Result<(Vec<String>, Filled, Held, Blocks), RefblockError> {
     let mut order: Vec<String> = Vec::new();
+    let mut blocks = Blocks::new();
     let mut known: HashSet<String> = HashSet::new();
     let mut state: HashMap<(usize, usize), Coverage> = HashMap::new();
     let mut held = Held::new();
@@ -358,8 +460,24 @@ fn scan_calls(
             Some(e) => int_at(path, number, "END", e)?,
             None => pos + i128::try_from(crate::chars(c[3])).unwrap_or(i128::MAX) - 1,
         };
-        if call(&c, min_gq, from_gvcf) == Call::FailedAlternate {
+        if call(&c, min_gq, from_gvcf, None) == Call::FailedAlternate {
             held.entry(chrom.to_owned()).or_default().push((pos, end));
+        }
+        let format_value = |name: &str| {
+            let (keys, vals) = (c.get(8)?, c.get(9)?);
+            keys.split(':')
+                .zip(vals.split(':'))
+                .find_map(|(k, v)| (k == name).then_some(v))
+        };
+        let reference_block = c[4].split(',').all(|a| BLOCK_ALTS.contains(&a))
+            && format_value("GT").is_some_and(|gt| gt.split(['/', '|']).all(|a| a == "0"));
+        if from_gvcf && end > pos && reference_block {
+            let deep = depth_of(format_value("MIN_DP"), None, false).is_some_and(|d| d >= MIN_DP);
+            blocks
+                .entry(chrom.to_owned())
+                .or_default()
+                .0
+                .push((pos, end, deep, depth_mark(&c)));
         }
         let Some(ci) = targets.index.get(chrom).copied().filter(|_| from_gvcf) else {
             continue;
@@ -380,7 +498,12 @@ fn scan_calls(
         }
         let gt = fmt.get("GT").copied().unwrap_or(".");
         let gq = fmt.get("GQ").and_then(|g| pycompat::num::parse_int(g).ok());
-        let kind = block(c[4], c[6], gt, gq, min_gq);
+        let depth = depth_of(
+            fmt.get("MIN_DP").copied(),
+            fmt.get("DP").copied(),
+            end == pos,
+        );
+        let kind = block(c[4], c[6], gt, gq, depth, end == pos, min_gq);
         for j in hits {
             let t = &ts[j];
             let span = usize::try_from(t.end - t.start + 1).unwrap_or(0);
@@ -432,7 +555,17 @@ fn scan_calls(
         }
         *spans = merged;
     }
-    Ok((order, ok, held))
+    for (spans, reach) in blocks.values_mut() {
+        spans.sort_unstable();
+        *reach = spans
+            .iter()
+            .scan(i128::MIN, |m, &(_, end, ..)| {
+                *m = (*m).max(end);
+                Some(*m)
+            })
+            .collect();
+    }
+    Ok((order, ok, held, blocks))
 }
 
 /// A 0/0 record to write: its place in the stream, the line and its label
@@ -447,13 +580,15 @@ struct Fill {
 /// What [`run`] wrote: the labels of the records it filled, the positions
 /// where it kept the stream's own record instead, and the reference calls
 /// below the GQ floor it left out (how many, and the labels of those at
-/// PharmCAT positions).
+/// PharmCAT positions), and the same for those below the depth floor.
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub filled: Vec<String>,
     pub kept: Vec<String>,
     pub weak: usize,
     pub weak_at: Vec<String>,
+    pub shallow: usize,
+    pub shallow_at: Vec<String>,
     pub rejected_alternates: usize,
     pub filtered_references: usize,
     pub held_references: usize,
@@ -479,7 +614,7 @@ fn filter(
     mut out: impl Write,
 ) -> Result<(usize, Outcome), RefblockError> {
     let targets = read_positions(positions)?;
-    let (order, ok, held) = scan_calls(calls, &targets, min_gq, from_gvcf)?;
+    let (order, ok, held, blocks) = scan_calls(calls, &targets, min_gq, from_gvcf)?;
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
@@ -579,7 +714,12 @@ fn filter(
         if i < fills.len() && fills[i].key == key && c.len() < 5 {
             return Err(short(5));
         }
-        let call = call(&c, min_gq, from_gvcf);
+        let call = call(
+            &c,
+            min_gq,
+            from_gvcf,
+            block_depth(&blocks, c[0], key.1, &depth_mark(&c)),
+        );
         if call == Call::FailedAlternate {
             outcome.rejected_alternates += 1;
             // Keep this position occupied even if the expanded stream and
@@ -612,12 +752,17 @@ fn filter(
             outcome.filtered_references += 1;
             continue;
         }
-        if call == Call::WeakReference {
+        if call == Call::WeakReference || call == Call::ShallowReference {
             // A reference call below the floor: left out, so PharmCAT reads
             // the position as missing, as it reads a ./. block.
-            outcome.weak += 1;
+            let (n, at) = if call == Call::WeakReference {
+                (&mut outcome.weak, &mut outcome.weak_at)
+            } else {
+                (&mut outcome.shallow, &mut outcome.shallow_at)
+            };
+            *n += 1;
             if let Some(gene) = targets.genes.get(&(c[0].to_owned(), key.1)) {
-                outcome.weak_at.push(format!("{gene} {}:{}", c[0], key.1));
+                at.push(format!("{gene} {}:{}", c[0], key.1));
             }
             continue;
         }
@@ -665,7 +810,7 @@ pub fn cli(argv: &[String]) -> u8 {
             };
             if from_gvcf {
                 eprintln!(
-                    "{PREFIX}: {} of {n} PharmCAT positions longer than one base called 0/0 from reference blocks with GQ >= {min_gq}{list}; the others stay as the gVCF has them (a variant call, or missing)",
+                    "{PREFIX}: {} of {n} PharmCAT positions longer than one base called 0/0 from reference blocks with GQ >= {min_gq} and read depth >= {MIN_DP}{list}; the others stay as the gVCF has them (a variant call, or missing)",
                     o.filled.len()
                 );
             }
@@ -678,6 +823,17 @@ pub fn cli(argv: &[String]) -> u8 {
                 eprintln!(
                     "{PREFIX}: {} reference calls with GQ below {min_gq} (or none) left out, so PharmCAT reads them as missing{at}",
                     o.weak
+                );
+            }
+            if o.shallow > 0 {
+                let at = if o.shallow_at.is_empty() {
+                    "; none at a PharmCAT position".to_owned()
+                } else {
+                    format!("; at PharmCAT positions: {}", o.shallow_at.join(", "))
+                };
+                eprintln!(
+                    "{PREFIX}: {} reference calls with read depth below {MIN_DP} (or none) left out, so PharmCAT reads them as missing{at}",
+                    o.shallow
                 );
             }
             if o.filtered_references > 0 {
@@ -708,30 +864,75 @@ mod tests {
     #[test]
     fn red_first_a_block_at_the_floor_counts() {
         assert_eq!(
-            block("<*>", "PASS", "0/0", Some(20), 20),
+            block("<*>", "PASS", "0/0", Some(20), Some(30), false, 20),
             Block::Confident { gq: 20 }
         );
         assert_eq!(
-            block("<*>", "PASS", "0/0", Some(19), 20),
+            block("<*>", "PASS", "0/0", Some(19), Some(30), false, 20),
             Block::NotConfident
         );
         assert_eq!(
-            block("<NON_REF>,.", ".", "0", Some(30), 20),
+            block("<NON_REF>,.", ".", "0", Some(30), Some(30), false, 20),
             Block::Confident { gq: 30 }
         );
         assert_eq!(
-            block("<*>", "PASS", "./.", Some(30), 20),
+            block("<*>", "PASS", "./.", Some(30), Some(30), false, 20),
             Block::NotConfident
         );
         assert_eq!(
-            block("<*>", "LowGQ", "0/0", Some(30), 20),
+            block("<*>", "LowGQ", "0/0", Some(30), Some(30), false, 20),
             Block::NotConfident
         );
         assert_eq!(
-            block("T,<*>", "PASS", "0/0", Some(30), 20),
+            block("T,<*>", "PASS", "0/0", Some(30), Some(30), false, 20),
             Block::NotConfident
         );
-        assert_eq!(block("<*>", "PASS", "0|0", None, 20), Block::NotConfident);
+        assert_eq!(
+            block("<*>", "PASS", "0|0", None, Some(30), false, 20),
+            Block::NotConfident
+        );
+        // The depth floor: MIN_DP (else DP) of 10 or more.
+        assert_eq!(
+            block("<*>", "PASS", "0/0", Some(50), Some(10), false, 20),
+            Block::Confident { gq: 50 }
+        );
+        for depth in [Some(9), Some(0), None] {
+            assert_eq!(
+                block("<*>", "PASS", "0/0", Some(50), depth, false, 20),
+                Block::NotConfident,
+                "depth {depth:?}"
+            );
+        }
+        // A single-site call is judged as the one-base path judges it:
+        // a DeepVariant RefCall, which names the candidate it rejected,
+        // counts; a failed FILTER, a low GQ or depth, or GT 0/1 do not.
+        assert_eq!(
+            block("A,<*>", "RefCall", "0/0", Some(30), Some(25), true, 20),
+            Block::Confident { gq: 30 }
+        );
+        assert_eq!(
+            block("A,<*>", "RefCall", "0/0", Some(30), Some(25), false, 20),
+            Block::NotConfident
+        );
+        for (filter, gt, gq, depth) in [
+            ("LowQual", "0/0", 30, 25),
+            ("RefCall", "0/0", 19, 25),
+            ("RefCall", "0/0", 30, 9),
+            ("RefCall", "0/1", 30, 25),
+        ] {
+            assert_eq!(
+                block("A,<*>", filter, gt, Some(gq), Some(depth), true, 20),
+                Block::NotConfident,
+                "{filter} {gt} GQ {gq} depth {depth}"
+            );
+        }
+        // MIN_DP first; DP only for a single-site call without a MIN_DP.
+        assert_eq!(depth_of(Some("12"), Some("3"), true), Some(12));
+        assert_eq!(depth_of(None, Some("3"), true), Some(3));
+        assert_eq!(depth_of(Some("."), Some("30"), true), Some(30));
+        assert_eq!(depth_of(None, Some("30"), false), None);
+        assert_eq!(depth_of(Some("."), Some("30"), false), None);
+        assert_eq!(depth_of(Some("12"), Some("30"), false), Some(12));
     }
 
     #[test]

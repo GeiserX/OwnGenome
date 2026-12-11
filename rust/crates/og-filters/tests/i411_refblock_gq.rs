@@ -10,8 +10,12 @@
 //! reference call (GT all 0) below the floor, or without a GQ, is left out
 //! of the stream, so PharmCAT reads the position as missing. Alternate calls
 //! below the floor or failing FILTER are also left out.
+//!
+//! GQ alone is not read support: a reference call from the gVCF also needs a
+//! read depth of 10 or more (MIN_DP for a block, else DP), the floor of the
+//! PRS and imputation sites. A GQ 25 block over 3 reads is left out.
 
-use og_filters::refblock::{MIN_GQ, Outcome, run};
+use og_filters::refblock::{MIN_DP, MIN_GQ, Outcome, run};
 
 const HEADER: &str = "##fileformat=VCFv4.2\n\
 ##INFO=<ID=END,Number=1,Type=Integer,Description=\"End position\">\n\
@@ -80,13 +84,18 @@ fn at_rs4244285(out: &str) -> Option<String> {
     found.first().map(|l| (*l).to_owned())
 }
 
-/// A one-base reference block over rs4244285 with `gq`: the gVCF record and
-/// what `bcftools convert --gvcf2vcf | bcftools view --trim-alt-alleles`
-/// makes of it.
+/// A one-base reference block over rs4244285 with `gq` and 30 reads: the
+/// gVCF record and what `bcftools convert --gvcf2vcf | bcftools view
+/// --trim-alt-alleles` makes of it.
 fn one_base_block(gq: u32) -> (String, String) {
+    block_with(&format!("0/0:{gq}:30"))
+}
+
+/// The same one-base block with the sample column `sample` (GT:GQ:MIN_DP).
+fn block_with(sample: &str) -> (String, String) {
     (
-        format!("{RS4244285}\t.\tG\t<*>\t0\t.\tEND=94781859\tGT:GQ:MIN_DP\t0/0:{gq}:3\n"),
-        format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:{gq}:3\n"),
+        format!("{RS4244285}\t.\tG\t<*>\t0\t.\tEND=94781859\tGT:GQ:MIN_DP\t{sample}\n"),
+        format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:MIN_DP\t{sample}\n"),
     )
 }
 
@@ -139,8 +148,8 @@ fn refcall_records_take_the_same_floor() {
     // trimmed to . by --trim-alt-alleles.
     for (gq, kept) in [(8, false), (30, true)] {
         let records =
-            format!("{RS4244285}\t.\tG\tA,<*>\t0\tRefCall\t.\tGT:GQ:MIN_DP\t0/0:{gq}:3\n");
-        let stream = format!("{RS4244285}\t.\tG\t.\t0\tRefCall\t.\tGT:GQ:MIN_DP\t0/0:{gq}:3\n");
+            format!("{RS4244285}\t.\tG\tA,<*>\t0\tRefCall\t.\tGT:GQ:MIN_DP\t0/0:{gq}:30\n");
+        let stream = format!("{RS4244285}\t.\tG\t.\t0\tRefCall\t.\tGT:GQ:MIN_DP\t0/0:{gq}:30\n");
         let r = fill(&records, &stream, MIN_GQ);
         assert_eq!(
             at_rs4244285(&r.out).is_some(),
@@ -219,4 +228,219 @@ fn a_low_gq_block_inside_a_multi_base_span_still_fills_nothing() {
         "no record reaches PharmCAT"
     );
     assert_eq!(r.outcome.weak_at, vec!["CYP2C9 chr10:94942205".to_owned()]);
+}
+
+#[test]
+fn red_first_a_gq_25_block_over_3_reads_is_a_no_call() {
+    // GQ 25 passes the GQ floor, but MIN_DP 3 is below the depth floor.
+    let (records, stream) = block_with("0/0:25:3");
+    let r = fill(&records, &stream, MIN_GQ);
+    assert_eq!(
+        at_rs4244285(&r.out),
+        None,
+        "a block over 3 reads must not reach PharmCAT as 0/0"
+    );
+    assert_eq!(r.outcome.weak, 0, "not a GQ exclusion");
+    assert_eq!(r.outcome.shallow, 1);
+    assert_eq!(
+        r.outcome.shallow_at,
+        vec!["CYP2C19 chr10:94781859".to_owned()]
+    );
+}
+
+#[test]
+fn the_depth_floor_is_10_reads_from_min_dp_else_dp() {
+    assert_eq!(MIN_DP, 10, "the floor of scripts/lib/gvcf-panel-sites.sh");
+    for (what, format, sample, kept) in [
+        ("MIN_DP 10", "GT:GQ:MIN_DP", "0/0:50:10", true),
+        ("MIN_DP 9", "GT:GQ:MIN_DP", "0/0:50:9", false),
+        ("MIN_DP 0", "GT:GQ:MIN_DP", "0/0:50:0", false),
+        ("MIN_DP missing", "GT:GQ:MIN_DP", "0/0:50:.", false),
+        ("no depth field", "GT:GQ", "0/0:50", false),
+        ("DP 12, a one-site record", "GT:GQ:DP", "0/0:50:12", true),
+        ("DP 4, a one-site record", "GT:GQ:DP", "0/0:50:4", false),
+    ] {
+        let stream = format!("{RS4244285}\t.\tG\t.\t0\t.\t.\t{format}\t{sample}\n");
+        let r = fill("", &stream, MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "{what}: kept {kept}");
+    }
+    // A DeepVariant RefCall carries DP, not MIN_DP.
+    for (dp, kept) in [(6, false), (25, true)] {
+        let stream = format!("{RS4244285}\t.\tG\t.\t0\tRefCall\t.\tGT:GQ:DP\t0/0:30:{dp}\n");
+        let r = fill("", &stream, MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "RefCall DP {dp}");
+    }
+}
+
+#[test]
+fn a_multi_base_span_needs_the_depth_on_every_block() {
+    // The CYP2C9 deletion at 94942205 (CT) spans two blocks with GQ 50. With
+    // one block over 3 reads nothing is filled; with both over 30 it is.
+    let stream: String = (94_942_200..=94_942_210)
+        .map(|p| format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n"))
+        .collect();
+    for (second, filled) in [(3, false), (30, true)] {
+        let records = format!(
+            "chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942205\tGT:GQ:MIN_DP\t0/0:50:30\n\
+             chr10\t94942206\t.\tT\t<*>\t0\t.\tEND=94942210\tGT:GQ:MIN_DP\t0/0:50:{second}\n"
+        );
+        let r = fill(&records, &stream, MIN_GQ);
+        assert_eq!(
+            r.outcome.filled == vec!["CYP2C9 chr10:94942205".to_owned()],
+            filled,
+            "second block MIN_DP {second}: {:?}",
+            r.outcome.filled
+        );
+    }
+}
+
+#[test]
+fn a_multi_base_block_needs_its_min_dp_not_its_dp_in_both_paths() {
+    // A block over 94781855-94781865 (rs4244285 inside it) that gives DP
+    // but no MIN_DP: DP need not hold at every base, so the expanded stream
+    // does not take it at rs4244285, though each expanded record carries
+    // it. With MIN_DP 30 as well, the base is kept.
+    let expanded = |format: &str, sample: &str| -> String {
+        (94_781_855..=94_781_865)
+            .map(|p| format!("chr10\t{p}\t.\tG\t.\t0\t.\t.\t{format}\t{sample}\n"))
+            .collect()
+    };
+    for (format, sample, kept) in [
+        ("GT:GQ:DP", "0/0:50:30", false),
+        ("GT:GQ:MIN_DP:DP", "0/0:50:.:30", false),
+        ("GT:GQ:MIN_DP:DP", "0/0:50:30:30", true),
+    ] {
+        let records =
+            format!("chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\t{format}\t{sample}\n");
+        let r = fill(&records, &expanded(format, sample), MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "{format} {sample}");
+        if !kept {
+            assert!(
+                r.outcome
+                    .shallow_at
+                    .contains(&"CYP2C19 chr10:94781859".to_owned())
+            );
+        }
+    }
+    // The block-fill path: the CYP2C9 deletion at 94942205 (CT) under a
+    // DP-only block is not filled; with MIN_DP it is.
+    let stream: String = (94_942_200..=94_942_210)
+        .map(|p| format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n"))
+        .collect();
+    for (format, sample, filled) in [
+        ("GT:GQ:DP", "0/0:50:30", false),
+        ("GT:GQ:MIN_DP:DP", "0/0:50:30:30", true),
+    ] {
+        let records =
+            format!("chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942210\t{format}\t{sample}\n");
+        let r = fill(&records, &stream, MIN_GQ);
+        assert_eq!(
+            r.outcome.filled == vec!["CYP2C9 chr10:94942205".to_owned()],
+            filled,
+            "{format} {sample}: {:?}",
+            r.outcome.filled
+        );
+    }
+}
+
+#[test]
+fn a_single_site_refcall_without_min_dp_takes_its_dp() {
+    // A DeepVariant RefCall is one site with DP and no MIN_DP value: its DP
+    // is the depth there, in the stream and under a multi-base position.
+    for (sample, kept) in [("0/0:30:25:.", true), ("0/0:30:6:.", false)] {
+        let line = format!("{RS4244285}\t.\tG\t.\t0\tRefCall\t.\tGT:GQ:DP:MIN_DP\t{sample}\n");
+        let r = fill(&line.replace("\tG\t.\t", "\tG\tA,<*>\t"), &line, MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "RefCall {sample}");
+    }
+    // The same RefCall record, as DeepVariant writes it (FILTER RefCall, ALT
+    // the rejected candidate and <*>), under a multi-base PharmCAT position:
+    // the fill path takes it as the one-base path does, by its own DP.
+    let stream_with = |refcall: &str| -> String {
+        (94_942_200..=94_942_210)
+            .map(|p| {
+                if p == 94_942_205 {
+                    format!("{refcall}\n")
+                } else {
+                    format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n")
+                }
+            })
+            .collect()
+    };
+    for (dp, filled) in [(25, true), (6, false)] {
+        let refcall =
+            format!("chr10\t94942205\t.\tC\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP:MIN_DP\t0/0:50:{dp}:.");
+        let records = format!(
+            "chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942204\tGT:GQ:MIN_DP\t0/0:50:30\n\
+             {refcall}\n\
+             chr10\t94942206\t.\tT\t<*>\t0\t.\tEND=94942210\tGT:GQ:MIN_DP\t0/0:50:30\n"
+        );
+        let r = fill(
+            &records,
+            &stream_with(&refcall.replace("\tA,<*>\t", "\t.\t")),
+            MIN_GQ,
+        );
+        assert_eq!(
+            r.outcome.filled == vec!["CYP2C9 chr10:94942205".to_owned()],
+            filled,
+            "one-site RefCall DP {dp}: {:?}",
+            r.outcome.filled
+        );
+    }
+    // Its evidence stays on its own base: with no record over the next base,
+    // the position is not filled, however deep the RefCall.
+    let refcall = "chr10\t94942205\t.\tC\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP:MIN_DP\t0/0:50:40:.";
+    let records = format!(
+        "chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942204\tGT:GQ:MIN_DP\t0/0:50:30\n\
+         {refcall}\n\
+         chr10\t94942207\t.\tT\t<*>\t0\t.\tEND=94942210\tGT:GQ:MIN_DP\t0/0:50:30\n"
+    );
+    let r = fill(
+        &records,
+        &stream_with(&refcall.replace("\tA,<*>\t", "\t.\t")),
+        MIN_GQ,
+    );
+    assert!(
+        r.outcome.filled.is_empty(),
+        "a RefCall filled a base it does not cover: {:?}",
+        r.outcome.filled
+    );
+}
+
+#[test]
+fn an_explicit_low_depth_refcall_inside_a_deep_block_keeps_its_own_dp() {
+    // A block over 94781855-94781865 with MIN_DP 30, and an explicit
+    // DeepVariant RefCall at rs4244285 inside its span with DP 6 (or 25).
+    // The RefCall's record in the stream is its own, not a base of the
+    // block: it is judged by its own DP, so DP 6 never reaches PharmCAT as
+    // a confident 0/0.
+    for (dp, kept) in [(6, false), (25, true)] {
+        let refcall = format!("{RS4244285}\t.\tG\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:30:{dp}\n");
+        let records = format!(
+            "chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\tGT:GQ:MIN_DP\t0/0:50:30\n{refcall}"
+        );
+        let stream = format!("{RS4244285}\t.\tG\t.\t0\tRefCall\t.\tGT:GQ:DP\t0/0:30:{dp}\n");
+        let r = fill(&records, &stream, MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "RefCall DP {dp}");
+    }
+}
+
+#[test]
+fn only_a_reference_block_lends_its_depth_and_an_overlap_is_held() {
+    // A deletion call (GT 0/1) over rs4244285 with MIN_DP 30 is no reference
+    // block: a 0/0 record there with the same GQ and MIN_DP but DP 6 does
+    // not take the deletion's depth.
+    let records = "chr10\t94781858\t.\tCGTTT\tC\t50\tPASS\t.\tGT:GQ:MIN_DP:DP\t0/1:50:30:6\n";
+    let stream = format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:MIN_DP:DP\t0/0:50:.:6\n");
+    let r = fill(records, &stream, MIN_GQ);
+    assert_eq!(at_rs4244285(&r.out), None, "a variant call lends no depth");
+    // Two reference blocks over rs4244285: which one the base came from is
+    // not known, so it is held even when the one it matches is deep.
+    let expanded = format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n");
+    let one = "chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\tGT:GQ:MIN_DP\t0/0:50:30\n";
+    let r = fill(one, &expanded, MIN_GQ);
+    assert!(at_rs4244285(&r.out).is_some(), "one deep block: kept");
+    let two =
+        format!("{one}chr10\t94781857\t.\tT\t<*>\t0\t.\tEND=94781861\tGT:GQ:MIN_DP\t0/0:50:4\n");
+    let r = fill(&two, &expanded, MIN_GQ);
+    assert_eq!(at_rs4244285(&r.out), None, "two blocks over the base: held");
 }
