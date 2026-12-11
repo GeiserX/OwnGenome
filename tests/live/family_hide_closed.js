@@ -8,6 +8,7 @@
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
+//   4. A couple with an unresolved carrier status says the chance there is not assessed; without the row it does not.
 // Controls: the same checks on a core.js with the trio rule cut out must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
@@ -54,7 +55,7 @@ class Node {
 }
 
 // --- one page load: the window, the server's answers, core.js then family-page.js --------------------------
-function load(core, files) {
+function load(core, files, page) {
   const html = new Node('html'), body = new Node('body'), main = new Node('main');
   main.attrs.id = 'family';
   body.classList = { contains: (c) => c === 'page-family', add() {} };
@@ -79,7 +80,7 @@ function load(core, files) {
   win.window = win; win.self = win;
   vm.createContext(win);
   vm.runInContext(core, win, { filename: 'core.js' });
-  vm.runInContext(PAGE, win, { filename: 'family-page.js' });
+  vm.runInContext(page || PAGE, win, { filename: 'family-page.js' });
   return win;
 }
 function tick() { return new Promise((r) => setTimeout(r, 5)); }
@@ -184,10 +185,33 @@ async function noActChecks(core) {
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
 
+// A couple whose screen holds an unresolved carrier status (step 39's CYP21A2 Q318X row): the page says the chance
+// there is not assessed, never only counts of zero.
+async function coupleChecks(page) {
+  const ok = [];
+  const ROW = { gene: 'CYP21A2', inheritance: 'AR', condition: 'Congenital adrenal hyperplasia due to 21-hydroxylase deficiency',
+    result: 'unresolved', offspring_risk: 'not assessed: carrier status unresolved', partner_a: 'DEMO-001',
+    findings_a: 'CYP21A2 carrier status unresolved: a Q318X PSV deficit with 4 RCCX modules (2 expected)', partner_b: 'DEMO-002',
+    findings_b: '.', explanation: 'Invented.', genotype_model: '.' };
+  for (const [label, unresolved] of [['unresolved', 1], ['control without the row', 0]]) {
+    const fs_ = files(NONE, false), fam = fs_['/runs/DEMO-FAMILY/family.json'];
+    fam.state.couples = [{ a: 'DEMO-001', b: 'DEMO-002', report: null, table: null, screened: true, shared: 0, x_linked: 0, unresolved }];
+    fam.couples = { 'DEMO-001 DEMO-002': unresolved ? [ROW] : [] };
+    const win = load(CORE, fs_, page);
+    await settle(win);
+    const t = pageOf(win).text;
+    const says = /1 with carrier status unresolved \(chance not assessed\)/.test(t) && /Carrier status unresolved/.test(t) &&
+      /a partner’s carrier status is unresolved, so the chance for a child there is not assessed/.test(t);
+    ok.push(['couple ' + label + ': the page says the chance is not assessed', unresolved ? says : !/unresolved/.test(t), t.slice(0, 600)]);
+  }
+  return ok;
+}
+
 (async () => {
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await coupleChecks()) { check(c[0], c[1], c[2]); }
   // Controls: the trio rule cut out of core.js (rows kept whoever is gated) must fail the closed checks.
   const PARENT = 'function parentGated(s) { return parentsOf(s).some(function (p) { return p && gated(p); }); }';
   const CHILD = 'copy((raw[key] || []).filter(function (r) { return !gated(r.child); }))';

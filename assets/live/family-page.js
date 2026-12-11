@@ -13,7 +13,7 @@
   var U = window.PGPUI;
   if (!U) { return; }
   var el = U.el, add = U.add, root = document.documentElement;
-  var RESULT = { shared: 'Both have findings', x_linked: 'X-linked', one_partner: 'One partner' };
+  var RESULT = { shared: 'Both have findings', x_linked: 'X-linked', one_partner: 'One partner', unresolved: 'Carrier status unresolved' };
   var STALE = ' (older than its input)';
 
   // A chapter: its roman number in brass, its title in the serif.
@@ -56,6 +56,7 @@
       if (c.shared) { out.push([c.a + ' and ' + c.b + ' have findings in the same ' + c.shared + ' gene' + (c.shared > 1 ? 's' : '') + '. Chapter III explains each finding. ', true]); }
       else { out.push([c.a + ' and ' + c.b + ' have no shared autosomal findings in the gene table. ', false]); }
       if (c.x_linked) { out.push([c.x_linked + ' X-linked finding' + (c.x_linked > 1 ? 's' : '') + ' in chapter III. ', true]); }
+      if (c.unresolved) { out.push(['In ' + c.unresolved + ' gene' + (c.unresolved > 1 ? 's' : '') + ' a partner’s carrier status is unresolved, so the chance for a child there is not assessed (chapter III). ', true]); }
     });
     var flags = (f.relationships || []).filter(function (r) { return r.verdict === 'mismatch' || r.verdict === 'warn'; }).length;
     var rels = f.relationships || [];
@@ -194,7 +195,8 @@
       var one = rows.filter(function (r) { return r.result === 'one_partner'; }).length;
       // A count of zero is not a clean result: the screen sees only what it lists as assessed.
       p.textContent = c.a + ' and ' + c.b + ': ' + c.shared + ' shared-gene findings, ' + c.x_linked +
-        ' X-linked, ' + one + ' with findings in one partner. ';
+        ' X-linked, ' + one + ' with findings in one partner' +
+        (c.unresolved ? ', ' + c.unresolved + ' with carrier status unresolved (chance not assessed)' : '') + '. ';
       if (c.report) { add(p, el('a', { href: c.report }, 'What the screen does not see')); }
       add(s, p);
       rows.filter(function (r) { return r.result === 'shared'; }).forEach(function (r) {

@@ -457,6 +457,37 @@ fn unique(s: &str) -> Vec<u8> {
     out
 }
 
+/// Whether a variant (1-based `pos`) is Q318X as step 35's bundled GRCh38
+/// CYP21A2 catalog row defines it: the CYP21A2 base of `PSV_Q318X` changed
+/// to the CYP21A1P base. Contigs compare with or without `chr`. Step 39 and
+/// the facts export hold this allele: short reads cannot place it on the
+/// only CYP21A2 copy of a chromosome.
+pub fn is_cyp21a2_q318x(chrom: &str, pos: i64, reference: &str, alt: &str) -> bool {
+    static SITE: std::sync::LazyLock<(String, PsvSite)> = std::sync::LazyLock::new(|| {
+        let row = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bin/cn_loci.tsv"
+        ))
+        .lines()
+        .find(|row| row.starts_with("CYP21A2\t"))
+        .expect("the bundled copy-number catalog contains CYP21A2");
+        let locus = parse_row(&row.split('\t').collect::<Vec<_>>())
+            .expect("the bundled CYP21A2 catalog row is valid");
+        let site = locus
+            .psv
+            .into_iter()
+            .find(|site| site.name == "PSV_Q318X")
+            .expect("CYP21A2 defines the Q318X PSV");
+        (locus.chrom, site)
+    });
+    let plain = |c: &str| c.strip_prefix("chr").unwrap_or(c).to_owned();
+    let (c, site) = &*SITE;
+    plain(chrom) == plain(c)
+        && pos == site.gene_pos + 1
+        && reference.as_bytes().eq_ignore_ascii_case(&site.gene)
+        && alt.as_bytes().eq_ignore_ascii_case(&site.pseudo)
+}
+
 /// Checks one row (its 22 cells) as `copy_number.parse_row` does, in the
 /// same order, so the first problem is the one the Python named.
 pub fn parse_row(cells: &[&str]) -> Result<Locus, Error> {

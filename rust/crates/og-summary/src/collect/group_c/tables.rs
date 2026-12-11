@@ -120,7 +120,7 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             || (cell(r, "partner_a") != sample && cell(r, "partner_b") != sample)
             || !matches!(
                 cell(r, "result").as_str(),
-                "shared" | "x_linked" | "one_partner"
+                "shared" | "x_linked" | "one_partner" | "unresolved"
             );
         if bad {
             return unreadable(format!(
@@ -172,8 +172,14 @@ pub fn couple(c: &Ctx<'_>) -> Out {
         .set("partner", opt_s(partner.as_deref()))
         .set("shared", of("shared"))
         .set("x_linked", of("x_linked"))
-        .set("one_partner", count(visible("one_partner").count()))
-        .val();
+        .set("one_partner", count(visible("one_partner").count()));
+    // A gene where a partner's carrier status is unresolved (step 39's
+    // CYP21A2 Q318X row): the couple's chance there is not assessed.
+    let v = if visible("unresolved").next().is_some() {
+        v.set("unresolved", of("unresolved")).val()
+    } else {
+        v.val()
+    };
     Ok(Some((p, v)))
 }
 

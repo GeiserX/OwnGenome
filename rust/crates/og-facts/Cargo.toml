@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 pycompat.workspace = true
+og-cn.workspace = true
 og-intervals.workspace = true
 og-pgx.workspace = true
 og-steps.workspace = true

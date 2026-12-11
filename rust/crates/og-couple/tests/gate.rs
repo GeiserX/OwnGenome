@@ -339,9 +339,15 @@ fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
         ),
     ] {
         let (rows, report) = result(clinvar, opts);
-        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
+        // The held Q318X leaves A's carrier status unresolved: the row says
+        // the chance is not assessed, with B's finding kept.
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "unresolved");
         assert_eq!(cell(&rows, "CYP21A2", "genotype_model"), ".");
-        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".");
+        assert!(
+            cell(&rows, "CYP21A2", "findings_a")
+                .contains("Carrier status requires CYP21A2 copy assignment"),
+            "{rows:?}"
+        );
         assert!(cell(&rows, "CYP21A2", "findings_b").contains("32040390"));
         let note = format!("Carrier status requires CYP21A2 copy assignment{hold}.");
         assert!(
@@ -506,8 +512,12 @@ fn lower_case_q318x_still_needs_copy_assignment() {
         let (rc, log) = run(&t, &vcf("A", &row), &b, &[]);
         assert_eq!(rc, 0, "{log}");
         let rows = by_gene(&t.path("out/couple_A_B.tsv"));
-        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".", "{alleles}");
-        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
+        assert!(
+            cell(&rows, "CYP21A2", "findings_a")
+                .contains("Carrier status requires CYP21A2 copy assignment"),
+            "{alleles}"
+        );
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "unresolved");
     }
 }
 

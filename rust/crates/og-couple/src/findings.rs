@@ -12,7 +12,6 @@ use og_steps::sv::{
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
 
 /// A structural variant is 50 bp or longer. A shorter Delly deletion is
 /// left to the small-variant caller and counts only through ClinVar.
@@ -208,28 +207,9 @@ fn stars_text(n: u8) -> String {
 
 /// Q318X as defined by step 35's GRCh38 CYP21A2 PSV catalog.
 fn cyp21a2_q318x(hit: &Hit) -> bool {
-    static SITE: LazyLock<(String, og_cn::catalog::PsvSite)> = LazyLock::new(|| {
-        let row = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../bin/cn_loci.tsv"
-        ))
-        .lines()
-        .find(|row| row.starts_with("CYP21A2\t"))
-        .expect("the bundled copy-number catalog contains CYP21A2");
-        let locus = og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
-            .expect("the bundled CYP21A2 catalog row is valid");
-        let site = locus
-            .psv
-            .into_iter()
-            .find(|site| site.name == "PSV_Q318X")
-            .expect("CYP21A2 defines the Q318X PSV");
-        (locus.chrom, site)
-    });
-    let (chrom, site) = &*SITE;
-    plain_chrom(&hit.chrom) == plain_chrom(chrom)
-        && i64::try_from(hit.pos).ok() == Some(site.gene_pos + 1)
-        && hit.reference.as_bytes().eq_ignore_ascii_case(&site.gene)
-        && hit.alt.as_bytes().eq_ignore_ascii_case(&site.pseudo)
+    i64::try_from(hit.pos).is_ok_and(|pos| {
+        og_cn::catalog::is_cyp21a2_q318x(&hit.chrom, pos, &hit.reference, &hit.alt)
+    })
 }
 
 /// Step 06's hits of one person.
@@ -240,6 +220,9 @@ pub struct Clinvar {
     /// Evidence that cannot establish carrier status on its own, including
     /// low-function alleles, pseudodeficiency alleles, and unassigned Q318X.
     pub aside: Vec<String>,
+    /// The unassigned Q318X notes of `aside`: carrier status unresolved,
+    /// which the couple table carries as a row.
+    pub unresolved: Vec<String>,
 }
 
 /// Step 06's hits in listed genes. Preserve uncertain and low-function
@@ -255,6 +238,7 @@ pub fn clinvar(
         findings: Vec::new(),
         total: 0,
         aside: Vec::new(),
+        unresolved: Vec::new(),
     };
     let mut held_genes = HashSet::new();
     let floor = Cell::new(Floor::default());
@@ -343,6 +327,7 @@ pub fn clinvar(
                     note.push_str(". ");
                     note.push_str(reason);
                 }
+                out.unresolved.push(note.clone());
                 out.aside.push(note);
                 continue;
             }
@@ -932,6 +917,9 @@ pub struct Cyp21a2 {
     pub findings: Vec<Finding>,
     /// Why carrier status could not be assessed or resolved from this input.
     pub gap: Option<String>,
+    /// The gap is a lone Q318X deficit beside extra copies: carrier status
+    /// unresolved, which the couple table carries as a row.
+    pub unresolved: bool,
 }
 
 /// CYP21A2 from depth and PSV sites (step 35's `<id>_cyp21a2_psv.tsv`). A
@@ -960,6 +948,7 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
         return Ok(Cyp21a2 {
             findings: Vec::new(),
             gap: Some(gap),
+            unresolved: false,
         });
     }
     let what = format!(
@@ -1010,6 +999,7 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             return Ok(Cyp21a2 {
                 findings,
                 gap: Some(gap),
+                unresolved: true,
             });
         }
         let text = if kind == Some("deletion") {
@@ -1032,6 +1022,7 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
     Ok(Cyp21a2 {
         findings,
         gap: None,
+        unresolved: false,
     })
 }
 

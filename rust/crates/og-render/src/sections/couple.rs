@@ -20,6 +20,26 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         count("x_linked")?,
         d.s_or("one_partner", "0")?
     )];
+    // A partner's unresolved carrier status: the chance for a child in
+    // that gene is not assessed, so the counts above are not its result.
+    if let Some(list) = d.get("unresolved")? {
+        for x in list.items()? {
+            let mut line = format!(
+                "Carrier status unresolved: {} ({}): {}. This sample: {}. {partner}: {}",
+                x.s("gene")?,
+                x.s("condition")?,
+                x.s("risk")?,
+                x.s("own")?,
+                x.s("partner_findings")?
+            );
+            let explanation = x.s_or("explanation", "")?;
+            if !explanation.is_empty() {
+                line.push_str(". ");
+                line.push_str(&explanation);
+            }
+            out.push(line);
+        }
+    }
     for (label, key) in [("Shared", "shared"), ("X-linked", "x_linked")] {
         let Some(list) = d.get(key)? else { continue };
         for x in list.items()? {

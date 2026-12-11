@@ -471,8 +471,8 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
     let (rc, log, rows, report) =
         empty_screen(&f, &t, "duplication", &["--cyp21a2", &a, "--cyp21a2", &b]);
     assert_eq!(rc, 0, "{log}");
-    assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
-    assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "unresolved");
+    assert!(cell(&rows, "CYP21A2", "findings_a").starts_with("CYP21A2 carrier status unresolved"));
     assert!(cell(&rows, "CYP21A2", "findings_b").contains("Q318X"));
     assert!(report.contains("CYP21A2 carrier status unresolved"));
     assert!(report.contains("5 RCCX modules (4 expected)"));
@@ -517,9 +517,43 @@ fn q318x_beside_extra_cyp21a2_copies_is_unresolved_at_four_modules() {
         let (rc, log, rows, report) =
             empty_screen(&f, &t, name, &["--cyp21a2", &a, "--cyp21a2", &b]);
         assert_eq!(rc, 0, "{log}");
-        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner", "{name}");
-        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".", "{name}");
-        assert!(cell(&rows, "CYP21A2", "findings_b").contains("Q318X"));
+        // The pair table and each partner's copy, which the summary, the
+        // reports and the live views read, carry the unresolved status.
+        let own = by_gene(&t.path(&format!("{name}/A_couple_carrier.tsv")));
+        for r in [&rows, &own] {
+            assert_eq!(cell(r, "CYP21A2", "result"), "unresolved", "{name}");
+            assert_eq!(
+                cell(r, "CYP21A2", "offspring_risk"),
+                "not assessed: carrier status unresolved"
+            );
+            assert!(
+                cell(r, "CYP21A2", "findings_a").starts_with("CYP21A2 carrier status unresolved"),
+                "{name}"
+            );
+            assert!(cell(r, "CYP21A2", "findings_b").contains("Q318X"));
+            assert!(
+                cell(r, "CYP21A2", "explanation").contains(
+                    "B also has a finding in CYP21A2: if the Q318X is on a chromosome's only copy"
+                ),
+                "{name}"
+            );
+        }
+        assert!(
+            log.contains("0 shared genes, 0 X-linked, 0 with one partner only, 1 with carrier status unresolved"),
+            "{name}: {log}"
+        );
+        // The report keeps B's finding, in the row that says why the chance
+        // is not assessed.
+        let unresolved = report
+            .split("## Genes where a partner's carrier status is unresolved")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .unwrap_or_default();
+        assert!(
+            unresolved.contains("not assessed: carrier status unresolved")
+                && unresolved.contains("  - B: possible CYP21A2 conversion at Q318X"),
+            "{name}: {report}"
+        );
         assert!(
             report.contains("CYP21A2 carrier status unresolved"),
             "{name}"
@@ -593,8 +627,11 @@ fn q318x_stays_unresolved_with_sparse_sites_a_deletion_or_a_rounding_tie() {
         let (rc, log, rows, report) =
             empty_screen(&f, &t, name, &["--cyp21a2", &a, "--cyp21a2", &b]);
         assert_eq!(rc, 0, "{log}");
-        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner", "{name}");
-        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".", "{name}");
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "unresolved", "{name}");
+        assert!(
+            cell(&rows, "CYP21A2", "findings_a").starts_with("CYP21A2 carrier status unresolved"),
+            "{name}"
+        );
         assert!(
             report.contains("CYP21A2 carrier status unresolved"),
             "{name}: {report}"
@@ -638,8 +675,8 @@ fn an_older_deletion_table_with_q318x_alone_low_is_unresolved() {
     let (rc, log, rows, report) =
         empty_screen(&f, &t, "older", &["--cyp21a2", &a, "--cyp21a2", &b]);
     assert_eq!(rc, 0, "{log}");
-    assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
-    assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "unresolved");
+    assert!(cell(&rows, "CYP21A2", "findings_a").starts_with("CYP21A2 carrier status unresolved"));
     assert!(
         report.contains("CYP21A2 carrier status unresolved"),
         "{report}"

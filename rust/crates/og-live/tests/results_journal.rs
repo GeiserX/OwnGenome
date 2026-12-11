@@ -782,3 +782,79 @@ fn a_saved_q318x_deficit_beside_extra_cyp21a2_copies_reads_unresolved_everywhere
         );
     }
 }
+
+/// Red first (review of the couple views): the four-module case of step 39,
+/// a lone Q318X deficit beside more than two CYP21A2 copies at the other
+/// sites, writes an unresolved CYP21A2 row to the partner's table (the row
+/// below is the one `og couple screen` writes). The summary, both reports
+/// and the live couple card must say the chance is not assessed, not read
+/// as counts of zero.
+#[test]
+fn an_unresolved_q318x_couple_row_reads_not_assessed_everywhere() {
+    let work = Work::new("couple-q318x-unresolved");
+    let run = work.dir.join("A");
+    let row = [
+        "CYP21A2",
+        "AR",
+        "ACMG",
+        "Congenital adrenal hyperplasia due to 21-hydroxylase deficiency",
+        "unresolved",
+        "not assessed: carrier status unresolved",
+        "A",
+        "CYP21A2 carrier status unresolved: a Q318X PSV deficit with 4 RCCX modules (4 expected) and more \
+         than two CYP21A2 copies at the other sites can occur when a functional CYP21A2 copy shares the \
+         same chromosome. Q318X site evidence: 30 gene, 30 pseudogene, 0 other reads; copies 2 (2.00); \
+         ratio 1.00. Clinical testing with MLPA and copy-specific sequencing can help resolve the copy \
+         arrangement",
+        "B",
+        "possible CYP21A2 conversion at Q318X (CYP21A2 1 copies, RCCX module total 4 of 4, PSV sites); \
+         unconfirmed, short reads",
+        "Short reads cannot tell whether Q318X sits beside a functional CYP21A2 copy on a chromosome \
+         with a duplicated gene, which is not a carrier allele, or on a chromosome's only copy, which \
+         is. Until a clinical test (MLPA and copy-specific sequencing) resolves it for A, the chance for \
+         a child is not assessed for Congenital adrenal hyperplasia due to 21-hydroxylase deficiency. B \
+         also has a finding in CYP21A2: if the Q318X is on a chromosome's only copy, both partners carry \
+         a change in the gene.",
+        ".",
+    ];
+    fs::create_dir_all(run.join("couple")).unwrap();
+    fs::write(
+        run.join("couple/A_couple_carrier.tsv"),
+        format!(
+            "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\t\
+             partner_b\tfindings_b\texplanation\tgenotype_model\n{}\n",
+            row.join("\t")
+        ),
+    )
+    .unwrap();
+    let collected = og_summary::collect::post::collect(&og_summary::collect::Input {
+        sample: "A".to_owned(),
+        sample_dir: run.to_str().unwrap().to_owned(),
+        declared_sex: None,
+        assets: repo().join("assets").to_str().unwrap().to_owned(),
+        group: og_summary::collect::Group::All,
+        tables: repo().join("bin").to_str().unwrap().to_owned(),
+    })
+    .unwrap();
+    let json = dumps(&collected, &Default::default()).unwrap();
+    assert!(
+        json.contains(r#""unresolved": [{"gene": "CYP21A2""#),
+        "summary: {json}"
+    );
+    let s = og_render::model::Summary::parse(&json).unwrap();
+    for (name, page) in [
+        ("text report", og_render::text::report(&s).unwrap()),
+        ("HTML report", og_render::html::report(&s).unwrap()),
+        ("live results", {
+            let doc = results(&summary(&work, &json), &[]);
+            dumps(card(&doc, "couple"), &Default::default()).unwrap()
+        }),
+    ] {
+        assert!(
+            page.contains("Carrier status unresolved")
+                && page.contains("not assessed: carrier status unresolved")
+                && page.contains("CYP21A2"),
+            "{name}: {page}"
+        );
+    }
+}

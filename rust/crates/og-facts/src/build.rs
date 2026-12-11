@@ -512,7 +512,11 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         let carrier_mismatch = carrier_row
             .and_then(|(_, row)| get(row, &["carrier_condition_mismatch"]))
             == Some(&Value::Bool(true));
-        let condition = if carrier_mismatch {
+        // Step 39 holds the same ClinVar allele: short reads cannot place
+        // Q318X on a chromosome's only CYP21A2 copy, so it is no carrier fact.
+        let q318x = gene == "CYP21A2"
+            && i64::try_from(pos).is_ok_and(|p| og_cn::catalog::is_cyp21a2_q318x(chrom, p, r, a));
+        let condition = if carrier_mismatch || q318x {
             CarrierCondition::Other
         } else {
             carrier.map_or(CarrierCondition::Other, |c| {
@@ -665,6 +669,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             "acmg_sf" => format!(
                 "{sig} {gene} variant ({call_label}), a gene on the ACMG secondary-findings list v3.3. ClinVar \
                  review: {star_text}. A result from research-grade sequencing: a clinical test confirms it."
+            ),
+            _ if q318x => format!(
+                "{confirmed} Carrier status is unresolved: Q318X often sits beside a functional CYP21A2 copy on a chromosome with a duplicated CYP21A2, which is not a carrier allele, and short reads cannot tell that from Q318X on a chromosome's only copy, which is. A clinical test (MLPA and copy-specific sequencing) resolves it."
             ),
             _ if ar_het && carrier_mismatch => format!(
                 "{confirmed} The carrier assessment held this variant for condition review."

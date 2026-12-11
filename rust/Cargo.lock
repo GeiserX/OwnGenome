@@ -1002,6 +1002,7 @@ dependencies = [
 name = "og-facts"
 version = "1.0.0"
 dependencies = [
+ "og-cn",
  "og-dev",
  "og-intervals",
  "og-pgx",

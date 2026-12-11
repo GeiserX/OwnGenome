@@ -517,7 +517,7 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         let rows = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
-        couples.push(obj([
+        let mut couple = obj([
             ("a", s(&a)),
             ("b", s(&b)),
             ("report", link(&md)),
@@ -528,7 +528,13 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ),
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),
-        ]));
+        ]);
+        // A gene where a partner's carrier status is unresolved: the chance
+        // for a child there is not assessed, which the page says.
+        if let (n @ 1.., Value::Object(o)) = (count("unresolved"), &mut couple) {
+            o.insert("unresolved".into(), Value::Int(n));
+        }
+        couples.push(couple);
     }
     let plan = read_tsv(&d.join("family_plan.tsv"))?
         .iter()
@@ -667,7 +673,8 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
             Some("shared") => 0,
             Some("x_linked") => 1,
             Some("one_partner") => 2,
-            _ => 3,
+            Some("unresolved") => 3,
+            _ => 4,
         });
         couples.insert(
             format!("{a} {b}"),

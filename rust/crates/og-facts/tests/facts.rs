@@ -1306,6 +1306,59 @@ fn each_explicit_carrier_panel_condition_can_match() {
     }
 }
 
+/// Red first: step 39 holds the exact CYP21A2 Q318X allele (c.955C>T at
+/// step 35's catalog site), since Q318X often sits beside a functional copy
+/// on a duplicated chromosome and short reads cannot tell. The facts keep it
+/// as a qualified observation, not a carrier fact; another pathogenic
+/// CYP21A2 allele is still one.
+#[test]
+fn cyp21a2_q318x_is_held_not_a_carrier_fact() {
+    let label = "Congenital adrenal hyperplasia due to 21-hydroxylase deficiency";
+    let q318x = format!(
+        r#"{{"stars":2,"chrom":"chr6","pos":32040421,"ref":"C","alt":"T","genotype":"het","gene":"CYP21A2",
+        "significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false,"clinvar_condition":"{label}"}}"#
+    );
+    let other = hit("chr6", 32_039_000, "CYP21A2", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"""#,
+        &format!(r#""clinvar_condition":"{label}""#),
+    );
+    let dir = folder(
+        "cyp21a2-q318x",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{q318x},{other}]}}}}"#),
+    );
+    let mut g = genome();
+    g.0.insert(("chr6".to_owned(), 32_040_420), b'C');
+    let b = build(SAMPLE, &dir, &panels(), &mut g).unwrap();
+    let carriers = fact(&b, "carrier", "CYP21A2");
+    assert_eq!(carriers.len(), 1, "{:?}", facts(&b));
+    assert_eq!(
+        get(&arr(carriers[0], "variants")[0], &["pos"]),
+        Some(&Value::Int(32_039_000))
+    );
+    let held = fact(&b, "monogenic_pathogenic", "CYP21A2");
+    assert_eq!(held.len(), 1, "{:?}", facts(&b));
+    assert_eq!(
+        get(&arr(held[0], "variants")[0], &["pos"]),
+        Some(&Value::Int(32_040_421))
+    );
+    let summary = st(held[0], &["summary"]);
+    assert!(
+        summary.contains("Carrier status is unresolved")
+            && summary.contains("beside a functional CYP21A2 copy")
+            && summary.contains("MLPA and copy-specific sequencing"),
+        "{summary}"
+    );
+    assert!(
+        get(held[0], &["condition", "inheritance"]).is_none(),
+        "{:?}",
+        held[0]
+    );
+    assert_eq!(
+        get(held[0], &["confirm_clinically"]),
+        Some(&Value::Bool(true))
+    );
+}
+
 #[test]
 fn saved_carrier_mismatch_remains_for_review_for_a_supported_alias() {
     let pos = 20_189_400;

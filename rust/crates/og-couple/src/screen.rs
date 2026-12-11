@@ -261,6 +261,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut found: HashMap<String, Vec<Finding>> = HashMap::new();
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
+        let mut unresolved: HashMap<String, String> = HashMap::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         for s in [x, y] {
@@ -295,6 +296,9 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 gaps.push(format!(
                     "Set aside for {s}, not a carrier finding on its own: {note}."
                 ));
+            }
+            if !cv.unresolved.is_empty() {
+                unresolved.insert(s.clone(), cv.unresolved.join("; "));
             }
             match (of("delly", s), &exons) {
                 (None, _) => {
@@ -365,6 +369,13 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 f.extend(c.findings);
                 if let Some(gap) = c.gap {
                     gaps.push(format!("CYP21A2 deletion and conversions of {s}: {gap}."));
+                    if c.unresolved {
+                        let why = unresolved.entry(s.clone()).or_default();
+                        if !why.is_empty() {
+                            why.push_str("; ");
+                        }
+                        why.push_str(&gap);
+                    }
                 }
             } else {
                 gaps.push(format!(
@@ -388,10 +399,29 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     "FMR1 and FXN repeats of {s}: no ExpansionHunter (step 09)."
                 ));
             }
+            // A counted CYP21A2 finding makes the partner a carrier whatever
+            // the Q318X is: the couple's chance is assessed from it.
+            if f.iter()
+                .any(|x| x.gene == "CYP21A2" && x.hypomorph.is_none())
+            {
+                unresolved.remove(s);
+            }
             found.insert(s.clone(), f);
             assessed.insert(s.clone(), info);
         }
-        let rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        // An unresolved carrier status is a row of the table, in place of
+        // the gene's own row, so every view of it says the chance is not
+        // assessed instead of reading as no finding or one partner's.
+        if !unresolved.is_empty()
+            && let Some(g) = list.get("CYP21A2")
+        {
+            let old = rows
+                .iter()
+                .position(|r| r.gene == g.name)
+                .map(|i| rows.remove(i));
+            rows.push(prose::unresolved_row(x, y, g, &unresolved, old.as_ref()));
+        }
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
@@ -412,11 +442,17 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();
         let shared = count(Outcome::Shared);
+        let open = count(Outcome::Unresolved);
         let mut lines = vec![format!(
-            "{x} and {y}: {shared} shared gene{}, {} X-linked, {} with one partner only ({base}.tsv)",
+            "{x} and {y}: {shared} shared gene{}, {} X-linked, {} with one partner only{} ({base}.tsv)",
             if shared == 1 { "" } else { "s" },
             count(Outcome::XLinked),
-            count(Outcome::OnePartner)
+            count(Outcome::OnePartner),
+            if open > 0 {
+                format!(", {open} with carrier status unresolved")
+            } else {
+                String::new()
+            }
         )];
         lines.extend(
             rows.iter()

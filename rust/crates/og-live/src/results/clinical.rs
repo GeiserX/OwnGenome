@@ -286,30 +286,43 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Genes with findings in one partner",
                 default(d, "one_partner", "0"),
             );
-            let rows = [("Both have findings", shared), ("X-linked", x_linked)]
-                .into_iter()
-                .flat_map(|(label, items)| {
-                    items.iter().map(move |x| {
-                        let current = current_couple_assessment(x);
-                        vec![
-                            label.to_owned(),
-                            cell(val(x, "gene")),
-                            if current {
-                                cell(val(x, "condition"))
-                            } else {
-                                ".".to_owned()
-                            },
-                            if current {
-                                cell(val(x, "risk"))
-                            } else {
-                                COUPLE_RERUN.to_owned()
-                            },
-                            cell(val(x, "own")),
-                            cell(val(x, "partner_findings")),
-                        ]
-                    })
+            // A partner's unresolved carrier status: the chance for a child
+            // in that gene is not assessed, which a count of zero hides.
+            let unresolved = array(d, "unresolved")?;
+            if !unresolved.is_empty() {
+                out.fact(
+                    "Genes with carrier status unresolved",
+                    unresolved.len().to_string(),
+                );
+            }
+            let rows = [
+                ("Both have findings", shared),
+                ("X-linked", x_linked),
+                ("Carrier status unresolved", unresolved),
+            ]
+            .into_iter()
+            .flat_map(|(label, items)| {
+                items.iter().map(move |x| {
+                    let current = current_couple_assessment(x);
+                    vec![
+                        label.to_owned(),
+                        cell(val(x, "gene")),
+                        if current {
+                            cell(val(x, "condition"))
+                        } else {
+                            ".".to_owned()
+                        },
+                        if current {
+                            cell(val(x, "risk"))
+                        } else {
+                            COUPLE_RERUN.to_owned()
+                        },
+                        cell(val(x, "own")),
+                        cell(val(x, "partner_findings")),
+                    ]
                 })
-                .collect();
+            })
+            .collect();
             out.table(
                 &[
                     "Result",

@@ -31,6 +31,9 @@ pub enum Outcome {
     XLinked,
     /// Only one partner has a finding.
     OnePartner,
+    /// A partner's carrier status in the gene is unresolved: the chance for
+    /// a child is not assessed.
+    Unresolved,
 }
 
 impl Outcome {
@@ -39,6 +42,7 @@ impl Outcome {
             Outcome::Shared => "shared",
             Outcome::XLinked => "x_linked",
             Outcome::OnePartner => "one_partner",
+            Outcome::Unresolved => "unresolved",
         }
     }
 }
@@ -500,6 +504,67 @@ pub fn screen_couple(
     rows
 }
 
+/// The row of a gene where a partner's carrier status is unresolved (a lone
+/// CYP21A2 Q318X deficit beside extra copies): `why` holds each unresolved
+/// partner's reason, by name. It takes the place of the gene's row `old`,
+/// keeping its findings: the couple's chance is not assessed, whatever the
+/// other partner carries.
+pub fn unresolved_row(
+    a: &str,
+    b: &str,
+    g: &Gene,
+    why: &HashMap<String, String>,
+    old: Option<&Row>,
+) -> Row {
+    let of = |s: &str, found: Option<&String>| {
+        let found = found.filter(|f| f.as_str() != ".");
+        match (found, why.get(s)) {
+            (Some(f), Some(w)) => format!("{f}; {w}"),
+            (Some(f), None) => f.clone(),
+            (None, Some(w)) => w.clone(),
+            (None, None) => ".".to_owned(),
+        }
+    };
+    let who: Vec<&str> = [a, b]
+        .into_iter()
+        .filter(|s| why.contains_key(*s))
+        .collect();
+    let mut explanation = format!(
+        "Short reads cannot tell whether Q318X sits beside a functional {} copy on a chromosome with a duplicated gene, which is not a carrier allele, or on a chromosome's only copy, which is. Until a clinical test (MLPA and copy-specific sequencing) resolves it for {}, the chance for a child is not assessed for {}.",
+        g.name,
+        who.join(" and "),
+        g.condition
+    );
+    let others: Vec<&str> = old
+        .map(|r| [(a, &r.findings_a), (b, &r.findings_b)])
+        .into_iter()
+        .flatten()
+        .filter(|(s, f)| f.as_str() != "." && !why.contains_key(*s))
+        .map(|(s, _)| s)
+        .collect();
+    if !others.is_empty() {
+        explanation.push_str(&format!(
+            " {} also has a finding in {}: if the Q318X is on a chromosome's only copy, both partners carry a change in the gene.",
+            others.join(" and "),
+            g.name
+        ));
+    }
+    Row {
+        gene: g.name.clone(),
+        inheritance: g.inheritance.code(),
+        lists: g.lists.clone(),
+        condition: g.condition.clone(),
+        outcome: Outcome::Unresolved,
+        risk: "not assessed: carrier status unresolved".to_owned(),
+        partner_a: a.to_owned(),
+        findings_a: of(a, old.map(|r| &r.findings_a)),
+        partner_b: b.to_owned(),
+        findings_b: of(b, old.map(|r| &r.findings_b)),
+        explanation,
+        genotype_model: ".",
+    }
+}
+
 /// The couple table as text: a header, then a line per row. A tab or a
 /// newline inside a cell reads as a space.
 pub fn table(rows: &[Row]) -> String {
@@ -659,6 +724,14 @@ impl Report<'_> {
             Outcome::OnePartner,
             "None.",
         );
+        if self.rows.iter().any(|r| r.outcome == Outcome::Unresolved) {
+            self.section(
+                &mut out,
+                "Genes where a partner's carrier status is unresolved",
+                Outcome::Unresolved,
+                "None.",
+            );
+        }
         if !self.cn.is_empty() {
             out.push(
                 "## Carrier deletion alleles and AZF regions (read depth, step 35)".to_owned(),
