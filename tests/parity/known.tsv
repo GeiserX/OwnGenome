@@ -841,74 +841,74 @@ report-render	m-clinical-escape	m-clinical-escape.html	each class 4-5 SV and eac
 report-render	m-clinical-escape	m-clinical-escape.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
 report-render	m-since-clinical	m-since-clinical.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
 report-render	m-since-clinical	m-since-clinical.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-full	a-full.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-full	a-full.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-full	a-full.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-stale	a-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-stale	a-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-stale	a-stale.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-failed	a-failed.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-failed	a-failed.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-failed	a-failed.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-unreadable	a-unreadable.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-unreadable	a-unreadable.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-unreadable	a-unreadable.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-missing	a-missing.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-missing	a-missing.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-missing	a-missing.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-partial	a-partial.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-partial	a-partial.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-partial	a-partial.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-escape	a-escape.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-escape	a-escape.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-escape	a-escape.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-painting	a-painting.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-painting	a-painting.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-painting	a-painting.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-no-painting	a-no-painting.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-no-painting	a-no-painting.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-no-painting	a-no-painting.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-prs-raw	a-prs-raw.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-prs-raw	a-prs-raw.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-prs-raw	a-prs-raw.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-prs-sex	a-prs-sex.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-prs-sex	a-prs-sex.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-prs-sex	a-prs-sex.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-y-calls	a-y-calls.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-y-calls	a-y-calls.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-y-calls	a-y-calls.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	a-since	a-since.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	a-since	a-since.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	a-since	a-since.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
 report-render	a-numbers	a-numbers.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-sexloss-detected	s-sexloss-detected.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-sexloss-detected	s-sexloss-detected.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-sexloss-detected	s-sexloss-detected.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-sexloss-chrx	s-sexloss-chrx.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-sexloss-chrx	s-sexloss-chrx.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-sexloss-odd	s-sexloss-odd.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-sexloss-odd	s-sexloss-odd.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-sexloss-odd	s-sexloss-odd.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-sexloss-failed	s-sexloss-failed.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-sexloss-failed	s-sexloss-failed.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-sexloss-failed	s-sexloss-failed.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-consumer-reasons	s-consumer-reasons.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-consumer-reasons	s-consumer-reasons.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-consumer-reasons	s-consumer-reasons.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-consumer-stale	s-consumer-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-consumer-stale	s-consumer-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-consumer-stale	s-consumer-stale.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-render	s-sv-stale	s-sv-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
+report-render	s-sv-stale	s-sv-stale.html	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation; its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
 report-render	s-sv-stale	s-sv-stale.txt	each class 4-5 SV and each SV moved to class 3 shows its genotype, with a caveat that short-read SV genotypes need confirmation
-report-charts	a-escape	a-escape_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-failed	a-failed_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-full	a-full_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-missing	a-missing_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-no-painting	a-no-painting_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-numbers	a-numbers_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-painting	a-painting_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-partial	a-partial_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-prs-raw	a-prs-raw_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-prs-sex	a-prs-sex_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-since	a-since_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-stale	a-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-unreadable	a-unreadable_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	a-y-calls	a-y-calls_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	all	all_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	all-history	all-history_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	c-full	c-full_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-consumer-reasons	s-consumer-reasons_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-consumer-stale	s-consumer-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-sexloss-chrx	s-sexloss-chrx_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-sexloss-detected	s-sexloss-detected_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-sexloss-failed	s-sexloss-failed_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-sexloss-gain-stale	s-sexloss-gain-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-sexloss-not-estimated	s-sexloss-not-estimated_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-sexloss-odd	s-sexloss-odd_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
-report-charts	s-sv-stale	s-sv-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE)
+report-charts	a-escape	a-escape_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-failed	a-failed_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-full	a-full_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-missing	a-missing_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-no-painting	a-no-painting_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-numbers	a-numbers_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-painting	a-painting_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-partial	a-partial_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-prs-raw	a-prs-raw_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-prs-sex	a-prs-sex_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-since	a-since_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-stale	a-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-unreadable	a-unreadable_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	a-y-calls	a-y-calls_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	all	all_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	all-history	all-history_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	c-full	c-full_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-consumer-reasons	s-consumer-reasons_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-consumer-stale	s-consumer-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-sexloss-chrx	s-sexloss-chrx_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-sexloss-detected	s-sexloss-detected_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-sexloss-failed	s-sexloss-failed_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-sexloss-gain-stale	s-sexloss-gain-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-sexloss-not-estimated	s-sexloss-not-estimated_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-sexloss-odd	s-sexloss-odd_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm
+report-charts	s-sv-stale	s-sv-stale_charts.json	a called AnnotSV SV mark in the genome chart carries the genotype caveat (SV_GENOTYPE_NOTE); its detail, the SVG hover title, says a called genotype is the SV caller's call to confirm

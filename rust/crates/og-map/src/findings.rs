@@ -38,7 +38,8 @@ pub struct Row {
     pub s: u64,
     /// Exclusive end.
     pub e: u64,
-    /// `het`, `hom`, `hemi` or `unknown`.
+    /// `het`, `hom`, `hemi` or `unknown`; `het-caller`, `hom-caller` or
+    /// `hemi-caller` for a caller's call to confirm ([`copy_word`]).
     pub zyg: &'static str,
 }
 
@@ -104,6 +105,19 @@ pub fn locus(v: &str) -> Option<(usize, u64, u64, Option<u64>)> {
             let p = num(at)?;
             Some((chrom, p - 1, p, Some(p)))
         }
+    }
+}
+
+/// The map's copy word of a finding: its zygosity, with `-caller` when its
+/// genotype carries a caveat (a structural variant's caller call from short
+/// reads), so the map says the copy count is unconfirmed, as the results
+/// body does.
+pub fn copy_word(f: &Finding) -> &'static str {
+    match (zygosity(f.genotype.as_deref()), f.genotype_caveat) {
+        ("het", true) => "het-caller",
+        ("hom", true) => "hom-caller",
+        ("hemi", true) => "hemi-caller",
+        (word, _) => word,
     }
 }
 
@@ -209,7 +223,7 @@ pub fn read(findings: &facts::Findings, root: &Path, run: &str, reference: &Refe
             pos,
             s,
             e,
-            zyg: zygosity(f.genotype.as_deref()),
+            zyg: copy_word(f),
         });
     }
     rows.sort_by_key(|r| (r.chrom, r.s, r.e, r.order));
@@ -255,6 +269,53 @@ mod tests {
             "chr22_KI270879v1_alt:100-900",
         ] {
             assert_eq!(locus(bad), None, "{bad}");
+        }
+    }
+
+    /// A structural variant's genotype carries a caveat in the results body
+    /// (the caller's call from short reads): its copy word says the count
+    /// is unconfirmed. Controls: a no-call stays unknown, and a genotype
+    /// without the caveat keeps its plain word.
+    #[test]
+    fn a_caller_genotype_with_its_caveat_has_an_unconfirmed_copy_word() {
+        let body = r#"{"results":{"findings":[
+            {"id":"sv-het","level":"review","title":"Large DEL","viewer":"chr1:1000-5000",
+             "evidence":[["Genotype","0/1"],["Genotype caveat","Genotype: the SV caller's call from short reads."]]},
+            {"id":"sv-hom","level":"review","title":"Large DEL","viewer":"chr1:1000-5000",
+             "evidence":[["Genotype","1/1"],["Genotype caveat","Genotype: the SV caller's call from short reads."]]},
+            {"id":"sv-none","level":"review","title":"Large DEL","viewer":"chr1:1000-5000",
+             "evidence":[["Genotype","./."],["Genotype caveat",null]]},
+            {"id":"snv","level":"act","title":"T","viewer":"chr13:5",
+             "evidence":[["Genotype","0/1"]]}]}}"#;
+        let facts::Findings::Read(list) = facts::parse(body.as_bytes()).unwrap().findings else {
+            panic!("no findings");
+        };
+        let words: Vec<_> = list.iter().map(copy_word).collect();
+        assert_eq!(words, ["het-caller", "hom-caller", "unknown", "het"]);
+    }
+
+    /// The live map's Copy column has a label for every copy word, and each
+    /// caller word says the count is unconfirmed (assets/live/map.js COPY).
+    #[test]
+    fn the_live_map_labels_every_copy_word() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/live/map.js"),
+        )
+        .unwrap();
+        let copy = &js[js.find("var COPY = {").expect("the COPY table")..];
+        let copy = &copy[..copy.find('}').unwrap()];
+        for word in ["het", "hom", "hemi"] {
+            assert!(copy.contains(&format!("{word}: '")), "{word}: {copy}");
+            let caller = format!("'{word}-caller': '");
+            let at = copy
+                .find(&caller)
+                .unwrap_or_else(|| panic!("{caller}: {copy}"));
+            let label = &copy[at + caller.len()..];
+            let label = &label[..label
+                .find("',")
+                .or_else(|| label.find("' "))
+                .unwrap_or(label.len())];
+            assert!(label.ends_with("unconfirmed"), "{word}-caller: {label}");
         }
     }
 

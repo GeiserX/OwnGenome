@@ -1860,7 +1860,11 @@
     main.insertBefore(inLive, inview.nextSibling);
     // Open beside a desktop map, folded on a phone (the page is long already). T opens and folds it.
     inview.open = !(window.matchMedia && window.matchMedia('(max-width: 700px)').matches);
-    var COPY = { het: 'one copy (unphased)', hom: 'both copies', hemi: 'the only copy' };
+    // A '-caller' word is a structural variant's genotype as its caller called it from short reads: the copy count
+    // is unconfirmed, as the finding's genotype caveat says (og-map findings.rs copy_word).
+    var COPY = { het: 'one copy (unphased)', hom: 'both copies', hemi: 'the only copy',
+      'het-caller': 'one copy by the SV caller\'s call, unconfirmed', 'hom-caller': 'both copies by the SV caller\'s call, unconfirmed',
+      'hemi-caller': 'the only copy by the SV caller\'s call, unconfirmed' };
     function sizeWords(bp) {
       if (bp < 1000) { return comma(bp) + ' bp'; }
       if (bp < 1e6) { return (bp / 1e3).toFixed(bp < 1e4 ? 1 : 0) + ' kb'; }

@@ -621,6 +621,13 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             } else {
                 note.to_owned()
             });
+            // The detail is the SVG mark's hover title too: a called
+            // genotype says there that it is the caller's call to confirm.
+            let gt = if called {
+                format!("{gt} ({})", crate::sections::annotsv::SV_CALLER_CALL)
+            } else {
+                gt
+            };
             m.detail = format!(
                 "AnnotSV class {} {kind}, {} bp, genotype {gt}, genes: {genes}",
                 py(&class)?,

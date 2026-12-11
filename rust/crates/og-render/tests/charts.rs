@@ -792,8 +792,8 @@ const ORACLE: [(&str, u64); 6] = [
     ("no-hit", 0x97e4_dae4_149c_3c39),
     ("no-panel", 0xd855_b5d4_785b_2c3a),
     ("no-sites", 0xa570_9eae_3ca9_1850),
-    ("sv-mca", 0xeb6d_f07e_c88a_3d09),
-    ("edge", 0x997a_b33b_ed8a_7cde),
+    ("sv-mca", 0x4a22_3b7d_6d67_7e15),
+    ("edge", 0x20ac_72bf_3c91_fe94),
 ];
 
 #[test]
@@ -905,7 +905,7 @@ fn both_report_paths_write_the_charts_beside_the_report() {
 
 #[test]
 fn a_called_sv_genotype_in_the_genome_tooltip_carries_its_caveat() {
-    use og_render::sections::annotsv::SV_GENOTYPE_NOTE;
+    use og_render::sections::annotsv::{SV_CALLER_CALL, SV_GENOTYPE_NOTE};
     let s = with_sv_mca(
         r#"[{"sv": "chr7:117480000-117530000", "type": "DEL", "gt": "0/1", "length": "50000", "acmg_class": "5", "genes": ["CFTR"]},
             {"sv": "chr17:7660000-7690000", "type": "DUP", "gt": "./.", "length": "30000", "acmg_class": "4", "genes": ["TP53"]},
@@ -921,6 +921,23 @@ fn a_called_sv_genotype_in_the_genome_tooltip_carries_its_caveat() {
     };
     let called = sv("chr7:117480000-117530000");
     assert!(called.detail.contains("genotype 0/1"), "{}", called.detail);
+    // The native SVG hover title (the mark's label and detail) says the
+    // called genotype is the caller's call; the no-call title does not.
+    let titles: Vec<&str> = gm
+        .svg
+        .split("<title>")
+        .skip(1)
+        .filter_map(|t| t.split("</title>").next())
+        .collect();
+    let title = |gt: &str| {
+        titles
+            .iter()
+            .find(|t| t.contains(&format!("genotype {gt}")))
+            .unwrap_or_else(|| panic!("no SVG title with genotype {gt}: {titles:?}"))
+    };
+    let caller = og_render::escape::e(&format!("genotype 0/1 ({SV_CALLER_CALL})")).into_owned();
+    assert!(title("0/1").contains(&caller), "{}", title("0/1"));
+    assert!(!title("./.").contains("caller"), "{}", title("./."));
     assert!(
         called
             .caveat

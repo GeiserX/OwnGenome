@@ -284,7 +284,7 @@ fn each_class_4_5_sv_shows_its_genotype() {
     for want in [
         "    DEL  chr1:1000-5000  class 4  genotype: heterozygous (0/1)  G1  support:",
         "    DEL  chr2:1000-5000  class 4  genotype: homozygous (1/1)  G1  support:",
-        "    DEL  chrX:50000000-50010000  class 4  genotype: hemizygous (1)  G1  support:",
+        "    DEL  chrX:50000000-50010000  class 4  genotype: one allele called (1)  G1  support:",
         "    DEL  chr3:1000-5000  class 4  genotype: not called  G1  support:",
         "    DEL  chr4:1000-5000  class 4  genotype: not called  G1  support:",
         "    DEL  chr5:1000-5000  class 4  genotype: one alt allele, the other not called (1|.)  G1",
@@ -298,7 +298,7 @@ fn each_class_4_5_sv_shows_its_genotype() {
     for want in [
         "<td>heterozygous (0/1)</td>",
         "<td>homozygous (1/1)</td>",
-        "<td>hemizygous (1)</td>",
+        "<td>one allele called (1)</td>",
         "<td>not called</td>",
         &*e(GENOTYPE_NOTE),
     ] {
@@ -333,6 +333,54 @@ fn each_class_4_5_sv_shows_its_genotype() {
         "{txt}"
     );
     assert!(!txt.contains(GENOTYPE_NOTE) && !page.contains("<th>Genotype</th>"));
+}
+
+/// A haploid call is "hemizygous" only for a declared man on X or Y outside
+/// the PARs; a woman's X, a PAR or a person of no declared sex gets "one
+/// allele called", in both reports.
+#[test]
+fn a_haploid_sv_call_is_hemizygous_only_for_a_man_outside_the_pars() {
+    let rows = [
+        gt_row("chrX:50000000-50010000", r#""1""#),
+        gt_row("chrX:1000000-1005000", r#""1""#),
+        gt_row("chrY:20000000-20010000", r#""1""#),
+    ];
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    for (sex, words) in [
+        (
+            "male",
+            ["hemizygous (1)", "one allele called (1)", "hemizygous (1)"],
+        ),
+        ("female", ["one allele called (1)"; 3]),
+        ("unknown", ["one allele called (1)"; 3]),
+    ] {
+        let (txt, page) = reports(&annotsv_as(sex, &rows, &[]));
+        let card = frame(&page, "structural-variants");
+        for (sv, word) in [
+            "chrX:50000000-50010000",
+            "chrX:1000000-1005000",
+            "chrY:20000000-20010000",
+        ]
+        .into_iter()
+        .zip(words)
+        {
+            let want = format!("{sv}  class 4  genotype: {word}  G1");
+            assert!(
+                txt.contains(&want),
+                "{sex}: the text report lacks {want:?}:\n{txt}"
+            );
+        }
+        assert_eq!(
+            card.matches("<td>hemizygous (1)</td>").count(),
+            words.iter().filter(|w| w.starts_with("hemi")).count(),
+            "{sex}: {card}"
+        );
+        assert_eq!(
+            card.matches("<td>one allele called (1)</td>").count(),
+            words.iter().filter(|w| w.starts_with("one")).count(),
+            "{sex}: {card}"
+        );
+    }
 }
 
 // --- MEI: a filtered call and a site with too few reads ---------------------------

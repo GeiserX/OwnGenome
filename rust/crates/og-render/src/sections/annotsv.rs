@@ -184,6 +184,10 @@ pub const SV_GENOTYPE_NOTE: &str = "Genotype: the SV caller's call from short re
     miss or misjudge one of the two copies; confirm it by another method before reading it as \
     one copy or both. The class does not depend on it.";
 
+/// The short form of [`SV_GENOTYPE_NOTE`] beside a called SV genotype where
+/// the note itself does not fit: the genome chart's hover title.
+pub const SV_CALLER_CALL: &str = "the SV caller's call from short reads: confirm it";
+
 /// Whether the summary declares the person male.
 fn male(s: &Summary) -> bool {
     s.get("run")
@@ -198,8 +202,10 @@ fn any_genotype(rows: &[D<'_>]) -> bool {
 }
 
 /// A row's genotype in words, with the caller's GT: "not called" for none
-/// or `./.`, "hemizygous" for a haploid call on X or Y, or for a man's call
-/// on X or Y outside the PARs where both alleles are the alt.
+/// or `./.`; "hemizygous" only for a declared man's call on X or Y outside
+/// the PARs (`assets/par_grch38.bed`), haploid or with both alleles the
+/// alt. A haploid call anywhere else (a woman's X, a PAR, no declared sex)
+/// is "one allele called": its ploidy is not resolved.
 pub fn genotype_text(x: &D<'_>, male: bool) -> Result<String, Malformed> {
     let Some(gt) = x.opt("gt")? else {
         return Ok("not called".to_owned());
@@ -218,7 +224,7 @@ pub fn genotype_text(x: &D<'_>, male: bool) -> Result<String, Malformed> {
     let one_copy = sex_chrom && og_io::one_copy(chrom.as_bytes(), start);
     let alt = |a: &str| a != "0" && a != ".";
     let word = match alleles.as_slice() {
-        [a] if alt(a) && sex_chrom => "hemizygous",
+        [a] if alt(a) && male && one_copy => "hemizygous",
         [a] if alt(a) => "one allele called",
         [a, b] if alt(a) && alt(b) && male && one_copy => "hemizygous",
         [a, b] if alt(a) && a == b => "homozygous",
