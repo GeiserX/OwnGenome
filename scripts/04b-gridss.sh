@@ -92,15 +92,13 @@ fi
 # and blacklist, by content (scripts/lib/cache.sh). A file cut short by a
 # killed run, and one called from a replaced BAM, even under the same name,
 # size and time, are called again.
-BLACKLIST="${GENOME_DIR}/reference/ENCFF356LFX.bed"
+# The blacklist is always declared: the token sees it there or not, and -b
+# follows what the token saw (cache_has), so the key and -b cannot disagree.
+GRIDSS_BLACKLIST="${GENOME_DIR}/reference/ENCFF356LFX.bed"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-# gridss_run: choose the blacklist once, from what is on disk now, then
-# start the run and take its token: GRIDSS_BLACKLIST is both the blacklist
-# the key names and the one -b passes, so the two cannot disagree.
+# gridss_run: start the run and take its token.
 gridss_run() {
-  GRIDSS_BLACKLIST=""
-  if [ -n "$BLACKLIST" ] && [ -s "$BLACKLIST" ]; then GRIDSS_BLACKLIST=$BLACKLIST; fi
   cache_step 04b call
   cache_image "$GRIDSS_IMAGE"
 }
@@ -137,12 +135,12 @@ mkdir -p "$OUTPUT_DIR"
 # Download the ENCODE blacklist for hg38 if not present, from the commit of
 # the GRIDSS repository pinned in versions.env. An empty file left by an
 # earlier version of this script is fetched again.
-if [ ! -s "$BLACKLIST" ]; then
+if [ ! -s "$GRIDSS_BLACKLIST" ]; then
   echo "Downloading ENCODE blacklist for GRCh38..."
-  rm -f "$BLACKLIST"  # not kept: an empty file an earlier version left, never the download
-  fetch "https://raw.githubusercontent.com/PapenfussLab/gridss/${GRIDSS_BLACKLIST_COMMIT}/example/ENCFF356LFX.bed" "$BLACKLIST" || {
+  rm -f "$GRIDSS_BLACKLIST"  # not kept: an empty file an earlier version left, never the download
+  fetch "https://raw.githubusercontent.com/PapenfussLab/gridss/${GRIDSS_BLACKLIST_COMMIT}/example/ENCFF356LFX.bed" "$GRIDSS_BLACKLIST" || {
     echo "WARNING: Failed to download blacklist. GRIDSS will run without it."
-    BLACKLIST=""
+    rm -f "$GRIDSS_BLACKLIST"
   }
 fi
 
@@ -160,10 +158,11 @@ GRIDSS_ARGS=(
   --workingdir "/genome/${SAMPLE}/sv_gridss/work"
 )
 
-# The run as GRIDSS starts it, with the blacklist it has now (it may have just
-# been downloaded): the seal records the inputs this token saw.
+# The run as GRIDSS starts it, with the blacklist the token sees now (it may
+# have just been downloaded): -b follows that, and the seal refuses when the
+# blacklist came or went since.
 gridss_run
-if [ -n "$GRIDSS_BLACKLIST" ]; then
+if cache_has res/blacklist; then
   GRIDSS_ARGS+=(-b "$(cpath "$GRIDSS_BLACKLIST")")
 fi
 # GRIDSS resumes from what its working folder and assembly hold, whatever

@@ -13,7 +13,9 @@
 #   the step with exit 2 and no exon table: the key comes before that read;
 # - a new Stranger catalog at the same path, size and time grades again (09b);
 # - with a catalog that names no motifs and RFC1 flagged, 09b counts RFC1's
-#   motif, and keeps the count on the next run.
+#   motif, and keeps the count on the next run;
+# - 09b grades with the catalog its token saw: one planted or removed right
+#   after the token is not used or looked for again, and the seal refuses.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -233,3 +235,34 @@ STRANGER_REPEATS=$CAT run_expect 0 stranger-rfc1-again "${SCRIPTS}/09b-stranger.
 output_has stranger-rfc1-again 'RFC1 motif count already exists'
 [ "$(count ' /pgp-bin/og str motif ')" -eq 0 ] || fail "9b counted RFC1's motif again with the same inputs"
 echo "a catalog without motifs and RFC1 flagged: PASS"
+
+# 09b grades with the catalog its token saw, never the disk after it: step
+# 09's catalog planted after the token (a DEBUG trap as Stranger is about to
+# run) is not used, and one there at the token and gone before Stranger runs
+# is not looked for again; either way the seal refuses with exit 2 and
+# writes no receipt.
+EH_CAT="${EH_DIR}/sample1_eh_catalog.json"
+OUT="${EH_DIR}/sample1_eh_stranger.vcf"
+cat > "${CASE_WORK}/late-env" <<'ENV'
+[ "${0##*/}" = 09b-stranger.sh ] || return 0
+trap 'case $BASH_COMMAND in stranger_run*) [ -n "${late_done:-}" ] || { late_done=1; eval "$LATE_DO"; } ;; esac' DEBUG
+ENV
+rm -f "$EH_CAT" "$OUT" "${OUT}.ogkey"
+: > "$FAKE_DOCKER_LOG"
+LATE_DO='printf "[{\"LocusId\": \"RFC1\", \"NormalMax\": 11}]\n" > "$LATE_CAT"' LATE_CAT=$EH_CAT \
+  BASH_ENV="${CASE_WORK}/late-env" run_expect 2 stranger-catalog-new-after-token "${SCRIPTS}/09b-stranger.sh" sample1
+[ -s "$EH_CAT" ] || fail "the DEBUG trap did not plant step 09's catalog"
+output_has stranger-catalog-new-after-token 'changed while (it|the step) ran'
+[ "$(count ' stranger --repeats-file /genome/sample1/expansion_hunter/sample1_eh_catalog\.json ')" -eq 0 ] \
+  || fail "9b graded with a catalog its token did not see"
+[ ! -e "${OUT}.ogkey" ] || fail "9b sealed a grading whose catalog appeared after its token"
+rm -f "$OUT" "${OUT}.ogkey"
+: > "$FAKE_DOCKER_LOG"
+LATE_DO='rm -f "$LATE_CAT"' LATE_CAT=$EH_CAT \
+  BASH_ENV="${CASE_WORK}/late-env" run_expect 2 stranger-catalog-gone-after-token "${SCRIPTS}/09b-stranger.sh" sample1
+[ ! -e "$EH_CAT" ] || fail "the DEBUG trap did not remove step 09's catalog"
+output_has stranger-catalog-gone-after-token 'changed while (it|the step) ran'
+[ "$(count ' stranger --repeats-file /genome/sample1/expansion_hunter/sample1_eh_catalog\.json ')" -eq 1 ] \
+  || fail "9b did not grade with the catalog its token saw"
+[ ! -e "${OUT}.ogkey" ] || fail "9b sealed a grading whose catalog was gone after its token"
+echo "9b uses the catalog its token saw: PASS"

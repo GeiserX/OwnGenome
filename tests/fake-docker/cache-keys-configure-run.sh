@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Strelka2 (03c) and Manta (04) configure a workspace from the BAM and the
-# reference, then run it. The run is sealed with the key the configure check
-# took (cache_continue, scripts/lib/cache.sh): a reference replaced between
-# the two stops the step with exit 2 before the workflow runs, and the next
-# run configures again from the reference then on disk.
+# reference, then run it. The run reads the workspace with its inputs at its
+# token (cache_continue, scripts/lib/cache.sh): a reference replaced between
+# the two stops the step with exit 2 before the workflow runs, since the
+# workspace was made from another reference, and the next run configures
+# again from the reference then on disk.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -64,7 +65,7 @@ stops() {
   : > "$FAKE_DOCKER_LOG"
   run_expect 2 "${name}-swap" "${SCRIPTS}/${step}" sample1
   [ ! -e "${CASE_WORK}/swap-ref" ] || fail "${name}: the planted swap never ran"
-  output_has "${name}-swap" 'changed while it ran'
+  output_has "${name}-swap" 'has no receipt of these inputs|was made from a different reference'
   if grep -q 'runWorkflow\.py' "$FAKE_DOCKER_LOG"; then
     fail "${name}: the workflow configured on the old reference ran after the reference was replaced"
   fi

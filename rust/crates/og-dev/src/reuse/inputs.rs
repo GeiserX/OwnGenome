@@ -10,8 +10,13 @@
 //! read the table does not declare: a command of a keyed step that names a
 //! known input variable (one a row of any step names, or the reference of
 //! scripts/lib/common.sh, or a variable that holds the same path) that no
-//! row of the step names. A test of whether a file is there, a message, an
-//! assignment and the commands that only handle a path read nothing.
+//! row of the run it runs in names. The run is the last `cache_step` before
+//! the command in its function; before any, every run of the step. A call
+//! of the step's own function counts as a read of what it names, in its
+//! arguments or its environment (`IN_FILE="$X" helper`). A test of whether
+//! a file is there, a message, an assignment and the commands that only
+//! handle a path read nothing. It only warns: it reads bash by variable
+//! names, so it proves nothing about reads it does not see.
 
 use super::{Lang, VAR_REF, functions, lexical, script_step};
 use regex::Regex;
@@ -107,6 +112,15 @@ impl Table {
             .collect()
     }
 
+    /// The variables of the rows of `step`'s `run` (outputs too).
+    pub fn declared_run(&self, step: &str, run: &str) -> BTreeSet<String> {
+        self.rows
+            .iter()
+            .filter(|r| r.step == step && r.run == run)
+            .map(|r| r.var.clone())
+            .collect()
+    }
+
     /// Every input variable a row of any step names, and the resources.
     fn known(&self) -> BTreeSet<String> {
         self.rows
@@ -173,8 +187,9 @@ const KEYWORDS: &[&str] = &[
     "if", "then", "else", "elif", "while", "until", "do", "done", "fi", "!", "time", "{", "}",
 ];
 /// Commands whose output names the same file as their argument, so an
-/// assignment from them holds the same path.
-const SAME_PATH: &[&str] = &["cpath", "printf", "echo", "basename", "dirname"];
+/// assignment from them holds the same path. `dirname` names another path
+/// (the folder), so a file beside a declared input is not declared by it.
+const SAME_PATH: &[&str] = &["cpath", "printf", "echo", "basename"];
 
 static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:local\s+|export\s+|declare\s+(?:-\w+\s+)*)?([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$")
@@ -662,9 +677,16 @@ pub fn undeclared_reads(
         .map(|(_, _, t)| t)
         .chain(lib.assigns.iter())
         .collect();
-    let mut declared = table.declared(&step);
-    declared.retain(|v| !shared(v));
-    close(&mut declared, &all);
+    let closed = |mut set: BTreeSet<String>| {
+        set.retain(|v| !shared(v));
+        close(&mut set, &all);
+        set
+    };
+    let any_run = closed(table.declared(&step));
+    let mut by_run: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
+    // The run each function is in: its last `cache_step` with a run named
+    // in the text.
+    let mut run_of: std::collections::BTreeMap<String, String> = Default::default();
     let mut known = table.known();
     known.retain(|v| !shared(v));
     close(&mut known, &all);
@@ -675,6 +697,26 @@ pub fn undeclared_reads(
         .collect();
     let mut out = Vec::new();
     for (f, i, t) in &logical {
+        for c in commands(t) {
+            if let Some((n, args)) = name_args(&c)
+                && n == "cache_step"
+            {
+                match args.get(1).map(|a| a.trim_matches('"')) {
+                    Some(r) if !r.starts_with('$') => {
+                        run_of.insert(f.clone(), r.to_owned());
+                    }
+                    _ => {
+                        run_of.remove(f);
+                    }
+                }
+            }
+        }
+        let declared = match run_of.get(f) {
+            Some(r) => &*by_run
+                .entry(r.clone())
+                .or_insert_with(|| closed(table.declared_run(&step, r))),
+            None => &any_run,
+        };
         // `$(cpath "$X")` inside a command: that command reads X.
         let mut t = t.clone();
         while let Some(m) = SAME_PATH_SUB.captures(&t) {
@@ -686,7 +728,9 @@ pub fn undeclared_reads(
             let Some((n, _)) = name_args(&c) else {
                 return false;
             };
-            if NO_READ.contains(&n.as_str()) || own.contains(&n) {
+            // The step's own function: what its call names (arguments, or
+            // `X="$Y" helper`) is what it reads.
+            if NO_READ.contains(&n.as_str()) && !own.contains(&n) {
                 return false;
             }
             vars(&c)

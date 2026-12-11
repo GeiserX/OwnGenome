@@ -4,6 +4,10 @@
 # same path, with the same size and modification time, calls again: the size
 # and time of a file do not say what it holds. A repaired index of the panel,
 # the panel unchanged, calls again too: GATK reads the panel through it.
+# The panel and an interval BED are used as the token saw them: one that
+# comes or goes right after the token writes no receipt, an interval BED the
+# token did not see stops the step, and a panel absent throughout is in the
+# receipt's lineage as absent.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -68,3 +72,51 @@ run_expect 0 pon-index-repaired "${SCRIPTS}/29-mutect2-somatic.sh" sample1
 output_lacks pon-index-repaired 'Output already exists'
 docker_log_has '^run image=[^ ]*gatk.* Mutect2 .* -pon ' \
   "step 29 reused a result filtered through the panel's old index"
+
+# What the run passes Mutect2 is what its token saw, never the disk after it.
+# A DEBUG trap acts after the token, once the step is past its skip check
+# (at its mkdir of the output folder): a panel or an interval BED there at
+# the token and gone before Mutect2 runs, or not there at the token and
+# planted before it runs, writes no receipt. An interval BED planted right
+# after the token (the first cache_image) stops the step before Mutect2. A
+# panel absent throughout is in the receipt's lineage as absent.
+FINAL="${GENOME_DIR}/sample1/somatic/sample1_somatic_filtered.vcf.gz"
+BED="${GENOME_DIR}/sample1/regions.bed"
+cat > "${CASE_WORK}/late-env" <<'ENV'
+[ "${0##*/}" = 29-mutect2-somatic.sh ] || return 0
+# shellcheck disable=SC2254  # LATE_AT is a pattern
+trap 'case $BASH_COMMAND in ${LATE_AT:-mkdir -p*}) [ -n "${late_done:-}" ] || { late_done=1; eval "$LATE_DO"; } ;; esac' DEBUG
+ENV
+# late NAME WANT ACTION [VAR=VALUE...]: step 29 with ACTION after its token,
+# from no result; it exits WANT.
+late() {
+  local name=$1 want=$2 act=$3 rc
+  shift 3
+  rm -f "$FINAL" "${FINAL}.tbi" "${FINAL}.ogkey"
+  : > "$FAKE_DOCKER_LOG"
+  env "$@" LATE_DO="$act" BASH_ENV="${CASE_WORK}/late-env" \
+    "${SCRIPTS}/29-mutect2-somatic.sh" sample1 > "${CASE_WORK}/${name}.out" 2>&1 && rc=0 || rc=$?
+  cat "${CASE_WORK}/${name}.out"
+  [ "$rc" -eq "$want" ] || fail "${name} exited ${rc}, expected ${want}"
+  if [ "$want" -ne 0 ]; then
+    [ ! -e "${FINAL}.ogkey" ] || fail "${name}: a receipt was written for a run whose inputs changed after its token"
+  fi
+}
+late pon-gone-after-token 2 'rm -f "$PON" "${PON}.tbi"' PON="$PON"
+output_has pon-gone-after-token 'changed while (it|the step) ran'
+docker_log_has '^run image=[^ ]*gatk.* Mutect2 .* -pon ' "step 29 did not filter with the panel its token saw"
+late pon-new-after-token 2 'printf "panel C\n" > "$PON"; printf "placeholder\n" > "${PON}.tbi"' PON="$PON"
+output_has pon-new-after-token 'changed while (it|the step) ran'
+if grep -q ' Mutect2 .* -pon ' "$FAKE_DOCKER_LOG"; then fail "step 29 filtered with a panel its token did not see"; fi
+rm -f "$PON" "${PON}.tbi"
+late pon-absent 0 ':'
+grep -Eq '"res/panel_of_normals": ?"-"' "${FINAL}.ogkey" \
+  || fail "the receipt of a run without a panel does not record the panel as absent: $(cat "${FINAL}.ogkey")"
+late intervals-new-after-token 1 'printf "chr1\t0\t100\n" > "$BED"' BED="$BED" INTERVALS=/genome/sample1/regions.bed 'LATE_AT=cache_image*'
+output_has intervals-new-after-token 'INTERVALS names /genome/sample1/regions\.bed, which is not in'
+if grep -q ' Mutect2 ' "$FAKE_DOCKER_LOG"; then fail "step 29 called with an interval BED its token did not see"; fi
+printf 'chr1\t0\t100\n' > "$BED"
+late intervals-gone-after-token 2 'rm -f "$BED"' BED="$BED" INTERVALS=/genome/sample1/regions.bed
+output_has intervals-gone-after-token 'changed while (it|the step) ran'
+docker_log_has '^run image=[^ ]*gatk.* Mutect2 .*--intervals /genome/sample1/regions\.bed' "step 29 did not call with the interval BED its token saw"
+echo "step 29 uses the panel and intervals its token saw: PASS"

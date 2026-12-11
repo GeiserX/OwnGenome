@@ -76,14 +76,13 @@ ALPHAMISSENSE="${ANNOT_DIR}/AlphaMissense_hg38.tsv.gz"
 # replaced (even under the same name, size and time) rebuilds it.
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-# The tracks used below, ROLE=FILE: each one whose file and index are there
-# (the test each track passes below), ROLE= for one that is not. TRACK_<ROLE>
-# holds the file, or nothing, for assets/cache_inputs.tsv.
-TRACKS=()
-for track in "cadd_snv=${CADD_SNV}" "cadd_indel=${CADD_INDEL}" "spliceai_snv=${SPLICEAI_SNV}" \
-  "spliceai_indel=${SPLICEAI_INDEL}" "revel=${REVEL}" "alphamissense=${ALPHAMISSENSE}"; do
-  if [ -f "${track#*=}" ] && [ -f "${track#*=}.tbi" ]; then TRACKS+=("$track"); else TRACKS+=("${track%%=*}="); fi
-  printf -v "TRACK_$(printf '%s' "${track%%=*}" | tr '[:lower:]' '[:upper:]')" '%s' "${TRACKS[${#TRACKS[@]}-1]#*=}"
+# The tracks, ROLE=FILE, each declared at its path whether it is there or
+# not: TRACK_<ROLE> holds the file for assets/cache_inputs.tsv, and the run
+# uses a track when its token saw the file and its index (cache_has).
+TRACKS=("cadd_snv=${CADD_SNV}" "cadd_indel=${CADD_INDEL}" "spliceai_snv=${SPLICEAI_SNV}"
+  "spliceai_indel=${SPLICEAI_INDEL}" "revel=${REVEL}" "alphamissense=${ALPHAMISSENSE}")
+for track in "${TRACKS[@]}"; do
+  printf -v "TRACK_$(printf '%s' "${track%%=*}" | tr '[:lower:]' '[:upper:]')" '%s' "${track#*=}"
 done
 # vcfanno_run: start the annotation run and take its token.
 vcfanno_run() {
@@ -154,11 +153,12 @@ NOCHR_TRACKS=()   # Tracks that use bare chromosome names (1, 2, 3)
 CHR_TRACKS=()     # Tracks that use chr-prefixed names (chr1, chr2, chr3)
 APPLIED_NAMES=()  # Human-readable names for summary
 
-# The tracks are the ones TRACKS chose before the key, never chosen again: a
-# track or index that appears after the key is not used, so the output holds
-# exactly the tracks its receipt names (docs/design/cache-keys.md, rule 2).
+# The tracks are the ones the token saw with their index, never looked at
+# again: a track or index that appears after the token is not used, and the
+# seal refuses when one came or went, so the output holds exactly the tracks
+# its receipt names (docs/design/cache-keys.md, rule 2).
 for track in "${TRACKS[@]}"; do
-  role=${track%%=*} file=${track#*=}
+  role=${track%%=*}
   case "$role" in
     cadd_snv) label="CADD SNVs" found="CADD SNVs (whole_genome_SNVs.tsv.gz)" path=$CADD_SNV ;;
     cadd_indel) label="CADD indels" found="CADD indels (gnomad.genomes.r4.0.indel.tsv.gz)" path=$CADD_INDEL ;;
@@ -167,7 +167,7 @@ for track in "${TRACKS[@]}"; do
     revel) label="REVEL" found=$label path=$REVEL ;;
     alphamissense) label="AlphaMissense" found=$label path=$ALPHAMISSENSE ;;
   esac
-  if [ -z "$file" ]; then
+  if ! cache_has "res/${role}" || ! cache_has "res/${role}#.tbi"; then
     echo "  Skipping: ${label%% (*} (not found at ${path})"
     continue
   fi

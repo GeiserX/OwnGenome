@@ -55,12 +55,13 @@ mkdir -p "$OUTPUT_DIR"
 # gene_bed and exon_bed print the BED rows (chrom, start, end, name) of the genes
 # of the gene table with a position on chr1-22, X or Y (not the ALT-only ones;
 # the report reads them from the table), and of the coding exons of those genes
-# in the exon table (none when it is missing or names none of them).
+# in the exon table (none when the callability run's token saw no exon table,
+# or it names none of them).
 gene_bed() {
   awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "gene" && $4 ~ /^[0-9]+$/ {print $3, $4, $5, $1}' "$CALLABILITY_GENES"
 }
 exon_bed() {
-  [ -s "$CALLABILITY_EXONS" ] || return 0
+  cache_has res/exons || return 0
   gene_bed | awk -F'\t' -v OFS='\t' 'NR == FNR {g[$4] = 1; next}
     !/^#/ && $1 != "exon" && ($2 in g) {print $4, $5, $6, $1}' - "$CALLABILITY_EXONS"
 }
@@ -178,7 +179,7 @@ fi
 
 # Use capture BED for WES on-target coverage, or 500bp bins for WGS
 if [ -n "${CAPTURE_BED:-}" ]; then
-  if [ ! -f "${CAPTURE_BED}" ]; then
+  if ! cache_has capture_bed; then
     echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
     exit 1
   fi
