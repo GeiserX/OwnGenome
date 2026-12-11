@@ -2393,8 +2393,10 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
 
 /// Step 39's table with a one-partner FXN row whose other partner was not
 /// fully assessed, and a plain one-partner GJB2 row: the summary lists the
-/// first under `one_partner_not_assessed` and counts only the second as one
-/// partner only.
+/// first under `one_partner_not_assessed`, and `one_partner` keeps its
+/// meaning of every one-partner row (2), as a saved summary of any version
+/// has it; the reports take the listed row from it (og-render's
+/// `a_saved_couple_summary_of_any_version_counts_one_partner_only_once`).
 #[test]
 fn a_one_partner_row_whose_partner_was_not_fully_assessed_is_not_counted_as_one_partner_only() {
     let d = Sample::new("couple-partial", "B");
@@ -2409,7 +2411,7 @@ fn a_one_partner_row_whose_partner_was_not_fully_assessed_is_not_counted_as_one_
     );
     let summary = d.collect();
     let couple = data(&summary, "couple");
-    expect(couple, "one_partner", "1");
+    expect(couple, "one_partner", "2");
     assert_eq!(array(couple, "one_partner_not_assessed").len(), 1);
     expect(couple, "one_partner_not_assessed.0.gene", r#""FXN""#);
 }

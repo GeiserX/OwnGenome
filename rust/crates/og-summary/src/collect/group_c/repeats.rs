@@ -102,6 +102,21 @@ impl Reads<'_> {
     }
 }
 
+/// Whether ExpansionHunter sized one allele from in-repeat reads alone
+/// (`SO` INREPEAT, or in-repeat reads with no spanning or flanking read):
+/// the allele is longer than a read, so its count rests on those reads.
+/// When both alleles of a call are so sized, the in-repeat reads are shared
+/// between them and neither count is the allele's own.
+pub fn in_repeat_allele(so: &str, spanning: &str, flanking: &str, in_repeat: &str) -> bool {
+    so == "INREPEAT"
+        || Reads {
+            spanning,
+            flanking,
+            in_repeat,
+        }
+        .in_repeat_only()
+}
+
 /// One allele's sizing from ExpansionHunter's SO, read counts and REPCI.
 fn allele_sizing(
     so: &str,

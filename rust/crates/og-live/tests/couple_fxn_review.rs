@@ -164,3 +164,115 @@ fn the_live_couple_card_gives_the_partner_gap_of_an_unresolved_fxn_row() {
     );
     has("findings", &findings, &[gap]);
 }
+
+/// The couple headline of B's summary, from B's copy of the couple table.
+fn couple_headline(name: &str, table: &str) -> String {
+    let root = std::env::temp_dir().join(format!("og-live-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let file = root.join("couple/B_couple_carrier.tsv");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, table).unwrap();
+    let repo = Path::new(REPO);
+    let value = post::collect(&Input {
+        sample: "B".into(),
+        sample_dir: root.display().to_string(),
+        declared_sex: None,
+        assets: repo.join("assets").display().to_string(),
+        group: Group::All,
+        tables: repo.join("bin").display().to_string(),
+    })
+    .unwrap();
+    let _ = fs::remove_dir_all(&root);
+    let summary =
+        og_render::model::Summary::parse(&dumps(&value, &Dump::default()).unwrap()).unwrap();
+    let section = field(field(&value, "sections").unwrap(), "couple").unwrap();
+    og_live::state::headline("couple", Some(section), &summary)
+        .expect("a couple headline")
+        .0
+}
+
+/// The activity wire's line for each headline: assets/live/live.js's own
+/// `sentence()`, run in node. `None` when node is not on the PATH (outside
+/// CI only).
+fn wire(headlines: &[String]) -> Option<Vec<String>> {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "node is not on the PATH, and CI needs it for this check"
+        );
+        eprintln!("note: node is not on the PATH, so the wire's sentence() is not run");
+        return None;
+    }
+    let prog = "const src=require('fs').readFileSync(process.argv[1],'utf8');\
+        const v=/var WIRE_SHOWN = \\d+, WIRE_CHARS = \\d+;/.exec(src);\
+        const f=/function sentence\\(t\\) \\{[\\s\\S]*?\\n  \\}/.exec(src);\
+        if(!v||!f){console.error('no sentence() in live.js');process.exit(2);}\
+        const sentence=new Function(v[0]+f[0]+'; return sentence;')();\
+        console.log(JSON.stringify(JSON.parse(process.argv[2]).map(sentence)));";
+    let list = Value::Array(headlines.iter().map(|h| Value::Str(h.clone())).collect());
+    let out = std::process::Command::new("node")
+        .args(["-e", prog, &format!("{REPO}/assets/live/live.js")])
+        .arg(dumps(&list, &Dump::default()).unwrap())
+        .output()
+        .expect("node runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let Value::Array(got) =
+        pycompat::json::loads(String::from_utf8(out.stdout).unwrap().trim()).unwrap()
+    else {
+        panic!("node gave no list")
+    };
+    Some(
+        got.into_iter()
+            .map(|v| match v {
+                Value::Str(s) => s,
+                other => panic!("{other:?}"),
+            })
+            .collect(),
+    )
+}
+
+/// The activity wire shows a headline's first sentence only: a gene whose
+/// other partner was not fully assessed, or one with unresolved findings
+/// only, is that sentence, not "Partner: A." alone. A fully assessed
+/// couple (the control) keeps the partner first and no warning.
+#[test]
+fn the_activity_wire_says_a_partner_gap_or_an_unresolved_gene_first() {
+    let gap = "FXN was not fully assessed for B: ExpansionHunter wrote no FXN repeat estimate.";
+    let gjb2 = "GJB2\tAR\tACMG\tGJB2 disease\tone_partner\tone partner with a finding\tA\ta-only\tB\t.\tx\t.\n";
+    let heads = [
+        couple_headline(
+            "wire-gap",
+            &format!(
+                "{HEADER}FXN\tAR\tACMG\tFriedreich ataxia\tone_partner\tone partner with a finding; the other \
+                 partner not fully assessed\tA\ta-expansion\tB\t.\tA has a finding. {gap}\t.\n{gjb2}"
+            ),
+        ),
+        couple_headline(
+            "wire-unresolved",
+            &format!(
+                "{HEADER}FXN\t.\tACMG\tCondition-specific review\tunresolved\tcondition-specific review\tA\t\
+                 a-unresolved\tB\tb-unresolved\tThe FXN call of A and B is unresolved.\t.\n"
+            ),
+        ),
+        couple_headline("wire-plain", &format!("{HEADER}{gjb2}")),
+    ];
+    assert!(heads[2].starts_with("Partner: A."), "{}", heads[2]);
+    let Some(lines) = wire(&heads) else { return };
+    assert_eq!(
+        lines,
+        [
+            "Review: 1 gene where the other partner was not fully assessed.",
+            "Review: 1 gene with unresolved findings, not counted as a change.",
+            "Partner: A.",
+        ],
+        "{heads:?}"
+    );
+}

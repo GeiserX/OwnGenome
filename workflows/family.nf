@@ -40,7 +40,7 @@
 include { FAMILY_PREPARE; GLNEXUS; GLNEXUS_VCF } from '../modules/local/glnexus/main'
 include { FAMILY_RELATE; FAMILY_CHECK         } from '../modules/local/somalier/main'
 include { WHATSHAP_PED; FAMILY_REPORT         } from '../modules/local/whatshap_ped/main'
-include { COUPLE_CARRIER                      } from '../modules/local/couple/main'
+include { COUPLE_CARRIER; couple_warnings     } from '../modules/local/couple/main'
 include { FAMILY_IBD_SITES; FAMILY_IBD_PHASE; FAMILY_IBD_SEGMENTS; FAMILY_IBD_REPORT } from '../modules/local/ibd/main'
 
 workflow FAMILY {
@@ -112,6 +112,9 @@ workflow FAMILY {
         ch_family_ped, ch_ids, ch_sexes, ch_couple_outputs.collect(sort: true),
         ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed
     )
+    // The task's own output stays in its task log: the run log gets each
+    // couple's unresolved genes and partner gaps, as counts (no sample ID).
+    COUPLE_CARRIER.out.table.flatten().subscribe { t -> couple_warnings(t).each { w -> log.warn w } }
 
     ch_versions = Channel.empty().mix(
         FAMILY_PREPARE.out.versions, GLNEXUS.out.versions, GLNEXUS_VCF.out.versions,

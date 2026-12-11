@@ -1868,3 +1868,60 @@ fn both_reports_list_a_one_partner_fxn_row_whose_partner_was_not_called() {
         }
     });
 }
+
+/// A saved summary of B's couple screen with a one-partner FXN row whose
+/// other partner was not called, and a plain one-partner GJB2 row. Its
+/// `one_partner` counts both rows, as reviewed head e4c31d20 wrote it with
+/// the FXN row also under `one_partner_not_assessed`, and as a summary
+/// collected now writes it: both reports count the FXN row once, apart, and
+/// one gene with one partner only. A summary from before the list (main's)
+/// shows its count as it is.
+#[test]
+fn a_saved_couple_summary_of_any_version_counts_one_partner_only_once() {
+    let d = Sample::new("report-couple-saved", "B");
+    d.put(
+        COUPLE,
+        format!(
+            "{COUPLE_HEADER_12}FXN\tAR\tACMG\tFriedreich ataxia\tone_partner\tone partner with a finding; the other \
+             partner not fully assessed\tA\ta-expansion\tB\t.\tA has a finding for Friedreich ataxia. FXN was not \
+             fully assessed for B: ExpansionHunter wrote no FXN repeat estimate.\t.\n\
+             GJB2\tAR\tACMG\tGJB2 disease\tone_partner\tone partner with a finding\tA\ta-only\tB\t.\tx\t.\n"
+        ),
+    );
+    let mut saved = d.collect();
+    let json = dumps(&saved, &Dump::default()).unwrap();
+    assert!(json.contains(r#""one_partner": 2"#), "{json}");
+    render_value(&d, &saved, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "genes where only one partner carries a change: 1; genes where one partner carries a \
+                   change and the other was not fully assessed: 1",
+                ],
+            );
+            assert!(
+                !report.contains("only one partner carries a change: 2"),
+                "{report}"
+            );
+        }
+    });
+    // Before the list existed: the same count, no list, shown as it is.
+    let couple = object(
+        object(object(&mut saved).get_mut("sections").unwrap())
+            .get_mut("couple")
+            .unwrap(),
+    )
+    .get_mut("data")
+    .unwrap();
+    object(couple).shift_remove("one_partner_not_assessed");
+    render_value(&d, &saved, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &["genes where only one partner carries a change: 2"],
+            );
+            assert!(!report.contains("not fully assessed"), "{report}");
+        }
+    });
+}

@@ -385,6 +385,31 @@ pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
         || matches!(deletions, Some(Value::Array(rows)) if rows.iter().any(unresolved))
 }
 
+/// The sentence that opens the couple headline when `gaps` genes have a
+/// partner not fully assessed or `unresolved` genes have unresolved
+/// findings only, else nothing.
+fn couple_warning(gaps: usize, unresolved: usize) -> String {
+    let genes = |n: usize| format!("{n} gene{}", if n == 1 { "" } else { "s" });
+    let mut parts = Vec::new();
+    if gaps > 0 {
+        parts.push(format!(
+            "{} where the other partner was not fully assessed",
+            genes(gaps)
+        ));
+    }
+    if unresolved > 0 {
+        parts.push(format!(
+            "{} with unresolved findings, not counted as a change",
+            genes(unresolved)
+        ));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("Review: {}. ", parts.join(" and "))
+    }
+}
+
 /// `(text, attention)` of section `key` from its helper, `None` for a key
 /// without one. An error is a summary the helper cannot read.
 fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Malformed> {
@@ -411,7 +436,16 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             flag("carriers") || flag("hom_or_hemizygous") || flag("uncertain"),
         ),
         "couple" => (
-            with_note(&sec::couple::lines(&d)?, COUPLE_NOTE),
+            // The wire shows a headline's first sentence only, so a gene
+            // with a partner not fully assessed or an unresolved finding is
+            // said first, before "Partner: ...".
+            with_note(&sec::couple::lines(&d)?, COUPLE_NOTE).map(|h| {
+                let n = |k: &str| match get(data, k) {
+                    Some(Value::Array(rows)) => rows.len(),
+                    _ => 0,
+                };
+                couple_warning(n("one_partner_not_assessed"), n("unresolved")) + &h
+            }),
             flag("shared")
                 || flag("x_linked")
                 || flag("one_partner_not_assessed")

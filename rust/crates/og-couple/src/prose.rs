@@ -530,7 +530,9 @@ pub fn screen_couple(
 /// unresolved row beside a partner with no finding and such a gap is
 /// qualified the same way: its empty partner cell is no assessed negative.
 /// Returns, for the step's own output, one line per row so qualified: the
-/// gene, the condition, the partner and the gap.
+/// gene, the condition, the partner by role ("the first partner" for
+/// `partner_a`, "the second partner" for `partner_b`, never the sample ID)
+/// and the gap.
 pub fn note_partner_gaps(
     rows: &mut [Row],
     gene: &str,
@@ -540,9 +542,9 @@ pub fn note_partner_gaps(
     for r in rows.iter_mut().filter(|r| {
         matches!(r.outcome, Outcome::OnePartner | Outcome::Unresolved) && r.gene == gene
     }) {
-        let other = match (r.findings_a.as_str(), r.findings_b.as_str()) {
-            (".", _) => r.partner_a.clone(),
-            (_, ".") => r.partner_b.clone(),
+        let (other, role) = match (r.findings_a.as_str(), r.findings_b.as_str()) {
+            (".", _) => (r.partner_a.clone(), "the first partner"),
+            (_, ".") => (r.partner_b.clone(), "the second partner"),
             _ => continue,
         };
         let Some(gap) = gaps.get(&other) else {
@@ -554,7 +556,7 @@ pub fn note_partner_gaps(
              {gene} change; a change there could make this a shared gene."
         ));
         said.push(format!(
-            "{} ({}): {other} not fully assessed: {gap}",
+            "{} ({}): {role} not fully assessed: {gap}",
             r.gene, r.condition
         ));
     }

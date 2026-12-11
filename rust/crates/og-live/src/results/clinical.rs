@@ -284,7 +284,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("X-linked findings", x_linked.len().to_string());
             out.fact(
                 "Genes with findings in one partner",
-                default(d, "one_partner", "0"),
+                og_render::sections::couple::one_partner_only(
+                    &default(d, "one_partner", "0"),
+                    array(d, "one_partner_not_assessed")?.len(),
+                ),
             );
             let unassessed = array(d, "one_partner_not_assessed")?;
             let unresolved = array(d, "unresolved")?;

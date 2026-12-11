@@ -10,6 +10,7 @@ use og_steps::sv::{
     DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts, sample_call_holds,
 };
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
+use og_summary::collect::group_c::in_repeat_allele;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -780,7 +781,26 @@ pub fn repeats(
             return Ok(());
         }
         let Some(cn) = cn else { return Ok(()) };
-        if let Some(finding) = fxn(cn, ci.copied(), r[6], least, unit) {
+        // Both copies sized from in-repeat reads alone: those reads are
+        // pooled, and neither estimate is its copy's own.
+        let n = cn.split('/').count();
+        let per = |k: &str| -> Vec<&str> {
+            let v = fmt
+                .iter()
+                .position(|x| *x == k)
+                .and_then(|i| vals.get(i))
+                .copied()
+                .unwrap_or("");
+            let p: Vec<&str> = v.split('/').collect();
+            match p.len() {
+                l if l == n => p,
+                1 => vec![p[0]; n],
+                _ => vec![""; n],
+            }
+        };
+        let (so, sp, fl, ir) = (per("SO"), per("ADSP"), per("ADFL"), per("ADIR"));
+        let pooled = n == 2 && (0..2).all(|i| in_repeat_allele(so[i], sp[i], fl[i], ir[i]));
+        if let Some(finding) = fxn(cn, ci.copied(), r[6], least, unit, pooled) {
             out.push(finding);
         }
         Ok(())
@@ -803,8 +823,18 @@ pub fn repeats(
 /// needs two estimates: a call with one copy read is unresolved. An allele
 /// whose interval lies at 66 or more on a passing call stays expanded beside
 /// an unresolved one (`repeat_expanded`); the finding stays `low`, so no
-/// transmission is modelled.
-fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Option<Finding> {
+/// transmission is modelled. A call whose two copies were both sized from
+/// the same pooled in-repeat reads (`pooled`) is unresolved, and no allele
+/// of it counts as expanded: the reads do not say how the repeat splits
+/// between the copies.
+fn fxn(
+    cn: &str,
+    ci: Option<&str>,
+    filter: &str,
+    least: i64,
+    unit: &str,
+    pooled: bool,
+) -> Option<Finding> {
     let band = |n: i64| {
         if n >= least {
             "expanded range"
@@ -828,7 +858,7 @@ fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Opti
     let mut expanded = 0u8;
     let mut supported = 0u8;
     let mut candidate = intervals.iter().flatten().any(|&(_, hi)| hi >= least);
-    let mut unresolved = !usable || estimates.len() != 2;
+    let mut unresolved = !usable || estimates.len() != 2 || pooled;
     let mut alleles = Vec::new();
     for (i, estimate) in estimates.iter().enumerate() {
         let reported_interval = intervals.get(i).copied().flatten();
@@ -843,8 +873,8 @@ fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Opti
         candidate |= n >= least;
         let label = match reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi) {
             Some((lo, hi)) if band(lo) == band(hi) => {
-                expanded += u8::from(lo >= least);
-                supported += u8::from(usable && lo >= least);
+                expanded += u8::from(!pooled && lo >= least);
+                supported += u8::from(usable && !pooled && lo >= least);
                 format!("{n} {unit} ({lo}–{hi}, {})", band(n))
             }
             Some((lo, hi)) => {
@@ -867,6 +897,11 @@ fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Opti
     if estimates.len() == 1 {
         alleles.push("second copy not reported".to_owned());
     }
+    let pooled_note = if pooled {
+        "; both copies sized from the same in-repeat reads, so neither count is its copy's own"
+    } else {
+        ""
+    };
     // A negative needs a usable estimate under 66 with its interval for
     // both copies: a failed call or an unread copy stays unresolved, never
     // "0 expanded".
@@ -876,7 +911,7 @@ fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Opti
     let mut f = Finding::new(
         "FXN",
         format!(
-            "FXN {} (ExpansionHunter estimate, FILTER {filter}; expanded is {least} or more)",
+            "FXN {}{pooled_note} (ExpansionHunter estimate, FILTER {filter}; expanded is {least} or more)",
             alleles.join(" / ")
         ),
         expanded,
