@@ -155,6 +155,7 @@ tests/parity/golden/report-render/*/*.txt     ATXN1    30/37
 rust/crates/og-live/src/results/sv.rs          FMR1 has 9/400 repeats.
 rust/crates/og-live/src/results/sv.rs          "locus": "TBP", "repeat_count": "20/44"
 rust/crates/og-render/tests/display_sv.rs     rs3798220: C/C
+rust/crates/og-render/tests/display_sv.rs     (["HTT", "17/20"], ["FMR1", "29/31"])
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:{smaller}/{larger}:{smaller}-{smaller}/{interval}:SPANNING/INREPEAT:8/0:0/0:0/20
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}
