@@ -125,7 +125,7 @@ The cards, by chapter (cards not listed here are named in the chapter table abov
 
 **Traits and scores**
 
-- **Traits** — step 42's panel: each row read with its genotype, reading and PubMed ids, the rows with no genotype, the genotype rules that read several sites together (`traits/${SAMPLE}_genotype_rules.tsv`, today the TAS2R38 taster haplotypes) with their result and how they were phased, and the APOE lines folded away behind a warning; "Not run" without step 42
+- **Traits** — step 42's panel: each row read with its genotype, reading and PubMed ids, the rows with no genotype, the genotype rules that read several sites together (`traits/${SAMPLE}_genotype_rules.tsv`, the rules of `assets/genotype_rules.tsv` that [step 42](42-traits.md#genotype-rules) lists) with their result and how they were phased, and the APOE lines folded away behind a warning; "Not run" without step 42
 - **Polygenic Risk Scores** — each score with its percentile among the most similar reference group, or "raw score only" without the ancestry panel. The caption says that most PRS scores were developed in European-ancestry populations and predict less well for other ancestries, even with an ancestry-adjusted percentile
 - **Blood Groups (predicted)** — when step 41 ran: ABO, RhD, and per blood group system the predicted phenotype, genotype and confidence
 - **Telomere content (relative)** — TelomereHunter's `tel_content`: intratelomeric reads per million reads with 48-52% GC. It is a relative measure, not a telomere length
