@@ -297,6 +297,9 @@ pub(super) struct Context {
     phase: Vec<ReadPair>,
     pub evidence: Evidence,
     pub extra: Vec<Deletion>,
+    /// CPSR's failed checks of the sample's own call of a P/LP allele, by
+    /// trimmed allele (see `cpsr::trimmed_key`).
+    pub failed_calls: std::collections::HashMap<super::clinvar::VarKey, Vec<String>>,
 }
 
 #[derive(Default)]

@@ -299,6 +299,14 @@ pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
     if !h.flag("low_confidence")? {
         return Ok(String::new());
     }
+    // The checks CPSR's reading of the same sample call failed.
+    if let Some(why) = h.opt("call_check")? {
+        let why: Vec<String> = why.items()?.iter().map(D::text).collect::<Result<_, _>>()?;
+        return Ok(format!(
+            "low-confidence call ({}): check the reads",
+            why.join("; ")
+        ));
+    }
     let mut vals = Vec::new();
     for (k, key) in [("GQ", "gq"), ("DP", "dp")] {
         if let Some(v) = h.get(key)?.filter(|v| !v.is_none()) {
@@ -323,7 +331,9 @@ pub fn call_quality_counts(d: &D<'_>) -> Result<(usize, Option<Value>), Malforme
     let mut held = 0;
     let mut below = 0;
     for hit in list_or_empty(d, "hits")? {
-        if hit.flag("call_evidence")? {
+        // A call whose check failed needs confirmation; it is not one
+        // below the numeric floor.
+        if hit.flag("call_evidence")? || hit.has("call_check") {
             held += 1;
         } else if hit.flag("low_confidence")? {
             below += 1;

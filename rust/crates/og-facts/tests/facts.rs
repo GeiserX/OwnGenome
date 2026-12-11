@@ -3174,3 +3174,33 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// CPSR's check of the sample's own call failed (as `og summary collect`
+/// writes it on step 06's hit of the same allele): the fact names that
+/// check, never the high confidence the hit's GQ and DP alone would give.
+#[test]
+fn a_hit_whose_call_failed_cpsrs_check_is_not_high_confidence() {
+    let level = |b: &Built| {
+        let f = fact(b, "acmg_sf", "BRCA2");
+        assert_eq!(f.len(), 1, "{f:?}");
+        (
+            st(f[0], &["confidence", "level"]).to_owned(),
+            st(f[0], &["confidence", "basis"]).to_owned(),
+        )
+    };
+    let (b, _) = run("cpsr-call-passed", &full_sections());
+    assert_eq!(level(&b).0, "high");
+    let failed = full_sections().replace(
+        r#""low_confidence":false,"rsids":["rs99932320000"]"#,
+        r#""low_confidence":true,"call_check":["FT LowQual"],"rsids":["rs99932320000"]"#,
+    );
+    assert_ne!(failed, full_sections());
+    let (b, _) = run("cpsr-call-failed", &failed);
+    assert_eq!(
+        level(&b),
+        (
+            "medium".to_owned(),
+            "the sample's call failed a check: FT LowQual".to_owned()
+        )
+    );
+}

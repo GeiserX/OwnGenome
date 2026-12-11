@@ -37,6 +37,8 @@ if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "step 17 started a container wi
 mkdir -p "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpsr "${SCRIPTS}/17-cpsr.sh" sample1
+grep -qF "CPSR's HTML report lists P/LP rows without OwnGenome's call checks; read them in the summary report" \
+  "${CASE_WORK}/cpsr.out" || fail "step 17 offered CPSR's HTML report without saying it lacks the call checks"
 echo "docker run of step 17:"
 grep '^run ' "$FAKE_DOCKER_LOG"
 case "$PCGR_IMAGE" in

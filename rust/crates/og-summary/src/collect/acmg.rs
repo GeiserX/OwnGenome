@@ -1020,6 +1020,23 @@ pub(super) fn acmg_sf_with_context(i: &Inputs, context: &Context) -> Result<Valu
     }
 }
 
+/// The allele as CPSR's failed call checks key it.
+fn failed_key(k: &Key) -> super::clinvar::VarKey {
+    super::cpsr::trimmed_key(&k.0, k.1, &k.2, &k.3)
+}
+
+/// Why a ClinVar hit is held: CPSR's check of the same sample call failed.
+fn failed_reason(why: &[String]) -> String {
+    format!(
+        "the sample's call failed a check ({}): confirm the call before acting",
+        why.join("; ")
+    )
+}
+
+fn strs(why: &[String]) -> Value {
+    Value::Array(why.iter().cloned().map(Value::Str).collect())
+}
+
 /// `acmg_sf_tier`: the outer error is the section's note, the inner one
 /// the reason the tier is unavailable.
 fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> {
@@ -1059,9 +1076,22 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("variant".into(), Value::Str(row.variant()));
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
-                f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
+                // CPSR's check of the same sample call failed: held, as
+                // step 06's row of the allele is.
+                let failed = row
+                    .call_evidence
+                    .is_none()
+                    .then(|| context.failed_calls.get(&failed_key(&row.key())))
+                    .flatten();
+                f.insert(
+                    "low_confidence".into(),
+                    Value::Bool(row.low_confidence || failed.is_some()),
+                );
                 if let Some(reason) = row.call_evidence {
                     f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                }
+                if let Some(why) = failed {
+                    f.insert("call_check".into(), strs(why));
                 }
                 if row.combined_allele != "." {
                     f.insert(
@@ -1111,7 +1141,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     }),
                     recessive_condition: phenotype
                         .is_some_and(|p| recessive_condition(g, p, conditions)),
-                    apart: review.or_else(|| row.call_evidence.map(str::to_owned)),
+                    apart: review
+                        .or_else(|| row.call_evidence.map(str::to_owned))
+                        .or_else(|| failed.map(|why| failed_reason(why))),
                 });
             }
         }
@@ -1145,8 +1177,13 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     "frequency_unknown".into(),
                     Value::Bool(x.frequency != "rare"),
                 );
-                f.insert("weak_call".into(), Value::Bool(x.weak));
                 let key = (ch.clone(), *pos, r.clone(), a.clone());
+                let failed = x
+                    .call_evidence()
+                    .is_none()
+                    .then(|| context.failed_calls.get(&failed_key(&key)))
+                    .flatten();
+                f.insert("weak_call".into(), Value::Bool(x.weak || failed.is_some()));
                 let unverified = x.call_evidence().map(|reason| {
                     if reason == og_clinvar::ARRAY_REVIEW {
                         reason
@@ -1163,12 +1200,18 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 if x.unverified() {
                     f.insert("call_unverified".into(), Value::Bool(true));
                 }
+                let mut why = x.why.clone();
+                for w in failed.into_iter().flatten() {
+                    if !why.contains(w) {
+                        why.push(w.clone());
+                    }
+                }
                 f.insert(
                     "call_note".into(),
-                    if x.why.is_empty() {
+                    if why.is_empty() {
                         Value::Null
                     } else {
-                        Value::Str(x.why.join("; "))
+                        Value::Str(why.join("; "))
                     },
                 );
                 f.insert("gq".into(), opt_int(x.gq));
@@ -1183,7 +1226,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     dp: x.dp,
                     ad: x.ad.clone(),
                     floor: Floor::default(),
-                    flagged: x.weak,
+                    flagged: x.weak || failed.is_some(),
                     gt: x.genotype.clone(),
                     disease: Disease::default(),
                     recessive_condition: false,
@@ -1340,6 +1383,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         f.insert("genotype".into(), Value::Str(row.genotype.word().into()));
         if !f.contains_key("rule_condition")
             && !f.contains_key("call_evidence")
+            && !f.contains_key("call_check")
             && !f.contains_key("severity")
         {
             row.record(&mut f);

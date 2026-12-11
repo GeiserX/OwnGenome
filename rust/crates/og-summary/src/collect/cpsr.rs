@@ -54,6 +54,10 @@ pub struct Table {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compare {
     pub plp: Vec<Value>,
+    /// The failed checks of the sample's own call of each P/LP allele, by
+    /// trimmed allele: step 06's and step 23's rows of the same allele
+    /// read the same call, so they carry the failure too.
+    pub failed_calls: HashMap<VarKey, Vec<String>>,
     pub disagreements: Vec<Value>,
     pub own_benign: usize,
     pub own: Option<String>,
@@ -147,6 +151,11 @@ impl Cpsr {
                 compare: Some(compare),
             }),
         })
+    }
+
+    /// The failed checks of the sample's own call of each P/LP allele.
+    pub(super) fn failed_calls(&self) -> Option<&HashMap<VarKey, Vec<String>>> {
+        Some(&self.table.as_ref()?.compare.as_ref()?.failed_calls)
     }
 
     pub fn to_json(&self) -> Value {
@@ -278,7 +287,7 @@ fn unverified_alleles(
 /// An allele with the bases its REF and ALT share trimmed, first at the
 /// end and then at the start (keeping one base each), so an allele of a
 /// multi-allelic record meets CPSR's split and trimmed one.
-fn trimmed_key(chrom: &str, pos: i128, reference: &str, alt: &str) -> VarKey {
+pub(super) fn trimmed_key(chrom: &str, pos: i128, reference: &str, alt: &str) -> VarKey {
     let (mut r, mut a, mut pos) = (reference.as_bytes(), alt.as_bytes(), pos);
     while r.len() > 1 && a.len() > 1 && r.last() == a.last() {
         r = &r[..r.len() - 1];
@@ -575,6 +584,7 @@ fn compare(
         _ => None,
     };
     let (mut plp, mut disagree, mut own_benign) = (Vec::new(), Vec::new(), 0);
+    let mut failed_calls = HashMap::new();
     for r in rows {
         let (final_, mine, authority, clinvar_raw, clinvar, is_plp, differ) = classes(r);
         let (authority, clinvar_raw) = (authority.as_str(), clinvar_raw.as_str());
@@ -607,6 +617,9 @@ fn compare(
                 Some(call) => {
                     gq = call.gq;
                     call_dp = call.dp;
+                    if is_plp && !call.why.is_empty() {
+                        failed_calls.insert(k.clone(), call.why.clone());
+                    }
                     for w in &call.why {
                         if !why.contains(w) {
                             why.push(w.clone());
@@ -757,6 +770,7 @@ fn compare(
     }
     Ok(Compare {
         plp,
+        failed_calls,
         disagreements: disagree,
         own_benign,
         own: own.map(str::to_owned),

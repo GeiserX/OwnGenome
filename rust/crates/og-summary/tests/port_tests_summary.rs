@@ -2656,3 +2656,39 @@ fn cpsr_reads_the_call_in_the_vcf_step17_recorded() {
         expect(row(cpsr, "plp", "gene", "BRCA1"), "low_confidence", "true");
     }
 }
+
+/// CPSR's check of the sample's own call failed (FORMAT/FT): step 06's hit
+/// of the same allele and step 23's ACMG SF row read that call too, so they
+/// hold it rather than count it as a confident finding.
+#[test]
+fn a_failed_cpsr_call_check_holds_the_step06_and_step23_rows_of_the_allele() {
+    let d = Sample::new("cpsr-ft-failed", "S");
+    put_cpsr_ft_failed(&d);
+    let summary = d.collect();
+    let cpsr = data(&summary, "cpsr");
+    expect(
+        row(cpsr, "plp", "gene", "BRCA1"),
+        "call_check",
+        r#"["FT LowQual"]"#,
+    );
+    let clinvar = data(&summary, "clinvar");
+    let hit = row(clinvar, "hits", "gene", "BRCA1");
+    expect(hit, "low_confidence", "true");
+    expect(hit, "call_check", r#"["FT LowQual"]"#);
+    expect(clinvar, "count", "0");
+    expect(clinvar, "low_confidence", "1");
+    // Step 23's ACMG SF tier and step 06's card list it apart, with why.
+    for tier in [
+        at(data(&summary, "clinical"), "acmg_sf"),
+        data(&summary, "acmg_sf"),
+    ] {
+        expect(tier, "clinvar_hits", "[]");
+        let held = row(tier, "not_reported", "gene", "BRCA1");
+        expect(held, "call_check", r#"["FT LowQual"]"#);
+        expect(
+            held,
+            "reason",
+            r#""the sample's call failed a check (FT LowQual): confirm the call before acting""#,
+        );
+    }
+}

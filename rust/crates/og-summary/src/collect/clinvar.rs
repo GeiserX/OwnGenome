@@ -164,6 +164,9 @@ pub struct Hit {
     pub gq: Option<i128>,
     pub low_confidence: bool,
     pub call_evidence: Option<&'static str>,
+    /// The checks CPSR's reading of the same sample call failed (step 17
+    /// checks it apart); empty when it failed none or did not read it.
+    pub call_check: Vec<String>,
     pub frequency: Option<Frequency>,
     pub cdna: Option<Value>,
     /// The conditions ClinVar names for the allele; `None` when the record
@@ -333,6 +336,7 @@ impl Hit {
                 || gq.is_some_and(|v| v < floor.gq)
                 || dp.is_some_and(|v| v < floor.dp),
             call_evidence,
+            call_check: Vec::new(),
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
@@ -388,6 +392,13 @@ impl Hit {
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));
         if let Some(evidence) = self.call_evidence {
             put(&mut m, "call_evidence", Value::Str(evidence.to_owned()));
+        }
+        if !self.call_check.is_empty() {
+            put(
+                &mut m,
+                "call_check",
+                Value::Array(self.call_check.iter().cloned().map(Value::Str).collect()),
+            );
         }
         if let Some(c) = &self.conditions {
             for (k, v) in condition_fields(c) {
@@ -967,6 +978,21 @@ impl ClinVar {
             deep_intronic,
             conflicting,
         })
+    }
+
+    /// Holds each hit whose sample call CPSR's check of the same call
+    /// failed (`failed`, by trimmed allele): it is a low-confidence call
+    /// that names the failed checks.
+    pub(super) fn hold_failed_calls(&mut self, failed: &HashMap<VarKey, Vec<String>>) {
+        for hit in &mut self.hits {
+            let key = super::cpsr::trimmed_key(&hit.chrom, hit.pos, &hit.reference, &hit.alt);
+            if hit.call_evidence.is_none()
+                && let Some(why) = failed.get(&key)
+            {
+                hit.low_confidence = true;
+                hit.call_check = why.clone();
+            }
+        }
     }
 
     pub fn to_json(&self) -> Value {

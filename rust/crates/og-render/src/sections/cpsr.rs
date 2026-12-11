@@ -36,6 +36,11 @@ pub fn row_text(x: &D<'_>) -> Result<String, Malformed> {
     ))
 }
 
+/// The start of the line that qualifies CPSR's own HTML report when this
+/// report holds some of its P/LP rows for review.
+pub const HTML_UNCHECKED: &str =
+    "CPSR's own HTML report lists the P/LP rows without these call checks";
+
 /// `dbs.get(key) or 'unknown'`.
 fn release(dbs: &D<'_>, key: &str) -> Result<String, Malformed> {
     match dbs.opt(key)? {
@@ -157,6 +162,13 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
             "P/LP rows with no measured read depth (depth not checked): {unchecked}"
         ));
     }
+    // CPSR's own report shows these rows without the checks that hold them.
+    if d.flag("html_report")? && !review.is_empty() {
+        out.push(format!(
+            "{HTML_UNCHECKED}: read the {} held here for review before acting on that report",
+            review.len()
+        ));
+    }
     out.extend(review);
     if d.has("cdna_flagged") {
         out.push(format!(
@@ -242,7 +254,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             body.push(Line::Stat(k.to_owned(), Inline::Text(v.text()?)));
         }
     }
-    for line in lines(&d, &databases(s)?)? {
+    let lines = lines(&d, &databases(s)?)?;
+    let unchecked = lines.iter().any(|line| line.starts_with(HTML_UNCHECKED));
+    for line in lines {
         body.push(Line::Note(strip(&line).to_owned()));
     }
     let card = html::card(
@@ -262,12 +276,17 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     {
         let src = D::new(src, "sections.cpsr.source");
         let src = src.string()?;
+        let qualified = if unchecked {
+            " (its P/LP rows lack this report's call checks)"
+        } else {
+            ""
+        };
         files.push(if src.ends_with(".html") {
-            (src.to_owned(), "CPSR HTML report".to_owned())
+            (src.to_owned(), format!("CPSR HTML report{qualified}"))
         } else {
             (
                 format!("{}/", dirname(src)),
-                "the cpsr folder, which holds the CPSR HTML report".to_owned(),
+                format!("the cpsr folder, which holds the CPSR HTML report{qualified}"),
             )
         });
     }

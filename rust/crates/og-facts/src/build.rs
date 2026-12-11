@@ -578,12 +578,27 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
         let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
+        // The checks CPSR's reading of the same sample call failed.
+        let failed: Vec<&str> = match get(h, &["call_check"]) {
+            Some(Value::Array(why)) => why
+                .iter()
+                .filter_map(|w| match w {
+                    Value::Str(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let (conf, basis) = match (dp, gq) {
             _ if genotype_unclear => (
                 "medium",
                 format!(
                     "The observed site call was {zygosity}. The carrier assessment could not resolve the genotype."
                 ),
+            ),
+            _ if !failed.is_empty() => (
+                "medium",
+                format!("the sample's call failed a check: {}", failed.join("; ")),
             ),
             _ if ctx.vcf_only => (
                 "medium",

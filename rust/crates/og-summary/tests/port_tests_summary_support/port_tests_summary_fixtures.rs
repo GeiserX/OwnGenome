@@ -959,3 +959,30 @@ pub fn put_blood_groups(d: &Sample) {
         Kell\tK-k+ Kp(a-b+) Js(a-b+)\tk/k Kpb/Kpb Jsb/Jsb\tmedium\tx\n",
     );
 }
+
+/// Step 17 read a BRCA1 call whose FORMAT/FT failed, and step 06's hit of
+/// the same allele passes its GQ and DP floor.
+pub fn put_cpsr_ft_failed(d: &Sample) {
+    d.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        "VAR_ID\tSYMBOL\tCLINVAR_CLASSIFICATION\tCPSR_CLASSIFICATION\tASSERTION_AUTHORITY\tCLASSIFICATION\tGENOTYPE\tDP_CONTROL\n\
+         17_43045700_C_T\tBRCA1\tPathogenic\tPathogenic\tClinVar\tPathogenic\thet\t40\n",
+    );
+    d.put("cpsr/S.cpsr.grch38.html", "<html></html>\n");
+    d.gzip(
+        "vcf/S.vcf.gz",
+        &format!(
+            "{VCF}chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD:FT\t0/1:60:40:20,20:LowQual\n"
+        ),
+    );
+    d.put(
+        CLINVAR,
+        format!(
+            "{VCF}chr17\t43045700\t.\tC\tT\t50\tPASS\tGENEINFO=BRCA1:672;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:60:40:20,20\n"
+        ),
+    );
+    d.put(
+        "clinical/S_clinical_summary.tsv",
+        "GENE\tIMPACT\nBRCA1\tHIGH\n",
+    );
+}

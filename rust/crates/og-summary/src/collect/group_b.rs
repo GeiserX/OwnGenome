@@ -516,12 +516,6 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     }
     let side = |rel: &str| one(rel.to_owned());
 
-    // One section at a time, so the peak memory is the biggest section's.
-    let clinvar: Read = match &hits {
-        None => Ok(None),
-        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index)
-            .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
-    };
     let clinical_vcf = clinical_vcf_at
         .as_ref()
         .map(|(v, _)| ClinicalVcf::read_with_visibility(v, hide));
@@ -549,6 +543,33 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let cpsr_hits = hits
         .as_ref()
         .filter(|hits| earlier_mtime("06", &hits.path).is_none());
+    let rest_ctx = RestCtx {
+        input,
+        s: &s,
+        index,
+        find: &find,
+        cpsr_hits,
+    };
+    let current_clinical = clinical_vcf
+        .as_ref()
+        .filter(|_| earlier_clinical.is_none())
+        .and_then(|vcf| vcf.as_ref().ok());
+    // CPSR first: its check of the sample's own call of a P/LP allele
+    // holds step 06's and step 23's rows of the same allele.
+    let cpsr = read_cpsr(rest_ctx, current_clinical, hide);
+    if let Ok(Some((_, _, Data::Cpsr(c)))) = &cpsr
+        && let Some(failed) = c.failed_calls()
+    {
+        context.failed_calls = failed.clone();
+    }
+    // One section at a time, so the peak memory is the biggest section's.
+    let clinvar: Read = match &hits {
+        None => Ok(None),
+        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index).and_then(|mut data| {
+            data.hold_failed_calls(&context.failed_calls);
+            with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))
+        }),
+    };
     let acmg_sf: Read = match (hide, &hits) {
         (false, Some(h)) => AcmgCard::read_with_context(
             &acmg_card::Inputs {
@@ -583,24 +604,8 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             .and_then(|data| with_mtime(&p, rel, Data::Clinical(data)))
         }
     };
-    let rest = read_rest(
-        RestCtx {
-            input,
-            s: &s,
-            index,
-            find: &find,
-            cpsr_hits,
-        },
-        &hits,
-        clinical_vcf
-            .as_ref()
-            .filter(|_| earlier_clinical.is_none())
-            .and_then(|vcf| vcf.as_ref().ok()),
-        &deletions,
-        hide,
-        &context,
-    );
-    let [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar] = rest;
+    let rest = read_rest(rest_ctx, &hits, &deletions, hide, &context);
+    let [carrier, pharmcat, cpic, pypgx, cyrius, slivar] = rest;
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
     ];
@@ -629,6 +634,7 @@ pub fn cyp2d6(input: &Input, index: &FolderIndex, sections: &[Section]) -> Optio
 /// Finds a section's file: the full path and the path in the folder.
 type Find<'a> = dyn Fn(&[String]) -> Option<(String, String)> + 'a;
 
+#[derive(Clone, Copy)]
 struct RestCtx<'a> {
     input: &'a Input,
     s: &'a str,
@@ -659,36 +665,12 @@ fn cpsr_input_vcf(record: &str, find: &Find<'_>) -> Result<(String, String), Str
         .ok_or_else(|| "CPSR's input VCF not found in the sample folder".to_owned())
 }
 
-/// The seven sections read on the calling thread, in order.
-fn read_rest(
-    ctx: RestCtx<'_>,
-    hits: &Option<HitsVcf>,
-    clinical: Option<&ClinicalVcf>,
-    deletions: &DeletionInputs,
-    hide: bool,
-    context: &super::phase::Context,
-) -> [Read; 7] {
+/// Step 17's CPSR section.
+fn read_cpsr(ctx: RestCtx<'_>, clinical: Option<&ClinicalVcf>, hide: bool) -> Read {
     let RestCtx {
-        input,
-        s,
-        index,
-        find,
-        cpsr_hits,
+        s, find, cpsr_hits, ..
     } = ctx;
     let one = |p: String| find(&[p]);
-    let carrier = match hits {
-        None => Ok(None),
-        Some(h) => Carrier::read_with_context(&input.assets, &h.read, deletions, context)
-            .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::Carrier(c))),
-    };
-    let [pharmcat, cpic, pypgx] = read_pgx(input, s, index, find);
-    let cyrius = read_at(
-        find(&[
-            format!("cyrius/{s}_cyp2d6.tsv"),
-            "cyrius/*_cyp2d6.tsv".to_owned(),
-        ]),
-        |p| Cyrius::read(p).map(Data::Cyrius),
-    );
     let html = find(&[
         format!("cpsr/{s}.cpsr.grch38.html"),
         "cpsr/*.cpsr.*.html".to_owned(),
@@ -697,7 +679,7 @@ fn read_rest(
         format!("cpsr/{s}.cpsr.grch38.classification.tsv.gz"),
         "cpsr/*.cpsr.*.classification.tsv.gz".to_owned(),
     ]);
-    let cpsr = read_at(tsv.clone().or_else(|| html.clone()), |_| {
+    read_at(tsv.clone().or_else(|| html.clone()), |_| {
         let floor = match cpsr_hits {
             None => Ok(Floor::default()),
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
@@ -726,7 +708,38 @@ fn read_rest(
             array,
         )
         .map(Data::Cpsr)
-    });
+    })
+}
+
+/// The six other sections read on the calling thread, in order.
+fn read_rest(
+    ctx: RestCtx<'_>,
+    hits: &Option<HitsVcf>,
+    deletions: &DeletionInputs,
+    hide: bool,
+    context: &super::phase::Context,
+) -> [Read; 6] {
+    let RestCtx {
+        input,
+        s,
+        index,
+        find,
+        ..
+    } = ctx;
+    let one = |p: String| find(&[p]);
+    let carrier = match hits {
+        None => Ok(None),
+        Some(h) => Carrier::read_with_context(&input.assets, &h.read, deletions, context)
+            .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::Carrier(c))),
+    };
+    let [pharmcat, cpic, pypgx] = read_pgx(input, s, index, find);
+    let cyrius = read_at(
+        find(&[
+            format!("cyrius/{s}_cyp2d6.tsv"),
+            "cyrius/*_cyp2d6.tsv".to_owned(),
+        ]),
+        |p| Cyrius::read(p).map(Data::Cyrius),
+    );
     let slivar_table = one(format!("slivar/{s}_slivar_summary.tsv"));
     let slivar_vcf = if slivar_table.is_none() {
         one(format!("slivar/{s}_prioritized.vcf.gz"))
@@ -743,7 +756,7 @@ fn read_rest(
         )
         .map(Data::Slivar)
     });
-    [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar]
+    [carrier, pharmcat, cpic, pypgx, cyrius, slivar]
 }
 
 fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Read; 3] {

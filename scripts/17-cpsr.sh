@@ -147,7 +147,12 @@ else
   mv "${CDNA_TSV}.part" "$CDNA_TSV"
 fi
 
+# CPSR's own HTML lists its P/LP rows as CPSR read them. The reports check
+# each row's call in the sample VCF (GQ, depth, allele balance, FILTER, FT)
+# and hold a failed one for review: send readers there first.
+CPSR_HTML_UNCHECKED="CPSR's HTML report lists P/LP rows without OwnGenome's call checks; read them in the summary report, which holds a failed call for review"
 echo "=== CPSR complete ==="
 echo "HTML report: ${OUTPUT_DIR}/${SAMPLE}.cpsr.grch38.html"
+echo "$CPSR_HTML_UNCHECKED"
 echo "Variant table: ${OUTPUT_DIR}/${SAMPLE}.cpsr.grch38.classification.tsv.gz"
 [ ! -f "$CDNA_TSV" ] || echo "cDNA read check: ${CDNA_TSV}"

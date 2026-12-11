@@ -35,7 +35,14 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
         return Ok(out);
     }
     let mut out = String::new();
-    if x.flag("low_confidence")? {
+    if let Some(why) = x.opt("call_check")? {
+        // The checks CPSR's reading of the same sample call failed.
+        let why: Vec<String> = why.items()?.iter().map(D::text).collect::<Result<_, _>>()?;
+        out += &format!(
+            "; low-confidence call ({}): check the reads",
+            why.join("; ")
+        );
+    } else if x.flag("low_confidence")? {
         out += "; low-confidence call: check the reads";
     }
     if let Some((meaning, witness)) = interpretation(x.v) {

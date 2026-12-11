@@ -1893,3 +1893,37 @@ fn cpsr_reports_name_an_incomplete_gt_and_a_genotype_cpsr_did_not_save() {
         );
     });
 }
+
+/// CPSR's check of the sample's own call failed: step 06's hit and step
+/// 23's ACMG SF row of the same allele name the failed check, and CPSR's
+/// own HTML report, which shows the row without it, is qualified.
+#[test]
+fn a_failed_cpsr_call_check_shows_on_the_clinvar_and_acmg_rows_and_qualifies_cpsrs_html() {
+    let d = Sample::new("report-cpsr-ft-failed", "S");
+    put_cpsr_ft_failed(&d);
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "call: low-confidence call (FT LowQual): check the reads",
+                "Calls needing confirmation, listed separately: 1",
+                "het (ClinVar): not reported, the sample's call failed a check (FT LowQual): confirm the call before acting",
+                "ClinVar Pathogenic; low-confidence call (FT LowQual): check the reads; result unclear",
+                "CPSR's own HTML report lists the P/LP rows without these call checks: read the 1 held here for review before acting on that report",
+            ],
+        );
+        assert!(!txt.contains("Low-confidence calls (GQ below"), "{txt}");
+        let cpsr = card(html, "Cancer Predisposition");
+        has(
+            cpsr,
+            &[
+                "own HTML report lists the P/LP rows without these call checks: read the 1 held here",
+            ],
+        );
+        has(
+            html,
+            &["the cpsr folder, which holds the CPSR HTML report (its P/LP rows lack this report"],
+        );
+        has(html, &["low-confidence call (FT LowQual): check the reads"]);
+    });
+}

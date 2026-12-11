@@ -24,6 +24,8 @@ struct Raw {
     disease: Disease,
     aside: bool,
     unverified: bool,
+    /// CPSR's check of the same sample call failed.
+    failed: bool,
     item: IndexMap<String, Value>,
 }
 
@@ -128,9 +130,29 @@ impl Carrier {
                 item.insert("stars".into(), Value::Int(row.stars.into()));
                 item.insert("gq".into(), opt_int(row.gq));
                 item.insert("dp".into(), opt_int(row.dp));
-                item.insert("low_confidence".into(), Value::Bool(row.low_confidence));
+                // CPSR's check of the same sample call failed.
+                let failed = row
+                    .call_evidence
+                    .is_none()
+                    .then(|| {
+                        let k = &key;
+                        context
+                            .failed_calls
+                            .get(&super::cpsr::trimmed_key(&k.0, k.1, &k.2, &k.3))
+                    })
+                    .flatten();
+                item.insert(
+                    "low_confidence".into(),
+                    Value::Bool(row.low_confidence || failed.is_some()),
+                );
                 if let Some(reason) = row.call_evidence {
                     item.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                }
+                if let Some(why) = failed {
+                    item.insert(
+                        "call_check".into(),
+                        Value::Array(why.iter().cloned().map(Value::Str).collect()),
+                    );
                 }
                 item.insert("inheritance".into(), Value::Str(x.inheritance.clone()));
                 item.insert("condition".into(), Value::Str(x.condition.clone()));
@@ -181,6 +203,7 @@ impl Carrier {
                     }),
                     aside: sev.is_some(),
                     unverified: row.call_evidence.is_some(),
+                    failed: failed.is_some(),
                     item,
                 });
             }
@@ -201,7 +224,7 @@ impl Carrier {
                             dp: raw.dp,
                             ad: raw.ad.as_deref(),
                             floor,
-                            flagged: false,
+                            flagged: raw.failed,
                         },
                         disease: &raw.disease,
                         excluded: raw.aside || raw.unverified,

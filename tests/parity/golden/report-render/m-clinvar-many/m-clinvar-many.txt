@@ -247,6 +247,7 @@
   P/LP rows with a weak genotype call (GQ, allele balance or a filter): 1
   P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): 4
   P/LP rows with no measured read depth (depth not checked): 1
+  CPSR's own HTML report lists the P/LP rows without these call checks: read the 4 held here for review before acting on that report
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1); low-confidence call (DP 6 < 8; no sample VCF: call not checked): check the reads
     BRCA2 13:32338000 G>A: final Likely_Pathogenic (CPSR), CPSR's own VUS; low-confidence call (no sample VCF: call not checked): check the reads
     MSH2 2:47403000 A>G: final VUS, ClinVar B, CPSR's own LP; low-confidence call (no sample VCF: call not checked): check the reads; no read depth measured: confirm the call
