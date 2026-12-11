@@ -19,7 +19,7 @@ In the review of the science fixes, at least 96 of 379 change requests named thi
 ## 2. Fixed points
 
 - No surface shows fewer caveats than it does today. Goldens change where a surface gains a caveat, where two wordings of one limit become one (§3, Wording), and where a card shows a shared caveat once (§9).
-- summary.json, the step tables, `tests/schema/summary.schema.json` and `assets/output_contract.tsv` keep their shape. No step table or summary.json field changes, so no producer's `CACHE_RECIPE` rises for this work. The report, charts, live and facts outputs change only in caveat text that og computes, and the cache-keys design (`docs/design/cache-keys.md`, its `-2-core` PR) puts the og version in their recipe. Area PRs wait for it (§7). A saved summary renders with the caveats its data supports, as it does today.
+- summary.json, the step tables, `tests/schema/summary.schema.json` and `assets/output_contract.tsv` keep their shape. No step table or summary.json field changes, so no producer's `CACHE_RECIPE` rises for this work. The report, charts, live and facts outputs change only in caveat text that og computes, and the cache-keys design (`docs/design/cache-keys.md`) puts the og version in their recipe. Area PRs wait for the cache-keys PR that wires report regeneration (§7). A saved summary renders with the caveats its data supports, as it does today.
 - `genome-facts.v1.json` keeps its shape: `limitations` stays a list of strings (`:193`).
 
 ## 3. The primitive: shared caveat functions
@@ -93,9 +93,9 @@ No crate besides og-caveat holds caveat text or tests a caveat's condition.
 
 **Assumes.** A finding outside these two lists is a question about scope, not a defect of this design.
 - **Known surfaces.** Results reach people only through the surfaces of §1. A surface that renders outside any listed presentation is a new surface, and rule 3 makes it fail once a fixture reaches it.
-- **Tokens reach the output.** A presentation shows at least one string field of its result. One that shows none, such as a bare count, is found through its row and marker only.
+- **Tokens reach the output.** A presentation shows at least one string field of its result, or it is a count line. Every count line on main gets its own presentation row, such as the ClinVar count at `scripts/06-clinvar-screen.sh:418`. A new count line inside an existing file relies on review.
 - **Active kinds.** The guarantee covers the kinds in `tests/caveat-active.tsv`, and §7 adds every kind by `-7`.
-- **Landing order.** The cache-keys `-2-core` is on main before any PR activates a kind, so saved reports regenerate with the new caveats. The check does not test regeneration.
+- **Landing order.** The cache-keys PR that wires report regeneration, where `scripts/generate-report.sh:79` gets its key, is on main before any PR activates a kind. Saved reports then regenerate with the new caveats. The check does not test regeneration.
 - **Correct evidence.** Producers write the evidence fields correctly, and the PR that adds a caveat reviews its condition and text. The check proves that a caveat reaches every presentation, not that the caveat is true.
 - **Real shapes.** Invented fixtures have the shape of real step output. The stub run swaps tools for fixture files, but its callbacks, channels and helper calls are production code.
 - **Static limits.** Taint does not cross files, `eval` or property names built at run time. A text sink missing from `assets/caveat_sinks.tsv` is not read, but a result it renders still meets rule 3. An unconditional literal that shares no four words with a registry text is ordinary text.
@@ -103,7 +103,7 @@ No crate besides og-caveat holds caveat text or tests a caveat's condition.
 
 ### Requirements the implementation PRs must prove
 
-Each line gives the requirement, the PR that delivers it, and the red test that proves it.
+Each line gives the requirement, the PR that delivers it, and the red test that proves it. A line without both a PR and a red test is incomplete. A review finding that is a requirement, not a design error, becomes a line here.
 - Base identities bind the head. `-2-core`. Delete an active kind with its registry row, or a row with its enum entry, and add no retirement line: fails.
 - Each caveat-bearing occurrence has its own key, so the STR gauge keys each allele mark as `locus#allele` (`person.js:175-199`). `-5-genome`. Drop one allele mark's caveat while the other keeps it: fails.
 - Each result-bearing slot is checked on its own. `-2-core`, then `-6` for the family page. Nest a caveat-free copy of a mini card inside the marked card: fails.
@@ -133,7 +133,7 @@ A defect is an instance of this family when its only cause is a caveat present o
 
 ## 7. Rollout
 
-The PRs stack in landing order. This note and `-2-core`, which activates no kind, may land at any time. Every PR that activates a kind lands only after the cache-keys `-2-core` is on main, because its cache keys make existing reports regenerate. Each parent-to-child diff, split layers included, has fewer than 90 reviewable files. Goldens under `tests/parity/golden/` and `known.tsv` rows do not count. An area PR that reaches 90 splits by kind, and a kind activates only in the PR that completes it.
+The PRs stack in landing order. This note and `-2-core`, which activates no kind, may land at any time. Every PR that activates a kind lands only after the cache-keys PR that wires report regeneration is on main (`scripts/generate-report.sh:79` gets its key there), because that is what makes existing reports regenerate. The cache-keys `-2-core` alone does not. Each parent-to-child diff, split layers included, has fewer than 90 reviewable files. Goldens under `tests/parity/golden/` and `known.tsv` rows do not count. An area PR that reaches 90 splits by kind, and a kind activates only in the PR that completes it.
 
 1. **`prim-caveat-surfaces-1-design`**: this note.
 2. **`-2-core`** (about 40 files): og-caveat with the registry of every caveat on main, `og caveat`, and `og dev caveat check` with every driver type: Rust, the node harness, the fake-docker stdout driver, the rendered module script, the Nextflow stub run and the final job that collects the cells. It also brings the synthetic kind, `--coverage`, the wording list, the allowlist, the static baseline, the Guard wiring and the self-test. No real kind is active yet.
