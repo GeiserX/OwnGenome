@@ -53,16 +53,17 @@ Step 09 must run first:
 | `expansion_hunter/<sample>_rfc1_motif.tsv` | Only when Stranger flags RFC1: the repeat motif of the reads at the locus and a verdict (see the RFC1 note below) |
 | `expansion_hunter/<sample>_str_motifs.tsv` | One row per flagged motif locus when the selected catalog supplies `PathogenicMotifs`. The columns match the RFC1 motif table. |
 
-Key INFO fields added by Stranger:
+Key INFO fields added by Stranger (and one added after it by `og str limits`):
 
 | Field | Values | Meaning |
 |---|---|---|
-| `STR_STATUS` | `normal`, `pre_mutation`, `full_mutation` | Most severe size-band label for the VCF record |
+| `STR_STATUS` | `normal`, `pre_mutation`, `full_mutation` | Most severe size-band label for the VCF record. `normal` on a record with `STR_SHORT_READ_LIMIT` is not a negative result (below) |
 | `Disease` | e.g. `HD` | Disease associated with this locus |
 | `InheritanceMode` | `AD`, `AR`, `XD`, `XR` | Inheritance mode |
 | `STR_NORMAL_MAX` | integer | Upper bound of normal repeat range |
 | `STR_PATHOLOGIC_MIN` | integer | Lower cutoff used by the selected catalog |
 | `HGNCId`, `Source`, `SourceId`, `SourceDisplay` | | Gene and the source of the locus definition (`STRchive`, its locus id and release with the STRchive catalog) |
+| `STR_SHORT_READ_LIMIT` | flag | Added after Stranger by `og str limits`, not by Stranger. STRchive says short reads cannot reliably detect an expansion at this locus (the catalog's `ShortReadLimit`; ATXN7, CSTB, PHOX2B, TCF4, FGF14, DAB1, EIF4A3, GIPC1, LRP12 and PLIN4 with STRchive 2.28.0). `STR_STATUS=normal` on such a record is not a negative result: the expanded allele can give no usable reads, and ExpansionHunter then reports the short allele twice. A clinical test (PCR fragment analysis, repeat-primed PCR, Southern blot or long reads) is needed to exclude an expansion |
 
 ## Runtime
 

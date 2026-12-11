@@ -1280,6 +1280,40 @@ mod tests {
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
     }
 
+    /// ATXN7 is a locus where STRchive says short reads cannot detect the
+    /// expansion: a normal call there reads as not tested, with STRchive's
+    /// sentence; HTT has no such limit and keeps its normal call.
+    #[test]
+    fn a_live_atxn7_normal_call_reads_as_not_reliably_tested() {
+        let repeat = |locus: &str, extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "{locus}", "repeat_count": "10/12", "status": "normal",
+                    "normal_max": "27", "pathologic_min": "36", "ci": "10-10/12-12",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let shown_of = |summary: &Summary| {
+            let table = card("expansions", summary).unwrap().table.unwrap();
+            let Value::Array(rows) = val(&table, "rows") else {
+                panic!("{table:?}")
+            };
+            text(&list(&rows[0])[2])
+        };
+        let atxn7 = repeat(
+            "ATXN7",
+            r#", "short_read_limit": "Short-read WGS cannot accurately detect repeat expansions at this locus""#,
+        );
+        assert_eq!(
+            shown_of(&atxn7),
+            "not reliably tested by short reads; short reads may miss an expansion at this \
+             locus (STRchive: Short-read WGS cannot accurately detect repeat expansions at \
+             this locus)"
+        );
+        assert_eq!(shown_of(&repeat("HTT", "")), "\"normal\"");
+    }
+
     #[test]
     fn a_shared_repeat_interval_supports_each_sized_allele() {
         let count = 400;
