@@ -1,13 +1,13 @@
-//! `og identity plan|bind|cohort|compare|cpsr-id|roster|anchor-role|evidence`
+//! `og identity plan|bind|cohort|compare|cpsr-id|roster|anchor-role|evidence|format`
 //! (docs/design/sample-identity.md).
 //!
 //! - `plan` reads an input's label, applies the label rules and prints what
 //!   the genotype rule needs, as `key<TAB>value` lines:
 //!   `label`, `verdict`, `kind`, `action` (`none` or `sketch`) and one
 //!   `compare<TAB>SAMPLE<TAB>SKETCH<TAB>METHOD` line per anchor to compare
-//!   with (`-` for an anchor that has no sketch; METHOD `plain`, `unknown`
-//!   for `somalier relate --unknown`, or `none`: run nothing, as for an
-//!   anchor sketched on another sites panel), then `token<TAB>T` and
+//!   with (`-` for an anchor that has no sketch; METHOD `plain`: `somalier
+//!   relate` without `--unknown`, or `none`: run nothing, as for an anchor
+//!   sketched on another sites panel), then `token<TAB>T` and
 //!   `prefix<TAB>og-<first 32 hex of T>-`: the `--sample-prefix` for
 //!   `somalier extract`, so the sketch's stored name carries the token.
 //!   Its stdout is for `scripts/lib/identity.sh`, which never prints it.
@@ -20,9 +20,8 @@
 //! - `bind` takes the plan's token (`--token T`) and refuses when a plan
 //!   made now differs: the input, the sites file or an anchor changed
 //!   since, and refuses a sketch or a table not made under that token. It
-//!   decides with the sketch and the pairs tables (`--pairs`, and
-//!   `--joint` for each `unknown` pair: the same pair related without
-//!   `--unknown`) and writes the record. It prints `label`, `verdict`,
+//!   decides with the sketch and the pairs tables (`--pairs`) and writes
+//!   the record. It prints `label`, `verdict`,
 //!   `kind`, `status` and `note` (the status in words) lines, and its
 //!   notices on stderr.
 //! - Both take the run's policy: `--sites FILE` (somalier's sites file,
@@ -36,10 +35,8 @@
 //!   a label, and every other pair whose anchors can be related, to find
 //!   one person's genotypes under two rows. Then a
 //!   `token<TAB>T` line; `decide` takes the token and reads their pairs
-//!   tables (`--pairs A:B=FILE`, `--joint A:B=FILE`).
-//! - `compare` prints the verdict of one `somalier relate` pairs table, with
-//!   the same pair related without `--unknown` as a second table when the
-//!   first was related with it.
+//!   tables (`--pairs A:B=FILE`).
+//! - `compare` prints the verdict of one `somalier relate` pairs table.
 //! - `cpsr-id NAME` prints the `--sample_id` CPSR gets for a sample
 //!   ([`evidence::cpsr_id`]): `bin/cpsr_sample_id` prints it, so the
 //!   producer and the output check use one rule.
@@ -53,6 +50,15 @@
 //!   `WHAT<TAB>FORM<TAB>PATH<TAB>DIGEST` line each, then the fingerprint:
 //!   the index htslib opens, the reference and its `.fai`, the sites query.
 //!   `tests/test_identity_somalier_index.sh` holds it to the pinned somalier.
+//! - `format --input FILE [--role R] [--sample S]` prints `format<TAB>R`,
+//!   the role the input's bytes are (`bam`, `cram`, `vcf` or `gvcf`), and
+//!   with `--role` refuses a role the bytes contradict: Nextflow asks it of
+//!   each samplesheet file before it routes or converts the file.
+//! - `--assay wgs|exome` is a claim og cannot check, and it changes
+//!   nothing: what a sketch knows of the sites an input did not call is
+//!   read from the bytes (a BAM's or CRAM's reads, a gVCF's reference
+//!   blocks), and a VCF without them is compared only at the sites both
+//!   inputs called.
 //! - The input's format comes from its bytes; `--role` is a claim, and a
 //!   role the bytes contradict is refused. og reads every header itself,
 //!   a CRAM's too. `--header FILE` (`samtools view -H` of a CRAM) is a
@@ -66,10 +72,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::IdentityError;
-use crate::bind::{self, Assay, Evidence, Policy, Request};
+use crate::bind::{self, Evidence, Policy, Request};
 use crate::cohort;
 use crate::evidence;
 use crate::genotype::{self, Verdict as Gt};
+use crate::header;
 use crate::label::{Role, Verdict};
 use crate::record;
 
@@ -77,15 +84,16 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
                         [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--extract-sites FILE] [--attempt ID] [--allow-unverified]
        og identity bind --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
                         [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--extract-sites FILE] [--attempt ID] [--allow-unverified] --token T [--sketch FILE]
-                        [--pairs SAMPLE=PAIRS.tsv]... [--joint SAMPLE=PAIRS.tsv]...
+                        [--pairs SAMPLE=PAIRS.tsv]...
        og identity cohort plan --genome-dir DIR --roster FILE --sites FILE|--no-sites
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
-                        [--joint A:B=PAIRS.tsv]... [--allow-unverified]
-       og identity compare PAIRS.tsv [JOINT.tsv]
+                        [--allow-unverified]
+       og identity compare PAIRS.tsv
        og identity cpsr-id NAME
        og identity roster FILE
        og identity anchor-role --genome-dir DIR --sample S
        og identity evidence --input FILE [--reference FASTA] [--sites FILE]
+       og identity format --input FILE [--role bam|cram|vcf|gvcf] [--sample S]
 ";
 
 #[derive(Default)]
@@ -97,11 +105,9 @@ struct Args {
     header: Option<PathBuf>,
     roster: Option<PathBuf>,
     run: Option<String>,
-    assay: Assay,
     reference: Option<PathBuf>,
     sketch: Option<PathBuf>,
     pairs: Vec<(String, PathBuf)>,
-    joint: Vec<(String, PathBuf)>,
     token: Option<String>,
     allow_unverified: bool,
     no_sites: bool,
@@ -137,9 +143,9 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--header" => a.header = Some(v.into()),
             "--roster" => a.roster = Some(v.into()),
             "--run" => a.run = Some(v),
-            "--assay" => {
-                a.assay = Assay::parse(&v).ok_or_else(|| format!("unknown assay '{v}'"))?
-            }
+            // A claim og cannot check: the bytes say what was covered.
+            "--assay" if matches!(v.as_str(), "wgs" | "exome") => {}
+            "--assay" => return Err(format!("unknown assay '{v}'")),
             "--reference" if matches!(verb, "plan" | "bind" | "evidence") => {
                 a.reference = Some(v.into())
             }
@@ -148,16 +154,11 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
                 a.extract_sites = Some(v.into())
             }
             "--attempt" if verb == "plan" || verb == "bind" => a.attempt = Some(v),
-            "--pairs" | "--joint" if verb == "bind" || verb == "cohort decide" => {
+            "--pairs" if verb == "bind" || verb == "cohort decide" => {
                 let (s, f) = v
                     .split_once('=')
                     .ok_or_else(|| format!("{flag} needs SAMPLE=FILE, not '{v}'"))?;
-                let list = if flag == "--pairs" {
-                    &mut a.pairs
-                } else {
-                    &mut a.joint
-                };
-                list.push((s.to_owned(), f.into()));
+                a.pairs.push((s.to_owned(), f.into()));
             }
             "--token" if verb == "bind" || verb == "cohort decide" => a.token = Some(v),
             "--allow-unverified" if verb != "cohort plan" => a.allow_unverified = true,
@@ -287,14 +288,26 @@ fn run(
         let _ = writeln!(out, "fingerprint\t{ev}");
         return Ok(());
     }
-    if verb == "compare" {
-        let (file, joint) = match args {
-            [file] => (file, None),
-            [file, joint] => (file, Some(read_text(Path::new(joint)).map_err(Ok)?)),
-            _ => return Err(Err("compare takes one or two pairs tables".into())),
+    if verb == "format" {
+        let a = parse(verb, args).map_err(Err)?;
+        let Some(input) = &a.input else {
+            return Err(Err("--input is required".into()));
         };
-        let v = genotype::from_pairs(&read_text(Path::new(file)).map_err(Ok)?, joint.as_deref())
-            .map_err(Ok)?;
+        let format = match a.role {
+            Some(role) => {
+                let sample = a.sample.as_deref().unwrap_or("-");
+                header::of(sample, input, role, None).map_err(Ok)?.0
+            }
+            None => header::detect(input).map_err(Ok)?.0,
+        };
+        let _ = writeln!(out, "format\t{}", Role::of_format(format).as_str());
+        return Ok(());
+    }
+    if verb == "compare" {
+        let [file] = args else {
+            return Err(Err("compare takes one pairs table".into()));
+        };
+        let v = genotype::from_pairs(&read_text(Path::new(file)).map_err(Ok)?).map_err(Ok)?;
         let rel = match v {
             Gt::Same { relatedness, .. } | Gt::Different { relatedness, .. } => {
                 format!("{relatedness:.4}")
@@ -324,7 +337,6 @@ fn run(
         cram_header: header_text.as_deref(),
         roster: roster.as_deref(),
         run: &run_id,
-        assay: a.assay,
         reference: a.reference.as_deref(),
         sites: a.extract_sites.as_deref().or(a.sites.as_deref()),
         attempt: a.attempt.as_deref(),
@@ -363,7 +375,6 @@ fn run(
                 })?,
                 sketch: a.sketch.clone(),
                 pairs: tables(&a.pairs).map_err(Ok)?,
-                joint: tables(&a.joint).map_err(Ok)?,
             };
             let o = bind::bind(&req, &ev).map_err(Ok)?;
             for n in &o.notices {
@@ -424,9 +435,8 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         )));
     }
     let main = tables(&a.pairs).map_err(Ok)?;
-    let joint = tables(&a.joint).map_err(Ok)?;
     let mut first_error = None;
-    for v in cohort::decide(&pairs, &main, &joint, a.allow_unverified, active.is_none()) {
+    for v in cohort::decide(&pairs, &main, a.allow_unverified) {
         match v {
             Ok(notice) if notice.is_empty() => {}
             Ok(notice) => eprintln!("{notice}"),
@@ -451,7 +461,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(verb) = args.first().map(String::as_str) else {
         let _ = writeln!(
             err,
-            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, cpsr-id, roster, anchor-role or evidence)"
+            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, cpsr-id, roster, anchor-role, evidence or format)"
         );
         return 2;
     };
@@ -461,7 +471,15 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
     if !matches!(
         verb,
-        "plan" | "bind" | "cohort" | "compare" | "cpsr-id" | "roster" | "anchor-role" | "evidence"
+        "plan"
+            | "bind"
+            | "cohort"
+            | "compare"
+            | "cpsr-id"
+            | "roster"
+            | "anchor-role"
+            | "evidence"
+            | "format"
     ) {
         let _ = writeln!(err, "{USAGE}og identity: error: unknown verb '{verb}'");
         return 2;

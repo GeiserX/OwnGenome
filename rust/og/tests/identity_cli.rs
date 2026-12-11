@@ -225,7 +225,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let (out, token) = token_of(&out);
     assert_eq!(
         out,
-        "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\naction\tsketch\n"
+        "label\tKIT7\nverdict\tnew-alias\nkind\tvcf\naction\tsketch\n"
     );
     let sketch = g.join("x.somalier");
     write_sketch(&sketch, &format!("{}x", prefix_of(&token)));
@@ -246,7 +246,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     assert_eq!(
         out,
         format!(
-            "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\nstatus\tsingle_source\nnote\t{}\n",
+            "label\tKIT7\nverdict\tnew-alias\nkind\tvcf\nstatus\tsingle_source\nnote\t{}\n",
             og_identity::bind::Status::SingleSource.words()
         )
     );
@@ -259,7 +259,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let (_, out, _) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert_eq!(
         token_of(&out).0,
-        "label\tKIT7\nverdict\tknown-alias\nkind\twgs-vcf\naction\tnone\n"
+        "label\tKIT7\nverdict\tknown-alias\nkind\tvcf\naction\tnone\n"
     );
     // A new file names the anchor to compare with.
     let vcf2 = g.join("in2.g.vcf.gz");
@@ -283,9 +283,10 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let compare: Vec<&str> = out.lines().filter(|l| l.starts_with("compare\t")).collect();
     let anchor = stored(compare[0].split('\t').nth(2).unwrap());
     assert_eq!(compare.len(), 1, "{out}");
-    // A gVCF against the variants-only anchor: relate --unknown.
+    // A gVCF against the variants-only anchor: relate as it is, so only
+    // the sites both called count.
     assert!(
-        compare[0].starts_with("compare\tS\t") && compare[0].ends_with(".somalier\tunknown"),
+        compare[0].starts_with("compare\tS\t") && compare[0].ends_with(".somalier\tplain"),
         "{out}"
     );
     // Another person: refused with exit 1 and og's ERROR line.
@@ -304,11 +305,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let pairs_arg = format!("S={}", pairs.display());
     let mut args = args.to_vec();
     args[1] = "bind";
-    // An unknown pair: the same table stands for the one related without
-    // --unknown (files that cover the same sites).
-    args.extend([
-        "--pairs", &pairs_arg, "--joint", &pairs_arg, "--token", &token,
-    ]);
+    args.extend(["--pairs", &pairs_arg, "--token", &token]);
     let (code, out, err) = og(&args);
     assert_eq!(code, 1);
     assert!(out.is_empty());
@@ -706,31 +703,17 @@ fn compare_prints_the_verdict() {
     let (code, out, _) = og(&["identity", "compare", p.to_str().unwrap()]);
     assert_eq!(code, 0);
     assert_eq!(out, "verdict\tsame\nrelatedness\t0.9700\nsites\t6412\n");
-    // A --unknown table of one person with reciprocal dropout, and the same
-    // pair without --unknown: the sites both genotyped agree.
-    let u = g.join("u.tsv");
-    fs::write(
-        &u,
-        format!("{PAIRS}a\tb\t0.55\t0\t16500\t0.9\t1000\t1000\t1\t700\t1\t1\t1\t17766\t0\t0\t-1\n"),
-    )
-    .unwrap();
+    // One person with reciprocal dropout: related without --unknown, the
+    // 1,400 sites both files called agree.
     let j = g.join("j.tsv");
     fs::write(
         &j,
         format!("{PAIRS}a\tb\t0.99\t0\t1386\t0.9\t700\t700\t1\t700\t1\t1\t1\t1400\t0\t0\t-1\n"),
     )
     .unwrap();
-    let (code, out, _) = og(&[
-        "identity",
-        "compare",
-        u.to_str().unwrap(),
-        j.to_str().unwrap(),
-    ]);
+    let (code, out, _) = og(&["identity", "compare", j.to_str().unwrap()]);
     assert_eq!(code, 0);
-    assert_eq!(
-        out,
-        "verdict\tinconclusive\nrelatedness\tNA\nsites\t17766\n"
-    );
+    assert_eq!(out, "verdict\tsame\nrelatedness\t0.9900\nsites\t1400\n");
     fs::write(
         &p,
         format!("{PAIRS}a\tb\t0.97\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t412\t0\t0\t-1\n"),
@@ -795,7 +778,7 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
     let f: Vec<&str> = out.trim_end().split('\t').collect();
     assert_eq!(
         (f[0], f[1], f[2], f[5]),
-        ("pair", "A", "B", "unknown"),
+        ("pair", "A", "B", "plain"),
         "{out}"
     );
     assert!(
@@ -809,7 +792,7 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         let mut args = base.to_vec();
         args[2] = "decide";
         let p = format!("A:B={}", pairs.display());
-        args.extend(["--pairs", &p, "--joint", &p, "--token", token]);
+        args.extend(["--pairs", &p, "--token", token]);
         og(&args)
     };
     let (code, out, err) = decide(0.05, &token);
@@ -889,7 +872,7 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
                     sites.as_str(),
                 ],
                 &sketch,
-                &["--pairs", &p, "--joint", &p],
+                &["--pairs", &p],
             );
             assert_eq!(code, 0, "{err}");
         }
@@ -952,22 +935,14 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
         "{err}"
     );
     // A table made anyway on P' does not change that.
-    let (code, _, err) = cohort(
-        "decide",
-        &moved,
-        &["--token", &token, "--pairs", &two_arg, "--joint", &two_arg],
-    );
+    let (code, _, err) = cohort("decide", &moved, &["--token", &token, "--pairs", &two_arg]);
     assert_eq!(code, 1, "{err}");
     // The token of one panel does not pass for the other.
     let (code, out, _) = cohort("plan", &sites, &[]);
     assert_eq!(code, 0);
     let (rest, same_token) = token_of(&out);
     assert_ne!(same_token, token);
-    let (code, _, err) = cohort(
-        "decide",
-        &sites,
-        &["--token", &token, "--pairs", &two_arg, "--joint", &two_arg],
-    );
+    let (code, _, err) = cohort("decide", &sites, &["--token", &token, "--pairs", &two_arg]);
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("changed while"), "{err}");
     // The same panel: related, two people.
@@ -979,5 +954,269 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
     );
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("the genotypes show two people"), "{err}");
+    let _ = fs::remove_dir_all(&g);
+}
+
+/// A pairs table of one person compared at `n` sites both inputs called,
+/// 5 of them different.
+fn called(n: u32) -> String {
+    format!(
+        "{PAIRS}a\tb\t0.99\t0\t{}\t0.99\t600\t600\t1200\t590\t300\t300\t295\t{n}\t0\t0\t-1\n",
+        n - 5
+    )
+}
+
+/// S's gVCF bound as its anchor in `gd`, on the sites file `sites`.
+fn gvcf_anchor(g: &Path, gd: &Path, sites: &str) {
+    let gv = g.join("s.g.vcf.gz");
+    gz_gvcf(&gv, "S");
+    let (code, _, err) = plan_bind(
+        &[
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--sample",
+            "S",
+            "--role",
+            "gvcf",
+            "--input",
+            gv.to_str().unwrap(),
+            "--sites",
+            sites,
+        ],
+        &g.join("g.somalier"),
+        &[],
+    );
+    assert_eq!(code, 0, "{err}");
+}
+
+#[test]
+fn the_assay_claim_never_changes_the_plan_or_its_token() {
+    // The claim cannot make the policy looser, and og cannot check it, so
+    // it changes nothing: the kind, the method and the token come from the
+    // bytes only.
+    let g = tmp("assay");
+    let gd = g.join("genome");
+    fs::create_dir_all(&gd).unwrap();
+    let sites = sites(&g);
+    gvcf_anchor(&g, &gd, &sites);
+    let vcf = g.join("in.vcf.gz");
+    gz_vcf(&vcf, "S");
+    let plan = |extra: &[&str]| {
+        let mut args = vec![
+            "identity",
+            "plan",
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--sample",
+            "S",
+            "--role",
+            "vcf",
+            "--input",
+            vcf.to_str().unwrap(),
+            "--run",
+            "r1",
+            "--sites",
+            sites.as_str(),
+        ];
+        args.extend_from_slice(extra);
+        og(&args)
+    };
+    let none = plan(&[]);
+    assert_eq!(none.0, 0, "{}", none.2);
+    assert!(none.1.contains("kind\tvcf\n"), "{}", none.1);
+    assert!(none.1.contains(".somalier\tplain\n"), "{}", none.1);
+    for a in ["wgs", "exome"] {
+        assert_eq!(plan(&["--assay", a]), none, "--assay {a}");
+    }
+    let (code, _, err) = plan(&["--assay", "rna"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("unknown assay 'rna'"), "{err}");
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn a_vcf_on_too_few_called_sites_is_not_checked_whatever_the_assay() {
+    // A variants-only VCF against the sample's gVCF: one site under the
+    // minimum is not checked, never verified on thin evidence; the
+    // minimum is checked. The same bytes under each claim end the same.
+    for (n, status) in [(999, "not_checked"), (1000, "verified")] {
+        for assay in [&[][..], &["--assay", "wgs"][..], &["--assay", "exome"][..]] {
+            let g = tmp(&format!("thin-{n}-{}", assay.len()));
+            let gd = g.join("genome");
+            fs::create_dir_all(&gd).unwrap();
+            let sites = sites(&g);
+            gvcf_anchor(&g, &gd, &sites);
+            let vcf = g.join("in.vcf.gz");
+            gz_vcf(&vcf, "S");
+            let pairs = g.join("p.tsv");
+            fs::write(&pairs, called(n)).unwrap();
+            let p = format!("S={}", pairs.display());
+            let mut common = vec![
+                "--genome-dir",
+                gd.to_str().unwrap(),
+                "--sample",
+                "S",
+                "--role",
+                "vcf",
+                "--input",
+                vcf.to_str().unwrap(),
+                "--sites",
+                sites.as_str(),
+            ];
+            common.extend_from_slice(assay);
+            let (code, out, err) = plan_bind(&common, &g.join("v.somalier"), &["--pairs", &p]);
+            assert_eq!(code, 0, "{n} {assay:?}: {err}");
+            assert!(
+                out.contains(&format!("status\t{status}\n")),
+                "{n} {assay:?}: {out}"
+            );
+            let warned = err.contains(
+                "so og compares it only at the sites both inputs called, and they share 999 of the 1,000 a check needs",
+            ) && err.contains("Give the sample's gVCF, BAM or CRAM for a full check.");
+            assert_eq!(warned, n == 999, "{n} {assay:?}: {err}");
+            let _ = fs::remove_dir_all(&g);
+        }
+    }
+}
+
+#[test]
+fn the_format_verb_reads_the_role_from_the_bytes() {
+    // Nextflow asks this before it routes or converts an input: the role
+    // a sheet column claims is checked against the bytes.
+    let g = tmp("format-verb");
+    let vcf = g.join("in.vcf.gz");
+    gz_vcf(&vcf, "S");
+    let gvcf = g.join("in.g.vcf.gz");
+    gz_gvcf(&gvcf, "S");
+    let bam = g.join("in.cram");
+    bam_file(&bam, "@HD\tVN:1.6\n@RG\tID:1\tSM:S\n");
+    let format = |f: &Path, role: Option<&str>| {
+        let mut args = vec!["identity", "format", "--input", f.to_str().unwrap()];
+        if let Some(r) = role {
+            args.extend(["--role", r, "--sample", "S"]);
+        }
+        og(&args)
+    };
+    for (f, want) in [(&vcf, "vcf"), (&gvcf, "gvcf"), (&bam, "bam")] {
+        assert_eq!(
+            format(f, None),
+            (0, format!("format\t{want}\n"), String::new())
+        );
+        assert_eq!(
+            format(f, Some(want)),
+            (0, format!("format\t{want}\n"), String::new())
+        );
+    }
+    // A BAM named and given as a CRAM is refused before anything reads it
+    // as one.
+    let (code, out, err) = format(&bam, Some("cram"));
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(
+        err.contains("was given as a CRAM, but its bytes are a BAM; nothing was bound"),
+        "{err}"
+    );
+    let (code, _, err) = format(&vcf, Some("gvcf"));
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("but its bytes are a VCF;"), "{err}");
+    let (code, _, err) = og(&["identity", "format"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("--input is required"), "{err}");
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn a_sites_copy_whose_renamed_contigs_move_a_site_is_another_panel() {
+    // somalier sorts the sites by their exact contig names. A copy that
+    // drops chr from every contig keeps the order, so sketches compare; a
+    // copy that drops it from one contig only moves a site, so it is
+    // another panel at plan, at bind and in the cohort token.
+    let g = tmp("mixed-prefix");
+    let gd = g.join("genome");
+    fs::create_dir_all(&gd).unwrap();
+    let sites = sites(&g);
+    let copy = |name: &str, a: &str, b: &str| {
+        let p = g.join(name);
+        fs::write(
+            &p,
+            format!("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n{a}\t5\t.\tA\tG\t.\t.\t.\n{b}\t7\t.\tC\tT\t.\t.\t.\n"),
+        )
+        .unwrap();
+        p.display().to_string()
+    };
+    let uniform = copy("sites-uniform.vcf", "1", "2");
+    let mixed = copy("sites-mixed.vcf", "chr1", "2");
+    gvcf_anchor(&g, &gd, &sites);
+    let vcf = g.join("in.vcf.gz");
+    gz_vcf(&vcf, "S");
+    let plan = |panel: &str| {
+        og(&[
+            "identity",
+            "plan",
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--sample",
+            "S",
+            "--role",
+            "vcf",
+            "--input",
+            vcf.to_str().unwrap(),
+            "--sites",
+            panel,
+        ])
+    };
+    let compare = |out: &str| {
+        out.lines()
+            .find(|l| l.starts_with("compare\tS\t"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (code, out, err) = plan(&uniform);
+    assert_eq!(code, 0, "{err}");
+    assert!(compare(&out).ends_with(".somalier\tplain"), "{out}");
+    let (code, out, err) = plan(&mixed);
+    assert_eq!(code, 0, "{err}");
+    assert!(compare(&out).ends_with("\tnone"), "{out}");
+    let (_, token) = token_of(&out);
+    let mut args = vec![
+        "identity",
+        "bind",
+        "--genome-dir",
+        gd.to_str().unwrap(),
+        "--sample",
+        "S",
+        "--role",
+        "vcf",
+        "--input",
+        vcf.to_str().unwrap(),
+        "--sites",
+        mixed.as_str(),
+        "--token",
+        token.as_str(),
+    ];
+    let sketch = g.join("m.somalier");
+    write_sketch(&sketch, &format!("{}m", prefix_of(&token)));
+    args.extend(["--sketch", sketch.to_str().unwrap()]);
+    let (code, _, err) = og(&args);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("another somalier sites file"), "{err}");
+    // The cohort token is of the layout too.
+    let roster = g.join("roster.txt");
+    fs::write(&roster, "S\n").unwrap();
+    let cohort = |panel: &str| {
+        let (code, out, err) = og(&[
+            "identity",
+            "cohort",
+            "plan",
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--roster",
+            roster.to_str().unwrap(),
+            "--sites",
+            panel,
+        ]);
+        assert_eq!(code, 0, "{err}");
+        token_of(&out).1
+    };
+    assert_ne!(cohort(&sites), cohort(&mixed));
     let _ = fs::remove_dir_all(&g);
 }

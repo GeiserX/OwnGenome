@@ -35,32 +35,34 @@ use std::fmt;
 /// section reads this constant (og-summary re-exports it).
 pub const SAME_PERSON: f64 = 0.9;
 
-/// Informative sites (genotyped by somalier, or shared by a pair) below
-/// which identity is `uncertain`: about one in 18 of somalier's 17,766
-/// sites. A whole genome at 30x genotypes most of them; a sliced, targeted
-/// or very shallow BAM falls below the floor.
+/// Informative sites (genotyped by somalier, or called by both inputs of a
+/// pair) below which identity is `uncertain`: about one in 18 of somalier's
+/// 17,766 sites. somalier 0.3.7 sets no such minimum (its README and
+/// `relate.nim` give only the per-site `--min-depth` 7 and `--min-ab` 0.3),
+/// so the number is og's, the floor the sample QC section uses. Our
+/// fixtures place it: the thinnest real genome among them, HG004's GIAB
+/// v4.2.1 calls at the 2,656 sites of the trio e2e case, has 1,364 called
+/// sites (793 het, 571 hom-alt), above it; the made-up thin table
+/// (tests/data/thin.pairs.tsv, 412) is below it. A whole genome at 30x
+/// genotypes most sites; a sliced, targeted or very shallow input, or a
+/// variants-only VCF of few calls, falls below the floor.
 pub const MIN_IDENTITY_SITES: i128 = 1000;
 
 /// Heterozygous genotypes each side of a pair must hold for the genotype
-/// rule to decide. `somalier relate --unknown` gives every site a genotype,
-/// so its `n` is the full site count and [`MIN_IDENTITY_SITES`] never
-/// fires; it never makes a het up (relate.nim:411-416 in 0.3.7), so the
-/// hets are what was observed. An empty VCF, or an exome VCF read as a
-/// whole genome, falls below. A whole genome holds
-/// thousands at somalier's sites: this is a floor, not a fit.
+/// rule to decide: a same-person call rests on the hets both share. A whole
+/// genome holds thousands at somalier's sites: this is a floor, not a fit.
 pub const MIN_IDENTITY_HETS: i128 = 500;
 
-/// The share of the sites both inputs genotyped (`relate` without
+/// The share of the sites both inputs called (`relate` runs without
 /// `--unknown`) whose genotypes must differ for a pair to be called two
 /// people, over at least [`MIN_IDENTITY_SITES`] such sites. A low score is
-/// not enough: `relate --unknown` reads a site one side did not call as
-/// hom-ref, so one person's files with reciprocal dropout (1,000 hets each,
-/// 700 shared) score low while every site both called agrees. One person
-/// differs at about 1.5% of the jointly genotyped sites (miscalls), a
-/// first-degree relative at about 40% to 53% and an unrelated person at 44%
-/// to 71% (tests/data, and two variants-only VCFs at allele frequency one
-/// half). The same person also needs the joint sites to agree: a pair whose
-/// score says one person while they differ here cannot tell.
+/// not enough: one person's files score low only through sites one of
+/// them did not call, and those never count. One person differs at about
+/// 1.5% of the sites both called (miscalls), a first-degree relative at
+/// about 40% to 53% and an unrelated person at 44% to 71% (tests/data, and
+/// two variants-only VCFs at allele frequency one half). The same person
+/// also needs those sites to agree: a pair whose score says one person
+/// while they differ cannot tell.
 pub const MIN_JOINT_DISCORDANCE: f64 = 0.1;
 
 /// Why an input or an output was refused. `Display` is the message the user
@@ -262,13 +264,13 @@ impl fmt::Display for IdentityError {
                             "their rows",
                         ),
                         (Whose::Other, Some(o)) => (
-                            format!("sample '{o}''s first input"),
+                            format!("the first input of sample '{o}'"),
                             "was",
                             "it",
                             "its row",
                         ),
                         _ => (
-                            format!("sample '{sample}''s first input"),
+                            format!("the first input of sample '{sample}'"),
                             "was",
                             "it",
                             "its row",
@@ -284,7 +286,7 @@ impl fmt::Display for IdentityError {
                     )?,
                     Unsure::Hets(n) => write!(
                         f,
-                        "sample '{sample}': too few genotypes were read ({} heterozygous sites on one side, {} needed) to tell whether {input} is the same person as {whom}. An empty VCF, or an exome VCF in a whole-genome run, reads so; an exome run needs --model_type WES (IDENTITY_ASSAY=exome for the scripts).",
+                        "sample '{sample}': too few genotypes were read ({} heterozygous sites on one side, {} needed) to tell whether {input} is the same person as {whom}. Give the sample's gVCF, BAM or CRAM for a full check.",
                         thousands(*n),
                         thousands(MIN_IDENTITY_HETS)
                     )?,
@@ -294,19 +296,11 @@ impl fmt::Display for IdentityError {
                     )?,
                     Unsure::Sparse => write!(
                         f,
-                        "sample '{sample}': {input} cannot be compared with {whom} by genotypes: an exome or chip VCF leaves out the sites it did not cover, so somalier cannot tell one person from two. Give a BAM, a gVCF or a whole-genome VCF."
+                        "sample '{sample}': {input} cannot be compared with {whom} by genotypes: a chip VCF (chip-to-vcf's output) leaves out every site not on the array, so somalier cannot tell one person from two. Give a BAM, a CRAM, a gVCF or a VCF."
                     )?,
-                    Unsure::Joint { sites, .. } if i128::from(*sites) < MIN_IDENTITY_SITES => {
-                        write!(
-                            f,
-                            "sample '{sample}': {input} and {whom} were both genotyped at only {} sites ({} needed), so a low score may come from sites one of them did not call. Give files that cover the same genome (a whole-genome BAM, gVCF or VCF).",
-                            thousands((*sites).into()),
-                            thousands(MIN_IDENTITY_SITES)
-                        )?
-                    }
                     Unsure::Joint { sites, differ } => write!(
                         f,
-                        "sample '{sample}': the score and the sites both inputs genotyped disagree on whether {input} is the same person as {whom}: they differ at {} of {} such sites ({:.1}%; one person differs at under {:.0}%). Give files that cover the same genome (a whole-genome BAM, gVCF or VCF).",
+                        "sample '{sample}': the score and the sites both inputs called disagree on whether {input} is the same person as {whom}: they differ at {} of {} such sites ({:.1}%; one person differs at under {:.0}%). Give the sample's gVCF, BAM or CRAM for a full check.",
                         thousands((*differ).into()),
                         thousands((*sites).into()),
                         100.0 * *differ as f64 / *sites as f64,
@@ -397,15 +391,14 @@ pub enum Unsure {
     Sites(i128),
     /// Fewer hets on one side than [`MIN_IDENTITY_HETS`].
     Hets(i128),
-    /// An exome or chip VCF on one side.
+    /// A chip VCF on one side.
     Sparse,
     /// The other sample has no genotype record: its folder predates the
     /// check.
     NoAnchor,
-    /// The sites both inputs genotyped do not back the score: fewer than
-    /// [`MIN_IDENTITY_SITES`], or a score below [`SAME_PERSON`] while under
-    /// [`MIN_JOINT_DISCORDANCE`] of them differ (one person's files with
-    /// dropout), or one above it while more differ. `differ` of `sites`.
+    /// The sites both inputs called do not back the score: a score below
+    /// [`SAME_PERSON`] while under [`MIN_JOINT_DISCORDANCE`] of them differ,
+    /// or one above it while more differ. `differ` of `sites`.
     Joint { sites: i64, differ: i64 },
     /// An anchor was sketched on another somalier sites panel: somalier
     /// compares sketches site by site in panel order. Which side's.
@@ -442,10 +435,10 @@ impl Unsure {
         match self {
             Unsure::Sites(n) => format!("{} shared sites", thousands(n)),
             Unsure::Hets(n) => format!("{} heterozygous sites on one side", thousands(n)),
-            Unsure::Sparse => "an exome or chip VCF".to_owned(),
+            Unsure::Sparse => "a chip VCF".to_owned(),
             Unsure::NoAnchor => "no genotype check".to_owned(),
             Unsure::Joint { sites, differ } => format!(
-                "{} of {} sites both inputs genotyped differ",
+                "{} of {} sites both inputs called differ",
                 thousands(differ.into()),
                 thousands(sites.into())
             ),

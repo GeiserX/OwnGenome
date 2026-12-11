@@ -18,9 +18,13 @@
 #   1. somalier succeeds exactly when og names the valid index;
 #   2. with no index at a name htslib tries, og names none (never a made-up
 #      path) and somalier fails;
-#   3. every kind and every case ran (a kind dropped from the list fails);
-#   4. red control: had og named another index than the one somalier took,
-#      check 1 fails.
+#   3. with a name htslib tries present, og names exactly the first one in
+#      htslib's order, loadable or not: a corrupt first name is the index
+#      somalier fails on, never "no index";
+#   4. every kind and every case ran (a kind dropped from the list fails);
+#   5. red controls: had og named another index than the one somalier took,
+#      check 1 fails; had og named none while a tried name is present,
+#      check 3 fails.
 #
 # CRAM cases give somalier the reference and its .fai (`--fasta`), as
 # extraction does. somalier comes from $SOMALIER, else `somalier` on PATH,
@@ -104,6 +108,18 @@ agree() {
   fi
 }
 
+# exact OG_INDEX TRIES PRESENT...: check 3 for one case; prints why not.
+exact() {
+  local ours=$1 tries=$2 want=- n p
+  shift 2
+  for n in $tries; do
+    for p in "$@"; do
+      if [ "$p" = "$n" ]; then want=$n; break 2; fi
+    done
+  done
+  [ "$ours" = "$want" ] || echo "htslib opens ${want} first, og names ${ours}"
+}
+
 CASES=0
 RAN=()
 # one TAG FIXTURE NAME TRIES VALID PRESENT...: a case folder with the input,
@@ -139,6 +155,9 @@ one() {
   if [ "$tried" = no ] && { [ "$ours" != "-" ] || [ "$ok" = yes ]; }; then
     why="${why:+${why}; }no index is present, yet og names ${ours} and somalier opened one: ${ok}"
   fi
+  local off
+  off=$(exact "$ours" "$tries" "$@")
+  [ -z "$off" ] || why="${why:+${why}; }${off}"
   if [ -n "$why" ]; then
     fail "${tag} [$*] valid ${valid}: ${why}"
   else
@@ -164,18 +183,27 @@ for k in "${KINDS[@]}"; do
   done
 done
 
-# --- 3. every kind and every case ran -------------------------------------------
+# --- 4. every kind and every case ran -------------------------------------------
 want_kinds="vcf bare bam cram cram-named-bam"
 if [ "${RAN[*]}" = "$want_kinds" ]; then pass "every kind ran (${want_kinds})"; else fail "kinds ran: ${RAN[*]}, want ${want_kinds}"; fi
 # Per kind: no index, a foreign name, each name alone (4), each pair both ways (12).
 if [ "$CASES" -eq $((5 * 18)) ]; then pass "${CASES} cases ran"; else fail "${CASES} cases ran, want $((5 * 18))"; fi
 
-# --- 4. red control ---------------------------------------------------------------
+# --- 5. red controls --------------------------------------------------------------
 if [ -n "$(agree s.vcf.gz.tbi s.vcf.gz.csi yes)" ] && [ -n "$(agree - s.vcf.gz.csi yes)" ] &&
   [ -n "$(agree s.vcf.gz.csi s.vcf.gz.csi no)" ]; then
   pass "red control: another index than somalier's fails check 1"
 else
   fail "red control: check 1 passed an index somalier did not take"
+fi
+vtries="s.vcf.gz.csi s.vcf.csi s.vcf.gz.tbi s.vcf.tbi"
+if [ -n "$(exact - "$vtries" s.vcf.gz.csi s.vcf.gz.tbi)" ] &&
+  [ -n "$(exact s.vcf.gz.tbi "$vtries" s.vcf.gz.csi s.vcf.gz.tbi)" ] &&
+  [ -z "$(exact s.vcf.gz.csi "$vtries" s.vcf.gz.csi s.vcf.gz.tbi)" ] &&
+  [ -z "$(exact - "$vtries" s.vcf.gz.bai)" ]; then
+  pass "red control: no index, or a later one, while a tried name is present fails check 3"
+else
+  fail "red control: check 3 passed og naming no index, or a later one, while a tried name is present"
 fi
 
 if [ "$FAILS" -gt 0 ]; then

@@ -67,23 +67,47 @@ fn cannot(path: &Path) -> impl Fn(io::Error) -> IdentityError + '_ {
     move |e| IdentityError::Io(format!("cannot read the header of {}: {e}", path.display()))
 }
 
+/// What the first bytes of a file are, as htslib tells its formats apart
+/// (`hts_detect_format`): a CRAM starts with `CRAM`, a BAM is BGZF holding
+/// `BAM\1`, anything else may be a VCF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Magic {
+    Cram,
+    Bam,
+    Other,
+}
+
+/// [`Magic`] of `path`, without reading its header. [`detect`] and the
+/// index lookup ([`crate::evidence::index_of`]) both ask it, so they cannot
+/// tell a file apart in two ways.
+pub fn magic(path: &Path) -> io::Result<Magic> {
+    let mut head = Vec::with_capacity(4);
+    std::fs::File::open(path)?.take(4).read_to_end(&mut head)?;
+    if head == b"CRAM" {
+        return Ok(Magic::Cram);
+    }
+    let mut r = og_io::open(path)?;
+    Ok(if r.fill_buf()?.starts_with(b"BAM\x01") {
+        Magic::Bam
+    } else {
+        Magic::Other
+    })
+}
+
 /// What `path`'s bytes are, and its header text. Not a BAM, CRAM or VCF:
 /// refused.
 pub fn detect(path: &Path) -> Result<(Format, String), IdentityError> {
     let fail = cannot(path);
-    let mut magic = [0u8; 4];
-    let n = std::fs::File::open(path)
-        .and_then(|mut f| f.read(&mut magic))
-        .map_err(&fail)?;
-    if n == 4 && &magic == b"CRAM" {
+    let m = magic(path).map_err(&fail)?;
+    if m == Magic::Cram {
         let mut f = io::BufReader::new(std::fs::File::open(path).map_err(&fail)?);
         return Ok((Format::Cram, cram(&mut f).map_err(&fail)?));
     }
     let mut r = og_io::open(path).map_err(&fail)?;
-    let head = r.fill_buf().map_err(&fail)?;
-    if head.starts_with(b"BAM\x01") {
+    if m == Magic::Bam {
         return Ok((Format::Bam, bam(&mut r).map_err(&fail)?));
     }
+    let head = r.fill_buf().map_err(&fail)?;
     if head.starts_with(b"#") {
         let text = vcf(&mut r).map_err(&fail)?;
         let blocks = text.lines().any(|l| l.starts_with("##GVCFBlock"))
@@ -158,15 +182,7 @@ pub fn of(
 /// The sample each `@RG` line names (`None`: no SM), sorted: what the
 /// labels are read from ([`crate::label::alignment_label`]).
 fn read_groups(header: &str) -> Vec<Option<&str>> {
-    let mut v: Vec<Option<&str>> = header
-        .lines()
-        .filter_map(|l| l.strip_prefix("@RG\t"))
-        .map(|rest| {
-            rest.split('\t')
-                .find_map(|f| f.strip_prefix("SM:"))
-                .filter(|sm| !sm.is_empty())
-        })
-        .collect();
+    let mut v: Vec<Option<&str>> = crate::label::read_group_samples(header).collect();
     v.sort_unstable();
     v
 }

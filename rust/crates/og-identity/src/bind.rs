@@ -16,9 +16,10 @@
 //!   earlier run) is compared with that sample's anchor: a different person
 //!   shares it; the same person is refused. Two chips share it with no
 //!   comparison: a chip needs no genotype rule.
-//! - A comparison that ran and could not decide (too few sites or hets, an
-//!   exome or chip VCF, a holder with no record) is refused unless the
-//!   operator overrides it.
+//! - A comparison that ran and could not decide (too few sites or hets, a
+//!   chip VCF, a holder with no record) is refused unless the operator
+//!   overrides it. A variants-only VCF that shares too few called sites is
+//!   the exception: it is kept as not checked ([`genotype::thin`]).
 //! - Without somalier's sites file no comparison runs: the label rules
 //!   still apply, the input is accepted as not checked, and a WARNING says
 //!   how to turn the check on. A refusal needs a check that ran.
@@ -30,9 +31,10 @@
 //!   with it again unless it was settled (two people, or two chips) on the
 //!   files both still hold. This holds for an input bound before too: a
 //!   holder that came since, or whose anchor changed, reopens it.
-//! - Two people need a mismatch at sites both inputs genotyped
-//!   ([`crate::genotype`]): a `--unknown` comparison comes with its joint
-//!   table ([`Evidence::joint`]).
+//! - What a sketch knows of the sites it did not call comes from the
+//!   input's bytes ([`kind`]). `relate` runs without `--unknown`, so only
+//!   the sites both inputs called count, and two people need a mismatch
+//!   there ([`crate::genotype`]).
 //! - [`Plan::token`] ties the evidence to what `plan` read: [`bind`] plans
 //!   again and refuses when the token differs, so a file, a sites file, an
 //!   index, the reference or an anchor that changed in between is never
@@ -76,43 +78,20 @@ pub struct Policy {
 }
 use crate::{IdentityError, Unsure};
 
-/// What the run says of its inputs' coverage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Assay {
-    #[default]
-    Wgs,
-    Exome,
-}
-
-impl Assay {
-    pub fn parse(s: &str) -> Option<Assay> {
-        match s {
-            "wgs" => Some(Assay::Wgs),
-            "exome" => Some(Assay::Exome),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Assay::Wgs => "wgs",
-            Assay::Exome => "exome",
-        }
-    }
-}
-
 /// The header line chip-to-vcf writes (`scripts/chip-to-vcf.sh`).
 pub const CHIP_SOURCE: &str = "##source=OwnGenome-chip-to-vcf";
 
-/// What an input's sketch knows of hom-ref sites, by its format (read from
-/// its bytes, [`header::detect`]) and header. `assay` is the run's claim of
-/// coverage: it can only make a VCF sparse (no comparison), never dense.
-pub fn kind(format: Format, header: &str, assay: Assay) -> Kind {
+/// What an input's sketch knows of the sites it did not call, by its
+/// format and header, both read from its bytes ([`header::detect`]). A
+/// run's claim of coverage (`og identity --assay`) plays no part: the bytes
+/// alone show it, through a BAM's or CRAM's reads or a gVCF's reference
+/// blocks, and a VCF without them is compared only at the sites both
+/// inputs called.
+pub fn kind(format: Format, header: &str) -> Kind {
     match format {
         Format::Bam | Format::Cram | Format::Gvcf => Kind::Dense,
         Format::Vcf if header.lines().any(|l| l.trim_end() == CHIP_SOURCE) => Kind::Chip,
-        Format::Vcf if assay == Assay::Exome => Kind::ExomeVcf,
-        Format::Vcf => Kind::WgsVcf,
+        Format::Vcf => Kind::Vcf,
     }
 }
 
@@ -134,12 +113,12 @@ pub struct Request<'a> {
     pub roster: Option<&'a str>,
     /// The run that binds it, kept in the record.
     pub run: &'a str,
-    pub assay: Assay,
     /// The reference FASTA `somalier extract` reads, if any: part of the
     /// input's evidence fingerprint.
     pub reference: Option<&'a Path>,
     /// The sites file `somalier extract` reads for this input (the run's,
-    /// or a copy with `chr` dropped), if any: its panel must be the run's.
+    /// or a copy with `chr` dropped). A run with a panel must give it: the
+    /// panel is checked against its bytes, and the query read from them.
     pub sites: Option<&'a Path>,
     /// The attempt that binds it (one `identity_row`), if the caller names
     /// its attempts: the inputs one attempt binds are the sample's current
@@ -233,11 +212,9 @@ pub struct Evidence {
     /// The input's sketch (`somalier extract`), when one was made.
     pub sketch: Option<PathBuf>,
     /// The `somalier relate` pairs table of the input against each sample's
-    /// anchor, by that sample's name.
+    /// anchor, by that sample's name: related without `--unknown`, so it
+    /// counts only the sites both inputs called.
     pub pairs: BTreeMap<String, String>,
-    /// For a `--unknown` comparison, the same pair related without
-    /// `--unknown`: the sites both inputs genotyped.
-    pub joint: BTreeMap<String, String>,
 }
 
 /// The identity status a report shows for a sample. Each has its own code
@@ -250,8 +227,10 @@ pub enum Status {
     Verified,
     /// One source, with a sketch: labels checked, nothing to compare yet.
     SingleSource,
-    /// No comparison ran (no sites file when an input was bound): labels
-    /// only.
+    /// No comparison ran (no sites file when an input was bound), or one
+    /// ran on too few sites to tell (a variants-only VCF that shares fewer
+    /// called sites than [`crate::MIN_IDENTITY_SITES`] with the other
+    /// input): labels only.
     NotChecked,
     /// The genotypes could not settle a pairing, and the operator accepted
     /// it.
@@ -291,7 +270,7 @@ impl Status {
                 "one input: its label was read and its genotypes kept; there was no second input to compare them with"
             }
             Status::NotChecked => {
-                "NOT CHECKED: the genotypes were not compared, because somalier's sites file was missing when an input was bound; only the labels were read. To check, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts)"
+                "NOT CHECKED: the genotypes were not compared, or too few sites were to tell; only the labels were read. Without somalier's sites file, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts); for a VCF that lists only its variant calls, give the gVCF, BAM or CRAM for a full check"
             }
             Status::InconclusiveOverride => {
                 "INCONCLUSIVE, accepted under the override: the genotype check could not tie the inputs to one person, and the run was told to accept them (--allow_unverified_identity, OG_IDENTITY_UNVERIFIED=accept for the scripts)"
@@ -333,6 +312,17 @@ impl Status {
 pub fn not_checked_warning(sample: &str, input: &str, whom: &str) -> String {
     format!(
         "WARNING: sample '{sample}': {input} was not checked against {whom}: the run has no somalier sites file. Its label was read; its genotypes were not compared, and every report shows the sample as not checked. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts)."
+    )
+}
+
+/// The WARNING of an input compared on too few sites: a pair with a
+/// variants-only VCF that shares `sites` called sites, fewer than the
+/// minimum ([`genotype::thin`]).
+pub fn thin_warning(sample: &str, input: &str, whom: &str, sites: i128) -> String {
+    format!(
+        "WARNING: sample '{sample}': {input} was not checked against {whom}: a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share {} of the {} a check needs. It is kept as not checked, and every report shows the sample so. Give the sample's gVCF, BAM or CRAM for a full check.",
+        crate::thousands(sites),
+        crate::thousands(crate::MIN_IDENTITY_SITES)
     )
 }
 
@@ -418,10 +408,9 @@ fn anchor_compare(
 /// anchor sketch's bytes.
 fn token(req: &Request, p: &Plan) -> String {
     let mut t = format!(
-        "og-identity-plan-v4\nsample\t{}\nrole\t{}\nassay\t{}\nstamp\t{}\t{}\t{}\nevidence\t{}\nkey\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
+        "og-identity-plan-v5\nsample\t{}\nrole\t{}\nstamp\t{}\t{}\t{}\nevidence\t{}\nkey\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
         req.sample,
         req.role.as_str(),
-        req.assay.as_str(),
         p.stamp.size,
         p.stamp.header_sha256,
         p.stamp.content_sha256,
@@ -474,7 +463,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     let mut binding = Binding::load(req.genome_dir, req.sample)?;
     binding.begin(req.attempt);
     let others = record::others(req.genome_dir, req.sample, req.roster)?;
-    let kind = kind(format, &header, req.assay);
+    let kind = kind(format, &header);
     let stamp = Stamp::of(req.input, header.as_bytes())?;
     // The sites file extraction reads must be the run's panel: a copy made
     // for another panel would sketch other loci under this one's name.
@@ -488,11 +477,16 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     }
     // What extraction queries: the sites file's contig names exactly as
     // written, so a copy that drops `chr` reads other records under the
-    // same layout. A caller with no file (the library's own tests) gives
-    // the layout only.
+    // same layout. Both come from the file's bytes: a panel with no file
+    // to read it from is refused.
     let query = match (&req.policy.panel, req.sites) {
         (Some(_), Some(sites)) => Some(record::query_digest(sites)?),
-        (Some(panel), None) => Some(panel.clone()),
+        (Some(_), None) => {
+            return Err(IdentityError::Io(format!(
+                "sample '{}': the run has a somalier sites panel, but no sites file was given for {input}; og reads the panel and the query from that file's bytes. Nothing was bound.",
+                req.sample
+            )));
+        }
         (None, _) => None,
     };
     let ev = evidence::fingerprint(
@@ -631,8 +625,8 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
 }
 
 /// Refuses evidence not made under `p`: a sketch whose stored name does
-/// not carry the plan's token, and a pairs or joint table that does not
-/// name the input's sketch and the planned anchor's. Only a comparison
+/// not carry the plan's token, and a pairs table that does not name the
+/// input's sketch and the planned anchor's. Only a comparison
 /// that runs reads a table.
 fn check_evidence(
     req: &Request,
@@ -665,14 +659,12 @@ fn check_evidence(
             continue;
         };
         let anchor_id = record::sketch_id(anchor_sketch)?;
-        for (what, table) in [("pairs", &ev.pairs), ("joint", &ev.joint)] {
-            let Some(text) = table.get(&c.with) else {
-                continue;
-            };
-            let (a, b) = genotype::pair_names(text)?;
-            if !((is_input(&a) && b == anchor_id) || (is_input(&b) && a == anchor_id)) {
-                return Err(stale(format!("{what} table for sample '{}'", c.with)));
-            }
+        let Some(text) = ev.pairs.get(&c.with) else {
+            continue;
+        };
+        let (a, b) = genotype::pair_names(text)?;
+        if !((is_input(&a) && b == anchor_id) || (is_input(&b) && a == anchor_id)) {
+            return Err(stale(format!("pairs table for sample '{}'", c.with)));
         }
     }
     Ok(())
@@ -715,6 +707,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     let label_text = p.label.clone().unwrap_or_default();
     let mut overridden = false;
     let mut not_run = Vec::new();
+    let mut thin = Vec::new();
     let mut same_as_anchor = false;
     let mut settled = Vec::new();
     let settlement = |c: &Compare, how: &str| Settled {
@@ -763,20 +756,15 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
                         req.sample, c.with, c.with
                     )));
                 };
-                // A --unknown table counts imputed sites: two people need a
-                // mismatch at the sites both inputs genotyped.
-                let joint = match (c.method, ev.joint.get(&c.with)) {
-                    (Method::Unknown, None) => {
-                        return Err(IdentityError::Io(format!(
-                            "sample '{}': no somalier comparison of {input} with sample '{}' without --unknown was given (og identity bind needs --joint {}=PAIRS.tsv beside --pairs)",
-                            req.sample, c.with, c.with
-                        )));
-                    }
-                    (Method::Unknown, Some(j)) => Some(j.as_str()),
-                    _ => None,
-                };
-                match genotype::from_pairs(text, joint)? {
-                    v @ Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
+                let v = genotype::from_pairs(text)?;
+                // A variants-only VCF on too few called sites: not
+                // checked, never verified and never refused for it.
+                if let Some(n) = genotype::thin(&v, p.kind, c.kind) {
+                    thin.push((whom, n));
+                    continue;
+                }
+                match v {
+                    Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
                     v => Ok(v),
                 }
             }
@@ -827,12 +815,16 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     for whom in &not_run {
         notices.push(not_checked_warning(req.sample, &input, whom));
     }
+    for (whom, n) in &thin {
+        notices.push(thin_warning(req.sample, &input, whom, *n));
+    }
     let role = req.role.as_str();
     // The newer file of a role replaces the anchor only when it was
     // compared with it and is the same person; it then becomes the anchor.
     let replaces_anchor = same_as_anchor
         && !overridden
         && not_run.is_empty()
+        && thin.is_empty()
         && ev.sketch.is_some()
         && binding.anchor_input().is_some_and(|a| a.role == role);
     let mut sketch = None;
@@ -850,7 +842,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     // unchecked stays not checked, even on the input that sets the anchor.
     let verdict_word = if overridden {
         "unverified-override"
-    } else if !not_run.is_empty() {
+    } else if !not_run.is_empty() || !thin.is_empty() {
         "not-checked"
     } else if p.first {
         if sketch.is_some() {

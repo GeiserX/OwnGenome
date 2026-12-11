@@ -7,35 +7,36 @@
 //! Genome Medicine 12:62). Same person: relatedness of at least
 //! [`SAME_PERSON`] over at least [`MIN_IDENTITY_SITES`] sites, the cutoffs
 //! the sample QC section uses, and at least [`MIN_IDENTITY_HETS`] hets on
-//! each side (`hets_a`, `hets_b`), which `--unknown` cannot make up. Fewer
-//! cannot tell.
+//! each side (`hets_a`, `hets_b`). Fewer cannot tell.
 //!
-//! Each verdict also needs the sites both inputs genotyped to back it
-//! ([`Joint`]): `relate` without `--unknown`, whose `n` counts only those
-//! sites and `ibs2` the ones with equal genotypes. `--unknown` reads a site
-//! one side did not call as hom-ref, so one person's files that miss
-//! different sites score low with no opposite call: two people need at
-//! least [`MIN_JOINT_DISCORDANCE`] of at least [`MIN_IDENTITY_SITES`] joint
-//! sites to differ, and one person fewer. Anything else cannot tell. A
-//! dense pair's one table is its own joint table.
+//! What a sketch knows comes from the input's bytes ([`Kind`]): a BAM, a
+//! CRAM or a gVCF says which sites it covered; a VCF with no reference
+//! blocks lists only its variant calls. `relate` runs without `--unknown`,
+//! so a site an input did not call is unknown, never hom-ref: `n` counts
+//! only the sites both inputs called, and `ibs2` the ones with equal
+//! genotypes. Two people need at least [`MIN_JOINT_DISCORDANCE`] of at
+//! least [`MIN_IDENTITY_SITES`] such sites to differ, and one person fewer.
+//! A pair with a variants-only VCF and fewer such sites is not checked
+//! ([`thin`]): a gVCF, a BAM or a CRAM gives a full check.
 
 use crate::{
     IdentityError, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, MIN_JOINT_DISCORDANCE, SAME_PERSON,
     Unsure, Whose,
 };
 
-/// What an input's sketch can say about a site where the person carries
-/// no alternate allele.
+/// What an input's sketch knows of the sites it did not call, read from
+/// its bytes ([`crate::header::detect`]), never from what a run claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// BAM, CRAM or gVCF: hom-ref is known.
+    /// BAM, CRAM or gVCF: the bytes say which sites were covered (the
+    /// reads' depth, or the gVCF's reference blocks), so hom-ref is known.
     Dense,
-    /// A whole-genome variants-only VCF: an absent site is hom-ref, but
-    /// somalier reads it as unknown unless `relate --unknown`.
-    WgsVcf,
-    /// An exome variants-only VCF: an absent site may be uncovered.
-    ExomeVcf,
-    /// chip-to-vcf's output: most sites are not on the array.
+    /// A VCF with no reference blocks: it lists its variant calls only, so
+    /// whether a site it leaves out was covered is unknown. It is compared
+    /// only at the sites both inputs called.
+    Vcf,
+    /// chip-to-vcf's output (its `##source` line): most sites are not on
+    /// the array, and no comparison can settle it.
     Chip,
 }
 
@@ -43,38 +44,36 @@ impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Dense => "dense",
-            Kind::WgsVcf => "wgs-vcf",
-            Kind::ExomeVcf => "exome-vcf",
+            Kind::Vcf => "vcf",
             Kind::Chip => "chip",
         }
     }
 
+    /// A record's kind. Records written before coverage came from the bytes
+    /// say `wgs-vcf` or `exome-vcf`: both are a [`Kind::Vcf`], and the key
+    /// a decision of theirs was kept under no longer matches.
     pub fn parse(s: &str) -> Option<Kind> {
         match s {
             "dense" => Some(Kind::Dense),
-            "wgs-vcf" => Some(Kind::WgsVcf),
-            "exome-vcf" => Some(Kind::ExomeVcf),
+            "vcf" | "wgs-vcf" | "exome-vcf" => Some(Kind::Vcf),
             "chip" => Some(Kind::Chip),
             _ => None,
         }
     }
 
-    /// Too sparse for any comparison: an absent site is not hom-ref.
+    /// Too sparse for any comparison: a chip.
     pub fn sparse(self) -> bool {
-        matches!(self, Kind::ExomeVcf | Kind::Chip)
+        self == Kind::Chip
     }
 }
 
 /// How `somalier relate` compares two sketches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
-    /// Both dense: relate as it is.
+    /// Relate as it is, without `--unknown`: only the sites both inputs
+    /// called count.
     Plain,
-    /// A whole-genome variants-only VCF on either side: `relate --unknown`,
-    /// as somalier's README asks for single-sample VCFs. Without it `ibs0`
-    /// is 0 between two such VCFs and relatedness inflates.
-    Unknown,
-    /// An exome or chip VCF on either side: no comparison can settle it.
+    /// A chip on either side: no comparison can settle it.
     Cannot,
 }
 
@@ -165,17 +164,14 @@ impl Method {
     pub fn of(a: Kind, b: Kind) -> Method {
         if a.sparse() || b.sparse() {
             Method::Cannot
-        } else if a == Kind::Dense && b == Kind::Dense {
-            Method::Plain
         } else {
-            Method::Unknown
+            Method::Plain
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Method::Plain => "plain",
-            Method::Unknown => "unknown",
             Method::Cannot => "none",
         }
     }
@@ -199,8 +195,8 @@ pub enum Verdict {
     },
 }
 
-/// What the sites both inputs genotyped say: `n` and `n - ibs2` of a
-/// `relate` call without `--unknown`.
+/// What the sites both inputs called say: `n` and `n - ibs2` of the pair's
+/// table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Joint {
     pub sites: i128,
@@ -224,7 +220,8 @@ impl Joint {
 
 impl Verdict {
     /// `relatedness` and `sites` from the pair's table, `hets` the fewer of
-    /// its two sides' het counts, `joint` the sites both inputs genotyped.
+    /// its two sides' het counts, `joint` the sites both inputs called and
+    /// how many of them differ ([`from_pairs`] reads them from one table).
     pub fn from_values(relatedness: f64, sites: i128, hets: i128, joint: Joint) -> Verdict {
         let unsure = |why| Verdict::Inconclusive { sites, why };
         if sites < MIN_IDENTITY_SITES || !relatedness.is_finite() {
@@ -355,25 +352,35 @@ pub fn names_pair(text: &str, a: &str, b: &str) -> Result<bool, IdentityError> {
     Ok((x == a && y == b) || (x == b && y == a))
 }
 
-/// The verdict of the one pair in a `somalier relate` pairs table, with
-/// `joint` the same pair related without `--unknown`. `None`: the table is
-/// its own joint table (a dense pair, related without `--unknown`). A
-/// `--unknown` table without its joint table cannot settle a mismatch.
-pub fn from_pairs(text: &str, joint: Option<&str>) -> Result<Verdict, IdentityError> {
-    let main = read_row(text)?;
-    let j = match joint {
-        Some(t) => read_row(t)?,
-        None => read_row(text)?,
-    };
+/// The verdict of the one pair in a `somalier relate` pairs table, made
+/// without `--unknown`: `n` counts the sites both inputs called.
+pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
+    let row = read_row(text)?;
     Ok(Verdict::from_values(
-        main.relatedness,
-        main.n,
-        main.hets,
+        row.relatedness,
+        row.n,
+        row.hets,
         Joint {
-            sites: j.n,
-            differ: j.n - j.ibs2,
+            sites: row.n,
+            differ: row.n - row.ibs2,
         },
     ))
+}
+
+/// A pair of kinds `a` and `b` with a variants-only VCF among them whose
+/// verdict found fewer called sites than [`MIN_IDENTITY_SITES`]: the count.
+/// Such a pair is not checked, never verified on thin evidence and never
+/// refused for it. The minimum is og's: somalier 0.3.7 sets none (its
+/// README and `relate.nim` give only the per-site `--min-depth` 7 and
+/// `--min-ab` 0.3).
+pub fn thin(v: &Verdict, a: Kind, b: Kind) -> Option<i128> {
+    match v {
+        Verdict::Inconclusive {
+            why: Unsure::Sites(n),
+            ..
+        } if a == Kind::Vcf || b == Kind::Vcf => Some(*n),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -406,7 +413,7 @@ mod tests {
     /// is the rule for both.
     #[test]
     fn a_pairing_is_related_only_when_both_sides_can_be() {
-        let kinds = [Kind::Dense, Kind::WgsVcf, Kind::ExomeVcf, Kind::Chip];
+        let kinds = [Kind::Dense, Kind::Vcf, Kind::Chip];
         let panels = [None, Some("p"), Some("q")];
         let mut cases = 0;
         let sides = || {
@@ -451,7 +458,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, 2 * 48 * 48);
+        assert_eq!(cases, 2 * 36 * 36);
         // The two-chip exception: two samples' chips only, never a sample's
         // own inputs, and never a chip with anything else.
         for a in kinds {
@@ -466,50 +473,28 @@ mod tests {
 
     #[test]
     fn a_mismatch_needs_sites_both_inputs_called() {
-        // One person, reciprocal dropout: 1,000 hets on each side, 700 of
-        // them shared, 300 missing from the other file. relate --unknown
-        // reads each missing het as hom-ref and scores 0.55; relate without
-        // it sees only the sites both called, and they agree. Not two
-        // people: cannot tell.
-        let unknown = table("0.55", "17766", 1000, 1000, 16500);
-        let joint = table("0.99", "1400", 1000, 1000, 1386);
-        let v = from_pairs(&unknown, Some(&joint)).unwrap();
-        assert_eq!(
-            v.unsure(),
-            Some(Unsure::Joint {
-                sites: 1400,
-                differ: 14
-            })
-        );
-        // Two unrelated people on the same partly overlapping files: the
-        // sites both called disagree.
-        let distinct = table("0.04", "17766", 1600, 1700, 9000);
-        let joint = table("0.1", "5000", 1600, 1700, 2900);
+        // One person: the sites both inputs called agree.
+        let one = table("0.99", "1400", 700, 700, 1386);
+        assert!(matches!(from_pairs(&one).unwrap(), Verdict::Same { .. }));
+        // Two unrelated people: the sites both called disagree.
+        let distinct = table("0.1", "5000", 1600, 1700, 2900);
         assert!(matches!(
-            from_pairs(&distinct, Some(&joint)).unwrap(),
+            from_pairs(&distinct).unwrap(),
             Verdict::Different { .. }
         ));
         // Siblings differ at about 30% of them: still two people.
-        let sib = table("0.52", "17766", 2400, 2380, 12000);
-        let joint = table("0.5", "6000", 2400, 2380, 4200);
+        let sib = table("0.5", "6000", 2400, 2380, 4200);
         assert!(matches!(
-            from_pairs(&sib, Some(&joint)).unwrap(),
+            from_pairs(&sib).unwrap(),
             Verdict::Different { .. }
         ));
         // Too few sites both called: cannot tell, whatever they say.
         let few = table("0.1", "900", 1600, 1700, 400);
-        assert_eq!(
-            from_pairs(&distinct, Some(&few)).unwrap().unsure(),
-            Some(Unsure::Joint {
-                sites: 900,
-                differ: 500
-            })
-        );
-        // A score of one person over sites both called that differ: the two
-        // tables disagree, so cannot tell.
-        let high = table("0.95", "17766", 2000, 2000, 17000);
+        assert_eq!(from_pairs(&few).unwrap().unsure(), Some(Unsure::Sites(900)));
+        // A score of one person over sites that differ: cannot tell.
+        let high = table("0.95", "5000", 2000, 2000, 2900);
         assert!(matches!(
-            from_pairs(&high, Some(&joint)).unwrap().unsure(),
+            from_pairs(&high).unwrap().unsure(),
             Some(Unsure::Joint { .. })
         ));
         // The line: 10% of at least 1,000 sites both called.
@@ -535,7 +520,7 @@ mod tests {
 
     #[test]
     fn the_fixtures_are_one_person_a_parent_and_a_stranger() {
-        // Dense tables, their own joint tables: one person differs at 1.5%
+        // One person differs at 1.5%
         // of the sites, a parent at 53%, an unrelated person at 71%.
         let read = |f: &str| {
             std::fs::read_to_string(
@@ -546,22 +531,19 @@ mod tests {
             .unwrap()
         };
         assert!(matches!(
-            from_pairs(&read("same.pairs.tsv"), None).unwrap(),
+            from_pairs(&read("same.pairs.tsv")).unwrap(),
             Verdict::Same { .. }
         ));
         for f in ["parent.pairs.tsv", "unrelated.pairs.tsv"] {
             assert!(
-                matches!(
-                    from_pairs(&read(f), None).unwrap(),
-                    Verdict::Different { .. }
-                ),
+                matches!(from_pairs(&read(f)).unwrap(), Verdict::Different { .. }),
                 "{f}"
             );
         }
     }
 
     fn from_pairs_one(t: &str) -> Result<Verdict, IdentityError> {
-        from_pairs(t, None)
+        from_pairs(t)
     }
 
     #[test]
@@ -601,9 +583,8 @@ mod tests {
     }
 
     #[test]
-    fn under_unknown_the_het_floor_decides_what_n_cannot() {
-        // relate --unknown on an empty VCF: every site imputed, n is the
-        // full site count, and the empty side has no het.
+    fn the_het_floor_decides_what_n_cannot() {
+        // Enough sites both called, but one side holds no het there.
         let t = |hets_b: &str| {
             format!(
                 "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n\
@@ -637,18 +618,44 @@ mod tests {
     #[test]
     fn the_method_follows_what_each_side_knows_of_hom_ref() {
         use Kind::*;
-        assert_eq!(Method::of(Dense, Dense), Method::Plain);
-        assert_eq!(Method::of(Dense, WgsVcf), Method::Unknown);
-        assert_eq!(Method::of(WgsVcf, WgsVcf), Method::Unknown);
-        for sparse in [ExomeVcf, Chip] {
-            for other in [Dense, WgsVcf, ExomeVcf, Chip] {
-                assert_eq!(Method::of(sparse, other), Method::Cannot);
-                assert_eq!(Method::of(other, sparse), Method::Cannot);
+        for a in [Dense, Vcf] {
+            for b in [Dense, Vcf] {
+                assert_eq!(Method::of(a, b), Method::Plain);
             }
         }
-        for k in [Dense, WgsVcf, ExomeVcf, Chip] {
+        for other in [Dense, Vcf, Chip] {
+            assert_eq!(Method::of(Chip, other), Method::Cannot);
+            assert_eq!(Method::of(other, Chip), Method::Cannot);
+        }
+        for k in [Dense, Vcf, Chip] {
             assert_eq!(Kind::parse(k.as_str()), Some(k));
         }
+        // Records from before coverage came from the bytes.
+        assert_eq!(Kind::parse("wgs-vcf"), Some(Vcf));
+        assert_eq!(Kind::parse("exome-vcf"), Some(Vcf));
+    }
+
+    /// The minimum of called sites, at its edge: one fewer leaves a pair
+    /// with a variants-only VCF not checked, the minimum checks it. A dense
+    /// pair is never thin: it is inconclusive, as before.
+    #[test]
+    fn a_vcf_pair_under_the_minimum_of_called_sites_is_thin() {
+        use Kind::*;
+        let at =
+            |n: i64| from_pairs(&table("0.99", &n.to_string(), 600, 600, n - n / 100)).unwrap();
+        let under = at(999);
+        let edge = at(1000);
+        assert_eq!(MIN_IDENTITY_SITES, 1000);
+        for (a, b) in [(Vcf, Dense), (Dense, Vcf), (Vcf, Vcf)] {
+            assert_eq!(thin(&under, a, b), Some(999), "{a:?} {b:?}");
+            assert_eq!(thin(&edge, a, b), None, "{a:?} {b:?}");
+        }
+        assert!(matches!(edge, Verdict::Same { .. }), "{edge:?}");
+        assert_eq!(thin(&under, Dense, Dense), None);
+        assert_eq!(under.unsure(), Some(Unsure::Sites(999)));
+        // Too few hets is not thin: the sites were there.
+        let hets = from_pairs(&table("0.99", "2000", 100, 100, 1990)).unwrap();
+        assert_eq!(thin(&hets, Vcf, Dense), None);
     }
 
     #[test]
@@ -677,10 +684,8 @@ mod tests {
     fn a_table_without_one_pair_is_an_error() {
         let head = pairs("1", "2000");
         let only_header = head.lines().next().unwrap();
-        assert!(from_pairs(only_header, None).is_err());
-        assert!(from_pairs("", None).is_err());
-        assert!(from_pairs("#sample_a\tsample_b\nx\ty\n", None).is_err());
-        // A joint table that cannot be read is an error too.
-        assert!(from_pairs(&head, Some("")).is_err());
+        assert!(from_pairs(only_header).is_err());
+        assert!(from_pairs("").is_err());
+        assert!(from_pairs("#sample_a\tsample_b\nx\ty\n").is_err());
     }
 }

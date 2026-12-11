@@ -7,7 +7,7 @@
 # 0.3.7 writes (a version byte, the name's length, then the name: the
 # prefix and the sample), and relate names each pair by the two sketches'
 # stored names, as somalier does. relate refuses a call
-# without --sites and writes a pairs table in somalier 0.3.7's layout
+# without --sites or with --unknown, and writes a pairs table in somalier 0.3.7's layout
 # (relatedness 0.98 over 6,412 sites for one person, 0.05 for two, and 412
 # sites when either is THIN; equal genotypes at 6,318 of the sites for one
 # person and 2,000 for two), and logs each call's flags to RELATE_LOG. As
@@ -19,17 +19,19 @@
 #   - a BAM whose read groups name two samples is refused (the
 #     deepvariant/main.nf:73 case: DeepVariant would call them as one);
 #   - a VCF whose one sample is another row's declared name is refused;
-#   - relate runs with --unknown when a whole-genome VCF is in the pair, and
-#     again without it for the sites both inputs genotyped, and only
-#     without it for BAM against gVCF; an exome VCF (IDENTITY_ASSAY=exome)
-#     is not compared, so it is refused unless overridden;
+#   - relate runs as it is for every pair, never with --unknown; the
+#     IDENTITY_ASSAY claim changes nothing, as coverage comes from the bytes;
+#   - an input whose bytes are another format than its role says (a BAM
+#     given as a CRAM) is refused before anything reads it;
 #   - without a sites file, a one-input row under another sample's label
 #     is not_checked with a shared row; a lone source has none;
 #   - two people with one vendor label are both accepted, and the same
 #     person under another row's vendor label is refused; two chips share
 #     a placeholder with no comparison;
-#   - too few sites is refused unless OG_IDENTITY_UNVERIFIED=accept, which
-#     the status then names (inconclusive_override); without a sites file
+#   - a VCF that lists only its variant calls, on too few sites both
+#     inputs called, is not_checked with a WARNING, never verified; a gVCF
+#     on too few sites is refused unless OG_IDENTITY_UNVERIFIED=accept,
+#     which the status then names (inconclusive_override); without a sites file
 #     nothing is compared: a single input and a pairing are not_checked,
 #     the pairing with a WARNING, another person's file too (nothing ran),
 #     and a roster collision is still refused;
@@ -107,12 +109,13 @@ case "$1" in
     [ -z "${SWAP_AFTER_EXTRACT:-}" ] || cp "$SWAP_AFTER_EXTRACT" "$input"
     [ -z "${SWAP_REF_AFTER_EXTRACT:-}" ] || cp "$SWAP_REF_AFTER_EXTRACT" "$ref" ;;
   relate)
-    shift; flags=""
-    if [ "$1" = --unknown ]; then flags=unknown; shift; fi
-    # relate needs the sites file, or --unknown misreads flipped sites.
+    shift
+    # og never asks for --unknown: an absent call is not hom-ref.
+    [ "$1" != --unknown ] || { echo "fake somalier: relate --unknown: $*" >&2; exit 2; }
+    # relate needs the sites file, which says which sites store REF as B.
     [ "$1" = --sites ] && [ -e "$2" ] || { echo "fake somalier: relate without --sites: $*" >&2; exit 2; }
     shift 2
-    echo "relate ${flags:-plain}" >> "${RELATE_LOG:?}"
+    echo "relate plain" >> "${RELATE_LOG:?}"
     set -- relate "$@"
     [ "$2" = -o ] || { echo "fake somalier: unexpected relate call: $*" >&2; exit 2; }
     # The name a sketch stores, and what follows it.
@@ -176,7 +179,7 @@ note_of() { awk -F'\t' '$1 == "note" { print $2 }' "${TASK}/status.tsv"; }
 words() {
   case "$1" in
     verified) echo "verified: somalier's genotypes show the sample's inputs are one person" ;;
-    not_checked) echo "NOT CHECKED: the genotypes were not compared, because somalier's sites file was missing when an input was bound; only the labels were read. To check, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts)" ;;
+    not_checked) echo "NOT CHECKED: the genotypes were not compared, or too few sites were to tell; only the labels were read. Without somalier's sites file, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts); for a VCF that lists only its variant calls, give the gVCF, BAM or CRAM for a full check" ;;
     inconclusive_override) echo "INCONCLUSIVE, accepted under the override: the genotype check could not tie the inputs to one person, and the run was told to accept them (--allow_unverified_identity, OG_IDENTITY_UNVERIFIED=accept for the scripts)" ;;
   esac
 }
@@ -212,8 +215,8 @@ else
 fi
 
 # --- the metric per pair type ---------------------------------------------------
-if [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain\nrelate unknown\nrelate plain' ]; then
-  pass "a VCF is related to the BAM's anchor with --unknown, and without it for the sites both genotyped"
+if [ "$(cat "$RELATE_LOG")" = $'relate plain\nrelate plain' ]; then
+  pass "a VCF is related to the BAM's anchor as it is, once, at the sites both called"
 else
   fail "relate flags for BAM then VCF: $(cat "$RELATE_LOG")"
 fi
@@ -229,11 +232,21 @@ fi
 vcf "${WORK}/s1.exome.vcf" HG002 P1
 printf 'chr2\t1\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n' >> "${WORK}/s1.exome.vcf"  # a file not bound yet
 IDENTITY_ASSAY=exome row S1 "S1" -- vcf "${WORK}/s1.exome.vcf" ""; note
-if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] &&
-   grep -q "an exome or chip VCF leaves out the sites it did not cover" <<<"$OUT"; then
-  pass "an exome VCF is not compared, and the pairing is refused without the override"
+if [ "$RC" -eq 0 ] && [ "$(cat "$RELATE_LOG")" = 'relate plain' ] && [ "$(status_of)" = verified ]; then
+  pass "a VCF said to be an exome is compared as its bytes say, the same as without the claim"
 else
-  fail "exome VCF: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+  fail "exome claim: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+
+# --- the role a column claims is checked against the bytes first ---------------
+: > "$RELATE_LOG"
+cp "${WORK}/s1p.bam" "${WORK}/s1-as.cram"
+row S1 "S1" -- cram "${WORK}/s1-as.cram" ""; note
+if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] && [ -z "$(find "${TASK}" -name 'og-identity-*.log')" ] &&
+   grep -q "s1-as.cram was given as a CRAM, but its bytes are a BAM; nothing was bound" <<<"$OUT"; then
+  pass "a BAM given as a CRAM is refused before anything reads it"
+else
+  fail "a BAM given as a CRAM: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
 fi
 
 # --- read groups of two samples (DeepVariant would call them as one) ----------
@@ -290,14 +303,26 @@ fi
 
 # --- too few sites, and the override --------------------------------------------
 vcf "${WORK}/t1.vcf" T T
-gvcf "${WORK}/t2.vcf" T THIN
-row T "T" -- vcf "${WORK}/t1.vcf" "" gvcf "${WORK}/t2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT"; then
-  pass "too few shared sites is refused"
+vcf "${WORK}/t2v.vcf" T THIN
+printf '##x=1\n' >> "${WORK}/t2v.vcf"
+row T "T" -- vcf "${WORK}/t1.vcf" "" vcf "${WORK}/t2v.vcf" ""; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ "$(note_of)" = "$(words not_checked)" ] &&
+   grep -q "WARNING: sample 'T': .*t2v.vcf was not checked against the sample's first input: a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share 412 of the 1,000 a check needs" <<<"$OUT" &&
+   grep -q "Give the sample's gVCF, BAM or CRAM for a full check." <<<"$OUT"; then
+  pass "a VCF on too few sites both inputs called is not_checked with the WARNING, never verified"
 else
-  fail "thin pair: rc=${RC}: ${OUT}"
+  fail "thin VCF pair: rc=${RC}/$(status_of): ${OUT}"
 fi
-OG_IDENTITY_UNVERIFIED=accept row T "T" -- gvcf "${WORK}/t2.vcf" ""; note
+bam "${WORK}/tb.bam" TB
+{ gzip -dc "${WORK}/tb.bam"; printf '##test_person=TB\n'; } | gzip -c > "${WORK}/tbp.bam"
+gvcf "${WORK}/t2.vcf" TB THIN
+row TB "TB" -- bam "${WORK}/tbp.bam" "" gvcf "${WORK}/t2.vcf" ""; note
+if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT"; then
+  pass "a gVCF on too few shared sites is refused"
+else
+  fail "thin gVCF pair: rc=${RC}: ${OUT}"
+fi
+OG_IDENTITY_UNVERIFIED=accept row TB "TB" -- gvcf "${WORK}/t2.vcf" ""; note
 if [ "$RC" -eq 0 ] && [ "$(status_of)" = inconclusive_override ] && [ "$(note_of)" = "$(words inconclusive_override)" ] &&
    grep -q 'identity override' <<<"$OUT"; then
   pass "the override accepts it, and the status names the override"
@@ -394,7 +419,7 @@ vcf "${WORK}/u1.vcf" U P10
 SITES="" row U "U" -- vcf "${WORK}/u1.vcf" ""; note
 gvcf "${WORK}/u2.vcf" U P10
 row U "U" -- gvcf "${WORK}/u2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -qF "sample 'U''s first input was bound in a run without somalier's sites file, so it has no sketch. Give sample 'U''s first input again on its row" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -qF "the first input of sample 'U' was bound in a run without somalier's sites file, so it has no sketch. Give the first input of sample 'U' again on its row" <<<"$OUT" &&
    ! grep -q 'u2.vcf' "${G}/.owngenome-identity/U/binding.json"; then
   pass "with the sites file, an input paired with an anchor that has no sketch is refused"
 else

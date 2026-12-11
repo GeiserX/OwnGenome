@@ -12,10 +12,14 @@
     - the genotype rule, with somalier: the row's first input sets the
       sample's anchor; every later input (the VCF of a BAM+VCF row, a new
       file in a later run) must be the same person, and a label another
-      sample holds is settled by the genotypes. somalier relate runs with
-      --unknown for a whole-genome VCF; an exome (--model_type WES) or chip
-      VCF cannot be compared. Too few shared sites, or a pair that cannot
-      be compared, stops the run unless --allow_unverified_identity is set.
+      sample holds is settled by the genotypes. somalier relate never runs
+      with --unknown, so a VCF that lists only its variant calls is
+      compared at the sites both inputs called; one under 1,000 such sites
+      is kept as not checked with a WARNING. A chip VCF cannot be compared.
+      --model_type WES changes nothing here: coverage comes from the bytes.
+      Too few shared sites between a gVCF, BAM or CRAM and the anchor, or a
+      pair that cannot be compared, stops the run unless
+      --allow_unverified_identity is set.
 
     The record (labels, header digests and the anchor's somalier sketch, no
     genotype) goes to <outdir>/.owngenome-identity/<id>/, copied, never

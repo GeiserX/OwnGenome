@@ -41,7 +41,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use og_identity::IdentityError;
-use og_identity::bind::{self, Assay, Evidence, Policy, Request};
+use og_identity::bind::{self, Evidence, Policy, Request};
 use og_identity::cohort;
 use og_identity::header::Format;
 use og_identity::label::{Role, Verdict};
@@ -204,7 +204,6 @@ fn req<'a>(
         cram_header: (role == Role::Cram).then_some(header),
         roster,
         run: "run1",
-        assay: Assay::Wgs,
         reference: None,
         sites: None,
         attempt,
@@ -213,6 +212,14 @@ fn req<'a>(
             allow_unverified: false,
         },
     }
+}
+
+/// `r` in a run whose sites file is panel `n` of `ps` (`None`: no sites
+/// file); the panel is that file's digest, as the pipeline passes it.
+fn on<'a>(mut r: Request<'a>, ps: &'a Panels, n: Option<usize>) -> Request<'a> {
+    r.sites = n.map(|p| ps.files[p][0].as_path());
+    r.policy.panel = n.map(|p| ps.digest[p].clone());
+    r
 }
 
 /// The pairs [`cohort::plan`] finds that share a label.
@@ -710,7 +717,6 @@ fn bind_sketched(r: &Request, g: &Path, tag: &str) {
     let e = Evidence {
         token: p.token.clone(),
         sketch: Some(sketch),
-        joint: tables.clone(),
         pairs: tables,
     };
     bind::bind(r, &e).unwrap_or_else(|e| panic!("{tag}: {e}"));
@@ -745,10 +751,11 @@ fn panel_property(control: Control) -> (usize, Vec<String>) {
             _ => Role::Gvcf,
         };
         for non_anchor in [false, true] {
-            for run in [Some("panel-1"), Some("panel-2"), None] {
+            for run in [Some(0), Some(1), None] {
                 cases += 1;
                 let d = Dir::new(&format!("panels-{control:?}"));
                 let g = &d.0;
+                let ps = panels(g);
                 let ah = match anchor_role {
                     Role::Bam => bam_header(Some("S")),
                     _ => vcf_header("S"),
@@ -756,7 +763,11 @@ fn panel_property(control: Control) -> (usize, Vec<String>) {
                 let fa = g.join("in/anchor");
                 fs::create_dir_all(fa.parent().unwrap()).unwrap();
                 write_as(anchor_role, &fa, &ah, "anchor");
-                let ra = req(g, "S", anchor_role, &fa, &ah, None, None, Some("panel-1"));
+                let ra = on(
+                    req(g, "S", anchor_role, &fa, &ah, None, None, None),
+                    &ps,
+                    Some(0),
+                );
                 bind_sketched(&ra, g, "anchor");
                 let vh = match second_role {
                     Role::Bam => bam_header(Some("S")),
@@ -764,7 +775,11 @@ fn panel_property(control: Control) -> (usize, Vec<String>) {
                 };
                 let fv = g.join("in/second");
                 write_as(second_role, &fv, &vh, "second");
-                let rv = req(g, "S", second_role, &fv, &vh, None, None, Some("panel-1"));
+                let rv = on(
+                    req(g, "S", second_role, &fv, &vh, None, None, None),
+                    &ps,
+                    Some(0),
+                );
                 if non_anchor {
                     bind_sketched(&rv, g, "second");
                     let b = Binding::load(g, "S").unwrap();
@@ -780,8 +795,9 @@ fn panel_property(control: Control) -> (usize, Vec<String>) {
                 } else {
                     (&fa, &ah, anchor_role)
                 };
-                let p = bind::plan(&req(g, "S", role, f, h, None, None, run)).unwrap();
-                let want = run == Some("panel-1");
+                let p =
+                    bind::plan(&on(req(g, "S", role, f, h, None, None, None), &ps, run)).unwrap();
+                let want = run == Some(0);
                 if p.already != want {
                     eprintln!(
                         "CAUGHT {}",
@@ -1348,7 +1364,7 @@ fn print(file: &str, content: u32, index: u32, fai: u32, q: Option<usize>) -> St
 }
 
 /// What the rule does with sample `x`'s anchor (or its second input) in a
-/// run with panel `q` (or no sites file) and the override `ov`. `thin`:
+/// run with panel `q` (or no sites file) and the override `ov`. `few_hets`:
 /// the second input's comparison with its own anchor cannot decide.
 fn rule(
     h: &[Held; 2],
@@ -1357,7 +1373,7 @@ fn rule(
     q: Option<usize>,
     ov: bool,
     fai: u32,
-    thin: bool,
+    few_hets: bool,
 ) -> Want {
     let (me, them) = (&h[x], &h[1 - x]);
     let (file, content, index) = if second {
@@ -1424,7 +1440,7 @@ fn rule(
             if !(t.sketched && t.panel == q) {
                 unsure = true;
             } else if *own {
-                unsure |= thin;
+                unsure |= few_hets;
             } else {
                 settle = theirs.clone();
             }
@@ -1482,29 +1498,23 @@ fn table(name: &str, a: &str, b: &str) -> String {
 
 /// The evidence a run with a sites file gives for plan `p`: a sketch made
 /// under it, and for each comparison that runs, `own` against the sample's
-/// anchor ("same" or "thin") and two people against another sample's.
+/// anchor ("same", or "few-hets": cannot tell) and two people against
+/// another sample's.
 fn sketched(p: &bind::Plan, g: &Path, tag: &str, own: &str) -> Evidence {
     let sketch = g.join(format!("work/{tag}.somalier"));
     fs::create_dir_all(sketch.parent().unwrap()).unwrap();
     let id = format!("{}input", p.sketch_prefix());
     fs::write(&sketch, sketch_bytes(&id)).unwrap();
     let mut pairs = BTreeMap::new();
-    let mut joint = BTreeMap::new();
     for c in p.compare.iter().filter(|c| c.runs()) {
         let anchor = record::sketch_id(c.sketch.as_ref().unwrap()).unwrap();
-        let (u, j) = if c.own {
-            (own, own)
-        } else {
-            ("distinct.unknown", "distinct.joint")
-        };
-        pairs.insert(c.with.clone(), table(u, &id, &anchor));
-        joint.insert(c.with.clone(), table(j, &id, &anchor));
+        let t = if c.own { own } else { "distinct.joint" };
+        pairs.insert(c.with.clone(), table(t, &id, &anchor));
     }
     Evidence {
         token: p.token.clone(),
         sketch: Some(sketch),
         pairs,
-        joint,
     }
 }
 
@@ -1524,7 +1534,7 @@ fn a_saved_decision_stands_only_on_its_key() {
         let mut fai_v = 0u32;
         fs::write(&fai, "f0").unwrap();
         // Each sample: an anchor named after it (BAM, CRAM or gVCF) and a
-        // VCF whose label is the kit name both carry. `thin`: its own
+        // VCF whose label is the kit name both carry. `few_hets`: its own
         // comparison cannot decide.
         let names = ["S", "T"];
         let mut held = [Held::default(), Held::default()];
@@ -1547,8 +1557,8 @@ fn a_saved_decision_stands_only_on_its_key() {
             let vh = vcf_header("KIT");
             fs::write(&second, format!("{vh}content 0")).unwrap();
             fs::write(at.join(format!("{name}.vcf.gz.tbi")), "i0").unwrap();
-            let thin = rng.below(3) == 0;
-            setup.push((role, anchor, ah, ext, second, vh, thin));
+            let few_hets = rng.below(3) == 0;
+            setup.push((role, anchor, ah, ext, second, vh, few_hets));
         }
         let mut v = 0u32;
         for run in 0..6 {
@@ -1612,8 +1622,8 @@ fn a_saved_decision_stands_only_on_its_key() {
                             names[x]
                         )
                     };
-                    let thin = setup[x].6;
-                    let want = rule(&held, x, second, q, ov, fai_v, thin);
+                    let few_hets = setup[x].6;
+                    let want = rule(&held, x, second, q, ov, fai_v, few_hets);
                     let r = request(x, second);
                     let p = match bind::plan(&r) {
                         Ok(p) => p,
@@ -1627,7 +1637,7 @@ fn a_saved_decision_stands_only_on_its_key() {
                     });
                     if !p.already {
                         let e = if q.is_some() {
-                            let own = if thin { "thin" } else { "same" };
+                            let own = if few_hets { "few-hets" } else { "same" };
                             sketched(&p, &g, &format!("w{w}-r{run}-{}-{what}", names[x]), own)
                         } else {
                             Evidence {

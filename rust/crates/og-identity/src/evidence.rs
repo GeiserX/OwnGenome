@@ -20,13 +20,13 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use crate::IdentityError;
 use crate::bind::Policy;
 use crate::genotype::{self, Kind, Method};
+use crate::header::{self, Magic};
 use crate::record::{self, Binding, Input};
 
 /// A tool that rewrites the sample's label in its own output.
@@ -149,22 +149,15 @@ pub fn file_digest(p: &Path) -> String {
 const IDX_DELIM: &[u8] = b"##idx##";
 
 /// The type of index htslib loads for `input` after a CSI, by the file's
-/// bytes as htslib picks it: `.crai` for a file that starts with CRAM's
-/// magic, `.bai` for a BAM (BGZF holding `BAM\1`), `.tbi` for anything else
-/// (a VCF). The role the input was given as plays no part.
+/// bytes as htslib picks it ([`header::magic`]): `.crai` for a CRAM, `.bai`
+/// for a BAM, `.tbi` for anything else (a VCF). The role the input was
+/// given as plays no part.
 fn index_type(input: &Path) -> &'static str {
-    let mut magic = [0u8; 4];
-    let cram = fs::File::open(input)
-        .and_then(|mut f| f.read_exact(&mut magic))
-        .is_ok()
-        && &magic == b"CRAM";
-    if cram {
-        return "crai";
+    match header::magic(input) {
+        Ok(Magic::Cram) => "crai",
+        Ok(Magic::Bam) => "bai",
+        _ => "tbi",
     }
-    let bam = og_io::open(input)
-        .and_then(|mut r| std::io::BufRead::fill_buf(&mut r).map(|b| b.starts_with(b"BAM\x01")))
-        .unwrap_or(false);
-    if bam { "bai" } else { "tbi" }
 }
 
 /// The index htslib opens for `input`, and the form of its name: htslib's
@@ -365,7 +358,7 @@ pub fn compare_key(
 pub fn still_holds(i: &Input, current: &str, kind: Kind, policy: &Policy) -> Option<&'static str> {
     if i.kind != kind.as_str() {
         return Some(
-            "the run gives it as another kind of input (its assay or header changed), so the comparison made for the old kind does not hold",
+            "its bytes now read as another kind of input, so the comparison made for the old kind does not hold",
         );
     }
     if i.key.as_deref() != Some(current) {
