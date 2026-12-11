@@ -265,3 +265,36 @@ fn records_out_of_order_give_nothing() {
     );
     assert!(out.is_empty(), "{out:?}");
 }
+
+/// The POS column of each record, in the order written.
+fn positions(out: &[String]) -> Vec<u32> {
+    out.iter().map(|r| allele(r)[1].parse().unwrap()).collect()
+}
+
+#[test]
+fn records_from_pairs_at_one_position_stay_sorted_by_the_pos_they_get() {
+    // At 16 on one copy, A>G with AC>A gives the delins AC>G at 16, and AC>A
+    // with AC>C deletes the whole AC, written from the C at 15. Both pairs
+    // start at 16 and the first is found first, so writing them in the
+    // order found put 16 before 15: a VCF that cannot be indexed. (A part
+    // on both copies, 1/1, makes no pair with a part on one, so the pairs
+    // of one POS all come from calls on one copy.) `combined` checks that
+    // prepare, fill and finish write the same records in the same order.
+    let phased = ("GT:PS", "0|1:100");
+    let out = combined(
+        "one-pos",
+        &[
+            call((16, "A", "G"), phased.0, phased.1),
+            call((16, "AC", "A"), phased.0, phased.1),
+            call((16, "AC", "C"), phased.0, phased.1),
+        ],
+    );
+    let alleles: Vec<Vec<&str>> = out.iter().map(|r| allele(r)).collect();
+    assert_eq!(
+        alleles,
+        [["t", "15", "CAC", "C"], ["t", "16", "AC", "G"]],
+        "both records, lowest POS first: {out:?}"
+    );
+    let pos = positions(&out);
+    assert!(pos.windows(2).all(|w| w[0] <= w[1]), "{pos:?}");
+}
