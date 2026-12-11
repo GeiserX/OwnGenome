@@ -67,13 +67,13 @@ GRIDSS requires a **classic BWA index** (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`) 
 | File | Description |
 |---|---|
 | `sv_gridss/<sample>_gridss.vcf.gz` | Every GRIDSS call, in BND notation, as GRIDSS wrote it |
-| `sv_gridss/<sample>_gridss.high.vcf.gz` | The high-confidence calls (see Quality filtering), and its `.tbi` index |
+| `sv_gridss/<sample>_gridss.high.vcf.gz` | The high-confidence calls (see Quality filtering), paired breakpoints only, and its `.tbi` index |
 | `sv_gridss/<sample>_assembly.bam` | Assembly contigs (intermediate, can be deleted) |
 | `sv_gridss/work/` | GRIDSS's working directory (`--workingdir`), about 50 GB during the run; removed once the VCF is written, kept when GRIDSS fails so you can look at it |
 
 ### BND notation
 
-GRIDSS reports all variants as **BND** (breakend) records, not DEL/DUP/INV/INS. Each structural variant produces two VCF records (one for each breakpoint). Nothing here converts them to DEL, DUP or INV, so step 22 leaves GRIDSS out of the SV consensus (see Notes).
+GRIDSS reports all variants as **BND** (breakend) records, not DEL/DUP/INV/INS. A breakpoint pair gives two VCF records, one for each side. The raw VCF also holds single breakends: one record with no partner, whose ALT begins or ends with `.`, where GRIDSS could place only one side of the rearrangement. The high-confidence file asks for assembly support from the partner breakend (`RAS > 0`), which a single breakend does not have, so it holds paired breakpoints only; read single breakends in the raw VCF. Nothing here converts the records to DEL, DUP or INV, so step 22 leaves GRIDSS out of the SV consensus (see Notes).
 
 ### Quality filtering
 
@@ -115,7 +115,7 @@ Not measured here; the end test does not run GRIDSS. These are estimates:
 
 ## Notes
 
-- GRIDSS output is left out of the SV consensus (step 22). GRIDSS reports every event as a pair of breakends (`SVTYPE=BND`), and nothing in the pipeline turns a pair into one DEL, DUP or INV. SURVIVOR 1.0.7 counts BND as the same type as INV and TRA, so a GRIDSS breakend would pair with another caller's inversion or translocation and count as a vote for an event GRIDSS never typed
+- GRIDSS output is left out of the SV consensus (step 22). GRIDSS reports its events as breakends (`SVTYPE=BND`): pairs, plus single breakends with no partner, and nothing in the pipeline turns a pair into one DEL, DUP or INV. SURVIVOR 1.0.7 counts BND as the same type as INV and TRA, so a GRIDSS breakend would pair with another caller's inversion or translocation and count as a vote for an event GRIDSS never typed
 - The assembly BAM (`_assembly.bam`) can be deleted after the VCF is generated to save disk space
 - Supports `ALIGN_DIR` variable: `ALIGN_DIR=aligned_bwamem2 ./scripts/04b-gridss.sh sample`
 - GRIDSS does not have ARM64 support — runs under emulation on Apple Silicon (very slow)

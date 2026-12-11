@@ -30,6 +30,7 @@ HIGH="${OUTPUT_DIR}/${SAMPLE}_gridss.high.vcf.gz"
 # GRIDSS's own high-confidence rule: QUAL >= 1000 with assembly support on both
 # sides of the breakpoint. Both breakends of a pair carry one QUAL, and each
 # one's AS is the other's RAS, so the filter keeps or drops a pair together.
+# A single breakend (no partner) has no RAS, so HIGH holds paired breakpoints only.
 HIGH_EXPR='QUAL>=1000 && INFO/AS>0 && INFO/RAS>0'
 require_image GRIDSS_IMAGE BCFTOOLS_IMAGE
 
