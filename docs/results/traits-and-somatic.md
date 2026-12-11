@@ -53,7 +53,7 @@ These ranges assume two copies of the locus. At a single-copy locus (non-PAR chr
 **Important caveats:**
 - This step has a much higher false positive rate than any other step in the pipeline
 - Do not interpret PASS variants as confirmed somatic without cross-referencing with the germline VCF (step 3) and gnomAD frequencies (step 13)
-- If a variant is also called at ~50% AF by DeepVariant in step 3, it is usually germline. DeepVariant reads the same sample, so at a known CHIP hotspot (JAK2 V617F, CALR, MPL, DNMT3A R882) a call near 50% or higher can still be a large acquired clone (loss of heterozygosity can push JAK2 V617F towards 100%); only a sample that is not blood or saliva can tell, and clinical testing of a suitable one (such as cultured skin cells) can help resolve it
+- If a variant is also called at ~50% AF by DeepVariant in step 3, it is usually germline. DeepVariant reads the same sample, so at a known CHIP hotspot (JAK2 V617F, CALR, MPL, DNMT3A R882) a call near 50% or higher can still be a large acquired clone (loss of heterozygosity can push JAK2 V617F towards 100%). Clinical testing of a suitable specimen that is not blood or saliva (such as cultured skin cells) can help resolve where it came from
 
 ## Traits panel (Step 42)
 
