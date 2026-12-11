@@ -281,6 +281,10 @@ process CLINVAR_SCREEN {
 
     HITS=\$(grep -c -v '^#' ${meta.id}_clinvar_hits.vcf || true)
     echo "ClinVar pathogenic hits: \${HITS}"
+    # What the screen covers, as the report's note says it (og-render notes.rs
+    # CLINVAR_SCOPE_NOTE), word for word, as scripts/06 prints it: a count of
+    # 0 is not an all-clear.
+    echo "The screen reads only the small variants (single bases and short insertions or deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an all-clear: structural variants, repeat expansions, variants ClinVar does not list and genes that could not be read reliably are not screened. A hit needs clinical confirmation before any decision."
     # Grouped by ClinVar review stars, as scripts/06 prints them
     # (og clinvar hits, bin/og on the task PATH).
     if [ "\${HITS}" -gt 0 ]; then

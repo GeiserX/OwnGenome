@@ -5,7 +5,8 @@
 # combined allele and 1-star records for its two parts. The combined record
 # must be a hit, both part hits must say "part of a combined allele", and a
 # single SNV hit must be unchanged; both reports show the note, and the
-# module writes the same hits as the bash step.
+# module writes the same hits as the bash step. Both print the screen's scope
+# note under their count of hits.
 . "$(dirname "$0")/lib.sh"
 
 FX="${REPO}/tests/fixtures/vcf"
@@ -56,6 +57,12 @@ check_eq "hits in the VCF" "$(grep -vc '^#' "$HITS" 2>/dev/null || true)" 4
 check_eq "rows in the hits TSV" "$(awk 'NR > 1' "$TSV" 2>/dev/null | grep -c . || true)" 4
 check "the step's log lists the parts as parts of the combined allele" \
   grep -q 'part of a combined allele: chr22:30000038 GCCAT>CATGGG' "$STEP_LOG"
+# What the screen covers, under its count, as the report's note says it
+# (og-render notes.rs CLINVAR_SCOPE_NOTE); the Nextflow module below too.
+SCOPE='The screen reads only the small variants (single bases and short insertions or deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an all-clear:'
+# after_line FILE LINE TEXT: the line after LINE (a whole line) in FILE holds TEXT
+after_line() { grep -A1 -xF -- "$2" "$1" 2>/dev/null | sed -n 2p | grep -qF -- "$3"; }
+check "step 06 prints the scope note under its count" after_line "$STEP_LOG" "Count: 4 pathogenic hits" "$SCOPE"
 
 # --- both reports ---------------------------------------------------------------
 run_step 24-html-report.sh "$S2"
@@ -95,6 +102,9 @@ if command -v nextflow >/dev/null; then
   check_eq "CLINVAR_SCREEN writes the same hits as step 06 (CHROM to INFO, GT)" \
     "$(grep -v '^#' "$NF_HITS" 2>/dev/null | cut -f1-8,10 | md5sum)" "$(grep -v '^#' "$HITS" | cut -f1-8,10 | md5sum)"
   check_eq "CLINVAR_SCREEN hits" "$(grep -vc '^#' "$NF_HITS" 2>/dev/null || true)" 4
+  NF_OUT=$(find "${E2E_WORK}/nf-work-cca" -name .command.out -exec grep -l 'ClinVar pathogenic hits:' {} + 2>/dev/null | head -n 1)
+  check "CLINVAR_SCREEN prints the scope note under its count" \
+    after_line "${NF_OUT:-/dev/null}" "ClinVar pathogenic hits: 4" "$SCOPE"
 else
   fail "nextflow is not on PATH"
 fi
