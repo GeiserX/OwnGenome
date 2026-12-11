@@ -16,13 +16,14 @@ CHECK=$(awk '/^    if \(params\.minimap2_index\) \{/{on=1} on{print} on&&/^    \
 if [ -z "$CHECK" ]; then
   fail "main.nf has no --minimap2_index check"
 else
-  # One rule, one closure, reads both names. Its marker is taken from main.nf
+  # One marker, one rule, reads both names. The marker is taken from main.nf
   # and applied to real name pairs, so a second rule for either name fails.
-  marker=$(sed -nE "s/^ *def masked_name = \{ String name -> name\.contains\('([^']+)'\) \}$/\1/p" <<<"$CHECK")
+  marker=$(sed -nE "s/^ *def marker = '([^']+)'$/\1/p" <<<"$CHECK")
   if [ -n "$marker" ] &&
-     grep -qxF '        def masked_ref = masked_name(file(params.reference).name)' <<<"$CHECK" &&
-     grep -qxF '        def masked_mmi = masked_name(file(params.minimap2_index.toString()).name)' <<<"$CHECK" &&
-     [ "$(grep -c 'contains(' <<<"$CHECK")" -eq 1 ]; then
+     grep -qxF '        def masked_ref = file(params.reference).name.contains(marker)' <<<"$CHECK" &&
+     grep -qxF '        def masked_mmi = file(params.minimap2_index.toString()).name.contains(marker)' <<<"$CHECK" &&
+     [ "$(grep -c 'contains(' <<<"$CHECK")" -eq 2 ] &&
+     [ "$(grep -c 'contains(marker)' <<<"$CHECK")" -eq 2 ]; then
     pass "main.nf reads _maskedGRC from both names with one rule"
     masked() { [[ $1 == *"$marker"* ]] && echo masked || echo default; }
     # reference, index, expected verdict
