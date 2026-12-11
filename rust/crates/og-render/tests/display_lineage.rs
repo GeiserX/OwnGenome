@@ -338,3 +338,40 @@ fn y_tree_null_breadth_and_conflict_columns_invent_nothing() {
         assert!(!out.contains("None"), "{out}");
     }
 }
+
+const Y_TREE_ONLY: &str = r#""y_tree": {"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {
+    "haplogroup": "R-FT12345", "level": "24", "tree": "YFull YTree v14.06.0",
+    "path_derived": "61", "path_ancestral": "2", "path_no_call": "310",
+    "ancestral_in_terminal": ".", "outvoted_ancestral": ".",
+    "snps_called": "4210", "min_depth": "10",
+    "explore": [],
+    "path": [{"Level": "24", "Branch": "R-FT12345", "Derived": "2", "Ancestral": "1", "No_call": "2", "Ancestral_SNPs": "."}]
+}}"#;
+
+#[test]
+fn a_current_tree_branch_without_yleaf_carries_the_one_line_note() {
+    use og_render::notes::Y_HAPLOGROUP_NOTE;
+    let s = summary(Y_TREE_ONLY);
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(out.contains("R-FT12345"), "{out}");
+        assert_eq!(out.matches(Y_HAPLOGROUP_NOTE).count(), 1, "{out}");
+    }
+}
+
+#[test]
+fn a_current_tree_branch_beside_yleaf_keeps_the_note_once() {
+    use og_render::notes::Y_HAPLOGROUP_NOTE;
+    let s = summary(&format!(
+        r#""y_haplogroup": {{"state": "ok", "source": "y_haplogroup/TEST_y_haplogroup.txt", "data": {{
+            "haplogroup": "R-M269", "valid_markers": "42", "qc_score": "0.97", "explore": []
+        }}}}, {Y_TREE_ONLY}"#
+    ));
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(out.contains("R-M269") && out.contains("R-FT12345"), "{out}");
+        assert_eq!(out.matches(Y_HAPLOGROUP_NOTE).count(), 1, "{out}");
+    }
+}

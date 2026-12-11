@@ -3,7 +3,7 @@
 //! it, and one row per level of the walk.
 
 use crate::model::{Card, Cell, Inline, Layout, Line, Malformed, State, Summary, Table};
-use crate::notes::{EXPLORE_NOTE, Y_TREE_NOTE};
+use crate::notes::{EXPLORE_NOTE, Y_HAPLOGROUP_NOTE, Y_TREE_NOTE};
 use crate::sections::ancestry::{
     Align, explore_html, get_text, list, need_align, need_text, py_or, shown,
 };
@@ -122,6 +122,11 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         ));
     }
     w.push(format!("  {Y_TREE_NOTE}"));
+    // Without Yleaf's block above, this is the only Y haplogroup the reader
+    // sees, so it carries the one-line note itself.
+    if !s.section("y_haplogroup").state.ran() {
+        w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
+    }
     w.push(String::new());
     Ok(w)
 }
@@ -209,6 +214,9 @@ pub fn card(s: &Summary) -> Result<Option<Card>, Malformed> {
             c.caveats.push(EXPLORE_NOTE);
         }
         c.caveats.push(Y_TREE_NOTE);
+        if !crate::sections::haplogroups::shows_body(&s.section("y_haplogroup")) {
+            c.caveats.push(Y_HAPLOGROUP_NOTE);
+        }
     }
     Ok(Some(html::card(&sec, c)?))
 }

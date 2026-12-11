@@ -1,1 +1,2 @@
 - Steps 12 and 37 now print the report's note under the haplogroup they show: a haplogroup follows one line only (the direct maternal or paternal line) and does not give your ethnicity or overall ancestry. The family page's side-by-side table prints the same note under its haplogroup rows.
+- The text and HTML reports print the same note under the Y placement on the current public tree when no Yleaf haplogroup is shown, so a run with only that placement no longer shows a Y haplogroup without it.
