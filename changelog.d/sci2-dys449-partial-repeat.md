@@ -1,1 +1,1 @@
-- Say on the DYS449 row of the Y-STR table that its count covers the two TTTC blocks only: a deletion just after them, as in the 28.2 allele, changes a lab's count and may not change this one, so a lab's 28.2 can read 29.
+- Say on the DYS449 row of the Y-STR table that its count covers both regions (36 reference units, fixed offset -7), not only the two TTTC blocks: a deletion just after them, as in the 28.2 allele, changes a lab's count and changes this one only inside a region, so a lab's 28.2 can read 29.
