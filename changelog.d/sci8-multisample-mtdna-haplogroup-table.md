@@ -1,0 +1,1 @@
+- Correct the family mtDNA table: partners and a father and child can have any haplogroup, and sharing a broad one is common by chance. Siblings with different haplogroups now lead to checks of sample identity, coverage, contamination and call depth first, and paternal mtDNA inheritance is no longer offered as a routine explanation.

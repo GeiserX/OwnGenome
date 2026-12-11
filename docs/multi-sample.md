@@ -303,12 +303,14 @@ echo "Shared SVs (exact match)"
 
 | Relationship | Expected mtDNA Result |
 |---|---|
-| Partners | Different haplogroups (unless same maternal lineage) |
+| Partners | Any haplogroup. Sharing a broad one is common by chance and is weak evidence for a shared maternal line |
 | Siblings | Identical haplogroup (same mother) |
 | Mother-child | Identical haplogroup |
-| Father-child | Different haplogroups (mtDNA is maternal only) |
+| Father-child | Any haplogroup (mtDNA comes from the mother). Sharing a broad one is common by chance and is weak evidence for a shared maternal line |
 
-If siblings have different mitochondrial haplogroups, it may indicate different biological mothers (adoption, etc.) or a very rare paternal mtDNA inheritance event.
+A broad haplogroup is shared by many unrelated people: haplogroup H alone is carried by about 40% of people in much of Europe. A match between partners, or between a father and child, does not show that they are related.
+
+If siblings have different mitochondrial haplogroups, first check the data: that the samples are who you think they are (the family run's relationship check above, or somalier in [step 33](33-sample-qc.md)), the chrM coverage, contamination, and whether both calls go to the same depth of the haplogroup tree (one sample called H1, the other only H, is not a difference). Only when all of that holds can a real difference point to different biological mothers. Paternal mtDNA inheritance is not a routine explanation: a large trio study traced the apparent cases it found to nuclear copies of mtDNA (NUMTs) passed on by the father.
 
 The Y-chromosome haplogroup ([step 37](37-y-haplogroup.md), male samples) is the paternal counterpart: a father and his sons, and brothers, share it.
 
