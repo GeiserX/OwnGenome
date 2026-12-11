@@ -661,11 +661,17 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 };
                 (format!("{name} repeat result"), said)
             } else if below {
-                let why = if below_verified == Some(true) {
+                let mut why = if below_verified == Some(true) {
                     "The interval of the estimate reaches below the disease range, so the true size may be under it."
                 } else {
                     "The estimate has no usable interval, so its size is not confirmed and may be under the disease range."
-                };
+                }
+                .to_owned();
+                if repeats::unsized_copy(l)? {
+                    why.push_str(
+                        " A copy that was not sized (flanking reads only, or no call) shows no size either way.",
+                    );
+                }
                 (
                     format!("{name} repeat estimate to confirm"),
                     format!(
@@ -699,7 +705,8 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         (
                             format!("{name} repeat with its penetrance band not resolved"),
                             format!(
-                                "{name} has {count} repeats: Stranger reads it as \"{what}\"; {p}. Whether it is in the range of reduced or of full penetrance is not settled. {next}"
+                                "{name} has {count} repeats: Stranger reads it as \"{what}\"; {p}. {} {next}",
+                                repeats::band_not_settled(l)?
                             ),
                         )
                     }
@@ -1397,6 +1404,89 @@ mod tests {
             );
             assert!(!found[0].title.contains("full-mutation range"));
         }
+    }
+
+    /// HTT 36 (interval 34-38) beside a copy sized from flanking reads
+    /// only: that copy shows no size, so nothing places either copy at 36
+    /// or more, and the finding asks for confirmation at review, saying
+    /// the unsized copy shows no size either way. 42 (interval 41-44)
+    /// beside the same copy stays at act.
+    #[test]
+    fn an_unsized_copy_does_not_turn_a_below_range_htt_estimate_into_act() {
+        let htt = |count: &str, ci: &str, band: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "HTT", "repeat_count": "{count}", "status": "full_mutation,full_mutation",
+                    "normal_max": "26", "pathologic_min": "36", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "flanking_only/sized", "zone": "",
+                    "penetrance_unresolved": "36-39", "penetrance_interval": "{interval}",
+                    "penetrance_band": "{band}",
+                    "penetrance_label": "reduced penetrance", "penetrance_citation": "GeneReviews"}}],
+                    "unsized": [], "intermediate": []}}}}"#,
+                interval = ci.split('/').nth(1).unwrap(),
+            ))
+        };
+        let found = findings_of(&htt("20/36", "10-40/34-38", "./unresolved"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert_eq!(found[0].title, "HTT repeat estimate to confirm");
+        for want in [
+            "The interval of the estimate reaches below the disease range",
+            "A copy that was not sized (flanking reads only, or no call) shows no size either way.",
+            "Confirm the size",
+        ] {
+            assert!(found[0].text.contains(want), "{want:?}: {}", found[0].text);
+        }
+
+        let found = findings_of(&htt("20/42", "10-40/41-44", "./."));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Act);
+        assert_ne!(found[0].title, "HTT repeat estimate to confirm");
+    }
+
+    /// HTT 35 of unknown sizing (no SO) with interval 35-38 reaches the
+    /// range of reduced penetrance from under it, never the range of full
+    /// penetrance: the sentence names those two bands only. 39 in 37-41
+    /// keeps the reduced-or-full sentence, and 36 with no usable interval
+    /// names all three.
+    #[test]
+    fn an_unresolved_htt_band_names_only_the_bands_its_interval_reaches() {
+        let htt = |count: &str, ci: &str, status: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "HTT", "repeat_count": "{count}", "status": "{status}",
+                    "normal_max": "26", "pathologic_min": "36", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "unknown/unknown", "zone": "",
+                    "penetrance_unresolved": "36-39", "penetrance_interval": "{interval}",
+                    "penetrance_band": "./unresolved",
+                    "penetrance_label": "reduced penetrance", "penetrance_citation": "GeneReviews"}}],
+                    "unsized": [], "intermediate": []}}}}"#,
+                interval = ci.split('/').nth(1).unwrap(),
+            ))
+        };
+        let found = findings_of(&htt("20/35", "20-20/35-38", "normal,pre_mutation"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].title,
+            "HTT repeat with its penetrance band not resolved"
+        );
+        assert!(
+            found[0].text.contains(
+                "Whether it is under the range of reduced penetrance or in it is not settled; no interval \
+                 reaches the range of full penetrance."
+            ) && !found[0].text.contains("of full penetrance is not settled"),
+            "{}",
+            found[0].text
+        );
+
+        let found = findings_of(&htt("20/39", "20-20/37-41", "normal,full_mutation"));
+        assert!(
+            found[0].text.contains(
+                "Whether it is in the range of reduced or of full penetrance is not settled."
+            ),
+            "{}",
+            found[0].text
+        );
     }
 
     /// HTT 39 (interval 37-41) beside 42 (interval 41-44): the 42 lies

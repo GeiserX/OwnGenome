@@ -483,7 +483,10 @@ pub fn below_range_only(l: &Value) -> Result<bool, Malformed> {
 /// Whether every interval behind [`below_range_only`] holds its estimate
 /// and reaches below the range: `Some(true)` when each is such a verified
 /// interval, `Some(false)` when one is missing or not usable, `None` when
-/// the estimates are not below-range-only.
+/// the estimates are not below-range-only. A copy with no size (flanking
+/// reads only, or no call) is no evidence that it reaches the range, so it
+/// does not keep the sized copies from being below-range-only; a copy
+/// longer than a read, or of low confidence, does.
 pub fn below_range(l: &Value) -> Result<Option<bool>, Malformed> {
     let Some(range) = unresolved_range(l)? else {
         return Ok(None);
@@ -501,8 +504,10 @@ pub fn below_range(l: &Value) -> Result<Option<bool>, Malformed> {
     let bound = |s: &str| s.trim().parse::<i64>().ok();
     let (mut any, mut verified) = (false, true);
     for (i, c) in counts.iter().enumerate() {
-        if !matches!(sizing.get(i).map(String::as_str), Some("sized" | "unknown")) {
-            return Ok(None);
+        match sizing.get(i).map(String::as_str) {
+            Some("sized" | "unknown") => {}
+            Some(s) if UNSIZED.contains(&s) => continue,
+            _ => return Ok(None),
         }
         let Some(n) = bound(c) else {
             return Ok(None);
@@ -520,6 +525,67 @@ pub fn below_range(l: &Value) -> Result<Option<bool>, Malformed> {
         any = true;
     }
     Ok(any.then_some(verified))
+}
+
+/// The allele sizings that give no size: flanking reads only, or no call.
+const UNSIZED: [&str; 2] = ["flanking_only", "no_call"];
+
+/// Whether a copy of the locus has no size (flanking reads only, or no
+/// call): it shows no size either way, so a reading of the other copy
+/// says nothing of it.
+pub fn unsized_copy(l: &Value) -> Result<bool, Malformed> {
+    Ok(per_allele(l, "allele_sizing")?
+        .iter()
+        .any(|s| UNSIZED.contains(&s.as_str())))
+}
+
+/// The sentence on an unresolved band (`penetrance_unresolved`): it names
+/// only the bands the unresolved alleles' intervals reach, under the range
+/// of reduced penetrance, in it, or above it (full penetrance). An
+/// unresolved allele with no usable interval may be in any of them.
+pub fn band_not_settled(l: &Value) -> Result<String, Malformed> {
+    let bands_of = |l: &Value| -> Result<Option<[bool; 3]>, Malformed> {
+        let Some(range) = unresolved_range(l)? else {
+            return Ok(None);
+        };
+        let Some((min, max)) = range_bounds(&range) else {
+            return Ok(None);
+        };
+        let cis = per_allele(l, "ci")?;
+        let counts = per_allele(l, "repeat_count")?;
+        let mut reach = [false; 3];
+        for (i, band) in bands(l)?.iter().enumerate() {
+            if band != "unresolved" {
+                continue;
+            }
+            let n = counts.get(i).and_then(|c| c.trim().parse::<i64>().ok());
+            match n.and_then(|n| holding_interval(n, &allele_interval(&cis, counts.len(), i))) {
+                Some((lo, hi)) => {
+                    reach[0] |= lo < min;
+                    reach[1] |= lo <= max && min <= hi;
+                    reach[2] |= hi > max;
+                }
+                None => reach = [true; 3],
+            }
+        }
+        Ok(reach.iter().any(|&b| b).then_some(reach))
+    };
+    Ok(match bands_of(l)? {
+        Some([false, true, true]) => {
+            "Whether it is in the range of reduced or of full penetrance is not settled.".to_owned()
+        }
+        Some([true, true, false]) => {
+            "Whether it is under the range of reduced penetrance or in it is not \
+             settled; no interval reaches the range of full penetrance."
+                .to_owned()
+        }
+        Some([true, true, true]) => {
+            "Whether it is under the range of reduced penetrance, in it, or in the \
+             range of full penetrance is not settled."
+                .to_owned()
+        }
+        _ => "Its penetrance band is not settled.".to_owned(),
+    })
 }
 
 /// A locus's range of reduced penetrance, when a sized allele falls in it
