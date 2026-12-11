@@ -73,6 +73,11 @@ contig_map() {
       # 25 (XY) and 26. Left as they are, no step reads their records.
       if (id ~ /^(chr)?(2[3-6]|XY)$/)
         error("records on " id ", a PLINK-style numeric code (23 = chrX, 24 = chrY, 25 or XY = the X PAR, 26 = chrM) that no step reads: rename 23 to chrX, 24 to chrY and 26 to chrM with bcftools annotate --rename-chrs, and merge 25/XY into chrX by hand after checking its positions are GRCh38 chrX positions")
+      # PLINK 1.9 --output-chr 0M writes chr1 to chr9 as 01 to 09 and chrX,
+      # chrY and chrM as 0X, 0Y and 0M (the X PAR stays XY, caught above).
+      # Chromosomes 10 to 22 still match, so these records would leave quietly.
+      if (id ~ /^0([1-9]|X|Y|M)$/)
+        error("records on " id ", a PLINK --output-chr 0M code (01 to 09 = chr1 to chr9, 0X = chrX, 0Y = chrY, 0M = chrM) that no step reads: export the file again with plink --output-chr chrM, or rename 01 to 09 to chr1 to chr9, 0X to chrX, 0Y to chrY and 0M to chrM with bcftools annotate --rename-chrs")
       key = register(id)
       if (key != id && !(id in declared))
         error("indexed alias " id " has no ##contig declaration")
