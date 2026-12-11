@@ -120,10 +120,15 @@ pub(crate) fn lead(summary: &Summary, found: &[Finding]) -> Vec<LeadPart> {
     }
     // A shallow genome: every negative above is weaker, whether or not a
     // finding goes to a doctor.
-    if let Some(depth) = low_depth(num(get(data(summary, "coverage"), "mean_depth"))) {
+    let coverage = data(summary, "coverage");
+    if let Some(depth) = low_depth(num(get(coverage, "mean_depth"))) {
+        let on_target = matches!(get(coverage, "on_target"), Some(Value::Bool(true)));
+        let callable = og_render::sections::coverage::callable_coverage(summary)
+            .unwrap_or_else(|_| "Callable coverage was not measured".to_owned());
         lead.push(LeadPart::new(
             format!(
-                "At a mean depth of {}×, under {}×, small-variant calls are less accurate and a negative result in any section is weaker. ",
+                "At a mean {}depth of {}×, under {}×, small-variant calls are less accurate, so a negative small-variant result is weaker. {callable}. ",
+                if on_target { "on-target " } else { "" },
                 fixed(depth, 1),
                 general(LOW_DEPTH_WARN, 6)
             ),
