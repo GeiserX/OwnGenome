@@ -37,7 +37,9 @@
 #     .owngenome-identity folder, or a missing path), and writes STATUS: the
 #     sample's identity status for the report (verified, single_source,
 #     not_checked or inconclusive_override) and its note, the status in
-#     words, with no label or genotype.
+#     words, with no label or genotype; and a `shared yes` row when an input
+#     carries a label another sample holds and was not settled against it,
+#     so a one-input row paired that way is told apart from a lone source.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
 # runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
@@ -138,7 +140,7 @@ identity_check() {
 }
 
 identity_row() {
-  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note=""
+  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note="" shared=""
   shift 6
   mkdir -p "${genome}/.owngenome-identity" "$work"
   chmod 700 "${genome}/.owngenome-identity" "$work"
@@ -156,7 +158,12 @@ identity_row() {
     printf '%s\n' "$out" | awk -F'\t' '$1 != "status" && $1 != "note"' >&2
     status=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "status" { print $2 }')
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
+    if printf '%s\n' "$out" | grep -qx $'verdict\tshared-label'; then shared=yes; fi
   done
   printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\nnote\t%s\n' "$sample" "${status:-not_checked}" "$#" \
     "${note:-NOT CHECKED: no input was bound}" > "$status_file"
+  # A label another sample holds, not settled against it: the row is paired
+  # with that sample even with one input, so a not_checked status is warned
+  # apart from a lone source's.
+  if [ -n "$shared" ]; then printf 'shared\t%s\n' "$shared" >> "$status_file"; fi
 }

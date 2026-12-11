@@ -20,6 +20,8 @@
 #     again without it for the sites both inputs genotyped, and only
 #     without it for BAM against gVCF; an exome VCF (IDENTITY_ASSAY=exome)
 #     is not compared, so it is refused unless overridden;
+#   - without a sites file, a one-input row under another sample's label
+#     is not_checked with a shared row; a lone source has none;
 #   - two people with one vendor label are both accepted, and the same
 #     person under another row's vendor label is refused; two chips share
 #     a placeholder with no comparison;
@@ -298,7 +300,7 @@ fi
 # --- no sites file: labels only, nothing refused that never ran ------------------
 vcf "${WORK}/n1.vcf" N P5
 SITES="" row N "N" -- "vcf=${WORK}/n1.vcf"; note
-first_rc=$RC first_status=$(status_of) first_note=$(note_of)
+first_rc=$RC first_status=$(status_of) first_note=$(note_of) first_file=$(cat "${TASK}/status.tsv")
 vcf "${WORK}/n2.vcf" N P5
 SITES="" row N "N" -- "gvcf=${WORK}/n2.vcf"; note
 if [ "$first_rc" -eq 0 ] && [ "$first_status" = not_checked ] && [ "$first_note" = "$(words not_checked)" ] &&
@@ -316,6 +318,18 @@ if [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ ! -s "$RELATE_LOG" ]
   pass "without a sites file nothing runs, so even another person's file is not refused, only not checked"
 else
   fail "no sites file, another person: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+# One input under a label samples of earlier runs hold (V1 and V2, outside
+# this roster): the pairing is not checked, and the status file says the row
+# is paired, so the run warns for it; the lone source N above is not.
+vcf "${WORK}/v5.vcf" sample1 PV3
+SITES="" row V5 "V5" -- "vcf=${WORK}/v5.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && grep -qx $'inputs\t1' "${TASK}/status.tsv" &&
+   grep -qx $'shared\tyes' "${TASK}/status.tsv" && ! grep -q '^shared' <<<"$first_file" &&
+   grep -q "WARNING: sample 'V5': .* was not checked against sample 'V1', which carries the same label" <<<"$OUT"; then
+  pass "without a sites file a one-input row under another sample's label is not_checked and marked shared"
+else
+  fail "no sites file, shared label: rc=${RC}: $(cat "${TASK}/status.tsv" 2>&1) ${OUT}"
 fi
 vcf "${WORK}/n4.vcf" M P5
 SITES="" row N "$(printf 'N\nM')" -- "vcf=${WORK}/n4.vcf"; note

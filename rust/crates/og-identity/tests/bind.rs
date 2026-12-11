@@ -1430,3 +1430,175 @@ fn a_label_shared_without_sites_is_settled_once_the_run_shows_two_people() {
     let p = bind::plan(&req(&g, "B", Role::Vcf, &f2, &h)).unwrap();
     assert_eq!(p.verdict, Verdict::Shared(vec!["A".into()]));
 }
+
+/// A and B share the vendor label "sample1" and were settled as two
+/// people; B's one input, `b.vcf`, is its anchor.
+fn settled_pair(tag: &str) -> (Genome, PathBuf, String) {
+    let g = Genome::new(tag);
+    anchor(&g, "A", "sample1");
+    let h = vcf_header("sample1");
+    let f = g.input("b.vcf", &format!("{h} B's kit"));
+    bind_now(
+        &req(&g, "B", Role::Vcf, &f, &h),
+        &ev(
+            Some(g.sketch("b.somalier")),
+            &[("A", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    // Run again on the same file: settled, so nothing to compare.
+    let p = bind::plan(&req(&g, "B", Role::Vcf, &f, &h)).unwrap();
+    assert!(p.already && p.compare.is_empty(), "{p:?}");
+    assert_eq!(p.verdict, Verdict::KnownAlias);
+    (g, f, h)
+}
+
+/// A's anchor is replaced by another file under the same label.
+fn replace_anchor(g: &Genome, sample: &str) {
+    let mut a = Binding::load(&g.dir, sample).unwrap();
+    let i = a.anchor.unwrap();
+    a.inputs[i].content_sha256 = "e".repeat(64);
+    a.save(&g.dir).unwrap();
+}
+
+#[test]
+fn a_bound_input_is_compared_again_once_the_holders_anchor_changes() {
+    // The same person as A's new anchor: B's bound file is refused, not
+    // reused unchecked.
+    let (g, f, h) = settled_pair("reuse-anchor-one");
+    replace_anchor(&g, "A");
+    let r = req(&g, "B", Role::Vcf, &f, &h);
+    let p = bind::plan(&r).unwrap();
+    assert_eq!(p.verdict, Verdict::Shared(vec!["A".into()]), "{p:?}");
+    assert!(!p.already && p.again.is_some(), "{p:?}");
+    assert!(
+        p.compare
+            .iter()
+            .any(|c| !c.own && c.with == "A" && c.runs()),
+        "{p:?}"
+    );
+    let e = bind_now(
+        &r,
+        &ev(Some(g.sketch("b.somalier")), &[("A", "same.pairs.tsv")]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "A"),
+        "{e}"
+    );
+    // Two people: settled against A's new anchor, then reused.
+    let (g, f, h) = settled_pair("reuse-anchor-two");
+    replace_anchor(&g, "A");
+    let r = req(&g, "B", Role::Vcf, &f, &h);
+    let o = bind_now(
+        &r,
+        &ev(
+            Some(g.sketch("b.somalier")),
+            &[("A", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    assert!(
+        o.notices
+            .iter()
+            .any(|n| n.contains("is bound again: another sample holds its label")),
+        "{:?}",
+        o.notices
+    );
+    let b = Binding::load(&g.dir, "B").unwrap();
+    let s = &b.aliases[0].settled;
+    assert_eq!(
+        (s.len(), s[0].theirs.as_str()),
+        (1, "e".repeat(64).as_str())
+    );
+    assert_eq!((b.inputs.len(), b.anchor), (1, Some(0)));
+    let p = bind::plan(&r).unwrap();
+    assert!(p.already && p.compare.is_empty(), "{p:?}");
+}
+
+#[test]
+fn a_bound_input_is_compared_with_a_holder_that_came_since() {
+    // C takes the label under the override, on a pairing with B that could
+    // not be settled: C is the same person as B.
+    let (g, f, h) = settled_pair("reuse-new-holder-one");
+    let fc = g.input("c.vcf", &format!("{h} C's kit"));
+    bind_now(
+        &allow(req(&g, "C", Role::Vcf, &fc, &h), true),
+        &ev(
+            Some(g.sketch("c.somalier")),
+            &[("A", "unrelated.pairs.tsv"), ("B", "thin.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    let r = req(&g, "B", Role::Vcf, &f, &h);
+    let p = bind::plan(&r).unwrap();
+    // A stays settled; C is compared.
+    assert_eq!(p.verdict, Verdict::Shared(vec!["C".into()]), "{p:?}");
+    assert!(!p.already, "{p:?}");
+    assert!(
+        p.compare.iter().all(|c| c.with == "C") && p.compare.iter().any(|c| c.runs()),
+        "{p:?}"
+    );
+    let e = bind_now(
+        &r,
+        &ev(Some(g.sketch("b.somalier")), &[("C", "same.pairs.tsv")]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "C"),
+        "{e}"
+    );
+    // C is another person: B settles with C as well, and is reused after.
+    let (g, f, h) = settled_pair("reuse-new-holder-two");
+    let fc = g.input("c.vcf", &format!("{h} C's kit"));
+    bind_now(
+        &req(&g, "C", Role::Vcf, &fc, &h),
+        &ev(
+            Some(g.sketch("c.somalier")),
+            &[("A", "unrelated.pairs.tsv"), ("B", "parent.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    let r = req(&g, "B", Role::Vcf, &f, &h);
+    bind_now(
+        &r,
+        &ev(Some(g.sketch("b.somalier")), &[("C", "parent.pairs.tsv")]),
+    )
+    .unwrap();
+    let b = Binding::load(&g.dir, "B").unwrap();
+    let with: Vec<&str> = b.aliases[0]
+        .settled
+        .iter()
+        .map(|s| s.with.as_str())
+        .collect();
+    assert_eq!(with, ["A", "C"]);
+    let p = bind::plan(&r).unwrap();
+    assert!(p.already && p.compare.is_empty(), "{p:?}");
+    assert_eq!(p.verdict, Verdict::KnownAlias);
+}
+
+#[test]
+fn without_sites_a_bound_input_shows_a_holder_that_came_since_as_not_checked() {
+    // B was verified against A; C takes the label in a run with no sites
+    // file. B's next run has none either: B is not checked against C.
+    let (g, f, h) = settled_pair("reuse-new-holder-no-sites");
+    assert_eq!(
+        Status::of(&Binding::load(&g.dir, "B").unwrap()),
+        Status::SingleSource
+    );
+    let fc = g.input("c.vcf", &format!("{h} C's kit"));
+    bind_now(&ns(req(&g, "C", Role::Vcf, &fc, &h)), &no_sites()).unwrap();
+    let r = ns(req(&g, "B", Role::Vcf, &f, &h));
+    let o = bind_now(&r, &no_sites()).unwrap();
+    assert_eq!(o.status, Status::NotChecked);
+    assert!(
+        o.notices
+            .iter()
+            .any(|n| n.contains("was not checked against sample 'C'")),
+        "{:?}",
+        o.notices
+    );
+    // Nothing more can run without sites: the next such run reuses it.
+    let p = bind::plan(&r).unwrap();
+    assert!(p.already && p.compare.is_empty(), "{p:?}");
+}
