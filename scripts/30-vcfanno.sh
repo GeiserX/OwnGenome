@@ -127,12 +127,22 @@ if [ "$VEP_SRC" = "$VEP_VCF_PLAIN" ]; then
 fi
 # The run reads the compressed copy, through its index, so both are made
 # before the check takes the key (which covers the index beside each input).
+# The index is keyed on the VCF by content: it is made again when the VCF
+# changed, whatever the times say. Its check from before receipts (an index
+# there and not older than the VCF) adopts an index made earlier once.
 VEP_VCF="$VEP_VCF_GZ"
-if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
+old_vep_indexed() { [ -f "${VEP_VCF}.tbi" ] && [ ! "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; }
+cache_step 30
+cache_image "$BCFTOOLS_IMAGE"
+cache_in vep "$VEP_VCF"
+cache_out vep_index "${VEP_VCF}.tbi"
+if ! cache_current old_vep_indexed; then
   echo "Indexing VEP VCF..."
+  rm -f "${VEP_VCF}.tbi"
   run_in --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
     bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+  cache_seal
 fi
 vcfanno_run "$VEP_VCF"
 if cache_current old_vcfanno_done; then

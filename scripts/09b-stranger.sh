@@ -124,11 +124,6 @@ case "${STRANGER_REPEATS:-}" in
   "") if [ -s "$EH_CAT" ] && grep -q '"NormalMax"' "$EH_CAT"; then REPEATS=$EH_CAT; fi ;;
   *) REPEATS=$STRANGER_REPEATS ;;
 esac
-# The motif count reads its motifs and loci from that catalog when it names them.
-CAT_ARGS=()
-if [ -n "$REPEATS" ] && [ -f "$REPEATS" ] && grep -q '"PathogenicMotifs"' "$REPEATS"; then
-  CAT_ARGS=(--catalog "$(cpath "$REPEATS")")
-fi
 if cache_hit; then
   echo "Stranger output already exists: ${OUT_VCF}"
   cache_kept
@@ -144,15 +139,26 @@ else
   MOTIF_ARGS=(--skip "no BAM (${ALIGN_DIR}/${SAMPLE}_sorted.bam with its .bai)")
   MOTIF_BAM=""
 fi
-# motif_run OUT: declare a motif count into OUT.
+# motif_run OUT: declare a motif count into OUT and take its key, before
+# Stranger's VCF or the catalog is read for it. It names the catalog the
+# Stranger run named, used or not, so the two agree on the VCF's lineage.
 motif_run() {
   cache_step 09b
   cache_image "$PYPGX_IMAGE"
   cache_og
   cache_in stranger_vcf "$OUT_VCF"
   cache_in_opt alignment "$MOTIF_BAM"
-  catalog_input "$([ "${#CAT_ARGS[@]}" -eq 0 ] || echo "$REPEATS")"
+  catalog_input "$CAT_PATH"
   cache_out table "$1"
+  cache_start
+}
+# motif_catalog: CAT_ARGS, the catalog og str motif reads its motifs and loci
+# from: Stranger's, when it names them.
+motif_catalog() {
+  CAT_ARGS=()
+  if [ -n "$REPEATS" ] && [ -f "$REPEATS" ] && grep -q '"PathogenicMotifs"' "$REPEATS"; then
+    CAT_ARGS=(--catalog "$(cpath "$REPEATS")")
+  fi
 }
 
 # RFC1: Stranger's catalog sizes the degenerate AARRG unit and flags a low
@@ -162,10 +168,13 @@ motif_run() {
 # included) and writes a benign, pathogenic or uncertain verdict. It runs
 # again whenever Stranger's VCF changed, so its table is never another VCF's.
 # og reads the BAM itself and writes a relative path from OUTPUT_DIR.
+motif_run "$MOTIF_TSV"
 RFC1_FLAG=$(awk -F'\t' '!/^#/ && $8 ~ /(^|;)REPID=RFC1(;|$)/ && $8 ~ /(^|;)STR_STATUS=[^;]*(pre|full)_mutation/ {print "yes"; exit}' "$OUT_VCF")
+motif_catalog
 if [ -z "$RFC1_FLAG" ]; then
+  cache_unchanged
   rm -f "$MOTIF_TSV" "${MOTIF_TSV}.ogkey"
-elif motif_run "$MOTIF_TSV" && cache_hit; then
+elif cache_hit; then
   echo "RFC1 motif count already exists: ${MOTIF_TSV}"
   cache_kept
   echo "Delete to re-run: rm ${MOTIF_TSV}"
@@ -183,9 +192,12 @@ fi
 # row per locus Stranger flags, with the catalog's motifs. Only with a
 # catalog that names motifs, and kept, as RFC1's is, while its inputs are the
 # same; a run that writes no table leaves none and runs again next time.
+motif_run "$OTHER_TSV"
+motif_catalog
 if [ "${#CAT_ARGS[@]}" -eq 0 ]; then
+  cache_unchanged
   rm -f "$OTHER_TSV" "${OTHER_TSV}.ogkey"
-elif motif_run "$OTHER_TSV" && ! cache_hit; then
+elif ! cache_hit; then
   rm -f "${OTHER_TSV}.part"
   run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
     /pgp-bin/og str motif --vcf "$(cpath "$OUT_VCF")" "${CAT_ARGS[@]}" --flagged \
@@ -195,6 +207,7 @@ elif motif_run "$OTHER_TSV" && ! cache_hit; then
     cache_seal
     echo "Motif count of the other flagged motif loci: ${OTHER_TSV}"
   else
+    cache_unchanged
     rm -f "$OTHER_TSV" "${OTHER_TSV}.ogkey"
   fi
 fi

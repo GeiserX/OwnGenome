@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Step 30 with no annotation tracks copies the VEP output as it is, and seals
 # the copy with the run it declared before copying. A second run reuses it;
-# a VEP output replaced at the same path, size and time copies again. A plain
+# a VEP output replaced at the same path, size and time copies again, with
+# an index made from it though the old index is newer. A plain
 # _vep.vcf beside the compressed one is the input whatever its time: step 13
 # removes it when it writes the compressed one, so one on disk came after.
 # Replaced beside an older or a same-time compressed copy, it is compressed
@@ -55,6 +56,8 @@ touch -r "${CASE_WORK}/vep-time" "$VEP"
 run_expect 0 copy-replaced "${SCRIPTS}/30-vcfanno.sh" sample1
 output_has copy-replaced 'Copying VEP output as-is'
 cmp -s "$VEP" "$OUT" || fail "step 30 kept the copy of the VEP output that was replaced"
+# Its index is older than the old one's, and is made again all the same.
+[ "$(cat "${OUT}.tbi")" = 'index of vep B' ] || fail "step 30 copied the index of the VEP output that was replaced: $(cat "${OUT}.tbi")"
 
 # A plain VEP output beside the compressed one, at the same time, then at an
 # older time than it: each is the input.

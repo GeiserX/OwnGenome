@@ -11,7 +11,9 @@
 # - another capture BED runs mosdepth (16b) again;
 # - an exon table changed right after 16b chose its outputs from it stops
 #   the step with exit 2 and no exon table: the key comes before that read;
-# - a new Stranger catalog at the same path, size and time grades again (09b).
+# - a new Stranger catalog at the same path, size and time grades again (09b);
+# - with a catalog that names no motifs and RFC1 flagged, 09b counts RFC1's
+#   motif, and keeps the count on the next run.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -48,6 +50,14 @@ case " ${*:2} " in
     exit 0 ;;
   *" stranger --repeats-file "*)
     cat "$(host_path "${*: -1}")"
+    exit 0 ;;
+  *" /pgp-bin/og str motif "*)
+    # --out is relative to the container's -w, which only this call's log
+    # line (the last one) shows.
+    wd=$(tail -n 1 "$FAKE_DOCKER_LOG" | sed -n 's/.* -w \([^ ]*\) .*/\1/p')
+    prev=""
+    for a in "${@:2}"; do [ "$prev" = --out ] && out=$(host_path "${wd}/${a}"); prev=$a; done
+    printf 'locus\tverdict\nRFC1\tbenign\n' > "$out"
     exit 0 ;;
 esac
 "${CASE_WORK}/hook-outputs" "$@"
@@ -205,3 +215,18 @@ same_time "$CAT" sh -c 'printf "[{\"LocusId\": \"B\"}]\n" > "$1"' _ "$CAT"
 STRANGER_REPEATS=$CAT run_expect 0 stranger-new-catalog "${SCRIPTS}/09b-stranger.sh" sample1
 output_lacks stranger-new-catalog 'Stranger output already exists'
 [ "$(count ' stranger --repeats-file ')" -eq 1 ] || fail "9b reused a grading made with a catalog replaced under the same size and time"
+
+# A catalog that names no motifs (no PathogenicMotifs) and RFC1 flagged: the
+# motif count is keyed on the catalog Stranger graded with.
+printf '[{"LocusId": "RFC1", "NormalMax": 11}]\n' > "$CAT"
+printf 'chr4\t39348425\tRFC1\tA\t<STR400>\t.\tPASS\tEND=39348479;VARID=RFC1;REPID=RFC1;STR_STATUS=full_mutation\tGT\t1/1\n' >> "${EH_DIR}/sample1_eh.vcf"
+: > "$FAKE_DOCKER_LOG"
+STRANGER_REPEATS=$CAT run_expect 0 stranger-rfc1 "${SCRIPTS}/09b-stranger.sh" sample1
+output_has stranger-rfc1 'RFC1 motif: '
+[ "$(count ' /pgp-bin/og str motif ')" -eq 1 ] || fail "9b did not count RFC1's motif"
+[ -s "${EH_DIR}/sample1_rfc1_motif.tsv" ] || fail "9b wrote no RFC1 motif table"
+: > "$FAKE_DOCKER_LOG"
+STRANGER_REPEATS=$CAT run_expect 0 stranger-rfc1-again "${SCRIPTS}/09b-stranger.sh" sample1
+output_has stranger-rfc1-again 'RFC1 motif count already exists'
+[ "$(count ' /pgp-bin/og str motif ')" -eq 0 ] || fail "9b counted RFC1's motif again with the same inputs"
+echo "a catalog without motifs and RFC1 flagged: PASS"
