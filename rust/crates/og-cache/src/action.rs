@@ -271,12 +271,10 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
 type Found = (PathBuf, String, Option<Receipt>);
 
 /// The files a tool may open beside the data file `p`, or instead of a
-/// sibling: its `.fai`, `.gzi`, `.tbi`, `.csi`, `.bai` or `.crai`, a
-/// FASTA's `.dict` and a BAM's or CRAM's index named without the data's
-/// extension; each that is there, with its label in the key (`.fai`,
-/// `~.dict`). A key holds them all, so a repaired `.fai` or a `.csi` that
-/// appears beside a keyed `.tbi` is a change (docs/design/cache-keys.md,
-/// "Operating assumptions", rule 1).
+/// sibling: each [`sidecar_names`] entry that is there, with its label in
+/// the key (`.fai`, `~.csi`). A key holds them all, so a repaired `.fai` or
+/// a `.csi` that appears beside a keyed `.tbi` is a change
+/// (docs/design/cache-keys.md, "Operating assumptions", rule 1).
 pub fn sidecars(p: &Path) -> Vec<(String, PathBuf)> {
     sidecar_names(p)
         .into_iter()
@@ -284,30 +282,36 @@ pub fn sidecars(p: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Every name [`sidecars`] looks for beside `p`, there or not.
+/// Every name [`sidecars`] looks for beside `p`, there or not, in the
+/// tools' own lookup order. htslib (`hts_idx_check_local`) tries
+/// `<name>.csi`, then `<stem>.csi` (the name without its last extension),
+/// then the format's index the same two ways (`.bai`, `.tbi` or `.crai`);
+/// the format comes from the bytes, so every one is a candidate. faidx
+/// opens `<name>.fai` and `<name>.gzi`. htsjdk finds a FASTA's dictionary
+/// as `<stem>.dict` (`.fa.gz` counts as one extension), then `<name>.dict`.
+/// A label starting with `~` names the stem form.
 fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
         return Vec::new();
     };
+    let stem = name.rfind('.').filter(|&i| i > 0).map(|i| &name[..i]);
     let mut out = Vec::new();
-    for ext in [".fai", ".gzi", ".tbi", ".csi", ".bai", ".crai"] {
+    for ext in [".csi", ".bai", ".tbi", ".crai"] {
+        out.push((ext.to_owned(), p.with_file_name(format!("{name}{ext}"))));
+        if let Some(stem) = stem {
+            out.push((format!("~{ext}"), p.with_file_name(format!("{stem}{ext}"))));
+        }
+    }
+    for ext in [".fai", ".gzi"] {
         out.push((ext.to_owned(), p.with_file_name(format!("{name}{ext}"))));
     }
-    for (data, side) in [
-        (".fa.gz", ".dict"),
-        (".fasta.gz", ".dict"),
-        (".fna.gz", ".dict"),
-        (".fa", ".dict"),
-        (".fasta", ".dict"),
-        (".fna", ".dict"),
-        (".bam", ".bai"),
-        (".cram", ".crai"),
-    ] {
+    for data in [".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna"] {
         if let Some(stem) = name.strip_suffix(data) {
             out.push((
-                format!("~{side}"),
-                p.with_file_name(format!("{stem}{side}")),
+                "~.dict".to_owned(),
+                p.with_file_name(format!("{stem}.dict")),
             ));
+            out.push((".dict".to_owned(), p.with_file_name(format!("{name}.dict"))));
             break;
         }
     }
@@ -886,7 +890,12 @@ impl Action {
                     add(qualify(k), v.clone(), origin(false))?;
                 }
             }
-            for (label, side) in sidecars(path) {
+            // An index the run writes itself (`bcftools index` of its
+            // input) is its output, not its input.
+            for (label, side) in sidecars(path)
+                .into_iter()
+                .filter(|(_, s)| !self.outputs.iter().any(|(_, o)| o == s))
+            {
                 let d = digest(&side, memo).map_err(|e| {
                     Refused(format!(
                         "ERROR: cannot read {} (beside {}): {e}",

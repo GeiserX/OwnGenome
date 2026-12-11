@@ -14,7 +14,12 @@
 //! of `scripts/lib` that makes such a read before it takes a key. Each
 //! function of the step is read in order: a read counts when a key is taken
 //! after it in the same function and no key taken earlier, in the read's
-//! branch or one that holds it, covers it.
+//! branch or one that holds it, covers it. A key covers a command's read only
+//! when the command names an input its own run declares, or an output of the
+//! run before the run is sealed: Stranger's output, read after Stranger's
+//! seal to choose what the next run does, is a read before that run's key.
+//! A run starts at `cache_step` (or a call of a function of the step that
+//! runs it) and declares what follows, up to the next run.
 
 use super::{Lang, VAR_REF, functions, lexical};
 use regex::Regex;
@@ -100,6 +105,9 @@ static PURE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static POSITIONAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\$\{?([1-9@*])"#).expect("valid"));
+/// A positional parameter with what expands it (`$1`, `${1}`, `${1:-}`).
+static POSITIONAL_ARG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\$(?:\{([1-9])(?:[:%#/][^}]*)?\}|([1-9]))"#).expect("valid"));
 static FN_HEAD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:function\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(\)\s*[{(]?").expect("valid")
 });
@@ -473,6 +481,13 @@ enum First {
     Clear,
 }
 
+/// The variables a run declares: its inputs, and its outputs.
+#[derive(Clone, Default)]
+struct Run {
+    inputs: BTreeSet<String>,
+    outputs: BTreeSet<String>,
+}
+
 struct Scope<'a> {
     lib: &'a Lib,
     local: &'a BTreeMap<String, Body>,
@@ -484,6 +499,104 @@ struct Scope<'a> {
 impl Scope<'_> {
     fn body(&self, f: &str) -> Option<&Body> {
         self.local.get(f).or_else(|| self.lib.fns.get(f))
+    }
+
+    /// Whether a command starts a run: `cache_step`, or a call of a
+    /// function of the step that runs it.
+    fn starts_run(&self, cmd: &str, seen: &mut BTreeSet<String>) -> bool {
+        let Some((name, _)) = name_args(cmd) else {
+            return false;
+        };
+        if name == "cache_step" {
+            return true;
+        }
+        let Some(body) = self.local.get(&name) else {
+            return false;
+        };
+        if !seen.insert(name) {
+            return false;
+        }
+        body.iter()
+            .any(|l| commands(l).iter().any(|c| self.starts_run(c, seen)))
+    }
+
+    /// The run a line starts, as the variables its declarations name: the
+    /// declarations of `lines` from `at` up to the next run, with those of
+    /// the function the line calls to start it (from its `cache_step`, the
+    /// call's arguments for its positional parameters).
+    fn run_started(&self, lines: &[String], at: usize) -> Option<Run> {
+        commands(&lines[at])
+            .iter()
+            .any(|c| self.starts_run(c, &mut BTreeSet::new()))
+            .then(|| self.declared_in(&lines[at..], &[], &mut BTreeSet::new()))
+    }
+
+    /// The variables the declarations of `lines` name, up to the next run
+    /// (the first line is the run's own), through the functions they call;
+    /// `args` stand for `$1`…`$9`.
+    fn declared_in(&self, lines: &[String], args: &[String], seen: &mut BTreeSet<String>) -> Run {
+        let mut out = Run::default();
+        for (n, line) in lines.iter().enumerate() {
+            if n > 0
+                && commands(line)
+                    .iter()
+                    .any(|c| self.starts_run(c, &mut BTreeSet::new()))
+            {
+                break;
+            }
+            for c in commands(line) {
+                let Some((name, a)) = name_args(&c) else {
+                    continue;
+                };
+                let a: Vec<String> = a.iter().map(|x| positional(x, args)).collect();
+                if DECLARE.contains(&name.as_str()) {
+                    out.inputs.extend(a.iter().skip(1).flat_map(|x| vars(x)));
+                } else if name == "cache_out" {
+                    out.outputs.extend(a.iter().skip(1).flat_map(|x| vars(x)));
+                } else if let Some(body) = self.local.get(&name)
+                    && seen.insert(name.clone())
+                {
+                    // The function that starts the run: from its cache_step.
+                    let from = body
+                        .iter()
+                        .position(|l| {
+                            commands(l)
+                                .iter()
+                                .any(|c| self.starts_run(c, &mut BTreeSet::new()))
+                        })
+                        .filter(|_| n == 0)
+                        .unwrap_or(0);
+                    let r = self.declared_in(&body[from..], &a, seen);
+                    out.inputs.extend(r.inputs);
+                    out.outputs.extend(r.outputs);
+                    seen.remove(&name);
+                }
+            }
+        }
+        let keep =
+            |v: &String| !shared(v) && (v.len() != 1 || !v.chars().all(|c| c.is_ascii_digit()));
+        out.inputs.retain(keep);
+        out.outputs.retain(keep);
+        out
+    }
+
+    /// Whether a command seals a run: `cache_seal`, `cache_seal_kept`, or a
+    /// call of a function of the step that does.
+    fn seals(&self, cmd: &str, seen: &mut BTreeSet<String>) -> bool {
+        let Some((name, _)) = name_args(cmd) else {
+            return false;
+        };
+        if matches!(name.as_str(), "cache_seal" | "cache_seal_kept") {
+            return true;
+        }
+        let Some(body) = self.local.get(&name) else {
+            return false;
+        };
+        if !seen.insert(name) {
+            return false;
+        }
+        body.iter()
+            .any(|l| commands(l).iter().any(|c| self.seals(c, seen)))
     }
 
     /// What one command does, given the variables that hold a declared
@@ -604,6 +717,24 @@ fn same_path(value: &str) -> bool {
 /// path made from it alone is not a declared input.
 fn shared(v: &str) -> bool {
     matches!(v, "GENOME_DIR" | "SAMPLE" | "PGP_ROOT")
+}
+
+/// `arg` with each `$1`…`$9` (or `${1}`) replaced by that argument of the
+/// call.
+fn positional(arg: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        return arg.to_owned();
+    }
+    POSITIONAL_ARG
+        .replace_all(arg, |m: &regex::Captures| {
+            m.get(1)
+                .or_else(|| m.get(2))
+                .and_then(|d| d.as_str().parse::<usize>().ok())
+                .and_then(|n| args.get(n - 1))
+                .map(|a| a.trim_matches('"').to_owned())
+                .unwrap_or_default()
+        })
+        .into_owned()
 }
 
 /// An assignment whose value names a variable of `set` adds its name to
@@ -731,38 +862,89 @@ pub fn reads_before_key(lines: &[&str], lib: &Lib) -> Vec<(String, usize)> {
     let mut out = Vec::new();
     let names: BTreeSet<String> = logical.iter().map(|(f, _, _)| f.clone()).collect();
     for f in names {
-        // Each line of f: a read, a key, or neither.
-        let mut events: Vec<(usize, First)> = Vec::new();
+        // Each line of f: a read, a key, or neither. A key carries the
+        // inputs of its run (None: a run this function does not start); a
+        // read by the command itself, the declared inputs it names (None:
+        // a read inside a function it calls).
+        let mut events: Vec<(usize, First, Option<Run>)> = Vec::new();
+        let mut named_by: BTreeMap<usize, Option<BTreeSet<String>>> = BTreeMap::new();
+        let mut sealed: Vec<usize> = Vec::new();
         let mut set = declared.clone();
-        for (g, i, t) in &logical {
-            if *g != f {
-                continue;
-            }
+        let lines: Vec<String> = logical
+            .iter()
+            .filter(|(g, _, _)| *g == f)
+            .map(|(_, _, t)| t.clone())
+            .collect();
+        let mut run: Option<Run> = None;
+        for (n, (i, t)) in logical
+            .iter()
+            .filter(|(g, _, _)| *g == f)
+            .map(|(_, i, t)| (*i, t))
+            .enumerate()
+        {
             extend_forward(&mut set, t);
-            let mut e = First::Clear;
+            if let Some(mut r) = scope.run_started(&lines, n) {
+                for set in [&mut r.inputs, &mut r.outputs] {
+                    loop {
+                        let mut grew = false;
+                        for a in &all {
+                            grew |= extend_backward(set, a);
+                            grew |= extend_forward(set, a);
+                        }
+                        if !grew {
+                            break;
+                        }
+                    }
+                }
+                run = Some(r);
+            }
+            if commands(t)
+                .iter()
+                .any(|c| scope.seals(c, &mut BTreeSet::new()))
+            {
+                sealed.push(i);
+            }
+            let mut e = (First::Clear, None);
             for c in commands(t) {
                 match scope.command(&c, &set) {
                     First::Clear => {}
-                    x => {
-                        e = x;
+                    First::Key => {
+                        e = (First::Key, run.clone());
+                        break;
+                    }
+                    First::Read => {
+                        let direct = name_args(&c).is_none_or(|(n, _)| scope.body(&n).is_none());
+                        let named = vars(&c).into_iter().filter(|v| set.contains(v)).collect();
+                        named_by.insert(i, direct.then_some(named));
+                        e = (First::Read, None);
                         break;
                     }
                 }
             }
-            if e != First::Clear {
-                events.push((*i, e));
+            if e.0 != First::Clear {
+                events.push((i, e.0, e.1));
             }
         }
-        for (n, &(i, e)) in events.iter().enumerate() {
-            if e != First::Read {
+        for (n, (i, e, _)) in events.iter().enumerate() {
+            if *e != First::Read {
                 continue;
             }
-            let covered = events[..n]
-                .iter()
-                .any(|&(k, x)| x == First::Key && blocks[i].starts_with(&blocks[k]));
-            let key_after = events[n + 1..].iter().any(|&(_, x)| x == First::Key);
+            let named = named_by.get(i).cloned().flatten();
+            let covered = events[..n].iter().any(|(k, x, run)| {
+                *x == First::Key
+                    && blocks[*i].starts_with(&blocks[*k])
+                    && match (run, &named) {
+                        (Some(run), Some(named)) => {
+                            named.iter().any(|v| run.inputs.contains(v))
+                                || (named.iter().any(|v| run.outputs.contains(v))
+                                    && !sealed.iter().any(|s| s > k && s < i))
+                        }
+                        _ => true,
+                    }
+            });
+            let key_after = events[n + 1..].iter().any(|(_, x, _)| *x == First::Key);
             if !covered && key_after {
-                out.push((f.clone(), i));
+                out.push((f.clone(), *i));
             }
         }
     }

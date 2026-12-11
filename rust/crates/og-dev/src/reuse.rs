@@ -81,13 +81,7 @@ static BASH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("nt", re(r"\s-nt\s")),
         ("ot", re(r"\s-ot\s")),
         ("newer", re(r"\s-newer\s")),
-        (
-            "mtime-read",
-            // A time anywhere in the format: `stat -c '%s %Y'`, `stat -f '%z %m'`.
-            re(
-                r#"\bstat\s+(?:-L\s+)?(?:-c|--format=?|-f)\s*(?:'[^']*%[YZmc]|"[^"]*%[YZmc]|%[YZmc])|\bdate\s+-r\b"#,
-            ),
-        ),
+        ("mtime-read", re(MTIME_READ)),
         ("run-file", re(r"\bRUN_FILE\b")),
         ("run-key", re(r"\bRUN_KEY\b")),
         ("input-stamp", re(r"\binput_stamp\b")),
@@ -102,10 +96,17 @@ static BASH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     ]
 });
 
+/// A time read from a file's metadata (`stat -c '%s %Y'`, `stat -f '%z %m'`,
+/// `date -r`), in a step or in a Nextflow task's script.
+const MTIME_READ: &str = r#"\bstat\s+(?:-L\s+)?(?:-c|--format=?|-f)\s*(?:'[^']*%[YZmc]|"[^"]*%[YZmc]|%[YZmc])|\bdate\s+-r\b"#;
+
 static NF: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     vec![
         ("readlink-f", re(r"\breadlink\s+-f\b")),
         ("nt", re(r"\s-nt\s")),
+        ("ot", re(r"\s-ot\s")),
+        ("newer", re(r"\s-newer\s")),
+        ("mtime-read", re(MTIME_READ)),
         ("exists", re(r"\.exists\(\)")),
         ("store-dir", re(r"\bstoreDir\b")),
         ("cache-directive", re(r#"^\s*cache\s+['"]"#)),
