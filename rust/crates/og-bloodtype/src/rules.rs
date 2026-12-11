@@ -1165,6 +1165,13 @@ fn min_flank(row: &Locus) -> String {
     }
 }
 
+/// RhD's note when both RHD*08N.01 markers read 0/1 on one RHD copy by
+/// read depth: the marker calls and the depth estimate disagree.
+pub const RHD_MARKERS_DEPTH_DISAGREE: &str = "RHD pseudogene (RHD*08N.01) markers read 0/1 while read depth gives one RHD copy: the marker calls and the depth estimate disagree (an extra RHD copy, or reads assigned ambiguously between RHD and RHCE, could each give this), so whether the copy is RHD or RHD*08N.01 is not determined";
+/// The same disagreement, short, for a place that shows RhD without its note.
+pub const RHD_MARKERS_DEPTH_DISAGREE_SHORT: &str =
+    "RHD*08N.01 marker calls and read depth disagree";
+
 fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Error> {
     let (copies, exons) = match rhd {
         RhdDepth::NoBam => {
@@ -1223,10 +1230,7 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
             // the depth estimate disagree. Neither shows which is right, nor
             // that another, intact RHD copy is there.
             pseudogene_unknown = true;
-            extra.push(
-                "RHD pseudogene (RHD*08N.01) markers read 0/1 while read depth gives one RHD copy: the marker calls and the depth estimate disagree (an extra RHD copy, or reads assigned ambiguously between RHD and RHCE, could each give this), so whether the copy is RHD or RHD*08N.01 is not determined"
-                    .to_owned(),
-            );
+            extra.push(RHD_MARKERS_DEPTH_DISAGREE.to_owned());
         }
     } else {
         pseudogene_unknown = true;

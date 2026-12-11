@@ -1489,3 +1489,37 @@ fn ok_reads_in_words_on_the_page_and_as_written_in_the_state() {
             .all(|r| st(at(r, &["verdict"])) == "ok")
     );
 }
+
+/// Red first (review): the grid shows RhD without step 41's note, so a
+/// result the RHD*08N.01 markers and the read depth disagree on names that
+/// disagreement beside it; a D- from markers that agree reads as before.
+#[test]
+fn the_rhd_cell_names_a_marker_and_depth_disagreement() {
+    let blood = |rhd: &str, note: &str| {
+        let mut s = stale_summary("ok");
+        set(
+            &mut s,
+            &["sections", "bloodtype", "data"],
+            j(&format!(
+                r#"{{"abo": "A1", "rhd": "{rhd}", "systems": [{{"system": "ABO", "phenotype": "A1"}},
+                   {{"system": "RhD", "phenotype": "{rhd}", "note": "{note}"}}]}}"#
+            )),
+        );
+        let sb = side_by_side(&names(&["A"]), &sums(&[("A", Some(s))]));
+        values(&sb, "Blood groups", "RhD")
+    };
+    assert_eq!(
+        blood(
+            "not determined",
+            og_bloodtype::rules::RHD_MARKERS_DEPTH_DISAGREE
+        ),
+        ["not determined (RHD*08N.01 marker calls and read depth disagree)"]
+    );
+    assert_eq!(
+        blood(
+            "D-",
+            "weak and partial D (RHD missense alleles) are not assessed"
+        ),
+        ["D-"]
+    );
+}

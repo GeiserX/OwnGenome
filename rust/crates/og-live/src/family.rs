@@ -1207,7 +1207,25 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
             Ok(if truthy(v) { v.clone() } else { look(name) })
         };
         out.push(("Blood groups".into(), s("ABO"), named("abo", "ABO")?, old));
-        out.push(("Blood groups".into(), s("RhD"), named("rhd", "RhD")?, old));
+        // The grid shows RhD without step 41's note: name a disagreement
+        // of the pseudogene markers and the depth beside the result.
+        let mut rhd = named("rhd", "RhD")?;
+        let mut disagree = false;
+        for x in &systems {
+            if same_key(at(x, "system")?, &s("RhD"))
+                && matches!(at(x, "note")?, Value::Str(n)
+                    if n.contains(og_bloodtype::rules::RHD_MARKERS_DEPTH_DISAGREE))
+            {
+                disagree = true;
+            }
+        }
+        if disagree && let Value::Str(v) = &rhd {
+            rhd = s(&format!(
+                "{v} ({})",
+                og_bloodtype::rules::RHD_MARKERS_DEPTH_DISAGREE_SHORT
+            ));
+        }
+        out.push(("Blood groups".into(), s("RhD"), rhd, old));
         // every other system step 41 typed, in its order (Kell, Duffy, Kidd, MNS...)
         for x in &systems {
             let k = at(x, "system")?;

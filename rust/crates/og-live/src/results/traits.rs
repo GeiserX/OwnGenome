@@ -248,6 +248,61 @@ mod tests {
         );
     }
 
+    /// Red first (review): the live blood group card, from step 41's table
+    /// through og summary collect, shows a one-copy RhD whose pseudogene
+    /// markers read 0/1 as not determined with the disagreement note; the
+    /// 1/1 control stays D- without it.
+    #[test]
+    fn the_bloodtype_card_shows_the_rhd_marker_and_depth_disagreement() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let note = og_bloodtype::rules::RHD_MARKERS_DEPTH_DISAGREE;
+        for discordant in [true, false] {
+            let d = std::env::temp_dir()
+                .join(format!("og-live-rhd-{}-{discordant}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(d.join("S/bloodtype")).unwrap();
+            let row = if discordant {
+                format!(
+                    "RhD\tnot determined\tRHD copies by read depth 1.00\tnot determined\t{note}"
+                )
+            } else {
+                "RhD\tD-\tRHD*08N.01/RHD deleted (RHD copies by read depth 1.00)\thigh\tweak and partial D (RHD missense alleles) are not assessed".to_owned()
+            };
+            std::fs::write(
+                d.join("S/bloodtype/S_bloodtype.tsv"),
+                format!(
+                    "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tO\tO/O\thigh\t.\n{row}\n"
+                ),
+            )
+            .unwrap();
+            let input = og_summary::collect::Input {
+                sample: "S".into(),
+                sample_dir: d.join("S").display().to_string(),
+                declared_sex: None,
+                assets: root.join("assets").display().to_string(),
+                group: og_summary::collect::Group::All,
+                tables: root.join("bin").display().to_string(),
+            };
+            let v = og_summary::collect::post::collect(&input).unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+            let summary =
+                Summary::parse(&pycompat::json::dumps(&v, &Default::default()).unwrap()).unwrap();
+            let shown = card("bloodtype", &summary).unwrap();
+            let rhd = if discordant { "not determined" } else { "D-" };
+            assert!(
+                shown.facts.contains(&strings(["RhD", rhd])),
+                "{:?}",
+                shown.facts
+            );
+            assert_eq!(
+                shown.lines.contains(&format!("RhD: {note}")),
+                discordant,
+                "{:?}",
+                shown.lines
+            );
+        }
+    }
+
     #[test]
     fn uses_the_hhv6_reading_for_reads_below_threshold() {
         let viral = card("viral", &summary()).unwrap();

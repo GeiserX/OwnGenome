@@ -516,6 +516,54 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let _ = fs::remove_dir_all(work);
 }
 
+/// Step 41's RhD rows: both RHD*08N.01 markers 0/1 on one RHD copy by
+/// depth (not determined, with the disagreement), or both 1/1 (D-).
+fn rhd_table(discordant: bool) -> String {
+    let row = if discordant {
+        "RhD\tnot determined\tRHD copies by read depth 1.00\tnot determined\tRHD pseudogene (RHD*08N.01) markers read 0/1 while read depth gives one RHD copy: the marker calls and the depth estimate disagree (an extra RHD copy, or reads assigned ambiguously between RHD and RHCE, could each give this), so whether the copy is RHD or RHD*08N.01 is not determined"
+    } else {
+        "RhD\tD-\tRHD*08N.01/RHD deleted (RHD copies by read depth 1.00)\thigh\tweak and partial D (RHD missense alleles) are not assessed"
+    };
+    format!("system\tphenotype\tgenotype\tconfidence\tnote\nABO\tO\tO/O\thigh\t.\n{row}\n")
+}
+
+/// Red first (review): a one-copy RhD whose pseudogene markers read 0/1
+/// reaches both reports as not determined with the disagreement note; the
+/// 1/1 control stays D- without it.
+#[test]
+fn both_reports_show_the_rhd_marker_and_depth_disagreement() {
+    let work = scratch("rhd-one-copy");
+    let note = "RHD pseudogene (RHD*08N.01) markers read 0/1 while read depth gives one RHD copy: the marker calls and the depth estimate disagree (an extra RHD copy, or reads assigned ambiguously between RHD and RHCE, could each give this), so whether the copy is RHD or RHD*08N.01 is not determined";
+    for discordant in [true, false] {
+        let d = work.join(format!("discordant-{discordant}")).join("S");
+        fs::create_dir_all(d.join("bloodtype")).expect("folder");
+        fs::write(d.join("bloodtype/S_bloodtype.tsv"), rhd_table(discordant)).expect("table");
+        let (txt, page) = reports(&collect("S", &d));
+        // The RhD row, then its note on the next line.
+        let lines: Vec<&str> = txt.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("RhD "))
+            .unwrap_or_else(|| panic!("{txt}"));
+        let phenotype = if discordant { "not determined" } else { "D-" };
+        assert!(lines[at].contains(phenotype), "{}", lines[at]);
+        assert_eq!(
+            lines[at + 1] == format!("    {note}"),
+            discordant,
+            "text {discordant}"
+        );
+        assert_eq!(
+            page.contains(&og_render::escape::e(note).into_owned()),
+            discordant,
+            "HTML {discordant}"
+        );
+        if !discordant {
+            assert!(txt.contains("D-") && page.contains("D-"));
+        }
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
 /// The KIR block of the text report, as one string.
 fn kir_block(txt: &str) -> String {
     let start = txt
