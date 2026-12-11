@@ -239,13 +239,52 @@ mod tests {
         ("cli.rs", "compare", "pair_status("),
     ];
 
-    /// Code lines only: comments and the `#[cfg(test)]` module are left
-    /// out.
+    /// Code lines only: comment lines and each `#[cfg(test)] mod` block
+    /// are blanked, so a finding keeps its line number and code after a
+    /// test module is still read. A `#[cfg(test)]` on anything but a
+    /// module stays in: the guard reads it as code.
     fn code(text: &str) -> String {
-        let end = text.find("#[cfg(test)]").unwrap_or(text.len());
-        text[..end]
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
+        const TEST: &str = "#[cfg(test)]";
+        let mut kept = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find(TEST) {
+            let after = &rest[at..];
+            let item = after[TEST.len()..].trim_start();
+            let open = after.find('{');
+            if !item.starts_with("mod ") || open.is_none() {
+                kept.push_str(&rest[..at + TEST.len()]);
+                rest = &rest[at + TEST.len()..];
+                continue;
+            }
+            let open = open.unwrap_or(0);
+            let mut depth = 0usize;
+            let mut end = after.len();
+            for (i, c) in after[open..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            kept.push_str(&rest[..at]);
+            kept.push_str(&"\n".repeat(after[..end].matches('\n').count()));
+            rest = &after[end..];
+        }
+        kept.push_str(rest);
+        kept.lines()
+            .map(|l| {
+                if l.trim_start().starts_with("//") {
+                    ""
+                } else {
+                    l
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -301,6 +340,17 @@ mod tests {
             }
         }
         found
+    }
+
+    #[test]
+    fn the_guard_skips_test_modules_only() {
+        let t = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { from_pairs(x) }\n}\nfn c() { from_pairs(y) }\n// from_pairs(z)\n";
+        let c = code(t);
+        assert!(!c.contains("from_pairs(x)") && !c.contains("from_pairs(z)"));
+        // Line 6 is still line 6: findings keep the file's numbers.
+        assert_eq!(c.lines().nth(5), Some("fn c() { from_pairs(y) }"));
+        // A test attribute on anything but a module is read as code.
+        assert!(code("#[cfg(test)]\nfn d() { from_pairs(w) }\n").contains("from_pairs(w)"));
     }
 
     #[test]
