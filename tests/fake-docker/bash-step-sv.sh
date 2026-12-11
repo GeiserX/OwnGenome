@@ -10,6 +10,9 @@
 #     than GRIDSS_MIN_MEM_GB (default 32; the fake Docker reports 16 GiB).
 #     A run that misses clears the working folder and assembly an earlier
 #     run left, and names the blacklist in its key exactly when it passes -b.
+#     -b follows what the token saw: a blacklist that comes or goes right
+#     after the token writes no receipt, and a VCF from before receipts is
+#     not adopted once the blacklist the upgrade saw is gone.
 #     After the raw VCF it writes sv_gridss/<sample>_gridss.high.vcf.gz with
 #     bcftools and GRIDSS's high-confidence rule (QUAL>=1000 && INFO/AS>0 &&
 #     INFO/RAS>0), and its index, and says its calls are left out of the SV
@@ -218,6 +221,60 @@ again=no
 if grep -q '^run image=[^ ]*gridss' "$FAKE_DOCKER_LOG"; then again=yes; fi
 [ "$had_b" = "$again" ] \
   || fail "GRIDSS ran with the blacklist: ${had_b}; the next run, without it, ran GRIDSS again: ${again}"
+
+# -b follows what the token saw of the blacklist, never the disk after it.
+# A blacklist there at the token and gone before GRIDSS runs, or not there
+# at the token and planted before GRIDSS runs, stops the seal with exit 2:
+# no receipt claims a VCF called from a blacklist it did not use. A DEBUG
+# trap acts right after the token of the run GRIDSS starts, as the step
+# asks cache_has.
+# gridss_late NAME rm|plant: the case, with the blacklist there (rm) or not
+# (plant) before the step starts.
+gridss_late() {
+  local name=$1 act=$2
+  rm -rf "${GENOME_DIR}/sample1/sv_gridss"
+  if [ "$act" = rm ]; then printf 'chr1\t0\t1\n' > "$BL"; else rm -f "$BL"; fi
+  cat > "${CASE_WORK}/late-env" <<'EOF'
+[ "${0##*/}" = 04b-gridss.sh ] || return 0
+# No download, so the planted case finds no blacklist before its token.
+trap 'case $BASH_COMMAND in
+  gridss_run*) fetch() { return 1; } ;;
+  cache_has*)
+    if [ "$LATE_ACT" = rm ]; then rm -f "$LATE_BL"; else printf "chr1\t0\t1\n" > "$LATE_BL"; fi ;;
+  esac' DEBUG
+EOF
+  : > "$FAKE_DOCKER_LOG"
+  LATE_ACT=$act LATE_BL=$BL BASH_ENV="${CASE_WORK}/late-env" GRIDSS_MIN_MEM_GB=8 run_expect 2 "$name" "${SCRIPTS}/04b-gridss.sh" sample1
+  output_has "$name" 'an input changed while the step ran'
+  [ ! -e "${H}.vcf.gz.ogkey" ] || fail "${name}: a receipt was written for a VCF whose blacklist changed after the token"
+  if [ "$act" = rm ]; then
+    [ ! -e "$BL" ] || fail "${name}: the DEBUG trap did not remove the blacklist"
+    docker_log_has '^run image=[^ ]*gridss.* -b ' "${name}: GRIDSS did not get the blacklist the token saw"
+  else
+    [ -s "$BL" ] || fail "${name}: the DEBUG trap did not plant the blacklist"
+    if grep -q '^run image=[^ ]*gridss.* -b ' "$FAKE_DOCKER_LOG"; then
+      fail "${name}: GRIDSS got -b for a blacklist the token did not see"
+    fi
+  fi
+}
+gridss_late gridss-gone-after-token rm
+gridss_late gridss-new-after-token plant
+
+# A VCF from before receipts is not adopted once the blacklist the upgrade
+# saw is gone: what it was called with cannot be shown. The stamps of the
+# upgrade (recorded by the runs above) hold the blacklist.
+printf 'chr1\t0\t1\n' > "$BL"
+rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${GENOME_DIR}/sample1/.owngenome-upgrade"
+rm -rf "${GENOME_DIR}/sample1/sv_gridss"
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-stamps "${SCRIPTS}/04b-gridss.sh" sample1
+{ printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
+  printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
+rm -f "${H}.vcf.gz.ogkey" "$BL"
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-no-adopt "${SCRIPTS}/04b-gridss.sh" sample1
+output_lacks gridss-no-adopt 'skipping GRIDSS'
+docker_log_has '^run image=[^ ]*gridss' "step 04b adopted a VCF from before receipts whose blacklist is gone"
 
 # --- Delly ----------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"

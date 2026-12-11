@@ -15,7 +15,8 @@
 # before the upgrade that is newer than its VCF but was made from other bytes
 # is adopted as legacy, as today's check takes it, and the copy made through
 # it is legacy too: no skip calls it verified. A track whose
-# index appears right after the key is not used: the tracks are chosen once.
+# index appears right after the key is not used, and the step stops with
+# exit 2: the tracks are the ones the token saw.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -143,7 +144,9 @@ output_has stale-index-next 'Kept from before the upgrade, not verified'
 output_lacks stale-index-next 'Verified: made from these inputs'
 
 # A track whose index appears right after the key is not used: the tracks are
-# chosen once, before the key, so the output holds the tracks its receipt names.
+# the ones the token saw, and the step stops with exit 2 at its next check,
+# as the track is not as the token saw it: no receipt names tracks the
+# output does not hold.
 export GENOME_DIR="${CASE_WORK}/genome-tracks"
 seed_reference "$GENOME_DIR"
 seed_sample "$GENOME_DIR" sample1
@@ -166,8 +169,9 @@ WRAP
 chmod +x "${CASE_WORK}/og-tbi"
 : > "${CASE_WORK}/tbi-after-key"
 OG="${CASE_WORK}/og-tbi" TBI_AFTER_KEY="${CASE_WORK}/tbi-after-key" \
-  run_expect 0 track-after-key "${SCRIPTS}/30-vcfanno.sh" sample1
+  run_expect 2 track-after-key "${SCRIPTS}/30-vcfanno.sh" sample1
 [ ! -e "${CASE_WORK}/tbi-after-key" ] || fail "the planted REVEL index never appeared"
 output_lacks track-after-key 'Found: REVEL'
-output_has track-after-key 'Copying VEP output as-is'
-echo "a track index that appears after the key is not used: PASS"
+output_has track-after-key 'changed while (it|the step) ran'
+[ ! -e "${T}/sample1_annotated.vcf.gz.ogkey" ] || fail "a receipt was sealed for tracks the token did not see"
+echo "a track index that appears after the key is not used, and stops the seal: PASS"

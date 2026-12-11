@@ -42,12 +42,12 @@ if [ ! -f "$EH_VCF" ]; then
 fi
 
 # The catalog that may be used, by path: STRANGER_REPEATS, else the one step 09
-# ran on when it is there, else none. The key below covers it before any read
-# of it chooses how it is used.
+# ran on (there or not), else none. The key below covers it, there or not,
+# before any read of it chooses how it is used.
 CAT_PATH=""
 case "${STRANGER_REPEATS:-}" in
   bundled) ;;
-  "") [ ! -e "$EH_CAT" ] || CAT_PATH=$EH_CAT ;;
+  "") CAT_PATH=$EH_CAT ;;
   *) CAT_PATH=$STRANGER_REPEATS ;;
 esac
 
@@ -59,7 +59,7 @@ stranger_run() {
   # (found next to the installed package). A custom catalog (TSV or JSON) can be
   # supplied via STRANGER_REPEATS.
   if [ -n "$REPEATS" ]; then
-    if [ ! -f "$REPEATS" ]; then
+    if ! cache_has "$CAT_ROLE"; then
       echo "ERROR: STRANGER_REPEATS catalog not found: ${REPEATS}" >&2
       exit 1
     fi
@@ -103,22 +103,24 @@ stranger_run() {
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=2
 # The catalog used, if any (assets/cache_inputs.tsv): step 09's copy is the
-# person's (CAT_OWN), a STRANGER_REPEATS file a resource (CAT_RES).
+# person's (CAT_OWN), a STRANGER_REPEATS file a resource (CAT_RES). CAT_ROLE
+# is its role, which cache_has answers for.
 CAT_OWN=""
 CAT_RES=""
+CAT_ROLE=res/catalog
 # shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
-if [ -n "$CAT_PATH" ] && [ "$CAT_PATH" = "$EH_CAT" ]; then CAT_OWN=$CAT_PATH; else CAT_RES=$CAT_PATH; fi
+if [ -n "$CAT_PATH" ] && [ "$CAT_PATH" = "$EH_CAT" ]; then CAT_OWN=$CAT_PATH; CAT_ROLE=catalog; else CAT_RES=$CAT_PATH; fi
 # The token, before the catalog is read: a catalog changed from now on stops
 # the step at the next check (docs/design/cache-keys.md, rule 2).
 cache_step 09b stranger
 cache_image "$STRANGER_IMAGE"
 # The catalog Stranger grades with: STRANGER_REPEATS, else the one step 09
-# ran on when it carries Stranger's thresholds (NormalMax), else none (the
-# bundled GRCh38 one below).
+# ran on when the token saw it and it carries Stranger's thresholds
+# (NormalMax), else none (the bundled GRCh38 one below).
 REPEATS=""
 case "${STRANGER_REPEATS:-}" in
   bundled) ;;
-  "") if [ -s "$EH_CAT" ] && grep -q '"NormalMax"' "$EH_CAT"; then REPEATS=$EH_CAT; fi ;;
+  "") if cache_has catalog && grep -q '"NormalMax"' "$EH_CAT"; then REPEATS=$EH_CAT; fi ;;
   *) REPEATS=$STRANGER_REPEATS ;;
 esac
 if cache_hit; then
@@ -129,14 +131,10 @@ else
   stranger_run
   cache_seal
 fi
-if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
-  MOTIF_ARGS=(--bam "$(cpath "$BAM")")
-  MOTIF_BAM=$BAM
-else
-  MOTIF_ARGS=(--skip "no BAM (${ALIGN_DIR}/${SAMPLE}_sorted.bam with its .bai)")
-  # shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
-  MOTIF_BAM=""
-fi
+# The BAM, there or not: og str motif reads it when the token saw it with its
+# .bai.
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+MOTIF_BAM=$BAM
 # motif_run OUT: declare a motif count into OUT and take its key, before
 # Stranger's VCF or the catalog is read for it. It names the catalog the
 # Stranger run named, used or not, so the two agree on the VCF's lineage.
@@ -146,12 +144,17 @@ motif_run() {
   cache_step 09b motif
   cache_image "$PYPGX_IMAGE"
   cache_og
+  if cache_has alignment && cache_has 'alignment#.bai'; then
+    MOTIF_ARGS=(--bam "$(cpath "$BAM")")
+  else
+    MOTIF_ARGS=(--skip "no BAM (${ALIGN_DIR}/${SAMPLE}_sorted.bam with its .bai)")
+  fi
 }
 # motif_catalog: CAT_ARGS, the catalog og str motif reads its motifs and loci
-# from: Stranger's, when it names them.
+# from: Stranger's, when this run's token saw it and it names them.
 motif_catalog() {
   CAT_ARGS=()
-  if [ -n "$REPEATS" ] && [ -f "$REPEATS" ] && grep -q '"PathogenicMotifs"' "$REPEATS"; then
+  if [ -n "$REPEATS" ] && cache_has "$CAT_ROLE" && grep -q '"PathogenicMotifs"' "$REPEATS"; then
     CAT_ARGS=(--catalog "$(cpath "$REPEATS")")
   fi
 }

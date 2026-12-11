@@ -84,9 +84,9 @@ step	run	kind	role	path
 29	call	in	alignment	$BAM
 29	call	res	reference	$REF_FASTA
 29	call	res-opt	intervals_bed	$INTERVALS_BED
-29	call	res-opt	germline_resource	$GNOMAD_USED
-29	call	res-opt	panel_of_normals	$PON_USED
-29	call	res-opt	common_sites	$COMMON_USED
+29	call	res-opt	germline_resource	$GNOMAD_VCF
+29	call	res-opt	panel_of_normals	$PON_VCF
+29	call	res-opt	common_sites	$COMMON_VCF
 29	call	out	vcf	$FINAL_OUTPUT
 30	compress	in	vep_plain	$VEP_VCF_PLAIN
 30	compress	out	vep_gz	$VEP_VCF_GZ

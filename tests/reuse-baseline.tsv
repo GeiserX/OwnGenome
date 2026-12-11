@@ -124,7 +124,6 @@ scripts/07-pharmacogenomics.sh	main	contract-read:36	[ ! -s "$OUTSIDE" ] || MERG
 scripts/07-pharmacogenomics.sh	main	index-guard	if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
 scripts/08-hla-typing.sh	main	contract-read:36	"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
 scripts/08-hla-typing.sh	main	contract-read:36	rm -f "${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv" \
-scripts/09b-stranger.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
 scripts/11-roh-analysis.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/11-roh-analysis.sh	main	contract-read:25	ANCESTRY="${GENOME_DIR}/${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv"
 scripts/11-roh-analysis.sh	main	index-guard	if "$ROH_LOCKED" && [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
@@ -183,7 +182,6 @@ scripts/27-cpic-lookup.sh	main	nt	if [[ -f "$VCF" && "$VCF" -nt "$PHARMCAT_JSON"
 scripts/27-cpic-lookup.sh	main	nt	if [[ -z "$PHARMCAT_JSON" || "$FILE" -nt "$PHARMCAT_JSON" ]]; then
 scripts/28-multiqc.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/28-multiqc.sh	main	contract-read:02	samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
-scripts/29-mutect2-somatic.sh	has_vcf	index-guard	has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
 scripts/30-vcfanno.sh	_spliceai_file	index-guard	[ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
 scripts/30-vcfanno.sh	main	contract-read:13	CURRENT_VCF="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 scripts/30-vcfanno.sh	main	contract-read:13	bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \

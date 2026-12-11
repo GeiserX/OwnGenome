@@ -44,11 +44,6 @@ OUTPUT_DIR="${SAMPLE_DIR}/somatic"
 GNOMAD_VCF="${GENOME_DIR}/somatic/af-only-gnomad.hg38.vcf.gz"
 PON_VCF="${GENOME_DIR}/somatic/1000g_pon.hg38.vcf.gz"
 COMMON_VCF="${GENOME_DIR}/somatic/small_exac_common_3.hg38.vcf.gz"
-# has_vcf FILE: "yes" when FILE and its .tbi are present, else "no".
-has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
-HAVE_GNOMAD=$(has_vcf "$GNOMAD_VCF")
-HAVE_PON=$(has_vcf "$PON_VCF")
-HAVE_COMMON=$(has_vcf "$COMMON_VCF")
 
 echo "=== [EXPERIMENTAL] Somatic Variant Calling (Mutect2 Tumor-Only): ${SAMPLE} ==="
 echo "Input BAM: ${BAM}"
@@ -82,28 +77,33 @@ done
 FINAL_OUTPUT="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-# The BED INTERVALS names, and the optional resources the run uses
-# (assets/cache_inputs.tsv): has_vcf decides, so a VCF without its .tbi
-# counts as absent.
+# The BED INTERVALS names, and the optional resources (gnomAD, the panel of
+# normals, the common sites; assets/cache_inputs.tsv), each declared at its
+# path: the token sees each one there or not, with its .tbi, and the run
+# uses what it saw (cache_has), never the disk after it. A VCF without its
+# .tbi counts as absent.
 INTERVALS_BED=""
 # shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
 case "$INTERVALS" in
   chip) INTERVALS_BED="${PGP_ROOT}/assets/chip_genes_grch38.bed" ;;
-  /genome/*) [ ! -f "${GENOME_DIR}/${INTERVALS#/genome/}" ] || INTERVALS_BED="${GENOME_DIR}/${INTERVALS#/genome/}" ;;
+  /genome/*) INTERVALS_BED="${GENOME_DIR}/${INTERVALS#/genome/}" ;;
 esac
-GNOMAD_USED=""
-PON_USED=""
-COMMON_USED=""
-# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
-[ "$HAVE_GNOMAD" = no ] || GNOMAD_USED=$GNOMAD_VCF
-# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
-[ "$HAVE_PON" = no ] || PON_USED=$PON_VCF
-# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
-[ "$HAVE_COMMON" = no ] || COMMON_USED=$COMMON_VCF
 cache_step 29 call
 cache_image "$GATK_IMAGE"
 cache_image "$BCFTOOLS_IMAGE"
 cache_param intervals "$INTERVALS"
+case "$INTERVALS" in
+  /genome/*)
+    if ! cache_has res/intervals_bed; then
+      echo "ERROR: INTERVALS names ${INTERVALS}, which is not in ${GENOME_DIR}." >&2
+      exit 1
+    fi ;;
+esac
+# have ROLE: "yes" when the token saw the resource and its .tbi, else "no".
+have() { if cache_has "res/$1" && cache_has "res/$1#.tbi"; then echo yes; else echo no; fi; }
+HAVE_GNOMAD=$(have germline_resource)
+HAVE_PON=$(have panel_of_normals)
+HAVE_COMMON=$(have common_sites)
 # old_run_matches: the check from before receipts, which adopts a result it
 # would have skipped once (docs/design/cache-keys.md). RUN_FILE held INTERVALS
 # and which optional resources were there, the pileup scope, then the BAM's
