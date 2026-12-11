@@ -794,4 +794,5 @@ report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondr
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 lookup	site-hemizygous-block	stdout	sci4-lookup-haploid-ref-at-diploid: with no sex-check result one recorded allele on non-PAR chrX is no longer called hemizygous; the ploidy is unresolved
-lookup	gene-x	stdout	sci4-lookup-haploid-ref-at-diploid: with no sex-check result a one-allele block on non-PAR chrX no longer counts as covered
+lookup	gene-x	stdout	sci4-lookup-haploid-ref-at-diploid: with no sex-check result a one-allele block or variant row on non-PAR chrX no longer counts as covered, and its one-allele variant is no longer called hemizygous
+lookup	site-hemizygous	stdout	sci4-lookup-haploid-ref-at-diploid: with no sex-check result a one-allele variant row on non-PAR chrX is no longer called hemizygous, in the gVCF genotype and the annotated variant line; the ploidy is unresolved

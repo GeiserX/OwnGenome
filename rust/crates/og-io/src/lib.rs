@@ -385,11 +385,68 @@ pub fn one_copy(chrom: &[u8], pos: u64) -> bool {
     !par.iter().any(|&(a, b)| (a..=b).contains(&pos))
 }
 
+/// The pieces of `first..=last` (1-based, inclusive) where [`one_copy`]
+/// holds, in order: all of a mitochondrial span, a chrX or chrY span minus
+/// the pseudoautosomal regions, and nothing elsewhere.
+pub fn one_copy_pieces(chrom: &[u8], first: u64, last: u64) -> Vec<(u64, u64)> {
+    let par = match chrom.strip_prefix(b"chr").unwrap_or(chrom) {
+        b"X" => &PAR_X,
+        b"Y" => &PAR_Y,
+        b"M" | b"MT" if first <= last => return vec![(first, last)],
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    let mut at = first;
+    for &(a, b) in par {
+        if at > last {
+            break;
+        }
+        if b < at {
+            continue;
+        }
+        if a > at {
+            out.push((at, last.min(a - 1)));
+        }
+        at = at.max(b.saturating_add(1));
+    }
+    if at <= last {
+        out.push((at, last));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::GzEncoder;
+
+    #[test]
+    fn one_copy_pieces_cut_out_the_pars() {
+        // A chrX span from inside PAR1 to past its end keeps the part after it.
+        assert_eq!(
+            one_copy_pieces(b"chrX", 2_781_000, 2_781_600),
+            vec![(2_781_480, 2_781_600)]
+        );
+        // Across PAR2's start; and a span with PAR2 inside it.
+        assert_eq!(
+            one_copy_pieces(b"X", 155_701_300, 155_701_400),
+            vec![(155_701_300, 155_701_382)]
+        );
+        assert_eq!(
+            one_copy_pieces(b"chrY", 56_887_900, 57_217_420),
+            vec![(56_887_900, 56_887_902), (57_217_416, 57_217_420)]
+        );
+        assert_eq!(one_copy_pieces(b"chrX", 10_001, 2_781_479), vec![]);
+        assert_eq!(one_copy_pieces(b"chrM", 1, 16_569), vec![(1, 16_569)]);
+        assert_eq!(one_copy_pieces(b"chr1", 1, 100), vec![]);
+        // Every piece agrees with one_copy at its ends and just outside.
+        for &(a, b) in &one_copy_pieces(b"chrX", 1, 156_040_895) {
+            assert!(one_copy(b"chrX", a) && one_copy(b"chrX", b));
+            assert!(a == 1 || !one_copy(b"chrX", a - 1));
+            assert!(!one_copy(b"chrX", b + 1) || b == 156_040_895);
+        }
+    }
 
     fn lines(bytes: &[u8], utf8: Utf8) -> Vec<String> {
         let mut l = Lines::new(io::Cursor::new(bytes.to_vec()), utf8);

@@ -82,6 +82,7 @@ How to read the genotype line:
 | `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `A (reference, one allele recorded (ploidy not resolved) ...)` | a reference block records one allele where you have two copies (an autosome, the PARs, a female's X), or on X or Y outside the PARs when no sex-check result in `summary.json` says male; the other copy is unknown, and the base does not count toward a gene's coverage |
+| `A (one allele recorded (ploidy not resolved); REF A, ALT G)` | the same for a variant row (in the gVCF, in a VCF without reference blocks, and in the annotated VCF's `variant:` lines) whose genotype records one allele: it is hemizygous only on chrM and on a male's X or Y outside the PARs. A call with one allele counts toward a gene's coverage only on the bases where you have one copy, so a block that runs into a PAR counts only its part outside the PAR |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
