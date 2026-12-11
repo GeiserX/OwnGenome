@@ -1,0 +1,1 @@
+- The step 49 guide now credits Genovese et al. 2014 with the blood-cancer and death links only, and cites Jaiswal et al. 2017 for coronary heart disease.
