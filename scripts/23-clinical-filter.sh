@@ -111,7 +111,11 @@ CONTAINER_INPUT=$(cpath "$INPUT")
 # or with ALLOW_UNFILTERED=1. Raw caller output with no PASS record stops here
 # instead of giving zero in every tier.
 pass_filter_for "$INPUT" || exit 1
-unfiltered_note "${OUTDIR}/${SAMPLE}_unfiltered.tsv"
+# The note stays with the earlier results until this run replaces them: an
+# unfiltered run writes it now (a caveat on an older result never overstates
+# it), a PASS run removes it only once its summary is in place, so a rerun
+# that fails leaves the earlier results with their note.
+[ "$PASS_FILTER" = PASS ] || unfiltered_note "${OUTDIR}/${SAMPLE}_unfiltered.tsv"
 
 # Detect available CSQ subfields and INFO tags (header only)
 VEP_FIELDS=$(run_in "${BCFTOOLS_IMAGE}" bcftools +split-vep -l "$CONTAINER_INPUT" 2>/dev/null | cut -f2 || true)
@@ -448,6 +452,7 @@ if [ "$HAS_CONSTRAINT" -eq 1 ]; then
   mv "${SUMMARY}.tmp2" "${SUMMARY}.tmp"
 fi
 mv "${SUMMARY}.tmp" "$SUMMARY"
+unfiltered_note "${OUTDIR}/${SAMPLE}_unfiltered.tsv"
 WEAK_COUNT=$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["CALL_CHECK"] == "weak" {n++} END {print n + 0}' "$SUMMARY")
 UNVERIFIED_COUNT=$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["CALL_CHECK"] == "unknown" {n++} END {print n + 0}' "$SUMMARY")
 

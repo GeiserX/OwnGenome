@@ -23,7 +23,8 @@
 #   <child>_dnapainter.csv the same stretches in DNA Painter's import format
 #   <child>_segments.svg   the map drawn
 #   de_novo.tsv            de novo candidates (children with both parents sequenced)
-#   compound_het.tsv       pairs of a child's clinical-filter candidates (step 23)
+#   compound_het.tsv       pairs of a child's clinical-filter candidates (step 23),
+#                          with step 23's unfiltered-input reason when it had one
 #                          in one gene, in trans or in cis
 #   family_report.md       all of it in words
 #   ibd_pairs.tsv          the DNA each pair shares by descent (hap-ibd on the joint
@@ -322,7 +323,15 @@ echo "--- report"
 CANDS=()
 for s in "${MEMBERS[@]}"; do
   c="${GENOME_DIR}/${s}/clinical/${s}_clinical.vcf.gz"
-  [ -f "$c" ] && CANDS+=(--candidates "${s}=/genome/${s}/clinical/${s}_clinical.vcf.gz")
+  [ -f "$c" ] || continue
+  CANDS+=(--candidates "${s}=/genome/${s}/clinical/${s}_clinical.vcf.gz")
+  # Step 23's note: why it read FILTER '.' records as PASS. The pairs drawn
+  # from these candidates carry it into the report and Live.
+  u="${GENOME_DIR}/${s}/clinical/${s}_unfiltered.tsv"
+  if [ -f "$u" ]; then
+    reason=$(awk -F'\t' 'NR == 2 { print $1 }' "$u")
+    [ -z "$reason" ] || CANDS+=(--unfiltered "${s}=${reason}")
+  fi
 done
 rm -f "${OUT}"/*_inheritance.tsv.gz "${OUT}"/*_segments.tsv "${OUT}"/*_dnapainter.csv "${OUT}"/*_segments.svg
 "${OG[@]}" report --members "${OUT_C}/members.tsv" --relationships "${OUT_C}/relationships.tsv" \

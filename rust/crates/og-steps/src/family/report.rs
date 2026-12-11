@@ -2,7 +2,8 @@
 //! parent passed on at every site of the joint VCF where the genotypes
 //! tell (`<child>_inheritance.tsv.gz`), de novo candidates when both
 //! parents are sequenced (`de_novo.tsv`), pairs of candidate variants in
-//! one gene in trans or in cis (`compound_het.tsv`), the chromosome map
+//! one gene in trans or in cis (`compound_het.tsv`; `unfiltered` names why,
+//! when the child's candidate VCF read FILTER `.` records as PASS), the chromosome map
 //! (`<child>_segments.tsv`, `<child>_dnapainter.csv`, `<child>_segments.svg`)
 //! and `family_report.md`, which says it in words.
 //!
@@ -31,13 +32,14 @@ use super::{Result, print_out, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family report",
-    usage: "usage: og family report [-h] --members MEMBERS --relationships RELATIONSHIPS --vcf VCF [--phased PHASED]\n                        [--candidates ID=VCF] [--par-bed PAR_BED] --out-dir OUT_DIR\n",
+    usage: "usage: og family report [-h] --members MEMBERS --relationships RELATIONSHIPS --vcf VCF [--phased PHASED]\n                        [--candidates ID=VCF] [--unfiltered ID=REASON] [--par-bed PAR_BED]\n                        --out-dir OUT_DIR\n",
     options: &[
         ("--members", Kind::One),
         ("--relationships", Kind::One),
         ("--vcf", Kind::One),
         ("--phased", Kind::One),
         ("--candidates", Kind::Append),
+        ("--unfiltered", Kind::Append),
         ("--par-bed", Kind::One),
         ("--out-dir", Kind::One),
     ],
@@ -687,6 +689,27 @@ pub fn run(a: &Args) -> Result<()> {
             cands.insert(k.to_owned(), candidate_genes(v)?);
         }
     }
+    // Why a child's candidate VCF read FILTER '.' records as PASS (step 23's
+    // <id>_unfiltered.tsv, or Nextflow's meta.unfiltered): every pair drawn
+    // from it carries the reason, and the report says so beside the pairs.
+    let mut unfiltered: HashMap<String, &'static str> = HashMap::new();
+    for kv in a.many("--unfiltered") {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        let reason = match v {
+            "allow_unfiltered" => "allow_unfiltered",
+            "array_export" => "array_export",
+            "none" => continue,
+            _ => {
+                return Err(Die::one(format!(
+                    "--unfiltered {kv}: the reason must be allow_unfiltered, array_export or none"
+                ))
+                .into());
+            }
+        };
+        if members.contains_key(k) {
+            unfiltered.insert(k.to_owned(), reason);
+        }
+    }
     let vcf_path = a.one("--vcf").unwrap_or_default();
     let phased_path = a.one("--phased");
     let path = phased_path.unwrap_or(vcf_path);
@@ -831,7 +854,7 @@ pub fn run(a: &Args) -> Result<()> {
         }
     }
     write_file(&out_dir.join("de_novo.tsv"), dn.as_bytes())?;
-    let mut comp: Vec<[String; 7]> = Vec::new();
+    let mut comp: Vec<[String; 8]> = Vec::new();
     for ch in &children {
         // variant, origin, VCF line
         type Cand<'a> = (&'a str, Option<&'a str>, u64);
@@ -861,12 +884,13 @@ pub fn run(a: &Args) -> Result<()> {
                         o1.unwrap_or(".").to_owned(),
                         o2.unwrap_or(".").to_owned(),
                         phase.to_owned(),
+                        unfiltered.get(&ch.name).copied().unwrap_or(".").to_owned(),
                     ]);
                 }
             }
         }
     }
-    let mut ct = String::from("child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\n");
+    let mut ct = String::from("child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\tunfiltered\n");
     for row in &comp {
         ct.push_str(&row.join("\t"));
         ct.push('\n');
@@ -894,13 +918,33 @@ pub fn run(a: &Args) -> Result<()> {
     Ok(())
 }
 
+/// The caveat beside a child's pairs when the child's candidate VCF had no
+/// PASS record and its FILTER `.` records were read as PASS: the reports'
+/// `unfiltered_text`, said of the pairs.
+fn unfiltered_line(child: &str, reason: &str) -> String {
+    if reason == "array_export" {
+        format!(
+            "Unfiltered input for {child}: the candidate variants come from an array (chip) export \
+             with no FILTER on any record (.), read as PASS for review. No caller quality filter \
+             stands behind these pairs: confirm any finding in a clinical lab."
+        )
+    } else {
+        format!(
+            "Unfiltered input for {child}: the candidate variants come from a VCF with no PASS \
+             record, whose records with no FILTER (.) were read as PASS because ALLOW_UNFILTERED \
+             (--allow_unfiltered) was set. No caller quality filter stands behind these pairs: \
+             confirm any finding before acting on it."
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn markdown(
     members: &Members,
     rels: &[IndexMap<String, String>],
     rel_path: &str,
     children: &[Child],
-    comp: &[[String; 7]],
+    comp: &[[String; 8]],
     have_cands: bool,
     phased: bool,
     seg: Vec<String>,
@@ -1092,6 +1136,17 @@ fn markdown(
             comp.len(),
             comp.len() - t - c
         ));
+        // A child whose candidates came from records with no caller filter:
+        // the caveat goes beside the pairs, once per child, in pair order.
+        let mut said: Vec<&str> = Vec::new();
+        for r in comp {
+            if r[7] == "." || said.contains(&r[0].as_str()) {
+                continue;
+            }
+            said.push(&r[0]);
+            l.push(String::new());
+            l.push(unfiltered_line(&r[0], &r[7]));
+        }
     }
     l.extend(seg);
     let mut s = l.join("\n");

@@ -885,6 +885,134 @@ fn report_alleles_de_novo_compound_het_phase() {
 
 /// A daughter's X comes from both parents: an allele the father carries is
 /// not de novo.
+/// A child's candidates that read FILTER `.` as PASS (`--unfiltered`, from
+/// step 23's note or Nextflow's meta.unfiltered): every pair drawn from them
+/// carries the reason in `compound_het.tsv`, and the report and stdout say
+/// beside the pairs that no caller filter stands behind them. Both candidate
+/// routes: the Bash step's VCF keeps FILTER `.`, Nextflow's working copy reads
+/// PASS. Without the reason, no caveat; an unknown reason stops the step.
+#[test]
+fn pairs_from_unfiltered_candidates_carry_the_caveat() {
+    //             dad      kid      mum
+    let rows: Vec<Site> = vec![
+        ("chr2", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // G1, from dad
+        ("chr2", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // G1, from mum -> in trans
+        ("chr4", 100, "A", "G,T", vec!["0/1", "1/2", "0/2"]), // G3, two ALTs -> in trans
+    ];
+    let d = Tmp::new("unfiltered");
+    prepare(&d, TRIO, KDM, &[]);
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let rel = d.j("out/relationships.tsv");
+    run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &rel,
+    ]);
+    let vcf = joint(&d.j("family.vcf.gz"), &rows, &["dad", "kid", "mum"], false);
+    let par = par();
+    let cand = |name: &str, filter: &str| {
+        write(
+            &d.j(name),
+            &format!(
+                "{HEAD}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\n\
+                 chr2\t100\t.\tA\tG\t50\t{filter}\tCSQ=G|missense_variant|MODERATE|G1\tGT\t0/1\n\
+                 chr2\t200\t.\tC\tT\t50\t{filter}\tCSQ=T|stop_gained|HIGH|G1\tGT\t0/1\n\
+                 chr4\t100\t.\tA\tG,T\t50\t{filter}\tCSQ=G|missense_variant|MODERATE|G3,T|stop_gained|HIGH|G3\tGT\t1/2\n"
+            ),
+        )
+    };
+    let report = |out: &str, cand: &str, unfiltered: Option<&str>| {
+        let kid = format!("kid={cand}");
+        let mut args = vec![
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--candidates",
+            &kid,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            out,
+        ];
+        let u = unfiltered.map(|r| format!("kid={r}"));
+        if let Some(u) = &u {
+            args.extend(["--unfiltered", u.as_str()]);
+        }
+        run3(&args)
+    };
+    // (route, candidate FILTER, reason, what the caveat says)
+    for (route, filter, reason, says) in [
+        (
+            "bash",
+            ".",
+            "allow_unfiltered",
+            "read as PASS because ALLOW_UNFILTERED (--allow_unfiltered) was set",
+        ),
+        (
+            "nextflow",
+            "PASS",
+            "array_export",
+            "an array (chip) export with no FILTER on any record (.)",
+        ),
+    ] {
+        let c = cand(&format!("{route}.vcf"), filter);
+        let out = d.j(route);
+        let (rc, stdout, err) = report(&out, &c, Some(reason));
+        assert_eq!(rc, 0, "{route}: report runs: {err}");
+        let ch = tsv(&format!("{out}/compound_het.tsv"));
+        let genes: Vec<(&str, &str, &str)> = ch
+            .iter()
+            .map(|r| (get(r, "gene"), get(r, "phase"), get(r, "unfiltered")))
+            .collect();
+        assert_eq!(
+            genes,
+            [("G1", "in trans", reason), ("G3", "in trans", reason)],
+            "{route}: every pair carries the reason: {ch:?}"
+        );
+        let md = read(&format!("{out}/family_report.md"));
+        let caveat = "Unfiltered input for kid: the candidate variants come from";
+        for (what, text) in [("family_report.md", &md), ("stdout", &stdout)] {
+            assert!(
+                text.contains(caveat)
+                    && text.contains(says)
+                    && text.contains("No caller quality filter stands behind these pairs")
+                    && text.find(caveat) > text.find("## Compound heterozygotes"),
+                "{route}: {what} says the caveat beside the pairs: {text}"
+            );
+        }
+    }
+    // Control: the same PASS candidates with no reason, or "none".
+    let c = cand("plain.vcf", "PASS");
+    for (name, reason) in [("plain", None), ("none", Some("none"))] {
+        let out = d.j(name);
+        let (rc, stdout, err) = report(&out, &c, reason);
+        assert_eq!(rc, 0, "{name}: report runs: {err}");
+        let ch = tsv(&format!("{out}/compound_het.tsv"));
+        assert!(
+            ch.len() == 2 && ch.iter().all(|r| get(r, "unfiltered") == "."),
+            "{name}: no reason on the pairs: {ch:?}"
+        );
+        assert!(
+            !stdout.contains("Unfiltered input"),
+            "{name}: no caveat: {stdout}"
+        );
+    }
+    let (rc, _, err) = report(&d.j("bad"), &c, Some("unfiltered"));
+    assert!(
+        rc != 0 && err.contains("--unfiltered kid=unfiltered: the reason must be"),
+        "an unknown reason stops the step (exit {rc}): {err}"
+    );
+}
+
 #[test]
 fn daughter_x_from_both_parents() {
     let daughter = TRIO.replace("kid\tmale", "kid\tfemale");

@@ -573,6 +573,43 @@ fn stretches_and_trio_tables_as_the_steps_wrote_them() {
     );
 }
 
+/// Step 38's `unfiltered` column (why the child's candidates read FILTER
+/// `.` as PASS) reaches each pair on the page; a file written before the
+/// column, as the demo's, gives none.
+#[test]
+fn a_pairs_unfiltered_reason_reaches_the_page() {
+    let reasons = |page: &Value| -> Vec<Value> {
+        list(at(page, &["compound_het"]))
+            .iter()
+            .map(|r| at(r, &["unfiltered"]).clone())
+            .collect()
+    };
+    let old = family_page("DEMO-FAMILY", &demo()).unwrap();
+    assert!(
+        !reasons(&old).is_empty() && reasons(&old).iter().all(|v| *v == Value::Null),
+        "a file without the column: {}",
+        show(&old)
+    );
+    let d = tmp("unfiltered").join("DEMO-FAMILY");
+    copy_tree(&demo(), &d);
+    let text = fs::read_to_string(d.join("compound_het.tsv")).unwrap();
+    let with: String = text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let add = if i == 0 { "unfiltered" } else { "array_export" };
+            format!("{l}\t{add}\n")
+        })
+        .collect();
+    fs::write(d.join("compound_het.tsv"), with).unwrap();
+    let page = family_page("DEMO-FAMILY", &d).unwrap();
+    let got = reasons(&page);
+    assert!(
+        got.len() == reasons(&old).len() && got.iter().all(|v| st(v) == "array_export"),
+        "every pair carries the reason: {got:?}"
+    );
+}
+
 fn bare_ok(p: &Value) -> bool {
     *at(p, &["trio_files"]) == j(r#"{"de_novo.tsv": false, "compound_het.tsv": false}"#)
         && list(at(p, &["de_novo"])).is_empty()

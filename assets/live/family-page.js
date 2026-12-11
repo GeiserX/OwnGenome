@@ -220,6 +220,18 @@
     return s;
   }
 
+  // The family report's caveat (og family report's unfiltered_line) beside
+  // a child's pairs when the child's candidates read FILTER '.' as PASS.
+  function unfilteredPairs(reason) {
+    if (reason === 'array_export') {
+      return 'Unfiltered input: the candidate variants come from an array (chip) export with no FILTER on any ' +
+        'record (.), read as PASS for review. No caller quality filter stands behind these pairs: confirm any ' +
+        'finding in a clinical lab.';
+    }
+    return 'Unfiltered input: the candidate variants come from a VCF with no PASS record, whose records with no ' +
+      'FILTER (.) were read as PASS because ALLOW_UNFILTERED (--allow_unfiltered) was set. No caller quality ' +
+      'filter stands behind these pairs: confirm any finding before acting on it.';
+  }
   function pairKey(a, b) { return [a, b].sort().join(' '); }
   // Step 38's verdicts: ok (shown as matching), warn, mismatch, not_checked (too few sites to tell).
   function mismatch(v) { return v === 'mismatch' || v === 'warn'; }
@@ -414,6 +426,10 @@
       add(d, el('h3', {}, 'Compound-het pairs'));
       if (ch.length) {
         add(d, el('p', { 'class': 'dim' }, 'Two candidate variants in one gene, in trans first: one from each parent.'));
+        // Step 38's unfiltered column: the child's candidates came from
+        // records with no caller filter (FILTER '.' read as PASS).
+        var un = ch.filter(function (r) { return r.unfiltered && r.unfiltered !== '.'; })[0];
+        if (un) add(d, el('p', { 'class': 'caveat', 'data-unfiltered': un.unfiltered }, unfilteredPairs(un.unfiltered)));
         add(d, U.table({ columns: ['Gene', 'Phase', 'Variant A', 'From', 'Variant B', 'From'],
           rows: ch.map(function (r) { return [r.gene, r.phase, r.variant_a, r.a_from, r.variant_b, r.b_from]; }) }, 8));
       } else {

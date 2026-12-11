@@ -5,7 +5,9 @@
 # '.' as PASS with ALLOW_UNFILTERED=1 or for an array export of chip-to-vcf,
 # and keep reading PASS only when the VCF has a PASS record. When they read
 # '.' as PASS they write <sample>_unfiltered.tsv with the reason, so the
-# reports and Live carry the caveat; a later PASS-only run removes it.
+# reports and Live carry the caveat; a later PASS-only run removes it once
+# its summary has replaced the earlier one, so a PASS rerun that fails first
+# leaves the earlier results with their note.
 # The hook answers the FILTER check with FILTER_ANSWER ("PASS DOT OTHER
 # CHIP": 1 when a record of that kind exists, CHIP 1 for the chip-to-vcf
 # header), `bcftools +split-vep -l` with a CSQ field list, and creates the
@@ -32,7 +34,10 @@ case " $* " in
       PATH="${CASE_WORK:?}/fake-bcftools:${PATH}" exec "$@"
     fi
     echo "${FILTER_ANSWER:?}"; exit 0 ;;
-  *" +split-vep -l "*) printf '0\tAllele\n1\tConsequence\n2\tIMPACT\n3\tSYMBOL\n4\tCLIN_SIG\n5\tMAX_AF\n' ;;
+  *" +split-vep -l "*)
+    # FAKE_NO_CSQ: a VCF without VEP's CSQ, which stops either step.
+    [ -n "${FAKE_NO_CSQ:-}" ] && exit 0
+    printf '0\tAllele\n1\tConsequence\n2\tIMPACT\n3\tSYMBOL\n4\tCLIN_SIG\n5\tMAX_AF\n' ;;
 esac
 exec "${CASE_WORK:?}/hook-outputs" "$@"
 HOOK
@@ -107,6 +112,22 @@ for step in 23-clinical-filter 31-slivar; do
   output_has "${step}-chip" 'is an array export'
   docker_log_has 'bcftools view -f \.\\?,PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read '.,PASS' for a chip-to-vcf export"
   note_is "${step}-chip" "$dir" array_export
+
+  # A PASS rerun that fails before it replaces the results (no CSQ): no
+  # earlier summary is left without its note. Step 23 keeps the chip run's
+  # table and its note; step 31 removes its summary before anything else.
+  summary="${GENOME_DIR}/sample1/${dir}/sample1_${dir}_summary.tsv"
+  printf 'CHROM\tPOS\nchr1\t100\n' > "$summary"
+  : > "$FAKE_DOCKER_LOG"
+  export FILTER_ANSWER="1 0 0 0"
+  FAKE_NO_CSQ=1 run_rc "${step}-rerun-fails" "${SCRIPTS}/${step}.sh" sample1
+  expect_rc "${step}-rerun-fails" 1
+  output_has "${step}-rerun-fails" 'No CSQ'
+  if [ -f "$summary" ]; then
+    note_is "${step}-rerun-fails" "$dir" array_export
+    [ "$(cat "$summary")" = "$(printf 'CHROM\tPOS\nchr1\t100')" ] || fail "${step}-rerun-fails changed the earlier table"
+  fi
+  if [ "$dir" = clinical ] && [ ! -f "$summary" ]; then fail "${step}-rerun-fails removed the earlier table"; fi
 
   # bcftools cannot read the VCF, or only its header: the step stops before
   # any tier, never reading it as a VCF without records.

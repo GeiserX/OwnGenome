@@ -14,7 +14,9 @@
     each parent at every site where the genotypes tell; de novo candidates
     when both parents are sequenced; compound heterozygotes in trans or in
     cis among the child's clinical-filter candidates (step 23's VCF, when
-    clinical_filter ran); the chromosome map of each child (which stretches
+    clinical_filter ran; a pair from candidates that read FILTER '.' as
+    PASS carries the reason, meta.unfiltered, and the report says so beside
+    the pairs); the chromosome map of each child (which stretches
     came from which parent, and from which grandparent when one is
     sequenced; og family segments), as a table, a DNA Painter CSV and
     an SVG; and family_report.md.
@@ -81,6 +83,7 @@ process FAMILY_REPORT {
     path(phased)         // WHATSHAP_PED's VCF, or [] with no trio
     val(candidate_ids)
     path(candidates, stageAs: 'c?/*')
+    val(candidate_unfiltered) // per candidate: why it read FILTER '.' as PASS (meta.unfiltered), or 'none'
     path(par_bed)
 
     output:
@@ -99,10 +102,12 @@ process FAMILY_REPORT {
     script:
     def cl = candidates instanceof List ? candidates : (candidates ? [candidates] : [])
     def cand = [candidate_ids, cl].transpose().collect { p -> "--candidates ${p[0]}=${p[1]}" }.join(' ')
+    def unf = [candidate_ids, candidate_unfiltered].transpose()
+        .findAll { p -> p[1] && p[1] != 'none' }.collect { p -> "--unfiltered ${p[0]}=${p[1]}" }.join(' ')
     def ph = phased ? "--phased ${phased}" : ''
     """
     og family report --members ${members} --relationships ${relationships} \\
-        --vcf ${vcf} ${ph} ${cand} --par-bed ${par_bed} --out-dir .
+        --vcf ${vcf} ${ph} ${cand} ${unf} --par-bed ${par_bed} --out-dir .
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml

@@ -90,6 +90,9 @@ workflow FAMILY {
         ch_phased,
         ch_cands.map { rows -> rows.collect { r -> r[0].id } },
         ch_cands.map { rows -> rows.collect { r -> r[1] } },
+        // CLINICAL_FILTER's meta.unfiltered, the reason step 23 writes:
+        // the pairs drawn from that child's candidates carry it
+        ch_cands.map { rows -> rows.collect { r -> r[0].unfiltered ?: 'none' } },
         ch_par_bed
     )
 

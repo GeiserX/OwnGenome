@@ -497,7 +497,10 @@ pass_filter_for() {
 # reason column) that the step read FILTER '.' records as PASS, so the
 # reports and Live say so beside its results: every result comes from a
 # record without a caller's quality filter, and keeps FILTER '.' in the
-# step's VCFs. Remove FILE when the step read PASS only.
+# step's VCFs. Remove FILE when the step read PASS only. Removing it before
+# the step replaces its earlier results would leave a failed rerun's results
+# without their note: step 31 removes its summary first, and step 23 calls
+# this once its summary is in place (and earlier only to add the note).
 unfiltered_note() {
   local file=$1
   if [ "${PASS_FILTER:-PASS}" = PASS ]; then

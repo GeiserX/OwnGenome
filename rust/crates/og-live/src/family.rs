@@ -99,7 +99,9 @@ const DE_NOVO_KEYS: [&str; 12] = [
     "child_ab",
     "quality",
 ];
-const COMP_KEYS: [&str; 7] = [
+// `unfiltered`: why the child's candidates read FILTER '.' as PASS
+// (allow_unfiltered or array_export), "." when they did not.
+const COMP_KEYS: [&str; 8] = [
     "child",
     "gene",
     "variant_a",
@@ -107,6 +109,7 @@ const COMP_KEYS: [&str; 7] = [
     "a_from",
     "b_from",
     "phase",
+    "unfiltered",
 ];
 const REL_KEYS: [&str; 10] = [
     "sample_a",

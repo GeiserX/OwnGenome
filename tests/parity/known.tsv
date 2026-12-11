@@ -793,3 +793,12 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+family	report-trio	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-trio-gz-no-par	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-low	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-phased	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-duo	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-daughter-x	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-3gen	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-3gen-duo	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.
+family	report-bench	out/compound_het.tsv	compound_het.tsv gains the unfiltered column: why the child's candidates read FILTER '.' as PASS, '.' when they did not.

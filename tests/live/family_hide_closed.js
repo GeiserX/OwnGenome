@@ -183,11 +183,31 @@ async function noActChecks(core) {
   return [['no result to act on: every row shows', shows(p.text, 'DEMO-003').length === 3 && shows(p.text, 'DEMO-005').length === 3 &&
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
+// Step 38's unfiltered column: a child whose candidates read FILTER '.' as
+// PASS gets the caveat beside its pairs; the other child, and rows without
+// the column, get none.
+async function unfilteredChecks(core) {
+  const ok = [];
+  const rows = { de_novo: [], compound_het: [Object.assign(CH('DEMO-003', 'KCNH2', 'chr7:150960000:C>T', 'chr7:150962400:G>A'), { unfiltered: '.' }),
+    Object.assign(CH('DEMO-005', 'G0187', 'chr7:94371020:G>A', 'chr7:94398114:T>C'), { unfiltered: 'allow_unfiltered' })] };
+  const win = load(core, files(rows, false));
+  await settle(win);
+  const notes = pageOf(win).main.querySelectorAll('[data-unfiltered]');
+  ok.push(['unfiltered: one caveat, beside the pairs of the child whose candidates read FILTER \'.\' as PASS',
+    notes.length === 1 && notes[0].attrs['data-unfiltered'] === 'allow_unfiltered' &&
+    /No caller quality filter stands behind these pairs/.test(notes[0].textContent) && /ALLOW_UNFILTERED/.test(notes[0].textContent),
+    notes.map((n) => n.textContent)]);
+  const plain = load(core, files(ROWS, false));
+  await settle(plain);
+  ok.push(['unfiltered: no caveat for rows without the column', !pageOf(plain).main.querySelectorAll('[data-unfiltered]').length]);
+  return ok;
+}
 
 (async () => {
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await unfilteredChecks(CORE)) { check(c[0], c[1], c[2]); }
   // Controls: the trio rule cut out of core.js (rows kept whoever is gated) must fail the closed checks.
   const PARENT = 'function parentGated(s) { return parentsOf(s).some(function (p) { return p && gated(p); }); }';
   const CHILD = 'copy((raw[key] || []).filter(function (r) { return !gated(r.child); }))';
