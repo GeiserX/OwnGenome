@@ -26,7 +26,9 @@
     gVCF. PharmCAT refuses a gVCF, and it decides by the file name too
     (.g.vcf, .genomic.vcf). GVCF:
       blocks  — a ##GVCFBlock header line, or a reference-only record (ALT
-                <*>, <NON_REF> or '.') that carries INFO/END
+                <*>, <NON_REF> or '.') that carries INFO/END, or (VCF 4.5)
+                an ALT <*> or <NON_REF> record whose FORMAT has LEN, the
+                block length per sample, when ##FORMAT=<ID=LEN is declared
       name    — no blocks, but the file name contains .g.vcf or .genomic.vcf
       none    — neither
 
@@ -199,14 +201,21 @@ process VCF_PRECHECK {
     if grep -q '^##INFO=<ID=END,' header.txt; then
         HAS_END=1
     fi
+    # VCF 4.5 gives a block's length per sample in FORMAT/LEN, with or
+    # without INFO/END.
+    HAS_LEN=0
+    if grep -q '^##FORMAT=<ID=LEN,' header.txt; then
+        HAS_LEN=1
+    fi
 
     # One streaming pass: FILTER counts, reference blocks and FORMAT order.
     # Consume every record even on error, so pipefail returns exit 2 instead
     # of an upstream SIGPIPE. Keep only the first offending locus, not rows.
     bcftools view -H "checked/${vcf.name}" \\
-        | awk -F'\\t' -v has_end="\${HAS_END}" -v sample='${meta.id}' -v file='${vcf.name}' '
+        | awk -F'\\t' -v has_end="\${HAS_END}" -v has_len="\${HAS_LEN}" -v sample='${meta.id}' -v file='${vcf.name}' '
             { if (\$7 == "PASS") p++; else if (\$7 == ".") d++; else o++ }
-            has_end && \$8 ~ /(^|;)END=[0-9]+(;|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>" || \$5 == ".") { b++ }
+            (has_end && \$8 ~ /(^|;)END=[0-9]+(;|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>" || \$5 == ".")) ||
+                (has_len && NF >= 9 && \$9 ~ /(^|:)LEN(:|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>")) { b++ }
             NF >= 9 && \$9 ~ /(^|:)GT(:|\$)/ && \$9 !~ /^GT(:|\$)/ && bad == "" {
                 bad = \$1 ":" \$2; format = \$9
             }
