@@ -592,6 +592,52 @@ fn a_family_without_the_trio_files_says_so() {
     );
 }
 
+/// The live family page of the trio whose sequenced mother has no call at
+/// the child's second candidate (GLnexus writes `./.` where her block has no
+/// reads): step 38 writes the pair with no origin for that allele and phase
+/// unknown (og-steps' `an_unread_parent_confirms_no_allele` pins that row).
+/// The page shows the pair as phase unknown and gives the mother no
+/// allele; the row step 38 wrote before, which counted her 0/0, fails.
+#[test]
+fn an_unread_mother_leaves_the_pair_phase_unknown_on_the_page() {
+    let d = tmp("unread-mother");
+    fs::write(
+        d.join("members.tsv"),
+        "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+         dad\tmale\t\t\tmum\tyes\tyes\n\
+         mum\tfemale\t\t\tdad\tyes\tyes\n\
+         kid\tfemale\tdad\tmum\t\tyes\tyes\n",
+    )
+    .unwrap();
+    let pair = |row: &str| {
+        fs::write(
+            d.join("compound_het.tsv"),
+            format!("child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\n{row}\n"),
+        )
+        .unwrap();
+        let page = family_page("unread", &d).unwrap();
+        let rows = list(at(&page, &["compound_het"]));
+        assert_eq!(rows.len(), 1, "{}", show(&page));
+        let r = &rows[0];
+        [
+            st(at(r, &["gene"])).to_owned(),
+            st(at(r, &["phase"])).to_owned(),
+            st(at(r, &["a_from"])).to_owned(),
+            st(at(r, &["b_from"])).to_owned(),
+        ]
+    };
+    let shown = pair("kid\tG1\tchr2:100:A>G\tchr2:200:C>T\tfather\t.\tunknown");
+    let unread_ok =
+        |r: &[String; 4]| r[1] == "unknown" && r[2] != "mother" && r[3] != "mother" && r[3] == ".";
+    assert!(unread_ok(&shown), "{shown:?}");
+    assert_eq!(shown[0], "G1");
+    let before = pair("kid\tG1\tchr2:100:A>G\tchr2:200:C>T\tfather\tmother\tin trans");
+    assert!(
+        !unread_ok(&before),
+        "control: the pair step 38 wrote when it read her no-call as 0/0: {before:?}"
+    );
+}
+
 // --- the members side by side -------------------------------------------------------------
 
 fn summary(cyp: &str, cpic: &[(&str, &str, &str)], hap: &str, y: Option<&str>) -> Value {
