@@ -149,7 +149,7 @@ docker_log_has 'bwa-mem2 index -p /genome/reference/GRCh38_no_alt_analysis_set\.
 if awk '/bwa-mem2 index/ && /--memory/ { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_LOG"; then
   fail "step 02a still caps the memory of the index build"
 fi
-docker_log_has 'bwa-mem2 mem -t 2 ' "step 02a did not align with -t 2"
+docker_log_has 'bwa-mem2 mem -t 2 -K 100000000 ' "step 02a did not align with -t 2 and a fixed batch size (-K 100000000)"
 docker_log_has 'samtools.*--cpus 2 .*fixmate.*markdup.* _ 2 /genome/sample1/aligned_bwamem2/sample1\.sort_tmp /genome/sample1/aligned_bwamem2/sample1_sorted\.tmp\.bam' \
   "step 02a did not pipe into fixmate, sort and markdup on 2 threads"
 docker_log_has 'fixmate[^|]*-@[^|]*threads[^|]*-u[^|]*-m' \
