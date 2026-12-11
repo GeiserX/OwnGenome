@@ -2574,7 +2574,6 @@ fn hprt1_two_variants_from_the_hits_vcf() {
     assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
 }
 
-
 /// PharmCAT and pypgx both call a gene but disagree: the recommendations
 /// name the gene, both calls and the drugs, and do not say all is well.
 #[test]

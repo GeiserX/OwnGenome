@@ -3900,7 +3900,6 @@ fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
     );
 }
 
-
 /// PharmCAT called CYP2C19 *38/*38 and pypgx (step 32) *1/*2 with a
 /// duplication: the export's CYP2C19 fact and every drug guidance it carries
 /// say the call is not confirmed, at medium confidence.
