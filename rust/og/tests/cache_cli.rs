@@ -573,3 +573,89 @@ fn verify_exits_2_for_a_staged_file_that_is_not_the_launchs() {
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("replaced"));
 }
+
+/// A run resumes one workspace. Two `--continues` (a legacy workspace, then
+/// a verified one, or one with no receipt, then a verified one) used to keep
+/// only the last, and sealed verified: a second one is now refused, and
+/// nothing is sealed.
+#[test]
+fn a_second_continues_is_refused() {
+    let d = scratch("continues-twice");
+    let g = d.0.as_path();
+    fs::create_dir_all(g.join("S1")).unwrap();
+    fs::write(g.join("S1/in.txt"), b"input").unwrap();
+    fs::write(g.join("S1/out.txt"), b"output").unwrap();
+    fs::write(g.join("S1/ws_a.py"), b"workspace a").unwrap();
+    fs::write(g.join("S1/ws_b.py"), b"workspace b").unwrap();
+    let inp = format!("in={}", g.join("S1/in.txt").display());
+    let out = format!("out={}", g.join("S1/out.txt").display());
+    let (a, b) = (
+        g.join("S1/ws_a.py").display().to_string(),
+        g.join("S1/ws_b.py").display().to_string(),
+    );
+    let (rc, err) = {
+        let (rc, _, err) = og_raw(
+            g,
+            None,
+            &[
+                "seal",
+                "--token",
+                "t",
+                "--continues",
+                &a,
+                "--continues",
+                &b,
+                "--step",
+                "99",
+                "--recipe",
+                "1",
+                "--in",
+                &inp,
+                "--out",
+                &out,
+            ],
+        );
+        (rc, err)
+    };
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("--continues is given twice"), "{err}");
+    assert!(!g.join("S1/out.txt.ogkey").exists());
+}
+
+/// `token` prints the token hit prints, alone, whether or not the step
+/// must run, and with no image or setting declared yet: a step takes it at
+/// cache_step, before it reads anything. It takes no seal option.
+#[test]
+fn token_prints_the_token_hit_prints_before_any_image_or_setting() {
+    let d = scratch("token-verb");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    let reads = format!("reads={}", g.join("S1/reads.txt").display());
+    let panel = format!("panel={}", g.join("panel.txt").display());
+    let out = format!("result={}", g.join("S1/out.txt").display());
+    let bare = [
+        "token",
+        "--step",
+        "99",
+        "--recipe",
+        "1",
+        "--in",
+        &reads,
+        "--res-opt",
+        &panel,
+        "--out",
+        &out,
+    ];
+    let (rc, token, err) = og_raw(&g, Some(&cache), &bare);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(token.lines().count(), 1, "{token}");
+    let a = step(&g, "hit", "a", "1");
+    let mut a: Vec<&str> = a.iter().map(String::as_str).collect();
+    a.extend(["--image", "example/tool:1@sha256:00"]);
+    let (rc, hit, _) = og_raw(&g, Some(&cache), &a);
+    assert_eq!(rc, 1);
+    assert_eq!(hit.lines().next(), token.lines().next());
+    let mut t = bare.to_vec();
+    t.extend(["--token", "x"]);
+    assert_eq!(og_raw(&g, Some(&cache), &t).0, 2);
+}

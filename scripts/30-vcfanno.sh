@@ -77,22 +77,19 @@ ALPHAMISSENSE="${ANNOT_DIR}/AlphaMissense_hg38.tsv.gz"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
 # The tracks used below, ROLE=FILE: each one whose file and index are there
-# (the test each track passes below), ROLE= for one that is not.
+# (the test each track passes below), ROLE= for one that is not. TRACK_<ROLE>
+# holds the file, or nothing, for assets/cache_inputs.tsv.
 TRACKS=()
 for track in "cadd_snv=${CADD_SNV}" "cadd_indel=${CADD_INDEL}" "spliceai_snv=${SPLICEAI_SNV}" \
   "spliceai_indel=${SPLICEAI_INDEL}" "revel=${REVEL}" "alphamissense=${ALPHAMISSENSE}"; do
   if [ -f "${track#*=}" ] && [ -f "${track#*=}.tbi" ]; then TRACKS+=("$track"); else TRACKS+=("${track%%=*}="); fi
+  printf -v "TRACK_$(printf '%s' "${track%%=*}" | tr '[:lower:]' '[:upper:]')" '%s' "${TRACKS[${#TRACKS[@]}-1]#*=}"
 done
-# vcfanno_run VEP_VCF: declare this run, from that VEP output.
+# vcfanno_run: start the annotation run and take its token.
 vcfanno_run() {
-  cache_step 30
+  cache_step 30 annotate
   cache_image "$VCFANNO_IMAGE"
   cache_image "$BCFTOOLS_IMAGE"
-  cache_in vep "$1"
-  local track
-  for track in "${TRACKS[@]}"; do cache_res_opt "${track%%=*}" "${track#*=}"; done
-  cache_out vcf "$OUTPUT_FILE"
-  cache_out vcf_index "${OUTPUT_FILE}.tbi"
 }
 # old_vcfanno_done: the check from before receipts, which adopts an output it
 # would have skipped once (docs/design/cache-keys.md): complete, indexed,
@@ -107,13 +104,12 @@ old_vcfanno_done() {
 # than the plain file) adopts a copy made by an earlier version once.
 old_vep_compressed() { [ -s "$VEP_VCF_GZ" ] && [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }
 if [ "$VEP_SRC" = "$VEP_VCF_PLAIN" ]; then
-  cache_step 30
+  cache_step 30 compress
   cache_image "$BCFTOOLS_IMAGE"
-  cache_in vep_plain "$VEP_VCF_PLAIN"
-  cache_out vep_gz "$VEP_VCF_GZ"
   echo "Input VCF: ${VEP_VCF_PLAIN}"
   if cache_current old_vep_compressed; then
-    echo "Compressed copy already made from it: ${VEP_VCF_GZ}"
+    echo "Compressed copy kept: ${VEP_VCF_GZ}"
+    cache_kept
   else
     echo "Compressing VEP output..."
     rm -f "$VEP_VCF_GZ" "${VEP_VCF_GZ}.tbi"
@@ -132,10 +128,8 @@ fi
 # there and not older than the VCF) adopts an index made earlier once.
 VEP_VCF="$VEP_VCF_GZ"
 old_vep_indexed() { [ -f "${VEP_VCF}.tbi" ] && [ ! "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; }
-cache_step 30
+cache_step 30 index
 cache_image "$BCFTOOLS_IMAGE"
-cache_in vep "$VEP_VCF"
-cache_out vep_index "${VEP_VCF}.tbi"
 if ! cache_current old_vep_indexed; then
   echo "Indexing VEP VCF..."
   rm -f "${VEP_VCF}.tbi"
@@ -144,7 +138,7 @@ if ! cache_current old_vep_indexed; then
     bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
   cache_seal
 fi
-vcfanno_run "$VEP_VCF"
+vcfanno_run
 if cache_current old_vcfanno_done; then
   echo "Output already exists: ${OUTPUT_FILE}"
   cache_kept

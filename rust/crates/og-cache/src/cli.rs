@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub const USAGE: &str = "usage: og cache hit|seal [--token KEY] [--adopted] [--continues PATH] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
+pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted] [--continues PATH] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
          [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH...
        og cache recipe --recipe N [--image REF]... [--og]
@@ -15,12 +15,15 @@ pub const USAGE: &str = "usage: og cache hit|seal [--token KEY] [--adopted] [--c
        og cache verify DIGEST FILE [DIGEST FILE]...
        og cache verify --unchanged
 hit: exit 0 when every output is the one these inputs make, 1 when the step must run; either way it
-     prints the key of the inputs as they are now, for seal's --token, and on a hit of legacy outputs
+     prints the token of the inputs as they are now (each file, each index beside it and each declared
+     absence, with its bytes and its receipt), for seal's --token, and on a hit of legacy outputs
      (adopted, or made from a legacy input) a second line, legacy.
-seal: record the outputs; --token is the key hit printed before the tool ran, and seal refuses when an
-     input changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
+token: print hit's token alone, exit 0; a step takes it before it reads anything.
+seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
+     input's bytes or receipt changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
      --continues: the run resumed the workspace PATH, sealed with the same key; the outputs are legacy
-     when it or an input is (exit 2 when it has no such receipt).
+     when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace: a
+     second --continues is an error.
 recipe: print the recipe hash of a step, for a reader's --producer.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
@@ -104,7 +107,12 @@ fn build(args: &[String]) -> Result<Built, String> {
             "--step" => step = Some(v),
             "--recipe" => recipe = Some(v),
             "--token" => token = Some(v),
-            "--continues" => continues = Some(v),
+            "--continues" => {
+                if continues.is_some() {
+                    return Err("--continues is given twice: a run resumes one workspace".into());
+                }
+                continues = Some(v);
+            }
             "--image" | "--param" | "--group" | "--in" | "--in-opt" | "--res" | "--res-opt"
             | "--require" | "--producer" | "--hint" | "--out" => ops.push((flag.clone(), v)),
             other => return Err(format!("unknown option {other}")),
@@ -257,7 +265,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
             Err(e) => usage_error(err, &e),
         },
-        Some("hit" | "seal") => {
+        Some("hit" | "token" | "seal") => {
             let Built {
                 act,
                 adopted,
@@ -267,10 +275,24 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 Ok(x) => x,
                 Err(e) => return usage_error(err, &e),
             };
+            if verb != Some("seal") && (adopted || token.is_some() || continues) {
+                return usage_error(err, "--adopted, --token and --continues are for seal");
+            }
+            if verb == Some("token") {
+                return match act.token() {
+                    Ok(t) => {
+                        if writeln!(out, "{t}").is_err() {
+                            return 2;
+                        }
+                        0
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "{e}");
+                        2
+                    }
+                };
+            }
             if verb == Some("hit") {
-                if adopted || token.is_some() || continues {
-                    return usage_error(err, "--adopted, --token and --continues are for seal");
-                }
                 match act.hit_detail() {
                     Ok((hit, key, legacy)) => {
                         if writeln!(out, "{key}").is_err() {

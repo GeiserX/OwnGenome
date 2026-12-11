@@ -57,21 +57,17 @@ done
 # this BAM is resumed and any other is removed first.
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
+# The configured workspace (assets/cache_inputs.tsv).
+MANTA_WORKFLOW="${MANTA_DIR}/runWorkflow.py"
+# manta_call RUN: start RUN (call, configure) and take its token.
 manta_call() {
-  cache_step 04
+  cache_step 04 "$1"
   cache_image "$MANTA_IMAGE"
-  cache_in alignment "$BAM"
-  cache_res reference "$REF_FASTA"
-  cache_res_opt call_regions "${MANTA_CALL_REGIONS:-}"
 }
 manta_inversions() {
-  cache_step 04
+  cache_step 04 inversions
   cache_image "$MANTA_IMAGE"
   cache_og
-  cache_in raw "$RAW"
-  cache_res reference "$REF_FASTA"
-  cache_out diploid "$DIPLOID"
-  cache_out diploid_index "${DIPLOID}.tbi"
 }
 # The checks from before receipts, which adopt what they would have reused
 # once (docs/design/cache-keys.md): Manta's calls, a configured workflow
@@ -80,16 +76,13 @@ old_manta_called() { [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; }
 old_manta_configured() { [ -f "${MANTA_DIR}/runWorkflow.py" ] && [ ! -f "$RAW" ]; }
 old_manta_done() { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && old_manta_called; }
 
-manta_call
-cache_out raw "$RAW"
-cache_out raw_index "${RAW}.tbi"
+manta_call call
 if cache_current old_manta_called; then
   echo "Manta calls found in ${VARIANTS}/."
   cache_kept
 else
   # Step 1: Configure Manta (skipped when an interrupted run of this BAM can be resumed)
-  manta_call
-  cache_out workflow "${MANTA_DIR}/runWorkflow.py"
+  manta_call configure
   if cache_current old_manta_configured; then
     echo "Found an unfinished Manta run in ${MANTA_DIR}/; resuming it."
     cache_kept
@@ -116,16 +109,14 @@ else
   # The key of the inputs the workspace was configured from: the run below is
   # sealed with it, and og cache seals the calls legacy when the workspace's
   # receipt is.
-  # shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
+  # shellcheck disable=SC2154  # set by cache_step (scripts/lib/cache.sh)
   WORKSPACE_TOKEN=$CACHE_TOKEN
 
   # Step 2: Run Manta workflow, as the run of the calls from here. It runs the
   # configured workspace, so it stops when an input changed since the check
   # above (docs/design/cache-keys.md, "Operating assumptions", rule 2).
-  manta_call
-  cache_out raw "$RAW"
-  cache_out raw_index "${RAW}.tbi"
-  cache_continue "$WORKSPACE_TOKEN" "${MANTA_DIR}/runWorkflow.py"
+  manta_call call
+  cache_continue "$WORKSPACE_TOKEN" "$MANTA_WORKFLOW"
   echo "Running Manta (this takes 1-3 hours for 30X WGS)..."
   run_in \
     --cpus "$THREADS" --memory 16g \

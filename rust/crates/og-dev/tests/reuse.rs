@@ -22,10 +22,9 @@
 //! 7. `assets/cache_recipes.tsv` follows the step scripts: a step raised
 //!    above 1 must be listed at its number, `--write-baseline` writes it,
 //!    and a row left behind when the step goes back to 1 fails.
-//! 8. A step that reads a file it declares before it takes its key fails:
-//!    directly, through a variable that holds the same path, or through a
-//!    function of the step or of scripts/lib; a test of whether the file is
-//!    there, a message, and a read after the key pass.
+//! 8. A keyed step that reads a known input its rows in the inputs table do
+//!    not declare fails, and so does an inline declaration; a declared read,
+//!    a presence test and a message pass.
 
 use og_dev::reuse;
 use std::fs;
@@ -72,7 +71,7 @@ fn every_listed_case_is_caught() {
 fn a_plant_with_cache_require_is_not_a_site() {
     let root = repo();
     let fixed = "planted_fixed() {\n  OUTSIDE=\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"\n  cache_require outside_calls \"$OUTSIDE\" \"scripts/36-pgx-consensus.sh ${SAMPLE}\"\n}\n";
-    let got = reuse::check_file(&root, "scripts/07-pharmacogenomics.sh", fixed).unwrap();
+    let got = reuse::check_file(&root, "scripts/07-pharmacogenomics.sh", fixed, "").unwrap();
     // No new site; the require also covers the file's own OUTSIDE= line.
     assert!(!got.iter().any(|p| p.contains(" known.")), "{got:?}");
 }
@@ -362,19 +361,21 @@ fn a_time_inside_a_longer_stat_format_and_a_negated_skip_are_sites() {
         ("c", "mtime-read"),
         ("d", "presence-skip"),
         ("e", "presence-skip"),
+        ("f", "mtime-read"),
     ]
     .iter()
     .map(|(f, p)| ((*f).to_owned(), (*p).to_owned()))
     .collect();
     assert_eq!(
         got, want,
-        "a size alone and a test that only prints are not sites"
+        "any stat call is a site (a size read gets an allowlist row); a test that only prints is not"
     );
 }
 
 /// Every way the scanner knows to read a file's time is a site, in a step
-/// and in a Nextflow task: one function per form; a size or a mode alone is
-/// not.
+/// and in a Nextflow task, by the command: one function per form, any
+/// `stat` call included; `date` without a file, `find -name` and the
+/// `stats` tools are not.
 #[test]
 fn each_form_of_a_time_read_is_a_site() {
     let none = std::env::temp_dir().join(format!("og-reuse-{}-none3", std::process::id()));
@@ -395,9 +396,32 @@ fn each_form_of_a_time_read_is_a_site() {
         ("find_mtime", "find \"$d\" -mtime +1 -delete", true),
         ("find_newermt", "find \"$d\" -newermt '2026-01-01'", true),
         ("find_cnewer", "find \"$d\" -cnewer \"$f\"", true),
-        ("bsd_size", "n=$(stat -f '%z' \"$f\")", false),
-        ("gnu_mode", "m=$(stat -c '%a' \"$f\")", false),
+        // Any stat call is a site: a size or mode read gets an allowlist row.
+        ("bsd_size", "n=$(stat -f '%z' \"$f\")", true),
+        ("gnu_mode", "m=$(stat -c '%a' \"$f\")", true),
+        // Forms that matched no format pattern before (rvg88).
+        ("date_flag_before_r", "t=$(date -u -r \"$f\" +%s)", true),
+        ("date_reference", "t=$(date --reference=\"$f\" +%s)", true),
+        (
+            "stat_dereference_c",
+            "t=$(stat --dereference -c %Y \"$f\")",
+            true,
+        ),
+        ("stat_gnu_width", "t=$(stat -c '%010Y' \"$f\")", true),
+        (
+            "stat_bsd_t_then_f",
+            "t=$(stat -t '%s' -f '%Sm' \"$f\")",
+            true,
+        ),
+        ("stat_bsd_s", "eval \"$(stat -s \"$f\")\"", true),
         ("find_name", "find \"$d\" -name '*.vcf' -print", false),
+        ("date_now", "t=$(date +%s)", false),
+        ("bcftools_stats", "bcftools stats \"$f\" > s.txt", false),
+        (
+            "samtools_idxstats",
+            "samtools idxstats \"$f\" > s.txt",
+            false,
+        ),
     ];
     for lang in ["scripts/x.sh", "modules/local/x/main.nf"] {
         for (name, line, site) in forms {
@@ -653,179 +677,111 @@ fn a_require_in_a_here_document_or_a_quote_covers_nothing() {
     }
 }
 
+/// A keyed step reads only what its rows in the inputs table declare: a
+/// read of a known input it does not declare fails (directly, through a
+/// variable that holds the same path, through `cpath`, or through stdin),
+/// and so does an inline declaration. A declared read, an index of a
+/// declared file, a presence test, a message and a step with no
+/// `cache_step` pass.
 #[test]
-fn a_read_of_a_declared_input_before_the_key_fails() {
-    let contract = reuse::contract_paths(&repo());
-    let head = "REF=\"$REF_FASTA\"\nOUT=\"${GENOME_DIR}/${SAMPLE}/x.vcf\"\nCACHE_RECIPE=1\n";
-    let decl = "cache_step 29\ncache_res reference \"$REF\"\ncache_out vcf \"$OUT\"\n";
+fn a_read_of_an_input_the_step_does_not_declare_fails() {
+    let root = std::env::temp_dir().join(format!("og-reuse-{}-undeclared", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::write(
+        root.join(reuse::TABLE),
+        "step\trun\tkind\trole\tpath\n29\tmain\tin\talignment\t$BAM\n29\tmain\tres\treference\t$REF_FASTA\n29\tmain\tout\tvcf\t$OUT\n28\tmain\tin\talignment\t$BAM\n06\tmain\tres\tclinvar\t$CLINVAR\n",
+    )
+    .unwrap();
+    let contract = reuse::contract_paths(&root);
+    assert!(
+        contract.table.problems.is_empty(),
+        "{:?}",
+        contract.table.problems
+    );
+    let head = "CACHE_RECIPE=1\ncache_step 29 main\ncache_image img\n";
     let cases = [
         (
-            "a direct read",
-            format!("{head}{decl}cut -f1 \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n"),
-            true,
-        ),
-        (
-            "through the variable it was set from",
-            format!("{head}{decl}cut -f1 \"${{REF_FASTA}}.fai\" > c.txt\ncache_hit && exit 0\n"),
-            true,
-        ),
-        (
-            "through a variable made from it",
-            format!(
-                "{head}FAI=\"${{REF}}.fai\"\n{decl}awk '{{print $1}}' \"$FAI\" > c.txt\ncache_hit && exit 0\n"
-            ),
-            true,
-        ),
-        (
-            "through a function of the step",
-            format!(
-                "{head}contigs() {{\n  cut -f1 \"${{REF}}.fai\"\n}}\n{decl}C=$(contigs)\ncache_hit && exit 0\n"
-            ),
-            true,
-        ),
-        (
-            "through a function given it as an argument",
-            format!(
-                "{head}firstcol() {{\n  cut -f1 \"$1\"\n}}\n{decl}firstcol \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n"
-            ),
-            true,
-        ),
-        (
-            "through a local of a function, set from the library's copy of the path",
-            format!(
-                "{head}intake() {{\n  local a b fai=\"${{REF_FASTA_C}}.fai\"\n  tool normalize \"$fai\"\n}}\n{decl}intake\ncache_hit && exit 0\n"
-            ),
-            true,
-        ),
-        (
-            "a command with a variable set for it",
-            format!("{head}{decl}LC_ALL=C sort \"$REF\" > /dev/null\ncache_hit && exit 0\n"),
-            true,
-        ),
-        (
-            "through the environment of a command",
-            format!(
-                "{head}{decl}IN_FILE=\"${{REF}}.fai\" python3 -c 'import os; open(os.environ[\"IN_FILE\"])'\ncache_hit && exit 0\n"
-            ),
-            true,
-        ),
-        (
-            "through the environment of a function of the step",
-            format!(
-                "{head}use_env() {{\n  cut -f1 \"$IN_FILE\"\n}}\n{decl}IN_FILE=\"${{REF}}.fai\" use_env > c.txt\ncache_hit && exit 0\n"
-            ),
-            true,
-        ),
-        (
-            "a function given it in its environment that reads it after the key",
-            format!(
-                "{head}use_env() {{\n  cache_hit && exit 0\n  cut -f1 \"$IN_FILE\"\n}}\n{decl}IN_FILE=\"${{REF}}.fai\" use_env > c.txt\n"
-            ),
+            "a declared read",
+            "29",
+            format!("{head}samtools view \"$BAM\"\n"),
             false,
+        ),
+        (
+            "an index of a declared file, through a copy of its path",
+            "29",
+            format!("REF=\"$REF_FASTA\"\n{head}cut -f1 \"${{REF}}.fai\" > c.txt\n"),
+            false,
+        ),
+        (
+            "an undeclared ClinVar",
+            "29",
+            format!("{head}bcftools view \"$CLINVAR\"\n"),
+            true,
+        ),
+        (
+            "through a variable that holds its path",
+            "29",
+            format!("CV=\"$CLINVAR\"\n{head}bcftools view \"$CV\"\n"),
+            true,
+        ),
+        (
+            "through cpath",
+            "29",
+            format!("{head}run_in img tool \"$(cpath \"$CLINVAR\")\"\n"),
+            true,
         ),
         (
             "through stdin",
-            format!(
-                "{head}{decl}while read -r c _; do :; done < \"${{REF}}.fai\"\ncache_hit && exit 0\n"
-            ),
+            "29",
+            format!("{head}while read -r x; do :; done < \"$CLINVAR\"\n"),
             true,
         ),
         (
-            "in a branch before the key",
-            format!(
-                "{head}{decl}if [ -n \"$X\" ]; then\n  cut -f1 \"${{REF}}.fai\" > c.txt\nfi\ncache_hit && exit 0\n"
-            ),
+            "the reference, where no row declares it",
+            "28",
+            format!("CACHE_RECIPE=1\ncache_step 28 main\ncut -f1 \"${{REF_FASTA}}.fai\"\n"),
             true,
         ),
         (
-            "before a key taken in a branch only",
-            format!(
-                "{head}{decl}if [ -n \"$X\" ]; then\n  cache_hit && exit 0\nfi\ncut -f1 \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n"
-            ),
-            true,
-        ),
-        (
-            "after the key",
-            format!("{head}{decl}cache_hit && exit 0\ncut -f1 \"${{REF}}.fai\" > c.txt\n"),
-            false,
-        ),
-        (
-            "a test that the file is there",
-            format!("{head}[ -s \"${{REF}}.fai\" ] || exit 1\n{decl}cache_hit && exit 0\n"),
-            false,
-        ),
-        (
-            "a list of files to test",
-            format!(
-                "{head}for f in \"$REF\" \"${{REF}}.fai\"; do\n  [ -f \"$f\" ] || exit 1\ndone\n{decl}cache_hit && exit 0\n"
-            ),
+            "a presence test",
+            "29",
+            format!("{head}[ -f \"$CLINVAR\" ] || exit 1\n"),
             false,
         ),
         (
             "a message",
-            format!("{head}echo \"Reference: ${{REF}}\"\n{decl}cache_hit && exit 0\n"),
+            "29",
+            format!("{head}echo \"ClinVar: $CLINVAR\"\n"),
             false,
         ),
         (
-            "a key taken in a function before the read",
-            format!(
-                "{head}declare_run() {{\n  {}\n  cache_start\n}}\ndeclare_run\ncut -f1 \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n",
-                decl.replace('\n', "\n  ")
-            ),
-            false,
-        ),
-        (
-            "a lock in the genome folder, with the folder set for a call that names an input",
-            format!(
-                "{head}part() {{\n  GENOME_DIR=\"${{GENOME_DIR:?}}\" og_setup install \"$REF\"\n}}\nLOCK=\"${{GENOME_DIR}}/.lock\"\nexec 7<\"$LOCK\"\n{decl}cache_hit && exit 0\n"
-            ),
-            false,
-        ),
-        (
-            "an array of the paths",
-            format!(
-                "{head}{decl}PATHS=(\"$REF\" \"$OUT\")\nPATHS+=(\"$REF\")\nARGS=(--ref \"$(cpath \"$REF\")\")\ncache_hit && exit 0\n"
-            ),
-            false,
-        ),
-        (
-            "a read in a substitution inside an array",
-            format!("{head}{decl}FIRST=(\"$(head -1 \"$REF\")\")\ncache_hit && exit 0\n"),
-            true,
-        ),
-        (
-            "a read before the key of the next run",
-            format!(
-                "{head}{decl}cache_start\ncache_seal\nnext_run() {{\n  cache_step 29\n  cache_in vcf \"$OUT\"\n}}\nFLAG=$(awk '/x/' \"$OUT\")\nif [ -n \"$FLAG\" ] && next_run && cache_hit; then exit 0; fi\n"
-            ),
-            true,
-        ),
-        (
-            "a read after the key of the next run",
-            format!(
-                "{head}{decl}cache_start\ncache_seal\nnext_run() {{\n  cache_step 29\n  cache_in vcf \"$OUT\"\n}}\nnext_run\ncache_start\nFLAG=$(awk '/x/' \"$OUT\")\nif [ -n \"$FLAG\" ] && cache_hit; then exit 0; fi\n"
-            ),
-            false,
-        ),
-        (
-            "a move of the run's own output before its seal",
-            format!(
-                "{head}{decl}cache_start\nmv -f \"${{OUT}}.part\" \"$OUT\"\ncache_seal\nnext_run() {{\n  cache_step 29\n  cache_in vcf \"$OUT\"\n}}\nnext_run\ncache_start\n"
-            ),
-            false,
-        ),
-        (
-            "an awk program's own $1",
-            format!("{head}{decl}awk '{{print $1}}' other.txt\ncache_hit && exit 0\n"),
+            "a step with no cache_step",
+            "29",
+            "bcftools view \"$CLINVAR\"\n".to_owned(),
             false,
         ),
     ];
-    for (name, text, site) in cases {
+    for (name, step, text, site) in cases {
         let mut found = reuse::Counts::new();
-        reuse::scan_text("scripts/29-step.sh", &text, &contract, &mut found);
-        let reads = found.keys().filter(|k| k.2 == "read-before-key").count();
+        reuse::scan_text(
+            &format!("scripts/{step}-step.sh"),
+            &text,
+            &contract,
+            &mut found,
+        );
+        let reads = found.keys().filter(|k| k.2 == "undeclared-read").count();
         assert_eq!(reads > 0, site, "{name}: {found:?}\n{text}");
     }
+    let mut found = reuse::Counts::new();
+    reuse::scan_text(
+        "scripts/29-step.sh",
+        &format!("{head}cache_res clinvar \"$CLINVAR\"\n"),
+        &contract,
+        &mut found,
+    );
+    assert!(found.keys().any(|k| k.2 == "inline-input"), "{found:?}");
+    let _ = fs::remove_dir_all(&root);
 }
 
 /// A Nextflow task's script is bash too: an mtime decision there is a site,
@@ -839,4 +795,9 @@ fn an_mtime_decision_in_a_nextflow_script_is_a_site() {
     for kind in ["ot", "newer", "mtime-read"] {
         assert!(found.keys().any(|k| k.2 == kind), "{kind}: {found:?}");
     }
+    // Groovy's lastModified(), in a process or a function of the workflow.
+    let text = "def newest(f) {\n    return f.lastModified()\n}\n";
+    let mut found = reuse::Counts::new();
+    reuse::scan_text("workflows/x.nf", text, &contract, &mut found);
+    assert!(found.keys().any(|k| k.2 == "last-modified"), "{found:?}");
 }

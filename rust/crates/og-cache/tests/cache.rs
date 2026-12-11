@@ -1172,8 +1172,10 @@ fn a_changed_or_new_index_beside_an_input_misses() {
         "{:?}",
         r.inputs
     );
+    // The lineage holds the indexes too, so a later reader of the same
+    // reference through another index conflicts.
     assert!(
-        !r.lineage.keys().any(|k| k.contains('#')),
+        r.lineage.contains_key("res/reference#.fai"),
         "{:?}",
         r.lineage
     );
@@ -1466,7 +1468,7 @@ fn an_index_beside_an_input_replaced_appeared_or_removed_since_the_upgrade_adopt
     let Ok(Sealed::NotAdopted(why)) = step04(&g).seal_now(true) else {
         panic!("the old calls may come through the index of before");
     };
-    assert!(why.contains("a.bam.bai (beside alignment)"), "{why}");
+    assert!(why.contains("a.bam.bai beside"), "{why}");
     // Appeared after the first call.
     let g = upgraded_sample("side-appeared");
     first_call(&g);
@@ -1681,4 +1683,207 @@ fn a_run_resuming_a_legacy_workspace_seals_legacy() {
     // A workspace configured from other inputs: refused.
     write(&g.join("S1/a.bam"), b"bam B");
     assert!(run().seal_now(false).is_err());
+}
+
+/// A producer read the alignment through its index; the consumer reads the
+/// same alignment and the producer's output. Only the index changed since
+/// (replaced, or gone): the producer's output may differ from what the
+/// consumer reads, so the consumer refuses. Rebuilt byte for byte, it passes.
+#[test]
+fn an_index_a_prerequisite_was_made_through_replaced_or_removed_refuses_the_reader() {
+    let setup = |name: &str| {
+        let d = scratch(name);
+        write(&d.join("a.bam"), b"bam A");
+        write(&d.join("a.bam.bai"), b"bai A");
+        write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
+        step36(&d, "a.bam").seal_now(false).unwrap();
+        d
+    };
+    let d = setup("lineage-index-replaced");
+    write(&d.join("a.bam.bai"), b"bai B");
+    let Err(Refused(msg)) = step07(&d, "a.bam").hit() else {
+        panic!("outside calls made through index A must refuse a reader of index B");
+    };
+    assert!(msg.contains(".bai"), "{msg}");
+    let d = setup("lineage-index-removed");
+    fs::remove_file(d.join("a.bam.bai")).unwrap();
+    let Err(Refused(msg)) = step07(&d, "a.bam").hit() else {
+        panic!("outside calls made through an index that is gone must refuse");
+    };
+    assert!(msg.contains("this step has none"), "{msg}");
+    // Control: the same bytes written again.
+    let d = setup("lineage-index-same");
+    write(&d.join("a.bam.bai"), b"bai A");
+    assert!(matches!(step07(&d, "a.bam").hit(), Ok(Hit::Miss(_))));
+}
+
+/// The upgrade stamps saw the outside calls A; step 36 sealed calls B since.
+/// A report kept from before receipts was made from A, so it is not adopted
+/// while the reader's required input is B. Control: A kept, adopted.
+#[test]
+fn a_required_input_sealed_since_the_upgrade_adopts_nothing() {
+    let g = upgraded_sample("require-adopt-control");
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    first_call(&g);
+    assert_eq!(step07_in(&g, "a.bam").seal_now(true), Ok(Sealed::Sealed));
+    let g = upgraded_sample("require-adopt-replaced");
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    first_call(&g);
+    write(&g.join("S1/S1_outside_calls.tsv"), b"calls made since");
+    Action::new("36", "1")
+        .genome_dir(Some(&g))
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&g.join("S1/a.bam")),
+            false,
+        )
+        .output("outside_calls", &g.join("S1/S1_outside_calls.tsv"))
+        .seal_now(false)
+        .unwrap();
+    let Ok(Sealed::NotAdopted(why)) = step07_in(&g, "a.bam").seal_now(true) else {
+        panic!("a report from calls A must not be adopted with calls B");
+    };
+    assert!(why.contains("S1_outside_calls.tsv"), "{why}");
+    assert!(!receipt_path(&g.join("S1/S1_pharmcat.json")).exists());
+}
+
+/// A panel the upgrade stamps saw, deleted before any step read it: the
+/// outside calls from before receipts may have been made with it, so they
+/// are refused, as adoption would be. Control: the panel kept.
+#[test]
+fn a_prerequisite_from_before_receipts_is_refused_once_an_optional_resource_the_stamps_saw_is_gone()
+{
+    let reader = |g: &Path| {
+        step07_in(g, "a.bam").input(
+            Kind::Resource,
+            "panel",
+            None,
+            Some(&g.join("panel.bed")),
+            true,
+        )
+    };
+    let g = upgraded_sample("prereq-panel-kept");
+    write(&g.join("panel.bed"), b"chr1\t0\t9\n");
+    first_call(&g);
+    assert!(matches!(reader(&g).hit(), Ok(Hit::Miss(_))));
+    let g = upgraded_sample("prereq-panel-gone");
+    write(&g.join("panel.bed"), b"chr1\t0\t9\n");
+    first_call(&g);
+    fs::remove_file(g.join("panel.bed")).unwrap();
+    let Err(Refused(msg)) = reader(&g).hit() else {
+        panic!("outside calls from before receipts may have been made with the panel that is gone");
+    };
+    assert!(
+        msg.contains("panel.bed") && msg.contains("is gone"),
+        "{msg}"
+    );
+}
+
+/// The reader takes its token while the index beside its input is adopted;
+/// after it read the input, the index is made again byte for byte and
+/// sealed verified. The seal refuses: the run read through the adopted
+/// index, so a verified result would claim more than it holds.
+#[test]
+fn a_seal_refuses_once_an_index_read_after_the_token_changed_its_provenance() {
+    let g = upgraded_sample("token-provenance");
+    write(&g.join("S1/v.vcf.gz"), b"vep A");
+    write(&g.join("S1/v.vcf.gz.tbi"), b"index of A");
+    first_call(&g);
+    let index = || {
+        Action::new("30", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "vep",
+                None,
+                Some(&g.join("S1/v.vcf.gz")),
+                false,
+            )
+            .output("vep_index", &g.join("S1/v.vcf.gz.tbi"))
+    };
+    assert_eq!(index().seal_now(true), Ok(Sealed::Sealed));
+    let reader = || {
+        Action::new("31", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "vep",
+                None,
+                Some(&g.join("S1/v.vcf.gz")),
+                false,
+            )
+            .output("out", &g.join("S1/out.txt"))
+    };
+    let token = reader().token().unwrap();
+    // The tool reads through the adopted index; the index is then made
+    // again, the same bytes, by a run that seals it verified.
+    write(&g.join("S1/out.txt"), b"annotated");
+    fs::remove_file(receipt_path(&g.join("S1/v.vcf.gz.tbi"))).unwrap();
+    write(&g.join("S1/v.vcf.gz.tbi"), b"index of A");
+    assert_eq!(index().seal_now(false), Ok(Sealed::Sealed));
+    let Err(Refused(msg)) = reader().seal(&token, false) else {
+        panic!("a run that read through an adopted index must not seal verified");
+    };
+    assert!(msg.contains("changed while the step ran"), "{msg}");
+    assert!(!receipt_path(&g.join("S1/out.txt")).exists());
+}
+
+/// A required input from before receipts: the upgrade stamps saw its
+/// index. The index deleted, replaced, or a `.csi` added beside it since:
+/// the reader refuses it, and nothing is adopted. Control: unchanged.
+#[test]
+fn a_prerequisite_from_before_receipts_is_refused_once_an_index_beside_it_changed() {
+    let reader = |g: &Path| {
+        Action::new("39", "1")
+            .genome_dir(Some(g))
+            .input(
+                Kind::Require,
+                "hits",
+                None,
+                Some(&g.join("S1/hits.vcf.gz")),
+                false,
+            )
+            .producer(
+                "hits",
+                "06",
+                "hits",
+                1,
+                &og_cache::receipt::recipe_hash(1, &[], None),
+            )
+            .output("out", &g.join("S1/out.txt"))
+    };
+    let setup = |name: &str| {
+        let g = scratch(name);
+        fs::create_dir_all(g.join("S1")).unwrap();
+        write(&g.join("S1/hits.vcf.gz"), b"hits");
+        write(&g.join("S1/hits.vcf.gz.tbi"), b"index of hits");
+        write(&g.join("S1/out.txt"), b"made before the upgrade");
+        first_call(&g);
+        g
+    };
+    let g = setup("require-side-control");
+    assert!(matches!(reader(&g).hit(), Ok(Hit::Miss(_))));
+    assert_eq!(reader(&g).seal_now(true), Ok(Sealed::Sealed));
+    for (name, change) in [
+        ("require-side-deleted", 0),
+        ("require-side-replaced", 1),
+        ("require-side-added", 2),
+    ] {
+        let g = setup(name);
+        match change {
+            0 => fs::remove_file(g.join("S1/hits.vcf.gz.tbi")).unwrap(),
+            1 => write(&g.join("S1/hits.vcf.gz.tbi"), b"another index"),
+            _ => write(&g.join("S1/hits.vcf.gz.csi"), b"a csi"),
+        }
+        let Err(Refused(msg)) = reader(&g).hit() else {
+            panic!("{name}: the hits from before receipts may come through another index");
+        };
+        assert!(msg.contains("beside"), "{name}: {msg}");
+        assert!(
+            !matches!(reader(&g).seal_now(true), Ok(Sealed::Sealed)),
+            "{name}: adopted"
+        );
+    }
 }

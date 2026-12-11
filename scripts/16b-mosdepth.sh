@@ -122,26 +122,19 @@ callability_pass() {
 # out of date.
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
+# mosdepth's prefix (assets/cache_inputs.tsv).
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+MOSDEPTH_PREFIX="${OUTPUT_DIR}/${SAMPLE}"
 mosdepth_run() {
-  cache_step 16b
+  cache_step 16b mosdepth
   cache_image "$MOSDEPTH_IMAGE"
-  cache_in alignment "$BAM"
-  cache_in_opt capture_bed "${CAPTURE_BED:-}"
-  cache_out summary "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
-  cache_out distribution "${OUTPUT_DIR}/${SAMPLE}.mosdepth.global.dist.txt"
-  cache_out regions "${OUTPUT_DIR}/${SAMPLE}.regions.bed.gz"
-  cache_out thresholds "${OUTPUT_DIR}/${SAMPLE}.thresholds.bed.gz"
 }
 callability_run() {
-  cache_step 16b
+  # The token, before exon_bed reads the two tables: a table changed from
+  # now on stops the step at the next check (docs/design/cache-keys.md,
+  # rule 2).
+  cache_step 16b callability
   cache_image "$MOSDEPTH_IMAGE"
-  cache_in alignment "$BAM"
-  cache_res genes "$CALLABILITY_GENES"
-  cache_res_opt exons "$CALLABILITY_EXONS"
-  cache_out genes "$CALLABLE"
-  # The key, before exon_bed reads the two tables: a table changed from now on
-  # stops the step at the next check (docs/design/cache-keys.md, rule 2).
-  cache_start
   # No exon of these genes in the exon table: the pass writes no exon table.
   [ -z "$(exon_bed | head -1)" ] || cache_out exons "$CALLABLE_EXONS"
 }

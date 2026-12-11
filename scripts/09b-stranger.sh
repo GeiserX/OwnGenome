@@ -102,19 +102,16 @@ stranger_run() {
 # (docs/design/cache-keys.md, "Recorded instances").
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=2
-# catalog_input [FILE]: the catalog used, if any: step 09's copy is the
-# person's, a STRANGER_REPEATS file a resource.
-catalog_input() {
-  if [ -n "${1:-}" ] && [ "$1" = "$EH_CAT" ]; then cache_in catalog "$1"; else cache_res_opt catalog "${1:-}"; fi
-}
-cache_step 09b
+# The catalog used, if any (assets/cache_inputs.tsv): step 09's copy is the
+# person's (CAT_OWN), a STRANGER_REPEATS file a resource (CAT_RES).
+CAT_OWN=""
+CAT_RES=""
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+if [ -n "$CAT_PATH" ] && [ "$CAT_PATH" = "$EH_CAT" ]; then CAT_OWN=$CAT_PATH; else CAT_RES=$CAT_PATH; fi
+# The token, before the catalog is read: a catalog changed from now on stops
+# the step at the next check (docs/design/cache-keys.md, rule 2).
+cache_step 09b stranger
 cache_image "$STRANGER_IMAGE"
-cache_in eh_vcf "$EH_VCF"
-catalog_input "$CAT_PATH"
-cache_out vcf "$OUT_VCF"
-# The key, before the catalog is read: a catalog changed from now on stops the
-# step at the next check (docs/design/cache-keys.md, rule 2).
-cache_start
 # The catalog Stranger grades with: STRANGER_REPEATS, else the one step 09
 # ran on when it carries Stranger's thresholds (NormalMax), else none (the
 # bundled GRCh38 one below).
@@ -137,20 +134,18 @@ if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
   MOTIF_BAM=$BAM
 else
   MOTIF_ARGS=(--skip "no BAM (${ALIGN_DIR}/${SAMPLE}_sorted.bam with its .bai)")
+  # shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
   MOTIF_BAM=""
 fi
 # motif_run OUT: declare a motif count into OUT and take its key, before
 # Stranger's VCF or the catalog is read for it. It names the catalog the
 # Stranger run named, used or not, so the two agree on the VCF's lineage.
 motif_run() {
-  cache_step 09b
+  # shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+  MOTIF_OUT=$1
+  cache_step 09b motif
   cache_image "$PYPGX_IMAGE"
   cache_og
-  cache_in stranger_vcf "$OUT_VCF"
-  cache_in_opt alignment "$MOTIF_BAM"
-  catalog_input "$CAT_PATH"
-  cache_out table "$1"
-  cache_start
 }
 # motif_catalog: CAT_ARGS, the catalog og str motif reads its motifs and loci
 # from: Stranger's, when it names them.

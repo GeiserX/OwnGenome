@@ -95,19 +95,19 @@ fi
 BLACKLIST="${GENOME_DIR}/reference/ENCFF356LFX.bed"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-# gridss_run BLACKLIST_OR_EMPTY: declare this run, with the blacklist it uses.
+# gridss_run: choose the blacklist once, from what is on disk now, then
+# start the run and take its token: GRIDSS_BLACKLIST is both the blacklist
+# the key names and the one -b passes, so the two cannot disagree.
 gridss_run() {
-  cache_step 04b
+  GRIDSS_BLACKLIST=""
+  if [ -n "$BLACKLIST" ] && [ -s "$BLACKLIST" ]; then GRIDSS_BLACKLIST=$BLACKLIST; fi
+  cache_step 04b call
   cache_image "$GRIDSS_IMAGE"
-  cache_in alignment "$BAM"
-  cache_res reference "$REF_FASTA"
-  cache_res_opt blacklist "$1"
-  cache_out vcf "$RAW"
 }
 # old_gridss_done: the check from before receipts, which adopts a finished VCF
 # once (docs/design/cache-keys.md).
 old_gridss_done() { have_output "$RAW"; }
-gridss_run "$([ ! -s "$BLACKLIST" ] || echo "$BLACKLIST")"
+gridss_run
 if cache_current old_gridss_done; then
   echo "GRIDSS output already exists, skipping GRIDSS."
   cache_kept
@@ -160,13 +160,15 @@ GRIDSS_ARGS=(
   --workingdir "/genome/${SAMPLE}/sv_gridss/work"
 )
 
-if [ -n "${BLACKLIST}" ] && [ -s "${BLACKLIST}" ]; then
-  GRIDSS_ARGS+=(-b /genome/reference/ENCFF356LFX.bed)
-fi
 # The run as GRIDSS starts it, with the blacklist it has now (it may have just
-# been downloaded): the seal records the inputs this check saw.
-gridss_run "$([ -z "$BLACKLIST" ] || [ ! -s "$BLACKLIST" ] || echo "$BLACKLIST")"
-cache_start
+# been downloaded): the seal records the inputs this token saw.
+gridss_run
+if [ -n "$GRIDSS_BLACKLIST" ]; then
+  GRIDSS_ARGS+=(-b "$(cpath "$GRIDSS_BLACKLIST")")
+fi
+# GRIDSS resumes from what its working folder and assembly hold, whatever
+# inputs made them: a run of other inputs starts from nothing.
+rm -rf "${OUTPUT_DIR}/work" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam.bai"
 
 GRIDSS_ARGS+=("/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam")
 

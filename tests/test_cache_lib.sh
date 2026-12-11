@@ -3,7 +3,8 @@
 # scripts/lib/cache.sh as step 06 uses it for its normalised ClinVar
 # (docs/design/cache-keys.md). A small step reads one resource with one
 # image and writes one output with a timestamp in it, so a rerun is
-# visible. Each case runs it:
+# visible; a table beside a copy of cache.sh declares its run, as
+# assets/cache_inputs.tsv does step 06's. Each case runs it:
 #
 # - a second run skips; another image, a raised CACHE_RECIPE and a
 #   same-size, same-mtime edit of the resource each run it again, a new time
@@ -14,10 +15,12 @@
 # - a step that sets no CACHE_RECIPE stops with exit 2;
 # - a resource replaced while the tool runs stops the seal with exit 2, and
 #   the next run runs again;
-# - a resource replaced between the first cache_hit and a second one (step
-#   06 checks again under its lock) stops the step with exit 2 before the
-#   tool runs, and one replaced after the seal stops cache_unchanged before
-#   the step writes a result it does not seal;
+# - a resource replaced between cache_step and cache_hit, or between two
+#   cache_hit calls (step 06 checks again under its lock), stops the step
+#   with exit 2 before the tool runs, and one replaced after the seal stops
+#   cache_unchanged before the step writes a result it does not seal;
+# - a run the table lacks, or a required path whose variable is empty,
+#   stops the step with exit 2 before og runs;
 # - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
 
 set -euo pipefail
@@ -39,7 +42,13 @@ if ! "$OG" cache --help > /dev/null 2>&1; then
   exit 0
 fi
 export OG_CACHE_DIR="${WORK}/cache"
-export CACHE_LIB="${REPO}/scripts/lib/cache.sh"
+# cache.sh reads the table two folders above it.
+mkdir -p "${WORK}/root/scripts/lib" "${WORK}/root/assets"
+cp "${REPO}/scripts/lib/cache.sh" "${WORK}/root/scripts/lib/cache.sh"
+# shellcheck disable=SC2016  # the paths in the table are literal
+printf 'step\trun\tkind\trole\tpath\n99\ttool\tres\treads\t$READS\n99\ttool\tout\tresult\t$OUT\n' \
+  > "${WORK}/root/assets/cache_inputs.tsv"
+export CACHE_LIB="${WORK}/root/scripts/lib/cache.sh"
 
 STEP="${WORK}/step.sh"
 cat > "$STEP" <<'EOF'
@@ -50,11 +59,11 @@ og_bin() { printf '%s' "$OG"; }
 . "$CACHE_LIB"
 [ "${NO_RECIPE:-}" = yes ] || CACHE_RECIPE=${RECIPE:-1}
 OUT="${GENOME_DIR}/S1/out.txt"
-cache_step 99
+READS=${EMPTY_READS-"${GENOME_DIR}/S1/reads.txt"}
+cache_step 99 "${RUN:-tool}"
 cache_image "${IMAGE:-example/tool:1@sha256:00}"
-cache_res reads "${GENOME_DIR}/S1/reads.txt"
-cache_out result "$OUT"
-if cache_hit 2>/dev/null; then echo SKIP; exit 0; fi
+[ -z "${REPLACE_AFTER_STEP:-}" ] || printf '%s\n' "$REPLACE_AFTER_STEP" > "$READS"
+if cache_hit 2> >(grep -v '^og cache: run:' >&2); then echo SKIP; exit 0; fi
 [ -z "${REPLACE_BEFORE_RECHECK:-}" ] || printf '%s\n' "$REPLACE_BEFORE_RECHECK" > "${GENOME_DIR}/S1/reads.txt"
 # The check again, as step 06 makes it under its lock; its stop message shows.
 if cache_hit 2> >(grep -v '^og cache: run:' >&2); then echo SKIP; exit 0; fi
@@ -142,6 +151,7 @@ expect_stop() {
   fi
 }
 expect_stop "a resource replaced between two checks" REPLACE_BEFORE_RECHECK=CCCC
+expect_stop "a resource replaced between cache_step and cache_hit" REPLACE_AFTER_STEP=TTTT
 rc=0
 msg=$(GENOME_DIR="$G" RECIPE=5 REPLACE_AFTER_SEAL=AAAA bash "$STEP" 2>&1) || rc=$?
 if [ "$rc" -eq 2 ] && grep -q 'changed while it ran' <<< "$msg" && [ ! -e "${G}/S1/unsealed.txt" ]; then
@@ -151,6 +161,17 @@ else
 fi
 expect "the run after them" RUN GENOME_DIR="$G" RECIPE=5
 if [ -e "${G}/S1/unsealed.txt" ]; then pass "a clean run writes its unsealed result"; else fail "a clean run wrote no unsealed result"; fi
+
+# A run the table lacks, and a required path whose variable is empty.
+for c in "RUN=other:names no run of assets/cache_inputs.tsv" "EMPTY_READS=:which is empty"; do
+  rc=0
+  msg=$(env GENOME_DIR="$G" "${c%%:*}" bash "$STEP" 2>&1) || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q "${c#*:}" <<< "$msg"; then
+    pass "${c%%:*} stops the step with exit 2"
+  else
+    fail "${c%%:*}: exit ${rc}: ${msg}"
+  fi
+done
 
 # A step that sets no CACHE_RECIPE cannot declare a run.
 rc=0

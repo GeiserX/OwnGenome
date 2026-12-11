@@ -8,7 +8,10 @@
 # Replaced beside an older or a same-time compressed copy, it is compressed
 # and copied again. The first run after the upgrade over an earlier version's
 # files (a plain output, its compressed copy and the annotated output, newer
-# in that order, no receipts) adopts both and runs nothing. An index from
+# in that order, no receipts) adopts both and runs nothing, and an older
+# compressed copy of other bytes, newer than the plain output, is adopted as
+# the earlier check took it: the skip says it kept the copy from before the
+# upgrade, unverified, never that it was made from the plain output. An index from
 # before the upgrade that is newer than its VCF but was made from other bytes
 # is adopted as legacy, as today's check takes it, and the copy made through
 # it is legacy too: no skip calls it verified. A track whose
@@ -94,12 +97,29 @@ touch -t 202001010100 "${U}/sample1_vep.vcf.gz" "${U}/sample1_vep.vcf.gz.tbi"
 touch -t 202001010200 "${U}/sample1_annotated.vcf.gz" "${U}/sample1_annotated.vcf.gz.tbi"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 upgrade "${SCRIPTS}/30-vcfanno.sh" sample1
-output_has upgrade 'Compressed copy already made from it'
+output_has upgrade 'Compressed copy kept'
+output_lacks upgrade 'made from it'
 output_has upgrade 'Output already exists'
 output_has upgrade 'Kept from before the upgrade, not verified'
 if grep -q -e 'bcftools view -Oz' -e 'bcftools index' "$FAKE_DOCKER_LOG"; then
   fail "the first run after the upgrade compressed or indexed the VEP output again"
 fi
+
+# The first run after the upgrade over a compressed copy of other bytes,
+# newer than the plain output: the check from before receipts takes it.
+export GENOME_DIR="${CASE_WORK}/genome-other-copy"
+seed_reference "$GENOME_DIR"
+seed_sample "$GENOME_DIR" sample1
+O="${GENOME_DIR}/sample1/vep"
+mkdir -p "$O"
+printf 'vep plain\n' > "${O}/sample1_vep.vcf"
+printf 'unrelated\n' > "${O}/sample1_vep.vcf.gz"
+touch -t 202001010000 "${O}/sample1_vep.vcf"
+touch -t 202001010100 "${O}/sample1_vep.vcf.gz"
+run_expect 0 other-copy "${SCRIPTS}/30-vcfanno.sh" sample1
+output_has other-copy 'Compressed copy kept'
+output_has other-copy 'Kept from before the upgrade, not verified'
+output_lacks other-copy 'made from it'
 
 # The first run after the upgrade over a stale index from before it: newer
 # than the VCF, made from other bytes. Today's check takes it, so it is

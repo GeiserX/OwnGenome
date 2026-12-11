@@ -73,16 +73,16 @@ mkdir -p "$OUTPUT_DIR"
 OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-cache_step 03b
+# The PAR cut a male sample is called with (assets/cache_inputs.tsv).
+MALE_PAR=""
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+[ "$SEX" != male ] || MALE_PAR=$PAR_BED
+cache_step 03b call
 cache_image "$FREEBAYES_IMAGE"
 cache_image "$BCFTOOLS_IMAGE"
 cache_param intervals "${INTERVALS:-}"
 cache_param scatter "${SCATTER:-true}"
-cache_in alignment "$BAM"
-cache_res reference "$REF_FASTA"
-if [ "$SEX" = male ]; then cache_param ploidy male; cache_res par "$PAR_BED"; fi
-cache_out vcf "$OUT"
-cache_out vcf_index "${OUT}.tbi"
+[ "$SEX" != male ] || cache_param ploidy male
 # old_run_matches: the check from before receipts, which adopts a VCF it
 # would have skipped once (docs/design/cache-keys.md). RUN_FILE held the
 # settings, the BAM's path, the reference and the image, then the BAM's
