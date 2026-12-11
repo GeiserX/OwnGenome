@@ -157,15 +157,25 @@ SN  0  number of multiallelic sites:  45000
 
 ### ClinVar Screen (Step 6)
 
-```
-Pathogenic/Likely Pathogenic hits: 3
+The text report shows step 6's hits like this (some lines appear only when they apply):
 
-  chr<N>:<pos> <REF>><ALT> (rs<id>)   — <GENE> carrier (<condition>, recessive)
-  chr<N>:<pos> <REF>><ALT> (rs<id>)   — <GENE> carrier (<condition>, recessive)
-  chr<N>:<pos> <REF>><ALT> (rs<id>)   — <GENE> carrier (<condition>, recessive)
+```
+## ClinVar Pathogenic Screen
+---
+  Pathogenic/Likely Pathogenic hits: 3
+  ClinVar file date: <YYYY-MM-DD>
+  By review status: 4 stars 0, 3 stars 1, 2 stars 2, 1 star 0, 0 stars 0
+
+  Hits (best-reviewed first, up to 50): gene, position, genotype, significance [review status] stars
+    <GENE>     chr<N>:<pos> <REF>><ALT>  het  Pathogenic [reviewed by expert panel] 3*
+               frequency: gnomAD AF <af>
+    <GENE>     chr<N>:<pos> <REF>><ALT>  het  Pathogenic [criteria provided, multiple submitters, no conflicts] 2*
+               frequency: gnomAD AF <af>
+    <GENE>     chr<N>:<pos> <REF>><ALT>  het  Likely pathogenic [criteria provided, multiple submitters, no conflicts] 2*
+               frequency: gnomAD AF <af>
 ```
 
-A handful of heterozygous (0/1) hits in recessive genes is the usual result and means carrier status only.
+The screen does not state inheritance: look the gene's condition up in ClinVar or OMIM before reading a heterozygous hit as carrier status. A handful of heterozygous hits in genes for recessive conditions is the usual result.
 
 ### PharmCAT (Step 7)
 
