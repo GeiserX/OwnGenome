@@ -20,7 +20,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::path::Path;
 
 use indexmap::IndexMap;
-use og_pedigree::{Die, Members, Par, read_members};
+use og_pedigree::{Die, Members, Par, read_members, read_table};
 use pycompat::fmt::fixed;
 
 use super::args::{Args, Kind, Spec};
@@ -29,9 +29,10 @@ use super::{Result, print_out, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family segments",
-    usage: "usage: og family segments [-h] --members MEMBERS --vcf VCF [--par-bed PAR_BED] --out-dir OUT_DIR\n",
+    usage: "usage: og family segments [-h] --members MEMBERS --vcf VCF [--relationships RELATIONSHIPS]\n                          [--par-bed PAR_BED] --out-dir OUT_DIR\n",
     options: &[
         ("--members", Kind::One),
+        ("--relationships", Kind::One),
         ("--vcf", Kind::One),
         ("--par-bed", Kind::One),
         ("--out-dir", Kind::One),
@@ -1220,11 +1221,16 @@ pub fn run(a: &Args) -> Result<()> {
     let par = Par::read(a.one("--par-bed"))?;
     let (col, _) = collect(&members, vcf_path, par)?;
     let map = col.finish(&members);
-    // `og family segments` reads no relationship check, so its map names no
-    // unverified relationship; `og family report` (step 38) reads it
-    let none = HashMap::new();
-    map.write(Path::new(a.one("--out-dir").unwrap_or_default()), &none)?;
-    let mut text = map.markdown(&members, &none).join("\n");
+    // The stretches rest on each parent-child relationship: with step 38's
+    // check (--relationships) on those it did not verify, as in og family
+    // report; without one, on every one, none of them checked.
+    let rels = a
+        .one("--relationships")
+        .map(|p| read_table(p, false))
+        .transpose()?;
+    let doubt = super::report::doubt_map(&members, rels.as_deref());
+    map.write(Path::new(a.one("--out-dir").unwrap_or_default()), &doubt)?;
+    let mut text = map.markdown(&members, &doubt).join("\n");
     text.push('\n');
     print_out(&text);
     Ok(())

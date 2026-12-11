@@ -672,6 +672,66 @@ fn the_page_names_each_childs_unverified_parents_for_its_map() {
     );
 }
 
+/// The `unverified` cell of each de novo candidate on the page, by child.
+fn de_novo_held(page: &Value) -> Vec<(String, String)> {
+    list(at(page, &["de_novo"]))
+        .iter()
+        .map(|r| {
+            (
+                st(at(r, &["child"])).to_owned(),
+                st(at(r, &["unverified"])).to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_de_novo_candidate_carries_the_verification_of_its_parents() {
+    // A candidate is new only if the parents who pass its site on are the
+    // child's: the page carries step 38's `unverified` cell beside the
+    // quality, and reads a table written before that column as resting on
+    // every sequenced parent the check did not verify.
+    let d = tmp("de-novo-unverified");
+    copy_tree(&demo(), &d);
+    let rel = fs::read_to_string(d.join("relationships.tsv")).unwrap().replace(
+        "DEMO-001\tDEMO-003\tparent-child\t0.5\t0.497\t2\t0.0001\t7380\t14710\tok\tfirst degree, as declared",
+        "DEMO-001\tDEMO-003\tparent-child\t0.5\t0.497\t2\t0.0001\t7380\t800\tnot_checked\ttoo few sites",
+    );
+    assert!(
+        rel.contains("not_checked"),
+        "the planted verdict is in place"
+    );
+    fs::write(d.join("relationships.tsv"), rel).unwrap();
+    let held = de_novo_held(&family_page("DEMO-FAMILY", &d).unwrap());
+    assert!(
+        !held.is_empty()
+            && held
+                .iter()
+                .all(|(c, u)| c != "DEMO-003" || u == "DEMO-001 (not_checked)"),
+        "{held:?}"
+    );
+    // control: the demo as shipped, every parent verified
+    let shipped = de_novo_held(&family_page("DEMO-FAMILY", &demo()).unwrap());
+    assert!(
+        !shipped.is_empty() && shipped.iter().all(|(_, u)| u == "."),
+        "{shipped:?}"
+    );
+    // step 38's own column is read as written: a row resting only on the
+    // mother stays verified though the father is not
+    let dn = fs::read_to_string(d.join("de_novo.tsv")).unwrap();
+    let mut lines = dn.lines();
+    let mut out = format!("{}\tunverified\n", lines.next().unwrap());
+    for l in lines {
+        out.push_str(&format!("{l}\t.\n"));
+    }
+    fs::write(d.join("de_novo.tsv"), out).unwrap();
+    let own = de_novo_held(&family_page("DEMO-FAMILY", &d).unwrap());
+    assert!(
+        !own.is_empty() && own.iter().all(|(_, u)| u == "."),
+        "{own:?}"
+    );
+}
+
 #[test]
 fn the_two_alts_of_one_call_stay_in_trans_without_a_verified_parent() {
     let d = tmp("one-site-pair");

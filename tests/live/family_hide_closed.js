@@ -105,7 +105,7 @@ async function viewData(win) {
 
 // --- the invented family ---------------------------------------------------------------------------------
 const DN = (child, pos) => ({ child, chrom: 'chr3', pos: String(pos), ref: 'C', alt: 'T', child_gt: '0/1', father_gt: '0/0', mother_gt: '0/0',
-  child_dp: '34', child_gq: '52', child_ab: '0.47', quality: 'high' });
+  child_dp: '34', child_gq: '52', child_ab: '0.47', quality: 'high', unverified: '.' });
 const CH = (child, gene, a, b) => ({ child, gene, variant_a: a, variant_b: b, a_from: 'father', b_from: 'mother', phase: 'in trans' });
 function family(rows) {
   const members = [
@@ -200,7 +200,10 @@ async function unverifiedChecks(core, doubt, drawn) {
   } else {
     fam.segments = { 'DEMO-003': [SEG('paternal', 'DEMO-001', 1000000), SEG('maternal', 'DEMO-002', 2000000)] };
   }
-  if (doubt) { fam.unverified = { 'DEMO-003': { 'DEMO-001': 'not_checked' } }; }
+  if (doubt) {
+    fam.unverified = { 'DEMO-003': { 'DEMO-001': 'not_checked' } };
+    fam.de_novo = fam.de_novo.map((r) => (r.child === 'DEMO-003' ? Object.assign({}, r, { unverified: 'DEMO-001 (not_checked)' }) : r));
+  }
   const win = load(core, all);
   await settle(win);
   const p = pageOf(win);
@@ -221,6 +224,10 @@ async function unverifiedChecks(core, doubt, drawn) {
     ['unverified father: the compound-het origins from him and from the mother are both marked, naming him',
       t.indexOf('father (not verified: DEMO-001 not_checked)') >= 0 && t.indexOf('mother (not verified: DEMO-001 not_checked)') >= 0,
       t.slice(-600)],
+    ['unverified father: the de novo candidate he passes on is held, its read quality kept',
+      t.indexOf('highnot verified: DEMO-001 (not_checked)') >= 0 &&
+        t.indexOf('Not verified: a candidate whose parents step 38 did not verify holds only if that relationship is real') >= 0,
+      t.slice(-900)],
   ];
 }
 

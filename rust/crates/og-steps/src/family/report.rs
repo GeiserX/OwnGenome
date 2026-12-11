@@ -272,6 +272,8 @@ struct Child {
     /// every sequenced parent's genotype, so one such parent makes a pair's
     /// phase from the origins unknown.
     unverified: Vec<(String, String)>,
+    /// `unverified` as the exported files write it ([`unverified_cell`]).
+    uv: String,
     col: usize,
     fcol: usize,
     mcol: usize,
@@ -435,6 +437,12 @@ impl Pass<'_> {
             }
         };
         let (af, am) = (from(frm_f)?, from(frm_m)?);
+        // an origin rests on every sequenced parent's genotype
+        let uv: &[u8] = if frm_f.is_some() || frm_m.is_some() {
+            ch.uv.as_bytes()
+        } else {
+            b"."
+        };
         let buf = &mut ch.out.buf;
         for (k, f) in [
             chrom,
@@ -447,6 +455,7 @@ impl Pass<'_> {
             af,
             am,
             how.as_bytes(),
+            uv,
         ]
         .into_iter()
         .enumerate()
@@ -659,6 +668,18 @@ fn de_novo_row(
         s_int(dp[2]),
         s_int(gq[2]),
         if good { "pass" } else { "low" }.to_owned(),
+        // the parents who pass this site on: the allele is new only if they
+        // are the child's
+        unverified_cell(
+            &ch.unverified
+                .iter()
+                .filter(|(p, _)| {
+                    (need.father && ch.father.as_deref() == Some(p.as_str()))
+                        || (need.mother && ch.mother.as_deref() == Some(p.as_str()))
+                })
+                .cloned()
+                .collect::<Vec<_>>(),
+        ),
     ])
 }
 
@@ -713,6 +734,58 @@ pub(super) fn not_verified(unverified: &[(String, String)]) -> String {
     }
 }
 
+/// The `unverified` column of the exported files: `P (verdict); Q
+/// (verdict)` for the relationships a row's origins or de novo call rest on,
+/// or `.` when they rest on none.
+pub(super) fn unverified_cell(unverified: &[(String, String)]) -> String {
+    if unverified.is_empty() {
+        return ".".to_owned();
+    }
+    unverified
+        .iter()
+        .map(|(p, v)| format!("{p} ({v})"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The verdict of a parent when no relationship check was read
+/// (`og family segments` without `--relationships`).
+pub(super) const NO_CHECK: &str = "no relationship check";
+
+/// Every sequenced member's sequenced parents not verified as its parents:
+/// from step 38's check (`relationships.tsv`) when given, else all of them,
+/// as [`NO_CHECK`]. Members with none are left out.
+pub(super) fn doubt_map(
+    members: &Members,
+    rels: Option<&[IndexMap<String, String>]>,
+) -> HashMap<String, Vec<(String, String)>> {
+    let is_seq = |p: &Option<String>| {
+        p.as_deref()
+            .and_then(|p| members.get(p))
+            .is_some_and(|m| m.sequenced)
+    };
+    segments::sequenced(members)
+        .into_iter()
+        .map(|s| {
+            let m = &members[&s];
+            let parents = [
+                (&m.father, is_seq(&m.father)),
+                (&m.mother, is_seq(&m.mother)),
+            ];
+            let u = match rels {
+                Some(rels) => unverified_parents(rels, &s, parents),
+                None => parents
+                    .iter()
+                    .filter_map(|(p, sq)| p.as_deref().filter(|_| *sq))
+                    .map(|p| (p.to_owned(), NO_CHECK.to_owned()))
+                    .collect(),
+            };
+            (s, u)
+        })
+        .filter(|(_, u)| !u.is_empty())
+        .collect()
+}
+
 /// The phase of a pair whose origins would place it in trans or in cis,
 /// when a parent the origins rest on is not verified as the child's parent.
 fn phase_unverified(unverified: &[(String, String)]) -> String {
@@ -722,6 +795,9 @@ fn phase_unverified(unverified: &[(String, String)]) -> String {
         .collect();
     format!("unknown ({})", why.join("; "))
 }
+
+/// The `quality` column of a `de_novo.tsv` row.
+const DE_NOVO_QUALITY: usize = 15;
 
 fn pct(k: f64, n: f64) -> String {
     if n != 0.0 {
@@ -765,22 +841,7 @@ pub fn run(a: &Args) -> Result<()> {
 
     // every sequenced member's sequenced parents step 38 did not verify:
     // the origins and stretches that rest on them are conditional
-    let doubt: HashMap<String, Vec<(String, String)>> = seq
-        .iter()
-        .map(|s| {
-            let m = &members[s];
-            let u = unverified_parents(
-                &rels,
-                s,
-                [
-                    (&m.father, is_seq(&m.father)),
-                    (&m.mother, is_seq(&m.mother)),
-                ],
-            );
-            (s.clone(), u)
-        })
-        .filter(|(_, u)| !u.is_empty())
-        .collect();
+    let doubt = doubt_map(&members, Some(&rels));
     let mut children = Vec::new();
     for s in &seq {
         let m = &members[s];
@@ -795,6 +856,7 @@ pub fn run(a: &Args) -> Result<()> {
             f_seq: is_seq(&m.father),
             m_seq: is_seq(&m.mother),
             unverified: doubt.get(s).cloned().unwrap_or_default(),
+            uv: unverified_cell(doubt.get(s).map_or(&[], Vec::as_slice)),
             col: 0,
             fcol: 0,
             mcol: 0,
@@ -808,7 +870,7 @@ pub fn run(a: &Args) -> Result<()> {
     }
     for ch in &mut children {
         ch.out.buf.extend_from_slice(
-            b"chrom\tpos\tref\talt\tchild_gt\tfather_gt\tmother_gt\tfrom_father\tfrom_mother\thow\n",
+            b"chrom\tpos\tref\talt\tchild_gt\tfather_gt\tmother_gt\tfrom_father\tfrom_mother\thow\tunverified\n",
         );
     }
 
@@ -907,7 +969,7 @@ pub fn run(a: &Args) -> Result<()> {
 
     // Every output is complete: write them.
     let mut dn = String::from(
-        "child\tchrom\tpos\tref\talt\tchild_gt\tfather_gt\tmother_gt\tchild_dp\tchild_gq\tchild_ab\tfather_dp\tfather_gq\tmother_dp\tmother_gq\tquality\n",
+        "child\tchrom\tpos\tref\talt\tchild_gt\tfather_gt\tmother_gt\tchild_dp\tchild_gq\tchild_ab\tfather_dp\tfather_gq\tmother_dp\tmother_gq\tquality\tunverified\n",
     );
     for ch in &children {
         for row in &ch.de_novo {
@@ -916,7 +978,7 @@ pub fn run(a: &Args) -> Result<()> {
         }
     }
     write_file(&out_dir.join("de_novo.tsv"), dn.as_bytes())?;
-    let mut comp: Vec<[String; 7]> = Vec::new();
+    let mut comp: Vec<[String; 8]> = Vec::new();
     // pairs whose phase from the origins rests on an unverified parent
     let mut held = 0usize;
     for ch in &children {
@@ -954,12 +1016,20 @@ pub fn run(a: &Args) -> Result<()> {
                         o1.unwrap_or(".").to_owned(),
                         o2.unwrap_or(".").to_owned(),
                         phase,
+                        // the origins rest on every sequenced parent, the
+                        // phase of one call's two ALTs on none of them
+                        if o1.is_some() || o2.is_some() {
+                            ch.uv.clone()
+                        } else {
+                            ".".to_owned()
+                        },
                     ]);
                 }
             }
         }
     }
-    let mut ct = String::from("child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\n");
+    let mut ct =
+        String::from("child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\tunverified\n");
     for row in &comp {
         ct.push_str(&row.join("\t"));
         ct.push('\n');
@@ -994,7 +1064,7 @@ fn markdown(
     rels: &[IndexMap<String, String>],
     rel_path: &str,
     children: &[Child],
-    comp: &[[String; 7]],
+    comp: &[[String; 8]],
     held: usize,
     have_cands: bool,
     phased: bool,
@@ -1113,7 +1183,8 @@ fn markdown(
                      is read from the genotypes of every sequenced parent, so every origin of this child \
                      (here, in `{file}`, in the chromosome map and its files, and in the `a_from` and \
                      `b_from` columns of `compound_het.tsv`), from either parent, holds only if that \
-                     relationship is real.",
+                     relationship is real. The `unverified` column of `{file}` and of \
+                     `compound_het.tsv` names it beside each origin.",
                     not_verified(&ch.unverified)
                 ),
             ]);
@@ -1140,7 +1211,12 @@ fn markdown(
             let good = ch
                 .de_novo
                 .iter()
-                .filter(|r| r.last().is_some_and(|q| q == "pass"))
+                .filter(|r| r.get(DE_NOVO_QUALITY).is_some_and(|q| q == "pass"))
+                .count();
+            let held = ch
+                .de_novo
+                .iter()
+                .filter(|r| r.last().is_some_and(|u| u != "."))
                 .count();
             l.extend([
                 String::new(),
@@ -1158,6 +1234,18 @@ fn markdown(
                     fixed(HET_AB.1, 2)
                 ),
             ]);
+            if held > 0 {
+                l.extend([
+                    String::new(),
+                    format!(
+                        "Not verified: {held} of these candidates rest on {}, which step 38 did not verify. \
+                         An allele is new only if the parents who pass the site on are the child's, so \
+                         those candidates hold only if that relationship is real, whatever their read \
+                         quality (the `unverified` column of `de_novo.tsv`).",
+                        not_verified(&ch.unverified)
+                    ),
+                ]);
+            }
         } else {
             l.extend([
                 String::new(),

@@ -440,9 +440,16 @@
       if (dn.length) {
         add(d, el('p', { 'class': 'dim' }, 'In the child and in neither parent. Most candidates in a genome are genotype errors: ' +
           'check the reads before reading anything into one.'));
-        add(d, U.table({ columns: ['Variant', 'Child', 'Father', 'Mother', 'Child DP / GQ', 'Allele balance', 'Quality'],
+        // A candidate is new only if the parents who pass its site on are the child's: one step 38 did not verify
+        // holds the candidate whatever its read quality, which stays in its own column.
+        var held = function (r) { return r.unverified && r.unverified !== '.' ? 'not verified: ' + r.unverified : 'verified'; };
+        if (dn.some(function (r) { return held(r) !== 'verified'; })) {
+          add(d, el('p', { 'class': 'dim', 'data-de-novo-held': c.child }, 'Not verified: a candidate whose parents step 38 ' +
+            'did not verify holds only if that relationship is real, whatever its quality.'));
+        }
+        add(d, U.table({ columns: ['Variant', 'Child', 'Father', 'Mother', 'Child DP / GQ', 'Allele balance', 'Quality', 'Parents'],
           rows: dn.map(function (r) { return [r.chrom + ':' + r.pos + ' ' + r.ref + '>' + r.alt, r.child_gt, r.father_gt,
-            r.mother_gt, r.child_dp + ' / ' + r.child_gq, r.child_ab, r.quality]; }) }, 8));
+            r.mother_gt, r.child_dp + ' / ' + r.child_gq, r.child_ab, r.quality, held(r)]; }) }, 8));
       } else {
         add(d, el('p', { 'class': 'dim', 'data-trio': 'de_novo' }, empty(c.child, 'de_novo', 'de_novo.tsv')));
       }

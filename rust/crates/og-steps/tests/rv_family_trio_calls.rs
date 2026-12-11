@@ -959,3 +959,264 @@ fn origins_from_an_unverified_father_read_as_conditional() {
             .contains("not verified")
     );
 }
+
+// ---- 5. what an unverified parent leaves conditional in the exports -------
+
+/// The rows of a gzipped TSV as maps from the header.
+fn read_tsv_gz(path: &Path) -> Vec<HashMap<String, String>> {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::MultiGzDecoder::new(fs::File::open(path).unwrap())
+        .read_to_string(&mut text)
+        .unwrap();
+    let plain = path.with_extension("plain");
+    fs::write(&plain, text).unwrap();
+    read_tsv(&plain)
+}
+
+/// The step 38 check for dad-kid and kid-mum, as `report_checked` writes it.
+fn relationships(d: &Path, verdicts: [&str; 2]) -> String {
+    let rel = d.join("relationships.tsv");
+    fs::write(
+        &rel,
+        format!(
+            "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0_rate\tsites\tverdict\treason\n\
+             dad\tkid\tparent-child\t0.5\t0.49\t0.0004\t5000\t{}\tfirst degree\n\
+             kid\tmum\tparent-child\t0.5\t0.51\t0.0002\t5000\t{}\tfirst degree\n",
+            verdicts[0], verdicts[1]
+        ),
+    )
+    .unwrap();
+    rel.display().to_string()
+}
+
+#[test]
+fn exported_origins_name_an_unverified_parent() {
+    // Every origin is read from the genotypes of every sequenced parent, so
+    // the inheritance table and compound_het.tsv name dad beside each origin
+    // when step 38 did not verify him, from either parent.
+    let d = scratch("exported-origins");
+    let (m, vcf, c) = one_from_each(&d);
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["not_checked", "ok"]);
+    let rows = read_tsv_gz(&out.join("kid_inheritance.tsv.gz"));
+    let placed: Vec<_> = rows
+        .iter()
+        .filter(|r| r["from_father"] != "." || r["from_mother"] != ".")
+        .collect();
+    assert!(
+        placed.iter().any(|r| r["from_mother"] != "."),
+        "a maternal origin is exported: {rows:?}"
+    );
+    for r in &placed {
+        assert_eq!(r["unverified"], "dad (not_checked)", "{r:?}");
+    }
+    for r in rows
+        .iter()
+        .filter(|r| r["from_father"] == "." && r["from_mother"] == ".")
+    {
+        assert_eq!(
+            r["unverified"], ".",
+            "no origin, nothing rests on dad: {r:?}"
+        );
+    }
+    let comp = read_tsv(&out.join("compound_het.tsv"));
+    assert_eq!(comp.len(), 3, "{comp:?}");
+    for r in &comp {
+        assert_eq!(r["unverified"], "dad (not_checked)", "{r:?}");
+    }
+    // Control: both parents verified, no origin is conditional.
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["ok", "ok"]);
+    let rows = read_tsv_gz(&out.join("kid_inheritance.tsv.gz"));
+    assert!(!rows.is_empty() && rows.iter().all(|r| r["unverified"] == "."));
+    let comp = read_tsv(&out.join("compound_het.tsv"));
+    assert!(comp.len() == 3 && comp.iter().all(|r| r["unverified"] == "."));
+}
+
+#[test]
+fn a_two_alt_pair_stays_in_trans_but_its_origins_name_the_unverified_parent() {
+    // The two ALTs of one 1/2 call are in trans whatever the pedigree; which
+    // parent gave which ALT is read from the parents and rests on them.
+    let d = scratch("two-alt-origins");
+    let m = members(&d, "female");
+    let vcf = joint_vcf(
+        &d,
+        &[(
+            "chr1",
+            1_000_000,
+            "C",
+            "A,G",
+            [
+                "1/2:0,15,15:30:99",
+                "0/1:15,15,0:30:99",
+                "0/2:15,0,15:30:99",
+            ],
+        )],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chr1", 1_000_000, "C", "A", "G1"),
+            ("chr1", 1_000_000, "C", "G", "G1"),
+        ],
+    );
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["not_checked", "ok"]);
+    let comp = read_tsv(&out.join("compound_het.tsv"));
+    assert_eq!(comp.len(), 1, "{comp:?}");
+    let r = &comp[0];
+    assert!(
+        r["phase"] == "in trans"
+            && r["a_from"] == "father"
+            && r["b_from"] == "mother"
+            && r["unverified"] == "dad (not_checked)",
+        "{r:?}"
+    );
+    // Control: both verified, the same pair with nothing conditional.
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["ok", "ok"]);
+    let comp = read_tsv(&out.join("compound_het.tsv"));
+    assert!(
+        comp.len() == 1 && comp[0]["phase"] == "in trans" && comp[0]["unverified"] == ".",
+        "{comp:?}"
+    );
+}
+
+#[test]
+fn a_de_novo_candidate_names_the_unverified_parents_who_pass_its_site_on() {
+    // An allele is new only if the parents who pass the site on are the
+    // child's. The read quality stays its own column.
+    let d = scratch("de-novo-unverified");
+    let m = members(&d, "male");
+    let vcf = joint_vcf(
+        &d,
+        &[
+            // an autosome: both parents pass it on
+            (
+                "chr1",
+                3_000_000,
+                "A",
+                "T",
+                ["0/1:15,15:30:99", GOOD_REF, GOOD_REF],
+            ),
+            // a son's Y: only the father passes it on
+            (
+                "chrY",
+                15_000_000,
+                "A",
+                "T",
+                ["1:0,30:30:99", "0:30,0:30:99", "./.:.:.:."],
+            ),
+        ],
+    );
+    let held = |out: &Path| -> Vec<(String, String, String)> {
+        read_tsv(&out.join("de_novo.tsv"))
+            .into_iter()
+            .map(|r| {
+                (
+                    r["chrom"].clone(),
+                    r["quality"].clone(),
+                    r["unverified"].clone(),
+                )
+            })
+            .collect()
+    };
+    let md = |out: &Path| fs::read_to_string(out.join("family_report.md")).unwrap();
+    let out = report_checked(&d, &m, &vcf, None, ["not_checked", "ok"]);
+    assert_eq!(
+        held(&out),
+        vec![
+            ("chr1".into(), "pass".into(), "dad (not_checked)".into()),
+            ("chrY".into(), "pass".into(), "dad (not_checked)".into()),
+        ]
+    );
+    assert!(
+        md(&out).contains(
+            "Not verified: 2 of these candidates rest on the parent-child relationship of dad \
+             (not_checked), which step 38 did not verify."
+        ),
+        "{}",
+        md(&out)
+    );
+    // An unverified mother holds the autosome, not the son's Y.
+    let out = report_checked(&d, &m, &vcf, None, ["ok", "not_checked"]);
+    assert_eq!(
+        held(&out),
+        vec![
+            ("chr1".into(), "pass".into(), "mum (not_checked)".into()),
+            ("chrY".into(), "pass".into(), ".".into()),
+        ]
+    );
+    assert!(md(&out).contains("Not verified: 1 of these candidates rest on"));
+    // Control: both verified, nothing held.
+    let out = report_checked(&d, &m, &vcf, None, ["ok", "ok"]);
+    assert!(held(&out).iter().all(|(_, q, u)| q == "pass" && u == "."));
+    assert!(!md(&out).contains("Not verified"), "{}", md(&out));
+}
+
+#[test]
+fn the_standalone_map_is_conditional_without_a_relationship_check() {
+    // `og family segments` on its own reads the stretches from the declared
+    // parents: with no relationship check, every stretch says so, the
+    // mother's too (hers are read against the father's genotypes).
+    let d = scratch("standalone-segments");
+    let (m, vcf) = two_stretches(&d);
+    let par = par_bed();
+    let run = |rel: Option<String>| {
+        let out = d.join(if rel.is_some() {
+            "checked"
+        } else {
+            "unchecked"
+        });
+        let mut args = vec![
+            "segments".to_owned(),
+            "--members".into(),
+            m.clone(),
+            "--vcf".into(),
+            vcf.clone(),
+            "--par-bed".into(),
+            par.clone(),
+            "--out-dir".into(),
+            out.display().to_string(),
+        ];
+        if let Some(r) = rel {
+            args.extend(["--relationships".into(), r]);
+        }
+        assert_eq!(
+            og_steps::family::cli(&args),
+            0,
+            "og family segments exits 0"
+        );
+        out
+    };
+    let out = run(None);
+    let rows = read_tsv(&out.join("kid_segments.tsv"));
+    assert!(
+        rows.iter().any(|r| r["side"] == "maternal"),
+        "a maternal stretch: {rows:?}"
+    );
+    for r in &rows {
+        assert_eq!(
+            r["unverified"], "dad (no relationship check); mum (no relationship check)",
+            "{r:?}"
+        );
+    }
+    let svg = fs::read_to_string(out.join("kid_segments.svg")).unwrap();
+    assert!(
+        svg.contains("Not verified: step 38 did not verify the parent-child relationships of dad (no relationship check) and mum (no relationship check)."),
+        "{svg}"
+    );
+    // Control: the check read and both parents verified, nothing conditional.
+    let out = run(Some(relationships(&d, ["ok", "ok"])));
+    let rows = read_tsv(&out.join("kid_segments.tsv"));
+    assert!(!rows.is_empty() && rows.iter().all(|r| r["unverified"] == "."));
+    assert!(
+        !fs::read_to_string(out.join("kid_segments.svg"))
+            .unwrap()
+            .contains("not verified")
+    );
+    // With the check, an unverified father alone is named.
+    let out = run(Some(relationships(&d, ["not_checked", "ok"])));
+    assert!(
+        read_tsv(&out.join("kid_segments.tsv"))
+            .iter()
+            .all(|r| r["unverified"] == "dad (not_checked)")
+    );
+}

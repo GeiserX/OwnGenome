@@ -20,7 +20,7 @@ Sites of the joint VCF where dad has a genotype and a sequenced parent does too:
 - both parents heterozygous like the child, so no origin from the genotypes: 3707 (10.6%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
-Conditional origins: step 38 did not verify the parent-child relationships of gpa (no check result) and gma (no check result). The allele each parent passed on is read from the genotypes of every sequenced parent, so every origin of this child (here, in `dad_inheritance.tsv.gz`, in the chromosome map and its files, and in the `a_from` and `b_from` columns of `compound_het.tsv`), from either parent, holds only if that relationship is real.
+Conditional origins: step 38 did not verify the parent-child relationships of gpa (no check result) and gma (no check result). The allele each parent passed on is read from the genotypes of every sequenced parent, so every origin of this child (here, in `dad_inheritance.tsv.gz`, in the chromosome map and its files, and in the `a_from` and `b_from` columns of `compound_het.tsv`), from either parent, holds only if that relationship is real. The `unverified` column of `dad_inheritance.tsv.gz` and of `compound_het.tsv` names it beside each origin.
 
 De novo candidates (an allele neither parent has): 0, 0 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 
@@ -35,7 +35,7 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 - both parents heterozygous like the child, so no origin from the genotypes: 7545 (25.1%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
-Conditional origins: step 38 did not verify the parent-child relationship of dad (no check result). The allele each parent passed on is read from the genotypes of every sequenced parent, so every origin of this child (here, in `kid_inheritance.tsv.gz`, in the chromosome map and its files, and in the `a_from` and `b_from` columns of `compound_het.tsv`), from either parent, holds only if that relationship is real.
+Conditional origins: step 38 did not verify the parent-child relationship of dad (no check result). The allele each parent passed on is read from the genotypes of every sequenced parent, so every origin of this child (here, in `kid_inheritance.tsv.gz`, in the chromosome map and its files, and in the `a_from` and `b_from` columns of `compound_het.tsv`), from either parent, holds only if that relationship is real. The `unverified` column of `kid_inheritance.tsv.gz` and of `compound_het.tsv` names it beside each origin.
 
 The mother is not sequenced. At 22455 of these sites (74.8%) the genotypes give the allele the mother passed on to kid: that is the half of the mother's genome kid carries. The other half was not passed on and is not seen here.
 

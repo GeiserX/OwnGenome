@@ -87,7 +87,7 @@ const SEGMENT_KEYS: [&str; 10] = [
     "ancestor",
     "basis",
 ];
-const DE_NOVO_KEYS: [&str; 12] = [
+const DE_NOVO_KEYS: [&str; 13] = [
     "child",
     "chrom",
     "pos",
@@ -100,6 +100,7 @@ const DE_NOVO_KEYS: [&str; 12] = [
     "child_gq",
     "child_ab",
     "quality",
+    "unverified",
 ];
 const COMP_KEYS: [&str; 7] = [
     "child",
@@ -811,7 +812,25 @@ fn child_depth(d: &Path, people: &People) -> Result<Vec<(String, Value)>, Unread
         Some("in cis") => 2,
         _ => 1,
     });
-    let de_novo = read_tsv(&d.join("de_novo.tsv"))?;
+    let mut de_novo = read_tsv(&d.join("de_novo.tsv"))?;
+    // A candidate is new only if the parents who pass its site on are the
+    // child's. Step 38 names the ones it did not verify in `unverified`; a
+    // table written before that column rests on every sequenced parent.
+    for row in &mut de_novo {
+        if row.contains_key("unverified") {
+            continue;
+        }
+        let u = cell(row, "child").map_or_else(Vec::new, |c| unverified(c, people, &rels));
+        let v = if u.is_empty() {
+            ".".to_owned()
+        } else {
+            u.iter()
+                .map(|(p, v)| format!("{p} ({v})"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        row.insert("unverified".into(), v);
+    }
     let status = trio_status(d, people, &files)?;
     // each member's sequenced parents step 38 did not verify: the page marks
     // the stretches and origins that rest on them as conditional
