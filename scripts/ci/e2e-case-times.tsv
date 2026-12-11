@@ -158,7 +158,7 @@ prs-scores-and-run-options-1-strand-sex	shard	249	-
 prs-scores-and-run-options-2-panel-chrx	shard	342	prs-2-ancestry
 pypgx-cyp2d6-section-1-summary	shard	0	nextflow-hardening-2-nf
 qc-1-sample-qc	shard	77	-
-qc-2-nextflow-sample-qc	shard	1069	nextflow-from-fastq-2-nextflow,qc-1-sample-qc
+qc-2-nextflow-sample-qc	shard	1069	qc-1-sample-qc
 qc-3-cram	shard	329	-
 reference-noalt	shard	11	-
 report-followups-1-sections	shard	113	-
