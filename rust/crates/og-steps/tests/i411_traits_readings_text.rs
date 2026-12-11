@@ -459,3 +459,22 @@ fn the_genotype_rules_docs_point_scripts_at_the_g2_result() {
     assert!(result.contains("G2"), "{result}");
     assert!(reading.contains(&result), "{reading}");
 }
+
+/// Two rs10455872 G copies carry the coronary association one copy reads,
+/// given per copy as the study gave it (Clarke 2009): not the 2.57 of its
+/// two-marker score.
+#[test]
+fn the_lpa_two_copy_reading_keeps_the_coronary_association() {
+    let r = row(&traits(), "rs10455872");
+    let two = &r["hom_alt"];
+    assert!(
+        two.contains("coronary disease") && two.contains("odds ratio 1.70 for each copy"),
+        "G/G names the coronary association per copy: {two}"
+    );
+    assert!(!two.contains("2.57"), "not the two-marker score: {two}");
+    assert!(
+        r["het"].contains("coronary disease"),
+        "A/G still names it: {}",
+        r["het"]
+    );
+}
