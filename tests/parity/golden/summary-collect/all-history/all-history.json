@@ -12396,7 +12396,8 @@
     "total": 1,
     "pass": 1,
     "snps": 0,
-    "indels": 1
+    "indels": 1,
+    "pass_alt_gt": 1
    }
   },
   "clinvar": {

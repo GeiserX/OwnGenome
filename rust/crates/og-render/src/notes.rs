@@ -67,9 +67,11 @@ pub const SV_CALLERS_NOTE: &str = "Short reads find large deletions and duplicat
 pub const COVERAGE_NOTE: &str = "Mean depth is an average over the genome: some genes get far fewer reads, and the gene \
     callability card lists those. The sex, identity and contamination checks catch a \
     swapped or mixed sample, not every lab error.";
-pub const VARIANTS_NOTE: &str = "Counts of the calls DeepVariant made against the reference. A whole genome usually \
-    holds 4 to 5 million, most of them common. PASS calls passed the caller's filter; a \
-    count says nothing about health on its own.";
+pub const VARIANTS_NOTE: &str = "The record counts hold every record of the caller's VCF, also RefCall records (a site \
+    that looks like the reference, 0/0) and other filtered ones, and SNP and indel records \
+    are counted by shape. The variants the sample has are the PASS records whose genotype \
+    carries an ALT allele: a whole genome usually holds 4 to 5 million, most of them common. \
+    A count says nothing about health on its own.";
 pub const LPA_NOTE: &str = "The KIV-2 repeat count from read depth is a research estimate, not an Lp(a) level: the \
     level is a blood test, and the count explains only part of the difference between \
     people.";
