@@ -66,8 +66,9 @@ impl fmt::Display for Refused {
 /// its other names. `None` for GRCh38, hg38 or a value that names no build.
 ///
 /// Only the file name counts, never a folder: `/refs/hg19-and-hg38/GRCh38.fa`
-/// is GRCh38. A build is a whole word of that name (`hg19.fa`, `hs37d5.fa`,
-/// `human_g1k_v37.fasta`, `Homo_sapiens.GRCh37.dna.fa`), not a part of one.
+/// is GRCh38. A word of that name that starts with a build name counts
+/// (`hg19.fa`, `hg19full.fa`, `hs37d5.fa`, `GRCh37d5.fa`,
+/// `human_g1k_v37.fasta`, `Homo_sapiens.GRCh37.dna.fa`).
 pub fn other_build(value: &str) -> Option<&'static str> {
     let v = value.to_ascii_lowercase();
     let name = v.rsplit(['/', '\\']).next().unwrap_or(&v);
@@ -75,12 +76,11 @@ pub fn other_build(value: &str) -> Option<&'static str> {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    let word = |w: &str| words.contains(&w);
+    let word = |p: &str| words.iter().any(|w| w.starts_with(p));
     if word("grch37") || word("ncbi37") {
         Some("GRCh37")
     } else if word("hg19")
         || word("hs37")
-        || word("hs37d5")
         || word("b37")
         || words.windows(2).any(|p| p == ["g1k", "v37"])
     {
@@ -196,6 +196,10 @@ mod tests {
             "/data/GRCh37.p13.fa",
             "C:\\refs\\hs37d5.fa",
             "human_b37.fasta",
+            // Names that glue a suffix to the build name.
+            "file:///refs/GRCh37d5.fa",
+            "/refs/hg19full.fa",
+            "/refs/hg19canon.fa",
         ] {
             assert!(
                 matches!(check(Some(r), 200, 0), Err(Refused::OtherBuild(_))),
@@ -210,8 +214,6 @@ mod tests {
             "file:///refs/hg19-and-hg38/GRCh38.fa",
             "/data/grch37_backup/GRCh38_no_alt_analysis_set.fasta",
             "/old/hs37d5/b37/hg38.fa",
-            // A part of a word is not the word.
-            "file:///refs/GRCh38_not_hg19x.fa",
         ] {
             assert_eq!(check(Some(r), 200, 0), Ok(()), "{r} was refused");
         }
