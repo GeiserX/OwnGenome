@@ -98,15 +98,17 @@ process EXOMISER {
             '--entrypoint ""' + (run_options.contains('--net') ? '' : ' --network none')
     }
 
+    // Exomiser's HTML report is published by EXOMISER_REPORT, which adds the
+    // unknown-sex caveat to it.
     publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode,
-        saveAs: { f -> f.startsWith('results/') ? f.substring(8) : null }
+        saveAs: { f -> f.startsWith('results/') && !f.endsWith('.html') ? f.substring(8) : null }
 
     input:
     tuple val(meta), path(vcf), path(analysis), path(ped)   // ped: read by Exomiser through the analysis
     path(exomiser_data)
 
     output:
-    tuple val(meta), path("results/${meta.id}_exomiser.variants.tsv"), emit: variants
+    tuple val(meta), path("results/${meta.id}_exomiser.variants.tsv"), path("results/${meta.id}_exomiser.html"), emit: variants
     path "results/${meta.id}_exomiser.*",                              emit: results
     path "versions.yml",                                               emit: versions
 
@@ -142,6 +144,7 @@ process EXOMISER {
     """
     mkdir -p results
     printf '#RANK\\tGENE_SYMBOL\\n' > results/${meta.id}_exomiser.variants.tsv
+    printf '<html><body></body></html>\\n' > results/${meta.id}_exomiser.html
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -157,12 +160,13 @@ process EXOMISER_REPORT {
     publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode
 
     input:
-    tuple val(meta), path(variants), path(terms, stageAs: 'searched_terms.tsv')
+    tuple val(meta), path(variants), path(html, stageAs: 'exomiser_native.html'), path(terms, stageAs: 'searched_terms.tsv')
 
     output:
     tuple val(meta), path("${meta.id}_exomiser_top.tsv"), emit: top
     tuple val(meta), path("${meta.id}_exomiser.txt"),     emit: text
     tuple val(meta), path("${meta.id}_exomiser_terms.tsv"), emit: terms
+    tuple val(meta), path("${meta.id}_exomiser.html"),    emit: html
     path "versions.yml",                                  emit: versions
 
     when:
@@ -174,7 +178,8 @@ process EXOMISER_REPORT {
     """
     cp ${terms} ${meta.id}_exomiser_terms.tsv
     og exomiser report --sample ${meta.id} --variants ${variants} --terms ${terms} \\
-        --out ${meta.id}_exomiser_top.tsv --text ${meta.id}_exomiser.txt
+        --out ${meta.id}_exomiser_top.tsv --text ${meta.id}_exomiser.txt \\
+        --html ${html} --html-out ${meta.id}_exomiser.html
 
     og_tree=\$(og --tree-hash)
     cat <<-END_VERSIONS > versions.yml
@@ -187,6 +192,7 @@ process EXOMISER_REPORT {
     stub:
     """
     cp ${terms} ${meta.id}_exomiser_terms.tsv
+    cp ${html} ${meta.id}_exomiser.html
     printf 'rank\\tgene\\tmoi\\texomiser_score\\tphenotype_score\\tvariant_score\\tp_value\\tvariant\\tgenotype\\tconsequence\\thgvs\\tacmg\\tacmg_evidence\\tdisease\\tclinvar\\tmax_frequency\\tcaveat\\n' > ${meta.id}_exomiser_top.tsv
     printf 'Symptoms searched: HP:0001250.\\n' > ${meta.id}_exomiser.txt
 

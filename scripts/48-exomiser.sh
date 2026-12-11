@@ -127,9 +127,14 @@ run_in --cpus "$THREADS" --memory "${MEM}g" --entrypoint /usr/local/bin/exomiser
   "$EXOMISER_IMAGE" analyse --analysis "${O}/${SAMPLE}_analysis.yml"
 [ -f "${P}.variants.tsv" ] || { echo "ERROR: Exomiser wrote no ${P}.variants.tsv" >&2; exit 1; }
 echo "[3/3] The top genes in words..."
+# Exomiser's own HTML report lists X-linked recessive ranks too: og writes it
+# back with the unknown-sex caveat at its top when the sex was not given.
+HTML_ARGS=()
+[ ! -f "${P}.html" ] || HTML_ARGS=(--html "$(cpath "${P}.html")" --html-out "$(cpath "${P}.html")")
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 1g "$OG_IMAGE" \
   /pgp-bin/og exomiser report --sample "$SAMPLE" --variants "${O}/${SAMPLE}_exomiser.variants.tsv" \
-    --terms "$(cpath "${P}_terms.tsv")" --out "$(cpath "${P}_top.tsv")" --text "$(cpath "${P}.txt")"
+    --terms "$(cpath "${P}_terms.tsv")" --out "$(cpath "${P}_top.tsv")" --text "$(cpath "${P}.txt")" \
+    ${HTML_ARGS[@]+"${HTML_ARGS[@]}"}
 
 echo ""
 echo "Top genes: ${P}_top.tsv"

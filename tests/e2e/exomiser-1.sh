@@ -114,6 +114,17 @@ check "and rank 1 in a sentence" has '^1\. FGFR2 \(autosomal dominant\): Exomise
 check "and end with the not-a-diagnosis note" has '^A ranking to bring to a clinical geneticist, not a diagnosis\.' "$(tail -n 1 <<< "$TXT")"
 check_eq "the terms file holds the four terms" "$(awk 'NR > 1' "${X}/${S}_exomiser_terms.tsv" 2>/dev/null | wc -l | tr -d ' ')" 4
 check "Exomiser's genes file and HTML are there" test -s "${X}/${S}_exomiser.genes.tsv" -a -s "${X}/${S}_exomiser.html"
+# og writes Exomiser's HTML back with the unknown-sex note: at most one, and
+# there whenever a rank of the table carries the caveat.
+html_note_ok() {
+  local n
+  n=$(grep -c 'og exomiser report: X-linked recessive ranks without the sex' "$2" 2>/dev/null)
+  [ "${n:-0}" -le 1 ] || return 1
+  if awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "caveat") c = i; next} c && $c != "." {f = 1} END {exit !f}' "$1"; then
+    [ "${n:-0}" -eq 1 ]
+  fi
+}
+check "Exomiser's HTML has the unknown-sex note when the table has the caveat, and once at most" html_note_ok "$TOP" "${X}/${S}_exomiser.html"
 PHENO_PF=$(pheno_of "${X}/${S}_exomiser.genes.tsv" FGFR2)
 cp -R "$X" "${CASE_TMP}/bash-out"
 
@@ -241,6 +252,11 @@ NFCONF
     test "$(no_pvalue "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv" | head -n 1 | awk -F'\t' '{print NF}')" \
     -lt "$(head -n 1 "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv" | awk -F'\t' '{print NF}')"
   check "the module publishes Exomiser's HTML" test -s "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.html"
+  check "the module's Exomiser HTML has the unknown-sex note as step 48's does" \
+    html_note_ok "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_top.tsv" "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.html"
+  check_eq "the module's Exomiser HTML has the note when step 48's has it" \
+    "$(grep -c 'og exomiser report: X-linked' "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.html")" \
+    "$(grep -c 'og exomiser report: X-linked' "${CASE_TMP}/bash-out/${S}_exomiser.html")"
 
   # The EXOMISER task's own containerOptions replace the docker profile's
   # --network none: the module adds it back, once. Docker refuses the flag

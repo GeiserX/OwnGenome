@@ -11,6 +11,7 @@
 //! og exomiser report  --sample S --variants S_exomiser.variants.tsv
 //!                     --terms S_exomiser_terms.tsv
 //!                     --out S_exomiser_top.tsv --text S_exomiser.txt [--top 10]
+//!                     [--html S_exomiser.html --html-out S_exomiser.html]
 //! ```
 //!
 //! `prepare` checks the HPO terms (HP: and seven digits; with `--obo`, each
@@ -33,7 +34,9 @@
 //! the variants names each member's genotype. An X-linked recessive rank
 //! that rests on a heterozygous call of the proband, whose sex Exomiser was
 //! not given, carries a caveat in the table's `caveat` column and in the
-//! words.
+//! words. With `--html`, Exomiser's own HTML report (which lists more
+//! genes than the table) is written to `--html-out` with a note at its top
+//! that names every such rank of the variants TSV and gives its caveat.
 //!
 //! What changes on purpose: the summary `report` prints on stdout is the
 //! "Symptoms searched" line and one line per rank kept; the Python counted
@@ -960,12 +963,78 @@ pub struct Report<'a> {
     pub out: &'a str,
     pub text: &'a str,
     pub top: i64,
+    /// `--html IN --html-out OUT`: Exomiser's own HTML report, written to
+    /// OUT with [`HTML_NOTE_START`]'s note when the sex was not given.
+    pub html: Option<(&'a str, &'a str)>,
+}
+
+/// The first line of the note `report --html` puts after the `<body>` tag
+/// of Exomiser's own HTML report; [`HTML_NOTE_END`] ends it.
+pub const HTML_NOTE_START: &str =
+    "<!-- og exomiser report: X-linked recessive ranks without the sex -->";
+/// The last line of that note.
+pub const HTML_NOTE_END: &str = "<!-- /og exomiser report -->";
+
+/// `html` without a note an earlier `report --html` put there, and the
+/// line break put with it.
+fn without_note(html: &str) -> String {
+    let Some(i) = html.find(HTML_NOTE_START) else {
+        return html.to_owned();
+    };
+    let Some(j) = html[i..].find(HTML_NOTE_END) else {
+        return html.to_owned();
+    };
+    let mut end = i + j + HTML_NOTE_END.len();
+    let mut start = i;
+    if html[..i].ends_with('\n') {
+        start -= 1;
+    } else if html[end..].starts_with('\n') {
+        end += 1;
+    }
+    format!("{}{}", &html[..start], &html[end..])
+}
+
+/// Exomiser's own HTML report with a note after its `<body>` tag (at the
+/// top when it has none) that names each X-linked recessive rank in
+/// `notes` (rank, gene, caveat) and says its caveat. Exomiser's report
+/// lists more genes than the table, so `notes` covers every rank of the
+/// variants TSV. No notes: the report as Exomiser wrote it. A note of an
+/// earlier run is replaced, never repeated.
+pub fn html_with_note(html: &str, notes: &[(String, String, &str)]) -> String {
+    let html = without_note(html);
+    if notes.is_empty() {
+        return html;
+    }
+    let esc = |t: &str| pycompat::text::html_escape(t).into_owned();
+    let mut note = format!(
+        "{HTML_NOTE_START}\n<div style=\"border:2px solid #b45309;border-radius:6px;padding:0.75em 1em;margin:1em;background:#fff7ed;color:#1f2937\">\n\
+         <p><strong>Exomiser was not given this person's sex.</strong> These X-linked recessive ranks rest on heterozygous chrX calls:</p>\n<ul>\n"
+    );
+    for (rank, gene, caveat) in notes {
+        note.push_str(&format!(
+            "<li>Rank {}, {}: {}</li>\n",
+            esc(rank),
+            esc(gene),
+            esc(caveat)
+        ));
+    }
+    note.push_str("</ul>\n</div>\n");
+    note.push_str(HTML_NOTE_END);
+    let body = html
+        .to_ascii_lowercase()
+        .find("<body")
+        .and_then(|b| html[b..].find('>').map(|e| b + e + 1));
+    match body {
+        Some(i) => format!("{}\n{note}{}", &html[..i], &html[i..]),
+        None => format!("{note}\n{html}"),
+    }
 }
 
 /// `og exomiser report`: writes the table and the text; the stdout lines.
 pub fn report(a: &Report<'_>) -> Result<String, Error> {
     let (terms, sex_known) = read_terms(a.terms)?;
-    let rows = top_rows(&read_variants(a.variants)?, a.top)?;
+    let variants = read_variants(a.variants)?;
+    let rows = top_rows(&variants, a.top)?;
     let dir = std::path::absolute(a.variants)
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -987,6 +1056,28 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
     crate::write_atomic(a.out, tsv.as_bytes())?;
     let (text, ranks) = words(&rows, &terms, &members, &caveats);
     crate::write_atomic(a.text, (text.join("\n") + "\n").as_bytes())?;
+    if let Some((inp, out)) = a.html {
+        // Every rank of the variants TSV: Exomiser's report lists more genes
+        // than the table. The messages name the option, not the file, whose
+        // name carries the sample ID.
+        let all = top_rows(&variants, i64::MAX)?;
+        let found = self::caveats(&all, &members, a.sample, sex_known);
+        let mut notes: Vec<(String, String, &str)> = Vec::new();
+        for r in &all {
+            if let Some(c) = found.get(r[0].as_str())
+                && !notes.iter().any(|(rank, _, _)| *rank == r[0])
+            {
+                notes.push((r[0].clone(), r[1].clone(), c));
+            }
+        }
+        let html = std::fs::read_to_string(inp).map_err(|e| {
+            Error(format!(
+                "--html: cannot read Exomiser's HTML report: {}",
+                e.kind()
+            ))
+        })?;
+        crate::write_atomic(out, html_with_note(&html, &notes).as_bytes())?;
+    }
     // The searched line and one line per rank kept.
     let shown = if rows.is_empty() { 1 } else { 1 + ranks };
     Ok(text[..shown].join("\n") + "\n")
@@ -1023,7 +1114,7 @@ const PREPARE: Spec = Spec {
 
 const REPORT: Spec = Spec {
     prog: "og exomiser report",
-    usage: "usage: og exomiser report [-h] --sample SAMPLE --variants VARIANTS --terms TERMS --out OUT --text TEXT [--top TOP]\n",
+    usage: "usage: og exomiser report [-h] --sample SAMPLE --variants VARIANTS --terms TERMS --out OUT --text TEXT [--top TOP] [--html HTML --html-out HTML_OUT]\n",
     options: &[
         "--sample",
         "--variants",
@@ -1031,6 +1122,8 @@ const REPORT: Spec = Spec {
         "--out",
         "--text",
         "--top",
+        "--html",
+        "--html-out",
     ],
     positionals: &[],
     required: &["--sample", "--variants", "--terms", "--out", "--text"],
@@ -1076,6 +1169,15 @@ pub fn cli(verb: Option<&str>, rest: &[String], out: &mut dyn Write, err: &mut d
         }),
         Some("report") => crate::run(&REPORT, rest, out, err, |a| {
             let top = crate::int_opt(a, "--top", 10)?;
+            let html = match (a.get("--html"), a.get("--html-out")) {
+                (Some(i), Some(o)) => Some((i, o)),
+                (None, None) => None,
+                _ => {
+                    return Err(og_filters::args::ArgError::Usage(
+                        "--html and --html-out go together".into(),
+                    ));
+                }
+            };
             Ok(fail(report(&Report {
                 sample: crate::opt(a, "--sample"),
                 variants: crate::opt(a, "--variants"),
@@ -1083,6 +1185,7 @@ pub fn cli(verb: Option<&str>, rest: &[String], out: &mut dyn Write, err: &mut d
                 out: crate::opt(a, "--out"),
                 text: crate::opt(a, "--text"),
                 top,
+                html,
             })))
         }),
         other => crate::unknown_verb("exomiser", "prepare|report", other, err),

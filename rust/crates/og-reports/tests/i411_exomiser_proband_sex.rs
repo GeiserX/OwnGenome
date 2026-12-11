@@ -18,7 +18,8 @@
 //! dominant rank.
 
 use og_reports::exomiser::{
-    CAVEAT, NEED, OUT_HEADER, PROBAND_SEX, XR_SEX_UNKNOWN, XR_SEX_UNKNOWN_TWO, cli,
+    CAVEAT, HTML_NOTE_END, HTML_NOTE_START, NEED, OUT_HEADER, PROBAND_SEX, XR_SEX_UNKNOWN,
+    XR_SEX_UNKNOWN_TWO, cli,
 };
 use pycompat::json::Value;
 use std::fs;
@@ -429,4 +430,132 @@ fn red_first_a_family_run_reads_the_probands_own_call() {
             ("F9".into(), XR_SEX_UNKNOWN.into()),
         ]
     );
+}
+
+/// Exomiser's own HTML report as its 15.1.0 template (results.html) renders
+/// it, cut down: the head, the `<body>` tag, the content block and one gene
+/// panel per rank with its mode of inheritance.
+const NATIVE_HTML: &str = "<!--\n  ~ The Exomiser - A tool to annotate and prioritize genomic variants\n  -->\n\n<!DOCTYPE html>\n\
+<html lang=\"es\" xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n    <title>The Exomiser - A Tool to Annotate and Prioritise Whole-Exome Sequencing Data</title>\n\
+    <meta charset=\"utf-8\"/>\n</head>\n<body>\n    <div id=\"content\">\n\
+        <div class=\"accordion-item mb-1 mt-1\"><h2>DMD</h2><span>X_RECESSIVE</span></div>\n\
+        <div class=\"accordion-item mb-1 mt-1\"><h2>GENEB</h2><span>AUTOSOMAL_DOMINANT</span></div>\n\
+        <div class=\"accordion-item mb-1 mt-1\"><h2>OTC</h2><span>X_RECESSIVE</span></div>\n\
+    </div>\n</body>\n</html>\n";
+
+/// `report` of S1 with `--top top` and Exomiser's HTML report from
+/// `native.html` to `html_in`'s report at `out.html`: the exit code.
+fn report_html(d: &Dir, top: &str, html_in: &str) -> u8 {
+    let (v, t, o, x) = (
+        d.p("variants.tsv"),
+        d.p("terms.tsv"),
+        d.p("top.tsv"),
+        d.p("out.txt"),
+    );
+    let h = d.p("out.html");
+    let (code, err) = og(
+        "report",
+        &[
+            "--sample",
+            "S1",
+            "--variants",
+            &v,
+            "--terms",
+            &t,
+            "--out",
+            &o,
+            "--text",
+            &x,
+            "--top",
+            top,
+            "--html",
+            html_in,
+            "--html-out",
+            &h,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    code
+}
+
+/// Red first: Exomiser's own HTML report, which step 48 points to and the
+/// Nextflow module publishes, lists X-linked recessive ranks of a person
+/// whose sex it was not given. `report --html` writes it with a note after
+/// `<body>` that names each such rank, the ones past the table's `--top`
+/// too, with its caveat; the dominant rank is not named. The rest of the
+/// report is Exomiser's, byte for byte; a second run on the written report
+/// does not repeat the note; a known sex leaves the report as it was.
+#[test]
+fn red_first_exomisers_own_html_report_carries_the_unknown_sex_caveat() {
+    let d = Dir::new("html");
+    let ped = d.p("S1_exomiser.ped");
+    let (code, err) = prepare(&d, &["S1"], &["--sex", "unknown", "--ped", &ped]);
+    assert_eq!(code, 0, "{err}");
+    variant_rows(
+        &d,
+        &[
+            ("1", "DMD", "XR", "X", "100", "0/1"),
+            ("2", "GENEB", "AD", "1", "100", "0/1"),
+            ("3", "OTC", "XR", "X", "300", "0/1"),
+        ],
+    );
+    let native = d.put("native.html", NATIVE_HTML);
+    report_html(&d, "1", &native);
+    let html = d.read("out.html");
+    let at = html.find("<body>\n").expect("body") + "<body>\n".len();
+    assert!(html[at..].starts_with(HTML_NOTE_START), "{html}");
+    let note = &html[at..html.find(HTML_NOTE_END).unwrap() + HTML_NOTE_END.len()];
+    assert!(
+        note.contains("Exomiser was not given this person's sex."),
+        "{note}"
+    );
+    let caveat = pycompat::text::html_escape(XR_SEX_UNKNOWN).into_owned();
+    assert!(
+        note.contains(&format!("<li>Rank 1, DMD: {caveat}</li>")),
+        "{note}"
+    );
+    // Rank 3 is past --top 1, so not in the table, but in Exomiser's report.
+    assert!(
+        note.contains(&format!("<li>Rank 3, OTC: {caveat}</li>")),
+        "{note}"
+    );
+    assert!(!note.contains("GENEB"), "{note}");
+    assert_eq!(top_caveats(&d), [("DMD".into(), XR_SEX_UNKNOWN.into())]);
+    // Without the note it is Exomiser's report.
+    assert_eq!(html.replacen(&format!("\n{note}"), "", 1), NATIVE_HTML);
+    // Again on the written report: one note.
+    let again = d.put("again.html", &html);
+    report_html(&d, "1", &again);
+    assert_eq!(d.read("out.html"), html);
+
+    // A known sex: Exomiser's report as it was, and a note of an earlier
+    // run is taken out.
+    let (code, err) = prepare(&d, &["S1"], &["--sex", "female", "--ped", &ped]);
+    assert_eq!(code, 0, "{err}");
+    report_html(&d, "1", &native);
+    assert_eq!(d.read("out.html"), NATIVE_HTML);
+    report_html(&d, "1", &again);
+    assert_eq!(d.read("out.html"), NATIVE_HTML);
+
+    // One of --html and --html-out alone is refused.
+    let (v, t) = (d.p("variants.tsv"), d.p("terms.tsv"));
+    let (o, x) = (d.p("top.tsv"), d.p("out.txt"));
+    let (code, _) = og(
+        "report",
+        &[
+            "--sample",
+            "S1",
+            "--variants",
+            &v,
+            "--terms",
+            &t,
+            "--out",
+            &o,
+            "--text",
+            &x,
+            "--html",
+            &native,
+        ],
+    );
+    assert_eq!(code, 2, "--html alone is refused");
 }
