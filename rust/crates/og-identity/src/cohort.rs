@@ -4,15 +4,18 @@
 //! compare with yet. The cohort step reads the run's records once all rows
 //! are bound and settles each such pair by the same rules as [`crate::bind`]:
 //! two people share the label, one person under two rows is refused, two
-//! chips share it with no comparison, and a pair the genotypes cannot
-//! settle is refused unless the operator overrides it. A pair no comparison
-//! could run for (no sites file, or an anchor bound without one) keeps the
-//! label as not checked, with a WARNING: a refusal needs a check that ran.
+//! chips share it with no comparison ([`genotype::chips_share`]), and a pair
+//! the genotypes cannot settle is refused unless the operator overrides it.
+//! Without a sites file nothing is compared, and the label is kept as not
+//! checked, with a WARNING. With one, a pair is related only when the one
+//! rule ([`genotype::pairing`]) says so: both anchors on record and
+//! sketched on the run's panel. An anchor with no sketch, or one sketched
+//! on another panel, makes the pair inconclusive: refused, naming the row
+//! whose first input to give again, or kept under the override.
+//! [`token`] ties `decide` to the records `plan` read.
 //! Both samples of a pair kept under the override, or kept unchecked, get
 //! that caveat as their status ([`mark`]), as a row's own would: the
 //! cohort's verdict is final before any status file is published.
-//! A pair is related only when both anchors were sketched on the run's
-//! sites panel, and [`token`] ties `decide` to the records `plan` read.
 //! Rows pair on the labels their current inputs carry, never on an alias a
 //! replaced file once carried, and each pairs table must name the two
 //! anchors' sketches.
@@ -21,7 +24,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::bind::Status;
+use crate::bind::{Status, anchor_side};
 use crate::evidence::{self, Form};
 use crate::genotype::{self, Kind, Method, Pairing, Verdict as Gt};
 use crate::record::{self, Binding};
@@ -39,8 +42,9 @@ pub struct Pair {
     pub sketch_b: Option<PathBuf>,
     pub kinds: (Kind, Kind),
     pub method: Method,
-    /// Both anchors, when sketched, were sketched on the run's sites panel.
-    pub same_panel: bool,
+    /// Whether the pair can be related ([`genotype::pairing`], with `b` as
+    /// the side a refusal names and `a` as the other).
+    pub pairing: Pairing,
     /// The evidence fingerprint of each anchor, if any.
     pub evidence_a: Option<String>,
     pub evidence_b: Option<String>,
@@ -53,24 +57,20 @@ impl Pair {
     }
 }
 
-/// An anchor's sketch, kind, panel and evidence fingerprint.
-type Anchor = (Option<PathBuf>, Kind, Option<String>, Option<String>);
-
-fn anchor(genome_dir: &Path, b: &Binding) -> Anchor {
+/// An anchor's sketch and evidence fingerprint.
+fn anchor(genome_dir: &Path, b: &Binding) -> (Option<PathBuf>, Option<String>) {
     match b.anchor_input() {
         Some(a) => (
             a.sketch
                 .as_ref()
                 .map(|s| record::dir(genome_dir, &b.declared).join(s)),
-            Kind::parse(&a.kind).unwrap_or(Kind::Dense),
-            a.panel.clone(),
             Some(
                 a.evidence
                     .clone()
                     .unwrap_or_else(|| a.content_sha256.clone()),
             ),
         ),
-        None => (None, Kind::Dense, None, None),
+        None => (None, None),
     }
 }
 
@@ -97,33 +97,24 @@ pub fn plan(
     for (i, a) in records.iter().enumerate() {
         for b in &records[i + 1..] {
             let label = evidence::labels(a).shared_with(&evidence::labels(b), Form::Plain);
-            let (sketch_a, kind_a, panel_a, evidence_a) = anchor(genome_dir, a);
-            let (sketch_b, kind_b, panel_b, evidence_b) = anchor(genome_dir, b);
-            let same_panel = active.is_none()
-                || sketch_a.is_none()
-                || sketch_b.is_none()
-                || (panel_a.as_deref() == active && panel_b.as_deref() == active);
-            let related = active.is_some()
-                && sketch_a.is_some()
-                && sketch_b.is_some()
-                && same_panel
-                && Method::of(kind_a, kind_b) != Method::Cannot;
-            if label.is_none() && !related {
+            let (side_a, side_b) = (anchor_side(a), anchor_side(b));
+            // The one rule, as bind applies it: `b` is the side a refusal
+            // names.
+            let pairing = genotype::pairing(active, side_b, side_a);
+            if label.is_none() && pairing != Pairing::Relate {
                 continue;
             }
+            let (sketch_a, evidence_a) = anchor(genome_dir, a);
+            let (sketch_b, evidence_b) = anchor(genome_dir, b);
             out.push(Pair {
                 a: a.declared.clone(),
                 b: b.declared.clone(),
                 label,
                 sketch_a,
                 sketch_b,
-                kinds: (kind_a, kind_b),
-                method: if same_panel {
-                    Method::of(kind_a, kind_b)
-                } else {
-                    Method::Cannot
-                },
-                same_panel,
+                kinds: (side_a.kind, side_b.kind),
+                method: genotype::method_shown(pairing, side_a.kind, side_b.kind),
+                pairing,
                 evidence_a,
                 evidence_b,
             });
@@ -142,17 +133,17 @@ pub fn token(pairs: &[Pair], active: Option<&str>) -> String {
             |p| std::fs::read(p).map_or_else(|_| "-".to_owned(), |b| record::sha256_hex(&b)),
         )
     };
-    let mut t = format!("og-identity-cohort-v1\nactive\t{active:?}\n");
+    let mut t = format!("og-identity-cohort-v2\nactive\t{active:?}\n");
     for p in pairs {
         t.push_str(&format!(
-            "pair\t{}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{:?}\t{:?}\t{}\t{}\n",
+            "pair\t{}\t{}\t{:?}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}\t{}\n",
             p.a,
             p.b,
             p.label,
             p.kinds.0.as_str(),
             p.kinds.1.as_str(),
             p.method.as_str(),
-            p.same_panel,
+            p.pairing,
             p.evidence_a,
             p.evidence_b,
             digest(&p.sketch_a),
@@ -199,17 +190,17 @@ fn related(
     tables: &BTreeMap<String, String>,
     joint: &BTreeMap<String, String>,
 ) -> Result<Result<Gt, Unsure>, IdentityError> {
-    // The run has the sites file here: the one rule says whether the pair
-    // can be related ([`genotype::pairing`]).
-    let pairing = genotype::pairing(
-        true,
-        Method::of(p.kinds.0, p.kinds.1),
-        p.evidence_a.is_some() && p.evidence_b.is_some(),
-        p.sketch_a.is_some() && p.sketch_b.is_some(),
-        p.same_panel,
-    );
-    if let Pairing::Cannot(why) = pairing {
-        return Ok(Err(why));
+    // The one rule decided at plan whether the pair can be related
+    // ([`genotype::pairing`]).
+    match p.pairing {
+        Pairing::Cannot(why) => return Ok(Err(why)),
+        Pairing::NoSites => {
+            return Err(IdentityError::Io(format!(
+                "samples '{}' and '{}': the run has no somalier sites file, so nothing can be related",
+                p.a, p.b
+            )));
+        }
+        Pairing::Relate => {}
     }
     let j = match (p.method, joint.get(&p.key())) {
         (Method::Unknown, None) => {
@@ -315,7 +306,7 @@ fn decide_one(
         return unshared(p, tables, joint, allow_unverified);
     };
     let input = format!("its input labelled '{label}'");
-    if p.kinds == (Kind::Chip, Kind::Chip) {
+    if genotype::chips_share(false, p.kinds.0, p.kinds.1) {
         return Ok(kept(format!(
             "NOTICE: samples '{}' and '{}' share the label '{}'; both are chips, which no genotype check can compare, so it is kept as a shared label",
             p.a, p.b, label
@@ -453,6 +444,7 @@ pub fn mark(path: &Path, caveat: Status) -> Result<Status, IdentityError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Whose;
     use crate::record::Input;
 
     fn tmp(tag: &str) -> PathBuf {
@@ -641,13 +633,13 @@ mod tests {
         b.save(&g).unwrap();
         let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
         let pairs = plan(&g, &roster, P).unwrap();
-        assert!(!pairs[0].same_panel);
-        // Nothing to relate: the shell skips method none.
+        // Nothing to relate: the shell skips method none. B, the side the
+        // refusal names, holds the other panel.
         assert_eq!(pairs[0].method, Method::Cannot);
         assert!(matches!(
             decide(&pairs, NONE, NONE, false, false)[0],
             Err(IdentityError::Unverified {
-                why: Unsure::Panel,
+                why: Unsure::Panel(Whose::This),
                 ..
             })
         ));
@@ -657,26 +649,25 @@ mod tests {
     #[test]
     fn anchors_sketched_on_another_panel_than_the_runs_are_not_related() {
         // Two rows bound in a first run on panel p; a second run gives only
-        // their VCFs, already bound, with the panel reordered (p2). Both
-        // anchors still hold sketches made on p, and relate would orient
-        // their sites by p2: nothing to relate, cannot tell.
+        // their VCFs, already bound, on another panel (p2: a site moved).
+        // Both anchors still hold sketches made on p, and relate would
+        // read their counts as p2's sites: nothing to relate, cannot tell.
         let g = tmp("active");
         row(&g, "A", "sample1", Kind::Dense);
         row(&g, "B", "sample1", Kind::Dense);
         let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
         let pairs = plan(&g, &roster, Some("p2")).unwrap();
-        assert!(!pairs[0].same_panel);
         assert_eq!(pairs[0].method, Method::Cannot);
         assert!(matches!(
             decide(&pairs, NONE, NONE, false, false)[0],
             Err(IdentityError::Unverified {
-                why: Unsure::Panel,
+                why: Unsure::Panel(Whose::Both),
                 ..
             })
         ));
         // The same panel: related and settled.
         let pairs = plan(&g, &roster, P).unwrap();
-        assert!(pairs[0].same_panel);
+        assert_eq!(pairs[0].pairing, Pairing::Relate);
         let two = BTreeMap::from([("A:B".to_owned(), table("0.05", "6000"))]);
         assert!(
             decide(&pairs, &two, NONE, false, false)[0]
@@ -967,7 +958,7 @@ mod tests {
             matches!(
                 e,
                 IdentityError::Unverified {
-                    why: Unsure::Unsketched,
+                    why: Unsure::Unsketched(Whose::This),
                     ..
                 }
             ),
@@ -987,6 +978,45 @@ mod tests {
             .remove(0)
             .unwrap_err();
         assert!(e.to_string().contains("no somalier comparison"), "{e}");
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn a_refusal_names_the_row_whose_first_input_to_give_again() {
+        let g = tmp("restage");
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let unsketch = |s: &str| {
+            let mut b = Binding::load(&g, s).unwrap();
+            b.inputs[0].sketch = None;
+            b.save(&g).unwrap();
+        };
+        let refusal = || {
+            let pairs = plan(&g, &roster, P).unwrap();
+            decide(&pairs, NONE, NONE, false, false)
+                .remove(0)
+                .unwrap_err()
+                .to_string()
+        };
+        for (missing, give) in [
+            (vec!["A"], "Give sample 'A''s first input again on its row"),
+            (vec!["B"], "Give sample 'B''s first input again on its row"),
+            (
+                vec!["A", "B"],
+                "Give the first inputs of sample 'B' and sample 'A' again on their rows",
+            ),
+        ] {
+            row(&g, "A", "sample1", Kind::Dense);
+            row(&g, "B", "sample1", Kind::Dense);
+            for s in &missing {
+                unsketch(s);
+            }
+            let e = refusal();
+            assert!(e.contains(give), "{missing:?}: {e}");
+            // The row with its sketch is never the one named.
+            for s in ["A", "B"].iter().filter(|s| !missing.contains(s)) {
+                assert!(!e.contains(&format!("sample '{s}''s first")), "{e}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&g);
     }
 }

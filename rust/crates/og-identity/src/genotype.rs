@@ -21,7 +21,7 @@
 
 use crate::{
     IdentityError, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, MIN_JOINT_DISCORDANCE, SAME_PERSON,
-    Unsure,
+    Unsure, Whose,
 };
 
 /// What an input's sketch can say about a site where the person carries
@@ -79,8 +79,8 @@ pub enum Method {
 }
 
 /// Whether two inputs can be related in this run. Bind and the cohort
-/// both decide a pairing through [`pairing`], so they cannot disagree on
-/// it.
+/// both decide a pairing through [`pairing`], once per pair, so they cannot
+/// disagree on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pairing {
     /// Relate them, and the genotypes decide.
@@ -93,32 +93,72 @@ pub enum Pairing {
     Cannot(Unsure),
 }
 
-/// The one rule for a pairing. Without a sites file nothing is compared.
-/// With one, a pairing is related only when both sides can be: a dense or
-/// whole-genome method, an anchor on record, a sketch for it, made on this
-/// run's panel. Anything else is inconclusive, never released unchecked:
-/// an anchor bound without the sites file is sketched again when its file
-/// is bound again in this run, and otherwise needs the override.
-pub fn pairing(
-    sites: bool,
-    method: Method,
-    anchored: bool,
-    sketched: bool,
-    same_panel: bool,
-) -> Pairing {
-    if !sites {
-        Pairing::NoSites
-    } else if method == Method::Cannot {
-        Pairing::Cannot(Unsure::Sparse)
-    } else if !anchored {
-        Pairing::Cannot(Unsure::NoAnchor)
-    } else if !sketched {
-        Pairing::Cannot(Unsure::Unsketched)
-    } else if !same_panel {
-        Pairing::Cannot(Unsure::Panel)
-    } else {
-        Pairing::Relate
+/// One side of a pairing: an anchor as its sample's record keeps it, or the
+/// input being bound (sketched now, on the run's panel).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Side<'a> {
+    /// What its sketch knows of hom-ref sites.
+    pub kind: Kind,
+    /// It is on record (a sample known only by its folder has no anchor).
+    pub anchored: bool,
+    /// It has a sketch.
+    pub sketched: bool,
+    /// The layout of the panel its sketch was made on
+    /// ([`crate::record::panel_digest`]).
+    pub panel: Option<&'a str>,
+}
+
+impl Side<'_> {
+    /// A sample with no anchor on record.
+    pub const NONE: Side<'static> = Side {
+        kind: Kind::Dense,
+        anchored: false,
+        sketched: false,
+        panel: None,
+    };
+}
+
+/// The one rule for a pairing of `this` (the side a refusal names) with
+/// `other`, in a run whose panel layout is `active`. Without a sites file
+/// nothing is compared. With one, a pairing is related only when both sides
+/// can be: a dense or whole-genome method, both on record, both sketched,
+/// both on this run's panel. Anything else is inconclusive, never released
+/// unchecked: an anchor bound without the sites file is sketched again when
+/// its file is bound again in this run, and otherwise needs the override.
+/// The cause names the side it lies with ([`Whose`]).
+pub fn pairing(active: Option<&str>, this: Side, other: Side) -> Pairing {
+    let Some(active) = active else {
+        return Pairing::NoSites;
+    };
+    if Method::of(this.kind, other.kind) == Method::Cannot {
+        return Pairing::Cannot(Unsure::Sparse);
     }
+    if !this.anchored || !other.anchored {
+        return Pairing::Cannot(Unsure::NoAnchor);
+    }
+    if let Some(w) = Whose::of(!this.sketched, !other.sketched) {
+        return Pairing::Cannot(Unsure::Unsketched(w));
+    }
+    if let Some(w) = Whose::of(this.panel != Some(active), other.panel != Some(active)) {
+        return Pairing::Cannot(Unsure::Panel(w));
+    }
+    Pairing::Relate
+}
+
+/// The method `relate` runs a pairing with, as `og identity plan` and
+/// `cohort plan` print it: `none` for sketches on two panels.
+pub fn method_shown(p: Pairing, a: Kind, b: Kind) -> Method {
+    match p {
+        Pairing::Cannot(Unsure::Panel(_)) => Method::Cannot,
+        _ => Method::of(a, b),
+    }
+}
+
+/// The two-chip exception, in one place: two samples' chips share a label
+/// with no comparison, since no genotype check can compare two chips. It
+/// never covers a sample's own inputs (`own`): those must be compared.
+pub fn chips_share(own: bool, a: Kind, b: Kind) -> bool {
+    !own && a == Kind::Chip && b == Kind::Chip
 }
 
 impl Method {
@@ -357,6 +397,71 @@ mod tests {
             hets_a + hets_b,
             hets_a.min(hets_b)
         )
+    }
+
+    /// The pairing rule, written out once more as the order of its causes:
+    /// no sites file, then a sparse side, then a side not on record, then a
+    /// side with no sketch, then a side on another panel. Each cause names
+    /// the sides it lies with. bind and cohort both ask [`pairing`], so this
+    /// is the rule for both.
+    #[test]
+    fn a_pairing_is_related_only_when_both_sides_can_be() {
+        let kinds = [Kind::Dense, Kind::WgsVcf, Kind::ExomeVcf, Kind::Chip];
+        let panels = [None, Some("p"), Some("q")];
+        let mut cases = 0;
+        let sides = || {
+            kinds.iter().flat_map(move |&kind| {
+                [false, true].into_iter().flat_map(move |anchored| {
+                    [false, true].into_iter().flat_map(move |sketched| {
+                        panels.into_iter().map(move |panel| Side {
+                            kind,
+                            anchored,
+                            sketched,
+                            panel,
+                        })
+                    })
+                })
+            })
+        };
+        for active in [None, Some("p")] {
+            for a in sides() {
+                for b in sides() {
+                    cases += 1;
+                    let whose = |x: bool, y: bool| match (x, y) {
+                        (true, true) => Some(Whose::Both),
+                        (true, false) => Some(Whose::This),
+                        (false, true) => Some(Whose::Other),
+                        (false, false) => None,
+                    };
+                    let off = |s: Side| s.panel != active;
+                    let want = if active.is_none() {
+                        Pairing::NoSites
+                    } else if a.kind.sparse() || b.kind.sparse() {
+                        Pairing::Cannot(Unsure::Sparse)
+                    } else if !a.anchored || !b.anchored {
+                        Pairing::Cannot(Unsure::NoAnchor)
+                    } else if let Some(w) = whose(!a.sketched, !b.sketched) {
+                        Pairing::Cannot(Unsure::Unsketched(w))
+                    } else if let Some(w) = whose(off(a), off(b)) {
+                        Pairing::Cannot(Unsure::Panel(w))
+                    } else {
+                        Pairing::Relate
+                    };
+                    assert_eq!(pairing(active, a, b), want, "{active:?} {a:?} {b:?}");
+                }
+            }
+        }
+        assert_eq!(cases, 2 * 48 * 48);
+        // The two-chip exception: two samples' chips only, never a sample's
+        // own inputs, and never a chip with anything else.
+        for a in kinds {
+            for b in kinds {
+                for own in [false, true] {
+                    let want = !own && a == Kind::Chip && b == Kind::Chip;
+                    assert_eq!(chips_share(own, a, b), want, "{a:?} {b:?} own {own}");
+                }
+            }
+        }
     }
 
     #[test]

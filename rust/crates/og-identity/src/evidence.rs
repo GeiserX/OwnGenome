@@ -4,9 +4,14 @@
 //! - [`labels`]: the labels a sample holds, in every form a tool writes
 //!   them ([`Form`]). Plan, bind, a retry, the cohort and the output check
 //!   all read a sample's labels through it.
-//! - [`fingerprint`]: every file `somalier extract` opens for an input: the
-//!   input, the index htslib opens for it ([`index_of`]), the reference with
-//!   its `.fai` and `.gzi`, and the sites file extraction reads.
+//! - [`fingerprint`]: every file `somalier extract` opens for an input
+//!   ([`reads`], each an [`Opened`]): the input, the index htslib opens for it ([`index_of`]),
+//!   the reference with its `.fai` and `.gzi`, and the exact query the
+//!   sites file extraction reads makes ([`record::query_digest`]).
+//!
+//! Each takes its facts from the files' bytes, never from what the caller
+//! declared: the format comes from the bytes ([`crate::header::detect`]),
+//! and a role, a name or a sidecar header is a claim checked against them.
 //! - [`key`]: what a saved verdict or settlement was decided on. A saved
 //!   decision is reused only while its key is the current one
 //!   ([`still_holds`]).
@@ -21,8 +26,7 @@ use std::path::{Path, PathBuf};
 
 use crate::IdentityError;
 use crate::bind::Policy;
-use crate::genotype::{Kind, Method};
-use crate::label::Role;
+use crate::genotype::{self, Kind, Method};
 use crate::record::{self, Binding, Input};
 
 /// A tool that rewrites the sample's label in its own output.
@@ -144,36 +148,37 @@ pub fn file_digest(p: &Path) -> String {
 /// (`FILE##idx##INDEX`, `HTS_IDX_DELIM` in hts.h).
 const IDX_DELIM: &[u8] = b"##idx##";
 
-/// The type of index htslib loads for `input` after a CSI: `.crai` for a
-/// file that starts with CRAM's magic (htslib picks it by the file's
-/// format, not its name), `.bai` for another alignment, `.tbi` for a VCF or
-/// gVCF.
-fn index_type(input: &Path, role: Role) -> &'static str {
+/// The type of index htslib loads for `input` after a CSI, by the file's
+/// bytes as htslib picks it: `.crai` for a file that starts with CRAM's
+/// magic, `.bai` for a BAM (BGZF holding `BAM\1`), `.tbi` for anything else
+/// (a VCF). The role the input was given as plays no part.
+fn index_type(input: &Path) -> &'static str {
     let mut magic = [0u8; 4];
     let cram = fs::File::open(input)
         .and_then(|mut f| f.read_exact(&mut magic))
         .is_ok()
         && &magic == b"CRAM";
     if cram {
-        "crai"
-    } else if role.is_alignment() {
-        "bai"
-    } else {
-        "tbi"
+        return "crai";
     }
+    let bam = og_io::open(input)
+        .and_then(|mut r| std::io::BufRead::fill_buf(&mut r).map(|b| b.starts_with(b"BAM\x01")))
+        .unwrap_or(false);
+    if bam { "bai" } else { "tbi" }
 }
 
-/// The index htslib opens for `input`, an input of `role`, and the form of
-/// its name: htslib 1.19.1's `hts_idx_check_local` (hts.c), which
-/// `sam_index_load` and `tbx_index_load` call. It is the first of these
-/// that exists: `INPUT.csi` (`+.csi`); the input's name with its last
-/// `.` suffix replaced by `.csi` (`~.csi`, the bare stem: `s.vcf.gz` ->
-/// `s.vcf.csi`); then the same two for the input's own type
-/// ([`index_type`]). htslib looks for the last `.` over the whole path, so
-/// an input with no extension in a folder with one (`d.v2/s`) has the
-/// bare stem `d.csi`. `None`: htslib finds no index.
-/// `tests/htslib_index.rs` checks this against htslib itself on every form.
-pub fn index_of(input: &Path, role: Role) -> Option<(String, PathBuf)> {
+/// The index htslib opens for `input`, and the form of its name: htslib's
+/// `hts_idx_check_local` (hts.c), which `sam_index_load` and
+/// `tbx_index_load` call. It is the first of these that exists:
+/// `INPUT.csi` (`+.csi`); the input's name with its last `.` suffix
+/// replaced by `.csi` (`~.csi`, the bare stem: `s.vcf.gz` -> `s.vcf.csi`);
+/// then the same two for the input's own type ([`index_type`]). htslib
+/// looks for the last `.` over the whole path, so an input with no
+/// extension in a folder with one (`d.v2/s`) has the bare stem `d.csi`.
+/// `None`: htslib finds no index. `tests/test_identity_somalier_index.sh`
+/// checks it against the pinned somalier build itself, on every form;
+/// `tests/htslib_index.rs` against og's own htslib.
+pub fn index_of(input: &Path) -> Option<(String, PathBuf)> {
     let name = input.as_os_str().as_bytes();
     // htslib's loop stops before the first byte: a leading `.` is no suffix.
     let stem = name
@@ -183,7 +188,7 @@ pub fn index_of(input: &Path, role: Role) -> Option<(String, PathBuf)> {
         .rev()
         .find(|(_, c)| **c == b'.')
         .map(|(i, _)| &name[..i]);
-    for ext in ["csi", index_type(input, role)] {
+    for ext in ["csi", index_type(input)] {
         let suffix = format!(".{ext}");
         let mut forms = vec![(format!("+.{ext}"), [name, suffix.as_bytes()].concat())];
         if let Some(stem) = stem {
@@ -200,22 +205,33 @@ pub fn index_of(input: &Path, role: Role) -> Option<(String, PathBuf)> {
     None
 }
 
-/// A sha256 over every file `somalier extract` opens for `input`, an input
-/// of `role` whose content sha256 is `content`: the index htslib opens for
-/// it ([`index_of`]), the reference with the `.fai` and `.gzi` htslib reads
-/// beside it (`fai_load`), and `panel`, the digest of the sites file
-/// extraction reads (`bind::plan` checks that file against the run's
-/// panel). `panel` `None`: no extraction runs (the run has no sites file),
-/// so only the content counts. An input whose name holds `##idx##` is
-/// refused: htslib would read the name as a file and its index, so the
-/// file it opens is not the one this digest reads.
-pub fn fingerprint(
+/// One thing `somalier extract` reads for an input, as its fingerprint
+/// holds it: `what` (`content`, `index`, `reference`, `reference.fai`,
+/// `reference.gzi`, `sites`), the form of its name (an index's, else `-`),
+/// the file (`None` for the query, or an index that is missing) and its
+/// digest (`-` when nothing is there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub what: &'static str,
+    pub form: String,
+    pub path: Option<PathBuf>,
+    pub digest: String,
+}
+
+/// Every file `somalier extract` opens for `input`, whose content sha256 is
+/// `content`: the index htslib opens for it ([`index_of`]), the reference
+/// with the `.fai` and `.gzi` htslib reads beside it (`fai_load`), and
+/// `query`, the digest of the exact query its sites file makes
+/// ([`record::query_digest`]). `query` `None`: no extraction runs (the run
+/// has no sites file), so only the content counts. An input whose name
+/// holds `##idx##` is refused: htslib would read the name as a file and its
+/// index, so the file it opens is not the one read here.
+pub fn reads(
     input: &Path,
-    role: Role,
     content: &str,
     reference: Option<&Path>,
-    panel: Option<&str>,
-) -> Result<String, IdentityError> {
+    query: Option<&str>,
+) -> Result<Vec<Opened>, IdentityError> {
     if input
         .as_os_str()
         .as_bytes()
@@ -227,27 +243,64 @@ pub fn fingerprint(
             input.display()
         )));
     }
-    let mut t = format!("og-identity-evidence-v2\ncontent\t{content}\n");
-    if let Some(panel) = panel {
-        match index_of(input, role) {
-            Some((form, p)) => t.push_str(&format!("index\t{form}\t{}\n", file_digest(&p))),
-            None => t.push_str("index\t-\n"),
+    let read = |what, form: &str, path: Option<PathBuf>, digest: String| Opened {
+        what,
+        form: form.to_owned(),
+        path,
+        digest,
+    };
+    let mut out = vec![read(
+        "content",
+        "-",
+        Some(input.to_owned()),
+        content.to_owned(),
+    )];
+    let Some(query) = query else {
+        return Ok(out);
+    };
+    out.push(match index_of(input) {
+        Some((form, p)) => {
+            let d = file_digest(&p);
+            read("index", &form, Some(p), d)
         }
-        match reference {
-            Some(r) => {
-                t.push_str(&format!("reference\t{}\n", record::file_sha256(r)?));
-                for ext in ["fai", "gzi"] {
-                    let mut side = r.as_os_str().to_owned();
-                    side.push(format!(".{ext}"));
-                    let side = PathBuf::from(side);
-                    if fs::metadata(&side).is_ok() {
-                        t.push_str(&format!("reference.{ext}\t{}\n", file_digest(&side)));
-                    }
+        None => read("index", "-", None, "-".to_owned()),
+    });
+    match reference {
+        Some(r) => {
+            out.push(read(
+                "reference",
+                "-",
+                Some(r.to_owned()),
+                record::file_sha256(r)?,
+            ));
+            for (what, ext) in [("reference.fai", "fai"), ("reference.gzi", "gzi")] {
+                let mut side = r.as_os_str().to_owned();
+                side.push(format!(".{ext}"));
+                let side = PathBuf::from(side);
+                if fs::metadata(&side).is_ok() {
+                    let d = file_digest(&side);
+                    out.push(read(what, "-", Some(side), d));
                 }
             }
-            None => t.push_str("reference\t-\n"),
         }
-        t.push_str(&format!("sites\t{panel}\n"));
+        None => out.push(read("reference", "-", None, "-".to_owned())),
+    }
+    out.push(read("sites", "-", None, query.to_owned()));
+    Ok(out)
+}
+
+/// A sha256 over everything `somalier extract` reads for `input`
+/// ([`reads`]): the forms and digests, never the paths, so the same files
+/// under another folder give the same fingerprint.
+pub fn fingerprint(
+    input: &Path,
+    content: &str,
+    reference: Option<&Path>,
+    query: Option<&str>,
+) -> Result<String, IdentityError> {
+    let mut t = "og-identity-evidence-v3\n".to_owned();
+    for r in reads(input, content, reference, query)? {
+        t.push_str(&format!("{}\t{}\t{}\n", r.what, r.form, r.digest));
     }
     Ok(record::sha256_hex(t.as_bytes()))
 }
@@ -281,16 +334,18 @@ pub fn anchor_key(input: &str, kind: Kind, policy: &Policy) -> String {
 }
 
 /// The key of an input of kind `kind` compared with an anchor of kind
-/// `anchor_kind` whose fingerprint is `anchor`. Two chips share a label
-/// with no comparison, so their key leaves out the panel.
+/// `anchor_kind` whose fingerprint is `anchor`; `own`: the sample's own
+/// anchor. Two samples' chips share a label with no comparison
+/// ([`genotype::chips_share`]), so their key leaves out the panel.
 pub fn compare_key(
     input: &str,
     kind: Kind,
     anchor: &str,
     anchor_kind: Kind,
+    own: bool,
     policy: &Policy,
 ) -> String {
-    if kind == Kind::Chip && anchor_kind == Kind::Chip {
+    if genotype::chips_share(own, kind, anchor_kind) {
         key(input, kind, Some(anchor), None, "chips")
     } else {
         key(
@@ -367,8 +422,8 @@ mod tests {
         fs::create_dir_all(d.join("d.v2")).unwrap();
         let vcf = d.join("s.vcf.gz");
         fs::write(&vcf, "vcf").unwrap();
-        let at = |input: &Path, role| index_of(input, role).map(|(f, _)| f);
-        assert_eq!(at(&vcf, Role::Vcf), None);
+        let at = |input: &Path| index_of(input).map(|(f, _)| f);
+        assert_eq!(at(&vcf), None);
         for (name, form) in [
             ("s.vcf.tbi", "~.tbi"),
             ("s.vcf.gz.tbi", "+.tbi"),
@@ -376,25 +431,27 @@ mod tests {
             ("s.vcf.gz.csi", "+.csi"),
         ] {
             fs::write(d.join(name), "i").unwrap();
-            assert_eq!(at(&vcf, Role::Vcf).as_deref(), Some(form), "{name}");
+            assert_eq!(at(&vcf).as_deref(), Some(form), "{name}");
         }
-        // A BAM's own type is .bai, a CRAM's .crai, whatever its role says.
+        // The type comes from the bytes, never the name or a role: a BAM's
+        // own type is .bai, a CRAM's .crai, and a VCF named .bam has .tbi.
         let bam = d.join("s.bam");
-        fs::write(&bam, "BAM").unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, b"BAM\x01\0\0\0\0").unwrap();
+        fs::write(&bam, gz.finish().unwrap()).unwrap();
         fs::write(d.join("s.bai"), "i").unwrap();
         fs::write(d.join("s.bam.tbi"), "i").unwrap();
-        assert_eq!(at(&bam, Role::Bam).as_deref(), Some("~.bai"));
+        assert_eq!(at(&bam).as_deref(), Some("~.bai"));
         fs::write(&bam, "CRAM").unwrap();
-        assert_eq!(at(&bam, Role::Bam), None);
+        assert_eq!(at(&bam), None);
+        fs::write(&bam, "##fileformat=VCFv4.2\n").unwrap();
+        assert_eq!(at(&bam).as_deref(), Some("+.tbi"));
         // No extension, in a folder with one: the bare stem is the folder's.
         let bare = d.join("d.v2/s");
         fs::write(&bare, "vcf").unwrap();
         fs::write(d.join("d.csi"), "i").unwrap();
-        assert_eq!(
-            index_of(&bare, Role::Vcf).map(|(_, p)| p),
-            Some(d.join("d.csi"))
-        );
-        assert!(fingerprint(&d.join("s.vcf.gz##idx##x.tbi"), Role::Vcf, "c", None, None).is_err());
+        assert_eq!(index_of(&bare).map(|(_, p)| p), Some(d.join("d.csi")));
+        assert!(fingerprint(&d.join("s.vcf.gz##idx##x.tbi"), "c", None, None).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

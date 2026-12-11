@@ -60,7 +60,9 @@
 #     a role pairs the rows on the inputs it staged;
 #   - one genome under two rows is refused even when the rows share no
 #     label, and identical twins are kept under the override;
-#   - a cohort retry on a reordered panel relates nothing; two one-input rows
+#   - a cohort retry on another panel relates nothing, and its refusal names
+#     the rows whose first input to give again, on stderr, which Nextflow's
+#     task error report shows (.command.err); two one-input rows
 #     whose shared label was not checked both carry a cohort row, which the
 #     run log warns on.
 #
@@ -148,13 +150,20 @@ export PATH="${WORK}/bin:${PATH}"
 export RELATE_LOG="${WORK}/relate.log"
 : > "$RELATE_LOG"
 printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\nchr1\t2\t.\tC\tT\t.\t.\t.\n' > "${WORK}/sites.vcf.gz"
-# The same sites in another order: another panel.
-printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t2\t.\tC\tT\t.\t.\t.\nchr1\t1\t.\tA\tG\t.\t.\t.\n' > "${WORK}/sites-reordered.vcf.gz"
+# One site moved: another panel. (The same sites reordered are the same
+# panel: somalier sorts them.)
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\nchr1\t3\t.\tC\tT\t.\t.\t.\n' > "${WORK}/sites-moved.vcf.gz"
 : > "${WORK}/ref.fa"
 
 # vcf FILE LABEL PERSON: a one-sample VCF named LABEL, of PERSON.
 vcf() {
   printf '##fileformat=VCFv4.2\n##test_person=%s\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\nchr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n' "$3" "$2" > "$1"
+}
+# gvcf FILE LABEL PERSON: the same with a reference block, which makes its
+# bytes a gVCF (og reads the format from the bytes, not the role).
+gvcf() {
+  vcf "$@"
+  printf 'chr1\t2\t.\tA\t<*>\t.\t.\tEND=9\tGT\t0/0\n' >> "$1"
 }
 # bam FILE SM...: a BAM (gzip, as og reads BGZF) whose read groups name SM.
 bam() {
@@ -230,7 +239,7 @@ else
   fail "relate flags for BAM then VCF: $(cat "$RELATE_LOG")"
 fi
 : > "$RELATE_LOG"
-vcf "${WORK}/s1.g.vcf" HG002 P1
+gvcf "${WORK}/s1.g.vcf" HG002 P1
 row S1 "S1" -- gvcf "${WORK}/s1.g.vcf" ""; note
 if [ "$RC" -eq 0 ] && [ "$(cat "$RELATE_LOG")" = 'relate plain' ]; then
   pass "a gVCF is related to the BAM's anchor as it is"
@@ -302,7 +311,7 @@ fi
 
 # --- too few sites, and the override --------------------------------------------
 vcf "${WORK}/t1.vcf" T T
-vcf "${WORK}/t2.vcf" T THIN
+gvcf "${WORK}/t2.vcf" T THIN
 row T "T" -- vcf "${WORK}/t1.vcf" "" gvcf "${WORK}/t2.vcf" ""; note
 if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT"; then
   pass "too few shared sites is refused"
@@ -360,7 +369,7 @@ fi
 vcf "${WORK}/n1.vcf" N P5
 SITES="" row N "N" -- vcf "${WORK}/n1.vcf" ""; note
 first_rc=$RC first_status=$(status_of) first_note=$(note_of) first_file=$(cat "${TASK}/status.tsv")
-vcf "${WORK}/n2.vcf" N P5
+gvcf "${WORK}/n2.vcf" N P5
 SITES="" row N "N" -- gvcf "${WORK}/n2.vcf" ""; note
 if [ "$first_rc" -eq 0 ] && [ "$first_status" = not_checked ] && [ "$first_note" = "$(words not_checked)" ] &&
    [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ "$(note_of)" = "$(words not_checked)" ] &&
@@ -523,15 +532,17 @@ if [ "$RC" -eq 0 ] && [ "$marked" -eq 2 ] && grep -qx $'status\tCA\tinconclusive
 else
   fail "cohort override: rc=${RC}, marked ${marked}: ${OUT} $(cat "${WORK}/cohort-status/"*.tsv 2>&1)"
 fi
-# A second run gives the same rows' files, already bound, with the sites
-# panel reordered: both anchors were sketched on the first order, and relate
-# would orient their sites by the new one. Nothing is related; the pair
-# cannot be settled. The same panel again settles it.
-SITES="${WORK}/sites-reordered.vcf.gz" cohort b; note
-if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] && grep -q "another somalier sites file" <<<"$OUT"; then
-  pass "a cohort retry on a reordered panel does not relate the anchors sketched on the first order"
+# A second run gives the same rows' files, already bound, with one site of
+# the panel moved: both anchors were sketched on the first panel, and relate
+# would read their counts as the new one's sites. Nothing is related; the
+# pair cannot be settled, and the refusal names both rows. The same panel
+# again settles it.
+SITES="${WORK}/sites-moved.vcf.gz" cohort b; note
+if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] && grep -q "another somalier sites file" <<<"$OUT" &&
+   grep -qF "give the first inputs of sample 'CB' and sample 'CA' again on their rows" <<<"$OUT"; then
+  pass "a cohort retry on another panel does not relate the anchors sketched on the first, and names both rows"
 else
-  fail "cohort, reordered panel: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+  fail "cohort, another panel: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
 fi
 cohort b; note
 if [ "$RC" -eq 0 ] && grep -q "the genotypes show two people" <<<"$OUT"; then
@@ -660,9 +671,9 @@ fi
 # other input is compared with it; without it the pairing needs the override.
 vcf "${WORK}/u1.vcf" U P10
 SITES="" row U "U" -- vcf "${WORK}/u1.vcf" ""; note
-vcf "${WORK}/u2.vcf" U P10
+gvcf "${WORK}/u2.vcf" U P10
 row U "U" -- gvcf "${WORK}/u2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "that input was bound in a run without somalier's sites file, so it has no sketch" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -qF "sample 'U''s first input was bound in a run without somalier's sites file, so it has no sketch. Give sample 'U''s first input again on its row" <<<"$OUT" &&
    ! grep -q 'u2.vcf' "${G}/.owngenome-identity/U/binding.json"; then
   pass "with the sites file, an input paired with an anchor that has no sketch is refused"
 else
@@ -791,9 +802,10 @@ sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -
 if grep -n "[$]{" "${WORK}/cohort.sh" | grep -v '[$]{\(r\|og_tree\)}'; then
   fail "IDENTITY_COHORT's block has a Groovy value this test does not render"
 fi
-# cohort_block B ALLOW: run the rendered block over rows a and B, with their
-# status files staged under bound/ as links, as Nextflow stages them; sets
-# T3, OUT and RC.
+# cohort_block B ALLOW [SITES]: run the rendered block over rows a and B,
+# with their status files staged under bound/ as links, as Nextflow stages
+# them, and the block's stderr in .command.err, as Nextflow keeps it; sets
+# T3, OUT (stdout, then stderr) and RC.
 cohort_block() {
   T3=$(mktemp -d "${WORK}/nf.XXXXXX")
   mkdir -p "${T3}/records" "${T3}/bound" "${T3}/bound-src"
@@ -803,11 +815,12 @@ cohort_block() {
   ln -s ../bound-src/CA.identity.tsv "${T3}/bound/CA.identity.tsv"
   ln -s ../bound-src/CB.identity.tsv "${T3}/bound/CB.identity.tsv"
   cp "${REPO}/scripts/lib/identity.sh" "${T3}/identity.sh"
-  cp "${WORK}/sites.vcf.gz" "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
+  cp "${3:-${WORK}/sites.vcf.gz}" "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
   sed -e "s|OG_IDENTITY_UNVERIFIED=''|OG_IDENTITY_UNVERIFIED='$2'|" "${WORK}/cohort.sh" > "${T3}/cohort.sh"
   set +e
-  OUT=$(cd "$T3" && bash -euo pipefail ./cohort.sh 2>&1)
+  OUT=$(cd "$T3" && bash -euo pipefail ./cohort.sh 2> .command.err)
   RC=$?
+  OUT="${OUT}$(cat "${T3}/.command.err")"
   set -e
 }
 cohort_block b ""; note
@@ -828,6 +841,16 @@ if [ "$RC" -eq 0 ] && grep -qx $'status\tCB\tinconclusive_override' "${T3}/cohor
   pass "IDENTITY_COHORT's block marks a pair kept under the override in its copies, not IDENTITY_BIND's files"
 else
   fail "IDENTITY_COHORT's block under the override: rc=${RC}: ${OUT} $(cat "${T3}/status/"*.tsv 2>&1)"
+fi
+# A refusal reaches Nextflow's task error report whole: Nextflow prints a
+# failed task's stderr (.command.err) under "Command error". On another
+# panel the block fails, and its stderr holds og's refusal naming both rows.
+cohort_block b "" "${WORK}/sites-moved.vcf.gz"; note
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: sample 'CB': its input labelled 'kit1' cannot be compared with sample 'CA'" "${T3}/.command.err" &&
+   grep -qF "give the first inputs of sample 'CB' and sample 'CA' again on their rows so they are sketched with this one" "${T3}/.command.err"; then
+  pass "IDENTITY_COHORT's refusal, naming the rows to give again, is in the task's stderr"
+else
+  fail "IDENTITY_COHORT's block on another panel: rc=${RC}: $(cat "${T3}/.command.err" 2>&1)"
 fi
 
 # --- who publishes ---------------------------------------------------------------

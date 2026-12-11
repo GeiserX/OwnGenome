@@ -36,6 +36,18 @@ fn sites(g: &Path) -> String {
     p.display().to_string()
 }
 
+/// A gzipped gVCF of one sample: a reference block, then a call.
+fn gz_gvcf(path: &Path, sample: &str) {
+    let mut e =
+        flate2::write::GzEncoder::new(fs::File::create(path).unwrap(), flate2::Compression::fast());
+    write!(
+        e,
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\nchr1\t1\t.\tA\t<*>\t.\t.\tEND=4\tGT\t0/0\nchr1\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"
+    )
+    .unwrap();
+    e.finish().unwrap();
+}
+
 fn gz_vcf(path: &Path, sample: &str) {
     let mut e =
         flate2::write::GzEncoder::new(fs::File::create(path).unwrap(), flate2::Compression::fast());
@@ -250,8 +262,8 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
         "label\tKIT7\nverdict\tknown-alias\nkind\twgs-vcf\naction\tnone\n"
     );
     // A new file names the anchor to compare with.
-    let vcf2 = g.join("in2.vcf.gz");
-    gz_vcf(&vcf2, "S");
+    let vcf2 = g.join("in2.g.vcf.gz");
+    gz_gvcf(&vcf2, "S");
     let args = [
         "identity",
         "plan",
@@ -366,7 +378,7 @@ fn a_transposed_label_is_refused_at_plan() {
             args.extend(["--token", zeros.as_str()]);
         }
         let (code, out, err) = og(&args);
-        assert_eq!(code, 2, "{verb}: {out}{err}");
+        assert_eq!(code, 1, "{verb}: {out}{err}");
         assert!(
             err.contains("--header is read for a CRAM only"),
             "{verb}: {err}"
@@ -377,6 +389,229 @@ fn a_transposed_label_is_refused_at_plan() {
             .join(".owngenome-identity")
             .join("B")
             .exists()
+    );
+    let _ = fs::remove_dir_all(&g);
+}
+
+/// A BAM whose header text is `sam`.
+fn bam_file(path: &Path, sam: &str) {
+    let mut raw = b"BAM\x01".to_vec();
+    raw.extend_from_slice(&(sam.len() as u32).to_le_bytes());
+    raw.extend_from_slice(sam.as_bytes());
+    raw.extend_from_slice(&0u32.to_le_bytes());
+    let mut e =
+        flate2::write::GzEncoder::new(fs::File::create(path).unwrap(), flate2::Compression::fast());
+    e.write_all(&raw).unwrap();
+    e.finish().unwrap();
+}
+
+#[test]
+fn the_format_and_header_come_from_the_bytes_and_a_sidecar_is_checked() {
+    let g = tmp("format");
+    let genome = g.join("genome");
+    let roster = g.join("roster.txt");
+    fs::write(&roster, "A\nB\n").unwrap();
+    // A BAM whose own read group names A, named like a CRAM, with a stale
+    // sidecar that names B.
+    let bam = g.join("b.cram");
+    bam_file(&bam, "@HD\tVN:1.6\n@RG\tID:1\tSM:A\n");
+    let side = g.join("b.header.txt");
+    fs::write(&side, "@HD\tVN:1.6\n@RG\tID:1\tSM:B\n").unwrap();
+    let zeros = "0".repeat(64);
+    let run = |verb: &str, role: &str, input: &Path, header: Option<&Path>| {
+        let mut args = vec![
+            "identity".to_owned(),
+            verb.to_owned(),
+            "--genome-dir".into(),
+            genome.display().to_string(),
+            "--sample".into(),
+            "B".into(),
+            "--role".into(),
+            role.into(),
+            "--input".into(),
+            input.display().to_string(),
+            "--roster".into(),
+            roster.display().to_string(),
+            "--no-sites".into(),
+        ];
+        if let Some(h) = header {
+            args.extend(["--header".into(), h.display().to_string()]);
+        }
+        if verb == "bind" {
+            args.extend(["--token".into(), zeros.clone()]);
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        og(&args)
+    };
+    // Given as a CRAM: the bytes are a BAM, so the role is refused and the
+    // sidecar is never read; nothing is recorded.
+    for verb in ["plan", "bind"] {
+        let (code, out, err) = run(verb, "cram", &bam, Some(&side));
+        assert_eq!(code, 1, "{verb}: {out}{err}");
+        assert!(
+            err.contains("was given as a CRAM, but its bytes are a BAM"),
+            "{verb}: {err}"
+        );
+    }
+    assert!(!genome.join(".owngenome-identity").join("B").exists());
+    // Given as the BAM it is: its own header names A, another row here.
+    let (code, _, err) = run("plan", "bam", &bam, None);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("names sample 'A'"), "{err}");
+    // A CRAM's bytes (samtools 1.25 wrote it; its read group names S): og
+    // reads its header itself. A sidecar is a claim checked against it.
+    let cram = g.join("c.cram");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/identity-index/s.cram"),
+        &cram,
+    )
+    .unwrap();
+    let (code, out, err) = run("plan", "cram", &cram, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("label\tS\n"), "{out}");
+    for verb in ["plan", "bind"] {
+        let (code, out, err) = run(verb, "cram", &cram, Some(&side));
+        assert_eq!(code, 1, "{verb}: {out}{err}");
+        assert!(
+            err.contains("names other read-group samples than the CRAM's own header"),
+            "{verb}: {err}"
+        );
+    }
+    assert!(!genome.join(".owngenome-identity").join("B").exists());
+    let same = g.join("c.header.txt");
+    fs::write(
+        &same,
+        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:2000\n@RG\tID:rg\tSM:S\n@PG\tID:samtools\tPN:samtools\n",
+    )
+    .unwrap();
+    let (code, out, err) = run("plan", "cram", &cram, Some(&same));
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("label\tS\n"), "{out}");
+    // A VCF given as a BAM, and as a gVCF: refused by its bytes.
+    let vcf = g.join("v.vcf.gz");
+    gz_vcf(&vcf, "B");
+    for (role, given) in [("bam", "BAM"), ("gvcf", "gVCF")] {
+        let (code, _, err) = run("plan", role, &vcf, None);
+        assert_eq!(code, 1, "{role}: {err}");
+        assert!(
+            err.contains(&format!("was given as a {given}, but its bytes are a VCF")),
+            "{role}: {err}"
+        );
+    }
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn the_evidence_verb_prints_what_the_fingerprint_reads() {
+    let g = tmp("evidence");
+    let vcf = g.join("s.vcf.gz");
+    gz_vcf(&vcf, "S");
+    let chr = sites(&g);
+    // The same sites with chr dropped: one layout, another query.
+    let nochr = g.join("sites-nochr.vcf");
+    fs::write(
+        &nochr,
+        fs::read_to_string(&chr).unwrap().replace("\nchr", "\n"),
+    )
+    .unwrap();
+    let evidence = |sites: &str| {
+        let (code, out, err) = og(&[
+            "identity",
+            "evidence",
+            "--input",
+            vcf.to_str().unwrap(),
+            "--sites",
+            sites,
+        ]);
+        assert_eq!(code, 0, "{err}");
+        out
+    };
+    let a = evidence(&chr);
+    let whats: Vec<&str> = a.lines().map(|l| l.split('\t').next().unwrap()).collect();
+    assert_eq!(
+        whats,
+        ["content", "index", "reference", "sites", "fingerprint"]
+    );
+    assert!(a.contains("index\t-\t-\t-\n"), "no index yet: {a}");
+    // An index htslib opens is named, with its form and path.
+    let tbi = g.join("s.vcf.gz.tbi");
+    fs::write(&tbi, "an index").unwrap();
+    let b = evidence(&chr);
+    assert!(
+        b.contains(&format!("index\t+.tbi\t{}\t", tbi.display())),
+        "{b}"
+    );
+    let n = evidence(nochr.to_str().unwrap());
+    let line = |out: &str, what: &str| {
+        out.lines()
+            .find(|l| l.starts_with(what))
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(line(&b, "sites\t"), line(&n, "sites\t"));
+    assert_ne!(line(&b, "fingerprint\t"), line(&n, "fingerprint\t"));
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn an_input_bound_on_chr_names_is_checked_again_on_a_copy_without_chr() {
+    // somalier asks htslib for each site by the contig name its sites file
+    // gives: chr1 and 1 read other records of one VCF. The same panel
+    // without chr is another query, so a binding made on one is not reused
+    // on the other.
+    let g = tmp("query");
+    let vcf = g.join("in.vcf.gz");
+    gz_vcf(&vcf, "S");
+    let gd = g.join("genome");
+    fs::create_dir_all(&gd).unwrap();
+    let chr = sites(&g);
+    let nochr = g.join("sites-nochr.vcf");
+    fs::write(
+        &nochr,
+        fs::read_to_string(&chr).unwrap().replace("\nchr", "\n"),
+    )
+    .unwrap();
+    let common = |sites: &str| -> Vec<String> {
+        [
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--sample",
+            "S",
+            "--role",
+            "vcf",
+            "--input",
+            vcf.to_str().unwrap(),
+            "--run",
+            "r1",
+            "--sites",
+            sites,
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let plan = |sites: &str| {
+        let mut args = vec!["identity".to_owned(), "plan".to_owned()];
+        args.extend(common(sites));
+        let (code, out, err) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(code, 0, "{err}");
+        token_of(&out)
+    };
+    let c = common(&chr);
+    let (code, _, err) = plan_bind(
+        &c.iter().map(String::as_str).collect::<Vec<_>>(),
+        &g.join("x.somalier"),
+        &[],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (again, _) = plan(&chr);
+    assert!(
+        again.contains("action\tnone\n"),
+        "bound on chr names: {again}"
+    );
+    let (other, _) = plan(nochr.to_str().unwrap());
+    assert!(
+        other.contains("action\tsketch\n"),
+        "the copy without chr reused the binding made on chr names: {other}"
     );
     let _ = fs::remove_dir_all(&g);
 }
@@ -422,8 +657,8 @@ fn the_helper_verbs_print_the_one_rule() {
         ])
     };
     assert_eq!(role("S"), (0, String::new(), String::new()));
-    let vcf = g.join("s.vcf.gz");
-    gz_vcf(&vcf, "S");
+    let vcf = g.join("s.g.vcf.gz");
+    gz_gvcf(&vcf, "S");
     let (code, out, err) = og(&[
         "identity",
         "plan",
@@ -654,19 +889,20 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
 }
 
 #[test]
-fn a_cohort_retry_on_a_reordered_panel_is_not_related_on_the_old_sketches() {
+fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
     // Run 1, panel P: rows A and B each give a gVCF (the anchor) and a VCF,
     // both labelled sample1, of two people. Run 2 gives only the VCFs,
-    // already bound, with the panel's sites reordered (P'). Both anchors
+    // already bound, with one site of the panel moved (P'). Both anchors
     // still hold sketches made on P; relate on P' would read other loci.
+    // (Sites only reordered are the same panel: somalier sorts them.)
     let g = tmp("cohort-panel");
     let gd = g.join("genome");
     fs::create_dir_all(&gd).unwrap();
     let sites = sites(&g);
-    let reordered = g.join("sites-reordered.vcf");
+    let reordered = g.join("sites-moved.vcf");
     fs::write(
         &reordered,
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr2\t7\t.\tC\tT\t.\t.\t.\nchr1\t5\t.\tA\tG\t.\t.\t.\n",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t5\t.\tA\tG\t.\t.\t.\nchr2\t9\t.\tC\tT\t.\t.\t.\n",
     )
     .unwrap();
     let reordered = reordered.display().to_string();
@@ -680,7 +916,11 @@ fn a_cohort_retry_on_a_reordered_panel_is_not_related_on_the_old_sketches() {
         let sketch = g.join(format!("{s}.somalier"));
         for role in ["gvcf", "vcf"] {
             let f = g.join(format!("{s}.{role}.gz"));
-            gz_vcf(&f, "sample1");
+            if role == "gvcf" {
+                gz_gvcf(&f, "sample1");
+            } else {
+                gz_vcf(&f, "sample1");
+            }
             let p = format!("{s}={}", same.display());
             let (code, _, err) = plan_bind(
                 &[
@@ -751,6 +991,13 @@ fn a_cohort_retry_on_a_reordered_panel_is_not_related_on_the_old_sketches() {
     let (code, _, err) = cohort("decide", &reordered, &["--token", &token]);
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("another somalier sites file"), "{err}");
+    // The refusal names the rows whose first input to give again.
+    assert!(
+        err.contains(
+            "give the first inputs of sample 'B' and sample 'A' again on their rows so they are sketched with this one"
+        ),
+        "{err}"
+    );
     // A table made anyway on P' does not change that.
     let (code, _, err) = cohort(
         "decide",

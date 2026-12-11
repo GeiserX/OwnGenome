@@ -8,11 +8,16 @@
 //!   check in each form. The rule: a sample holds its declared name and the
 //!   labels of the inputs its latest attempt staged; a file in CPSR's form
 //!   may also carry CPSR's id of each.
+//! - The declared role ([`a_file_is_read_as_its_bytes_whatever_role_it_is_given`]):
+//!   every format of bytes, given as every role, with and without a CRAM
+//!   header sidecar. A file is planned only as the format its bytes are,
+//!   and a header given beside a CRAM is a claim checked against its own.
 //! - The evidence fingerprint ([`the_fingerprint_follows_every_file_extraction_opens`]):
 //!   each world lays out index files at the names htslib tries, the
-//!   reference with its `.fai` and `.gzi`, and the sites copy, then changes
-//!   them one at a time. Through plan, two states get the same fingerprint
-//!   exactly when the rule says extraction reads the same files.
+//!   reference with its `.fai` and `.gzi`, and the sites copy with `chr`
+//!   contig names or without, then changes them one at a time. Through
+//!   plan, two states get the same fingerprint exactly when the rule says
+//!   extraction reads the same files and queries the same contig names.
 //! - The settlement key ([`a_saved_decision_stands_only_on_its_key`]):
 //!   two samples that share a kit label are bound over several runs, each
 //!   with a drawn panel (or none), override, evidence change, and whether
@@ -24,7 +29,7 @@
 //! - A last part enumerates panel changes for anchor and non-anchor inputs.
 //!
 //! The expected answers never come from og-identity: the rule is written
-//! out here, CPSR's id among it. Three controls break one part on purpose,
+//! out here, CPSR's id among it. Five controls break one part on purpose,
 //! each for a gap a review found, and each must make its part report a
 //! miss ([`Control`]).
 //!
@@ -38,6 +43,7 @@ use std::path::{Path, PathBuf};
 use og_identity::IdentityError;
 use og_identity::bind::{self, Assay, Evidence, Policy, Request};
 use og_identity::cohort;
+use og_identity::header::Format;
 use og_identity::label::{Role, Verdict};
 use og_identity::output::{self, Form};
 use og_identity::record::{self, Binding};
@@ -121,7 +127,64 @@ fn bam_header(sm: Option<&str>) -> String {
     h
 }
 
-/// A request in a run with `panel` as its sites panel.
+/// A BAM's bytes: BGZF-like gzip over the magic, the SAM text and `tail`.
+fn bam_bytes(sam: &str, tail: &[u8]) -> Vec<u8> {
+    let mut raw = b"BAM\x01".to_vec();
+    raw.extend_from_slice(&(sam.len() as u32).to_le_bytes());
+    raw.extend_from_slice(sam.as_bytes());
+    raw.extend_from_slice(tail);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut gz, &raw).unwrap();
+    gz.finish().unwrap()
+}
+
+/// A CRAM 3.0 file definition and a header container whose one block holds
+/// `sam` raw, as og reads a CRAM's header (the CRCs are not read).
+fn cram_bytes(sam: &str) -> Vec<u8> {
+    let mut block = (sam.len() as u32).to_le_bytes().to_vec();
+    block.extend_from_slice(sam.as_bytes());
+    let itf8 = |n: usize| -> Vec<u8> {
+        assert!(n < 0x4000);
+        if n < 0x80 {
+            vec![n as u8]
+        } else {
+            vec![0x80 | (n >> 8) as u8, n as u8]
+        }
+    };
+    let mut b = b"CRAM\x03\x00".to_vec();
+    b.extend_from_slice(&[0u8; 20]);
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 1, 0]);
+    b.extend_from_slice(&[0u8; 4]);
+    b.extend_from_slice(&[0, 0, 0]);
+    b.extend(itf8(block.len()));
+    b.extend(itf8(block.len()));
+    b.extend_from_slice(&block);
+    b.extend_from_slice(&[0u8; 4]);
+    b
+}
+
+/// A gVCF reference block, as a gVCF opens with.
+const BLOCK: &str = "chr1\t1\t.\tN\t<*>\t.\t.\tEND=100\tGT\t0/0\n";
+
+/// The bytes of a file in `format` that holds `header`, then `tail` so
+/// files stay distinct: og reads every fact from the bytes.
+fn bytes_of(format: Format, header: &str, tail: &str) -> Vec<u8> {
+    match format {
+        Format::Bam => bam_bytes(header, tail.as_bytes()),
+        Format::Cram => [cram_bytes(header), tail.as_bytes().to_vec()].concat(),
+        Format::Vcf => format!("{header}{tail}").into_bytes(),
+        Format::Gvcf => format!("{header}{BLOCK}{tail}").into_bytes(),
+    }
+}
+
+/// Writes `path` as a file of the format `role` claims.
+fn write_as(role: Role, path: &Path, header: &str, tail: &str) {
+    fs::write(path, bytes_of(Format::of_role(role), header, tail)).unwrap();
+}
+
+/// A request in a run with `panel` as its sites panel. A CRAM's header is
+/// also given beside it, as the pipeline gives `samtools view -H`.
 #[allow(clippy::too_many_arguments)]
 fn req<'a>(
     g: &'a Path,
@@ -138,7 +201,7 @@ fn req<'a>(
         sample,
         role,
         input,
-        header,
+        cram_header: (role == Role::Cram).then_some(header),
         roster,
         run: "run1",
         assay: Assay::Wgs,
@@ -208,6 +271,12 @@ enum Control {
     /// (c) The secondary input given the anchor's role, so it replaces the
     /// anchor and is not a non-anchor input at all.
     SecondIsAnchor,
+    /// (d) The rule trusts the declared role: a file is read as the format
+    /// its role claims, and a CRAM role's sidecar stands for its header.
+    RoleTrusted,
+    /// (e) The rule takes the sites file's layout for what extraction
+    /// queries, so a copy without `chr` reads the same records.
+    QueryIsLayout,
 }
 
 /// CPSR's id for `label`, from PCGR 2.3.2's limits of 3 to 40 characters:
@@ -318,8 +387,8 @@ fn world(rng: &mut Rng, g: &Path, w: usize) -> Vec<Spec> {
         let fb = g.join(format!("in/{w}-{k}.bam"));
         let fv = g.join(format!("in/{w}-{k}.vcf"));
         fs::create_dir_all(fb.parent().unwrap()).unwrap();
-        fs::write(&fb, format!("{bh}{w} {k} anchor")).unwrap();
-        fs::write(&fv, format!("{vh}{w} {k} vcf")).unwrap();
+        write_as(Role::Bam, &fb, &bh, &format!("{w} {k} anchor"));
+        write_as(Role::Vcf, &fv, &vh, &format!("{w} {k} vcf"));
         let a1 = format!("a1-{w}");
         bind_one(&req(g, name, Role::Bam, &fb, &bh, None, Some(&a1), None));
         bind_one(&req(g, name, Role::Vcf, &fv, &vh, None, Some(&a1), None));
@@ -343,7 +412,7 @@ fn world(rng: &mut Rng, g: &Path, w: usize) -> Vec<Spec> {
                 let l = pick(rng);
                 let h = vcf_header(&l);
                 let f = g.join(format!("in/{w}-{k}.g.vcf"));
-                fs::write(&f, format!("{h}{w} {k} gvcf")).unwrap();
+                write_as(Role::Gvcf, &f, &h, &format!("{w} {k} gvcf"));
                 bind_one(&req(g, name, Role::Gvcf, &f, &h, None, Some(&a2), None));
                 every.insert(l.clone());
                 latest.insert(l);
@@ -686,7 +755,7 @@ fn panel_property(control: Control) -> (usize, Vec<String>) {
                 };
                 let fa = g.join("in/anchor");
                 fs::create_dir_all(fa.parent().unwrap()).unwrap();
-                fs::write(&fa, format!("{ah}anchor")).unwrap();
+                write_as(anchor_role, &fa, &ah, "anchor");
                 let ra = req(g, "S", anchor_role, &fa, &ah, None, None, Some("panel-1"));
                 bind_sketched(&ra, g, "anchor");
                 let vh = match second_role {
@@ -694,7 +763,7 @@ fn panel_property(control: Control) -> (usize, Vec<String>) {
                     _ => vcf_header("S"),
                 };
                 let fv = g.join("in/second");
-                fs::write(&fv, format!("{vh}second")).unwrap();
+                write_as(second_role, &fv, &vh, "second");
                 let rv = req(g, "S", second_role, &fv, &vh, None, None, Some("panel-1"));
                 if non_anchor {
                     bind_sketched(&rv, g, "second");
@@ -735,16 +804,151 @@ fn panel_property(control: Control) -> (usize, Vec<String>) {
     (cases, misses)
 }
 
+// --- the declared role against the bytes ----------------------------------------
+
+const FORMATS: [Format; 4] = [Format::Bam, Format::Cram, Format::Vcf, Format::Gvcf];
+const ROLES: [Role; 4] = [Role::Bam, Role::Cram, Role::Vcf, Role::Gvcf];
+
+/// A header given beside the file (`samtools view -H`): none, one that
+/// names the sample the bytes' own header names (`A`), or a stale one that
+/// names `B`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sidecar {
+    None,
+    Same,
+    Stale,
+}
+
+/// What the rule does with a file whose bytes are `format`, given as
+/// `role`, with `sidecar`; the bytes' own header names `A`, the sample.
+/// `Ok(label)`: planned, with that label. `Err(why)`: refused.
+fn role_rule(
+    format: Format,
+    role: Role,
+    sidecar: Sidecar,
+    control: Control,
+) -> Result<&'static str, &'static str> {
+    if control == Control::RoleTrusted {
+        // The control reads the file as its role claims, with the sidecar
+        // as a CRAM role's header: the stale sidecar of rv50's case B.
+        return match (Format::of_role(role), sidecar) {
+            (Format::Cram, Sidecar::None) => Err("no CRAM header"),
+            (Format::Cram, Sidecar::Stale) => Ok("B"),
+            (Format::Cram, Sidecar::Same) => Ok("A"),
+            (_, Sidecar::None) => Ok("A"),
+            (_, _) => Err("a sidecar on a file og reads itself"),
+        };
+    }
+    if Format::of_role(role) != format {
+        return Err("wrong format");
+    }
+    match (format, sidecar) {
+        (_, Sidecar::None) | (Format::Cram, Sidecar::Same) => Ok("A"),
+        (Format::Cram, Sidecar::Stale) => Err("a stale sidecar"),
+        (_, _) => Err("a sidecar on a file og reads itself"),
+    }
+}
+
+#[test]
+fn a_file_is_read_as_its_bytes_whatever_role_it_is_given() {
+    let report = role_property(Control::None);
+    eprintln!("role property: {} cases (full enumeration)", report.cases);
+    report.assert_clean("role property");
+}
+
+#[test]
+fn control_d_a_trusted_role_fails_the_role_part() {
+    let report = role_property(Control::RoleTrusted);
+    assert!(
+        report.misses.contains_key("role: plan"),
+        "the role part did not see a file read as its declared role: {:?}",
+        report.misses.keys()
+    );
+}
+
+/// Every format, given as every role, with each kind of sidecar, through
+/// plan and bind: planned exactly when the rule plans it, with the label it
+/// names, and never bound when refused.
+fn role_property(control: Control) -> Report {
+    let mut report = Report::default();
+    let root = Dir::new(&format!("roles-{control:?}"));
+    for (i, format) in FORMATS.into_iter().enumerate() {
+        for role in ROLES {
+            for sidecar in [Sidecar::None, Sidecar::Same, Sidecar::Stale] {
+                let g = root.0.join(format!("{i}-{}-{sidecar:?}", role.as_str()));
+                let input = g.join("in/x");
+                fs::create_dir_all(input.parent().unwrap()).unwrap();
+                let header = if format.is_alignment() {
+                    bam_header(Some("A"))
+                } else {
+                    vcf_header("A")
+                };
+                fs::write(&input, bytes_of(format, &header, "content\n")).unwrap();
+                let stale = bam_header(Some("B"));
+                let same = format!("{}@PG\tID:samtools\n", bam_header(Some("A")));
+                let r = Request {
+                    cram_header: match sidecar {
+                        Sidecar::None => None,
+                        Sidecar::Same => Some(same.as_str()),
+                        Sidecar::Stale => Some(stale.as_str()),
+                    },
+                    ..req(&g, "A", role, &input, &header, None, None, None)
+                };
+                let want = role_rule(format, role, sidecar, control);
+                let got = bind::plan(&r);
+                let ok = match (&want, &got) {
+                    (Ok(l), Ok(p)) => p.label.as_deref() == Some(*l),
+                    (Err("wrong format"), Err(IdentityError::WrongFormat { given, found, .. })) => {
+                        *given == Format::of_role(role).as_str() && *found == format.as_str()
+                    }
+                    (Err(w), Err(e)) => {
+                        *w != "wrong format" && !matches!(e, IdentityError::WrongFormat { .. })
+                    }
+                    _ => false,
+                };
+                report.caught(
+                    !ok && format == Format::Bam && role == Role::Cram && sidecar == Sidecar::Stale,
+                    "rv50 B: a BAM given as a CRAM is bound under a stale sidecar",
+                );
+                let case = || {
+                    format!(
+                        "{} bytes given as {}, sidecar {sidecar:?}: want {want:?}, got {:?}",
+                        format.as_str(),
+                        role.as_str(),
+                        got.as_ref().map(|p| p.label.clone())
+                    )
+                };
+                report.check("role: plan", ok, case);
+                // Bind refuses what plan refuses, and writes nothing.
+                if want.is_err() {
+                    let e = Evidence::default();
+                    let bound = bind::bind(&r, &e);
+                    let none = Binding::load(&g, "A")
+                        .map(|b| b.inputs.is_empty())
+                        .unwrap_or(true);
+                    report.check("role: bind", bound.is_err() && none, || {
+                        format!(
+                            "{} bytes given as {}: bound {bound:?}",
+                            format.as_str(),
+                            role.as_str()
+                        )
+                    });
+                }
+            }
+        }
+    }
+    report
+}
+
 // --- the evidence fingerprint ---------------------------------------------------
 
-/// An input a fingerprint world lays out: its role, its name, the first
-/// bytes of its file, the names htslib tries for its index in htslib's
-/// order (`tests/htslib_index.rs` holds this order to htslib's), and a name
-/// htslib never tries for it.
+/// An input a fingerprint world lays out: its role (its bytes are of the
+/// format the role claims), its name, the names htslib tries for its index
+/// in htslib's order (`tests/htslib_index.rs` holds this order to htslib's
+/// and somalier's), and a name htslib never tries for it.
 struct Layout {
     role: Role,
     name: &'static str,
-    magic: &'static str,
     tries: [&'static str; 4],
     foreign: &'static str,
 }
@@ -753,14 +957,12 @@ const LAYOUTS: [Layout; 6] = [
     Layout {
         role: Role::Vcf,
         name: "s.vcf.gz",
-        magic: "",
         tries: ["s.vcf.gz.csi", "s.vcf.csi", "s.vcf.gz.tbi", "s.vcf.tbi"],
         foreign: "s.vcf.gz.bai",
     },
     Layout {
         role: Role::Gvcf,
         name: "s.g.vcf.gz",
-        magic: "",
         tries: [
             "s.g.vcf.gz.csi",
             "s.g.vcf.csi",
@@ -772,22 +974,19 @@ const LAYOUTS: [Layout; 6] = [
     Layout {
         role: Role::Bam,
         name: "s.bam",
-        magic: "BAM",
         tries: ["s.bam.csi", "s.csi", "s.bam.bai", "s.bai"],
         foreign: "s.bam.tbi",
     },
     Layout {
         role: Role::Cram,
         name: "s.cram",
-        magic: "CRAM",
         tries: ["s.cram.csi", "s.csi", "s.cram.crai", "s.crai"],
         foreign: "s.cram.bai",
     },
     Layout {
-        // A CRAM given as a BAM: htslib reads the format, not the role.
-        role: Role::Bam,
+        // A CRAM named as a BAM: its index follows the bytes, not the name.
+        role: Role::Cram,
         name: "s.bam",
-        magic: "CRAM",
         tries: ["s.bam.csi", "s.csi", "s.bam.crai", "s.crai"],
         foreign: "s.bam.bai",
     },
@@ -795,7 +994,6 @@ const LAYOUTS: [Layout; 6] = [
         // No extension, in a folder with one.
         role: Role::Vcf,
         name: "d.v2/s",
-        magic: "",
         tries: ["d.v2/s.csi", "d.csi", "d.v2/s.tbi", "d.tbi"],
         foreign: "d.v2/s.bai",
     },
@@ -856,20 +1054,25 @@ struct Files {
     fai: Option<u32>,
     gzi: Option<u32>,
     panel: Option<usize>,
+    /// The sites file names its contigs `chr1` (else `1`).
+    chr: bool,
 }
 
 /// The rule: what `somalier extract` reads for the input. With no sites
 /// file nothing is extracted, so only the content counts. Otherwise the
 /// first index htslib tries that exists, the reference with its `.fai` and
-/// `.gzi` when the run gives one, and the panel.
-fn extraction_reads(f: &Files) -> String {
+/// `.gzi` when the run gives one, and the sites it queries: the panel, by
+/// the contig names its file gives (somalier asks htslib for `chr1:1000`
+/// or `1:1000` as written, and a file answers only one of them).
+fn extraction_reads(f: &Files, control: Control) -> String {
     match f.panel {
         None => format!("content {}", f.content),
         Some(p) => {
             let index = (0..4).find_map(|k| f.index[k].map(|v| (k, v)));
             let reference = f.given_reference.then_some((f.reference, f.fai, f.gzi));
+            let chr = f.chr && control != Control::QueryIsLayout;
             format!(
-                "content {} index {index:?} reference {reference:?} panel {p}",
+                "content {} index {index:?} reference {reference:?} panel {p} chr {chr}",
                 f.content
             )
         }
@@ -891,16 +1094,37 @@ fn with_files<'a>(
 
 #[test]
 fn the_fingerprint_follows_every_file_extraction_opens() {
+    let report = fingerprint_property(FINGERPRINT_WORLDS, Control::None);
+    eprintln!(
+        "fingerprint property: seed {:#x}, {FINGERPRINT_WORLDS} worlds, {} cases",
+        SEED ^ 0xF1,
+        report.cases
+    );
+    report.assert_clean("fingerprint property");
+}
+
+#[test]
+fn control_e_a_query_taken_for_its_layout_fails_the_fingerprint_part() {
+    let report = fingerprint_property(CONTROL_WORLDS * 4, Control::QueryIsLayout);
+    assert!(
+        report.misses.contains_key("fingerprint: one per state"),
+        "the fingerprint part did not see a chr and a no-chr query read alike: {:?}",
+        report.misses.keys()
+    );
+}
+
+/// The fingerprint part over `worlds` worlds, with `control` broken.
+fn fingerprint_property(worlds: usize, control: Control) -> Report {
     let mut rng = Rng(SEED ^ 0xF1);
     let mut report = Report::default();
-    let root = Dir::new("fingerprint");
+    let root = Dir::new(&format!("fingerprint-{control:?}"));
     let ps = panels(&root.0);
     let version = std::cell::Cell::new(0u32);
     let fresh = || {
         version.set(version.get() + 1);
         version.get()
     };
-    for w in 0..FINGERPRINT_WORLDS {
+    for w in 0..worlds {
         let lay = &LAYOUTS[rng.below(LAYOUTS.len())];
         let g = root.0.join(format!("w{w}"));
         let at = g.join("in");
@@ -926,7 +1150,7 @@ fn the_fingerprint_follows_every_file_extraction_opens() {
             }
         };
         let write_input = |v: u32| {
-            fs::write(&input, format!("{}{header}content {v}", lay.magic)).unwrap();
+            write_as(lay.role, &input, &header, &format!("content {v}\n"));
         };
         write_input(0);
         f.reference = put(&reference, true).unwrap();
@@ -938,13 +1162,14 @@ fn the_fingerprint_follows_every_file_extraction_opens() {
         }
         f.foreign = put(&at.join(lay.foreign), rng.coin());
         f.panel = [None, Some(0), Some(1)][rng.below(3)];
+        f.chr = rng.coin();
         let mut seen_state: BTreeMap<String, String> = BTreeMap::new();
         let mut seen_print: BTreeMap<String, String> = BTreeMap::new();
         for step in 0..12 {
             let change = if step == 0 {
                 "start"
             } else {
-                match rng.below(11) {
+                match rng.below(12) {
                     0 => {
                         let k = rng.below(4);
                         f.index[k] = put(&at.join(lay.tries[k]), true);
@@ -987,6 +1212,10 @@ fn the_fingerprint_follows_every_file_extraction_opens() {
                         f.panel = [None, Some(0), Some(1)][rng.below(3)];
                         "the panel"
                     }
+                    10 => {
+                        f.chr = !f.chr;
+                        "the query's contig names"
+                    }
                     _ => {
                         f.content = fresh();
                         write_input(f.content);
@@ -994,7 +1223,7 @@ fn the_fingerprint_follows_every_file_extraction_opens() {
                     }
                 }
             };
-            let state = extraction_reads(&f);
+            let state = extraction_reads(&f, control);
             let given = f.given_reference.then_some(reference.as_path());
             let request = |sites| {
                 with_files(
@@ -1012,8 +1241,9 @@ fn the_fingerprint_follows_every_file_extraction_opens() {
                     sites,
                 )
             };
-            // The run's sites file or its copy without `chr`: the same panel.
-            let sites = f.panel.map(|p| ps.files[p][rng.below(2)].as_path());
+            // The run's sites file or its copy without `chr`: the same
+            // panel, queried by other contig names.
+            let sites = f.panel.map(|p| ps.files[p][usize::from(!f.chr)].as_path());
             let print = match bind::plan(&request(sites)) {
                 Ok(p) => p.evidence,
                 Err(e) => {
@@ -1034,6 +1264,10 @@ fn the_fingerprint_follows_every_file_extraction_opens() {
             report.caught(
                 !ok && change == "the .fai",
                 "rv41: a changed .fai is not evidence",
+            );
+            report.caught(
+                !ok && change == "the query's contig names",
+                "rv50 A: a switch from chr1 to 1 is not evidence",
             );
             report.caught(
                 !ok && change == "an index",
@@ -1061,22 +1295,7 @@ fn the_fingerprint_follows_every_file_extraction_opens() {
         }
         let _ = fs::remove_dir_all(&g);
     }
-    eprintln!(
-        "fingerprint property: seed {:#x}, {FINGERPRINT_WORLDS} worlds, {} cases",
-        SEED ^ 0xF1,
-        report.cases
-    );
-    for (path, (n, first)) in &report.misses {
-        eprintln!("MISS {path}: {n} cases; first: {first}");
-    }
-    for c in &report.caught {
-        eprintln!("CAUGHT {c}");
-    }
-    assert!(
-        report.misses.is_empty(),
-        "{} paths disagree with the rule",
-        report.misses.len()
-    );
+    report
 }
 
 // --- the settlement key ------------------------------------------------------------
@@ -1311,10 +1530,10 @@ fn a_saved_decision_stands_only_on_its_key() {
         let mut held = [Held::default(), Held::default()];
         let mut setup = Vec::new();
         for name in names {
-            let (role, file, ext, magic) = match rng.below(3) {
-                0 => (Role::Bam, format!("{name}.bam"), "bai", ""),
-                1 => (Role::Cram, format!("{name}.cram"), "crai", "CRAM"),
-                _ => (Role::Gvcf, format!("{name}.g.vcf.gz"), "tbi", ""),
+            let (role, file, ext) = match rng.below(3) {
+                0 => (Role::Bam, format!("{name}.bam"), "bai"),
+                1 => (Role::Cram, format!("{name}.cram"), "crai"),
+                _ => (Role::Gvcf, format!("{name}.g.vcf.gz"), "tbi"),
             };
             let ah = if role.is_alignment() {
                 bam_header(Some(name))
@@ -1322,7 +1541,7 @@ fn a_saved_decision_stands_only_on_its_key() {
                 vcf_header(name)
             };
             let anchor = at.join(&file);
-            fs::write(&anchor, format!("{magic}{ah}anchor")).unwrap();
+            write_as(role, &anchor, &ah, "anchor");
             fs::write(at.join(format!("{file}.{ext}")), "i0").unwrap();
             let second = at.join(format!("{name}.vcf.gz"));
             let vh = vcf_header("KIT");
