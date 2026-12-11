@@ -690,10 +690,12 @@ workflow {
     // labelled input: their BAM and VCF are named by the run. Without
     // --somalier_sites nothing is compared: the label rules still apply, a
     // row's second input is bound as not checked, and the log says so.
-    // A row's gVCF is checked first (GVCF_PRECHECK only reads it): a gVCF
-    // it refuses stops the run with its own message, before the row is
-    // bound. VCF_PRECHECK reads every VCF after the binding, as the called
-    // ones only exist then.
+    // A row's gVCF is checked first: a gVCF GVCF_PRECHECK refuses stops the
+    // run with its own message, before the row is bound. The row is then
+    // bound on the files GVCF_PRECHECK emits (the checked gVCF and its
+    // index, the VCF copies it checked), the ones the analysis reads, never
+    // on the samplesheet's paths again. VCF_PRECHECK reads every VCF after
+    // the binding, as the called ones only exist then.
     def identity_root = file("${params.outdir}/.owngenome-identity")
     if (!workflow.preview) {
         identity_private(identity_root, samplesheet_rows.collect { row -> row.sample }, file(params.outdir))
@@ -705,12 +707,11 @@ workflow {
     ch_identity_sites = Channel.value(params.somalier_sites ? file(params.somalier_sites, checkIfExists: true) : [])
     IDENTITY_ROSTER(Channel.value(samplesheet_rows.collect { row -> row.sample }))
     GVCF_PRECHECK(ch_gvcf_given, ch_reference_fai, ch_input_validator)
-    ch_gvcf_rows = ch_rows.filter { meta, row -> row.gvcf }
-        .map { meta, row -> [meta.id, meta, row] }
-        .join(GVCF_PRECHECK.out.gvcf.map { meta, gvcf, idx -> [meta.id] })
-        .flatMap { id, meta, row ->
-            [[meta, 1, 'vcf', file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)],
-             [meta, 2, 'gvcf', file(row.gvcf, checkIfExists: true), file(row.gvcf_index, checkIfExists: true)]]
+    ch_gvcf_rows = GVCF_PRECHECK.out.vcf
+        .map { meta, vcf, vcf_idx -> [meta.id, meta, vcf, vcf_idx] }
+        .join(GVCF_PRECHECK.out.gvcf.map { meta, gvcf, gvcf_idx -> [meta.id, gvcf, gvcf_idx] })
+        .flatMap { id, meta, vcf, vcf_idx, gvcf, gvcf_idx ->
+            [[meta, 1, 'vcf', vcf, vcf_idx], [meta, 2, 'gvcf', gvcf, gvcf_idx]]
         }
     ch_identity_rows = ch_supplied_bam
         .map { meta, bam, bai -> [meta, 0, 'bam', bam, bai] }
@@ -738,14 +739,18 @@ workflow {
         .map { f -> [f.name - ~/\.identity\.tsv$/, f] }
     // The run log names a row whose inputs were not shown to be one person:
     // paired but not compared (no sites file), or accepted under the
-    // override, its own or the cohort's. The status file holds the same
-    // words for the reports.
+    // override, its own or the cohort's. A row of one input is paired when
+    // the cohort kept its label shared with another row: IDENTITY_COHORT
+    // writes a `cohort` row into its status file, so it is warned apart
+    // from a lone source. The status file holds the same words for the
+    // reports.
     ch_identity_status.subscribe { id, status ->
         def kv = status.readLines().collectEntries { l ->
             def p = l.split('\t', 2)
             p.size() == 2 ? [(p[0]): p[1]] : [:]
         }
-        if (kv.identity == 'inconclusive_override' || (kv.identity == 'not_checked' && (kv.inputs ?: '0').toInteger() > 1)) {
+        def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort
+        if (kv.identity == 'inconclusive_override' || (kv.identity == 'not_checked' && paired)) {
             log.warn "Sample '${id}': input identity ${kv.note}"
         }
     }

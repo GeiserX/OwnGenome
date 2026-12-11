@@ -26,7 +26,16 @@
 //!   sketched on another cannot settle anything.
 //! - A decision made without a comparison, under the override, or on
 //!   another panel is made again when the run can compare, has no override,
-//!   or has another panel.
+//!   or has another panel. A label shared with another sample is compared
+//!   with it again unless it was settled (two people, or two chips) on the
+//!   files both still hold.
+//! - Two people need a mismatch at sites both inputs genotyped
+//!   ([`crate::genotype`]): a `--unknown` comparison comes with its joint
+//!   table ([`Evidence::joint`]).
+//! - [`Plan::token`] ties the evidence to what `plan` read: [`bind`] plans
+//!   again and refuses when the token differs, so a file, a sites file or
+//!   an anchor that changed in between is never paired with a sketch or a
+//!   table made from other bytes.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -34,7 +43,7 @@ use std::path::{Path, PathBuf};
 
 use crate::genotype::{self, Kind, Method, Verdict as Gt};
 use crate::label::{self, Role, Verdict};
-use crate::record::{self, Binding, Input, Stamp};
+use crate::record::{self, Binding, Input, Settled, Stamp};
 
 /// What the run compares with and allows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -114,6 +123,8 @@ pub struct Compare {
     pub anchored: bool,
     /// The anchor's sketch, if any, was made on the run's sites panel.
     pub same_panel: bool,
+    /// The content sha256 of the anchor's file, if any.
+    pub anchor_content: Option<String>,
 }
 
 impl Compare {
@@ -139,6 +150,10 @@ pub struct Plan {
     /// The sample has no anchor yet: this input sets it.
     pub first: bool,
     pub compare: Vec<Compare>,
+    /// A sha256 over what the plan read: the input's stamp, the policy, the
+    /// label decision and each comparison's anchor and sketch. [`bind`]
+    /// takes it back in [`Evidence::token`].
+    pub token: String,
 }
 
 impl Plan {
@@ -151,11 +166,16 @@ impl Plan {
 /// What the caller ran for the genotype rule.
 #[derive(Debug, Clone, Default)]
 pub struct Evidence {
+    /// The token of the [`plan`] the evidence was made for.
+    pub token: String,
     /// The input's sketch (`somalier extract`), when one was made.
     pub sketch: Option<PathBuf>,
     /// The `somalier relate` pairs table of the input against each sample's
     /// anchor, by that sample's name.
     pub pairs: BTreeMap<String, String>,
+    /// For a `--unknown` comparison, the same pair related without
+    /// `--unknown`: the sites both inputs genotyped.
+    pub joint: BTreeMap<String, String>,
 }
 
 /// The identity status a report shows for a sample. Each has its own code
@@ -322,7 +342,50 @@ fn anchor_compare(
         method: Method::of(kind, anchor_kind),
         anchored: true,
         same_panel: a.sketch.is_none() || policy.panel.is_none() || a.panel == policy.panel,
+        anchor_content: Some(a.content_sha256.clone()),
     })
+}
+
+/// The sha256 of a sketch file's bytes, or `-` when it cannot be read.
+fn file_digest(p: &Path) -> String {
+    fs::read(p).map_or_else(|_| "-".to_owned(), |b| record::sha256_hex(&b))
+}
+
+/// [`Plan::token`]: a sha256 over every fact the plan's comparisons rest
+/// on.
+fn token(req: &Request, p: &Plan) -> String {
+    let mut t = format!(
+        "og-identity-plan-v1\nsample\t{}\nrole\t{}\nstamp\t{}\t{}\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
+        req.sample,
+        req.role.as_str(),
+        p.stamp.size,
+        p.stamp.header_sha256,
+        p.stamp.content_sha256,
+        p.label,
+        p.verdict,
+        p.kind.as_str(),
+        req.policy.panel,
+        req.policy.allow_unverified,
+        p.already,
+        p.again,
+        p.first,
+    );
+    for c in &p.compare {
+        t.push_str(&format!(
+            "compare\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+            c.with,
+            c.own,
+            c.anchored,
+            c.kind.as_str(),
+            c.method.as_str(),
+            c.same_panel,
+            c.anchor_content,
+            c.sketch
+                .as_deref()
+                .map_or_else(|| "-".to_owned(), file_digest),
+        ));
+    }
+    record::sha256_hex(t.as_bytes())
 }
 
 /// Reads the label, applies the label rules and says what the genotype rule
@@ -362,6 +425,28 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
             }
         }
     }
+    // A holder of a label this sample shares is compared again unless the
+    // label was settled against it on the files both still hold.
+    let verdict = match verdict {
+        Verdict::Shared(holders) => {
+            let mut open = Vec::new();
+            for h in holders {
+                let theirs = Binding::load(req.genome_dir, &h)?;
+                if !label
+                    .as_deref()
+                    .is_some_and(|l| binding.settled_with(l, &theirs))
+                {
+                    open.push(h);
+                }
+            }
+            if open.is_empty() {
+                Verdict::KnownAlias
+            } else {
+                Verdict::Shared(open)
+            }
+        }
+        v => v,
+    };
     let first = binding.anchor.is_none();
     let mut compare = Vec::new();
     if !already {
@@ -386,31 +471,40 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
                             method: Method::of(kind, Kind::Dense),
                             anchored: false,
                             same_panel: true,
+                            anchor_content: None,
                         },
                     ),
                 );
             }
         }
     }
-    Ok((
-        Plan {
-            label,
-            verdict,
-            kind,
-            stamp,
-            already,
-            again,
-            first,
-            compare,
-        },
-        binding,
-    ))
+    let mut plan = Plan {
+        label,
+        verdict,
+        kind,
+        stamp,
+        already,
+        again,
+        first,
+        compare,
+        token: String::new(),
+    };
+    plan.token = token(req, &plan);
+    Ok((plan, binding))
 }
 
 /// Plans again, applies the genotype rule to `ev` and writes the record.
 pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     let (p, mut binding) = plan_record(req)?;
     let input = req.input.display().to_string();
+    // The evidence was made for another plan: the input, the sites file or
+    // an anchor changed since.
+    if ev.token != p.token {
+        return Err(IdentityError::Changed {
+            sample: req.sample.to_owned(),
+            input,
+        });
+    }
     let mut notices = Vec::new();
     if p.already {
         return Ok(Outcome {
@@ -431,7 +525,13 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     let mut overridden = false;
     let mut not_run = Vec::new();
     let mut same_as_anchor = false;
-    let mut shared = false;
+    let mut settled = Vec::new();
+    let settlement = |c: &Compare, how: &str| Settled {
+        with: c.with.clone(),
+        theirs: c.anchor_content.clone().unwrap_or_default(),
+        ours: p.stamp.content_sha256.clone(),
+        how: how.to_owned(),
+    };
     for c in &p.compare {
         let other = (!c.own).then(|| c.with.clone());
         let unverified = |why: Unsure| IdentityError::Unverified {
@@ -447,7 +547,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
                 "NOTICE: sample '{}': input label '{label_text}' is also a label of '{}'; both are chips, which no genotype check can compare, so it is kept as a shared label",
                 req.sample, c.with
             ));
-            shared = true;
+            settled.push(settlement(c, "chips"));
             continue;
         }
         let whom = if c.own {
@@ -468,10 +568,24 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             match (&c.sketch, ev.pairs.get(&c.with)) {
                 // A pairs table is the sketch compared; the sketch itself is
                 // needed only to keep as the anchor.
-                (Some(_), Some(text)) => match genotype::from_pairs(text)? {
-                    v @ Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
-                    v => Ok(v),
-                },
+                (Some(_), Some(text)) => {
+                    // A --unknown table counts imputed sites: two people
+                    // need a mismatch at the sites both inputs genotyped.
+                    let joint = match (c.method, ev.joint.get(&c.with)) {
+                        (Method::Unknown, None) => {
+                            return Err(IdentityError::Io(format!(
+                                "sample '{}': no somalier comparison of {input} with sample '{}' without --unknown was given (og identity bind needs --joint {}=PAIRS.tsv beside --pairs)",
+                                req.sample, c.with, c.with
+                            )));
+                        }
+                        (Method::Unknown, Some(j)) => Some(j.as_str()),
+                        _ => None,
+                    };
+                    match genotype::from_pairs(text, joint)? {
+                        v @ Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
+                        v => Ok(v),
+                    }
+                }
                 _ if !c.anchored => Err(Unsure::NoAnchor),
                 (None, _) => {
                     not_run.push((whom, NotRun::AnchorUnsketched));
@@ -511,7 +625,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
                     c.with,
                     crate::thousands(sites)
                 ));
-                shared = true;
+                settled.push(settlement(c, "different"));
             }
             (_, Ok(Gt::Inconclusive { .. })) => unreachable!("mapped to Unsure above"),
             (_, Err(why)) => {
@@ -571,9 +685,14 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
                     "NOTICE: sample '{}': binding input label '{l}' as an alias of '{}'",
                     req.sample, req.sample
                 ));
-                binding.add_alias(l, req.role.as_str(), false, req.run);
+                binding.add_alias(l, req.role.as_str(), req.run);
             }
-            Verdict::Shared(_) => binding.add_alias(l, req.role.as_str(), shared, req.run),
+            Verdict::Shared(_) => {
+                binding.add_alias(l, req.role.as_str(), req.run);
+                for s in settled {
+                    binding.settle(l, s);
+                }
+            }
             _ => {}
         }
     }

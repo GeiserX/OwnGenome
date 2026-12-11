@@ -47,16 +47,18 @@ pub const MIN_IDENTITY_SITES: i128 = 1000;
 /// thousands at somalier's sites: this is a floor, not a fit.
 pub const MIN_IDENTITY_HETS: i128 = 500;
 
-/// The share of the sparser side's hets the other side may also hold for a
-/// pair to be called two people. `relate --unknown` reads a site one side
-/// did not cover as hom-ref, so two files of one person that cover
-/// different sites lose relatedness: 500 shared hets plus 500 more on one
-/// side give about 0.67 with no opposite call. Hets are never imputed, so
-/// one person shares nearly all of the sparser side's hets, while two
-/// people share about half (unrelated or first-degree) or less than two
-/// thirds (siblings). A pair below [`SAME_PERSON`] that shares more cannot
-/// tell.
-pub const MAX_SHARED_HETS_DIFFERENT: f64 = 0.8;
+/// The share of the sites both inputs genotyped (`relate` without
+/// `--unknown`) whose genotypes must differ for a pair to be called two
+/// people, over at least [`MIN_IDENTITY_SITES`] such sites. A low score is
+/// not enough: `relate --unknown` reads a site one side did not call as
+/// hom-ref, so one person's files with reciprocal dropout (1,000 hets each,
+/// 700 shared) score low while every site both called agrees. One person
+/// differs at about 1.5% of the jointly genotyped sites (miscalls), a
+/// first-degree relative at about 40% to 53% and an unrelated person at 44%
+/// to 71% (tests/data, and two variants-only VCFs at allele frequency one
+/// half). The same person also needs the joint sites to agree: a pair whose
+/// score says one person while they differ here cannot tell.
+pub const MIN_JOINT_DISCORDANCE: f64 = 0.1;
 
 /// Why an input or an output was refused. `Display` is the message the user
 /// reads: what was found, by label and count only, and what to do.
@@ -120,6 +122,9 @@ pub enum IdentityError {
         file: String,
         label: String,
     },
+    /// The input, the run's sites file or an anchor changed between `plan`
+    /// and `bind`: the evidence may describe other bytes.
+    Changed { sample: String, input: String },
     /// The record or a table could not be read or written.
     Io(String),
 }
@@ -230,11 +235,21 @@ impl fmt::Display for IdentityError {
                         f,
                         "sample '{sample}': {input} cannot be compared with {whom} by genotypes: an exome or chip VCF leaves out the sites it did not cover, so somalier cannot tell one person from two. Give a BAM, a gVCF or a whole-genome VCF."
                     )?,
-                    Unsure::Coverage { shared, hets } => write!(
+                    Unsure::Joint { sites, .. } if i128::from(*sites) < MIN_IDENTITY_SITES => {
+                        write!(
+                            f,
+                            "sample '{sample}': {input} and {whom} were both genotyped at only {} sites ({} needed), so a low score may come from sites one of them did not call. Give files that cover the same genome (a whole-genome BAM, gVCF or VCF).",
+                            thousands((*sites).into()),
+                            thousands(MIN_IDENTITY_SITES)
+                        )?
+                    }
+                    Unsure::Joint { sites, differ } => write!(
                         f,
-                        "sample '{sample}': {input} and {whom} cover different sites: they share {} of the sparser one's {} heterozygous sites, as one person's files do, yet somalier reads the sites only one covers as differences. They cannot be told apart from one person with this coverage. Give files that cover the same genome (a whole-genome BAM, gVCF or VCF).",
-                        thousands((*shared).into()),
-                        thousands((*hets).into())
+                        "sample '{sample}': the score and the sites both inputs genotyped disagree on whether {input} is the same person as {whom}: they differ at {} of {} such sites ({:.1}%; one person differs at under {:.0}%). Give files that cover the same genome (a whole-genome BAM, gVCF or VCF).",
+                        thousands((*differ).into()),
+                        thousands((*sites).into()),
+                        100.0 * *differ as f64 / *sites as f64,
+                        100.0 * MIN_JOINT_DISCORDANCE
                     )?,
                     Unsure::Panel => write!(
                         f,
@@ -250,6 +265,10 @@ impl fmt::Display for IdentityError {
             } => write!(
                 f,
                 "sample '{sample}': {file} names sample '{label}', which is not one of this sample's labels. The file is not used."
+            ),
+            IdentityError::Changed { sample, input } => write!(
+                f,
+                "sample '{sample}': {input}, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound. Run the step again."
             ),
             IdentityError::Io(msg) => f.write_str(msg),
         }
@@ -270,10 +289,11 @@ pub enum Unsure {
     /// The other sample has no genotype record: its folder predates the
     /// check.
     NoAnchor,
-    /// Relatedness below [`SAME_PERSON`], yet the sides share more than
-    /// [`MAX_SHARED_HETS_DIFFERENT`] of the sparser side's hets: the files
-    /// cover different sites. `shared` of `hets` (the sparser side's).
-    Coverage { shared: i64, hets: i64 },
+    /// The sites both inputs genotyped do not back the score: fewer than
+    /// [`MIN_IDENTITY_SITES`], or a score below [`SAME_PERSON`] while under
+    /// [`MIN_JOINT_DISCORDANCE`] of them differ (one person's files with
+    /// dropout), or one above it while more differ. `differ` of `sites`.
+    Joint { sites: i64, differ: i64 },
     /// The anchor was sketched on another somalier sites panel: somalier
     /// compares sketches site by site in panel order.
     Panel,
@@ -287,10 +307,10 @@ impl Unsure {
             Unsure::Hets(n) => format!("{} heterozygous sites on one side", thousands(n)),
             Unsure::Sparse => "an exome or chip VCF".to_owned(),
             Unsure::NoAnchor => "no genotype check".to_owned(),
-            Unsure::Coverage { shared, hets } => format!(
-                "the files cover different sites: {} of {} hets shared",
-                thousands(shared.into()),
-                thousands(hets.into())
+            Unsure::Joint { sites, differ } => format!(
+                "{} of {} sites both inputs genotyped differ",
+                thousands(differ.into()),
+                thousands(sites.into())
             ),
             Unsure::Panel => "sketches made on different somalier sites files".to_owned(),
         }

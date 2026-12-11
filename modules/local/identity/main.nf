@@ -144,14 +144,16 @@ process IDENTITY_COHORT {
 
     // Only once the cohort accepts the rows: a refused run publishes no
     // record, so a retry is checked again rather than reusing its anchors.
-    // Each sample's final status, under its own qc folder.
-    publishDir "${params.outdir}", mode: params.publish_dir_mode,
+    // Each sample's final status, under its own qc folder. Both copies
+    // overwrite what an earlier attempt published: a resumed run must show
+    // this run's status and record, never an older one.
+    publishDir "${params.outdir}", mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f ->
             def n = f.tokenize('/')[-1]
             n.endsWith('.identity.tsv') ? "${n - ~/\.identity\.tsv$/}/qc/${n}" : null
         }
     // Each record, copied: a link into the work folder would leave it there.
-    publishDir "${params.outdir}/.owngenome-identity", mode: 'copy',
+    publishDir "${params.outdir}/.owngenome-identity", mode: 'copy', overwrite: true,
         saveAs: { f ->
             // keep/<id>, the one output that is a record folder.
             def n = f.tokenize('/')[-1]

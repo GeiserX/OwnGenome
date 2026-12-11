@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn a_file_may_name_the_sample_or_its_aliases_only() {
         let mut b = Binding::new("S1");
-        b.add_alias("KIT1", "vcf", false, "r1");
+        b.add_alias("KIT1", "vcf", "r1");
         assert!(check_label(&b, "f", "S1", Form::Plain).is_ok());
         assert!(check_label(&b, "f", "KIT1", Form::Plain).is_ok());
         assert!(check_label(&b, "f", "S1_cpsr", Form::Cpsr).is_ok());

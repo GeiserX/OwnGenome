@@ -6,7 +6,8 @@
 # header line: extract writes it into the sketch. relate refuses a call
 # without --sites and writes a pairs table in somalier 0.3.7's layout
 # (relatedness 0.98 over 6,412 sites for one person, 0.05 for two, and 412
-# sites when either is THIN), and logs each call's flags to RELATE_LOG. As
+# sites when either is THIN; equal genotypes at 6,318 of the sites for one
+# person and 2,000 for two), and logs each call's flags to RELATE_LOG. As
 # somalier does, extract finds no site of a VCF whose contigs are named
 # otherwise than the sites' (1 against chr1): its sketch has no het.
 #
@@ -15,7 +16,8 @@
 #   - a BAM whose read groups name two samples is refused (the
 #     deepvariant/main.nf:73 case: DeepVariant would call them as one);
 #   - a VCF whose one sample is another row's declared name is refused;
-#   - relate runs with --unknown when a whole-genome VCF is in the pair and
+#   - relate runs with --unknown when a whole-genome VCF is in the pair, and
+#     again without it for the sites both inputs genotyped, and only
 #     without it for BAM against gVCF; an exome VCF (IDENTITY_ASSAY=exome)
 #     is not compared, so it is refused unless overridden;
 #   - two people with one vendor label are both accepted, and the same
@@ -26,6 +28,8 @@
 #     nothing is compared: a single input and a pairing are not_checked,
 #     the pairing with a WARNING, another person's file too (nothing ran),
 #     and a roster collision is still refused;
+#   - a same-label file put in the input's place after somalier read it is
+#     refused (bind's token), and nothing is bound;
 #   - each status file holds a note, the status in words, whose head never
 #     reads as another status's;
 #   - the record folder is the owner's only, and no output line names a
@@ -37,7 +41,12 @@
 #   - IDENTITY_BIND's and IDENTITY_COHORT's script: blocks, rendered as
 #     Nextflow would, run the same and write the status, the record and the
 #     cohort's verdict;
-#   - only IDENTITY_COHORT publishes, so a refused run publishes nothing.
+#   - only IDENTITY_COHORT publishes, so a refused run publishes nothing, and
+#     it overwrites what an earlier attempt published;
+#   - a gVCF row is bound on the files GVCF_PRECHECK emits;
+#   - a cohort retry on a reordered panel relates nothing; two one-input rows
+#     whose shared label was not checked both carry a cohort row, which the
+#     run log warns on.
 #
 # Needs og built for this machine (scripts/setup.sh --og, or OG=path/to/og).
 # Without og the test is skipped with a note; with OG_REQUIRED set, the skip
@@ -90,7 +99,9 @@ case "$1" in
       echo NOSITES > "${dir}/${sm}.somalier"
     else
       person "$input" > "${dir}/${sm}.somalier"
-    fi ;;
+    fi
+    # Another file put in the input's place once it was read.
+    [ -z "${SWAP_AFTER_EXTRACT:-}" ] || cp "$SWAP_AFTER_EXTRACT" "$input" ;;
   relate)
     shift; flags=""
     if [ "$1" = --unknown ]; then flags=unknown; shift; fi
@@ -100,12 +111,12 @@ case "$1" in
     echo "relate ${flags:-plain}" >> "${RELATE_LOG:?}"
     set -- relate "$@"
     [ "$2" = -o ] || { echo "fake somalier: unexpected relate call: $*" >&2; exit 2; }
-    a=$(cat "$4") b=$(cat "$5") rel=0.05 n=6412 hets=2000 shared=1000
-    [ "$a" != "$b" ] || { rel=0.98; shared=1990; }
-    case "$a $b" in *THIN*) n=412 ;; esac
+    a=$(cat "$4") b=$(cat "$5") rel=0.05 n=6412 hets=2000 shared=1000 ibs2=2000
+    [ "$a" != "$b" ] || { rel=0.98; shared=1990; ibs2=6318; }
+    case "$a $b" in *THIN*) n=412 ibs2=405 ;; esac
     case "$a $b" in *NOSITES*) hets=0 shared=0 n=17766 ;; esac
     printf '#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n' > "${3}pairs.tsv"
-    printf 'new\tanchor\t%s\t0\t5000\t0.9\t%s\t2000\t4000\t%s\t900\t900\t890\t%s\t0\t200\t-1\n' "$rel" "$hets" "$shared" "$n" >> "${3}pairs.tsv" ;;
+    printf 'new\tanchor\t%s\t0\t%s\t0.9\t%s\t2000\t4000\t%s\t900\t900\t890\t%s\t0\t200\t-1\n' "$rel" "$ibs2" "$hets" "$shared" "$n" >> "${3}pairs.tsv" ;;
   *) echo "fake somalier: unexpected call: $*" >&2; exit 2 ;;
 esac
 FAKE
@@ -113,7 +124,9 @@ chmod +x "${WORK}/bin/somalier"
 export PATH="${WORK}/bin:${PATH}"
 export RELATE_LOG="${WORK}/relate.log"
 : > "$RELATE_LOG"
-printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\n' > "${WORK}/sites.vcf.gz"
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\nchr1\t2\t.\tC\tT\t.\t.\t.\n' > "${WORK}/sites.vcf.gz"
+# The same sites in another order: another panel.
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t2\t.\tC\tT\t.\t.\t.\nchr1\t1\t.\tA\tG\t.\t.\t.\n' > "${WORK}/sites-reordered.vcf.gz"
 : > "${WORK}/ref.fa"
 
 # vcf FILE LABEL PERSON: a one-sample VCF named LABEL, of PERSON.
@@ -188,8 +201,8 @@ else
 fi
 
 # --- the metric per pair type ---------------------------------------------------
-if [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate unknown' ]; then
-  pass "a VCF is related to the BAM's anchor with --unknown"
+if [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain\nrelate unknown\nrelate plain' ]; then
+  pass "a VCF is related to the BAM's anchor with --unknown, and without it for the sites both genotyped"
 else
   fail "relate flags for BAM then VCF: $(cat "$RELATE_LOG")"
 fi
@@ -333,7 +346,7 @@ bind_alone() {
   mkdir -p "$d"
   vcf "${d}/in.vcf" "$3" "$4"
   set +e
-  OUT=$(cd "$d" && IDENTITY_SITES="${WORK}/sites.vcf.gz" IDENTITY_REF="${WORK}/ref.fa" \
+  OUT=$(cd "$d" && IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} IDENTITY_REF="${WORK}/ref.fa" \
     bash -c '. "$1"; shift; identity_row "$@"' _ "${REPO}/scripts/lib/identity.sh" \
     "$2" "${d}/genome" "${d}/work" "${WORK}/cohort-roster.txt" "${PRIOR:-${d}/no-prior}" "${d}/status.tsv" \
     "vcf=${d}/in.vcf" 2>&1)
@@ -351,18 +364,18 @@ if [ "$RC" -eq 0 ] && grep -q "binding input label 'kit1' as an alias of 'CB'" <
 else
   fail "row with the run's other records in the prior folder: rc=${RC}: ${OUT}"
 fi
-# cohort NAME: identity_cohort over the records of rows a and NAME; sets OUT, RC.
-# With STATUS set, CA's and CB's status files go to that folder first and
-# identity_cohort gets it.
+# cohort NAME: identity_cohort over the records of rows CA_ROW (a by
+# default) and NAME; sets OUT, RC. With STATUS set, CA's and CB's status files
+# go to that folder first and identity_cohort gets it.
 cohort() {
-  local c="${WORK}/cohort-$1"
+  local c="${WORK}/cohort-$1" ca=${CA_ROW:-a}
   rm -rf "$c"
   mkdir -p "${c}/genome/.owngenome-identity"
-  cp -R "${WORK}/alone-a/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" \
+  cp -R "${WORK}/alone-${ca}/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" \
     "${c}/genome/.owngenome-identity/"
   if [ -n "${STATUS:-}" ]; then
     rm -rf "$STATUS"; mkdir -p "$STATUS"
-    cp "${WORK}/alone-a/status.tsv" "${STATUS}/CA.identity.tsv"
+    cp "${WORK}/alone-${ca}/status.tsv" "${STATUS}/CA.identity.tsv"
     cp "${WORK}/alone-$1/status.tsv" "${STATUS}/CB.identity.tsv"
   fi
   : > "$RELATE_LOG"
@@ -373,9 +386,9 @@ cohort() {
   set -e
 }
 cohort b; note
-if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" && [ "$(cat "$RELATE_LOG")" = 'relate unknown' ] &&
+if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" && [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain' ] &&
    grep -q "samples 'CA' and 'CB' share the label 'kit1'; the genotypes show two people" <<<"$OUT"; then
-  pass "the cohort keeps a placeholder two people's rows share, relating their VCFs with --unknown"
+  pass "the cohort keeps a placeholder two people's rows share, relating their VCFs with --unknown and without it"
 else
   fail "cohort, two people: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
 fi
@@ -416,6 +429,76 @@ if [ "$RC" -eq 0 ] && [ "$marked" -eq 2 ] && grep -qx $'status\tCA\tinconclusive
   pass "a shared label kept under the override marks both samples' status files"
 else
   fail "cohort override: rc=${RC}, marked ${marked}: ${OUT} $(cat "${WORK}/cohort-status/"*.tsv 2>&1)"
+fi
+# A second run gives the same rows' files, already bound, with the sites
+# panel reordered: both anchors were sketched on the first order, and relate
+# would orient their sites by the new one. Nothing is related; the pair
+# cannot be settled. The same panel again settles it.
+SITES="${WORK}/sites-reordered.vcf.gz" cohort b; note
+if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] && grep -q "another somalier sites file" <<<"$OUT"; then
+  pass "a cohort retry on a reordered panel does not relate the anchors sketched on the first order"
+else
+  fail "cohort, reordered panel: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+cohort b; note
+if [ "$RC" -eq 0 ] && grep -q "the genotypes show two people" <<<"$OUT"; then
+  pass "the same panel again settles the pair"
+else
+  fail "cohort, same panel again: rc=${RC}: ${OUT}"
+fi
+# Two rows of one input each, sharing a placeholder, in a run without the
+# sites file: each row alone is not checked, as a lone source bound without
+# sites is; the cohort keeps their label unchecked, and both status files
+# say so in a cohort row, which the run log warns on (main.nf).
+SITES="" bind_alone na CA kit1 PCA
+SITES="" bind_alone nb CB kit1 PCB
+SITES="" CA_ROW=na STATUS="${WORK}/cohort-status-ns" cohort nb; note
+lone=0
+for s in CA CB; do
+  f="${WORK}/cohort-status-ns/${s}.identity.tsv"
+  grep -qx $'identity\tnot_checked' "$f" && grep -qx $'inputs\t1' "$f" && grep -qx $'cohort\tnot_checked' "$f" &&
+    lone=$((lone + 1))
+done
+if [ "$RC" -eq 0 ] && [ "$lone" -eq 2 ] && grep -qx $'status\tCA\tnot_checked' <<<"$OUT" &&
+   grep -qx $'status\tCB\tnot_checked' <<<"$OUT"; then
+  pass "two one-input rows whose shared label was not checked both carry the cohort row"
+else
+  fail "one-input rows without sites: rc=${RC}, ${lone} marked: ${OUT} $(cat "${WORK}/cohort-status-ns/"*.tsv 2>&1)"
+fi
+# The run log's rule: a not_checked row is warned when it has more than one
+# input or a cohort row; a lone source is not.
+warned=$(awk '/ch_identity_status.subscribe/ { s = 1 } s && /log.warn/ { exit } s' "${REPO}/main.nf")
+if grep -q "def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort" <<<"$warned" &&
+   grep -q "kv.identity == 'not_checked' && paired" <<<"$warned"; then
+  pass "the run log warns for a not_checked row paired by the cohort"
+else
+  fail "main.nf's warning rule: ${warned}"
+fi
+
+# --- evidence tied to the bytes plan read ----------------------------------------
+# A same-label file put in the input's place after somalier read it: the pairs
+# table says one person, the file bind would stamp is another person's.
+vcf "${WORK}/sw.vcf" SW P5
+row SW "SW" -- "vcf=${WORK}/sw.vcf"; note
+vcf "${WORK}/sw2.vcf" SW P5
+printf '##x=1\n' >> "${WORK}/sw2.vcf"
+vcf "${WORK}/sw-other.vcf" SW P6
+printf '##x=1\n' >> "${WORK}/sw-other.vcf"
+SWAP_AFTER_EXTRACT="${WORK}/sw-other.vcf" row SW "SW" -- "vcf=${WORK}/sw2.vcf"; note
+if [ "$RC" -ne 0 ] && grep -q "ERROR: sample 'SW': .*sw2.vcf, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound" <<<"$OUT" &&
+   ! grep -q 'sw2.vcf' "${G}/.owngenome-identity/SW/binding.json"; then
+  pass "a same-label file replaced between somalier and the binding is refused, and nothing is bound"
+else
+  fail "a file replaced after extract: rc=${RC}: ${OUT}"
+fi
+# The same file left alone is bound.
+vcf "${WORK}/sw2.vcf" SW P5
+printf '##x=1\n' >> "${WORK}/sw2.vcf"
+row SW "SW" -- "vcf=${WORK}/sw2.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ]; then
+  pass "the same file, left alone, is bound"
+else
+  fail "the same file left alone: rc=${RC}: ${OUT}"
 fi
 
 # --- IDENTITY_BIND's script: block --------------------------------------------------
@@ -483,7 +566,7 @@ cohort_block() {
   ln -s ../bound-src/CA.identity.tsv "${T3}/bound/CA.identity.tsv"
   ln -s ../bound-src/CB.identity.tsv "${T3}/bound/CB.identity.tsv"
   cp "${REPO}/scripts/lib/identity.sh" "${T3}/identity.sh"
-  : > "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
+  cp "${WORK}/sites.vcf.gz" "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
   sed -e "s|OG_IDENTITY_UNVERIFIED=''|OG_IDENTITY_UNVERIFIED='$2'|" "${WORK}/cohort.sh" > "${T3}/cohort.sh"
   set +e
   OUT=$(cd "$T3" && bash -euo pipefail ./cohort.sh 2>&1)
@@ -520,6 +603,26 @@ if [ "$publishers" = "IDENTITY_COHORT " ]; then
   pass "only IDENTITY_COHORT publishes, so a refused run publishes no record or status"
 else
   fail "the identity processes that publish are: ${publishers:-none}; only IDENTITY_COHORT may"
+fi
+# A resumed run republishes: each publishDir overwrites, or an earlier
+# attempt's status or record would stay in the output folder.
+dirs=$(grep -c '^ *publishDir ' "${REPO}/modules/local/identity/main.nf")
+overwrite=$(grep -c '^ *publishDir .*overwrite: true' "${REPO}/modules/local/identity/main.nf")
+if [ "$dirs" -ge 2 ] && [ "$overwrite" -eq "$dirs" ]; then
+  pass "every identity publishDir overwrites what an earlier attempt published"
+else
+  fail "${overwrite} of ${dirs} identity publishDir lines set overwrite: true"
+fi
+# --- a gVCF row is bound on GVCF_PRECHECK's checked files ------------------------
+# The analysis reads GVCF_PRECHECK's emitted gVCF and the VCF copies it
+# checked; the binding must read the same files, never the samplesheet's
+# paths again (main.nf). The stub run in nextflow.yml checks the staged links.
+rows=$(awk '/ch_gvcf_rows = / { s = 1 } s { print } s && /^        }$/ { exit }' "${REPO}/main.nf")
+if grep -q 'GVCF_PRECHECK.out.vcf' <<<"$rows" && grep -q 'GVCF_PRECHECK.out.gvcf' <<<"$rows" &&
+   ! grep -qE 'row\.(g?vcf|g?vcf_index)' <<<"$rows"; then
+  pass "a gVCF row is bound on the files GVCF_PRECHECK emits"
+else
+  fail "ch_gvcf_rows in main.nf: ${rows}"
 fi
 
 # --- what the lines may print -----------------------------------------------------

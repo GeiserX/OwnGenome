@@ -75,9 +75,9 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
         gz_vcf(&vcf, "sample1");
         let sketch = g.join(format!("{s}.somalier"));
         fs::write(&sketch, s).unwrap();
-        let (code, out, err) = og(&[
+        let mut args = vec![
             "identity",
-            "bind",
+            "plan",
             "--genome-dir",
             own.to_str().unwrap(),
             "--sample",
@@ -86,11 +86,15 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
             "vcf",
             "--input",
             vcf.to_str().unwrap(),
-            "--sketch",
-            sketch.to_str().unwrap(),
             "--sites",
             sites.to_str().unwrap(),
-        ]);
+        ];
+        let (code, plan, err) = og(&args);
+        assert_eq!(code, 0, "{err}");
+        let token = token_of(&plan);
+        args[1] = "bind";
+        args.extend(["--sketch", sketch.to_str().unwrap(), "--token", &token]);
+        let (code, out, err) = og(&args);
         assert_eq!(code, 0, "{err}");
         // The row's own status, as identity_row writes it: here verified,
         // so the cohort's caveat must win over a verified row.
@@ -113,21 +117,50 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
     let pairs = g.join("ab.tsv");
     fs::write(&pairs, format!("{PAIRS}{table}")).unwrap();
     let p = format!("A:B={}", pairs.display());
+    // The run's policy: its sites file, unless the flags say it has none.
+    let policy = if flags.contains(&"--no-sites") {
+        vec![]
+    } else {
+        vec!["--sites", sites.to_str().unwrap()]
+    };
     let mut args = vec![
         "identity",
         "cohort",
-        "decide",
+        "plan",
         "--genome-dir",
         gd.to_str().unwrap(),
         "--roster",
         roster.to_str().unwrap(),
+    ];
+    args.extend_from_slice(&policy);
+    if flags.contains(&"--no-sites") {
+        args.push("--no-sites");
+    }
+    let (code, plan, err) = og(&args);
+    assert_eq!(code, 0, "{err}");
+    let token = token_of(&plan);
+    args[2] = "decide";
+    // Two VCFs: an unknown pair, whose table stands for the joint one too.
+    args.extend([
         "--pairs",
         &p,
+        "--joint",
+        &p,
+        "--token",
+        &token,
         "--status-dir",
         status.to_str().unwrap(),
-    ];
-    args.extend_from_slice(flags);
+    ]);
+    args.extend(flags.iter().filter(|f| **f != "--no-sites"));
     og(&args)
+}
+
+/// The `token` line of a plan's output.
+fn token_of(out: &str) -> String {
+    out.lines()
+        .find_map(|l| l.strip_prefix("token\t"))
+        .unwrap_or_else(|| panic!("no token: {out}"))
+        .to_owned()
 }
 
 /// What each surface says of sample A, whose status file is `status`.

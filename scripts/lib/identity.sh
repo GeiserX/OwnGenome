@@ -12,7 +12,10 @@
 #     outside every sample folder) and somalier relate compares it with each
 #     anchor og names, by the method og names for the pair: plain, unknown
 #     (relate --unknown, for a whole-genome VCF that leaves out hom-ref
-#     sites) or none (an exome or chip VCF: nothing to run). og identity bind
+#     sites) or none (an exome or chip VCF: nothing to run); an unknown pair
+#     is related a second time without --unknown, for the sites both inputs
+#     genotyped, as two people need a mismatch there. og identity bind gets
+#     the token plan printed, refuses if anything plan read has changed since,
 #     then decides and writes the private record under
 #     GENOME_DIR/.owngenome-identity. plan and bind get the run's policy:
 #     --sites IDENTITY_SITES (og keeps its panel digest with each sketch)
@@ -39,19 +42,25 @@
 #     other, and identity_cohort settles them.
 #   identity_cohort GENOME_DIR WORK ROSTER [STATUS_DIR]
 #     Once every row of a Nextflow run is bound: og identity cohort plan
-#     names each pair of ROSTER's samples whose records share a label,
-#     somalier relate compares their anchors' sketches (one call per pair,
-#     with --sites, --unknown when og says so), and og identity cohort
-#     decide keeps a label two people share and refuses one person under
-#     two rows. Without IDENTITY_SITES nothing is compared: decide gets
+#     names each pair of ROSTER's samples whose records share a label (with
+#     the run's --sites IDENTITY_SITES, or --no-sites: a pair whose anchors
+#     were sketched on another panel is not related), somalier relate
+#     compares their anchors' sketches (one call per pair, with --sites,
+#     --unknown when og says so, and then again without it for the sites
+#     both genotyped), and og identity cohort decide, given the plan's
+#     token, keeps a label two people share and refuses one person under
+#     two rows; it refuses too if a record or the sites file changed since
+#     the plan. Without IDENTITY_SITES nothing is compared: decide gets
 #     --no-sites and keeps each shared label as not checked, with a
 #     WARNING. A pair kept under OG_IDENTITY_UNVERIFIED=accept, or kept
 #     with no comparison, marks both samples' status files in STATUS_DIR
 #     (<sample>.identity.tsv, as identity_row writes them)
 #     inconclusive_override or not_checked, unless a file shows the
-#     stronger caveat already, and prints a "status<TAB>SAMPLE<TAB>CODE"
-#     line for each. Prints "pairs<TAB>N"; a refusal is og's ERROR line and
-#     return 1.
+#     stronger caveat already, adds a "cohort" row naming the caveat (so a
+#     sample of one input whose pairing was not checked is told apart from
+#     a lone source), and prints a "status<TAB>SAMPLE<TAB>CODE" line for
+#     each. Prints "pairs<TAB>N"; a refusal is og's ERROR line and return
+#     1.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
 # runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
@@ -94,6 +103,7 @@ identity_check() {
   if [ -n "${IDENTITY_SITES:-}" ]; then common+=(--sites "$IDENTITY_SITES"); else common+=(--no-sites); fi
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then common+=(--allow-unverified); fi
   plan=$(identity_og identity plan "${common[@]}") || return 1
+  extra+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
   if printf '%s\n' "$plan" | grep -qx 'action	sketch' && [ -n "${IDENTITY_SITES:-}" ]; then
     # A name of its own inside the sketch, so relate never sees two samples
     # of one name; the anchor keeps it. somalier takes SOMALIER_SAMPLE_NAME
@@ -135,6 +145,16 @@ identity_check() {
         return 1
       fi
       extra+=(--pairs "${with}=${work}/pairs-${n}.pairs.tsv")
+      # --unknown counts imputed sites: the same pair without it gives the
+      # sites both inputs genotyped, where two people must differ.
+      if [ "$method" = unknown ]; then
+        if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/joint-${n}." \
+            "$sketch" "$path" >> "$log" 2>&1; then
+          echo "ERROR: sample '${sample}': somalier relate failed; the ${role} input could not be compared with sample '${with}'" >&2
+          return 1
+        fi
+        extra+=(--joint "${with}=${work}/joint-${n}.pairs.tsv")
+      fi
     done <<<"$plan"
   fi
   identity_og identity bind "${common[@]}" ${extra[@]+"${extra[@]}"}
@@ -176,13 +196,15 @@ identity_row() {
 
 identity_cohort() {
   local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 log plan
-  local -a pairs unknown
+  local -a pairs unknown policy
   pairs=()
   log="${work}/cohort.log"
   mkdir -p "$work"
   chmod 700 "$work"
   : > "$log"
-  plan=$(identity_og identity cohort plan --genome-dir "$genome" --roster "$roster") || return 1
+  if [ -n "${IDENTITY_SITES:-}" ]; then policy=(--sites "$IDENTITY_SITES"); else policy=(--no-sites); fi
+  plan=$(identity_og identity cohort plan --genome-dir "$genome" --roster "$roster" "${policy[@]}") || return 1
+  pairs+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
   while IFS=$'\t' read -r key a b ska skb method; do
     [ "$key" = pair ] && [ "$ska" != - ] && [ "$skb" != - ] && [ "$method" != none ] &&
       [ -n "${IDENTITY_SITES:-}" ] || continue
@@ -196,9 +218,18 @@ identity_cohort() {
       return 1
     fi
     pairs+=(--pairs "${a}:${b}=${work}/cohort-${n}.pairs.tsv")
+    # --unknown counts imputed sites: two people must differ at the sites
+    # both anchors genotyped, so the pair is related again without it.
+    if [ "$method" = unknown ]; then
+      if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/cohort-joint-${n}." \
+          "$ska" "$skb" >> "$log" 2>&1; then
+        echo "ERROR: samples '${a}' and '${b}': somalier relate failed; their inputs could not be compared" >&2
+        return 1
+      fi
+      pairs+=(--joint "${a}:${b}=${work}/cohort-joint-${n}.pairs.tsv")
+    fi
   done <<<"$plan"
-  [ -n "${IDENTITY_SITES:-}" ] || pairs+=(--no-sites)
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then pairs+=(--allow-unverified); fi
   [ -z "$status" ] || pairs+=(--status-dir "$status")
-  identity_og identity cohort decide --genome-dir "$genome" --roster "$roster" ${pairs[@]+"${pairs[@]}"}
+  identity_og identity cohort decide --genome-dir "$genome" --roster "$roster" "${policy[@]}" ${pairs[@]+"${pairs[@]}"}
 }
