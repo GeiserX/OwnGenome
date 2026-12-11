@@ -268,6 +268,11 @@ pub struct Spec {
     pub axis: IndexMap<String, Value>,
     pub marks: Vec<Mark>,
     pub not_drawn: Vec<NotDrawn>,
+    /// What limits the marks drawn, shown under the chart and kept in its
+    /// JSON when there is any: the genome chart says when AnnotSV gave no
+    /// class to some or all SVs, so no SV mark is no class 4-5 SV only when
+    /// it says nothing.
+    pub limits: Vec<String>,
     /// The text a `text` chart shows.
     pub text: Option<String>,
     /// The chart drawn ([`draw`]).
@@ -296,6 +301,12 @@ impl Spec {
             Value::Object(o)
         });
         m.insert("not_drawn".into(), Value::Array(nd.collect()));
+        if !self.limits.is_empty() {
+            m.insert(
+                "limits".into(),
+                Value::Array(self.limits.iter().cloned().map(Value::Str).collect()),
+            );
+        }
         if let Some(t) = &self.text {
             m.insert("text".into(), Value::Str(t.clone()));
         }

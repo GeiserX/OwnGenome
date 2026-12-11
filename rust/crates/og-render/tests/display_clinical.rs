@@ -294,6 +294,44 @@ fn a_step6_only_card_is_shown_with_its_clinvar_only_label() {
     }
 }
 
+/// A step-6 card whose AnnotSV run gave no class to some SVs: the class 4/5
+/// count says it is of the SVs AnnotSV classified and the note says which it
+/// left out, in both reports. Control: a fully classified zero has neither.
+fn sf_structural(note: &str) -> Summary {
+    summary(&section(
+        "acmg_sf",
+        "Secondary-Findings Genes",
+        "06",
+        "ok",
+        &format!(
+            r#"{{"version": "ACMG SF v3.3", "genes_on_list": 84, "rules": "assets/acmg_sf.tsv",
+                "clinvar_hits": [{}], "clinvar_checked": true, "high_impact": [],
+                "high_impact_checked": false, "high_impact_rare": 0, "high_impact_weak": 0,
+                "high_impact_frequency_unknown": 0, "structural": [], "structural_checked": true,
+                "structural_note": {note}, "not_reported": [], "two_hit_note": null,
+                "high_impact_note": null}}"#,
+            hit("BRCA2", "chr13:32340300 C>T", "")
+        ),
+    ))
+}
+
+#[test]
+fn a_mixed_annotsv_zero_says_its_sv_count_leaves_svs_out_in_both_reports() {
+    let note = "AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, 1 unannotated): \
+                they are not in the class 4/5 SV count";
+    let (t, h) = reports(&sf_structural(&format!("\"{note}\"")));
+    assert!(
+        t.contains(", 0 class 4/5 SV(s) among the SVs AnnotSV gave a class\n"),
+        "{t}"
+    );
+    assert!(t.contains(&format!("    {note}\n")), "{t}");
+    assert!(h.contains(note), "{h}");
+    // control
+    let (t, h) = reports(&sf_structural("null"));
+    assert!(t.contains(", 0 class 4/5 SV(s)\n"), "{t}");
+    assert!(!t.contains("gave no class") && !h.contains("gave no class"));
+}
+
 /// The control: a clinical section that holds the card shows that one, and
 /// says nothing of a ClinVar-only card.
 #[test]

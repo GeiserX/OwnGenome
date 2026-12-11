@@ -1679,6 +1679,25 @@ mod tests {
             Some(Key::Allele(VariantKey::parse("17:100 C>T").unwrap()))
         );
     }
+    /// A mixed AnnotSV run's SF card: the live card shows the note that its
+    /// class 4/5 SV count leaves out the SVs AnnotSV gave no class, as both
+    /// reports do; a fully classified zero shows none.
+    #[test]
+    fn the_live_sf_card_says_which_svs_its_sv_count_leaves_out() {
+        let note = "AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, \
+                    1 unannotated): they are not in the class 4/5 SV count";
+        let lines = |n: &str| {
+            let summary = parse(&format!(
+                r#""clinical": {{"state": "missing"}},
+                   "acmg_sf": {{"state": "ok", "data": {{"version": "ACMG SF v3.3", "genes_on_list": 84,
+                     "high_impact_checked": false, "high_impact": [], "clinvar_hits": [],
+                     "structural": [], "structural_checked": true, "structural_note": {n}}}}}"#
+            ));
+            card("clinical-filter", &summary).unwrap().lines
+        };
+        assert!(lines(&format!("\"{note}\"")).contains(&note.to_owned()));
+        assert!(!lines("null").iter().any(|l| l.contains("gave no class")));
+    }
     /// No SF card, or a card with no rows (unavailable), adds no finding:
     /// in particular not "A row of this section could not be read".
     #[test]

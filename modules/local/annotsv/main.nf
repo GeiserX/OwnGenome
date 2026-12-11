@@ -126,7 +126,7 @@ process ANNOTSV {
             --benign-dir "${annotations_dir}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38" \\
             --rules ${sv_rules} --sex '${meta.sex ?: ''}' --par-bed ${par_bed} --out ${meta.id}_sv_class4_5_checked.tsv
     else
-        echo "WARNING: AnnotSV produced no classification of the SVs in ${meta.id}_annotsv_input.vcf; the report shows the class 4-5 screen as unavailable." >&2
+        echo "WARNING: AnnotSV produced no classification of the SVs it was given; the report shows the class 4-5 screen as unavailable." >&2
         : > ${meta.id}_sv_class4_5_checked.tsv
     fi
 
@@ -153,9 +153,10 @@ process ANNOTSV {
  * bin/annotsv-status): AnnotSV classified none of the SVs it was given, or
  * only some of them, as step 05 says. None when every SV has a class or
  * there was none. workflows/sv.nf logs them: the task's own NOTE and
- * WARNING stay in its work folder.
+ * WARNING stay in its work folder. They name counts, never the sample: the
+ * sample's status file and report hold the rest.
  */
-def annotsv_status_lines(meta, status_file) {
+def annotsv_status_lines(status_file) {
     def rows = status_file.readLines()
     if (rows.size() < 2) {
         return []
@@ -164,12 +165,12 @@ def annotsv_status_lines(meta, status_file) {
     def n = { k -> (v[k] ?: '0').toInteger() }
     if (v.status == 'unavailable') {
         def why = n('annotated_svs') > 0 ? ": it annotated ${n('annotated_svs')} but gave none a class" : ''
-        return ["Sample '${meta.id}': AnnotSV produced no classification of ${n('input_svs')} SVs${why}. " +
+        return ["AnnotSV produced no classification of ${n('input_svs')} SVs of a sample${why}. " +
                 "The report shows the class 4-5 screen as unavailable, not as 0 SVs."]
     }
     if (v.status == 'classified' && n('classified_svs') < n('input_svs')) {
         def none = n('input_svs') - n('classified_svs')
-        return ["Sample '${meta.id}': AnnotSV gave a class to ${n('classified_svs')} of ${n('input_svs')} SVs; " +
+        return ["AnnotSV gave a class to ${n('classified_svs')} of ${n('input_svs')} SVs of a sample; " +
                 "the other ${none} have no class (${n('annotated_svs') - n('classified_svs')} annotated without a class, " +
                 "${n('unannotated_svs')} unannotated) and are not in the class 4-5 count."]
     }

@@ -758,6 +758,12 @@ pub(super) fn read_step35(
 #[derive(Debug, Clone)]
 pub struct DeletionInputs {
     pub annotsv: Result<Option<Vec<SvRow>>, String>,
+    /// The input SVs AnnotSV gave no class in a run that classified the
+    /// others ([`AnnotsvStatus::unclassified`]): their deletions are in no
+    /// class 4 and 5 table, so they are evidence not read.
+    ///
+    /// [`AnnotsvStatus::unclassified`]: super::group_c::AnnotsvStatus::unclassified
+    pub annotsv_unclassified: Option<String>,
     pub step35: Result<Option<Step35>, String>,
 }
 
@@ -770,6 +776,9 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
         Ok(None) => unread.push("AnnotSV (step 05): no table".into()),
         Ok(Some(rows)) => {
             read.push("AnnotSV class 4 and 5 deletions (step 05)".into());
+            if let Some(why) = &inp.annotsv_unclassified {
+                unread.push(format!("AnnotSV (step 05): {why}"));
+            }
             for x in rows {
                 let Some((chrom, span)) = x.sv.rsplit_once(':') else {
                     continue;
@@ -1166,6 +1175,7 @@ mod tests {
         );
         let inp = DeletionInputs {
             annotsv: Ok(Some(rows)),
+            annotsv_unclassified: None,
             step35: Ok(None),
         };
         let (found, _, _) = locus_records(&inp);

@@ -244,6 +244,28 @@ impl AnnotsvStatus {
         matches!(self.status.as_str(), "classified" | "no_input")
     }
 
+    /// The input SVs a run that classified others gave no class, when there
+    /// are any, in the words of the AnnotSV card (og-render
+    /// `sections::annotsv::unannotated_line`): those AnnotSV left
+    /// unannotated and, when the status counts the classified ones, those it
+    /// annotated without a class (ACMG_class NA).
+    pub fn unclassified(&self) -> Option<String> {
+        let input = self.input_svs?;
+        let left = self.unannotated_svs.unwrap_or(0);
+        let Some(classified) = self.classified_svs else {
+            return (left > 0)
+                .then(|| format!("AnnotSV left {left} of {input} SVs unannotated, with no class"));
+        };
+        let none = input - classified;
+        (none > 0).then(|| {
+            let unranked = (input - left - classified).max(0);
+            format!(
+                "AnnotSV gave no class to {none} of {input} SVs ({unranked} annotated without a \
+                 class, {left} unannotated)"
+            )
+        })
+    }
+
     /// Why there is no class 4 and 5 count.
     pub fn why_unavailable(status: Option<&Self>) -> String {
         let annotated = status.and_then(|st| st.annotated_svs).filter(|a| *a > 0);

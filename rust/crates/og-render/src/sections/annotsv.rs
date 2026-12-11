@@ -251,13 +251,32 @@ pub fn shows_evidence_note(d: &D<'_>) -> Result<bool, Malformed> {
     Ok(false)
 }
 
+/// Why a saved summary's class 4-5 count of 0 is no screen: it was saved
+/// before the collector kept AnnotSV's status.
+pub const SAVED_WITHOUT_STATUS: &str = "this summary was saved before AnnotSV's classification \
+status was kept, so its 0 cannot tell no class 4-5 SV from no classification: collect the summary \
+again (og summary collect)";
+
 /// Why step 05 has no class 4-5 count (AnnotSV produced no
-/// classification), when it has none.
+/// classification), when it has none. A summary saved before the collector
+/// kept AnnotSV's status (no `annotsv_status`, no `unavailable`) with a count
+/// of 0, no row and no SV moved out of class 4 or 5 has no screen either:
+/// the collector of that time wrote 0 for a run AnnotSV never classified
+/// ([`SAVED_WITHOUT_STATUS`]). A moved SV shows AnnotSV gave classes. The
+/// collector now always writes one of the two beside a count of 0.
 pub fn unavailable(d: &D<'_>) -> Result<Option<String>, Malformed> {
-    match d.opt("unavailable")? {
-        Some(why) if why.truthy() => Ok(Some(why.text()?)),
-        _ => Ok(None),
+    if let Some(why) = d.opt("unavailable")? {
+        return Ok(Some(why.text()?));
     }
+    if d.truthy()
+        && d.get("annotsv_status")?.is_none()
+        && d.get("count")?.is_some_and(|c| c.is_num(0))
+        && d.opt("rows")?.is_none()
+        && d.opt("downgraded")?.is_none()
+    {
+        return Ok(Some(SAVED_WITHOUT_STATUS.to_owned()));
+    }
+    Ok(None)
 }
 
 /// The input SVs that have no class, as a line, when step 05's status
@@ -265,6 +284,13 @@ pub fn unavailable(d: &D<'_>) -> Result<Option<String>, Malformed> {
 /// the classified ones, those it annotated without a class (ACMG_class NA,
 /// unranked). Both reports and the live SV card show it.
 pub fn unannotated_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    unclassified(d, "they are not in this count")
+}
+
+/// The input SVs that have no class, as [`unannotated_line`] counts them,
+/// with `tail` saying what that leaves out: the genome chart says they have
+/// no mark on it.
+pub fn unclassified(d: &D<'_>, tail: &str) -> Result<Option<String>, Malformed> {
     let num = |k: &str| -> Result<Option<i64>, Malformed> {
         match d.opt(k)? {
             Some(v) if !v.is_none() => Ok(Some(v.num()? as i64)),
@@ -281,7 +307,7 @@ pub fn unannotated_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
             return Ok(None);
         }
         return Ok(Some(format!(
-            "AnnotSV left {left} of {input} SVs unannotated: they have no class, so they are not in this count"
+            "AnnotSV left {left} of {input} SVs unannotated: they have no class, so {tail}"
         )));
     };
     let none = input - classified;
@@ -291,7 +317,7 @@ pub fn unannotated_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
     let unranked = (input - left - classified).max(0);
     Ok(Some(format!(
         "AnnotSV gave no class to {none} of {input} SVs ({unranked} annotated without a class, \
-         {left} unannotated): they are not in this count"
+         {left} unannotated): {tail}"
     )))
 }
 
@@ -644,6 +670,66 @@ mod tests {
         assert!(
             text.contains(line) && !text.contains("Class 4-5 SVs: 0"),
             "{text}"
+        );
+    }
+
+    /// A summary saved before the collector kept AnnotSV's status: the
+    /// AnnotSV data of origin/main's saved all-nf summary
+    /// (tests/parity/golden/summary-collect/all-nf), where AnnotSV never
+    /// classified the SVs, reads as unavailable in both reports, never as
+    /// "Class 4-5 SVs: 0" or "Complete". A classified zero stays a 0.
+    #[test]
+    fn a_saved_zero_without_annotsvs_status_is_no_screen_in_both_reports() {
+        let saved = r#"{"count": 0, "rows": [], "downgraded": [],
+            "consensus": "sv_merged/S_sv_consensus.vcf.gz", "consensus_note": null,
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0}"#;
+        let text_of = |data: &str| {
+            let s = Summary::parse(&format!(
+                r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {data}}}}}}}"#
+            ))
+            .unwrap();
+            super::text(&s).unwrap().join("\n")
+        };
+        let line = format!(
+            "Class 4-5 SVs: unavailable ({})",
+            super::SAVED_WITHOUT_STATUS
+        );
+        let p = page(saved);
+        assert!(p.contains(&crate::escape::e(&line).to_string()), "{p}");
+        assert!(p.contains("Unavailable") && !p.contains("Complete"), "{p}");
+        let t = text_of(saved);
+        assert!(t.contains(&line) && !t.contains("Class 4-5 SVs: 0"), "{t}");
+        // control: the same zero with AnnotSV's status says it classified
+        // every SV, so the 0 is a screen.
+        let classified = saved.replace(
+            r#""common": 0}"#,
+            r#""common": 0, "annotsv_status": "classified", "input_svs": 3,
+            "unannotated_svs": 0, "classified_svs": 3}"#,
+        );
+        let p = page(&classified);
+        assert!(
+            p.contains("Class 4-5 SVs: 0") && p.contains("Complete"),
+            "{p}"
+        );
+        assert!(text_of(&classified).contains("Class 4-5 SVs: 0"));
+        // A saved count above 0 has its rows: a class was given, so it reads
+        // as before.
+        let counted = pycompat::json::loads(r#"{"count": 1, "rows": [{"sv": "x"}]}"#).unwrap();
+        assert!(
+            super::unavailable(&super::D::new(&counted, "data"))
+                .unwrap()
+                .is_none()
+        );
+        // A saved zero with an SV moved out of class 4 or 5: AnnotSV gave
+        // classes, so the 0 is a screen.
+        let moved = pycompat::json::loads(
+            r#"{"count": 0, "rows": [], "downgraded": [{"sv": "x", "annotsv_class": "4"}]}"#,
+        )
+        .unwrap();
+        assert!(
+            super::unavailable(&super::D::new(&moved, "data"))
+                .unwrap()
+                .is_none()
         );
     }
 

@@ -78,6 +78,8 @@ row() { sed -n 2p "$STATUS"; }
 FAKE_SVS=3 run_expect 0 annotsv-no-table "${SCRIPTS}/05-annotsv.sh" sample1
 output_has annotsv-no-table 'AnnotSV produced no classification of 3 SVs'
 output_lacks annotsv-no-table 'AnnotSV complete'
+output_lacks annotsv-no-table '(no classification|ACMG|Status:).*sample1'
+output_has annotsv-no-table '^Status: unavailable \(3 SVs in\)$'
 [ "$(row)" = "$(printf 'unavailable\t3\t0\t3\t0')" ] || fail "status row: '$(row)', want unavailable with 3 input SVs"
 [ -f "$CHECKED" ] && [ ! -s "$CHECKED" ] || fail "the checked table is not left empty when AnnotSV classified nothing"
 if grep -q 'og sv postfilter' "$FAKE_DOCKER_LOG"; then
@@ -100,6 +102,7 @@ docker_log_has '^run image=[^ ]*annotsv.*/og sv postfilter --class45 /genome/sam
 FAKE_SVS=1 FAKE_ANNOTSV=na run_expect 0 annotsv-unranked "${SCRIPTS}/05-annotsv.sh" sample1
 output_has annotsv-unranked 'AnnotSV produced no classification of 1 SVs: it annotated 1 but gave none a class'
 output_lacks annotsv-unranked 'AnnotSV complete'
+output_lacks annotsv-unranked '(no classification|ACMG|Status:).*sample1'
 [ "$(row)" = "$(printf 'unavailable\t1\t1\t0\t0')" ] || fail "status row: '$(row)', want unavailable, 1 annotated, 0 classified"
 [ -f "$CHECKED" ] && [ ! -s "$CHECKED" ] || fail "the checked table is not left empty when AnnotSV ranked nothing"
 
@@ -108,6 +111,8 @@ output_lacks annotsv-unranked 'AnnotSV complete'
 FAKE_SVS=3 FAKE_ANNOTSV=mixed run_expect 0 annotsv-mixed "${SCRIPTS}/05-annotsv.sh" sample1
 output_has annotsv-mixed '=== AnnotSV complete ==='
 output_has annotsv-mixed 'NOTE: AnnotSV gave a class to 1 of 3 SVs; the other 2 have no class \(1 annotated without a class, 1 unannotated\)'
+output_has annotsv-mixed '^Status: [a-z_]+ \(3 SVs in\)$'
+output_lacks annotsv-mixed '(have no class|Status:).*sample1'
 [ "$(row)" = "$(printf 'classified\t3\t2\t1\t1')" ] || fail "status row: '$(row)', want classified, 2 annotated, 1 classified"
 
 # --- no SV in: nothing to classify ------------------------------------------------------

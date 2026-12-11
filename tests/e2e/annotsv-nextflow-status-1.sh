@@ -80,15 +80,18 @@ done
 check_eq "UNRANKED: unavailable, 1 SV, none classified" "$(status UNRANKED)" "unavailable 1 0"
 check_eq "UNRANKED: the checked table is empty" "$(wc -c < "$(checked UNRANKED)" 2>/dev/null | tr -d ' ')" 0
 check "UNRANKED: the run log says AnnotSV produced no classification" \
-  has "Sample 'UNRANKED': AnnotSV produced no classification of 1 SVs" "$RUN_LOG"
+  has "AnnotSV produced no classification of 1 SVs of a sample" "$RUN_LOG"
 check "UNRANKED: the run log says the screen is unavailable, not 0" \
   has "shows the class 4-5 screen as unavailable, not as 0 SVs" "$RUN_LOG"
 
 check_eq "MIXED: classified, 1 of 2 SVs with a class" "$(status MIXED)" "classified 2 1"
 check "MIXED: the checked table holds DEL2" grep -q DEL2 "$(checked MIXED)"
 check "MIXED: the run log says the other SV has no class" \
-  has "Sample 'MIXED': AnnotSV gave a class to 1 of 2 SVs; the other 1 have no class \\([01] annotated without a class, [01] unannotated\\) and are not in the class 4-5 count" "$RUN_LOG"
+  has "AnnotSV gave a class to 1 of 2 SVs of a sample; the other 1 have no class \\([01] annotated without a class, [01] unannotated\\) and are not in the class 4-5 count" "$RUN_LOG"
 
 check_eq "control ALLCLASS: classified, 1 of 1" "$(status ALLCLASS)" "classified 1 1"
-check "control ALLCLASS: the run log has no AnnotSV line for it" lacks "Sample 'ALLCLASS': AnnotSV" "$RUN_LOG"
+check_eq "control ALLCLASS: the run log has one line per other sample, none for it" \
+  "$(grep -cE 'AnnotSV (produced no classification|gave a class to)' <<< "$RUN_LOG")" 2
+check "no AnnotSV run-log line names a sample" lacks "AnnotSV (produced no classification|gave a class to).*(UNRANKED|MIXED|ALLCLASS)|(UNRANKED|MIXED|ALLCLASS).*AnnotSV (produced no classification|gave a class to)" "$RUN_LOG"
+check "no task warning names the input file" lacks "SVs in [A-Z]+_annotsv_input.vcf" "$(cat "${CASE_TMP}"/work/*/*/.command.err 2>/dev/null)"
 finish

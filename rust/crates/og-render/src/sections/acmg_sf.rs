@@ -439,7 +439,14 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
         );
     }
     if sf.flag("structural_checked")? {
-        line += &format!(", {} class 4/5 SV(s)", sf.at("structural")?.len()?);
+        // A note beside a checked count is AnnotSV's incomplete
+        // classification: the count is of the SVs it gave a class.
+        let of = if sf.flag("structural_note")? {
+            " among the SVs AnnotSV gave a class"
+        } else {
+            ""
+        };
+        line += &format!(", {} class 4/5 SV(s){of}", sf.at("structural")?.len()?);
     }
     if let Some(nr) = sf.opt("not_reported")? {
         let label = if nr.items()?.iter().any(|row| row.has("call_evidence")) {

@@ -1446,6 +1446,33 @@ mod tests {
         assert!(!attention);
     }
 
+    /// A summary saved before the collector kept AnnotSV's status (the
+    /// AnnotSV data of origin/main's saved all-nf summary) cannot tell no
+    /// class 4-5 SV from no classification: its headline reads unavailable,
+    /// never "Class 4-5 SVs: 0". The same zero with AnnotSV's status that it
+    /// classified every SV is a plain 0.
+    #[test]
+    fn a_saved_annotsv_zero_without_a_status_heads_as_unavailable() {
+        let sm = Summary::parse(
+            r#"{"sections": {"annotsv": {"state": "ok", "data": {"count": 0, "rows": [], "downgraded": [],
+            "consensus": "sv_merged/S_sv_consensus.vcf.gz", "consensus_note": null,
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0}}}}"#,
+        )
+        .unwrap();
+        let (text, attention) = line_of("annotsv", &sm).unwrap().unwrap();
+        assert_eq!(
+            text.unwrap(),
+            format!(
+                "Class 4-5 SVs: unavailable ({})",
+                og_render::sections::annotsv::SAVED_WITHOUT_STATUS
+            )
+        );
+        assert!(!attention);
+        // control
+        let (text, _) = annotsv_headline(0, 3, 0, 3);
+        assert_eq!(text, "Class 4-5 SVs: 0");
+    }
+
     /// The AnnotSV headline of a summary with `count` and the status counts.
     fn annotsv_headline(count: u32, input: u32, left: u32, classified: u32) -> (String, bool) {
         let sm = Summary::parse(&format!(

@@ -125,9 +125,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("Consensus SVs (2+ callers)", cell(val(sv, "consensus")));
             out.fact(
                 "AnnotSV class 4 and 5",
-                match val(a, "unavailable") {
-                    Value::Str(why) if !why.is_empty() => format!("unavailable ({why})"),
-                    _ => cell(val(a, "count")),
+                match annotsv::unavailable(&D::new(a, "sections.annotsv.data"))? {
+                    Some(why) => format!("unavailable ({why})"),
+                    None => cell(val(a, "count")),
                 },
             );
             // The SVs AnnotSV left without a class are not in that count:
@@ -1607,6 +1607,47 @@ mod tests {
         );
         assert!(!shown.attention);
         assert!(findings_of(&summary).is_empty());
+    }
+
+    /// A summary saved before the collector kept AnnotSV's status: the live
+    /// card says unavailable with the reason, not 0, as the headline and
+    /// both reports do. Control: the same zero with AnnotSV's status that it
+    /// classified every SV is a 0.
+    #[test]
+    fn live_sv_card_says_a_saved_zero_without_a_status_is_unavailable() {
+        let data = |status: &str| {
+            parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": 0, "rows": [], "downgraded": [],
+                "consensus": "sv_merged/S_sv_consensus.vcf.gz", "consensus_note": null,
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0{status}}}}}"#
+            ))
+        };
+        let saved = data("");
+        let shown = card("structural-variants", &saved).unwrap();
+        let why = format!(
+            "unavailable ({})",
+            og_render::sections::annotsv::SAVED_WITHOUT_STATUS
+        );
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["AnnotSV class 4 and 5", why.as_str()])),
+            "{:?}",
+            shown.facts
+        );
+        assert!(!shown.attention);
+        assert!(findings_of(&saved).is_empty());
+        let classified = data(
+            r#", "annotsv_status": "classified", "input_svs": 3, "unannotated_svs": 0, "classified_svs": 3"#,
+        );
+        let shown = card("structural-variants", &classified).unwrap();
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["AnnotSV class 4 and 5", "0"])),
+            "{:?}",
+            shown.facts
+        );
     }
 
     /// AnnotSV classified the SVs but left some without a class: those are

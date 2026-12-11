@@ -27,7 +27,9 @@
 
 use std::path::{Path, PathBuf};
 
-use og_render::charts::{self, GRCH38, Kind, MarkKind, Spec, build, chrom_len, draw, figure, json};
+use og_render::charts::{
+    self, GRCH38, Kind, Mark, MarkKind, Spec, build, chrom_len, draw, figure, json,
+};
 use og_render::model::Summary;
 use og_render::notes;
 use og_render::sections::{ancestry_fine, prs};
@@ -638,6 +640,102 @@ fn genome_draws_annotsv_spans_and_mocha_bars() {
     lost.marks.retain(|m| m.kind != Some(MarkKind::Mca));
     redraw(&mut lost);
     assert!(!sv_mca_problems(&lost, &svs, &mcas).is_empty());
+}
+
+/// AnnotSV gave no class to some or all SVs: the genome chart says so in its
+/// JSON and under the drawing, also with no SV mark, so its lack of SV marks
+/// never reads as no class 4-5 SV; in a mixed run each SV mark carries it
+/// too. A run that classified every SV says nothing.
+#[test]
+fn genome_says_when_annotsv_gave_no_class_to_the_svs() {
+    let with = |data: &str| {
+        let mut v = fixture();
+        set(
+            &mut v,
+            &["sections", "annotsv"],
+            &format!(r#"{{"state": "ok", "data": {data}}}"#),
+        );
+        chart(&v, "genome")
+    };
+    let limits_json = |gm: &Spec| match &gm.to_value() {
+        Value::Object(o) => o.get("limits").cloned(),
+        _ => panic!(),
+    };
+    let base = r#""rows": [], "downgraded": [], "consensus": null, "single_caller": 0,
+        "exon_edge": 0, "exon_edge_checked": true, "common": 0"#;
+    // unavailable: AnnotSV wrote no class
+    let gm = with(&format!(
+        r#"{{"count": null, {base}, "annotsv_status": "unavailable", "input_svs": 12,
+        "unannotated_svs": 12, "unavailable": "AnnotSV produced no classification of 12 SVs"}}"#
+    ));
+    let line =
+        "AnnotSV class 4 and 5 SVs: unavailable (AnnotSV produced no classification of 12 SVs)";
+    assert!(!gm.marks.iter().any(|m| m.kind == Some(MarkKind::Sv)));
+    assert_eq!(gm.limits, vec![line.to_owned()]);
+    assert_eq!(
+        limits_json(&gm),
+        Some(Value::Array(vec![Value::Str(line.into())]))
+    );
+    assert!(
+        gm.svg.contains("AnnotSV class 4 and 5 SVs: unavailable"),
+        "{}",
+        gm.svg
+    );
+    // a summary saved before the collector kept AnnotSV's status
+    let gm = with(&format!(r#"{{"count": 0, {base}}}"#));
+    assert_eq!(
+        gm.limits,
+        vec![format!(
+            "AnnotSV class 4 and 5 SVs: unavailable ({})",
+            og_render::sections::annotsv::SAVED_WITHOUT_STATUS
+        )]
+    );
+    // mixed: 2 of 5 classified, one class 4 SV drawn
+    let row = r#"[{"sv": "chr7:117480000-117530000", "type": "DEL", "gt": "0/1", "length": "50000",
+        "acmg_class": "4", "genes": ["CFTR"]}]"#;
+    let mixed = base.replace(r#""rows": []"#, &format!(r#""rows": {row}"#));
+    let gm = with(&format!(
+        r#"{{"count": 1, {mixed}, "annotsv_status": "classified", "input_svs": 5,
+        "unannotated_svs": 1, "classified_svs": 2}}"#
+    ));
+    let partial = "AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, 1 \
+                   unannotated): they have no mark on this chart";
+    assert_eq!(gm.limits, vec![partial.to_owned()]);
+    assert!(
+        gm.svg.contains("they have no mark on this chart"),
+        "{}",
+        gm.svg
+    );
+    let sv: Vec<&Mark> = gm
+        .marks
+        .iter()
+        .filter(|m| m.kind == Some(MarkKind::Sv))
+        .collect();
+    assert_eq!(sv.len(), 1);
+    assert!(
+        sv[0].detail.ends_with(&format!("; {partial}")),
+        "{}",
+        sv[0].detail
+    );
+    assert!(
+        sv[0]
+            .caveat
+            .as_deref()
+            .is_some_and(|c| c.ends_with(&format!(" {partial}.")))
+    );
+    assert!(gm.svg.contains("3 of 5 SVs"));
+    // control: every SV classified, none in class 4 or 5
+    let gm = with(&format!(
+        r#"{{"count": 0, {base}, "annotsv_status": "classified", "input_svs": 5,
+        "unannotated_svs": 0, "classified_svs": 5}}"#
+    ));
+    assert!(gm.limits.is_empty());
+    assert_eq!(limits_json(&gm), None);
+    assert!(
+        !gm.svg.contains("AnnotSV class 4 and 5 SVs:") && !gm.svg.contains("no mark on this chart"),
+        "{}",
+        gm.svg
+    );
 }
 
 #[test]

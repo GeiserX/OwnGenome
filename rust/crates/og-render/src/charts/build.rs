@@ -11,7 +11,7 @@ use super::{Kind, Mark, MarkKind, NotDrawn, ROH_MIN_MB, Spec, Tone, chrom_len, d
 use crate::model::{Malformed, Summary, get, need, py, py_eq, truthy};
 use crate::notes;
 use crate::sections::clinvar::{D, HITS_ANCHOR, HITS_SHOWN, call_quality_counts};
-use crate::sections::{ancestry_fine, prs};
+use crate::sections::{ancestry_fine, annotsv, prs};
 
 /// The specs of the five charts, in report order (ClinVar, genome, mito,
 /// fine-grained ancestry, PRS), for the sections that ran, each drawn.
@@ -133,6 +133,7 @@ fn spec(
         axis: IndexMap::new(),
         marks,
         not_drawn: Vec::new(),
+        limits: Vec::new(),
         text: None,
         svg: String::new(),
     })
@@ -556,7 +557,18 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             marks.push(m);
         }
     }
+    let mut limits = Vec::new();
     if let Some(a) = ran(s, "annotsv") {
+        // No SV mark reads as no class 4-5 SV only when AnnotSV classified
+        // every SV: the chart says when it gave no class to some or all of
+        // them, as the AnnotSV card does, and each SV mark carries it.
+        let d = D::new(a, "sections.annotsv.data");
+        let partial = annotsv::unclassified(&d, "they have no mark on this chart")?;
+        if let Some(why) = annotsv::unavailable(&d)? {
+            limits.push(format!("AnnotSV class 4 and 5 SVs: unavailable ({why})"));
+        } else if let Some(line) = &partial {
+            limits.push(line.clone());
+        }
         let rp = "sections.annotsv.data.rows[]";
         for (i, r) in list(a, "rows", "sections.annotsv.data")?.iter().enumerate() {
             let sv = s_or(r, "sv", "", rp)?;
@@ -611,13 +623,19 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             m.tone = Tone::Attention;
             m.anchor = Some("structural-variants".into());
             m.kind = Some(MarkKind::Sv);
-            m.caveat = Some(caveat("ANNOTSV_NOTE")?.to_owned());
+            m.caveat = Some(match &partial {
+                Some(line) => format!("{} {line}.", caveat("ANNOTSV_NOTE")?),
+                None => caveat("ANNOTSV_NOTE")?.to_owned(),
+            });
             m.detail = format!(
                 "AnnotSV class {} {kind}, {} bp, genotype {}, genes: {genes}",
                 py(&class)?,
                 s_truthy(r, "length", ".", rp)?,
                 s_truthy(r, "gt", ".", rp)?
             );
+            if let Some(line) = &partial {
+                m.detail += &format!("; {line}");
+            }
             marks.push(m);
         }
     }
@@ -694,6 +712,7 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
     )?;
     sp.axis = axis(&[("assembly", Value::Str("GRCh38".into()))]);
     sp.not_drawn = not_drawn.list();
+    sp.limits = limits;
     Ok(Some(sp))
 }
 

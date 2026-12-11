@@ -194,16 +194,15 @@ case "$ANNOTSV_STATUS" in
     ;;
   *)
     if [ "${ANNOTATED_SVS:-0}" -gt 0 ]; then
-      echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs: it annotated ${ANNOTATED_SVS} but gave none a class (ACMG_class NA in ${TSV#"$GENOME_DIR"/})."
+      echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs: it annotated ${ANNOTATED_SVS} but gave none a class (ACMG_class NA in its table)."
     else
-      echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs (no table with ACMG classes in ${TSV#"$GENOME_DIR"/})."
+      echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs (it wrote no table with ACMG classes)."
     fi
     echo "  The report shows the class 4-5 screen as unavailable, not as 0 SVs. Check AnnotSV's output above."
     : > "$CLASS45"
     : > "$CHECKED"
     echo "=== AnnotSV produced no classification ==="
-    echo "Input: ${INPUT_VCF}"
-    echo "Status: ${STATUS}"
+    echo "Status: unavailable (${INPUT_SVS} SVs in)"
     exit 0
     ;;
 esac
@@ -238,6 +237,6 @@ run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
 echo "=== AnnotSV complete ==="
 echo "Input: ${INPUT_VCF}"
 echo "Results: ${TSV}"
-echo "Status: ${ANNOTSV_STATUS} (${INPUT_SVS} SVs in; ${STATUS})"
+echo "Status: ${ANNOTSV_STATUS} (${INPUT_SVS} SVs in)"
 echo "Class 4-5 (pathogenic or likely pathogenic): ${N45} SVs in ${CLASS45}"
 echo "Their caller, exon-edge, population, depth and rule-table checks (ACMG_class after them): ${CHECKED}"
