@@ -113,6 +113,10 @@ const PRS_NOT_ADJUSTED: &str =
 const PRS_WITHHELD: &str = "Polygenic score percentiles: the input lists variants only, so the \
 percentiles were withheld and the scores are raw sums";
 
+/// Added in its place when pgsc_calc computed no score (every `score` NA).
+const PRS_NOT_COMPUTED: &str = "Polygenic scores: pgsc_calc computed none (each fell under its \
+minimum overlap of 75% of the score's variants), so there are no sums and no percentiles";
+
 /// Added unless step 35's depth count (short reads) or step 35b
 /// (Paraphase, PacBio HiFi, both genes) made a call.
 const HBA_NOT_ASSESSED: &str = "HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count \
@@ -407,8 +411,16 @@ fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
                 .any(|r| at(Some(r), "percentile_note").is_some_and(truthy)),
             _ => false,
         };
+        let none_computed = match field("prs", "scores") {
+            Some(Value::Array(rows)) => {
+                !rows.is_empty() && rows.iter().all(|r| is(at(Some(r), "score"), "NA"))
+            }
+            _ => false,
+        };
         out.push(if withheld {
             PRS_WITHHELD
+        } else if none_computed {
+            PRS_NOT_COMPUTED
         } else {
             PRS_NOT_ADJUSTED
         });
