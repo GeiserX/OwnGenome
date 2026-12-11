@@ -97,6 +97,11 @@ else
 fi
 
 echo "[3/8] Running Mutect2 in mitochondrial mode..."
+# The read filters and the cap of Broad's mitochondria pipeline (AlignAndCall
+# M2). Mutect2's own filters keep a read whose mate maps to a nuclear
+# chromosome: the typical read of a NuMT, a copy of mtDNA in the nuclear
+# genome, whose bases look like low-level heteroplasmy. The shifted pass
+# below runs Mutect2 with the same three.
 run_in --cpus 4 --memory 8g -e JAVA_TOOL_OPTIONS="$(jvm_opts 8g)" \
   "$GATK_IMAGE" \
   gatk Mutect2 \
@@ -105,6 +110,9 @@ run_in --cpus 4 --memory 8g -e JAVA_TOOL_OPTIONS="$(jvm_opts 8g)" \
     -L chrM \
     --mitochondria-mode \
     --max-mnp-distance 0 \
+    --read-filter MateOnSameContigOrNoMappedMateReadFilter \
+    --read-filter MateUnmappedAndUnmappedReadFilter \
+    --max-reads-per-alignment-start 75 \
     -O "/genome/${SAMPLE}/mito/${SAMPLE}_chrM_mutect2.vcf.gz"
 
 # The control region again on chrM rotated by 8000 bp, where the origin
@@ -169,7 +177,9 @@ shifted_pass() {
       --bwa-mem-index-image "$d/chrM_shifted.img" --spark-master "local[4]" -O "$t/aligned.bam"
     gatk SortSam -I "$t/aligned.bam" -O "$t/sorted.bam" --SORT_ORDER coordinate --CREATE_INDEX true
     gatk Mutect2 -R "$d/chrM_shifted.fasta" -I "$t/sorted.bam" -L "$d/control.intervals" \
-      --mitochondria-mode --max-mnp-distance 0 -O "$d/shifted_mutect2.vcf.gz"
+      --mitochondria-mode --max-mnp-distance 0 \
+      --read-filter MateOnSameContigOrNoMappedMateReadFilter --read-filter MateUnmappedAndUnmappedReadFilter \
+      --max-reads-per-alignment-start 75 -O "$d/shifted_mutect2.vcf.gz"
   ' _ "$SHIFT_C" "/genome/${SAMPLE}/mito/${SAMPLE}_chrM.bam" "$(id -u):$(id -g)" || return 1
   run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og vcf shift-back --linear "$RAW_C" --shifted "${SHIFT_C}/shifted_mutect2.vcf.gz" \

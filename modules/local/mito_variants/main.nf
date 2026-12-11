@@ -96,13 +96,18 @@ process MITO_VARIANTS {
         -L chrM \\
         -O ${prefix}_chrM.bam
 
-    # Step 2: Run Mutect2 in mitochondrial mode
+    # Step 2: Run Mutect2 in mitochondrial mode, with the read filters and
+    # the cap of Broad's mitochondria pipeline (scripts/20-mtoolbox.sh): a
+    # read whose mate maps to a nuclear chromosome (a NuMT read) is left out.
     gatk Mutect2 \\
         -R ${reference} \\
         -I ${prefix}_chrM.bam \\
         -L chrM \\
         --mitochondria-mode \\
         --max-mnp-distance 0 \\
+        --read-filter MateOnSameContigOrNoMappedMateReadFilter \\
+        --read-filter MateUnmappedAndUnmappedReadFilter \\
+        --max-reads-per-alignment-start 75 \\
         -O ${prefix}_chrM_mutect2.vcf.gz
 
     # Step 2b: The shifted-reference pass (scripts/20-mtoolbox.sh): the control
@@ -153,7 +158,9 @@ process MITO_VARIANTS {
         gatk SortSam -I "\$T/aligned.bam" -O "\$T/sorted.bam" --SORT_ORDER coordinate \\
             --CREATE_INDEX true || return 1
         gatk Mutect2 -R shifted/chrM_shifted.fasta -I "\$T/sorted.bam" -L shifted/control.intervals \\
-            --mitochondria-mode --max-mnp-distance 0 -O shifted/shifted_mutect2.vcf.gz || return 1
+            --mitochondria-mode --max-mnp-distance 0 \\
+            --read-filter MateOnSameContigOrNoMappedMateReadFilter --read-filter MateUnmappedAndUnmappedReadFilter \\
+            --max-reads-per-alignment-start 75 -O shifted/shifted_mutect2.vcf.gz || return 1
         og vcf shift-back --linear ${prefix}_chrM_mutect2.vcf.gz \\
             --shifted shifted/shifted_mutect2.vcf.gz --out shifted/merged_mutect2.vcf.gz || return 1
     }

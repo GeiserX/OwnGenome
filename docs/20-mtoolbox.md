@@ -35,6 +35,9 @@ gatk Mutect2 \
   -L chrM \
   --mitochondria-mode \
   --max-mnp-distance 0 \
+  --read-filter MateOnSameContigOrNoMappedMateReadFilter \
+  --read-filter MateUnmappedAndUnmappedReadFilter \
+  --max-reads-per-alignment-start 75 \
   -O chrM_mutect2.vcf.gz
 
 # The control region again on chrM rotated by 8000 bp (below)
@@ -60,6 +63,8 @@ gatk NuMTFilterTool \
   --autosomal-coverage 30 \
   -O chrM_filtered.vcf.gz
 ```
+
+Mutect2 runs with the read filters and the cap of Broad's mitochondria pipeline, on the linear chrM and in the shifted pass below. `MateOnSameContigOrNoMappedMateReadFilter` leaves out a read whose mate maps to another chromosome. Such a pair is the typical sign of a NuMT, a copy of mtDNA in the nuclear genome (below), and its chrM read carries the copy's bases, which look like low-level heteroplasmy. Mutect2's own read filters keep it. `MateUnmappedAndUnmappedReadFilter` leaves out an unmapped read and a paired read whose mate is unmapped, and `--max-reads-per-alignment-start 75` keeps up to 75 reads that start at one position (Mutect2's default is 50).
 
 The script runs these steps: `./scripts/20-mtoolbox.sh your_sample`. Then it annotates every call with ClinVar and gnomAD (below).
 
