@@ -125,7 +125,7 @@ Genomic databases are updated continuously. Variants classified as VUS today may
 
 ### Recommended Re-analysis Schedule
 
-- **Every 6 months:** Re-run steps 6 (ClinVar) and 17 (CPSR) with updated databases. These are quick steps (about 20-40 minutes together, measured; CPSR is most of it) and the most likely to have new classifications.
+- **Every 6 months:** Refresh ClinVar and rerun what reads it: `./scripts/setup.sh --refresh clinvar <genome_dir>`, then the same `run-all.sh` command (or `bin/og recheck --rerun`), as [When to rerun](delta-report.md#when-to-rerun) says. This reruns the ClinVar screen (step 6) and the steps that read the same file (VEP's ClinVar fields, step 13; the mitochondrial annotation, step 20), then the clinical filter (step 23) and the couple screen (step 39), and rebuilds the reports, so every card shows the new release. VEP makes it a run of hours, not minutes (4 h 3 min to 4 h 37 min measured, [runtime](hardware-requirements.md#runtime-per-step)). Rerunning steps 6 and 17 by hand leaves the clinical filter and both reports on the old release. CPSR (step 17) reads the ClinVar release bundled with its PCGR data, so it changes when that bundle is updated.
 - **Every 12 months:** Re-run step 13 (VEP) with updated cache for new gnomAD frequencies and consequence predictions.
 - **After major database releases:** ClinVar periodically reclassifies large batches of variants. Follow [@ClinVarUpdates](https://twitter.com/ClinVarUpdates) or check the NCBI blog for announcements.
 

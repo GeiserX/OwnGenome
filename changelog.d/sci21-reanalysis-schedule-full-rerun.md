@@ -1,0 +1,1 @@
+- The re-analysis advice in the results guide and the FAQ no longer says to rerun only steps 6 and 17 after a ClinVar update, which left the clinical filter and both reports on the old release. It now gives the refresh and the same `run-all.sh` command (or `bin/og recheck --rerun`), which reruns every step that reads the ClinVar file and rebuilds the reports.
