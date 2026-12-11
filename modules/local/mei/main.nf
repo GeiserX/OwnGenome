@@ -105,7 +105,9 @@ process MEI {
     // MEI_final_percentile_genotyped.vcf; when too few insertions are found
     // to set its filter thresholds (a BAM of one chromosome), it writes
     // MEI_final_failed_genotyped.vcf instead, with fixed thresholds.
-    def sex = meta.sex in ['male', 'female'] ? meta.sex : 'unknown'
+    // A blank sex is MEGAnE's default, auto: it estimates the sex from the
+    // chrX and chrY depth ("unknown" would read both as diploid).
+    def sex = meta.sex in ['male', 'female'] ? meta.sex : 'auto'
     """
     # MEGAnE stops when chrX is missing from the BAM unless told the sample has
     # no sex chromosomes; a BAM cut to some autosomes needs -no_sex_chr.
