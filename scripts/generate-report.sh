@@ -118,7 +118,7 @@ if $reuse; then
   elif [ "$rc" -ne 0 ]; then
     exit "$rc"
   else
-    echo "Rendered from summary.json: step 24 wrote it and nothing it reads has changed since"
+    echo "Rendered from the saved summary.json: its secondary-findings setting and every file it reads are unchanged since it was collected"
   fi
 fi
 if ! $reuse; then

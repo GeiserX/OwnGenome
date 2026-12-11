@@ -153,7 +153,7 @@ for r in "$TXT" "$HTML"; do
 done
 # One collect per run: generate-report.sh renders the text report from the
 # summary step 24 wrote just before it, so both reports carry one time.
-grep -q '^Rendered from summary.json' "${S}/logs/generate-report.log" \
+grep -q '^Rendered from the saved summary.json' "${S}/logs/generate-report.log" \
   || miss "generate-report.sh collected the summary again after step 24 wrote it: $(head -3 "${S}/logs/generate-report.log")"
 t_txt=$(sed -n 's/^  Generated: //p' "$TXT" | head -1)
 t_html=$(grep -o 'Generated: [^<&]*' "$HTML" | head -1 | sed 's/^Generated: //; s/ *$//')
@@ -163,7 +163,7 @@ t_html=$(grep -o 'Generated: [^<&]*' "$HTML" | head -1 | sed 's/^Generated: //; 
 # leaves it (the run's history/ copy came after it), and waits a second, so
 # only the change it makes is newer.
 fresh() { touch "${S}/summary.json" && /bin/sleep 1; }
-rendered_from() { grep -q '^Rendered from summary.json' "${CASE_WORK}/$1.out" 2> /dev/null; }
+rendered_from() { grep -q '^Rendered from the saved summary.json' "${CASE_WORK}/$1.out" 2> /dev/null; }
 fresh
 run_expect 0 current "${SCRIPTS}/generate-report.sh" sample1
 rendered_from current || miss "generate-report.sh collected again, but nothing changed after summary.json was written"

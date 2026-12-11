@@ -256,16 +256,22 @@ fn render(
         Ok(s) => s,
         Err(why) => return fail(err, format!("{path}: {why}")),
     };
-    if a.summary.is_some()
-        && let Some(dir) = a.sample_dir.as_deref()
-    {
-        match setting_differs(&path, dir, s.root()) {
-            Ok(None) => {}
-            Ok(Some(why)) => {
-                let _ = writeln!(err, "og report render: {why}");
-                return 3;
+    if a.summary.is_some() {
+        let own = std::path::Path::new(&path)
+            .parent()
+            .filter(|dir| sample_folder(dir, s.root()));
+        for dir in [a.sample_dir.as_deref().map(std::path::Path::new), own]
+            .into_iter()
+            .flatten()
+        {
+            match setting_differs(&path, dir, s.root()) {
+                Ok(None) => {}
+                Ok(Some(why)) => {
+                    let _ = writeln!(err, "og report render: {why}");
+                    return 3;
+                }
+                Err(why) => return fail(err, why),
             }
-            Err(why) => return fail(err, why),
         }
     }
     if let Err(why) = apply_visibility(&path, a.sample_dir.as_deref(), s.root_mut()) {
@@ -381,14 +387,33 @@ fn render(
     0
 }
 
-/// A saved summary rendered for its sample folder must have been collected
-/// under the folder's secondary-findings setting, in both directions. The
-/// setting is read by the reader og summary collect uses, here, so a symlink
-/// or a recorded command reads as it would to a collect in this place. Exit 3
-/// tells the caller (generate-report.sh) to collect again.
-fn setting_differs(path: &str, sample_dir: &str, data: &Value) -> Result<Option<String>, String> {
+/// The folder a saved summary sits in is its sample's folder when it holds
+/// the secondary-findings preference (even a dangling link) or a run status,
+/// or is named after the summary's sample. A detached summary, such as a
+/// parity case's, is in none of these.
+fn sample_folder(dir: &std::path::Path, data: &Value) -> bool {
+    let has = |name: &str| dir.join(name).symlink_metadata().is_ok();
+    let named = match data {
+        Value::Object(fields) => matches!(fields.get("sample"), Some(Value::Str(sample))
+            if dir.file_name().is_some_and(|name| name == sample.as_str())),
+        _ => false,
+    };
+    named || has(og_summary::secondary_findings::PREFERENCE) || has("logs/run_status.tsv")
+}
+
+/// A saved summary rendered for its sample folder (`--sample-dir`, or the
+/// folder it sits in) must have been collected under the folder's
+/// secondary-findings setting, in both directions. The setting is read by
+/// the reader og summary collect uses, here, so a symlink or a recorded
+/// command reads as it would to a collect in this place. Exit 3 tells the
+/// caller (generate-report.sh) to collect again.
+fn setting_differs(
+    path: &str,
+    sample_dir: &std::path::Path,
+    data: &Value,
+) -> Result<Option<String>, String> {
     use og_summary::secondary_findings::{enabled, filtered};
-    let on = enabled(std::path::Path::new(sample_dir))
+    let on = enabled(sample_dir)
         .map_err(|e| format!("cannot read the secondary-findings preference: {e}"))?;
     Ok((on == filtered(data)).then(|| {
         format!(
