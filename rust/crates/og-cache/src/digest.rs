@@ -216,35 +216,51 @@ fn ctime_reliable(_path: &Path) -> bool {
     false
 }
 
-/// A name on one line of a folder listing: a backslash, tab or newline in it
-/// cannot make two listings the same.
-fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('\t', "\\t")
-        .replace('\n', "\\n")
+/// A relative path on one line of a folder listing, from its bytes: a
+/// backslash, a control byte and any byte outside ASCII are written as
+/// escapes, so two different names never give the same line, whatever
+/// their encoding.
+fn escape(p: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::new();
+    for &b in p.as_os_str().as_bytes() {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'\t' => out.push_str("\\t"),
+            b'\n' => out.push_str("\\n"),
+            0x20..=0x7e => out.push(b as char),
+            _ => out.push_str(&format!("\\x{b:02x}")),
+        }
+    }
+    out
 }
 
 fn digest_dir(root: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
     let mut lines = Vec::new();
     let mut total = 0u64;
-    let mut todo = vec![PathBuf::new()];
-    while let Some(rel) = todo.pop() {
+    let top = fs::metadata(root)?;
+    // Each folder to list, with the folders above it (device, inode): a
+    // linked folder is entered like any other, and one that leads back to
+    // a folder above it is a loop, an error.
+    let mut todo = vec![(PathBuf::new(), vec![(top.dev(), top.ino())])];
+    while let Some((rel, above)) = todo.pop() {
         for e in fs::read_dir(root.join(&rel))? {
             let e = e?;
             let r = rel.join(e.file_name());
-            let shown = escape(&r.to_string_lossy());
+            let shown = escape(&r);
             let p = root.join(&r);
-            let link = fs::symlink_metadata(&p)?.file_type().is_symlink();
-            if p.is_dir() {
-                if link {
-                    let to = fs::read_link(&p)?;
-                    lines.push(format!(
-                        "dirlink\t{shown}\t{}\n",
-                        escape(&to.to_string_lossy())
-                    ));
-                } else {
-                    todo.push(r);
+            let m = fs::metadata(&p)?;
+            if m.is_dir() {
+                let id = (m.dev(), m.ino());
+                if above.contains(&id) {
+                    return Err(io::Error::other(format!(
+                        "{} leads back to a folder above it",
+                        p.display()
+                    )));
                 }
+                let mut below = above.clone();
+                below.push(id);
+                todo.push((r, below));
             } else {
                 let d = digest(&p, memo)?;
                 total += d.size;
@@ -285,8 +301,8 @@ pub(crate) fn is_sha256(s: &str) -> bool {
 /// a file whose stamp the memo holds is not read. A file that changes while
 /// it is read is an error, never a digest. A folder's digest is the SHA-256
 /// of its sorted list of relative paths, each with its file's digest and
-/// size (a linked folder inside it is listed by its link, not entered); its
-/// size is the sum of its files'.
+/// size (a linked folder inside it is entered, and a link back to a folder
+/// above it is an error); its size is the sum of its files'.
 pub fn digest(path: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
     let before = fs::metadata(path)?;
     if before.is_dir() {
@@ -300,13 +316,18 @@ pub fn digest(path: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
     }
     let stamp = Stamp::of(&before);
     let memo = memo.filter(|_| ctime_reliable(path));
-    if let Some(sha) = memo.and_then(|m| m.get(&stamp)) {
+    let start = SystemTime::now();
+    // An entry is used only while the file's times still lie SETTLE before
+    // now: after the clock was set back they may not, and the entry waits.
+    if let Some(sha) = memo
+        .filter(|_| stamp.settled_before(start))
+        .and_then(|m| m.get(&stamp))
+    {
         return Ok(FileDigest {
             sha256: sha,
             size: stamp.size,
         });
     }
-    let start = SystemTime::now();
     let mut f = File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -349,6 +370,18 @@ mod tests {
         );
         assert!(is_sha256(&sha256_hex(b"x")));
         assert!(!is_sha256("E3B0"));
+    }
+
+    #[test]
+    fn names_that_decode_to_the_same_text_list_apart() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let a = Path::new(OsStr::from_bytes(b"a\xff"));
+        let b = Path::new(OsStr::from_bytes(b"a\xfe"));
+        assert_eq!(a.to_string_lossy(), b.to_string_lossy());
+        assert_ne!(escape(a), escape(b));
+        assert_ne!(escape(Path::new("a\tb")), escape(Path::new("a\\tb")));
+        assert_eq!(escape(Path::new("dir/x.vcf")), "dir/x.vcf");
     }
 
     #[test]

@@ -6,13 +6,17 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub const USAGE: &str = "usage: og cache hit|seal [--adopted] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
+pub const USAGE: &str = "usage: og cache hit|seal [--token KEY] [--adopted] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
-         [--require ROLE=PATH] [--hint ROLE=TEXT]... --out ROLE=PATH...
+         [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH...
+       og cache recipe --recipe N [--image REF]... [--og]
        og cache digest FILE...
        og cache id FILE...
-hit: exit 0 when every output is the one these inputs make, 1 when the step must run.
-seal: record the outputs; --adopted only when no output has a receipt yet (exit 1 when one has).
+hit: exit 0 when every output is the one these inputs make, 1 when the step must run; either way it
+     prints the key of the inputs as they are now, for seal's --token.
+seal: record the outputs; --token is the key hit printed before the tool ran, and seal refuses when an
+     input changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
+recipe: print the recipe hash of a step, for a reader's --producer.
 Exit 2: the step must not run (inputs that disagree, a required input with no receipt), with what to do.
 ";
 
@@ -39,9 +43,38 @@ fn role_value<'a>(flag: &str, v: &'a str) -> Result<(&'a str, &'a str), String> 
     }
 }
 
-fn build(args: &[String]) -> Result<(Action, bool), String> {
+/// `STEP:OUTPUT:NUMBER:RECIPE`, split from the right so a step name may
+/// hold a colon.
+fn producer(v: &str) -> Result<(&str, &str, u64, &str), String> {
+    let bad = || format!("--producer wants ROLE=STEP:OUTPUT:NUMBER:RECIPE: {v:?}");
+    let mut it = v.rsplitn(4, ':');
+    let recipe = it.next().ok_or_else(bad)?;
+    let number = it.next().ok_or_else(bad)?;
+    let output = it.next().ok_or_else(bad)?;
+    let step = it.next().ok_or_else(bad)?;
+    let number: u64 = number
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| number.parse().ok())
+        .flatten()
+        .ok_or_else(bad)?;
+    if step.is_empty() || !is_role(output) || !crate::digest::is_sha256(recipe) {
+        return Err(bad());
+    }
+    Ok((step, output, number, recipe))
+}
+
+/// The flags of a run.
+struct Built {
+    act: Action,
+    adopted: bool,
+    token: Option<String>,
+}
+
+fn build(args: &[String]) -> Result<Built, String> {
     let (mut step, mut recipe) = (None, None);
     let mut adopted = false;
+    let mut token = None;
     let mut group: Option<String> = None;
     let mut ops: Vec<(String, String)> = Vec::new();
     let mut it = args.iter();
@@ -61,8 +94,9 @@ fn build(args: &[String]) -> Result<(Action, bool), String> {
         match flag.as_str() {
             "--step" => step = Some(v),
             "--recipe" => recipe = Some(v),
+            "--token" => token = Some(v),
             "--image" | "--param" | "--group" | "--in" | "--in-opt" | "--res" | "--res-opt"
-            | "--require" | "--hint" | "--out" => ops.push((flag.clone(), v)),
+            | "--require" | "--producer" | "--hint" | "--out" => ops.push((flag.clone(), v)),
             other => return Err(format!("unknown option {other}")),
         }
     }
@@ -105,6 +139,11 @@ fn build(args: &[String]) -> Result<(Action, bool), String> {
                 let (r, text) = role_value(flag, v)?;
                 act.hint(r, text)
             }
+            "--producer" => {
+                let (r, spec) = role_value(flag, v)?;
+                let (s, o, n, h) = producer(spec)?;
+                act.producer(r, s, o, n, h)
+            }
             "--out" => {
                 let (r, p) = role_value(flag, v)?;
                 if p.is_empty() {
@@ -133,7 +172,46 @@ fn build(args: &[String]) -> Result<(Action, bool), String> {
     if outs == 0 {
         return Err("at least one --out is required".into());
     }
-    Ok((act, adopted))
+    Ok(Built {
+        act,
+        adopted,
+        token,
+    })
+}
+
+/// `og cache recipe`: the recipe hash of a step.
+fn recipe(args: &[String]) -> Result<String, String> {
+    let (mut number, mut images, mut og) = (None, Vec::new(), None);
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--og" => {
+                og = Some(
+                    OG_ID
+                        .get()
+                        .ok_or("--og: this og does not know its identity")?
+                        .clone(),
+                );
+            }
+            "--recipe" | "--image" => {
+                let v = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+                if flag == "--recipe" {
+                    number = Some(v.clone());
+                } else {
+                    images.push(v.clone());
+                }
+            }
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let number = number.ok_or("--recipe is required")?;
+    let n: u64 = number
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| number.parse().ok())
+        .flatten()
+        .ok_or_else(|| format!("--recipe wants the step's CACHE_RECIPE number: {number:?}"))?;
+    Ok(crate::receipt::recipe_hash(n, &images, og.as_deref()))
 }
 
 fn usage_error(err: &mut dyn Write, msg: &str) -> u8 {
@@ -154,20 +232,40 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 0;
     }
     match verb {
+        Some("recipe") => match recipe(rest) {
+            Ok(h) => {
+                if writeln!(out, "{h}").is_err() {
+                    return 1;
+                }
+                0
+            }
+            Err(e) => usage_error(err, &e),
+        },
         Some("hit" | "seal") => {
-            let (act, adopted) = match build(rest) {
+            let Built {
+                act,
+                adopted,
+                token,
+            } = match build(rest) {
                 Ok(x) => x,
                 Err(e) => return usage_error(err, &e),
             };
             if verb == Some("hit") {
-                if adopted {
-                    return usage_error(err, "--adopted is for seal");
+                if adopted || token.is_some() {
+                    return usage_error(err, "--adopted and --token are for seal");
                 }
-                match act.hit() {
-                    Ok(Hit::Hit) => 0,
-                    Ok(Hit::Miss(why)) => {
-                        let _ = writeln!(err, "og cache: run: {why}");
-                        1
+                match act.hit_token() {
+                    Ok((hit, key)) => {
+                        if writeln!(out, "{key}").is_err() {
+                            return 2;
+                        }
+                        match hit {
+                            Hit::Hit => 0,
+                            Hit::Miss(why) => {
+                                let _ = writeln!(err, "og cache: run: {why}");
+                                1
+                            }
+                        }
                     }
                     Err(e) => {
                         let _ = writeln!(err, "{e}");
@@ -175,7 +273,13 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                     }
                 }
             } else {
-                match act.seal(adopted) {
+                let Some(token) = token else {
+                    return usage_error(
+                        err,
+                        "seal needs --token, the key hit printed before the tool ran",
+                    );
+                };
+                match act.seal(&token, adopted) {
                     Ok(Sealed::Sealed) => 0,
                     Ok(Sealed::NotAdopted(why)) => {
                         let _ = writeln!(err, "og cache: not adopted: {why}");

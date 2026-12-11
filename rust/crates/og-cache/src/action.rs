@@ -2,11 +2,17 @@
 //! writes. [`Action::hit`] says whether the outputs on disk are the ones
 //! these inputs make; [`Action::seal`] records that they are.
 
-use crate::digest::{FileDigest, Memo, digest};
+use crate::digest::{FileDigest, Memo, digest, is_sha256, sha256_hex};
 use crate::receipt::{Receipt, compute_key, receipt_path, recipe_hash, sorted_images};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
+
+/// The lineage value of an optional input that was declared and absent: a
+/// step that read no panel differs from one that read a panel, and from one
+/// that never said (no entry at all).
+pub const ABSENT: &str = "-";
 
 /// How an input counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,9 +59,21 @@ pub enum Hit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sealed {
     Sealed,
-    /// Adoption only: an output already has a receipt (or is missing), so
-    /// nothing was adopted and the step must run.
+    /// Adoption only: an output already has a receipt (or is missing), or
+    /// an input changed since the upgrade, so nothing was adopted and the
+    /// step must run.
     NotAdopted(String),
+}
+
+/// The step that writes a required input, as the reader expects it now: its
+/// step, the role of the output, and its current recipe (the `CACHE_RECIPE`
+/// number and the full recipe hash of its images and og).
+#[derive(Clone, Debug)]
+struct Producer {
+    step: String,
+    output: String,
+    number: u64,
+    recipe: String,
 }
 
 /// A step run: build it, then ask [`Action::hit`] or [`Action::seal`].
@@ -68,17 +86,19 @@ pub struct Action {
     params: BTreeMap<String, String>,
     inputs: Vec<In>,
     hints: BTreeMap<String, String>,
-    /// A required input's producer and its current `CACHE_RECIPE`.
-    producers: BTreeMap<String, u64>,
+    /// The producer of each required input.
+    producers: BTreeMap<String, Producer>,
     outputs: Vec<(String, PathBuf)>,
     memo: Option<Memo>,
     genome: Option<PathBuf>,
 }
 
-/// Where the upgrade snapshot of a sample folder lives: one file per source
-/// role, holding the digest that source had when og first saw it. It is not
-/// in `.owngenome-cache`, which may be cleared to free space: a snapshot
-/// taken again after that would vouch for whatever the sources are then.
+/// Where the upgrade snapshot lives: in a sample folder, one file per source
+/// role, holding the digest that source had when og first saw it, and the
+/// recipe of each producer whose output from before receipts was read; in
+/// GENOME_DIR, one file per resource. It is not in `.owngenome-cache`, which
+/// may be cleared to free space: a snapshot taken again after that would
+/// vouch for whatever the sources are then.
 pub const SNAPSHOT: &str = ".owngenome-upgrade";
 
 /// A role as a file name: bytes outside `[A-Za-z0-9_-]` as `%XX`.
@@ -107,60 +127,135 @@ fn role_of(file: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// A recorded snapshot entry: `sha256:` and a digest, alone on its line.
-fn snapshot_entry(p: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(p).ok()?;
+/// The snapshot key of a producer's recipe, in the sample folder.
+fn recipe_role(step: &str, output: &str) -> String {
+    format!("recipe/{step}/{output}")
+}
+
+/// The snapshot key of a resource, in GENOME_DIR: its role and its path, so
+/// two files a step reads in one role (the chip genes, or the genome) keep
+/// their own entries. The path is hashed: a snapshot holds no path.
+fn resource_role(role: &str, path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let h = sha256_hex(path.as_os_str().as_bytes());
+    format!("res/{role}/{}", &h[..16])
+}
+
+/// What a snapshot entry holds: `sha256:` and a digest, alone on its line.
+fn snapshot_value(text: &str) -> Option<String> {
     let v = text.strip_suffix('\n')?;
-    (v.len() == 71 && v.starts_with("sha256:")).then(|| v.to_owned())
+    v.strip_prefix("sha256:")
+        .is_some_and(is_sha256)
+        .then(|| v.to_owned())
 }
 
-/// The upgrade snapshot of sample folder `d`: role → `sha256:` digest;
-/// empty when none.
-pub fn read_snapshot(d: &Path) -> BTreeMap<String, String> {
-    let Ok(rd) = std::fs::read_dir(d.join(SNAPSHOT)) else {
-        return BTreeMap::new();
+/// A recorded snapshot entry, None when there is none. An entry that is
+/// there but holds no digest is damaged: an error, never a missing entry,
+/// or a snapshot taken again would vouch for the sources as they are now.
+fn snapshot_entry(p: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(p) {
+        Ok(text) => snapshot_value(&text).map(Some).ok_or_else(|| damaged(p)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => Err(damaged(p)),
+        Err(e) => Err(format!("ERROR: cannot read {}: {e}", shown(p))),
+    }
+}
+
+fn damaged(p: &Path) -> String {
+    format!(
+        "ERROR: {} is damaged, so nothing shows what this sample's files were when OwnGenome was upgraded.\n  Run again the steps whose results were made before the upgrade.",
+        shown(p)
+    )
+}
+
+/// The upgrade snapshot in folder `d`: role → `sha256:` digest; empty when
+/// none. A damaged entry is an error.
+pub fn read_snapshot(d: &Path) -> Result<BTreeMap<String, String>, String> {
+    let rd = match std::fs::read_dir(d.join(SNAPSHOT)) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => {
+            return Err(format!(
+                "ERROR: cannot read {}: {e}",
+                shown(&d.join(SNAPSHOT))
+            ));
+        }
     };
-    rd.flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            if name.starts_with('.') {
-                return None;
-            }
-            Some((role_of(&name)?, snapshot_entry(&e.path())?))
-        })
-        .collect()
+    let mut out = BTreeMap::new();
+    for e in rd {
+        let e = e.map_err(|e| format!("ERROR: cannot read {}: {e}", shown(&d.join(SNAPSHOT))))?;
+        let Ok(name) = e.file_name().into_string() else {
+            return Err(damaged(&e.path()));
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let role = role_of(&name).ok_or_else(|| damaged(&e.path()))?;
+        if let Some(v) = snapshot_entry(&e.path())? {
+            out.insert(role, v);
+        }
+    }
+    Ok(out)
 }
 
-/// Records `id` for `role` unless a record is there, and returns the one
-/// that holds: a record is written once, by linking a finished file into
-/// place, so two runs that start together cannot undo each other's. One
-/// that cannot be written (a read-only folder) is kept for this call only,
-/// which vouches for what is there now, as today's code does.
-fn record_snapshot(d: &Path, role: &str, id: &str) -> String {
+/// Whether an error says the folder cannot be written at all.
+fn read_only(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::ReadOnlyFilesystem | io::ErrorKind::PermissionDenied
+    )
+}
+
+/// Records `value` for `role` in folder `d` unless a record is there, and
+/// returns the one that holds: a record is written once, by linking a
+/// finished file into place, and read back, so two runs that start together
+/// cannot undo each other's. None when the folder cannot be written at all
+/// (a read-only GENOME_DIR): there is no snapshot. Any other failure is an
+/// error, never the value as it is now.
+fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     let dir = d.join(SNAPSHOT);
     let dest = dir.join(role_file(role));
-    if let Some(had) = snapshot_entry(&dest) {
-        return had;
+    if let Some(had) = snapshot_entry(&dest)? {
+        return Ok(Some(had));
     }
-    if std::fs::create_dir_all(&dir).is_err() {
-        return id.to_owned();
+    let fail = |e: io::Error| format!("ERROR: cannot record {}: {e}", shown(&dest));
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return if read_only(&e) {
+            Ok(None)
+        } else {
+            Err(fail(e))
+        };
     }
     let tmp = dir.join(format!(
         ".tmp-{}-{}",
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
-    let written = std::fs::write(&tmp, format!("{id}\n"))
+    let written = std::fs::write(&tmp, format!("{value}\n"))
         .and_then(|()| std::fs::File::open(&tmp)?.sync_all());
-    let linked = written.and_then(|()| std::fs::hard_link(&tmp, &dest));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return if read_only(&e) {
+            Ok(None)
+        } else {
+            Err(fail(e))
+        };
+    }
+    let linked = std::fs::hard_link(&tmp, &dest);
     let _ = std::fs::remove_file(&tmp);
-    match linked {
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            snapshot_entry(&dest).unwrap_or_else(|| id.to_owned())
-        }
-        _ => id.to_owned(),
+    // Already there (another run recorded it first): that record holds.
+    if let Err(e) = linked
+        && !dest.exists()
+    {
+        return Err(fail(e));
+    }
+    match snapshot_entry(&dest)? {
+        Some(v) => Ok(Some(v)),
+        None => Err(fail(io::Error::other(
+            "it is not there after it was written",
+        ))),
     }
 }
 
@@ -174,12 +269,16 @@ struct Resolved {
     recipe: String,
     inputs: BTreeMap<String, Option<String>>,
     lineage: BTreeMap<String, String>,
+    /// The first source or resource that differs from the upgrade snapshot,
+    /// for adoption's message: nothing shows an old output was made from it.
+    changed_since_upgrade: Option<String>,
 }
 
-/// Where a lineage entry came from, for the message of a conflict.
+/// Where a lineage entry came from, for the message of a conflict: the
+/// input's file, or None for an optional input that was absent.
 #[derive(Clone)]
 struct Origin {
-    path: PathBuf,
+    path: Option<PathBuf>,
     role: String,
     direct: bool,
 }
@@ -284,11 +383,31 @@ impl Action {
         self
     }
 
-    /// The current `CACHE_RECIPE` of the step that writes the required input
-    /// `role`: a receipt with another number is older code's output, and so
-    /// is a file with no receipt once the number is above 1.
-    pub fn producer_recipe(mut self, role: &str, number: u64) -> Self {
-        self.producers.insert(role.to_owned(), number);
+    /// The step that writes the required input `role` as this reader expects
+    /// it now: `step`, the role of its `output`, its `CACHE_RECIPE` `number`
+    /// and its full `recipe` ([`crate::receipt::recipe_hash`] of the number,
+    /// its pinned images and og). A receipt from another step or output, or
+    /// with another number or recipe, is older code's output; so is a file
+    /// with no receipt once the number is above 1, or once the recipe differs
+    /// from the one the upgrade snapshot recorded. A required input must name
+    /// its producer.
+    pub fn producer(
+        mut self,
+        role: &str,
+        step: &str,
+        output: &str,
+        number: u64,
+        recipe: &str,
+    ) -> Self {
+        self.producers.insert(
+            role.to_owned(),
+            Producer {
+                step: step.to_owned(),
+                output: output.to_owned(),
+                number,
+                recipe: recipe.to_owned(),
+            },
+        );
         self
     }
 
@@ -325,6 +444,14 @@ impl Action {
                 self.step, self.recipe
             ))
         })?;
+        for i in self.inputs.iter().filter(|i| i.kind == Kind::Require) {
+            if !self.producers.contains_key(&i.role) {
+                return Err(Refused(format!(
+                    "ERROR: step {}: the required input {} names no producer, so nothing can tell whether its step's current code made it.",
+                    self.step, i.role
+                )));
+            }
+        }
         let memo = self.memo.as_ref();
         // What each input is on disk: None for an absent optional one.
         let mut found: Vec<Option<Found>> = Vec::new();
@@ -355,19 +482,40 @@ impl Action {
         }
         // The upgrade snapshot: per sample folder, the first digest seen of
         // each of the person's inputs that no run has made since the
-        // upgrade: one with no receipt, or one only adopted, which is still
-        // the file from before the upgrade.
+        // upgrade (one with no receipt, or one only adopted, which is still
+        // the file from before the upgrade); in GENOME_DIR, the first digest
+        // seen of each resource. A folder that cannot be written has none.
         let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
+        let mut changed_since_upgrade = None;
         for (i, f) in self.inputs.iter().zip(&found) {
-            if let (Kind::Input, Some((p, _, r, content))) = (i.kind, f)
-                && r.as_ref().is_none_or(|r| r.adopted)
-                && let Some(d) = self.sample_dir(p)
-            {
-                let m = snaps.entry(d.clone()).or_insert_with(|| read_snapshot(&d));
-                if !m.contains_key(&i.role) {
-                    let held = record_snapshot(&d, &i.role, content);
-                    m.insert(i.role.clone(), held);
+            let Some((p, _, r, content)) = f else {
+                continue;
+            };
+            let (dir, role) = match i.kind {
+                Kind::Input if r.as_ref().is_none_or(|r| r.adopted) => {
+                    (self.sample_dir(p), i.role.clone())
                 }
+                Kind::Resource => (self.genome.clone(), resource_role(&i.role, p)),
+                _ => continue,
+            };
+            let Some(d) = dir else { continue };
+            if !snaps.contains_key(&d) {
+                snaps.insert(d.clone(), read_snapshot(&d).map_err(Refused)?);
+            }
+            let held = match snaps.get(&d).and_then(|m| m.get(&role)) {
+                Some(v) => Some(v.clone()),
+                None => record_snapshot(&d, &role, content).map_err(Refused)?,
+            };
+            let Some(held) = held else { continue };
+            if held != *content && changed_since_upgrade.is_none() {
+                changed_since_upgrade = Some(format!(
+                    "{} ({}) changed since the first upgraded run saw it",
+                    shown(p),
+                    i.role
+                ));
+            }
+            if let Some(m) = snaps.get_mut(&d) {
+                m.insert(role, held);
             }
         }
         let mut inputs = BTreeMap::new();
@@ -375,13 +523,13 @@ impl Action {
         let mut add = |k: String, id: String, o: Origin| -> Result<(), Refused> {
             match lineage.get(&k) {
                 Some((had, _)) if *had == id => Ok(()),
-                Some((_, first)) => {
+                Some((had, first)) => {
                     // Name the step to run again by the input that brought
                     // the older lineage in, not the one the step reads directly.
                     let redo = if o.direct { &first.role } else { &o.role };
                     Err(Refused(format!(
                         "{}{}",
-                        conflict(&k, first, &o).0,
+                        conflict(&k, first, had, &o, &id).0,
                         self.redo(redo)
                     )))
                 }
@@ -394,11 +542,22 @@ impl Action {
         for (i, f) in self.inputs.iter().zip(&found) {
             let q = Self::qualified(i);
             let Some((path, id, receipt, _)) = f else {
-                inputs.insert(q, None);
+                // Declared and absent: in the key, and in the lineage, so a
+                // reader with the file and one without it never agree.
+                inputs.insert(q.clone(), None);
+                add(
+                    q,
+                    ABSENT.to_owned(),
+                    Origin {
+                        path: None,
+                        role: i.role.clone(),
+                        direct: true,
+                    },
+                )?;
                 continue;
             };
             let origin = |direct| Origin {
-                path: path.clone(),
+                path: Some(path.clone()),
                 role: i.role.clone(),
                 direct,
             };
@@ -414,33 +573,67 @@ impl Action {
                     self.redo(&i.role)
                 ))
             };
-            let producer = self.producers.get(&i.role).copied();
-            if i.kind == Kind::Require
-                && let (Some(r), Some(n)) = (receipt, producer)
-                && r.cache_recipe != n
-            {
-                return Err(refuse(&format!(
-                    "was made by an older version of its step (recipe {}, now {n})",
-                    r.cache_recipe
-                )));
+            if i.kind == Kind::Require {
+                let p = &self.producers[&i.role];
+                if let Some(r) = receipt {
+                    if r.step != p.step || r.this != p.output {
+                        return Err(refuse(&format!(
+                            "was recorded by step {} as {}, not by step {} as {}",
+                            r.step, r.this, p.step, p.output
+                        )));
+                    }
+                    if r.cache_recipe != p.number {
+                        return Err(refuse(&format!(
+                            "was made by an older version of its step (recipe {}, now {})",
+                            r.cache_recipe, p.number
+                        )));
+                    }
+                    if r.recipe != p.recipe {
+                        return Err(refuse(
+                            "was made with other images or another og than its step uses now",
+                        ));
+                    }
+                }
             }
             if i.kind == Kind::Require && receipt.is_none() {
+                let p = &self.producers[&i.role];
                 if receipt_path(path).exists() {
                     return Err(refuse(
                         "was changed after the step that wrote it recorded it",
                     ));
                 }
-                if producer.unwrap_or(1) != 1 {
+                if p.number != 1 {
                     return Err(refuse(
                         "was made before OwnGenome kept receipts, by an older version of its step",
                     ));
                 }
                 // Made before receipts existed: it counts as made from its
-                // sample's sources as the upgrade snapshot holds them.
+                // sample's sources as the upgrade snapshot holds them, by
+                // the producer recipe the snapshot recorded.
                 let Some(d) = self.sample_dir(path) else {
                     return Err(refuse("has no record of what it was made from"));
                 };
-                let mut snap = snaps.get(&d).cloned().unwrap_or_else(|| read_snapshot(&d));
+                if !snaps.contains_key(&d) {
+                    snaps.insert(d.clone(), read_snapshot(&d).map_err(Refused)?);
+                }
+                let recipe_key = recipe_role(&p.step, &p.output);
+                let want = format!("sha256:{}", p.recipe);
+                let held = match snaps.get(&d).and_then(|m| m.get(&recipe_key)) {
+                    Some(v) => Some(v.clone()),
+                    None => record_snapshot(&d, &recipe_key, &want).map_err(Refused)?,
+                };
+                if held.is_some_and(|h| h != want) {
+                    return Err(refuse(
+                        "was made before OwnGenome kept receipts, and its step has changed since (other images or another og)",
+                    ));
+                }
+                let mut snap: BTreeMap<String, String> = snaps
+                    .get(&d)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| !k.starts_with("recipe/"))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
                 for (j, g) in self.inputs.iter().zip(&found) {
                     if j.kind != Kind::Input || j.group != i.group {
                         continue;
@@ -483,53 +676,92 @@ impl Action {
             recipe,
             inputs,
             lineage: lineage.into_iter().map(|(k, (v, _))| (k, v)).collect(),
+            changed_since_upgrade,
         })
+    }
+
+    /// The key of the inputs as they are now: take it before the tool runs
+    /// and give it to [`Action::seal`] after, so an input replaced while the
+    /// tool ran is never recorded as what the output was made from.
+    pub fn token(&self) -> Result<String, Refused> {
+        Ok(self.resolve()?.key)
     }
 
     /// Whether every output on disk is the one these inputs make. A refusal
     /// when the inputs disagree with each other or a required input has no
     /// receipt.
     pub fn hit(&self) -> Result<Hit, Refused> {
+        self.hit_token().map(|(h, _)| h)
+    }
+
+    /// [`Action::hit`], and the [`Action::token`] of the inputs it checked.
+    pub fn hit_token(&self) -> Result<(Hit, String), Refused> {
         let r = self.resolve()?;
+        let hit = self.outputs_match(&r.key);
+        Ok((hit, r.key))
+    }
+
+    /// Whether the outputs on disk are one set that one seal recorded for
+    /// `key`: every receipt names the same outputs with the same digests,
+    /// and every output still has its digest. Outputs from two seals of the
+    /// same key (a data file from one run, its index from another) miss.
+    fn outputs_match(&self, key: &str) -> Hit {
         let roles: Vec<&String> = self.outputs.iter().map(|(role, _)| role).collect();
+        let mut set: Option<BTreeMap<String, FileDigest>> = None;
         for (role, path) in &self.outputs {
             if !path.exists() {
-                return Ok(Hit::Miss(format!("{} does not exist", shown(path))));
+                return Hit::Miss(format!("{} does not exist", shown(path)));
             }
             let Ok(Some(rec)) = Receipt::read(path) else {
-                return Ok(Hit::Miss(format!("{} has no receipt", shown(path))));
+                return Hit::Miss(format!("{} has no receipt", shown(path)));
             };
-            if rec.key != r.key {
-                return Ok(Hit::Miss(format!(
+            if rec.key != key {
+                return Hit::Miss(format!(
                     "{} was made from other inputs or settings",
                     shown(path)
-                )));
+                ));
             }
             if rec.this != *role || !rec.outputs.keys().eq(sorted(&roles)) {
-                return Ok(Hit::Miss(format!(
-                    "{} was recorded as another output",
-                    shown(path)
-                )));
+                return Hit::Miss(format!("{} was recorded as another output", shown(path)));
             }
-            match digest(path, self.memo.as_ref()) {
-                Ok(d) if Some(&d) == rec.outputs.get(role) => {}
-                _ => {
-                    return Ok(Hit::Miss(format!(
-                        "{} changed after it was made",
+            match &set {
+                None => set = Some(rec.outputs.clone()),
+                Some(s) if *s == rec.outputs => {}
+                Some(_) => {
+                    return Hit::Miss(format!(
+                        "{} was recorded by another run than the other outputs",
                         shown(path)
-                    )));
+                    ));
                 }
             }
         }
-        Ok(Hit::Hit)
+        let set = set.unwrap_or_default();
+        for (role, path) in &self.outputs {
+            match digest(path, self.memo.as_ref()) {
+                Ok(d) if Some(&d) == set.get(role) => {}
+                _ => {
+                    return Hit::Miss(format!("{} changed after it was made", shown(path)));
+                }
+            }
+        }
+        Hit::Hit
     }
 
-    /// Records that the outputs on disk are the ones these inputs make. With
-    /// `adopted`, only when no output has a receipt yet: the receipt of an
-    /// output made before receipts existed, which the step's old check would
-    /// have skipped.
-    pub fn seal(&self, adopted: bool) -> Result<Sealed, Refused> {
+    /// Records that the outputs on disk are the ones these inputs make.
+    /// `before` is the [`Action::token`] taken before the tool ran: the
+    /// inputs are read again now, and when any changed meanwhile nothing is
+    /// recorded. With `adopted`, only when no output has a receipt yet: the
+    /// legacy receipt of an output made before receipts existed, which the
+    /// step's old check would have skipped, and only while its sources and
+    /// resources are the ones the upgrade snapshot holds.
+    pub fn seal(&self, before: &str, adopted: bool) -> Result<Sealed, Refused> {
         let r = self.resolve()?;
+        if r.key != before {
+            return Err(Refused(format!(
+                "ERROR: step {}: an input changed while the step ran, so its output may come from the file as it was before.\n  Run the step again.",
+                self.step
+            )));
+        }
         if adopted {
             // A raised number means the output's meaning changed since
             // receipts began: an output from before them is older code's.
@@ -537,6 +769,11 @@ impl Action {
                 return Ok(Sealed::NotAdopted(format!(
                     "CACHE_RECIPE is {}, so an output from before receipts was made by an older version of step {}",
                     r.number, self.step
+                )));
+            }
+            if let Some(why) = &r.changed_since_upgrade {
+                return Ok(Sealed::NotAdopted(format!(
+                    "{why}, so nothing shows the output was made from it"
                 )));
             }
             for (_, path) in &self.outputs {
@@ -597,9 +834,38 @@ fn sorted<'a>(roles: &[&'a String]) -> impl Iterator<Item = &'a String> {
     v.into_iter()
 }
 
-/// The message for two inputs that name different files for one lineage role.
-fn conflict(key: &str, a: &Origin, b: &Origin) -> Refused {
+/// The message for two inputs that name different files for one lineage
+/// role, or that disagree on whether there was one (`a_id` and `b_id` are
+/// the ids each brought; [`ABSENT`] when an optional input was absent).
+fn conflict(key: &str, a: &Origin, a_id: &str, b: &Origin, b_id: &str) -> Refused {
     let what = key.rsplit('/').next().unwrap_or(key);
+    let name = |o: &Origin| {
+        o.path
+            .as_deref()
+            .map(shown)
+            .unwrap_or_else(|| "this step".into())
+    };
+    if a_id == ABSENT || b_id == ABSENT {
+        let (without, with) = if a_id == ABSENT { (a, b) } else { (b, a) };
+        return Refused(match (without.direct, with.direct) {
+            (true, _) => format!(
+                "ERROR: {} was made with a {what} file, but this step has none.",
+                name(with)
+            ),
+            (_, true) => format!(
+                "ERROR: {} was made without a {what} file, but this step has {}.",
+                name(without),
+                name(with)
+            ),
+            _ => format!(
+                "ERROR: {} ({}) was made without a {what} file, and {} ({}) with one.",
+                name(without),
+                without.role,
+                name(with),
+                with.role
+            ),
+        });
+    }
     let (direct, other) = if b.direct && !a.direct {
         (b, a)
     } else {
@@ -608,15 +874,15 @@ fn conflict(key: &str, a: &Origin, b: &Origin) -> Refused {
     if direct.direct && direct.role == what {
         return Refused(format!(
             "ERROR: {} was made from a different {what} than {}.",
-            shown(&other.path),
-            shown(&direct.path)
+            name(other),
+            name(direct)
         ));
     }
     Refused(format!(
         "ERROR: {} ({}) and {} ({}) were made from different {what} files.",
-        shown(&a.path),
+        name(a),
         a.role,
-        shown(&b.path),
+        name(b),
         b.role
     ))
 }

@@ -54,8 +54,27 @@ fn chmod_r(p: &Path, writable: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-/// og cache ARGS with GENOME_DIR and the cache folder set: (exit, stdout, stderr).
+/// og cache ARGS with GENOME_DIR and the cache folder set: (exit, stdout,
+/// stderr). A seal with no `--token` gets the one a hit right before it
+/// prints, as a step with nothing to run between them.
 fn og(genome: &Path, cache: Option<&Path>, args: &[&str]) -> (i32, String, String) {
+    if args.first() == Some(&"seal") && !args.contains(&"--token") {
+        let mut hit: Vec<&str> = args.iter().copied().filter(|a| *a != "--adopted").collect();
+        hit[0] = "hit";
+        let (rc, token, err) = og_raw(genome, cache, &hit);
+        if rc == 2 {
+            return (rc, token, err);
+        }
+        let token = token.trim().to_owned();
+        let mut a = args.to_vec();
+        a.insert(1, &token);
+        a.insert(1, "--token");
+        return og_raw(genome, cache, &a);
+    }
+    og_raw(genome, cache, args)
+}
+
+fn og_raw(genome: &Path, cache: Option<&Path>, args: &[&str]) -> (i32, String, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_og"));
     c.arg("cache").args(args).env("GENOME_DIR", genome);
     match cache {
@@ -257,6 +276,8 @@ fn a_prerequisite_from_before_receipts_passes_until_the_alignment_changes() {
             format!("result={}", g.join("S1/out.txt").display()),
             "--hint".into(),
             "result=scripts/99-step.sh S1".into(),
+            "--producer".into(),
+            format!("result=99:result:1:{}", recipe1()),
             "--out".into(),
             format!("report={}", g.join("S1/report.txt").display()),
         ]
@@ -357,11 +378,30 @@ fn a_bad_call_exits_2_with_the_usage() {
                 "--out",
                 "r=/x",
             ][..],
-            "--adopted is for seal",
+            "--adopted and --token are for seal",
         ),
         (&["digest"][..], "needs a FILE"),
+        (
+            &["seal", "--step", "1", "--recipe", "1", "--out", "r=/x"][..],
+            "seal needs --token",
+        ),
+        (
+            &[
+                "hit",
+                "--step",
+                "1",
+                "--recipe",
+                "1",
+                "--producer",
+                "r=99:out:one:ab",
+                "--out",
+                "r=/x",
+            ][..],
+            "STEP:OUTPUT:NUMBER:RECIPE",
+        ),
+        (&["recipe", "--image"][..], "needs a value"),
     ] {
-        let (rc, _, err) = og(g, None, args);
+        let (rc, _, err) = og_raw(g, None, args);
         assert_eq!(rc, 2, "{args:?}: {err}");
         assert!(
             err.contains("usage: og cache") && err.contains(want),
@@ -390,4 +430,92 @@ fn an_old_output_is_not_adopted_once_the_step_recipe_is_above_1() {
     );
     assert!(!g.join("S1/out.txt.ogkey").exists());
     assert_eq!(run(&g, &cache, "hit", "a", "2"), 1, "the step runs");
+}
+
+/// The recipe of a step at 1 with no image, as `og cache recipe` prints it.
+fn recipe1() -> String {
+    let d = std::env::temp_dir();
+    let (rc, out, err) = og_raw(&d, None, &["recipe", "--recipe", "1"]);
+    assert_eq!(rc, 0, "{err}");
+    out.trim().to_owned()
+}
+
+#[test]
+fn the_recipe_verb_counts_number_images_and_og() {
+    let d = std::env::temp_dir();
+    let get = |a: &[&str]| {
+        let (rc, out, err) = og_raw(&d, None, a);
+        assert_eq!(rc, 0, "{err}");
+        out.trim().to_owned()
+    };
+    let one = get(&["recipe", "--recipe", "1"]);
+    assert_eq!(one.len(), 64);
+    assert_ne!(one, get(&["recipe", "--recipe", "2"]));
+    assert_ne!(
+        one,
+        get(&["recipe", "--recipe", "1", "--image", "a@sha256:1"])
+    );
+    assert_ne!(one, get(&["recipe", "--recipe", "1", "--og"]));
+}
+
+#[test]
+fn a_seal_with_the_token_of_other_inputs_exits_2_and_writes_nothing() {
+    let d = scratch("token");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    fs::write(g.join("S1/out.txt"), "result\n").unwrap();
+    let a = step(&g, "hit", "a", "1");
+    let a: Vec<&str> = a.iter().map(String::as_str).collect();
+    let (rc, token, _) = og_raw(&g, Some(&cache), &a);
+    assert_eq!(rc, 1);
+    let token = token.trim().to_owned();
+    assert_eq!(token.len(), 64, "hit prints the key: {token}");
+    // The input is replaced while the tool runs.
+    fs::write(g.join("S1/reads.txt"), "TTTT\n").unwrap();
+    let s = step(&g, "seal", "a", "1");
+    let mut s: Vec<&str> = s.iter().map(String::as_str).collect();
+    s.insert(1, &token);
+    s.insert(1, "--token");
+    let (rc, _, err) = og_raw(&g, Some(&cache), &s);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("changed while the step ran"), "{err}");
+    assert!(!g.join("S1/out.txt.ogkey").exists());
+}
+
+#[test]
+fn a_prerequisite_from_another_producer_recipe_exits_2() {
+    let d = scratch("producer");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    fs::write(g.join("S1/out.txt"), "result\n").unwrap();
+    assert_eq!(run(&g, &cache, "seal", "a", "1"), 0);
+    let reader = |producer: String| -> Vec<String> {
+        vec![
+            "hit".to_owned(),
+            "--step".into(),
+            "98".into(),
+            "--recipe".into(),
+            "1".into(),
+            "--require".into(),
+            format!("result={}", g.join("S1/out.txt").display()),
+            "--producer".into(),
+            producer,
+            "--out".into(),
+            format!("report={}", g.join("S1/report.txt").display()),
+        ]
+    };
+    let ok = reader(format!("result=99:result:1:{}", recipe1()));
+    let ok: Vec<&str> = ok.iter().map(String::as_str).collect();
+    let (rc, _, err) = og_raw(&g, Some(&cache), &ok);
+    assert_eq!(rc, 1, "it runs: {err}");
+    let d2 = std::env::temp_dir();
+    let (_, two, _) = og_raw(&d2, None, &["recipe", "--recipe", "2"]);
+    let raised = reader(format!("result=99:result:2:{}", two.trim()));
+    let raised: Vec<&str> = raised.iter().map(String::as_str).collect();
+    let (rc, _, err) = og_raw(&g, Some(&cache), &raised);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("recipe 1, now 2"), "{err}");
+    let none = reader("result=99:result:1:x".into());
+    let none: Vec<&str> = none.iter().map(String::as_str).collect();
+    assert_eq!(og_raw(&g, Some(&cache), &none).0, 2);
 }
