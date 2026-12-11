@@ -1,0 +1,1 @@
+- Step 45 now reports DYS442 on FamilyTreeDNA's scale: FamilyTreeDNA counts only the last TATC block of `[TATC]2 [TGTC]3 [TATC]n` (ISOGG: NIST's count minus five), so the GRCh38 reference reads 12, where the step printed 15, a count on neither lab's scale. The guide no longer says no counting rule is published for it.
