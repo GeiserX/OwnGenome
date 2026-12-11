@@ -2026,6 +2026,14 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     if c_called {
         limitations.push(s(og_summary::lpa::C_MARKER_CAVEAT));
     }
+    // rs10455872 either way, as the report's Lp(a) message says it: a G copy
+    // comes from studies of people of European descent, and no G copy does
+    // not rule out a raised Lp(a).
+    match og_summary::lpa::evidence(lpa).g_copies {
+        Some(n) if n > 0 => limitations.push(s(og_summary::lpa::G_MARKER_CAVEAT)),
+        Some(0) => limitations.push(s(og_summary::lpa::G_MARKER_ABSENT)),
+        _ => {}
+    }
     put(&mut fact, "limitations", Value::Array(limitations));
     put(&mut fact, "sensitivity", obj([("level", s("normal"))]));
     put(&mut fact, "origin", origin(summary, "lpa", "46"));
