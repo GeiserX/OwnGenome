@@ -383,6 +383,62 @@ fn a_haploid_sv_call_is_hemizygous_only_for_a_man_outside_the_pars() {
     }
 }
 
+/// The copies behind "hemizygous" are read over the SV's whole span, which
+/// starts on the base after SV_start (the VCF POS, the base before the
+/// event): a man's deletion that enters PAR2 at 155701383 is neither
+/// hemizygous nor homozygous, and neither is a 1/1 off the PARs for a
+/// person of no declared sex. Spans next to a PAR boundary that do not
+/// cross it keep their words, in both reports.
+#[test]
+fn an_sv_genotype_reads_by_the_copies_over_its_whole_span() {
+    let unresolved = "alt allele called, copy number unresolved (1/1)";
+    for (sex, sv, gt, word) in [
+        ("male", "chrX:155700000-155703000", "1/1", unresolved),
+        (
+            "male",
+            "chrX:155700000-155703000",
+            "1",
+            "one allele called (1)",
+        ),
+        (
+            "male",
+            "chrX:155700000-155701382",
+            "1/1",
+            "hemizygous (1/1)",
+        ),
+        ("male", "chrX:2781479-2790000", "1/1", "hemizygous (1/1)"),
+        (
+            "male",
+            "chrX:155701382-155703000",
+            "1/1",
+            "homozygous (1/1)",
+        ),
+        ("male", "chrX:x-155703000", "1/1", unresolved),
+        ("male", "chr7:x-5000", "1/1", "homozygous (1/1)"),
+        ("unknown", "chrX:50000000-50010000", "1/1", unresolved),
+        ("unknown", "chrX:1000000-1005000", "1/1", "homozygous (1/1)"),
+        (
+            "female",
+            "chrX:50000000-50010000",
+            "1/1",
+            "homozygous (1/1)",
+        ),
+    ] {
+        let row = gt_row(sv, &format!("\"{gt}\""));
+        let (txt, page) = reports(&annotsv_as(sex, &[&row], &[]));
+        let want = format!("{sv}  class 4  genotype: {word}  G1");
+        assert!(
+            txt.contains(&want),
+            "{sex}: the text report lacks {want:?}:\n{txt}"
+        );
+        let card = frame(&page, "structural-variants");
+        assert!(
+            card.contains(&format!("<td>{word}</td>")),
+            "{sex} {sv}: the card lacks {word:?}:\n{card}"
+        );
+    }
+}
+
 // --- MEI: a filtered call and a site with too few reads ---------------------------
 
 #[test]

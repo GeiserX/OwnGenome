@@ -385,11 +385,62 @@ pub fn one_copy(chrom: &[u8], pos: u64) -> bool {
     !par.iter().any(|&(a, b)| (a..=b).contains(&pos))
 }
 
+/// How many copies of the bases `lo` to `hi` (1-based, inclusive) a person
+/// carries: 2 off chrX and chrY, and inside one pseudoautosomal region; 1
+/// on a man's chrX or chrY with no base in one. `None` when that does not
+/// follow: a span that crosses a PAR boundary, an empty span, a sex
+/// chromosome of a person of unknown sex outside the PARs, or a woman's
+/// chrY.
+pub fn copies(chrom: &[u8], lo: u64, hi: u64, male: Option<bool>) -> Option<u8> {
+    let par = match chrom.strip_prefix(b"chr").unwrap_or(chrom) {
+        b"X" => &PAR_X,
+        b"Y" => &PAR_Y,
+        _ => return Some(2),
+    };
+    if lo == 0 || hi < lo {
+        return None;
+    }
+    if par.iter().any(|&(a, b)| a <= lo && hi <= b) {
+        return Some(2);
+    }
+    if par.iter().any(|&(a, b)| a <= hi && lo <= b) {
+        return None;
+    }
+    match (male, chrom.ends_with(b"X")) {
+        (Some(true), _) => Some(1),
+        (Some(false), true) => Some(2),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::GzEncoder;
+
+    #[test]
+    fn copies_of_a_span() {
+        let man = Some(true);
+        assert_eq!(copies(b"chr1", 5, 9, man), Some(2));
+        assert_eq!(copies(b"chrX", 100_000_000, 100_001_000, man), Some(1));
+        assert_eq!(
+            copies(b"chrX", 100_000_000, 100_001_000, Some(false)),
+            Some(2)
+        );
+        assert_eq!(copies(b"chrX", 100_000_000, 100_001_000, None), None);
+        assert_eq!(copies(b"chrY", 20_000_000, 20_001_000, Some(false)), None);
+        // inside PAR2, across its first base, and ending just before it
+        assert_eq!(copies(b"chrX", 155_701_383, 155_702_000, man), Some(2));
+        assert_eq!(copies(b"chrX", 155_700_001, 155_703_000, man), None);
+        assert_eq!(copies(b"chrX", 155_700_001, 155_701_382, man), Some(1));
+        // PAR1's last base, then the first base past it
+        assert_eq!(copies(b"chrX", 2_781_000, 2_781_479, None), Some(2));
+        assert_eq!(copies(b"chrX", 2_781_479, 2_781_479, man), Some(2));
+        assert_eq!(copies(b"chrX", 2_781_480, 2_790_000, man), Some(1));
+        assert_eq!(copies(b"chrX", 9, 3, man), None);
+        assert_eq!(copies(b"chrX", 0, 3, man), None);
+    }
 
     fn lines(bytes: &[u8], utf8: Utf8) -> Vec<String> {
         let mut l = Lines::new(io::Cursor::new(bytes.to_vec()), utf8);
