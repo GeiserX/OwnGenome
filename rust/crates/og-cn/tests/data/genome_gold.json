@@ -77,7 +77,7 @@
         "estimate": "5.00",
         "alpha_globin_genes": "5",
         "status": "called",
-        "message": "5 alpha-globin genes: more than four, a triplication (as aaa/aa)"
+        "message": "5 alpha-globin genes: an estimated copy gain, compatible with a triplication (as aaa/aa) or another configuration; no effect alone, but with a beta-thalassaemia variant it can make the anaemia worse (variable); the configuration and which chromosome carries it need a clinical test"
       }
     ],
     [
