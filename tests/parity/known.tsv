@@ -793,3 +793,55 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	all-history	all-history.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	all-nf	all-nf.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	all-nf	all-nf.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	all	all.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-full	cb-full.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-full	cb-full.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-nf	cb-nf.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-nf	cb-nf.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-notgz	cb-notgz.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-notgz	cb-notgz.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-quoted-interval	cb-quoted-interval.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-quoted-interval	cb-quoted-interval.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-quoted-smn	cb-quoted-smn.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-quoted-smn	cb-quoted-smn.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-unicode-contig	cb-unicode-contig.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	cb-unicode-contig	cb-unicode-contig.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-escape	m-clinical-escape.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-escape	m-clinical-escape.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-failed	m-clinical-failed.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-failed	m-clinical-failed.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-stale	m-clinical-stale.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-stale	m-clinical-stale.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-unreadable	m-clinical-unreadable.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinical-unreadable	m-clinical-unreadable.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinvar-many	m-clinvar-many.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinvar-many	m-clinvar-many.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinvar-none	m-clinvar-none.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-clinvar-none	m-clinvar-none.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-couple-empty	m-couple-empty.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-couple-empty	m-couple-empty.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-couple	m-couple.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-couple	m-couple.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-cpsr-none	m-cpsr-none.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-cpsr-none	m-cpsr-none.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-cpsr-noown	m-cpsr-noown.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-cpsr-noown	m-cpsr-noown.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-sf-notes	m-sf-notes.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-sf-notes	m-sf-notes.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-since-clinical	m-since-clinical.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-since-clinical	m-since-clinical.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-slivar-phase	m-slivar-phase.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-slivar-phase	m-slivar-phase.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-slivar-unphased	m-slivar-unphased.html	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+report-render	m-slivar-unphased	m-slivar-unphased.txt	A HIGH-impact secondary-findings row names the transcript the prediction was read on, its set and accession ("on the MANE Select transcript T1").
+vcf-csq-rank	edge-floors	out.vcf	Each gene's own transcript set (MANE, else canonical, else any) is chosen before the genes are compared, so one gene's set no longer hides another gene's more severe entry; ties go to a MANE entry, then the first entry, and an entry with no SYMBOL counts only when none has one. The synthetic multi-gene records move.
+vcf-csq-rank	edge	out.vcf	Each gene's own transcript set (MANE, else canonical, else any) is chosen before the genes are compared, so one gene's set no longer hides another gene's more severe entry; ties go to a MANE entry, then the first entry, and an entry with no SYMBOL counts only when none has one. The synthetic multi-gene records move.
+vcf-csq-rank	gnomad	out.vcf	Each gene's own transcript set (MANE, else canonical, else any) is chosen before the genes are compared, so one gene's set no longer hides another gene's more severe entry; ties go to a MANE entry, then the first entry, and an entry with no SYMBOL counts only when none has one. The synthetic multi-gene records move.
+vcf-csq-rank	synthetic-500k	out.vcf	Each gene's own transcript set (MANE, else canonical, else any) is chosen before the genes are compared, so one gene's set no longer hides another gene's more severe entry; ties go to a MANE entry, then the first entry, and an entry with no SYMBOL counts only when none has one. The synthetic multi-gene records move.

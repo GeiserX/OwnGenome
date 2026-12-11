@@ -1555,6 +1555,34 @@ mod tests {
         }
     }
 
+    /// A HIGH prediction's finding names the transcript it was read on:
+    /// the MANE Plus Clinical one, with its accession.
+    #[test]
+    fn a_high_impact_finding_names_its_transcript() {
+        let summary = parse(
+            r#""clinical": {"state": "ok", "data": {"variants": 1, "acmg_sf": {
+                "version": "ACMG SF v3.3", "genes_on_list": 84, "clinvar_hits": [],
+                "high_impact": [{"gene": "SCN5A", "variant": "chr3:100 C>T", "genotype": "het",
+                  "consequence": "stop_gained", "transcript": "MANE_PLUS_CLINICAL",
+                  "transcript_id": "ENST2", "frequency": "rare", "rule": "All P and LP",
+                  "rule_note": null, "severity": null}],
+                "high_impact_checked": true}}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        let f = found
+            .iter()
+            .find(|f| f.gene == s("SCN5A"))
+            .expect("the SCN5A finding");
+        let ev = evidence_of(f);
+        assert!(
+            ev.iter().any(|e| e.contains(
+                "VEP prediction for review: stop_gained on the MANE Plus Clinical transcript ENST2"
+            )),
+            "{ev:?}"
+        );
+    }
+
     /// Predictions and open clinical evidence remain at Review, even if
     /// an older summary listed them with its positive findings.
     #[test]

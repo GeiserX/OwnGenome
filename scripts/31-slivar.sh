@@ -344,7 +344,7 @@ echo "  Total prioritized variants: ${PRIORITIZED_COUNT}"
 
 # Columns both TSVs end with: the frequency fields VEP wrote ('.' for a field
 # it did not), the frequency tier, the transcript set step 23 ranks on and
-# the MANE consequence ('.' when the record has no MANE transcript).
+# the MANE consequence ('.' when the ranked transcript is not a MANE one).
 EXTRA_HEAD=$'MAX_AF\tgnomADe_AF\tgnomADg_AF\tFREQ_TIER\tTRANSCRIPT\tMANE_Consequence'
 EXTRA_FMT=""
 for f in MAX_AF gnomADe_AF gnomADg_AF; do

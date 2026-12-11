@@ -229,7 +229,8 @@ fn table_records(
 }
 
 /// The variants of step 23 or 31's VCF: the gene of `gene_tag` when the
-/// record has one, else the genes of the CSQ entries `csq_rank` picks; with
+/// record has one, else the genes of the CSQ entries in the set of the
+/// entry `csq_rank` ranks; with
 /// `with_rsids`, the rsIDs of every CSQ entry's Existing_variation.
 fn vcf_records(
     path: &str,
@@ -265,12 +266,18 @@ fn vcf_records(
             .filter(|g| !g.is_empty() && **g != ".");
         let genes = match (tagged, &fmt) {
             (Some(g), _) => BTreeSet::from([text::upper(g)]),
-            (None, Some(f)) => csq_rank(f, csq)
-                .1
-                .iter()
-                .filter(|e| !e.gene.is_empty())
-                .map(|e| text::upper(&e.gene))
-                .collect(),
+            (None, Some(f)) => {
+                // the genes of the ranked entry's set, as the step's TSV
+                // lists them; each gene's own set is not every gene's
+                let (cls, entries, _) = csq_rank(f, csq);
+                let mane = |c: &str| c.starts_with("MANE");
+                entries
+                    .iter()
+                    .filter(|e| e.transcript == cls || mane(e.transcript) && mane(cls))
+                    .filter(|e| !e.gene.is_empty())
+                    .map(|e| text::upper(&e.gene))
+                    .collect()
+            }
             (None, None) => BTreeSet::new(),
         };
         let mut rsids = BTreeSet::new();

@@ -98,6 +98,25 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
     Ok(format!("{lead}{}{close}", marks.join("; ")))
 }
 
+/// The transcript a HIGH prediction was read on: its set and, when the
+/// summary has it, its accession. Empty for a summary that names neither.
+fn read_on(x: &D<'_>) -> Result<String, Malformed> {
+    let Some(set) = x.opt("transcript")? else {
+        return Ok(String::new());
+    };
+    let what = match set.string()? {
+        "MANE" => "the MANE Select transcript",
+        "MANE_PLUS_CLINICAL" => "the MANE Plus Clinical transcript",
+        "CANONICAL" => "the canonical transcript",
+        _ => "a transcript that is neither MANE nor canonical",
+    };
+    let id = match x.opt("transcript_id")? {
+        Some(t) => format!(" {}", t.text()?),
+        None => String::new(),
+    };
+    Ok(format!(" on {what}{id}"))
+}
+
 /// The severity, rule, rule condition, mechanism and two-hit notes of a
 /// row, then the pair word of a recessive gene with its phase and note.
 fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
@@ -261,8 +280,9 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "VEP prediction for review: {}{}{}",
+                "VEP prediction for review: {}{}{}{}",
                 x.at("consequence")?.string()?,
+                read_on(&x)?,
                 high_marks(&x, "; ")?,
                 extra(&x, false)?
             ),

@@ -22,11 +22,12 @@
 # (step 13 normalises its input for that reason). With no frequency field at
 # all every tier keeps all variants, and the step says so.
 #
-# Impact: og vcf csq-rank ranks each record on its MANE transcripts (MANE
-# Select and MANE Plus Clinical), else the canonical one, else any transcript
-# (the most severe IMPACT in that set). A HIGH consequence on another
-# transcript does not make a record HIGH when its MANE consequence is
-# intronic; the summary shows both.
+# Impact: og vcf csq-rank ranks each gene of a record on its MANE
+# transcripts (MANE Select and MANE Plus Clinical), else the canonical one,
+# else any transcript (the most severe IMPACT in that set), and the record on
+# the most severe gene. A HIGH consequence on another transcript of a gene
+# does not make a record HIGH when that gene's MANE consequence is intronic;
+# the summary shows both.
 # Genotype: the same pass marks a call weak (CALL_CHECK) when GQ is below
 # CLINICAL_MIN_GQ (default 30, step 6's floor), DP below CLINICAL_MIN_DP
 # (default 10), a heterozygote's alt read fraction outside

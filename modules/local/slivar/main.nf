@@ -149,7 +149,7 @@ process SLIVAR_PRIORITIZE {
     # --- Generate summary TSV with optional gnomAD constraint enrichment ---
     # The last six columns as scripts/31: the frequency fields VEP wrote ('.'
     # for one it did not), the tier, the ranked transcript set and the MANE
-    # consequence ('.' without a MANE transcript).
+    # consequence ('.' when the ranked transcript is not a MANE one).
     EXTRA_FMT=""
     for f in MAX_AF gnomADe_AF gnomADg_AF; do
         if has_csq "\${f}"; then EXTRA_FMT="\${EXTRA_FMT}\\t%\${f}"; else EXTRA_FMT="\${EXTRA_FMT}\\t."; fi

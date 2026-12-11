@@ -180,14 +180,55 @@ fn a_high_impact_row_shows_its_mechanism_note_and_an_unverified_call() {
     for page in [&t, &h] {
         assert!(
             page.contains(
-                "stop_gained; no GQ, DP or AD to judge the call, not counted as rare; TGFBR1 counts \
-                 a predicted loss-of-function call with a mark"
+                "stop_gained on the MANE Select transcript; no GQ, DP or AD to judge the call, not \
+                 counted as rare; TGFBR1 counts a predicted loss-of-function call with a mark"
             ),
             "{page}"
         );
     }
     assert!(
         t.contains("1 with no GQ, DP or AD to judge the call)"),
+        "{t}"
+    );
+}
+
+/// A HIGH prediction names the transcript it was read on, its set and its
+/// accession, in both reports: a MANE Plus Clinical or canonical
+/// transcript is not the MANE Select one. A row without the keys (an older
+/// summary) prints the consequence alone.
+#[test]
+fn a_high_impact_row_names_the_transcript_of_its_prediction() {
+    let row = |gene: &str, keys: &str| {
+        format!(
+            r#"{{"gene": "{gene}", "variant": "chr3:100 C>T", "genotype": "het",
+            "consequence": "stop_gained"{keys}, "frequency": "rare", "weak_call": false,
+            "rule": "All P and LP", "rule_note": null, "severity": null}}"#
+        )
+    };
+    let high = format!(
+        "[{}, {}, {}]",
+        row(
+            "SCN5A",
+            r#", "transcript": "MANE_PLUS_CLINICAL", "transcript_id": "ENST2""#
+        ),
+        row(
+            "KCNQ1",
+            r#", "transcript": "CANONICAL", "transcript_id": "ENST10""#
+        ),
+        row("MYH7", "")
+    );
+    let (t, h) = reports(&clinical("[]", &high));
+    for page in [&t, &h] {
+        for want in [
+            "VEP prediction for review: stop_gained on the MANE Plus Clinical transcript ENST2",
+            "VEP prediction for review: stop_gained on the canonical transcript ENST10",
+        ] {
+            assert!(page.contains(want), "{want:?} not in {page}");
+        }
+    }
+    assert!(
+        t.lines()
+            .any(|l| l.contains("MYH7") && l.ends_with("VEP prediction for review: stop_gained")),
         "{t}"
     );
 }

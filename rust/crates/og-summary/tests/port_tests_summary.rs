@@ -845,6 +845,36 @@ fn overlapping_genes_keep_the_mane_set_of_their_own_transcript() {
     expect(row("SCN5A"), "transcript_id", r#""ENST2""#);
 }
 
+/// An overlapping gene with no MANE transcript: its canonical stop-gain is
+/// still a HIGH entry of the ACMG SF card, beside another gene's MANE Plus
+/// Clinical intron entry, with its own set and accession.
+#[test]
+fn a_canonical_stop_gain_beside_another_genes_mane_entry_stays_high() {
+    let d = Sample::new("clinical-mane-other-gene", "S");
+    let head = VCF.replacen("#CHROM", "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|MAX_AF\">\n#CHROM", 1);
+    d.gzip(CLINICAL_VCF, &format!(
+        "{head}chr3\t100\t.\tC\tT\t50\tPASS\tCSQ=T|intron_variant|MODIFIER|SCN5A|ENST2|||NM_2|0.0001,T|stop_gained|HIGH|KCNQ1|ENST10|YES|||0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15\n"
+    ));
+    let summary = d.collect();
+    let sf = at(data(&summary, "clinical"), "acmg_sf");
+    let Value::Array(rows) = at(sf, "high_impact") else {
+        panic!("missing high impact rows")
+    };
+    let row = rows
+        .iter()
+        .find(|row| matches!(at(row, "gene"), Value::Str(g) if g == "KCNQ1"))
+        .expect("the canonical stop-gain is a HIGH entry");
+    expect(row, "transcript", r#""CANONICAL""#);
+    expect(row, "transcript_id", r#""ENST10""#);
+    expect(row, "consequence", r#""stop_gained""#);
+    assert!(
+        !rows
+            .iter()
+            .any(|row| matches!(at(row, "gene"), Value::Str(g) if g == "SCN5A")),
+        "the intron entry is no HIGH row"
+    );
+}
+
 #[test]
 fn annotsv_postfilter_preserves_the_phase_used_by_two_hits() {
     const INPUT: &str = "annotsv/S_sv_class4_5.tsv";

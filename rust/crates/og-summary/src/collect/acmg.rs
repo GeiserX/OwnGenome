@@ -144,13 +144,14 @@ pub struct CsqEntry {
     pub consequence: String,
     /// `Feature`: the transcript accession (empty when the CSQ has none).
     pub feature: String,
-    /// The set this entry's own transcript belongs to: `MANE` or
-    /// `MANE_PLUS_CLINICAL` for an entry of the MANE set, else the class.
+    /// The set this entry's own transcript belongs to, chosen for its gene:
+    /// `MANE` or `MANE_PLUS_CLINICAL`, else `CANONICAL`, else `ANY`.
     pub transcript: &'static str,
 }
 
-/// `csq_rank`: the transcript class (MANE, MANE_PLUS_CLINICAL, CANONICAL or
-/// ANY), its entries, and the frequency word (rare, common, unknown, or none when the CSQ has
+/// `csq_rank`: the transcript class of the ranked entry (MANE,
+/// MANE_PLUS_CLINICAL, CANONICAL or ANY), the entries of each gene's own
+/// set, and the frequency word (rare, common, unknown, or none when the CSQ has
 /// no frequency field) from MAX_AF, else gnomADe_AF and gnomADg_AF, over
 /// every entry.
 pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'static str) {
@@ -166,43 +167,53 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
         .filter(|v| v.len() == fmt.len())
         .collect();
     let get = |v: &[&str], k: &str| ix.get(k).map_or("", |&i| v[i]).to_owned();
-    // MANE Select and MANE Plus Clinical entries: the Plus Clinical
-    // transcript carries clinically relevant exons the Select one can lack.
-    let mane: Vec<&Vec<&str>> = entries
-        .iter()
-        .filter(|v| !get(v, "MANE_SELECT").is_empty() || !get(v, "MANE_PLUS_CLINICAL").is_empty())
-        .collect();
-    let canon: Vec<&Vec<&str>> = entries
-        .iter()
-        .filter(|v| get(v, "CANONICAL") == "YES")
-        .collect();
-    let (cls, chosen) = if !mane.is_empty() {
-        // Named as og vcf csq-rank names it: by the most severe entry, the
-        // first winning a tie.
-        let severity = |v: &Vec<&str>| match get(v, "IMPACT").as_str() {
-            "HIGH" => 5,
-            "MODERATE" => 4,
-            "LOW" => 3,
-            "MODIFIER" => 2,
-            _ => 1,
-        };
-        let mut top = mane[0];
-        for v in &mane[1..] {
-            if severity(v) > severity(top) {
-                top = v;
-            }
-        }
-        let cls = if get(top, "MANE_SELECT").is_empty() {
-            "MANE_PLUS_CLINICAL"
+    // Each gene's own set, as og vcf csq-rank chooses it: its MANE Select
+    // and MANE Plus Clinical entries (the Plus Clinical transcript carries
+    // clinically relevant exons the Select one can lack), else its canonical
+    // one, else all of its entries. One gene's set never hides another's.
+    let set = |v: &[&str]| -> (u8, &'static str) {
+        if !get(v, "MANE_SELECT").is_empty() {
+            (3, "MANE")
+        } else if !get(v, "MANE_PLUS_CLINICAL").is_empty() {
+            (3, "MANE_PLUS_CLINICAL")
+        } else if get(v, "CANONICAL") == "YES" {
+            (2, "CANONICAL")
         } else {
-            "MANE"
-        };
-        (cls, mane)
-    } else if !canon.is_empty() {
-        ("CANONICAL", canon)
-    } else {
-        ("ANY", entries.iter().collect())
+            (1, "ANY")
+        }
     };
+    // An entry with no gene (a regulatory feature) counts only when no
+    // entry names one.
+    let genic = entries.iter().any(|v| !get(v, "SYMBOL").is_empty());
+    let mut top: HashMap<String, u8> = HashMap::new();
+    for v in &entries {
+        let t = top.entry(get(v, "SYMBOL")).or_insert(0);
+        *t = (*t).max(set(v).0);
+    }
+    let chosen: Vec<(&Vec<&str>, &'static str)> = entries
+        .iter()
+        .filter(|v| !genic || !get(v, "SYMBOL").is_empty())
+        .filter(|v| set(v).0 == top[&get(v, "SYMBOL")])
+        .map(|v| (v, set(v).1))
+        .collect();
+    // The class is the ranked entry's, as og vcf csq-rank names it: the most
+    // severe, a MANE entry before a canonical one before any other on a tie,
+    // then the first.
+    let severity = |v: &[&str]| match get(v, "IMPACT").as_str() {
+        "HIGH" => 5,
+        "MODERATE" => 4,
+        "LOW" => 3,
+        "MODIFIER" => 2,
+        _ => 1,
+    };
+    let mut cls = "ANY";
+    let mut best = (0, 0);
+    for (v, c) in &chosen {
+        let k = (severity(v), set(v).0);
+        if k > best {
+            (best, cls) = (k, c);
+        }
+    }
     let fields: Vec<&str> = if ix.contains_key("MAX_AF") {
         vec!["MAX_AF"]
     } else {
@@ -236,18 +247,12 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
     };
     let out = chosen
         .iter()
-        .map(|v| CsqEntry {
+        .map(|(v, c)| CsqEntry {
             impact: get(v, "IMPACT"),
             gene: get(v, "SYMBOL"),
             consequence: get(v, "Consequence").replace('&', ","),
             feature: get(v, "Feature"),
-            transcript: match cls {
-                "MANE" | "MANE_PLUS_CLINICAL" if get(v, "MANE_SELECT").is_empty() => {
-                    "MANE_PLUS_CLINICAL"
-                }
-                "MANE" | "MANE_PLUS_CLINICAL" => "MANE",
-                c => c,
-            },
+            transcript: c,
         })
         .collect();
     (cls, out, freq)
@@ -328,7 +333,7 @@ pub struct HighRecord {
     pub tx_ids: IndexMap<String, String>,
     /// Gene to the set of that transcript (`MANE`, `MANE_PLUS_CLINICAL`, ...):
     /// with overlapping genes it can differ from `transcript`, which names
-    /// the record's most severe MANE entry.
+    /// the set of the record's ranked entry.
     pub tx_sets: IndexMap<String, &'static str>,
     pub transcript: &'static str,
     pub frequency: &'static str,
@@ -1961,6 +1966,47 @@ mod tests {
         assert_eq!(c, "MANE");
         let sets: Vec<(&str, &str)> = e.iter().map(|x| (x.gene.as_str(), x.transcript)).collect();
         assert_eq!(sets, [("KCNQ1", "MANE"), ("SCN5A", "MANE_PLUS_CLINICAL")]);
+    }
+
+    /// Overlapping genes: each keeps the entries of its own set, so a
+    /// MANE Plus Clinical intron entry of one gene leaves another gene's
+    /// canonical stop-gain in, each with its own set, consequence and
+    /// accession; the class is the ranked (most severe) entry's.
+    #[test]
+    fn each_gene_keeps_its_own_set() {
+        let f = fmt(
+            "Allele|IMPACT|SYMBOL|Consequence|Feature|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|gnomADe_AF",
+        );
+        let (c, e, _) = csq_rank(
+            &f,
+            "T|MODIFIER|SCN5A|intron_variant|ENST2|||NM_2|0.0001,T|LOW|SCN5A|synonymous_variant|ENST3||||0.0001,T|HIGH|KCNQ1|stop_gained|ENST10|YES|||0.0001,T|HIGH|KCNQ1|frameshift_variant|ENST11||||0.0001",
+        );
+        assert_eq!(c, "CANONICAL");
+        let got: Vec<(&str, &str, &str, &str, &str)> = e
+            .iter()
+            .map(|x| {
+                (
+                    x.gene.as_str(),
+                    x.transcript,
+                    x.impact.as_str(),
+                    x.consequence.as_str(),
+                    x.feature.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "SCN5A",
+                    "MANE_PLUS_CLINICAL",
+                    "MODIFIER",
+                    "intron_variant",
+                    "ENST2"
+                ),
+                ("KCNQ1", "CANONICAL", "HIGH", "stop_gained", "ENST10"),
+            ]
+        );
     }
 
     #[test]

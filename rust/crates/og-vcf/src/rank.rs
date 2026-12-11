@@ -3,10 +3,15 @@
 //!
 //! A VCF goes in, the same VCF comes out with up to eight tags on each record:
 //!
-//! - **Transcript.** The CSQ entry of a MANE transcript (`MANE_SELECT` or
-//!   `MANE_PLUS_CLINICAL` set), else of the canonical one (`CANONICAL=YES`),
-//!   else of any transcript; within that set the most severe `IMPACT`, the
-//!   first entry winning a tie. `PGP_IMPACT`, `PGP_CSQ` and `PGP_GENE` are
+//! - **Transcript.** For each gene (`SYMBOL`), the CSQ entry of a MANE
+//!   transcript (`MANE_SELECT` or `MANE_PLUS_CLINICAL` set), else of the
+//!   canonical one (`CANONICAL=YES`), else of any transcript; within that
+//!   set the most severe `IMPACT`, the first entry winning a tie. Then the
+//!   most severe of the genes' entries, a MANE entry before a canonical one
+//!   before any other on a tie, then the first. So where genes overlap, one
+//!   gene's MANE set does not hide another gene's more severe entry. An
+//!   entry with no `SYMBOL` counts only when no entry has one.
+//!   `PGP_IMPACT`, `PGP_CSQ` and `PGP_GENE` are
 //!   that entry's `IMPACT`, `Consequence` and `SYMBOL`; `PGP_TX` names the
 //!   set (`MANE`, `MANE_PLUS_CLINICAL` when the entry is a MANE Plus Clinical
 //!   transcript and not the MANE Select one, `CANONICAL`, `ANY`, or `NONE`
@@ -35,12 +40,14 @@
 //! not a number or a known word is a usage error (exit 2), where awk read it
 //! as 0 or as `all`; and the input may be gzip.
 //! Clinical GT checks also recognize VCF 4.4 prefixes and incomplete calls.
-//! The MANE Plus Clinical set and `PGP_TX_ID` came later than the awk file.
+//! The MANE Plus Clinical set, the choice per gene and `PGP_TX_ID` came
+//! later than the awk file.
 //!
 //! The work per record is a scan for tabs, `;`, `,` and `|`: no field is
 //! copied except into the output, and only the CSQ fields the rule reads are
 //! split out of each entry.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufRead, Write};
@@ -146,6 +153,18 @@ impl TxSet {
             TxSet::None => "NONE",
         }
     }
+}
+
+/// One gene's entry of its own transcript set, for the ranking.
+struct Pick<'a> {
+    gene: &'a [u8],
+    /// 3 for a MANE transcript, 2 for the canonical one, 1 for any other.
+    tier: u8,
+    sev: u8,
+    set: TxSet,
+    entry: &'a [u8],
+    /// The entry's place in the CSQ: the first of equals wins.
+    at: usize,
 }
 
 /// The frequency tier.
@@ -493,30 +512,39 @@ impl Ranker {
             self.info.extend_from_slice(item);
         }
 
-        // The ranked entry: the strictly more severe one wins, so the first
-        // of equals stays.
+        // The ranked entry. Each gene first gets the entry of its own set
+        // (MANE, else canonical, else any; within it the strictly more severe
+        // wins, so the first of equals stays), so one gene's set never hides
+        // another gene's entry. Then the most severe of those wins, a higher
+        // set breaking a tie, then the first entry.
         let l = &self.layout;
-        let (mut best_mane, mut best_canon, mut best_any) = (0u8, 0u8, 0u8);
-        let (mut j_mane, mut j_canon, mut j_any) = (None, None, None);
+        let mut picks: Vec<Pick<'_>> = Vec::new();
         let mut known = false;
         let mut max_af = -1.0f64;
-        for entry in split(csq, b',') {
+        for (at, entry) in split(csq, b',').enumerate() {
             let e = Entry::new(entry, l.need);
             let r = severity(e.get(l.impact));
-            let select = !e.get(l.mane).is_empty();
-            if (select || !e.get(l.mane_plus).is_empty()) && r > best_mane {
-                let set = if select {
-                    TxSet::Mane
-                } else {
-                    TxSet::ManePlusClinical
-                };
-                (best_mane, j_mane) = (r, Some((set, entry)));
-            }
-            if e.get(l.canonical) == b"YES" && r > best_canon {
-                (best_canon, j_canon) = (r, Some(entry));
-            }
-            if r > best_any {
-                (best_any, j_any) = (r, Some(entry));
+            let (tier, set) = if !e.get(l.mane).is_empty() {
+                (3, TxSet::Mane)
+            } else if !e.get(l.mane_plus).is_empty() {
+                (3, TxSet::ManePlusClinical)
+            } else if e.get(l.canonical) == b"YES" {
+                (2, TxSet::Canonical)
+            } else {
+                (1, TxSet::Any)
+            };
+            let pick = Pick {
+                gene: e.get(l.symbol),
+                tier,
+                sev: r,
+                set,
+                entry,
+                at,
+            };
+            match picks.iter_mut().find(|p| p.gene == pick.gene) {
+                Some(p) if (tier, r) > (p.tier, p.sev) => *p = pick,
+                Some(_) => {}
+                None => picks.push(pick),
             }
             for &k in &l.freq {
                 for v in split(e.get(Some(k)), b'&') {
@@ -527,12 +555,17 @@ impl Ranker {
                 }
             }
         }
-        let (tx, ranked) = match (j_mane, j_canon, j_any) {
-            (Some((set, e)), _, _) => (set, Some(e)),
-            (None, Some(e), _) => (TxSet::Canonical, Some(e)),
-            (None, None, Some(e)) => (TxSet::Any, Some(e)),
-            (None, None, None) => (TxSet::None, None),
-        };
+        // An entry with no gene (a regulatory feature, intergenic) counts
+        // only when no entry names one.
+        let genic = picks.iter().any(|p| !p.gene.is_empty());
+        let mut best: Option<&Pick<'_>> = None;
+        for p in picks.iter().filter(|p| !genic || !p.gene.is_empty()) {
+            if best.is_none_or(|b| (p.sev, p.tier, Reverse(p.at)) > (b.sev, b.tier, Reverse(b.at)))
+            {
+                best = Some(p);
+            }
+        }
+        let (tx, ranked) = best.map_or((TxSet::None, None), |p| (p.set, Some(p.entry)));
         let (mut imp, mut cons, mut gene): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
         let mut tx_id: &[u8] = b"";
         if let Some(entry) = ranked {
@@ -924,6 +957,59 @@ chr3\t400\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST1|YES|NM
                 (
                     "400",
                     "PGP_IMPACT=MODERATE;PGP_CSQ=missense_variant;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_TX_ID=ENST1;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+            ]
+        );
+    }
+
+    /// Where genes overlap, each gene's own set is chosen first: one gene's
+    /// MANE entry, intronic, does not hide another gene's canonical
+    /// stop-gain (that gene has no MANE transcript here). Then the most
+    /// severe wins, and a MANE entry wins a tie of severity.
+    #[test]
+    fn a_gene_keeps_its_own_set_where_genes_overlap() {
+        let head = HEAD.replace(
+            "MANE_SELECT|MAX_AF",
+            "MANE_SELECT|MANE_PLUS_CLINICAL|MAX_AF",
+        );
+        let body = "chr3\t100\t.\tC\tT\t50\tPASS\tCSQ=T|intron_variant|MODIFIER|SCN5A|ENST2|||NM_2|0.0001,T|stop_gained|HIGH|GENEB|ENST10|YES|||0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+chr3\t200\t.\tC\tT\t50\tPASS\tCSQ=T|intron_variant|MODIFIER|SCN5A|ENST1|YES|NM_1||0.0001,T|stop_gained|HIGH|GENEB|ENST10|YES|||0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+chr3\t300\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|GENEB|ENST10|YES|||0.0001,T|stop_gained|HIGH|SCN5A|ENST2|||NM_2|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+chr3\t400\t.\tC\tT\t50\tPASS\tCSQ=T|synonymous_variant|LOW|GENEB|ENST11||||0.0001,T|stop_gained|HIGH|GENEA|ENST20||||0.0001,T|frameshift_variant|HIGH|GENEB|ENST12||||0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+chr3\t500\t.\tC\tT\t50\tPASS\tCSQ=T|regulatory_region_ablation|MODERATE||ENSR1||||0.0001,T|intron_variant|MODIFIER|SCN5A|ENST1|YES|NM_1||0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+";
+        let out = rank(Keep::All, Floors::default(), &format!("{head}{body}"));
+        let got = tags(&out);
+        let got: Vec<(&str, &str)> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                // A Plus Clinical intron entry of SCN5A beside GENEB's
+                // canonical stop-gain: the stop-gain is ranked.
+                (
+                    "100",
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=GENEB;PGP_TX=CANONICAL;PGP_TX_ID=ENST10;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+                // The same with a MANE Select intron entry.
+                (
+                    "200",
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=GENEB;PGP_TX=CANONICAL;PGP_TX_ID=ENST10;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+                // Equally severe: the MANE entry wins, though it comes second.
+                (
+                    "300",
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE_PLUS_CLINICAL;PGP_TX_ID=ENST2;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+                // Equal in severity and set: the first entry wins, GENEA's,
+                // though GENEB is named first.
+                (
+                    "400",
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=GENEA;PGP_TX=ANY;PGP_TX_ID=ENST20;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+                // An entry with no gene does not outrank a gene's MANE one.
+                (
+                    "500",
+                    "PGP_IMPACT=MODIFIER;PGP_CSQ=intron_variant;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_TX_ID=ENST1;PGP_FREQ=rare;PGP_CALL=ok"
                 ),
             ]
         );
