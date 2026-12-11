@@ -1,0 +1,1 @@
+- Docs: the telomere results guide no longer gives an unsourced "typical" `tel_content` range or calls the relative content an underestimated length.
