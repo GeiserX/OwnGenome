@@ -248,7 +248,6 @@ struct Quality {
     zero_depth: Option<String>,
     /// `FT`, the sample's genotype filter, when given and not `.`.
     ft: Option<String>,
-
 }
 
 impl Quality {
@@ -287,7 +286,6 @@ impl Quality {
                 })
             }),
             ft: get("FT").map(str::to_owned),
-
         }
     }
 
@@ -660,8 +658,10 @@ fn apply_record(
             }
             continue;
         }
+        // A genotype the caller failed in FORMAT/FT is a no call, and a no
+        // call upstream changes nothing.
         let offset = usize::try_from(at - p).unwrap_or(0);
-        if changes_base(rf, &alts, &alleles, offset) {
+        if quality.failed_ft().is_none() && changes_base(rf, &alts, &alleles, offset) {
             let what = format!(
                 "a record at {}:{} ({rf}>{}, genotype {}) spans this site",
                 f[0],
@@ -669,6 +669,7 @@ fn apply_record(
                 f[4],
                 alleles.join("/")
             );
+
             for &i in names {
                 if let Some(zero) = &quality.zero_depth {
                     ev[i]
@@ -749,9 +750,9 @@ fn read_record(
     }
     if let Some(zero) = &quality.zero_depth {
         return Some(Reading::no_call(doubt, zero.clone()));
+    }
     if let Some(ft) = quality.failed_ft() {
         return Some(Reading::no_call(doubt, format!("FORMAT/FT {ft}")));
-
     }
     let n = alleles
         .iter()
