@@ -3,7 +3,7 @@
     HLA_TYPING — HLA allele typing from WGS BAM using T1K
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Types HLA-A, B, C (Class I) and DRB1, DQB1, DPB1 (Class II)
-    at 4-digit resolution using IPD-IMGT/HLA database against GRCh38.
+    as T1K allele-series calls using IPD-IMGT/HLA database against GRCh38.
 
     The index (allele sequences and their GRCh38 coordinates) comes from
     T1K_BUILD, built once per run for every sample; this process types one

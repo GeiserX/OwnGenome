@@ -55,7 +55,7 @@ docker run --rm \
 
 ## Output
 - `${SAMPLE}/hla_t1k/${SAMPLE}_hla_genotype.tsv` — HLA allele calls per locus (A, B, C, DRB1, DQB1, etc.)
-- Two alleles per locus (one per chromosome)
+- Up to two alleles per locus. A homozygote or an unresolved second copy is written once: T1K writes the placeholder `. 0 -1` in the second slot and does not tell the two cases apart. DRB3, DRB4 and DRB5 are carried on only some DR haplotypes, so zero, one or two copies of them are normal. T1K reports each allele at its allele-series level, not at a fixed resolution; step 36 cuts HLA-A and HLA-B to two fields
 - `${SAMPLE}/hla_t1k/database_release.txt` — the IPD-IMGT/HLA release the calls come from (read from `hla.dat`), the T1K version and the GENCODE release of the gene positions
 
 HLA-A and HLA-B go on to PharmCAT: [step 36](36-pgx-consensus.md) cuts them to two fields (`*57:01`) and writes them as PharmCAT's outside calls, so step 7 gives the drug guidance for them (abacavir, allopurinol, carbamazepine, oxcarbazepine, phenytoin and others) and step 27 lists it. When either allele of HLA-A or HLA-B has a T1K quality of 0 or below, step 36 passes neither allele of that gene: the whole gene is withheld from PharmCAT. The report shows each allele's quality, marks such a gene low confidence and says it was not passed to PharmCAT. When T1K ties candidates for one allele, or calls an allele with an expression suffix (`N` for null), and that leaves open whether HLA-A\*31:01, HLA-B\*15:02, \*57:01 or \*58:01 is there, step 36 holds the gene back as ambiguous, whatever order T1K printed the tie in; see [step 36](36-pgx-consensus.md) for the rule.
