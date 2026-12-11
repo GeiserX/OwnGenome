@@ -238,6 +238,8 @@ def identity_private(root, List samples, outdir) {
         }
     }
     make(root)
+    def moved = 0
+    def rows = 0
     samples.each { sample ->
         def old = outdir.resolve("${sample}/qc/somalier")
         if (!Files.isDirectory(old)) {
@@ -253,7 +255,12 @@ def identity_private(root, List samples, outdir) {
         sketches.each { f ->
             Files.move(f, keep.resolve(f.name), StandardCopyOption.REPLACE_EXISTING)
         }
-        log.info "Sample '${sample}': moved ${sketches.size()} somalier sketch file(s) from qc/somalier " +
+        moved += sketches.size()
+        rows += 1
+    }
+    // Counts only: the log never names a sample.
+    if (moved) {
+        log.info "Moved ${moved} somalier sketch file(s) of ${rows} sample(s) from <sample>/qc/somalier " +
                  "into the private .owngenome-identity folder"
     }
 }

@@ -750,14 +750,18 @@ workflow {
     // held by a sample of an earlier run and was not settled against it
     // (IDENTITY_BIND writes a `shared` row), so it is warned apart from a
     // lone source. The status file holds the same words for the reports.
-    ch_identity_status.subscribe { id, status ->
+    // The log names the row by its position in the samplesheet (the
+    // roster's order), never by its sample name.
+    ch_identity_status.combine(IDENTITY_ROSTER.out.roster).subscribe { id, status, roster ->
         def kv = status.readLines().collectEntries { l ->
             def p = l.split('\t', 2)
             p.size() == 2 ? [(p[0]): p[1]] : [:]
         }
         def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort || kv.shared
         if (kv.identity == 'inconclusive_override' || (kv.identity == 'not_checked' && paired)) {
-            log.warn "Sample '${id}': input identity ${kv.note}"
+            def row = roster.readLines().indexOf(id) + 1
+            def where = row > 0 ? "Samplesheet row ${row}" : 'A samplesheet row'
+            log.warn "${where}: input identity ${kv.note}"
         }
     }
     ch_bam_call   = ch_bam_call.combine(ch_identity_ok).map { meta, bam, bai, ok -> [meta, bam, bai] }

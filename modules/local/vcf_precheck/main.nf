@@ -107,9 +107,9 @@ process VCF_PRECHECK {
     N_SAMPLES=\$(wc -l < samples.txt | tr -d ' ')
     if [ "\${N_SAMPLES}" -eq 0 ]; then
         {
-            echo "ERROR: Sample '${meta.id}': ${vcf.name} has no sample column: its #CHROM line ends at INFO"
-            echo "or FORMAT, so it holds no genotype of anyone. Give the VCF your caller wrote for this"
-            echo "sample, with its genotype column."
+            echo "ERROR: this row's VCF has no sample column: its #CHROM line ends at INFO or FORMAT, so it"
+            echo "holds no genotype of anyone. Give the VCF your caller wrote for this sample, with its"
+            echo "genotype column."
         } >&2
         exit 1
     fi

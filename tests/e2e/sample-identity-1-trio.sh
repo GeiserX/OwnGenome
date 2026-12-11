@@ -91,7 +91,8 @@ nf_id nosites "${G}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 check_eq "without --somalier_sites: the run exits 0" "$RC" 0
 check_eq "the status file says not_checked" "$(tv "${OUT}/${SAMPLE}/qc/${SAMPLE}.identity.tsv" identity)" not_checked
 check "the run log says the inputs were not checked" \
-  has "Sample '${SAMPLE}': input identity NOT CHECKED: the genotypes were not compared" "$(cat "$LOG")"
+  has "Samplesheet row 1: input identity NOT CHECKED: the genotypes were not compared" "$(cat "$LOG")"
+check "and never names the sample" lacks "'${SAMPLE}': input identity" "$(cat "$LOG")"
 check "and how to turn the check on" has 'setup.sh --sample-qc-data\) and pass --somalier_sites' "$(cat "$LOG")"
 check "IDENTITY_BIND's WARNING names the pairing" \
   has "WARNING: sample '${SAMPLE}': .*was not checked against the sample's first input: the run has no somalier sites file" "$(bind_err nosites)"

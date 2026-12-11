@@ -617,11 +617,15 @@ else
   fail "one-input rows without sites: rc=${RC}, ${lone} marked: ${OUT} $(cat "${WORK}/cohort-status-ns/"*.tsv 2>&1)"
 fi
 # The run log's rule: a not_checked row is warned when it has more than one
-# input, a cohort row or a shared row; a lone source is not.
-warned=$(awk '/ch_identity_status.subscribe/ { s = 1 } s && /log.warn/ { exit } s' "${REPO}/main.nf")
+# input, a cohort row or a shared row; a lone source is not. The warning
+# names the row by its samplesheet position, never by its sample name.
+warned=$(awk '/ch_identity_status.combine\(IDENTITY_ROSTER.out.roster\).subscribe/ { s = 1 } s { print } s && /log.warn/ { exit }' "${REPO}/main.nf")
+warn_line=$(grep 'log.warn' <<<"$warned")
 if grep -q "def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort || kv.shared\$" <<<"$warned" &&
-   grep -q "kv.identity == 'not_checked' && paired" <<<"$warned"; then
-  pass "the run log warns for a not_checked row paired by the cohort or by an earlier run's label"
+   grep -q "kv.identity == 'not_checked' && paired" <<<"$warned" &&
+   grep -q 'def where = row > 0 ? "Samplesheet row ${row}"' <<<"$warned" &&
+   grep -q '"${where}: input identity ${kv.note}"' <<<"$warn_line" && ! grep -q '{id}' <<<"$warn_line"; then
+  pass "the run log warns for a not_checked row paired by the cohort or by an earlier run's label, naming its row, not its sample"
 else
   fail "main.nf's warning rule: ${warned}"
 fi
