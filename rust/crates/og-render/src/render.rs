@@ -250,6 +250,20 @@ fn render(
         let _ = writeln!(err, "og report render: {why}");
         1
     };
+    // A mistyped or empty --sample-dir would read as a sample with the
+    // default setting, so a summary is never checked against it. The test is
+    // og summary collect's: a folder whose entries can be listed.
+    if a.summary.is_some()
+        && let Some(dir) = a.sample_dir.as_deref()
+        && !(std::fs::metadata(dir).is_ok_and(|m| m.is_dir()) && std::fs::read_dir(dir).is_ok())
+    {
+        let _ = writeln!(
+            err,
+            "og report render: --sample-dir '{dir}' is not a readable folder; give the sample's \
+             folder, or --detached for a saved export"
+        );
+        return 2;
+    }
     let (path, body) = match &a.summary {
         Some(p) => (
             p.clone(),
