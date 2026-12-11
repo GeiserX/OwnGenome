@@ -318,9 +318,9 @@ The Y-chromosome haplogroup ([step 37](37-y-haplogroup.md), male samples) is the
 
 Telomere length (step 10) is most informative when compared between samples of **similar age** sequenced on the **same platform**:
 
-- **Partners of similar age:** Should be roughly similar. Significant differences (>20%) may reflect lifestyle, stress, or genetic factors.
+- **Partners of similar age:** Telomere length varies widely between healthy people of the same age, and this measure also moves with library preparation and sequencing run. A difference between two people does not tell you why it is there, and it cannot be put down to lifestyle or stress.
 - **Parent-child:** Parent will generally have shorter telomeres. The difference correlates loosely with age gap.
-- **Siblings:** Similar telomere lengths expected. Large differences may be worth investigating with a clinical telomere assay.
+- **Siblings:** Often similar, but a difference between healthy siblings is common and is not a finding. Clinical telomere tests (such as flow-FISH, compared with age-adjusted ranges) are for a doctor who suspects a telomere biology disorder from symptoms. They measure something different from this relative WGS estimate.
 
 **Caution:** TelomereHunter's `tel_content` is a rough estimate. Only use it for relative comparisons between samples processed identically. Do not compare with values from other labs, papers, or sequencing platforms.
 

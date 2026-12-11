@@ -1,0 +1,1 @@
+- Correct the family telomere comparison: drop the rule that a difference over 20% between partners reflects lifestyle or stress, and the advice to take siblings with different values to a clinical telomere test. Clinical tests are for a suspected telomere biology disorder and measure something different from this relative WGS estimate.
