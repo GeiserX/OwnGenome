@@ -236,6 +236,20 @@ fn unverified_alleles(
 }
 
 /// `cpsr_compare`.
+/// The evidence of a CPSR row on array input: the array reason, after the
+/// failed sample filter (FORMAT/FT) and its code when step 06's hit or the
+/// HIGH-impact record of the allele (`held`) names one, so neither reason
+/// hides the other.
+fn array_evidence(held: Option<&str>) -> String {
+    let code = held
+        .and_then(|r| r.strip_prefix(og_clinvar::SAMPLE_FILTER_FAILED))
+        .and_then(|r| r.strip_prefix(" (FT "))
+        .and_then(|r| r.split_once(')'))
+        .map(|(code, _)| code);
+    og_clinvar::call_evidence(true, false, false, code.map(str::as_bytes))
+        .unwrap_or_else(|| og_clinvar::ARRAY_REVIEW.to_owned())
+}
+
 fn compare(
     i: &Inputs,
     rows: &[DictRow],
@@ -277,19 +291,20 @@ fn compare(
         let v = cpsr_variant(cell(r, "VAR_ID"), cell(r, "GENOMIC_CHANGE"))
             .map_err(|e| format!("ValueError: {e}"))?;
         let dp = digits(Some(stripped(r, "DP_CONTROL")));
+        let held = v.as_ref().and_then(|h| {
+            unverified
+                .get(&allele_key(
+                    &h.chrom,
+                    i128::from(h.pos),
+                    &h.reference,
+                    &h.alt,
+                ))
+                .map(String::as_str)
+        });
         let call_evidence = if array {
-            Some(og_clinvar::ARRAY_REVIEW)
+            Some(array_evidence(held))
         } else {
-            v.as_ref().and_then(|h| {
-                unverified
-                    .get(&allele_key(
-                        &h.chrom,
-                        i128::from(h.pos),
-                        &h.reference,
-                        &h.alt,
-                    ))
-                    .map(String::as_str)
-            })
+            held.map(str::to_owned)
         };
         let or_dot =
             |x: Option<&str>| Value::Str(x.filter(|v| !v.is_empty()).unwrap_or(".").to_owned());
@@ -335,7 +350,7 @@ fn compare(
             Value::Bool(call_evidence.is_some() || dp.is_some_and(|d| d < floor.dp)),
         );
         if let Some(reason) = call_evidence {
-            x.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+            x.insert("call_evidence".into(), Value::Str(reason));
         }
         if let Some(t) = &cdna
             && is_plp

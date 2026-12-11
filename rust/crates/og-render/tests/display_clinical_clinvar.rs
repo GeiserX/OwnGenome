@@ -325,3 +325,50 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// A hit and a conflicting record whose genotypes the caller's sample
+/// filter (FORMAT/FT) failed: both reports give each one's failed filter
+/// code beside it, and a sound record gets none.
+#[test]
+fn a_call_the_sample_filter_failed_names_its_filter_in_both_reports() {
+    let failed = |code: &str| {
+        format!(
+            "The caller's sample filter (FORMAT/FT) failed this genotype (FT {code}). \
+             Confirm with clinical testing"
+        )
+    };
+    let section = format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 1, "low_confidence": 1, "by_stars": {{"4": 0, "3": 0, "2": 2, "1": 0, "0": 0}},
+            "hits": [{{"chrom": "chr2", "pos": 47403191, "ref": "C", "alt": "T", "genotype": "het",
+              "gene": "DEMOA", "significance": "Pathogenic",
+              "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+              "gq": 60, "dp": 35, "low_confidence": true, "call_evidence": "{hit}"}},
+              {{"chrom": "chr3", "pos": 1000, "ref": "G", "alt": "A", "genotype": "het",
+              "gene": "DEMOB", "significance": "Pathogenic",
+              "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+              "gq": 60, "dp": 35, "low_confidence": false}}],
+            "conflicting": {{"checked": true, "note": null, "count": 1, "hits": [
+              {{"chrom": "chr5", "pos": 31400123, "ref": "G", "alt": "A", "genotype": "het", "gene": "DEMOD",
+               "clinvar_id": "90004", "stars": 1, "review_status": "criteria provided, conflicting classifications",
+               "submissions": "Pathogenic(2), Uncertain_significance(1)", "plp_submissions": 2,
+               "dp": 30, "gq": 60, "low_confidence": true, "call_evidence": "{row}"}}]}}}}}}"#,
+        hit = failed("LowGQ"),
+        row = failed("LowQual"),
+    );
+    let [text, html] = reports(&section);
+    for (report, what) in [(&text, "text"), (&html, "HTML")] {
+        for (gene, code) in [("DEMOA", "LowGQ"), ("DEMOD", "LowQual")] {
+            assert!(
+                report
+                    .lines()
+                    .any(|l| l.contains(gene) && l.contains(&format!("(FT {code})")))
+                    || report.contains(&failed(code)),
+                "{what}: {gene} without FT {code}: {report}"
+            );
+        }
+        assert_eq!(report.matches("(FT ").count(), 2, "{what}: {report}");
+    }
+    let line = text.lines().find(|l| l.contains("DEMOD")).unwrap();
+    assert!(line.ends_with(&failed("LowQual")), "{line}");
+}

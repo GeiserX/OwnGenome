@@ -382,6 +382,31 @@ fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     assert_eq!(fact(&b, "acmg_sf", "BRCA2").len(), 1);
 }
 
+/// A ClinVar hit whose genotype the caller's sample filter (FORMAT/FT)
+/// failed is held out of the facts, and the warning names the failed
+/// filter's code; the same hit with no reason is a fact.
+#[test]
+fn a_hit_the_sample_filter_failed_is_left_out_with_its_filter_code() {
+    let het = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let (b, _) = run("ft-control", &full_sections());
+    assert_eq!(fact(&b, "carrier", "CFTR").len(), 1);
+    let held = het.replacen(
+        r#""low_confidence":false"#,
+        r#""low_confidence":true,"call_evidence":"The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). Confirm with clinical testing""#,
+        1,
+    );
+    assert_ne!(held, het);
+    let (b, _) = run("ft-failed", &full_sections().replacen(&het, &held, 1));
+    assert!(fact(&b, "carrier", "CFTR").is_empty());
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("117300000") && w.contains("(FT LowGQ)")),
+        "{:?}",
+        b.warnings
+    );
+}
+
 #[test]
 fn sensitive_and_adult_onset_follow_ownhealth_and_stay_in_its_spans() {
     let (b, _) = run("sensitivity", &full_sections());

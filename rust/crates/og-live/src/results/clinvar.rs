@@ -267,6 +267,48 @@ mod tests {
          "stars": 1, "submissions": "Pathogenic(2), Uncertain_significance(1)",
          "clinvar_condition": "Demo condition D", "low_confidence": false}]}"#;
 
+    /// A hit and a conflicting record whose genotypes the caller's sample
+    /// filter (FORMAT/FT) failed: the card's Call cell, the review line
+    /// and the finding all give the failed filter's code.
+    #[test]
+    fn a_call_the_sample_filter_failed_names_its_filter_on_the_card_and_finding() {
+        let failed = |code: &str| {
+            format!(
+                "The caller's sample filter (FORMAT/FT) failed this genotype (FT {code}). \
+                 Confirm with clinical testing"
+            )
+        };
+        let summary = Summary::parse(&format!(
+            r#"{{"databases": {{"clinvar_release": "2026-09-28"}}, "sections": {{"clinvar": {{"state": "ok", "data": {{
+                "count": 0, "low_confidence": 1, "by_stars": {{"4": 0, "3": 0, "2": 1, "1": 0, "0": 0}},
+                "hits": [{{"chrom": "chr2", "pos": 47403191, "ref": "C", "alt": "T", "genotype": "het",
+                  "gene": "DEMOA", "significance": "Pathogenic", "stars": 2, "gq": 60, "dp": 35,
+                  "low_confidence": true, "call_evidence": "{hit}"}}],
+                "conflicting": {{"checked": true, "note": null, "count": 1, "hits": [
+                  {{"chrom": "chr5", "pos": 31400123, "ref": "G", "alt": "A", "genotype": "het", "gene": "DEMOD",
+                   "stars": 1, "submissions": "Pathogenic(2), Uncertain_significance(1)",
+                   "low_confidence": true, "call_evidence": "{row}"}}]}}}}}}}}}}"#,
+            hit = failed("LowGQ"),
+            row = failed("LowQual"),
+        ))
+        .unwrap();
+        let out = card(&summary).unwrap();
+        let table = dumps(out.table.as_ref().unwrap(), &Dump::default()).unwrap();
+        assert!(table.contains("(FT LowGQ)"), "{table}");
+        assert!(
+            out.lines
+                .iter()
+                .any(|l| l.starts_with("To review: DEMOD") && l.contains("(FT LowQual)")),
+            "{:?}",
+            out.lines
+        );
+        let mut found = Vec::new();
+        findings(&summary, true, &mut found);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].text.contains("(FT LowGQ)"), "{}", found[0].text);
+        assert!(!found.iter().any(|f| f.text.contains("DEMOD")));
+    }
+
     #[test]
     fn the_review_list_is_on_the_card_and_never_a_finding() {
         let with = card(&summary(LIST)).unwrap();

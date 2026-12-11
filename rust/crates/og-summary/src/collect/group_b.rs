@@ -1021,6 +1021,48 @@ mod tests {
         );
     }
 
+    /// A CPSR row of array input keeps the failed sample filter (FT) and
+    /// its code of step 06's hit beside the array reason, whether the hit's
+    /// own reason names the array or not; a PASS FT gives the array reason
+    /// alone.
+    #[test]
+    fn cpsr_keeps_a_failed_sample_filter_beside_the_array_reason() {
+        let dir = Dir::new("cpsr-ft-array");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        let source = "##source=OwnGenome-chip-to-vcf\n";
+        let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        dated(&dir, "vcf/S.vcf", &format!("{source}{header}"), 10);
+        dated(
+            &dir,
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tDP_CONTROL\n13_32340300_G_A\tBRCA2\tPathogenic\t30\n",
+            10,
+        );
+        let failed = "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                      Genotyping array call. Confirm with clinical testing";
+        for (head, ft, want) in [
+            ("", "LowGQ", failed),
+            (source, "LowGQ", failed),
+            ("", "PASS", og_clinvar::ARRAY_REVIEW),
+            (source, "PASS", og_clinvar::ARRAY_REVIEW),
+        ] {
+            dated(
+                &dir,
+                "clinvar/S_clinvar_hits.vcf",
+                &format!(
+                    "{head}{header}chr13\t32340300\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675\tGT:FT\t0/1:{ft}\n"
+                ),
+                10,
+            );
+            assert_eq!(
+                cpsr_call_quality(&collect(&input).unwrap()),
+                (Value::Bool(true), Some(Value::Str(want.to_owned()))),
+                "hits header {head:?}, FT {ft}"
+            );
+        }
+    }
+
     #[test]
     fn cpsr_uses_current_or_completed_clinvar_hits() {
         use super::super::model::State;
