@@ -38,8 +38,11 @@ pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not
 pub const COUPLE_NOTE: &str = "A screen, not a diagnosis: the couple report (couple_<a>_<b>.md in the family folder) \
     lists the genes, variant types and repeats it does not see. These counts are of its \
     gene table: a carrier deletion allele from read depth (step 35), and a possible shared \
-    risk it adds, is in that report only. See a genetic counsellor before acting on a \
-    result, or on its absence (docs/39-couple.md).";
+    risk it adds, is in that report only. Partners who are related can share a variant from a \
+    common ancestor that is rare, private to the family or of uncertain significance, which \
+    this screen of listed genes does not count: for partners who are second cousins or \
+    closer, ACMG suggests broader carrier testing (its tier 4). See a genetic counsellor \
+    before acting on a result, or on its absence (docs/39-couple.md).";
 pub const PRS_ANCESTRY_NOTE: &str = "Most PRS scores were developed in European-ancestry populations and predict less well \
     for other ancestries, even with an ancestry-adjusted percentile.";
 pub const PHARMCAT_NOTE: &str = "PharmCAT calls star alleles and phenotypes from the variants this genome holds in the \
