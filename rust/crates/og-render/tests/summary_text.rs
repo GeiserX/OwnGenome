@@ -1804,3 +1804,93 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+/// Collect with the marker set to `collected_under`, change the folder with
+/// `then`, and render the saved summary for its sample folder.
+fn render_saved_after(collected_under: &str, then: impl FnOnce(&Sample)) -> (u8, String) {
+    let d = Sample::new("report-setting-differs", "S");
+    put_acmg_secondary_findings(&d);
+    d.put(
+        ".owngenome-secondary-findings",
+        format!("{collected_under}\n"),
+    );
+    let value = d.collect();
+    d.put("summary.json", dumps(&value, &Dump::default()).unwrap());
+    then(&d);
+    let args: Vec<String> = vec![
+        "--summary".into(),
+        d.path("summary.json").display().to_string(),
+        "--sample-dir".into(),
+        d.path("").display().to_string(),
+        "-o".into(),
+        d.path("S_report.txt").display().to_string(),
+    ];
+    let mut err = Vec::new();
+    let rc = og_render::render::cli(&args, &mut std::io::sink(), &mut err);
+    (rc, String::from_utf8(err).unwrap())
+}
+
+fn assert_withheld_now_shown((rc, err): (u8, String)) {
+    assert_eq!(rc, 3, "{err}");
+    assert!(
+        err.contains(
+            "was collected with secondary findings withheld, but the sample now shows them"
+        ),
+        "{err}"
+    );
+}
+
+const SF_MARKER: &str = ".owngenome-secondary-findings";
+
+#[test]
+fn a_filtered_summary_still_matches_an_unchanged_opt_out() {
+    let (rc, err) = render_saved_after("false", |_| {});
+    assert_eq!(rc, 0, "{err}");
+}
+
+#[test]
+fn a_filtered_summary_is_refused_once_the_marker_is_removed() {
+    assert_withheld_now_shown(render_saved_after("false", |d| {
+        fs::remove_file(d.path(SF_MARKER)).unwrap();
+    }));
+}
+
+#[test]
+fn a_filtered_summary_is_refused_once_the_marker_says_true() {
+    assert_withheld_now_shown(render_saved_after("false", |d| {
+        d.put(SF_MARKER, "true\n");
+    }));
+}
+
+#[test]
+fn a_filtered_summary_is_refused_when_the_marker_links_to_a_path_missing_here() {
+    // An absolute host path, which the report container does not have.
+    assert_withheld_now_shown(render_saved_after("false", |d| {
+        fs::remove_file(d.path(SF_MARKER)).unwrap();
+        std::os::unix::fs::symlink("/og-test-host-only/secondary-findings", d.path(SF_MARKER))
+            .unwrap();
+    }));
+}
+
+#[test]
+fn a_filtered_summary_is_refused_when_an_escaped_outdir_only_looks_like_the_opt_out() {
+    assert_withheld_now_shown(render_saved_after("false", |d| {
+        fs::remove_file(d.path(SF_MARKER)).unwrap();
+        d.put(
+            "logs/run_status.tsv",
+            "meta\tcommand\tcd /d && /x/scripts/run-all.sh S male --outdir /data/output\\ --cpsr_secondary_findings=false\n",
+        );
+    }));
+}
+
+#[test]
+fn a_shown_summary_is_refused_once_the_sample_opts_out() {
+    let (rc, err) = render_saved_after("true", |d| d.put(SF_MARKER, "false\n"));
+    assert_eq!(rc, 3, "{err}");
+    assert!(
+        err.contains(
+            "was collected with secondary findings shown, but the sample now withholds them"
+        ),
+        "{err}"
+    );
+}

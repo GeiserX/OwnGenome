@@ -22,8 +22,6 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
-# shellcheck source=lib/secondary-findings.sh
-. "$(dirname "$0")/lib/secondary-findings.sh"
 validate_sample "$SAMPLE"
 require_complete_pipeline_outputs "$GENOME_DIR" "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
@@ -49,21 +47,11 @@ fi
 # summary (other than logs/) had a file added or removed since, and so did
 # bin/, bin/.og/ or assets/ when it is newer. A section's source that is gone
 # (its file or its whole folder removed), or the run status the summary read,
-# means the same: collect again. So does a secondary-findings setting other
-# than the one the summary was collected under (it says "secondary_findings":
-# false when they were withheld): the setting is compared by value, because
-# removing .owngenome-secondary-findings, or restoring an older copy of it,
-# leaves nothing newer than the summary.
+# means the same: collect again.
 summary_current() {
-  local s="${SAMPLE_DIR}/summary.json" newer src sf
+  local s="${SAMPLE_DIR}/summary.json" newer src
   [ -s "$s" ] && [ ! -L "$s" ] || return 1
   [ -z "$run_id" ] || grep -Fqx -e " \"run_id\": \"$run_id\"" -e " \"run_id\": \"$run_id\"," "$s" || return 1
-  sf=$(secondary_findings_setting "$SAMPLE_DIR" "") || return 1
-  if grep -Fqx -e ' "secondary_findings": false' -e ' "secondary_findings": false,' "$s"; then
-    [ "$sf" = false ] || return 1
-  else
-    [ "$sf" = true ] || return 1
-  fi
   if grep -q '^  "status_file": true' "$s"; then
     [ -e "${SAMPLE_DIR}/logs/run_status.tsv" ] || return 1
   fi
@@ -99,10 +87,7 @@ if [ -n "$run_id" ] && [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
 else
   rm -f "$REPORT"
 fi
-if $reuse; then
-  echo "Rendering from summary.json: step 24 wrote it and nothing it reads has changed since"
-  from=(--summary "/genome/${SAMPLE}/summary.json")
-else
+collect_args() {
   # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
   from=(--assets /pgp-assets --json "$destination/summary.json")
   [ -z "$run_id" ] || from+=(--run-id "$run_id")
@@ -110,14 +95,36 @@ else
     from+=(--search-index "$destination/${SAMPLE}_search_index.json"
       --charts-json "$destination/${SAMPLE}_charts.json")
   fi
-fi
+}
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
-run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
-  /pgp-bin/og report render \
-    "${from[@]}" \
-    --sample "$SAMPLE" \
-    --sample-dir "/genome/${SAMPLE}" \
-    -o "$destination/${SAMPLE}_report.txt"
+render() {
+  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
+    /pgp-bin/og report render \
+      "${from[@]}" \
+      --sample "$SAMPLE" \
+      --sample-dir "/genome/${SAMPLE}" \
+      -o "$destination/${SAMPLE}_report.txt"
+}
+if $reuse; then
+  # og compares the summary with the sample's secondary-findings setting, read
+  # in the container as a collect reads it, and exits 3 when they differ: a
+  # marker removed, or an older copy restored, leaves nothing newer above.
+  from=(--summary "/genome/${SAMPLE}/summary.json")
+  rc=0
+  render || rc=$?
+  if [ "$rc" -eq 3 ]; then
+    echo "Collecting summary.json again: it was collected under another secondary-findings setting"
+    reuse=false
+  elif [ "$rc" -ne 0 ]; then
+    exit "$rc"
+  else
+    echo "Rendered from summary.json: step 24 wrote it and nothing it reads has changed since"
+  fi
+fi
+if ! $reuse; then
+  collect_args
+  render
+fi
 
 if [ -n "${stage:-}" ]; then
   if [ -f "$stage/summary.json" ]; then
