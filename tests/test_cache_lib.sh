@@ -12,6 +12,8 @@
 #   read-only GENOME_DIR each skip, and the read-only skip writes nothing
 #   there;
 # - a step that sets no CACHE_RECIPE stops with exit 2;
+# - a resource replaced while the tool runs stops the seal with exit 2, and
+#   the next run runs again;
 # - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
 
 set -euo pipefail
@@ -51,6 +53,7 @@ cache_out result "$OUT"
 if cache_hit 2>/dev/null; then echo SKIP; exit 0; fi
 echo RUN
 { cat "${GENOME_DIR}/S1/reads.txt"; date +%s.%N; } > "$OUT"
+[ -z "${REPLACE_DURING:-}" ] || printf '%s\n' "$REPLACE_DURING" > "${GENOME_DIR}/S1/reads.txt"
 cache_seal
 EOF
 
@@ -101,6 +104,17 @@ else
   chmod -R u+w "$G"
   if [ "$after" = "$before" ]; then pass "a skip wrote nothing in GENOME_DIR"; else fail "a skip changed GENOME_DIR"; fi
 fi
+
+# A resource replaced while the tool runs: the seal refuses, and the output
+# it left is not taken as current.
+rc=0
+msg=$(GENOME_DIR="$G" RECIPE=3 REPLACE_DURING=GGGG bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'changed while the step ran' <<< "$msg"; then
+  pass "a resource replaced while the tool ran stops the seal with exit 2"
+else
+  fail "a resource replaced while the tool ran: exit ${rc}: ${msg}"
+fi
+expect "the run after it" RUN GENOME_DIR="$G" RECIPE=3
 
 # A step that sets no CACHE_RECIPE cannot declare a run.
 rc=0
