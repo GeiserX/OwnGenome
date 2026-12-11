@@ -139,7 +139,7 @@ run_in \
     threads=$1 tmp=$2 out=$3
     samtools fixmate -@ "$threads" -u -m - - \
       | samtools sort -u -@ "$threads" -m 1G -T "${tmp}/sort" - \
-      | samtools markdup -@ "$threads" --write-index -T "${tmp}/markdup" - "${out}##idx##${out}.bai"' \
+      | samtools markdup -@ "$threads" -S --write-index -T "${tmp}/markdup" - "${out}##idx##${out}.bai"' \
   _ "${THREADS}" "$(cpath "$SORT_TMP")" "$(cpath "$TMP_BAM")"
 
 # Step 3: Check the BAM.
