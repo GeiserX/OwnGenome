@@ -1,0 +1,1 @@
+- The fastp guide no longer says the report's insert-size peak should be 300-500 bp for WGS. fastp measures insert size only from pairs whose reads overlap (up to about 270 bp for 2x150 reads), so a normal library shows only its short-insert tail; the guide now says so and points to aligned-pair metrics for the whole library.
