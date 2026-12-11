@@ -99,6 +99,7 @@ EMBEDDED_ASSETS=(
   assets/carrier_genes.tsv
   assets/cpsr_acmg_primary.txt
   assets/ownhealth/sensitive_genes.tsv
+  assets/clingen_region_dosage.tsv
   bin/cn_loci.tsv
 )
 
