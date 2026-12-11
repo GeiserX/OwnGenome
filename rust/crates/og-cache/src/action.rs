@@ -5,7 +5,7 @@
 use crate::digest::{FileDigest, Memo, digest, is_sha256, sha256_hex, writable_dir};
 use crate::receipt::{Receipt, compute_key, receipt_path, recipe_hash, sorted_images};
 use crate::upgrade::Stamps;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -113,7 +113,13 @@ pub struct Action {
     hints: BTreeMap<String, String>,
     /// The producer of each required input.
     producers: BTreeMap<String, Producer>,
-    outputs: Vec<(String, PathBuf)>,
+    /// Each output: its role, its path (where readers find it) and whether
+    /// the run may leave it unwritten (`--out-opt`).
+    outputs: Vec<(String, PathBuf, bool)>,
+    /// The staging folder's name (`--stage`): the tool writes each output
+    /// into it, beside the output's own path, and the seal publishes from
+    /// there only (docs/design/cache-keys.md, rule 2).
+    stage: Option<String>,
     memo: Option<Memo>,
     genome: Option<PathBuf>,
     downloads: Option<PathBuf>,
@@ -375,6 +381,9 @@ struct Fact {
     id: Option<String>,
     /// The receipt that records these bytes.
     receipt: Option<Receipt>,
+    /// A receipt is there but does not record these bytes (the file was
+    /// changed after its step recorded it, or the receipt is damaged).
+    receipt_invalid: bool,
     /// Its entry in the upgrade snapshot: the folder and the entry's name.
     at: Option<(PathBuf, String)>,
     /// What the snapshot holds for it (recorded now when it is first seen).
@@ -389,6 +398,7 @@ impl Fact {
     /// receipt that is adopted, legacy or verified, with its key.
     fn provenance(&self) -> String {
         match &self.receipt {
+            None if self.receipt_invalid => "invalid\t-".to_owned(),
             None => "-\t-".to_owned(),
             Some(r) if r.adopted => format!("adopted\t{}", r.key),
             Some(r) if r.legacy => format!("legacy\t{}", r.key),
@@ -408,9 +418,12 @@ struct Resolved {
     recipe: String,
     inputs: BTreeMap<String, Option<String>>,
     lineage: BTreeMap<String, String>,
-    /// The first fact that is not the file of the upgrade, for adoption's
-    /// message: nothing shows an old output was made from it.
+    /// The migration decision for an output made before receipts
+    /// ([`Action::migration`]): why one of the facts it rests on is not the
+    /// file of the upgrade, or None.
     changed_since_upgrade: Option<String>,
+    /// A required file the token found absent: no hit and no seal without it.
+    missing: Option<Refused>,
     /// An input is legacy (adopted, made from a legacy file, or a
     /// prerequisite from before receipts): what is made from it is too.
     legacy: bool,
@@ -584,7 +597,25 @@ impl Action {
     }
 
     pub fn output(mut self, role: &str, path: &Path) -> Self {
-        self.outputs.push((role.to_owned(), path.to_path_buf()));
+        self.outputs
+            .push((role.to_owned(), path.to_path_buf(), false));
+        self
+    }
+
+    /// An output the run may leave unwritten: a run that writes none
+    /// withdraws the earlier one, and a hit needs it there exactly when the
+    /// seal recorded it.
+    pub fn output_opt(mut self, role: &str, path: &Path) -> Self {
+        self.outputs
+            .push((role.to_owned(), path.to_path_buf(), true));
+        self
+    }
+
+    /// The tool writes the outputs into the staging folder `name` beside
+    /// each one ([`staged`]); [`Action::seal`] reads them there and
+    /// publishes each to its own path.
+    pub fn stage(mut self, name: Option<&str>) -> Self {
+        self.stage = name.map(str::to_owned);
         self
     }
 
@@ -653,9 +684,13 @@ impl Action {
             }
         }
         let memo = self.memo.as_ref();
+        // A file's bytes and its receipt evidence, read once here: a
+        // receipt that records these bytes, none, or one that does not.
         let read = |p: &Path, what: &str| {
-            identify(p, memo)
-                .map_err(|e| Refused(format!("ERROR: cannot read {} ({what}): {e}", shown(p))))
+            let (id, r) = identify(p, memo)
+                .map_err(|e| Refused(format!("ERROR: cannot read {} ({what}): {e}", shown(p))))?;
+            let invalid = r.is_none() && receipt_path(p).exists();
+            Ok::<_, Refused>((id, r, invalid))
         };
         // The declarations: the inputs, and the workspace a run resumes.
         let workspace = self.continues.as_ref().map(|ws| In {
@@ -674,11 +709,15 @@ impl Action {
         // An index the run writes itself (`bcftools index` of its input) is
         // its output, not what it reads. A workflow launcher has no index.
         let mut facts: Vec<Fact> = Vec::new();
+        // A required file that is not there: the token still sees it (absent),
+        // so the step can say what is missing, but no hit or seal is made
+        // without it.
+        let mut missing: Option<Refused> = None;
         for (n, i) in decls.iter().enumerate() {
-            let (id, receipt) = match &i.path {
+            let (id, receipt, receipt_invalid) = match &i.path {
                 Some(p) if p.exists() => {
-                    let (id, r) = read(p, &i.role)?;
-                    (Some(id), r)
+                    let (id, r, invalid) = read(p, &i.role)?;
+                    (Some(id), r, invalid)
                 }
                 Some(p) if i.workspace => {
                     return Err(Refused(format!(
@@ -688,14 +727,17 @@ impl Action {
                     )));
                 }
                 Some(p) if !i.optional => {
-                    return Err(Refused(format!(
-                        "ERROR: {} ({}) does not exist.{}",
-                        shown(p),
-                        i.role,
-                        self.redo(&i.role)
-                    )));
+                    missing.get_or_insert_with(|| {
+                        Refused(format!(
+                            "ERROR: {} ({}) does not exist.{}",
+                            shown(p),
+                            i.role,
+                            self.redo(&i.role)
+                        ))
+                    });
+                    (None, None, false)
                 }
-                _ => (None, None),
+                _ => (None, None, false),
             };
             let at = i.path.as_deref().and_then(|p| self.snapshot_at(i, p));
             facts.push(Fact {
@@ -705,6 +747,7 @@ impl Action {
                 path: i.path.clone(),
                 id,
                 receipt,
+                receipt_invalid,
                 at: at.clone(),
                 held: None,
                 since: None,
@@ -714,13 +757,13 @@ impl Action {
             };
             for (label, side) in sidecar_names(p)
                 .into_iter()
-                .filter(|(_, s)| !self.outputs.iter().any(|(_, o)| o == s))
+                .filter(|(_, s)| !self.outputs.iter().any(|(_, o, _)| o == s))
             {
-                let (id, receipt) = if side.is_file() {
-                    let (id, r) = read(&side, &format!("beside {}", i.role))?;
-                    (Some(id), r)
+                let (id, receipt, receipt_invalid) = if side.is_file() {
+                    let (id, r, invalid) = read(&side, &format!("beside {}", i.role))?;
+                    (Some(id), r, invalid)
                 } else {
-                    (None, None)
+                    (None, None, false)
                 };
                 facts.push(Fact {
                     of: n,
@@ -729,6 +772,7 @@ impl Action {
                     path: Some(side),
                     id,
                     receipt,
+                    receipt_invalid,
                     at: at
                         .as_ref()
                         .map(|(d, e)| (d.clone(), format!("{e}#{label}"))),
@@ -758,8 +802,12 @@ impl Action {
             let held = match (snaps.get(d).and_then(|m| m.get(entry)), &f.id, &f.path) {
                 (Some(v), _, _) => Some(v.clone()),
                 (None, Some(c), Some(p)) => {
+                    // A file the stamps cover is the file of the upgrade only
+                    // while it keeps its stamp. A file outside GENOME_DIR and
+                    // OG_DOWNLOADS (an asset bundled with OwnGenome) has no
+                    // stamp: its first digest is what the snapshot holds.
                     let value = match &stamps {
-                        Some(st) if !st.kept(p) => UNKNOWN.to_owned(),
+                        Some(st) if st.covers(p) && !st.kept(p) => UNKNOWN.to_owned(),
                         _ => c.clone(),
                     };
                     record_snapshot(d, entry, &value).map_err(Refused)?
@@ -776,9 +824,9 @@ impl Action {
             f.since = side_since_upgrade(held.as_deref(), f.id.as_deref(), had);
             f.held = held;
         }
-        let changed_since_upgrade = facts
-            .iter()
-            .find_map(|f| f.since.map(|why| format!("{} {why}", self.fact_shown(f))));
+        let changed_since_upgrade = self
+            .migration(&facts, false)
+            .map(|(g, why)| format!("{} {why}", self.fact_shown(g)));
         // One decision over the list.
         let mut inputs = BTreeMap::new();
         let mut legacy = false;
@@ -944,9 +992,41 @@ impl Action {
             inputs,
             lineage,
             changed_since_upgrade,
+            missing,
             legacy,
             adopted,
             presence,
+        })
+    }
+
+    /// The one migration decision, over the facts as the token recorded
+    /// them: the first fact that cannot show it is the file of the upgrade,
+    /// and why. A fact breaks it when its receipt does not record its bytes,
+    /// when it changed, came or went since the upgrade, or when it is there
+    /// and its snapshot holds nothing. An output made before receipts rests
+    /// on every fact of its run. A prerequisite made before receipts rests on
+    /// every fact too, except another step's output whose receipt records
+    /// its bytes (`answered`): that one brings its own lineage, and the
+    /// lineage merge refuses any disagreement with the snapshot's sources.
+    /// A source counts even with a receipt: the prerequisite was made from
+    /// the file of the upgrade, not from whatever was sealed there since.
+    fn migration<'a>(&self, facts: &'a [Fact], answered: bool) -> Option<(&'a Fact, &'static str)> {
+        facts.iter().find_map(|g| {
+            let why = if g.receipt_invalid {
+                "was changed after the step that wrote it recorded it"
+            } else if answered
+                && g.receipt.is_some()
+                && self.inputs.get(g.of).is_some_and(|i| i.required)
+            {
+                return None;
+            } else if let Some(why) = g.since {
+                why
+            } else if g.at.is_some() && g.id.is_some() && g.held.is_none() {
+                "has no record of what it was when OwnGenome was upgraded"
+            } else {
+                return None;
+            };
+            Some((g, why))
         })
     }
 
@@ -954,11 +1034,9 @@ impl Action {
     /// it counts as made from its sample's sources as the upgrade snapshot
     /// holds them, with the resources of the upgrade, by the producer recipe
     /// the snapshot recorded. Its own receipt file must be absent, its
-    /// producer still at recipe 1, and each fact it rests on (itself, and
-    /// the sources and resources of this run, each with its indexes) the
-    /// file of the upgrade, or there when nothing was there. Other required
-    /// inputs have their own receipts to answer for them. The reason to
-    /// refuse when not.
+    /// producer still at recipe 1, and the migration decision
+    /// ([`Action::migration`]) must find every fact it rests on the file of
+    /// the upgrade. The reason to refuse when not.
     fn before_receipts(
         &self,
         f: &Fact,
@@ -966,9 +1044,8 @@ impl Action {
         facts: &[Fact],
         snaps: &mut BTreeMap<PathBuf, BTreeMap<String, String>>,
     ) -> Result<Vec<(String, String)>, String> {
-        let path = f.path.as_deref().unwrap_or(Path::new(""));
         let p = &self.producers[&self.inputs[f.of].role];
-        if receipt_path(path).exists() {
+        if f.receipt_invalid {
             return Err("was changed after the step that wrote it recorded it".into());
         }
         if p.number != 1 {
@@ -991,18 +1068,7 @@ impl Action {
         if held.is_some_and(|h| h != want) {
             return Err("was made before OwnGenome kept receipts, and its step has changed since (other images or another og)".into());
         }
-        for g in facts {
-            let Some((gd, _)) = &g.at else { continue };
-            let rests = self.genome.as_ref() == Some(gd)
-                || (gd == d && (g.of == f.of || !self.inputs[g.of].required));
-            if !rests {
-                continue;
-            }
-            let why = match (g.since, &g.id, &g.held) {
-                (Some(why), _, _) => why,
-                (None, Some(_), None) => "has no record of what it was when OwnGenome was upgraded",
-                _ => continue,
-            };
+        if let Some((g, why)) = self.migration(facts, true) {
             return Err(format!(
                 "was made before OwnGenome kept receipts, and {} {why}, so nothing shows which one it was made from",
                 self.fact_shown(g)
@@ -1054,6 +1120,9 @@ impl Action {
     /// verified too.
     pub fn hit_detail(&self) -> Result<(Hit, String, bool), Refused> {
         let r = self.resolve()?;
+        if let Some(m) = r.missing {
+            return Err(m);
+        }
         let hit = self.outputs_match(&r.key);
         if hit != Hit::Hit {
             return Ok((hit, r.token, false));
@@ -1061,7 +1130,7 @@ impl Action {
         // An output made from inputs as they are now, whose inputs are now
         // legacy, is legacy too.
         let mut legacy = r.legacy;
-        for (_, path) in &self.outputs {
+        for (_, path, _) in &self.outputs {
             if let Ok(Some(rec)) = Receipt::read(path) {
                 // What the inputs were made from is part of what the output
                 // was made from: an input made again from other sources,
@@ -1094,15 +1163,22 @@ impl Action {
 
     /// Whether the outputs on disk are one set that one seal recorded for
     /// `key`: every receipt names the same outputs with the same digests,
-    /// and every output still has its digest. Outputs from two seals of the
-    /// same key (a data file from one run, its index from another) miss.
+    /// every output still has its digest, and an optional output is there
+    /// exactly when the seal recorded it. Outputs from two seals of the same
+    /// key (a data file from one run, its index from another) miss, and so
+    /// does a run that left no output at all.
     fn outputs_match(&self, key: &str) -> Hit {
-        let roles: Vec<&String> = self.outputs.iter().map(|(role, _)| role).collect();
+        let declared: BTreeSet<&String> = self.outputs.iter().map(|(role, _, _)| role).collect();
+        let mut present: BTreeSet<&String> = BTreeSet::new();
         let mut set: Option<BTreeMap<String, FileDigest>> = None;
-        for (role, path) in &self.outputs {
+        for (role, path, optional) in &self.outputs {
             if !path.exists() {
+                if *optional {
+                    continue;
+                }
                 return Hit::Miss(format!("{} does not exist", shown(path)));
             }
+            present.insert(role);
             let Ok(Some(rec)) = Receipt::read(path) else {
                 return Hit::Miss(format!("{} has no receipt", shown(path)));
             };
@@ -1112,7 +1188,7 @@ impl Action {
                     shown(path)
                 ));
             }
-            if rec.this != *role || !rec.outputs.keys().eq(sorted(&roles)) {
+            if rec.this != *role || !rec.outputs.keys().all(|k| declared.contains(k)) {
                 return Hit::Miss(format!("{} was recorded as another output", shown(path)));
             }
             match &set {
@@ -1126,8 +1202,19 @@ impl Action {
                 }
             }
         }
-        let set = set.unwrap_or_default();
-        for (role, path) in &self.outputs {
+        let Some(set) = set else {
+            return Hit::Miss(format!("step {} has no output", self.step));
+        };
+        for (role, path, _) in &self.outputs {
+            if present.contains(role) != set.contains_key(role) {
+                return Hit::Miss(format!(
+                    "{} is not the set of outputs its run recorded",
+                    shown(path)
+                ));
+            }
+            if !present.contains(role) {
+                continue;
+            }
             match digest(path, self.memo.as_ref()) {
                 Ok(d) if Some(&d) == set.get(role) => {}
                 _ => {
@@ -1138,21 +1225,72 @@ impl Action {
         Hit::Hit
     }
 
-    /// Records that the outputs on disk are the ones these inputs make.
-    /// `before` is the [`Action::token`] taken before the tool ran: the
-    /// inputs are read again now, and when any changed meanwhile nothing is
-    /// recorded. With `adopted`, only when no output has a receipt yet: the
-    /// legacy receipt of an output made before receipts existed, which the
-    /// step's old check would have skipped, and only while its sources and
-    /// resources are the ones the upgrade snapshot holds.
+    /// Records that the outputs these inputs make are the ones readers
+    /// find. `before` is the [`Action::token`] taken before the tool ran:
+    /// the inputs are read again now, and when any changed meanwhile nothing
+    /// is recorded or published. With a staging folder ([`Action::stage`])
+    /// the seal reads only the files the tool wrote there, and publishes
+    /// each one to its own path by a rename on the same file system; an
+    /// output the run did not write is withdrawn with its receipt, so no
+    /// earlier output outlives the run. A required output the run did not
+    /// write withdraws them all and refuses. With `adopted`, the outputs
+    /// already in place, and only when none has a receipt yet: the legacy
+    /// receipt of an output made before receipts existed, which the step's
+    /// old check would have skipped, and only while every fact the run
+    /// reads is the file of the upgrade.
     pub fn seal(&self, before: &str, adopted: bool) -> Result<Sealed, Refused> {
+        let staged = self.stage.as_deref().filter(|_| !adopted);
+        let result = self.seal_inner(before, adopted, staged);
+        if let Some(name) = staged {
+            // The staging folders never outlive the seal: what the run
+            // wrote there is published, or dropped with the run.
+            for d in self.stage_dirs(name) {
+                let _ = std::fs::remove_dir_all(d);
+            }
+        }
+        result
+    }
+
+    /// Where the tool writes `final_path` for the staging folder `name`.
+    pub fn staged(final_path: &Path, name: &str) -> PathBuf {
+        let dir = final_path.parent().unwrap_or(Path::new("."));
+        let file = final_path.file_name().unwrap_or_default();
+        dir.join(name).join(file)
+    }
+
+    fn stage_dirs(&self, name: &str) -> BTreeSet<PathBuf> {
+        self.outputs
+            .iter()
+            .map(|(_, p, _)| p.parent().unwrap_or(Path::new(".")).join(name))
+            .collect()
+    }
+
+    /// Removes an output and its receipt: the receipt first, so a reader
+    /// never finds the receipt of a file that is gone.
+    fn withdraw(path: &Path) -> std::io::Result<()> {
+        remove_any(&receipt_path(path))?;
+        remove_any(path)
+    }
+
+    fn seal_inner(
+        &self,
+        before: &str,
+        adopted: bool,
+        staged: Option<&str>,
+    ) -> Result<Sealed, Refused> {
         let r = self.resolve()?;
+        if let Some(m) = r.missing {
+            return Err(m);
+        }
         if r.token != before {
             return Err(Refused(format!(
                 "ERROR: step {}: an input changed while the step ran (its bytes, or the receipt that vouches for them), so its output may come from the file as it was before.\n  Run the step again.",
                 self.step
             )));
         }
+        let io = |what: &str, p: &Path, e: std::io::Error| {
+            Refused(format!("ERROR: cannot {what} {}: {e}", shown(p)))
+        };
         if adopted {
             // A raised number means the output's meaning changed since
             // receipts began: an output from before them is older code's.
@@ -1167,8 +1305,8 @@ impl Action {
                     "{why}, so nothing shows the output was made from it"
                 )));
             }
-            for (_, path) in &self.outputs {
-                if !path.exists() {
+            for (_, path, optional) in &self.outputs {
+                if !path.exists() && !*optional {
                     return Ok(Sealed::NotAdopted(format!(
                         "{} does not exist",
                         shown(path)
@@ -1181,6 +1319,34 @@ impl Action {
                     )));
                 }
             }
+            if !self.outputs.iter().any(|(_, p, _)| p.exists()) {
+                return Ok(Sealed::NotAdopted(format!(
+                    "step {} has no output",
+                    self.step
+                )));
+            }
+        }
+        // Where each output's bytes are now: the staging folder, or for
+        // adoption and a seal with no staging, its own path.
+        let source = |p: &Path| match staged {
+            Some(name) => Self::staged(p, name),
+            None => p.to_path_buf(),
+        };
+        if let Some((role, path, _)) = self
+            .outputs
+            .iter()
+            .find(|(_, p, opt)| !*opt && !source(p).exists())
+        {
+            if staged.is_some() {
+                for (_, p, _) in &self.outputs {
+                    Self::withdraw(p).map_err(|e| io("remove", p, e))?;
+                }
+            }
+            return Err(Refused(format!(
+                "ERROR: step {}: the run wrote no {} ({role}), so its earlier outputs are withdrawn.\n  Run the step again.",
+                self.step,
+                shown(path)
+            )));
         }
         // Legacy or verified is the seal's to decide, from the receipts of
         // what the outputs were made from: the inputs, and the workspace a
@@ -1191,16 +1357,48 @@ impl Action {
         let legacy = r.legacy;
         let adopted = adopted || r.adopted;
         let mut outputs = BTreeMap::new();
-        for (role, path) in &self.outputs {
-            let d: FileDigest = digest(path, self.memo.as_ref()).map_err(|e| {
+        for (role, path, _) in &self.outputs {
+            let from = source(path);
+            if !from.exists() {
+                continue;
+            }
+            let d: FileDigest = digest(&from, self.memo.as_ref()).map_err(|e| {
                 Refused(format!(
                     "ERROR: cannot read output {} ({role}): {e}",
-                    shown(path)
+                    shown(&from)
                 ))
             })?;
             outputs.insert(role.clone(), d);
         }
-        for (role, path) in &self.outputs {
+        // Publish: each output the run wrote replaces the earlier one, and
+        // one it did not write is withdrawn, each with its receipt.
+        if let Some(name) = staged {
+            for (role, path, _) in &self.outputs {
+                remove_any(&receipt_path(path))
+                    .map_err(|e| io("remove", &receipt_path(path), e))?;
+                if outputs.contains_key(role) {
+                    publish(&source(path), path).map_err(|e| io("publish", path, e))?;
+                } else {
+                    remove_any(path).map_err(|e| io("remove", path, e))?;
+                }
+            }
+            // What else the tool wrote beside its outputs (an index it
+            // makes itself) goes to the same folder.
+            for d in self.stage_dirs(name) {
+                let Ok(rd) = std::fs::read_dir(&d) else {
+                    continue;
+                };
+                let to = d.parent().unwrap_or(Path::new("."));
+                for e in rd.flatten() {
+                    let dest = to.join(e.file_name());
+                    publish(&e.path(), &dest).map_err(|e| io("publish", &dest, e))?;
+                }
+            }
+        }
+        for (role, path, _) in &self.outputs {
+            if !outputs.contains_key(role) {
+                continue;
+            }
             let rec = Receipt {
                 step: self.step.clone(),
                 cache_recipe: r.number,
@@ -1227,11 +1425,23 @@ impl Action {
     }
 }
 
-fn sorted<'a>(roles: &[&'a String]) -> impl Iterator<Item = &'a String> {
-    let mut v = roles.to_vec();
-    v.sort();
-    v.dedup();
-    v.into_iter()
+/// Removes a file, a link or a folder; nothing there is not an error.
+fn remove_any(p: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(p),
+        Ok(_) => std::fs::remove_file(p),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Moves `from` to `to` by a rename on one file system: a file replaces the
+/// earlier one at once; a folder replaces it after the earlier one is gone.
+fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(to).is_ok_and(|m| m.is_dir()) {
+        std::fs::remove_dir_all(to)?;
+    }
+    std::fs::rename(from, to)
 }
 
 /// The message for two inputs that name different files for one lineage

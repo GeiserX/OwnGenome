@@ -8,7 +8,8 @@ use std::sync::OnceLock;
 
 pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted] [--continues PATH] [--presence] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
-         [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH...
+         [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH... [--out-opt ROLE=PATH]...
+         [--stage NAME]
        og cache recipe --recipe N [--image REF]... [--og]
        og cache digest FILE...
        og cache id FILE...
@@ -21,8 +22,14 @@ hit: exit 0 when every output is the one these inputs make, 1 when the step must
 token: print hit's token alone, exit 0; a step takes it before it reads anything. --presence adds one
      line per declared file and per index beside one (ROLE#LABEL), \"present ROLE\" or \"absent ROLE\", as
      the token saw them: a step builds its arguments from these and never looks at the disk again.
+     A required input that is absent is printed absent by token; hit and seal refuse it (exit 2).
+     --out-opt: an output the run may leave unwritten; a hit needs it there exactly when the seal recorded it.
 seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
-     input's bytes or receipt changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
+     input's bytes or receipt changed since. --stage NAME (required unless --adopted): the tool wrote each
+     output into the folder NAME beside its path; seal publishes each one there by a rename, withdraws an
+     output the run did not write with its receipt, and removes the folders (exit 2 when a --out is
+     missing, after withdrawing every output). --adopted only when no output has a receipt yet (exit 1
+     when one has); it reads the outputs in place.
      --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
      it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
      legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
@@ -83,6 +90,7 @@ struct Built {
     adopted: bool,
     token: Option<String>,
     presence: bool,
+    stage: bool,
 }
 
 fn build(args: &[String]) -> Result<Built, String> {
@@ -92,6 +100,7 @@ fn build(args: &[String]) -> Result<Built, String> {
     let mut token = None;
     let mut continues: Option<String> = None;
     let mut group: Option<String> = None;
+    let mut stage: Option<String> = None;
     let mut ops: Vec<(String, String)> = Vec::new();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -115,6 +124,12 @@ fn build(args: &[String]) -> Result<Built, String> {
             "--step" => step = Some(v),
             "--recipe" => recipe = Some(v),
             "--token" => token = Some(v),
+            "--stage" => {
+                if v.is_empty() || v.contains('/') || v == "." || v == ".." {
+                    return Err(format!("--stage wants a folder name: {v:?}"));
+                }
+                stage = Some(v);
+            }
             "--continues" => {
                 if continues.is_some() {
                     return Err("--continues is given twice: a run resumes one workspace".into());
@@ -122,7 +137,9 @@ fn build(args: &[String]) -> Result<Built, String> {
                 continues = Some(v);
             }
             "--image" | "--param" | "--group" | "--in" | "--in-opt" | "--res" | "--res-opt"
-            | "--require" | "--producer" | "--hint" | "--out" => ops.push((flag.clone(), v)),
+            | "--require" | "--producer" | "--hint" | "--out" | "--out-opt" => {
+                ops.push((flag.clone(), v))
+            }
             other => return Err(format!("unknown option {other}")),
         }
     }
@@ -143,7 +160,8 @@ fn build(args: &[String]) -> Result<Built, String> {
         .memo(Memo::for_host())
         .genome_dir(genome.as_deref())
         .downloads_dir(downloads.as_deref())
-        .continues(continues.as_deref().map(Path::new));
+        .continues(continues.as_deref().map(Path::new))
+        .stage(stage.as_deref());
     let mut outs = 0;
     for (flag, v) in &ops {
         act = match flag.as_str() {
@@ -175,13 +193,17 @@ fn build(args: &[String]) -> Result<Built, String> {
                 let (s, o, n, h) = producer(spec)?;
                 act.producer(r, s, o, n, h)
             }
-            "--out" => {
+            "--out" | "--out-opt" => {
                 let (r, p) = role_value(flag, v)?;
                 if p.is_empty() {
-                    return Err(format!("--out {r}= names no file"));
+                    return Err(format!("{flag} {r}= names no file"));
                 }
                 outs += 1;
-                act.output(r, Path::new(p))
+                if flag == "--out" {
+                    act.output(r, Path::new(p))
+                } else {
+                    act.output_opt(r, Path::new(p))
+                }
             }
             _ => {
                 let (r, p) = role_value(flag, v)?;
@@ -208,6 +230,7 @@ fn build(args: &[String]) -> Result<Built, String> {
         adopted,
         token,
         presence,
+        stage: stage.is_some(),
     })
 }
 
@@ -279,12 +302,16 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 adopted,
                 token,
                 presence,
+                stage,
             } = match build(rest) {
                 Ok(x) => x,
                 Err(e) => return usage_error(err, &e),
             };
             if verb != Some("seal") && (adopted || token.is_some()) {
                 return usage_error(err, "--adopted and --token are for seal");
+            }
+            if verb != Some("seal") && stage {
+                return usage_error(err, "--stage is for seal");
             }
             if presence && verb != Some("token") {
                 return usage_error(err, "--presence is for token");
@@ -341,6 +368,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                         "seal needs --token, the key hit printed before the tool ran",
                     );
                 };
+                if !adopted && !stage {
+                    return usage_error(
+                        err,
+                        "seal needs --stage: it publishes only what the tool wrote into the staging folder",
+                    );
+                }
                 match act.seal(&token, adopted) {
                     Ok(Sealed::Sealed) => 0,
                     Ok(Sealed::NotAdopted(why)) => {

@@ -51,19 +51,67 @@ impl Stamps {
         self.key_of(p).is_some_and(|k| self.map.contains_key(&k))
     }
 
+    /// Whether the stamps cover `p`: it is under GENOME_DIR or
+    /// OG_DOWNLOADS. A file outside them (an asset bundled with OwnGenome)
+    /// has no stamp, and its first digest stands for it.
+    pub fn covers(&self, p: &Path) -> bool {
+        self.key_of(p).is_some()
+    }
+
     /// Whether `p` is the file the stamps saw: there then, and the same
-    /// stamp now.
+    /// stamp now. A folder is kept when it lists the same names and every
+    /// file under it is kept.
     pub fn kept(&self, p: &Path) -> bool {
+        let mut seen = BTreeSet::new();
+        self.kept_in(p, &mut seen)
+    }
+
+    fn kept_in(&self, p: &Path, seen: &mut BTreeSet<(u64, u64)>) -> bool {
         let Some(want) = self.key_of(p).and_then(|k| self.map.get(&k)) else {
             return false;
         };
-        stamp(p).is_ok_and(|s| s == *want)
+        let Ok(m) = fs::metadata(p) else {
+            return false;
+        };
+        if !m.is_dir() {
+            return stamp(p).is_ok_and(|s| s == *want);
+        }
+        if !seen.insert((m.dev(), m.ino())) {
+            return true;
+        }
+        let Ok(names) = listing(p) else { return false };
+        *want == listing_stamp(&names) && names.iter().all(|n| self.kept_in(&p.join(n), seen))
     }
 }
 
-/// Every file under `root`, symlinks followed, with its stamp. A folder
-/// reached twice (a link loop, two links to one folder) is listed once.
-/// Folders named `.owngenome-*` are OwnGenome's own and skipped.
+/// The names in a folder that the stamps follow, sorted: every entry but
+/// OwnGenome's own `.owngenome-*` folders and dangling links.
+fn listing(dir: &Path) -> io::Result<Vec<std::ffi::OsString>> {
+    let mut names: Vec<_> = fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.file_name())
+        .filter(|n| !n.as_bytes().starts_with(b".owngenome-"))
+        .filter(|n| fs::metadata(dir.join(n)).is_ok_and(|m| m.is_dir() || m.is_file()))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// A folder's stamp: the names it lists, so a file that came or went
+/// inside it shows.
+fn listing_stamp(names: &[std::ffi::OsString]) -> String {
+    let mut b = Vec::new();
+    for n in names {
+        b.extend_from_slice(n.as_bytes());
+        b.push(0);
+    }
+    format!("dir:{}", sha256_hex(&b))
+}
+
+/// Every file under `root`, symlinks followed, with its stamp, and every
+/// folder below it with the names it lists. A folder reached twice (a link
+/// loop, two links to one folder) is listed once. Folders named
+/// `.owngenome-*` are OwnGenome's own and skipped.
 fn walk(root: &Path, letter: &str, out: &mut BTreeMap<String, String>) -> io::Result<()> {
     let mut seen = BTreeSet::new();
     let top = fs::metadata(root)?;
@@ -84,6 +132,9 @@ fn walk(root: &Path, letter: &str, out: &mut BTreeMap<String, String>) -> io::Re
             let Ok(m) = fs::metadata(&p) else { continue };
             if m.is_dir() {
                 if seen.insert((m.dev(), m.ino())) {
+                    if let Ok(names) = listing(&p) {
+                        out.insert(key(letter, &r), listing_stamp(&names));
+                    }
                     todo.push(r);
                 }
             } else if m.is_file()

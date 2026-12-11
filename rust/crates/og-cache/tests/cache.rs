@@ -2100,3 +2100,242 @@ fn a_verified_hit_over_an_input_now_only_adopted_is_legacy() {
         Ok((Hit::Hit, true))
     );
 }
+
+/// A step with two optional tables that its tool writes into the staging
+/// folder `st` (step 16b's gene and exon tables).
+fn step16b(g: &Path) -> Action {
+    Action::new("16b", "1")
+        .genome_dir(Some(g))
+        .input(
+            Kind::Input,
+            "depth",
+            None,
+            Some(&g.join("S1/depth.bed")),
+            false,
+        )
+        .output_opt("genes", &g.join("S1/genes.tsv"))
+        .output_opt("exons", &g.join("S1/exons.tsv"))
+        .stage(Some(".og-stage-16b"))
+}
+
+/// The tool of [`step16b`]: writes the named tables into the staging folder.
+fn tool16b(g: &Path, tables: &[(&str, &[u8])]) {
+    let st = g.join("S1/.og-stage-16b");
+    fs::create_dir_all(&st).unwrap();
+    for (name, body) in tables {
+        write(&st.join(name), body);
+    }
+}
+
+#[test]
+fn a_staged_seal_publishes_only_what_the_run_wrote_and_withdraws_the_rest() {
+    let g = scratch("staged-opt");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1/depth.bed"), b"depth 1");
+    let (genes, exons) = (g.join("S1/genes.tsv"), g.join("S1/exons.tsv"));
+    let a = step16b(&g);
+    let t = a.token().unwrap();
+    tool16b(&g, &[("genes.tsv", b"genes 1"), ("exons.tsv", b"exons 1")]);
+    assert_eq!(a.seal(&t, false), Ok(Sealed::Sealed));
+    assert_eq!(fs::read(&genes).unwrap(), b"genes 1");
+    assert_eq!(fs::read(&exons).unwrap(), b"exons 1");
+    assert!(receipt_path(&exons).is_file());
+    assert!(
+        !g.join("S1/.og-stage-16b").exists(),
+        "the staging folder is gone"
+    );
+    assert_eq!(step16b(&g).hit(), Ok(Hit::Hit));
+    // The input changed, and the tool succeeded but wrote no table: the
+    // earlier tables and their receipts are withdrawn, never kept as this
+    // run's result.
+    write(&g.join("S1/depth.bed"), b"depth 2");
+    let a = step16b(&g);
+    assert!(matches!(a.hit(), Ok(Hit::Miss(_))));
+    let t = a.token().unwrap();
+    tool16b(&g, &[]);
+    assert_eq!(a.seal(&t, false), Ok(Sealed::Sealed));
+    for p in [&genes, &exons] {
+        assert!(!p.exists() && !receipt_path(p).exists(), "{}", p.display());
+    }
+    assert!(
+        matches!(step16b(&g).hit(), Ok(Hit::Miss(_))),
+        "no output, no hit"
+    );
+    // A run that writes only the gene table: the exon table stays absent,
+    // and an exon table planted after the seal is not the run's set.
+    let a = step16b(&g);
+    let t = a.token().unwrap();
+    tool16b(&g, &[("genes.tsv", b"genes 2")]);
+    assert_eq!(a.seal(&t, false), Ok(Sealed::Sealed));
+    assert_eq!(step16b(&g).hit(), Ok(Hit::Hit));
+    write(&exons, b"exons from elsewhere");
+    assert!(matches!(step16b(&g).hit(), Ok(Hit::Miss(_))));
+}
+
+#[test]
+fn a_seal_reads_staging_only_and_a_missing_required_output_withdraws_all() {
+    let g = scratch("staged-req");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1/in.txt"), b"in 1");
+    let out = g.join("S1/out.vcf.gz");
+    let side = g.join("S1/side.txt");
+    let act = || {
+        Action::new("90", "1")
+            .genome_dir(Some(&g))
+            .input(Kind::Input, "in", None, Some(&g.join("S1/in.txt")), false)
+            .output("calls", &out)
+            .output_opt("side", &side)
+            .stage(Some(".og-stage-90"))
+    };
+    let st = g.join("S1/.og-stage-90");
+    let a = act();
+    let t = a.token().unwrap();
+    fs::create_dir_all(&st).unwrap();
+    write(&st.join("out.vcf.gz"), b"calls 1");
+    write(&st.join("side.txt"), b"side 1");
+    // An index the tool made itself goes beside the output too.
+    write(&st.join("out.vcf.gz.csi"), b"index 1");
+    assert_eq!(a.seal(&t, false), Ok(Sealed::Sealed));
+    assert_eq!(fs::read(g.join("S1/out.vcf.gz.csi")).unwrap(), b"index 1");
+    // The input changed; the tool wrote nothing, and the old calls are still
+    // at the final path: the seal reads only staging, so it refuses and
+    // withdraws every output with its receipt.
+    write(&g.join("S1/in.txt"), b"in 2");
+    let a = act();
+    let t = a.token().unwrap();
+    let Err(Refused(msg)) = a.seal(&t, false) else {
+        panic!("a run that wrote no required output must not seal");
+    };
+    assert!(
+        msg.contains("wrote no") && msg.contains("out.vcf.gz"),
+        "{msg}"
+    );
+    for p in [&out, &side] {
+        assert!(!p.exists() && !receipt_path(p).exists(), "{}", p.display());
+    }
+    assert!(!st.exists());
+}
+
+#[test]
+fn a_required_input_absent_at_the_token_is_seen_there_and_refused_by_hit_and_seal() {
+    let g = scratch("absent-required");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    let a = Action::new("91", "1")
+        .genome_dir(Some(&g))
+        .input(Kind::Input, "reads", None, Some(&g.join("S1/r1.fq")), false)
+        .output("o", &g.join("S1/o.txt"))
+        .stage(Some(".og-stage-91"));
+    let (t, seen) = a.token_presence().unwrap();
+    assert_eq!(seen.first(), Some(&("reads".to_owned(), false)));
+    for r in [a.hit().map(|_| ()), a.seal(&t, false).map(|_| ())] {
+        let Err(Refused(msg)) = r else {
+            panic!("a missing required input must refuse");
+        };
+        assert!(
+            msg.contains("r1.fq") && msg.contains("does not exist"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn an_invalid_receipt_beside_an_input_breaks_adoption_and_a_prerequisite_alike() {
+    // The same decision, from the same recorded evidence, for both: a
+    // receipt beside the alignment that does not record its bytes.
+    let g = upgraded_sample("invalid-receipt");
+    first_call(&g);
+    write(
+        &receipt_path(&g.join("S1/a.bam")),
+        b"not a receipt of these bytes",
+    );
+    match step04(&g).seal_now(true) {
+        Ok(Sealed::NotAdopted(why)) => {
+            assert!(
+                why.contains("a.bam") && why.contains("was changed after"),
+                "{why}"
+            );
+        }
+        other => panic!("an input with an invalid receipt adopts nothing: {other:?}"),
+    }
+    let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
+        panic!("a prerequisite resting on it must be refused");
+    };
+    assert!(
+        msg.contains("a.bam") && msg.contains("was changed after"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn an_asset_outside_the_stamped_folders_adopts_and_a_changed_one_does_not() {
+    let g = upgraded_sample("cold-asset");
+    let assets = scratch("cold-asset-repo");
+    write(&assets.join("par.bed"), b"par regions");
+    fs::create_dir_all(g.join("S2")).unwrap();
+    write(&g.join("S2/a.bam"), b"bam S2");
+    write(&g.join("S2/S2.vcf.gz"), b"calls S2");
+    first_call(&g);
+    let act = |g: &Path| {
+        step04(g).input(
+            Kind::Resource,
+            "par",
+            None,
+            Some(&assets.join("par.bed")),
+            false,
+        )
+    };
+    assert_eq!(
+        act(&g).seal_now(true),
+        Ok(Sealed::Sealed),
+        "an unchanged asset adopts"
+    );
+    assert_eq!(act(&g).hit(), Ok(Hit::Hit));
+    // The asset changed after og first saw it: the old output misses, and
+    // nothing else made before the upgrade is adopted against it.
+    write(&assets.join("par.bed"), b"par regions, new release");
+    assert!(matches!(act(&g).hit(), Ok(Hit::Miss(_))));
+    let s2 = Action::new("04", "1")
+        .genome_dir(Some(&g))
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&g.join("S2/a.bam")),
+            false,
+        )
+        .input(
+            Kind::Resource,
+            "par",
+            None,
+            Some(&assets.join("par.bed")),
+            false,
+        )
+        .output("calls", &g.join("S2/S2.vcf.gz"));
+    match s2.seal_now(true) {
+        Ok(Sealed::NotAdopted(why)) => assert!(why.contains("par.bed"), "{why}"),
+        other => panic!("a changed asset adopts nothing: {other:?}"),
+    }
+}
+
+#[test]
+fn a_folder_the_stamps_saw_is_kept_until_a_file_in_it_changes_comes_or_goes() {
+    let g = scratch("folder-kept");
+    let cache = g.join("vep_cache");
+    fs::create_dir_all(cache.join("homo_sapiens")).unwrap();
+    write(&cache.join("homo_sapiens/a.txt"), b"a");
+    write(&cache.join("info.txt"), b"info");
+    let st = og_cache::upgrade::load_or_record(&g, None)
+        .unwrap()
+        .unwrap();
+    assert!(st.covers(&cache) && st.kept(&cache));
+    write(&cache.join("homo_sapiens/new.txt"), b"new");
+    assert!(!st.kept(&cache), "a file that came");
+    fs::remove_file(cache.join("homo_sapiens/new.txt")).unwrap();
+    assert!(st.kept(&cache));
+    fs::remove_file(cache.join("info.txt")).unwrap();
+    assert!(!st.kept(&cache), "a file that went");
+    write(&cache.join("info.txt"), b"info, edited");
+    assert!(!st.kept(&cache), "a file that changed");
+    let outside = scratch("folder-kept-outside");
+    assert!(!st.covers(&outside.join("x.bed")));
+}

@@ -70,9 +70,36 @@ fn og(genome: &Path, cache: Option<&Path>, args: &[&str]) -> (i32, String, Strin
         let mut a = args.to_vec();
         a.insert(1, &token);
         a.insert(1, "--token");
+        if !args.contains(&"--adopted") {
+            stage_outputs(args);
+            a.extend(["--stage", STAGE]);
+        }
         return og_raw(genome, cache, &a);
     }
     og_raw(genome, cache, args)
+}
+
+/// The staging folder a test seal names: the test writes an output where
+/// readers find it, and [`og`] moves it there first, as the tool would have
+/// written it.
+const STAGE: &str = ".og-stage-test";
+
+fn stage_outputs(args: &[&str]) {
+    for w in args.windows(2) {
+        if !matches!(w[0], "--out" | "--out-opt") {
+            continue;
+        }
+        let Some((_, p)) = w[1].split_once('=') else {
+            continue;
+        };
+        let p = Path::new(p);
+        if !p.exists() {
+            continue;
+        }
+        let dir = p.parent().unwrap().join(STAGE);
+        fs::create_dir_all(&dir).unwrap();
+        fs::rename(p, dir.join(p.file_name().unwrap())).unwrap();
+    }
 }
 
 fn og_raw(genome: &Path, cache: Option<&Path>, args: &[&str]) -> (i32, String, String) {
@@ -389,6 +416,18 @@ fn a_bad_call_exits_2_with_the_usage() {
         ),
         (
             &[
+                "seal", "--token", "t", "--step", "1", "--recipe", "1", "--out", "r=/x",
+            ][..],
+            "seal needs --stage",
+        ),
+        (
+            &[
+                "hit", "--stage", "s", "--step", "1", "--recipe", "1", "--out", "r=/x",
+            ][..],
+            "--stage is for seal",
+        ),
+        (
+            &[
                 "hit",
                 "--step",
                 "1",
@@ -478,10 +517,51 @@ fn a_seal_with_the_token_of_other_inputs_exits_2_and_writes_nothing() {
     let mut s: Vec<&str> = s.iter().map(String::as_str).collect();
     s.insert(1, &token);
     s.insert(1, "--token");
+    stage_outputs(&s);
+    s.extend(["--stage", STAGE]);
     let (rc, _, err) = og_raw(&g, Some(&cache), &s);
     assert_eq!(rc, 2, "{err}");
     assert!(err.contains("changed while the step ran"), "{err}");
     assert!(!g.join("S1/out.txt.ogkey").exists());
+    // What the tool wrote is dropped with the run, never published.
+    assert!(!g.join("S1/out.txt").exists() && !g.join("S1").join(STAGE).exists());
+}
+
+#[test]
+fn a_staged_seal_withdraws_an_optional_output_the_run_did_not_write() {
+    let d = scratch("out-opt");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    let args = |mode: &str| -> Vec<String> {
+        let mut a = step(&g, "seal", mode, "1");
+        let i = a.iter().position(|x| x == "--out").unwrap();
+        a[i] = "--out-opt".into();
+        a
+    };
+    let run_opt = |mode: &str, verb: &str| {
+        let mut a = args(mode);
+        a[0] = verb.into();
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        og(&g, Some(&cache), &a).0
+    };
+    fs::write(g.join("S1/out.txt"), "result 1\n").unwrap();
+    assert_eq!(run_opt("a", "seal"), 0);
+    assert_eq!(run_opt("a", "hit"), 0);
+    // Another setting; the tool writes nothing: the earlier output and its
+    // receipt are withdrawn.
+    let mut hit = args("b");
+    hit[0] = "hit".into();
+    let hit: Vec<&str> = hit.iter().map(String::as_str).collect();
+    let (rc, token, _) = og_raw(&g, Some(&cache), &hit);
+    assert_eq!(rc, 1);
+    let token = token.lines().next().unwrap().to_owned();
+    let mut seal = args("b");
+    seal.extend(["--token".into(), token, "--stage".into(), STAGE.into()]);
+    let seal: Vec<&str> = seal.iter().map(String::as_str).collect();
+    let (rc, _, err) = og_raw(&g, Some(&cache), &seal);
+    assert_eq!(rc, 0, "{err}");
+    assert!(!g.join("S1/out.txt").exists() && !g.join("S1/out.txt.ogkey").exists());
+    assert_eq!(run_opt("b", "hit"), 1, "a run with no output never hits");
 }
 
 #[test]
