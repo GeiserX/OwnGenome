@@ -279,7 +279,8 @@ fn clinvar_review_stars(stars: i128) -> String {
 }
 
 /// Combine two distinct, export-checked variants from a saved trans witness.
-fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
+/// `notes` are the construct-site notes of the two hits, kept in the basis.
+fn trans_fact(gene: &str, left: &Value, right: &Value, notes: [Option<&str>; 2]) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
     if text(&variants[0], &["vrs_id"]) == text(&variants[1], &["vrs_id"]) {
         return None;
@@ -321,18 +322,18 @@ fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
         )),
     );
     put(&mut combined, "evidence", evidence);
+    let mut basis =
+        "The carrier assessment supports the phase. Confirm the research result clinically."
+            .to_owned();
+    for (index, note) in notes.into_iter().enumerate() {
+        if let Some(note) = note {
+            basis = format!("{basis} Variant {} is at {note}.", index + 1);
+        }
+    }
     put(
         &mut combined,
         "confidence",
-        obj([
-            ("level", s("medium")),
-            (
-                "basis",
-                s(
-                    "The carrier assessment supports the phase. Confirm the research result clinically.",
-                ),
-            ),
-        ]),
+        obj([("level", s("medium")), ("basis", s(&clean_text(&basis)))]),
     );
     Some(combined)
 }
@@ -429,7 +430,13 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 .insert(variant, row);
         }
     }
-    let mut trans_facts = BTreeMap::<&str, (BTreeMap<String, Value>, BTreeSet<[&str; 2]>)>::new();
+    let mut trans_facts = BTreeMap::<
+        &str,
+        (
+            BTreeMap<String, (Value, Option<String>)>,
+            BTreeSet<[&str; 2]>,
+        ),
+    >::new();
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     for h in list(data, &["hits"]) {
@@ -618,8 +625,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                     .unwrap_or("possible cDNA/transgene contamination: check the reads")
             );
         }
-        if let Some(c) = construct {
-            basis = format!("{basis}; a known lab-construct site ({c}): check the reads");
+        let construct_note =
+            construct.map(|c| format!("a known lab-construct site ({c}): check the reads"));
+        if let Some(note) = &construct_note {
+            basis = format!("{basis}; {note}");
         }
         let mut genotype = obj([
             ("call_state", s("alt")),
@@ -789,7 +798,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             let mut keys = [*a, *b];
             keys.sort_unstable();
             let (by_allele, witnesses) = trans_facts.entry(assessed_gene).or_default();
-            by_allele.insert(at, fact);
+            by_allele.insert(at, (fact, construct_note));
             witnesses.insert(keys);
         } else {
             ctx.push(fact);
@@ -800,7 +809,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         let mut candidates = Vec::new();
         let mut endpoints = Vec::new();
         for [a, b] in witnesses {
-            let (Some(left), Some(right)) = (by_allele.get(a), by_allele.get(b)) else {
+            let (Some((left, left_note)), Some((right, right_note))) =
+                (by_allele.get(a), by_allele.get(b))
+            else {
                 continue;
             };
             let [Some(left_id), Some(right_id)] = [left, right].map(|fact| text(fact, &["id"]))
@@ -815,7 +826,12 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             let mut key = [left_vrs, right_vrs];
             key.sort_unstable();
             if seen.insert(key)
-                && let Some(combined) = trans_fact(gene, left, right)
+                && let Some(combined) = trans_fact(
+                    gene,
+                    left,
+                    right,
+                    [left_note, right_note].map(Option::as_deref),
+                )
             {
                 candidates.push(combined);
                 endpoints.push([left_id, right_id]);
@@ -852,7 +868,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 }
             }
         }
-        for fact in by_allele.into_values() {
+        for (fact, _) in by_allele.into_values() {
             if !paired.contains(text(&fact, &["id"]).unwrap_or_default()) {
                 ctx.push(fact);
             }

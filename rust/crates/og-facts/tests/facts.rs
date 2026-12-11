@@ -1577,6 +1577,66 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
     }
 }
 
+/// A clear cDNA check at a known construct site still adds its note when the
+/// hit joins a supported phase pair: the combined finding keeps the note of
+/// each hit, its medium confidence and its phase explanation.
+#[test]
+fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
+    let sites = [5_227_100, 5_227_104];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr11:{pos} {reference}>{alternate}")
+    });
+    let hits = sites
+        .into_iter()
+        .zip(["HBB test site", ""])
+        .map(|(pos, construct)| {
+            let cdna = if construct.is_empty() {
+                r#"{"check":"clear","note":"","construct":null}"#.to_owned()
+            } else {
+                format!(r#"{{"check":"clear","note":"","construct":"{construct}"}}"#)
+            };
+            hit("chr11", pos, "HBB", "het", "Pathogenic", 2, None).replacen(
+                "\"clinvar_condition\"",
+                &format!("\"cdna\":{cdna},\"clinvar_condition\""),
+                1,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"HBB","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let (b, _) = run(
+        "trans-construct",
+        &format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+        ),
+    );
+    let facts = fact(&b, "monogenic_pathogenic", "HBB");
+    assert_eq!(facts.len(), 1, "{facts:?}");
+    assert_eq!(arr(facts[0], "variants").len(), 2);
+    assert_eq!(st(facts[0], &["confidence", "level"]), "medium");
+    let basis = st(facts[0], &["confidence", "basis"]);
+    assert!(
+        basis.contains("The carrier assessment supports the phase."),
+        "{basis}"
+    );
+    assert!(
+        basis.contains("a known lab-construct site (HBB test site)"),
+        "{basis}"
+    );
+}
+
 #[test]
 fn proven_gjb2_trans_keeps_equivalent_dfnb1a_names() {
     let sites = [20_189_400, 20_189_404];
