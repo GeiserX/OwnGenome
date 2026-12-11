@@ -21,7 +21,7 @@
   Sex from the reads (somalier): None
     not checked: no <sites>
   Contamination (VerifyBamID2 FREEMIX): not run
-  Mean depth is an average over the genome: some genes get far fewer reads, and the gene callability card lists those. The sex, identity and contamination checks catch a swapped or mixed sample, not every lab error.
+  Mean depth is an average over the genome: some genes get far fewer reads, and the gene callability card lists those. The sex, identity and contamination checks flag a sex mismatch, contamination, and a duplicate or unexpected match within the run. They cannot confirm the sample is the named person: a swap with someone of the same sex passes them. That needs an independent sample from the same person, or an expected relationship checked in the family step.
 
 ## Variant Calling (DeepVariant)
 ---
