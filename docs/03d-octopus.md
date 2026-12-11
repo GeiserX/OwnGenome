@@ -6,12 +6,12 @@ Haplotype-aware Bayesian variant caller. Optional 5th caller for benchmarking or
 
 ## What It Does
 
-Octopus jointly calls SNPs and indels using a haplotype-based model that considers multiple candidates simultaneously. Unlike GATK's fixed-ploidy model, Octopus uses a variable-ploidy approach that handles complex regions more accurately.
+Octopus jointly calls SNPs and indels using a haplotype-based Bayesian model that considers multiple candidates simultaneously. Like GATK HaplotypeCaller in step 03, it calls at a set ploidy per contig (`--contig-ploidies`): diploid by default, and haploid on chrX and chrY outside the pseudoautosomal regions for a male sample (see below).
 
 ## Why
 
 - **Better than FreeBayes in benchmarks** — higher precision with comparable sensitivity, and significantly faster
-- **Lower memory than FreeBayes** — typically < 8 GB vs FreeBayes' 13+ GB peaks
+- **Lower memory than FreeBayes** — an estimated 8-12 GB for 30X WGS (see [Runtime](#runtime); not measured here) vs FreeBayes' 13+ GB peaks
 - **Multithreaded** — unlike FreeBayes which is single-threaded
 - **Haplotype-aware** — considers multiple variant candidates in a window, reducing false calls from alignment artifacts
 
