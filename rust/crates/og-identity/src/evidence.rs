@@ -231,10 +231,10 @@ pub fn reads(
         .windows(IDX_DELIM.len())
         .any(|w| w == IDX_DELIM)
     {
-        return Err(IdentityError::Io(format!(
-            "{}: htslib reads a file name with ##idx## as a file and its index; rename the file",
-            input.display()
-        )));
+        return Err(IdentityError::Io(
+            "htslib reads a file name with ##idx## as a file and its index; rename the file"
+                .to_owned(),
+        ));
     }
     let read = |what, form: &str, path: Option<PathBuf>, digest: String| Opened {
         what,

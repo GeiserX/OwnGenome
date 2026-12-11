@@ -93,8 +93,9 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
         assert_eq!(code, 0, "{err}");
         let token = token_of(&plan);
         // The sketch stores a name that starts with the plan's prefix, as
-        // `somalier extract --sample-prefix` writes it.
-        let id = format!("og-{}-{s}", &token[..32]);
+        // `somalier extract --sample-prefix` writes it, marked as og
+        // identity exact-sketch marks a VCF's sketch.
+        let id = format!("og-{}-{}{s}", &token[..32], og_identity::exact::MARK);
         let mut bytes = vec![2u8, id.len() as u8];
         bytes.extend_from_slice(id.as_bytes());
         fs::write(&sketch, bytes).unwrap();
@@ -252,7 +253,7 @@ fn a_pair_kept_under_the_override_reaches_every_surface() {
         (code, out.as_str()),
         (
             0,
-            "status\tA\tinconclusive_override\nstatus\tB\tinconclusive_override\npairs\t1\n"
+            "status\t1\tinconclusive_override\nstatus\t2\tinconclusive_override\npairs\t1\n"
         ),
         "{err}"
     );
@@ -285,7 +286,7 @@ fn a_pair_kept_without_a_comparison_reaches_every_surface() {
         (code, out.as_str()),
         (
             0,
-            "status\tA\tnot_checked\nstatus\tB\tnot_checked\npairs\t1\n"
+            "status\t1\tnot_checked\nstatus\t2\tnot_checked\npairs\t1\n"
         ),
         "{err}"
     );

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One samplesheet row is one sample: a VCF with more than one sample column
-# is refused at intake, with the count and the names, a sites-only VCF (no
+# is refused at intake, with the count but never the names, a sites-only VCF (no
 # sample column) is refused too, and a single-sample VCF goes on. The same block refuses a VCF whose ##contig lengths are not
 # GRCh38's (a GRCh37 file named the chr way or the Ensembl way), and lets a
 # GRCh38 header through. A header without contig lengths gets its REF bases
@@ -15,6 +15,11 @@
 # run under bash -euo pipefail, with a fake bcftools on PATH that answers the
 # calls the block makes from the plain-text fixture. og setup check applies
 # the sample rule too; the validate-multisample-vcf fake-docker case runs it.
+#
+# Every message names the samplesheet row and column (`at`), never the
+# sample or the file: the row's sample is the sentinel QZSENT7, and the
+# last check finds it in no output. A planted message that names the sample
+# shows that check fails.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,6 +46,8 @@ pass "VCF_PRECHECK escapes literal dollar signs for Groovy"
 # test is updated instead of running a script with a hole in it. Groovy's
 # escapes in a triple-quoted GString go first (an unknown one is refused),
 # then each ${...} that is not escaped; then the common indent comes off.
+# render SRC: the script: block of SRC, rendered.
+render() {
 # shellcheck disable=SC2016  # the dollar signs are awk's and Groovy's
 awk '
   function die(m) { print m > "/dev/stderr"; bad = 1; exit 1 }
@@ -54,7 +61,8 @@ awk '
     if (a && o) { rest = substr(rest, o + length(q) - 1); c = index(rest, q "\n    stub:") }
     if (!a || !o || !c) die("could not find the script: block of VCF_PRECHECK")
     body = substr(rest, 2, c - 2)
-    v["vcf"] = "input.vcf.gz"; v["vcf.name"] = "input.vcf.gz"; v["meta.id"] = "S1"
+    v["vcf"] = "input.vcf.gz"; v["vcf.name"] = "input.vcf.gz"; v["meta.id"] = "QZSENT7"
+    v["at"] = "samplesheet row 1, column vcf"
     v["allow_unfiltered"] = "${TEST_ALLOW_UNFILTERED:-false}"; v["task.process"] = "VCF_PRECHECK"
     v["reference"] = "ref.fa"; v["reference_fai"] = "ref.fa.fai"
     v["validator"] = "validator.sh"; v["vcf_index"] = "input.vcf.gz.tbi"; v["index_type"] = "tbi"
@@ -84,7 +92,9 @@ awk '
       else while (substr(w, 1, length(margin)) != margin) margin = substr(margin, 1, length(margin) - 1)
     }
     for (i = 1; i <= k; i++) print (L[i] ~ /[^ \t]/ ? substr(L[i], length(margin) + 1) : "")
-  }' "${REPO}/modules/local/vcf_precheck/main.nf" > "${WORK}/precheck.sh"
+  }' "$1"
+}
+render "${REPO}/modules/local/vcf_precheck/main.nf" > "${WORK}/precheck.sh"
 
 # --- a fake bcftools, from the plain-text VCF beside the input -----------------
 mkdir -p "${WORK}/bin"
@@ -167,7 +177,10 @@ awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
     base[100] = "T"; seq("chrM", 16569)
   }'
 
-# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED]: sets TASK_DIR, OUT and RC.
+# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED [SCRIPT]]: sets TASK_DIR, OUT
+# and RC, and adds OUT to ALL_OUT for the sentinel check.
+ALL_OUT="${WORK}/all.out"
+: > "$ALL_OUT"
 run_precheck() {
   TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
   gzip -c "$1" > "${TASK_DIR}/input.vcf.gz"
@@ -177,16 +190,19 @@ run_precheck() {
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
   set +e
   OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
-    bash -euo pipefail -c 'source "$1"; printf "FILTER_STATUS=%s\n" "$FILTER_STATUS"' _ "${WORK}/precheck.sh" 2>&1)
+    bash -euo pipefail -c 'source "$1"; printf "FILTER_STATUS=%s\n" "$FILTER_STATUS"' _ "${3:-${WORK}/precheck.sh}" 2>&1)
   RC=$?
   set -e
+  printf '%s\n' "$OUT" >> "$ALL_OUT"
 }
 
 run_precheck "${FIX}/two_samples.vcf"
-if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz holds 2 samples (SAMPLE_A, SAMPLE_B)" <<<"$OUT" \
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet row 1, column vcf: this VCF holds 2 samples\.\$" <<<"$OUT" \
    && grep -q 'One samplesheet row is one sample' <<<"$OUT" \
-   && grep -q 'bcftools view -s SAMPLE_A -a -c 1 -Oz -o SAMPLE_A.vcf.gz input.vcf.gz' <<<"$OUT"; then
-  pass "VCF_PRECHECK refuses a two-sample VCF, naming the count, the samples and the fix"
+   && grep -q 'bcftools query -l FILE' <<<"$OUT" \
+   && grep -q 'bcftools view -s NAME -a -c 1 -Oz -o NAME.vcf.gz FILE' <<<"$OUT" \
+   && ! grep -q 'SAMPLE_[AB]' <<<"$OUT"; then
+  pass "VCF_PRECHECK refuses a two-sample VCF, naming the row, the count and the fix, never the samples"
 else
   fail "VCF_PRECHECK on a two-sample VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
@@ -195,21 +211,19 @@ awk -F'\t' -v OFS='\t' '/^#CHROM/ { $10 = "S1"; $11 = "S2\tS3\tS4\tS5\tS6\tS7" }
   "${FIX}/two_samples.vcf" | grep '^#' > "${WORK}/seven.vcf"
 printf 'chr1\t10000100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t0/0\t0/0\t0/0\t0/0\t0/0\t0/0\n' >> "${WORK}/seven.vcf"
 run_precheck "${WORK}/seven.vcf"
-if [ "$RC" -ne 0 ] && grep -q 'holds 7 samples (S1, S2, S3, S4, S5, ...)' <<<"$OUT"; then
-  pass "VCF_PRECHECK lists the first five of seven samples, then ..."
+if [ "$RC" -ne 0 ] && grep -q 'this VCF holds 7 samples\.$' <<<"$OUT" && ! grep -q 'S[1-7]' <<<"$OUT"; then
+  pass "VCF_PRECHECK gives the count of seven samples, and none of their names"
 else
   fail "VCF_PRECHECK on a seven-sample VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
-# A sample name is free text: the printed command quotes it, so copying it
-# cannot run what the name holds.
 # shellcheck disable=SC2016  # the $(...) is the literal sample name under test
 awk -F'\t' -v OFS='\t' '/^#CHROM/ { $10 = "x$(touch pwned) y" } { print }' \
   "${FIX}/two_samples.vcf" > "${WORK}/odd.vcf"
 run_precheck "${WORK}/odd.vcf"
-# shellcheck disable=SC2016
-if [ "$RC" -ne 0 ] && grep -qF 'bcftools view -s x\$\(touch\ pwned\)\ y -a -c 1 -Oz -o x\$\(touch\ pwned\)\ y.vcf.gz input.vcf.gz' <<<"$OUT"; then
-  pass "VCF_PRECHECK shell-quotes the sample name in the command it prints"
+if [ "$RC" -ne 0 ] && grep -q 'holds 2 samples' <<<"$OUT" && ! grep -q 'pwned' <<<"$OUT" &&
+   [ ! -e "${TASK_DIR}/pwned" ]; then
+  pass "VCF_PRECHECK never prints or runs a sample name, even one that holds a command"
 else
   fail "VCF_PRECHECK on an odd sample name: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
@@ -218,7 +232,7 @@ run_precheck "${FIX}/one_sample.vcf"
 if [ "$RC" -eq 0 ] && [ -L "${TASK_DIR}/checked/input.vcf.gz" ] &&
    [ -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ] && ! grep -q 'samples (' <<<"$OUT" &&
    grep -q 'FILTER counts PASS=3' <<<"$OUT" && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
-   [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+   [ ! -e "${TASK_DIR}/QZSENT7.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK accepts a one-sample VCF and goes on to count FILTER values"
 else
   fail "VCF_PRECHECK on a one-sample VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
@@ -229,7 +243,7 @@ fi
 awk -F'\t' -v OFS='\t' '!/^#/ { $7 = "." } { print }' "${FIX}/one_sample.vcf" > "${WORK}/unfiltered.vcf"
 run_precheck "${WORK}/unfiltered.vcf"
 if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=no_pass' <<<"$OUT" &&
-   [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+   [ ! -e "${TASK_DIR}/QZSENT7.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK preserves the filter requirement for external unfiltered VCFs"
 else
   fail "VCF_PRECHECK on external unfiltered input: rc=${RC}, output: ${OUT}"
@@ -238,7 +252,7 @@ fi
 awk '/^#CHROM/ { print "##source=OwnGenome-chip-to-vcf" } { print }' \
   "${WORK}/unfiltered.vcf" > "${WORK}/array.vcf"
 run_precheck "${WORK}/array.vcf"
-relaxed="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
+relaxed="${TASK_DIR}/QZSENT7.unfiltered_as_pass.vcf.gz"
 if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT" && [ -f "${relaxed}.tbi" ] &&
    gzip -dc "$relaxed" | awk -F'\t' '
      /^##source=OwnGenome-chip-to-vcf$/ { source = 1 }
@@ -250,7 +264,7 @@ else
 fi
 
 run_precheck "${WORK}/array.vcf" true
-opted_in="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
+opted_in="${TASK_DIR}/QZSENT7.unfiltered_as_pass.vcf.gz"
 if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=unfiltered' <<<"$OUT" && [ -f "${opted_in}.tbi" ] &&
    diff -q <(gzip -dc "$relaxed") <(gzip -dc "$opted_in"); then
   pass "VCF_PRECHECK uses the same tagged PASS copy for PGx with explicit opt-in"
@@ -262,7 +276,7 @@ awk -F'\t' -v OFS='\t' '!/^#/ && ++n == 1 { $7 = "LowQual" } { print }' \
   "${WORK}/array.vcf" > "${WORK}/array-filtered.vcf"
 run_precheck "${WORK}/array-filtered.vcf"
 if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=no_pass' <<<"$OUT" &&
-   [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+   [ ! -e "${TASK_DIR}/QZSENT7.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK requires explicit opt-in for a tagged VCF with applied filters"
 else
   fail "VCF_PRECHECK on tagged filtered input: rc=${RC}, output: ${OUT}"
@@ -275,7 +289,7 @@ awk -F'\t' -v OFS='\t' '
   !/^#/ && ++n >= 2 { $9 = "DP:GT:GQ"; $10 = "30:0/1:50" }
   { print }' "${FIX}/one_sample.vcf" > "${WORK}/gt-not-first.vcf"
 run_precheck "${WORK}/gt-not-first.vcf"
-if [ "$RC" -eq 2 ] && grep -q "Sample .S1.: input.vcf.gz" <<<"$OUT" \
+if [ "$RC" -eq 2 ] && grep -q "^ERROR: samplesheet row 1, column vcf: this VCF has GT after another FORMAT key" <<<"$OUT" \
    && grep -q 'chr1:10000200.*DP:GT:GQ' <<<"$OUT" \
    && grep -q 'GT must be the first FORMAT key' <<<"$OUT" \
    && grep -q 'FORMAT keys and each sample.*values together' <<<"$OUT"; then
@@ -309,11 +323,10 @@ for format in GT GT:DP:GQ DP:GQ . XGT:DP; do
   fi
 done
 # A sites-only VCF holds no one's genotypes and no label to tie to the row
-# (docs/design/sample-identity.md): refused, naming the row, never the
-# sample (S1).
+# (docs/design/sample-identity.md): refused, naming the row.
 cut -f1-8 "${FIX}/one_sample.vcf" > "${WORK}/sites-only.vcf"
 run_precheck "${WORK}/sites-only.vcf"
-if [ "$RC" -ne 0 ] && grep -q "^ERROR: this row's VCF has no sample column" <<<"$OUT" && ! grep -q "S1" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet row 1, column vcf: this VCF has no sample column" <<<"$OUT" &&
    ! grep -q 'FILTER counts' <<<"$OUT"; then
   pass "VCF_PRECHECK refuses a VCF with no sample column"
 else
@@ -344,7 +357,7 @@ sed 's/^##contig=<ID=chr1,length=248956422>/##contig=<ID=chr1,length=249250621>/
   "${FIX}/one_sample.vcf" > "${WORK}/grch37.vcf"
 grep -q 'length=249250621' "${WORK}/grch37.vcf" || fail "the GRCh37 test input was not built"
 run_precheck "${WORK}/grch37.vcf"
-if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38" <<<"$OUT" \
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet row 1, column vcf: this VCF is not on GRCh38" <<<"$OUT" \
    && grep -q 'chr1 length 249250621 (GRCh38: 248956422)' <<<"$OUT" \
    && grep -q 'A chr1 length of 249250621 is GRCh37 (hg19)' <<<"$OUT"; then
   pass "VCF_PRECHECK stops a chr-named VCF with GRCh37's chr1 length, naming the build"
@@ -414,7 +427,7 @@ spot_vcf() {
 # Every REF different: the stop names the sample, the count, the rate and the fix.
 spot_vcf "${WORK}/spot_all.vcf" 0 20
 run_precheck "${WORK}/spot_all.vcf"
-if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38. Its header gives no contig lengths" <<<"$OUT" \
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet row 1, column vcf: this VCF is not on GRCh38. Its header gives no contig lengths" <<<"$OUT" \
    && grep -q 'they differ in 20 of the first 20 records (100.0%)' <<<"$OUT" \
    && grep -q 'start from the FASTQ' <<<"$OUT" && ! grep -q 'FILTER counts' <<<"$OUT"; then
   pass "VCF_PRECHECK stops a header without contig lengths whose REF bases are not the reference's"
@@ -462,6 +475,30 @@ if [ "$RC" -eq 0 ] && grep -q 'no record is on a reference contig: REF bases not
   pass "VCF_PRECHECK leaves out records on contigs the reference lacks"
 else
   fail "VCF_PRECHECK on records off the reference: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# --- no message names the sample or the file --------------------------------
+# Every case above ran with the sample QZSENT7 and the file input.vcf.gz.
+if [ -s "$ALL_OUT" ] && grep -q 'samplesheet row 1, column vcf' "$ALL_OUT" &&
+   ! grep -q 'QZSENT7' "$ALL_OUT" && ! grep -q 'input\.vcf\.gz' "$ALL_OUT"; then
+  pass "no VCF_PRECHECK output names the sample or the file"
+else
+  fail "a VCF_PRECHECK message names the sample or the file: $(grep -E 'QZSENT7|input\.vcf\.gz' "$ALL_OUT" | head -3 | tr '\n' '|')"
+fi
+# Red control: a block whose stop names the sample, as before, fails that check.
+sed 's|echo "ERROR: ${at}: this VCF holds|echo "ERROR: Sample ${meta.id}: this VCF holds|' \
+  "${REPO}/modules/local/vcf_precheck/main.nf" > "${WORK}/planted.nf"
+if cmp -s "${WORK}/planted.nf" "${REPO}/modules/local/vcf_precheck/main.nf"; then
+  fail "the red control planted nothing"
+else
+  render "${WORK}/planted.nf" > "${WORK}/planted.sh"
+  : > "$ALL_OUT"
+  run_precheck "${FIX}/two_samples.vcf" false "${WORK}/planted.sh"
+  if grep -q 'QZSENT7' "$ALL_OUT"; then
+    pass "red control: a stop that names the sample is caught"
+  else
+    fail "red control: the planted sample name was not caught: $(tr '\n' '|' < "$ALL_OUT")"
+  fi
 fi
 
 echo ""

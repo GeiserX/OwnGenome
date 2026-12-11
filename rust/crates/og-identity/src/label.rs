@@ -17,8 +17,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::IdentityError;
 use crate::evidence::{Form, Labels};
+use crate::{At, IdentityError, Other};
 
 /// What kind of input a header comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,11 +81,7 @@ pub fn read_group_samples(header: &str) -> impl Iterator<Item = Option<&str>> {
 
 /// The sample an alignment header names: `None` when no read group names
 /// one. `header` is `samtools view -H` text.
-pub fn alignment_label(
-    sample: &str,
-    input: &str,
-    header: &str,
-) -> Result<Option<String>, IdentityError> {
+pub fn alignment_label(at: &At, header: &str) -> Result<Option<String>, IdentityError> {
     let mut named = BTreeSet::new();
     let mut unnamed = 0usize;
     for sm in read_group_samples(header) {
@@ -98,16 +94,12 @@ pub fn alignment_label(
     }
     if named.len() > 1 {
         return Err(IdentityError::TwoSamples {
-            sample: sample.to_owned(),
-            input: input.to_owned(),
-            labels: named.into_iter().collect(),
+            at: at.clone(),
+            count: named.len(),
         });
     }
     if !named.is_empty() && unnamed > 0 {
-        return Err(IdentityError::MixedReadGroups {
-            sample: sample.to_owned(),
-            input: input.to_owned(),
-        });
+        return Err(IdentityError::MixedReadGroups { at: at.clone() });
     }
     Ok(named.into_iter().next())
 }
@@ -124,21 +116,16 @@ pub fn vcf_samples(header: &str) -> Vec<String> {
 
 /// The one sample a single-sample VCF names. A column with no name, or
 /// only blanks, names no one and is refused: it would pass as a label.
-pub fn vcf_label(sample: &str, input: &str, header: &str) -> Result<String, IdentityError> {
+pub fn vcf_label(at: &At, header: &str) -> Result<String, IdentityError> {
     let mut names = vcf_samples(header);
     if names.len() != 1 {
         return Err(IdentityError::Columns {
-            sample: sample.to_owned(),
-            input: input.to_owned(),
+            at: at.clone(),
             count: names.len(),
-            names: names.into_iter().take(3).collect(),
         });
     }
     if names[0].trim().is_empty() {
-        return Err(IdentityError::EmptyLabel {
-            sample: sample.to_owned(),
-            input: input.to_owned(),
-        });
+        return Err(IdentityError::EmptyLabel { at: at.clone() });
     }
     Ok(names.remove(0))
 }
@@ -146,29 +133,28 @@ pub fn vcf_label(sample: &str, input: &str, header: &str) -> Result<String, Iden
 /// The column (0-based, after FORMAT) of each roster member in a joint VCF.
 /// Every member must be there exactly once; other columns are allowed.
 pub fn member_columns(
-    sample: &str,
-    input: &str,
+    at: &At,
+    roster: Option<&str>,
     header: &str,
     members: &[String],
 ) -> Result<Vec<(String, usize)>, IdentityError> {
     let names = vcf_samples(header);
     let mut out = Vec::with_capacity(members.len());
     for m in members {
-        let at: Vec<usize> = names
+        let cols: Vec<usize> = names
             .iter()
             .enumerate()
             .filter(|(_, n)| *n == m)
             .map(|(i, _)| i)
             .collect();
-        if at.len() != 1 {
+        if cols.len() != 1 {
             return Err(IdentityError::Members {
-                sample: sample.to_owned(),
-                input: input.to_owned(),
-                member: m.clone(),
-                count: at.len(),
+                at: at.clone(),
+                member: Other::of(roster, m),
+                count: cols.len(),
             });
         }
-        out.push((m.clone(), at[0]));
+        out.push((m.clone(), cols[0]));
     }
     Ok(out)
 }
@@ -238,7 +224,8 @@ pub enum Verdict {
 /// is refused, even when an earlier run kept it as this sample's alias.
 pub fn decide(
     sample: &str,
-    input: &str,
+    at: &At,
+    roster: Option<&str>,
     label: Option<&str>,
     held: &Labels,
     others: &Others,
@@ -250,9 +237,8 @@ pub fn decide(
         && others.roster.contains(l)
     {
         return Err(IdentityError::Transposed {
-            sample: sample.to_owned(),
-            input: input.to_owned(),
-            other: l.to_owned(),
+            at: at.clone(),
+            other: Other::of(roster, l),
         });
     }
     let base = match label {
@@ -272,7 +258,7 @@ mod tests {
     fn one_sm_over_two_read_groups_is_one_label() {
         let h = "@HD\tVN:1.6\n@RG\tID:a\tSM:KIT1\n@RG\tID:b\tSM:KIT1\tLB:x\n";
         assert_eq!(
-            alignment_label("S", "s.bam", h).unwrap().as_deref(),
+            alignment_label(&At::default(), h).unwrap().as_deref(),
             Some("KIT1")
         );
     }
@@ -280,11 +266,14 @@ mod tests {
     #[test]
     fn two_sm_are_refused() {
         let h = "@RG\tID:a\tSM:A\n@RG\tID:b\tSM:B\n";
-        let e = alignment_label("S", "s.bam", h).unwrap_err();
-        assert!(matches!(e, IdentityError::TwoSamples { ref labels, .. } if labels == &["A", "B"]));
+        let e = alignment_label(&At::default(), h).unwrap_err();
+        assert!(matches!(e, IdentityError::TwoSamples { count: 2, .. }));
+        // Counts only: a label is often a sample's name.
+        let m = e.to_string();
+        assert!(m.contains("read groups for 2 samples."), "{m}");
         assert!(
-            e.to_string().contains("read groups for 2 samples (A, B)"),
-            "{e}"
+            !m.contains("SM:") && !m.contains(" A,") && !m.contains("(A"),
+            "{m}"
         );
     }
 
@@ -292,15 +281,15 @@ mod tests {
     fn mixed_sm_is_refused_and_no_sm_is_unlabelled() {
         let mixed = "@RG\tID:a\tSM:A\n@RG\tID:b\tPL:ILLUMINA\n";
         assert!(matches!(
-            alignment_label("S", "s.bam", mixed),
+            alignment_label(&At::default(), mixed),
             Err(IdentityError::MixedReadGroups { .. })
         ));
         assert_eq!(
-            alignment_label("S", "s.bam", "@HD\tVN:1.6\n").unwrap(),
+            alignment_label(&At::default(), "@HD\tVN:1.6\n").unwrap(),
             None
         );
         assert_eq!(
-            alignment_label("S", "s.bam", "@RG\tID:a\tSM:\n").unwrap(),
+            alignment_label(&At::default(), "@RG\tID:a\tSM:\n").unwrap(),
             None
         );
     }
@@ -309,26 +298,25 @@ mod tests {
     fn a_single_sample_vcf_needs_exactly_one_column() {
         let one =
             "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tKIT1\n";
-        assert_eq!(vcf_label("S", "s.vcf.gz", one).unwrap(), "KIT1");
+        assert_eq!(vcf_label(&At::default(), one).unwrap(), "KIT1");
         let none = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
         assert!(matches!(
-            vcf_label("S", "s.vcf.gz", none),
+            vcf_label(&At::default(), none),
             Err(IdentityError::Columns { count: 0, .. })
         ));
         let two = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n";
-        let e = vcf_label("S", "in1/s.vcf.gz", two).unwrap_err();
+        let at = At {
+            row: Some(2),
+            column: Some("vcf".into()),
+        };
+        let e = vcf_label(&at, two).unwrap_err();
         assert!(matches!(e, IdentityError::Columns { count: 2, .. }));
-        // The names and the command that keeps one, as VCF_PRECHECK words it.
+        // The row, the column, the count and the commands that keep one, as
+        // VCF_PRECHECK words them: no column's name, which is often a
+        // sample's.
         assert_eq!(
             e.to_string(),
-            "sample 'S': in1/s.vcf.gz holds 2 samples (A, B); a single-sample input needs exactly 1, or the steps would mix people. Keep one with: bcftools view -s A -a -c 1 -Oz -o A.vcf.gz s.vcf.gz"
-        );
-        let five = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC\tD\tE\n";
-        assert!(
-            vcf_label("S", "s.vcf.gz", five)
-                .unwrap_err()
-                .to_string()
-                .contains("holds 5 samples (A, B, C, ...)")
+            "samplesheet row 2, column vcf: the file holds 2 samples; a single-sample input needs exactly 1, or the steps would mix people. List them with 'bcftools query -l FILE', then keep one with: bcftools view -s NAME -a -c 1 -Oz -o NAME.vcf.gz FILE"
         );
     }
 
@@ -337,12 +325,12 @@ mod tests {
         let h = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\tmum\tdad\n";
         let m = vec!["dad".to_string(), "kid".to_string()];
         assert_eq!(
-            member_columns("kid", "f.vcf.gz", h, &m).unwrap(),
+            member_columns(&At::default(), None, h, &m).unwrap(),
             vec![("dad".to_string(), 2), ("kid".to_string(), 0)]
         );
         let dup = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\tkid\n";
         assert!(matches!(
-            member_columns("kid", "f.vcf.gz", dup, &m[1..]),
+            member_columns(&At::default(), None, dup, &m[1..]),
             Err(IdentityError::Members { count: 2, .. })
         ));
     }
@@ -352,7 +340,7 @@ mod tests {
         // A trailing tab after FORMAT: one column, with no name.
         for col in ["", "  "] {
             let h = format!("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{col}\n");
-            let e = vcf_label("S", "s.vcf.gz", &h).unwrap_err();
+            let e = vcf_label(&At::default(), &h).unwrap_err();
             assert!(matches!(e, IdentityError::EmptyLabel { .. }), "{e}");
             assert!(
                 e.to_string().contains("a sample column with no name"),
@@ -368,7 +356,9 @@ mod tests {
         others.add(Labels::declared_only("A").with(Some("sample1")));
         others.add(Labels::declared_only("OLD").with(Some("KIT7")));
         let mine = Labels::declared_only("B").with(Some("KIT9"));
-        let d = |l: Option<&str>| decide("B", "b.vcf.gz", l, &mine, &others).unwrap();
+        let roster = Some("A\nB\n");
+        let at = At::new(roster, "B", Some("vcf"));
+        let d = |l: Option<&str>| decide("B", &at, roster, l, &mine, &others).unwrap();
         let none: Vec<String> = Vec::new();
         assert_eq!(d(None), (Verdict::Unlabelled, none.clone()));
         assert_eq!(d(Some("B")), (Verdict::Declared, none.clone()));
@@ -382,23 +372,28 @@ mod tests {
         // that sample is a holder of every input bound after.
         let both = Labels::declared_only("B").with(Some("sample1"));
         assert_eq!(
-            decide("B", "b.vcf.gz", None, &both, &others).unwrap().1,
+            decide("B", &at, roster, None, &both, &others).unwrap().1,
             ["A"]
         );
         // The declared name another sample holds as an alias: that sample
         // is a holder of every input of this sample, labelled or not.
         let kit7 = Labels::declared_only("KIT7");
         assert_eq!(
-            decide("KIT7", "k.bam", None, &kit7, &others).unwrap().1,
+            decide("KIT7", &at, roster, None, &kit7, &others).unwrap().1,
             ["OLD"]
         );
         // Another row's declared name in this run: the two files are swapped.
-        let e = decide("B", "b.vcf.gz", Some("A"), &mine, &others).unwrap_err();
-        assert!(matches!(e, IdentityError::Transposed { ref other, .. } if other == "A"));
-        assert!(
-            e.to_string()
-                .contains("names sample 'A', which is another sample here"),
-            "{e}"
+        let e = decide("B", &at, roster, Some("A"), &mine, &others).unwrap_err();
+        assert!(matches!(
+            e,
+            IdentityError::Transposed {
+                other: Other::Row(1),
+                ..
+            }
+        ));
+        assert_eq!(
+            e.to_string(),
+            "samplesheet row 2, column vcf: the file names the sample of samplesheet row 1, another row here. Check that the two rows' files are not swapped."
         );
     }
 }

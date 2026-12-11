@@ -2,15 +2,17 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     VCF_PRECHECK — Look at each input VCF once, before any analysis
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    Reports three facts per sample; main.nf decides what to do with them,
-    so every stop names the sample and says how to fix the file. The
+    Reports three facts per row; main.nf decides what to do with them.
+    Every stop names the samplesheet row and column (`at`, built in
+    main.nf), never a sample, a label or a file name, and says how to fix
+    the file. The
     sample count, build and FORMAT order checks stop here on invalid input.
 
     FILTER values. Clinical filter and slivar keep only FILTER=PASS records.
     FILTER_STATUS:
       pass         — at least one PASS record; the VCF is used as given
       no_pass      — no PASS record and neither fallback applies; main.nf
-                     stops the run naming the sample
+                     stops the run naming the row
       unfiltered   — --allow_unfiltered enables the PASS copy for all steps
                      when the VCF has FILTER '.' records
       array_review — a tagged all-dot chip-to-vcf export gets a PASS copy
@@ -34,8 +36,9 @@
     one genotype column per person: slivar keeps the first column's name
     and the other steps read every column, so the results would mix people
     or cover one of them without saying so. A VCF with more than one
-    sample stops here, with the sample count, the first five names and the
-    bcftools command that keeps one of them. So does a VCF with no sample
+    sample stops here, with the sample count and the bcftools commands
+    that list the names and keep one of them (FILE and NAME stand in for
+    the file and the name). So does a VCF with no sample
     column: a sites-only file has no genotype of anyone, and no label to
     tie to the row (docs/design/sample-identity.md).
 
@@ -64,11 +67,11 @@
 */
 
 process VCF_PRECHECK {
-    tag "$meta.id"
+    tag "${at}"
     label 'process_single'
 
     input:
-    tuple val(meta), path(vcf), path(vcf_index)
+    tuple val(meta), val(at), path(vcf), path(vcf_index)
     path reference
     path reference_fai
     path validator
@@ -88,6 +91,7 @@ process VCF_PRECHECK {
     def allow_unfiltered = params.allow_unfiltered?.toString() == 'true' ? 'true' : 'false'
     def index_type = vcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
     """
+    export OG_INPUT_AT='${at}'
     mkdir checked
     bash "${validator}" normalize "${vcf}" "${reference_fai}" VCF "checked/${vcf.name}" ${index_type}
     if [ ! -e "checked/${vcf.name}" ]; then
@@ -107,25 +111,23 @@ process VCF_PRECHECK {
     N_SAMPLES=\$(wc -l < samples.txt | tr -d ' ')
     if [ "\${N_SAMPLES}" -eq 0 ]; then
         {
-            echo "ERROR: this row's VCF has no sample column: its #CHROM line ends at INFO or FORMAT, so it"
+            echo "ERROR: ${at}: this VCF has no sample column: its #CHROM line ends at INFO or FORMAT, so it"
             echo "holds no genotype of anyone. Give the VCF your caller wrote for this sample, with its"
             echo "genotype column."
         } >&2
         exit 1
     fi
     if [ "\${N_SAMPLES}" -gt 1 ]; then
-        NAMES=\$(awk 'NR <= 5' samples.txt | paste -sd, - | sed 's/,/, /g')
-        if [ "\${N_SAMPLES}" -gt 5 ]; then NAMES="\${NAMES}, ..."; fi
-        # Shell-quoted: a sample name is free text, and the command is for copying
-        FIRST=\$(awk 'NR == 1' samples.txt)
-        FIRST_Q=\$(printf '%q' "\${FIRST}")
-        VCF_Q=\$(printf '%q' "${vcf.name}")
+        # The count only: the log names no sample and no file. The commands
+        # take FILE and NAME as placeholders the person fills in.
         {
-            echo "ERROR: Sample '${meta.id}': ${vcf.name} holds \${N_SAMPLES} samples (\${NAMES})."
-            echo "One samplesheet row is one sample, and the steps would mix their genotypes. Keep one"
-            echo "sample's column, index the new file, and give each sample its own row, for example:"
-            echo "    bcftools view -s \${FIRST_Q} -a -c 1 -Oz -o \${FIRST_Q}.vcf.gz \${VCF_Q}"
-            echo "    bcftools index -t \${FIRST_Q}.vcf.gz"
+            echo "ERROR: ${at}: this VCF holds \${N_SAMPLES} samples."
+            echo "One samplesheet row is one sample, and the steps would mix their genotypes. List the"
+            echo "samples, keep one sample's column, index the new file, and give each sample its own row."
+            echo "With FILE this row's VCF and NAME one of the names the first command prints:"
+            echo "    bcftools query -l FILE"
+            echo "    bcftools view -s NAME -a -c 1 -Oz -o NAME.vcf.gz FILE"
+            echo "    bcftools index -t NAME.vcf.gz"
             echo "(-a drops the ALT alleles that sample does not carry, -c 1 the sites where it carries none:"
             echo "the result is a variant-only VCF. Split a gvcf for that row with -s alone, so its reference"
             echo "blocks stay.)"
@@ -150,7 +152,7 @@ process VCF_PRECHECK {
     if [ -s build_mismatch.txt ]; then
         N_WRONG=\$(wc -l < build_mismatch.txt | tr -d ' ')
         {
-            echo "ERROR: Sample '${meta.id}': ${vcf.name} is not on GRCh38. Its header gives \${N_WRONG} contig length(s) that"
+            echo "ERROR: ${at}: this VCF is not on GRCh38. Its header gives \${N_WRONG} contig length(s) that"
             echo "GRCh38 does not have:"
             awk 'NR <= 5 { printf "    %s length %s (GRCh38: %s)\\n", \$1, \$2, \$3 }' build_mismatch.txt
             if grep -Eq '^(chr)?1 249250621 ' build_mismatch.txt; then
@@ -178,15 +180,15 @@ process VCF_PRECHECK {
         cat spot_records.txt >> spot.vcf
         N_SPOT=\$(wc -l < spot_records.txt | tr -d ' ')
         if [ "\${N_SPOT}" -eq 0 ]; then
-            echo "${meta.id}: the header gives no contig lengths and no record is on a reference contig: REF bases not compared"
+            echo "${at}: the header gives no contig lengths and no record is on a reference contig: REF bases not compared"
         elif bcftools norm -c x -f ${reference} -o spot_kept.vcf spot.vcf 2> spot_norm.log; then
             N_KEPT=\$(grep -vc '^#' spot_kept.vcf || true)
             N_DIFF=\$((N_SPOT - N_KEPT))
             PCT=\$(awk -v d="\${N_DIFF}" -v n="\${N_SPOT}" 'BEGIN { printf "%.1f", 100 * d / n }')
-            echo "${meta.id}: the header gives no contig lengths; REF bases differ from the reference in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)"
+            echo "${at}: the header gives no contig lengths; REF bases differ from the reference in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)"
             if [ \$((N_DIFF * 20)) -gt "\${N_SPOT}" ]; then
                 {
-                    echo "ERROR: Sample '${meta.id}': ${vcf.name} is not on GRCh38. Its header gives no contig lengths, so its"
+                    echo "ERROR: ${at}: this VCF is not on GRCh38. Its header gives no contig lengths, so its"
                     echo "REF bases were compared with the reference: they differ in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)."
                     echo "On GRCh38 none or almost none differ; more than 5% stops the run. The file is on another build"
                     echo "(GRCh37, hg19, for example), and every position would be read on the wrong one. Renaming the"
@@ -196,7 +198,7 @@ process VCF_PRECHECK {
                 exit 1
             fi
         else
-            echo "WARNING: ${meta.id}: could not compare the REF bases of ${vcf.name} with the reference (bcftools norm failed):" >&2
+            echo "WARNING: ${at}: could not compare this VCF's REF bases with the reference (bcftools norm failed):" >&2
             head -n 5 spot_norm.log >&2
         fi
     fi
@@ -214,7 +216,7 @@ process VCF_PRECHECK {
     # Consume every record even on error, so pipefail returns exit 2 instead
     # of an upstream SIGPIPE. Keep only the first offending locus, not rows.
     bcftools view -H "checked/${vcf.name}" \\
-        | awk -F'\\t' -v has_end="\${HAS_END}" -v sample='${meta.id}' -v file='${vcf.name}' '
+        | awk -F'\\t' -v has_end="\${HAS_END}" -v at='${at}' '
             { if (\$7 == "PASS") p++; else if (\$7 == ".") d++; else o++ }
             has_end && \$8 ~ /(^|;)END=[0-9]+(;|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>" || \$5 == ".") { b++ }
             NF >= 9 && \$9 ~ /(^|:)GT(:|\$)/ && \$9 !~ /^GT(:|\$)/ && bad == "" {
@@ -222,7 +224,7 @@ process VCF_PRECHECK {
             }
             END {
                 if (bad != "") {
-                    printf "ERROR: Sample \\047%s\\047: %s has GT after another FORMAT key at %s (FORMAT %s).\\n", sample, file, bad, format > "/dev/stderr"
+                    printf "ERROR: %s: this VCF has GT after another FORMAT key at %s (FORMAT %s).\\n", at, bad, format > "/dev/stderr"
                     print "GT must be the first FORMAT key when present. Otherwise depth or quality can be read as the genotype." > "/dev/stderr"
                     print "Ask the provider for a corrected VCF, or reorder FORMAT keys and each sample\\047s values together." > "/dev/stderr"
                     print "Then compress with bcftools view -Oz -o corrected.vcf.gz corrected.vcf and index with bcftools index -t corrected.vcf.gz." > "/dev/stderr"
@@ -233,11 +235,11 @@ process VCF_PRECHECK {
             }' > filter_counts.txt
     read -r N_PASS N_DOT N_OTHER N_BLOCKS < filter_counts.txt
     FILTER_COUNTS="PASS=\${N_PASS} .=\${N_DOT} other=\${N_OTHER}"
-    echo "${meta.id}: FILTER counts \${FILTER_COUNTS}"
+    echo "${at}: FILTER counts \${FILTER_COUNTS}"
     if [ "\${N_BLOCKS}" -gt 0 ]; then
         GVCF=blocks
     fi
-    echo "${meta.id}: gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
+    echo "${at}: gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
 
     if [ "\${N_PASS}" -gt 0 ]; then
         FILTER_STATUS=pass
@@ -252,7 +254,7 @@ process VCF_PRECHECK {
     fi
 
     if [ "\${FILTER_STATUS}" = "unfiltered" ] || [ "\${FILTER_STATUS}" = "array_review" ]; then
-        echo "WARNING: ${meta.id} has no PASS record (\${FILTER_STATUS}), treating FILTER '.' as PASS in the working copy" >&2
+        echo "WARNING: ${at}: this VCF has no PASS record (\${FILTER_STATUS}), treating FILTER '.' as PASS in the working copy" >&2
         bcftools view "checked/${vcf.name}" \\
             | awk -F'\\t' -v OFS='\\t' '/^#/ { print; next } \$7 == "." { \$7 = "PASS" } { print }' \\
             | bcftools view -Oz -o ${meta.id}.unfiltered_as_pass.vcf.gz

@@ -219,17 +219,18 @@ impl Joint {
 }
 
 impl Verdict {
-    /// `relatedness` and `sites` from the pair's table, `hets` the fewer of
-    /// its two sides' het counts, `joint` the sites both inputs called and
-    /// how many of them differ ([`from_pairs`] reads them from one table).
-    pub fn from_values(relatedness: f64, sites: i128, hets: i128, joint: Joint) -> Verdict {
+    /// `relatedness` from the pair's table, `hets` the fewer of its two
+    /// sides' het counts, `joint` the sites both inputs called and how many
+    /// of them differ ([`from_pairs`] reads them from one table: `relate`
+    /// runs without `--unknown`, so its `n` is the joint count, and the
+    /// verdict's sites are those).
+    pub fn from_values(relatedness: f64, hets: i128, joint: Joint) -> Verdict {
+        let sites = joint.sites;
         let unsure = |why| Verdict::Inconclusive { sites, why };
         if sites < MIN_IDENTITY_SITES || !relatedness.is_finite() {
             unsure(Unsure::Sites(sites))
         } else if hets < MIN_IDENTITY_HETS {
             unsure(Unsure::Hets(hets))
-        } else if joint.sites < MIN_IDENTITY_SITES {
-            unsure(joint.unsure())
         } else if relatedness >= SAME_PERSON && !joint.mismatch() {
             Verdict::Same { relatedness, sites }
         } else if relatedness < SAME_PERSON && joint.mismatch() {
@@ -358,7 +359,6 @@ pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
     let row = read_row(text)?;
     Ok(Verdict::from_values(
         row.relatedness,
-        row.n,
         row.hets,
         Joint {
             sites: row.n,
@@ -378,7 +378,7 @@ pub fn thin(v: &Verdict, a: Kind, b: Kind) -> Option<i128> {
         Verdict::Inconclusive {
             why: Unsure::Sites(n),
             ..
-        } if a == Kind::Vcf || b == Kind::Vcf => Some(*n),
+        } if (a == Kind::Vcf || b == Kind::Vcf) && *n < MIN_IDENTITY_SITES => Some(*n),
         _ => None,
     }
 }
@@ -500,19 +500,24 @@ mod tests {
         // The line: 10% of at least 1,000 sites both called.
         let j = |sites, differ| Joint { sites, differ };
         assert!(matches!(
-            Verdict::from_values(0.5, 6000, 1000, j(1000, 100)),
+            Verdict::from_values(0.5, 1000, j(1000, 100)),
             Verdict::Different { .. }
         ));
         assert!(matches!(
-            Verdict::from_values(0.5, 6000, 1000, j(1000, 99)),
+            Verdict::from_values(0.5, 1000, j(1000, 99)),
             Verdict::Inconclusive { .. }
         ));
+        assert_eq!(
+            Verdict::from_values(0.5, 1000, j(999, 500)).unsure(),
+            Some(Unsure::Sites(999))
+        );
+        // A score that is not a number never decides, at any count.
+        assert_eq!(
+            Verdict::from_values(f64::NAN, 1000, j(5000, 0)).unsure(),
+            Some(Unsure::Sites(5000))
+        );
         assert!(matches!(
-            Verdict::from_values(0.5, 6000, 1000, j(999, 500)),
-            Verdict::Inconclusive { .. }
-        ));
-        assert!(matches!(
-            Verdict::from_values(0.95, 6000, 1000, j(1000, 99)),
+            Verdict::from_values(0.95, 1000, j(1000, 99)),
             Verdict::Same { .. }
         ));
         assert_eq!(MIN_JOINT_DISCORDANCE, 0.1);
@@ -671,11 +676,11 @@ mod tests {
             differ: 10,
         };
         assert!(matches!(
-            Verdict::from_values(0.9, 1000, 500, agree),
+            Verdict::from_values(0.9, 500, agree),
             Verdict::Same { .. }
         ));
         assert!(matches!(
-            Verdict::from_values(0.8999, 1000, 500, joint),
+            Verdict::from_values(0.8999, 500, joint),
             Verdict::Different { .. }
         ));
     }

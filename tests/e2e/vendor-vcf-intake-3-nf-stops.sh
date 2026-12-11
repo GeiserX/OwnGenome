@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # VCF_PRECHECK stops a vendor VCF the steps would misread, before any analysis,
-# naming the sample and the fix:
+# naming the samplesheet row and the fix:
 #   - Ensembl contig names (1, MT): without the stop, a run without clinvar
 #     ended with exit 0, an empty haplogroup file and a wrong ROH summary. The
 #     printed rename command, run as printed, gives the chr slice's ROH and
@@ -9,6 +9,8 @@
 #     pharmcat selected: it used to die inside PHARMCAT_PREPROCESS;
 #   - a plain VCF named *.g.vcf.gz with pharmcat selected: PharmCAT refuses the
 #     name, so the message says to rename the file;
+#   - a VCF in the companion gVCF column: INTAKE_FORMAT, the intake gate,
+#     stops it before GVCF_PRECHECK's validator reads it;
 #   - two samples in one VCF, merged with real bcftools: the steps would mix
 #     their genotypes;
 #   - a ##contig chr1 length that is GRCh37's: every position would be read on
@@ -28,9 +30,9 @@ command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
 # shellcheck disable=SC2329  # called through check
 only_checks() {
   local others
-  others=$(trace_names | grep -vE 'VCF_PRECHECK|IDENTITY_(ROSTER|BIND|COHORT)' | paste -sd' ' -)
+  others=$(trace_names | grep -vE 'INTAKE_FORMAT|VCF_PRECHECK|IDENTITY_(ROSTER|BIND|COHORT)' | paste -sd' ' -)
   [ -z "$others" ] || { echo "    tasks besides the input checks: ${others}"; return 1; }
-  trace_names | grep -q "$1"
+  grep -q "$1" <<<"$(trace_names)"
 }
 # shellcheck disable=SC2329  # called through check
 only_precheck() { only_checks VCF_PRECHECK; }
@@ -84,8 +86,8 @@ sheet "${CASE_TMP}/gvcf.csv" "${INTAKE}/gvcf/${SAMPLE}.g.vcf.gz"
 nf_run gvcf "${CASE_TMP}/gvcf.csv" pharmcat,roh
 LOG=$(cat "$NF_LOG")
 check "gVCF: the run fails" test "$NF_RC" -ne 0
-check "gVCF: the message names the sample and says PharmCAT refuses a gVCF" \
-  has "Sample '${SAMPLE}': ${SAMPLE}.g.vcf.gz is a gVCF .*PharmCAT refuses a gVCF" "$LOG"
+check "gVCF: the message names the row and says PharmCAT refuses a gVCF" \
+  has "samplesheet row 1: the row's VCF is a gVCF .*PharmCAT refuses a gVCF" "$LOG"
 check "gVCF: the message says what to do" has 'Remove the reference blocks' "$LOG"
 check "gVCF: stopped in the precheck, before PHARMCAT_PREPROCESS" only_precheck
 
@@ -98,8 +100,31 @@ nf_run named "${CASE_TMP}/named.csv" pharmcat
 LOG=$(cat "$NF_LOG")
 check "gVCF name only: the run fails" test "$NF_RC" -ne 0
 check "gVCF name only: the message says to rename the file" \
-  has "${SAMPLE}.g.vcf.gz has no reference blocks, but its name contains .g.vcf.*Rename the file" "$LOG"
+  has "samplesheet row 1: the row's VCF has no reference blocks, but its name contains .g.vcf.*Rename the file" "$LOG"
 check "gVCF name only: stopped in the precheck" only_precheck
+
+# --- A VCF in the companion gVCF column ---------------------------------------------
+# The intake gate: INTAKE_FORMAT reads each file's format from its bytes
+# before any other task reads it, so a plain VCF in the gvcf column stops
+# there, naming the row and column, and GVCF_PRECHECK's validator never runs
+# on it.
+mkdir -p "${INTAKE}/misplaced"
+cp "$CHR_VCF" "${INTAKE}/misplaced/${SAMPLE}.vcf.gz"
+cp "${CHR_VCF}.tbi" "${INTAKE}/misplaced/${SAMPLE}.vcf.gz.tbi"
+cp "$CHR_VCF" "${INTAKE}/misplaced/companion.vcf.gz"
+cp "${CHR_VCF}.tbi" "${INTAKE}/misplaced/companion.vcf.gz.tbi"
+printf 'OwnGenome-call-pair-v1\n' > "${INTAKE}/misplaced/companion.pair.tsv"
+printf 'sample,vcf,vcf_index,gvcf,gvcf_index,gvcf_provenance\n%s,%s,%s,%s,%s,%s\n' "$SAMPLE" \
+  "${INTAKE}/misplaced/${SAMPLE}.vcf.gz" "${INTAKE}/misplaced/${SAMPLE}.vcf.gz.tbi" \
+  "${INTAKE}/misplaced/companion.vcf.gz" "${INTAKE}/misplaced/companion.vcf.gz.tbi" \
+  "${INTAKE}/misplaced/companion.pair.tsv" > "${CASE_TMP}/misplaced.csv"
+nf_run misplaced "${CASE_TMP}/misplaced.csv" roh
+LOG=$(cat "$NF_LOG")
+check "VCF as a gVCF: the run fails" test "$NF_RC" -ne 0
+check "VCF as a gVCF: the message names the row and the column" \
+  has "samplesheet row 1, column gvcf: the file was given as a gVCF, but its bytes are a VCF" "$LOG"
+check "VCF as a gVCF: stopped in INTAKE_FORMAT, before any other check" only_checks INTAKE_FORMAT
+check "VCF as a gVCF: GVCF_PRECHECK's validator never ran" lacks 'GVCF_PRECHECK' "$(trace_names)"
 
 # --- Two samples in one VCF ---------------------------------------------------------
 # The fixture call plus a copy of it under another sample name, merged.
@@ -120,10 +145,11 @@ LOG=$(cat "$NF_LOG")
 check "two samples: the run fails" test "$NF_RC" -ne 0
 # The sample identity binding reads the VCF's sample column before
 # VCF_PRECHECK does, and stops it in the same words.
-check "two samples: the message names the sample, the count and both names" \
-  has "sample '${SAMPLE}': (in[0-9]+/)?${SAMPLE}\.vcf\.gz holds 2 samples \(${FIRST}, ${SAMPLE}_B\)" "$LOG"
-check "two samples: the message prints the bcftools command that keeps one" \
-  has "bcftools view -s ${FIRST} -a -c 1 -Oz -o ${FIRST}\.vcf\.gz ${SAMPLE}\.vcf\.gz" "$LOG"
+check "two samples: the message names the row, the column and the count" \
+  has "samplesheet row 1, column vcf: the file holds 2 samples" "$LOG"
+check "two samples: the message prints the bcftools commands, with placeholders" \
+  has "bcftools view -s NAME -a -c 1 -Oz -o NAME\.vcf\.gz FILE" "$LOG"
+check "two samples: the message names neither sample" lacks "${SAMPLE}_B" "$LOG"
 check "two samples: no analysis task started" only_checks IDENTITY_BIND
 
 # --- A GRCh37 chr1 length in the header ------------------------------------------------

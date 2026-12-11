@@ -61,9 +61,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::evidence;
-use crate::genotype::{self, Kind, Method, Pairing, Side, Verdict as Gt};
+use crate::exact;
+use crate::genotype::{self, Kind, Method, Pairing, Side};
 use crate::header::{self, Format};
 use crate::label::{self, Role, Verdict};
+use crate::pair::{self, Caveat, PairStatus, pair_status};
 use crate::record::{self, Binding, Input, Settled, Stamp};
 
 /// What the run compares with and allows.
@@ -76,7 +78,7 @@ pub struct Policy {
     /// The operator accepts a pairing the genotypes cannot settle.
     pub allow_unverified: bool,
 }
-use crate::{IdentityError, Unsure};
+use crate::{At, IdentityError, Other};
 
 /// The header line chip-to-vcf writes (`scripts/chip-to-vcf.sh`).
 pub const CHIP_SOURCE: &str = "##source=OwnGenome-chip-to-vcf";
@@ -109,8 +111,12 @@ pub struct Request<'a> {
     /// against the CRAM's own header, never read in its place; refused for
     /// any other file ([`header::of`]).
     pub cram_header: Option<&'a str>,
-    /// The run's roster: one declared sample per line.
+    /// The run's roster: one declared sample per line. A message names the
+    /// row by its position here, never by the sample's name.
     pub roster: Option<&'a str>,
+    /// The samplesheet column the input came from, for the messages; `None`:
+    /// the column named after its role.
+    pub column: Option<&'a str>,
     /// The run that binds it, kept in the record.
     pub run: &'a str,
     /// The reference FASTA `somalier extract` reads, if any: part of the
@@ -125,6 +131,22 @@ pub struct Request<'a> {
     /// ones ([`evidence::current`]).
     pub attempt: Option<&'a str>,
     pub policy: Policy,
+}
+
+impl Request<'_> {
+    /// Where the input sits: its samplesheet row and column ([`At`]).
+    pub fn at(&self) -> At {
+        At::new(
+            self.roster,
+            self.sample,
+            Some(self.column.unwrap_or(self.role.as_str())),
+        )
+    }
+
+    /// Another sample, as this run's samplesheet places it.
+    pub fn other(&self, sample: &str) -> Other {
+        Other::of(self.roster, sample)
+    }
 }
 
 /// One comparison the genotype rule needs.
@@ -286,13 +308,26 @@ impl Status {
 
     /// The status of a sample's record, over its current inputs
     /// ([`evidence::current`]): an input the latest attempt left out shows
-    /// nothing about this run.
+    /// nothing about this run. A `same` verdict counts only while its key
+    /// is the one a comparison with the current anchor, on the anchor's
+    /// panel, has now ([`compared_with_anchor`]): an anchor bound again on
+    /// another panel, or replaced, leaves the verdicts made against the old
+    /// one standing for nothing, and the input reads as not checked until
+    /// it is compared again.
     pub fn of(b: &Binding) -> Status {
         let current = evidence::current(b);
+        let anchor = b.anchor_input();
+        let stale = |i: &Input| {
+            i.verdict == "same"
+                && !anchor.is_some_and(|a| std::ptr::eq(a, i))
+                && i.key.as_deref() != compared_with_anchor(b, i).as_deref()
+        };
         if current.iter().any(|i| i.verdict == "unverified-override") {
             Status::InconclusiveOverride
-        } else if b.anchor_input().is_none_or(|a| a.sketch.is_none())
-            || current.iter().any(|i| i.verdict == "not-checked")
+        } else if anchor.is_none_or(|a| a.sketch.is_none())
+            || current
+                .iter()
+                .any(|i| i.verdict == "not-checked" || stale(i))
         {
             Status::NotChecked
         } else if current.iter().any(|i| i.verdict == "same") {
@@ -307,22 +342,31 @@ impl Status {
     }
 }
 
-/// The WARNING of an input bound with no comparison: the run has no
-/// sites file.
-pub fn not_checked_warning(sample: &str, input: &str, whom: &str) -> String {
-    format!(
-        "WARNING: sample '{sample}': {input} was not checked against {whom}: the run has no somalier sites file. Its label was read; its genotypes were not compared, and every report shows the sample as not checked. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts)."
-    )
+/// The key a comparison of `i` with `b`'s current anchor has now, on the
+/// panel the anchor was bound on; `None` without an anchor.
+pub fn compared_with_anchor(b: &Binding, i: &Input) -> Option<String> {
+    let a = b.anchor_input()?;
+    let kind = |k: &str| Kind::parse(k).unwrap_or(Kind::Dense);
+    Some(evidence::compare_key(
+        i.evidence.as_deref().unwrap_or(&i.content_sha256),
+        kind(&i.kind),
+        a.evidence.as_deref().unwrap_or(&a.content_sha256),
+        kind(&a.kind),
+        true,
+        &Policy {
+            panel: a.panel.clone(),
+            allow_unverified: false,
+        },
+    ))
 }
 
-/// The WARNING of an input compared on too few sites: a pair with a
-/// variants-only VCF that shares `sites` called sites, fewer than the
-/// minimum ([`genotype::thin`]).
-pub fn thin_warning(sample: &str, input: &str, whom: &str, sites: i128) -> String {
+/// The WARNING of an input kept as not checked against `whom`: the
+/// caveat's own message ([`Caveat::message`]) says why and how to get a
+/// full check.
+pub fn caveat_warning(at: &At, whom: &str, caveat: Caveat) -> String {
     format!(
-        "WARNING: sample '{sample}': {input} was not checked against {whom}: a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share {} of the {} a check needs. It is kept as not checked, and every report shows the sample so. Give the sample's gVCF, BAM or CRAM for a full check.",
-        crate::thousands(sites),
-        crate::thousands(crate::MIN_IDENTITY_SITES)
+        "WARNING: {at}: the file was not checked against {whom}: {} Its label was read, and every report shows the row as not checked.",
+        caveat.message()
     )
 }
 
@@ -451,14 +495,16 @@ pub fn plan(req: &Request) -> Result<Plan, IdentityError> {
 /// [`plan`], with the sample's record as the plan sees it: an input bound
 /// before by a decision that no longer stands is dropped from it.
 fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
-    let input = req.input.display().to_string();
+    let at = req.at();
     // Every fact comes from the bytes: the format (the role is a claim
-    // checked against it) and the header, a CRAM's only from its sidecar.
-    let (format, header) = header::of(req.sample, req.input, req.role, req.cram_header)?;
+    // checked against it) and the header, a CRAM's included: og reads the
+    // CRAM's own header, and a `--header` sidecar is only checked against
+    // it ([`header::of`]).
+    let (format, header) = header::of(&at, req.input, req.role, req.cram_header)?;
     let label = if format.is_alignment() {
-        label::alignment_label(req.sample, &input, &header)?
+        label::alignment_label(&at, &header)?
     } else {
-        Some(label::vcf_label(req.sample, &input, &header)?)
+        Some(label::vcf_label(&at, &header)?)
     };
     let mut binding = Binding::load(req.genome_dir, req.sample)?;
     binding.begin(req.attempt);
@@ -471,8 +517,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
         && record::panel_digest(sites)? != *panel
     {
         return Err(IdentityError::Io(format!(
-            "sample '{}': the somalier sites file read for {input} is not the run's sites file; nothing was bound. Run again.",
-            req.sample
+            "{at}: the somalier sites file read for the file is not the run's sites file; nothing was bound. Run again."
         )));
     }
     // What extraction queries: the sites file's contig names exactly as
@@ -483,8 +528,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
         (Some(_), Some(sites)) => Some(record::query_digest(sites)?),
         (Some(_), None) => {
             return Err(IdentityError::Io(format!(
-                "sample '{}': the run has a somalier sites panel, but no sites file was given for {input}; og reads the panel and the query from that file's bytes. Nothing was bound.",
-                req.sample
+                "{at}: the run has a somalier sites panel, but no sites file was given for the file; og reads the panel and the query from that file's bytes. Nothing was bound."
             )));
         }
         (None, _) => None,
@@ -526,7 +570,8 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     }
     let (base, holders) = label::decide(
         req.sample,
-        &input,
+        &at,
+        req.roster,
         label.as_deref(),
         &evidence::labels(&binding),
         &others,
@@ -628,23 +673,26 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
 /// not carry the plan's token, and a pairs table that does not name the
 /// input's sketch and the planned anchor's. Only a comparison
 /// that runs reads a table.
-fn check_evidence(
-    req: &Request,
-    p: &Plan,
-    ev: &Evidence,
-    input: &str,
-) -> Result<(), IdentityError> {
+fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), IdentityError> {
     let prefix = p.sketch_prefix();
-    let stale = |what: String| IdentityError::Stale {
-        sample: req.sample.to_owned(),
-        input: input.to_owned(),
-        what,
-    };
+    let stale = |with: Option<Other>| IdentityError::Stale { at: req.at(), with };
     let input_id = match &ev.sketch {
         Some(s) => {
             let id = record::sketch_id(s)?;
             if !id.starts_with(&prefix) {
-                return Err(stale("sketch".into()));
+                return Err(stale(None));
+            }
+            // A VCF without reference blocks is compared at its exact
+            // panel calls only: its sketch must come from
+            // `og identity exact-sketch` ([`crate::exact`]), and every
+            // table must name that sketch, never the raw one.
+            if matches!(p.kind, Kind::Vcf | Kind::Chip)
+                && !id[prefix.len()..].starts_with(exact::MARK)
+            {
+                return Err(IdentityError::Io(format!(
+                    "{}: the sketch of the VCF was not made exact (og identity exact-sketch after somalier extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.",
+                    req.at()
+                )));
             }
             Some(id)
         }
@@ -664,7 +712,11 @@ fn check_evidence(
         };
         let (a, b) = genotype::pair_names(text)?;
         if !((is_input(&a) && b == anchor_id) || (is_input(&b) && a == anchor_id)) {
-            return Err(stale(format!("pairs table for sample '{}'", c.with)));
+            return Err(stale(Some(if c.own {
+                Other::Own
+            } else {
+                req.other(&c.with)
+            })));
         }
     }
     Ok(())
@@ -674,13 +726,11 @@ fn check_evidence(
 pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     let (p, mut binding) = plan_record(req)?;
     let input = req.input.display().to_string();
+    let at = req.at();
     // The evidence was made for another plan: the input, the sites file or
     // an anchor changed since.
     if ev.token != p.token {
-        return Err(IdentityError::Changed {
-            sample: req.sample.to_owned(),
-            input,
-        });
+        return Err(IdentityError::Changed { at });
     }
     let mut notices = Vec::new();
     if p.already {
@@ -697,17 +747,12 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             notices,
         });
     }
-    check_evidence(req, &p, ev, &input)?;
+    check_evidence(req, &p, ev)?;
     if let Some(why) = p.again {
-        notices.push(format!(
-            "NOTICE: sample '{}': {input} is bound again: {why}",
-            req.sample
-        ));
+        notices.push(format!("NOTICE: {at}: the file is bound again: {why}"));
     }
-    let label_text = p.label.clone().unwrap_or_default();
     let mut overridden = false;
-    let mut not_run = Vec::new();
-    let mut thin = Vec::new();
+    let mut kept = Vec::new();
     let mut same_as_anchor = false;
     let mut settled = Vec::new();
     let settlement = |c: &Compare, how: &str| Settled {
@@ -717,90 +762,67 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         key: c.key.clone(),
     };
     for c in &p.compare {
-        let other = (!c.own).then(|| c.with.clone());
-        let unverified = |why: Unsure| IdentityError::Unverified {
-            sample: req.sample.to_owned(),
-            input: input.clone(),
-            other: other.clone(),
-            why,
+        let other = (!c.own).then(|| req.other(&c.with));
+        let whom = match other {
+            Some(o) => format!("{o}, which carries the same label"),
+            None => "the row's first input".to_owned(),
         };
-        // Two samples' chips share a placeholder with no comparison: the
-        // one exception ([`genotype::chips_share`]).
-        if genotype::chips_share(c.own, p.kind, c.kind) {
-            notices.push(format!(
-                "NOTICE: sample '{}': input label '{label_text}' is also a label of '{}'; both are chips, which no genotype check can compare, so it is kept as a shared label",
-                req.sample, c.with
-            ));
-            settled.push(settlement(c, "chips"));
-            continue;
-        }
-        let whom = if c.own {
-            "the sample's first input".to_owned()
-        } else {
-            format!("sample '{}', which carries the same label", c.with)
+        // Only a comparison the one rule relates reads a table
+        // ([`genotype::pairing`]); the pair's status comes from
+        // [`pair_status`] alone.
+        let table = match c.pairing {
+            Pairing::Relate => Some(ev.pairs.get(&c.with).ok_or_else(|| {
+                IdentityError::Io(format!(
+                    "{at}: no somalier comparison of the file with {} was given (og identity bind needs --pairs SAMPLE=PAIRS.tsv for each sample plan names, or --no-sites when the run has no sites file)",
+                    whom
+                ))
+            })?),
+            _ => None,
         };
-        // One rule decided at plan whether the pair is related: without a
-        // sites file nothing runs and nothing is refused; with one, a
-        // pairing no comparison can settle is inconclusive
-        // ([`genotype::pairing`]).
-        let verdict = match c.pairing {
-            Pairing::NoSites => {
-                not_run.push(whom);
-                continue;
-            }
-            Pairing::Cannot(why) => Err(why),
-            Pairing::Relate => {
-                let Some(text) = ev.pairs.get(&c.with) else {
-                    return Err(IdentityError::Io(format!(
-                        "sample '{}': no somalier comparison of {input} with sample '{}' was given (og identity bind needs --pairs {}=PAIRS.tsv, or --no-sites when the run has no sites file)",
-                        req.sample, c.with, c.with
-                    )));
-                };
-                let v = genotype::from_pairs(text)?;
-                // A variants-only VCF on too few called sites: not
-                // checked, never verified and never refused for it.
-                if let Some(n) = genotype::thin(&v, p.kind, c.kind) {
-                    thin.push((whom, n));
-                    continue;
-                }
-                match v {
-                    Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
-                    v => Ok(v),
-                }
-            }
-        };
-        match (c.own, verdict) {
-            (true, Ok(Gt::Same { .. })) => same_as_anchor = true,
-            (true, Ok(Gt::Different { relatedness, sites })) => {
-                return Err(IdentityError::NotOnePerson {
-                    sample: req.sample.to_owned(),
-                    input,
-                    relatedness,
-                    sites,
-                });
-            }
-            (false, Ok(Gt::Same { relatedness, sites })) => {
-                return Err(IdentityError::SameAsOther {
-                    sample: req.sample.to_owned(),
-                    input,
-                    other: c.with.clone(),
-                    relatedness,
-                    sites,
-                });
-            }
-            (false, Ok(Gt::Different { relatedness, sites })) => {
+        let status = pair_status(pair::Evidence {
+            own: c.own,
+            kinds: (p.kind, c.kind),
+            pairing: c.pairing,
+            table: table.map(String::as_str),
+        })?;
+        match (c.own, status) {
+            // Two samples' chips share a placeholder with no comparison:
+            // the one exception ([`genotype::chips_share`]).
+            (_, PairStatus::Chips) => {
                 notices.push(format!(
-                    "NOTICE: sample '{}': input label '{label_text}' is also a label of '{}'; the genotypes show two people (relatedness {relatedness:.2} over {} sites), so it is kept as a shared label",
-                    req.sample,
-                    c.with,
+                    "NOTICE: {at}: the file's label is also a label of {whom}; both are chips, which no genotype check can compare, so it is kept as a shared label"
+                ));
+                settled.push(settlement(c, "chips"));
+            }
+            // Not checked: no sites file, or a variants-only VCF on too
+            // few called sites. Never verified, never refused for it.
+            (_, PairStatus::NotChecked(caveat)) => kept.push((whom, caveat)),
+            (true, PairStatus::Same { .. }) => same_as_anchor = true,
+            (true, PairStatus::Different { relatedness, sites }) => {
+                return Err(IdentityError::NotOnePerson {
+                    at,
+                    relatedness,
+                    sites,
+                });
+            }
+            (false, PairStatus::Same { relatedness, sites }) => {
+                return Err(IdentityError::SameAsOther {
+                    at,
+                    other: req.other(&c.with),
+                    relatedness,
+                    sites,
+                });
+            }
+            (false, PairStatus::Different { relatedness, sites }) => {
+                notices.push(format!(
+                    "NOTICE: {at}: the file's label is also a label of {whom}; the genotypes show two people (relatedness {relatedness:.2} over {} sites), so it is kept as a shared label",
                     crate::thousands(sites)
                 ));
                 settled.push(settlement(c, "different"));
             }
-            (_, Ok(Gt::Inconclusive { .. })) => unreachable!("mapped to Unsure above"),
-            (_, Err(why)) => {
+            (_, PairStatus::Unsure { why, .. }) => {
                 if !req.policy.allow_unverified {
-                    return Err(unverified(why));
+                    return Err(IdentityError::Unverified { at, other, why });
                 }
                 overridden = true;
             }
@@ -808,23 +830,18 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     }
     if overridden {
         notices.push(format!(
-            "WARNING: sample '{}': {input} was bound under the identity override; the genotypes did not show whose it is",
-            req.sample
+            "WARNING: {at}: the file was bound under the identity override; the genotypes did not show whose it is"
         ));
     }
-    for whom in &not_run {
-        notices.push(not_checked_warning(req.sample, &input, whom));
-    }
-    for (whom, n) in &thin {
-        notices.push(thin_warning(req.sample, &input, whom, *n));
+    for (whom, caveat) in &kept {
+        notices.push(caveat_warning(&at, whom, *caveat));
     }
     let role = req.role.as_str();
     // The newer file of a role replaces the anchor only when it was
     // compared with it and is the same person; it then becomes the anchor.
     let replaces_anchor = same_as_anchor
         && !overridden
-        && not_run.is_empty()
-        && thin.is_empty()
+        && kept.is_empty()
         && ev.sketch.is_some()
         && binding.anchor_input().is_some_and(|a| a.role == role);
     let mut sketch = None;
@@ -842,7 +859,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     // unchecked stays not checked, even on the input that sets the anchor.
     let verdict_word = if overridden {
         "unverified-override"
-    } else if !not_run.is_empty() || !thin.is_empty() {
+    } else if !kept.is_empty() {
         "not-checked"
     } else if p.first {
         if sketch.is_some() {
@@ -861,8 +878,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         match &p.verdict {
             Verdict::NewAlias => {
                 notices.push(format!(
-                    "NOTICE: sample '{}': binding input label '{l}' as an alias of '{}'",
-                    req.sample, req.sample
+                    "NOTICE: {at}: the file's label is new; it is kept as an alias of the row's sample"
                 ));
                 binding.add_alias(l, req.role.as_str(), req.run);
             }

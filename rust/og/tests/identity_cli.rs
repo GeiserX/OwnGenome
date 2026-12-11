@@ -133,7 +133,13 @@ fn plan_bind(common: &[&str], sketch: &Path, extra: &[&str]) -> (i32, String, St
     let (code, out, err) = og(&args);
     assert_eq!(code, 0, "{err}");
     let (rest, token) = token_of(&out);
-    let id = format!("{}input", prefix_of(&token));
+    // A VCF's sketch is the one og identity exact-sketch marked.
+    let mark = if rest.contains("kind\tvcf\n") || rest.contains("kind\tchip\n") {
+        og_identity::exact::MARK
+    } else {
+        ""
+    };
+    let id = format!("{}{mark}input", prefix_of(&token));
     args[1] = "bind";
     args.extend(["--token", token.as_str()]);
     if rest.contains("action\tsketch\n") {
@@ -228,7 +234,24 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
         "label\tKIT7\nverdict\tnew-alias\nkind\tvcf\naction\tsketch\n"
     );
     let sketch = g.join("x.somalier");
+    // A VCF's sketch straight from somalier extract, without exact-sketch's
+    // mark: refused, nothing bound.
     write_sketch(&sketch, &format!("{}x", prefix_of(&token)));
+    let mut raw = common("bind");
+    raw.extend([
+        "--sketch".into(),
+        sketch.to_str().unwrap().into(),
+        "--token".into(),
+        token.clone(),
+    ]);
+    let (code, _, err) = og(&raw.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("was not made exact"), "{err}");
+    assert!(!gd.join(".owngenome-identity").join("S").exists());
+    write_sketch(
+        &sketch,
+        &format!("{}{}x", prefix_of(&token), og_identity::exact::MARK),
+    );
     // bind needs the plan's token.
     let mut args = common("bind");
     args.extend(["--sketch".into(), sketch.to_str().unwrap().into()]);
@@ -252,7 +275,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     );
     assert_eq!(
         err,
-        "NOTICE: sample 'S': binding input label 'KIT7' as an alias of 'S'\n"
+        "NOTICE: a samplesheet row, column vcf: the file's label is new; it is kept as an alias of the row's sample\n"
     );
     // Bound: the same file again needs nothing.
     let args = common("plan");
@@ -310,7 +333,8 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     assert_eq!(code, 1);
     assert!(out.is_empty());
     assert!(
-        err.starts_with("ERROR: sample 'S': ") && err.contains("is not the same person"),
+        err.starts_with("ERROR: a samplesheet row, column gvcf: ")
+            && err.contains("is not the same person"),
         "{err}"
     );
     let _ = fs::remove_dir_all(&g);
@@ -340,7 +364,7 @@ fn a_transposed_label_is_refused_at_plan() {
     ]);
     assert_eq!(code, 1);
     assert!(
-        err.contains("names sample 'A', which is another sample here"),
+        err.contains("the file names the sample of samplesheet row 1, another row here"),
         "{err}"
     );
     // A stale header sidecar beside the VCF, naming the row's own sample:
@@ -454,7 +478,10 @@ fn the_format_and_header_come_from_the_bytes_and_a_sidecar_is_checked() {
     // Given as the BAM it is: its own header names A, another row here.
     let (code, _, err) = run("plan", "bam", &bam, None);
     assert_eq!(code, 1, "{err}");
-    assert!(err.contains("names sample 'A'"), "{err}");
+    assert!(
+        err.contains("the file names the sample of samplesheet row 1"),
+        "{err}"
+    );
     // A CRAM's bytes (samtools 1.25 wrote it; its read group names S): og
     // reads its header itself. A sidecar is a claim checked against it.
     let cram = g.join("c.cram");
@@ -801,9 +828,8 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
     let (code, _, err) = decide(0.99, &token);
     assert_eq!(code, 1);
     assert!(
-        err.starts_with(
-            "ERROR: sample 'B': its input labelled 'sample1' is the same person as sample 'A'"
-        ),
+        err.starts_with("ERROR: samplesheet row 2")
+            && err.contains("the file is the same person as samplesheet row 1"),
         "{err}"
     );
     // Too few sites both VCFs called: kept as not checked, with or without
@@ -845,7 +871,7 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
             (code, out.as_str()),
             (
                 0,
-                "status\tA\tnot_checked\nstatus\tB\tnot_checked\npairs\t1\n"
+                "status\t1\tnot_checked\nstatus\t2\tnot_checked\npairs\t1\n"
             ),
             "{err}"
         );
@@ -983,7 +1009,7 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
     // The refusal names the rows whose first input to give again.
     assert!(
         err.contains(
-            "give the first inputs of sample 'B' and sample 'A' again on their rows so they are sketched with this one"
+            "give the first inputs of samplesheet row 2 and samplesheet row 1 again on their rows"
         ),
         "{err}"
     );
@@ -1125,7 +1151,7 @@ fn a_vcf_on_too_few_called_sites_is_not_checked_whatever_the_assay() {
             );
             let warned = err.contains(
                 "so og compares it only at the sites both inputs called, and they share 999 of the 1,000 a check needs",
-            ) && err.contains("Give the sample's gVCF, BAM or CRAM for a full check.");
+            ) && err.contains("Give the gVCF, BAM or CRAM for a full check.");
             assert_eq!(warned, n == 999, "{n} {assay:?}: {err}");
             let _ = fs::remove_dir_all(&g);
         }
@@ -1247,7 +1273,10 @@ fn a_sites_copy_whose_renamed_contigs_move_a_site_is_another_panel() {
         token.as_str(),
     ];
     let sketch = g.join("m.somalier");
-    write_sketch(&sketch, &format!("{}m", prefix_of(&token)));
+    write_sketch(
+        &sketch,
+        &format!("{}{}m", prefix_of(&token), og_identity::exact::MARK),
+    );
     args.extend(["--sketch", sketch.to_str().unwrap()]);
     let (code, _, err) = og(&args);
     assert_eq!(code, 1, "{err}");

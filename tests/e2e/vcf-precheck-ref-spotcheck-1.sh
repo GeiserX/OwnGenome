@@ -22,9 +22,9 @@ mkdir -p "$SPOT"
 # which every supplied VCF passes first: docs/design/sample-identity.md).
 only_precheck() {
   local others
-  others=$(trace_names | grep -vE 'VCF_PRECHECK|IDENTITY_(ROSTER|BIND|COHORT)' | paste -sd' ' -)
+  others=$(trace_names | grep -vE 'INTAKE_FORMAT|VCF_PRECHECK|IDENTITY_(ROSTER|BIND|COHORT)' | paste -sd' ' -)
   [ -z "$others" ] || { echo "    tasks besides the input checks: ${others}"; return 1; }
-  trace_names | grep -q VCF_PRECHECK
+  grep -q VCF_PRECHECK <<<"$(trace_names)"
 }
 
 # --- GRCh37 records, no ##contig lines ---------------------------------------------
@@ -39,8 +39,8 @@ sheet "${CASE_TMP}/grch37.csv" "${SPOT}/${SAMPLE}.vcf.gz"
 nf_run spot-grch37 "${CASE_TMP}/grch37.csv" roh
 LOG=$(cat "$NF_LOG")
 check "GRCh37 without contig lengths: the run fails" test "$NF_RC" -ne 0
-check "GRCh37 without contig lengths: the message names the sample and the build" \
-  has "Sample '${SAMPLE}': ${SAMPLE}\.vcf\.gz is not on GRCh38\. Its header gives no contig lengths" "$LOG"
+check "GRCh37 without contig lengths: the message names the row and the build" \
+  has "samplesheet row 1, column vcf: this VCF is not on GRCh38\. Its header gives no contig lengths" "$LOG"
 check "GRCh37 without contig lengths: the message gives the count and the rate" \
   has 'they differ in 45 of the first 60 records \(75\.0%\)' "$LOG"
 check "GRCh37 without contig lengths: the message says what to do" has 'start from the FASTQ' "$LOG"

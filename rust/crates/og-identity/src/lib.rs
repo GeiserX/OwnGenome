@@ -10,23 +10,30 @@
 //!   `GENOME_DIR/.owngenome-identity/<sample>/binding.json`.
 //! - [`genotype`] turns somalier's pairs table into same, different or
 //!   inconclusive.
+//! - [`pair`] gives the status of a pair of inputs: the one place a
+//!   pairs table becomes same, different, not checked or unsure.
 //! - [`bind`] applies the rules to one input and writes the record.
 //! - [`cohort`] settles labels the rows of one Nextflow run share.
+//! - [`exact`] keeps a variants-only VCF's sketch to its exact panel
+//!   calls, before `relate` reads it.
 //! - [`header`] reads a BAM's or a VCF's header text without htslib.
 //! - [`output`] checks the sample a pipeline-made file names.
 //! - [`cli`] is `og identity plan|bind|cohort|compare`.
 //!
-//! No message here prints a genotype or a sketch: only labels, counts and
-//! relatedness.
+//! No message here prints a genotype, a sketch, a sample's name, a label or
+//! a path: an input is named by its samplesheet row and column ([`At`]),
+//! with counts and relatedness only.
 
 pub mod bind;
 pub mod cli;
 pub mod cohort;
 pub mod evidence;
+pub mod exact;
 pub mod genotype;
 pub mod header;
 pub mod label;
 pub mod output;
+pub mod pair;
 pub mod record;
 
 use std::fmt;
@@ -65,101 +72,146 @@ pub const MIN_IDENTITY_HETS: i128 = 500;
 /// while they differ cannot tell.
 pub const MIN_JOINT_DISCORDANCE: f64 = 0.1;
 
+/// Where an input sits in the run: its samplesheet row and column. Every
+/// refusal and notice names an input this way, never by its sample's name,
+/// a label or a path: a label or a file name is often the sample's name,
+/// and none of them may reach a log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct At {
+    /// The row's position in the samplesheet, from 1 (the roster's order);
+    /// `None` when the run gave no roster that holds the row.
+    pub row: Option<usize>,
+    /// The samplesheet column the input came from; `None` for a message
+    /// about the whole row.
+    pub column: Option<String>,
+}
+
+impl At {
+    /// `sample`'s row in `roster` (one declared sample per line, as
+    /// [`evidence::roster`] reads it), and `column`.
+    pub fn new(roster: Option<&str>, sample: &str, column: Option<&str>) -> At {
+        At {
+            row: row_of(roster, sample),
+            column: column.map(str::to_owned),
+        }
+    }
+
+    /// The same row, with no column.
+    pub fn row_only(&self) -> At {
+        At {
+            row: self.row,
+            column: None,
+        }
+    }
+}
+
+/// `sample`'s position in `roster`, from 1.
+pub fn row_of(roster: Option<&str>, sample: &str) -> Option<usize> {
+    evidence::roster(roster.unwrap_or_default())
+        .iter()
+        .position(|s| s == sample)
+        .map(|i| i + 1)
+}
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.row, &self.column) {
+            (Some(r), Some(c)) => write!(f, "samplesheet row {r}, column {c}"),
+            (Some(r), None) => write!(f, "samplesheet row {r}"),
+            (None, Some(c)) => write!(f, "a samplesheet row, column {c}"),
+            (None, None) => f.write_str("a samplesheet row"),
+        }
+    }
+}
+
+/// Another sample a message speaks of: a row of this run's samplesheet, or
+/// a sample bound in an earlier run (its name is never printed); `Own`: the
+/// row's own first input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Other {
+    Row(usize),
+    Earlier,
+    Own,
+}
+
+impl Other {
+    /// `sample` as this run's roster places it.
+    pub fn of(roster: Option<&str>, sample: &str) -> Other {
+        row_of(roster, sample).map_or(Other::Earlier, Other::Row)
+    }
+}
+
+impl fmt::Display for Other {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Other::Row(r) => write!(f, "samplesheet row {r}"),
+            Other::Earlier => f.write_str("a sample bound in an earlier run"),
+            Other::Own => f.write_str("the row's first input"),
+        }
+    }
+}
+
 /// Why an input or an output was refused. `Display` is the message the user
-/// reads: what was found, by label and count only, and what to do.
+/// reads: where the input sits ([`At`]), what was found by count only, and
+/// what to do. No variant holds a sample's name, a label or a path.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IdentityError {
-    /// A BAM or CRAM whose read groups name more than one sample.
-    TwoSamples {
-        sample: String,
-        input: String,
-        labels: Vec<String>,
-    },
+    /// A BAM or CRAM whose read groups name `count` samples.
+    TwoSamples { at: At, count: usize },
     /// Read groups that mix a named and an unnamed `SM`.
-    MixedReadGroups { sample: String, input: String },
-    /// A single-sample VCF with no or several sample columns. `names`: the
-    /// first few columns' names.
-    Columns {
-        sample: String,
-        input: String,
-        count: usize,
-        names: Vec<String>,
-    },
+    MixedReadGroups { at: At },
+    /// A single-sample VCF with `count` sample columns, not 1.
+    Columns { at: At, count: usize },
     /// A single-sample VCF whose one sample column has no name.
-    EmptyLabel { sample: String, input: String },
+    EmptyLabel { at: At },
     /// Two rows of one run whose anchors are one person's genotypes, under
-    /// labels they do not share.
+    /// labels they do not share. `a` and `b`: their samplesheet rows.
     OneGenomeTwoRows {
-        a: String,
-        b: String,
+        a: usize,
+        b: usize,
         relatedness: f64,
         sites: i128,
     },
-    /// A joint VCF that lacks a roster member or names one twice.
-    Members {
-        sample: String,
-        input: String,
-        member: String,
-        count: usize,
-    },
-    /// The input names another sample's declared name.
-    Transposed {
-        sample: String,
-        input: String,
-        other: String,
-    },
+    /// A joint VCF that names the sample of row `member` `count` times.
+    Members { at: At, member: Other, count: usize },
+    /// The input names another row's declared name.
+    Transposed { at: At, other: Other },
     /// The genotypes say the input is another person.
     NotOnePerson {
-        sample: String,
-        input: String,
+        at: At,
         relatedness: f64,
         sites: i128,
     },
     /// A shared vendor label whose genotypes match the other sample.
     SameAsOther {
-        sample: String,
-        input: String,
-        other: String,
+        at: At,
+        other: Other,
         relatedness: f64,
         sites: i128,
     },
-    /// The genotypes could not decide, and no override was given. `other`
-    /// names the sample a shared label was compared with.
+    /// The genotypes could not decide, and no override was given. `other`:
+    /// the sample a shared label was compared with.
     Unverified {
-        sample: String,
-        input: String,
-        other: Option<String>,
+        at: At,
+        other: Option<Other>,
         why: Unsure,
     },
     /// A pipeline-made file that names a sample outside this sample's labels.
-    ForeignOutput {
-        sample: String,
-        file: String,
-        label: String,
-    },
+    ForeignOutput { at: At },
     /// The input, the run's sites file or an anchor changed between `plan`
     /// and `bind`: the evidence may describe other bytes.
-    Changed { sample: String, input: String },
+    Changed { at: At },
     /// A sketch or a pairs table that was not made under the current plan:
-    /// it carries another plan's token or names other sketches. `what`
-    /// names it (`sketch`, `pairs table for sample 'X'`).
-    Stale {
-        sample: String,
-        input: String,
-        what: String,
-    },
+    /// it carries another plan's token or names other sketches. `with`: the
+    /// sample a pairs table compares with; `None` for the sketch.
+    Stale { at: At, with: Option<Other> },
     /// An output whose label another sample's current inputs also carry,
     /// with no record that a step of this sample wrote it.
-    Unprovenanced {
-        sample: String,
-        file: String,
-        label: String,
-    },
+    Unprovenanced { at: At },
     /// An input whose bytes are another format than the role it was given
     /// as: a BAM given as a CRAM, a VCF given as a gVCF.
     WrongFormat {
-        sample: String,
-        input: String,
+        at: At,
         given: &'static str,
         found: &'static str,
     },
@@ -170,137 +222,96 @@ pub enum IdentityError {
 impl fmt::Display for IdentityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            IdentityError::TwoSamples {
-                sample,
-                input,
-                labels,
-            } => write!(
+            IdentityError::TwoSamples { at, count } => write!(
                 f,
-                "sample '{sample}': {input} has read groups for {} samples ({}). Split it with 'samtools split' and give each sample its own row or folder.",
-                labels.len(),
-                labels.join(", ")
+                "{at}: the file has read groups for {count} samples. Split it with 'samtools split' and give each sample its own row or folder."
             ),
-            IdentityError::MixedReadGroups { sample, input } => write!(
+            IdentityError::MixedReadGroups { at } => write!(
                 f,
-                "sample '{sample}': some read groups of {input} name a sample (SM) and some do not, so the unnamed reads cannot be placed. Give every read group the same SM, or split the file by read group."
+                "{at}: some read groups of the file name a sample (SM) and some do not, so the unnamed reads cannot be placed. Give every read group the same SM, or split the file by read group."
             ),
-            IdentityError::Columns {
-                sample,
-                input,
-                count,
-                names,
-            } => match names.first() {
-                None => write!(
-                    f,
-                    "sample '{sample}': {input} has {count} sample columns; a single-sample input needs exactly 1. A sites-only VCF has no genotypes: give the sample's own VCF."
-                ),
-                Some(first) => {
-                    let file = input.rsplit('/').next().unwrap_or(input);
-                    let more = if *count > names.len() { ", ..." } else { "" };
-                    write!(
-                        f,
-                        "sample '{sample}': {input} holds {count} samples ({}{more}); a single-sample input needs exactly 1, or the steps would mix people. Keep one with: bcftools view -s {first} -a -c 1 -Oz -o {first}.vcf.gz {file}",
-                        names.join(", ")
-                    )
-                }
-            },
-            IdentityError::Members {
-                sample,
-                input,
-                member,
-                count,
-            } => write!(
+            IdentityError::Columns { at, count: 0 } => write!(
                 f,
-                "sample '{sample}': {input} names member '{member}' {count} times; a joint VCF must name each member exactly once."
+                "{at}: the file has 0 sample columns; a single-sample input needs exactly 1. A sites-only VCF has no genotypes: give the sample's own VCF."
             ),
-            IdentityError::Transposed {
-                sample,
-                input,
-                other,
-            } => write!(
+            IdentityError::Columns { at, count } => write!(
                 f,
-                "sample '{sample}': {input} names sample '{other}', which is another sample here. Check that the two samples' files are not swapped."
+                "{at}: the file holds {count} samples; a single-sample input needs exactly 1, or the steps would mix people. List them with 'bcftools query -l FILE', then keep one with: bcftools view -s NAME -a -c 1 -Oz -o NAME.vcf.gz FILE"
+            ),
+            IdentityError::Members { at, member, count } => write!(
+                f,
+                "{at}: the joint VCF names the sample of {member} {count} times; a joint VCF must name each member exactly once."
+            ),
+            IdentityError::Transposed { at, other } => write!(
+                f,
+                "{at}: the file names the sample of {other}, another row here. Check that the two rows' files are not swapped."
             ),
             IdentityError::NotOnePerson {
-                sample,
-                input,
+                at,
                 relatedness,
                 sites,
             } => write!(
                 f,
-                "sample '{sample}': {input} is not the same person as the sample's first input (relatedness {relatedness:.2} over {} sites; {SAME_PERSON} needed). Give {sample}'s own file.",
+                "{at}: the file is not the same person as the row's first input (relatedness {relatedness:.2} over {} sites; {SAME_PERSON} needed). Give the row's own file.",
                 thousands(*sites)
             ),
             IdentityError::SameAsOther {
-                sample,
-                input,
+                at,
                 other,
                 relatedness,
                 sites,
             } => write!(
                 f,
-                "sample '{sample}': {input} is the same person as sample '{other}' (relatedness {relatedness:.2} over {} sites). Check that the file is not {other}'s.",
+                "{at}: the file is the same person as {other} (relatedness {relatedness:.2} over {} sites). Check that the file is not that sample's.",
                 thousands(*sites)
             ),
-            IdentityError::Unverified {
-                sample,
-                input,
-                other,
-                why,
-            } => {
+            IdentityError::Unverified { at, other, why } => {
                 let whom = match other {
-                    Some(o) => format!("sample '{o}', which carries the same label"),
-                    None => "the sample's other input".to_owned(),
+                    Some(o) => format!("{o}, which carries the same label"),
+                    None => "the row's other input".to_owned(),
                 };
+                let this = at.row_only();
                 // The rows whose first input (the anchor) must be given
-                // again, by name.
+                // again, by samplesheet row.
                 // `(what, was, it, its)`: the words for one row or two.
                 let again = |w: Whose| -> (String, &str, &str, &str) {
                     match (w, other) {
                         (Whose::Both, Some(o)) => (
-                            format!("the first inputs of sample '{sample}' and sample '{o}'"),
+                            format!("the first inputs of {this} and {o}"),
                             "were",
                             "they",
                             "their rows",
                         ),
-                        (Whose::Other, Some(o)) => (
-                            format!("the first input of sample '{o}'"),
-                            "was",
-                            "it",
-                            "its row",
-                        ),
-                        _ => (
-                            format!("the first input of sample '{sample}'"),
-                            "was",
-                            "it",
-                            "its row",
-                        ),
+                        (Whose::Other, Some(o)) => {
+                            (format!("the first input of {o}"), "was", "it", "its row")
+                        }
+                        _ => (format!("the first input of {this}"), "was", "it", "its row"),
                     }
                 };
                 match why {
                     Unsure::Sites(n) => write!(
                         f,
-                        "sample '{sample}': too few shared sites ({} of {} needed) to tell whether {input} is the same person as {whom}.",
+                        "{at}: too few shared sites ({} of {} needed) to tell whether the file is the same person as {whom}.",
                         thousands(*n),
                         thousands(MIN_IDENTITY_SITES)
                     )?,
                     Unsure::Hets(n) => write!(
                         f,
-                        "sample '{sample}': too few genotypes were read ({} heterozygous sites on one side, {} needed) to tell whether {input} is the same person as {whom}. Give the sample's gVCF, BAM or CRAM for a full check.",
+                        "{at}: too few genotypes were read ({} heterozygous sites on one side, {} needed) to tell whether the file is the same person as {whom}. Give the row's gVCF, BAM or CRAM for a full check.",
                         thousands(*n),
                         thousands(MIN_IDENTITY_HETS)
                     )?,
                     Unsure::NoAnchor => write!(
                         f,
-                        "sample '{sample}': {input} carries a label of {whom}, and that sample has no genotype record to compare with (its folder is from before this check). Check that the file is not that sample's, then rename the label with 'bcftools reheader' or 'samtools reheader'."
+                        "{at}: the file carries a label of {whom}, and that sample has no genotype record to compare with (its folder is from before this check). Check that the file is not that sample's, then rename the label with 'bcftools reheader' or 'samtools reheader'."
                     )?,
                     Unsure::Sparse => write!(
                         f,
-                        "sample '{sample}': {input} cannot be compared with {whom} by genotypes: a chip VCF (chip-to-vcf's output) leaves out every site not on the array, so somalier cannot tell one person from two. Give a BAM, a CRAM, a gVCF or a VCF."
+                        "{at}: the file cannot be compared with {whom} by genotypes: a chip VCF (chip-to-vcf's output) leaves out every site not on the array, so somalier cannot tell one person from two. Give a BAM, a CRAM, a gVCF or a VCF."
                     )?,
                     Unsure::Joint { sites, differ } => write!(
                         f,
-                        "sample '{sample}': the score and the sites both inputs called disagree on whether {input} is the same person as {whom}: they differ at {} of {} such sites ({:.1}%; one person differs at under {:.0}%). Give the sample's gVCF, BAM or CRAM for a full check.",
+                        "{at}: the score and the sites both inputs called disagree on whether the file is the same person as {whom}: they differ at {} of {} such sites ({:.1}%; one person differs at under {:.0}%). Give the row's gVCF, BAM or CRAM for a full check.",
                         thousands((*differ).into()),
                         thousands((*sites).into()),
                         100.0 * *differ as f64 / *sites as f64,
@@ -311,7 +322,7 @@ impl fmt::Display for IdentityError {
                         let is = if was == "was" { "is" } else { "are" };
                         write!(
                             f,
-                            "sample '{sample}': {input} cannot be compared with {whom}: {what} {was} sketched with another somalier sites file, and somalier compares sketches site by site. Run with the sites file {it} {was} bound with, or give {what} again on {row} so {it} {is} sketched with this one."
+                            "{at}: the file cannot be compared with {whom}: {what} {was} sketched with another somalier sites file, and somalier compares sketches site by site. Run with the sites file {it} {was} bound with, or give {what} again on {row} so {it} {is} sketched with this one."
                         )?
                     }
                     Unsure::Unsketched(w) => {
@@ -320,43 +331,37 @@ impl fmt::Display for IdentityError {
                         let has = if was == "was" { "it has" } else { "they have" };
                         write!(
                             f,
-                            "sample '{sample}': {input} cannot be compared with {whom}: {what} {was} bound in a run without somalier's sites file, so {has} no sketch. Give {what} again on {row} in this run, so {it} {is} sketched with this run's sites file."
+                            "{at}: the file cannot be compared with {whom}: {what} {was} bound in a run without somalier's sites file, so {has} no sketch. Give {what} again on {row} in this run, so {it} {is} sketched with this run's sites file."
                         )?
                     }
                 }
                 f.write_str(" Or rerun with the override (--allow_unverified_identity in Nextflow, OG_IDENTITY_UNVERIFIED=accept for the scripts); every report surface then names the override.")
             }
-            IdentityError::ForeignOutput {
-                sample,
-                file,
-                label,
-            } => write!(
+            IdentityError::ForeignOutput { at } => write!(
                 f,
-                "sample '{sample}': {file} names sample '{label}', which is not one of this sample's labels. The file is not used."
+                "{at}: a file a step wrote names a sample that is not one of the row's labels. The file is not used."
             ),
-            IdentityError::Changed { sample, input } => write!(
+            IdentityError::Changed { at } => write!(
                 f,
-                "sample '{sample}': {input}, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound. Run the step again."
+                "{at}: the file, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound. Run the step again."
             ),
-            IdentityError::Stale {
-                sample,
-                input,
-                what,
-            } => write!(
+            IdentityError::Stale { at, with } => {
+                let what = match with {
+                    Some(o) => format!("pairs table for {o}"),
+                    None => "sketch".to_owned(),
+                };
+                write!(
+                    f,
+                    "{at}: the somalier {what} given for the file was made for another check (another input, anchor, index, reference or run); nothing was bound. Run the step again."
+                )
+            }
+            IdentityError::Unprovenanced { at } => write!(
                 f,
-                "sample '{sample}': the somalier {what} given for {input} was made for another check (another input, anchor, index, reference or run); nothing was bound. Run the step again."
+                "{at}: a file a step wrote names a label another sample's files also carry, and no step of the row is recorded as writing it, so the label cannot tell whose it is. The file is not used; produce it again."
             ),
-            IdentityError::Unprovenanced {
-                sample,
-                file,
-                label,
-            } => write!(
+            IdentityError::EmptyLabel { at } => write!(
                 f,
-                "sample '{sample}': {file} names '{label}', a label another sample's files also carry, and no step of this sample is recorded as writing it, so the label cannot tell whose it is. The file is not used; produce it again."
-            ),
-            IdentityError::EmptyLabel { sample, input } => write!(
-                f,
-                "sample '{sample}': {input} has a sample column with no name, so it names no one. Name the column (bcftools reheader -s) and run again."
+                "{at}: the file has a sample column with no name, so it names no one. Name the column (bcftools reheader -s) and run again."
             ),
             IdentityError::OneGenomeTwoRows {
                 a,
@@ -365,17 +370,12 @@ impl fmt::Display for IdentityError {
                 sites,
             } => write!(
                 f,
-                "samples '{a}' and '{b}': their inputs are one person's genotypes (relatedness {relatedness:.2} over {} sites), under two rows. Give each row its own person's files. Identical twins look like one person: for them, rerun with --allow_unverified_identity (OG_IDENTITY_UNVERIFIED=accept for the scripts), and both show the override.",
+                "samplesheet rows {a} and {b}: their inputs are one person's genotypes (relatedness {relatedness:.2} over {} sites), under two rows. Give each row its own person's files. Identical twins look like one person: for them, rerun with --allow_unverified_identity (OG_IDENTITY_UNVERIFIED=accept for the scripts), and both show the override.",
                 thousands(*sites)
             ),
-            IdentityError::WrongFormat {
-                sample,
-                input,
-                given,
-                found,
-            } => write!(
+            IdentityError::WrongFormat { at, given, found } => write!(
                 f,
-                "sample '{sample}': {input} was given as a {given}, but its bytes are a {found}; nothing was bound. Give it as the {found} it is."
+                "{at}: the file was given as a {given}, but its bytes are a {found}; nothing was bound. Give it as the {found} it is."
             ),
             IdentityError::Io(msg) => f.write_str(msg),
         }
@@ -465,7 +465,150 @@ pub fn thousands(n: i128) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::thousands;
+    use super::*;
+
+    /// Every refusal names the samplesheet row (and column), never a
+    /// sample: each variant built with samples that carry one token prints
+    /// none of it. The match has no wildcard, so a new variant cannot be
+    /// left out.
+    #[test]
+    fn no_refusal_names_a_sample() {
+        const SENT: &str = "QZSENT7";
+        // The roster's text, as plan and bind read it.
+        let text = format!("{SENT}A\n{SENT}B\n");
+        let r = Some(text.as_str());
+        let at = At::new(r, &format!("{SENT}B"), Some("vcf"));
+        let out = At::new(r, &format!("{SENT}C"), Some("gvcf"));
+        let row = Other::of(r, &format!("{SENT}A"));
+        let earlier = Other::of(r, &format!("{SENT}Z"));
+        assert_eq!(row, Other::Row(1));
+        assert_eq!(earlier, Other::Earlier);
+        let whys = [
+            Unsure::Sites(412),
+            Unsure::Hets(3),
+            Unsure::Sparse,
+            Unsure::NoAnchor,
+            Unsure::Joint {
+                sites: 5000,
+                differ: 900,
+            },
+            Unsure::Panel(Whose::This),
+            Unsure::Panel(Whose::Other),
+            Unsure::Panel(Whose::Both),
+            Unsure::Unsketched(Whose::This),
+            Unsure::Unsketched(Whose::Other),
+            Unsure::Unsketched(Whose::Both),
+        ];
+        let mut all = Vec::new();
+        for a in [at.clone(), out.clone(), At::default()] {
+            for other in [row, earlier, Other::Own] {
+                all.extend([
+                    IdentityError::TwoSamples {
+                        at: a.clone(),
+                        count: 2,
+                    },
+                    IdentityError::MixedReadGroups { at: a.clone() },
+                    IdentityError::Columns {
+                        at: a.clone(),
+                        count: 0,
+                    },
+                    IdentityError::Columns {
+                        at: a.clone(),
+                        count: 2,
+                    },
+                    IdentityError::EmptyLabel { at: a.clone() },
+                    IdentityError::Members {
+                        at: a.clone(),
+                        member: other,
+                        count: 2,
+                    },
+                    IdentityError::Transposed {
+                        at: a.clone(),
+                        other,
+                    },
+                    IdentityError::NotOnePerson {
+                        at: a.clone(),
+                        relatedness: 0.05,
+                        sites: 6412,
+                    },
+                    IdentityError::SameAsOther {
+                        at: a.clone(),
+                        other,
+                        relatedness: 0.98,
+                        sites: 6412,
+                    },
+                    IdentityError::ForeignOutput { at: a.clone() },
+                    IdentityError::Changed { at: a.clone() },
+                    IdentityError::Stale {
+                        at: a.clone(),
+                        with: Some(other),
+                    },
+                    IdentityError::Stale {
+                        at: a.clone(),
+                        with: None,
+                    },
+                    IdentityError::Unprovenanced { at: a.clone() },
+                    IdentityError::WrongFormat {
+                        at: a.clone(),
+                        given: "CRAM",
+                        found: "BAM",
+                    },
+                ]);
+                for why in whys {
+                    for o in [Some(other), None] {
+                        all.push(IdentityError::Unverified {
+                            at: a.clone(),
+                            other: o,
+                            why,
+                        });
+                    }
+                }
+            }
+        }
+        all.push(IdentityError::OneGenomeTwoRows {
+            a: 2,
+            b: 1,
+            relatedness: 0.98,
+            sites: 6412,
+        });
+        for e in &all {
+            let text = e.to_string();
+            assert!(!text.contains(SENT), "a refusal names a sample: {text}");
+            let named_row = match e {
+                IdentityError::OneGenomeTwoRows { .. } => {
+                    text.starts_with("samplesheet rows 2 and 1")
+                }
+                IdentityError::TwoSamples { .. }
+                | IdentityError::MixedReadGroups { .. }
+                | IdentityError::Columns { .. }
+                | IdentityError::EmptyLabel { .. }
+                | IdentityError::Members { .. }
+                | IdentityError::Transposed { .. }
+                | IdentityError::NotOnePerson { .. }
+                | IdentityError::SameAsOther { .. }
+                | IdentityError::Unverified { .. }
+                | IdentityError::ForeignOutput { .. }
+                | IdentityError::Changed { .. }
+                | IdentityError::Stale { .. }
+                | IdentityError::Unprovenanced { .. }
+                | IdentityError::WrongFormat { .. } => {
+                    text.starts_with("samplesheet row ") || text.starts_with("a samplesheet row")
+                }
+                // An I/O failure: built from io errors and fixed text in
+                // this crate, never from a sample.
+                IdentityError::Io(_) => true,
+            };
+            assert!(named_row, "a refusal that does not name its row: {text}");
+        }
+        assert!(
+            all[0]
+                .to_string()
+                .starts_with("samplesheet row 2, column vcf: ")
+        );
+        for c in [pair::Caveat::NoSites, pair::Caveat::Thin(412)] {
+            assert!(!c.message().contains(SENT));
+        }
+    }
 
     #[test]
     fn thousands_groups_digits() {
