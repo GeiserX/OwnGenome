@@ -222,3 +222,22 @@ fn without_the_reference_a_pair_with_an_indel_is_not_phased() {
         "an indel without the reference sequence: not phased from the reads"
     );
 }
+
+#[test]
+fn a_right_written_repeat_deletion_is_not_called_trans() {
+    // A VCF that is not left-aligned (a caller wrote it so, or step 13 did
+    // not normalise it): the last CA unit deleted, anchor A at 0-based 15,
+    // REF ACA. The base after REF (0-based 18) is T, so no right shift is
+    // possible, but the deletion moves left: its last deleted base A is
+    // the anchor. The reads delete the first unit (0-based 10..12) and
+    // show aligned bases at the VCF's place, which count as the reference,
+    // so a check for a right shift alone called this cis pair trans 8/9.
+    let deletion: Var = ("chr1".into(), 16, "ACA".into(), "A".into());
+    let (phase, note) = verdict_with(deletion.clone(), 10..12, 25, true, "left-shift");
+    assert_eq!(phase, "unknown", "{note}");
+    assert_eq!(note, "an indel in a repeat: not phased from the reads");
+    // The alleles alone show it: the reference is not needed.
+    let (phase, note) = verdict_with(deletion, 10..12, 25, false, "left-shift-no-ref");
+    assert_eq!(phase, "unknown", "{note}");
+    assert_eq!(note, "an indel in a repeat: not phased from the reads");
+}

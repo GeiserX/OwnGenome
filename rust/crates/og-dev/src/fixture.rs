@@ -197,9 +197,11 @@ pub mod comphet {
     //! of seeded random sequence), read pairs of 100 bp from 500 bp
     //! fragments, and three pairs of heterozygous variants:
     //!
-    //! - GENEC: SNV at 1000 and a 2-base deletion at 1003, both on copy 1
-    //!   (cis); single reads cover both. `--swap` moves the deletion to
-    //!   copy 2 (trans).
+    //! - GENEC: SNV at 1000 and a 2-base deletion at 1004 (GTA>G), both on
+    //!   copy 1 (cis); single reads cover both. The deletion cannot move
+    //!   along a repeat: its last deleted base (A) differs from the anchor
+    //!   (G) and its first (T) from the base after REF (G). `--swap` moves
+    //!   the deletion to copy 2 (trans).
     //! - GENET: SNVs at 5000 and 5400, one on each copy (trans); only a read
     //!   and its mate cover both.
     //! - GENEF: SNVs at 20000 and 70000, one on each copy, 50 kb apart: no
@@ -266,9 +268,9 @@ pub mod comphet {
             snv("GENEC", 1000, "stop_gained", 0),
             Variant {
                 gene: "GENEC",
-                pos: 1003,
-                alt_ref: s(1002, 1005),
-                alt: s(1002, 1003),
+                pos: 1004,
+                alt_ref: s(1003, 1006),
+                alt: s(1003, 1004),
                 consequence: "frameshift_variant",
                 copy: u8::from(swap),
             },
@@ -1031,6 +1033,23 @@ mod tests {
     }
 
     #[test]
+    fn the_deletion_cannot_move_along_a_repeat() {
+        // A deletion that can shift gives the same sequence at another
+        // place, and og comphet phase does not phase it from the reads.
+        let seq = comphet::reference();
+        let del = &comphet::variants(&seq, false)[1];
+        assert_eq!((del.alt_ref.as_str(), del.alt.as_str()), ("GTA", "G"));
+        let (r, a) = (del.alt_ref.as_bytes(), del.alt.as_bytes());
+        let gone = &r[a.len()..];
+        assert_ne!(gone.last(), a.last(), "it moves left");
+        assert_ne!(
+            Some(&seq[del.pos - 1 + r.len()]),
+            gone.first(),
+            "it moves right"
+        );
+    }
+
+    #[test]
     fn a_read_over_the_deletion_has_a_d_in_its_cigar() {
         let seq = comphet::reference();
         let vs = comphet::variants(&seq, false);
@@ -1039,7 +1058,7 @@ mod tests {
             .lines()
             .find(|l| l.starts_with("c0_920\t99"))
             .expect("read c0_920");
-        assert!(line.contains("\t83M2D17M\t"), "{line}");
+        assert!(line.contains("\t84M2D16M\t"), "{line}");
         let line = sam
             .lines()
             .find(|l| l.starts_with("c1_920\t99"))

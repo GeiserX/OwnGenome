@@ -17,7 +17,7 @@ The BAM and `fetch.pysam.tsv` were made with pysam; this README at commit 182811
 | Path | What it is |
 |---|---|
 | `parity/in/` | BAMs of made-up reads at RFC1 and at a made-up second motif locus, the fixture slice above renamed to `22` and to another contig, made-up reads at CYP2D6 for each MAPQ floor and flag, VCFs, catalogs and mosdepth region files with each defect the check refuses |
-| `reads/in/` | BAMs, tables and VCFs of made-up reads: clipped, spliced and scanned cDNA reads, and the comphet fixture plain and `--swap`; `comphet_fixture.fa` with its `.fai` is the fixture's contig, as `og dev fixture comphet` writes it (`reference.fa`), for `og comphet phase --reference`, which the Python did not have |
+| `reads/in/` | BAMs, tables and VCFs of made-up reads: clipped, spliced and scanned cDNA reads, and the comphet fixture plain and `--swap`; `comphet_fixture.fa` with its `.fai` is the fixture's contig, as `og dev fixture comphet` writes it (`reference.fa`), for `og comphet phase --reference`, which the Python did not have. These BAMs and VCFs put GENEC's deletion at 1003 (`TGT>T`), which can move along a repeat, so og answers `unknown` for that pair where the Python said cis or trans (`og/phase-fixture`, `og/phase-swap`, `og/phase-gz`) |
 | `*/cases.tsv` | one row per case: name, tool, arguments (`{d}` this folder, `{r}` the repository, `{o}` the output folder) |
 | `*/want/<case>/` | what the Python wrote: `exit`, `stdout` and `files/` |
 | `*/og/<case>/` | where og differs on purpose, what og must write instead (written by hand) |

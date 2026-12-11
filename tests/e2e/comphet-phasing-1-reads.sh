@@ -4,14 +4,15 @@
 #
 # The fixture is og dev fixture comphet (tests/fixtures/comphet): read pairs on a
 # made-up contig (chrP) and a VEP VCF with three pairs, all rare and HIGH:
-#   GENEC  SNV at 1000 and a deletion at 1003 on one copy   -> cis, 22 reads
+#   GENEC  SNV at 1000 and a deletion at 1004 on one copy   -> cis, 22 reads
+#          (GTA>G: it cannot move along a repeat)
 #   GENET  SNVs at 5000 and 5400, one on each copy; only a read and its mate
 #          cover both                                       -> trans, 20 read pairs
 #   GENEF  SNVs at 20000 and 70000, 50 kb apart             -> unknown
 # CHPS is the same fixture with GENEC's deletion on the other copy: the same
 # positions now read trans, so the cis check rests on the alleles in the reads.
 # Both run step 31 with the fixture's chrP as REF_FASTA, which tells og that
-# GENEC's deletion is not in a repeat; without it the pair would be unknown.
+# GENEC's deletion cannot move right along a repeat; without it the pair would be unknown.
 # The fixture sample (case 42) and MANEQ (case clinical-filter-mane-and-quality-1,
 # no BAM) are checked too: every pair gets a verdict, and without a BAM it is
 # unknown with the reason.
@@ -53,13 +54,13 @@ check_eq "step 31: the pairs table's header" "$(head -1 "$P" 2>/dev/null)" "$COL
 check_eq "step 31: three pairs" "$(tail -n +2 "$P" 2>/dev/null | wc -l | tr -d ' ')" 3
 check_eq "step 31: each pair names the sample in PGP_READ_PHASE_V2" \
   "$(awk -F'\t' 'NR > 1 {print $14}' "$P" 2>/dev/null | sort -u)" CHPH
-check_eq "step 31: GENEC (SNV and deletion 3 bp apart, one copy) is cis on 22 reads" "$(pair "$P" GENEC)" "cis 22 0"
+check_eq "step 31: GENEC (SNV and deletion 4 bp apart, one copy) is cis on 22 reads" "$(pair "$P" GENEC)" "cis 22 0"
 check_eq "step 31: GENET (400 bp apart, seen only across mates) is trans on 20 read pairs" "$(pair "$P" GENET)" "trans 0 20"
 check_eq "step 31: GENEF (50 kb apart) is unknown" "$(pair "$P" GENEF)" "unknown 0 0"
 check "step 31: the log counts them" has 'phase from the reads: 1 trans, 1 cis, 1 unknown$' "$LOG"
 check "step 31: the per-variant table has PHASE after GT" has $'\tGT\tPHASE\tMAX_AF\t' "$(head -1 "$CH" 2>/dev/null)"
 check_eq "step 31: each variant's PHASE" \
-  "$(for p in 1000 1003 5000 5400 20000 70000; do printf '%s ' "$(cell "$CH" "$p" PHASE)"; done)" \
+  "$(for p in 1000 1004 5000 5400 20000 70000; do printf '%s ' "$(cell "$CH" "$p" PHASE)"; done)" \
   "cis cis trans trans unknown unknown "
 
 # --- control: the deletion on the other copy -----------------------------------

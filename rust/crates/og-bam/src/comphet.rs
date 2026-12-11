@@ -270,25 +270,39 @@ impl Reads {
     }
 
     /// Why a pair with this variant is not phased from the reads: `None`
-    /// for a SNV or MNV, and for an indel that cannot move. An indel can
-    /// sit at more than one place in a repeat when its inserted or deleted
-    /// bases start with the reference base after REF: the same sequence
-    /// results with the indel moved right. The VCF holds it left-aligned
-    /// (step 13 and VEP_NORM run `bcftools norm -f`), at the left end of
-    /// the repeat, but an aligner may put it anywhere in it, and a read that
-    /// carries it there shows aligned bases at the VCF's place, which count
-    /// as the reference. That base comes from the reference FASTA, never
-    /// from the reads: a read can show another base there (a SNV, a read
-    /// error) and hide the repeat. Without the reference base, the indel is
-    /// not phased either.
+    /// for a SNV or MNV, and for an indel that cannot move. An indel in a
+    /// repeat can sit at more than one place, and an aligner may put it
+    /// anywhere in the repeat. A read that carries it away from the VCF's
+    /// place shows aligned bases there, which count as the reference, so a
+    /// cis pair reads as trans. The indel can move left when its last
+    /// inserted or deleted base equals the last base before the gap (the
+    /// last shared base of REF and ALT), and right when its first one
+    /// equals the reference base after REF (Tan et al. 2015,
+    /// doi:10.1093/bioinformatics/btv112). The VCF is not always
+    /// left-aligned: a caller may write the indel further right, and an
+    /// older step 13 did not normalise it, so both ways are checked. The
+    /// left test needs only the alleles. The base after REF comes from the
+    /// reference FASTA, never from the reads: a read can show another base
+    /// there (a SNV, a read error) and hide the repeat. Without that base,
+    /// the indel is not phased either.
     fn refusal(&mut self, var: &Var) -> Result<Option<&'static str>, String> {
         let (chrom, pos, reference, alt) = var;
         let (r, a) = (reference.chars().count(), alt.chars().count());
         if r == a {
             return Ok(None);
         }
-        let long = if r > a { reference } else { alt };
-        let Some(first) = long.chars().nth(r.min(a)) else {
+        let n = r.min(a);
+        let (long, short) = if r > a {
+            (reference, alt)
+        } else {
+            (alt, reference)
+        };
+        let up = |s: &str| s.to_ascii_uppercase().chars().collect::<Vec<char>>();
+        let (long_up, short_up) = (up(long), up(short));
+        if n > 0 && long_up[..n] == short_up[..] && long_up.last() == Some(&long_up[n - 1]) {
+            return Ok(Some(IN_REPEAT));
+        }
+        let Some(first) = long.chars().nth(n) else {
             return Ok(Some(NO_REFERENCE));
         };
         let Ok(fasta) = self.reference.as_mut() else {

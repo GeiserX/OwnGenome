@@ -797,3 +797,9 @@ dev-fixture-comphet	plain	out/reference.fa	og dev fixture comphet now also write
 dev-fixture-comphet	plain	out/reference.fa.fai	the index of that FASTA
 dev-fixture-comphet	swap	out/reference.fa	og dev fixture comphet now also writes the contig as a FASTA, which og comphet phase --reference reads to tell whether an indel sits in a repeat
 dev-fixture-comphet	swap	out/reference.fa.fai	the index of that FASTA
+dev-fixture-comphet	plain	out/comphet.vcf	GENEC's deletion moved from 1003 TGT>T, which can move along a repeat, to 1004 GTA>G, which cannot, so the fixture's cis and trans answers rest on a gap with one place
+dev-fixture-comphet	plain	out/reads.sam	GENEC's deletion moved from 1003 TGT>T, which can move along a repeat, to 1004 GTA>G, which cannot, so the fixture's cis and trans answers rest on a gap with one place
+dev-fixture-comphet	plain	out/vep.vcf	GENEC's deletion moved from 1003 TGT>T, which can move along a repeat, to 1004 GTA>G, which cannot, so the fixture's cis and trans answers rest on a gap with one place
+dev-fixture-comphet	swap	out/comphet.vcf	GENEC's deletion moved from 1003 TGT>T, which can move along a repeat, to 1004 GTA>G, which cannot, so the fixture's cis and trans answers rest on a gap with one place
+dev-fixture-comphet	swap	out/reads.sam	GENEC's deletion moved from 1003 TGT>T, which can move along a repeat, to 1004 GTA>G, which cannot, so the fixture's cis and trans answers rest on a gap with one place
+dev-fixture-comphet	swap	out/vep.vcf	GENEC's deletion moved from 1003 TGT>T, which can move along a repeat, to 1004 GTA>G, which cannot, so the fixture's cis and trans answers rest on a gap with one place
