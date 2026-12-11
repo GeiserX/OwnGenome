@@ -1,0 +1,1 @@
+- The step 29 guide no longer says steps 6 and 13 check or annotate the somatic calls: both read the germline VCF only. It now says to read ClinVar's oncogenicity and somatic clinical impact classes for a somatic call, and points to step 49 for the CHIP classes.
