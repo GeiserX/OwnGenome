@@ -73,6 +73,8 @@ The thresholds step 9b grades with on the STRchive v2.28.0 catalog, in repeat un
 | SCA1 | ATXN1 | CAG | ≤35 | 36-38 | ≥39 |
 | SCA2 | ATXN2 | CAG | ≤28 | 29-34 | ≥35 |
 
+At JPH3 (Huntington disease-like 2), the STRchive catalog has Stranger read 29 to 39 CTG as `pre_mutation`. GeneReviews calls these alleles of uncertain significance: they may be premutations or have reduced penetrance ([HDL2 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1529/)). `og summary collect` marks a sized JPH3 count of 29 to 39 with that range and an uncertain-significance note; 40 or more gets a note to confirm the expansion clinically.
+
 Stranger's pre-mutation band is everything between the two thresholds; it is wider than a clinical intermediate range at some loci. At FMR1 it covers both the gray zone and the premutation below. At HTT, Stranger's full mutation starts at 36, but 36 to 39 is the reduced-penetrance range of GeneReviews: such a count can cause Huntington disease, but not in everyone who carries it. `og summary collect` marks a sized HTT count of 36 to 39 as reduced penetrance in `summary.json`, from `assets/str_penetrance_ranges.tsv`. Both step 24 and the Nextflow report read the same table ([how to read it](results/structural-and-repeats.md#how-to-read-expansionhunter-output)). `setup.sh` also writes `reference/strchive-<version>/str_ranges.tsv`, one row per locus with these two thresholds and STRchive's own intermediate range.
 
 ## FMR1 Clinical Zones
