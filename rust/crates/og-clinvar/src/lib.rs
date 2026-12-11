@@ -97,17 +97,21 @@ pub fn half_call(gt: &[u8]) -> bool {
 /// The note on a hit from step 06's combined-allele tags: a combined
 /// record, a part of one, or one that may be one allele with another hit;
 /// `.` when none. On an unphased het (`0/1`) the first two say the parts
-/// may sit on different haplotypes.
+/// may sit on different haplotypes, and the third says the two hits may
+/// instead sit on the two copies of the gene.
 pub fn combined_note(joined: &[u8], part_of: &[u8], one: &[u8], gt: &[u8]) -> Vec<u8> {
-    let phase: &[u8] = match gt.iter().position(|&c| c == b'/') {
-        Some(i)
-            if text::is_digits(&gt[..i])
+    let unphased_het = match gt.iter().position(|&c| c == b'/') {
+        Some(i) => {
+            text::is_digits(&gt[..i])
                 && text::is_digits(&gt[i + 1..])
-                && text::cmp_digits(&gt[..i], &gt[i + 1..]).is_ne() =>
-        {
-            b"; unphased, so the parts may sit on different haplotypes"
+                && text::cmp_digits(&gt[..i], &gt[i + 1..]).is_ne()
         }
-        _ => b"",
+        None => false,
+    };
+    let phase: &[u8] = if unphased_het {
+        b"; unphased, so the parts may sit on different haplotypes"
+    } else {
+        b""
     };
     if !joined.is_empty() {
         [b"combined allele of ", &variants(joined, b" + ")[..], phase].concat()
@@ -116,6 +120,14 @@ pub fn combined_note(joined: &[u8], part_of: &[u8], one: &[u8], gt: &[u8]) -> Ve
             b"part of a combined allele: ",
             &variants(part_of, b", ")[..],
             phase,
+        ]
+        .concat()
+    } else if !one.is_empty() && unphased_het {
+        [
+            b"unphased: may be one allele with ",
+            &variants(one, b", ")[..],
+            b" (check ClinVar for a combined record), or on the other copy of the gene \
+              (both copies hit); phasing from reads or parents settles it",
         ]
         .concat()
     } else if !one.is_empty() {
@@ -272,8 +284,19 @@ mod tests {
             combined_note(b"", j, b"", b"01/1"),
             b"part of a combined allele: chr1:10 C>T, chr1:15 G>A"
         );
+        let one = b"chr1:15:G:A";
         assert_eq!(
-            combined_note(b"", b"", b"x", b"0/1"),
+            combined_note(b"", b"", one, b"0/1"),
+            b"unphased: may be one allele with chr1:15 G>A (check ClinVar for a combined record), \
+              or on the other copy of the gene (both copies hit); phasing from reads or parents \
+              settles it"
+        );
+        assert_eq!(
+            combined_note(b"", b"", one, b"0|1"),
+            b"possibly one allele with chr1:15 G>A: check ClinVar for a combined record"
+        );
+        assert_eq!(
+            combined_note(b"", b"", b"x", b"1/1"),
             b"possibly one allele with x: >: check ClinVar for a combined record"
         );
         assert_eq!(combined_note(b"", b"", b"", b"0/1"), b".");
