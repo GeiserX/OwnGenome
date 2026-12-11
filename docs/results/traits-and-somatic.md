@@ -67,4 +67,4 @@ Read a call as possible clonal haematopoiesis. The call note labels it as non-di
 
 ## Viral DNA (Step 47)
 
-A row marked **below threshold** has counted reads below the reporting minimum. The reports and live results show the reason when the row supplies it. A negative HHV-6 result in this context is limited to the reads examined. See [Viral DNA](../47-viral.md) for what a negative result covers.
+A row marked **below threshold** has counted reads below the reporting minimum. The reports and live results show the reason when the row supplies it. A negative HHV-6 result in this context is limited to the reads examined. See [Viral DNA](../47-viral.md) for what a negative result covers. From saliva or a cheek swab, herpesvirus DNA can come from virus shed in the mouth, common in healthy adults; figures from blood studies do not apply to such a sample.
