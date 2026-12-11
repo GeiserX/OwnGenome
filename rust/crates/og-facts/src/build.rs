@@ -1232,21 +1232,23 @@ const PHENOTYPE_PLACEHOLDERS: &[&str] = &[
 ];
 
 /// The call_state of a star-allele call: `ref` when every allele is the
-/// gene's reference allele as PharmCAT names it (`*1`, `Reference`, `B
-/// (reference)`, `rsN reference (X)`, CYP2C19 `*38`, NAT2 `*4`, and CFTR's
-/// `No CPIC variants found`: PharmCAT read its sites and found none of the
-/// variants CPIC names), `no_call`
-/// when an allele is unknown, else `alt`.
+/// gene's reference allele as PharmCAT 3.4.0 names it (`*1`, `Reference`, `B
+/// (reference)`, `rsN reference (X)`, CYP2C19 `*38` (its `*1` carries
+/// c.991A>G), and CFTR's `ivacaftor non-responsive CFTR sequence`, or `No
+/// CPIC variants found` from older PharmCAT), `no_call` when an allele is
+/// unknown, else `alt`. NAT2's reference is `*1`; its `*4` carries rs1208 A.
 pub fn pgx_call_state(gene: &str, diplotype: &str) -> &'static str {
     let alleles: Vec<&str> = diplotype.split('/').map(str::trim).collect();
     let unknown = |a: &str| {
         a.is_empty() || a == "?" || matches!(a.to_lowercase().as_str(), "unknown" | "indeterminate")
     };
     let reference = |a: &str| {
+        if gene == "CYP2C19" {
+            return a == "*38";
+        }
         a.to_lowercase().contains("reference")
             || matches!(a, "*1" | "*1A" | "*1.001")
-            || (gene == "CYP2C19" && a == "*38")
-            || (gene == "NAT2" && a == "*4")
+            || (gene == "CFTR" && a.eq_ignore_ascii_case("ivacaftor non-responsive CFTR sequence"))
             || a.eq_ignore_ascii_case("No CPIC variants found")
     };
     if alleles.iter().any(|a| unknown(a)) {
