@@ -130,6 +130,27 @@ fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
             return Ok(true);
         }
         Change::Report { fields, exports } => {
+            // A report without HTML (the text report's collect) over a
+            // published one: when it says what the published summary says,
+            // that set stays as it is, HTML and all, and only the text
+            // report is new. Otherwise the HTML goes with the summary it
+            // was rendered from, so no HTML is published beside a summary
+            // it was not rendered from.
+            if !fields.contains_key("html")
+                && saved.value("html").is_some()
+                && ["summary", "search"]
+                    .iter()
+                    .all(|k| same_data(saved.value(k), fields.get(*k)))
+            {
+                let text: Vec<_> = exports
+                    .into_iter()
+                    .filter(|(name, _)| name.ends_with("_report.txt"))
+                    .collect();
+                for (name, text) in text {
+                    og_io::write_atomic(dir.join(name), text.as_bytes())?;
+                }
+                return Ok(true);
+            }
             for key in ["summary", "search", "charts", "html"] {
                 saved.0.shift_remove(key);
             }
@@ -143,6 +164,20 @@ fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
     }
     staged.commit()?;
     Ok(true)
+}
+
+/// Two published values say the same, apart from the time they were
+/// collected.
+fn same_data(a: Option<&Value>, b: Option<&Value>) -> bool {
+    let strip = |v: Option<&Value>| match v {
+        Some(Value::Object(o)) => {
+            let mut o = o.clone();
+            o.shift_remove("generated_utc");
+            Some(Value::Object(o))
+        }
+        v => v.cloned(),
+    };
+    strip(a) == strip(b)
 }
 
 pub fn progress(dir: &Path, id: &str, text: String) -> io::Result<bool> {

@@ -4,8 +4,8 @@
 #
 # og report render reads every step's output once into ${SAMPLE}/summary.json
 # (og summary collect) and renders the HTML report from it. generate-report.sh
-# renders the text report from the same summary when nothing has changed
-# since, so the two reports show the same values. A result from an earlier
+# collects again for the text report; the two show the same values when
+# nothing changed between them. A result from an earlier
 # run whose step was skipped or failed in the latest run-all.sh run is marked
 # stale with its date. A section og cannot write says so in its place, and
 # the rest of the report is still written. No internet connection is needed

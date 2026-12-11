@@ -916,7 +916,10 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   [ "$sc" != 24-html-report.sh ] || family_steps
   [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
-  r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
+  r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; t0=$SECONDS
+  bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
+  # Each report collects the summary afresh: its wall time, to watch what a collect costs.
+  case $sc in 24-html-report.sh | generate-report.sh) echo "[${sc%.sh}] collect and render: $((SECONDS - t0)) s" ;; esac
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$r" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
 done

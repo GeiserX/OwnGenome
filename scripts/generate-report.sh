@@ -2,14 +2,14 @@
 # generate-report.sh — Create a plain-text summary report of all pipeline results
 # Usage: ./scripts/generate-report.sh <sample_name>
 #
-# Renders the text report (og report render) from ${SAMPLE}/summary.json,
-# the summary og summary collect reads from every step's output. When step 24
-# wrote that summary and nothing it reads has changed since (in a run-all.sh
-# run, step 24 ran just before), the text report is rendered from it as it is:
-# one collect per run, and both reports carry the same values and time.
-# Otherwise it collects the summary again first. A result from an earlier run
-# whose step was skipped or failed in the latest run-all.sh run is marked
-# stale with its date. Run after completing all (or some) pipeline steps.
+# Renders the text report (og report render) from a summary it collects
+# afresh from every step's output (og summary collect), every time. In a
+# run-all.sh run the summary step 24 published stays published with its HTML
+# when this collect says the same; when it says something else, the new
+# summary is published and step 24's HTML is withdrawn, as it was rendered
+# from the old one. A result from an earlier run whose step was skipped or
+# failed in the latest run-all.sh run is marked stale with its date. Run
+# after completing all (or some) pipeline steps.
 #
 # Then it writes what changed since the previous run of the sample
 # (og run delta, docs/delta-report.md): ${SAMPLE}_delta.txt, .html and

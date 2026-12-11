@@ -8,7 +8,11 @@
 #   3. .owngenome-secondary-findings turned from false to true: the next
 #      report shows the secondary finding (a MYBPC3 hit) it held back;
 #   4. a second PharmCAT report touched to be the newest: the next report
-#      reads it, as a fresh step 24 would.
+#      reads it, as a fresh step 24 would;
+#   5. in a run (a run snapshot, as run-all.sh starts one), the text report
+#      right after step 24 keeps step 24's HTML and summary published, and
+#      one after a new hit publishes its summary and withdraws the HTML,
+#      which no longer matches it.
 # With the content key this replaced, 3 and 4 reused the summary: the key
 # left out the setting, and the collect chooses a PharmCAT report by time.
 # The report renderer (og report render) runs with the host's bin/og, on the
@@ -128,4 +132,18 @@ run_expect 0 pharmcat "${SCRIPTS}/generate-report.sh" sample1
 grep -q '"source": "vcf/sample1.report.json"' "${S}/summary.json" \
   || fail "the report after vcf/sample1.report.json became the newest PharmCAT report did not read it: $(grep -m5 '"source"' "${S}/summary.json")"
 
-echo "generate-report.sh collects the summary again on every report: after assets/caveats.tsv changed, with a listed source gone, with secondary findings turned on, and with another PharmCAT report the newest."
+# 5. the published set after step 24, then after a new hit
+SNAP="${S}/logs/run_snapshot.json"
+# has_html: the run snapshot publishes an HTML report.
+has_html() { grep -Eq '(^|[^\\])"html": ?"' "$SNAP"; }
+"${REPO_ROOT}/bin/og" report publish start "$S" fake-docker-run || fail "could not start a run snapshot"
+fresh published
+has_html || fail "step 24 did not publish its HTML report"
+run_expect 0 published "${SCRIPTS}/generate-report.sh" sample1
+has_html || fail "the text report right after step 24 withdrew the HTML report of the same data"
+printf 'chr3\t3000\t.\tG\tA\t.\tPASS\tCLNSIG=Pathogenic;CLNREVSTAT=%s;GENEINFO=GENEC:3\tGT\t0/1\n' "$REV" >> "$HITS"
+run_expect 0 published-new-hit "${SCRIPTS}/generate-report.sh" sample1
+if has_html; then fail "an HTML report rendered before the new hit stayed published beside the summary that has it"; fi
+grep -q 'GENEC' "$SNAP" || fail "the run snapshot does not publish the summary with the new hit"
+
+echo "generate-report.sh collects the summary again on every report: after assets/caveats.tsv changed, with a listed source gone, with secondary findings turned on, and with another PharmCAT report the newest; a run's published HTML stays only beside the summary it was rendered from."
