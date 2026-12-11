@@ -4,7 +4,8 @@
 # new `og setup install --FLAG` with no row, a stale row, a bad class, a
 # mirrored URL row with no mirror source, and an installer flag marked
 # mirrored whose sha256 pin moved with no fetch/sha256-PIN row in
-# mirrors.tsv. Each red case starts from a small fixture that passes (the
+# mirrors.tsv, or whose pin is mirrored at another path (og setup reads
+# fetch/sha256-PIN only). Each red case starts from a small fixture that passes (the
 # control), so the one change it makes is what turns it red.
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -75,6 +76,9 @@ red no-source "a mirrored URL row with no source in mirrors.tsv" 'no source in .
 
 fixture; printf 'X_VERSION=1.2\nFOO_SHA256=%s\n' "$NEWPIN" > "${T}/f/versions.env"
 red moved-pin "an installer flag marked mirrored whose pin moved with no fetch/ row" "foo_data (sha256 FOO_SHA256=${NEWPIN}) has no fetch/sha256-${NEWPIN} row"
+
+fixture; sed -i.bak "s|^fetch/sha256-${PIN}|case/foo.tgz|" "${T}/f/mirrors.tsv"
+red case-path "an installer pin whose mirror row has the right sha256 at a case/ path, not fetch/sha256-PIN" "foo_data (sha256 FOO_SHA256=${PIN}) has no fetch/sha256-${PIN} row"
 
 fixture; printf 'https://new.test/\tunmirrored\ta fixed file, not mirrored yet\n' >> "${T}/f/list.tsv"; echo 'curl https://new.test/x' >> "${T}/f/case.sh"
 chk unmirrored
