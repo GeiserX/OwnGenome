@@ -2390,3 +2390,27 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+/// Step 41's ABO phase limitation of an unplaced exon 7 copy stays on the
+/// ABO row of the summary every report reads.
+#[test]
+fn the_bloodtype_section_keeps_the_abo_phase_limitation() {
+    for (open, phenotype, note) in [
+        (true, "not determined", "which gives group B or A"),
+        (
+            false,
+            "O",
+            "c.803G>C not placed by phase relative to c.261delG",
+        ),
+    ] {
+        let d = Sample::new("abo-exon7-phase", "S");
+        put_abo_unplaced_exon7(&d, open);
+        let summary = d.collect();
+        let abo = row(data(&summary, "bloodtype"), "systems", "system", "ABO");
+        expect(abo, "phenotype", &format!("\"{phenotype}\""));
+        let Value::Str(text) = at(abo, "note") else {
+            panic!("no ABO note: {abo:?}")
+        };
+        assert!(text.contains(note), "{text}");
+    }
+}

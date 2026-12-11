@@ -952,6 +952,44 @@ fn exon_7_variants_on_the_c261delg_chromosome_make_no_b_and_no_o02() {
 }
 
 #[test]
+fn exon_7_variants_phased_to_each_other_but_not_to_c261_keep_their_phase() {
+    // c.802G>A and c.803G>C share a phase set that c.261 is not in. In
+    // trans, one is on each chromosome: never both on the c.261delG one,
+    // so no A is possible, only B or O. In cis, both sit on one chromosome,
+    // and only the c.261delG one adds up to two alleles.
+    let d = dir("abo-exon7-own-phase");
+    let abo = |o2: &str, b: &str| {
+        run(
+            &d,
+            &[
+                recf("ABO_261", "GT:PS", "0|1:7"),
+                recf("ABO_802", "GT:PS", o2),
+                recf("ABO_803", "GT:PS", b),
+                recf("ABO_796", "GT:PS", b),
+                rec("ABO_1061", "0/0"),
+            ],
+            None,
+        )["ABO"]
+            .clone()
+    };
+    let trans = abo("0|1:9", "1|0:9");
+    assert_eq!(
+        trans[..3],
+        ["not determined", ".", "not determined"],
+        "{}",
+        trans[3]
+    );
+    assert!(
+        trans[3].ends_with("which gives group B or O"),
+        "{}",
+        trans[3]
+    );
+    let cis = abo("0|1:9", "0|1:9");
+    assert_eq!(cis[0], "A1", "{}", cis[3]);
+    assert!(cis[3].contains("only one placement adds up"), "{}", cis[3]);
+}
+
+#[test]
 fn a_homozygous_exon_7_variant_has_one_copy_on_each_abo_chromosome() {
     // With one c.261 insertion, a homozygous exon 7 variant has one copy on
     // the functional chromosome and one on the c.261delG chromosome, in

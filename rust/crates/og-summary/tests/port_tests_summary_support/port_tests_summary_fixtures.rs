@@ -959,3 +959,20 @@ pub fn put_blood_groups(d: &Sample) {
         Kell\tK-k+ Kp(a-b+) Js(a-b+)\tk/k Kpb/Kpb Jsb/Jsb\tmedium\tx\n",
     );
 }
+
+/// Step 41's ABO rows when a lone exon 7 copy shares no phase with c.261:
+/// the group left open (`open`), or implied by the one placement that adds
+/// up to two alleles (og-bloodtype's report tests write both).
+pub fn put_abo_unplaced_exon7(d: &Sample, open: bool) {
+    let abo = if open {
+        "ABO\tnot determined\t.\tnot determined\tABO group not determined: without shared phase with c.261, c.803G>C could be on the functional chromosome or on the c.261delG chromosome (a deletional O allele such as ABO*O.01.41 with c.796C>A and c.803G>C, or ABO*O.01.57 with c.802G>A), which gives group B or A"
+    } else {
+        "ABO\tO\tO.01/O.02\tmedium\tc.803G>C not placed by phase relative to c.261delG; only one placement adds up to two ABO alleles; ABO alleles outside these five variants (weak A and B subgroups, cis-AB, O alleles other than O.01 and O.02) are not assessed"
+    };
+    d.put(
+        BLOODTYPE,
+        format!(
+            "system\tphenotype\tgenotype\tconfidence\tnote\n{abo}\nRhD\tD+\tRHD present\thigh\t\n"
+        ),
+    );
+}

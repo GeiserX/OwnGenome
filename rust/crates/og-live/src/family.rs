@@ -1206,7 +1206,8 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
             let v = at(&bt, k)?;
             Ok(if truthy(v) { v.clone() } else { look(name) })
         };
-        out.push(("Blood groups".into(), s("ABO"), named("abo", "ABO")?, old));
+        let abo = abo_with_phase(named("abo", "ABO")?, &systems)?;
+        out.push(("Blood groups".into(), s("ABO"), abo, old));
         out.push(("Blood groups".into(), s("RhD"), named("rhd", "RhD")?, old));
         // every other system step 41 typed, in its order (Kell, Duffy, Kidd, MNS...)
         for x in &systems {
@@ -1221,6 +1222,34 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         }
     }
     Ok(out)
+}
+
+/// The ABO phenotype with the phase limitation step 41's note names, which
+/// the phenotype alone loses: a group exon 7 phase leaves open, or one only
+/// a single placement of an unphased exon 7 copy adds up to.
+fn abo_with_phase(phenotype: Value, systems: &[Value]) -> Got<Value> {
+    let mut note = None;
+    for x in systems {
+        if matches!(at(x, "system")?, Value::Str(v) if v == "ABO") {
+            note = match at(x, "note")? {
+                Value::Str(n) => Some(n.clone()),
+                _ => None,
+            };
+        }
+    }
+    let (Some(note), Value::Str(shown)) = (note, &phenotype) else {
+        return Ok(phenotype);
+    };
+    Ok(if note.starts_with(og_bloodtype::rules::ABO_PHASE_OPEN) {
+        let groups = note
+            .rsplit_once("which gives group ")
+            .map_or("", |(_, g)| g);
+        s(&format!("{shown} (group {groups}: exon 7 phase not read)"))
+    } else if note.contains(og_bloodtype::rules::ABO_PHASE_IMPLIED) {
+        s(&format!("{shown} (implied: exon 7 phase not read)"))
+    } else {
+        phenotype
+    })
 }
 
 /// Whether two labels are the same key, as Python compares them: numbers

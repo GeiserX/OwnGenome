@@ -1769,3 +1769,29 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+/// A lone ABO exon 7 copy without shared phase with c.261: both reports
+/// keep step 41's phase limitation beside the ABO row, whether the group is
+/// left open or implied by the one placement that adds up.
+#[test]
+fn both_reports_show_the_abo_phase_limitation_of_an_unplaced_exon_7_copy() {
+    for (open, name, note) in [
+        (
+            true,
+            "report-abo-open",
+            "could be on the functional chromosome or on the c.261delG chromosome",
+        ),
+        (
+            false,
+            "report-abo-implied",
+            "not placed by phase relative to c.261delG; only one placement adds up to two ABO alleles",
+        ),
+    ] {
+        let d = Sample::new(name, "S");
+        put_abo_unplaced_exon7(&d, open);
+        with_reports(&d, |txt, html| {
+            has(txt, &[note]);
+            has(card(html, "Blood Groups (predicted)"), &[note]);
+        });
+    }
+}

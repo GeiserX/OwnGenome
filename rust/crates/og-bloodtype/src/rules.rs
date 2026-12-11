@@ -867,8 +867,22 @@ fn system_abo(sites: &Genotyped) -> Row {
     // one every placement that adds up to two alleles gives, else unresolved.
     let unplaced: Vec<usize> = (0..2).filter(|&i| exon7[i].1 == Placed::Assumed).collect();
     let mut groups: Vec<(&str, [i64; 2])> = Vec::new();
+    // Two such copies phased to each other, though not to c.261, sit on
+    // one chromosome or on different ones: a placement keeps that.
+    let keeps_phase = |mask: u8| {
+        unplaced.iter().enumerate().all(|(k, &i)| {
+            unplaced.iter().enumerate().skip(k + 1).all(|(m, &j)| {
+                match (&need[i + 1].phase, &need[j + 1].phase) {
+                    (Some(p), Some(q)) if p.block == q.block => {
+                        ((mask >> k) & 1 == (mask >> m) & 1) == (p.alt_on == q.alt_on)
+                    }
+                    _ => true,
+                }
+            })
+        })
+    };
     // All copies on the functional chromosome first, so its group leads.
-    for mask in (0..1u8 << unplaced.len()).rev() {
+    for mask in (0..1u8 << unplaced.len()).rev().filter(|&m| keeps_phase(m)) {
         let mut n = [exon7[0].0, exon7[1].0];
         for (k, &i) in unplaced.iter().enumerate() {
             n[i] = i64::from((mask >> k) & 1 == 1);
@@ -886,7 +900,7 @@ fn system_abo(sites: &Genotyped) -> Row {
             "ABO",
             &[],
             &format!(
-                "ABO group not determined: without shared phase with c.261, {} could be on the functional chromosome or on the c.261delG chromosome (a deletional O allele such as ABO*O.01.41 with c.796C>A and c.803G>C, or ABO*O.01.57 with c.802G>A), which gives group {}",
+                "{ABO_PHASE_OPEN}, {} could be on the functional chromosome or on the c.261delG chromosome (a deletional O allele such as ABO*O.01.41 with c.796C>A and c.803G>C, or ABO*O.01.57 with c.802G>A), which gives group {}",
                 unplaced_hgvs.join(" and "),
                 names.join(" or ")
             ),
@@ -898,7 +912,7 @@ fn system_abo(sites: &Genotyped) -> Row {
     };
     if !unplaced.is_empty() && !groups.is_empty() {
         extra.push(format!(
-            "{} not placed by phase relative to c.261delG; only one placement adds up to two ABO alleles",
+            "{} {ABO_PHASE_IMPLIED}; only one placement adds up to two ABO alleles",
             unplaced_hgvs.join(" and ")
         ));
     }
@@ -1015,6 +1029,14 @@ fn system_abo(sites: &Genotyped) -> Row {
         notes_of(&used, extra),
     )
 }
+
+/// The start of the ABO note when an exon 7 copy that phase does not place
+/// relative to c.261 leaves the group open; it ends with the groups.
+pub const ABO_PHASE_OPEN: &str = "ABO group not determined: without shared phase with c.261";
+
+/// The ABO note's words when such a copy is placed only because one
+/// placement adds up to two ABO alleles.
+pub const ABO_PHASE_IMPLIED: &str = "not placed by phase relative to c.261delG";
 
 /// Where the copies of an exon 7 variant sit relative to c.261delG.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
