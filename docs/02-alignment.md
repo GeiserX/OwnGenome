@@ -49,7 +49,7 @@ minimap2 -x sr -d "$MMI" "$REF"
 # writes next to each other, then sort orders by position for markdup.
 # markdup --write-index builds the index while it writes the BAM; the
 # ##idx##<name>.bai suffix makes it a .bai (without it samtools writes a .csi).
-minimap2 -a -x sr -t 16 \
+minimap2 -a -x sr -Y -t 16 \
   -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:ILLUMINA\tLB:${SAMPLE}" \
   "$MMI" \
   ${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
@@ -100,5 +100,6 @@ For an input you know is odd, `READ_COUNT_CHECK=warn` keeps the BAM with a warni
 
 ## Notes
 - Use `-x sr` for Illumina short reads (short-read preset), for the index and for mapping
+- `-Y` (minimap2 and bwa-mem2 alike, and step 02b's long-read minimap2): a supplementary record (flag 0x800, the other part of a split read) keeps its clipped bases as a soft clip (`S` in the CIGAR) with its full sequence and qualities, instead of a hard clip (`H`). Each record then holds the whole read, as the CCDG/TOPMed alignment standard asks; the BAM is somewhat larger. The primary record always keeps the whole read either way.
 - Alternative: `bwa-mem2` is equally valid but minimap2 is faster (see `scripts/02a-alignment-bwamem2.sh`). It writes `aligned_bwamem2/` with the same fixmate, sort and markdup steps, piped, with no SAM file on disk. Its one-time index build needs about 90 GB of RAM for GRCh38 (28 GB per Gbp of reference, see [reference setup](00-reference-setup.md)); the script stops with that message when the build is killed for lack of memory.
 - The BAM index (`.bai`) must always accompany the BAM file

@@ -1,0 +1,1 @@
+- Steps 02 and 02a and the Nextflow task `ALIGN_MINIMAP2` now align short reads with `-Y`, as step 02b already did for long reads: a supplementary record of a split read keeps its clipped bases and qualities as a soft clip instead of a hard clip, so every record holds the whole read. BAMs get somewhat larger; the primary records are unchanged.

@@ -91,6 +91,8 @@ docker_log_has 'minimap2 -x sr -t 2 -d /genome/reference/GRCh38_no_alt_analysis_
   "step 02 did not build the index with -x sr under a temporary name next to the reference"
 docker_log_has 'minimap2 -t 2 -a -x sr .*/genome/reference/GRCh38_no_alt_analysis_set\.sr\.mmi ' \
   "step 02 did not map with -t 2 against the .sr.mmi index"
+docker_log_has 'minimap2 -t 2 -a -x sr -Y ' \
+  "step 02 does not pass -Y: supplementary records would be hard-clipped"
 docker_log_has 'samtools.*--cpus 2 .*fixmate.*-m.*sort.*markdup.* _ 2 /genome/sample1/aligned/sample1\.sort_tmp /genome/sample1/aligned/sample1_sorted\.tmp\.bam' \
   "step 02 did not run fixmate -m, sort and markdup on 2 threads into a temporary BAM"
 # The pipe is one `bash -c` argument, logged shell-quoted (`|` as `\|`), so
@@ -150,6 +152,7 @@ if awk '/bwa-mem2 index/ && /--memory/ { bad = 1 } END { exit !bad }' "$FAKE_DOC
   fail "step 02a still caps the memory of the index build"
 fi
 docker_log_has 'bwa-mem2 mem -t 2 ' "step 02a did not align with -t 2"
+docker_log_has 'bwa-mem2 mem -t 2 -Y ' "step 02a does not pass -Y: supplementary records would be hard-clipped"
 docker_log_has 'samtools.*--cpus 2 .*fixmate.*markdup.* _ 2 /genome/sample1/aligned_bwamem2/sample1\.sort_tmp /genome/sample1/aligned_bwamem2/sample1_sorted\.tmp\.bam' \
   "step 02a did not pipe into fixmate, sort and markdup on 2 threads"
 docker_log_has 'fixmate[^|]*-@[^|]*threads[^|]*-u[^|]*-m' \
