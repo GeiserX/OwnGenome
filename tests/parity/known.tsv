@@ -561,6 +561,9 @@ bloodtype	vcf-quirks	stdout	The displayed blood group states retain unknown or u
 cn-engine	full	evidence.rhd.tsv	Read depth over the marker does not supply a genotype.
 cn-engine	full	bloodtype.rhd.tsv	Missing pseudogene genotypes leave RhD undetermined while preserving the observed 1.92-copy depth estimate.
 
+# Nested CN rows: the bed lists the outside of a row that holds smaller ones.
+cn	bed-interval	stdout	og cn bed --kind interval lists the parts of a row outside each smaller row it holds, so og cn intervals measures them (nested CN rows)
+
 # Clinical MEI catalog windows report nearby calls without assigning a disease allele.
 mei-report	annotsv	s.tsv	MEI catalog window evidence and allele confirmation wording
 mei-report	annotsv-empty	s.tsv	MEI catalog window evidence and allele confirmation wording

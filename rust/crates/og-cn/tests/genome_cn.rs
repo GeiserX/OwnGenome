@@ -1477,10 +1477,14 @@ fn og_cn_intervals_writes_one_line_per_interval_row() {
     let cp = catalog_path();
     let (rc, bed, err) = og_cn(&["bed", "--catalog", &cp, "--kind", "interval"]);
     assert_eq!(rc, 0, "{err}");
+    // The rows' segments, then the parts of a row's targets outside each
+    // smaller row it holds (og_cn::nested).
     assert_eq!(
         bed.lines().count(),
         iv.iter().map(|r| r.regions().len()).sum::<usize>()
+            + og_cn::nested::outside_regions(&iv).len()
     );
+    assert!(bed.contains("~outside~22q11.2_distal_type_I_D-F~"), "{bed}");
     let (a_d, p17) = (
         &c.loci["22q11.2_DGS_proximal_A-D"],
         &c.loci["17p12_HNPP_CMT1A"],
@@ -1676,6 +1680,121 @@ fn nested_duplications_and_a_tiled_outer_row_follow_the_same_rule() {
         state(&rows, "22q11.2_DGS_proximal_A-B"),
         called("1", "deletion")
     );
+}
+
+/// Two made-up interval rows on chr1: OUTER's one target [1,000,000,
+/// 1,010,000) and INNER's [1,003,000, 1,012,000). They share 7 kb; 2 kb are
+/// INNER's alone and 3 kb OUTER's alone.
+const NESTED_CATALOG: &str = "locus\tkind\tchrom\ttargets\tcontrols\tdetails\ttarget_depth\tcontrol_depth\tscale\toffset\tbedcov\tmapq0_min\tmapq0_max\tmin_control_depth\tmax_control_ratio\tcall\tinterval\treadings\tinput\towner\tcross_check\tpmids
+TEST_OUTER\tinterval\tchr1\tTEST_OUTER_t1:1000000-1010000:outer region\tTEST_OUTER_L:900000-950000:flank left;TEST_OUTER_R:1100000-1150000:flank right\t.\tpooled\tflanks\t2\t0\t.\t.\t.\t8\t1.5\tround:0.3\t.\t.\tbedcov\tcn-depth\t.\t.
+TEST_INNER\tinterval\tchr1\tTEST_INNER_t1:1003000-1012000:inner region\tTEST_INNER_L:880000-930000:flank left;TEST_INNER_R:1120000-1170000:flank right\t.\tpooled\tflanks\t2\t0\t.\t.\t.\t8\t1.5\tround:0.3\t.\t.\tbedcov\tcn-depth\t.\t.
+";
+
+/// samtools bedcov over the lines of `bed` with depth 15x per copy: 2
+/// copies everywhere but over the spans of `copies`.
+fn piecewise_cov(bed: &str, copies: &[(i64, i64, f64)]) -> String {
+    bed.lines()
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let (s, e): (i64, i64) = (c[1].parse().unwrap(), c[2].parse().unwrap());
+            let mut sum = 30.0 * (e - s) as f64;
+            for &(a, b, n) in copies {
+                let inside = (e.min(b) - s.max(a)).max(0) as f64;
+                sum += (15.0 * n - 30.0) * inside;
+            }
+            format!("{l}\t{}\n", sum.round() as i64)
+        })
+        .collect()
+}
+
+/// `og cn intervals` over NESTED_CATALOG: (status, copies, change, reason)
+/// of OUTER and INNER. `keep` filters the bedcov lines.
+fn nested_rows(
+    tag: &str,
+    copies: &[(i64, i64, f64)],
+    keep: &dyn Fn(&str) -> bool,
+) -> [[String; 4]; 2] {
+    let w = Scratch::new(tag);
+    let cp = w.put("catalog.tsv", NESTED_CATALOG);
+    let (rc, bed, err) = og_cn(&["bed", "--catalog", &cp, "--kind", "interval"]);
+    assert_eq!(rc, 0, "{err}");
+    let cov: String = piecewise_cov(&bed, copies)
+        .lines()
+        .filter(|l| keep(l))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let cov = w.put("cov.tsv", &cov);
+    let tab = w.path("iv.tsv");
+    let (rc, _, err) = og_cn(&[
+        "intervals",
+        "--catalog",
+        &cp,
+        "--bedcov",
+        &cov,
+        "--sex",
+        "female",
+        "--out",
+        &tab,
+    ]);
+    assert_eq!(rc, 0, "{err}");
+    let rows: IndexMap<String, Vec<String>> = read(&tab)
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let f: Vec<String> = l.split('\t').map(str::to_owned).collect();
+            (f[0].clone(), f)
+        })
+        .collect();
+    [state(&rows, "TEST_OUTER"), state(&rows, "TEST_INNER")]
+}
+
+fn held(why: &str) -> [String; 4] {
+    [
+        "not assessed".to_owned(),
+        ".".to_owned(),
+        ".".to_owned(),
+        format!("{why}:TEST_INNER"),
+    ]
+}
+
+#[test]
+fn the_outside_of_a_partly_overlapping_row_is_measured_not_inferred() {
+    let all = |_: &str| true;
+    // The shared 7 kb at 0.6 copies; INNER's own 2 kb and OUTER's own 3 kb
+    // at 2. INNER reads 0.91 copies, OUTER 1.02: both round to a deletion.
+    // Subtracting INNER's pooled mean from OUTER's put OUTER's own 3 kb at
+    // 1.27 copies, a deletion; measured, they read 2, so INNER explains it.
+    let shared = (1_003_000, 1_010_000, 0.6);
+    let [outer, inner] = nested_rows("nested-uneven", &[shared], &all);
+    assert_eq!(inner, called("1", "deletion"));
+    assert_eq!(outer, held("explained_by"));
+    // OUTER's own 3 kb at 1 copy: OUTER changed too and stays called.
+    let [outer, _] = nested_rows("nested-both", &[shared, (1_000_000, 1_003_000, 1.0)], &all);
+    assert_eq!(outer, called("1", "deletion"));
+    // OUTER's own 3 kb at 1.5 copies, between two counts: nothing shows
+    // INNER explains OUTER, so OUTER is held with that reason.
+    let [outer, inner] = nested_rows(
+        "nested-between",
+        &[shared, (1_000_000, 1_003_000, 1.5)],
+        &all,
+    );
+    assert_eq!(inner, called("1", "deletion"));
+    assert_eq!(outer, held("outside_between_counts"));
+    // The shared 7 kb at 0.45 copies and OUTER's own 3 kb at 3: OUTER and
+    // INNER read deletions, the outside a gain, a change the other way.
+    let [outer, inner] = nested_rows(
+        "nested-other",
+        &[(1_003_000, 1_010_000, 0.45), (1_000_000, 1_003_000, 3.0)],
+        &all,
+    );
+    assert_eq!(inner, called("1", "deletion"));
+    assert_eq!(outer, held("outside_other_change"));
+    // A bedcov table without the outside parts (from before they were
+    // listed): held, never explained.
+    let [outer, _] = nested_rows("nested-unmeasured", &[shared], &|l: &str| {
+        !l.contains("~outside~")
+    });
+    assert_eq!(outer, held("outside_not_measured"));
 }
 
 // 10. the CYP21A2 row (call psv)

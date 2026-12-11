@@ -46,16 +46,31 @@ fn nested(iv: Option<&Value>) -> Result<&[Value], Malformed> {
 fn nested_why(r: &Value) -> Result<String, Malformed> {
     let f = |k: &str| need(r, k, "a nested interval row").and_then(py);
     let inner = f("inner")?;
-    Ok(if f("why")? == "not_separable_from" {
-        format!(
+    let why = f("why")?;
+    Ok(match why.as_str() {
+        "not_separable_from" => format!(
             "not called: it has almost no target outside {inner}, which holds the change, \
              so depth cannot tell the two apart"
-        )
-    } else {
-        format!(
+        ),
+        "explained_by" => format!(
             "not called: the change in its depth is that of {inner}, a smaller region inside it, \
              and the rest of it reads no change"
-        )
+        ),
+        // outside_<why>: the rest of it was read, but could not say.
+        _ => {
+            let rest = match why.strip_prefix("outside_").unwrap_or(&why) {
+                "between_counts" => "falls between two copy numbers".to_owned(),
+                "other_change" => "reads a change the other way".to_owned(),
+                "not_measured" => {
+                    "was not measured (an older bedcov table; run step 35 again)".to_owned()
+                }
+                other => format!("could not be assessed ({})", other.replace('_', " ")),
+            };
+            format!(
+                "not called: {inner}, a smaller region inside it, has the same change, and the \
+                 rest of it {rest}, so whether the larger region changed too is not known"
+            )
+        }
     })
 }
 
@@ -251,5 +266,51 @@ mod tests {
             .collect();
         assert_eq!(tables.len(), 2);
         assert_eq!(tables[1].head[0], "Larger region");
+    }
+
+    #[test]
+    fn a_larger_row_the_rest_of_which_could_not_say_names_that_reason() {
+        let iv = loads(
+            r#"{"rows": 2, "by_status": {"called": 1, "not assessed": 1},
+                "changes": [{"locus": "D-F", "name": "D-F region", "chrom": "chr22", "start": "99",
+                             "end": "200", "copies": "1", "expected": "2", "change": "deletion"}],
+                "nested": [{"locus": "D-G", "name": "D-G region (includes SMARCB1)", "chrom": "chr22",
+                            "start": "99", "end": "300", "why": "outside_between_counts", "inner": "D-F"},
+                           {"locus": "D-H", "name": "D-H region", "chrom": "chr22",
+                            "start": "99", "end": "400", "why": "outside_not_measured", "inner": "D-F"}]}"#,
+        )
+        .unwrap();
+        let text = lines(Some(&iv)).unwrap();
+        let between = "  D-G region (includes SMARCB1) (D-G, chr22:100-300): not called: D-F, a smaller \
+             region inside it, has the same change, and the rest of it falls between two copy \
+             numbers, so whether the larger region changed too is not known";
+        assert_eq!(text[2], between);
+        assert!(
+            text[3].contains(
+                "the rest of it was not measured (an older bedcov table; run step 35 again)"
+            ),
+            "{text:?}"
+        );
+        assert!(
+            !text.iter().any(|l| l.contains("reads no change")),
+            "{text:?}"
+        );
+        let page = html(Some(&iv)).unwrap();
+        let why: Vec<String> = page
+            .iter()
+            .filter_map(|l| match l {
+                Line::Table(t) if t.head[0] == "Larger region" => Some(
+                    t.rows
+                        .iter()
+                        .map(|r| format!("{:?}", r[3]))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(why.len(), 2);
+        assert!(why[0].contains("falls between two copy numbers"), "{why:?}");
+        assert!(why[1].contains("was not measured"), "{why:?}");
     }
 }
