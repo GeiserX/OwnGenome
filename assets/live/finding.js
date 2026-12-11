@@ -29,13 +29,14 @@
     (rows || []).forEach(function (r) { add(d, el('dt', {}, r[0]), el('dd', {}, r[1])); });
     return d;
   }
-  // The frequency on a log strip from 1 in a million to 1: where this change sits among people.
+  // The allele frequency on a log strip from 1 in a million to 1: the share of gene copies in gnomAD
+  // that carry this change (not the share of people, which is about twice as high for a rare one).
   function freqStrip(af) {
     var box = el('figure', {});
-    add(box, el('div', { 'class': 'fig-label' }, 'How common it is (gnomAD), on a log scale'));
+    add(box, el('div', { 'class': 'fig-label' }, 'How common it is among gene copies (gnomAD), on a log scale'));
     var s = el('div', { 'class': 'fstrip', role: 'img', 'aria-label': af === null ? 'Frequency unknown' : 'Allele frequency ' + af });
     add(s, el('span', { 'class': 'axisline' }));
-    [[1e-6, '1 in a million'], [1e-4, '1 in 10,000'], [1e-2, '1 in 100'], [1, 'everyone']].forEach(function (t) {
+    [[1e-6, '1 in a million'], [1e-4, '1 in 10,000'], [1e-2, '1 in 100'], [1, 'every copy']].forEach(function (t) {
       var p = (Math.log10(t[0]) + 6) / 6 * 100;
       var k = el('span', { 'class': 'tick' }); k.style.setProperty('left', p + '%'); add(s, k);
       var l = el('span', { 'class': 'tl' }, t[1]); l.style.setProperty('left', p + '%'); add(s, l);
