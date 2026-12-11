@@ -74,18 +74,23 @@ check_eq "every site of the table is in the file" "$(grep -vc '^#' "${CASE_TMP}/
 # record that starts at the site; else the reference block over it.
 expected_calls() { "$OG" dev fixture consumer-expected "$1" "$2" "${REPO}/assets/par_grch38.bed"; }
 # weak_as_nocall IN OUT: IN with the GT of every weak reference call (GT all
-# 0 with GQ under 20, or a FILTER other than PASS, . or RefCall) set to ./.,
-# so expected_calls reads those as no-calls; a missing GQ stays readable (D10).
+# 0 with GQ under 20, DP or MIN_DP 0, or a FILTER other than PASS, . or
+# RefCall) set to ./., so expected_calls reads those as no-calls; a missing GQ
+# or depth stays readable (D10).
 weak_as_nocall() {
   gzip -dc "$1" | awk -F'\t' -v OFS='\t' '
     /^#/ || NF < 10 { print; next }
     {
-      n = split($9, k, ":"); mv = split($10, v, ":"); gi = 0; qi = 0
-      for (i = 1; i <= n; i++) { if (k[i] == "GT") gi = i; if (k[i] == "GQ") qi = i }
+      n = split($9, k, ":"); mv = split($10, v, ":"); gi = 0; qi = 0; zero = 0
+      for (i = 1; i <= n; i++) {
+        if (k[i] == "GT") gi = i
+        if (k[i] == "GQ") qi = i
+        if ((k[i] == "DP" || k[i] == "MIN_DP") && i <= mv && v[i] ~ /^[0-9]+$/ && v[i] + 0 == 0) zero = 1
+      }
       if (gi == 0 || gi > mv) { print; next }
       m = split(v[gi], a, /[\/|]/); ref = 1
       for (i = 1; i <= m; i++) if (a[i] != "0") ref = 0
-      weak = ($7 != "PASS" && $7 != "." && $7 != "RefCall") || (qi > 0 && v[qi] ~ /^[0-9]+$/ && v[qi] + 0 < 20)
+      weak = ($7 != "PASS" && $7 != "." && $7 != "RefCall") || (qi > 0 && v[qi] ~ /^[0-9]+$/ && v[qi] + 0 < 20) || zero
       if (ref && weak) {
         v[gi] = "./."; s = v[1]
         for (i = 2; i <= mv; i++) s = s ":" v[i]
@@ -103,7 +108,7 @@ head -n 5 < <(join -t $'\t' <(LC_ALL=C sort "${CASE_TMP}/expected.tsv") <(LC_ALL
 check_eq "sites whose exported genotype differs from the independent reading of the gVCF" "$DIFF" 0
 FLOORED=$(join -t $'\t' <(LC_ALL=C sort "${CASE_TMP}/expected.tsv") <(LC_ALL=C sort "${CASE_TMP}/expected_nofloor.tsv") \
   | awk -F'\t' '$2 == "--" && $3 != "--"' | wc -l | tr -d ' ')
-WEAK=$(val 'no_call: weak reference call (GQ below 20, or filtered)' "$SUM")
+WEAK=$(val 'no_call: weak reference call (GQ below 20, zero depth, or filtered)' "$SUM")
 check_eq "sites the GQ 20 floor makes -- (independent reading) against the summary's weak reference calls" "${WEAK:-0}" "$FLOORED"
 CALLED=$(val called "$SUM")
 check_ge "sites called, in percent of ${N_SITES}" "$(( ${CALLED:-0} * 100 / N_SITES ))" 90
@@ -202,7 +207,7 @@ WDIFF=$(join -t $'\t' <(LC_ALL=C sort "${CASE_TMP}/weak_expected.tsv") <(grep -v
 check_eq "planted weak block: sites that differ from the independent reading of the weakened gVCF" "$WDIFF" 0
 WFLOORED=$(join -t $'\t' <(LC_ALL=C sort "${CASE_TMP}/weak_expected.tsv") <(LC_ALL=C sort "${CASE_TMP}/weak_nofloor.tsv") \
   | awk -F'\t' '$2 == "--" && $3 != "--"' | wc -l | tr -d ' ')
-WWEAK=$(val 'no_call: weak reference call (GQ below 20, or filtered)' "${G}/${K}/consumer_export/${K}_consumer_export.tsv")
+WWEAK=$(val 'no_call: weak reference call (GQ below 20, zero depth, or filtered)' "${G}/${K}/consumer_export/${K}_consumer_export.tsv")
 check_ge "planted weak block: sites the floor makes --" "$WFLOORED" 1
 check_eq "planted weak block: the summary's weak reference calls against the sites the floor makes --" "${WWEAK:-0}" "$WFLOORED"
 rm -rf "${G:?}/${K}"
@@ -213,12 +218,8 @@ rm -rf "${G:?}/${K}"
 # tests/fixtures/consumer_export/README.md) and UCSC's chain.
 mkdir -p "${G}/reference_hg19" "${G}/liftover"
 "$OG" dev fixture sites-fasta "$SITES" "${G}/reference_hg19/human_g1k_v37.fasta"
-if curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${G}/liftover/hg19ToHg38.over.chain.gz" "$CHAIN_URL"; then
-  check_eq "UCSC's hg19ToHg38 chain has the pinned sha256" \
-    "$(sha256sum "${G}/liftover/hg19ToHg38.over.chain.gz" | cut -d' ' -f1)" "$CHAIN_SHA256"
-else
-  fail "could not download ${CHAIN_URL}"
-fi
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else UCSC.
+check "UCSC's hg19ToHg38 chain, with the pinned sha256" pinned_get "$CHAIN_URL" "$CHAIN_SHA256" "${G}/liftover/hg19ToHg38.over.chain.gz"
 
 # roundtrip NAME TXT FORMAT: chip-to-vcf.sh on TXT as sample NAME; prints
 # "lifted moved compared nonref mismatches" against case 21's calls.

@@ -1,0 +1,1 @@
+- Internal: the e2e workflow now asks `scripts/ci/e2e-run.sh --data-entries` which download cache entries a leg needs, so the list of cases and their cache entries lives in one place, and the two e2e job names are written out plainly; the check names stay the same.

@@ -17,6 +17,11 @@
 #                                       gnomAD AF and the MANE consequence
 # Then step 23 again with CLINICAL_MIN_GQ=0: 2000 is no longer weak, 2500 still
 # is (its alt reads), so the floor is the one the variable sets.
+# A second sample (AMTX) carries an AlphaMissense score of 0.9 on two rare
+# records: 7000 is synonymous on its MANE Select transcript and missense on
+# another, 7100 missense on MANE. Step 23's deleterious missense tier holds
+# 7100 only. 7000 reaches the summary through its CADD score, with AM_CLASS
+# '.': the score belongs to a transcript the row does not show.
 . "$(dirname "$0")/lib.sh"
 
 S=MANEQ
@@ -128,5 +133,37 @@ check_eq "step 31: the GENEH pair's first row carries its gnomAD AF and MANE con
   "$(cell "$CH" 6000 gnomADe_AF) $(cell "$CH" 6000 gnomADg_AF) $(cell "$CH" 6000 FREQ_TIER) $(cell "$CH" 6000 MANE_Consequence)" \
   "0.0001 0.0002 rare stop_gained"
 check_eq "step 31: and its partner" "$(cell "$CH" 6100 GENE) $(cell "$CH" 6100 MANE_Consequence)" "GENEH missense_variant"
+
+# --- AlphaMissense against the ranked transcript ---------------------------------
+A=AMTX
+mkdir -p "${GENOME_DIR}/${A}/vep"
+amcsq() {  # amcsq ALT POS CONSEQUENCE IMPACT CANONICAL MANE
+  echo "${1}|${3}|${4}|GENEM|ENSGGENEM|Transcript|ENST${2}${4}|protein_coding|${5}|${6}|rs${2}|0.0001|0.0001|0.0001|"
+}
+{
+  printf '##fileformat=VCFv4.2\n##contig=<ID=chr20,length=64444167>\n'
+  printf '##FILTER=<ID=PASS,Description="All filters passed">\n'
+  printf '##INFO=<ID=CSQ,Number=.,Type=String,Description="Consequence annotations from Ensembl VEP. Format: %s">\n' "$FIELDS"
+  printf '##INFO=<ID=AM_pathogenicity,Number=1,Type=Float,Description="AlphaMissense pathogenicity">\n'
+  printf '##INFO=<ID=AM_class,Number=1,Type=String,Description="AlphaMissense class">\n'
+  printf '##INFO=<ID=CADD_PHRED,Number=1,Type=Float,Description="CADD PHRED">\n'
+  printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+  printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$A"
+  printf 'chr20\t7000\t.\tA\tG\t50\tPASS\tCSQ=%s,%s;AM_pathogenicity=0.9;AM_class=likely_pathogenic;CADD_PHRED=25\tGT\t0/1\n' \
+    "$(amcsq G 7000 synonymous_variant LOW YES NM_0009.1)" "$(amcsq G 7000 missense_variant MODERATE '' '')"
+  printf 'chr20\t7100\t.\tC\tT\t50\tPASS\tCSQ=%s;AM_pathogenicity=0.9;AM_class=likely_pathogenic\tGT\t0/1\n' \
+    "$(amcsq T 7100 missense_variant MODERATE YES NM_0010.1)"
+} > "${GENOME_DIR}/${A}/vep/${A}_vep.vcf"
+run_step 23-clinical-filter.sh "$A"
+check_step_exit 23-clinical-filter.sh
+CA="${A}/clinical/${A}"
+SUMA="${GENOME_DIR}/${CA}_clinical_summary.tsv"
+cat "$SUMA" 2>/dev/null
+check_eq "AMTX step 23: the deleterious missense tier needs missense on the ranked transcript" \
+  "$(positions "${CA}_missense_deleterious.vcf.gz")" 7100
+check_eq "AMTX step 23: no AlphaMissense class beside a synonymous ranked transcript" \
+  "$(cell "$SUMA" 7000 Consequence) $(cell "$SUMA" 7000 AM_CLASS)" "synonymous_variant ."
+check_eq "AMTX step 23: the class stays beside a missense one" \
+  "$(cell "$SUMA" 7100 Consequence) $(cell "$SUMA" 7100 AM_CLASS)" "missense_variant likely_pathogenic"
 
 finish

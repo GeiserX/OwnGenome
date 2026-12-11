@@ -1,0 +1,1 @@
+- The `--capture_bed` contig check and the WES guide no longer offer adding `chr` as a way to fit any kit BED. Renaming fixes only a GRCh38 BED named like `1`; a GRCh37/hg19 BED keeps its old coordinates and must be lifted over first. The check reads names only, so a GRCh37 BED that already has `chr` names still passes it.

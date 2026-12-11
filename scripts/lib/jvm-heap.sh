@@ -4,7 +4,7 @@
 # (scripts/ci/fake-docker/docker), which refuses a JVM launch over this rule.
 # modules/local/jvm_heap.nf applies the same rule in Nextflow, and
 # tests/test_jvm_heap.sh checks both sides give the same heap at every cap.
-# Keep it bash 3.2 compatible: macOS runs setup.sh with /bin/bash.
+# Keep it bash 3.2 compatible.
 #
 # The rule: at most JVM_HEAP_PCT percent of the container's memory, less
 # JVM_NATIVE_MIB for what the JVM needs outside its heap at any size

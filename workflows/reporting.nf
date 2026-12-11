@@ -17,6 +17,7 @@
 include { HTML_REPORT } from '../modules/local/html_report/main'
 include { MULTIQC        } from '../modules/local/multiqc/main'
 include { MULTIQC_COHORT } from '../modules/local/multiqc/main'
+include { selected_tools } from './exome'
 
 workflow REPORTING {
 
@@ -29,11 +30,13 @@ workflow REPORTING {
     ch_html_reports = Channel.empty()
     ch_report_bundles = Channel.empty()
     ch_multiqc_html = Channel.empty()
+    // --tools less what an exome leaves out (workflows/exome.nf)
+    def tools = selected_tools()
 
     //
     // MODULE 1: Per-sample consolidated HTML report
     //
-    if (params.tools && params.tools.split(',').collect{ it.trim() }.contains('html_report')) {
+    if (tools.contains('html_report')) {
         HTML_REPORT(ch_report_inputs)
         ch_report_bundles = HTML_REPORT.out.bundle
         ch_html_reports = ch_report_bundles.map { meta, report, summary, search, charts -> [meta, report] }
@@ -44,7 +47,7 @@ workflow REPORTING {
     // MODULE 2: MultiQC, one report per sample, and one across the samples
     // when the run has more than one
     //
-    if (params.tools && params.tools.split(',').collect{ it.trim() }.contains('multiqc')) {
+    if (tools.contains('multiqc')) {
         // Guard: only run MultiQC when QC inputs exist. VCF-only runs produce
         // no mosdepth summaries and MultiQC would fail with "No analysis
         // results found" and create no output files. The skip is logged, so

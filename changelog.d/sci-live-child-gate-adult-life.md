@@ -1,0 +1,1 @@
+- A child's closed report no longer says its results to act on are for adult life; some, such as a KCNH2 result, can matter in childhood.

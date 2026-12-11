@@ -9,14 +9,12 @@
 # another FORMAT key stops the run with exit 2 before a reader can mistake
 # depth or quality for a genotype.
 #
-# Two places apply the rule, and both are run here on the synthetic VCFs in
-# tests/fixtures/vcf/:
-#   - VCF_PRECHECK (modules/local/vcf_precheck/main.nf): its script: block is
-#     rendered as Nextflow would (Groovy escapes, the few ${...} it uses) and
-#     run under bash -euo pipefail, with a fake bcftools on PATH that answers
-#     the calls the block makes from the plain-text fixture;
-#   - vcf_header_samples in scripts/lib/common.sh, which validate-setup.sh
-#     uses (its own wiring is the validate-multisample-vcf fake-docker case).
+# VCF_PRECHECK (modules/local/vcf_precheck/main.nf) applies the rule, and it
+# is run here on the synthetic VCFs in tests/fixtures/vcf/: its script: block
+# is rendered as Nextflow would (Groovy escapes, the few ${...} it uses) and
+# run under bash -euo pipefail, with a fake bcftools on PATH that answers the
+# calls the block makes from the plain-text fixture. og setup check applies
+# the sample rule too; the validate-multisample-vcf fake-docker case runs it.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -461,16 +459,6 @@ if [ "$RC" -eq 0 ] && grep -q 'no record is on a reference contig: REF bases not
 else
   fail "VCF_PRECHECK on records off the reference: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
-
-# --- vcf_header_samples in scripts/lib/common.sh ------------------------------------
-# shellcheck source=../scripts/lib/common.sh
-. "${REPO}/scripts/lib/common.sh"
-got=$(vcf_header_samples < "${FIX}/two_samples.vcf" | paste -sd, -)
-if [ "$got" = "SAMPLE_A,SAMPLE_B" ]; then pass "vcf_header_samples: two samples"; else fail "vcf_header_samples two: '${got}'"; fi
-got=$(vcf_header_samples < "${FIX}/one_sample.vcf" | paste -sd, -)
-if [ "$got" = "SAMPLE_A" ]; then pass "vcf_header_samples: one sample"; else fail "vcf_header_samples one: '${got}'"; fi
-got=$(cut -f1-8 "${FIX}/one_sample.vcf" | vcf_header_samples | paste -sd, -)
-if [ -z "$got" ]; then pass "vcf_header_samples: a sites-only VCF has none"; else fail "vcf_header_samples sites-only: '${got}'"; fi
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

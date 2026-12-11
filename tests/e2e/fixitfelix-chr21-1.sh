@@ -118,10 +118,9 @@ for side in stock masked; do
 done
 
 # --- recall against CMRG v1.00 --------------------------------------------------------
-curl -fsSL --retry 3 --retry-all-errors -o "${RD}/cmrg.vcf.gz" "${CMRG}.vcf.gz"
-curl -fsSL --retry 3 --retry-all-errors -o "${RD}/cmrg.bed" "${CMRG}.bed"
-check_eq "the CMRG v1.00 VCF is the pinned file" "$(sha "${RD}/cmrg.vcf.gz")" "$CMRG_VCF_SHA"
-check_eq "the CMRG v1.00 BED is the pinned file" "$(sha "${RD}/cmrg.bed")" "$CMRG_BED_SHA"
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else GIAB.
+check "the CMRG v1.00 VCF is the pinned file" pinned_get "${CMRG}.vcf.gz" "$CMRG_VCF_SHA" "${RD}/cmrg.vcf.gz"
+check "the CMRG v1.00 BED is the pinned file" pinned_get "${CMRG}.bed" "$CMRG_BED_SHA" "${RD}/cmrg.bed"
 # norm VCF OUT: VCF split and left-aligned on the stock chr21, chr21 only, as text
 norm() {
   docker run --rm -u "$(id -u):$(id -g)" -v "${G}:/genome" -w /genome "$BCFTOOLS_IMAGE" \

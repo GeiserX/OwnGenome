@@ -118,7 +118,7 @@ run_in --cpus 2 --memory 4g \
     RAW=/genome/${SAMPLE}/cnvpytor/${SAMPLE}_cnvs.raw.vcf
     OUT=/genome/${SAMPLE}/cnvpytor/${SAMPLE}_cnvs.vcf.gz
     if [ -s \"\$RAW\" ] && grep -qv '^#' \"\$RAW\"; then
-      bcftools reheader --fai ${REF_FAI} \"\$RAW\" | bcftools sort -Oz -o \"\$OUT\" -
+      bcftools reheader --fai \"${REF_FAI}\" \"\$RAW\" | bcftools sort -Oz -o \"\$OUT\" -
     else
       { [ -s \"\$RAW\" ] && bcftools view -h \"\$RAW\" \
           || printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'; } \

@@ -1,0 +1,1 @@
+- Internal: a Guard test fails when a tracked Rust source file holds only comments, so empty placeholder modules cannot come back.

@@ -105,7 +105,7 @@ pub fn pipeline_images_from_str(text: &str) -> Vec<String> {
 }
 
 /// pinned_tag: the local tag of an image pinned by digest
-/// (NAME[:TAG]@sha256:HEX): localhost/pgp-pinned/NAME:sha256-HEX, the tag
+/// (`NAME[:TAG]@sha256:HEX`): localhost/pgp-pinned/NAME:sha256-HEX, the tag
 /// dropped and a registry port's colon made a dash; `None` for an image
 /// pinned by tag alone.
 pub fn pinned_tag(img: &str) -> Option<String> {

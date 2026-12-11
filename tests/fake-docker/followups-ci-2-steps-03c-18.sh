@@ -214,7 +214,7 @@ docker_log_has "^run image=[^ ]*cnvpytor.* -i .*-v ${MNT} .* cnvpytor -root ${PY
 grep -qx 'set print_filename /genome/sample1/cnvpytor/sample1_cnvs.raw.vcf' "${CASE_WORK}/view-stdin.txt" 2>/dev/null \
   || fail "cnvpytor -view did not get the file name to print on its stdin"
 grep -qx 'print calls' "${CASE_WORK}/view-stdin.txt" || fail "cnvpytor -view was not told to print the calls"
-docker_log_has '^run image=[^ ]*bcftools.*bcftools reheader --fai /genome/reference/GRCh38_no_alt_analysis_set\.fasta\.fai ' \
+docker_log_has '^run image=[^ ]*bcftools.*bcftools reheader --fai "/genome/reference/GRCh38_no_alt_analysis_set\.fasta\.fai" ' \
   "step 18 did not reheader the VCF from the reference's .fai"
 test -f "${GENOME_DIR}/sample1/cnvpytor/sample1_cnvs.txt" || fail "step 18 wrote no sample1_cnvs.txt"
 output_has cnvpytor 'Calls \(VCF\): .*/sample1/cnvpytor/sample1_cnvs\.vcf\.gz'
