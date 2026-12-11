@@ -681,8 +681,8 @@ fn read_rest(
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
         };
         let primary_vcf = find(&[format!("vcf/{s}.vcf.gz"), format!("vcf/{s}.vcf")]);
-        let array = match primary_vcf {
-            Some((path, _)) => has_array_header(&path),
+        let array = match &primary_vcf {
+            Some((path, _)) => has_array_header(path),
             None => cpsr_hits.is_some_and(|h| has_array_header(&h.path)),
         };
         Cpsr::read_with_call_evidence(
@@ -692,6 +692,7 @@ fn read_rest(
                 tsv: tsv.as_ref().map(|(p, _)| p.clone()),
                 floor,
                 cdna: one(format!("cpsr/{s}_cpsr_cdna_check.tsv")).map(|(p, _)| p),
+                input_vcf: primary_vcf.as_ref().map(|(p, _)| p.clone()),
             },
             cpsr_hits,
             clinical,
@@ -1060,6 +1061,73 @@ mod tests {
                 (Value::Bool(true), Some(Value::Str(want.to_owned()))),
                 "hits header {head:?}, FT {ft}"
             );
+        }
+    }
+
+    /// A CPSR-only run (no step 06 hits, no HIGH-impact records): CPSR's
+    /// own input VCF is the only place a failed sample filter (FT) shows.
+    /// A P/LP row whose site passed and whose genotype failed FT is held
+    /// with the code, from a plain VCF and from a bgzipped one read through
+    /// its index; a PASS FT gives an ordinary finding.
+    #[test]
+    fn cpsr_reads_a_failed_sample_filter_from_its_own_input_vcf() {
+        use std::io::Write;
+        let dir = Dir::new("cpsr-ft-input-vcf");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        dated(
+            &dir,
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tDP_CONTROL\n13_32340300_G_A\tBRCA2\tPathogenic\t30\n",
+            10,
+        );
+        let head = "##fileformat=VCFv4.2\n##contig=<ID=chr13,length=114364328>\n\
+                    #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let failed = "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                      Confirm with clinical testing";
+        for (ft, want) in [
+            (
+                "LowGQ",
+                (Value::Bool(true), Some(Value::Str(failed.to_owned()))),
+            ),
+            ("PASS", (Value::Bool(false), None)),
+        ] {
+            let vcf = format!(
+                "{head}chr13\t32340300\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP:FT\t0/1:40:30:{ft}\n"
+            );
+            let plain = dated(&dir, "vcf/S.vcf", &vcf, 10);
+            assert_eq!(
+                cpsr_call_quality(&collect(&input).unwrap()),
+                want,
+                "plain, FT {ft}"
+            );
+            std::fs::remove_file(&plain).unwrap();
+
+            let mut bgzf =
+                og_io::bgzf::Writer::new(Vec::new(), std::num::NonZeroUsize::MIN).unwrap();
+            write!(bgzf, "{vcf}").unwrap();
+            let data = bgzf.finish().unwrap();
+            let index = og_io::tabix_write::build(data.as_slice()).unwrap();
+            let gz = dir.put("vcf/S.vcf.gz", "");
+            std::fs::write(&gz, data).unwrap();
+            index
+                .write_tbi(std::path::Path::new(&format!("{gz}.tbi")), false)
+                .unwrap();
+            for p in [gz.clone(), format!("{gz}.tbi")] {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&p)
+                    .unwrap()
+                    .set_modified(UNIX_EPOCH + Duration::from_secs(10))
+                    .unwrap();
+            }
+            assert_eq!(
+                cpsr_call_quality(&collect(&input).unwrap()),
+                want,
+                "indexed, FT {ft}"
+            );
+            std::fs::remove_file(&gz).unwrap();
+            std::fs::remove_file(format!("{gz}.tbi")).unwrap();
         }
     }
 

@@ -902,3 +902,39 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
 }
+
+/// A ClinVar hit whose genotype failed the caller's sample filter (FT)
+/// keeps the filter code in the genome chart's tooltip, in the ClinVar
+/// card's own words, and is drawn muted; a hit with a passing FT keeps the
+/// plain detail and the attention tone.
+#[test]
+fn a_failed_sample_filter_keeps_its_code_in_the_genome_chart() {
+    let mut s = fixture();
+    let failed = "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). Confirm with \
+                  clinical testing";
+    set(
+        &mut s,
+        &["sections", "clinvar", "data", "hits"],
+        &format!(
+            r#"[
+            {{"chrom":"chr1","pos":100,"ref":"C","alt":"T","stars":2,"significance":"Pathogenic",
+             "genotype":"het","low_confidence":true,"call_evidence":"{failed}"}},
+            {{"chrom":"chr2","pos":200,"ref":"C","alt":"T","stars":2,"significance":"Pathogenic",
+             "genotype":"het","low_confidence":false}}
+        ]"#
+        ),
+    );
+    let g = chart(&s, "genome");
+    let hit = |locus: &str| {
+        g.marks
+            .iter()
+            .find(|m| m.kind == Some(MarkKind::Hit) && m.locus.as_deref() == Some(locus))
+            .unwrap_or_else(|| panic!("no hit at {locus}"))
+    };
+    let held = hit("chr1:100");
+    assert_eq!(held.detail, format!("Pathogenic, 2 stars, het, {failed}"));
+    assert_eq!(held.tone, charts::Tone::Muted);
+    let passed = hit("chr2:200");
+    assert_eq!(passed.detail, "Pathogenic, 2 stars, het");
+    assert_eq!(passed.tone, charts::Tone::Attention);
+}

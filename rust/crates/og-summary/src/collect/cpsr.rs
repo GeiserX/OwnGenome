@@ -68,6 +68,9 @@ pub struct Inputs {
     pub floor: Result<Floor, String>,
     /// Step 17's cDNA read check (full path).
     pub cdna: Option<String>,
+    /// The VCF CPSR consumed (step 17's `vcf/<sample>.vcf.gz`, full path):
+    /// each P/LP row's genotype is checked against its sample filter there.
+    pub input_vcf: Option<String>,
 }
 
 impl Cpsr {
@@ -235,21 +238,131 @@ fn unverified_alleles(
     out
 }
 
-/// `cpsr_compare`.
-/// The evidence of a CPSR row on array input: the array reason, after the
-/// failed sample filter (FORMAT/FT) and its code when step 06's hit or the
-/// HIGH-impact record of the allele (`held`) names one, so neither reason
-/// hides the other.
-fn array_evidence(held: Option<&str>) -> String {
-    let code = held
-        .and_then(|r| r.strip_prefix(og_clinvar::SAMPLE_FILTER_FAILED))
+/// The failed sample filter (FORMAT/FT) code a held reason names.
+fn held_code(held: Option<&str>) -> Option<&str> {
+    held.and_then(|r| r.strip_prefix(og_clinvar::SAMPLE_FILTER_FAILED))
         .and_then(|r| r.strip_prefix(" (FT "))
         .and_then(|r| r.split_once(')'))
-        .map(|(code, _)| code);
+        .map(|(code, _)| code)
+}
+
+/// The evidence of a CPSR row on array input: the array reason, after the
+/// failed sample filter (FORMAT/FT) and its code when CPSR's input VCF,
+/// step 06's hit or the HIGH-impact record of the allele names one, so
+/// neither reason hides the other.
+fn array_evidence(code: Option<&str>) -> String {
     og_clinvar::call_evidence(true, false, false, code.map(str::as_bytes))
         .unwrap_or_else(|| og_clinvar::ARRAY_REVIEW.to_owned())
 }
 
+/// The evidence of a CPSR row on sequencing input: a failed sample filter
+/// (FORMAT/FT) of CPSR's own input genotype comes first, with its code,
+/// then any other reason to hold the allele (`held`), so neither hides the
+/// other.
+fn read_evidence(code: Option<&str>, held: Option<&str>) -> Option<String> {
+    match (code, held) {
+        (Some(_), Some(h)) if h.starts_with(og_clinvar::SAMPLE_FILTER_FAILED) => Some(h.to_owned()),
+        (Some(code), Some(h)) => Some(format!(
+            "{} (FT {code}). {h}",
+            og_clinvar::SAMPLE_FILTER_FAILED
+        )),
+        (Some(code), None) => Some(og_clinvar::sample_filter_evidence(code)),
+        (None, h) => h.map(str::to_owned),
+    }
+}
+
+/// The failed sample filters (FORMAT/FT) of the VCF CPSR consumed, looked
+/// up allele by allele: through its tabix index when it has one, else read
+/// once in full on the first lookup. CPSR's tables do not carry FT, so a
+/// genotype the caller's sample filter failed is found here even when no
+/// step 06 hit or HIGH-impact record names the allele.
+struct InputFt {
+    path: String,
+    source: Option<FtSource>,
+}
+
+enum FtSource {
+    Indexed(og_io::tabix::Reader),
+    Read(HashMap<VarKey, String>),
+}
+
+impl InputFt {
+    /// The failed FT codes of one VCF data line, by allele.
+    fn of_line(line: &str) -> Vec<(VarKey, String)> {
+        let r: Vec<&str> = line.split('\t').collect();
+        if r.len() < 10 {
+            return Vec::new();
+        }
+        let Some(i) = r[8].split(':').position(|k| k == "FT") else {
+            return Vec::new();
+        };
+        let Some(code) =
+            og_clinvar::sample_filter_failure(r[9].split(':').nth(i).map(str::as_bytes))
+        else {
+            return Vec::new();
+        };
+        let Ok(pos) = r[1].parse::<i128>() else {
+            return Vec::new();
+        };
+        r[4].split(',')
+            .map(|alt| (allele_key(r[0], pos, r[3], alt), code.clone()))
+            .collect()
+    }
+
+    fn failed(&mut self, key: &VarKey) -> Result<Option<String>, String> {
+        if self.source.is_none() {
+            let indexed = ["tbi", "csi"]
+                .iter()
+                .any(|e| std::path::Path::new(&format!("{}.{e}", self.path)).is_file());
+            self.source = Some(if indexed {
+                FtSource::Indexed(
+                    og_io::tabix::Reader::open(&self.path).map_err(|e| e.to_string())?,
+                )
+            } else {
+                use std::io::BufRead;
+                let mut all = HashMap::new();
+                for line in og_io::open(&self.path).map_err(|e| e.to_string())?.lines() {
+                    let line = line.map_err(|e| e.to_string())?;
+                    if !line.starts_with('#') {
+                        all.extend(Self::of_line(&line));
+                    }
+                }
+                FtSource::Read(all)
+            });
+        }
+        match self.source.as_mut() {
+            Some(FtSource::Read(all)) => Ok(all.get(key).cloned()),
+            Some(FtSource::Indexed(reader)) => {
+                let (chrom, pos, _, _) = key;
+                let Ok(p) = u64::try_from(*pos) else {
+                    return Ok(None);
+                };
+                let names: Vec<String> = [chrom.clone(), format!("chr{chrom}")]
+                    .into_iter()
+                    .filter(|n| reader.index().names().contains(n))
+                    .collect();
+                for name in names {
+                    let lines: Vec<Vec<u8>> = reader
+                        .query(&name, p.saturating_sub(1), p)
+                        .collect::<Result<_, _>>()
+                        .map_err(|e| e.to_string())?;
+                    for raw in lines {
+                        if let Some((_, code)) = Self::of_line(&String::from_utf8_lossy(&raw))
+                            .into_iter()
+                            .find(|(k, _)| k == key)
+                        {
+                            return Ok(Some(code));
+                        }
+                    }
+                }
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+/// `cpsr_compare`.
 fn compare(
     i: &Inputs,
     rows: &[DictRow],
@@ -266,6 +379,10 @@ fn compare(
         None => None,
     };
     let has_clinvar_col = cols.contains(&"CLINVAR_CLASSIFICATION");
+    let mut input_ft = i.input_vcf.as_ref().map(|path| InputFt {
+        path: path.clone(),
+        source: None,
+    });
     let (mut plp, mut disagree, mut own_benign) = (Vec::new(), Vec::new(), 0);
     for r in rows {
         let final_ = norm_class(cell(r, col));
@@ -301,10 +418,22 @@ fn compare(
                 ))
                 .map(String::as_str)
         });
+        let own_code = match (&v, input_ft.as_mut()) {
+            (Some(h), Some(ft)) => ft
+                .failed(&allele_key(
+                    &h.chrom,
+                    i128::from(h.pos),
+                    &h.reference,
+                    &h.alt,
+                ))
+                .map_err(|e| format!("{}: {e}", i.input_vcf.as_deref().unwrap_or("")))?,
+            _ => None,
+        };
+        let code = own_code.as_deref().or(held_code(held));
         let call_evidence = if array {
-            Some(array_evidence(held))
+            Some(array_evidence(code))
         } else {
-            held.map(str::to_owned)
+            read_evidence(own_code.as_deref(), held)
         };
         let or_dot =
             |x: Option<&str>| Value::Str(x.filter(|v| !v.is_empty()).unwrap_or(".").to_owned());
