@@ -1,0 +1,1 @@
+- The tool rationale page now gives the BWA-MEM2 GRCh38 index as about 10 GB on disk, as the reference setup page and the bwa-mem2 README do. It said about 24 GB.
