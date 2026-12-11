@@ -12,8 +12,13 @@
 # heterozygous calls do not carry the GRCh37 base at their positions.
 set -euo pipefail
 
-SAMPLE=${1:?Usage: $0 <sample_name> [format]}
+SAMPLE=${1:?Usage: $0 <sample_name> [format] [male|female]}
 FORMAT=${2:-auto}  # auto, 23andme, myheritage, ancestrydna
+SEX=${3:-}         # male, female, or empty when not known
+case "$SEX" in
+  ""|male|female) ;;
+  *) echo "ERROR: sex must be male or female (or left out), not '${SEX}'" >&2; exit 1 ;;
+esac
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
@@ -38,6 +43,11 @@ CHAIN="${GENOME_DIR}/liftover/hg19ToHg38.over.chain.gz"
 
 echo "=== Chip-to-VCF Converter: ${SAMPLE} ==="
 echo "Format: ${FORMAT}"
+case "$SEX" in
+  male) echo "Sex: male (read as XY, an assumption: one copy of X outside the pseudoautosomal regions, one copy of Y)" ;;
+  female) echo "Sex: female (read as XX, an assumption: two copies of X, and a call on Y outside the pseudoautosomal regions conflicts with it)" ;;
+  *) echo "Sex: not given" ;;
+esac
 echo "UCSC allows free non-commercial use of its hg19ToHg38 chain by independent researchers and nonprofit organisations. Other uses require a commercial licence. See docs/chip-data-guide.md."
 
 # --- Validate prerequisites ---
@@ -269,6 +279,108 @@ case "$FORMAT" in
     exit 1
     ;;
 esac
+
+# --- Haploid chromosomes ---
+# A vendor column layout is not a copy number. AncestryDNA and MyHeritage write
+# two allele letters on X, Y and MT even where a person has one copy, and step
+# 40's own AncestryDNA layout repeats a one-copy call in both columns. So two
+# equal letters on MT, on Y, and (for a male) on X outside the pseudoautosomal
+# regions become one letter, which bcftools writes as a haploid call; two
+# different letters there are a no-call, as step 40 writes them. Without a sex
+# X outside the PARs stays as the file gives it, and the log says so (the PAR
+# rules below still apply). Only base letters are rewritten: an I/D indel
+# probe row is left as it is.
+# The pseudoautosomal regions (PARs) are two copies in typical XX and XY
+# samples, and GRCh37 holds their sequence on both X and Y: PAR1 is
+# X:60,001-2,699,520 and Y:10,001-2,649,520, PAR2 X:154,931,044-155,260,560
+# and Y:59,034,050-59,363,566. A row on a Y PAR is read at its X position, as
+# AncestryDNA writes its PAR rows. A PAR row with one letter (a vendor that writes a male's X or
+# Y as one copy) cannot say which two bases the person has there, so it is a
+# no-call (not assessed), never a one-copy call. Every base row of one PAR
+# locus, on X or on Y and however many the file has, is joined at its X
+# position into one row: the call when the other rows are no-calls ("--", "-"
+# or ".", which bcftools also reads as missing), the call once when all agree,
+# and a no-call when any two calls differ. The kept row is the locus's first X
+# row, or its first Y row when it has none. An I/D indel probe row is not a
+# base call: it is never joined, moved or counted, and a base call at its
+# locus stays as it is.
+# The sex given is read as a ploidy assumption: male as XY, female as XX.
+# Sex does not establish the chromosomes: a female can be 46,XY (10 of 29
+# females with complete gonadal dysgenesis in Rocha et al. 2011, PMID
+# 21982289), and the sex given or the sample can be wrong. Under the XX
+# assumption Y outside the PARs has no copy, so a call there conflicts with
+# it: it becomes a no-call (not assessed), and a warning says so and names
+# the route that keeps these calls (run again without a sex, which writes Y
+# outside the PARs as one copy and leaves X as the file gives it).
+awk -F'\t' -v OFS='\t' -v sex="$SEX" '
+  function ypar_to_x(p) {
+    if (p >= 10001 && p <= 2649520) return p + 50000
+    if (p >= 59034050 && p <= 59363566) return p + 95896994
+    return 0
+  }
+  function xpar(p) { return (p >= 60001 && p <= 2699520) || (p >= 154931044 && p <= 155260560) }
+  function bases(g,   a, b) { a = substr(g, 1, 1); b = substr(g, 2, 1); if (b == "") b = a; return a < b ? a b : b a }
+  # A PAR genotype: one letter is unresolved, so a no-call.
+  function par_gt(g) { return g ~ /^[ACGT]$/ ? "--" : g }
+  function called(g) { return g != "" && g != "." && g !~ /-/ }
+  # A base genotype or a no-call; an I/D indel probe is neither and is left
+  # as it is, never paired with a base call at its locus.
+  function base_probe(g) { return g ~ /^[ACGT]+$/ || !called(g) }
+  # The X position of a PAR row, or 0 outside the PARs.
+  function par_x(c, p) { return c == "Y" ? ypar_to_x(p) : (c == "X" && xpar(p) ? p : 0) }
+  NR == FNR {
+    if (!base_probe($4) || !(to = par_x($2, $3 + 0))) next
+    rows[to]++
+    if ($2 == "X") has_x[to] = 1
+    g = par_gt($4)
+    if (!called(g)) next
+    calls[to]++
+    if (!(to in call)) call[to] = g
+    else if (bases(call[to]) != bases(g)) differs[to] = 1
+    next
+  }
+  !base_probe($4) { print; next }
+  {
+    p = $3 + 0
+    if ((to = par_x($2, p))) {
+      if ($2 == "Y") moved++
+      if ($4 ~ /^[ACGT]$/) one_letter_par++
+      if ((to in kept) || ($2 == "Y" && (to in has_x))) next
+      kept[to] = 1
+      $2 = "X"; $3 = to; p = to
+      $4 = (to in differs) ? "--" : ((to in call) ? call[to] : par_gt($4))
+      if (rows[to] > 1) {
+        joined++
+        if (to in differs) differ++
+        else if (calls[to] > 1) same++
+        else if (calls[to] == 1) one_called++
+      }
+    }
+    if ($2 == "Y" && sex == "female" && $4 ~ /^[ACGT]+$/) { $4 = "--"; female_y++ }
+    hap = ($2 == "MT" || $2 == "Y" || ($2 == "X" && sex == "male" && !xpar(p)))
+    if (hap && $4 ~ /^[ACGT][ACGT]$/) {
+      a = substr($4, 1, 1); b = substr($4, 2, 1)
+      if (a == b) { $4 = a; one++ } else { $4 = "--"; mixed++ }
+    }
+    print
+  }
+  END {
+    printf "  Haploid sites (MT, Y%s): %d two-letter call(s) written as one copy, %d with two different letters made no-calls\n", (sex == "male" ? ", X outside the PARs" : ""), one, mixed > "/dev/stderr"
+    if (moved) printf "  Y pseudoautosomal rows: %d read at their X positions.", moved > "/dev/stderr"
+    if (joined) printf "%sPseudoautosomal loci on more than one row: %d: %d with the same call kept once, %d with one call beside no-calls kept the call, %d with different calls made a no-call", (moved ? " " : "  "), joined, same, one_called, differ > "/dev/stderr"
+    if (moved || joined) print "" > "/dev/stderr"
+    if (one_letter_par) printf "  Pseudoautosomal rows with one letter: %d made no-calls (two copies there, and one letter does not say which two)\n", one_letter_par > "/dev/stderr"
+    if (sex == "") print "  Sex not given: X calls outside the PARs are kept as the file gives them (pass male or female as the third argument); X PAR calls can still change (joined with their Y rows, or a no-call)" > "/dev/stderr"
+    if (female_y) {
+      printf "WARNING: %d call(s) on Y outside the pseudoautosomal regions in a sample given as female.\n", female_y > "/dev/stderr"
+      print "  female is read as an XX ploidy assumption, and these calls conflict with it. Sex alone does not" > "/dev/stderr"
+      print "  establish XX: a female can have a Y chromosome (46,XY), or the sex given or the sample may be wrong." > "/dev/stderr"
+      print "  Under the XX assumption these calls are written as no-calls (not assessed)." > "/dev/stderr"
+      print "  To keep them, run again without the sex argument: Y outside the pseudoautosomal regions is then" > "/dev/stderr"
+      print "  written as one-copy calls, and X as the file gives it." > "/dev/stderr"
+    }
+  }' "$CHIP_TSV" "$CHIP_TSV" > "${CHIP_TSV}.ploidy"
+mv -f "${CHIP_TSV}.ploidy" "$CHIP_TSV"
 
 # Sorted by chromosome, then position: bcftools writes rows in input order and
 # the index needs each chromosome in one block. AncestryDNA lists its X

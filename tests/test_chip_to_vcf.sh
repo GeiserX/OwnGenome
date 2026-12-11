@@ -8,10 +8,13 @@
 #   2. ten records, the no-call row as a missing genotype (./. or .);
 #   3. the records sit on chr1, chrX, chrY and chrM (AncestryDNA codes 23-26
 #      mapped to X, Y, X and MT, then renamed for GRCh38);
-#   4. AncestryDNA only: every genotype is diploid (its two allele columns are
-#      joined). The script before this fix read the file as 23andMe, so it
-#      took the column header as a row, the first allele as the genotype and
-#      the numbers 23-26 as chromosome names;
+#   4. AncestryDNA only: every genotype on chr1 and chrX is diploid (its two
+#      allele columns are joined), and on chrY and chrM haploid or missing:
+#      two equal letters there are one copy, two different ones a no-call.
+#      The script before the column fix read the file as 23andMe, so it took
+#      the column header as a row, the first allele as the genotype and the
+#      numbers 23-26 as chromosome names. With the sex given as male
+#      (ancestrydna-male), chrX outside the PARs is haploid too;
 #   5. every called site has the alleles and genotype of its fixture row
 #      (%TGT and %GT), hom-ALT rows included: a converter that writes a
 #      homozygous ALT call as 0/0, the plink failure the script exists to
@@ -47,12 +50,12 @@ pass() { echo "ok:   $*"; }
 
 command -v docker >/dev/null 2>&1 || { echo "FAIL: docker is needed to run this test"; exit 1; }
 
-# write_fasta FILE NAME...: one 3,000-base contig per NAME, the same sequence
-# for each NAME at the same index, plus the .fai.
+# write_fasta FILE NAME...: one contig of FASTA_LEN bases (3,000 unless set)
+# per NAME, the same sequence for each NAME at the same index, plus the .fai.
 write_fasta() {
   local out=$1
   shift
-  awk -v names="$*" -v fa="$out" -v fai="${out}.fai" 'BEGIN {
+  awk -v names="$*" -v len="${FASTA_LEN:-3000}" -v fa="$out" -v fai="${out}.fai" 'BEGIN {
     n = split(names, name, " ")
     split("A C G T", base, " ")
     s = 7
@@ -62,42 +65,43 @@ write_fasta() {
       print hdr > fa
       off += length(hdr) + 1
       seq = ""
-      for (i = 1; i <= 3000; i++) { s = (s * 75 + 74) % 65537; seq = seq base[s % 4 + 1] }
+      for (i = 1; i <= len; i++) { s = (s * 75 + 74) % 65537; seq = seq base[s % 4 + 1] }
       lines = 0
-      for (i = 1; i <= 3000; i += 60) { print substr(seq, i, 60) > fa; lines++ }
-      printf "%s\t3000\t%d\t60\t61\n", name[c], off > fai
-      off += 3000 + lines
+      for (i = 1; i <= len; i += 60) { print substr(seq, i, 60) > fa; lines++ }
+      printf "%s\t%d\t%d\t60\t61\n", name[c], len, off > fai
+      off += len + lines
     }
   }'
 }
 
-# setup_genome DIR: the made-up references, dictionary and chain.
+# setup_genome DIR [LENGTH]: the made-up references, dictionary and chain,
+# each contig LENGTH bases (3,000 unless given).
 setup_genome() {
-  local g=$1 c
+  local g=$1 n=${2:-3000} c
   mkdir -p "${g}/reference_hg19" "${g}/reference" "${g}/liftover"
-  write_fasta "${g}/reference_hg19/human_g1k_v37.fasta" 1 X Y MT
-  write_fasta "${g}/reference/test38.fasta" chr1 chrX chrY chrM
+  FASTA_LEN=$n write_fasta "${g}/reference_hg19/human_g1k_v37.fasta" 1 X Y MT
+  FASTA_LEN=$n write_fasta "${g}/reference/test38.fasta" chr1 chrX chrY chrM
   {
     printf '@HD\tVN:1.6\tSO:unsorted\n'
-    for c in chr1 chrX chrY chrM; do printf '@SQ\tSN:%s\tLN:3000\n' "$c"; done
+    for c in chr1 chrX chrY chrM; do printf '@SQ\tSN:%s\tLN:%s\n' "$c" "$n"; done
   } > "${g}/reference/test38.dict"
   # After the rename the hg19 side is chr1, chrX, chrY, chrM too.
   for c in chr1 chrX chrY chrM; do
-    printf 'chain 3000 %s 3000 + 0 3000 %s 3000 + 0 3000 1\n3000\n\n' "$c" "$c"
+    printf 'chain %s %s %s + 0 %s %s %s + 0 %s 1\n%s\n\n' "$n" "$c" "$n" "$n" "$c" "$n" "$n" "$n"
   done | gzip -c > "${g}/liftover/hg19ToHg38.over.chain.gz"
 }
 
 bcf() { docker run --rm -v "${1}:/g:ro" "$BCFTOOLS_IMAGE" bcftools "${@:2}"; }
 
-# run_fixture NAME FIXTURE FORMAT
+# run_fixture NAME FIXTURE FORMAT [SEX]
 run_fixture() {
-  local name=$1 fixture=$2 format=$3 g="${WORK}/${1}" rc=0 vcf
+  local name=$1 fixture=$2 format=$3 sex=${4:-} g="${WORK}/${1}" rc=0 vcf
   setup_genome "$g"
   mkdir -p "${g}/S1/raw"
   cp "${REPO}/tests/fixtures/chip/${fixture}" "${g}/S1/raw/S1_raw.txt"
-  echo "--- ${name}: chip-to-vcf.sh S1 ${format}"
+  echo "--- ${name}: chip-to-vcf.sh S1 ${format} ${sex}"
   GENOME_DIR="$g" REF_FASTA="${g}/reference/test38.fasta" \
-    "${REPO}/scripts/chip-to-vcf.sh" S1 "$format" > "${WORK}/${name}.log" 2>&1 || rc=$?
+    "${REPO}/scripts/chip-to-vcf.sh" S1 "$format" ${sex:+"$sex"} > "${WORK}/${name}.log" 2>&1 || rc=$?
   sed 's/^/    /' "${WORK}/${name}.log"
   if [ "$rc" -ne 0 ]; then fail "${name}: chip-to-vcf.sh exited ${rc}"; return; fi
   pass "${name}: chip-to-vcf.sh exited 0"
@@ -117,15 +121,22 @@ run_fixture() {
   chroms=$(cut -f1 "${WORK}/${name}.tsv" | sort -u | paste -sd' ' -)
   if [ "$chroms" = "chr1 chrM chrX chrY" ]; then pass "${name}: chromosomes ${chroms}"
   else fail "${name}: chromosomes '${chroms}', want 'chr1 chrM chrX chrY'"; fi
-  if [ "$name" = ancestrydna ]; then
-    local haploid
-    haploid=$(awk -F'\t' '$3 !~ /[\/|]/' "${WORK}/${name}.tsv" | grep -c . || true)
-    if [ "$haploid" -eq 0 ]; then pass "${name}: every genotype is diploid"
-    else fail "${name}: ${haploid} genotype(s) not diploid"; fi
+  if [ "$fixture" = ancestrydna.txt ]; then
+    # Diploid where two copies are expected, one copy (or missing) on the
+    # haploid chromosomes: chrY and chrM, and chrX for a male.
+    local wrong hap='^chr[YM]$'
+    [ "$sex" = male ] && hap='^chr[XYM]$'
+    wrong=$(awk -F'\t' -v hap="$hap" '$3 !~ /^\.([\/|]\.)?$/ && ($1 ~ hap) != ($3 !~ /[\/|]/)' "${WORK}/${name}.tsv" | grep -c . || true)
+    if [ "$wrong" -eq 0 ]; then pass "${name}: diploid genotypes off the haploid chromosomes, haploid or missing on them"
+    else fail "${name}: ${wrong} genotype(s) with the wrong number of copies"; fi
   fi
   # Per-site truth: the alleles and the genotype of every called fixture row.
   # 23andMe reports one allele on X, Y and MT for this (male) fixture.
   local want got
+  # AncestryDNA writes two letters on Y and MT: G G on Y is one copy, and the
+  # A G pair on MT is a no-call. For a male, X outside the PARs is one copy
+  # too (the made-up 3 kb chrX lies outside both), so its C T pair is a
+  # no-call.
   if [ "$name" = ancestrydna ]; then
     want="chr1:101 A/G 1/0
 chr1:202 C/C 1/1
@@ -134,8 +145,15 @@ chr1:1010 T/T 1/1
 chrX:505 A/A 0/0
 chrX:606 C/T 1/2
 chrX:808 T/T 1/1
-chrY:707 G/G 1/1
-chrM:909 A/G 0/1"
+chrY:707 G 1"
+  elif [ "$name" = ancestrydna-male ]; then
+    want="chr1:101 A/G 1/0
+chr1:202 C/C 1/1
+chr1:303 G/T 1/2
+chr1:1010 T/T 1/1
+chrX:505 A 0
+chrX:808 T 1
+chrY:707 G 1"
   else
     want="chr1:101 A/G 1/0
 chr1:202 C/C 1/1
@@ -153,9 +171,11 @@ chrM:909 A 0"
     fail "${name}: the called sites differ from the fixture rows (want, then got)"
     printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
   fi
-  # AncestryDNA's MT row is a diploid A/G: one heterozygous call more.
+  # The 23andMe fixture has three heterozygous calls (chr1 twice, chrX:606).
+  # So has AncestryDNA, whose MT A G pair is now a no-call; for a male its
+  # chrX:606 pair is a no-call too.
   local hets=3
-  [ "$name" = ancestrydna ] && hets=4
+  [ "$name" = ancestrydna-male ] && hets=2
   if grep -q "Build check: ${hets} heterozygous call(s), fewer than 200" "${WORK}/${name}.log"; then
     pass "${name}: the build check says ${hets} heterozygous calls are too few"
   else fail "${name}: no 'too few to check the build' line for ${hets} heterozygous calls"; fi
@@ -165,7 +185,161 @@ chrM:909 A 0"
 }
 
 run_fixture ancestrydna ancestrydna.txt auto
+run_fixture ancestrydna-male ancestrydna.txt auto male
 run_fixture 23andme 23andme.txt auto
+
+# --- The pseudoautosomal regions and the sex given ----------------------------
+# GRCh37 holds PAR1 on X:60,001-2,699,520 and on Y:10,001-2,649,520, so the
+# made-up contigs here are 61,000 bases long. One file, run as male and as
+# female: an X het just outside PAR1 (60000), the same X het on PAR1's first
+# base (60001) and its Y row (10001, the same locus, the same call), a Y PAR
+# het with no X row (10002, read at X:60002), a Y PAR row whose X row has
+# another call (10003 against X:60003), a Y PAR no-call whose X row is a het
+# (10004 against X:60004), an X PAR no-call whose Y row is a het (60005 against
+# Y:10005), a Y PAR row and an X PAR row with one letter (10006, X:60007), an
+# X PAR het whose Y row is a "." no-call (60008 against Y:10008), a Y PAR het
+# whose X row is a "." no-call (10009 against X:60009; bcftools reads "." as
+# missing too), an X PAR het beside a Y I/D indel probe at its locus (60010
+# against Y:10010 "DI"), a Y PAR het beside an X I/D probe (10011 against
+# X:60011 "II"), an X PAR het listed twice beside the same call on Y (60012
+# twice and Y:10012: one record), two Y PAR probes of one locus with different
+# calls and no X row (10013 twice: one record, a no-call), and a hom call on Y
+# just outside PAR1 (10000). An I/D probe
+# is never paired with a base call: both hets stay. The X PAR calls stay two copies
+# for both sexes, and the locus is written once: a call beside a no-call is
+# kept, two different calls are a no-call, and a one-letter PAR row is a
+# no-call, never a one-copy call. For a male the X het outside the PAR is a no-call and the Y
+# call one copy; for a female the X het stays and the Y call conflicts with
+# the XX ploidy that female is read as: a no-call, with a warning that names
+# the assumption (sex alone does not establish XX) and the route that keeps
+# the call. That route, the same file with no sex given (par-none), keeps the
+# X het and writes the Y call as one copy, with no warning.
+setup_genome "${WORK}/par-male" 61000
+setup_genome "${WORK}/par-female" 61000
+setup_genome "${WORK}/par-none" 61000
+par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
+  /^>/ { c = substr($1, 2); next } c == "X" { x = x $0 } c == "Y" { y = y $0 }
+  END {
+    for (p = 60000; p <= 60013; p++) { b[p] = substr(x, p, 1); n[p] = next_of[b[p]] }
+    yb = substr(y, 10000, 1)
+    printf "# rsid\tchromosome\tposition\tgenotype\n"
+    printf "rs9300001\tX\t60000\t%s%s\n", b[60000], n[60000]
+    printf "rs9300002\tX\t60001\t%s%s\n", b[60001], n[60001]
+    printf "rs9300003\tX\t60003\t%s%s\n", b[60003], b[60003]
+    printf "rs9300008\tX\t60004\t%s%s\n", b[60004], n[60004]
+    printf "rs9300009\tX\t60005\t--\n"
+    printf "rs9300010\tX\t60007\t%s\n", n[60007]
+    printf "rs9300014\tX\t60008\t%s%s\n", b[60008], n[60008]
+    printf "rs9300015\tX\t60009\t.\n"
+    printf "rs9300018\tX\t60010\t%s%s\n", b[60010], n[60010]
+    printf "i9300019\tX\t60011\tII\n"
+    printf "rs9300022\tX\t60012\t%s%s\n", b[60012], n[60012]
+    printf "rs9300023\tX\t60012\t%s%s\n", b[60012], n[60012]
+    printf "rs9300004\tY\t10000\t%s%s\n", yb, yb
+    printf "rs9300005\tY\t10001\t%s%s\n", n[60001], b[60001]
+    printf "rs9300006\tY\t10002\t%s%s\n", b[60002], n[60002]
+    printf "rs9300007\tY\t10003\t%s%s\n", b[60003], n[60003]
+    printf "rs9300011\tY\t10004\t--\n"
+    printf "rs9300012\tY\t10005\t%s%s\n", b[60005], n[60005]
+    printf "rs9300013\tY\t10006\t%s\n", n[60006]
+    printf "rs9300016\tY\t10008\t.\n"
+    printf "rs9300017\tY\t10009\t%s%s\n", b[60009], n[60009]
+    printf "i9300020\tY\t10010\tDI\n"
+    printf "rs9300021\tY\t10011\t%s%s\n", b[60011], n[60011]
+    printf "rs9300024\tY\t10012\t%s%s\n", n[60012], b[60012]
+    printf "rs9300025\tY\t10013\t%s%s\n", b[60013], b[60013]
+    printf "rs9300026\tY\t10013\t%s%s\n", b[60013], n[60013]
+    printf "WANT male chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
+    printf "WANT male chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+    printf "WANT male chrX:60004 %s/%s 0/1\n", b[60004], n[60004]
+    printf "WANT male chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
+    printf "WANT male chrX:60008 %s/%s 0/1\n", b[60008], n[60008]
+    printf "WANT male chrX:60009 %s/%s 0/1\n", b[60009], n[60009]
+    printf "WANT male chrX:60010 %s/%s 0/1\n", b[60010], n[60010]
+    printf "WANT male chrX:60011 %s/%s 0/1\n", b[60011], n[60011]
+    printf "WANT male chrX:60012 %s/%s 0/1\n", b[60012], n[60012]
+    printf "WANT male chrY:10000 %s 0\n", yb
+    printf "WANT female chrX:60000 %s/%s 0/1\n", b[60000], n[60000]
+    printf "WANT female chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
+    printf "WANT female chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+    printf "WANT female chrX:60004 %s/%s 0/1\n", b[60004], n[60004]
+    printf "WANT female chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
+    printf "WANT female chrX:60008 %s/%s 0/1\n", b[60008], n[60008]
+    printf "WANT female chrX:60009 %s/%s 0/1\n", b[60009], n[60009]
+    printf "WANT female chrX:60010 %s/%s 0/1\n", b[60010], n[60010]
+    printf "WANT female chrX:60011 %s/%s 0/1\n", b[60011], n[60011]
+    printf "WANT female chrX:60012 %s/%s 0/1\n", b[60012], n[60012]
+    printf "WANT none chrX:60000 %s/%s 0/1\n", b[60000], n[60000]
+    printf "WANT none chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
+    printf "WANT none chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+    printf "WANT none chrX:60004 %s/%s 0/1\n", b[60004], n[60004]
+    printf "WANT none chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
+    printf "WANT none chrX:60008 %s/%s 0/1\n", b[60008], n[60008]
+    printf "WANT none chrX:60009 %s/%s 0/1\n", b[60009], n[60009]
+    printf "WANT none chrX:60010 %s/%s 0/1\n", b[60010], n[60010]
+    printf "WANT none chrX:60011 %s/%s 0/1\n", b[60011], n[60011]
+    printf "WANT none chrX:60012 %s/%s 0/1\n", b[60012], n[60012]
+    printf "WANT none chrY:10000 %s 0\n", yb
+  }' "${WORK}/par-male/reference_hg19/human_g1k_v37.fasta")
+for par_sex in male female none; do
+  par_g="${WORK}/par-${par_sex}"
+  par_arg=$par_sex
+  [ "$par_sex" = none ] && par_arg=
+  mkdir -p "${par_g}/S1/raw"
+  grep -v '^WANT' <<<"$par_rows" > "${par_g}/S1/raw/S1_raw.txt"
+  echo "--- par-${par_sex}: chip-to-vcf.sh S1 23andme ${par_arg}"
+  rc=0
+  GENOME_DIR="$par_g" REF_FASTA="${par_g}/reference/test38.fasta" \
+    "${REPO}/scripts/chip-to-vcf.sh" S1 23andme ${par_arg:+"$par_arg"} > "${WORK}/par-${par_sex}.log" 2>&1 || rc=$?
+  sed 's/^/    /' "${WORK}/par-${par_sex}.log"
+  if [ "$rc" -eq 0 ]; then pass "par-${par_sex}: chip-to-vcf.sh exited 0"
+  else fail "par-${par_sex}: chip-to-vcf.sh exited ${rc}"; fi
+  want=$(sed -n "s/^WANT ${par_sex} //p" <<<"$par_rows")
+  got=$(bcf "$par_g" query -e 'GT="mis"' -f '%CHROM:%POS [%TGT] [%GT]\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null || true)
+  if [ "$got" = "$want" ]; then pass "par-${par_sex}: the PAR calls are two copies, written once at their X position; X and Y outside the PARs follow the sex"
+  else
+    fail "par-${par_sex}: the called sites differ (want, then got)"
+    printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
+  fi
+  n_x60001=$(bcf "$par_g" query -r chrX:60001 -f '%POS\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null | grep -c . || true)
+  if [ "$n_x60001" -eq 1 ]; then pass "par-${par_sex}: X:60001 and its Y row make one record"
+  else fail "par-${par_sex}: ${n_x60001} record(s) at chrX:60001, want 1"; fi
+  for par_pos in 60012 60013; do
+    n_par=$(bcf "$par_g" query -r "chrX:${par_pos}" -f '%POS\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null | grep -c . || true)
+    if [ "$n_par" -eq 1 ]; then pass "par-${par_sex}: every base row of the PAR locus X:${par_pos} makes one record"
+    else fail "par-${par_sex}: ${n_par} record(s) at chrX:${par_pos}, want 1"; fi
+  done
+  if grep -q 'Y pseudoautosomal rows: 12 read at their X positions. Pseudoautosomal loci on more than one row: 8: 2 with the same call kept once, 4 with one call beside no-calls kept the call, 2 with different calls made a no-call' "${WORK}/par-${par_sex}.log"; then
+    pass "par-${par_sex}: the log counts the Y PAR rows"
+  else fail "par-${par_sex}: no count of the Y PAR rows"; fi
+  if grep -q 'Pseudoautosomal rows with one letter: 2 made no-calls' "${WORK}/par-${par_sex}.log"; then
+    pass "par-${par_sex}: the log counts the one-letter PAR rows made no-calls"
+  else fail "par-${par_sex}: no count of the one-letter PAR rows"; fi
+done
+if grep -q '^WARNING: 1 call(s) on Y outside the pseudoautosomal regions in a sample given as female' "${WORK}/par-female.log"; then
+  pass "par-female: a Y call outside the PARs warns that it conflicts with the sex given"
+else fail "par-female: no warning for a Y call outside the PARs"; fi
+# The warning names the XX assumption, says that sex alone does not establish
+# it, and names the route that keeps the calls. It makes no categorical claim
+# that a female has no Y.
+if grep -q '^Sex: female (read as XX, an assumption' "${WORK}/par-female.log"; then
+  pass "par-female: the log says female is read as an XX assumption"
+else fail "par-female: no line saying female is read as an XX assumption"; fi
+if grep -q 'female is read as an XX ploidy assumption, and these calls conflict with it. Sex alone does not' "${WORK}/par-female.log" \
+  && grep -q 'establish XX: a female can have a Y chromosome (46,XY)' "${WORK}/par-female.log"; then
+  pass "par-female: the warning names the XX ploidy assumption and says sex alone does not establish it"
+else fail "par-female: the warning does not name the XX ploidy assumption"; fi
+if grep -q 'To keep them, run again without the sex argument' "${WORK}/par-female.log"; then
+  pass "par-female: the warning names the run without a sex as the route that keeps the Y calls"
+else fail "par-female: the warning does not say how to keep the Y calls"; fi
+if grep -qi 'female has no copy of Y\|if the sample is male' "${WORK}/par-female.log"; then
+  fail "par-female: the log says a female has no Y, or that only a male keeps the calls"
+else pass "par-female: no categorical claim that a female has no Y"; fi
+for par_sex in male none; do
+  if grep -q 'WARNING: .* on Y outside the pseudoautosomal regions' "${WORK}/par-${par_sex}.log"; then
+    fail "par-${par_sex}: the Y call warns"
+  else pass "par-${par_sex}: no warning for the Y call"; fi
+done
 
 # A cut AncestryDNA file (its last row lost the second allele) stops with the
 # line number and writes no VCF. The script before this check skipped the row
