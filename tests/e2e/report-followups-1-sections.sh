@@ -92,8 +92,8 @@ for kind in full bare; do
 ]' > "${d}/expansion_hunter/${T}_eh_catalog.json"
     {
       printf 'locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares'
-      printf '\tverdict\tnote\nSAMD12\tchr8\t118366812\t118366918\t5\tTGAAA\tpathogenic\t1.0\tTGAAA=1.0'
-      printf '\tpathogenic_motif\tmotif TGAAA (pathogenic) in 5 of 5 repeat reads: confirm with repeat-primed PCR\n'
+      printf '\tverdict\tnote\tPGP_MOTIF_ANCHOR_V2\nSAMD12\tchr8\t118366812\t118366918\t5\tTGAAA\tpathogenic\t1.0\tTGAAA=1.0'
+      printf '\tpathogenic_motif\tmotif TGAAA (pathogenic) in 5 of 5 repeat reads: confirm with repeat-primed PCR\t20\n'
     } > "${d}/expansion_hunter/${T}_str_motifs.tsv"
   fi
 done

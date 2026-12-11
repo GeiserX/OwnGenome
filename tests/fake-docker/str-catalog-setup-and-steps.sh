@@ -24,7 +24,8 @@
 #      the loci it does not grade (MUC1) and copies the catalog beside the
 #      VCF; step 9b grades with that copy and counts the motif of the
 #      flagged FAME locus with it (og str motif, from expansion_hunter/ with
-#      a relative output);
+#      a relative output); a second run keeps that table and counts again
+#      over one without the anchor column;
 #      STRANGER_REPEATS=bundled goes back to
 #      Stranger's GRCh38 catalog.
 #   4. EH_CATALOG=bundled: the ExpansionHunter call is the one step 09 makes
@@ -114,7 +115,7 @@ case " $* " in
     wd=$(tail -n 1 "$FAKE_DOCKER_LOG" | sed -n 's/.* -w \([^ ]*\) .*/\1/p')
     prev=""
     for a in "$@"; do [ "$prev" = --out ] && out=$(host_path "${wd}/${a}"); prev=$a; done
-    printf 'locus\tverdict\nSAMD12\tpathogenic_motif\n' > "$out" ;;
+    printf 'locus\tverdict\tPGP_MOTIF_ANCHOR_V2\nSAMD12\tpathogenic_motif\t20\n' > "$out" ;;
   *" stranger "*)
     # One FAME record Stranger flags, so step 9b counts its motif.
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
@@ -180,6 +181,17 @@ docker_log_has "-v [^ ]*/bin:/pgp-bin:ro -w /genome/sample1/expansion_hunter ${P
   "step 9b did not count the motif of the flagged FAME locus with og, from expansion_hunter/, with the catalog"
 if grep -q 'rfc1_motif\.py' "$FAKE_DOCKER_LOG"; then fail "step 9b still calls bin/rfc1_motif.py"; fi
 grep -q $'^SAMD12\tpathogenic_motif' "${EH_DIR}/sample1_str_motifs.tsv" 2>/dev/null || fail "step 9b wrote no sample1_str_motifs.tsv"
+# A second run keeps that table, newer than the VCF and with og's anchor
+# column. A table without the column (counted before step 9b took only reads
+# placed at the locus) is counted again, though it is just as new.
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 stranger-again "${SCRIPTS}/09b-stranger.sh" sample1
+if grep -q ' /pgp-bin/og str motif ' "$FAKE_DOCKER_LOG"; then fail "step 9b counted the motif again over a current table"; fi
+printf 'locus\tverdict\nSAMD12\tbenign_motif\n' > "${EH_DIR}/sample1_str_motifs.tsv"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 stranger-unanchored "${SCRIPTS}/09b-stranger.sh" sample1
+docker_log_has ' /pgp-bin/og str motif .* --flagged ' "step 9b kept a motif table without the anchor column"
+grep -q $'^SAMD12\tpathogenic_motif\t20$' "${EH_DIR}/sample1_str_motifs.tsv" || fail "step 9b did not replace the table without the anchor column"
 rm -f "${EH_DIR}/sample1_eh_stranger.vcf"
 : > "$FAKE_DOCKER_LOG"
 STRANGER_REPEATS=bundled run_expect 0 stranger-bundled "${SCRIPTS}/09b-stranger.sh" sample1

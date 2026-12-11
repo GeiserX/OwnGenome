@@ -139,8 +139,8 @@ chr1\t10\t.\tC\t<STR8>\t.\tPASS\tEND=20;VARID=EXTRA1\t${EH_FORMAT}\t\
 short\t1\t.\tC"
 put $f/expansion_hunter/S_eh_stranger.vcf "${VCF_HEAD}${EH_RECS}\n"
 at "$OLD" $f/expansion_hunter/S_eh.vcf
-put $f/expansion_hunter/S_rfc1_motif.tsv "verdict\tnote\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\trepeat_reads\npathogenic\tAAGGG dominant\tAAGGG\tpathogenic\t0.9\tAAGGG:0.9\t40\n"
-put $f/expansion_hunter/S_str_motifs.tsv "locus\tverdict\tnote\tdominant_motif\nFMR1\tinterrupted\tAGG\tCGG\n\tx\tx\tx\n"
+put $f/expansion_hunter/S_rfc1_motif.tsv "verdict\tnote\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\trepeat_reads\tPGP_MOTIF_ANCHOR_V2\npathogenic\tAAGGG dominant\tAAGGG\tpathogenic\t0.9\tAAGGG:0.9\t40\t20\n"
+put $f/expansion_hunter/S_str_motifs.tsv "locus\tverdict\tnote\tdominant_motif\tPGP_MOTIF_ANCHOR_V2\nFMR1\tinterrupted\tAGG\tCGG\t20\n\tx\tx\tx\t20\n"
 put $f/expansion_hunter/S_eh_catalog.json '[{"LocusId": "EXTRA1", "NoThresholds": "no published range"}, {"LocusId": "X"}, 3]'
 put $f/telomere/S/S/S_summary.tsv "PID\tsample\ttotal_reads\tread_lengths\tintratel_reads\ttel_content\nS\ttumor\t620000000\t100,150\t40\t1.5\n"
 put $f/vcf/S_roh.txt "# RG\nRG\tS\tchrY\t2781480\t47781479\t45000000\t900\t50

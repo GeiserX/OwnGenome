@@ -113,13 +113,16 @@ fi
 # When RFC1 is flagged, og str motif counts the pentamer motif of the
 # reads at the locus (soft-clipped bases and mates mapped elsewhere
 # included) and writes a benign, pathogenic or uncertain verdict. It runs
-# again whenever Stranger did, so its table is never older than the VCF.
+# again whenever Stranger did, so its table is never older than the VCF, and
+# over a table without og's anchor column (PGP_MOTIF_ANCHOR_V2), whose count
+# may hold reads placed elsewhere: og summary collect reads no verdict there.
 # og reads the BAM itself and writes a relative path from OUTPUT_DIR.
+anchored() { local head=""; IFS= read -r head < "$1" || true; [[ "$head" == *$'\tPGP_MOTIF_ANCHOR_V2' ]]; }
 RFC1_FLAG=$(awk -F'\t' '!/^#/ && $8 ~ /(^|;)REPID=RFC1(;|$)/ && $8 ~ /(^|;)STR_STATUS=[^;]*(pre|full)_mutation/ {print "yes"; exit}' "$OUT_VCF")
 if [ -z "$RFC1_FLAG" ]; then
   rm -f "$MOTIF_TSV"
 elif [ -z "$STRANGER_RAN" ] && [ -s "$MOTIF_TSV" ] && [ "$MOTIF_TSV" -nt "$OUT_VCF" ] \
-     && ! grep -q $'\tnot_checked\t' "$MOTIF_TSV"; then
+     && ! grep -q $'\tnot_checked\t' "$MOTIF_TSV" && anchored "$MOTIF_TSV"; then
   # A not_checked table (no BAM last time) is redone, so a BAM that appeared
   # since gets counted.
   echo "RFC1 motif count already exists: ${MOTIF_TSV}"
@@ -141,11 +144,12 @@ fi
 # The other loci whose motif decides (catalog fields PathogenicMotifs): one
 # row per locus Stranger flags, with the catalog's motifs. Only with a
 # catalog that names motifs, and again whenever Stranger ran; a not_checked
-# table (no BAM last time) is redone, as RFC1's is.
+# table (no BAM last time) or one without the anchor column is redone, as
+# RFC1's is.
 if [ "${#CAT_ARGS[@]}" -eq 0 ]; then
   rm -f "$OTHER_TSV"
 elif [ -n "$STRANGER_RAN" ] || [ ! -e "$OTHER_TSV" ] || [ "$OUT_VCF" -nt "$OTHER_TSV" ] \
-     || grep -q $'\tnot_checked\t' "$OTHER_TSV"; then
+     || grep -q $'\tnot_checked\t' "$OTHER_TSV" || ! anchored "$OTHER_TSV"; then
   if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
     MOTIF_ARGS=(--bam "$(cpath "$BAM")")
   else

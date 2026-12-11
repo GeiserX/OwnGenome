@@ -7,7 +7,9 @@
 #   path    RFC1 at 100 and 150 units, in-repeat; AAGGG reads (soft-clipped, unmapped
 #           and placed at the mate, mates on another contig, reverse strand)
 #           and three reference reads: Stranger flags full_mutation, the
-#           count says pathogenic_motif, and the text report prints it.
+#           count says pathogenic_motif, and the text report prints it. A
+#           second run keeps the table; a table without og's anchor column
+#           is counted again.
 #   benign  the same record; AAAAG reads: benign_motif.
 #   normal  RFC1 at 5 units on spanning reads: Stranger does not flag it, so
 #           no motif table is written (the control that the count runs only
@@ -79,6 +81,14 @@ check "path: the text report prints the verdict under the RFC1 flag" \
 check "path: the text report prints the in-repeat count as a lower bound" grep -q 'RFC1 .*>=80/>=130' "$TXT"
 run_step 09b-stranger.sh "$P"
 check "path: a second run keeps the table" has 'RFC1 motif count already exists' "$(cat "$STEP_LOG")"
+check_eq "path: the table carries the anchor mapping quality" "$(motif_col "$P" PGP_MOTIF_ANCHOR_V2)" 20
+# A table without that column, as new as the VCF, was counted before step 9b
+# took only reads placed at the locus: a third run counts again.
+P_TAB="${GENOME_DIR}/${P}/expansion_hunter/${P}_rfc1_motif.tsv"
+cut -f1-11 "$P_TAB" > "${P_TAB}.old" && mv "${P_TAB}.old" "$P_TAB"
+run_step 09b-stranger.sh "$P"
+check "path: a table without the anchor column is counted again" has 'RFC1 is flagged: counting the repeat motif' "$(cat "$STEP_LOG")"
+check_eq "path: the new table carries the column" "$(motif_col "$P" PGP_MOTIF_ANCHOR_V2)" 20
 
 # --- benign: AAAAG reads -------------------------------------------------------------
 B="${SAMPLE}rfc1benign"

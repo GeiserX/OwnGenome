@@ -348,6 +348,37 @@ fn both_reports_show_ungraded_repeats_and_a_fresh_motif_count() {
 }
 
 #[test]
+fn a_rebuilt_report_reads_no_verdict_from_a_motif_table_without_the_anchor_column() {
+    // Each table is newer than Stranger's VCF but carries no anchor column:
+    // its counts may include reads placed elsewhere in the genome.
+    let head = "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\tverdict\tnote\n";
+    let rfc1 = Sample::new("report-motif-anchor-rfc1", "S");
+    put_repeat_sizing(&rfc1);
+    rfc1.put(RFC1, format!("{head}RFC1\tchr4\t39348425\t39348479\t24\tAAGGG\tpathogenic\t0.92\tAAGGG=0.92,AAAAG=0.08\tpathogenic_motif\tmotif AAGGG (pathogenic) in 22 of 24 repeat reads (92%)\n"));
+    let other = Sample::new("report-motif-anchor-other", "S");
+    put_ungraded_repeat(&other);
+    other.put("expansion_hunter/S_str_motifs.tsv", format!("{head}SAMD12\tchr8\t118366812\t118366918\t5\tTGAAA\tpathogenic\t1.0\tTGAAA=1.0\tpathogenic_motif\tmotif TGAAA (pathogenic) in 5 of 5 repeat reads\n"));
+    for (d, locus) in [(&rfc1, "RFC1"), (&other, "SAMD12")] {
+        with_reports(d, |txt, html| {
+            let card = card(html, "Repeat Expansions");
+            for report in [txt, card] {
+                has(
+                    report,
+                    &[
+                        &format!(
+                            "{locus} motif count: not_checked: the motif count was written before step 9b counted only reads placed at the locus"
+                        ),
+                        "rerun step 9b",
+                    ],
+                );
+                assert!(!report.contains("pathogenic_motif"), "{report}");
+                assert!(!report.contains("(pathogenic) in"), "{report}");
+            }
+        });
+    }
+}
+
+#[test]
 fn both_reports_render_cpsr_disagreements_and_database_versions() {
     let d = Sample::new("report-cpsr", "S");
     put_cpsr(&d);

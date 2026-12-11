@@ -295,7 +295,7 @@ pub fn put_ungraded_repeat(d: &Sample) {
         }
     }
     d.put(STR_CATALOG, r#"[{"LocusId":"MUC1","NoThresholds":"the reference repeat is 1200 bases, longer than 300: short reads cannot size it"},{"LocusId":"SAMD12","NormalMax":1,"PathologicMin":105}]"#);
-    d.put("expansion_hunter/S_str_motifs.tsv", "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\tverdict\tnote\nSAMD12\tchr8\t118366812\t118366918\t5\tTGAAA\tpathogenic\t1.0\tTGAAA=1.0\tpathogenic_motif\tmotif TGAAA (pathogenic) in 5 of 5 repeat reads: confirm with repeat-primed PCR\n");
+    d.put("expansion_hunter/S_str_motifs.tsv", "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\tverdict\tnote\tPGP_MOTIF_ANCHOR_V2\nSAMD12\tchr8\t118366812\t118366918\t5\tTGAAA\tpathogenic\t1.0\tTGAAA=1.0\tpathogenic_motif\tmotif TGAAA (pathogenic) in 5 of 5 repeat reads: confirm with repeat-primed PCR\t20\n");
 }
 
 pub fn put_export(d: &Sample) {
@@ -546,7 +546,7 @@ pub fn put_repeat_sizing(d: &Sample) {
     d.put(STR, &rows);
     d.old(STR);
     d.put(STRANGER, rows);
-    d.put(RFC1, "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\tverdict\tnote\nRFC1\tchr4\t39348425\t39348479\t24\tAAAAG\tbenign\t0.92\tAAAAG=0.92,AAAGG=0.08\tbenign_motif\tmotif AAAAG (benign) in 22 of 24 repeat reads (92%): the flag is not supported\n");
+    d.put(RFC1, "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\tverdict\tnote\tPGP_MOTIF_ANCHOR_V2\nRFC1\tchr4\t39348425\t39348479\t24\tAAAAG\tbenign\t0.92\tAAAAG=0.92,AAAGG=0.08\tbenign_motif\tmotif AAAAG (benign) in 22 of 24 repeat reads (92%): the flag is not supported\t20\n");
 }
 
 pub fn put_stranger(d: &Sample) {

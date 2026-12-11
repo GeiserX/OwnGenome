@@ -237,7 +237,20 @@ fn motif_table(c: &Ctx<'_>, name: &str, after: &str) -> Result<Option<super::uti
     table(&p.path, false).map(Some)
 }
 
+/// Why a motif table without the anchor column is not read: it may count
+/// reads that were not placed at the locus.
+const MOTIF_PREDATES_ANCHOR: &str = "the motif count was written before step 9b counted only reads placed at the locus (mapping quality 20 or more, or beside a mate placed there), so its verdict is not read: rerun step 9b, and confirm the flag with repeat-primed PCR";
+
+/// A motif row as the summary keeps it. A row of a table counted before
+/// reads had to be placed at the locus (no anchor column) keeps no verdict:
+/// it reads `not_checked` and says why.
 fn motif_row(r: &pycompat::csv::DictRow) -> Value {
+    if r.get(og_bam::motif::ANCHOR_COLUMN).is_none() {
+        return Obj::new()
+            .set("verdict", s("not_checked"))
+            .set("note", s(MOTIF_PREDATES_ANCHOR))
+            .val();
+    }
     MOTIF_KEYS
         .iter()
         .fold(Obj::new(), |o, k| o.set(k, get_default(r, k, ".")))

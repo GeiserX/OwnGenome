@@ -1213,6 +1213,30 @@ fn repeat_sizing_uses_flanking_spanning_and_in_repeat_evidence() {
 }
 
 #[test]
+fn a_newer_motif_table_without_the_anchor_column_keeps_no_verdict() {
+    let d = Sample::new("repeat-motif-anchor", "S");
+    put_repeat_sizing(&d);
+    let rfc1 =
+        |summary: &Value| row(data(summary, "expansions"), "flagged", "locus", "RFC1").clone();
+    expect(
+        &rfc1(&d.collect()),
+        "rfc1_motif.verdict",
+        r#""benign_motif""#,
+    );
+
+    // Written after Stranger's VCF, so not stale by date, but counted before
+    // reads had to be placed at the locus.
+    d.put(RFC1, "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\tdominant_share\tmotif_shares\tverdict\tnote\nRFC1\tchr4\t39348425\t39348479\t24\tAAGGG\tpathogenic\t0.92\tAAGGG=0.92,AAAAG=0.08\tpathogenic_motif\tmotif AAGGG (pathogenic) in 22 of 24 repeat reads (92%)\n");
+    let legacy = rfc1(&d.collect());
+    expect(&legacy, "rfc1_motif.verdict", r#""not_checked""#);
+    let note = string(&legacy, "rfc1_motif.note");
+    assert!(note.contains("rerun step 9b"), "{note}");
+    assert!(note.contains("mapping quality 20"), "{note}");
+    let motif = dumps(at(&legacy, "rfc1_motif"), &Dump::default()).unwrap();
+    assert!(!motif.contains("pathogenic"), "{motif}");
+}
+
+#[test]
 fn annotsv_marks_exon_edges_checks_support_and_keeps_downgrades_apart() {
     const RAW: &str = "annotsv/S_sv_class4_5.tsv";
     const CHECKED: &str = "annotsv/S_sv_class4_5_checked.tsv";

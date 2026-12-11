@@ -22,7 +22,9 @@
 //!
 //! The output keeps the Python's columns: a header and one row per
 //! locus (`locus chrom start end repeat_reads dominant_motif dominant_class
-//! dominant_share motif_shares verdict note`).
+//! dominant_share motif_shares verdict note`), then [`ANCHOR_COLUMN`] with
+//! the anchor mapping quality, which marks a table counted only from reads
+//! placed at the locus.
 //! A benign majority cannot dismiss pathogenic or unknown motif reads.
 
 use std::collections::{HashMap, HashSet};
@@ -56,6 +58,10 @@ const BENIGN_SHARE: f64 = 0.5;
 
 const COLUMNS: &str = "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\t\
                        dominant_share\tmotif_shares\tverdict\tnote";
+/// The last column of the table: its cells hold [`MIN_ANCHOR_MAPQ`]. A table
+/// without it was counted before reads had to be placed at the locus, and
+/// `og summary collect` does not read its verdicts.
+pub const ANCHOR_COLUMN: &str = "PGP_MOTIF_ANCHOR_V2";
 
 /// What a known motif means at its locus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -797,11 +803,11 @@ fn run(a: &Args) -> Result<String, String> {
         }
         return Ok("No flagged locus with motifs in the catalog: no motif count\n".to_owned());
     }
-    let mut text = format!("{COLUMNS}\n");
+    let mut text = format!("{COLUMNS}\t{ANCHOR_COLUMN}\n");
     let mut said = String::new();
     for r in &rows {
         text.push_str(&r.join("\t"));
-        text.push('\n');
+        text.push_str(&format!("\t{MIN_ANCHOR_MAPQ}\n"));
         said.push_str(&format!("{} motif count: {} ({})\n", r[0], r[9], r[10]));
     }
     let mut f = AtomicFile::create(out).map_err(|e| format!("cannot write {out}: {e}"))?;
