@@ -44,7 +44,7 @@ A count outside a range is not a finding by itself. Read the findings, not the c
 | Finding | Rough typical range | Why It Seems Scary |
 |---|---|---|
 | Total variants | about 4.5-5.5 million | Sounds like millions of "mutations" — but >99.9% are normal human variation |
-| ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Most hits are recessive carriers — you need TWO copies to be affected |
+| ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Many hits are one copy in an autosomal recessive gene (carrier status). A hit in a dominant gene, an X-linked hit in a male (one copy is all he has) or in a female for some X-linked conditions, or two hits in one recessive gene can matter; how much depends on the inheritance, genotype, phase and penetrance of each hit |
 | HIGH impact variants (VEP) | about 100-150 | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
 | Structural variants | thousands | Most are in non-coding regions. Your parents had them too. The count depends strongly on the callers you ran. |
 | Low-level heteroplasmic mitochondrial variants | from none to dozens | The count depends on read depth on chrM and on the caller's allele-fraction floor. Low-level heteroplasmy is common and often age-related. |
