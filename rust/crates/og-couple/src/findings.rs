@@ -990,10 +990,10 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
     let kind = t.get("finding").map(String::as_str);
     if !matches!(
         kind,
-        Some("none" | "deletion" | "conversion" | "pseudogene_deletion")
+        Some("none" | "deletion" | "conversion" | "pseudogene_deletion" | "module_loss")
     ) {
         return Err(Die::one(format!(
-            "{path}: a called CYP21A2 table with the finding {} (none, deletion, conversion or pseudogene_deletion)",
+            "{path}: a called CYP21A2 table with the finding {} (none, deletion, conversion, pseudogene_deletion or module_loss)",
             py_repr(kind)
         )));
     }
@@ -1045,10 +1045,21 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
     }
     // Each site tests its own change, so a site under the read count is
     // not assessed, whatever the others show.
+    // One module fewer with sites unread: the deletion type is open, and the
+    // 30 kb chimeric deletion would be a carrier finding.
     let unread = unread_psv_sites(&t);
     let gap = (!unread.is_empty()).then(|| {
+        let open = if kind == Some("module_loss") {
+            format!(
+                "one RCCX module fewer (module total {} of {}) with the deletion type not resolved (a pseudogene deletion or the 30 kb chimeric deletion); ",
+                get("module_total"),
+                get("expected_total")
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "CYP21A2 PSV sites not read (too few reads), so not assessed there: {}",
+            "CYP21A2 {open}PSV sites not read (too few reads), so not assessed there: {}",
             unread.join(", ")
         )
     });

@@ -2099,9 +2099,83 @@ fn an_older_catalog_six_site_negative_is_qualified_when_sites_are_unread() {
         assert!(reading.contains(&s.name), "{} in {reading}", s.name);
     }
     assert!(!b.line.contains("six sites"), "{}", b.line);
+    // The step's own output (step 35 and the Nextflow log print this line)
+    // names the unread sites too, not only the table.
+    assert!(
+        b.line
+            .contains("not read (under 30 reads), so not assessed there: "),
+        "{}",
+        b.line
+    );
+    for s in &r.psv[1..] {
+        assert!(b.line.contains(&s.name), "{} in {}", s.name, b.line);
+    }
+    assert!(!b.line.contains(&r.psv[0].name), "{}", b.line);
     // Every site read: the older text is true, and it is kept.
     let b = cyp_call_with(&older, &bed, &pile, 0.1);
     let reading = b.v("reading").unwrap_or_default();
     assert!(reading.contains("at the six sites read"), "{reading}");
     assert!(!reading.contains("not read"), "{reading}");
+    assert!(!b.line.contains("not read"), "{}", b.line);
+}
+
+/// One RCCX module fewer, one site read at the usual two CYP21A2 copies and
+/// five unread: the read site keeps CYP21A2, but the five are where the 30
+/// kb chimeric deletion could differ from a pseudogene deletion. The call
+/// says one module fewer of unresolved type, names the five, and never
+/// reads as a pseudogene deletion; with all six read (the control) it does.
+#[test]
+fn one_module_fewer_with_unread_sites_leaves_the_deletion_type_open() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 3.0, &[]);
+    let keep: Vec<String> = [r.psv[0].gene_pos, r.psv[0].pseudo_pos]
+        .iter()
+        .map(|p| (p + 1).to_string())
+        .collect();
+    let thin: String = pile
+        .lines()
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            if keep.iter().any(|k| k == c[1]) {
+                format!("{l}\n")
+            } else {
+                format!("{}\t{}\tN\t1\tC\tI\n", c[0], c[1])
+            }
+        })
+        .collect();
+    let b = cyp_call(&bed, &thin, 0.1);
+    assert_eq!(
+        (b.v("status"), b.v("finding"), b.copies(), b.total()),
+        (Some("called"), Some("module_loss"), Some(2), Some(3)),
+        "{b:?}"
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.starts_with("one RCCX module fewer with CYP21A2 kept at the sites read, but the deletion type is not resolved"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("or the 30 kb chimeric deletion, a carrier pattern"),
+        "{reading}"
+    );
+    assert!(!reading.contains("at every site read"), "{reading}");
+    for s in &r.psv[1..] {
+        assert!(reading.contains(&s.name), "{} in {reading}", s.name);
+        assert!(b.line.contains(&s.name), "{} in {}", s.name, b.line);
+    }
+    assert!(
+        b.line.starts_with("CYP21A2: called (module_loss; 2 gene copies, module total 3 of 4); not read (under 30 reads)"),
+        "{}",
+        b.line
+    );
+    // Every site read: a pseudogene deletion, as before.
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(b.v("finding"), Some("pseudogene_deletion"), "{b:?}");
+    assert!(
+        b.v("reading")
+            .unwrap_or_default()
+            .contains("CYP21A2 kept at every site read"),
+        "{b:?}"
+    );
+    assert!(!b.line.contains("not read"), "{}", b.line);
 }

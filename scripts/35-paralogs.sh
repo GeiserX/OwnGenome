@@ -405,8 +405,9 @@ echo "HBA1/HBA2:   ${HBA_OUT}"
 echo "Dosage:      ${DOSAGE_OUT}"
 column -t -s $'\t' "$DOSAGE_OUT" 2>/dev/null || cat "$DOSAGE_OUT"
 echo "CYP21A2:     ${CYP21_OUT}: $(awk -F'\t' '$1 == "status" {st = $2} $1 == "cyp21a2_copies" {c = $2}
-  $1 == "module_total" {t = $2} $1 == "finding" {f = $2} $1 == "reason" {r = $2}
-  END {print st ", " c " CYP21A2 copies, module total " t ", finding " f (r != "." ? " (" r ")" : "")}' "$CYP21_OUT")"
+  $1 == "module_total" {t = $2} $1 == "finding" {f = $2} $1 == "reason" {r = $2} $1 == "reading" {rd = $2}
+  END {i = index(rd, "not read (under"); u = i ? "; " substr(rd, i) : ""
+    print st ", " c " CYP21A2 copies, module total " t ", finding " f (r != "." ? " (" r ")" : "") u}' "$CYP21_OUT")"
 echo "Intervals:   ${INTERVAL_OUT} (sex ${SEX}); rows with a change:"
 awk -F'\t' 'NR > 1 && ($9 == "deletion" || $9 == "duplication") {print "  " $1 ": " $9 " (" $7 " copies, " $8 " expected)"; n++}
   END {if (NR <= 1) print "  none assessed: the table lists no row"; else if (!n) print "  none"}' "$INTERVAL_OUT"

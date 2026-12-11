@@ -1826,7 +1826,8 @@ fn both_reports_list_a_one_partner_cyp21a2_row_whose_partner_was_not_fully_asses
             has(
                 report,
                 &[
-                    "genes where only one partner carries a change: 2",
+                    "genes where only one partner carries a change: 1; genes where one partner carries a \
+                     change and the other was not fully assessed: 1",
                     "One partner, the other not fully assessed: CYP21A2 (Condition-specific review): \
                      condition-specific review; the other partner not fully assessed. This sample: .. A: \
                      a-deletion",
@@ -1834,6 +1835,47 @@ fn both_reports_list_a_one_partner_cyp21a2_row_whose_partner_was_not_fully_asses
                 ],
             );
             assert!(!report.contains("GJB2 (GJB2 disease)"), "{report}");
+        }
+    });
+}
+
+/// A CYP21A2 call of one RCCX module fewer with five sites unread: both
+/// reports give the module loss of unresolved type and name the sites, never
+/// a pseudogene deletion.
+#[test]
+fn both_reports_leave_a_cyp21a2_module_loss_with_unread_sites_unresolved() {
+    let d = Sample::new("report-cyp-module-loss", "S");
+    let mut t = String::from(
+        "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t3\n\
+         expected_total\t4\nestimate\t3.01\nfinding\tmodule_loss\nconversion_sites\t.\n\
+         psv_PSV_In2G\t30 gene, 15 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00\n",
+    );
+    for site in ["I172N", "V237E", "V281L", "Q318X", "R356W"] {
+        t += &format!(
+            "psv_PSV_{site}\t1 gene, 0 pseudogene, 0 other reads; copies . (.); ratio .\n"
+        );
+    }
+    t += &format!(
+        "target_depth\t40.00\ncontrol_depth\t20.00\nreason\t.\nreading\t{}; not read (under 30 reads), so not \
+         assessed there: PSV_I172N, PSV_V237E, PSV_V281L, PSV_Q318X, PSV_R356W\nmapq0_share\t0.100\nmessage\t.\n",
+        "one RCCX module fewer with CYP21A2 kept at the sites read, but the deletion type is not resolved: \
+         it may be a CYP21A1P (pseudogene) deletion, common and not a carrier finding, or the 30 kb chimeric \
+         deletion, a carrier pattern for 21-hydroxylase deficiency (congenital adrenal hyperplasia); the two \
+         can differ at the sites not read, and a clinical test (MLPA or long-range PCR) tells them apart"
+    );
+    d.put(CYP21A2, t);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "2 CYP21A2 copies, module total 3 of 4, finding module_loss",
+                    "but the deletion type is not resolved",
+                    "or the 30 kb chimeric deletion, a carrier pattern",
+                    "not read (under 30 reads), so not assessed there: PSV_I172N",
+                ],
+            );
+            assert!(!report.contains("pseudogene_deletion"), "{report}");
         }
     });
 }

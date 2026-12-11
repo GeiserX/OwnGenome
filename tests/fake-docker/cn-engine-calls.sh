@@ -9,7 +9,11 @@
 #   - the tables say what the depths give: four alpha-globin genes, two RHD gene copies
 #     with pseudogene status undetermined, 20.0 KIV-2 repeats;
 #   - a control segment with no read (FAKE_ZERO=flank_e19, the others at 30x)
-#     fails step 46 with BROKEN_CONTROL, never a count.
+#     fails step 46 with BROKEN_CONTROL, never a count;
+#   - CYP21A2 with one RCCX module fewer (FAKE_CYP=1: CYP21A1P at half
+#     depth, some MAPQ 0 reads) and only the I172N site read (FAKE_PILEUP):
+#     step 35's own output names the five unread sites, in og cn call's line
+#     and in the step's closing summary, and calls no pseudogene deletion.
 # The case needs bin/og (scripts/setup.sh --og). Guard's og-musl job runs it
 # with bin/og and treats a skip as a failure.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -36,7 +40,7 @@ use_output_hook   # writes host-path.sh, which the hook below reads
 # name is column 6 of a marker row, else column 4), one summed depth appended.
 cat > "${CASE_WORK}/fakecov.sh" <<'SH'
 #!/usr/bin/env bash
-awk -F'\t' -v OFS='\t' -v q1="${2:+1}" -v kiv2="${FAKE_KIV2:-20}" -v zero="${FAKE_ZERO:-}" '
+awk -F'\t' -v OFS='\t' -v q1="${2:+1}" -v kiv2="${FAKE_KIV2:-20}" -v zero="${FAKE_ZERO:-}" -v cyp="${FAKE_CYP:-}" '
   BEGIN { kiv = 30.0 * (kiv2 + 2) / 14 }
   $0 !~ /[^ \t\r\n\f\v]/ || /^#/ || $1 == "chrom" { next }
   {
@@ -44,6 +48,8 @@ awk -F'\t' -v OFS='\t' -v q1="${2:+1}" -v kiv2="${FAKE_KIV2:-20}" -v zero="${FAK
     mean = name ~ /^kiv2_/ ? kiv : 30.0
     if (q1 && name ~ /^kiv2_/) mean *= 0.1
     else if (q1 && (name == "HBA1" || name == "HBA2")) mean *= 0.75
+    if (cyp != "" && name == "CYP21A1P_BODY") mean = 15.0
+    if (cyp != "" && q1 && name ~ /^CYP21A/) mean *= 0.9
     if (zero != "" && name == zero) mean = 0.0
     printf "%s\t%.0f\n", $0, int(mean * ($3 - $2))
   }' "$1"
@@ -80,6 +86,7 @@ case "$*" in
     script=${3//\/pgp-bin\//${REPO_ROOT}/bin/}
     args=(); for a in "${@:4}"; do args+=("$(map "$a")"); done
     exec sh -c "$script" "${args[@]}" ;;
+  "samtools mpileup "*) cat "${FAKE_PILEUP:-/dev/null}" ;;
   "samtools bedcov -Q 1 "*) cov "$(map "$5")" q1 ;;
   "samtools bedcov "*) cov "$(map "$3")" ;;
   "bash -euo pipefail -c "*)
@@ -115,6 +122,18 @@ run_expect 0 paralogs "${SCRIPTS}/35-paralogs.sh" sample1
 H="${S}/paralogs/sample1_hba_copy_number.tsv"
 [ "$(val "$H" alpha_globin_genes)" = 4 ] || fail "step 35: four alpha-globin genes expected: $(cat "$H")"
 [ "$(val "$H" status)" = called ] || fail "step 35: HBA not called: $(cat "$H")"
+
+# One RCCX module fewer, the I172N site read at the usual copies and five
+# sites with no read: the step's output names them, and the deletion type
+# stays open.
+awk -F'\t' '$2 == 32006690 || $2 == 32039426' "${REPO_ROOT}/tests/fixtures/cn/CYP21A2_normal.pileup.tsv" \
+  > "${CASE_WORK}/cyp-pileup.tsv"
+FAKE_CYP=1 FAKE_PILEUP="${CASE_WORK}/cyp-pileup.tsv" run_expect 0 paralogs-cyp "${SCRIPTS}/35-paralogs.sh" sample1
+C="${S}/paralogs/sample1_cyp21a2_psv.tsv"
+[ "$(val "$C" finding)" = module_loss ] || fail "step 35: CYP21A2 should be a module loss of open type: $(cat "$C")"
+output_has paralogs-cyp 'CYP21A2: called \(module_loss; [0-9]+ gene copies, module total 3 of 4\); not read \(under 30 reads\), so not assessed there: PSV_In2G, PSV_V237E, PSV_V281L, PSV_Q318X, PSV_R356W$'
+output_has paralogs-cyp 'CYP21A2: .*_cyp21a2_psv\.tsv: called, [0-9]+ CYP21A2 copies, module total 3, finding module_loss; not read \(under 30 reads\), so not assessed there: PSV_In2G \('
+output_lacks paralogs-cyp 'pseudogene_deletion'
 
 # --- step 41 ---------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"

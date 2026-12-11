@@ -1,2 +1,3 @@
-A and B: 1 shared gene, 0 X-linked, 3 with one partner only (out/couple_A_B.tsv)
+A and B: 1 shared gene, 0 X-linked, 2 with one partner only, 1 with one partner and the other not fully assessed (out/couple_A_B.tsv)
   shared: NAGA (Condition-specific review): condition-specific review
+  one partner, the other not fully assessed: CYP21A2 (Condition-specific review): A not fully assessed: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2)

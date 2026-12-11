@@ -9,7 +9,7 @@
 //! the LPA layout failed on one; both now say `not assessed: <reason>`.
 
 use crate::catalog::Locus;
-use crate::engine::{Block, Reason, Status};
+use crate::engine::{Block, PSV_MIN_READS, Reason, Status};
 use crate::{d, f2, fixed};
 
 /// The rows of a step table and its one stdout line.
@@ -343,7 +343,7 @@ fn psv(row: &Locus, b: &Block) -> Table {
         (None, Some(f)) => f.as_str().to_owned(),
         (None, None) => "None".to_owned(),
     };
-    let line = format!(
+    let mut line = format!(
         "{}: {} ({why}; {} gene copies, module total {} of {})",
         row.id,
         b.status,
@@ -351,6 +351,20 @@ fn psv(row: &Locus, b: &Block) -> Table {
         d(b.module_total),
         d(b.expected)
     );
+    // A called result read at some sites only names the others, as its
+    // reading does: step 35 and the Nextflow log print this line.
+    let unread: Vec<&str> = b
+        .sites
+        .iter()
+        .filter(|s| s.estimate.is_none())
+        .map(|s| s.name.as_str())
+        .collect();
+    if b.status == Status::Called && !unread.is_empty() {
+        line += &format!(
+            "; not read (under {PSV_MIN_READS} reads), so not assessed there: {}",
+            unread.join(", ")
+        );
+    }
     (rows, line)
 }
 

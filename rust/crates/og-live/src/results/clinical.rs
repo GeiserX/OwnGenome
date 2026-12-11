@@ -287,6 +287,24 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 default(d, "one_partner", "0"),
             );
             let unassessed = array(d, "one_partner_not_assessed")?;
+            if !unassessed.is_empty() {
+                out.fact(
+                    "Genes with findings in one partner, the other not fully assessed",
+                    unassessed.len().to_string(),
+                );
+            }
+            // The row's explanation names what was not assessed in the
+            // other partner: the card says it, not only the finding page.
+            out.lines = unassessed
+                .iter()
+                .map(|x| {
+                    format!(
+                        "{}, one partner, the other not fully assessed: {}",
+                        cell(val(x, "gene")),
+                        cell(val(x, "explanation"))
+                    )
+                })
+                .collect();
             let rows = [
                 ("Both have findings", shared),
                 ("X-linked", x_linked),

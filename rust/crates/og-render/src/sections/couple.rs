@@ -14,13 +14,20 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         None => "the partner".to_owned(),
     };
     let count = |k: &str| -> Result<usize, Malformed> { d.get(k)?.map_or(Ok(0), |v| v.len()) };
-    let mut out = vec![format!(
+    let mut head = format!(
         "Partner: {partner}. Genes where both carry a change: {}; X-linked findings: {}; genes where only \
          one partner carries a change: {}",
         count("shared")?,
         count("x_linked")?,
         d.s_or("one_partner", "0")?
-    )];
+    );
+    let partial = count("one_partner_not_assessed")?;
+    if partial > 0 {
+        head += &format!(
+            "; genes where one partner carries a change and the other was not fully assessed: {partial}"
+        );
+    }
+    let mut out = vec![head];
     for (label, key) in [
         ("Shared", "shared"),
         ("X-linked", "x_linked"),

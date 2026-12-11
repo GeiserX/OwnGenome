@@ -131,7 +131,7 @@ const IBD_KEYS: [&str; 9] = [
     "relatedness",
     "degree",
 ];
-const COUPLE_KEYS: [&str; 11] = [
+const COUPLE_KEYS: [&str; 12] = [
     "gene",
     "inheritance",
     "condition",
@@ -143,6 +143,8 @@ const COUPLE_KEYS: [&str; 11] = [
     "findings_b",
     "explanation",
     "genotype_model",
+    // set by `couple_rows`: "yes" when the other partner was not fully assessed
+    "partner_not_assessed",
 ];
 /// GRCh38's chr1 to chr22 and chrX, which the painting of each child's
 /// stretches scales by (UCSC hg38 chrom.sizes).
@@ -432,6 +434,17 @@ fn couple_rows(d: &Path, base: &str, hide: bool) -> Result<Vec<Row>, Unreadable>
     let mut rows = read_tsv(&d.join(format!("{base}.tsv")))?;
     if hide {
         rows.retain(|row| !cell(row, "gene").is_some_and(og_summary::secondary_findings::hides));
+    }
+    // A one-partner row whose other partner was not fully assessed (step
+    // 39 ends its risk so): the page counts and labels it on its own.
+    for row in &mut rows {
+        if cell(row, "result") == Some("one_partner")
+            && cell(row, "offspring_risk").is_some_and(|r| {
+                r.ends_with(og_summary::collect::group_c::ONE_PARTNER_NOT_ASSESSED)
+            })
+        {
+            row.insert("partner_not_assessed".to_owned(), "yes".to_owned());
+        }
     }
     Ok(rows)
 }

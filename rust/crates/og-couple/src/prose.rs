@@ -505,7 +505,14 @@ pub fn screen_couple(
 /// has a gap there (`gaps` by sample): that partner was not fully assessed,
 /// so the row cannot say only one partner carries a change. The risk ends
 /// with [`ONE_PARTNER_NOT_ASSESSED`] and the explanation names the gap.
-pub fn note_partner_gaps(rows: &mut [Row], gene: &str, gaps: &HashMap<String, String>) {
+/// Returns, for the step's own output, one line per row so qualified: the
+/// gene, the condition, the partner and the gap.
+pub fn note_partner_gaps(
+    rows: &mut [Row],
+    gene: &str,
+    gaps: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut said = Vec::new();
     for r in rows
         .iter_mut()
         .filter(|r| r.outcome == Outcome::OnePartner && r.gene == gene)
@@ -521,7 +528,12 @@ pub fn note_partner_gaps(rows: &mut [Row], gene: &str, gaps: &HashMap<String, St
             " {gene} was not fully assessed for {other}: {gap}. This is not evidence that {other} carries no \
              {gene} change; a change there could make this a shared gene."
         ));
+        said.push(format!(
+            "{} ({}): {other} not fully assessed: {gap}",
+            r.gene, r.condition
+        ));
     }
+    said
 }
 
 /// The couple table as text: a header, then a line per row. A tab or a

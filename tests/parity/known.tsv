@@ -383,12 +383,12 @@ couple-screen	cn-intervals	out/A_couple_carrier.tsv	the couple report uses condi
 couple-screen	cn-intervals	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-intervals	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-intervals	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
-couple-screen	cn-intervals	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	cn-intervals	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported; a one-partner CYP21A2 row whose other partner was not fully assessed is counted apart from one partner only and its gap is printed
 couple-screen	cn-intervals-one-side	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-intervals-one-side	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-intervals-one-side	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-intervals-one-side	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
-couple-screen	cn-intervals-one-side	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	cn-intervals-one-side	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported; a one-partner CYP21A2 row whose other partner was not fully assessed is counted apart from one partner only and its gap is printed
 couple-screen	cn-shared	out/C_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-shared	out/D_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-shared	out/couple_C_D.tsv	the couple report uses condition-specific review and records the genotype model when supported
@@ -433,7 +433,7 @@ couple-screen	no-exons	out/A_couple_carrier.tsv	the couple report uses condition
 couple-screen	no-exons	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	no-exons	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	no-exons	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
-couple-screen	no-exons	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	no-exons	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported; a one-partner CYP21A2 row whose other partner was not fully assessed is counted apart from one partner only and its gap is printed
 couple-screen	par-and-haploid	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	par-and-haploid	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	par-and-haploid	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
@@ -805,3 +805,5 @@ couple-screen	cn-intervals-one-side	out/A_couple_carrier.tsv	a one-partner CYP21
 couple-screen	cn-intervals-one-side	out/B_couple_carrier.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
 couple-screen	cn-intervals-one-side	out/couple_A_B.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
 couple-screen	cn-intervals-one-side	out/couple_A_B.md	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	all-or-nothing	stderr	a called CYP21A2 table may also carry the finding module_loss (one RCCX module fewer with PSV sites not read), so the refusal lists it
+couple-screen	cyp21a2-bad-finding	stderr	a called CYP21A2 table may also carry the finding module_loss (one RCCX module fewer with PSV sites not read), so the refusal lists it

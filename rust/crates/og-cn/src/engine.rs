@@ -128,6 +128,10 @@ pub enum Finding {
     Deletion,
     Conversion,
     PseudogeneDeletion,
+    /// One module fewer with no low site among those read, but with sites
+    /// not read: those sites are where a pseudogene deletion and the 30 kb
+    /// chimeric deletion could differ, so the type is not resolved.
+    ModuleLoss,
 }
 
 impl Finding {
@@ -137,6 +141,7 @@ impl Finding {
             Finding::Deletion => "deletion",
             Finding::Conversion => "conversion",
             Finding::PseudogeneDeletion => "pseudogene_deletion",
+            Finding::ModuleLoss => "module_loss",
         }
     }
 }
@@ -456,7 +461,8 @@ pub type SiteCounts = (u64, u64, u64);
 /// `deletion` when a site is low and the module total under the usual;
 /// `conversion` at the low sites when the module total is kept;
 /// `pseudogene_deletion` when the module total is under the usual with no
-/// low site; else `none`.
+/// low site and every site read, `module_loss` when some site was not read;
+/// else `none`.
 pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts>) -> Block {
     b.sites = row
         .psv
@@ -530,6 +536,8 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
     } else if !conv_names.is_empty() {
         b.conversion_sites = conv_names.clone();
         Finding::Conversion
+    } else if module_total < expected && b.sites.iter().any(|s| s.estimate.is_none()) {
+        Finding::ModuleLoss
     } else if module_total < expected {
         Finding::PseudogeneDeletion
     } else {
@@ -549,9 +557,11 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         })
         .collect::<Vec<_>>()
         .join(", ");
-    b.reading = row
-        .reading_word(finding.as_str())
-        .replace("{sites}", &sites);
+    b.reading = match finding {
+        Finding::ModuleLoss => MODULE_LOSS_READING.to_owned(),
+        f => row.reading_word(f.as_str()),
+    }
+    .replace("{sites}", &sites);
     // Each site tests its own change: one read site says nothing of the
     // others, so the reading names the sites under the read count.
     let unread: Vec<String> = row
@@ -564,6 +574,14 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
     b.reading = name_unread_sites(&b.reading, &unread);
     b
 }
+
+/// The `module_loss` reading. The catalog has none for it: an older
+/// catalog would leave the finding without one.
+pub const MODULE_LOSS_READING: &str = "one RCCX module fewer with CYP21A2 kept at the sites read, \
+     but the deletion type is not resolved: it may be a CYP21A1P (pseudogene) deletion, common and \
+     not a carrier finding, or the 30 kb chimeric deletion, a carrier pattern for 21-hydroxylase \
+     deficiency (congenital adrenal hyperplasia); the two can differ at the sites not read, and a \
+     clinical test (MLPA or long-range PCR) tells them apart";
 
 /// The claim an older catalog's CYP21A2 `none` reading makes, true only
 /// when every site was read.

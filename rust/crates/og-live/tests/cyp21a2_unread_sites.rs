@@ -90,18 +90,100 @@ fn the_live_couple_card_lists_a_one_partner_cyp21a2_row_with_the_partners_unread
         "cyp21a2-couple-gap",
         &[("couple/B_couple_carrier.tsv", table)],
     );
-    let json = dumps(&live, &Dump::default()).unwrap();
+    // The card and the finding each name the gap: one is not read through
+    // the other.
+    let card = dumps(couple_card(&live), &Dump::default()).unwrap();
+    for want in [
+        "One partner, the other not fully assessed",
+        &format!(
+            "CYP21A2, one partner, the other not fully assessed: Review the CYP21A2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. {gap}"
+        ),
+        r#"["Genes with findings in one partner", "1"]"#,
+        r#"["Genes with findings in one partner, the other not fully assessed", "1"]"#,
+    ] {
+        assert!(card.contains(want), "{want:?} not in the card {card}");
+    }
+    let findings = dumps(field(&live, "findings").unwrap(), &Dump::default()).unwrap();
     for want in [
         gap,
-        "One partner, the other not fully assessed",
         "One partner has a finding in CYP21A2, the other was not fully assessed",
     ] {
-        assert!(json.contains(want), "{want:?} not in {json}");
+        assert!(
+            findings.contains(want),
+            "{want:?} not in the findings {findings}"
+        );
     }
     assert!(
-        !json.contains("One partner has a finding in GJB2"),
-        "{json}"
+        !findings.contains("One partner has a finding in GJB2"),
+        "{findings}"
     );
+}
+
+/// One RCCX module fewer with five sites unread: the Paralogs card gives a
+/// module loss of unresolved type with the five sites, never a pseudogene
+/// deletion.
+#[test]
+fn the_live_paralogs_card_leaves_a_module_loss_with_unread_sites_unresolved() {
+    let mut t = String::from(
+        "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t3\n\
+         expected_total\t4\nestimate\t3.01\nfinding\tmodule_loss\nconversion_sites\t.\n\
+         psv_PSV_In2G\t30 gene, 15 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00\n",
+    );
+    for site in UNREAD {
+        t += &format!(
+            "psv_PSV_{site}\t1 gene, 0 pseudogene, 0 other reads; copies . (.); ratio .\n"
+        );
+    }
+    t += &format!(
+        "target_depth\t40.00\ncontrol_depth\t20.00\nreason\t.\nreading\t{}; not read (under 30 reads), so not \
+         assessed there: PSV_I172N, PSV_V237E, PSV_V281L, PSV_Q318X, PSV_R356W\nmapq0_share\t0.100\nmessage\t.\n",
+        "one RCCX module fewer with CYP21A2 kept at the sites read, but the deletion type is not resolved: \
+         it may be a CYP21A1P (pseudogene) deletion, common and not a carrier finding, or the 30 kb chimeric \
+         deletion, a carrier pattern for 21-hydroxylase deficiency (congenital adrenal hyperplasia); the two \
+         can differ at the sites not read, and a clinical test (MLPA or long-range PCR) tells them apart"
+    );
+    let live = live(
+        "S",
+        "cyp21a2-module-loss",
+        &[("paralogs/S_cyp21a2_psv.tsv", t)],
+    );
+    let json = dumps(&live, &Dump::default()).unwrap();
+    let Value::Str(line) = find_line(&live).unwrap_or_else(|| panic!("no CYP21A2 line in {json}"))
+    else {
+        unreachable!()
+    };
+    for want in [
+        "module total 3 of 4, finding module_loss",
+        "but the deletion type is not resolved",
+        "not read (under 30 reads), so not assessed there: PSV_I172N",
+    ] {
+        assert!(line.contains(want), "{want:?} not in {line}");
+    }
+    assert!(!line.contains("pseudogene_deletion"), "{line}");
+}
+
+/// The couple card of the live results.
+fn couple_card(live: &Value) -> &Value {
+    let Some(Value::Array(chapters)) = field(live, "chapters") else {
+        panic!("no chapters")
+    };
+    chapters
+        .iter()
+        .filter_map(|c| match field(c, "sections") {
+            Some(Value::Array(s)) => Some(s),
+            _ => None,
+        })
+        .flatten()
+        .find(|c| matches!(field(c, "id"), Some(Value::Str(id)) if id == "couple"))
+        .expect("a couple card")
+}
+
+/// `v[k]` of an object.
+fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(o) => o.get(k),
+        _ => None,
+    }
 }
 
 /// The first string anywhere in the results that holds the CYP21A2 line.

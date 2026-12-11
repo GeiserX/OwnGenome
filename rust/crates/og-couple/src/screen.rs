@@ -401,7 +401,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
         // A partner with a CYP21A2 gap may carry a change this screen did not
         // see, so a one-partner CYP21A2 row says so in every partner's copy.
-        prose::note_partner_gaps(&mut rows, "CYP21A2", &cyp21a2_gaps);
+        let partial = prose::note_partner_gaps(&mut rows, "CYP21A2", &cyp21a2_gaps);
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
@@ -422,16 +422,30 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();
         let shared = count(Outcome::Shared);
-        let mut lines = vec![format!(
-            "{x} and {y}: {shared} shared gene{}, {} X-linked, {} with one partner only ({base}.tsv)",
+        // A one-partner row whose other partner was not fully assessed is not
+        // a "one partner only" result: it is counted and named on its own.
+        let only = count(Outcome::OnePartner) - partial.len();
+        let mut head = format!(
+            "{x} and {y}: {shared} shared gene{}, {} X-linked, {only} with one partner only",
             if shared == 1 { "" } else { "s" },
             count(Outcome::XLinked),
-            count(Outcome::OnePartner)
-        )];
+        );
+        if !partial.is_empty() {
+            head += &format!(
+                ", {} with one partner and the other not fully assessed",
+                partial.len()
+            );
+        }
+        let mut lines = vec![format!("{head} ({base}.tsv)")];
         lines.extend(
             rows.iter()
                 .filter(|r| r.outcome == Outcome::Shared)
                 .map(|r| format!("  shared: {} ({}): {}", r.gene, r.condition, r.risk)),
+        );
+        lines.extend(
+            partial
+                .iter()
+                .map(|l| format!("  one partner, the other not fully assessed: {l}")),
         );
         lines.extend(shared_cn.iter().map(|l| {
             let head = l.split(':').next().unwrap_or("");
