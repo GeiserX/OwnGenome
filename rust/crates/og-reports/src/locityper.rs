@@ -21,7 +21,8 @@
 //! other locus (CYP2D6, FCGR) it reads "uncalibrated", never a pass, and
 //! the reason says what the rule alone would give there. The cut of 30 was
 //! set on the minimizer distance of Locityper 0.17.3; a result that names a
-//! `dist_type` (`edit` from 1.7.0 on) reads "uncalibrated" at HLA and KIR too.
+//! `dist_type` (`edit` or `minim-div` from 1.7.0 on) reads "uncalibrated" at
+//! HLA and KIR too.
 //!
 //! A locus Locityper did not finish is "not called", never a genotype. Exit
 //! 1 only when the BED cannot be read.
@@ -158,19 +159,28 @@ pub const UNCALIBRATED: &str = "the authors calibrated this filter on HLA and KI
 /// Why the authors' filter does not apply to this distance, when
 /// `dist_type` names one: their cut of 30 was set on Locityper 0.17.3's
 /// minimizer distance, which wrote no `dist_type`; 1.7.0 and later write
-/// `edit` for the edit distance they compute from haplotype alignments.
+/// `edit` for edit distances from haplotype alignments and `minim-div` for
+/// minimizer distances, neither validated against the 0.17.3 cut.
 fn other_distance(res: &Value) -> Option<String> {
     let t = pycompat::value::get(res, "dist_type").ok().flatten()?;
     let t = pycompat::value::py_str(t).unwrap_or_default();
     let t = crate::strip(&t);
-    let what = if t == "edit" {
-        "an edit distance (dist_type edit)".to_owned()
-    } else {
-        format!("of type {t}, not one the authors used")
-    };
-    Some(format!(
-        "the authors set this filter on a minimizer distance, and this weighted distance is {what}"
-    ))
+    match t {
+        "edit" => Some(
+            "the authors set this filter on a minimizer distance, and this weighted distance is \
+             an edit distance (dist_type edit)"
+                .to_owned(),
+        ),
+        "minim-div" => Some(
+            "the authors calibrated this filter on Locityper 0.17.3, and this minimizer distance \
+             (dist_type minim-div) has not been validated against that cut"
+                .to_owned(),
+        ),
+        _ => Some(format!(
+            "the authors set this filter on a minimizer distance, and this weighted distance is \
+             of type {t}, not one the authors used"
+        )),
+    }
 }
 
 /// Whether the authors calibrated their filter on this locus: an HLA gene
