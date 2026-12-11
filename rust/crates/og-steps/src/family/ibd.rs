@@ -68,7 +68,7 @@ pub const SIBLING_MIN_IBD2: f64 = 0.10;
 /// over, from which it can read as parent and child (all of it) and below
 /// which it can read as full siblings (no copy over about a quarter). A
 /// subtype needs both this and [`SIBLING_MIN_IBD2`] to point the same way
-/// ([`degree`]); otherwise it is left unresolved.
+/// (`degree`); otherwise it is left unresolved.
 pub const PARENT_CHILD_MIN_SHARED: f64 = 0.90;
 const DEGREES: [(f64, &str); 5] = [
     (0.707, "same person or identical twins"),
