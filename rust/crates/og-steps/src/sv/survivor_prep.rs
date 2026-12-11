@@ -22,6 +22,13 @@
 //!   calls. A missing or unreadable value is no evidence, so the call does
 //!   not vote.
 //!
+//! An insertion has no orientation. Delly writes `CT=NtoN` on its
+//! insertions, which SURVIVOR 1.0.7 reads as `++` strands, while an
+//! insertion with no `CT` (every Manta insertion) gets `+-`; with the strand
+//! rule on, the same insertion from both callers never merged. So `CT=NtoN`
+//! is dropped from a kept insertion (`SVTYPE` INS, ALU, LINE1 or SVA), and
+//! every insertion reaches SURVIVOR with its `+-` default.
+//!
 //! The kept records are written as plain text with one sample column named
 //! after the caller: SURVIVOR names its output columns after the input
 //! samples, and three inputs that all name the sample would give one name
@@ -93,6 +100,21 @@ fn sample_value<'a>(fields: &[&'a str], key: &str) -> Option<&'a str> {
 /// threshold passes.
 fn info_number(info: &str, key: &str) -> f64 {
     pycompat::num::parse_float(info_value(info, key)).unwrap_or(f64::NAN)
+}
+
+/// `info` without `CT=NtoN` when the record is an insertion: an insertion
+/// has no orientation, and SURVIVOR would read `NtoN` as `++` (see the
+/// module notes).
+pub fn unstranded_info(info: &str) -> String {
+    if !matches!(info_value(info, "SVTYPE"), "INS" | "ALU" | "LINE1" | "SVA") {
+        return info.to_owned();
+    }
+    let kept: Vec<&str> = info.split(';').filter(|f| *f != "CT=NtoN").collect();
+    if kept.is_empty() {
+        ".".to_owned()
+    } else {
+        kept.join(";")
+    }
 }
 
 /// Why the record `fields` (at least 8) gives no vote, or `None` when it
@@ -207,7 +229,8 @@ pub fn prep(
             Some(NoVote::Quality) => c.quality += 1,
             None => {
                 c.kept += 1;
-                let site = f[..8].join("\t");
+                let info = unstranded_info(f[7]);
+                let site = [&f[..7], &[info.as_str()]].concat().join("\t");
                 if sites || f.len() < 10 {
                     writeln!(out, "{site}\tGT\t./.").map_err(w)?;
                 } else {

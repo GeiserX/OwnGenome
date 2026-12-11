@@ -227,6 +227,12 @@ fn breakend(alt: &str) -> Option<(&str, i64, &'static str)> {
 }
 
 fn source_strands(kind: &str, info: &str, mate: Option<(&str, i64, &str)>) -> Option<String> {
+    // An insertion has no orientation: whatever its CT (Delly writes NtoN,
+    // Manta none), every insertion gets the one value SURVIVOR gives an
+    // insertion without CT, so a Manta and a Delly insertion can agree.
+    if kind == "INS" {
+        return Some("+-".to_owned());
+    }
     if let Some((_, _, strands)) = mate {
         return Some(strands.to_owned());
     }

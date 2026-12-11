@@ -96,7 +96,9 @@ The checker selects the largest group in which every pair agrees and each caller
 
 A split record takes `POS`, `END`, `REF`, and `ALT` from the lower middle member when ordered by start and end. For an intercontig group, the checker uses a retained bracketed allele and its coordinates if the middle member used a symbolic allele and another member supplies a bracketed allele. The record takes its `ID` from the member that supplied the alleles. If that member is unnamed, the first named retained member in caller order supplies the ID. It takes `QUAL` from the highest retained quality and rebuilds `SUPP`, `SUPP_VEC`, `SVTYPE`, `SVLEN`, `CHR2`, `CIPOS`, `CIEND`, and `STRANDS` from the selected calls. The caller columns name only the retained source IDs. An unnamed source call gets `.` in `FORMAT/ID`.
 
-The checker drops an unmatched or ambiguous member, or a member whose insertion length is missing. The log counts each unresolved vote. It also counts and drops records with malformed `SUPP` or `SUPP_VEC`. Every output record has at least two verified callers.
+The checker drops an unmatched or ambiguous member, or a member whose insertion length is missing. The log counts each unresolved vote.
+
+An insertion has no orientation. Delly writes `CT=NtoN` on its insertions, which SURVIVOR reads as `++` strands, and Manta writes no `CT`, which SURVIVOR reads as `+-`. So `og sv survivor-prep` drops `CT=NtoN` from insertions, and the checker gives every insertion the same orientation: the same insertion from Manta and Delly can agree. A Manta insertion that was not fully assembled (`<INS>` with `LEFT_SVINSSEQ` and `RIGHT_SVINSSEQ` but no `SVLEN`) has no length, so it cannot vote; most insertions longer than a read, mobile elements among them, are of this kind. It also counts and drops records with malformed `SUPP` or `SUPP_VEC`. Every output record has at least two verified callers.
 
 ## Output
 
