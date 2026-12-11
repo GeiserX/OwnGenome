@@ -27,7 +27,8 @@
 #      reads 0x over the capture regions), not for a whole genome;
 #   6. with --gencode_exons, a capture BED that fits the reference's contigs
 #      but lies off the exons (as an hg19 BED does) is warned of and the run
-#      goes on; --capture_bed_panel skips the warning; a BED on the exons gets
+#      goes on, and MOSDEPTH publishes the warning beside its summary for the
+#      reports; --capture_bed_panel skips the warning; a BED on the exons gets
 #      none.
 # The options checked in 1 and 3 are built by one function per module that
 # both the script and the stub call, so a change to what runs shows here.
@@ -222,6 +223,8 @@ printf 'chr1\t0\t9\tEXON1\n' > "$EXONS_ON"
 EXONS_OFF="${CASE_TMP}/exons_off.bed"
 printf 'chr1\t8\t10\tEXON1\n' > "$EXONS_OFF"
 SHARE_TOOLS=mosdepth,sample_qc,hla_typing
+# NOTE_FILE: the warning MOSDEPTH publishes beside its summary for the reports
+NOTE_FILE() { echo "${DIR}/out/ex1/coverage/ex1_capture_bed_exons.txt"; }
 stub_run exons-off --model_type WES --capture_bed "$BED" --gencode_exons "$EXONS_OFF" --tools "$SHARE_TOOLS"
 check_eq "WES, a BED off the exons: the run exits 0 (a warning, not a stop)" "$RC" 0
 check "WES, a BED off the exons: the log warns of its share of exons" \
@@ -229,13 +232,18 @@ check "WES, a BED off the exons: the log warns of its share of exons" \
 check "WES, a BED off the exons: the warning names --capture_bed_panel" has 'Nextflow: --capture_bed_panel' "$LOG"
 check "WES, a BED off the exons: mosdepth still measures it" \
   grep -q -- 'mosdepth options: --by capture_regions.bed' "$(task_sh 'mosdepth options:' || echo /dev/null)"
+check "WES, a BED off the exons: MOSDEPTH publishes the warning beside its summary" \
+  grep -q -- 'only 0.0% of its bases' "$(NOTE_FILE)"
 stub_run exons-panel --model_type WES --capture_bed "$BED" --gencode_exons "$EXONS_OFF" --capture_bed_panel \
   --tools "$SHARE_TOOLS"
 check_eq "WES, --capture_bed_panel: the run exits 0" "$RC" 0
 check "WES, --capture_bed_panel: no warning on the share of exons" lacks "GENCODE" "$LOG"
+check "WES, --capture_bed_panel: no warning file beside the summary" test ! -e "$(NOTE_FILE)"
 stub_run exons-on --model_type WES --capture_bed "$BED" --gencode_exons "$EXONS_ON" --tools "$SHARE_TOOLS"
 check_eq "WES, a BED on the exons: the run exits 0" "$RC" 0
 check "WES, a BED on the exons: no warning on the share of exons" lacks "GENCODE" "$LOG"
+check "WES, a BED on the exons: no warning file beside the summary" test ! -e "$(NOTE_FILE)"
+check "WES, a BED on the exons: MOSDEPTH still publishes its summary" test -s "${DIR}/out/ex1/coverage/ex1.mosdepth.summary.txt"
 
 for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz past-end hg19-tag db-hg19 past-end-http; do
   check_eq "${n}: no task ran" "$(find "${CASE_TMP}/${n}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0
