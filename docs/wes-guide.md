@@ -173,7 +173,7 @@ nextflow run main.nf -profile docker \
 
 With `--model_type WES` the pipeline:
 
-- calls with DeepVariant's exome model on the regions of `--capture_bed`. Step 03 with `MODEL_TYPE=WES` and `CAPTURE_BED` does the same; without `CAPTURE_BED` it calls the whole BAM and warns;
+- calls with DeepVariant's exome model on the regions of `--capture_bed`. Step 03 with `MODEL_TYPE=WES` and `CAPTURE_BED` does the same, and without `CAPTURE_BED` it stops before calling;
 - measures coverage over the capture regions, as step 16b with `CAPTURE_BED`;
 - runs Manta with `--exome`;
 - skips indexcov and takes the sex check from somalier (`sample_qc`, step 33). A sex that disagrees with the samplesheet stops the run, as on a whole genome, but DeepVariant does not wait for it;
