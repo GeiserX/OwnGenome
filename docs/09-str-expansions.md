@@ -68,10 +68,12 @@ The thresholds step 9b grades with on the STRchive v2.28.0 catalog, in repeat un
 | Huntington's | HTT | CAG | ≤26 | 27-35 | ≥36 |
 | Fragile X | FMR1 | CGG | ≤44 | 45-200 | ≥201 |
 | Friedreich's Ataxia | FXN | GAA | ≤33 | 34-55 | ≥56 |
-| ALS/FTD | C9ORF72 | GGCCCC | ≤23 | 24-30 | ≥31 |
+| ALS/FTD | C9ORF72 | GGGGCC (GGCCCC on the reference plus strand) | ≤23 | 24-30 | ≥31 |
 | Myotonic Dystrophy 1 | DMPK | CTG | ≤34 | 35-49 | ≥50 |
 | SCA1 | ATXN1 | CAG | ≤35 | 36-38 | ≥39 |
 | SCA2 | ATXN2 | CAG | ≤28 | 29-34 | ≥35 |
+
+The C9ORF72 expansion is a GGGGCC hexanucleotide repeat in the first intron of the gene ([DeJesus-Hernandez et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21944778/); [Renton et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21944779/)). C9ORF72 lies on the minus strand of chr9 ([NCBI Gene 203228](https://www.ncbi.nlm.nih.gov/gene/203228)), so the GRCh38 plus strand reads the same repeat as GGCCCC.
 
 Stranger's pre-mutation band is everything between the two thresholds; it is wider than a clinical intermediate range at some loci. At FMR1 it covers both the gray zone and the premutation below. At HTT, Stranger's full mutation starts at 36, but 36 to 39 is the reduced-penetrance range of GeneReviews: such a count can cause Huntington disease, but not in everyone who carries it. `og summary collect` marks a sized HTT count of 36 to 39 as reduced penetrance in `summary.json`, from `assets/str_penetrance_ranges.tsv`. Both step 24 and the Nextflow report read the same table ([how to read it](results/structural-and-repeats.md#how-to-read-expansionhunter-output)). `setup.sh` also writes `reference/strchive-<version>/str_ranges.tsv`, one row per locus with these two thresholds and STRchive's own intermediate range.
 
