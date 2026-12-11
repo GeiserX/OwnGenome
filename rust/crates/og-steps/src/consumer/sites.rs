@@ -35,7 +35,7 @@ use std::io::{BufRead, Write};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use og_intervals::chain::Chain;
+use og_intervals::chain::{Chain, Place};
 use og_io::{AtomicFile, Lines, Utf8};
 use pycompat::num::parse_int;
 use pycompat::text::isdigit;
@@ -352,13 +352,38 @@ fn place(
     // position at another GRCh38 place than dbSNP's (another copy of a
     // duplicated region, or another contig), the list's position and dbSNP's
     // can name two different copies: the genotype read at dbSNP's position
-    // would be written under the list's, so the site is dropped. A site the
-    // chain does not place, or places through more than one chain, is left
-    // to the alleles below.
+    // would be written under the list's, so the site is dropped. Blocks of
+    // several chains over the position place it more than once: unless each
+    // place is dbSNP's, one of them is another copy, and nothing tells which
+    // the list means, so the site is dropped too. A site the chain does not
+    // place, or places only at dbSNP's position through several chains, is
+    // left to the alleles below.
     let contig = format!("chr{name}");
-    let lifted = i64::try_from(row.pos37)
+    let placed = i64::try_from(row.pos37)
         .ok()
-        .and_then(|p| chain.lift(&contig, p));
+        .map_or(Place::Absent, |p| chain.place(&contig, p));
+    let lifted = match placed {
+        Place::One(l) => Some(l),
+        Place::Many(all)
+            if row.chrom != MT
+                && all
+                    .iter()
+                    .any(|l| l.chrom != contig || i128::from(l.pos) != pos38) =>
+        {
+            let places: Vec<String> = all
+                .iter()
+                .map(|l| format!("{}:{}", l.chrom, l.pos))
+                .collect();
+            return Err(drop(
+                pos37,
+                format!(
+                    "the liftover chain places it at more than one GRCh38 place ({}), not only at its dbSNP position {contig}:{pos38}",
+                    places.join(", ")
+                ),
+            ));
+        }
+        Place::Absent | Place::Many(_) => None,
+    };
     if row.chrom != MT
         && let Some(l) = &lifted
         && (l.chrom != contig || i128::from(l.pos) != pos38)
@@ -706,6 +731,65 @@ mod tests {
         assert!(dropped.contains(
             "rs8\t1\t5500\tthe liftover chain places it at chr1_KI270706v1_random:4500 in GRCh38, not at its dbSNP position chr1:4500"
         ));
+    }
+
+    /// Blocks of two chains over the site's GRCh37 position: the chain gives
+    /// it two places. Unless both are dbSNP's position, one is another copy
+    /// and nothing says which the list means, so the site is dropped with
+    /// both places in the reason, though its alleles alone fit one strand.
+    /// Two chains that both place it at dbSNP's position leave it to the
+    /// alleles.
+    #[test]
+    fn overlapping_chains_that_miss_dbsnp_drop_the_site() {
+        let tpl = "chr4\t1000\trs9\tA\n\
+                   chr4\t3000\trs10\tA\n\
+                   chr4\t5000\trs11\tA\n";
+        // A is no allele and T, its complement, is: the alleles say -.
+        let dbsnp = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                     NC_000004.12\t900\trs9\tT\tC\t.\t.\tVC=SNV\n\
+                     NC_000004.12\t3000\trs10\tT\tC\t.\t.\tVC=SNV\n\
+                     NC_000004.12\t5000\trs11\tT\tC\t.\t.\tVC=SNV\n";
+        // rs9: onto 1100 and onto 1500, neither dbSNP's 900. rs10: both
+        // onto 3000. rs11: onto 5000 and onto chr9:200.
+        let chain = "chain 1000 chr4 191154276 + 500 1500 chr4 190214555 + 600 1600 1\n\
+                     1000\n\
+                     \n\
+                     chain 900 chr4 191154276 + 500 1500 chr4 190214555 + 1000 2000 2\n\
+                     1000\n\
+                     \n\
+                     chain 800 chr4 191154276 + 2500 3500 chr4 190214555 + 2500 3500 3\n\
+                     1000\n\
+                     \n\
+                     chain 700 chr4 191154276 + 2900 3100 chr4 190214555 + 2900 3100 4\n\
+                     200\n\
+                     \n\
+                     chain 600 chr4 191154276 + 4500 5500 chr4 190214555 + 4500 5500 5\n\
+                     1000\n\
+                     \n\
+                     chain 500 chr4 191154276 + 4900 5100 chr9 138394717 + 100 300 6\n\
+                     200\n";
+        let (rows, dropped) = build("overlap", tpl, dbsnp, chain);
+        let strand = |id: &str| {
+            rows.iter()
+                .find(|r| r.0 == id)
+                .map(|r| r.1.as_str())
+                .unwrap_or("dropped")
+        };
+        assert_eq!(strand("rs9"), "dropped");
+        assert!(
+            dropped.contains(
+                "rs9\t4\t1000\tthe liftover chain places it at more than one GRCh38 place (chr4:1500, chr4:1100), not only at its dbSNP position chr4:900"
+            ),
+            "{dropped}"
+        );
+        assert_eq!(strand("rs10"), "-");
+        assert_eq!(strand("rs11"), "dropped");
+        assert!(
+            dropped.contains(
+                "rs11\t4\t5000\tthe liftover chain places it at more than one GRCh38 place (chr9:200, chr4:5000), not only at its dbSNP position chr4:5000"
+            ),
+            "{dropped}"
+        );
     }
 
     /// A block that places the site away from dbSNP's position: the list's

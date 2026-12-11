@@ -92,6 +92,15 @@ pub struct Chain {
     sources: HashMap<String, Source>,
 }
 
+/// Where [`Chain::place`] puts a position: no block covers it, blocks of
+/// one chain do, or blocks of several chains do (each chain's place).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place<'a> {
+    Absent,
+    One(Lifted<'a>),
+    Many(Vec<Lifted<'a>>),
+}
+
 /// Where [`Chain::lift`] puts a position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lifted<'a> {
@@ -234,34 +243,51 @@ impl Chain {
     /// do. On a `-` target strand the position is mirrored:
     /// `size - 1 - offset`, 0-based.
     pub fn lift(&self, chrom: &str, pos: i64) -> Option<Lifted<'_>> {
-        let src = self.sources.get(chrom)?;
+        match self.place(chrom, pos) {
+            Place::One(l) => Some(l),
+            Place::Absent | Place::Many(_) => None,
+        }
+    }
+
+    /// Where the chain puts the 1-based position `pos` of source sequence
+    /// `chrom`: nowhere, through one chain, or through several chains,
+    /// each chain's place once (see [`Chain::lift`]).
+    pub fn place(&self, chrom: &str, pos: i64) -> Place<'_> {
+        let Some(src) = self.sources.get(chrom) else {
+            return Place::Absent;
+        };
         let p = pos - 1;
         // Blocks that start at or before p, walked back while one of them
         // may still reach past p.
         let mut j = src.blocks.partition_point(|b| i64::from(b.start) <= p);
-        let mut first: Option<&Block> = None;
+        let mut hits: Vec<&Block> = Vec::new();
         while j > 0 && i64::from(src.reach[j - 1]) > p {
             j -= 1;
             let b = &src.blocks[j];
-            if i64::from(b.end) > p {
-                match first {
-                    None => first = Some(b),
-                    Some(f) if f.chain != b.chain => return None,
-                    Some(_) => {}
-                }
+            if i64::from(b.end) > p && !hits.iter().any(|h| h.chain == b.chain) {
+                hits.push(b);
             }
         }
-        let b = first?;
-        let mut q = i64::from(b.to_start) + (p - i64::from(b.start));
-        let strand = self.names[b.strand as usize].as_str();
-        if strand == "-" {
-            q = i64::from(b.to_size) - 1 - q;
+        let mut all: Vec<Lifted<'_>> = hits
+            .into_iter()
+            .map(|b| {
+                let mut q = i64::from(b.to_start) + (p - i64::from(b.start));
+                let strand = self.names[b.strand as usize].as_str();
+                if strand == "-" {
+                    q = i64::from(b.to_size) - 1 - q;
+                }
+                Lifted {
+                    chrom: &self.names[b.name as usize],
+                    pos: q + 1,
+                    strand,
+                }
+            })
+            .collect();
+        match all.len() {
+            0 => Place::Absent,
+            1 => Place::One(all.remove(0)),
+            _ => Place::Many(all),
         }
-        Some(Lifted {
-            chrom: &self.names[b.name as usize],
-            pos: q + 1,
-            strand,
-        })
     }
 }
 
@@ -346,6 +372,36 @@ chain 70 chr3 50000 + 150 250 chr3 50000 + 5150 5250 4
         assert_eq!(lift(&c, "chr3", 171), None);
         assert_eq!(lift(&c, "chr3", 121), at("chr3", 121, "+"));
         assert_eq!(lift(&c, "chr3", 221), at("chr3", 5221, "+"));
+    }
+
+    #[test]
+    fn place_names_every_chain_over_a_position() {
+        let c = chain();
+        assert_eq!(
+            c.place("chr3", 171),
+            Place::Many(vec![
+                Lifted {
+                    chrom: "chr3",
+                    pos: 5171,
+                    strand: "+"
+                },
+                Lifted {
+                    chrom: "chr3",
+                    pos: 171,
+                    strand: "+"
+                },
+            ])
+        );
+        assert_eq!(
+            c.place("chr3", 121),
+            Place::One(Lifted {
+                chrom: "chr3",
+                pos: 121,
+                strand: "+"
+            })
+        );
+        assert_eq!(c.place("chr1", 1120), Place::Absent, "a gap");
+        assert_eq!(c.place("chr9", 1051), Place::Absent, "an unknown sequence");
     }
 
     #[test]
