@@ -643,3 +643,65 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
         other => panic!("{other:?}"),
     }
 }
+
+/// DRPLA (ATN1 36-47 CAG) and SCA12 (PPP2R2B 43-50 CAG) counts of reduced
+/// penetrance: Stranger reads them as a bare `pre_mutation`, so the summary
+/// names the range, a review note and its source. A count at or above the
+/// full range keeps a clinical-confirmation reading, also beside a count in
+/// the range, and a normal count gets neither.
+#[test]
+fn atn1_and_ppp2r2b_name_their_reduced_penetrance_ranges() {
+    let one = |tag: &str, name: &str, cn: &str, st: &str| {
+        let (a, b) = cn.split_once('/').unwrap();
+        let ci = format!("{a}-{a}/{b}-{b}");
+        let ls = loci(tag, &rec(name, SPAN2, cn, &ci, ["12/9", "0/0", "0/0"], st));
+        locus(&ls, name).clone()
+    };
+    let status = |l: &Value| get(l, "clinical_status").map(|v| text(v).to_owned());
+    for (name, cn, range, cites, says) in [
+        (
+            "ATN1",
+            "15/40",
+            "36-47",
+            "NBK1491",
+            "dentatorubral-pallidoluysian",
+        ),
+        (
+            "PPP2R2B",
+            "10/45",
+            "43-50",
+            "brain/article/140/1/27",
+            "spinocerebellar ataxia type 12",
+        ),
+    ] {
+        let l = one(&format!("{name}-band"), name, cn, "normal,pre_mutation");
+        assert_eq!(status(&l).as_deref(), Some("review"), "{l:?}");
+        assert_eq!(text(at(&l, &["penetrance"])), range, "{l:?}");
+        assert!(text(at(&l, &["clinical_note"])).contains(says), "{l:?}");
+        assert!(
+            text(at(&l, &["clinical_note"])).contains("reduced penetrance"),
+            "{l:?}"
+        );
+        assert!(
+            text(at(&l, &["clinical_citation"])).contains(cites),
+            "{l:?}"
+        );
+        // Stranger's own grade stays as it wrote it.
+        assert_eq!(text(at(&l, &["status"])), "normal,pre_mutation");
+    }
+    // At or above the full range: no penetrance range, a confirmation reading.
+    for (name, cn) in [("ATN1", "15/48"), ("PPP2R2B", "10/51")] {
+        let l = one(&format!("{name}-full"), name, cn, "normal,full_mutation");
+        assert!(get(&l, "penetrance").is_none(), "{l:?}");
+        assert_eq!(status(&l).as_deref(), Some("action"), "{l:?}");
+    }
+    // One allele in the range and one above it: the higher one leads.
+    let mixed = one("ATN1-mixed", "ATN1", "40/50", "pre_mutation,full_mutation");
+    assert_eq!(status(&mixed).as_deref(), Some("action"), "{mixed:?}");
+    // Normal counts get no range and no review.
+    for (name, cn) in [("ATN1", "15/20"), ("PPP2R2B", "10/32")] {
+        let l = one(&format!("{name}-normal"), name, cn, "normal");
+        assert!(get(&l, "penetrance").is_none(), "{l:?}");
+        assert_ne!(status(&l).as_deref(), Some("review"), "{l:?}");
+    }
+}

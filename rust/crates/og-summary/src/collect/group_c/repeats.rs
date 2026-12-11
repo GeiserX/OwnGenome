@@ -31,6 +31,8 @@ const LRP12_REVIEW_MIN: i128 = 50;
 const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
 const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
+const ATN1_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1491/";
+const PPP2R2B_CITATION: &str = "https://academic.oup.com/brain/article/140/1/27/2670174";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -358,6 +360,16 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17. The repeat result needs clinical context.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
         ),
+        "ATN1" if (36..=47).contains(&n) => (
+            "review",
+            "36–47 CAG repeats have reduced penetrance for dentatorubral-pallidoluysian atrophy (DRPLA) and are usually linked to a milder course. They can expand when passed on. A clinical test can confirm the size.",
+            ATN1_CITATION,
+        ),
+        "PPP2R2B" if (43..=50).contains(&n) => (
+            "review",
+            "43–50 CAG repeats have been reported in people with spinocerebellar ataxia type 12, with reduced penetrance. There is no agreed diagnostic cutoff. A clinical test can confirm the size.",
+            PPP2R2B_CITATION,
+        ),
         "FGF14" if (250..=300).contains(&n) => (
             "review",
             "Pure GAA tracts of 250–300 repeats have reduced penetrance for SCA27B. This screen does not establish repeat purity or exact length. A clinical assay can confirm both.",
@@ -445,6 +457,16 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             49,
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 17. Confirm the repeat size clinically.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
+        ),
+        "ATN1" => (
+            48,
+            "This is in the range of 48 or more CAG repeats, where DRPLA is reported as fully penetrant. Confirm the repeat size clinically.",
+            ATN1_CITATION,
+        ),
+        "PPP2R2B" => (
+            51,
+            "This is in the range of 51 or more CAG repeats reported in people with spinocerebellar ataxia type 12. Confirm the repeat size clinically.",
+            PPP2R2B_CITATION,
         ),
         "PRNP" => (
             9,
@@ -973,6 +995,8 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "LRP12"
                     | "PRNP"
                     | "ZFHX3"
+                    | "ATN1"
+                    | "PPP2R2B"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.

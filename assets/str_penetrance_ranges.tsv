@@ -8,6 +8,8 @@
 # Step 24 mounts the assets/ folder. The Nextflow HTML_REPORT stages this file through main.nf.
 # The intermediate ranges (between normal and disease-causing) are a separate table, bin/str_intermediate_ranges.tsv.
 # locus: the ExpansionHunter locus id (REPID). min, max: the range, in repeat units, both ends included.
-# label: what the summary says beside a count in the range. citation: the GeneReviews chapter that defines the range.
+# label: what the summary says beside a count in the range. citation: the GeneReviews chapter or paper that defines the range.
 locus	min	max	label	citation
 HTT	36	39	reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)	GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/
+ATN1	36	47	reduced penetrance (dentatorubral-pallidoluysian atrophy, usually milder; can expand when passed on; full penetrance from 48)	GeneReviews: DRPLA, https://www.ncbi.nlm.nih.gov/books/NBK1491/
+PPP2R2B	43	50	reduced penetrance (reported in people with spinocerebellar ataxia type 12; no agreed diagnostic cutoff)	Srivastava et al. 2017, Brain 140:27, https://academic.oup.com/brain/article/140/1/27/2670174
