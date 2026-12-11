@@ -61,7 +61,7 @@ done
 } > "${C}/${B}/paralogs/${B}_cn_intervals.tsv"
 # CNVpytor: FCN_A has no call, FCN_B a deletion over CFTRdele2,3 (absent by depth)
 printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n' | gzip -n > "${C}/${A}/cnvpytor/${A}_cnvs.vcf.gz"
-printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr7\t117498001\tCNV1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=117520000\n' \
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr7\t117498001\tCNV1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=117520000;pytorP1=1e-05;pytorQ0=0.1\n' \
   | gzip -n > "${C}/${B}/cnvpytor/${B}_cnvs.vcf.gz"
 printf 'sample\tsex\tfather\tmother\tpartner\n%s\tmale\t.\t.\t%s\n%s\tfemale\t.\t.\t%s\n' "$A" "$B" "$B" "$A" > "${C}/pedigree.tsv"
 
