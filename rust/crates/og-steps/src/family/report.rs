@@ -969,7 +969,7 @@ pub fn run(a: &Args) -> Result<()> {
         let f = ch.out.close()?;
         f.commit().map_err(|e| ch.out.fail(&e.to_string()))?;
     }
-    map.write(&out_dir)?;
+    map.write(&out_dir, &doubt)?;
     let seg = map.markdown(&members, &doubt);
 
     let md = markdown(
@@ -1109,9 +1109,11 @@ fn markdown(
             l.extend([
                 String::new(),
                 format!(
-                    "Conditional origins: step 38 did not verify {}. Each origin read from such a \
-                     parent (here, in `{file}`, in the chromosome map and in the `a_from` and `b_from` \
-                     columns of `compound_het.tsv`) holds only if that relationship is real.",
+                    "Conditional origins: step 38 did not verify {}. The allele each parent passed on \
+                     is read from the genotypes of every sequenced parent, so every origin of this child \
+                     (here, in `{file}`, in the chromosome map and its files, and in the `a_from` and \
+                     `b_from` columns of `compound_het.tsv`), from either parent, holds only if that \
+                     relationship is real.",
                     not_verified(&ch.unverified)
                 ),
             ]);

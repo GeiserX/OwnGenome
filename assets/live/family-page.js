@@ -311,8 +311,9 @@
     var lengths = f.chrom_lengths || [];
     var longest = Math.max.apply(null, lengths.map(function (x) { return x[1]; }).concat([1]));
     var colours = Object.create(null), next = 1;
-    // The parent-child relationships step 38 did not verify that a stretch rests on: the sequenced parent's
-    // (any, for the other copy), and the parent's own parents' when they tell its two copies apart.
+    // The parent-child relationships step 38 did not verify that a stretch rests on: every sequenced parent's of
+    // the child (the other parent's genotype settles the allele passed on too), and the parent's own parents' when
+    // they tell its two copies apart.
     var doubt = f.unverified || {};
     function rests(r) {
       var out = [];
@@ -322,7 +323,7 @@
           if (keep(p)) { out.push(p + ' (' + mine[p] + ')'); }
         });
       }
-      from(child, function (p) { return r.basis === 'other copy' || p === r.parent; });
+      from(child, function () { return true; });
       if (r.basis === 'parent and grandparents' && r.parent && r.parent !== '.') { from(r.parent, function () { return true; }); }
       return out;
     }
@@ -413,6 +414,15 @@
         add(d, painting(f, c.child, rows));
       } else if (c.segments) {
         add(d, el('img', { src: c.segments, alt: 'Chromosome map of ' + c.child, 'class': 'segments' }));
+        // The drawn map names them too; the line keeps the qualification readable beside the picture.
+        var mapDoubt = (f.unverified || {})[c.child] || {};
+        var mapWhy = Object.keys(mapDoubt).map(function (p) { return p + ' (' + mapDoubt[p] + ')'; });
+        if (mapWhy.length) {
+          add(d, el('p', { 'class': 'dim', 'data-unverified': c.child }, 'Not verified: step 38 did not verify the ' +
+            (mapWhy.length > 1 ? 'parent-child relationships of ' + mapWhy.slice(0, -1).join(', ') + ' and ' +
+              mapWhy[mapWhy.length - 1] : 'parent-child relationship of ' + mapWhy[0]) +
+            '. The stretches of this map hold only if that relationship is real.'));
+        }
       } else {
         add(d, el('p', { 'class': 'dim' }, 'No chromosome map yet: step 38 draws one for a child with a sequenced parent.'));
       }
@@ -442,11 +452,12 @@
         add(d, el('p', { 'class': 'dim' }, 'Two candidate variants in one gene, in trans first: one from each parent. ' +
           'The parents place a pair in trans or in cis only when step 38 verified each sequenced parent; ' +
           'otherwise the phase reads unknown, with the reason.'));
-        // An origin read from a parent step 38 did not verify holds only if the relationship is real.
+        // An origin is read from the genotypes of every sequenced parent of the child, so a parent step 38 did not
+        // verify makes every origin conditional, from either parent: it holds only if that relationship is real.
         var doubt = (f.unverified || {})[c.child] || {};
+        var why = Object.keys(doubt).map(function (p) { return p + ' ' + doubt[p]; }).join('; ');
         var from = function (v) {
-          var p = v === 'father' ? c.father : v === 'mother' ? c.mother : null;
-          return p && doubt[p] ? v + ' (not verified: ' + doubt[p] + ')' : v;
+          return (v === 'father' || v === 'mother') && why ? v + ' (not verified: ' + why + ')' : v;
         };
         add(d, U.table({ columns: ['Gene', 'Phase', 'Variant A', 'From', 'Variant B', 'From'],
           rows: ch.map(function (r) { return [r.gene, r.phase, r.variant_a, from(r.a_from), r.variant_b, from(r.b_from)]; }) }, 8));

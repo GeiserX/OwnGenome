@@ -685,8 +685,8 @@ impl Collector {
     }
 }
 
-const TSV: &str =
-    "child\tside\tparent\tchrom\tstart\tend\tlength_bp\tsites\tdiscordant\tancestor\tbasis\n";
+const TSV: &str = "child\tside\tparent\tchrom\tstart\tend\tlength_bp\tsites\tdiscordant\tancestor\tbasis\t\
+                   unverified\n";
 const DNAPAINTER: [&str; 12] = [
     "Chr",
     "Start",
@@ -717,6 +717,34 @@ fn side_only(side: Side) -> &'static str {
     }
 }
 
+/// The relationships step 38 did not verify that a stretch of `child`
+/// rests on. The allele a parent passed on is read from the genotypes of
+/// every sequenced parent of the child (the other parent's genotype settles
+/// a site both could have passed on), so a stretch on either side rests on
+/// both; one told apart by the parent's own parents rests on theirs too.
+/// `doubt` holds, per sequenced member, its sequenced parents step 38 did
+/// not verify, with their verdicts.
+fn rests(
+    doubt: &HashMap<String, Vec<(String, String)>>,
+    child: &str,
+    r: &Row,
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = doubt.get(child).cloned().unwrap_or_default();
+    if r.basis == Basis::Grandparents {
+        for d in doubt.get(&r.parent).into_iter().flatten() {
+            if !out.contains(d) {
+                out.push(d.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `the parent-child relationship of P (verdict)` and so on, or `None`.
+fn unverified_text(rests: &[(String, String)]) -> Option<String> {
+    (!rests.is_empty()).then(|| super::report::not_verified(rests))
+}
+
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -729,7 +757,12 @@ fn f1(x: f64) -> String {
     fixed(x, 1)
 }
 
-fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
+fn svg(
+    child: &str,
+    rows: &[Row],
+    lengths: &HashMap<String, i64>,
+    doubt: &HashMap<String, Vec<(String, String)>>,
+) -> String {
     let chroms: Vec<usize> = (0..N_CHROMS)
         .filter(|&c| lengths.contains_key(&chrom_name(c)) || rows.iter().any(|r| r.chrom == c))
         .collect();
@@ -758,7 +791,25 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
                 .or_insert(colours(r.side)[seen % 2]);
         }
     }
-    let height = 50 + row_h * chroms.len() as i64 + 20 * (colour.len() as i64 + 1);
+    // the colours whose stretches rest on a relationship step 38 did not
+    // verify, and every such relationship, for the legend
+    let mut unsure: Vec<(Side, String)> = Vec::new();
+    let mut why: Vec<(String, String)> = Vec::new();
+    for r in rows {
+        let rs = rests(doubt, child, r);
+        if !rs.is_empty() && !unsure.contains(&(r.side, r.ancestor.clone())) {
+            unsure.push((r.side, r.ancestor.clone()));
+        }
+        for d in rs {
+            if !why.contains(&d) {
+                why.push(d);
+            }
+        }
+    }
+    let note = unverified_text(&why);
+    let height = 50
+        + row_h * chroms.len() as i64
+        + 20 * (colour.len() as i64 + 1 + i64::from(note.is_some()));
     let mut l = vec![
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" font-family=\"sans-serif\" font-size=\"11\">"
@@ -800,8 +851,13 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
             } else {
                 &r.parent
             };
+            let cond = if rests(doubt, child, r).is_empty() {
+                ""
+            } else {
+                ", not verified"
+            };
             l.push(format!(
-                "<rect class=\"seg\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{bar}\" fill=\"{}\"><title>{} {}:{}-{}, {}, {} sites</title></rect>",
+                "<rect class=\"seg\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{bar}\" fill=\"{}\"><title>{} {}:{}-{}, {}, {} sites{cond}</title></rect>",
                 f1(left as f64 + r.start as f64 * scale),
                 y + k * (bar + 1),
                 f1(w),
@@ -822,7 +878,7 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
     let mut legend: Vec<(&(Side, String), &&str)> = colour.iter().collect();
     legend.sort_by(|a, b| (a.0.0.as_str(), &a.0.1).cmp(&(b.0.0.as_str(), &b.0.1)));
     for (j, ((side, anc), col)) in legend.into_iter().enumerate() {
-        let label = if *col == OTHER {
+        let mut label = if *col == OTHER {
             format!(
                 "{} side, the copy not from the sequenced parent",
                 side.as_str()
@@ -832,12 +888,23 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
         } else {
             format!("{} side, from {anc}", side.as_str())
         };
+        if unsure.contains(&(*side, anc.clone())) {
+            label.push_str(" (not verified)");
+        }
         let j = j as i64;
         l.push(format!(
             "<rect x=\"10\" y=\"{}\" width=\"12\" height=\"10\" fill=\"{col}\"/><text x=\"28\" y=\"{}\" fill=\"#e6e6e6\">{}</text>",
             y + 10 + 20 * j,
             y + 19 + 20 * j,
             esc(&label)
+        ));
+    }
+    if let Some(n) = note {
+        let j = colour.len() as i64;
+        l.push(format!(
+            "<text x=\"10\" y=\"{}\" fill=\"#e6e6e6\">Not verified: step 38 did not verify {}. These stretches hold only if that relationship is real.</text>",
+            y + 19 + 20 * j,
+            esc(&n)
         ));
     }
     l.push("</svg>".to_owned());
@@ -848,16 +915,26 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
 
 impl Map {
     /// Writes `<child>_segments.tsv`, `<child>_dnapainter.csv` and
-    /// `<child>_segments.svg` for every child.
-    pub fn write(&self, out_dir: &Path) -> std::result::Result<(), Die> {
+    /// `<child>_segments.svg` for every child. Each names the relationships
+    /// step 38 did not verify that a stretch rests on (`doubt`, see
+    /// `rests`).
+    pub fn write(
+        &self,
+        out_dir: &Path,
+        doubt: &HashMap<String, Vec<(String, String)>>,
+    ) -> std::result::Result<(), Die> {
         let lengths = &self.lengths;
         std::fs::create_dir_all(out_dir)
             .map_err(|e| Die::one(format!("cannot create {}: {e}", out_dir.display())))?;
         for (child, rows) in &self.rows {
             let mut t = String::from(TSV);
             for r in rows {
+                let unverified: Vec<String> = rests(doubt, child, r)
+                    .iter()
+                    .map(|(p, v)| format!("{p} ({v})"))
+                    .collect();
                 t.push_str(&format!(
-                    "{child}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    "{child}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                     r.side.as_str(),
                     r.parent,
                     chrom_name(r.chrom),
@@ -867,7 +944,12 @@ impl Map {
                     r.sites,
                     r.discordant,
                     r.ancestor,
-                    r.basis.as_str()
+                    r.basis.as_str(),
+                    if unverified.is_empty() {
+                        ".".to_owned()
+                    } else {
+                        unverified.join("; ")
+                    }
                 ));
             }
             write_file(&out_dir.join(format!("{child}_segments.tsv")), t.as_bytes())?;
@@ -888,7 +970,13 @@ impl Map {
                     Basis::Parent => "from the sequenced parent",
                     Basis::OtherCopy => "the copy not from the sequenced parent",
                 };
-                let note = format!("GRCh38 positions; {how}; {} discordant sites", r.discordant);
+                let mut note =
+                    format!("GRCh38 positions; {how}; {} discordant sites", r.discordant);
+                if let Some(n) = unverified_text(&rests(doubt, child, r)) {
+                    note.push_str(&format!(
+                        "; conditional: step 38 did not verify {n}, so this holds only if it is real"
+                    ));
+                }
                 // DNA Painter reads Side and Ancestor from the first row of each Group, and Ancestor
                 // takes only 1 (a known ancestor), so each grandparent (or parent) is a group of its own.
                 let known = r.ancestor != "." || r.parent != ".";
@@ -915,7 +1003,7 @@ impl Map {
             )?;
             write_file(
                 &out_dir.join(format!("{child}_segments.svg")),
-                svg(child, rows, lengths).as_bytes(),
+                svg(child, rows, lengths, doubt).as_bytes(),
             )?;
         }
         Ok(())
@@ -961,18 +1049,17 @@ impl Map {
                 let n = mine.len();
                 let other = mine.iter().any(|r| r.basis == Basis::OtherCopy);
                 let grand = mine.iter().any(|r| r.basis == Basis::Grandparents);
-                // the relationships this side's stretches rest on: the
-                // sequenced parent's (any, for the other copy), and the
-                // parent's own parents' when they tell its two copies apart
-                let mut rests: Vec<(String, String)> = doubt
-                    .get(child)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(p, _)| other || p == name)
-                    .cloned()
-                    .collect();
-                if grand {
-                    rests.extend(doubt.get(name).into_iter().flatten().cloned());
+                // the relationships this side's stretches rest on: every
+                // sequenced parent of the child (the other parent's genotype
+                // settles the allele passed on too), and the parent's own
+                // parents' when they tell its two copies apart
+                let mut rests: Vec<(String, String)> = Vec::new();
+                for r in &mine {
+                    for d in self::rests(doubt, child, r) {
+                        if !rests.contains(&d) {
+                            rests.push(d);
+                        }
+                    }
                 }
                 let cond = if rests.is_empty() {
                     String::new()
@@ -1133,9 +1220,11 @@ pub fn run(a: &Args) -> Result<()> {
     let par = Par::read(a.one("--par-bed"))?;
     let (col, _) = collect(&members, vcf_path, par)?;
     let map = col.finish(&members);
-    map.write(Path::new(a.one("--out-dir").unwrap_or_default()))?;
-    // `og family segments` reads no relationship check: nothing is conditional
-    let mut text = map.markdown(&members, &HashMap::new()).join("\n");
+    // `og family segments` reads no relationship check, so its map names no
+    // unverified relationship; `og family report` (step 38) reads it
+    let none = HashMap::new();
+    map.write(Path::new(a.one("--out-dir").unwrap_or_default()), &none)?;
+    let mut text = map.markdown(&members, &none).join("\n");
     text.push('\n');
     print_out(&text);
     Ok(())

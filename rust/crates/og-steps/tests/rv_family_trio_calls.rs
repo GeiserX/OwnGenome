@@ -872,40 +872,90 @@ fn two_stretches(d: &Path) -> (String, String) {
 
 #[test]
 fn origins_from_an_unverified_father_read_as_conditional() {
+    // The mother's stretch sites are kid 0/1, mum 0/1 and dad 0/0: her
+    // passing the ALT is read from dad's reference call, so her stretches
+    // rest on his relationship too.
     let d = scratch("conditional-origins");
     let (m, vcf) = two_stretches(&d);
-    let md = |verdicts| {
-        let out = report_checked(&d, &m, &vcf, None, verdicts);
-        fs::read_to_string(out.join("family_report.md")).unwrap()
-    };
-    let doubt = md(["not_checked", "ok"]);
+    let run = |verdicts| report_checked(&d, &m, &vcf, None, verdicts);
+    let md = |out: &Path| fs::read_to_string(out.join("family_report.md")).unwrap();
     let line = |md: &str, who: &str| {
         md.lines()
             .find(|l| l.starts_with(&format!("- kid: from the {who} (")))
             .unwrap_or_else(|| panic!("no map line for the {who}: {md}"))
             .to_owned()
     };
+    let cond = "; conditional: step 38 did not verify the parent-child relationship of dad \
+                (not_checked), so these stretches hold only if it is real";
+    let out = run(["not_checked", "ok"]);
+    let doubt = md(&out);
     assert!(
         doubt.contains(
             "Conditional origins: step 38 did not verify the parent-child relationship of dad \
-             (not_checked). Each origin read from such a parent"
+             (not_checked). The allele each parent passed on is read from the genotypes of every \
+             sequenced parent, so every origin of this child"
         ),
-        "the child's section says its origins from dad are conditional: {doubt}"
+        "the child's section says all its origins are conditional: {doubt}"
+    );
+    for who in ["father", "mother"] {
+        assert!(
+            line(&doubt, who).ends_with(cond),
+            "the {who}'s stretches rest on dad's relationship too: {doubt}"
+        );
+    }
+    // The map's files carry it: every TSV row names the relationship, the
+    // DNA Painter notes say so, and the drawn map marks both colours.
+    let rows = read_tsv(&out.join("kid_segments.tsv"));
+    assert!(!rows.is_empty());
+    for r in &rows {
+        assert_eq!(r["unverified"], "dad (not_checked)", "{r:?}");
+    }
+    let csv = fs::read_to_string(out.join("kid_dnapainter.csv")).unwrap();
+    assert_eq!(
+        csv.matches(
+            "conditional: step 38 did not verify the parent-child relationship of dad (not_checked)"
+        )
+        .count(),
+        rows.len(),
+        "{csv}"
+    );
+    let svg = fs::read_to_string(out.join("kid_segments.svg")).unwrap();
+    assert!(
+        svg.contains(
+            "Not verified: step 38 did not verify the parent-child relationship of dad (not_checked)."
+        ),
+        "{svg}"
     );
     assert!(
-        line(&doubt, "father").ends_with(
-            "; conditional: step 38 did not verify the parent-child relationship of dad \
-             (not_checked), so these stretches hold only if it is real"
-        ),
-        "the father's stretches are kept and marked: {doubt}"
+        svg.contains("paternal side, from the parent (not verified)")
+            && svg.contains("maternal side, from the parent (not verified)"),
+        "{svg}"
     );
-    assert!(
-        !line(&doubt, "mother").contains("conditional"),
-        "the verified mother's stretches are not marked: {doubt}"
+    assert_eq!(
+        svg.matches(", not verified</title>").count(),
+        rows.len(),
+        "{svg}"
     );
-    let sure = md(["ok", "ok"]);
+    // Control: both parents verified, nothing is conditional anywhere.
+    let out = run(["ok", "ok"]);
+    let sure = md(&out);
     assert!(
         !sure.contains("onditional") && line(&sure, "father").contains("stretches"),
         "verified parents: nothing is conditional: {sure}"
+    );
+    assert!(
+        read_tsv(&out.join("kid_segments.tsv"))
+            .iter()
+            .all(|r| r["unverified"] == ".")
+    );
+    assert!(
+        !fs::read_to_string(out.join("kid_dnapainter.csv"))
+            .unwrap()
+            .contains("conditional")
+    );
+    assert!(
+        !fs::read_to_string(out.join("kid_segments.svg"))
+            .unwrap()
+            .contains("not verified")
     );
 }

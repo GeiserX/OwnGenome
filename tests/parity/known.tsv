@@ -795,9 +795,40 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
-family	report-3gen	out/family_report.md	sci30 fixup: origins and map stretches from a parent step 38 did not verify (here no relationship check) read as conditional
-family	report-3gen	stdout	sci30 fixup: origins and map stretches from a parent step 38 did not verify (here no relationship check) read as conditional
-family	report-3gen-duo	out/family_report.md	sci30 fixup: origins and map stretches from a parent step 38 did not verify (here no relationship check) read as conditional
-family	report-3gen-duo	stdout	sci30 fixup: origins and map stretches from a parent step 38 did not verify (here no relationship check) read as conditional
-family	report-bench	out/family_report.md	sci30 fixup: origins and map stretches from a parent step 38 did not verify (here no relationship check) read as conditional
-family	report-bench	stdout	sci30 fixup: origins and map stretches from a parent step 38 did not verify (here no relationship check) read as conditional
+family	report-3gen	out/family_report.md	origins and map stretches of a child with a parent step 38 did not verify (here no relationship check) read as conditional, from either parent: the origin at a site is read from every sequenced parent's genotypes
+family	report-3gen	stdout	origins and map stretches of a child with a parent step 38 did not verify (here no relationship check) read as conditional, from either parent: the origin at a site is read from every sequenced parent's genotypes
+family	report-3gen-duo	out/family_report.md	origins and map stretches of a child with a parent step 38 did not verify (here no relationship check) read as conditional, from either parent: the origin at a site is read from every sequenced parent's genotypes
+family	report-3gen-duo	stdout	origins and map stretches of a child with a parent step 38 did not verify (here no relationship check) read as conditional, from either parent: the origin at a site is read from every sequenced parent's genotypes
+family	report-bench	out/family_report.md	origins and map stretches of a child with a parent step 38 did not verify (here no relationship check) read as conditional, from either parent: the origin at a site is read from every sequenced parent's genotypes
+family	report-bench	stdout	origins and map stretches of a child with a parent step 38 did not verify (here no relationship check) read as conditional, from either parent: the origin at a site is read from every sequenced parent's genotypes
+family	report-3gen	out/dad_dnapainter.csv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen	out/dad_segments.svg	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen	out/dad_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen	out/kid_dnapainter.csv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen	out/kid_segments.svg	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen-duo	out/dad_dnapainter.csv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen-duo	out/dad_segments.svg	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen-duo	out/dad_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen-duo	out/kid_dnapainter.csv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen-duo	out/kid_segments.svg	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-3gen-duo	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-bench	out/DAD_dnapainter.csv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-bench	out/DAD_segments.svg	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-bench	out/DAD_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-bench	out/KID_dnapainter.csv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-bench	out/KID_segments.svg	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-bench	out/KID_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-daughter-x	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-duo	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-low	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-phased	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-trio	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	report-trio-gz-no-par	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	segments-3gen	out/dad_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	segments-3gen	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	segments-3gen-no-par	out/dad_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	segments-3gen-no-par	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	segments-no-child	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	segments-ties	out/dad_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)
+family	segments-ties	out/kid_segments.tsv	the chromosome map names the unverified relationships each stretch rests on (unverified column, notes, drawn map)

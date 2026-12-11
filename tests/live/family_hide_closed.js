@@ -8,7 +8,9 @@
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
-//   4. A father step 38 did not verify: his stretches and the origins read from him are marked as not verified.
+//   4. A father step 38 did not verify: every stretch and origin of his child is marked as not verified, the
+//      mother's too, since the allele each parent passed on is read from both parents' genotypes. Without the
+//      stretch rows, the drawn map the page shows instead carries the same line.
 // Controls: the same checks on a core.js with the trio rule cut out must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
@@ -185,34 +187,48 @@ async function noActChecks(core) {
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
 
-// A father step 38 did not verify (not_checked): his stretches and the origins read from him are marked as not
-// verified on the map, its table and the compound-het From cells; the mother's are not. Control: verified parents.
+// A father step 38 did not verify (not_checked): every stretch and origin of the child is marked as not verified on
+// the map, its table and the compound-het From cells, the mother's too (her stretches are read against his
+// genotypes). Without stretch rows the page shows the drawn map with the same line. Control: verified parents.
 const SEG = (side, parent, start) => ({ side, parent, chrom: 'chr1', start: String(start), end: String(start + 9000000),
   sites: '400', discordant: '0', ancestor: '.', basis: 'parent' });
-async function unverifiedChecks(core, doubt) {
+async function unverifiedChecks(core, doubt, drawn) {
   const all = files(ROWS, false), fam = all['/runs/DEMO-FAMILY/family.json'];
   fam.chrom_lengths = [['chr1', 248956422]];
-  fam.segments = { 'DEMO-003': [SEG('paternal', 'DEMO-001', 1000000), SEG('maternal', 'DEMO-002', 2000000)] };
+  if (drawn) {
+    fam.state.children[0].segments = '/runs/DEMO-FAMILY/DEMO-003_segments.svg';
+  } else {
+    fam.segments = { 'DEMO-003': [SEG('paternal', 'DEMO-001', 1000000), SEG('maternal', 'DEMO-002', 2000000)] };
+  }
   if (doubt) { fam.unverified = { 'DEMO-003': { 'DEMO-001': 'not_checked' } }; }
   const win = load(core, all);
   await settle(win);
   const p = pageOf(win);
   const kid = p.main.querySelectorAll('details').filter((d) => d.attrs['data-child'] === 'DEMO-003')[0];
   const t = kid ? kid.textContent : '';
-  if (!doubt) { return [['verified parents: nothing reads not verified', t.length > 0 && !/not verified/i.test(t), t.slice(0, 600)]]; }
+  if (!doubt) { return [['verified parents: nothing reads not verified' + (drawn ? ' (drawn map)' : ''), t.length > 0 && !/not verified/i.test(t), t.slice(0, 600)]]; }
+  if (drawn) {
+    return [['unverified father: the drawn map the page shows instead carries the line',
+      kid.querySelectorAll('[data-unverified]').length === 1 &&
+        t.indexOf('Not verified: step 38 did not verify the parent-child relationship of DEMO-001 (not_checked). The stretches of this map') >= 0,
+      t.slice(0, 900)]];
+  }
   return [
     ['unverified father: the map says why its colours are conditional',
       t.indexOf('Not verified: step 38 did not verify the parent-child relationship of DEMO-001 (not_checked).') >= 0, t.slice(0, 900)],
-    ['unverified father: his stretches are marked, the mother\'s are not',
-      t.indexOf('DEMO-001 (not verified)') >= 0 && t.indexOf('DEMO-002 (not verified)') < 0, t.slice(0, 900)],
-    ['unverified father: the compound-het origin from him is marked, the one from the mother is not',
-      t.indexOf('father (not verified: not_checked)') >= 0 && t.indexOf('mother (not verified') < 0, t.slice(-600)],
+    ['unverified father: his stretches and the mother\'s are marked (hers are read against his genotypes)',
+      t.indexOf('DEMO-001 (not verified)') >= 0 && t.indexOf('DEMO-002 (not verified)') >= 0, t.slice(0, 900)],
+    ['unverified father: the compound-het origins from him and from the mother are both marked, naming him',
+      t.indexOf('father (not verified: DEMO-001 not_checked)') >= 0 && t.indexOf('mother (not verified: DEMO-001 not_checked)') >= 0,
+      t.slice(-600)],
   ];
 }
 
 (async () => {
   for (const c of await unverifiedChecks(CORE, true)) { check(c[0], c[1], c[2]); }
   for (const c of await unverifiedChecks(CORE, false)) { check(c[0], c[1], c[2]); }
+  for (const c of await unverifiedChecks(CORE, true, true)) { check(c[0], c[1], c[2]); }
+  for (const c of await unverifiedChecks(CORE, false, true)) { check(c[0], c[1], c[2]); }
   // While the child's result is closed, the relationships named for it stay off the family view.
   const shut = files(ROWS, true);
   shut['/runs/DEMO-FAMILY/family.json'].unverified = { 'DEMO-003': { 'DEMO-001': 'not_checked' } };
