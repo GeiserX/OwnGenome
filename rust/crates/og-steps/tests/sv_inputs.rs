@@ -982,7 +982,9 @@ fn delly_clipped(contigs: bool) -> String {
             225_606,
             3,
         ),
-        // 2.51 copies once corrected: kept.
+        // False gain in HG002 (absent from the GIAB truth set): its left
+        // control holds the 5.3 Mb chr18 centromere, so read-bearing length
+        // brings it from 3 to 2 copies and sets it aside.
         (
             "chr18",
             29_997_107,
@@ -1072,19 +1074,19 @@ fn add_callers_corrects_delly_rdcn_where_the_contig_end_cut_the_controls() {
     got.sort_unstable();
     assert_eq!(
         got,
-        ["DEL_chr10", "DEL_real", "DUP_chr17", "DUP_chr18"],
-        "the five HG002 duplications whose depth shows no gain are set aside; the rest stay: {note}"
+        ["DEL_chr10", "DEL_real", "DUP_chr17"],
+        "the six HG002 duplications whose depth shows no gain are set aside; the rest stay: {note}"
     );
-    // The five, and the chrX DUP: with no sex 2 copies of chrX may be a gain,
-    // but its corrected RDCN of 1 is not.
+    // The six HG002 false gains, and the chrX DUP: with no sex 2 copies of
+    // chrX may be a gain, but its corrected RDCN of 1 is not.
     assert!(
-        note.contains("and 6 PASS calls longer than 1000 bp set aside"),
+        note.contains("and 7 PASS calls longer than 1000 bp set aside"),
         "the note counts them: {note}"
     );
-    // Corrected: the five duplications, the real deletion and the chrX DUP.
+    // Corrected: the six duplications, the real deletion and the chrX DUP.
     assert!(
         note.contains(
-            "RDCN corrected for 7 PASS calls whose control regions a contig end cut short"
+            "RDCN corrected for 8 PASS calls whose control regions a contig end cut short or whose windows hold reference gaps"
         ),
         "the note says how many RDCN values were corrected: {note}"
     );
@@ -1102,7 +1104,7 @@ fn add_callers_corrects_delly_rdcn_where_the_contig_end_cut_the_controls() {
         out.contains("##INFO=<ID=RDCN_DELLY,"),
         "the header declares RDCN_DELLY"
     );
-    for (id, rdcn) in [("DUP_chr17", "4"), ("DEL_chr10", "0"), ("DUP_chr18", "3")] {
+    for (id, rdcn) in [("DUP_chr17", "4"), ("DEL_chr10", "0")] {
         assert_eq!(
             rdcn_of(&rows[id]).as_deref(),
             Some(rdcn),
