@@ -343,7 +343,18 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
             && let Some(judged) = confident_alleles(weak, &allele)
         {
             state = judged;
-            why = format!("other HLA-{gene} allele low confidence (T1K quality 0)");
+            // The weak partner's own quality: 0, below 0, or none at all.
+            let weak_quality = weak
+                .quality
+                .iter()
+                .map(|q| pycompat::num::py_strip(q))
+                .find(|q| !quality(q).is_finite() || quality(q) <= 0.0)
+                .unwrap_or_default();
+            why = if weak_quality.is_empty() {
+                format!("other HLA-{gene} allele low confidence (no T1K quality)")
+            } else {
+                format!("other HLA-{gene} allele low confidence (T1K quality {weak_quality})")
+            };
         }
         // An allele on limited evidence (the other HLA-B75 alleles with
         // carbamazepine) is listed only when T1K may have called it.
