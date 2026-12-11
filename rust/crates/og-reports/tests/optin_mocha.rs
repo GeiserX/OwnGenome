@@ -291,6 +291,10 @@ fn mochas_own_filter() {
     );
     assert!(why[1].starts_with("likely constitutional"), "{why:?}");
     assert!(why[2].starts_with("likely germline duplication"), "{why:?}");
+    assert!(
+        why[2].contains("a somatic amplification cannot be ruled out"),
+        "a high-copy gain is not settled as germline: {why:?}"
+    );
     assert!(why[3].starts_with("not an autosome"), "{why:?}");
     assert_eq!(why[4], "cell fraction not estimated");
     let kept: Vec<(&str, &str)> = r
