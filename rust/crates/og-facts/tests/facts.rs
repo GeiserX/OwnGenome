@@ -3346,5 +3346,99 @@ fn cftr_r117h_names_the_poly_t_tract_it_depends_on() {
                 "{name}"
             );
         }
+        // The trans evidence phases the two variants only, never the tract.
+        assert!(
+            !summary.contains("the poly-T tract is phased with R117H"),
+            "{name}: {summary}"
+        );
+        assert!(
+            summary.contains("that evidence does not read the poly-T tract"),
+            "{name}: {summary}"
+        );
+    }
+}
+
+/// R117H on both copies never enters the pair branch: it is a cystic
+/// fibrosis genotype only when step 09 places 5T on both R117H copies.
+/// Without a reading, with 7T/7T or with 5T/7T it keeps its genotype but
+/// has no condition and an unresolved disease reading.
+#[test]
+fn cftr_r117h_on_both_copies_needs_5t_on_both() {
+    // Public CFTR R117H (VCV7109) with a synthetic homozygous call and
+    // synthetic step 09 tract counts.
+    let r117h = r#"{"stars":3,"chrom":"chr7","pos":117530975,"ref":"G","alt":"A",
+        "genotype":"hom","gene":"CFTR","significance":"Pathogenic","dp":35,"gq":60,
+        "clinvar_condition":"Cystic fibrosis"}"#;
+    let genome_with_site = || {
+        let mut g = genome();
+        g.0.insert(("chr7".into(), 117_530_974), b'G');
+        g
+    };
+    for (name, tract, resolved, says) in [
+        (
+            "none",
+            String::new(),
+            false,
+            "does not establish the poly-T tract on the R117H copies",
+        ),
+        (
+            "7t7t",
+            cftr_reading(7, 7),
+            false,
+            "on the R117H copies as 7T:",
+        ),
+        (
+            "5t7t",
+            cftr_reading(5, 7),
+            false,
+            "of the two R117H copies as 5T and 7T:",
+        ),
+        (
+            "5t5t",
+            cftr_reading(5, 5),
+            true,
+            "on the R117H copies as 5T:",
+        ),
+    ] {
+        let dir = folder(
+            &format!("cftr-r117h-hom-{name}"),
+            &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{r117h}]}}}}{tract}"#),
+        );
+        let b = build(SAMPLE, &dir, &panels(), &mut genome_with_site()).unwrap();
+        let category = if resolved {
+            "monogenic_pathogenic"
+        } else {
+            "carrier"
+        };
+        let found = fact(&b, category, "CFTR");
+        assert_eq!(found.len(), 1, "{name}: {:?}", facts(&b));
+        assert_eq!(
+            st(&arr(found[0], "variants")[0], &["genotype", "zygosity"]),
+            "hom",
+            "{name}"
+        );
+        let summary = st(found[0], &["summary"]);
+        assert!(summary.contains(says), "{name}: {summary}");
+        if resolved {
+            assert_eq!(st(found[0], &["condition", "name"]), "Cystic fibrosis");
+            assert!(get(found[0], &["value", "disease_interpretation"]).is_none());
+        } else {
+            assert!(get(found[0], &["condition"]).is_none(), "{name}");
+            assert_eq!(
+                st(found[0], &["value", "disease_interpretation"]),
+                "unresolved",
+                "{name}"
+            );
+            assert!(
+                summary.contains(
+                    "R117H on both copies is not established as a cystic fibrosis genotype"
+                ),
+                "{name}: {summary}"
+            );
+            assert!(
+                fact(&b, "monogenic_pathogenic", "CFTR").is_empty(),
+                "{name}"
+            );
+        }
     }
 }

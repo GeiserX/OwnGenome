@@ -680,7 +680,9 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
 fn definitive_carrier_assessment(meaning: &str) -> bool {
     matches!(
         meaning,
-        og_summary::collect::phase::TWO | og_summary::collect::phase::HEMI
+        og_summary::collect::phase::TWO
+            | og_summary::collect::phase::TWO_R117H
+            | og_summary::collect::phase::HEMI
     )
 }
 
@@ -752,7 +754,13 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 } else {
                     format!("{name}: {meaning}.")
                 };
-                (level, format!("{g}: {meaning}"), lede)
+                // R117H's meaning is a sentence: the title names its limit.
+                let title = if *meaning == og_summary::collect::phase::TWO_R117H {
+                    format!("{g}: two changed copies, R117H's poly-T tract not read")
+                } else {
+                    format!("{g}: {meaning}")
+                };
+                (level, title, lede)
             } else if let Some(Value::Str(reason)) = get(c, "call_evidence") {
                 (
                     Level::Review,
@@ -1691,5 +1699,68 @@ mod tests {
             clinical_findings(&parse(clinical), &mut found);
             assert!(found.is_empty(), "{clinical}");
         }
+    }
+
+    /// A CFTR pair or homozygous call that holds R117H keeps its observed
+    /// copies but never reads as plain cystic fibrosis: the finding and the
+    /// card say R117H depends on its poly-T tract, which the assessment
+    /// does not read. Another gene's pair keeps the plain wording.
+    #[test]
+    fn a_cftr_r117h_assessment_names_the_poly_t_tract_everywhere() {
+        use og_summary::collect::phase::{TWO, TWO_R117H};
+
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"carriers":[
+              {"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR",
+               "variant":"chr7:117530975 G>A","genotype":"het",
+               "clinical_assessment":{"version":7,"outcome":"trans",
+                   "witness":["chr7:117530975 G>A","chr7:117559590 ATCT>A"]}},
+              {"gene":"DEMO","condition":"Demo condition","inheritance":"AR",
+               "variant":"chr1:110 A>G","genotype":"het",
+               "clinical_assessment":{"version":7,"outcome":"trans",
+                   "witness":["chr1:110 A>G","chr1:111 C>T"]}}
+            ],"hom_or_hemizygous":[
+              {"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR",
+               "variant":"chr7:117530975 G>A","genotype":"hom",
+               "clinical_assessment":{"version":4,"outcome":"hom",
+                   "witness":["chr7:117530975 G>A"]}}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        let shown: Vec<_> = found
+            .iter()
+            .map(|f| (f.title.as_str(), f.text.as_str()))
+            .collect();
+        let r117h: Vec<_> = shown
+            .iter()
+            .filter(|(t, _)| t.starts_with("CFTR"))
+            .collect();
+        assert_eq!(r117h.len(), 2, "{shown:?}");
+        for (title, text) in r117h {
+            assert_eq!(
+                *title, "CFTR: two changed copies, R117H's poly-T tract not read",
+                "{shown:?}"
+            );
+            assert!(text.contains(TWO_R117H), "{text}");
+            assert!(
+                text.contains("cystic fibrosis is not established"),
+                "{text}"
+            );
+        }
+        assert!(
+            shown.contains(&(
+                "DEMO: two pathogenic alleles",
+                "Demo condition: two pathogenic alleles."
+            )),
+            "{shown:?}"
+        );
+
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let interpretations: Vec<_> = rows(val(&table, "rows"))
+            .iter()
+            .map(|row| str_val(&list(row)[7]))
+            .collect();
+        assert_eq!(interpretations, [TWO_R117H, TWO, TWO_R117H]);
     }
 }

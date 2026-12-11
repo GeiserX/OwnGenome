@@ -347,61 +347,83 @@ fn r117h_zygosity(fact: &Value) -> String {
 /// Adds what the poly-T tract on the R117H copy says, from step 09, to a
 /// fact that holds CFTR R117H. `pair` is a combined fact of two variants
 /// on separate copies: that phase is with the second variant, not with
-/// the poly-T tract. Unless step 09 places 5T on the R117H copy, the
-/// pair's disease reading is left open: no condition, category `carrier`,
-/// and `value.disease_interpretation` `unresolved`.
+/// the poly-T tract. A pair, or R117H on both copies, is a cystic fibrosis
+/// genotype only when step 09 places 5T on every R117H copy; otherwise its
+/// disease reading is left open: no condition, category `carrier`, and
+/// `value.disease_interpretation` `unresolved`, with the genotype kept.
 fn note_cftr_r117h(fact: &mut Value, summary_json: &Value, pair: bool) {
     if !holds_cftr_r117h(fact) {
         return;
     }
-    let tracts = r117h_poly_t(summary_json, &r117h_zygosity(fact));
+    let zygosity = r117h_zygosity(fact);
+    let hom = zygosity == "hom";
+    let tracts = r117h_poly_t(summary_json, &zygosity);
     let tract_text = |ts: &[i128]| {
         ts.iter()
             .map(|t| format!("{t}T"))
             .collect::<Vec<_>>()
             .join(" and ")
     };
+    let copy = if hom { "copies" } else { "copy" };
+    let all_five = matches!(&tracts, Ok(ts) if ts.iter().all(|t| *t == 5));
     let read = match &tracts {
+        Ok(ts) if all_five => format!(
+            "Step 09 places the poly-T tract on the R117H {copy} as {}: R117H with 5T in cis is a cystic fibrosis allele of variable penetrance.",
+            tract_text(ts)
+        ),
         Ok(ts) if ts.contains(&5) => format!(
-            "Step 09 places the poly-T tract on the R117H copy as {}: R117H with 5T in cis is a cystic fibrosis allele of variable penetrance.",
+            "Step 09 places the poly-T tracts of the two R117H copies as {}: the 5T copy is a cystic fibrosis allele of variable penetrance, and on the other R117H more often gives a milder CFTR-related disorder or none.",
             tract_text(ts)
         ),
         Ok(ts) => format!(
-            "Step 09 places the poly-T tract on the R117H copy as {}: on a 7T or 9T copy R117H more often gives a milder CFTR-related disorder or none, with variable penetrance, so its reproductive meaning needs a clinical reading.",
+            "Step 09 places the poly-T tract on the R117H {copy} as {}: on a 7T or 9T copy R117H more often gives a milder CFTR-related disorder or none, with variable penetrance, so its reproductive meaning needs a clinical reading.",
             tract_text(ts)
         ),
         Err(why) => format!(
-            "This result does not establish the poly-T tract on the R117H copy ({why}), so its reproductive meaning stays open until a clinical lab tests the poly-T tract on the R117H copy."
+            "This result does not establish the poly-T tract on the R117H {copy} ({why}), so its reproductive meaning stays open until a clinical lab tests the poly-T tract on the R117H {copy}."
         ),
     };
     let mut note = format!(
         "What CFTR R117H means depends on the poly-T tract on the same copy: with 5T it is a cystic fibrosis allele of variable penetrance; with 7T or 9T it more often gives a milder CFTR-related disorder or none. {read}"
     );
-    let five = matches!(&tracts, Ok(ts) if ts.contains(&5));
     if pair {
-        note += " The separate copies are the phase of R117H with the other variant; the poly-T tract is phased with R117H, not with it.";
-        if !five {
-            note += " So this pair is not established as a cystic fibrosis genotype.";
-            if let Value::Object(fields) = fact {
-                fields.shift_remove("condition");
-            }
-            put(fact, "category", s("carrier"));
-            let reason = match &tracts {
-                Ok(ts) => format!(
-                    "R117H sits on a {} copy: a milder CFTR-related disorder or none is more common than cystic fibrosis",
-                    tract_text(ts)
-                ),
-                Err(why) => format!("the poly-T tract on the R117H copy is not established: {why}"),
-            };
-            put(
-                fact,
-                "value",
-                obj([
-                    ("disease_interpretation", s("unresolved")),
-                    ("reason", s(&reason)),
-                ]),
-            );
+        note += " The carrier assessment places R117H and the other variant on separate copies; that evidence does not read the poly-T tract.";
+    }
+    if (pair || hom) && !all_five {
+        note += if pair {
+            " So this pair is not established as a cystic fibrosis genotype."
+        } else {
+            " So R117H on both copies is not established as a cystic fibrosis genotype."
+        };
+        if let Value::Object(fields) = fact {
+            fields.shift_remove("condition");
         }
+        put(fact, "category", s("carrier"));
+        let reason = match &tracts {
+            Ok(ts) if ts.contains(&5) => format!(
+                "the R117H copies have {}: only the 5T copy is a cystic fibrosis allele, and the other has a variable effect",
+                tract_text(ts)
+            ),
+            Ok(ts) if hom => format!(
+                "the R117H copies have {}: a milder CFTR-related disorder or none is more common than cystic fibrosis",
+                tract_text(ts)
+            ),
+            Ok(ts) => format!(
+                "R117H sits on a {} copy: a milder CFTR-related disorder or none is more common than cystic fibrosis",
+                tract_text(ts)
+            ),
+            Err(why) => {
+                format!("the poly-T tract on the R117H {copy} is not established: {why}")
+            }
+        };
+        put(
+            fact,
+            "value",
+            obj([
+                ("disease_interpretation", s("unresolved")),
+                ("reason", s(&reason)),
+            ]),
+        );
     }
     let summary = text(fact, &["summary"]).unwrap_or_default();
     put(
@@ -893,7 +915,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             && ar_het
             && !matches!(condition, CarrierCondition::Other)
             && let Some((assessed_gene, _)) = carrier_row
-            && let Some((phase::TWO, witness)) = assessment
+            && let Some((phase::TWO | phase::TWO_R117H, witness)) = assessment
             && let [a, b] = witness.as_slice()
         {
             let mut keys = [*a, *b];

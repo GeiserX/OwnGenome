@@ -14,6 +14,10 @@ pub const HEMI: &str = "one changed copy on the only X chromosome";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
+/// [`TWO`] for CFTR when one of the alleles is R117H (c.350G>A, GRCh38
+/// chr7:117530975 G>A): what R117H does depends on the poly-T tract on its
+/// copy, which the carrier assessment does not read.
+pub const TWO_R117H: &str = "two pathogenic alleles by ClinVar, but what R117H does depends on the poly-T tract on its copy (5T, 7T or 9T), which this assessment does not read: with 5T it is a cystic fibrosis allele, with 7T or 9T it more often gives a milder CFTR-related disorder or none, so cystic fibrosis is not established until a clinical lab tests the tract";
 const VERSION: i128 = 4;
 const INDEPENDENT_PAIR_VERSION: i128 = 6;
 const READ_BACKED_INDEPENDENT_PAIR_VERSION: i128 = 7;
@@ -1177,6 +1181,16 @@ fn witness_site(label: &str) -> Option<(&str, i128)> {
         .then_some((contig, position))
 }
 
+/// [`TWO`], or [`TWO_R117H`] for a CFTR witness that holds R117H.
+fn two(value: &Value, witness: &[&str]) -> &'static str {
+    let r117h = |w: &&str| witness_site(w) == Some(("7", 117_530_975)) && w.ends_with(" G>A");
+    if field(value, "gene").and_then(string) == Some("CFTR") && witness.iter().any(r117h) {
+        TWO_R117H
+    } else {
+        TWO
+    }
+}
+
 /// All presentations decode the same versioned witness. Older summary
 /// labels are evidence that a case needs review, never proof.
 pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
@@ -1193,7 +1207,7 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
                     && get("variant") == Some(witness[0])
                     && get("genotype") == Some("hom") =>
             {
-                return Some((TWO, witness));
+                return Some((two(value, &witness), witness));
             }
             "hemi"
                 if witness.len() == 1
@@ -1213,7 +1227,11 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
                     && get("variant").is_some_and(|k| witness.contains(&k))
                     && get("genotype") == Some("het") =>
             {
-                let meaning = if outcome == "trans" { TWO } else { UNPHASED };
+                let meaning = if outcome == "trans" {
+                    two(value, &witness)
+                } else {
+                    UNPHASED
+                };
                 return Some((meaning, witness));
             }
             "unclear" if witness.is_empty() => return Some((UNCLEAR, witness)),
@@ -1251,6 +1269,38 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cftr_witness_with_r117h_names_its_poly_t_limit() {
+        use pycompat::json::loads;
+
+        let row = |gene: &str, genotype: &str, outcome: &str, version: i128, keys: &str| {
+            loads(&format!(
+                r#"{{"gene":"{gene}","variant":"chr7:117530975 G>A","genotype":"{genotype}","clinical_assessment":{{"version":{version},"outcome":"{outcome}","witness":{keys}}}}}"#
+            ))
+            .unwrap()
+        };
+        let pair = r#"["chr7:117530975 G>A", "chr7:117559590 ATCT>A"]"#;
+        let one = r#"["chr7:117530975 G>A"]"#;
+        let trans = assessment_version("trans");
+        let hom = assessment_version("hom");
+        for (gene, genotype, outcome, version, keys, meaning) in [
+            ("CFTR", "het", "trans", trans, pair, TWO_R117H),
+            ("CFTR", "hom", "hom", hom, one, TWO_R117H),
+            ("DEMO", "het", "trans", trans, pair, TWO),
+            ("DEMO", "hom", "hom", hom, one, TWO),
+        ] {
+            let value = row(gene, genotype, outcome, version, keys);
+            let got = interpretation(&value);
+            assert_eq!(got.map(|(m, _)| m), Some(meaning), "{gene} {outcome}");
+        }
+        // Another CFTR pair keeps the plain wording.
+        let other = loads(&format!(
+            r#"{{"gene":"CFTR","variant":"chr7:117559590 ATCT>A","genotype":"het","clinical_assessment":{{"version":{trans},"outcome":"trans","witness":["chr7:117559590 ATCT>A","chr7:117587800 G>A"]}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(interpretation(&other).map(|(m, _)| m), Some(TWO));
+    }
 
     #[test]
     fn saved_phase_needs_two_distinct_variants_including_this_row() {
