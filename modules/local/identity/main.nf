@@ -38,6 +38,11 @@ import java.nio.file.attribute.PosixFilePermissions
     IDENTITY_COHORT runs once every row is bound and settles the labels
     rows of this run share (identity_cohort): two people keep the shared
     label, one person under two rows stops the run, two chips share it.
+    It relates every other pair of sketched anchors too: one person's
+    genotypes under two rows with different labels stop the run as well,
+    unless the run has --allow_unverified_identity (identical twins).
+    Each row reads the labels of the inputs this try staged: an input an
+    earlier try bound and this one left out pairs the row with no one.
     A pair it keeps under --allow_unverified_identity, or keeps with no
     comparison, marks both samples' status files inconclusive_override or
     not_checked, so the report, the run log and every export read the

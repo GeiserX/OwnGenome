@@ -45,6 +45,8 @@
 #     compares nothing and keeps the shared label with a WARNING;
 #   - another reference put in place between somalier and the binding is
 #     refused, as the token covers the reference;
+#   - each sites file gets its own copy without chr in a shared work folder,
+#     and og refuses a copy made from another panel than the run's;
 #   - identity_row takes each input as three words, so an input or an index
 #     whose name holds '=' is bound whole;
 #   - IDENTITY_BIND's and IDENTITY_COHORT's script: blocks, rendered as
@@ -54,7 +56,10 @@
 #     it overwrites what an earlier attempt published;
 #   - a gVCF row is bound on the files GVCF_PRECHECK emits;
 #   - a retry with each row's file reheadered pairs the rows on no old
-#     label, while the unchanged retry is paired again;
+#     label, while the unchanged retry is paired again; a retry that omits
+#     a role pairs the rows on the inputs it staged;
+#   - one genome under two rows is refused even when the rows share no
+#     label, and identical twins are kept under the override;
 #   - a cohort retry on a reordered panel relates nothing; two one-input rows
 #     whose shared label was not checked both carry a cohort row, which the
 #     run log warns on.
@@ -320,10 +325,35 @@ bam "${WORK}/k.bam" K
 vcf "${WORK}/k.vcf" K PK
 sed -i.bak $'s/^chr1\t/1\t/' "${WORK}/k.vcf"; rm -f "${WORK}/k.vcf.bak"
 row K "K" -- bam "${WORK}/kp.bam" "" vcf "${WORK}/k.vcf" ""; note
-if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && grep -q $'^1\t1\t' "${TASK}/work/sites-nochr.vcf"; then
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && cat "${TASK}"/work/sites-nochr-*.vcf | grep -q $'^1\t1\t'; then
   pass "a VCF with contigs named 1 rather than chr1 is sketched on the sites without chr, and verified"
 else
   fail "chr-less VCF: rc=${RC}, $(status_of): ${OUT}"
+fi
+# rv41: a second sites file in the same work folder gets its own copy; the
+# first one's copy is never read for it. og refuses a copy of another panel.
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t2\t.\tC\tT\t.\t.\t.\n' > "${WORK}/sites2.vcf.gz"
+W2=$(mktemp -d "${WORK}/w2.XXXXXX")
+set +e
+OUT=$(bash -c '. "$1"; shift; IDENTITY_SITES=$1 identity_sites_for vcf "$3" "$4" > /dev/null &&
+  IDENTITY_SITES=$2 identity_sites_for vcf "$3" "$4"' _ "${REPO}/scripts/lib/identity.sh" \
+  "${WORK}/sites.vcf.gz" "${WORK}/sites2.vcf.gz" "${WORK}/k.vcf" "$W2" 2>&1)
+RC=$?
+set -e
+if [ "$RC" -eq 0 ] && grep -q $'^1\t2\t' "$OUT" && [ "$(find "$W2" -name 'sites-nochr-*.vcf' | wc -l | tr -d ' ')" -eq 2 ]; then
+  pass "each sites file gets its own copy without chr in a shared work folder"
+else
+  fail "the normalized sites copy of a second panel: rc=${RC}: ${OUT}"
+fi
+set +e
+OUT=$(og identity plan --genome-dir "$G" --sample K --role vcf --input "${WORK}/k.vcf" \
+  --sites "${WORK}/sites2.vcf.gz" --extract-sites "$(grep -l $'^1\t1\t' "$W2"/sites-nochr-*.vcf)" 2>&1)
+RC=$?
+set -e
+if [ "$RC" -ne 0 ] && grep -q "is not the run's sites file" <<<"$OUT"; then
+  pass "og refuses a sites copy made from another panel than the run's"
+else
+  fail "a sites copy of another panel: rc=${RC}: ${OUT}"
 fi
 
 # --- no sites file: labels only, nothing refused that never ran ------------------
@@ -424,12 +454,15 @@ else
 fi
 # A retry with each row's file reheadered to its own name: the newer file
 # replaces the row's anchor, so no current input carries kit1 and the rows
-# pair on nothing. The unchanged retry is paired again.
+# share no label. Their anchors are still related, to find one person under
+# two rows, and show two people: nothing to say. The unchanged retry is
+# paired again.
 PRIOR="${WORK}/alone-a/genome/.owngenome-identity" bind_alone ra CA CA PCA; note
 ra_rc=$RC
 PRIOR="${WORK}/alone-b/genome/.owngenome-identity" bind_alone rb CB CB PCB; note
 CA_ROW=ra cohort rb; note
-if [ "$ra_rc" -eq 0 ] && [ "$RC" -eq 0 ] && grep -qx $'pairs\t0' <<<"$OUT" && [ ! -s "$RELATE_LOG" ]; then
+if [ "$ra_rc" -eq 0 ] && [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" &&
+   [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain' ] && ! grep -q "share the label" <<<"$OUT"; then
   pass "a retry with each row's file reheadered pairs the rows on no old label"
 else
   fail "cohort after a reheadered retry: rc=${ra_rc}/${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
@@ -524,6 +557,92 @@ if grep -q "def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort || kv.s
   pass "the run log warns for a not_checked row paired by the cohort or by an earlier run's label"
 else
   fail "main.nf's warning rule: ${warned}"
+fi
+
+# bind_inputs NAME SAMPLE ROSTER ROLE FILE INDEX...: identity_row in its own
+# folder, as bind_alone, over any inputs; PRIOR as for bind_alone.
+bind_inputs() {
+  local d="${WORK}/alone-$1" sample=$2 roster=$3
+  shift 3
+  mkdir -p "$d"
+  set +e
+  OUT=$(cd "$d" && IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} IDENTITY_REF="${WORK}/ref.fa" \
+    bash -c '. "$1"; shift; identity_row "$@"' _ "${REPO}/scripts/lib/identity.sh" \
+    "$sample" "${d}/genome" "${d}/work" "$roster" "${PRIOR:-${d}/no-prior}" "${d}/status.tsv" "$@" 2>&1)
+  RC=$?
+  set -e
+}
+# cohort_of ROSTER NAME_A A NAME_B B: identity_cohort over sample A's record
+# from bind_inputs NAME_A and B's from NAME_B; sets OUT, RC.
+cohort_of() {
+  local c="${WORK}/cohort-$2-$4"
+  rm -rf "$c"
+  mkdir -p "${c}/genome/.owngenome-identity"
+  cp -R "${WORK}/alone-$2/genome/.owngenome-identity/$3" "${WORK}/alone-$4/genome/.owngenome-identity/$5" \
+    "${c}/genome/.owngenome-identity/"
+  : > "$RELATE_LOG"
+  set +e
+  OUT=$(IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} bash -c '. "$1"; shift; identity_cohort "$@"' _ \
+    "${REPO}/scripts/lib/identity.sh" "${c}/genome" "${c}/work" "$1" 2>&1)
+  RC=$?
+  set -e
+}
+# person_bam FILE SM PERSON: a BAM whose read group names SM, of PERSON.
+person_bam() {
+  bam "${1}.plain" "$2"
+  { gzip -dc "${1}.plain"; printf '##test_person=%s\n' "$3"; } | gzip -c > "$1"
+}
+
+# rv41: both rows once bound a VCF labelled OLDKIT beside their own BAM; a
+# retry stages only the BAMs. The rows pair on the inputs the retry staged:
+# no OLDKIT pair, and their anchors show two people.
+printf 'OA\nOB\n' > "${WORK}/omit-roster.txt"
+for s in OA OB; do
+  person_bam "${WORK}/${s}.bam" "$s" "P${s}"
+  vcf "${WORK}/${s}-old.vcf" OLDKIT "P${s}"
+done
+bind_inputs oa OA "${WORK}/omit-roster.txt" bam "${WORK}/OA.bam" "" vcf "${WORK}/OA-old.vcf" ""
+bind_inputs ob OB "${WORK}/omit-roster.txt" bam "${WORK}/OB.bam" "" vcf "${WORK}/OB-old.vcf" ""
+cohort_of "${WORK}/omit-roster.txt" oa OA ob OB; note
+first=$OUT
+PRIOR="${WORK}/alone-oa/genome/.owngenome-identity" bind_inputs ra OA "${WORK}/omit-roster.txt" bam "${WORK}/OA.bam" ""
+ra_rc=$RC
+PRIOR="${WORK}/alone-ob/genome/.owngenome-identity" bind_inputs rb OB "${WORK}/omit-roster.txt" bam "${WORK}/OB.bam" ""
+cohort_of "${WORK}/omit-roster.txt" ra OA rb OB; note
+if grep -q "share the label 'OLDKIT'" <<<"$first" && [ "$ra_rc" -eq 0 ] && [ "$RC" -eq 0 ] &&
+   ! grep -q "OLDKIT" <<<"$OUT" && grep -qx $'pairs\t1' <<<"$OUT"; then
+  pass "a cohort retry that omits a role pairs the rows on the inputs it staged"
+else
+  fail "cohort, omitted-role retry: rc=${ra_rc}/${RC}: first ${first}; retry ${OUT}"
+fi
+
+# rvg76 E4b: run 1 binds EA's file labelled EB (EA alone in the roster, so
+# EB is an alias). Run 2 lists EA and EB: EA gives its own BAM, EB gives
+# EA's person's VCF under EB's own name. One genome under two rows: refused,
+# whatever labels the rows share.
+printf 'EA\n' > "${WORK}/e4b-run1.txt"
+printf 'EA\nEB\n' > "${WORK}/e4b-run2.txt"
+vcf "${WORK}/ea-run1.vcf" EB PEA
+bind_inputs e1 EA "${WORK}/e4b-run1.txt" vcf "${WORK}/ea-run1.vcf" ""
+person_bam "${WORK}/EA.bam" EA PEA
+vcf "${WORK}/eb.vcf" EB PEA
+PRIOR="${WORK}/alone-e1/genome/.owngenome-identity" bind_inputs e2a EA "${WORK}/e4b-run2.txt" bam "${WORK}/EA.bam" ""
+ea_rc=$RC
+PRIOR="${WORK}/alone-e1/genome/.owngenome-identity" bind_inputs e2b EB "${WORK}/e4b-run2.txt" vcf "${WORK}/eb.vcf" ""
+eb_rc=$RC
+cohort_of "${WORK}/e4b-run2.txt" e2a EA e2b EB; note
+if [ "$ea_rc" -eq 0 ] && [ "$eb_rc" -eq 0 ] && [ "$RC" -ne 0 ] &&
+   grep -q "ERROR: samples 'EA' and 'EB': their inputs are one person's genotypes" <<<"$OUT"; then
+  pass "one genome under two rows is refused even when the rows share no current label"
+else
+  fail "cohort, one genome under two rows: rc=${ea_rc}/${eb_rc}/${RC}: ${OUT}"
+fi
+OG_IDENTITY_UNVERIFIED=accept cohort_of "${WORK}/e4b-run2.txt" e2a EA e2b EB; note
+if [ "$RC" -eq 0 ] && grep -q "WARNING: samples 'EA' and 'EB' are one person's genotypes" <<<"$OUT" &&
+   grep -qx $'status\tEA\tinconclusive_override' <<<"$OUT"; then
+  pass "identical twins under two rows are kept under the override, and both show it"
+else
+  fail "cohort, twins under the override: rc=${RC}: ${OUT}"
 fi
 
 # --- evidence tied to the bytes plan read ----------------------------------------

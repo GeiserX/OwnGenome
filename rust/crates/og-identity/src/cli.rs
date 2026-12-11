@@ -11,8 +11,11 @@
 //!   `somalier extract`, so the sketch's stored name carries the token.
 //!   Its stdout is for `scripts/lib/identity.sh`, which never prints it.
 //! - `--reference FASTA` names the reference `somalier extract` reads: the
-//!   token covers it, and each index beside the input, when a sketch is
-//!   made.
+//!   token covers it, its `.fai`, and each index htslib finds beside the
+//!   input, when a sketch is made. `--extract-sites FILE` names the sites
+//!   file extraction reads, when it is a normalized copy of `--sites`: its
+//!   panel must be the run's. `--attempt ID` names this try of the row:
+//!   the inputs bound under the latest ID are the sample's current ones.
 //! - `bind` takes the plan's token (`--token T`) and refuses when a plan
 //!   made now differs: the input, the sites file or an anchor changed
 //!   since, and refuses a sketch or a table not made under that token. It
@@ -28,12 +31,14 @@
 //! - `cohort plan|decide` settles the labels rows of one Nextflow run share,
 //!   with the run's `--sites FILE` or `--no-sites`: `plan` prints one
 //!   `pair<TAB>A<TAB>B<TAB>SKETCH_A<TAB>SKETCH_B<TAB>METHOD` line per pair
-//!   (`none` for anchors not sketched on the run's panel) and a
-//!   `token<TAB>T` line; `decide` takes the token, reads their pairs tables
-//!   (`--pairs A:B=FILE`, `--joint A:B=FILE`) and prints a
-//!   `status<TAB>SAMPLE<TAB>CODE` line for each sample of a pair kept under
-//!   the override or without a comparison, whose status file in
-//!   `--status-dir` it marks, and `pairs<TAB>N`.
+//!   (`none` for anchors not sketched on the run's panel): rows that share
+//!   a label, and every other pair whose anchors can be related, to find
+//!   one person's genotypes under two rows. Then a `token<TAB>T` line;
+//!   `decide` takes the token, reads their pairs tables (`--pairs A:B=FILE`,
+//!   `--joint A:B=FILE`) and prints a `status<TAB>SAMPLE<TAB>CODE` line for
+//!   each sample of a pair kept under the override or without a
+//!   comparison, whose status file in `--status-dir` it marks, and
+//!   `pairs<TAB>N`.
 //! - `compare` prints the verdict of one `somalier relate` pairs table, with
 //!   the same pair related without `--unknown` as a second table when the
 //!   first was related with it.
@@ -47,15 +52,16 @@ use std::path::{Path, PathBuf};
 use crate::IdentityError;
 use crate::bind::{self, Assay, Evidence, Policy, Request, Status};
 use crate::cohort;
+use crate::evidence;
 use crate::genotype::{self, Verdict as Gt};
 use crate::header;
 use crate::label::{Role, Verdict};
 use crate::record;
 
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--allow-unverified]
+                        [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--extract-sites FILE] [--attempt ID] [--allow-unverified]
        og identity bind --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--allow-unverified] --token T [--sketch FILE]
+                        [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--extract-sites FILE] [--attempt ID] [--allow-unverified] --token T [--sketch FILE]
                         [--pairs SAMPLE=PAIRS.tsv]... [--joint SAMPLE=PAIRS.tsv]...
        og identity cohort plan --genome-dir DIR --roster FILE --sites FILE|--no-sites
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
@@ -82,6 +88,8 @@ struct Args {
     no_sites: bool,
     sites: Option<PathBuf>,
     status_dir: Option<PathBuf>,
+    extract_sites: Option<PathBuf>,
+    attempt: Option<String>,
 }
 
 fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
@@ -116,6 +124,10 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             }
             "--reference" if verb == "plan" || verb == "bind" => a.reference = Some(v.into()),
             "--sketch" if verb == "bind" => a.sketch = Some(v.into()),
+            "--extract-sites" if verb == "plan" || verb == "bind" => {
+                a.extract_sites = Some(v.into())
+            }
+            "--attempt" if verb == "plan" || verb == "bind" => a.attempt = Some(v),
             "--pairs" | "--joint" if verb == "bind" || verb == "cohort decide" => {
                 let (s, f) = v
                     .split_once('=')
@@ -242,6 +254,8 @@ fn run(
         run: &run_id,
         assay: a.assay,
         reference: a.reference.as_deref(),
+        sites: a.extract_sites.as_deref().or(a.sites.as_deref()),
+        attempt: a.attempt.as_deref(),
         policy: Policy {
             panel,
             allow_unverified: a.allow_unverified,
@@ -308,13 +322,7 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
     let (Some(genome), Some(roster)) = (&a.genome_dir, &a.roster) else {
         return Err(Err("--genome-dir and --roster are required".into()));
     };
-    let roster: Vec<String> = read_text(roster)
-        .map_err(Ok)?
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_owned)
-        .collect();
+    let roster = evidence::roster(&read_text(roster).map_err(Ok)?);
     let active = active_panel(&a)?;
     let pairs = cohort::plan(genome, &roster, active.as_deref()).map_err(Ok)?;
     let token = cohort::token(&pairs, active.as_deref());
@@ -360,7 +368,9 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
     )) {
         match v {
             Ok(kept) => {
-                eprintln!("{kept}");
+                if !kept.notice.is_empty() {
+                    eprintln!("{kept}");
+                }
                 if let Some(c) = kept.caveat {
                     for s in [&p.a, &p.b] {
                         let e = caveats.entry(s.clone()).or_insert(c);
