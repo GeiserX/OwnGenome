@@ -169,7 +169,7 @@ TABLE=/dev/null
 if [ -s "$TSV" ]; then TABLE=$TSV; fi
 awk -f "${PGP_ROOT}/bin/annotsv-status" "$INPUT_VCF" "$TABLE" > "${STATUS}.part"
 mv "${STATUS}.part" "$STATUS"
-IFS=$'\t' read -r ANNOTSV_STATUS INPUT_SVS _ UNANNOTATED_SVS < <(sed -n 2p "$STATUS")
+IFS=$'\t' read -r ANNOTSV_STATUS INPUT_SVS ANNOTATED_SVS UNANNOTATED_SVS CLASSIFIED_SVS < <(sed -n 2p "$STATUS")
 
 # The class 4 and 5 SVs, one "full" row each, found by column name: AnnotSV
 # drops the columns of annotation files a bundle lacks, so a column number
@@ -181,8 +181,10 @@ case "$ANNOTSV_STATUS" in
     awk -f "${PGP_ROOT}/bin/annotsv-class45" "$TSV" > "${CLASS45}.part"
     mv "${CLASS45}.part" "$CLASS45"
     N45=$(($(wc -l < "$CLASS45") - 1))
-    if [ "$UNANNOTATED_SVS" -gt 0 ]; then
-      echo "NOTE: AnnotSV left ${UNANNOTATED_SVS} of ${INPUT_SVS} SVs unannotated; they have no class."
+    # An SV AnnotSV left out, or annotated without ranking it (ACMG_class
+    # NA), has no class and is not in the class 4-5 count.
+    if [ "$CLASSIFIED_SVS" -lt "$INPUT_SVS" ]; then
+      echo "NOTE: AnnotSV gave a class to ${CLASSIFIED_SVS} of ${INPUT_SVS} SVs; the other $((INPUT_SVS - CLASSIFIED_SVS)) have no class ($((ANNOTATED_SVS - CLASSIFIED_SVS)) annotated without a class, ${UNANNOTATED_SVS} unannotated) and are not in the class 4-5 count."
     fi
     ;;
   no_input)
@@ -191,7 +193,11 @@ case "$ANNOTSV_STATUS" in
     N45=0
     ;;
   *)
-    echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs (no table with ACMG classes in ${TSV#"$GENOME_DIR"/})."
+    if [ "${ANNOTATED_SVS:-0}" -gt 0 ]; then
+      echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs: it annotated ${ANNOTATED_SVS} but gave none a class (ACMG_class NA in ${TSV#"$GENOME_DIR"/})."
+    else
+      echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs (no table with ACMG classes in ${TSV#"$GENOME_DIR"/})."
+    fi
     echo "  The report shows the class 4-5 screen as unavailable, not as 0 SVs. Check AnnotSV's output above."
     : > "$CLASS45"
     : > "$CHECKED"

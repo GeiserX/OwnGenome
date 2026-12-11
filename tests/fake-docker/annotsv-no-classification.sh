@@ -8,6 +8,10 @@
 #   - AnnotSV writes a table that classifies all 3 SVs as class 3: classified,
 #     a completed screen with no class 4 or 5 SV, og sv postfilter runs with
 #     --status;
+#   - AnnotSV annotates the one SV it was given but gives it no class
+#     (ACMG_class NA, an unranked full row): unavailable, not a zero;
+#   - of 3 SVs AnnotSV gives one class 3, annotates one without a class and
+#     leaves one out: classified, and the step says 2 of the 3 have no class;
 #   - an input with no SV: no_input, also a completed zero.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -39,8 +43,10 @@ case "$args" in
       printf 'chr20\t%d\tDEL%d\tN\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=%d\tGT\t0/1\n' $((i * 100000)) "$i" $((i * 100000 + 5000))
     done ;;
   *" -SVinputFile "*)
-    # AnnotSV: no table, or every SV in class 3 (FAKE_ANNOTSV=class3).
-    if [ "${FAKE_ANNOTSV:-}" = class3 ]; then
+    # AnnotSV: no table; every SV in class 3 (FAKE_ANNOTSV=class3); every
+    # SV annotated with ACMG_class NA (na); or the first SV class 3, the
+    # second NA and the rest left out (mixed).
+    if [ -n "${FAKE_ANNOTSV:-}" ]; then
       o=$(sed -n 's/.* -outputFile \([^ ]*\) .*/\1/p' <<<"$args")
       h=$(host_path "$o")
       {
@@ -48,7 +54,12 @@ case "$args" in
         i=0
         while [ "$i" -lt "${FAKE_SVS:-0}" ]; do
           i=$((i + 1))
-          printf '20_%d_DEL_1\t20\t%d\t%d\tDEL\tfull\t3\n' "$i" $((i * 100000)) $((i * 100000 + 5000))
+          case "${FAKE_ANNOTSV}:${i}" in
+            class3:*|mixed:1) class=3 ;;
+            na:*|mixed:2) class=NA ;;
+            *) continue ;;
+          esac
+          printf '20_%d_DEL_1\t20\t%d\t%d\tDEL\tfull\t%s\n' "$i" $((i * 100000)) $((i * 100000 + 5000)) "$class"
         done
       } > "$h"
     fi ;;
@@ -67,7 +78,7 @@ row() { sed -n 2p "$STATUS"; }
 FAKE_SVS=3 run_expect 0 annotsv-no-table "${SCRIPTS}/05-annotsv.sh" sample1
 output_has annotsv-no-table 'AnnotSV produced no classification of 3 SVs'
 output_lacks annotsv-no-table 'AnnotSV complete'
-[ "$(row)" = "$(printf 'unavailable\t3\t0\t3')" ] || fail "status row: '$(row)', want unavailable with 3 input SVs"
+[ "$(row)" = "$(printf 'unavailable\t3\t0\t3\t0')" ] || fail "status row: '$(row)', want unavailable with 3 input SVs"
 [ -f "$CHECKED" ] && [ ! -s "$CHECKED" ] || fail "the checked table is not left empty when AnnotSV classified nothing"
 if grep -q 'og sv postfilter' "$FAKE_DOCKER_LOG"; then
   fail "step 05 ran og sv postfilter without a classification (its header-only table reads as 0 SVs)"
@@ -79,14 +90,30 @@ FAKE_SVS=3 FAKE_ANNOTSV=class3 run_expect 0 annotsv-class3 "${SCRIPTS}/05-annots
 output_has annotsv-class3 '=== AnnotSV complete ==='
 output_has annotsv-class3 'Class 4-5 \(pathogenic or likely pathogenic\): 0 SVs'
 output_lacks annotsv-class3 'no classification'
-[ "$(row)" = "$(printf 'classified\t3\t3\t0')" ] || fail "status row: '$(row)', want classified 3 of 3"
+output_lacks annotsv-class3 'have no class'
+[ "$(row)" = "$(printf 'classified\t3\t3\t0\t3')" ] || fail "status row: '$(row)', want classified 3 of 3"
 docker_log_has '^run image=[^ ]*annotsv.*/og sv postfilter --class45 /genome/sample1/annotsv/sample1_sv_class4_5\.tsv --status /genome/sample1/annotsv/sample1_annotsv_status\.tsv ' \
   "step 05 did not pass AnnotSV's status to og sv postfilter"
+
+# --- 1 SV in, annotated without a class: unavailable ------------------------------------
+: > "$FAKE_DOCKER_LOG"
+FAKE_SVS=1 FAKE_ANNOTSV=na run_expect 0 annotsv-unranked "${SCRIPTS}/05-annotsv.sh" sample1
+output_has annotsv-unranked 'AnnotSV produced no classification of 1 SVs: it annotated 1 but gave none a class'
+output_lacks annotsv-unranked 'AnnotSV complete'
+[ "$(row)" = "$(printf 'unavailable\t1\t1\t0\t0')" ] || fail "status row: '$(row)', want unavailable, 1 annotated, 0 classified"
+[ -f "$CHECKED" ] && [ ! -s "$CHECKED" ] || fail "the checked table is not left empty when AnnotSV ranked nothing"
+
+# --- 3 SVs in: one class 3, one without a class, one left out ----------------------------
+: > "$FAKE_DOCKER_LOG"
+FAKE_SVS=3 FAKE_ANNOTSV=mixed run_expect 0 annotsv-mixed "${SCRIPTS}/05-annotsv.sh" sample1
+output_has annotsv-mixed '=== AnnotSV complete ==='
+output_has annotsv-mixed 'NOTE: AnnotSV gave a class to 1 of 3 SVs; the other 2 have no class \(1 annotated without a class, 1 unannotated\)'
+[ "$(row)" = "$(printf 'classified\t3\t2\t1\t1')" ] || fail "status row: '$(row)', want classified, 2 annotated, 1 classified"
 
 # --- no SV in: nothing to classify ------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
 FAKE_SVS=0 run_expect 0 annotsv-no-input "${SCRIPTS}/05-annotsv.sh" sample1
 output_has annotsv-no-input "AnnotSV's input holds no SV"
 output_has annotsv-no-input '=== AnnotSV complete ==='
-[ "$(row)" = "$(printf 'no_input\t0\t0\t0')" ] || fail "status row: '$(row)', want no_input"
+[ "$(row)" = "$(printf 'no_input\t0\t0\t0\t0')" ] || fail "status row: '$(row)', want no_input"
 echo "[OK] AnnotSV status"

@@ -57,10 +57,13 @@ fn annotsv(tag: &str, checked: &str, status: Option<&str>) -> Value {
     let d = Dir::new(tag);
     d.put("annotsv/S_sv_class4_5_checked.tsv", checked);
     if let Some(row) = status {
-        d.put(
-            "annotsv/S_annotsv_status.tsv",
-            &format!("status\tinput_svs\tannotated_svs\tunannotated_svs\n{row}\n"),
-        );
+        // a five-column row is today's status, with classified_svs
+        let head = if row.split('\t').count() == 5 {
+            "status\tinput_svs\tannotated_svs\tunannotated_svs\tclassified_svs"
+        } else {
+            "status\tinput_svs\tannotated_svs\tunannotated_svs"
+        };
+        d.put("annotsv/S_annotsv_status.tsv", &format!("{head}\n{row}\n"));
     }
     let summary = post::collect(&Input {
         sample: "S".into(),
@@ -130,4 +133,29 @@ fn a_classified_zero_stays_zero() {
     let data = annotsv("classified-counts", HEADER, Some("classified\t12\t10\t2"));
     assert_eq!(field(&data, "input_svs"), &Value::Int(12));
     assert_eq!(field(&data, "unannotated_svs"), &Value::Int(2));
+}
+
+#[test]
+fn full_rows_without_a_class_are_no_classification() {
+    // AnnotSV annotated the one inversion it was given but could not rank
+    // it (ACMG_class NA): bin/annotsv-status says unavailable, and the
+    // reason says the SV was annotated without a class.
+    let data = annotsv("unranked", "", Some("unavailable\t1\t1\t0\t0"));
+    assert_eq!(field(&data, "count"), &Value::Null, "{data:?}");
+    assert_eq!(
+        text(field(&data, "unavailable")),
+        "AnnotSV produced no classification of 1 SVs: it annotated 1 but gave none a class"
+    );
+    assert_eq!(field(&data, "classified_svs"), &Value::Int(0));
+}
+
+#[test]
+fn a_mixed_run_keeps_its_count_and_how_many_have_a_class() {
+    // 5 SVs: 2 with a class, 2 annotated with ACMG_class NA, 1 unannotated.
+    let data = annotsv("mixed", HEADER, Some("classified\t5\t4\t1\t2"));
+    assert_eq!(field(&data, "count"), &Value::Int(0), "{data:?}");
+    assert_eq!(field(&data, "unavailable"), &Value::Null);
+    assert_eq!(field(&data, "classified_svs"), &Value::Int(2));
+    assert_eq!(field(&data, "input_svs"), &Value::Int(5));
+    assert_eq!(field(&data, "unannotated_svs"), &Value::Int(1));
 }

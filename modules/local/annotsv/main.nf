@@ -35,8 +35,8 @@
     one the depth contradicts, and one whose gene symbol is a pseudogene's
     alias (<id>_sv_class4_5_checked.tsv). bin/annotsv-status writes
     <id>_annotsv_status.tsv: classified, no_input (no SV to classify) or
-    unavailable (SVs in, no classified table out), with the input and
-    unannotated SV counts. When unavailable, the checked table is left empty
+    unavailable (SVs in, no SV with a class out), with the input,
+    annotated, unannotated and classified SV counts. When unavailable, the checked table is left empty
     and the report shows the screen as unavailable, not as 0 SVs.
 
     Equivalent to: scripts/05-annotsv.sh, which reads the same duphold-filtered
@@ -105,6 +105,9 @@ process ANNOTSV {
     [ -s ${meta.id}_sv_annotated.tsv ] || : > ${meta.id}_sv_annotated.tsv
     if [ "\$status" = classified ]; then
         annotsv-class45 ${meta.id}_sv_annotated.tsv > ${meta.id}_sv_class4_5.tsv
+        # An SV AnnotSV left out, or annotated without ranking it (ACMG_class
+        # NA), has no class and is not in the class 4-5 count, as step 05 says.
+        awk -F'\\t' 'NR == 2 && \$5 < \$2 { printf "NOTE: AnnotSV gave a class to %d of %d SVs; the other %d have no class (%d annotated without a class, %d unannotated) and are not in the class 4-5 count.\\n", \$5, \$2, \$2 - \$5, \$3 - \$5, \$4 }' ${meta.id}_annotsv_status.tsv
     else
         : > ${meta.id}_sv_class4_5.tsv
     fi
@@ -136,7 +139,7 @@ process ANNOTSV {
     stub:
     """
     touch ${meta.id}_sv_annotated.tsv ${meta.id}_sv_class4_5.tsv ${meta.id}_sv_class4_5_checked.tsv ${meta.id}_annotsv_input.vcf
-    printf 'status\\tinput_svs\\tannotated_svs\\tunannotated_svs\\nno_input\\t0\\t0\\t0\\n' > ${meta.id}_annotsv_status.tsv
+    printf 'status\\tinput_svs\\tannotated_svs\\tunannotated_svs\\tclassified_svs\\nno_input\\t0\\t0\\t0\\t0\\n' > ${meta.id}_annotsv_status.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
