@@ -2,6 +2,8 @@
 
 Part of [Interpreting Your Results](../interpreting-results.md). Read [Before You Look](../interpreting-results.md#before-you-look-what-the-pipeline-can-tell-you) first.
 
+<a id="telomere-length-step-10"></a>
+
 ## Relative Telomere Content (Step 10)
 
 ### What It Means
