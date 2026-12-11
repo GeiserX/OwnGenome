@@ -289,6 +289,18 @@ impl Observation {
     }
 }
 
+/// Genes whose pypgx 0.26.0 phenotype rests on allele functions CPIC has
+/// since changed (CYP2B6 `*22`, `*24`, `*35`, `*37`; SLCO1B1 `*39`, `*41`,
+/// `*45`). Step 32 marks their label in its table; og-pgx's comparison and
+/// step 27's warning read the same mark (its `LEGACY_PYPGX_LABEL`).
+pub const LEGACY_PYPGX_GENES: [&str; 2] = ["CYP2B6", "SLCO1B1"];
+/// The mark on such a label.
+pub const LEGACY_PYPGX_LABEL: &str = "legacy pypgx 0.26.0 label";
+/// The NUDT15 phenotype of a diplotype with `*2`: CPIC retired the allele
+/// before its 2025 thiopurine update was published (corrected Table 1,
+/// doi:10.1002/cpt.70298), though its API still lists the old rows.
+const NUDT15_STAR2_RETIRED: &str =
+    "Indeterminate (NUDT15 *2 is a retired allele name; CPIC gives it no current phenotype)";
 /// The TPMT or NUDT15 phenotype when the genotype evidence does not
 /// support the caller's diplotype.
 const THIOPURINE_UNVERIFIED: &str = "Indeterminate (thiopurine diplotype evidence)";
@@ -352,9 +364,9 @@ fn thiopurine_other_sites(
 /// CPIC's current phenotype of a TPMT or NUDT15 diplotype, from the dated
 /// snapshot in `thiopurine-cpic.tsv`. pypgx 0.26.0's own label rests on
 /// allele functions CPIC changed in 2025 and 2026, so it is never kept for
-/// a diplotype: one the snapshot does not list, or one the genotype
-/// evidence does not support, is Indeterminate. `None` only for a result
-/// with no diplotype.
+/// a diplotype: one the snapshot does not list, one the genotype evidence
+/// does not support, or a NUDT15 one with the retired `*2`, is
+/// Indeterminate. `None` only for a result with no diplotype.
 ///
 /// `defining` gives an allele's defining variants (none for `*1`), and
 /// `support` what the VCF holds at one of them. A variant both alleles
@@ -376,6 +388,10 @@ fn thiopurine_phenotype(
         return Ok(None);
     };
     let (a, b) = (strip(a), strip(b));
+    // The snapshot keeps the API's `*2` rows; a retired name is not read.
+    if gene == "NUDT15" && (a == "*2" || b == "*2") {
+        return Ok(Some(NUDT15_STAR2_RETIRED));
+    }
     let Some(phenotype) = PHENOTYPES
         .lines()
         .filter(|line| !line.starts_with('#'))
@@ -1181,6 +1197,8 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                         .unwrap_or_else(na);
                     if no_rule.contains(gene) {
                         phenotype = "no pypgx phenotype rule".to_owned();
+                    } else if LEGACY_PYPGX_GENES.contains(&gene) && phenotype != na() {
+                        phenotype = format!("{phenotype} ({LEGACY_PYPGX_LABEL})");
                     }
                     // Copy number is called from read depth: meaningful only for
                     // the BAM-based genes, pypgx's own value, never a guess.
@@ -1546,6 +1564,40 @@ mod tests {
         assert!(rows.contains(&vec!["TPMT", "*3A", "*5", "Poor Metabolizer"]));
         assert!(rows.contains(&vec!["NUDT15", "*3", "*6", "Poor Metabolizer"]));
         assert!(rows.contains(&vec!["TPMT", "*1", "*8", "Normal Metabolizer"]));
+    }
+
+    #[test]
+    fn a_nudt15_diplotype_with_the_retired_star2_has_no_phenotype() {
+        // Every defining variant supported, every other site reference: the
+        // snapshot's legacy rows would give *1/*2 Intermediate and *2/*3
+        // Poor Metabolizer, but *2 is a retired name.
+        let call = |diplotype| {
+            thiopurine_phenotype(
+                "NUDT15",
+                diplotype,
+                one_site,
+                |_| Ok(alt_observation("1/1", None, Some(40)).support(20)),
+                OtherSites::Reference,
+            )
+            .unwrap()
+        };
+        for diplotype in ["*1/*2", "*2/*3", "*2/*2"] {
+            assert_eq!(call(diplotype), Some(NUDT15_STAR2_RETIRED), "{diplotype}");
+        }
+        // Control: the same evidence on a current name keeps CPIC's phenotype.
+        assert_eq!(call("*3/*3"), Some("Poor Metabolizer"));
+        // TPMT has no retired *2: its row is read as before.
+        assert_ne!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*2/*2",
+                one_site,
+                |_| Ok(alt_observation("1/1", None, Some(40)).support(20)),
+                OtherSites::Reference,
+            )
+            .unwrap(),
+            Some(NUDT15_STAR2_RETIRED)
+        );
     }
 
     #[test]

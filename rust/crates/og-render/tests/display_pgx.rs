@@ -146,3 +146,43 @@ fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
     assert!(!line.contains("tied candidates"), "{line}");
 }
+
+/// Step 27's pypgx warnings for a CYP2B6 legacy label and a NUDT15 `*2`
+/// call, as og-pgx writes them after `WARNING: ` (og summary collect keeps
+/// that part).
+const LEGACY_WARNINGS: [&str; 2] = [
+    "PharmCAT has no result for CYP2B6, but pypgx (step 32) called *6/*35 (phenotype not shown: legacy pypgx 0.26.0 label; look the diplotype up in CPIC's current table). The medications above do not cover CYP2B6.",
+    "PharmCAT has no result for NUDT15, but pypgx (step 32) called *1/*2 (Indeterminate (NUDT15 *2 is a retired allele name; CPIC gives it no current phenotype)). The medications above do not cover NUDT15.",
+];
+
+#[test]
+fn legacy_and_retired_pypgx_calls_keep_their_caveat_in_both_reports() {
+    let warnings = LEGACY_WARNINGS
+        .iter()
+        .map(|w| format!("{w:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let s = summary(
+        &format!(
+            r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 2,
+        "genes": [{{"gene": "CYP2C19", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}}],
+        "warnings": [{warnings}]}}}}"#
+        ),
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for report in [&txt, &page] {
+        assert!(
+            report.contains("called *6/*35 (phenotype not shown: legacy pypgx 0.26.0 label"),
+            "{report}"
+        );
+        assert!(
+            report.contains("called *1/*2 (Indeterminate (NUDT15 *2 is a retired allele name"),
+            "{report}"
+        );
+        // pypgx's legacy label for *6/*35 is not on either page.
+        assert!(!report.contains("Poor Metabolizer"), "{report}");
+    }
+}

@@ -1468,3 +1468,88 @@ fn case15_both_files_or_neither() {
         "15 the consensus cannot be written: exit 1, and no outside-call file"
     );
 }
+
+/// Step 32's table rows (header left out) for VCF genes whose pypgx
+/// results give `(gene, genotype, phenotype)`, with the archived allele and
+/// gene tables and a VCF with no records.
+fn step32_rows(tmp: &Scratch, calls: &[(&str, &str, &str)]) -> Vec<Vec<String>> {
+    let vcf = tmp.0.join("empty.vcf.gz");
+    write_indexed_vcf(
+        &vcf,
+        "##fileformat=VCFv4.2\n##contig=<ID=chr13,length=114364328>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    );
+    let outbase = tmp.0.join("out");
+    for (gene, genotype, phenotype) in calls {
+        results_zip(
+            &outbase.join(format!("{gene}/results.zip")),
+            genotype,
+            phenotype,
+            "Normal",
+        );
+    }
+    let out = tmp.path("step32.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: calls.iter().map(|c| c.0.to_owned()).collect(),
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        gq_floor: 20,
+        pypgx_data: Some(fixtures().join("summary").display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').map(str::to_owned).collect())
+        .collect()
+}
+
+#[test]
+fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
+    let tmp = Scratch::new("step32-legacy");
+    let rows = step32_rows(
+        &tmp,
+        &[
+            ("CYP2B6", "*6/*35", "Poor Metabolizer"),
+            ("SLCO1B1", "*5/*41", "Possible Decreased Function"),
+            ("CYP2C9", "*1/*3", "Intermediate Metabolizer"),
+            ("NUDT15", "*1/*2", "Intermediate Metabolizer"),
+        ],
+    );
+    let phenotype = |gene: &str| {
+        let row = rows
+            .iter()
+            .find(|r| r[0] == gene)
+            .unwrap_or_else(|| panic!("{gene}: {rows:?}"));
+        (row[1].clone(), row[2].clone())
+    };
+    // CPIC's current tables give CYP2B6 *6/*35 Indeterminate and SLCO1B1
+    // *5/*41 Poor Function: pypgx's label is marked where step 32 writes it.
+    assert_eq!(
+        phenotype("CYP2B6"),
+        (
+            "*6/*35".to_owned(),
+            "Poor Metabolizer (legacy pypgx 0.26.0 label)".to_owned()
+        )
+    );
+    assert_eq!(
+        phenotype("SLCO1B1").1,
+        "Possible Decreased Function (legacy pypgx 0.26.0 label)"
+    );
+    // Another gene keeps pypgx's label as it is.
+    assert_eq!(phenotype("CYP2C9").1, "Intermediate Metabolizer");
+    // NUDT15 *2 is retired: no phenotype from the snapshot's legacy rows.
+    assert_eq!(
+        phenotype("NUDT15"),
+        (
+            "*1/*2".to_owned(),
+            "Indeterminate (NUDT15 *2 is a retired allele name; CPIC gives it no current phenotype)"
+                .to_owned()
+        )
+    );
+}

@@ -212,8 +212,12 @@ impl Comparison {
 /// since changed (CYP2B6 `*22`, `*24`, `*35`, `*37`; SLCO1B1 `*39`, `*41`,
 /// `*45`). The comparison marks their pypgx label, and the step 27 warning
 /// leaves a non-normal one out. Step 32 maps TPMT and NUDT15 to CPIC itself.
+/// The same list as `og_steps::pypgx_summary::LEGACY_PYPGX_GENES`, which
+/// marks the label in step 32's table already; a marked label is not marked
+/// again.
 const LEGACY_PYPGX_GENES: [&str; 2] = ["CYP2B6", "SLCO1B1"];
-/// The mark on such a label.
+/// The mark on such a label (the words of
+/// `og_steps::pypgx_summary::LEGACY_PYPGX_LABEL`).
 pub const LEGACY_PYPGX_LABEL: &str = "legacy pypgx 0.26.0 label";
 
 /// pypgx's phenotype of `gene`, marked when it is a legacy label.
@@ -950,6 +954,53 @@ mod tests {
             &HashSet::new(),
         );
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn a_label_step_32_already_marked_is_read_once() {
+        // Step 32 writes the mark itself; the comparison and the warning
+        // read the marked label as the same call.
+        let calls = [GeneCall::single(
+            "SLCO1B1".to_owned(),
+            "Not called".to_owned(),
+            String::new(),
+            false,
+        )];
+        let pypgx = |phenotype: &str| {
+            HashMap::from([(
+                "SLCO1B1".to_owned(),
+                PypgxCall {
+                    diplotype: "*5/*41".to_owned(),
+                    phenotype: phenotype.to_owned(),
+                },
+            )])
+        };
+        let marked = pypgx("Possible Decreased Function (legacy pypgx 0.26.0 label)");
+        assert_eq!(
+            compare(&calls, &marked)[0].pypgx_phenotype,
+            "Possible Decreased Function (legacy pypgx 0.26.0 label)"
+        );
+        let warn = |p: &HashMap<String, PypgxCall>| {
+            pypgx_warnings(
+                &calls,
+                p,
+                &GuidanceMap::default(),
+                &Related::default(),
+                &HashSet::new(),
+            )
+            .join("\n")
+        };
+        let text = warn(&marked);
+        assert!(
+            text.contains("called *5/*41 (phenotype not shown: legacy pypgx 0.26.0 label"),
+            "{text}"
+        );
+        assert!(!text.contains("Decreased"), "{text}");
+        let text = warn(&pypgx("Normal Function (legacy pypgx 0.26.0 label)"));
+        assert!(
+            text.contains("NOTE: PharmCAT has no result for SLCO1B1; pypgx (step 32) called *5/*41 (Normal Function (legacy pypgx 0.26.0 label))."),
+            "{text}"
+        );
     }
 
     #[test]
