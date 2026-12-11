@@ -15,7 +15,8 @@
 # above it.
 #
 # The planted control: a file with calls that lack a retry, first on their
-# line and after another command, and calls that have one; the check must
+# line and after another command, with the URL first or an option first, and
+# calls that have one; the check must
 # name exactly the first kind. Then retry itself: a command that fails twice
 # succeeds on its third try, and one that always fails stops after
 # RETRY_TRIES tries with its exit status non-zero.
@@ -32,7 +33,7 @@ bad() { echo "FAIL $*"; fails=$((fails + 1)); }
 SCAN='
 function check(L, start,   rest, off, p, tok, name, before, pre, seg, i, cut, good) {
   rest = L; off = 0
-  while (match(rest, /(curl|wget)[[:space:]]+[-"$\047]|gh[[:space:]]+release[[:space:]]+download|git[[:space:]]+clone/)) {
+  while (match(rest, /(curl|wget)[[:space:]]+([-"$\047]|[a-z]+:\/\/)|gh[[:space:]]+release[[:space:]]+download|git[[:space:]]+clone/)) {
     p = RSTART; tok = substr(rest, p, RLENGTH)
     before = substr(L, 1, off + p - 1)
     seg = substr(L, off + p)
@@ -49,7 +50,7 @@ function check(L, start,   rest, off, p, tok, name, before, pre, seg, i, cut, go
     # The command it belongs to starts after the last |, ;, &&, $(, ( or {.
     pre = before
     while (match(pre, /\||;|&&|\$\(|\(|\{|`/)) pre = substr(pre, RSTART + RLENGTH)
-    name = tok; sub(/[[:space:]]+[-"$\047]$/, "", name)
+    name = tok; if (name ~ /^(curl|wget)/) sub(/[[:space:]].*$/, "", name)
     good = (pre ~ /(^|[^A-Za-z0-9_])retry[[:space:]]/)
     if (name == "curl" && seg ~ /--retry[[:space:]=]/) good = 1
     if (name == "wget" && seg ~ /--tries/) good = 1
@@ -92,14 +93,17 @@ curl -fsS -o /dev/null https://x.test/probe  # download-retry: a probe that must
 command -v curl >/dev/null
 # curl -fsSL https://x.test/in-a-comment
 echo "a curl (23) write error is expected"; for tool in docker curl wget md5sum; do :; done
+curl https://x.test/o -o o
+curl https://x.test/p --retry 5 -o p
+wget https://x.test/q
 EOF
 want="${T}/want"
 printf '%s\n' \
   "${P}:1: curl" "${P}:2: curl" "${P}:3: wget" "${P}:4: gh release download" \
-  "${P}:5: git clone" "${P}:6: curl" "${P}:8: wget" > "$want"
+  "${P}:5: git clone" "${P}:6: curl" "${P}:8: wget" "${P}:19: curl" "${P}:21: wget" > "$want"
 got=$(scan "$P" | sed 's/ without a retry:.*//')
 if [ "$got" = "$(cat "$want")" ]; then
-  ok "planted: the 7 calls without a retry are named, first on their line or not, and no other"
+  ok "planted: the 9 calls without a retry are named, first on their line or not, URL first or not, and no other"
 else
   bad "planted: want"; sed 's/^/  /' "$want"; echo "  got:"; printf '%s\n' "$got" | sed 's/^/  /'
 fi
