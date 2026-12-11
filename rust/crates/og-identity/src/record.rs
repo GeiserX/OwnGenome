@@ -162,38 +162,76 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The identity of a somalier sites panel: the sha256 of its sites in file
-/// order, each as `CHROM POS REF ALT` with a leading `chr` dropped. somalier
-/// compares two sketches site by site in this order, so two sketches compare
-/// only when their panels match; recompressing the file, its header lines or
-/// naming the contigs `1` rather than `chr1` do not change it.
-pub fn panel_digest(path: &Path) -> Result<String, IdentityError> {
+/// The sites of a somalier sites file in the order somalier keeps them:
+/// `readSites` (`common.nim`, v0.3.7) sorts them by contig name, then by
+/// position, and a stable sort keeps file order among equal loci. Each is
+/// `(CHROM, POS, REF, ALT)`, with the contig name as `strip` leaves it.
+fn sites(path: &Path, strip: bool) -> Result<Vec<(String, u64, String, String)>, IdentityError> {
     let fail = |e: std::io::Error| {
         IdentityError::Io(format!(
             "cannot read the sites file {}: {e}",
             path.display()
         ))
     };
+    let short = || {
+        IdentityError::Io(format!(
+            "the sites file {} has a short or malformed line",
+            path.display()
+        ))
+    };
     let r = og_io::open(path).map_err(fail)?;
-    let mut h = Sha256::new();
+    let mut out = Vec::new();
     for line in r.lines() {
         let line = line.map_err(fail)?;
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
-        let f: Vec<&str> = line.split('\t').collect();
+        let f: Vec<&str> = line.trim().split('\t').collect();
         let (Some(chrom), Some(pos), Some(re), Some(alt)) =
             (f.first(), f.get(1), f.get(3), f.get(4))
         else {
-            return Err(IdentityError::Io(format!(
-                "the sites file {} has a short line",
-                path.display()
-            )));
+            return Err(short());
         };
-        let chrom = chrom.strip_prefix("chr").unwrap_or(chrom);
+        let pos: u64 = pos.parse().map_err(|_| short())?;
+        let chrom = if strip {
+            chrom.strip_prefix("chr").unwrap_or(chrom)
+        } else {
+            chrom
+        };
+        out.push((chrom.to_owned(), pos, (*re).to_owned(), (*alt).to_owned()));
+    }
+    out.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    Ok(out)
+}
+
+fn digest_sites(tag: &str, sites: &[(String, u64, String, String)]) -> String {
+    let mut h = Sha256::new();
+    h.update(format!("{tag}\n").as_bytes());
+    for (chrom, pos, re, alt) in sites {
         h.update(format!("{chrom}\t{pos}\t{re}\t{alt}\n").as_bytes());
     }
-    Ok(hex(&h.finalize()))
+    hex(&h.finalize())
+}
+
+/// The layout of a somalier sites panel: the sha256 of its sites in the
+/// order somalier keeps them ([`sites`]), each as `CHROM POS REF ALT` with
+/// a leading `chr` dropped. A sketch holds one count per site in this
+/// order, so two sketches compare only when their layouts match.
+/// Recompressing the file, its header lines, the order of its lines, or
+/// naming the contigs `1` rather than `chr1` do not change it. It decides
+/// whether sketches compare; what extraction reads is [`query_digest`].
+pub fn panel_digest(path: &Path) -> Result<String, IdentityError> {
+    Ok(digest_sites("og-identity-panel-v2", &sites(path, true)?))
+}
+
+/// What `somalier extract` queries with a sites file: the sha256 of its
+/// sites in somalier's order, each with its contig name exactly as written.
+/// somalier asks the input for `CHROM:POS` with the sites file's own name
+/// (`get_variant`, `hileup`), so `chr1` and `1` read other records: two
+/// files with one [`panel_digest`] can still read other genotypes. The
+/// evidence fingerprint holds this, never the layout.
+pub fn query_digest(path: &Path) -> Result<String, IdentityError> {
+    Ok(digest_sites("og-identity-query-v1", &sites(path, false)?))
 }
 
 /// The record folder of `sample`.
@@ -625,7 +663,8 @@ mod tests {
         assert_eq!(rec.bound("vcf", &sb), None);
         assert_eq!(rec.forget(0).as_deref(), Some("k.somalier"));
         assert_eq!(rec.anchor, None);
-        // The panel: sites in order; chr, header lines and compression aside.
+        // The layout: sites in somalier's order; chr, header lines, line
+        // order and compression aside. The query keeps the contig names.
         let site = |c: &str, p: u32| format!("{c}\t{p}\t.\tA\tG\t.\t.\t.\n");
         let p1 = g.join("p1.vcf");
         let p2 = g.join("p2.vcf.gz");
@@ -639,12 +678,23 @@ mod tests {
         .unwrap();
         fs::write(&p2, e.finish().unwrap()).unwrap();
         fs::write(&p3, format!("{}{}", site("chr2", 7), site("chr1", 5))).unwrap();
+        let p4 = g.join("p4.vcf");
+        fs::write(&p4, format!("{}{}", site("chr1", 6), site("chr2", 7))).unwrap();
         let d1 = panel_digest(&p1).unwrap();
         assert_eq!(d1, panel_digest(&p2).unwrap());
+        // somalier sorts the sites (readSites): line order is no layout.
+        assert_eq!(d1, panel_digest(&p3).unwrap());
         assert_ne!(
             d1,
-            panel_digest(&p3).unwrap(),
-            "a reordered panel is another panel"
+            panel_digest(&p4).unwrap(),
+            "a moved site is another panel"
+        );
+        let q1 = query_digest(&p1).unwrap();
+        assert_eq!(q1, query_digest(&p3).unwrap());
+        assert_ne!(
+            q1,
+            query_digest(&p2).unwrap(),
+            "chr1 and 1 query other records"
         );
         let _ = fs::remove_dir_all(&g);
     }

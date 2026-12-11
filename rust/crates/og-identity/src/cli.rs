@@ -1,4 +1,4 @@
-//! `og identity plan|bind|cohort|compare|cpsr-id|roster|anchor-role`
+//! `og identity plan|bind|cohort|compare|cpsr-id|roster|anchor-role|evidence`
 //! (docs/design/sample-identity.md).
 //!
 //! - `plan` reads an input's label, applies the label rules and prints what
@@ -48,8 +48,16 @@
 //! - `anchor-role` prints the role of the sample's anchor, or nothing:
 //!   `identity_row` binds that role's file first, so an anchor bound
 //!   without the sites file is sketched again before it is compared with.
-//! - `--header FILE` is read for a CRAM only. og reads the header of a BAM,
-//!   VCF or gVCF itself, so a stale header file cannot stand in for it.
+//! - `evidence --input FILE [--reference FASTA] [--sites FILE]` prints what
+//!   the evidence fingerprint reads for an input ([`evidence::reads`]), one
+//!   `WHAT<TAB>FORM<TAB>PATH<TAB>DIGEST` line each, then the fingerprint:
+//!   the index htslib opens, the reference and its `.fai`, the sites query.
+//!   `tests/test_identity_somalier_index.sh` holds it to the pinned somalier.
+//! - The input's format comes from its bytes; `--role` is a claim, and a
+//!   role the bytes contradict is refused. og reads every header itself,
+//!   a CRAM's too. `--header FILE` (`samtools view -H` of a CRAM) is a
+//!   claim: refused unless the bytes are a CRAM whose own read groups name
+//!   the same samples, so a stale header file cannot stand in for it.
 //!
 //! A refusal is `ERROR: ...` on stderr and exit 1; a usage error exit 2.
 
@@ -62,7 +70,6 @@ use crate::bind::{self, Assay, Evidence, Policy, Request};
 use crate::cohort;
 use crate::evidence;
 use crate::genotype::{self, Verdict as Gt};
-use crate::header;
 use crate::label::{Role, Verdict};
 use crate::record;
 
@@ -78,6 +85,7 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
        og identity cpsr-id NAME
        og identity roster FILE
        og identity anchor-role --genome-dir DIR --sample S
+       og identity evidence --input FILE [--reference FASTA] [--sites FILE]
 ";
 
 #[derive(Default)]
@@ -132,7 +140,9 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--assay" => {
                 a.assay = Assay::parse(&v).ok_or_else(|| format!("unknown assay '{v}'"))?
             }
-            "--reference" if verb == "plan" || verb == "bind" => a.reference = Some(v.into()),
+            "--reference" if matches!(verb, "plan" | "bind" | "evidence") => {
+                a.reference = Some(v.into())
+            }
             "--sketch" if verb == "bind" => a.sketch = Some(v.into()),
             "--extract-sites" if verb == "plan" || verb == "bind" => {
                 a.extract_sites = Some(v.into())
@@ -193,8 +203,12 @@ fn verdict_word(v: &Verdict) -> &'static str {
     }
 }
 
-/// The request's parts that outlive the borrow: header and roster text.
-fn request_parts(a: &Args) -> Result<(String, Option<String>), Result<IdentityError, String>> {
+/// The request's parts that outlive the borrow: the `--header` text, if
+/// given, and the roster text. The plan checks the header against the
+/// bytes ([`crate::header::of`]).
+fn request_parts(
+    a: &Args,
+) -> Result<(Option<String>, Option<String>), Result<IdentityError, String>> {
     let need = |o: bool, name: &str| {
         if o {
             Ok(())
@@ -206,16 +220,9 @@ fn request_parts(a: &Args) -> Result<(String, Option<String>), Result<IdentityEr
     need(a.sample.is_some(), "--sample")?;
     need(a.role.is_some(), "--role")?;
     need(a.input.is_some(), "--input")?;
-    let input = a.input.as_ref().expect("checked");
-    let role = a.role.expect("checked");
     let header = match &a.header {
-        Some(h) if role == Role::Cram => read_text(h).map_err(Ok)?,
-        Some(_) => {
-            return Err(Err(
-                "--header is read for a CRAM only: og reads the header of a BAM, VCF or gVCF itself".into(),
-            ));
-        }
-        None => header::read(input, role).map_err(Ok)?,
+        Some(h) => Some(read_text(h).map_err(Ok)?),
+        None => None,
     };
     let roster = match &a.roster {
         Some(r) => Some(read_text(r).map_err(Ok)?),
@@ -258,6 +265,28 @@ fn run(
         }
         return Ok(());
     }
+    if verb == "evidence" {
+        let a = parse(verb, args).map_err(Err)?;
+        let Some(input) = &a.input else {
+            return Err(Err("--input is required".into()));
+        };
+        let content = record::file_sha256(input).map_err(Ok)?;
+        let query = match &a.sites {
+            Some(s) => Some(record::query_digest(s).map_err(Ok)?),
+            None => None,
+        };
+        let reference = a.reference.as_deref();
+        for r in evidence::reads(input, &content, reference, query.as_deref()).map_err(Ok)? {
+            let path = r
+                .path
+                .as_ref()
+                .map_or_else(|| "-".to_owned(), |p| p.display().to_string());
+            let _ = writeln!(out, "{}\t{}\t{path}\t{}", r.what, r.form, r.digest);
+        }
+        let ev = evidence::fingerprint(input, &content, reference, query.as_deref()).map_err(Ok)?;
+        let _ = writeln!(out, "fingerprint\t{ev}");
+        return Ok(());
+    }
     if verb == "compare" {
         let (file, joint) = match args {
             [file] => (file, None),
@@ -292,7 +321,7 @@ fn run(
         sample: a.sample.as_deref().expect("checked"),
         role: a.role.expect("checked"),
         input: a.input.as_deref().expect("checked"),
-        header: &header_text,
+        cram_header: header_text.as_deref(),
         roster: roster.as_deref(),
         run: &run_id,
         assay: a.assay,
@@ -321,12 +350,8 @@ fn run(
                     .as_ref()
                     .map_or("-".into(), |s| s.display().to_string());
                 // Sketches on two panels: nothing to relate.
-                let method = if c.same_panel {
-                    c.method.as_str()
-                } else {
-                    "none"
-                };
-                let _ = writeln!(out, "compare\t{}\t{sketch}\t{method}", c.with);
+                let method = c.method_shown(p.kind);
+                let _ = writeln!(out, "compare\t{}\t{sketch}\t{}", c.with, method.as_str());
             }
             let _ = writeln!(out, "token\t{}", p.token);
             let _ = writeln!(out, "prefix\t{}", p.sketch_prefix());
@@ -426,7 +451,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(verb) = args.first().map(String::as_str) else {
         let _ = writeln!(
             err,
-            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, cpsr-id, roster or anchor-role)"
+            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, cpsr-id, roster, anchor-role or evidence)"
         );
         return 2;
     };
@@ -436,7 +461,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
     if !matches!(
         verb,
-        "plan" | "bind" | "cohort" | "compare" | "cpsr-id" | "roster" | "anchor-role"
+        "plan" | "bind" | "cohort" | "compare" | "cpsr-id" | "roster" | "anchor-role" | "evidence"
     ) {
         let _ = writeln!(err, "{USAGE}og identity: error: unknown verb '{verb}'");
         return 2;

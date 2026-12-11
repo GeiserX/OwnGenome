@@ -153,6 +153,14 @@ pub enum IdentityError {
         file: String,
         label: String,
     },
+    /// An input whose bytes are another format than the role it was given
+    /// as: a BAM given as a CRAM, a VCF given as a gVCF.
+    WrongFormat {
+        sample: String,
+        input: String,
+        given: &'static str,
+        found: &'static str,
+    },
     /// The record or a table could not be read or written.
     Io(String),
 }
@@ -242,6 +250,31 @@ impl fmt::Display for IdentityError {
                     Some(o) => format!("sample '{o}', which carries the same label"),
                     None => "the sample's other input".to_owned(),
                 };
+                // The rows whose first input (the anchor) must be given
+                // again, by name.
+                // `(what, was, it, its)`: the words for one row or two.
+                let again = |w: Whose| -> (String, &str, &str, &str) {
+                    match (w, other) {
+                        (Whose::Both, Some(o)) => (
+                            format!("the first inputs of sample '{sample}' and sample '{o}'"),
+                            "were",
+                            "they",
+                            "their rows",
+                        ),
+                        (Whose::Other, Some(o)) => (
+                            format!("sample '{o}''s first input"),
+                            "was",
+                            "it",
+                            "its row",
+                        ),
+                        _ => (
+                            format!("sample '{sample}''s first input"),
+                            "was",
+                            "it",
+                            "its row",
+                        ),
+                    }
+                };
                 match why {
                     Unsure::Sites(n) => write!(
                         f,
@@ -279,14 +312,23 @@ impl fmt::Display for IdentityError {
                         100.0 * *differ as f64 / *sites as f64,
                         100.0 * MIN_JOINT_DISCORDANCE
                     )?,
-                    Unsure::Panel => write!(
-                        f,
-                        "sample '{sample}': {input} cannot be compared with {whom}: that input was sketched with another somalier sites file, and somalier compares sketches site by site. Run with the sites file it was bound with, or give its first input again so it is sketched with this one."
-                    )?,
-                    Unsure::Unsketched => write!(
-                        f,
-                        "sample '{sample}': {input} cannot be compared with {whom}: that input was bound in a run without somalier's sites file, so it has no sketch. Give its first input again in this run, so it is sketched with this run's sites file."
-                    )?,
+                    Unsure::Panel(w) => {
+                        let (what, was, it, row) = again(*w);
+                        let is = if was == "was" { "is" } else { "are" };
+                        write!(
+                            f,
+                            "sample '{sample}': {input} cannot be compared with {whom}: {what} {was} sketched with another somalier sites file, and somalier compares sketches site by site. Run with the sites file {it} {was} bound with, or give {what} again on {row} so {it} {is} sketched with this one."
+                        )?
+                    }
+                    Unsure::Unsketched(w) => {
+                        let (what, was, it, row) = again(*w);
+                        let is = if was == "was" { "is" } else { "are" };
+                        let has = if was == "was" { "it has" } else { "they have" };
+                        write!(
+                            f,
+                            "sample '{sample}': {input} cannot be compared with {whom}: {what} {was} bound in a run without somalier's sites file, so {has} no sketch. Give {what} again on {row} in this run, so {it} {is} sketched with this run's sites file."
+                        )?
+                    }
                 }
                 f.write_str(" Or rerun with the override (--allow_unverified_identity in Nextflow, OG_IDENTITY_UNVERIFIED=accept for the scripts); every report surface then names the override.")
             }
@@ -332,6 +374,15 @@ impl fmt::Display for IdentityError {
                 "samples '{a}' and '{b}': their inputs are one person's genotypes (relatedness {relatedness:.2} over {} sites), under two rows. Give each row its own person's files. Identical twins look like one person: for them, rerun with --allow_unverified_identity (OG_IDENTITY_UNVERIFIED=accept for the scripts), and both show the override.",
                 thousands(*sites)
             ),
+            IdentityError::WrongFormat {
+                sample,
+                input,
+                given,
+                found,
+            } => write!(
+                f,
+                "sample '{sample}': {input} was given as a {given}, but its bytes are a {found}; nothing was bound. Give it as the {found} it is."
+            ),
             IdentityError::Io(msg) => f.write_str(msg),
         }
     }
@@ -356,12 +407,33 @@ pub enum Unsure {
     /// [`MIN_JOINT_DISCORDANCE`] of them differ (one person's files with
     /// dropout), or one above it while more differ. `differ` of `sites`.
     Joint { sites: i64, differ: i64 },
-    /// The anchor was sketched on another somalier sites panel: somalier
-    /// compares sketches site by site in panel order.
-    Panel,
-    /// The anchor was bound in a run without somalier's sites file, so it
-    /// has no sketch, and this run has the sites file.
-    Unsketched,
+    /// An anchor was sketched on another somalier sites panel: somalier
+    /// compares sketches site by site in panel order. Which side's.
+    Panel(Whose),
+    /// An anchor was bound in a run without somalier's sites file, so it
+    /// has no sketch, and this run has the sites file. Which side's.
+    Unsketched(Whose),
+}
+
+/// The side of a pairing a cause lies with: the sample the refusal names,
+/// the other sample (or, with no other, the sample's own anchor), or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    This,
+    Other,
+    Both,
+}
+
+impl Whose {
+    /// The side or sides a cause found on `this` and `other` lies with.
+    pub fn of(this: bool, other: bool) -> Option<Whose> {
+        match (this, other) {
+            (true, true) => Some(Whose::Both),
+            (true, false) => Some(Whose::This),
+            (false, true) => Some(Whose::Other),
+            (false, false) => None,
+        }
+    }
 }
 
 impl Unsure {
@@ -377,8 +449,8 @@ impl Unsure {
                 thousands(differ.into()),
                 thousands(sites.into())
             ),
-            Unsure::Panel => "sketches made on different somalier sites files".to_owned(),
-            Unsure::Unsketched => {
+            Unsure::Panel(_) => "sketches made on different somalier sites files".to_owned(),
+            Unsure::Unsketched(_) => {
                 "an input bound without the sites file, so with no sketch".to_owned()
             }
         }

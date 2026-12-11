@@ -59,7 +59,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::evidence;
-use crate::genotype::{self, Kind, Method, Pairing, Verdict as Gt};
+use crate::genotype::{self, Kind, Method, Pairing, Side, Verdict as Gt};
+use crate::header::{self, Format};
 use crate::label::{self, Role, Verdict};
 use crate::record::{self, Binding, Input, Settled, Stamp};
 
@@ -103,13 +104,15 @@ impl Assay {
 /// The header line chip-to-vcf writes (`scripts/chip-to-vcf.sh`).
 pub const CHIP_SOURCE: &str = "##source=OwnGenome-chip-to-vcf";
 
-/// What an input's sketch knows of hom-ref sites.
-pub fn kind(role: Role, header: &str, assay: Assay) -> Kind {
-    match role {
-        Role::Bam | Role::Cram | Role::Gvcf => Kind::Dense,
-        Role::Vcf if header.lines().any(|l| l.trim_end() == CHIP_SOURCE) => Kind::Chip,
-        Role::Vcf if assay == Assay::Exome => Kind::ExomeVcf,
-        Role::Vcf => Kind::WgsVcf,
+/// What an input's sketch knows of hom-ref sites, by its format (read from
+/// its bytes, [`header::detect`]) and header. `assay` is the run's claim of
+/// coverage: it can only make a VCF sparse (no comparison), never dense.
+pub fn kind(format: Format, header: &str, assay: Assay) -> Kind {
+    match format {
+        Format::Bam | Format::Cram | Format::Gvcf => Kind::Dense,
+        Format::Vcf if header.lines().any(|l| l.trim_end() == CHIP_SOURCE) => Kind::Chip,
+        Format::Vcf if assay == Assay::Exome => Kind::ExomeVcf,
+        Format::Vcf => Kind::WgsVcf,
     }
 }
 
@@ -118,11 +121,15 @@ pub fn kind(role: Role, header: &str, assay: Assay) -> Kind {
 pub struct Request<'a> {
     pub genome_dir: &'a Path,
     pub sample: &'a str,
+    /// The role it was given as: a claim, checked against its bytes.
     pub role: Role,
-    /// The input as the message names it, and the file its size is read from.
+    /// The input as the message names it, and the file every fact about it
+    /// is read from.
     pub input: &'a Path,
-    /// Its header text (`samtools view -H`, or the VCF's `#` lines).
-    pub header: &'a str,
+    /// A CRAM header its caller gave (`samtools view -H`): a claim checked
+    /// against the CRAM's own header, never read in its place; refused for
+    /// any other file ([`header::of`]).
+    pub cram_header: Option<&'a str>,
     /// The run's roster: one declared sample per line.
     pub roster: Option<&'a str>,
     /// The run that binds it, kept in the record.
@@ -154,10 +161,9 @@ pub struct Compare {
     pub kind: Kind,
     /// How to relate the input's sketch with the anchor's.
     pub method: Method,
-    /// That sample has an anchor (a sample known only by its folder has none).
-    pub anchored: bool,
-    /// The anchor's sketch, if any, was made on the run's sites panel.
-    pub same_panel: bool,
+    /// Whether the pair can be related in this run ([`genotype::pairing`]):
+    /// that sample has an anchor, sketched on the run's panel.
+    pub pairing: Pairing,
     /// The anchor's evidence fingerprint, if that sample has an anchor.
     pub anchor_evidence: Option<String>,
     /// The key a decision of this pair is kept under ([`evidence::key`]).
@@ -165,16 +171,16 @@ pub struct Compare {
 }
 
 impl Compare {
-    /// `somalier relate` is to run for this pair, in a run with the sites
-    /// file: the one rule ([`genotype::pairing`]) says it can be related.
+    /// `somalier relate` is to run for this pair: the one rule
+    /// ([`genotype::pairing`]) says it can be related.
     pub fn runs(&self) -> bool {
-        genotype::pairing(
-            true,
-            self.method,
-            self.anchored,
-            self.sketch.is_some(),
-            self.same_panel,
-        ) == Pairing::Relate
+        self.pairing == Pairing::Relate
+    }
+
+    /// The method `og identity plan` prints: `none` for sketches on two
+    /// panels.
+    pub fn method_shown(&self, kind: Kind) -> Method {
+        genotype::method_shown(self.pairing, kind, self.kind)
     }
 }
 
@@ -351,6 +357,30 @@ fn sketch_name(role: Role, stamp: &Stamp) -> String {
     )
 }
 
+/// The input being bound as one side of a pairing: sketched now, on the
+/// run's panel.
+fn this_side(kind: Kind, policy: &Policy) -> Side<'_> {
+    Side {
+        kind,
+        anchored: true,
+        sketched: true,
+        panel: policy.panel.as_deref(),
+    }
+}
+
+/// A sample's anchor as one side of a pairing, as its record keeps it.
+pub fn anchor_side(b: &Binding) -> Side<'_> {
+    match b.anchor_input() {
+        Some(a) => Side {
+            kind: Kind::parse(&a.kind).unwrap_or(Kind::Dense),
+            anchored: true,
+            sketched: a.sketch.is_some(),
+            panel: a.panel.as_deref(),
+        },
+        None => Side::NONE,
+    }
+}
+
 /// The anchor of `b` as a comparison for an input of kind `kind` whose
 /// evidence fingerprint is `ev`.
 fn anchor_compare(
@@ -362,7 +392,7 @@ fn anchor_compare(
     policy: &Policy,
 ) -> Option<Compare> {
     let a = b.anchor_input()?;
-    let anchor_kind = Kind::parse(&a.kind).unwrap_or(Kind::Dense);
+    let side = anchor_side(b);
     let anchor_ev = a
         .evidence
         .clone()
@@ -374,11 +404,10 @@ fn anchor_compare(
             .sketch
             .as_ref()
             .map(|s| record::dir(genome_dir, &b.declared).join(s)),
-        kind: anchor_kind,
-        method: Method::of(kind, anchor_kind),
-        anchored: true,
-        same_panel: a.sketch.is_none() || policy.panel.is_none() || a.panel == policy.panel,
-        key: evidence::compare_key(ev, kind, &anchor_ev, anchor_kind, policy),
+        kind: side.kind,
+        method: Method::of(kind, side.kind),
+        pairing: genotype::pairing(policy.panel.as_deref(), this_side(kind, policy), side),
+        key: evidence::compare_key(ev, kind, &anchor_ev, side.kind, own, policy),
         anchor_evidence: Some(anchor_ev),
     })
 }
@@ -389,7 +418,7 @@ fn anchor_compare(
 /// anchor sketch's bytes.
 fn token(req: &Request, p: &Plan) -> String {
     let mut t = format!(
-        "og-identity-plan-v3\nsample\t{}\nrole\t{}\nassay\t{}\nstamp\t{}\t{}\t{}\nevidence\t{}\nkey\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
+        "og-identity-plan-v4\nsample\t{}\nrole\t{}\nassay\t{}\nstamp\t{}\t{}\t{}\nevidence\t{}\nkey\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
         req.sample,
         req.role.as_str(),
         req.assay.as_str(),
@@ -409,13 +438,12 @@ fn token(req: &Request, p: &Plan) -> String {
     );
     for c in &p.compare {
         t.push_str(&format!(
-            "compare\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "compare\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\n",
             c.with,
             c.own,
-            c.anchored,
             c.kind.as_str(),
             c.method.as_str(),
-            c.same_panel,
+            c.pairing,
             c.key,
             c.sketch
                 .as_deref()
@@ -435,16 +463,19 @@ pub fn plan(req: &Request) -> Result<Plan, IdentityError> {
 /// before by a decision that no longer stands is dropped from it.
 fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     let input = req.input.display().to_string();
-    let label = if req.role.is_alignment() {
-        label::alignment_label(req.sample, &input, req.header)?
+    // Every fact comes from the bytes: the format (the role is a claim
+    // checked against it) and the header, a CRAM's only from its sidecar.
+    let (format, header) = header::of(req.sample, req.input, req.role, req.cram_header)?;
+    let label = if format.is_alignment() {
+        label::alignment_label(req.sample, &input, &header)?
     } else {
-        Some(label::vcf_label(req.sample, &input, req.header)?)
+        Some(label::vcf_label(req.sample, &input, &header)?)
     };
     let mut binding = Binding::load(req.genome_dir, req.sample)?;
     binding.begin(req.attempt);
     let others = record::others(req.genome_dir, req.sample, req.roster)?;
-    let kind = kind(req.role, req.header, req.assay);
-    let stamp = Stamp::of(req.input, req.header.as_bytes())?;
+    let kind = kind(format, &header, req.assay);
+    let stamp = Stamp::of(req.input, header.as_bytes())?;
     // The sites file extraction reads must be the run's panel: a copy made
     // for another panel would sketch other loci under this one's name.
     if let (Some(panel), Some(sites)) = (&req.policy.panel, req.sites)
@@ -455,12 +486,20 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
             req.sample
         )));
     }
+    // What extraction queries: the sites file's contig names exactly as
+    // written, so a copy that drops `chr` reads other records under the
+    // same layout. A caller with no file (the library's own tests) gives
+    // the layout only.
+    let query = match (&req.policy.panel, req.sites) {
+        (Some(_), Some(sites)) => Some(record::query_digest(sites)?),
+        (Some(panel), None) => Some(panel.clone()),
+        (None, _) => None,
+    };
     let ev = evidence::fingerprint(
         req.input,
-        req.role,
         &stamp.content_sha256,
         req.reference,
-        req.policy.panel.as_deref(),
+        query.as_deref(),
     )?;
     // The key this input's own verdict rests on: as the anchor, or compared
     // with the sample's anchor.
@@ -470,6 +509,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
             kind,
             a.evidence.as_deref().unwrap_or(&a.content_sha256),
             Kind::parse(&a.kind).unwrap_or(Kind::Dense),
+            true,
             &req.policy,
         ),
         None => evidence::anchor_key(&ev, kind, &req.policy),
@@ -552,10 +592,20 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
                             sketch: None,
                             kind: Kind::Dense,
                             method: Method::of(kind, Kind::Dense),
-                            anchored: false,
-                            same_panel: true,
+                            pairing: genotype::pairing(
+                                req.policy.panel.as_deref(),
+                                this_side(kind, &req.policy),
+                                Side::NONE,
+                            ),
                             anchor_evidence: None,
-                            key: evidence::compare_key(&ev, kind, "-", Kind::Dense, &req.policy),
+                            key: evidence::compare_key(
+                                &ev,
+                                kind,
+                                "-",
+                                Kind::Dense,
+                                false,
+                                &req.policy,
+                            ),
                         },
                     ),
                 );
@@ -681,9 +731,9 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             other: other.clone(),
             why,
         };
-        // Two chips share a placeholder with no comparison (a chip alone
-        // needs no genotype rule).
-        if !c.own && p.kind == Kind::Chip && c.kind == Kind::Chip {
+        // Two samples' chips share a placeholder with no comparison: the
+        // one exception ([`genotype::chips_share`]).
+        if genotype::chips_share(c.own, p.kind, c.kind) {
             notices.push(format!(
                 "NOTICE: sample '{}': input label '{label_text}' is also a label of '{}'; both are chips, which no genotype check can compare, so it is kept as a shared label",
                 req.sample, c.with
@@ -696,17 +746,11 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         } else {
             format!("sample '{}', which carries the same label", c.with)
         };
-        // One rule decides whether the pair is related: without a sites
-        // file nothing runs and nothing is refused; with one, a pairing no
-        // comparison can settle is inconclusive ([`genotype::pairing`]).
-        let pairing = genotype::pairing(
-            req.policy.panel.is_some(),
-            c.method,
-            c.anchored,
-            c.sketch.is_some(),
-            c.same_panel,
-        );
-        let verdict = match pairing {
+        // One rule decided at plan whether the pair is related: without a
+        // sites file nothing runs and nothing is refused; with one, a
+        // pairing no comparison can settle is inconclusive
+        // ([`genotype::pairing`]).
+        let verdict = match c.pairing {
             Pairing::NoSites => {
                 not_run.push(whom);
                 continue;

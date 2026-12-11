@@ -138,6 +138,12 @@ printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr
 vcf() {
   printf '##fileformat=VCFv4.2\n##test_person=%s\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\nchr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n' "$3" "$2" > "$1"
 }
+# gvcf FILE LABEL PERSON: the same with a reference block, which makes its
+# bytes a gVCF (og reads the format from the bytes, not the role).
+gvcf() {
+  vcf "$@"
+  printf 'chr1\t2\t.\tA\t<*>\t.\t.\tEND=9\tGT\t0/0\n' >> "$1"
+}
 # bam FILE SM...: a BAM (gzip, as og reads BGZF) whose read groups name SM.
 bam() {
   local f=$1 text n
@@ -212,7 +218,7 @@ else
   fail "relate flags for BAM then VCF: $(cat "$RELATE_LOG")"
 fi
 : > "$RELATE_LOG"
-vcf "${WORK}/s1.g.vcf" HG002 P1
+gvcf "${WORK}/s1.g.vcf" HG002 P1
 row S1 "S1" -- gvcf "${WORK}/s1.g.vcf" ""; note
 if [ "$RC" -eq 0 ] && [ "$(cat "$RELATE_LOG")" = 'relate plain' ]; then
   pass "a gVCF is related to the BAM's anchor as it is"
@@ -284,7 +290,7 @@ fi
 
 # --- too few sites, and the override --------------------------------------------
 vcf "${WORK}/t1.vcf" T T
-vcf "${WORK}/t2.vcf" T THIN
+gvcf "${WORK}/t2.vcf" T THIN
 row T "T" -- vcf "${WORK}/t1.vcf" "" gvcf "${WORK}/t2.vcf" ""; note
 if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT"; then
   pass "too few shared sites is refused"
@@ -342,7 +348,7 @@ fi
 vcf "${WORK}/n1.vcf" N P5
 SITES="" row N "N" -- vcf "${WORK}/n1.vcf" ""; note
 first_rc=$RC first_status=$(status_of) first_note=$(note_of) first_file=$(cat "${TASK}/status.tsv")
-vcf "${WORK}/n2.vcf" N P5
+gvcf "${WORK}/n2.vcf" N P5
 SITES="" row N "N" -- gvcf "${WORK}/n2.vcf" ""; note
 if [ "$first_rc" -eq 0 ] && [ "$first_status" = not_checked ] && [ "$first_note" = "$(words not_checked)" ] &&
    [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ "$(note_of)" = "$(words not_checked)" ] &&
@@ -386,9 +392,9 @@ fi
 # other input is compared with it; without it the pairing needs the override.
 vcf "${WORK}/u1.vcf" U P10
 SITES="" row U "U" -- vcf "${WORK}/u1.vcf" ""; note
-vcf "${WORK}/u2.vcf" U P10
+gvcf "${WORK}/u2.vcf" U P10
 row U "U" -- gvcf "${WORK}/u2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "that input was bound in a run without somalier's sites file, so it has no sketch" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -qF "sample 'U''s first input was bound in a run without somalier's sites file, so it has no sketch. Give sample 'U''s first input again on its row" <<<"$OUT" &&
    ! grep -q 'u2.vcf' "${G}/.owngenome-identity/U/binding.json"; then
   pass "with the sites file, an input paired with an anchor that has no sketch is refused"
 else

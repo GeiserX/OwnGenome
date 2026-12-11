@@ -13,13 +13,21 @@
 //! empty files or folders, which htslib cannot load. htslib opens the
 //! input only when the file it picked is the valid one, so the open
 //! succeeds exactly when `index_of` names that file. Every subset of names,
-//! with every choice of the valid one, is tried, and no index at all.
+//! with every choice of the valid one, is tried, and no index at all: then
+//! `index_of` must name nothing. A valid index is of the type its name
+//! says: a CSI at a `.csi` name, a BAI, CRAI or TBI at the others (htslib
+//! writes no CSI for a CRAM, so a CRAM's `.csi` names hold its CRAI).
+//!
+//! The format comes from the bytes, so a CRAM named `.bam` takes a CRAM's
+//! index. The cases open no reference: htslib loads an index and a CRAM's
+//! header without reading sequence. Which index somalier's own htslib
+//! (a newer one, loaded by the Bioconda build) opens, with the reference
+//! it reads, is checked by `tests/test_identity_somalier_index.sh`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use og_identity::evidence::index_of;
-use og_identity::label::Role;
 use rust_htslib::bam::header::HeaderRecord;
 use rust_htslib::bam::record::{Cigar, CigarString};
 use rust_htslib::{bam, bcf, tbx};
@@ -48,8 +56,27 @@ fn reference(d: &Path) -> PathBuf {
     fa
 }
 
-/// A one-read alignment file in `format`, and the index htslib builds for it.
-fn alignment(d: &Path, format: bam::Format, name: &str) -> (PathBuf, Vec<u8>) {
+/// The index of each type htslib builds for one input: its own (BAI,
+/// CRAI or TBI), and a CSI.
+struct Built {
+    own: Vec<u8>,
+    csi: Vec<u8>,
+}
+
+impl Built {
+    /// The index of the type the name `name` says.
+    fn at(&self, name: &str) -> &[u8] {
+        if name.ends_with(".csi") {
+            &self.csi
+        } else {
+            &self.own
+        }
+    }
+}
+
+/// A one-read alignment file in `format`, and the indexes htslib builds
+/// for it.
+fn alignment(d: &Path, format: bam::Format, name: &str) -> (PathBuf, Built) {
     let mut header = bam::Header::new();
     let mut hd = HeaderRecord::new(b"HD");
     hd.push_tag(b"VN", "1.6").push_tag(b"SO", "coordinate");
@@ -77,11 +104,23 @@ fn alignment(d: &Path, format: bam::Format, name: &str) -> (PathBuf, Vec<u8>) {
     }
     let idx = d.join(format!("{name}.built"));
     bam::index::build(&path, Some(&idx), bam::index::Type::Bai, 1).unwrap();
-    (path, fs::read(&idx).unwrap())
+    let own = fs::read(&idx).unwrap();
+    let csi = if matches!(format, bam::Format::Cram) {
+        own.clone()
+    } else {
+        let idx = d.join(format!("{name}.built.csi"));
+        bam::index::build(&path, Some(&idx), bam::index::Type::Csi(14), 1).unwrap();
+        fs::read(&idx).unwrap()
+    };
+    if !matches!(format, bam::Format::Cram) {
+        assert_eq!(magic(&own), *b"BAI\x01");
+        assert_eq!(magic(&csi), *b"CSI\x01");
+    }
+    (path, Built { own, csi })
 }
 
-/// A bgzipped one-record VCF with no sample column, and its tabix index.
-fn vcf(d: &Path, name: &str) -> (PathBuf, Vec<u8>) {
+/// A bgzipped one-record VCF with no sample column, and its TBI and CSI.
+fn vcf(d: &Path, name: &str) -> (PathBuf, Built) {
     let mut h = bcf::Header::new();
     h.push_record(b"##contig=<ID=chr1,length=1000>");
     let path = d.join(name);
@@ -95,16 +134,32 @@ fn vcf(d: &Path, name: &str) -> (PathBuf, Vec<u8>) {
     }
     let idx = d.join(format!("{name}.built"));
     bcf::index::build(&path, Some(&idx), 1, bcf::index::Type::Tbx).unwrap();
-    (path, fs::read(&idx).unwrap())
+    let own = fs::read(&idx).unwrap();
+    let idx = d.join(format!("{name}.built.csi"));
+    bcf::index::build(&path, Some(&idx), 1, bcf::index::Type::Csi(14)).unwrap();
+    let csi = fs::read(&idx).unwrap();
+    assert_eq!(magic(&own), *b"TBI\x01");
+    assert_eq!(magic(&csi), *b"CSI\x01");
+    (path, Built { own, csi })
+}
+
+/// The first four bytes of an index, after BGZF when it is compressed.
+fn magic(b: &[u8]) -> [u8; 4] {
+    let mut out = [0u8; 4];
+    if b.starts_with(&[0x1f, 0x8b]) {
+        std::io::Read::read_exact(&mut flate2::read::MultiGzDecoder::new(b), &mut out).unwrap();
+    } else {
+        out.copy_from_slice(&b[..4]);
+    }
+    out
 }
 
 /// One input type: how to make it and how htslib opens it with its index.
 struct Kind {
     tag: &'static str,
-    role: Role,
     /// The input's name in its case folder: `sub/name` when a folder.
     name: &'static str,
-    make: fn(&Path, &str) -> (PathBuf, Vec<u8>),
+    make: fn(&Path, &str) -> (PathBuf, Built),
     open: fn(&Path) -> bool,
     /// Every name htslib may try, beside the case folder.
     tries: &'static [&'static str],
@@ -124,7 +179,6 @@ fn kinds() -> Vec<Kind> {
     vec![
         Kind {
             tag: "vcf",
-            role: Role::Vcf,
             name: "s.vcf.gz",
             make: vcf,
             open: open_tabix,
@@ -133,7 +187,6 @@ fn kinds() -> Vec<Kind> {
         },
         Kind {
             tag: "gvcf",
-            role: Role::Gvcf,
             name: "s.g.vcf.gz",
             make: vcf,
             open: open_tabix,
@@ -149,7 +202,6 @@ fn kinds() -> Vec<Kind> {
             // No extension, in a folder with one: htslib's bare stem is
             // the folder's.
             tag: "bare",
-            role: Role::Vcf,
             name: "d.v2/s",
             make: vcf,
             open: open_tabix,
@@ -158,7 +210,6 @@ fn kinds() -> Vec<Kind> {
         },
         Kind {
             tag: "bam",
-            role: Role::Bam,
             name: "s.bam",
             make: |d, n| alignment(d, bam::Format::Bam, n),
             open: open_alignment,
@@ -167,7 +218,6 @@ fn kinds() -> Vec<Kind> {
         },
         Kind {
             tag: "cram",
-            role: Role::Cram,
             name: "s.cram",
             make: |d, n| alignment(d, bam::Format::Cram, n),
             open: open_alignment,
@@ -175,9 +225,8 @@ fn kinds() -> Vec<Kind> {
             foreign: "s.cram.bai",
         },
         Kind {
-            // A CRAM given as a BAM: htslib reads the format, not the role.
-            tag: "cram-as-bam",
-            role: Role::Bam,
+            // A CRAM named as a BAM: htslib reads the format, not the name.
+            tag: "cram-named-bam",
             name: "s.bam",
             make: |d, n| alignment(d, bam::Format::Cram, n),
             open: open_alignment,
@@ -196,7 +245,7 @@ fn case(
     k: &Kind,
     n: usize,
     data: &Path,
-    index: &[u8],
+    index: &Built,
     present: &[&str],
     valid: Option<&str>,
 ) -> (PathBuf, PathBuf) {
@@ -204,14 +253,10 @@ fn case(
     let input = at.join(k.name);
     fs::create_dir_all(input.parent().unwrap()).unwrap();
     fs::copy(data, &input).unwrap();
-    if k.tag == "cram" || k.tag == "cram-as-bam" {
-        fs::copy(root.join("ref.fa"), at.join("ref.fa")).unwrap();
-        fs::copy(root.join("ref.fa.fai"), at.join("ref.fa.fai")).unwrap();
-    }
     for (i, name) in present.iter().enumerate() {
         let p = at.join(name);
         if Some(*name) == valid {
-            fs::write(&p, index).unwrap();
+            fs::write(&p, index.at(name)).unwrap();
         } else if (n + i).is_multiple_of(2) {
             fs::write(&p, b"").unwrap();
         } else {
@@ -227,29 +272,39 @@ fn index_of_names_the_index_htslib_opens() {
     let root = &d.0;
     let mut misses = Vec::new();
     let mut cases = 0;
+    // Every kind runs: a kind dropped from the list fails here, not by
+    // passing with fewer cases.
+    let tags: Vec<&str> = kinds().iter().map(|k| k.tag).collect();
+    assert_eq!(
+        tags,
+        ["vcf", "gvcf", "bare", "bam", "cram", "cram-named-bam"],
+        "the kinds changed"
+    );
     for k in kinds() {
         let src = root.join(format!("src-{}", k.tag));
         fs::create_dir_all(&src).unwrap();
         let (data, index) = (k.make)(&src, "data");
-        if k.tag.starts_with("cram") {
-            fs::copy(src.join("ref.fa"), root.join("ref.fa")).unwrap();
-            fs::copy(src.join("ref.fa.fai"), root.join("ref.fa.fai")).unwrap();
-        }
         let mut n = 0;
         let mut check = |present: Vec<&str>, valid: Option<&str>| {
             n += 1;
             cases += 1;
             let (input, at) = case(root, &k, n, &data, &index, &present, valid);
             let htslib = (k.open)(&input);
-            let ours = index_of(&input, k.role).map(|(_, p)| p);
+            let ours = index_of(&input).map(|(_, p)| p);
             let want_ours = valid.map(|v| at.join(v));
+            // No name htslib tries is present: there is no index, and
+            // index_of names none (not a made-up path).
+            let none_tried = !present.iter().any(|p| k.tries.contains(p));
             // htslib opened the input: it took the valid file, and index_of
             // must name it. htslib failed: index_of must not name the valid
-            // file (it names the empty one htslib took, or none).
-            let agree = if htslib {
+            // file (it names the empty one htslib took), and names none
+            // when no tried name is present.
+            let agree = if none_tried {
+                !htslib && ours.is_none()
+            } else if htslib {
                 ours == want_ours
             } else {
-                ours.is_none() || ours != want_ours
+                ours.is_some() && ours != want_ours
             };
             if !agree {
                 misses.push(format!(
@@ -278,12 +333,15 @@ fn index_of_names_the_index_htslib_opens() {
             if !(k.open)(&input) {
                 misses.push(format!("{}: htslib does not find {name} alone", k.tag));
             }
-            if index_of(&input, k.role).map(|(_, p)| p) != Some(at.join(name)) {
+            if index_of(&input).map(|(_, p)| p) != Some(at.join(name)) {
                 misses.push(format!("{}: index_of does not find {name} alone", k.tag));
             }
         }
     }
     eprintln!("htslib index lookup: {cases} cases");
+    // Per kind: no index, a foreign name, every non-empty subset of the 4
+    // names with each member valid (32), and each name alone (4).
+    assert_eq!(cases, 6 * (2 + 32 + 4), "the cases changed");
     assert!(
         misses.is_empty(),
         "index_of and htslib disagree:\n{}",

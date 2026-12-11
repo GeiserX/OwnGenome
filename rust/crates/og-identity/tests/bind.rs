@@ -120,6 +120,84 @@ fn bam_header(rg: &[&str]) -> String {
     h
 }
 
+/// A BAM holding `sam` as its header text, then `tail` (standing for the
+/// reads, so two files with one header differ).
+fn bam_bytes(sam: &str, tail: &[u8]) -> Vec<u8> {
+    let mut raw = b"BAM\x01".to_vec();
+    raw.extend_from_slice(&(sam.len() as u32).to_le_bytes());
+    raw.extend_from_slice(sam.as_bytes());
+    raw.extend_from_slice(tail);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut gz, &raw).unwrap();
+    gz.finish().unwrap()
+}
+
+/// A CRAM 3.0 file definition and a header container whose one block holds
+/// `sam` raw, as og reads a CRAM's header (the CRCs are not read).
+fn cram_bytes(sam: &str) -> Vec<u8> {
+    let mut block = (sam.len() as u32).to_le_bytes().to_vec();
+    block.extend_from_slice(sam.as_bytes());
+    let itf8 = |n: usize| -> Vec<u8> {
+        assert!(n < 0x4000);
+        if n < 0x80 {
+            vec![n as u8]
+        } else {
+            vec![0x80 | (n >> 8) as u8, n as u8]
+        }
+    };
+    let mut b = b"CRAM\x03\x00".to_vec();
+    b.extend_from_slice(&[0u8; 20]);
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 1, 0]);
+    b.extend_from_slice(&[0u8; 4]);
+    b.extend_from_slice(&[0, 0, 0]);
+    b.extend(itf8(block.len()));
+    b.extend(itf8(block.len()));
+    b.extend_from_slice(&block);
+    b.extend_from_slice(&[0u8; 4]);
+    b
+}
+
+/// A gVCF reference block, as a gVCF opens with.
+const BLOCK: &str = "chr1\t1\t.\tN\t<*>\t.\t.\tEND=100\tGT\t0/0\n";
+
+/// Puts `header` into `input` the way a real file of `role` holds it,
+/// keeping the file's own bytes after it so files stay distinct: og reads
+/// every fact from the bytes. A file already in that format is kept as it
+/// is, so a request made twice reads one file.
+fn materialize(role: Role, input: &Path, header: &str) {
+    let body = fs::read(input).unwrap_or_default();
+    let new = match role {
+        Role::Cram if !body.starts_with(b"CRAM") => Some([cram_bytes(header), body].concat()),
+        Role::Bam if !body.starts_with(&[0x1f, 0x8b]) => Some(bam_bytes(header, &body)),
+        Role::Vcf | Role::Gvcf if !body.starts_with(b"#") => {
+            let block = if role == Role::Gvcf { BLOCK } else { "" };
+            Some([header.as_bytes(), block.as_bytes(), &body].concat())
+        }
+        Role::Vcf | Role::Gvcf => {
+            let text = String::from_utf8_lossy(&body);
+            let end = text.find("\n#CHROM").map_or(0, |i| {
+                i + 1
+                    + text[i + 1..]
+                        .find('\n')
+                        .map_or(text.len() - i - 1, |j| j + 1)
+            });
+            assert_eq!(
+                &text[..end],
+                header,
+                "{}: the file's own header differs from the one the test gives",
+                input.display()
+            );
+            (role == Role::Gvcf && !text.contains("\tEND="))
+                .then(|| [&body[..end], BLOCK.as_bytes(), &body[end..]].concat())
+        }
+        _ => None,
+    };
+    if let Some(bytes) = new {
+        fs::write(input, bytes).unwrap();
+    }
+}
+
 fn req<'a>(
     g: &'a Genome,
     sample: &'a str,
@@ -127,12 +205,13 @@ fn req<'a>(
     input: &'a Path,
     header: &'a str,
 ) -> Request<'a> {
+    materialize(role, input, header);
     Request {
         genome_dir: &g.dir,
         sample,
         role,
         input,
-        header,
+        cram_header: (role == Role::Cram).then_some(header),
         roster: None,
         run: "run1",
         assay: Assay::Wgs,
@@ -255,6 +334,7 @@ fn several_read_groups_of_one_sample_and_a_bam_without_sm_pass() {
     assert_eq!(p.label.as_deref(), Some("KIT1"));
     assert_eq!(p.verdict, Verdict::NewAlias);
     let h = bam_header(&[""]);
+    let f = g.input("u.bam", "x");
     let p = bind::plan(&req(&g, "S", Role::Bam, &f, &h)).unwrap();
     assert_eq!((p.label, p.verdict), (None, Verdict::Unlabelled));
 }
@@ -268,6 +348,7 @@ fn a_single_sample_vcf_needs_exactly_one_column() {
     assert!(matches!(e, IdentityError::Columns { count: 0, .. }));
     assert!(e.to_string().contains("has 0 sample columns"), "{e}");
     let two = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n";
+    let f = g.input("s2.vcf", "x");
     let e = bind::plan(&req(&g, "S", Role::Gvcf, &f, two)).unwrap_err();
     assert!(matches!(e, IdentityError::Columns { count: 2, .. }));
 }
@@ -588,13 +669,18 @@ fn a_sketched_anchor_in_a_run_without_sites_file_is_still_not_checked() {
     );
 }
 
+/// The pairing rule found the anchor's sketch on another panel.
+fn on_another_panel(c: &bind::Compare) -> bool {
+    matches!(c.pairing, genotype::Pairing::Cannot(Unsure::Panel(_)))
+}
+
 /// Unsketched as the pairing rule says: an anchor with no sketch, in a run
 /// that has the sites file.
 fn unsketched(e: &IdentityError) -> bool {
     matches!(
         e,
         IdentityError::Unverified {
-            why: Unsure::Unsketched,
+            why: Unsure::Unsketched(_),
             ..
         }
     )
@@ -618,7 +704,7 @@ fn an_anchor_bound_without_sites_file_is_never_paired_unchecked() {
     assert!(unsketched(&e), "{e}");
     assert!(
         e.to_string()
-            .contains("Give its first input again in this run"),
+            .contains("Give sample 'S''s first input again on its row in this run"),
         "{e}"
     );
     assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
@@ -928,12 +1014,13 @@ fn a_bound_input_with_the_same_stamp_needs_nothing_and_a_changed_one_is_bound_ag
     assert!(!p.already && p.compare.len() == 1 && p.compare[0].own);
     // The same size with another header is bound again too.
     let g2 = Genome::new("stamps-header");
-    let f2 = g2.input("s.vcf", "same size");
+    let f2 = g2.input("s.vcf", &format!("{}chr1\t1\n", vcf_header("KIT1")));
     bind_now(
         &req(&g2, "S", Role::Vcf, &f2, &vcf_header("KIT1")),
         &ev(None, &[]),
     )
     .unwrap();
+    fs::write(&f2, format!("{}chr1\t1\n", vcf_header("KIT2"))).unwrap();
     assert!(
         !bind::plan(&req(&g2, "S", Role::Vcf, &f2, &vcf_header("KIT2")))
             .unwrap()
@@ -1186,13 +1273,13 @@ fn an_anchor_sketched_on_another_panel_cannot_settle_anything() {
     // inconclusive, or kept under the override.
     let fv = g.input("b.vcf", &format!("{h}b"));
     let p = bind::plan(&other(req(&g, "S", Role::Gvcf, &fv, &h))).unwrap();
-    assert!(!p.compare[0].same_panel && !p.compare[0].runs());
+    assert!(on_another_panel(&p.compare[0]) && !p.compare[0].runs());
     let e = bind_now(&other(req(&g, "S", Role::Gvcf, &fv, &h)), &ev(None, &[])).unwrap_err();
     assert!(
         matches!(
             e,
             IdentityError::Unverified {
-                why: Unsure::Panel,
+                why: Unsure::Panel(_),
                 ..
             }
         ),
@@ -2146,13 +2233,13 @@ fn a_non_anchor_input_is_compared_again_on_another_panel() {
     r.policy.panel = Some("panel-2".into());
     let p = bind::plan(&r).unwrap();
     assert!(!p.already, "{p:?}");
-    assert!(p.compare[0].own && !p.compare[0].same_panel, "{p:?}");
+    assert!(p.compare[0].own && on_another_panel(&p.compare[0]), "{p:?}");
     let e = bind_now(&r, &ev(Some(g.sketch("v2.somalier")), &[])).unwrap_err();
     assert!(
         matches!(
             e,
             IdentityError::Unverified {
-                why: Unsure::Panel,
+                why: Unsure::Panel(_),
                 ..
             }
         ),
@@ -2251,4 +2338,120 @@ fn an_index_or_reference_changed_between_runs_reopens_the_binding() {
     fs::write(&fa, ">chr1\nACGT\n").unwrap();
     fs::write(g.dir.join("inputs/s.vcf.gz.tbi"), "index").unwrap();
     assert!(!bind::plan(&r).unwrap().already);
+}
+
+// --- facts from the bytes ---------------------------------------------------
+
+#[test]
+fn a_switch_of_the_queried_contig_names_makes_the_input_new() {
+    // One chr1 VCF, sketched with a sites file naming chr1. A copy of the
+    // sites file that drops chr has the same layout, so sketches compare,
+    // but extraction asks for `1:POS` and reads other records: the bound
+    // input is not the same evidence.
+    let g = Genome::new("query");
+    let chr = g.input(
+        "sites.vcf",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t5\t.\tA\tG\t.\t.\t.\nchr2\t7\t.\tC\tT\t.\t.\t.\n",
+    );
+    let nochr = g.input(
+        "sites-nochr.vcf",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t5\t.\tA\tG\t.\t.\t.\n2\t7\t.\tC\tT\t.\t.\t.\n",
+    );
+    let panel = record::panel_digest(&chr).unwrap();
+    assert_eq!(panel, record::panel_digest(&nochr).unwrap());
+    assert_ne!(
+        record::query_digest(&chr).unwrap(),
+        record::query_digest(&nochr).unwrap()
+    );
+    let h = vcf_header("S");
+    let f = g.input(
+        "s.vcf",
+        &format!("{h}chr1\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+    );
+    fn with<'a>(mut r: Request<'a>, panel: &str, sites: &'a Path) -> Request<'a> {
+        r.policy.panel = Some(panel.to_owned());
+        r.sites = Some(sites);
+        r
+    }
+    let on_chr = with(req(&g, "S", Role::Vcf, &f, &h), &panel, &chr);
+    bind_now(&on_chr, &ev(Some(g.sketch("s.somalier")), &[])).unwrap();
+    let same = bind::plan(&on_chr).unwrap();
+    assert!(same.already, "{same:?}");
+    let other = bind::plan(&with(req(&g, "S", Role::Vcf, &f, &h), &panel, &nochr)).unwrap();
+    assert!(!other.already, "{other:?}");
+    assert_ne!(other.evidence, same.evidence);
+    assert_ne!(other.token, same.token);
+}
+
+#[test]
+fn a_file_is_bound_as_what_its_bytes_are() {
+    let g = Genome::new("bytes");
+    // A BAM whose own read group names A, given as a CRAM with a stale
+    // sidecar naming S: refused by its bytes, never read as S's.
+    let own = bam_header(&["A"]);
+    let f = g.input("s.cram", "");
+    fs::write(&f, bam_bytes(&own, b"reads")).unwrap();
+    let mut r = req(&g, "S", Role::Bam, &f, &own);
+    r.role = Role::Cram;
+    r.cram_header = Some("@HD\tVN:1.6\n@RG\tID:rg0\tSM:S\n");
+    let e = bind::plan(&r).unwrap_err();
+    assert!(
+        matches!(
+            e,
+            IdentityError::WrongFormat {
+                given: "CRAM",
+                found: "BAM",
+                ..
+            }
+        ),
+        "{e}"
+    );
+    // A sidecar beside a BAM given as the BAM it is: refused too.
+    r.role = Role::Bam;
+    assert!(
+        bind::plan(&r)
+            .unwrap_err()
+            .to_string()
+            .contains("--header is read for a CRAM only"),
+    );
+    // A CRAM whose own header names A: og reads it from the bytes. A stale
+    // sidecar naming S is refused; one naming A is only checked.
+    let c = g.input("c.cram", "");
+    fs::write(&c, [cram_bytes(&own), b"slices".to_vec()].concat()).unwrap();
+    let mut r = req(&g, "S", Role::Cram, &c, &own);
+    r.cram_header = Some("@HD\tVN:1.6\n@RG\tID:rg0\tSM:S\n");
+    let e = bind::plan(&r).unwrap_err().to_string();
+    assert!(e.contains("names other read-group samples"), "{e}");
+    r.cram_header = None;
+    assert_eq!(bind::plan(&r).unwrap().label.as_deref(), Some("A"));
+    // A VCF with reference blocks is a gVCF, whatever it is given as, and
+    // one without them is no gVCF.
+    let h = vcf_header("S");
+    let gv = g.input("g.vcf", &format!("{h}{BLOCK}"));
+    let mut r = req(&g, "S", Role::Gvcf, &gv, &h);
+    assert_eq!(bind::plan(&r).unwrap().kind, Kind::Dense);
+    r.role = Role::Vcf;
+    assert!(matches!(
+        bind::plan(&r),
+        Err(IdentityError::WrongFormat {
+            given: "VCF",
+            found: "gVCF",
+            ..
+        })
+    ));
+    let v = g.input(
+        "v.vcf",
+        &format!("{h}chr1\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+    );
+    let mut r = req(&g, "S", Role::Vcf, &v, &h);
+    r.role = Role::Gvcf;
+    assert!(matches!(
+        bind::plan(&r),
+        Err(IdentityError::WrongFormat {
+            given: "gVCF",
+            found: "VCF",
+            ..
+        })
+    ));
+    assert!(!g.dir.join(PRIVATE_DIR).join("S").exists());
 }

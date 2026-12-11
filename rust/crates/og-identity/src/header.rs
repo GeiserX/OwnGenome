@@ -1,8 +1,16 @@
-//! The header text of an input, read without htslib: a VCF's `#` lines (plain,
-//! gzip or BGZF) and a BAM's SAM header text (BGZF). A CRAM's header needs
-//! `samtools view -H`, so the caller gives it as a file.
+//! The header text of an input and what its bytes are, read without
+//! htslib: a VCF's `#` lines (plain, gzip or BGZF), a BAM's SAM header
+//! text (BGZF), and a CRAM's SAM header from its first container (CRAM 2
+//! and 3, the header block raw or gzip, as the CRAM specification allows).
+//!
+//! Every fact comes from the bytes, never from what the caller declared:
+//! somalier and htslib pick their reader and its index by the bytes
+//! (`file_type`, `hts_detect_format`). A role that the bytes contradict is
+//! refused, and a CRAM header given beside the file (`samtools view -H`) is
+//! a claim checked against the CRAM's own header, never read in its place
+//! ([`of`]).
 
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Read};
 use std::path::Path;
 
 use crate::IdentityError;
@@ -12,20 +20,262 @@ use crate::label::Role;
 /// near it, and the check reads the header into memory.
 pub const MAX_HEADER: usize = 256 << 20;
 
-/// The header text of `path`, read as `role`.
-pub fn read(path: &Path, role: Role) -> Result<String, IdentityError> {
-    let fail = |e: io::Error| {
-        IdentityError::Io(format!("cannot read the header of {}: {e}", path.display()))
-    };
-    let mut r = og_io::open(path).map_err(fail)?;
-    match role {
-        Role::Vcf | Role::Gvcf => vcf(&mut r).map_err(fail),
-        Role::Bam => bam(&mut r).map_err(fail),
-        Role::Cram => Err(IdentityError::Io(format!(
-            "{}: a CRAM header needs samtools; give it with --header (samtools view -H)",
+/// How many records after a VCF's header are read to find a gVCF's
+/// reference blocks: a gVCF opens with them, and a header line names most.
+pub const GVCF_RECORDS: usize = 1000;
+
+/// What an input's bytes are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Bam,
+    Cram,
+    /// A VCF with no gVCF reference blocks.
+    Vcf,
+    /// A VCF with reference blocks: a `##GVCFBlock` header line, or a record
+    /// whose ALT is `<*>`, `<NON_REF>` or `.` and whose INFO has `END=`
+    /// (the rule `GVCF_PRECHECK` applies), among its first
+    /// [`GVCF_RECORDS`] records.
+    Gvcf,
+}
+
+impl Format {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Format::Bam => "BAM",
+            Format::Cram => "CRAM",
+            Format::Vcf => "VCF",
+            Format::Gvcf => "gVCF",
+        }
+    }
+
+    /// The format a role claims.
+    pub fn of_role(role: Role) -> Format {
+        match role {
+            Role::Bam => Format::Bam,
+            Role::Cram => Format::Cram,
+            Role::Vcf => Format::Vcf,
+            Role::Gvcf => Format::Gvcf,
+        }
+    }
+
+    pub fn is_alignment(self) -> bool {
+        matches!(self, Format::Bam | Format::Cram)
+    }
+}
+
+fn cannot(path: &Path) -> impl Fn(io::Error) -> IdentityError + '_ {
+    move |e| IdentityError::Io(format!("cannot read the header of {}: {e}", path.display()))
+}
+
+/// What `path`'s bytes are, and its header text. Not a BAM, CRAM or VCF:
+/// refused.
+pub fn detect(path: &Path) -> Result<(Format, String), IdentityError> {
+    let fail = cannot(path);
+    let mut magic = [0u8; 4];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut magic))
+        .map_err(&fail)?;
+    if n == 4 && &magic == b"CRAM" {
+        let mut f = io::BufReader::new(std::fs::File::open(path).map_err(&fail)?);
+        return Ok((Format::Cram, cram(&mut f).map_err(&fail)?));
+    }
+    let mut r = og_io::open(path).map_err(&fail)?;
+    let head = r.fill_buf().map_err(&fail)?;
+    if head.starts_with(b"BAM\x01") {
+        return Ok((Format::Bam, bam(&mut r).map_err(&fail)?));
+    }
+    if head.starts_with(b"#") {
+        let text = vcf(&mut r).map_err(&fail)?;
+        let blocks = text.lines().any(|l| l.starts_with("##GVCFBlock"))
+            || reference_blocks(&mut r).map_err(&fail)?;
+        let f = if blocks { Format::Gvcf } else { Format::Vcf };
+        return Ok((f, text));
+    }
+    Err(IdentityError::Io(format!(
+        "{}: its bytes are not a BAM, a CRAM or a VCF",
+        path.display()
+    )))
+}
+
+/// A gVCF reference block among the next [`GVCF_RECORDS`] records.
+fn reference_blocks(r: &mut dyn BufRead) -> io::Result<bool> {
+    let mut line = String::new();
+    for _ in 0..GVCF_RECORDS {
+        line.clear();
+        if r.read_line(&mut line)? == 0 {
+            return Ok(false);
+        }
+        let f: Vec<&str> = line.trim_end().split('\t').collect();
+        let (Some(alt), Some(info)) = (f.get(4), f.get(7)) else {
+            continue;
+        };
+        let end = info.split(';').any(|kv| {
+            kv.strip_prefix("END=")
+                .is_some_and(|v| v.parse::<u64>().is_ok())
+        });
+        if end && matches!(*alt, "<*>" | "<NON_REF>" | ".") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The header text of `path`, given as `role`, read from its bytes
+/// ([`detect`]): a role the bytes contradict is refused. `cram_header`: a
+/// CRAM header its caller gave (`samtools view -H`). It is a claim: for a
+/// CRAM, its read groups must name the samples the CRAM's own header names,
+/// or it is refused as stale; for any other file it is refused. Either way
+/// the header returned is the file's own.
+pub fn of(
+    sample: &str,
+    path: &Path,
+    role: Role,
+    cram_header: Option<&str>,
+) -> Result<(Format, String), IdentityError> {
+    let (format, text) = detect(path)?;
+    if format != Format::of_role(role) {
+        return Err(IdentityError::WrongFormat {
+            sample: sample.to_owned(),
+            input: path.display().to_string(),
+            given: Format::of_role(role).as_str(),
+            found: format.as_str(),
+        });
+    }
+    match cram_header {
+        Some(_) if format != Format::Cram => Err(IdentityError::Io(format!(
+            "sample '{sample}': {}: --header is read for a CRAM only; og reads the header of this {} itself",
+            path.display(),
+            format.as_str()
+        ))),
+        Some(h) if read_groups(h) != read_groups(&text) => Err(IdentityError::Io(format!(
+            "sample '{sample}': {}: the --header given for this CRAM names other read-group samples than the CRAM's own header; nothing was bound. og reads a CRAM's header itself: leave --header out, or make it again with samtools view -H",
             path.display()
         ))),
+        _ => Ok((format, text)),
     }
+}
+
+/// The sample each `@RG` line names (`None`: no SM), sorted: what the
+/// labels are read from ([`crate::label::alignment_label`]).
+fn read_groups(header: &str) -> Vec<Option<&str>> {
+    let mut v: Vec<Option<&str>> = header
+        .lines()
+        .filter_map(|l| l.strip_prefix("@RG\t"))
+        .map(|rest| {
+            rest.split('\t')
+                .find_map(|f| f.strip_prefix("SM:"))
+                .filter(|sm| !sm.is_empty())
+        })
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+fn bad(what: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what.into())
+}
+
+fn byte(r: &mut dyn Read) -> io::Result<u8> {
+    let mut b = [0u8; 1];
+    r.read_exact(&mut b)?;
+    Ok(b[0])
+}
+
+/// CRAM's ITF8: a 32-bit integer in 1 to 5 bytes, the count of leading
+/// ones of the first byte giving the bytes that follow.
+fn itf8(r: &mut dyn Read) -> io::Result<u32> {
+    let b0 = u32::from(byte(r)?);
+    let n = (b0 as u8).leading_ones().min(4) as usize;
+    let mut v = if n == 4 {
+        b0 & 0x0f
+    } else {
+        b0 & (0xff >> (n + 1))
+    };
+    for i in 0..n {
+        let b = u32::from(byte(r)?);
+        v = if n == 4 && i == 3 {
+            (v << 4) | (b & 0x0f)
+        } else {
+            (v << 8) | b
+        };
+    }
+    Ok(v)
+}
+
+/// CRAM's LTF8: a 64-bit integer in 1 to 9 bytes, read past.
+fn ltf8(r: &mut dyn Read) -> io::Result<()> {
+    let n = byte(r)?.leading_ones() as usize;
+    for _ in 0..n {
+        byte(r)?;
+    }
+    Ok(())
+}
+
+/// The SAM header text of a CRAM 2 or 3 file: the first block of its first
+/// container, of content type FILE_HEADER, raw or gzip, holding a 32-bit
+/// length and the text (CRAM specification 3.1, sections 6 to 8).
+fn cram(r: &mut dyn Read) -> io::Result<String> {
+    let mut def = [0u8; 26];
+    r.read_exact(&mut def)?;
+    let (major, minor) = (def[4], def[5]);
+    if !(2..=3).contains(&major) {
+        return Err(bad(format!(
+            "a CRAM {major}.{minor} file; og reads the header of CRAM 2 and 3"
+        )));
+    }
+    // The container header: its length, then reference, start, span and
+    // record count (ITF8), record counter and bases (LTF8), block count and
+    // landmarks (ITF8), and in CRAM 3 a CRC32.
+    let mut len = [0u8; 4];
+    r.read_exact(&mut len)?;
+    for _ in 0..4 {
+        itf8(r)?;
+    }
+    ltf8(r)?;
+    ltf8(r)?;
+    itf8(r)?;
+    for _ in 0..itf8(r)? {
+        itf8(r)?;
+    }
+    if major >= 3 {
+        r.read_exact(&mut len)?;
+    }
+    // The block: method, content type, content id, sizes, data.
+    let method = byte(r)?;
+    if byte(r)? != 0 {
+        return Err(bad("the first CRAM block is not the file header"));
+    }
+    itf8(r)?;
+    let size = itf8(r)? as usize;
+    let raw = itf8(r)? as usize;
+    if size > MAX_HEADER || raw > MAX_HEADER {
+        return Err(bad("the header is too long"));
+    }
+    let mut data = vec![0u8; size];
+    r.read_exact(&mut data)?;
+    let body = match method {
+        0 => data,
+        1 => {
+            let mut out = Vec::with_capacity(raw);
+            og_io::reader(io::Cursor::new(data))?.read_to_end(&mut out)?;
+            out
+        }
+        m => {
+            return Err(bad(format!(
+                "its header block is compressed with CRAM method {m}; og reads raw and gzip"
+            )));
+        }
+    };
+    let n = body
+        .get(..4)
+        .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .ok_or_else(|| bad("a short CRAM header block"))?;
+    let text = usize::try_from(n)
+        .ok()
+        .and_then(|n| body.get(4..4 + n))
+        .ok_or_else(|| bad("a short CRAM header block"))?;
+    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    Ok(String::from_utf8_lossy(&text[..end]).into_owned())
 }
 
 /// Every line up to and including `#CHROM`.
@@ -105,7 +355,8 @@ mod tests {
     fn a_gzipped_vcf_header_stops_at_chrom() {
         let text = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tKIT1\nchr1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n";
         let p = tmp("a.vcf.gz", &gz(text.as_bytes()));
-        let h = read(&p, Role::Vcf).unwrap();
+        let (f, h) = of("S", &p, Role::Vcf, None).unwrap();
+        assert_eq!(f, Format::Vcf);
         assert_eq!(
             h,
             "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tKIT1\n"
@@ -122,16 +373,115 @@ mod tests {
         raw.extend_from_slice(&[0, 0]);
         raw.extend_from_slice(&0u32.to_le_bytes());
         let p = tmp("a.bam", &gz(&raw));
-        assert_eq!(read(&p, Role::Bam).unwrap(), sam);
-        let not_bam = tmp("b.bam", &gz(b"##fileformat=VCFv4.2\n"));
-        assert!(read(&not_bam, Role::Bam).is_err());
-        assert!(
-            read(&p, Role::Cram)
-                .unwrap_err()
-                .to_string()
-                .contains("--header")
+        assert_eq!(
+            of("S", &p, Role::Bam, None).unwrap(),
+            (Format::Bam, sam.to_owned())
         );
+        let not_bam = tmp("b.bam", &gz(b"##fileformat=VCFv4.2\n#CHROM\n"));
+        assert!(matches!(
+            of("S", &not_bam, Role::Bam, None),
+            Err(IdentityError::WrongFormat { found: "VCF", .. })
+        ));
         let _ = std::fs::remove_file(p);
         let _ = std::fs::remove_file(not_bam);
+    }
+
+    /// A CRAM samtools 1.25 wrote (`tests/fixtures/identity-index`): its
+    /// header block is gzip. A CRAM 3.0 with a raw block, as the tests
+    /// write one, reads the same.
+    #[test]
+    fn a_cram_header_is_read_from_its_bytes() {
+        let real = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/fixtures/identity-index/s.cram");
+        let (f, h) = detect(&real).unwrap();
+        assert_eq!(f, Format::Cram);
+        assert!(h.contains("@RG\tID:rg\tSM:S"), "{h}");
+        assert!(h.contains("@SQ\tSN:chr1\tLN:2000"), "{h}");
+        let sam = "@HD\tVN:1.6\n@RG\tID:a\tSM:KIT1\n";
+        let p = tmp("raw.cram", &cram_bytes(sam));
+        assert_eq!(detect(&p).unwrap(), (Format::Cram, sam.to_owned()));
+        // A sidecar is checked against the bytes: the same read groups
+        // pass (an added @PG line, as samtools view -H writes, is no
+        // read group), others are refused as stale.
+        let pg = format!("{sam}@PG\tID:samtools\n");
+        assert_eq!(of("S", &p, Role::Cram, Some(&pg)).unwrap().1, sam);
+        let stale = "@HD\tVN:1.6\n@RG\tID:a\tSM:OTHER\n";
+        let e = of("S", &p, Role::Cram, Some(stale))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("names other read-group samples"), "{e}");
+        // ITF8 at each length.
+        for (bytes, want) in [
+            (&[0x05][..], 5u32),
+            (&[0x80, 0xfe], 254),
+            (&[0xc1, 0x02, 0x03], 0x10203),
+            (&[0xe1, 0x02, 0x03, 0x04], 0x1020304),
+            (&[0xff, 0xff, 0xff, 0xff, 0x0f], u32::MAX),
+        ] {
+            assert_eq!(itf8(&mut &bytes[..]).unwrap(), want, "{bytes:?}");
+        }
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// A CRAM 3.0 file definition and a header container whose one block
+    /// holds `sam` raw (the CRCs are not read).
+    fn cram_bytes(sam: &str) -> Vec<u8> {
+        let mut block = (sam.len() as u32).to_le_bytes().to_vec();
+        block.extend_from_slice(sam.as_bytes());
+        let itf8 = |n: usize| -> Vec<u8> {
+            assert!(n < 0x4000);
+            if n < 0x80 {
+                vec![n as u8]
+            } else {
+                vec![0x80 | (n >> 8) as u8, n as u8]
+            }
+        };
+        let mut b = b"CRAM\x03\x00".to_vec();
+        b.extend_from_slice(&[0u8; 20]);
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 1, 0]);
+        b.extend_from_slice(&[0u8; 4]);
+        b.extend_from_slice(&[0, 0, 0]);
+        b.extend(itf8(block.len()));
+        b.extend(itf8(block.len()));
+        b.extend_from_slice(&block);
+        b.extend_from_slice(&[0u8; 4]);
+        b
+    }
+
+    #[test]
+    fn a_gvcf_is_known_by_its_reference_blocks() {
+        let head =
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let block = "chr1\t1\t.\tA\t<*>\t.\t.\tEND=9\tGT\t0/0\n";
+        let call = "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n";
+        let kind = |name: &str, body: String| {
+            let p = tmp(name, &gz(body.as_bytes()));
+            let f = detect(&p).unwrap().0;
+            let _ = std::fs::remove_file(p);
+            f
+        };
+        assert_eq!(kind("plain.vcf.gz", format!("{head}{call}")), Format::Vcf);
+        assert_eq!(
+            kind("block.vcf.gz", format!("{head}{call}{block}")),
+            Format::Gvcf
+        );
+        let named = head.replacen("#CHROM", "##GVCFBlock0-1=minGQ=0\n#CHROM", 1);
+        assert_eq!(kind("named.vcf.gz", format!("{named}{call}")), Format::Gvcf);
+        // A block with no END is a call, not a block.
+        let no_end = block.replace("END=9", ".");
+        assert_eq!(kind("noend.vcf.gz", format!("{head}{no_end}")), Format::Vcf);
+        // Only the first GVCF_RECORDS records are read.
+        let late = format!("{head}{}{block}", call.repeat(GVCF_RECORDS));
+        assert_eq!(kind("late.vcf.gz", late), Format::Vcf);
+        // Neither a BAM, a CRAM nor a VCF.
+        let p = tmp("junk", b"junk");
+        assert!(
+            detect(&p)
+                .unwrap_err()
+                .to_string()
+                .contains("not a BAM, a CRAM or a VCF")
+        );
+        let _ = std::fs::remove_file(p);
     }
 }
