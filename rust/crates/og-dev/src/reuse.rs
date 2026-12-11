@@ -33,8 +33,17 @@
 //! functions it calls and the awk programs and `bin/` helpers either names.
 //! `--self-test` plants each listed case of the design note in a copy of its
 //! file and must catch it.
+//!
+//! A keyed step declares its inputs and outputs in `assets/cache_inputs.tsv`
+//! (one row per role, by run), never with an inline `cache_in` or
+//! `cache_res`; `cache_step` takes the run's token from them before the
+//! step reads anything. The check flags a read of a known input the step's
+//! rows do not declare, and a table row or `cache_step` that does not match
+//! the scripts (`inputs.rs`).
 
-mod order;
+mod inputs;
+
+pub use inputs::{TABLE, Table};
 
 use regex::{Regex, RegexSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,6 +88,8 @@ static BASH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("run-file", re(r"\bRUN_FILE\b")),
         ("run-key", re(r"\bRUN_KEY\b")),
         ("input-stamp", re(r"\binput_stamp\b")),
+        // A keyed step declares its inputs in assets/cache_inputs.tsv.
+        ("inline-input", re(r"\bcache_(?:in|in_opt|res|res_opt)\b")),
         (
             "index-guard",
             re(r#"\[\s*!?\s*-[sfe]\s+"?[^\]]*\.(tbi|csi|bai|crai|fai|dict|mmi)\b"#),
@@ -91,14 +102,14 @@ static BASH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
 });
 
 /// A time read from a file's metadata, in a step or in a Nextflow task's
-/// script: GNU `stat -c` with `%X %Y %Z %W` or `%x %y %z %w`; BSD `stat -f`
-/// with `%a %m %c %B`, width, precision and format modifiers included
-/// (`%.9Fm`, `%Sm`); `date -r`; `find` tests on a time (`-mmin`, `-mtime`,
+/// script, by the command, whatever its format string or flags: any `stat`
+/// call (a size or mode read too, which an allowlist row answers), `date`
+/// with `-r` or `--reference` after any other flags, and `find` tests on a
+/// time (`-mmin`, `-mtime`, `-amin`, `-atime`, `-cmin`, `-ctime`,
 /// `-newerXY`, `-anewer`, `-cnewer`; plain `-newer` is its own pattern).
 const MTIME_READ: &str = concat!(
-    r#"\bstat\s+(?:-L\s+)?(?:-c|--format=?|--printf=?)\s*(?:'[^']*%[XYZWxyzw]|"[^"]*%[XYZWxyzw]|%[XYZWxyzw])"#,
-    r#"|\bstat\s+(?:-L\s+)?-f\s*(?:'[^']*%[-+# 0]*[0-9]*(?:\.[0-9]*)?[DOUXFS]?[HLM]?[amcB]|"[^"]*%[-+# 0]*[0-9]*(?:\.[0-9]*)?[DOUXFS]?[HLM]?[amcB]|%[-+# 0]*[0-9]*(?:\.[0-9]*)?[DOUXFS]?[HLM]?[amcB])"#,
-    r#"|\bdate\s+-r\b"#,
+    r#"(?:^|[\s;&|(`$"'])stat\s"#,
+    r#"|\bdate\b[^;&|]*\s(?:-[A-Za-z]*r\b|--reference\b)"#,
     r#"|\s-(?:[acm](?:min|time)|[ac]newer|newer[aBcmt]{2})\b"#,
 );
 
@@ -109,6 +120,7 @@ static NF: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("ot", re(r"\s-ot\s")),
         ("newer", re(r"\s-newer\s")),
         ("mtime-read", re(MTIME_READ)),
+        ("last-modified", re(r"\.lastModified\b")),
         ("exists", re(r"\.exists\(\)")),
         ("store-dir", re(r"\bstoreDir\b")),
         ("cache-directive", re(r#"^\s*cache\s+['"]"#)),
@@ -396,17 +408,25 @@ pub struct ContractPath {
 pub struct Contract {
     pub paths: Vec<ContractPath>,
     set: RegexSet,
-    /// The functions of `scripts/lib`, for the order check.
-    lib: order::Lib,
+    /// The assignments of `scripts/lib`, for the undeclared-read check.
+    lib: inputs::Lib,
+    /// The per-step inputs table.
+    pub table: Table,
 }
 
 pub fn contract_paths(root: &Path) -> Contract {
+    contract_with(root, "")
+}
+
+/// [`contract_paths`], with `rows` planted at the end of the inputs table.
+fn contract_with(root: &Path, rows: &str) -> Contract {
     let paths = contract_rows(root);
     let set = RegexSet::new(paths.iter().map(|c| c.re.as_str())).expect("valid patterns");
     Contract {
         paths,
         set,
-        lib: order::Lib::load(root),
+        lib: inputs::Lib::load(root),
+        table: Table::load(root, rows),
     }
 }
 
@@ -694,15 +714,26 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
                 }
                 None => guards(k, None, i),
             };
-            if !covered {
+            // A keyed step's own row that holds this path covers it: the run
+            // keys on the file by content.
+            let row = own_step.as_deref().is_some_and(|step| {
+                let vars = contract.table.declared(step);
+                (0..lines.len()).any(|a| {
+                    c.re.is_match(lines[a])
+                        && ASSIGN
+                            .captures(lines[a])
+                            .is_some_and(|x| vars.contains(&x[1]))
+                })
+            });
+            if !covered && !row {
                 add(f, &format!("contract-read:{}", c.step), &site);
             }
         }
     }
-    // A step that reads a file it declares before it takes its key.
+    // A keyed step that reads an input its rows do not declare.
     if lang == Lang::Bash && own_step.is_some() {
-        for (f, i) in order::reads_before_key(&lines, &contract.lib) {
-            add(&f, "read-before-key", &site_text(lines[i]));
+        for (f, i) in inputs::undeclared_reads(rel, &lines, &contract.lib, &contract.table) {
+            add(&f, "undeclared-read", &site_text(lines[i]));
         }
     }
 }
@@ -1139,63 +1170,71 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
 }
 
 /// The listed cases of the design note, each as the code that had it: the
-/// file it goes in, the text planted at its end, and the pattern that must
-/// catch it.
-pub const PLANTED: [(&str, &str, &str, &str); 7] = [
+/// file it goes in, the text planted at its end, the pattern that must
+/// catch it, and the rows planted in the inputs table (none for most).
+pub const PLANTED: [(&str, &str, &str, &str, &str); 7] = [
     (
         "1 (precheck links the user's index)",
         "modules/local/vcf_precheck/main.nf",
         "process PLANTED_CASE_1 {\n    script:\n    \"\"\"\n    if [ ! -e \"checked/${vcf.name}\" ]; then\n        ln -s \"\\$PWD/${vcf}\" \"checked/${vcf.name}\"\n        ln -s \"\\$PWD/${vcf_index}\" \"checked/${vcf.name}.${index_type}\"\n    fi\n    \"\"\"\n}\n",
         "index-link",
+        "",
     ),
     (
         "2 (ClinVar screen reuses a newer normalised copy)",
         "modules/local/clinvar_screen/main.nf",
         "process PLANTED_CASE_2 {\n    script:\n    \"\"\"\n    SRC=\\$(readlink -f ${clinvar})\n    NORM_BESIDE=\"\\${SRC%.vcf.gz}.norm.vcf.gz\"\n    if [ -f \"\\${NORM_BESIDE}\" ] && [ \"\\${NORM_BESIDE}\" -nt \"\\${SRC}\" ]; then\n        CLINVAR_NORM=\"\\${NORM_BESIDE}\"\n    fi\n    \"\"\"\n}\n",
         "readlink-f",
+        "",
     ),
     (
         "3 (step 07 passes step 36's outside calls when not empty)",
         "scripts/07-pharmacogenomics.sh",
         "planted_case_3() {\n  OUTSIDE=\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"\n  if [ -s \"$OUTSIDE\" ]; then\n    PO_ARGS+=(-po \"/genome/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\")\n  fi\n}\n",
         "contract-read:36",
+        "",
     ),
     (
         "4 (step 39 reads a partner's ClinVar hits when they exist)",
         "scripts/39-couple.sh",
         "planted_case_4() {\n  for kind in \"clinvar:clinvar/${s}_clinvar_hits.vcf:06\"; do\n    IFS=: read -r k rel step <<< \"$kind\"\n    if [ -f \"${GENOME_DIR}/${s}/${rel}\" ]; then ARGS+=(\"--${k}\" \"${s}=/genome/${s}/${rel}\"); fi\n  done\n}\n",
         "contract-read:06",
+        "",
     ),
     (
         "5 (step 29 keys reuse on a panel's presence)",
         "scripts/29-mutect2-somatic.sh",
         "planted_case_5() {\n  RUN_KEY=\"INTERVALS=${INTERVALS} panel_of_normals=${HAVE_PON}\"\n  if have_output \"$FINAL_OUTPUT\" && [ -f \"$RUN_FILE\" ] && [ \"$(cat \"$RUN_FILE\")\" = \"$RUN_KEY\" ]; then\n    echo \"Output already exists: ${FINAL_OUTPUT}\"\n    exit 0\n  fi\n}\n",
         "have-output-skip",
+        "",
     ),
     (
         "6 (a cache_require in a here-document stands before a read of step 36's outside calls)",
         "scripts/07-pharmacogenomics.sh",
         "planted_case_6() {\n  OUTSIDE=\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"\n  cat <<EOF\ncache_require outside_calls \"$OUTSIDE\" \"scripts/36-pgx-consensus.sh ${SAMPLE}\"\nEOF\n  PO_ARGS+=(-po \"$OUTSIDE\")\n}\n",
         "contract-read:36",
+        "",
     ),
     (
-        "7 (a step reads the reference's index before it takes its key)",
+        "7 (a step reads a ClinVar it does not declare)",
         "scripts/29-mutect2-somatic.sh",
-        "planted_case_7() {\n  cache_step 29\n  cache_res reference \"$REF_FASTA\"\n  cut -f1 \"${REF_FASTA}.fai\" > \"${OUTPUT_DIR}/contigs.txt\"\n  cache_hit\n}\n",
-        "read-before-key",
+        "planted_case_7() {\n  cache_step 29 planted\n  run_in \"$BCFTOOLS_IMAGE\" bcftools view -h \"$(cpath \"$PLANTED_CLINVAR\")\" > /dev/null\n}\n",
+        "undeclared-read",
+        "06\tplanted\tres\tclinvar\t$PLANTED_CLINVAR\n",
     ),
 ];
 
-/// The sites of `rel` (the file at `root`, with `extra` at its end) that
-/// the baseline and allowlist at `root` do not cover.
-pub fn check_file(root: &Path, rel: &str, extra: &str) -> Result<Vec<String>, String> {
+/// The sites of `rel` (the file at `root`, with `extra` at its end, and
+/// `rows` at the end of the inputs table) that the baseline and allowlist
+/// at `root` do not cover.
+pub fn check_file(root: &Path, rel: &str, extra: &str, rows: &str) -> Result<Vec<String>, String> {
     let mut text = fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
     if !text.ends_with('\n') {
         text.push('\n');
     }
     text.push_str(extra);
     let mut found = Counts::new();
-    scan_text(rel, &text, &contract_paths(root), &mut found);
+    scan_text(rel, &text, &contract_with(root, rows), &mut found);
     let only: BTreeSet<String> = [rel.to_owned()].into();
     Ok(compare(
         &found,
@@ -1209,15 +1248,25 @@ pub fn check_file(root: &Path, rel: &str, extra: &str) -> Result<Vec<String>, St
 /// by the case's pattern, and must pass the same file unplanted.
 pub fn self_test(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    for (case, rel, extra, pat) in PLANTED {
-        match (check_file(root, rel, ""), check_file(root, rel, extra)) {
+    for (case, rel, extra, pat, rows) in PLANTED {
+        match (
+            check_file(root, rel, "", ""),
+            check_file(root, rel, extra, rows),
+        ) {
             (Ok(clean), Ok(planted)) => {
                 if !clean.is_empty() {
                     out.push(format!(
                         "case {case}: {rel} fails the check before the plant: {}",
                         clean.join(" | ")
                     ));
-                } else if !planted.iter().any(|p| p.contains(&format!(": {pat}: "))) {
+                } else if !planted.iter().any(|p| {
+                    // Caught at a line of the plant itself, not elsewhere.
+                    p.contains(&format!(": {pat}: a new site: "))
+                        && extra
+                            .lines()
+                            .map(site_text)
+                            .any(|l| !l.is_empty() && p.contains(&format!("a new site: {l} (")))
+                }) {
                     out.push(format!(
                         "case {case}: the planted fault in {rel} was not caught as {pat}"
                     ));
@@ -1302,6 +1351,11 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     };
     let mut problems = compare(&found, &baseline, &allow, None);
+    problems.extend(inputs::table_problems(
+        &root,
+        &Table::load(&root, ""),
+        &files(&root),
+    ));
     if let Some(base) = &base {
         if let Some(old) = at(&root, base, BASELINE) {
             match read_table(&old, false) {

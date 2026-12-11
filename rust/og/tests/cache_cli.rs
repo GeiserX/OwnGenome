@@ -573,3 +573,51 @@ fn verify_exits_2_for_a_staged_file_that_is_not_the_launchs() {
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("replaced"));
 }
+
+/// A run resumes one workspace. Two `--continues` (a legacy workspace, then
+/// a verified one, or one with no receipt, then a verified one) used to keep
+/// only the last, and sealed verified: a second one is now refused, and
+/// nothing is sealed.
+#[test]
+fn a_second_continues_is_refused() {
+    let d = scratch("continues-twice");
+    let g = d.0.as_path();
+    fs::create_dir_all(g.join("S1")).unwrap();
+    fs::write(g.join("S1/in.txt"), b"input").unwrap();
+    fs::write(g.join("S1/out.txt"), b"output").unwrap();
+    fs::write(g.join("S1/ws_a.py"), b"workspace a").unwrap();
+    fs::write(g.join("S1/ws_b.py"), b"workspace b").unwrap();
+    let inp = format!("in={}", g.join("S1/in.txt").display());
+    let out = format!("out={}", g.join("S1/out.txt").display());
+    let (a, b) = (
+        g.join("S1/ws_a.py").display().to_string(),
+        g.join("S1/ws_b.py").display().to_string(),
+    );
+    let (rc, err) = {
+        let (rc, _, err) = og_raw(
+            g,
+            None,
+            &[
+                "seal",
+                "--token",
+                "t",
+                "--continues",
+                &a,
+                "--continues",
+                &b,
+                "--step",
+                "99",
+                "--recipe",
+                "1",
+                "--in",
+                &inp,
+                "--out",
+                &out,
+            ],
+        );
+        (rc, err)
+    };
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("--continues is given twice"), "{err}");
+    assert!(!g.join("S1/out.txt.ogkey").exists());
+}
