@@ -145,26 +145,32 @@ plant() {
   fi
 }
 # A step reads the VCF column after the gate, bypassing INTAKE_FORMAT.
+# shellcheck disable=SC2016  # the awk program and the planted Groovy are literal
 plant after-gate main.nf \
   '{ print } index($0, "// <<< intake gate") { print "    ch_planted = ch_rows.map { meta, row -> [meta, file(row.vcf)] }" }' \
   'reads a samplesheet file column after the intake gate'
 # A step branches on the column a row gave, after the gate.
+# shellcheck disable=SC2016  # the awk program and the planted Groovy are literal
 plant by-name main.nf \
   '{ print } index($0, "// <<< intake gate") { print "    ch_planted = ch_rows.filter { meta, row -> row[\"gvcf\"] }" }' \
   'reads a samplesheet column by name after the intake gate'
 # The gate itself hands a column to another step.
+# shellcheck disable=SC2016  # the awk program and the planted Groovy are literal
 plant in-gate main.nf \
   'index($0, "// <<< intake gate") { print "    ch_planted = ch_rows.map { meta, row -> [meta, file(row.gvcf)] }" } { print }' \
   'the gate reads file(row.gvcf'
 # A module reads a row's column.
+# shellcheck disable=SC2016  # the awk program and the planted Groovy are literal
 plant module modules/local/input_validation/main.nf \
   '{ print } /^process GVCF_PRECHECK / { print "    // planted"; print "    def planted = { row -> row.gvcf }" }' \
   'modules/local/input_validation/main.nf:.*reads a samplesheet file column'
 # A precheck after the gate checks the format itself, on the column.
+# shellcheck disable=SC2016  # the awk program and the planted Groovy are literal
 plant format modules/local/input_validation/main.nf \
   '{ print } /^    bash "\$\{validator\}" alignment/ { print "    og identity format --role \"${role}\" --input \"${alignment}\"" }' \
   'og identity format outside INTAKE_FORMAT (in ALIGNMENT_PRECHECK)'
 # The gate calls a process before INTAKE_FORMAT.
+# shellcheck disable=SC2016  # the awk program and the planted Groovy are literal
 plant process main.nf \
   'index($0, "// <<< intake gate") { print "    GVCF_PRECHECK(ch_intake, ch_reference_fai, ch_input_validator)" } { print }' \
   'the intake gate calls a process'

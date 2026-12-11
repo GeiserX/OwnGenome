@@ -646,6 +646,7 @@ fi
 # names the row by its samplesheet position, never by its sample name.
 warned=$(awk '/ch_identity_status.combine\(IDENTITY_ROSTER.out.roster\).subscribe/ { s = 1 } s { print } s && /log.warn/ { exit }' "${REPO}/main.nf")
 warn_line=$(grep 'log.warn' <<<"$warned")
+# shellcheck disable=SC2016  # the ${...} are Groovy's, matched as text
 if grep -q "def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort || kv.shared\$" <<<"$warned" &&
    grep -q "kv.identity == 'not_checked' && paired" <<<"$warned" &&
    grep -q 'def where = row > 0 ? "Samplesheet row ${row}"' <<<"$warned" &&

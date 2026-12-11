@@ -486,6 +486,7 @@ else
   fail "a VCF_PRECHECK message names the sample or the file: $(grep -E 'QZSENT7|input\.vcf\.gz' "$ALL_OUT" | head -3 | tr '\n' '|')"
 fi
 # Red control: a block whose stop names the sample, as before, fails that check.
+# shellcheck disable=SC2016  # the ${...} are Groovy's, planted as text
 sed 's|echo "ERROR: ${at}: this VCF holds|echo "ERROR: Sample ${meta.id}: this VCF holds|' \
   "${REPO}/modules/local/vcf_precheck/main.nf" > "${WORK}/planted.nf"
 if cmp -s "${WORK}/planted.nf" "${REPO}/modules/local/vcf_precheck/main.nf"; then
