@@ -1,0 +1,1 @@
+- Docs: docs/reports/2026-12-07-tidy.md records the 1.0.1 tidy sweep: its coverage, the pull requests and their landing order, the new guards, and the items left for a decision.

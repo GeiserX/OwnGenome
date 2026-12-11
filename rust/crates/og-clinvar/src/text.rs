@@ -121,9 +121,29 @@ pub fn upper(s: &[u8]) -> Vec<u8> {
     s.to_ascii_uppercase()
 }
 
+/// `_` as spaces, or `.` for an empty value (`.` itself stays `.`).
+pub(crate) fn underscores_as_spaces(v: &[u8]) -> Vec<u8> {
+    if v.is_empty() {
+        return b".".to_vec();
+    }
+    v.iter()
+        .map(|&c| if c == b'_' { b' ' } else { c })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn underscores_as_spaces_keeps_the_placeholder() {
+        assert_eq!(underscores_as_spaces(b""), b".");
+        assert_eq!(underscores_as_spaces(b"."), b".");
+        assert_eq!(
+            underscores_as_spaces(b"criteria_provided,_single_submitter"),
+            b"criteria provided, single submitter"
+        );
+    }
 
     #[test]
     fn split_an_empty_string_gives_no_parts() {

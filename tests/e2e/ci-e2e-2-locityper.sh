@@ -95,7 +95,11 @@ check_eq "${l}: called" "$(cut -f3 <<< "$row")" called
 check "${l}: two panel haplotypes" has '^[^,.][^,]*,[^,.][^,]*$' "$(cut -f4 <<< "$row")"
 check "${l}: a numeric quality" has '^[0-9]+(\.[0-9]+)?$' "$(cut -f7 <<< "$row")"
 check_ge "${l}: reads used" "$(cut -f8 <<< "$row")" 1
-check "${l}: the authors' filter is pass or fail" has '^(pass|fail)$' "$(cut -f12 <<< "$row")"
+# Locityper 1.7.0 and later name the distance they wrote (dist_type), and the
+# authors' cut of 30 was set on 0.17.3's distance: HLA-DQB1 reads uncalibrated,
+# with a reason that names that distance type.
+check_eq "${l}: the authors' filter reads uncalibrated (another distance)" "$(cut -f12 <<< "$row")" uncalibrated
+check "${l}: and the reason names the distance type" has '\(dist_type [a-z-]+\)' "$(cut -f13 <<< "$row")"
 check "${l}: Locityper's result file" test -s "${S}/locityper/work/gt/loci/${l}/res.json.gz"
 check "Locityper's log beside the table" test -s "${S}/locityper/${SAMPLE}_locityper.log"
 echo "${CASE_NAME}: $(awk -F'\t' 'NR > 1 {printf "%s %s q%s %s; ", $1, $4, $7, $12}' "$TABLE" 2>/dev/null)" >> "$E2E_NOTES"

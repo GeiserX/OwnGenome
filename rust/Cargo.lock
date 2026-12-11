@@ -955,6 +955,7 @@ name = "og-cn"
 version = "1.0.0"
 dependencies = [
  "indexmap",
+ "og-dev",
  "og-filters",
  "og-io",
  "pycompat",
@@ -1002,6 +1003,7 @@ dependencies = [
 name = "og-facts"
 version = "1.0.0"
 dependencies = [
+ "og-cn",
  "og-dev",
  "og-intervals",
  "og-io",

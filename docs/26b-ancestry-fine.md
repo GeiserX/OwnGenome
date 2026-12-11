@@ -84,7 +84,7 @@ The Allen Ancient DNA Resource (AADR, release v66.p1, CC0 1.0 on the [Harvard Da
 
 ## What the Script Does Internally
 
-1. Genotypes the panel's SNVs from the gVCF (`bcftools convert --gvcf2vcf`, as step 25 does) and keeps a record only with the panel's two alleles. Both gVCF and VCF inputs keep only `FILTER=PASS` or `.`. LowQual, RefCall and other filtered records stay missing. Unfiltered reference blocks still count as reference. This can lower the genotype and reference counts. The VCF rule requiring one reference call in five uses those filtered counts.
+1. Genotypes the panel's SNVs from the gVCF (`bcftools convert --gvcf2vcf` through `scripts/lib/gvcf-panel-sites.sh`, as step 25 does) and keeps a record only with the panel's two alleles. Both gVCF and VCF inputs keep only `FILTER=PASS` or `.`. LowQual, RefCall and other filtered records stay missing. A gVCF reference block counts as reference only with GQ 20 or more and `MIN_DP` 10 or more, as in step 25: DeepVariant writes 0/0 blocks even where no read covers the site, so a block below either floor, or without them, stays missing. This can lower the genotype and reference counts. The VCF rule requiring one reference call in five uses those filtered counts.
 2. Projects your genotypes on each level's reference frequencies with `og ancestry-fine project` and runs the bootstrap replicates.
 3. Chooses chromosomes with at least 100 genotyped SNVs spanning at least 5 cM.
 4. Phases those chromosomes with Beagle against the panel (`impute=false`, `seed=1`).
@@ -174,7 +174,7 @@ The painter as first shipped painted one copy of an unadmixed Native American ge
 ## Interpreting Results
 
 - **The fractions** say which reference groups your genome is most similar to, and in what proportion. They are not percentages of your ancestors from a country.
-- **The bootstrap range** is how much a fraction moves when the SNVs are resampled. A regional fraction with a wide range is not supported by the data; read it as "somewhere in this range", never as one exact percentage.
+- **The bootstrap range** is how much a fraction moves when the SNVs are resampled under this panel. A regional fraction with a wide range is not supported by the data; never read it as one exact percentage. The range does not cover error from groups the panel lacks or samples poorly: such ancestry is given to the nearest groups, and its range can still be narrow.
 - **The two levels** are two answers to one question. When the regional fractions inside West Eurasia add up to the continental one, the regional split is how the step divides it, not a second measurement.
 - **The painting** shows where along each chromosome each continental group is most similar. A short segment of another group can be a real recent ancestor or noise; long segments are the stronger evidence.
 

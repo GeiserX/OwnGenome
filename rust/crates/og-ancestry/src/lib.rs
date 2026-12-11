@@ -1,20 +1,20 @@
 //! Step 26b, fine-grained ancestry (`docs/26b-ancestry-fine.md`): the
 //! commands of the step, as `og ancestry-fine <verb>`.
 //!
-//! - [`panel`]: `panel-map` writes the panel's sample table once, at setup;
+//! - `panel`: `panel-map` writes the panel's sample table once, at setup;
 //!   `check-map` refuses a table given with `ANCESTRY_FINE_SAMPLE_MAP` that
 //!   has a group too small to model.
-//! - [`chroms`]: the chromosomes with enough SNVs and span to paint.
-//! - [`report`]: the fractions table, the painting (BED and PNG) and the
+//! - `chroms`: the chromosomes with enough SNVs and span to paint.
+//! - `report`: the fractions table, the painting (BED and PNG) and the
 //!   plain-text summary.
-//! - [`freqs`]: each reference group's allele frequencies, counted at
+//! - `freqs`: each reference group's allele frequencies, counted at
 //!   install in place of a supervised ADMIXTURE run.
-//! - [`project`]: `og ancestry-fine project`, the fractions at each level
+//! - `project`: `og ancestry-fine project`, the fractions at each level
 //!   projected on the groups' frequencies, with their block bootstrap (in
 //!   place of ADMIXTURE).
-//! - [`paint`]: `og ancestry-fine paint`, the chromosome painting with our
+//! - `paint`: `og ancestry-fine paint`, the chromosome painting with our
 //!   own local-ancestry model, in place of RFMix.
-//! - [`simulate`]: `og ancestry-fine simulate`, an admixed genome with known
+//! - `simulate`: `og ancestry-fine simulate`, an admixed genome with known
 //!   truth that those engines test against.
 //! - [`compare`]: `og archaic compare|genomes`, Chen et al.'s Neanderthal
 //!   totals beside step 43 (the archaic jobs of `public-evidence.yml`).
@@ -32,14 +32,14 @@
 
 pub mod ancient;
 pub mod archaic;
-pub mod chroms;
+mod chroms;
 pub mod compare;
-pub mod freqs;
-pub mod paint;
-pub mod panel;
-pub mod project;
-pub mod report;
-pub mod simulate;
+mod freqs;
+mod paint;
+mod panel;
+mod project;
+mod report;
+mod simulate;
 
 use std::fmt;
 use std::io;

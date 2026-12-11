@@ -67,12 +67,6 @@ fn lock(dir: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = og_io::AtomicFile::create(path)?;
-    file.write_all(bytes)?;
-    file.commit()
-}
-
 /// Start a new run before any of its progress can become visible.
 pub fn start(dir: &Path, id: &str) -> io::Result<()> {
     let _lock = lock(dir)?;
@@ -132,7 +126,7 @@ fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
             let name = dir.file_name().and_then(|x| x.to_str()).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "missing sample directory name")
             })?;
-            write(&dir.join(format!("{name}_report.txt")), text.as_bytes())?;
+            og_io::write_atomic(dir.join(format!("{name}_report.txt")), text.as_bytes())?;
             return Ok(true);
         }
         Change::Report { fields, exports } => {
@@ -145,7 +139,7 @@ fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
     };
     let staged = saved.stage(dir)?;
     for (name, text) in exports {
-        write(&dir.join(name), text.as_bytes())?;
+        og_io::write_atomic(dir.join(name), text.as_bytes())?;
     }
     staged.commit()?;
     Ok(true)

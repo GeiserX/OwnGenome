@@ -129,6 +129,12 @@ printf '%s\n' "$VEP_FIELDS" | awk -F'\t' '$2 == "CLIN_SIG" {f = 1} END {exit !f}
 # absent from exomes rare. og vcf csq-rank applies the rule, the same as
 # step 23; this only names the fields.
 has_csq() { printf '%s\n' "$VEP_FIELDS" | awk -F'\t' -v f="$1" '$2 == f {x = 1} END {exit !x}'; }
+# ClinVar tier source, as step 23: step 6's hits (the current ClinVar file),
+# else ClinVar_CLNSIG (step 13's --custom ClinVar file), else VEP's cached
+# CLIN_SIG, which is frozen at the cache release.
+CLINVAR_HITS="${SAMPLE_DIR}/clinvar/${SAMPLE}_clinvar_hits.vcf"
+HAS_HITS=0; [ -f "$CLINVAR_HITS" ] && HAS_HITS=1
+HAS_CUSTOM=0; has_csq ClinVar_CLNSIG && HAS_CUSTOM=1
 FREQ_NAME=""
 if has_csq MAX_AF; then
   FREQ_NAME="MAX_AF"
@@ -146,10 +152,14 @@ HAS_AM=0
 HAS_SPLICEAI=0
 HAS_SPLICEAI_INDEL=0
 if [ "$HAS_VCFANNO" -eq 1 ]; then
-  INFO_HEADER=$(run_in \
+  # A header that cannot be read stops the step: read as empty it would turn
+  # every predictor filter off and keep every rare MODERATE variant.
+  VCF_HEADER=$(run_in \
     --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
-    bcftools view -h "$CONTAINER_INPUT" 2>/dev/null | grep '^##INFO' || echo "")
+    bcftools view -h "$CONTAINER_INPUT") ||
+    { echo "ERROR: cannot read the header of ${INPUT}" >&2; exit 1; }
+  INFO_HEADER=$(grep '^##INFO' <<< "$VCF_HEADER" || true)
   grep -q 'ID=CADD_PHRED,' <<< "$INFO_HEADER" && HAS_CADD=1
   grep -q 'ID=CADD_PHRED_indel,' <<< "$INFO_HEADER" && HAS_CADD_INDEL=1
   grep -q 'ID=REVEL' <<< "$INFO_HEADER" && HAS_REVEL=1
@@ -158,7 +168,16 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
   grep -q 'ID=SpliceAI_indel,' <<< "$INFO_HEADER" && HAS_SPLICEAI_INDEL=1
 fi
 
-echo "  VEP CSQ fields: frequency=${FREQ_NAME:-none}, ClinVar=$([ "$HAS_CLINVAR" -eq 1 ] && echo 'yes' || echo 'no')"
+if [ "$HAS_HITS" -eq 1 ]; then
+  CLINVAR_PLAN="step 6 hits"
+elif [ "$HAS_CUSTOM" -eq 1 ]; then
+  CLINVAR_PLAN="ClinVar_CLNSIG from step 13's --custom ClinVar file"
+elif [ "$HAS_CLINVAR" -eq 1 ]; then
+  CLINVAR_PLAN="VEP's cached CLIN_SIG (run step 6 to use the current ClinVar file)"
+else
+  CLINVAR_PLAN="none (run step 6)"
+fi
+echo "  VEP CSQ fields: frequency=${FREQ_NAME:-none}; ClinVar tier: ${CLINVAR_PLAN}"
 if [ -z "$FREQ_NAME" ]; then
   echo "  NOTICE: no MAX_AF, gnomADe_AF or gnomADg_AF in the VEP output: the rare tiers are not filtered by frequency."
 fi
@@ -226,16 +245,45 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
   fi
   [ "$HAS_REVEL" -eq 1 ] && PREDICTOR_PARTS+=('INFO/REVEL>=0.5')
   [ "$HAS_AM" -eq 1 ] && PREDICTOR_PARTS+=('INFO/AM_class="likely_pathogenic"')
-  # Note: SpliceAI is a pipe-delimited string, not a numeric field.
-  # bcftools cannot numerically compare sub-fields, so we use presence check only.
-  # Variants with SpliceAI annotations are included; threshold filtering happens in step 23.
-  if [ "$HAS_SPLICEAI" -eq 1 ] && [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
-    PREDICTOR_PARTS+=('INFO/SpliceAI!="." || INFO/SpliceAI_indel!="."')
-  elif [ "$HAS_SPLICEAI" -eq 1 ]; then
-    PREDICTOR_PARTS+=('INFO/SpliceAI!="."')
-  elif [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
-    PREDICTOR_PARTS+=('INFO/SpliceAI_indel!="."')
+  # SpliceAI is a string, ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL
+  # per gene joined by ',', which bcftools cannot compare as numbers. Like
+  # step 23, awk tests every gene's four delta scores: a record with one of
+  # 0.2 or more gets the flag PGP_SPLICEAI, which the predictor expression
+  # reads and which is removed again. A score of 0.00 is a prediction of no
+  # splice change, so the presence of a value alone is no hit.
+  SPLICEAI_MARK=""
+  SPLICEAI_UNMARK=""
+  if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
+    PREDICTOR_PARTS+=('INFO/PGP_SPLICEAI=1')
+    SPLICEAI_MARK=" | awk -F'\t' \"\$1\""
+    SPLICEAI_UNMARK=" | bcftools annotate -x INFO/PGP_SPLICEAI"
   fi
+  # shellcheck disable=SC2016 # an awk program: awk expands its own $ fields
+  SPLICEAI_AWK='BEGIN { OFS = "\t" }
+    /^##/ { print; next }
+    /^#CHROM/ {
+      print "##INFO=<ID=PGP_SPLICEAI,Number=0,Type=Flag,Description=\"A SpliceAI delta score of 0.2 or more for some gene (step 31)\">"
+      print; next
+    }
+    {
+      hit = 0
+      for (alt in alts) delete alts[alt]
+      nalt = split($5, record_alts, ",")
+      for (k = 1; k <= nalt; k++) alts[record_alts[k]] = 1
+      n = split($8, kv, ";")
+      for (i = 1; i <= n; i++) {
+        if (kv[i] !~ /^SpliceAI(_indel)?=/) continue
+        v = kv[i]; sub(/^[^=]*=/, "", v)
+        na = split(v, genes, ",")
+        for (a = 1; a <= na; a++) {
+          split(genes[a], sp, "|")
+          if (!(sp[1] in alts)) continue
+          for (j = 3; j <= 6; j++) if (sp[j] != "" && sp[j] != "." && sp[j] + 0 >= 0.2) hit = 1
+        }
+      }
+      if (hit) $8 = ($8 == "." ? "PGP_SPLICEAI" : $8 ";PGP_SPLICEAI")
+      print
+    }'
 
   if [ ${#PREDICTOR_PARTS[@]} -gt 0 ]; then
     PREDICTOR_EXPR=$(printf ' || %s' "${PREDICTOR_PARTS[@]}")
@@ -243,10 +291,10 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
 
     run_in --cpus 2 --memory 4g \
       "${BCFTOOLS_IMAGE}" \
-      bash -o pipefail -c "${MODERATE_SEL} | \
-        bcftools view -i '${PREDICTOR_EXPR}' \
+      bash -o pipefail -c "${MODERATE_SEL}${SPLICEAI_MARK} | \
+        bcftools view -i '${PREDICTOR_EXPR}'${SPLICEAI_UNMARK} \
           -Oz -o /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz && \
-        bcftools index -t /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz"
+        bcftools index -t /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz" _ "$SPLICEAI_AWK"
   else
     # No predictors available despite vcfanno — fall back to all rare MODERATE
     run_in --cpus 2 --memory 4g \
@@ -296,17 +344,66 @@ if [ -n "$FREQ_NAME" ]; then
 fi
 
 # --- Filter 3: clinvar_pathogenic ---
+# Source order as step 23: step 6's hits, else ClinVar_CLNSIG, else CLIN_SIG.
 CLINVAR_COUNT=0
 CLINVAR_FILE=""
-if [ "$HAS_CLINVAR" -eq 1 ]; then
-  echo "  [c] clinvar_pathogenic: ClinVar pathogenic/likely_pathogenic..."
-  # Ranked too, so the TSVs show its frequency tier and MANE consequence.
+CLINVAR_UNRANKED="${OUTDIR}/${SAMPLE}_clinvar_unranked.vcf"
+rm -f "${CLINVAR_UNRANKED:?}"
+if [ "$HAS_HITS" -eq 1 ]; then
+  echo "  [c] clinvar_pathogenic: the step 6 ClinVar hits..."
+  # A VEP record counts when its CHROM, POS, REF and ALT are a hit's, or the
+  # parts of a combined hit (PGP_JOINED_FROM), as in step 23.
+  ALLELES="${OUTDIR}/${SAMPLE}_clinvar_alleles.tsv"
+  TARGETS="${OUTDIR}/${SAMPLE}_clinvar_targets.tsv"
+  awk -F'\t' 'BEGIN {OFS = "\t"} !/^#/ {
+      na = split($5, alt, ",")
+      for (i = 1; i <= na; i++) print $1, $2, $4, alt[i]
+      n = split($8, kv, ";")
+      for (i = 1; i <= n; i++) {
+        if (kv[i] !~ /^PGP_JOINED_FROM=/) continue
+        np = split(substr(kv[i], 17), part, "|")
+        for (j = 1; j <= np; j++) {
+          # CHROM:POS:REF:ALT, read from the right (a contig name may hold ":")
+          m = split(part[j], f, ":")
+          if (m < 4) continue
+          chrom = f[1]
+          for (k = 2; k <= m - 3; k++) chrom = chrom ":" f[k]
+          print chrom, f[m - 2], f[m - 1], f[m]
+        }
+      }
+    }' "$CLINVAR_HITS" | sort -u > "$ALLELES"
+  cut -f1,2 "$ALLELES" | sort -u > "$TARGETS"
+  if [ -s "$TARGETS" ]; then
+    run_in --cpus 2 --memory 4g "${BCFTOOLS_IMAGE}" \
+      bcftools view -f PASS -T "${S}/${SAMPLE}_clinvar_targets.tsv" "${CONTAINER_INPUT}" \
+      | awk -F'\t' 'NR == FNR {want[$0] = 1; next} /^#/ {print; next} {
+          n = split($5, alt, ",")
+          for (i = 1; i <= n; i++) if (($1 "\t" $2 "\t" $4 "\t" alt[i]) in want) {print; next}
+        }' "$ALLELES" - > "$CLINVAR_UNRANKED"
+  else
+    echo "      Step 6 found no ClinVar hit."
+  fi
+  rm -f "${TARGETS:?}" "${ALLELES:?}"
+elif [ "$HAS_CUSTOM" -eq 1 ]; then
+  echo "  [c] clinvar_pathogenic: ClinVar_CLNSIG pathogenic/likely pathogenic (step 13's --custom ClinVar file)..."
+  run_in --cpus 2 --memory 4g \
+    "${BCFTOOLS_IMAGE}" \
+    bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
+      bcftools +split-vep - -c ClinVar_CLNSIG \
+        -i 'ClinVar_CLNSIG~\"athogenic\" && ClinVar_CLNSIG!~\"onflicting\"'" > "$CLINVAR_UNRANKED"
+elif [ "$HAS_CLINVAR" -eq 1 ]; then
+  echo "  [c] clinvar_pathogenic: VEP CLIN_SIG pathogenic/likely pathogenic (VEP's cached ClinVar; run step 6 for the current file)..."
   run_in --cpus 2 --memory 4g \
     "${BCFTOOLS_IMAGE}" \
     bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
       bcftools +split-vep - -c CLIN_SIG \
-        -i 'CLIN_SIG~\"pathogenic\" && CLIN_SIG!~\"conflicting\"'" \
-    | rank all \
+        -i 'CLIN_SIG~\"pathogenic\" && CLIN_SIG!~\"conflicting\"'" > "$CLINVAR_UNRANKED"
+else
+  echo "  [c] clinvar_pathogenic: skipped (no step 6 hits, no ClinVar_CLNSIG and no CLIN_SIG in the VEP output)"
+fi
+if [ -s "$CLINVAR_UNRANKED" ]; then
+  # Ranked too, so the TSVs show its frequency tier and MANE consequence.
+  rank all < "$CLINVAR_UNRANKED" \
     | run_in -i --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
       bcftools view -Oz -o "/genome/${SAMPLE}/slivar/${SAMPLE}_clinvar_path.vcf.gz"
   run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
@@ -319,22 +416,37 @@ if [ "$HAS_CLINVAR" -eq 1 ]; then
   echo "      Found: ${CLINVAR_COUNT} variants"
   CLINVAR_FILE="/genome/${SAMPLE}/slivar/${SAMPLE}_clinvar_path.vcf.gz"
 else
-  echo "  [c] clinvar_pathogenic: skipped (CLIN_SIG not in VEP annotations)"
+  rm -f "${OUTDIR}/${SAMPLE}_clinvar_path.vcf.gz" "${OUTDIR}/${SAMPLE}_clinvar_path.vcf.gz.tbi"
 fi
+rm -f "${CLINVAR_UNRANKED:?}"
 
 # Merge all tiers into a single prioritized VCF
 echo ""
 echo "  Merging filter tiers into prioritized VCF..."
-MERGE_FILES="/genome/${SAMPLE}/slivar/${SAMPLE}_rare_high.vcf.gz /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz"
-[ -n "$FREQ_UNKNOWN_FILE" ] && MERGE_FILES="${MERGE_FILES} ${FREQ_UNKNOWN_FILE}"
-[ -n "$CLINVAR_FILE" ] && MERGE_FILES="${MERGE_FILES} ${CLINVAR_FILE}"
-
+# bcftools concat can produce no stream when every input has only a header.
+# The merge needs only tiers with records, or a header from the ranked VCF.
+# shellcheck disable=SC2016 # The inner bash expands its own arguments.
 run_in --cpus 2 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
-  bash -o pipefail -c "bcftools concat -a -D \
-    ${MERGE_FILES} | \
-    bcftools sort -Oz -o /genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz && \
-    bcftools index -t /genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz"
+  bash -e -o pipefail -c '
+    ranked=$1
+    prioritized=$2
+    shift 2
+    merge_files=()
+    for tier in "$@"; do
+      [ -s "$tier" ] || continue
+      records=$(bcftools index -n "$tier")
+      if [ "$records" -gt 0 ]; then merge_files+=("$tier"); fi
+    done
+    if [ "${#merge_files[@]}" -gt 0 ]; then
+      bcftools concat -a -D "${merge_files[@]}" | bcftools sort -Oz -o "$prioritized"
+    else
+      bcftools view -h -Oz -o "$prioritized" "$ranked"
+    fi
+    bcftools index -f -t "$prioritized"
+  ' _ "$RANKED" "${S}/${SAMPLE}_prioritized.vcf.gz" \
+    "${S}/${SAMPLE}_rare_high.vcf.gz" "${S}/${SAMPLE}_rare_moderate_del.vcf.gz" \
+    "$FREQ_UNKNOWN_FILE" "$CLINVAR_FILE"
 
 PRIORITIZED_COUNT=$(run_in \
   --cpus 2 --memory 2g \

@@ -2042,7 +2042,8 @@ mod key_tests {
         assert_eq!(id("13:200 AGT>AT"), id("chr13:200 AG>A"));
         // Characters an id cannot hold add a digest: no collision.
         assert_ne!(id("13:200 A,C>G"), id("13:200 A>C,G"));
-        assert!(id("13:200 A>C,G").starts_with("variant-13-200-a-c-g-"));
+        // The digest is the first 64 bits of SHA-1("variant:13:200:A:C,G").
+        assert_eq!(id("13:200 A>C,G"), "variant-13-200-a-c-g-dc7e7a143cd19dbb");
         let ev = key_id(&Key::Event(EventKey::parse("DEL chr17:100-200").unwrap()));
         assert_eq!(ev, "event-17-100-200-del");
         assert!(plugins_valid(&ev) && plugins_valid(&id("13:200 A>C,G")));
@@ -2058,6 +2059,19 @@ mod key_tests {
                 "{x}"
             );
         }
+    }
+
+    #[test]
+    fn sha1_matches_the_fips_180_vectors() {
+        assert_eq!(
+            sha1(b"abc"),
+            [0xa9993e36, 0x4706816a, 0xba3e2571, 0x7850c26c, 0x9cd0d89d]
+        );
+        // 56 bytes: the length no longer fits the first block.
+        assert_eq!(
+            sha1(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            [0x84983e44, 0x1c3bd26e, 0xbaae4aa1, 0xf95129e5, 0xe54670f1]
+        );
     }
 
     fn plugins_valid(id: &str) -> bool {

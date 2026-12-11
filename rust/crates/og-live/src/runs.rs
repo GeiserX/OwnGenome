@@ -13,6 +13,7 @@
 //! Nothing that resolves out of the run folder or the root is served.
 
 use crate::family::{inside, realpath};
+use crate::state::get;
 use crate::static_files::{normpath, unescape};
 use indexmap::IndexMap;
 use og_summary::publication::{Publication, SNAPSHOT};
@@ -67,13 +68,6 @@ impl Run {
     }
 }
 
-fn field<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
-    match v {
-        Value::Object(o) => o.get(key),
-        _ => None,
-    }
-}
-
 fn truthy(v: Option<&Value>) -> bool {
     v.is_some_and(pycompat::value::truthy)
 }
@@ -86,26 +80,26 @@ fn truthy(v: Option<&Value>) -> bool {
 /// of its files cannot be read (`unreadable`).
 pub fn child_of(families: &[Value], name: &str) -> bool {
     let listed = |f: &Value| -> Vec<Value> {
-        match field(f, "members") {
+        match get(f, "members") {
             Some(Value::Array(ms)) => ms
                 .iter()
-                .filter(|m| matches!(field(m, "sample"), Some(Value::Str(s)) if s == name))
+                .filter(|m| matches!(get(m, "sample"), Some(Value::Str(s)) if s == name))
                 .cloned()
                 .collect(),
             _ => Vec::new(),
         }
     };
-    let members_empty = |f: &Value| !truthy(field(f, "members"));
+    let members_empty = |f: &Value| !truthy(get(f, "members"));
     if families.iter().any(|f| {
         listed(f)
             .iter()
-            .any(|m| truthy(field(m, "father")) || truthy(field(m, "mother")))
+            .any(|m| truthy(get(m, "father")) || truthy(get(m, "mother")))
     }) {
         return true;
     }
     families
         .iter()
-        .any(|f| members_empty(f) || (truthy(field(f, "unreadable")) && !listed(f).is_empty()))
+        .any(|f| members_empty(f) || (truthy(get(f, "unreadable")) && !listed(f).is_empty()))
 }
 
 /// The runs under `root`, by name: the person runs' folders, then the runs
@@ -155,17 +149,17 @@ pub fn list(root: &Path, known: &[String]) -> BTreeMap<String, Run> {
         });
     }
     for f in crate::family::families(root) {
-        let Some(Value::Str(name)) = field(&f, "name") else {
+        let Some(Value::Str(name)) = get(&f, "name") else {
             continue;
         };
         if !valid_run(name) || out.contains_key(name) {
             continue;
         }
-        let dir = match field(&f, "dir") {
+        let dir = match get(&f, "dir") {
             Some(Value::Str(d)) => Some(PathBuf::from(d)),
             _ => None,
         };
-        let members = match field(&f, "members") {
+        let members = match get(&f, "members") {
             Some(Value::Array(m)) => m.clone(),
             _ => Vec::new(),
         };
@@ -174,12 +168,12 @@ pub fn list(root: &Path, known: &[String]) -> BTreeMap<String, Run> {
             Run {
                 name: name.clone(),
                 dir,
-                kind: match field(&f, "kind") {
+                kind: match get(&f, "kind") {
                     Some(Value::Str(k)) => k.clone(),
                     _ => "other".into(),
                 },
                 members,
-                unreadable: truthy(field(&f, "unreadable")),
+                unreadable: truthy(get(&f, "unreadable")),
             },
         );
     }

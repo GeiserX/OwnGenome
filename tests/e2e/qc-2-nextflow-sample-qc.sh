@@ -99,8 +99,7 @@ D="${SAMPLE}dup"
 BUNDLE="${G}/reference/pypgx-bundle"
 if [ ! -d "$BUNDLE" ]; then
   V="${PYPGX_IMAGE##*:}"
-  clone_shallow_with_retry "${V%%--*}" https://github.com/sbslee/pypgx-bundle.git "$BUNDLE" \
-    || { fail "the pypgx bundle clone"; finish; }
+  pypgx_bundle "${V%%--*}" "$BUNDLE" || { fail "the pypgx bundle download"; finish; }
 fi
 DUP_ID="$D" EXTRA_TOOLS=pypgx,pharmcat,cpic,multiqc nf_run male male --sex_check warn --pypgx_bundle "$BUNDLE"
 check_eq "declared male, --sex_check warn: the run exits 0" "$RC" 0

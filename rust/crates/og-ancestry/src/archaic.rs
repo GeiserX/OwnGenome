@@ -1067,9 +1067,7 @@ fn table_chrom(name: &str) -> Option<&str> {
 
 /// A file written whole through a temporary name.
 fn put(path: &Path, data: &[u8]) -> Result<()> {
-    let mut f = AtomicFile::create(path).map_err(|e| cannot_write(path, &e))?;
-    f.write_all(data).map_err(|e| cannot_write(path, &e))?;
-    f.commit().map_err(|e| cannot_write(path, &e))
+    og_io::write_atomic(path, data).map_err(|e| cannot_write(path, &e))
 }
 
 fn cmd_genotypes(a: &Args, err: &mut dyn Write) -> Out<()> {

@@ -3,7 +3,7 @@
 //! calls step 05's rules moved to class 3 with the reason.
 //!
 //! It is one block of the structural-variants section, beside the SV
-//! callers' counts (`sv_callers`): [`text`] and [`html`] write the AnnotSV
+//! callers' counts (`sv_callers`): `text` and `html` write the AnnotSV
 //! block and card, and the section's writer puts them after the callers'.
 
 use pycompat::fmt::{general, ljust};

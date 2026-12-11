@@ -57,7 +57,9 @@ PYPGX_VERSION=${PYPGX_IMAGE##*:}
 PYPGX_VERSION=${PYPGX_VERSION%%--*}
 [ "$PYPGX_VERSION" = "$PYPGX_BUNDLE_VERSION" ] || bad "PYPGX_IMAGE is ${PYPGX_VERSION}, PYPGX_BUNDLE_VERSION ${PYPGX_BUNDLE_VERSION}"
 GT="${WORK}/gene-table.csv"
-curl -sS --fail --retry 4 --retry-delay 5 --max-time 60 -o "$GT" \
+# Every error is tried again (--retry-all-errors): a connection reset (curl
+# exit 35) failed this test once on 2026-11-28, and plain --retry skips it.
+curl -sS --fail --retry 4 --retry-delay 5 --retry-all-errors --max-time 60 -o "$GT" \
   "https://raw.githubusercontent.com/sbslee/pypgx/${PYPGX_VERSION}/pypgx/api/data/gene-table.csv"
 
 # check_table TABLE: 0 when the bam rows are exactly pypgx's SV=TRUE genes and

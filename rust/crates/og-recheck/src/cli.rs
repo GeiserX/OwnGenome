@@ -13,7 +13,8 @@
 use crate::answers::{self, Answers, Memo, Offline};
 use crate::files::{last_rerun, log_check, write_check};
 use crate::rerun::{Rerun, launch_dir_command, refresh_clinvar, rerun};
-use crate::{DEFAULT_REPO, Here, RAW, affected_steps, check, print_check};
+use crate::{DEFAULT_REPO, Here, affected_steps, check, print_check};
+use og_fresh::lookups::RAW;
 use og_fresh::pins::Pins;
 use og_runlog::steps::read_steps;
 use std::io::Write;

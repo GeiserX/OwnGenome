@@ -1,0 +1,1 @@
+- Step 52 keeps VNtyper's "Subthreshold candidate" note. A negative MUC1 result whose Kestrel file has that note now quotes it, is flagged `subthreshold candidate`, asks for a clinical test if the history fits, and is no longer shown green. Before, the note was dropped and the result read as a plain negative.
