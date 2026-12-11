@@ -1774,15 +1774,14 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
     write_summary();
     d.put(".owngenome-secondary-findings", "false\n");
     let mut err = Vec::new();
+    // The summary's own folder holds the preference: collect again.
     assert_eq!(
         og_render::render::cli(&args, &mut std::io::sink(), &mut err),
-        1
+        3
     );
-    assert!(
-        String::from_utf8(err)
-            .unwrap()
-            .contains("Generate a filtered summary first.")
-    );
+    assert!(String::from_utf8(err).unwrap().contains(
+        "was collected with secondary findings shown, but the sample now withholds them"
+    ));
     assert!(!d.path("S_report.html").exists());
     write_summary();
 
@@ -1893,4 +1892,45 @@ fn a_shown_summary_is_refused_once_the_sample_opts_out() {
         ),
         "{err}"
     );
+}
+
+/// Collect with the marker false, copy the summary to `rel` under the
+/// sample folder, change the folder with `then`, and render that copy with no
+/// `--sample-dir`.
+fn render_in_place(rel: &str, then: impl FnOnce(&Sample)) -> (u8, String) {
+    let d = Sample::new("report-setting-in-place", "S");
+    put_acmg_secondary_findings(&d);
+    d.put(SF_MARKER, "false\n");
+    let value = d.collect();
+    d.put(rel, dumps(&value, &Dump::default()).unwrap());
+    then(&d);
+    let args: Vec<String> = vec![
+        "--summary".into(),
+        d.path(rel).display().to_string(),
+        "-o".into(),
+        d.path("S_report.txt").display().to_string(),
+    ];
+    let mut err = Vec::new();
+    let rc = og_render::render::cli(&args, &mut std::io::sink(), &mut err);
+    (rc, String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn a_filtered_summary_in_its_folder_is_refused_once_the_marker_says_true() {
+    assert_withheld_now_shown(render_in_place("summary.json", |d| {
+        d.put(SF_MARKER, "true\n");
+    }));
+}
+
+#[test]
+fn a_filtered_summary_in_a_folder_named_for_its_sample_is_refused_without_a_marker() {
+    // GENOME_DIR/<sample>/summary.json with the marker gone: on by default.
+    assert_withheld_now_shown(render_in_place("S/summary.json", |_| {}));
+}
+
+#[test]
+fn a_detached_filtered_summary_still_renders() {
+    // Not a sample folder: no preference, no run status, another name.
+    let (rc, err) = render_in_place("detached/summary.json", |_| {});
+    assert_eq!(rc, 0, "{err}");
 }
