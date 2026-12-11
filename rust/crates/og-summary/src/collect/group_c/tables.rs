@@ -1598,6 +1598,10 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
         }
     }
     let cell = |r: &pycompat::csv::DictRow, k: &str| s(r.get(k).flatten().unwrap_or(""));
+    // The criteria Exomiser applied to each class (PP4 from the terms, PP5
+    // from ClinVar among them). Optional: a table written before the column
+    // existed gives no key.
+    let evidence = header.iter().any(|h| h == "acmg_evidence");
     let mut genes: Vec<(String, Obj, Vec<Value>)> = Vec::new();
     for r in &t.rows {
         let rank = r.get("rank").flatten().unwrap_or("").to_owned();
@@ -1607,7 +1611,7 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
                 .fold(Obj::new(), |o, k| o.set(k, cell(r, k)));
             genes.push((rank, o, Vec::new()));
         }
-        let v = [
+        let mut v = [
             "variant",
             "genotype",
             "consequence",
@@ -1616,8 +1620,11 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
             "disease",
         ]
         .iter()
-        .fold(Obj::new(), |o, k| o.set(k, cell(r, k)))
-        .val();
+        .fold(Obj::new(), |o, k| o.set(k, cell(r, k)));
+        if evidence {
+            v = v.set("acmg_evidence", cell(r, "acmg_evidence"));
+        }
+        let v = v.val();
         if let Some(g) = genes.last_mut() {
             g.2.push(v);
         }
@@ -1783,6 +1790,51 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\n",
         let Value::Object(m2) = v2 else { panic!() };
         assert!(!m2.contains_key("path_breadth"));
         assert!(!m2.contains_key("conflict"));
+    }
+
+    /// The criteria Exomiser applied (`acmg_evidence`) reach each variant,
+    /// so the reports can show whether PP4 (the symptom terms) or PP5
+    /// (ClinVar) raised the class; a table written before the column
+    /// existed gives no key.
+    #[test]
+    fn exomiser_variants_keep_the_acmg_criteria_when_the_table_has_them() {
+        let d = crate::testutil::Dir::new("exomiser-evidence");
+        let root = d.path("sample");
+        let variant = |top: &str| {
+            d.put("sample/exomiser/S_exomiser_top.tsv", top);
+            let index = crate::collect::scan::FolderIndex::walk(std::path::Path::new(&root));
+            let c = Ctx {
+                sample: "S",
+                dir: &root,
+                assets: "",
+                tables: "",
+                index: &index,
+                secondary_findings: true,
+            };
+            let (_, data) = exomiser(&c).unwrap().unwrap();
+            let Some(Value::Array(genes)) = text_at(&data, "genes") else {
+                panic!("missing genes");
+            };
+            let Value::Object(g) = &genes[0] else {
+                panic!()
+            };
+            let Some(Value::Array(vs)) = g.get("variants") else {
+                panic!("missing variants");
+            };
+            let Value::Object(v) = &vs[0] else { panic!() };
+            v.clone()
+        };
+        let with = variant(
+            "rank\tgene\tmoi\texomiser_score\tphenotype_score\tvariant\tgenotype\tconsequence\thgvs\tacmg\tacmg_evidence\tdisease\n\
+             1\tA\tAD\t0.9\t0.8\tchr1:10 A>G\t0/1\tmissense_variant\tc.1A>G\tLIKELY_PATHOGENIC\tPM2,PP4\tA disease\n",
+        );
+        assert_eq!(with.get("acmg_evidence"), Some(&s("PM2,PP4")));
+        let without = variant(
+            "rank\tgene\tmoi\texomiser_score\tphenotype_score\tvariant\tgenotype\tconsequence\thgvs\tacmg\tdisease\n\
+             1\tA\tAD\t0.9\t0.8\tchr1:10 A>G\t0/1\tmissense_variant\tc.1A>G\tLIKELY_PATHOGENIC\tA disease\n",
+        );
+        assert!(!without.contains_key("acmg_evidence"), "{without:?}");
+        assert_eq!(without.get("acmg"), Some(&s("LIKELY_PATHOGENIC")));
     }
 
     #[test]

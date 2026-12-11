@@ -30,11 +30,11 @@
 ---
   Symptoms searched: Seizure (HP:0001250), HP:0000001
   1. GENE1 (AD) score 0.9 (symptom match 0.8)
-       chr1-1-A-G 0/1 missense p.X ACMG LP; D1
-       chr1-2-A-G 0/1 stop p.Y ACMG P; D1
+       chr1-1-A-G 0/1 missense p.X Exomiser ACMG-style class LP; D1
+       chr1-2-A-G 0/1 stop p.Y Exomiser ACMG-style class P; D1
   2. GENE2 (AR) score 0.5 (symptom match 0.4)
-       chr2-1-A-G 1/1 splice c.1 ACMG VUS; D2
-  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
+       chr2-1-A-G 1/1 splice c.1 Exomiser ACMG-style class VUS; D2
+  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). The ACMG-style class beside each variant is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so the class changes with the terms. The criteria it applied are in brackets. In words: exomiser/S_exomiser.txt
 
 ## Structural Variants (Manta)
 ---

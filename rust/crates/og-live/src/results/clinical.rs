@@ -4,12 +4,12 @@ use crate::widgets;
 use og_render::sections::{acmg_sf, carrier, clinvar::D, comphet, cpsr, parascopy, smn1, two_hits};
 
 /// The live table's name for Exomiser's class: it is Exomiser's own
-/// automatic class, and it counts the symptom match.
-pub(crate) const EXOMISER_ACMG_COLUMN: &str =
-    "Exomiser automated ACMG-style class (includes your symptom match)";
+/// automatic class, and it counts the symptom match (as both reports
+/// name it).
+pub(crate) const EXOMISER_ACMG_COLUMN: &str = og_render::sections::exomiser::ACMG_COLUMN;
 
 /// Where two of the class's criteria come from, under the table.
-pub(crate) const EXOMISER_ACMG_LINE: &str = "The ACMG-style class is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so it changes with the terms. The criteria it applied to each variant are in the acmg_evidence column of the step's ranking table and in its text file, both in the exomiser folder.";
+pub(crate) const EXOMISER_ACMG_LINE: &str = "The ACMG-style class is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so it changes with the terms. The criteria it applied to each variant are in brackets beside the class, and in the acmg_evidence column of the step's ranking table in the exomiser folder.";
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
     if !truthy(sf) || truthy(val(sf, "unavailable")) {
@@ -186,7 +186,15 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     } else {
                         cell(val(v, "variant"))
                     });
-                    r.extend(row(v, &["genotype", "acmg", "disease"]));
+                    r.extend(row(v, &["genotype"]));
+                    // The class with the criteria Exomiser applied, so a
+                    // class raised by PP4 or PP5 shows it.
+                    r.push(if truthy(val(v, "acmg")) {
+                        og_render::sections::exomiser::class_with_criteria(cell(val(v, "acmg")), v)
+                    } else {
+                        cell(val(v, "acmg"))
+                    });
+                    r.extend(row(v, &["disease"]));
                     hits.push(r);
                 }
             }
@@ -1006,7 +1014,10 @@ mod tests {
             r#""exomiser":{"state":"ok","data":{"terms":[{"id":"HP:0001250","label":"Seizure"}],
               "genes":[{"rank":"1","gene":"GENEA","moi":"AD","exomiser_score":"0.900",
                 "variants":[{"variant":"chr1:10 A>G","genotype":"0/1","hgvs":"c.1A>G",
-                  "acmg":"LIKELY_PATHOGENIC","disease":"A disease"}]}]}}"#,
+                  "acmg":"LIKELY_PATHOGENIC","disease":"A disease"}]},
+                {"rank":"2","gene":"GENEB","moi":"AR","exomiser_score":"0.800",
+                "variants":[{"variant":"chr2:20 C>T","genotype":"1/1","hgvs":"c.2C>T",
+                  "acmg":"LIKELY_PATHOGENIC","acmg_evidence":"PM2,PP4","disease":"B disease"}]}]}}"#,
         );
         let adapter = card("exomiser", &summary).unwrap();
         let table = adapter.table.unwrap();
@@ -1019,6 +1030,12 @@ mod tests {
         assert_eq!(
             list(&rows(val(&table, "rows"))[0])[6],
             s("LIKELY_PATHOGENIC")
+        );
+        // The criteria beside the class: this one was raised by PP4, the
+        // symptom terms.
+        assert_eq!(
+            list(&rows(val(&table, "rows"))[1])[6],
+            s("LIKELY_PATHOGENIC (PM2, PP4)")
         );
         let line = adapter.lines.join(" ");
         for want in [

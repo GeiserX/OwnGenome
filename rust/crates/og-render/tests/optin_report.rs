@@ -428,6 +428,58 @@ fn the_exomiser_section_in_both_reports() {
     );
 }
 
+/// Exomiser's class takes PP4 at Moderate strength from the symptom terms
+/// and PP5 from ClinVar: both reports name it as Exomiser's automatic class,
+/// show the criteria it applied beside it, and their note says where PP4
+/// and PP5 come from. A variant without criteria shows the class alone.
+#[test]
+fn the_exomiser_class_is_named_with_its_criteria_and_the_note_says_it_uses_the_terms() {
+    let with = r#"{"variant": "chr1:10 A>G", "genotype": "0/1", "consequence": "missense_variant",
+  "hgvs": "c.1A>G", "acmg": "LIKELY_PATHOGENIC", "acmg_evidence": "PM2,PP4", "disease": "."}"#;
+    let data = format!(
+        r#"{{"terms": [{{"id": "HP:0001250", "label": "Seizure"}}], "genes": [{}, {}]}}"#,
+        gene("1", "GENEA", &[with.to_owned()]),
+        gene(
+            "2",
+            "GENEB",
+            &[variant("chr6:1000 G>A", "0/1", "UNCERTAIN_SIGNIFICANCE")]
+        )
+    );
+    let json = summary(
+        &[(
+            "exomiser",
+            "Symptom-driven ranking (Exomiser)",
+            "48",
+            "ok",
+            &data,
+        )],
+        "",
+    );
+    let (txt, page) = both(&json);
+    let card = frame_of(&page, "exomiser");
+    for want in [
+        "Exomiser automated ACMG-style class (includes your symptom match)",
+        "LIKELY_PATHOGENIC (PM2, PP4)",
+        "not an independent classification",
+        "PP4 at Moderate strength",
+        "PP5 (up to Strong) from ClinVar",
+    ] {
+        assert!(card.contains(want), "HTML: {want} not in {card}");
+    }
+    assert!(!card.contains("ACMG (Exomiser)"), "{card}");
+    for want in [
+        "Exomiser ACMG-style class LIKELY_PATHOGENIC (PM2, PP4)",
+        "Exomiser ACMG-style class UNCERTAIN_SIGNIFICANCE",
+        "not an independent classification",
+        "PP4 at Moderate strength",
+        "PP5 (up to Strong) from ClinVar",
+    ] {
+        assert!(txt.contains(want), "text: {want} not in {txt}");
+    }
+    assert!(!txt.contains(" ACMG LIKELY"), "{txt}");
+    assert!(!txt.contains("UNCERTAIN_SIGNIFICANCE ("), "{txt}");
+}
+
 // --- telomere content and runs of homozygosity --------------------------------------
 
 #[test]
