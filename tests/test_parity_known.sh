@@ -27,8 +27,9 @@ check() {
   local f=$1 rc=0
   if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo "${f}: the last line has no newline"; rc=1; fi
   awk -F'\t' '
+    /\r/ { printf "%s:%d: a carriage return (CRLF line end)\n", FILENAME, FNR; rc = 1; next }
     /^#/ || /^$/ { next }
-    { bad = (NF != 4); for (i = 1; i <= NF; i++) if ($i == "") bad = 1
+    { bad = (NF != 4); for (i = 1; i <= NF; i++) if ($i !~ /[^ ]/) bad = 1
       if (bad) { printf "%s:%d: %d columns, want 4 non-empty (tool, case, item, reason)\n", FILENAME, FNR, NF; rc = 1 }
       if (seen[$0]++) { printf "%s:%d: the same row as line %d\n", FILENAME, FNR, first[$0]; rc = 1 } else first[$0] = FNR }
     END { exit rc }' "$f" || rc=1
@@ -51,6 +52,12 @@ printf 't\tc\ti\n' > "${T}/three.tsv"
 if check "${T}/three.tsv" > /dev/null; then bad "a row with 3 columns passed"; else ok "a row with 3 columns fails"; fi
 printf 't\tc\t\tr\n' > "${T}/empty.tsv"
 if check "${T}/empty.tsv" > /dev/null; then bad "a row with an empty column passed"; else ok "a row with an empty column fails"; fi
+printf 't\tc\t \tr\n' > "${T}/blank.tsv"
+if check "${T}/blank.tsv" > /dev/null; then bad "a row with a column of spaces passed"; else ok "a row with a column of spaces fails"; fi
+printf 't\tc\ti\tr\nt\tc\ti\tr\r\n' > "${T}/crlf.tsv"
+if out=$(check "${T}/crlf.tsv"); then bad "a CRLF row (the same row again, or an empty last column) passed"
+elif grep -q 'carriage return' <<< "$out"; then ok "a CRLF line end fails: ${out}"
+else bad "a CRLF row failed for another reason: ${out}"; fi
 printf 't\tc\ti\tr\nt\tc\ti\tr\n' > "${T}/dup.tsv"
 if out=$(check "${T}/dup.tsv"); then bad "the same row twice passed"
 elif grep -q 'same row as line 1' <<< "$out"; then ok "the same row twice fails: ${out}"
@@ -72,18 +79,19 @@ replay() {
   git -C "$g" init -q
   git -C "$g" config user.name test; git -C "$g" config user.email test@example.invalid
   git -C "$g" config commit.gpgsign false; git -C "$g" config core.hooksPath /dev/null
-  if [ "$1" = with ]; then grep -E '^tests/parity/known\.tsv' "${REPO}/.gitattributes" > "$g/.gitattributes"; else : > "$g/.gitattributes"; fi
+  if [ "$1" = with ]; then cp "${REPO}/.gitattributes" "$g/.gitattributes"; else : > "$g/.gitattributes"; fi
   printf '# h\nt\tc\ti\tbase\n' > "$g/tests/parity/known.tsv"
   git -C "$g" add -A; git -C "$g" commit -qm base
   git -C "$g" checkout -qb a; printf 'ta\tca\tia\tfrom a\n' >> "$g/tests/parity/known.tsv"; git -C "$g" commit -qam a
   git -C "$g" checkout -q -b b HEAD~1; printf 'tb\tcb\tib\tfrom b\n' >> "$g/tests/parity/known.tsv"; git -C "$g" commit -qam b
   git -C "$g" checkout -q a
   git -C "$g" cherry-pick "$(git -C "$g" rev-parse b)" > /dev/null 2>&1 || return 1
-  cat "$g/tests/parity/known.tsv"
 }
-if out=$(replay with) && grep -q 'from a' <<< "$out" && grep -q 'from b' <<< "$out" && check <(printf '%s\n' "$out") > /dev/null; then
+# The result is checked as the file on disk: a captured copy would lose a missing final newline.
+got="${T}/g-with/tests/parity/known.tsv"
+if replay with && grep -q 'from a' "$got" && grep -q 'from b' "$got" && check "$got" > /dev/null; then
   ok "two branches that append rows replay with no conflict and keep both rows"
-else bad "the replay with the attribute did not keep both rows cleanly: ${out}"; fi
+else bad "the replay with the attribute did not keep both rows cleanly: $(cat "$got" 2>/dev/null)"; fi
 if replay without > /dev/null; then bad "the replay without the attribute did not conflict: the replay test proves nothing"
 else ok "without the attribute the same replay conflicts (the control)"; fi
 
