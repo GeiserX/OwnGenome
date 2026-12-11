@@ -258,22 +258,35 @@ process CLINVAR_SCREEN {
     # Step 3b: the always-report list, as scripts/06 builds it: each site's
     # record among the split PASS records, else the gVCF record over it (a
     # reference block gives "ref" with its GQ), else no call, with why; the
-    # FILTER, GQ and DP of a reference call are read against the floors.
-    # query_format FILE: '.' for a GQ or DP its header does not define.
+    # FILTER, GQ and depth (DP, and a gVCF block's MIN_DP) of a call are read
+    # against the floors.
+    # query_format FILE: '.' for a GQ, DP or MIN_DP its header does not define.
     query_format() {
-        gq=.; dp=.
+        gq=.; dp=.; min_dp=.
         bcftools view -h "\$1" > query_header.txt
         if grep -q '^##FORMAT=<ID=GQ,' query_header.txt; then gq='[%GQ]'; fi
         if grep -q '^##FORMAT=<ID=DP,' query_header.txt; then dp='[%DP]'; fi
-        printf '%%CHROM\\\\t%%POS\\\\t%%END\\\\t%%REF\\\\t%%ALT\\\\t[%%GT]\\\\t%s\\\\t%s\\\\t%%FILTER\\\\n' "\$gq" "\$dp"
+        if grep -q '^##FORMAT=<ID=MIN_DP,' query_header.txt; then min_dp='[%MIN_DP]'; fi
+        printf '%%CHROM\\\\t%%POS\\\\t%%END\\\\t%%REF\\\\t%%ALT\\\\t[%%GT]\\\\t%s\\\\t%s\\\\t%%FILTER\\\\t%s\\\\n' "\$gq" "\$dp" "\$min_dp"
+    }
+    # header_contigs FILE: the contigs FILE's header declares, one a line; a
+    # site on another contig was not in the input
+    header_contigs() {
+        bcftools view -h "\$1" | sed -n 's/^##contig=<ID=\\([^,>]*\\).*/\\1/p'
     }
     awk -F'\\t' -v OFS='\\t' '!/^#/ && \$1 != "chrom" && NF >= 7 { print \$1, \$2 }' ${sites} | sort -k1,1 -k2,2n -u > sites_pos.tsv
+    # The gVCF query reads every record over a site's full REF span.
+    awk -F'\\t' -v OFS='\\t' '!/^#/ && \$1 != "chrom" && NF >= 7 { print \$1, \$2, \$2 + length(\$3) - 1 }' ${sites} | sort -k1,1 -k2,2n -k3,3n -u > sites_span.tsv
     bcftools query -T sites_pos.tsv -f "\$(query_format ${meta.id}_pass.vcf.gz)" -o sites_vcf.txt ${meta.id}_pass.vcf.gz
     : > sites_gvcf.txt
     if [ "${has_gvcf}" = yes ]; then
-        bcftools query -R sites_pos.tsv -f "\$(query_format sample.g.vcf.gz)" -o sites_gvcf.txt sample.g.vcf.gz
+        bcftools query -R sites_span.tsv -f "\$(query_format sample.g.vcf.gz)" -o sites_gvcf.txt sample.g.vcf.gz
     fi
-    og clinvar deep-intronic ${has_gvcf == 'yes' ? '' : '--no-gvcf '}--min-gq ${min_gq} --min-dp ${min_dp} ${sites} sites_vcf.txt sites_gvcf.txt \\
+    {
+        header_contigs ${meta.id}_pass.vcf.gz
+        if [ "${has_gvcf}" = yes ]; then header_contigs sample.g.vcf.gz; fi
+    } | sort -u > sites_contigs.txt
+    og clinvar deep-intronic ${has_gvcf == 'yes' ? '' : '--no-gvcf '}--min-gq ${min_gq} --min-dp ${min_dp} --contigs sites_contigs.txt ${sites} sites_vcf.txt sites_gvcf.txt \\
         > ${meta.id}_clinvar_deep_intronic.tsv
     echo "Known deep intronic sites, always reported:"
     awk -F'\\t' 'NR > 1 { printf "  %s %s %s:%s %s>%s: %s%s\\n", \$5, \$6, \$1, \$2, \$3, \$4, \$8, (\$9 != "" ? ", " \$9 : "") }' \\

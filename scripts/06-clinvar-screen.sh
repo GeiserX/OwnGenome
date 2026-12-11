@@ -351,33 +351,50 @@ rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_T
 # call: its record in the split PASS records above, else the gVCF record over
 # it (a reference block gives "ref" with the block's GQ), else no call, with
 # why. og clinvar deep-intronic words the genotype as the hits are, and reads
-# the FILTER, GQ and DP of a reference call against the floors above.
+# the FILTER, GQ and depth (DP, and a gVCF block's MIN_DP) of a call against
+# the floors above.
 # query_format FILE: the bcftools query format og clinvar deep-intronic reads,
-# with '.' for a GQ or DP the file's header does not define.
+# with '.' for a GQ, DP or MIN_DP the file's header does not define.
 query_format() {
-  local h gq=. dp=.
+  local h gq=. dp=. min_dp=.
   h=$(bcftools_run bcftools view -h "$(cpath "$1")")
   grep -q '^##FORMAT=<ID=GQ,' <<< "$h" && gq='[%GQ]'
   grep -q '^##FORMAT=<ID=DP,' <<< "$h" && dp='[%DP]'
-  printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\n' "$gq" "$dp"
+  grep -q '^##FORMAT=<ID=MIN_DP,' <<< "$h" && min_dp='[%MIN_DP]'
+  printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\t%s\\n' "$gq" "$dp" "$min_dp"
+}
+# header_contigs FILE: the contigs FILE's header declares, one a line. A site
+# on another contig was not in the input, which the list tells apart from a
+# site with no record on a contig the input has.
+header_contigs() {
+  bcftools_run bcftools view -h "$(cpath "$1")" | sed -n 's/^##contig=<ID=\([^,>]*\).*/\1/p'
 }
 SITES_POS="${OUTPUT_DIR}/${SAMPLE}_sites_pos.tsv"
 awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "chrom" && NF >= 7 {print $1, $2}' "$SITES" | sort -k1,1 -k2,2n -u > "$SITES_POS"
+# The gVCF query reads every record over a site's full REF span, so the
+# blocks and calls over a multi-base site are all seen.
+SITES_SPAN="${OUTPUT_DIR}/${SAMPLE}_sites_span.tsv"
+awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "chrom" && NF >= 7 {print $1, $2, $2 + length($3) - 1}' "$SITES" | sort -k1,1 -k2,2n -k3,3n -u > "$SITES_SPAN"
 bcftools_run bcftools query -T "$(cpath "$SITES_POS")" -f "$(query_format "$PASS_VCF")" \
   -o "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "$PASS_VCF")"
 : > "${DEEP_TSV}.gvcf"
 HAS_GVCF=no
 if [ -n "$GVCF" ]; then
   HAS_GVCF=yes
-  bcftools_run bcftools query -R "$(cpath "$SITES_POS")" -f "$(query_format "$GVCF")" \
+  bcftools_run bcftools query -R "$(cpath "$SITES_SPAN")" -f "$(query_format "$GVCF")" \
     -o "$(cpath "${DEEP_TSV}.gvcf")" "$(cpath "$GVCF")"
 fi
 NO_GVCF=(); [ "$HAS_GVCF" = yes ] || NO_GVCF=(--no-gvcf)
+SITES_CONTIGS="${OUTPUT_DIR}/${SAMPLE}_sites_contigs.txt"
+{
+  header_contigs "$PASS_VCF"
+  if [ "$HAS_GVCF" = yes ]; then header_contigs "$GVCF"; fi
+} | sort -u > "$SITES_CONTIGS"
 # The list can live outside GENOME_DIR (CLINVAR_ALWAYS_REPORT), so it goes in on stdin.
 run_in -i -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar deep-intronic ${NO_GVCF[@]+"${NO_GVCF[@]}"} \
-  --min-gq "$MIN_GQ" --min-dp "$MIN_DP" - "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "${DEEP_TSV}.gvcf")" < "$SITES" > "${DEEP_TSV}.part"
+  --min-gq "$MIN_GQ" --min-dp "$MIN_DP" --contigs "$(cpath "$SITES_CONTIGS")" - "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "${DEEP_TSV}.gvcf")" < "$SITES" > "${DEEP_TSV}.part"
 mv "${DEEP_TSV}.part" "$DEEP_TSV"
-rm -f "$SITES_POS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
+rm -f "$SITES_POS" "$SITES_SPAN" "$SITES_CONTIGS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
 
 # Step 4: the cDNA read check. Spliced cDNA or expression-vector DNA (a lab
 # contaminant) gives reads clipped exactly at an exon edge, with the rest of

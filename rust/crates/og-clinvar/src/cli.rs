@@ -3,7 +3,7 @@
 //! ```text
 //! og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
 //! og clinvar hits [--with-call-evidence] [HITS_VCF]
-//! og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
+//! og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] [--contigs FILE] SITES VCF_CALLS GVCF_CALLS
 //! og clinvar conflicting-subset [CLINVAR_VCF]
 //! og clinvar conflicting-hits [--min-gq N] [--min-dp N] [--skip WHY | HITS_VCF]
 //! ```
@@ -24,7 +24,7 @@ use crate::{CallFloor, conflicting, hits, sites};
 
 const USAGE: &str = "usage: og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
        og clinvar hits [--with-call-evidence] [HITS_VCF]
-       og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
+       og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] [--contigs FILE] SITES VCF_CALLS GVCF_CALLS
        og clinvar conflicting-subset [CLINVAR_VCF]
        og clinvar conflicting-hits [--min-gq N] [--min-dp N] [--skip WHY | HITS_VCF]";
 
@@ -41,6 +41,7 @@ fn help() -> String {
   --skip WHY    conflicting-hits: the subset was not checked; write '# not checked: WHY' and the header, no row
   --with-call-evidence  hits: append the clinical confirmation reason as column 14
   --no-gvcf     deep-intronic: there is no gVCF, so a site with no record is a no call
+  --contigs FILE deep-intronic: the contigs the input's headers declare, one a line; a site on another contig is not assessed (not in the input), not an uncalled site
   join-adjacent, hits, conflicting-subset and conflicting-hits read standard input when the VCF is missing; any VCF given as - is standard input.
   conflicting-subset keeps the records of a ClinVar VCF whose CLNSIG is conflicting and whose CLNSIGCONF counts a Pathogenic or Likely_pathogenic submission.
 "
@@ -229,7 +230,7 @@ fn join_adjacent(args: &[String], out: &mut impl Write) -> u8 {
 }
 
 fn deep_intronic(args: &[String], out: &mut impl Write) -> u8 {
-    let l = match Line::parse(args, &["--min-gq", "--min-dp"], &["--no-gvcf"]) {
+    let l = match Line::parse(args, &["--min-gq", "--min-dp", "--contigs"], &["--no-gvcf"]) {
         Ok(l) => l,
         Err(e) => return refuse(&e),
     };
@@ -252,12 +253,28 @@ fn deep_intronic(args: &[String], out: &mut impl Write) -> u8 {
             Err(e) => return fail("deep-intronic", &format!("{p}: {e}")),
         }
     }
+    let contigs = match l.get("--contigs") {
+        None => None,
+        Some(p) => {
+            let mut buf = Vec::new();
+            if let Err(e) = input(Some(p)).and_then(|mut i| i.read_to_end(&mut buf)) {
+                return fail("deep-intronic", &format!("{p}: {e}"));
+            }
+            let names: Vec<Vec<u8>> = buf
+                .split(|&c| c == b'\n')
+                .map(|l| l.strip_suffix(b"\r").unwrap_or(l).trim_ascii().to_vec())
+                .filter(|l| !l.is_empty())
+                .collect();
+            (!names.is_empty()).then_some(names)
+        }
+    };
     let o = sites::Options {
         min_gq: l.get("--min-gq").unwrap_or("30").to_owned(),
         min_gq_value: min_gq,
         min_dp: l.get("--min-dp").unwrap_or("10").to_owned(),
         min_dp_value: min_dp,
         gvcf: !l.flags.contains(&"--no-gvcf"),
+        contigs,
     };
     sites::deep_intronic(&texts[0], &texts[1], &texts[2], &o, out)
         .map_or_else(|e| fail("deep-intronic", &e), |()| 0)
