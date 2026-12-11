@@ -1789,7 +1789,7 @@ fn both_heads_show_the_input_identity_status() {
         ),
         (
             "not_checked",
-            "Input identity: NOT CHECKED: the genotypes were not compared, because somalier's sites file was missing",
+            "Input identity: NOT CHECKED: the genotypes were not compared, or too few sites were to tell",
         ),
         (
             "inconclusive_override",

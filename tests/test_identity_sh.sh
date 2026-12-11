@@ -7,7 +7,7 @@
 # 0.3.7 writes (a version byte, the name's length, then the name: the
 # prefix and the sample), and relate names each pair by the two sketches'
 # stored names, as somalier does. relate refuses a call
-# without --sites and writes a pairs table in somalier 0.3.7's layout
+# without --sites or with --unknown, and writes a pairs table in somalier 0.3.7's layout
 # (relatedness 0.98 over 6,412 sites for one person, 0.05 for two, and 412
 # sites when either is THIN; equal genotypes at 6,318 of the sites for one
 # person and 2,000 for two), and logs each call's flags to RELATE_LOG. As
@@ -19,17 +19,19 @@
 #   - a BAM whose read groups name two samples is refused (the
 #     deepvariant/main.nf:73 case: DeepVariant would call them as one);
 #   - a VCF whose one sample is another row's declared name is refused;
-#   - relate runs with --unknown when a whole-genome VCF is in the pair, and
-#     again without it for the sites both inputs genotyped, and only
-#     without it for BAM against gVCF; an exome VCF (IDENTITY_ASSAY=exome)
-#     is not compared, so it is refused unless overridden;
+#   - relate runs as it is for every pair, never with --unknown; the
+#     IDENTITY_ASSAY claim changes nothing, as coverage comes from the bytes;
+#   - an input whose bytes are another format than its role says (a BAM
+#     given as a CRAM) is refused before anything reads it;
 #   - without a sites file, a one-input row under another sample's label
 #     is not_checked with a shared row; a lone source has none;
 #   - two people with one vendor label are both accepted, and the same
 #     person under another row's vendor label is refused; two chips share
 #     a placeholder with no comparison;
-#   - too few sites is refused unless OG_IDENTITY_UNVERIFIED=accept, which
-#     the status then names (inconclusive_override); without a sites file
+#   - a VCF that lists only its variant calls, on too few sites both
+#     inputs called, is not_checked with a WARNING, never verified; a gVCF
+#     on too few sites is refused unless OG_IDENTITY_UNVERIFIED=accept,
+#     which the status then names (inconclusive_override); without a sites file
 #     nothing is compared: a single input and a pairing are not_checked,
 #     the pairing with a WARNING, another person's file too (nothing ran),
 #     and a roster collision is still refused;
@@ -42,7 +44,9 @@
 #   - a row is bound without the records this run's other rows published,
 #     and identity_cohort then keeps a placeholder two people's rows share
 #     and refuses one person under two rows; without a sites file it
-#     compares nothing and keeps the shared label with a WARNING;
+#     compares nothing and keeps the shared label with a WARNING; a VCF
+#     pair on too few sites is kept as not_checked, the override or not,
+#     and a gVCF pair on too few sites is refused unless the override is on;
 #   - another reference put in place between somalier and the binding is
 #     refused, as the token covers the reference;
 #   - each sites file gets its own copy without chr in a shared work folder,
@@ -52,6 +56,8 @@
 #   - IDENTITY_BIND's and IDENTITY_COHORT's script: blocks, rendered as
 #     Nextflow would, run the same and write the status, the record and the
 #     cohort's verdict, IDENTITY_BIND's on files named with '=';
+#   - ALIGNMENT_PRECHECK's script: block refuses a BAM in the CRAM column
+#     before CRAM_TO_BAM reads it, and passes an authentic CRAM;
 #   - only IDENTITY_COHORT publishes, so a refused run publishes nothing, and
 #     it overwrites what an earlier attempt published;
 #   - a gVCF row is bound on the files GVCF_PRECHECK emits;
@@ -125,12 +131,13 @@ case "$1" in
     [ -z "${SWAP_AFTER_EXTRACT:-}" ] || cp "$SWAP_AFTER_EXTRACT" "$input"
     [ -z "${SWAP_REF_AFTER_EXTRACT:-}" ] || cp "$SWAP_REF_AFTER_EXTRACT" "$ref" ;;
   relate)
-    shift; flags=""
-    if [ "$1" = --unknown ]; then flags=unknown; shift; fi
-    # relate needs the sites file, or --unknown misreads flipped sites.
+    shift
+    # og never asks for --unknown: an absent call is not hom-ref.
+    [ "$1" != --unknown ] || { echo "fake somalier: relate --unknown: $*" >&2; exit 2; }
+    # relate needs the sites file, which says which sites store REF as B.
     [ "$1" = --sites ] && [ -e "$2" ] || { echo "fake somalier: relate without --sites: $*" >&2; exit 2; }
     shift 2
-    echo "relate ${flags:-plain}" >> "${RELATE_LOG:?}"
+    echo "relate plain" >> "${RELATE_LOG:?}"
     set -- relate "$@"
     [ "$2" = -o ] || { echo "fake somalier: unexpected relate call: $*" >&2; exit 2; }
     # The name a sketch stores, and what follows it.
@@ -197,7 +204,7 @@ note_of() { awk -F'\t' '$1 == "note" { print $2 }' "${TASK}/status.tsv"; }
 words() {
   case "$1" in
     verified) echo "verified: somalier's genotypes show the sample's inputs are one person" ;;
-    not_checked) echo "NOT CHECKED: the genotypes were not compared, because somalier's sites file was missing when an input was bound; only the labels were read. To check, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts)" ;;
+    not_checked) echo "NOT CHECKED: the genotypes were not compared, or too few sites were to tell; only the labels were read. Without somalier's sites file, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts); for a VCF that lists only its variant calls, give the gVCF, BAM or CRAM for a full check" ;;
     inconclusive_override) echo "INCONCLUSIVE, accepted under the override: the genotype check could not tie the inputs to one person, and the run was told to accept them (--allow_unverified_identity, OG_IDENTITY_UNVERIFIED=accept for the scripts)" ;;
   esac
 }
@@ -233,8 +240,8 @@ else
 fi
 
 # --- the metric per pair type ---------------------------------------------------
-if [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain\nrelate unknown\nrelate plain' ]; then
-  pass "a VCF is related to the BAM's anchor with --unknown, and without it for the sites both genotyped"
+if [ "$(cat "$RELATE_LOG")" = $'relate plain\nrelate plain' ]; then
+  pass "a VCF is related to the BAM's anchor as it is, once, at the sites both called"
 else
   fail "relate flags for BAM then VCF: $(cat "$RELATE_LOG")"
 fi
@@ -250,11 +257,21 @@ fi
 vcf "${WORK}/s1.exome.vcf" HG002 P1
 printf 'chr2\t1\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n' >> "${WORK}/s1.exome.vcf"  # a file not bound yet
 IDENTITY_ASSAY=exome row S1 "S1" -- vcf "${WORK}/s1.exome.vcf" ""; note
-if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] &&
-   grep -q "an exome or chip VCF leaves out the sites it did not cover" <<<"$OUT"; then
-  pass "an exome VCF is not compared, and the pairing is refused without the override"
+if [ "$RC" -eq 0 ] && [ "$(cat "$RELATE_LOG")" = 'relate plain' ] && [ "$(status_of)" = verified ]; then
+  pass "a VCF said to be an exome is compared as its bytes say, the same as without the claim"
 else
-  fail "exome VCF: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+  fail "exome claim: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+
+# --- the role a column claims is checked against the bytes first ---------------
+: > "$RELATE_LOG"
+cp "${WORK}/s1p.bam" "${WORK}/s1-as.cram"
+row S1 "S1" -- cram "${WORK}/s1-as.cram" ""; note
+if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] && [ -z "$(find "${TASK}" -name 'og-identity-*.log')" ] &&
+   grep -q "s1-as.cram was given as a CRAM, but its bytes are a BAM; nothing was bound" <<<"$OUT"; then
+  pass "a BAM given as a CRAM is refused before anything reads it"
+else
+  fail "a BAM given as a CRAM: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
 fi
 
 # --- read groups of two samples (DeepVariant would call them as one) ----------
@@ -311,14 +328,26 @@ fi
 
 # --- too few sites, and the override --------------------------------------------
 vcf "${WORK}/t1.vcf" T T
-gvcf "${WORK}/t2.vcf" T THIN
-row T "T" -- vcf "${WORK}/t1.vcf" "" gvcf "${WORK}/t2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT"; then
-  pass "too few shared sites is refused"
+vcf "${WORK}/t2v.vcf" T THIN
+printf '##x=1\n' >> "${WORK}/t2v.vcf"
+row T "T" -- vcf "${WORK}/t1.vcf" "" vcf "${WORK}/t2v.vcf" ""; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ "$(note_of)" = "$(words not_checked)" ] &&
+   grep -q "WARNING: sample 'T': .*t2v.vcf was not checked against the sample's first input: a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share 412 of the 1,000 a check needs" <<<"$OUT" &&
+   grep -q "Give the sample's gVCF, BAM or CRAM for a full check." <<<"$OUT"; then
+  pass "a VCF on too few sites both inputs called is not_checked with the WARNING, never verified"
 else
-  fail "thin pair: rc=${RC}: ${OUT}"
+  fail "thin VCF pair: rc=${RC}/$(status_of): ${OUT}"
 fi
-OG_IDENTITY_UNVERIFIED=accept row T "T" -- gvcf "${WORK}/t2.vcf" ""; note
+bam "${WORK}/tb.bam" TB
+{ gzip -dc "${WORK}/tb.bam"; printf '##test_person=TB\n'; } | gzip -c > "${WORK}/tbp.bam"
+gvcf "${WORK}/t2.vcf" TB THIN
+row TB "TB" -- bam "${WORK}/tbp.bam" "" gvcf "${WORK}/t2.vcf" ""; note
+if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT"; then
+  pass "a gVCF on too few shared sites is refused"
+else
+  fail "thin gVCF pair: rc=${RC}: ${OUT}"
+fi
+OG_IDENTITY_UNVERIFIED=accept row TB "TB" -- gvcf "${WORK}/t2.vcf" ""; note
 if [ "$RC" -eq 0 ] && [ "$(status_of)" = inconclusive_override ] && [ "$(note_of)" = "$(words inconclusive_override)" ] &&
    grep -q 'identity override' <<<"$OUT"; then
   pass "the override accepts it, and the status names the override"
@@ -413,12 +442,12 @@ fi
 bind_alone() {
   local d="${WORK}/alone-$1"
   mkdir -p "$d"
-  vcf "${d}/in.vcf" "$3" "$4"
+  "${KIND:-vcf}" "${d}/in.vcf" "$3" "$4"
   set +e
   OUT=$(cd "$d" && IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} IDENTITY_REF="${WORK}/ref.fa" \
     bash -c '. "$1"; shift; identity_row "$@"' _ "${REPO}/scripts/lib/identity.sh" \
     "$2" "${d}/genome" "${d}/work" "${ROSTER:-${WORK}/cohort-roster.txt}" "${PRIOR:-${d}/no-prior}" "${d}/status.tsv" \
-    vcf "${d}/in.vcf" "" 2>&1)
+    "${KIND:-vcf}" "${d}/in.vcf" "" 2>&1)
   RC=$?
   set -e
 }
@@ -464,9 +493,9 @@ cohort() {
   set -e
 }
 cohort b; note
-if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" && [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain' ] &&
+if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" && [ "$(cat "$RELATE_LOG")" = 'relate plain' ] &&
    grep -q "samples 'CA' and 'CB' share the label 'kit1'; the genotypes show two people" <<<"$OUT"; then
-  pass "the cohort keeps a placeholder two people's rows share, relating their VCFs with --unknown and without it"
+  pass "the cohort keeps a placeholder two people's rows share, relating their VCFs once, as they are"
 else
   fail "cohort, two people: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
 fi
@@ -480,7 +509,7 @@ ra_rc=$RC
 PRIOR="${WORK}/alone-b/genome/.owngenome-identity" bind_alone rb CB CB PCB; note
 CA_ROW=ra cohort rb; note
 if [ "$ra_rc" -eq 0 ] && [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" &&
-   [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain' ] && ! grep -q "share the label" <<<"$OUT"; then
+   [ "$(cat "$RELATE_LOG")" = 'relate plain' ] && ! grep -q "share the label" <<<"$OUT"; then
   pass "a retry with each row's file reheadered pairs the rows on no old label"
 else
   fail "cohort after a reheadered retry: rc=${ra_rc}/${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
@@ -509,17 +538,35 @@ if [ "$RC" -eq 0 ] && [ ! -s "$RELATE_LOG" ] && grep -qx $'pairs\t1' <<<"$OUT" &
 else
   fail "cohort without sites: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
 fi
-# A pair the genotypes cannot settle: refused, or kept under the override
-# with both samples' status files marked, as their own row's override is.
+# A variants-only pair on too few sites both called: kept as not checked,
+# with both samples' status files marked, and the override changes nothing.
 bind_alone d CB kit1 THIN
-STATUS="${WORK}/cohort-status" cohort d; note
+for allow in "" accept; do
+  OG_IDENTITY_UNVERIFIED=$allow STATUS="${WORK}/cohort-status" cohort d; note
+  marked=0
+  for s in CA CB; do
+    grep -qx $'identity\tnot_checked' "${WORK}/cohort-status/${s}.identity.tsv" &&
+      grep -q $'^note\tNOT CHECKED: ' "${WORK}/cohort-status/${s}.identity.tsv" && marked=$((marked + 1))
+  done
+  if [ "$RC" -eq 0 ] && [ "$marked" -eq 2 ] && grep -qx $'status\tCB\tnot_checked' <<<"$OUT" &&
+     grep -q "WARNING: samples 'CA' and 'CB' share the label 'kit1'; a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share 412 of the 1,000 a check needs" <<<"$OUT"; then
+    pass "a thin variants-only pair is kept as not checked, and both status files say so (override '${allow}')"
+  else
+    fail "cohort, thin VCF pair (override '${allow}'): rc=${RC}, marked ${marked}: ${OUT}"
+  fi
+done
+# A pair of gVCFs on too few sites: refused, or kept under the override with
+# both samples' status files marked, as their own row's override is.
+KIND=gvcf bind_alone ga CA kit1 PCA
+KIND=gvcf bind_alone gd CB kit1 THIN
+CA_ROW=ga STATUS="${WORK}/cohort-status" cohort gd; note
 if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT" &&
    grep -qx $'identity\tsingle_source' "${WORK}/cohort-status/CA.identity.tsv"; then
   pass "the cohort refuses a shared label the genotypes cannot settle"
 else
-  fail "cohort, thin pair: rc=${RC}: ${OUT}"
+  fail "cohort, thin gVCF pair: rc=${RC}: ${OUT}"
 fi
-OG_IDENTITY_UNVERIFIED=accept STATUS="${WORK}/cohort-status" cohort d; note
+CA_ROW=ga OG_IDENTITY_UNVERIFIED=accept STATUS="${WORK}/cohort-status" cohort gd; note
 marked=0
 for s in CA CB; do
   grep -qx $'identity\tinconclusive_override' "${WORK}/cohort-status/${s}.identity.tsv" &&
@@ -673,7 +720,7 @@ vcf "${WORK}/u1.vcf" U P10
 SITES="" row U "U" -- vcf "${WORK}/u1.vcf" ""; note
 gvcf "${WORK}/u2.vcf" U P10
 row U "U" -- gvcf "${WORK}/u2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -qF "sample 'U''s first input was bound in a run without somalier's sites file, so it has no sketch. Give sample 'U''s first input again on its row" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -qF "the first input of sample 'U' was bound in a run without somalier's sites file, so it has no sketch. Give the first input of sample 'U' again on its row" <<<"$OUT" &&
    ! grep -q 'u2.vcf' "${G}/.owngenome-identity/U/binding.json"; then
   pass "with the sites file, an input paired with an anchor that has no sketch is refused"
 else
@@ -802,15 +849,15 @@ sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -
 if grep -n "[$]{" "${WORK}/cohort.sh" | grep -v '[$]{\(r\|og_tree\)}'; then
   fail "IDENTITY_COHORT's block has a Groovy value this test does not render"
 fi
-# cohort_block B ALLOW [SITES]: run the rendered block over rows a and B,
-# with their status files staged under bound/ as links, as Nextflow stages
-# them, and the block's stderr in .command.err, as Nextflow keeps it; sets
-# T3, OUT (stdout, then stderr) and RC.
+# cohort_block B ALLOW [SITES]: run the rendered block over rows a (or
+# CA_ROW) and B, with their status files staged under bound/ as links, as
+# Nextflow stages them, and the block's stderr in .command.err, as Nextflow
+# keeps it; sets T3, OUT (stdout, then stderr) and RC.
 cohort_block() {
   T3=$(mktemp -d "${WORK}/nf.XXXXXX")
   mkdir -p "${T3}/records" "${T3}/bound" "${T3}/bound-src"
-  cp -R "${WORK}/alone-a/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" "${T3}/records/"
-  cp "${WORK}/alone-a/status.tsv" "${T3}/bound-src/CA.identity.tsv"
+  cp -R "${WORK}/alone-${CA_ROW:-a}/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" "${T3}/records/"
+  cp "${WORK}/alone-${CA_ROW:-a}/status.tsv" "${T3}/bound-src/CA.identity.tsv"
   cp "${WORK}/alone-$1/status.tsv" "${T3}/bound-src/CB.identity.tsv"
   ln -s ../bound-src/CA.identity.tsv "${T3}/bound/CA.identity.tsv"
   ln -s ../bound-src/CB.identity.tsv "${T3}/bound/CB.identity.tsv"
@@ -833,7 +880,7 @@ if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' "${T3}/cohort.tsv" && grep -q 'somali
 else
   fail "IDENTITY_COHORT's block: rc=${RC}: ${OUT} $(cat "${T3}/cohort.tsv" 2>&1)"
 fi
-cohort_block d accept; note
+CA_ROW=ga cohort_block gd accept; note
 if [ "$RC" -eq 0 ] && grep -qx $'status\tCB\tinconclusive_override' "${T3}/cohort.tsv" &&
    grep -qx $'identity\tinconclusive_override' "${T3}/status/CA.identity.tsv" &&
    grep -qx $'identity\tinconclusive_override' "${T3}/status/CB.identity.tsv" &&
@@ -883,6 +930,52 @@ if grep -q 'GVCF_PRECHECK.out.vcf' <<<"$rows" && grep -q 'GVCF_PRECHECK.out.gvcf
   pass "a gVCF row is bound on the files GVCF_PRECHECK emits"
 else
   fail "ch_gvcf_rows in main.nf: ${rows}"
+fi
+
+# --- ALIGNMENT_PRECHECK's script: block: the column's role against the bytes -------
+# Rendered as Nextflow would, with a validator that accepts anything, so only
+# og's role check decides: a BAM in the CRAM column stops the task before
+# CRAM_TO_BAM can read it as a CRAM; an authentic CRAM and a BAM in its own
+# column pass.
+awk '
+  /^process ALIGNMENT_PRECHECK / { p = 1 }
+  p && /^    script:/ { s = 1; next }
+  s && /^    """/ { if (++q == 2) exit; next }
+  s && q == 1 { print }' "${REPO}/modules/local/input_validation/main.nf" > "${WORK}/precheck.groovy"
+precheck() {
+  local role=$1 file=$2 t
+  t=$(mktemp -d "${WORK}/ap.XXXXXX")
+  cp "$file" "${t}/in"
+  printf 'exit 0\n' > "${t}/validator.sh"
+  sed -e "s|\${role}|${role}|g" -e "s|\${meta.id}|M|g" -e "s|\${alignment}|in|g" -e "s|\${validator}|validator.sh|g" \
+      -e "s|\${reference}|ref.fa|g" -e "s|\${reference_fai}|ref.fa.fai|g" -e "s|\${dict}||g" \
+      -e "s|\${task.process}|ALIGNMENT_PRECHECK|g" -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
+      -e 's|\\\\|\\|g' -e 's|\\\$|$|g' "${WORK}/precheck.groovy" > "${t}/block.sh"
+  if grep -n "[$]{" "${t}/block.sh"; then
+    fail "ALIGNMENT_PRECHECK's block has a Groovy value this test does not render"
+  fi
+  set +e
+  OUT=$(cd "$t" && bash -euo pipefail block.sh 2>&1)
+  RC=$?
+  set -e
+}
+precheck cram "${WORK}/s1p.bam"; note
+if [ "$RC" -ne 0 ] && grep -q "sample 'M': in was given as a CRAM, but its bytes are a BAM; nothing was bound" <<<"$OUT"; then
+  pass "ALIGNMENT_PRECHECK refuses a BAM in the CRAM column before CRAM_TO_BAM reads it"
+else
+  fail "ALIGNMENT_PRECHECK, a BAM as a CRAM: rc=${RC}: ${OUT}"
+fi
+precheck cram "${REPO}/tests/fixtures/identity-index/s.cram"; note
+if [ "$RC" -eq 0 ]; then
+  pass "ALIGNMENT_PRECHECK passes an authentic CRAM in the CRAM column"
+else
+  fail "ALIGNMENT_PRECHECK, an authentic CRAM: rc=${RC}: ${OUT}"
+fi
+precheck bam "${WORK}/s1p.bam"; note
+if [ "$RC" -eq 0 ]; then
+  pass "ALIGNMENT_PRECHECK passes a BAM in the BAM column"
+else
+  fail "ALIGNMENT_PRECHECK, a BAM: rc=${RC}: ${OUT}"
 fi
 
 # --- what the lines may print -----------------------------------------------------

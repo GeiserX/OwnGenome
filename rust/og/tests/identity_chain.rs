@@ -153,11 +153,8 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
     assert_eq!(code, 0, "{err}");
     let token = token_of(&plan);
     args[2] = "decide";
-    // Two VCFs: an unknown pair, whose table stands for the joint one too.
     args.extend([
         "--pairs",
-        &p,
-        "--joint",
         &p,
         "--token",
         &token,
@@ -245,8 +242,9 @@ fn surfaces(g: &Path, status: &Path) -> Surfaces {
 fn a_pair_kept_under_the_override_reaches_every_surface() {
     let g = tmp("override");
     let status = g.join("status");
-    // Too few sites: refused without the override, kept with it.
-    let thin = "a\tb\t0.99\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t300\t0\t0\t-1\n";
+    // Too few heterozygous sites to tell: refused without the override,
+    // kept with it.
+    let thin = "a\tb\t0.962\t0\t6300\t0.9\t310\t300\t1\t1\t1\t1\t1\t6412\t0\t0\t-1\n";
     let (code, _, err) = cohort(&g, &status, thin, &[]);
     assert_eq!(code, 1, "{err}");
     let (code, out, err) = cohort(&g, &status, thin, &["--allow-unverified"]);

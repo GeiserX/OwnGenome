@@ -17,13 +17,16 @@ import java.nio.file.attribute.PosixFilePermissions
       first input sets the sample's anchor; every later input (the VCF of a
       BAM+VCF row, a new file in a later run) must be the same person, and
       a label another sample holds is settled by the genotypes. somalier
-      relate runs with --unknown for a whole-genome VCF; an exome
-      (--model_type WES) or chip VCF cannot be compared. Too few shared
-      sites, or a pair that cannot be compared, stops the run unless
-      --allow_unverified_identity is set (status inconclusive_override).
-      Without --somalier_sites nothing is compared and nothing is refused
-      for its genotypes: a pairing is accepted as not_checked, with a
-      WARNING that says how to turn the check on.
+      relate never runs with --unknown, so a VCF that lists only its
+      variant calls is compared at the sites both inputs called; one under
+      1,000 such sites is kept as not_checked with a WARNING. A chip VCF
+      cannot be compared. --model_type WES changes nothing here: coverage
+      comes from the bytes. Too few shared sites between a gVCF, BAM or
+      CRAM and the anchor, or a pair that cannot be compared, stops the run
+      unless --allow_unverified_identity is set (status
+      inconclusive_override). Without --somalier_sites nothing is compared
+      and nothing is refused for its genotypes: a pairing is accepted as
+      not_checked, with a WARNING that says how to turn the check on.
 
     The record (labels, header and content digests and the anchor's
     somalier sketch, no genotype) and <id>.identity.tsv, the status the

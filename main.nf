@@ -630,7 +630,7 @@ workflow {
         .map { meta, row -> [meta, file(row.fastq_1, checkIfExists: true), file(row.fastq_2, checkIfExists: true)] }
     ch_bam_input = ch_rows
         .filter { meta, row -> row.bam }
-        .map { meta, row -> [meta, file(row.bam, checkIfExists: true), file(row.bam_index, checkIfExists: true)] }
+        .map { meta, row -> [meta, 'bam', file(row.bam, checkIfExists: true), file(row.bam_index, checkIfExists: true)] }
     ch_vcf_given = ch_rows
         .filter { meta, row -> row.vcf && !row.gvcf }
         .map { meta, row -> [meta, file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)] }
@@ -666,14 +666,19 @@ workflow {
         .collect { row -> row.sample } as Set
     ch_cram = ch_rows
         .filter { meta, row -> row.cram }
-        .map { meta, row -> [meta, file(row.cram, checkIfExists: true), file(row.crai, checkIfExists: true)] }
+        .map { meta, row -> [meta, 'cram', file(row.cram, checkIfExists: true), file(row.crai, checkIfExists: true)] }
+    // ALIGNMENT_PRECHECK first checks the column's role against the original
+    // file's bytes (og identity format), before anything routes or converts
+    // it: a BAM in the CRAM column stops the run there, never reaching
+    // CRAM_TO_BAM, whose samtools would read any format. The branch follows
+    // the role it checked.
     ALIGNMENT_PRECHECK(ch_bam_input.mix(ch_cram), ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator)
-    ch_checked_alignment = ALIGNMENT_PRECHECK.out.alignment.branch { meta, alignment, index ->
-        cram: cram_ids.contains(meta.id)
+    ch_checked_alignment = ALIGNMENT_PRECHECK.out.alignment.branch { meta, role, alignment, index ->
+        cram: role == 'cram'
         bam:  true
     }
-    CRAM_TO_BAM(ch_checked_alignment.cram, ch_reference, ch_reference_fai)
-    ch_supplied_bam = ch_checked_alignment.bam.mix(CRAM_TO_BAM.out.bam)
+    CRAM_TO_BAM(ch_checked_alignment.cram.map { meta, role, cram, crai -> [meta, cram, crai] }, ch_reference, ch_reference_fai)
+    ch_supplied_bam = ch_checked_alignment.bam.map { meta, role, bam, bai -> [meta, bam, bai] }.mix(CRAM_TO_BAM.out.bam)
     ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }
     ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
 

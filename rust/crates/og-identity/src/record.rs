@@ -163,9 +163,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The sites of a somalier sites file in the order somalier keeps them:
-/// `readSites` (`common.nim`, v0.3.7) sorts them by contig name, then by
-/// position, and a stable sort keeps file order among equal loci. Each is
-/// `(CHROM, POS, REF, ALT)`, with the contig name as `strip` leaves it.
+/// `readSites` (`common.nim`, v0.3.7) sorts them by contig name exactly as
+/// written, then by position, and a stable sort keeps file order among
+/// equal loci. Each is `(CHROM, POS, REF, ALT)`. With `strip`, a leading
+/// `chr` is dropped after the sort, so the order stays somalier's: a file
+/// naming `chr1` and `2` keeps `2` first, as somalier does.
 fn sites(path: &Path, strip: bool) -> Result<Vec<(String, u64, String, String)>, IdentityError> {
     let fail = |e: std::io::Error| {
         IdentityError::Io(format!(
@@ -193,14 +195,21 @@ fn sites(path: &Path, strip: bool) -> Result<Vec<(String, u64, String, String)>,
             return Err(short());
         };
         let pos: u64 = pos.parse().map_err(|_| short())?;
-        let chrom = if strip {
-            chrom.strip_prefix("chr").unwrap_or(chrom)
-        } else {
-            chrom
-        };
-        out.push((chrom.to_owned(), pos, (*re).to_owned(), (*alt).to_owned()));
+        out.push((
+            (*chrom).to_owned(),
+            pos,
+            (*re).to_owned(),
+            (*alt).to_owned(),
+        ));
     }
     out.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    if strip {
+        for s in &mut out {
+            if let Some(rest) = s.0.strip_prefix("chr") {
+                s.0 = rest.to_owned();
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -214,14 +223,16 @@ fn digest_sites(tag: &str, sites: &[(String, u64, String, String)]) -> String {
 }
 
 /// The layout of a somalier sites panel: the sha256 of its sites in the
-/// order somalier keeps them ([`sites`]), each as `CHROM POS REF ALT` with
-/// a leading `chr` dropped. A sketch holds one count per site in this
-/// order, so two sketches compare only when their layouts match.
-/// Recompressing the file, its header lines, the order of its lines, or
-/// naming the contigs `1` rather than `chr1` do not change it. It decides
-/// whether sketches compare; what extraction reads is [`query_digest`].
+/// order somalier keeps them ([`sites`], sorted on the names as written),
+/// each as `CHROM POS REF ALT` with a leading `chr` then dropped. A sketch
+/// holds one count per site in this order, so two sketches compare only
+/// when their layouts match. Recompressing the file, its header lines, the
+/// order of its lines, or naming every contig `1` rather than `chr1` do not
+/// change it. Renaming some contigs only can move a site in somalier's
+/// order, and then the layout changes too. It decides whether sketches
+/// compare; what extraction reads is [`query_digest`].
 pub fn panel_digest(path: &Path) -> Result<String, IdentityError> {
-    Ok(digest_sites("og-identity-panel-v2", &sites(path, true)?))
+    Ok(digest_sites("og-identity-panel-v3", &sites(path, true)?))
 }
 
 /// What `somalier extract` queries with a sites file: the sha256 of its
@@ -696,6 +707,46 @@ mod tests {
             query_digest(&p2).unwrap(),
             "chr1 and 1 query other records"
         );
+        let _ = fs::remove_dir_all(&g);
+    }
+
+    /// somalier sorts the sites on the contig names as written, so renaming
+    /// some contigs can move a site: a sketch then holds its counts in
+    /// another order, and the layout must change with it. A uniform rename
+    /// keeps the order, and the layout.
+    #[test]
+    fn a_partial_prefix_rename_that_moves_a_site_is_another_layout() {
+        let g = tmp("prefix");
+        let site = |c: &str, p: u32| format!("{c}\t{p}\t.\tA\tG\t.\t.\t.\n");
+        let write = |name: &str, a: &str, b: &str| {
+            let p = g.join(name);
+            fs::write(&p, format!("{}{}", site(a, 5), site(b, 7))).unwrap();
+            p
+        };
+        let chr = write("chr.vcf", "chr1", "chr2");
+        let uniform = write("uniform.vcf", "1", "2");
+        // `2` sorts before `chr1`: the site on 2 now comes first.
+        let moved = write("moved.vcf", "chr1", "2");
+        // `1` sorts before `chr2`: the order, and the layout, stay.
+        let kept = write("kept.vcf", "1", "chr2");
+        let d = panel_digest(&chr).unwrap();
+        assert_eq!(d, panel_digest(&uniform).unwrap(), "a uniform rename");
+        assert_ne!(
+            d,
+            panel_digest(&moved).unwrap(),
+            "a rename that moves a site"
+        );
+        assert_eq!(d, panel_digest(&kept).unwrap(), "a rename that moves none");
+        assert_eq!(
+            sites(&moved, true).unwrap()[0].0,
+            "2",
+            "somalier's order, on the names as written"
+        );
+        // The query keeps every name: each rename reads other records.
+        let q = query_digest(&chr).unwrap();
+        for other in [&uniform, &moved, &kept] {
+            assert_ne!(q, query_digest(other).unwrap());
+        }
         let _ = fs::remove_dir_all(&g);
     }
 

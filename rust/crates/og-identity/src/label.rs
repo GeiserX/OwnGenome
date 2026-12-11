@@ -52,6 +52,31 @@ impl Role {
     pub fn is_alignment(self) -> bool {
         matches!(self, Role::Bam | Role::Cram)
     }
+
+    /// The role a file of `format` is given as.
+    pub fn of_format(format: crate::header::Format) -> Role {
+        use crate::header::Format;
+        match format {
+            Format::Bam => Role::Bam,
+            Format::Cram => Role::Cram,
+            Format::Vcf => Role::Vcf,
+            Format::Gvcf => Role::Gvcf,
+        }
+    }
+}
+
+/// The sample each `@RG` line of `header` names (`None`: no `SM`, or an
+/// empty one), in header order: the one reading of read groups, for the
+/// label rules here and the CRAM sidecar check ([`crate::header::of`]).
+pub fn read_group_samples(header: &str) -> impl Iterator<Item = Option<&str>> {
+    header
+        .lines()
+        .filter_map(|l| l.strip_prefix("@RG\t"))
+        .map(|rest| {
+            rest.split('\t')
+                .find_map(|f| f.strip_prefix("SM:"))
+                .filter(|sm| !sm.is_empty())
+        })
 }
 
 /// The sample an alignment header names: `None` when no read group names
@@ -63,15 +88,8 @@ pub fn alignment_label(
 ) -> Result<Option<String>, IdentityError> {
     let mut named = BTreeSet::new();
     let mut unnamed = 0usize;
-    for line in header.lines() {
-        let Some(rest) = line.strip_prefix("@RG\t") else {
-            continue;
-        };
-        match rest
-            .split('\t')
-            .find_map(|f| f.strip_prefix("SM:"))
-            .filter(|sm| !sm.is_empty())
-        {
+    for sm in read_group_samples(header) {
+        match sm {
             Some(sm) => {
                 named.insert(sm.to_owned());
             }

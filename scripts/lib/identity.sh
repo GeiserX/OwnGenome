@@ -5,16 +5,18 @@
 # and IDENTITY_COHORT source it; it parses under bash 3.2.
 #
 #   identity_check SAMPLE ROLE INPUT GENOME_DIR WORK [ROSTER] [HEADER]
-#     og identity plan reads INPUT's label (ROLE bam, cram, vcf or gvcf) and
-#     refuses a label that is another row's declared name (ROSTER). When the
+#     og identity format first reads INPUT's format from its bytes and
+#     refuses it when ROLE (bam, cram, vcf or gvcf) claims another; nothing
+#     reads INPUT before that, and the sites query below uses the format
+#     the bytes show. og identity plan reads INPUT's label and refuses a
+#     label that is another row's declared name (ROSTER). When the
 #     genotype rule applies and IDENTITY_SITES names somalier's sites file,
 #     somalier extract makes a sketch of INPUT in WORK (a folder that exists,
 #     outside every sample folder) and somalier relate compares it with each
-#     anchor og names, by the method og names for the pair: plain, unknown
-#     (relate --unknown, for a whole-genome VCF that leaves out hom-ref
-#     sites) or none (an exome or chip VCF: nothing to run); an unknown pair
-#     is related a second time without --unknown, for the sites both inputs
-#     genotyped, as two people need a mismatch there. The sketch is made
+#     anchor og names, by the method og names for the pair: plain (relate
+#     as it is, never --unknown, so a VCF that lists only its variant calls
+#     is compared at the sites both inputs called) or none (a chip VCF:
+#     nothing to run). The sketch is made
 #     under plan's token: --sample-prefix og-<first 32 hex of it>- puts the
 #     token into the name the sketch stores, and relate writes that name
 #     into each pairs table. og identity bind gets the token plan printed,
@@ -39,8 +41,9 @@
 #     the sample's current inputs. Prints bind's label, verdict, kind, status and note lines; a
 #     refusal is og's ERROR line and return 1. IDENTITY_REF
 #     is the reference FASTA, IDENTITY_RUN the run's name, IDENTITY_ASSAY
-#     wgs (the default) or exome, and OG_IDENTITY_UNVERIFIED=accept the
-#     operator's override.
+#     wgs (the default) or exome (a claim og checks for its spelling only:
+#     coverage comes from the bytes, so it changes nothing), and
+#     OG_IDENTITY_UNVERIFIED=accept the operator's override.
 #   identity_row SAMPLE GENOME_DIR WORK ROSTER PRIOR STATUS ROLE FILE INDEX...
 #     Binds a samplesheet row's inputs, each as three words (INDEX may be
 #     empty, and no word is parsed, so any file name passes), starting from
@@ -67,8 +70,7 @@
 #     --sites IDENTITY_SITES, or --no-sites: a pair whose anchors were
 #     sketched on another panel is not related), somalier relate
 #     compares their anchors' sketches (one call per pair, with --sites,
-#     --unknown when og says so, and then again without it for the sites
-#     both genotyped), and og identity cohort decide, given the plan's
+#     never --unknown), and og identity cohort decide, given the plan's
 #     token, keeps a label two people share and refuses one person under
 #     two rows, with a shared label or not; it refuses too if a record or the sites file changed since
 #     the plan. Without IDENTITY_SITES nothing is compared: decide gets
@@ -92,6 +94,7 @@ identity_og() { og "$@"; }
 identity_somalier() { "$@"; }
 
 # identity_sites_for ROLE INPUT WORK: the sites file somalier extract reads
+# (ROLE: the role INPUT's bytes show, from og identity format)
 # for INPUT: IDENTITY_SITES, or a copy in WORK with chr dropped from its
 # contigs when INPUT is a VCF or gVCF whose first record names 1 ... 22, X
 # or Y and the sites name chr1 ... chr22. The copy's name carries the
@@ -119,18 +122,22 @@ identity_sites_for() {
 
 identity_check() {
   local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
-  local plan prefix name key with path method n=0 log dir sketch f count=0 sites
-  local -a common extra unknown
+  local plan prefix name key with path method n=0 log dir sketch f count=0 sites seen
+  local -a common extra
   common=(--genome-dir "$genome" --sample "$sample" --role "$role" --input "$input" --run "${IDENTITY_RUN:-}"
     --assay "${IDENTITY_ASSAY:-wgs}")
   extra=()
+  # The role the bytes show, checked before anything reads the input as
+  # the role it claims.
+  seen=$(identity_og identity format --role "$role" --sample "$sample" --input "$input") || return 1
+  seen=$(printf '%s\n' "$seen" | awk -F'\t' '$1 == "format" { print $2 }')
   [ -z "${IDENTITY_REF:-}" ] || common+=(--reference "$IDENTITY_REF")
   [ -z "$roster" ] || common+=(--roster "$roster")
   [ -z "$header" ] || common+=(--header "$header")
   if [ -n "${IDENTITY_SITES:-}" ]; then
     # The sites file extraction will read, made before plan, so plan and
     # bind check it against the run's panel.
-    sites=$(identity_sites_for "$role" "$input" "$work") || return 1
+    sites=$(identity_sites_for "$seen" "$input" "$work") || return 1
     common+=(--sites "$IDENTITY_SITES" --extract-sites "$sites")
   else
     common+=(--no-sites)
@@ -170,27 +177,14 @@ identity_check() {
     while IFS=$'\t' read -r key with path method; do
       [ "$key" = compare ] && [ "$path" != - ] && [ "$method" != none ] || continue
       n=$((n + 1))
-      unknown=()
-      [ "$method" != unknown ] || unknown=(--unknown)
       # --sites on every call: only the sites file says which sites store
-      # REF as the B allele, and --unknown imputes those wrongly without it.
-      # One call per pair, as --unknown applies to the whole call.
-      if ! identity_somalier somalier relate ${unknown[@]+"${unknown[@]}"} --sites "$IDENTITY_SITES" -o "${work}/pairs-${n}." \
+      # REF as the B allele. Never --unknown: an absent call is not hom-ref.
+      if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/pairs-${n}." \
           "$sketch" "$path" >> "$log" 2>&1; then
         echo "ERROR: sample '${sample}': somalier relate failed; the ${role} input could not be compared with sample '${with}'" >&2
         return 1
       fi
       extra+=(--pairs "${with}=${work}/pairs-${n}.pairs.tsv")
-      # --unknown counts imputed sites: the same pair without it gives the
-      # sites both inputs genotyped, where two people must differ.
-      if [ "$method" = unknown ]; then
-        if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/joint-${n}." \
-            "$sketch" "$path" >> "$log" 2>&1; then
-          echo "ERROR: sample '${sample}': somalier relate failed; the ${role} input could not be compared with sample '${with}'" >&2
-          return 1
-        fi
-        extra+=(--joint "${with}=${work}/joint-${n}.pairs.tsv")
-      fi
     done <<<"$plan"
   fi
   identity_og identity bind "${common[@]}" ${extra[@]+"${extra[@]}"}
@@ -256,7 +250,7 @@ identity_row() {
 
 identity_cohort() {
   local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 log plan
-  local -a pairs unknown policy
+  local -a pairs policy
   pairs=()
   log="${work}/cohort.log"
   mkdir -p "$work"
@@ -269,25 +263,14 @@ identity_cohort() {
     [ "$key" = pair ] && [ "$ska" != - ] && [ "$skb" != - ] && [ "$method" != none ] &&
       [ -n "${IDENTITY_SITES:-}" ] || continue
     n=$((n + 1))
-    unknown=()
-    [ "$method" != unknown ] || unknown=(--unknown)
-    # One call per pair, with --sites: as in identity_check.
-    if ! identity_somalier somalier relate ${unknown[@]+"${unknown[@]}"} --sites "$IDENTITY_SITES" -o "${work}/cohort-${n}." \
+    # One call per pair, with --sites and never --unknown: as in
+    # identity_check.
+    if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/cohort-${n}." \
         "$ska" "$skb" >> "$log" 2>&1; then
       echo "ERROR: samples '${a}' and '${b}': somalier relate failed; their inputs could not be compared" >&2
       return 1
     fi
     pairs+=(--pairs "${a}:${b}=${work}/cohort-${n}.pairs.tsv")
-    # --unknown counts imputed sites: two people must differ at the sites
-    # both anchors genotyped, so the pair is related again without it.
-    if [ "$method" = unknown ]; then
-      if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/cohort-joint-${n}." \
-          "$ska" "$skb" >> "$log" 2>&1; then
-        echo "ERROR: samples '${a}' and '${b}': somalier relate failed; their inputs could not be compared" >&2
-        return 1
-      fi
-      pairs+=(--joint "${a}:${b}=${work}/cohort-joint-${n}.pairs.tsv")
-    fi
   done <<<"$plan"
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then pairs+=(--allow-unverified); fi
   [ -z "$status" ] || pairs+=(--status-dir "$status")

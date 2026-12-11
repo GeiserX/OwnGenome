@@ -54,19 +54,23 @@ process ALIGNMENT_PRECHECK {
     label 'process_single'
 
     input:
-    tuple val(meta), path(alignment), path(index)
+    tuple val(meta), val(role), path(alignment), path(index)
     path reference
     path reference_fai
     path reference_dict
     path validator
 
     output:
-    tuple val(meta), path(alignment, includeInputs: true), path(index, includeInputs: true), emit: alignment
+    tuple val(meta), val(role), path(alignment, includeInputs: true), path(index, includeInputs: true), emit: alignment
     path "versions.yml", emit: versions
 
     script:
     def dict = reference_dict ?: ''
     """
+    # The role the samplesheet column claims, against the file's bytes,
+    # before anything reads the file as that role (og is on every task's
+    # PATH from bin/).
+    og identity format --role "${role}" --sample "${meta.id}" --input "${alignment}" > /dev/null
     bash "${validator}" alignment "${alignment}" "${reference}" "${reference_fai}" "${dict}"
 
     cat <<-END_VERSIONS > versions.yml

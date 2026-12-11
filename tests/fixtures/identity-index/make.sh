@@ -49,4 +49,3 @@ samtools index -c s.bam s.bam.csi
 samtools view -C -T ref.fa -o s.cram s.bam
 samtools index s.cram s.cram.crai
 rm -f seq.txt a.sam v.vcf
-
