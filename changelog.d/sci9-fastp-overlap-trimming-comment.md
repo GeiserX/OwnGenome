@@ -1,0 +1,1 @@
+- The step 1b comments and doc no longer credit `--detect_adapter_for_pe` with fastp's overlap-based adapter trimming of read pairs. That trimming is on by default; the flag adds auto-detection of the adapter sequence, which fastp leaves off for paired-end data. The flags the step runs are unchanged.
