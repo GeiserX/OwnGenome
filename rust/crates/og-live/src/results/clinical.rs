@@ -548,12 +548,14 @@ enum XLinked {
     /// nothing about whether that condition carries a cancer risk (CPSR lists
     /// FMR1 as XD with no cancer phenotype).
     Dominant,
-    /// XL alone, or a mode that mixes an X-linked label with another one
-    /// (such as `XD/XLR` or `AD/XL`): neither says whether one copy causes the
-    /// condition. Some XL cancer genes do (AMER1: heterozygous females have
-    /// osteopathia striata with cranial sclerosis, which carries a Wilms
-    /// tumour risk).
+    /// XL alone: it does not say whether one copy causes the condition.
+    /// Some XL cancer genes do (AMER1: heterozygous females have osteopathia
+    /// striata with cranial sclerosis, which carries a Wilms tumour risk).
     Unspecified,
+    /// A mode that mixes an X-linked label with another one (such as
+    /// `XD/XLR` or `AD/XL`): the inheritance is not resolved, so no genotype
+    /// settles the level.
+    Mixed,
 }
 
 /// The copy number CPSR's `GENOTYPE` gives for a call.
@@ -561,8 +563,9 @@ enum XLinked {
 enum Zygosity {
     /// One copy beside a normal one.
     Heterozygous,
-    /// No normal copy: homozygous, or hemizygous on a single X (CPSR writes
-    /// a male X call as `homozygous`).
+    /// No normal copy: homozygous, or hemizygous on a single X. CPSR 2.x
+    /// writes `hom_alt` for both (`pcgr_summarise.py`, from cyvcf2's
+    /// genotype type), and `het` or `undefined` otherwise.
     NoNormalCopy,
     /// Missing, `undefined` or any other value: the copy number is unknown.
     Unknown,
@@ -571,7 +574,7 @@ enum Zygosity {
 fn zygosity(genotype: &str) -> Zygosity {
     match genotype.trim().to_ascii_lowercase().as_str() {
         "heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0" => Zygosity::Heterozygous,
-        "homozygous" | "hom" | "hemizygous" | "hemi" | "1/1" | "1|1" | "1" => {
+        "hom_alt" | "homozygous" | "hom" | "hemizygous" | "hemi" | "1/1" | "1|1" | "1" => {
             Zygosity::NoNormalCopy
         }
         _ => Zygosity::Unknown,
@@ -580,7 +583,7 @@ fn zygosity(genotype: &str) -> Zygosity {
 
 /// Reads CPSR's `CPG_MOI` by exact token. Only a whole `XLR`/`XR`,
 /// `XD`/`XLD` or `XL` is read as that mode; any other value with an X-linked
-/// part is `Unspecified`, so a mixed value is never read as one of its parts.
+/// part is `Mixed`, so a mixed value is never read as one of its parts.
 /// `None`: no X-linked part.
 fn x_linked_mode(inheritance: &str) -> Option<XLinked> {
     let moi = inheritance.trim().to_ascii_uppercase();
@@ -591,7 +594,7 @@ fn x_linked_mode(inheritance: &str) -> Option<XLinked> {
         _ => moi
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|part| part.starts_with('X'))
-            .then_some(XLinked::Unspecified),
+            .then_some(XLinked::Mixed),
     }
 }
 
@@ -652,9 +655,12 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         (Level::Review, format!("CPSR call for review ({gene_name})"))
     } else if let Some(mode) = x_mode.filter(|mode| {
         // XD gives no cancer evidence whatever the genotype (CPSR lists FMR1
-        // as XD with no cancer phenotype), and an unknown genotype cannot
-        // tell a carrier from an affected person.
-        heterozygous || zygosity == Zygosity::Unknown || matches!(mode, XLinked::Dominant)
+        // as XD with no cancer phenotype), a mixed mode leaves the
+        // inheritance unresolved, and an unknown genotype cannot tell a
+        // carrier from an affected person.
+        heterozygous
+            || zygosity == Zygosity::Unknown
+            || matches!(mode, XLinked::Dominant | XLinked::Mixed)
     }) {
         description.push_str(&match (mode, zygosity) {
             (XLinked::Dominant, zygosity) => format!(
@@ -680,12 +686,21 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
                  often unaffected or mildly affected, and a son can inherit it. The personal risk \
                  needs review."
                 .to_owned(),
-            (XLinked::Unspecified, _) => " CPSR found one heterozygous variant of this class in \
+            (XLinked::Mixed, Zygosity::NoNormalCopy) => format!(
+                " CPSR found a variant of this class with no normal copy of the gene \
+                 (homozygous, or hemizygous on a single X) in a gene whose mode of inheritance \
+                 it gives as {inheritance}, which mixes X-linked modes. It does not say whether \
+                 the gene's condition raises the risk of cancer. The personal risk needs review \
+                 with the condition and family history."
+            ),
+            (XLinked::Unspecified | XLinked::Mixed, _) => {
+                " CPSR found one heterozygous variant of this class in \
                  an X-linked gene and does not say whether one copy causes the condition. In some \
                  X-linked genes a person with one copy can be affected; in others a carrier is \
                  often unaffected. A son can inherit it. The personal risk needs review with the \
                  condition and family history."
-                .to_owned(),
+                    .to_owned()
+            }
         });
         (
             Level::Review,

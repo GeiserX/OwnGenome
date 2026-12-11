@@ -1485,7 +1485,7 @@ fn cpsr_x_linked_heterozygote_is_review_not_cancer_predisposition() {
         assert_eq!(lvl, "review", "{gene}: {title}");
         assert_eq!(title, format!("CPSR X-linked finding ({gene})"));
     }
-    // A hemizygous (written homozygous) call in an XL gene keeps its level.
+    // A hemizygous or homozygous call in an XL gene keeps its level.
     assert_eq!(level("GPC3").0, "act");
     // XL alone does not say a heterozygote is mild: AMER1 heterozygous
     // females have osteopathia striata with cranial sclerosis, in which
@@ -1583,8 +1583,10 @@ fn cpsr_mixed_x_linked_mode_is_read_whole_not_by_prefix() {
 
 #[test]
 fn cpsr_x_linked_dominant_or_unknown_genotype_is_never_cancer_predisposition() {
-    // CPSR writes a male X call as "homozygous" and an uncalled genotype as
-    // "undefined"; og-summary drops an empty or NA genotype.
+    // CPSR 2.x writes "hom_alt" for a homozygous or hemizygous call and
+    // "undefined" for an uncalled one (tests/cpsr_x_genotypes.rs reads them
+    // from a CPSR table); older names such as "homozygous" read the same, and
+    // og-summary drops an empty or NA genotype.
     let doc = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
           {"gene": "FMR1", "variant": "X:147912010 G>A", "final": "Pathogenic",
