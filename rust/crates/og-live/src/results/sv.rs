@@ -1288,6 +1288,30 @@ mod tests {
         assert_eq!(supported_expansions(&loci[0]), 2);
     }
 
+    /// The CBL repeat is the FRA11B fragile site: the summary grades a
+    /// full-mutation count "review" with its note, never an action.
+    #[test]
+    fn live_cbl_fragile_site_is_reviewed_not_acted_on() {
+        let cbl = |extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "CBL", "repeat_count": "20/120", "status": "full_mutation",
+                    "normal_max": "79", "pathologic_min": "101", "ci": "20-20/120-120",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let graded = cbl(
+            r#", "clinical_status": "review", "clinical_note": "The CBL CGG repeat is the FRA11B fragile site. An expansion does not cause Jacobsen syndrome in the person who carries it.", "clinical_citation": "https://pubmed.ncbi.nlm.nih.gov/7603564/""#,
+        );
+        let found = findings_of(&graded);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert!(found[0].text.contains("FRA11B"));
+        assert!(!found[0].text.contains("See a clinical geneticist"));
+        assert!(!found[0].title.contains("full-mutation"));
+    }
+
     #[test]
     fn normal_repeat_clinical_status_does_not_raise_attention() {
         let count = 30;
