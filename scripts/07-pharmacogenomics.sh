@@ -123,7 +123,7 @@ if [ -s "$MITO" ]; then
   if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
     BAM_C="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
   else
-    echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be an increased-risk named allele, not a normal-risk one or Reference."
+    echo "No BAM (the sample's aligned/*_sorted.bam with .bai): MT-RNR1 can be an increased-risk named allele, not a normal-risk one or Reference."
   fi
   # shellcheck disable=SC2016  # $1 and $@ belong to the inner bash
   run_in \

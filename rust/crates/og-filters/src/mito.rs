@@ -98,7 +98,7 @@ fn sampled(n: i128, f: f64, k: u32) -> f64 {
 }
 
 /// The lowest depth at which a change at AF `min_af` gives `alt_reads`
-/// alternate reads 95% of the time; [`MAX_FLOOR`] when none up to it does
+/// alternate reads 95% of the time; `MAX_FLOOR` when none up to it does
 /// (an AF of 0 or less, or a floor of 1 that every read already meets
 /// reads 1).
 pub fn depth_floor(min_af: f64, alt_reads: u32) -> i128 {
