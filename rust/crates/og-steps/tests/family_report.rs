@@ -953,6 +953,73 @@ fn daughter_x_from_both_parents() {
     );
 }
 
+/// A de novo candidate at a site the VCF marks failed (FILTER LowQual) is
+/// never `pass`, whatever its genotypes; PASS, `.` (no filter applied, as
+/// GLnexus writes) and GLnexus's MONOALLELIC keep the genotype checks.
+#[test]
+fn de_novo_at_a_failed_site_is_low() {
+    let d = Tmp::new("filter");
+    prepare(&d, TRIO, KDM, &[]);
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let rel = d.j("out/relationships.tsv");
+    run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &rel,
+    ]);
+    let par = par();
+    for (filter, want, held) in [
+        (".", "pass", false),
+        ("PASS", "pass", false),
+        ("MONOALLELIC", "pass", false),
+        ("LowQual", "low", true),
+        ("RefCall;LowQual", "low", true),
+    ] {
+        // the planted de novo of report_alleles_de_novo_compound_het_phase:
+        // both parents 0/0 with no ALT read, the child 0/1 at 14,16, all GQ 50
+        let vcf = d.j(&format!("{}.vcf.gz", filter.replace(';', "_")));
+        gz(
+            &vcf,
+            &format!(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tdad\tkid\tmum\n\
+                 chr1\t300\t.\tG\tA\t50\t{filter}\t.\tGT:DP:AD:GQ\t0/0:30:30,0:50\t0/1:30:14,16:50\t0/0:30:30,0:50\n"
+            ),
+        );
+        let out = d.j(&format!("out-{}", filter.replace(';', "_")));
+        let (rc, log) = run(&[
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            &out,
+        ]);
+        assert!(rc == 0, "FILTER {filter}: report runs (exit {rc}): {log}");
+        let dn = tsv(&format!("{out}/de_novo.tsv"));
+        assert_eq!(
+            dn.iter().map(|r| get(r, "quality")).collect::<Vec<_>>(),
+            [want],
+            "FILTER {filter}: the candidate is {want}: {dn:?}"
+        );
+        let md = read(&format!("{out}/family_report.md"));
+        assert_eq!(
+            md.contains("1 of the candidates sit at a site the VCF marks failed"),
+            held,
+            "FILTER {filter}: the report says whether a candidate sits at a failed site: {md}"
+        );
+    }
+}
+
 fn two() -> String {
     format!("{REPO}/tests/fixtures/families/two_families.tsv")
 }
