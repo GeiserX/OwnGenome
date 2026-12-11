@@ -8,13 +8,19 @@
 //! [`SAME_PERSON`] over at least [`MIN_IDENTITY_SITES`] sites, the cutoffs
 //! the sample QC section uses, and at least [`MIN_IDENTITY_HETS`] hets on
 //! each side (`hets_a`, `hets_b`), which `--unknown` cannot make up. Fewer
-//! cannot tell. Two people also need the sides to share at most
-//! [`MAX_SHARED_HETS_DIFFERENT`] of the sparser side's hets (`shared_hets`):
-//! more is one person's files that cover different sites, which
-//! `--unknown` scores low.
+//! cannot tell.
+//!
+//! Each verdict also needs the sites both inputs genotyped to back it
+//! ([`Joint`]): `relate` without `--unknown`, whose `n` counts only those
+//! sites and `ibs2` the ones with equal genotypes. `--unknown` reads a site
+//! one side did not call as hom-ref, so one person's files that miss
+//! different sites score low with no opposite call: two people need at
+//! least [`MIN_JOINT_DISCORDANCE`] of at least [`MIN_IDENTITY_SITES`] joint
+//! sites to differ, and one person fewer. Anything else cannot tell. A
+//! dense pair's one table is its own joint table.
 
 use crate::{
-    IdentityError, MAX_SHARED_HETS_DIFFERENT, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, SAME_PERSON,
+    IdentityError, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, MIN_JOINT_DISCORDANCE, SAME_PERSON,
     Unsure,
 };
 
@@ -110,32 +116,48 @@ pub enum Verdict {
     },
 }
 
+/// What the sites both inputs genotyped say: `n` and `n - ibs2` of a
+/// `relate` call without `--unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Joint {
+    pub sites: i128,
+    /// Sites whose two genotypes differ.
+    pub differ: i128,
+}
+
+impl Joint {
+    /// At least [`MIN_JOINT_DISCORDANCE`] of the sites differ.
+    fn mismatch(self) -> bool {
+        self.differ as f64 >= MIN_JOINT_DISCORDANCE * self.sites as f64
+    }
+
+    fn unsure(self) -> Unsure {
+        Unsure::Joint {
+            sites: i64::try_from(self.sites).unwrap_or(i64::MAX),
+            differ: i64::try_from(self.differ).unwrap_or(i64::MAX),
+        }
+    }
+}
+
 impl Verdict {
-    /// `hets`: the fewer of the two sides' het counts; `shared`: the hets
-    /// both sides hold.
-    pub fn from_values(relatedness: f64, sites: i128, hets: i128, shared: i128) -> Verdict {
+    /// `relatedness` and `sites` from the pair's table, `hets` the fewer of
+    /// its two sides' het counts, `joint` the sites both inputs genotyped.
+    pub fn from_values(relatedness: f64, sites: i128, hets: i128, joint: Joint) -> Verdict {
+        let unsure = |why| Verdict::Inconclusive { sites, why };
         if sites < MIN_IDENTITY_SITES || !relatedness.is_finite() {
-            Verdict::Inconclusive {
-                sites,
-                why: Unsure::Sites(sites),
-            }
+            unsure(Unsure::Sites(sites))
         } else if hets < MIN_IDENTITY_HETS {
-            Verdict::Inconclusive {
-                sites,
-                why: Unsure::Hets(hets),
-            }
-        } else if relatedness >= SAME_PERSON {
+            unsure(Unsure::Hets(hets))
+        } else if joint.sites < MIN_IDENTITY_SITES {
+            unsure(joint.unsure())
+        } else if relatedness >= SAME_PERSON && !joint.mismatch() {
             Verdict::Same { relatedness, sites }
-        } else if shared as f64 > MAX_SHARED_HETS_DIFFERENT * hets as f64 {
-            Verdict::Inconclusive {
-                sites,
-                why: Unsure::Coverage {
-                    shared: i64::try_from(shared).unwrap_or(i64::MAX),
-                    hets: i64::try_from(hets).unwrap_or(i64::MAX),
-                },
-            }
-        } else {
+        } else if relatedness < SAME_PERSON && joint.mismatch() {
             Verdict::Different { relatedness, sites }
+        } else {
+            // A low score with no mismatch at the sites both called (one
+            // person's files with dropout), or a high one with a mismatch.
+            unsure(joint.unsure())
         }
     }
 
@@ -164,8 +186,15 @@ impl Verdict {
     }
 }
 
-/// The verdict of the one pair in a `somalier relate` pairs table.
-pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
+/// The figures of the one pair in a `somalier relate` pairs table.
+struct Row {
+    relatedness: f64,
+    n: i128,
+    ibs2: i128,
+    hets: i128,
+}
+
+fn read_row(text: &str) -> Result<Row, IdentityError> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header = lines
         .next()
@@ -176,8 +205,8 @@ pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
             IdentityError::Io(format!("the somalier pairs table has no '{name}' column"))
         })
     };
-    let (rel_at, n_at) = (at("relatedness")?, at("n")?);
-    let (ha_at, hb_at, sh_at) = (at("hets_a")?, at("hets_b")?, at("shared_hets")?);
+    let (rel_at, n_at, ibs2_at) = (at("relatedness")?, at("n")?, at("ibs2")?);
+    let (ha_at, hb_at) = (at("hets_a")?, at("hets_b")?);
     let rows: Vec<&str> = lines.collect();
     if rows.len() != 1 {
         return Err(IdentityError::Io(format!(
@@ -192,22 +221,39 @@ pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
             .copied()
             .ok_or_else(|| IdentityError::Io("a short row in the somalier pairs table".into()))
     };
-    let relatedness: f64 = cell(rel_at)?.trim().parse().map_err(|_| {
-        IdentityError::Io("an unreadable relatedness in the somalier pairs table".into())
-    })?;
-    let sites: i128 = cell(n_at)?.trim().parse().map_err(|_| {
-        IdentityError::Io("an unreadable site count in the somalier pairs table".into())
-    })?;
-    let hets = |i: usize| -> Result<i128, IdentityError> {
+    let count = |i: usize, what: &str| -> Result<i128, IdentityError> {
         cell(i)?.trim().parse().map_err(|_| {
-            IdentityError::Io("an unreadable het count in the somalier pairs table".into())
+            IdentityError::Io(format!("an unreadable {what} in the somalier pairs table"))
         })
     };
+    Ok(Row {
+        relatedness: cell(rel_at)?.trim().parse().map_err(|_| {
+            IdentityError::Io("an unreadable relatedness in the somalier pairs table".into())
+        })?,
+        n: count(n_at, "site count")?,
+        ibs2: count(ibs2_at, "ibs2 count")?,
+        hets: count(ha_at, "het count")?.min(count(hb_at, "het count")?),
+    })
+}
+
+/// The verdict of the one pair in a `somalier relate` pairs table, with
+/// `joint` the same pair related without `--unknown`. `None`: the table is
+/// its own joint table (a dense pair, related without `--unknown`). A
+/// `--unknown` table without its joint table cannot settle a mismatch.
+pub fn from_pairs(text: &str, joint: Option<&str>) -> Result<Verdict, IdentityError> {
+    let main = read_row(text)?;
+    let j = match joint {
+        Some(t) => read_row(t)?,
+        None => read_row(text)?,
+    };
     Ok(Verdict::from_values(
-        relatedness,
-        sites,
-        hets(ha_at)?.min(hets(hb_at)?),
-        hets(sh_at)?,
+        main.relatedness,
+        main.n,
+        main.hets,
+        Joint {
+            sites: j.n,
+            differ: j.n - j.ibs2,
+        },
     ))
 }
 
@@ -215,76 +261,138 @@ pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
 mod tests {
     use super::*;
 
-    /// A pairs table as somalier 0.3.7 writes it (relate.nim:177).
-    /// Shared hets follow the relatedness, as for fully covered files.
+    /// A pairs table as somalier 0.3.7 writes it (relate.nim:177), of
+    /// files that cover the same sites: the share of sites with equal
+    /// genotypes follows the relatedness.
     fn pairs(rel: &str, n: &str) -> String {
-        let shared = rel
-            .parse::<f64>()
-            .map_or(0, |r| (2000.0 * r.clamp(0.0, 1.0)) as i64);
-        table(rel, n, 2000, 2010, shared)
+        let r = rel.parse::<f64>().map_or(0.0, |r| r.clamp(0.0, 1.0));
+        let n_sites = n.parse::<f64>().unwrap_or(0.0);
+        let ibs2 = (n_sites * (0.5 + 0.5 * r)).round() as i64;
+        table(rel, n, 2000, 2010, ibs2)
     }
 
-    fn table(rel: &str, n: &str, hets_a: i64, hets_b: i64, shared: i64) -> String {
+    fn table(rel: &str, n: &str, hets_a: i64, hets_b: i64, ibs2: i64) -> String {
         format!(
             "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n\
-             a\tb\t{rel}\t0\t5000\t0.99\t{hets_a}\t{hets_b}\t{}\t{shared}\t900\t905\t899\t{n}\t0\t200\t-1\n",
-            hets_a + hets_b
+             a\tb\t{rel}\t0\t{ibs2}\t0.99\t{hets_a}\t{hets_b}\t{}\t{}\t900\t905\t899\t{n}\t0\t200\t-1\n",
+            hets_a + hets_b,
+            hets_a.min(hets_b)
         )
     }
 
     #[test]
-    fn a_mismatch_needs_files_that_cover_the_same_sites() {
-        // One person, one file covering half the other's sites (relate
-        // --unknown reads the rest as hom-ref): 500 shared hets of 500 and
-        // 1,000, relatedness about 0.67. Not two people: cannot tell.
-        let v = from_pairs(&table("0.667", "17766", 500, 1000, 500)).unwrap();
+    fn a_mismatch_needs_sites_both_inputs_called() {
+        // One person, reciprocal dropout: 1,000 hets on each side, 700 of
+        // them shared, 300 missing from the other file. relate --unknown
+        // reads each missing het as hom-ref and scores 0.55; relate without
+        // it sees only the sites both called, and they agree. Not two
+        // people: cannot tell.
+        let unknown = table("0.55", "17766", 1000, 1000, 16500);
+        let joint = table("0.99", "1400", 1000, 1000, 1386);
+        let v = from_pairs(&unknown, Some(&joint)).unwrap();
         assert_eq!(
             v.unsure(),
-            Some(Unsure::Coverage {
-                shared: 500,
-                hets: 500
+            Some(Unsure::Joint {
+                sites: 1400,
+                differ: 14
             })
         );
-        // One person, partly overlapping files: each holds hets the other
-        // does not cover, and 90% of the sparser side's are shared.
-        let v = from_pairs(&table("0.75", "17766", 1600, 1700, 1440)).unwrap();
-        assert!(matches!(v.unsure(), Some(Unsure::Coverage { .. })), "{v:?}");
         // Two unrelated people on the same partly overlapping files: the
-        // hets they both cover disagree, so few are shared.
+        // sites both called disagree.
+        let distinct = table("0.04", "17766", 1600, 1700, 9000);
+        let joint = table("0.1", "5000", 1600, 1700, 2900);
         assert!(matches!(
-            from_pairs(&table("0.04", "17766", 1600, 1700, 520)).unwrap(),
+            from_pairs(&distinct, Some(&joint)).unwrap(),
             Verdict::Different { .. }
         ));
-        // Siblings share about two thirds: still two people.
+        // Siblings differ at about 30% of them: still two people.
+        let sib = table("0.52", "17766", 2400, 2380, 12000);
+        let joint = table("0.5", "6000", 2400, 2380, 4200);
         assert!(matches!(
-            from_pairs(&table("0.52", "6412", 2400, 2380, 1500)).unwrap(),
+            from_pairs(&sib, Some(&joint)).unwrap(),
             Verdict::Different { .. }
         ));
-        // The line: 80% of the sparser side's hets.
+        // Too few sites both called: cannot tell, whatever they say.
+        let few = table("0.1", "900", 1600, 1700, 400);
+        assert_eq!(
+            from_pairs(&distinct, Some(&few)).unwrap().unsure(),
+            Some(Unsure::Joint {
+                sites: 900,
+                differ: 500
+            })
+        );
+        // A score of one person over sites both called that differ: the two
+        // tables disagree, so cannot tell.
+        let high = table("0.95", "17766", 2000, 2000, 17000);
         assert!(matches!(
-            Verdict::from_values(0.5, 6000, 1000, 800),
+            from_pairs(&high, Some(&joint)).unwrap().unsure(),
+            Some(Unsure::Joint { .. })
+        ));
+        // The line: 10% of at least 1,000 sites both called.
+        let j = |sites, differ| Joint { sites, differ };
+        assert!(matches!(
+            Verdict::from_values(0.5, 6000, 1000, j(1000, 100)),
             Verdict::Different { .. }
         ));
         assert!(matches!(
-            Verdict::from_values(0.5, 6000, 1000, 801),
+            Verdict::from_values(0.5, 6000, 1000, j(1000, 99)),
             Verdict::Inconclusive { .. }
         ));
-        assert_eq!(MAX_SHARED_HETS_DIFFERENT, 0.8);
+        assert!(matches!(
+            Verdict::from_values(0.5, 6000, 1000, j(999, 500)),
+            Verdict::Inconclusive { .. }
+        ));
+        assert!(matches!(
+            Verdict::from_values(0.95, 6000, 1000, j(1000, 99)),
+            Verdict::Same { .. }
+        ));
+        assert_eq!(MIN_JOINT_DISCORDANCE, 0.1);
+    }
+
+    #[test]
+    fn the_fixtures_are_one_person_a_parent_and_a_stranger() {
+        // Dense tables, their own joint tables: one person differs at 1.5%
+        // of the sites, a parent at 53%, an unrelated person at 71%.
+        let read = |f: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/data")
+                    .join(f),
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            from_pairs(&read("same.pairs.tsv"), None).unwrap(),
+            Verdict::Same { .. }
+        ));
+        for f in ["parent.pairs.tsv", "unrelated.pairs.tsv"] {
+            assert!(
+                matches!(
+                    from_pairs(&read(f), None).unwrap(),
+                    Verdict::Different { .. }
+                ),
+                "{f}"
+            );
+        }
+    }
+
+    fn from_pairs_one(t: &str) -> Result<Verdict, IdentityError> {
+        from_pairs(t, None)
     }
 
     #[test]
     fn one_person_relatives_and_strangers() {
         assert!(matches!(
-            from_pairs(&pairs("0.98", "6412")).unwrap(),
+            from_pairs_one(&pairs("0.98", "6412")).unwrap(),
             Verdict::Same { .. }
         ));
         // First-degree relatives are different persons.
         assert!(matches!(
-            from_pairs(&pairs("0.49", "6412")).unwrap(),
+            from_pairs_one(&pairs("0.49", "6412")).unwrap(),
             Verdict::Different { .. }
         ));
         assert!(matches!(
-            from_pairs(&pairs("0.02", "6412")).unwrap(),
+            from_pairs_one(&pairs("0.02", "6412")).unwrap(),
             Verdict::Different { .. }
         ));
     }
@@ -292,18 +400,18 @@ mod tests {
     #[test]
     fn under_a_thousand_sites_cannot_tell() {
         assert_eq!(
-            from_pairs(&pairs("1.0", "412")).unwrap(),
+            from_pairs_one(&pairs("1.0", "412")).unwrap(),
             Verdict::Inconclusive {
                 sites: 412,
                 why: Unsure::Sites(412)
             }
         );
         assert!(matches!(
-            from_pairs(&pairs("0.95", "1000")).unwrap(),
+            from_pairs_one(&pairs("0.95", "1000")).unwrap(),
             Verdict::Same { .. }
         ));
         assert!(matches!(
-            from_pairs(&pairs("nan", "5000")).unwrap(),
+            from_pairs_one(&pairs("nan", "5000")).unwrap(),
             Verdict::Inconclusive { .. }
         ));
     }
@@ -318,7 +426,7 @@ mod tests {
                  a\tb\t0.05\t3000\t9000\t0.5\t6100\t{hets_b}\t6100\t0\t3000\t0\t0\t17766\t0\t0\t-1\n"
             )
         };
-        let v = from_pairs(&t("0")).unwrap();
+        let v = from_pairs_one(&t("0")).unwrap();
         assert_eq!(
             v,
             Verdict::Inconclusive {
@@ -329,15 +437,15 @@ mod tests {
         assert_eq!(v.unsure(), Some(Unsure::Hets(0)));
         assert_eq!(MIN_IDENTITY_HETS, 500);
         assert_eq!(
-            from_pairs(&t("499")).unwrap().unsure(),
+            from_pairs_one(&t("499")).unwrap().unsure(),
             Some(Unsure::Hets(499))
         );
         assert!(matches!(
-            from_pairs(&t("500")).unwrap(),
+            from_pairs_one(&t("500")).unwrap(),
             Verdict::Different { .. }
         ));
         assert_eq!(
-            from_pairs(&pairs("1.0", "412")).unwrap().unsure(),
+            from_pairs_one(&pairs("1.0", "412")).unwrap().unsure(),
             Some(Unsure::Sites(412))
         );
     }
@@ -363,12 +471,20 @@ mod tests {
     fn the_cutoffs_are_the_sample_qc_ones() {
         assert_eq!(SAME_PERSON, 0.9);
         assert_eq!(MIN_IDENTITY_SITES, 1000);
+        let joint = Joint {
+            sites: 1000,
+            differ: 300,
+        };
+        let agree = Joint {
+            sites: 1000,
+            differ: 10,
+        };
         assert!(matches!(
-            Verdict::from_values(0.9, 1000, 500, 450),
+            Verdict::from_values(0.9, 1000, 500, agree),
             Verdict::Same { .. }
         ));
         assert!(matches!(
-            Verdict::from_values(0.8999, 1000, 500, 250),
+            Verdict::from_values(0.8999, 1000, 500, joint),
             Verdict::Different { .. }
         ));
     }
@@ -377,8 +493,10 @@ mod tests {
     fn a_table_without_one_pair_is_an_error() {
         let head = pairs("1", "2000");
         let only_header = head.lines().next().unwrap();
-        assert!(from_pairs(only_header).is_err());
-        assert!(from_pairs("").is_err());
-        assert!(from_pairs("#sample_a\tsample_b\nx\ty\n").is_err());
+        assert!(from_pairs(only_header, None).is_err());
+        assert!(from_pairs("", None).is_err());
+        assert!(from_pairs("#sample_a\tsample_b\nx\ty\n", None).is_err());
+        // A joint table that cannot be read is an error too.
+        assert!(from_pairs(&head, Some("")).is_err());
     }
 }

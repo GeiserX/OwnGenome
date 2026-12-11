@@ -6,7 +6,8 @@
 # header line: extract writes it into the sketch. relate refuses a call
 # without --sites and writes a pairs table in somalier 0.3.7's layout
 # (relatedness 0.98 over 6,412 sites for one person, 0.05 for two, and 412
-# sites when either is THIN), and logs each call's flags to RELATE_LOG. As
+# sites when either is THIN; equal genotypes at 6,318 of the sites for one
+# person and 2,000 for two), and logs each call's flags to RELATE_LOG. As
 # somalier does, extract finds no site of a VCF whose contigs are named
 # otherwise than the sites' (1 against chr1): its sketch has no het.
 #
@@ -15,7 +16,8 @@
 #   - a BAM whose read groups name two samples is refused (the
 #     deepvariant/main.nf:73 case: DeepVariant would call them as one);
 #   - a VCF whose one sample is another row's declared name is refused;
-#   - relate runs with --unknown when a whole-genome VCF is in the pair and
+#   - relate runs with --unknown when a whole-genome VCF is in the pair, and
+#     again without it for the sites both inputs genotyped, and only
 #     without it for BAM against gVCF; an exome VCF (IDENTITY_ASSAY=exome)
 #     is not compared, so it is refused unless overridden;
 #   - two people with one vendor label are both accepted, and the same
@@ -26,6 +28,8 @@
 #     nothing is compared: a single input and a pairing are not_checked,
 #     the pairing with a WARNING, another person's file too (nothing ran),
 #     and a roster collision is still refused;
+#   - a same-label file put in the input's place after somalier read it is
+#     refused (bind's token), and nothing is bound;
 #   - each status file holds a note, the status in words, whose head never
 #     reads as another status's;
 #   - the record folder is the owner's only, and no output line names a
@@ -84,7 +88,9 @@ case "$1" in
       echo NOSITES > "${dir}/${sm}.somalier"
     else
       person "$input" > "${dir}/${sm}.somalier"
-    fi ;;
+    fi
+    # Another file put in the input's place once it was read.
+    [ -z "${SWAP_AFTER_EXTRACT:-}" ] || cp "$SWAP_AFTER_EXTRACT" "$input" ;;
   relate)
     shift; flags=""
     if [ "$1" = --unknown ]; then flags=unknown; shift; fi
@@ -94,12 +100,12 @@ case "$1" in
     echo "relate ${flags:-plain}" >> "${RELATE_LOG:?}"
     set -- relate "$@"
     [ "$2" = -o ] || { echo "fake somalier: unexpected relate call: $*" >&2; exit 2; }
-    a=$(cat "$4") b=$(cat "$5") rel=0.05 n=6412 hets=2000 shared=1000
-    [ "$a" != "$b" ] || { rel=0.98; shared=1990; }
-    case "$a $b" in *THIN*) n=412 ;; esac
+    a=$(cat "$4") b=$(cat "$5") rel=0.05 n=6412 hets=2000 shared=1000 ibs2=2000
+    [ "$a" != "$b" ] || { rel=0.98; shared=1990; ibs2=6318; }
+    case "$a $b" in *THIN*) n=412 ibs2=405 ;; esac
     case "$a $b" in *NOSITES*) hets=0 shared=0 n=17766 ;; esac
     printf '#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n' > "${3}pairs.tsv"
-    printf 'new\tanchor\t%s\t0\t5000\t0.9\t%s\t2000\t4000\t%s\t900\t900\t890\t%s\t0\t200\t-1\n' "$rel" "$hets" "$shared" "$n" >> "${3}pairs.tsv" ;;
+    printf 'new\tanchor\t%s\t0\t%s\t0.9\t%s\t2000\t4000\t%s\t900\t900\t890\t%s\t0\t200\t-1\n' "$rel" "$ibs2" "$hets" "$shared" "$n" >> "${3}pairs.tsv" ;;
   *) echo "fake somalier: unexpected call: $*" >&2; exit 2 ;;
 esac
 FAKE
@@ -182,8 +188,8 @@ else
 fi
 
 # --- the metric per pair type ---------------------------------------------------
-if [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate unknown' ]; then
-  pass "a VCF is related to the BAM's anchor with --unknown"
+if [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate plain\nrelate unknown\nrelate plain' ]; then
+  pass "a VCF is related to the BAM's anchor with --unknown, and without it for the sites both genotyped"
 else
   fail "relate flags for BAM then VCF: $(cat "$RELATE_LOG")"
 fi
@@ -317,6 +323,32 @@ if [ "$RC" -ne 0 ] && grep -q "names sample 'M', which is another sample here" <
   pass "without a sites file the label rules still refuse a roster collision"
 else
   fail "no sites file, roster collision: rc=${RC}: ${OUT}"
+fi
+
+# --- evidence tied to the bytes plan read ----------------------------------------
+# A same-label file put in the input's place after somalier read it: the pairs
+# table says one person, the file bind would stamp is another person's.
+vcf "${WORK}/sw.vcf" SW P5
+row SW "SW" -- "vcf=${WORK}/sw.vcf"; note
+vcf "${WORK}/sw2.vcf" SW P5
+printf '##x=1\n' >> "${WORK}/sw2.vcf"
+vcf "${WORK}/sw-other.vcf" SW P6
+printf '##x=1\n' >> "${WORK}/sw-other.vcf"
+SWAP_AFTER_EXTRACT="${WORK}/sw-other.vcf" row SW "SW" -- "vcf=${WORK}/sw2.vcf"; note
+if [ "$RC" -ne 0 ] && grep -q "ERROR: sample 'SW': .*sw2.vcf, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound" <<<"$OUT" &&
+   ! grep -q 'sw2.vcf' "${G}/.owngenome-identity/SW/binding.json"; then
+  pass "a same-label file replaced between somalier and the binding is refused, and nothing is bound"
+else
+  fail "a file replaced after extract: rc=${RC}: ${OUT}"
+fi
+# The same file left alone is bound.
+vcf "${WORK}/sw2.vcf" SW P5
+printf '##x=1\n' >> "${WORK}/sw2.vcf"
+row SW "SW" -- "vcf=${WORK}/sw2.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ]; then
+  pass "the same file, left alone, is bound"
+else
+  fail "the same file left alone: rc=${RC}: ${OUT}"
 fi
 
 # --- IDENTITY_BIND's script: block --------------------------------------------------

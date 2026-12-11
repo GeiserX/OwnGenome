@@ -8,6 +8,8 @@
 //! settle is refused unless the operator overrides it. A pair no comparison
 //! could run for (no sites file, or an anchor bound without one) keeps the
 //! label as not checked, with a WARNING: a refusal needs a check that ran.
+//! A pair is related only when both anchors were sketched on the run's
+//! sites panel, and [`token`] ties `decide` to the records `plan` read.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,8 +28,11 @@ pub struct Pair {
     pub sketch_b: Option<PathBuf>,
     pub kinds: (Kind, Kind),
     pub method: Method,
-    /// Both anchors, when sketched, were sketched on one sites panel.
+    /// Both anchors, when sketched, were sketched on the run's sites panel.
     pub same_panel: bool,
+    /// The content sha256 of each anchor's file, if any.
+    pub content_a: Option<String>,
+    pub content_b: Option<String>,
 }
 
 impl Pair {
@@ -37,7 +42,10 @@ impl Pair {
     }
 }
 
-fn anchor(genome_dir: &Path, b: &Binding) -> (Option<PathBuf>, Kind, Option<String>) {
+/// An anchor's sketch, kind, panel and content digest.
+type Anchor = (Option<PathBuf>, Kind, Option<String>, Option<String>);
+
+fn anchor(genome_dir: &Path, b: &Binding) -> Anchor {
     match b.anchor_input() {
         Some(a) => (
             a.sketch
@@ -45,13 +53,22 @@ fn anchor(genome_dir: &Path, b: &Binding) -> (Option<PathBuf>, Kind, Option<Stri
                 .map(|s| record::dir(genome_dir, &b.declared).join(s)),
             Kind::parse(&a.kind).unwrap_or(Kind::Dense),
             a.panel.clone(),
+            Some(a.content_sha256.clone()),
         ),
-        None => (None, Kind::Dense, None),
+        None => (None, Kind::Dense, None, None),
     }
 }
 
 /// Every pair of the roster's samples that share a label, each pair once.
-pub fn plan(genome_dir: &Path, roster: &[String]) -> Result<Vec<Pair>, IdentityError> {
+/// `active`: the digest of the run's sites panel ([`record::panel_digest`]),
+/// `None` without a sites file. somalier orients each site by the sites
+/// file `relate` is given, so a pair whose anchors were sketched on another
+/// panel is not related.
+pub fn plan(
+    genome_dir: &Path,
+    roster: &[String],
+    active: Option<&str>,
+) -> Result<Vec<Pair>, IdentityError> {
     let mut records = Vec::new();
     for s in roster {
         records.push(Binding::load(genome_dir, s)?);
@@ -65,9 +82,12 @@ pub fn plan(genome_dir: &Path, roster: &[String]) -> Result<Vec<Pair>, IdentityE
                 .next()
                 .cloned();
             let Some(label) = shared else { continue };
-            let (sketch_a, kind_a, panel_a) = anchor(genome_dir, a);
-            let (sketch_b, kind_b, panel_b) = anchor(genome_dir, b);
-            let same_panel = sketch_a.is_none() || sketch_b.is_none() || panel_a == panel_b;
+            let (sketch_a, kind_a, panel_a, content_a) = anchor(genome_dir, a);
+            let (sketch_b, kind_b, panel_b, content_b) = anchor(genome_dir, b);
+            let same_panel = active.is_none()
+                || sketch_a.is_none()
+                || sketch_b.is_none()
+                || (panel_a.as_deref() == active && panel_b.as_deref() == active);
             out.push(Pair {
                 a: a.declared.clone(),
                 b: b.declared.clone(),
@@ -81,17 +101,52 @@ pub fn plan(genome_dir: &Path, roster: &[String]) -> Result<Vec<Pair>, IdentityE
                     Method::Cannot
                 },
                 same_panel,
+                content_a,
+                content_b,
             });
         }
     }
     Ok(out)
 }
 
+/// A sha256 over the pairs [`plan`] found and the files they rest on:
+/// each anchor's content digest and sketch bytes, and the run's panel.
+/// `og identity cohort plan` prints it and `decide` refuses another.
+pub fn token(pairs: &[Pair], active: Option<&str>) -> String {
+    let digest = |p: &Option<PathBuf>| {
+        p.as_deref().map_or_else(
+            || "-".to_owned(),
+            |p| std::fs::read(p).map_or_else(|_| "-".to_owned(), |b| record::sha256_hex(&b)),
+        )
+    };
+    let mut t = format!("og-identity-cohort-v1\nactive\t{active:?}\n");
+    for p in pairs {
+        t.push_str(&format!(
+            "pair\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{:?}\t{}\t{}\n",
+            p.a,
+            p.b,
+            p.label,
+            p.kinds.0.as_str(),
+            p.kinds.1.as_str(),
+            p.method.as_str(),
+            p.same_panel,
+            p.content_a,
+            p.content_b,
+            digest(&p.sketch_a),
+            digest(&p.sketch_b),
+        ));
+    }
+    record::sha256_hex(t.as_bytes())
+}
+
 /// The verdict of each pair: a notice for the log, or the refusal.
 /// `no_sites`: the run has no somalier sites file, so nothing was related.
+/// `joint`: for a `--unknown` pair, the same pair related without it, by
+/// the same `A:B` key.
 pub fn decide(
     pairs: &[Pair],
     tables: &BTreeMap<String, String>,
+    joint: &BTreeMap<String, String>,
     allow_unverified: bool,
     no_sites: bool,
 ) -> Vec<Result<String, IdentityError>> {
@@ -124,8 +179,20 @@ pub fn decide(
             } else if p.method == Method::Cannot {
                 Err(Unsure::Sparse)
             } else {
+                let j = match (p.method, joint.get(&p.key())) {
+                    (Method::Unknown, None) => {
+                        return Err(IdentityError::Io(format!(
+                            "samples '{}' and '{}': no somalier comparison of their inputs without --unknown was given (og identity cohort decide needs --joint {}=PAIRS.tsv beside --pairs)",
+                            p.a,
+                            p.b,
+                            p.key()
+                        )));
+                    }
+                    (Method::Unknown, Some(j)) => Some(j.as_str()),
+                    _ => None,
+                };
                 match tables.get(&p.key()) {
-                    Some(t) => match genotype::from_pairs(t) {
+                    Some(t) => match genotype::from_pairs(t, j) {
                         Ok(v @ Gt::Inconclusive { .. }) => Err(v.unsure().expect("inconclusive")),
                         Ok(v) => Ok(v),
                         Err(e) => return Err(e),
@@ -189,7 +256,7 @@ mod tests {
 
     fn row(g: &Path, sample: &str, label: &str, kind: Kind) {
         let mut b = Binding::new(sample);
-        b.add_alias(label, "vcf", false, "r");
+        b.add_alias(label, "vcf", "r");
         b.inputs.push(Input {
             role: "vcf".into(),
             kind: kind.as_str().into(),
@@ -210,9 +277,17 @@ mod tests {
 
     const HEAD: &str = "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n";
 
+    /// A pairs table of files that cover the same sites: the share of
+    /// sites with equal genotypes follows the relatedness.
     fn table(rel: &str, n: &str) -> String {
-        format!("{HEAD}a\tb\t{rel}\t0\t1\t1\t2000\t2000\t1\t1\t1\t1\t1\t{n}\t0\t0\t-1\n")
+        let r: f64 = rel.parse().unwrap();
+        let ibs2 = (n.parse::<f64>().unwrap() * (0.5 + 0.5 * r)).round();
+        format!("{HEAD}a\tb\t{rel}\t0\t{ibs2}\t1\t2000\t2000\t1\t1\t1\t1\t1\t{n}\t0\t0\t-1\n")
     }
+
+    /// The run's sites panel in these tests.
+    const P: Option<&str> = Some("p");
+    const NONE: &BTreeMap<String, String> = &BTreeMap::new();
 
     #[test]
     fn rows_sharing_a_placeholder_are_settled_by_their_anchors() {
@@ -221,7 +296,7 @@ mod tests {
         row(&g, "B", "sample1", Kind::WgsVcf);
         row(&g, "C", "KIT3", Kind::Dense);
         let roster: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
-        let pairs = plan(&g, &roster).unwrap();
+        let pairs = plan(&g, &roster, P).unwrap();
         assert_eq!(pairs.len(), 1);
         assert_eq!(
             (pairs[0].key(), pairs[0].method),
@@ -229,13 +304,15 @@ mod tests {
         );
         let two = BTreeMap::from([("A:B".to_owned(), table("0.05", "6000"))]);
         assert!(
-            decide(&pairs, &two, false, false)[0]
+            decide(&pairs, &two, &two, false, false)[0]
                 .as_ref()
                 .unwrap()
                 .contains("the genotypes show two people")
         );
         let one = BTreeMap::from([("A:B".to_owned(), table("0.99", "6000"))]);
-        let e = decide(&pairs, &one, false, false).remove(0).unwrap_err();
+        let e = decide(&pairs, &one, &one, false, false)
+            .remove(0)
+            .unwrap_err();
         assert!(
             e.to_string().contains(
                 "sample 'B': its input labelled 'sample1' is the same person as sample 'A'"
@@ -244,14 +321,14 @@ mod tests {
         );
         let thin = BTreeMap::from([("A:B".to_owned(), table("0.99", "300"))]);
         assert!(matches!(
-            decide(&pairs, &thin, false, false)[0],
+            decide(&pairs, &thin, &thin, false, false)[0],
             Err(IdentityError::Unverified {
                 why: Unsure::Sites(300),
                 ..
             })
         ));
         assert!(
-            decide(&pairs, &thin, true, false)[0]
+            decide(&pairs, &thin, &thin, true, false)[0]
                 .as_ref()
                 .unwrap()
                 .contains("identity override")
@@ -268,17 +345,121 @@ mod tests {
         b.inputs[0].panel = Some("another panel".into());
         b.save(&g).unwrap();
         let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
-        let pairs = plan(&g, &roster).unwrap();
+        let pairs = plan(&g, &roster, P).unwrap();
         assert!(!pairs[0].same_panel);
         // Nothing to relate: the shell skips method none.
         assert_eq!(pairs[0].method, Method::Cannot);
         assert!(matches!(
-            decide(&pairs, &BTreeMap::new(), false, false)[0],
+            decide(&pairs, NONE, NONE, false, false)[0],
             Err(IdentityError::Unverified {
                 why: Unsure::Panel,
                 ..
             })
         ));
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn anchors_sketched_on_another_panel_than_the_runs_are_not_related() {
+        // Two rows bound in a first run on panel p; a second run gives only
+        // their VCFs, already bound, with the panel reordered (p2). Both
+        // anchors still hold sketches made on p, and relate would orient
+        // their sites by p2: nothing to relate, cannot tell.
+        let g = tmp("active");
+        row(&g, "A", "sample1", Kind::Dense);
+        row(&g, "B", "sample1", Kind::Dense);
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let pairs = plan(&g, &roster, Some("p2")).unwrap();
+        assert!(!pairs[0].same_panel);
+        assert_eq!(pairs[0].method, Method::Cannot);
+        assert!(matches!(
+            decide(&pairs, NONE, NONE, false, false)[0],
+            Err(IdentityError::Unverified {
+                why: Unsure::Panel,
+                ..
+            })
+        ));
+        // The same panel: related and settled.
+        let pairs = plan(&g, &roster, P).unwrap();
+        assert!(pairs[0].same_panel);
+        let two = BTreeMap::from([("A:B".to_owned(), table("0.05", "6000"))]);
+        assert!(
+            decide(&pairs, &two, NONE, false, false)[0]
+                .as_ref()
+                .unwrap()
+                .contains("the genotypes show two people")
+        );
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn one_person_with_reciprocal_dropout_is_not_two_people_to_the_cohort() {
+        // A's BAM and B's VCF, one person under two rows: 1,000 hets on each
+        // side, 700 shared. relate --unknown scores 0.55; the sites both
+        // genotyped agree.
+        let g = tmp("dropout");
+        row(&g, "A", "sample1", Kind::Dense);
+        row(&g, "B", "sample1", Kind::WgsVcf);
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let pairs = plan(&g, &roster, P).unwrap();
+        assert_eq!(pairs[0].method, Method::Unknown);
+        let row = |rel: &str, ibs2: &str, hets: &str, n: &str| {
+            BTreeMap::from([(
+                "A:B".to_owned(),
+                format!(
+                    "{HEAD}a\tb\t{rel}\t0\t{ibs2}\t1\t{hets}\t{hets}\t1\t700\t1\t1\t1\t{n}\t0\t0\t-1\n"
+                ),
+            )])
+        };
+        let unknown = row("0.55", "16500", "1000", "17766");
+        let agree = row("0.99", "1386", "1000", "1400");
+        assert!(matches!(
+            decide(&pairs, &unknown, &agree, false, false)[0],
+            Err(IdentityError::Unverified {
+                why: Unsure::Joint {
+                    sites: 1400,
+                    differ: 14
+                },
+                ..
+            })
+        ));
+        // A --unknown table alone settles nothing.
+        let e = decide(&pairs, &unknown, NONE, false, false)
+            .remove(0)
+            .unwrap_err();
+        assert!(e.to_string().contains("--joint A:B="), "{e}");
+        // Two people on the same files: the sites both genotyped differ.
+        let differ = row("0.1", "2900", "1000", "5000");
+        assert!(
+            decide(&pairs, &unknown, &differ, false, false)[0]
+                .as_ref()
+                .unwrap()
+                .contains("the genotypes show two people")
+        );
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn the_token_changes_with_an_anchor_its_sketch_or_the_panel() {
+        let g = tmp("token");
+        row(&g, "A", "sample1", Kind::Dense);
+        row(&g, "B", "sample1", Kind::Dense);
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let t = token(&plan(&g, &roster, P).unwrap(), P);
+        assert_eq!(token(&plan(&g, &roster, P).unwrap(), P), t);
+        assert_ne!(
+            token(&plan(&g, &roster, Some("p2")).unwrap(), Some("p2")),
+            t
+        );
+        // B's anchor sketched again between plan and decide.
+        std::fs::write(record::dir(&g, "B").join("s.somalier"), "other").unwrap();
+        assert_ne!(token(&plan(&g, &roster, P).unwrap(), P), t);
+        // B's anchor replaced by another file with the same sketch bytes.
+        std::fs::write(record::dir(&g, "B").join("s.somalier"), "s").unwrap();
+        let mut b = Binding::load(&g, "B").unwrap();
+        b.inputs[0].content_sha256 = "1".repeat(64);
+        b.save(&g).unwrap();
+        assert_ne!(token(&plan(&g, &roster, P).unwrap(), P), t);
         let _ = std::fs::remove_dir_all(&g);
     }
 
@@ -289,8 +470,8 @@ mod tests {
         row(&g, "B", "sample1", Kind::Chip);
         row(&g, "C", "sample1", Kind::Dense);
         let roster: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
-        let pairs = plan(&g, &roster).unwrap();
-        let v = decide(&pairs, &BTreeMap::new(), false, false);
+        let pairs = plan(&g, &roster, P).unwrap();
+        let v = decide(&pairs, NONE, NONE, false, false);
         assert_eq!(pairs.len(), 3);
         assert!(v[0].as_ref().unwrap().contains("both are chips"));
         assert!(matches!(
@@ -309,9 +490,9 @@ mod tests {
         row(&g, "A", "sample1", Kind::Dense);
         row(&g, "B", "sample1", Kind::WgsVcf);
         let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
-        let pairs = plan(&g, &roster).unwrap();
+        let pairs = plan(&g, &roster, P).unwrap();
         // No sites file: nothing was related, and nothing is refused.
-        let v = decide(&pairs, &BTreeMap::new(), false, true);
+        let v = decide(&pairs, NONE, NONE, false, true);
         let w = v[0].as_ref().unwrap();
         assert!(
             w.starts_with("WARNING: samples 'A' and 'B' share the label 'sample1'"),
@@ -327,10 +508,8 @@ mod tests {
         let mut b = Binding::load(&g, "B").unwrap();
         b.inputs[0].sketch = None;
         b.save(&g).unwrap();
-        let pairs = plan(&g, &roster).unwrap();
-        let w = decide(&pairs, &BTreeMap::new(), false, false)
-            .remove(0)
-            .unwrap();
+        let pairs = plan(&g, &roster, P).unwrap();
+        let w = decide(&pairs, NONE, NONE, false, false).remove(0).unwrap();
         assert!(
             w.contains("one was bound without somalier's sites file"),
             "{w}"
@@ -338,8 +517,8 @@ mod tests {
         // With the sites file and both sketches, a missing table is the
         // caller's error, never a silent pass.
         row(&g, "B", "sample1", Kind::WgsVcf);
-        let pairs = plan(&g, &roster).unwrap();
-        let e = decide(&pairs, &BTreeMap::new(), false, false)
+        let pairs = plan(&g, &roster, P).unwrap();
+        let e = decide(&pairs, NONE, NONE, false, false)
             .remove(0)
             .unwrap_err();
         assert!(e.to_string().contains("no somalier comparison"), "{e}");

@@ -183,19 +183,24 @@ pub enum Verdict {
     Unlabelled,
     /// The declared name itself.
     Declared,
-    /// An alias this sample's record already holds.
+    /// An alias this sample's record already holds, and no other sample
+    /// holds it (or each that does was settled on the files both still
+    /// hold: `bind::plan` decides that).
     KnownAlias,
     /// A label no sample uses yet: it becomes an alias, logged.
     NewAlias,
     /// A label other samples hold as an alias, or as a declared name from
-    /// an earlier run: the genotype rule decides, against each of their
-    /// anchors.
+    /// an earlier run, whether or not this sample holds it too: the genotype
+    /// rule decides, against each of their anchors.
     Shared(Vec<String>),
 }
 
 /// Decides what `label` means for `sample`, whose record holds `aliases`.
 /// A label equal to another row's declared name in this run is refused,
-/// even when an earlier run kept it as this sample's alias.
+/// even when an earlier run kept it as this sample's alias. A label other
+/// samples hold is [`Verdict::Shared`] even when it is this sample's alias
+/// too: a pairing an earlier run kept without a comparison must be
+/// compared once the run can.
 pub fn decide(
     sample: &str,
     input: &str,
@@ -218,19 +223,18 @@ pub fn decide(
             other: label.to_owned(),
         });
     }
-    if aliases.contains(label) {
-        return Ok(Verdict::KnownAlias);
-    }
     let holders: Vec<String> = others
         .samples
         .iter()
         .filter(|(o, a)| o.as_str() != sample && (o.as_str() == label || a.contains(label)))
         .map(|(o, _)| o.clone())
         .collect();
-    if holders.is_empty() {
-        Ok(Verdict::NewAlias)
-    } else {
+    if !holders.is_empty() {
         Ok(Verdict::Shared(holders))
+    } else if aliases.contains(label) {
+        Ok(Verdict::KnownAlias)
+    } else {
+        Ok(Verdict::NewAlias)
     }
 }
 
@@ -340,6 +344,14 @@ mod tests {
         );
         // A declared name from an earlier run: genotypes decide too.
         assert_eq!(d(Some("OLD")).unwrap(), Verdict::Shared(vec!["OLD".into()]));
+        // This sample's own alias that another sample holds too: still
+        // shared, so its holder is checked (bind::plan skips a holder only
+        // while a settlement stands).
+        let both = set(&["KIT9", "sample1"]);
+        assert_eq!(
+            decide("B", "b.vcf.gz", Some("sample1"), &both, &others).unwrap(),
+            Verdict::Shared(vec!["A".into()])
+        );
         // Another row's declared name in this run: the two files are swapped.
         let e = d(Some("A")).unwrap_err();
         assert!(matches!(e, IdentityError::Transposed { ref other, .. } if other == "A"));

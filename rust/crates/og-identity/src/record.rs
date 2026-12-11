@@ -26,9 +26,26 @@ const SCHEMA: &str = "owngenome-identity-v1";
 pub struct Alias {
     pub label: String,
     pub role: String,
-    /// Another sample carries the same label; genotypes showed two people.
-    pub shared: bool,
+    /// Each other sample the label was settled against: while a settlement
+    /// stands, that sample need not be compared again.
+    pub settled: Vec<Settled>,
     pub run: String,
+}
+
+/// How a label shared with another sample was settled: on which files.
+/// Only a decision that needs no rerun is kept (two people by a comparison
+/// that ran, or two chips); a pairing kept without sites or under the
+/// override settles nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settled {
+    /// The other sample.
+    pub with: String,
+    /// The content sha256 of that sample's anchor when it was settled.
+    pub theirs: String,
+    /// The content sha256 of this sample's input that was compared.
+    pub ours: String,
+    /// `different` or `chips`.
+    pub how: String,
 }
 
 /// One bound primary input.
@@ -214,17 +231,43 @@ impl Binding {
         self.anchor.and_then(|i| self.inputs.get(i))
     }
 
-    pub fn add_alias(&mut self, label: &str, role: &str, shared: bool, run: &str) {
-        if let Some(a) = self.aliases.iter_mut().find(|a| a.label == label) {
-            a.shared |= shared;
+    pub fn add_alias(&mut self, label: &str, role: &str, run: &str) {
+        if self.aliases.iter().any(|a| a.label == label) {
             return;
         }
         self.aliases.push(Alias {
             label: label.to_owned(),
             role: role.to_owned(),
-            shared,
+            settled: Vec::new(),
             run: run.to_owned(),
         });
+    }
+
+    /// Keeps how `label`, an alias of this sample, was settled against
+    /// `s.with`, in place of an earlier settlement with that sample.
+    pub fn settle(&mut self, label: &str, s: Settled) {
+        if let Some(a) = self.aliases.iter_mut().find(|a| a.label == label) {
+            a.settled.retain(|x| x.with != s.with);
+            a.settled.push(s);
+        }
+    }
+
+    /// `label` was settled against the sample whose record is `holder`, on
+    /// files both still hold: the holder's anchor is the one compared, and
+    /// this sample still has the input compared with it.
+    pub fn settled_with(&self, label: &str, holder: &Binding) -> bool {
+        let Some(anchor) = holder.anchor_input() else {
+            return false;
+        };
+        self.aliases
+            .iter()
+            .filter(|a| a.label == label)
+            .flat_map(|a| &a.settled)
+            .any(|s| {
+                s.with == holder.declared
+                    && s.theirs == anchor.content_sha256
+                    && self.inputs.iter().any(|i| i.content_sha256 == s.ours)
+            })
     }
 
     pub fn to_json(&self) -> Value {
@@ -232,7 +275,10 @@ impl Binding {
             "schema": SCHEMA,
             "declared": self.declared,
             "aliases": self.aliases.iter().map(|a| json!({
-                "label": a.label, "role": a.role, "shared": a.shared, "run": a.run,
+                "label": a.label, "role": a.role, "run": a.run,
+                "settled": a.settled.iter().map(|s| json!({
+                    "with": s.with, "theirs": s.theirs, "ours": s.ours, "how": s.how,
+                })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "anchor": self.anchor,
             "inputs": self.inputs.iter().map(|i| json!({
@@ -269,10 +315,27 @@ impl Binding {
         let aliases = list("aliases")?
             .iter()
             .map(|a| {
+                let settled = match a.get("settled") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(v) => v
+                        .as_array()
+                        .ok_or("an alias's 'settled' is not a list")?
+                        .iter()
+                        .map(|x| {
+                            let x = x.as_object().ok_or("a settlement is not an object")?;
+                            Ok(Settled {
+                                with: text_of(x, "with")?,
+                                theirs: text_of(x, "theirs")?,
+                                ours: text_of(x, "ours")?,
+                                how: text_of(x, "how")?,
+                            })
+                        })
+                        .collect::<Result<_, String>>()?,
+                };
                 Ok(Alias {
                     label: text_of(a, "label")?,
                     role: text_of(a, "role")?,
-                    shared: a.get("shared").and_then(Value::as_bool).unwrap_or(false),
+                    settled,
                     run: text_of(a, "run").unwrap_or_default(),
                 })
             })
@@ -409,7 +472,7 @@ mod tests {
     fn a_record_round_trips_and_its_folder_is_private() {
         let g = tmp("round");
         let mut b = Binding::new("B");
-        b.add_alias("KIT1", "vcf", false, "r1");
+        b.add_alias("KIT1", "vcf", "r1");
         b.inputs.push(Input {
             role: "vcf".into(),
             kind: "wgs-vcf".into(),
@@ -424,6 +487,16 @@ mod tests {
             run: "r1".into(),
         });
         b.anchor = Some(0);
+        b.settle(
+            "KIT1",
+            Settled {
+                with: "A".into(),
+                theirs: "a".repeat(64),
+                ours: sha256_hex(b"#CHROM\n"),
+                how: "different".into(),
+            },
+        );
+        assert_eq!(b.aliases[0].settled.len(), 1);
         b.save(&g).unwrap();
         assert_eq!(Binding::load(&g, "B").unwrap(), b);
         #[cfg(unix)]
@@ -526,7 +599,7 @@ mod tests {
     fn others_come_from_records_folders_and_the_roster() {
         let g = tmp("others");
         let mut a = Binding::new("A");
-        a.add_alias("sample1", "vcf", false, "r1");
+        a.add_alias("sample1", "vcf", "r1");
         a.save(&g).unwrap();
         fs::create_dir_all(g.join("C/vcf")).unwrap();
         fs::create_dir_all(g.join("reference")).unwrap();

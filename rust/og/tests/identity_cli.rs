@@ -47,6 +47,48 @@ fn gz_vcf(path: &Path, sample: &str) {
     e.finish().unwrap();
 }
 
+/// `out` without its `token` line, and the token.
+fn token_of(out: &str) -> (String, String) {
+    let mut rest = String::new();
+    let mut token = String::new();
+    for l in out.lines() {
+        match l.strip_prefix("token\t") {
+            Some(t) => token = t.to_owned(),
+            None => {
+                rest.push_str(l);
+                rest.push('\n');
+            }
+        }
+    }
+    assert_eq!(token.len(), 64, "{out}");
+    (rest, token)
+}
+
+/// A pairs table of files that cover the same sites: equal genotypes at a
+/// share of the 6,412 sites that follows the relatedness.
+fn table(rel: f64) -> String {
+    let ibs2 = (6412.0 * (0.5 + 0.5 * rel)).round();
+    format!("{PAIRS}a\tb\t{rel}\t0\t{ibs2}\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t6412\t0\t0\t-1\n")
+}
+
+/// `og identity plan` then `bind` on one input, as identity_check runs them:
+/// bind gets the plan's token, `sketch` when the plan asks for one, and
+/// `extra` (the tables). Returns bind's exit code, stdout and stderr.
+fn plan_bind(common: &[&str], sketch: &Path, extra: &[&str]) -> (i32, String, String) {
+    let mut args = vec!["identity", "plan"];
+    args.extend_from_slice(common);
+    let (code, out, err) = og(&args);
+    assert_eq!(code, 0, "{err}");
+    let (rest, token) = token_of(&out);
+    args[1] = "bind";
+    args.extend(["--token", token.as_str()]);
+    if rest.contains("action\tsketch\n") {
+        args.extend(["--sketch", sketch.to_str().unwrap()]);
+    }
+    args.extend_from_slice(extra);
+    og(&args)
+}
+
 const PAIRS: &str = "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n";
 
 #[test]
@@ -111,14 +153,25 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let args = common("plan");
     let (code, out, err) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert_eq!(code, 0, "{err}");
+    let (out, token) = token_of(&out);
     assert_eq!(
         out,
         "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\naction\tsketch\n"
     );
     let sketch = g.join("x.somalier");
     fs::write(&sketch, "s").unwrap();
+    // bind needs the plan's token.
     let mut args = common("bind");
     args.extend(["--sketch".into(), sketch.to_str().unwrap().into()]);
+    let (code, _, err) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--token is required"), "{err}");
+    let mut wrong = args.clone();
+    wrong.extend(["--token".into(), "0".repeat(64)]);
+    let (code, _, err) = og(&wrong.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("changed while it was being checked"), "{err}");
+    args.extend(["--token".into(), token]);
     let (code, out, err) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert_eq!(code, 0, "{err}");
     assert_eq!(
@@ -136,7 +189,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let args = common("plan");
     let (_, out, _) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert_eq!(
-        out,
+        token_of(&out).0,
         "label\tKIT7\nverdict\tknown-alias\nkind\twgs-vcf\naction\tnone\n"
     );
     // A new file names the anchor to compare with.
@@ -157,6 +210,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
         sites.as_str(),
     ];
     let (_, out, _) = og(&args);
+    let (_, token) = token_of(&out);
     let compare: Vec<&str> = out.lines().filter(|l| l.starts_with("compare\t")).collect();
     assert_eq!(compare.len(), 1, "{out}");
     // A gVCF against the variants-only anchor: relate --unknown.
@@ -174,7 +228,11 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let pairs_arg = format!("S={}", pairs.display());
     let mut args = args.to_vec();
     args[1] = "bind";
-    args.extend(["--pairs", &pairs_arg]);
+    // An unknown pair: the same table stands for the one related without
+    // --unknown (files that cover the same sites).
+    args.extend([
+        "--pairs", &pairs_arg, "--joint", &pairs_arg, "--token", &token,
+    ]);
     let (code, out, err) = og(&args);
     assert_eq!(code, 1);
     assert!(out.is_empty());
@@ -221,12 +279,37 @@ fn compare_prints_the_verdict() {
     let p = g.join("p.tsv");
     fs::write(
         &p,
-        format!("{PAIRS}a\tb\t0.97\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t6412\t0\t0\t-1\n"),
+        format!("{PAIRS}a\tb\t0.97\t0\t6350\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t6412\t0\t0\t-1\n"),
     )
     .unwrap();
     let (code, out, _) = og(&["identity", "compare", p.to_str().unwrap()]);
     assert_eq!(code, 0);
     assert_eq!(out, "verdict\tsame\nrelatedness\t0.9700\nsites\t6412\n");
+    // A --unknown table of one person with reciprocal dropout, and the same
+    // pair without --unknown: the sites both genotyped agree.
+    let u = g.join("u.tsv");
+    fs::write(
+        &u,
+        format!("{PAIRS}a\tb\t0.55\t0\t16500\t0.9\t1000\t1000\t1\t700\t1\t1\t1\t17766\t0\t0\t-1\n"),
+    )
+    .unwrap();
+    let j = g.join("j.tsv");
+    fs::write(
+        &j,
+        format!("{PAIRS}a\tb\t0.99\t0\t1386\t0.9\t700\t700\t1\t700\t1\t1\t1\t1400\t0\t0\t-1\n"),
+    )
+    .unwrap();
+    let (code, out, _) = og(&[
+        "identity",
+        "compare",
+        u.to_str().unwrap(),
+        j.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "verdict\tinconclusive\nrelatedness\tNA\nsites\t17766\n"
+    );
     fs::write(
         &p,
         format!("{PAIRS}a\tb\t0.97\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t412\t0\t0\t-1\n"),
@@ -252,22 +335,22 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         gz_vcf(&vcf, "sample1");
         let sketch = g.join(format!("{s}.somalier"));
         fs::write(&sketch, s).unwrap();
-        let (code, _, err) = og(&[
-            "identity",
-            "bind",
-            "--genome-dir",
-            own.to_str().unwrap(),
-            "--sample",
-            s,
-            "--role",
-            "vcf",
-            "--input",
-            vcf.to_str().unwrap(),
-            "--sketch",
-            sketch.to_str().unwrap(),
-            "--sites",
-            sites.as_str(),
-        ]);
+        let (code, _, err) = plan_bind(
+            &[
+                "--genome-dir",
+                own.to_str().unwrap(),
+                "--sample",
+                s,
+                "--role",
+                "vcf",
+                "--input",
+                vcf.to_str().unwrap(),
+                "--sites",
+                sites.as_str(),
+            ],
+            &sketch,
+            &[],
+        );
         assert_eq!(code, 0, "{err}");
         let to = gd.join(".owngenome-identity");
         fs::create_dir_all(&to).unwrap();
@@ -283,9 +366,12 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         gd.to_str().unwrap(),
         "--roster",
         roster.to_str().unwrap(),
+        "--sites",
+        sites.as_str(),
     ];
     let (code, out, err) = og(&base);
     assert_eq!(code, 0, "{err}");
+    let (out, token) = token_of(&out);
     let f: Vec<&str> = out.trim_end().split('\t').collect();
     assert_eq!(
         (f[0], f[1], f[2], f[5]),
@@ -297,22 +383,18 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         "{out}"
     );
     let pairs = g.join("ab.tsv");
-    let decide = |rel: &str| {
-        fs::write(
-            &pairs,
-            format!("{PAIRS}a\tb\t{rel}\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t6412\t0\t0\t-1\n"),
-        )
-        .unwrap();
+    let decide = |rel: f64, token: &str| {
+        fs::write(&pairs, table(rel)).unwrap();
         let mut args = base.to_vec();
         args[2] = "decide";
         let p = format!("A:B={}", pairs.display());
-        args.extend(["--pairs", &p]);
+        args.extend(["--pairs", &p, "--joint", &p, "--token", token]);
         og(&args)
     };
-    let (code, out, err) = decide("0.05");
+    let (code, out, err) = decide(0.05, &token);
     assert_eq!((code, out.as_str()), (0, "pairs\t1\n"), "{err}");
     assert!(err.contains("the genotypes show two people"), "{err}");
-    let (code, _, err) = decide("0.99");
+    let (code, _, err) = decide(0.99, &token);
     assert_eq!(code, 1);
     assert!(
         err.starts_with(
@@ -320,5 +402,149 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         ),
         "{err}"
     );
+    // B's anchor sketched again after the plan: its table may be of the old
+    // sketch, so nothing is settled.
+    let kept = fs::read_dir(gd.join(".owngenome-identity").join("B"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "somalier"))
+        .unwrap();
+    fs::write(&kept, "another sketch").unwrap();
+    let (code, _, err) = decide(0.05, &token);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("changed while the run's shared labels were being checked"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn a_cohort_retry_on_a_reordered_panel_is_not_related_on_the_old_sketches() {
+    // Run 1, panel P: rows A and B each give a gVCF (the anchor) and a VCF,
+    // both labelled sample1, of two people. Run 2 gives only the VCFs,
+    // already bound, with the panel's sites reordered (P'). Both anchors
+    // still hold sketches made on P; relate on P' would read other loci.
+    let g = tmp("cohort-panel");
+    let gd = g.join("genome");
+    fs::create_dir_all(&gd).unwrap();
+    let sites = sites(&g);
+    let reordered = g.join("sites-reordered.vcf");
+    fs::write(
+        &reordered,
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr2\t7\t.\tC\tT\t.\t.\t.\nchr1\t5\t.\tA\tG\t.\t.\t.\n",
+    )
+    .unwrap();
+    let reordered = reordered.display().to_string();
+    let same = g.join("same.tsv");
+    fs::write(&same, table(0.98)).unwrap();
+    let to = gd.join(".owngenome-identity");
+    fs::create_dir_all(&to).unwrap();
+    for s in ["A", "B"] {
+        let own = g.join(format!("task-{s}"));
+        fs::create_dir_all(&own).unwrap();
+        let sketch = g.join(format!("{s}.somalier"));
+        fs::write(&sketch, s).unwrap();
+        for role in ["gvcf", "vcf"] {
+            let f = g.join(format!("{s}.{role}.gz"));
+            gz_vcf(&f, "sample1");
+            let p = format!("{s}={}", same.display());
+            let (code, _, err) = plan_bind(
+                &[
+                    "--genome-dir",
+                    own.to_str().unwrap(),
+                    "--sample",
+                    s,
+                    "--role",
+                    role,
+                    "--input",
+                    f.to_str().unwrap(),
+                    "--sites",
+                    sites.as_str(),
+                ],
+                &sketch,
+                &["--pairs", &p, "--joint", &p],
+            );
+            assert_eq!(code, 0, "{err}");
+        }
+        fs::rename(own.join(".owngenome-identity").join(s), to.join(s)).unwrap();
+    }
+    // Run 2: the VCFs again, on P': bound already, nothing to compare.
+    for s in ["A", "B"] {
+        let f = g.join(format!("{s}.vcf.gz"));
+        let (code, out, err) = og(&[
+            "identity",
+            "plan",
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--sample",
+            s,
+            "--role",
+            "vcf",
+            "--input",
+            f.to_str().unwrap(),
+            "--sites",
+            reordered.as_str(),
+        ]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("action\tnone\n"), "{out}");
+    }
+    let roster = g.join("roster.txt");
+    fs::write(&roster, "A\nB\n").unwrap();
+    let cohort = |mode: &str, panel: &str, extra: &[&str]| {
+        let mut args = vec![
+            "identity",
+            "cohort",
+            mode,
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--roster",
+            roster.to_str().unwrap(),
+            "--sites",
+            panel,
+        ];
+        args.extend_from_slice(extra);
+        og(&args)
+    };
+    let two = g.join("two.tsv");
+    fs::write(&two, table(0.05)).unwrap();
+    let two_arg = format!("A:B={}", two.display());
+    // P': the pair is not related, and cannot be settled.
+    let (code, out, err) = cohort("plan", &reordered, &[]);
+    assert_eq!(code, 0, "{err}");
+    let (rest, token) = token_of(&out);
+    assert!(rest.trim_end().ends_with("\tnone"), "{rest}");
+    let (code, _, err) = cohort("decide", &reordered, &["--token", &token]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("another somalier sites file"), "{err}");
+    // A table made anyway on P' does not change that.
+    let (code, _, err) = cohort(
+        "decide",
+        &reordered,
+        &["--token", &token, "--pairs", &two_arg, "--joint", &two_arg],
+    );
+    assert_eq!(code, 1, "{err}");
+    // The token of one panel does not pass for the other.
+    let (code, out, _) = cohort("plan", &sites, &[]);
+    assert_eq!(code, 0);
+    let (rest, same_token) = token_of(&out);
+    assert_ne!(same_token, token);
+    let (code, _, err) = cohort(
+        "decide",
+        &sites,
+        &["--token", &token, "--pairs", &two_arg, "--joint", &two_arg],
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("changed while"), "{err}");
+    // The same panel: related, two people.
+    assert!(rest.trim_end().ends_with("\tplain"), "{rest}");
+    let (code, _, err) = cohort(
+        "decide",
+        &sites,
+        &["--token", &same_token, "--pairs", &two_arg],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("the genotypes show two people"), "{err}");
     let _ = fs::remove_dir_all(&g);
 }

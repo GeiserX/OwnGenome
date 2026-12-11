@@ -6,20 +6,28 @@
 //!   `compare<TAB>SAMPLE<TAB>SKETCH<TAB>METHOD` line per anchor to compare
 //!   with (`-` for an anchor that has no sketch; METHOD `plain`, `unknown`
 //!   for `somalier relate --unknown`, or `none`: run nothing, as for an
-//!   anchor sketched on another sites panel). Its stdout is for
-//!   `scripts/lib/identity.sh`, which never prints it.
-//! - `bind` decides with the sketch and the pairs tables and writes the
-//!   record. It prints `label`, `verdict`, `kind`, `status` and `note` (the
-//!   status in words) lines, and
-//!   its notices on stderr.
+//!   anchor sketched on another sites panel), then `token<TAB>T`. Its stdout
+//!   is for `scripts/lib/identity.sh`, which never prints it.
+//! - `bind` takes the plan's token (`--token T`) and refuses when a plan
+//!   made now differs: the input, the sites file or an anchor changed
+//!   since. It decides with the sketch and the pairs tables (`--pairs`, and
+//!   `--joint` for each `unknown` pair: the same pair related without
+//!   `--unknown`) and writes the record. It prints `label`, `verdict`,
+//!   `kind`, `status` and `note` (the status in words) lines, and its
+//!   notices on stderr.
 //! - Both take the run's policy: `--sites FILE` (somalier's sites file,
 //!   read for its panel digest) or `--no-sites` (no comparison can run, so
 //!   the input is bound as not checked), and `--allow-unverified`. A
 //!   decision kept from a run with another policy is made again.
-//! - `cohort plan|decide` settles the labels rows of one Nextflow run share:
-//!   `plan` prints one `pair<TAB>A<TAB>B<TAB>SKETCH_A<TAB>SKETCH_B<TAB>METHOD`
-//!   line per pair, `decide` reads their pairs tables (`--pairs A:B=FILE`).
-//! - `compare` prints the verdict of one `somalier relate` pairs table.
+//! - `cohort plan|decide` settles the labels rows of one Nextflow run share,
+//!   with the run's `--sites FILE` or `--no-sites`: `plan` prints one
+//!   `pair<TAB>A<TAB>B<TAB>SKETCH_A<TAB>SKETCH_B<TAB>METHOD` line per pair
+//!   (`none` for anchors not sketched on the run's panel) and a
+//!   `token<TAB>T` line; `decide` takes the token and reads their pairs
+//!   tables (`--pairs A:B=FILE`, `--joint A:B=FILE`).
+//! - `compare` prints the verdict of one `somalier relate` pairs table, with
+//!   the same pair related without `--unknown` as a second table when the
+//!   first was related with it.
 //!
 //! A refusal is `ERROR: ...` on stderr and exit 1; a usage error exit 2.
 
@@ -38,10 +46,12 @@ use crate::record;
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
                         [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified]
        og identity bind --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified] [--sketch FILE] [--pairs SAMPLE=PAIRS.tsv]...
-       og identity cohort plan --genome-dir DIR --roster FILE
-       og identity cohort decide --genome-dir DIR --roster FILE [--pairs A:B=PAIRS.tsv]... [--allow-unverified] [--no-sites]
-       og identity compare PAIRS.tsv
+                        [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified] --token T [--sketch FILE]
+                        [--pairs SAMPLE=PAIRS.tsv]... [--joint SAMPLE=PAIRS.tsv]...
+       og identity cohort plan --genome-dir DIR --roster FILE --sites FILE|--no-sites
+       og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
+                        [--joint A:B=PAIRS.tsv]... [--allow-unverified]
+       og identity compare PAIRS.tsv [JOINT.tsv]
 ";
 
 #[derive(Default)]
@@ -56,6 +66,8 @@ struct Args {
     assay: Assay,
     sketch: Option<PathBuf>,
     pairs: Vec<(String, PathBuf)>,
+    joint: Vec<(String, PathBuf)>,
+    token: Option<String>,
     allow_unverified: bool,
     no_sites: bool,
     sites: Option<PathBuf>,
@@ -92,15 +104,21 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
                 a.assay = Assay::parse(&v).ok_or_else(|| format!("unknown assay '{v}'"))?
             }
             "--sketch" if verb == "bind" => a.sketch = Some(v.into()),
-            "--pairs" if verb == "bind" || verb == "cohort decide" => {
+            "--pairs" | "--joint" if verb == "bind" || verb == "cohort decide" => {
                 let (s, f) = v
                     .split_once('=')
-                    .ok_or_else(|| format!("--pairs needs SAMPLE=FILE, not '{v}'"))?;
-                a.pairs.push((s.to_owned(), f.into()));
+                    .ok_or_else(|| format!("{flag} needs SAMPLE=FILE, not '{v}'"))?;
+                let list = if flag == "--pairs" {
+                    &mut a.pairs
+                } else {
+                    &mut a.joint
+                };
+                list.push((s.to_owned(), f.into()));
             }
+            "--token" if verb == "bind" || verb == "cohort decide" => a.token = Some(v),
             "--allow-unverified" if verb != "cohort plan" => a.allow_unverified = true,
-            "--no-sites" if verb != "cohort plan" => a.no_sites = true,
-            "--sites" if verb == "plan" || verb == "bind" => a.sites = Some(v.into()),
+            "--no-sites" => a.no_sites = true,
+            "--sites" => a.sites = Some(v.into()),
             other => return Err(format!("unrecognized argument '{other}'")),
         }
         i += 1;
@@ -111,6 +129,24 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
 fn read_text(p: &Path) -> Result<String, IdentityError> {
     std::fs::read_to_string(p)
         .map_err(|e| IdentityError::Io(format!("cannot read {}: {e}", p.display())))
+}
+
+/// The run's panel digest: `--sites FILE` or `--no-sites`, one of them.
+fn active_panel(a: &Args) -> Result<Option<String>, Result<IdentityError, String>> {
+    match (&a.sites, a.no_sites) {
+        (Some(f), false) => Ok(Some(record::panel_digest(f).map_err(Ok)?)),
+        (None, true) => Ok(None),
+        _ => Err(Err("give --sites FILE or --no-sites".into())),
+    }
+}
+
+/// Each `KEY=FILE` read.
+fn tables(list: &[(String, PathBuf)]) -> Result<BTreeMap<String, String>, IdentityError> {
+    let mut out = BTreeMap::new();
+    for (k, f) in list {
+        out.insert(k.clone(), read_text(f)?);
+    }
+    Ok(out)
 }
 
 fn verdict_word(v: &Verdict) -> &'static str {
@@ -155,10 +191,13 @@ fn run(
     out: &mut dyn Write,
 ) -> Result<(), Result<IdentityError, String>> {
     if verb == "compare" {
-        let [file] = args else {
-            return Err(Err("compare takes one pairs table".into()));
+        let (file, joint) = match args {
+            [file] => (file, None),
+            [file, joint] => (file, Some(read_text(Path::new(joint)).map_err(Ok)?)),
+            _ => return Err(Err("compare takes one or two pairs tables".into())),
         };
-        let v = genotype::from_pairs(&read_text(Path::new(file)).map_err(Ok)?).map_err(Ok)?;
+        let v = genotype::from_pairs(&read_text(Path::new(file)).map_err(Ok)?, joint.as_deref())
+            .map_err(Ok)?;
         let rel = match v {
             Gt::Same { relatedness, .. } | Gt::Different { relatedness, .. } => {
                 format!("{relatedness:.4}")
@@ -179,11 +218,7 @@ fn run(
     let a = parse(verb, args).map_err(Err)?;
     let (header_text, roster) = request_parts(&a)?;
     let run_id = a.run.clone().unwrap_or_default();
-    let panel = match (&a.sites, a.no_sites) {
-        (Some(f), false) => Some(record::panel_digest(f).map_err(Ok)?),
-        (None, true) => None,
-        _ => return Err(Err("give --sites FILE or --no-sites".into())),
-    };
+    let panel = active_panel(&a)?;
     let req = Request {
         genome_dir: a.genome_dir.as_deref().expect("checked"),
         sample: a.sample.as_deref().expect("checked"),
@@ -222,15 +257,16 @@ fn run(
                 };
                 let _ = writeln!(out, "compare\t{}\t{sketch}\t{method}", c.with);
             }
+            let _ = writeln!(out, "token\t{}", p.token);
         }
         "bind" => {
-            let mut pairs = BTreeMap::new();
-            for (s, f) in &a.pairs {
-                pairs.insert(s.clone(), read_text(f).map_err(Ok)?);
-            }
             let ev = Evidence {
+                token: a.token.clone().ok_or_else(|| {
+                    Err("--token is required: the token og identity plan printed".to_owned())
+                })?,
                 sketch: a.sketch.clone(),
-                pairs,
+                pairs: tables(&a.pairs).map_err(Ok)?,
+                joint: tables(&a.joint).map_err(Ok)?,
             };
             let o = bind::bind(&req, &ev).map_err(Ok)?;
             for n in &o.notices {
@@ -264,7 +300,9 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(str::to_owned)
         .collect();
-    let pairs = cohort::plan(genome, &roster).map_err(Ok)?;
+    let active = active_panel(&a)?;
+    let pairs = cohort::plan(genome, &roster, active.as_deref()).map_err(Ok)?;
+    let token = cohort::token(&pairs, active.as_deref());
     if mode == "plan" {
         for p in &pairs {
             let show =
@@ -279,14 +317,25 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
                 p.method.as_str()
             );
         }
+        let _ = writeln!(out, "token\t{token}");
         return Ok(());
     }
-    let mut tables = BTreeMap::new();
-    for (k, f) in &a.pairs {
-        tables.insert(k.clone(), read_text(f).map_err(Ok)?);
+    let Some(given) = &a.token else {
+        return Err(Err(
+            "--token is required: the token og identity cohort plan printed".into(),
+        ));
+    };
+    // The records or the sites file changed since the plan: its pairs and
+    // tables may describe other files.
+    if *given != token {
+        return Err(Ok(IdentityError::Io(
+            "the identity records or the somalier sites file changed while the run's shared labels were being checked; nothing was settled. Run again.".into(),
+        )));
     }
+    let main = tables(&a.pairs).map_err(Ok)?;
+    let joint = tables(&a.joint).map_err(Ok)?;
     let mut first_error = None;
-    for v in cohort::decide(&pairs, &tables, a.allow_unverified, a.no_sites) {
+    for v in cohort::decide(&pairs, &main, &joint, a.allow_unverified, active.is_none()) {
         match v {
             Ok(notice) => eprintln!("{notice}"),
             Err(e) => {
