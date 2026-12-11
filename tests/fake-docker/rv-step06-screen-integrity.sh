@@ -26,6 +26,8 @@
 #     does a repaired ClinVar index or reference .fai;
 #   - a .csi beside ClinVar's .tbi that appears or changes rebuilds the
 #     copy (og cache keys every index beside an input);
+#   - a reference .fai changed right after the sample's intake (which reads
+#     it) stops the step with exit 2 and no hits: the key comes before it;
 #   - ClinVar replaced after the step read its contigs stops the step with
 #     exit 2, before it builds the copy (a stale copy) or writes a hit (a
 #     current one), and leaves no hits; the next run builds the copy and
@@ -168,6 +170,16 @@ for a in "$@"; do
   a=${a//\/pgp-bin\/og/og}
   cmd+=("${a//\/genome\//${GENOME_DIR}/}")
 done
+# FAKE_FAI_SWAP, when that file exists: after the validator normalises the
+# sample VCF (the last read of the intake), the reference .fai gains a contig,
+# and the file is removed.
+if [ -n "${FAKE_FAI_SWAP:-}" ] && [ -f "$FAKE_FAI_SWAP" ] && [[ " ${cmd[*]} " == *' normalize '*' VCF '* ]]; then
+  rc=0
+  PATH="${FAKE_TOOLS}:${PATH}" "${cmd[@]}" || rc=$?
+  printf 'chr2\t242193529\t253404903\t60\t61\n' >> "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+  rm -f "$FAKE_FAI_SWAP"
+  exit "$rc"
+fi
 PATH="${FAKE_TOOLS}:${PATH}" exec "${cmd[@]}"
 HOOK
 chmod +x "${CASE_WORK}/hook-run"
@@ -303,6 +315,25 @@ targets=$(grep '^targets' "$FAKE_TOOL_LOG" | sort -u | paste -sd' ' -)
 [ -f "${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf" ] || fail "the run after the swap wrote no hits"
 echo "the run after the swap copies and screens the new release on chr1 and chr2: PASS"
 printf 'placeholder\n' > "$S1V"
+
+# --- A reference .fai that changes at the end of the sample's intake --------------------
+# The key is taken before the intake, which reads the reference's .fai, so a .fai
+# replaced right after the intake is a change since the key: the step stops with
+# exit 2 and publishes no hit, with the copy current or not.
+FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+cp "$FAI" "${CASE_WORK}/fai.orig"
+run_rc before-fai-swap "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc before-fai-swap 0
+rm -rf "${GENOME_DIR}/sample1/clinvar"
+: > "${CASE_WORK}/fai-swap"
+FAKE_FAI_SWAP="${CASE_WORK}/fai-swap" run_rc fai-swap "${SCRIPTS}/06-clinvar-screen.sh" sample1
+[ ! -e "${CASE_WORK}/fai-swap" ] || fail "fai-swap: the planted .fai change never ran"
+expect_rc fai-swap 2
+for f in hits.vcf hits.tsv conflicting.tsv deep_intronic.tsv cdna_check.tsv cdna_scan.tsv; do
+  [ ! -e "${GENOME_DIR}/sample1/clinvar/sample1_clinvar_${f}" ] || fail "fai-swap: a screen across two reference indexes wrote sample1_clinvar_${f}"
+done
+cp "${CASE_WORK}/fai.orig" "$FAI"
+echo "a reference .fai changed at the end of the intake stops the step before any hit: PASS"
 
 # The callset may be read-only even when the screen can write its output.
 if [ "$(id -u)" -ne 0 ]; then
