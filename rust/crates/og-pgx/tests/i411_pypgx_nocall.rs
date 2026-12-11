@@ -215,7 +215,8 @@ fn cyp2c19_corroboration_reads_the_nested_gene_and_requires_agreement() {
 
 /// A PharmCAT no-call with zero rs4244285-A copies (G/G in the report, or
 /// step 32's verified dosage 0) is an ordinary no-call: no *2 review, and
-/// pypgx's non-normal call keeps its warning. An A copy still holds it.
+/// pypgx's non-normal call keeps its warning, also when the report has no
+/// CYP2C19 entry at all. An A copy still holds it.
 #[test]
 fn a_cyp2c19_no_call_with_zero_a_copies_is_not_held_for_review() {
     let unexplained = "leaves CYP2C19 rs4244285-A evidence unexplained";
@@ -236,6 +237,12 @@ fn a_cyp2c19_no_call_with_zero_a_copies_is_not_held_for_review() {
         ("gg-report", with_marker("G/G"), "", false),
         ("zero-pypgx", no_call.clone(), "0", false),
         ("gg-both", with_marker("G/G"), "0", false),
+        (
+            "absent-zero",
+            gene("CYP2C9", "*1", "*1", "Normal Metabolizer", None),
+            "0",
+            false,
+        ),
         ("ag-report", with_marker("A/G"), "", true),
         ("one-pypgx", no_call.clone(), "1", true),
     ] {
