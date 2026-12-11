@@ -50,17 +50,12 @@ done
 # fastq_trimmed.part/, renamed to fastq_trimmed/ only when it finished, so a
 # run that was killed leaves no half-written FASTQ for step 02 to align.
 STAMP="${OUTPUT_DIR}/${SAMPLE}_fastp_inputs.tsv"
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+TRIMMED="${OUTPUT_DIR}/${SAMPLE}"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-cache_step 01b
+cache_step 01b trim
 cache_image "$FASTP_IMAGE"
-cache_in reads_1 "$R1"
-cache_in reads_2 "$R2"
-cache_out trimmed_1 "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz"
-cache_out trimmed_2 "${OUTPUT_DIR}/${SAMPLE}_R2.fastq.gz"
-cache_out report_json "${OUTPUT_DIR}/${SAMPLE}_fastp.json"
-cache_out report_html "${OUTPUT_DIR}/${SAMPLE}_fastp.html"
-cache_out inputs_record "$STAMP"
 # old_trim_matches: the check from before receipts, which adopts a trimmed
 # pair it would have skipped once (docs/design/cache-keys.md).
 old_trim_matches() {
@@ -69,7 +64,7 @@ old_trim_matches() {
     && trimmed_reads_current "$SAMPLE_DIR" "$SAMPLE"
 }
 if cache_current old_trim_matches; then
-  echo "Trimmed FASTQs of these raw reads already exist in ${OUTPUT_DIR}/, skipping."
+  echo "Trimmed FASTQs already exist in ${OUTPUT_DIR}/, skipping."
   cache_kept
   echo "Delete them to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0

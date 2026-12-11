@@ -68,17 +68,20 @@ done
 VARIANTS="${OUTPUT_DIR}/results/variants/variants.vcf.gz"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-# strelka_run: declare this run; the caller adds the outputs.
+# The PAR cut a male sample is called with, and the configured workspace
+# (assets/cache_inputs.tsv).
+MALE_PAR=""
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+[ "$SEX" != male ] || MALE_PAR=$PAR_BED
+WORKFLOW="${OUTPUT_DIR}/runWorkflow.py"
+# strelka_run RUN: start RUN (call, configure) and take its token.
 strelka_run() {
-  cache_step 03c
+  cache_step 03c "$1"
   cache_image "$STRELKA_IMAGE"
   cache_image "$BCFTOOLS_IMAGE"
-  cache_in alignment "$BAM"
-  cache_res reference "$REF_FASTA"
   if [ "$SEX" = male ]; then
     cache_image "$SAMTOOLS_IMAGE"
     cache_param ploidy male
-    cache_res par "$PAR_BED"
   fi
 }
 # old_run_matches: the check from before receipts, which adopts a finished or
@@ -95,9 +98,7 @@ old_run_finished() { old_run_matches && [ -f "$VARIANTS" ] && [ -f "${VARIANTS}.
 # A run with its VCF is finished: resuming it would keep that VCF whatever the
 # inputs are now.
 old_run_configured() { old_run_matches && [ -f "${OUTPUT_DIR}/runWorkflow.py" ] && [ ! -f "$VARIANTS" ]; }
-strelka_run
-cache_out vcf "$VARIANTS"
-cache_out vcf_index "${VARIANTS}.tbi"
+strelka_run call
 if cache_current old_run_finished; then
   # The receipts carry the run from here, so the record from before them
   # cannot vouch for the workspace once an input changes.
@@ -110,8 +111,7 @@ fi
 
 # Step 1: Configure Strelka2 germline workflow (skipped when an interrupted
 # run of this BAM can be resumed)
-strelka_run
-cache_out workflow "${OUTPUT_DIR}/runWorkflow.py"
+strelka_run configure
 if cache_current old_run_configured; then
   echo "[1/2] Found an unfinished Strelka2 run in ${OUTPUT_DIR}/; resuming it."
   cache_kept
@@ -184,16 +184,14 @@ rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
 # The key of the inputs the workspace was configured from (the BAM, the
 # reference and the ploidy cut): the run below is sealed with it, and og
 # cache seals its results legacy when the workspace's receipt is.
-# shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
+# shellcheck disable=SC2154  # set by cache_step (scripts/lib/cache.sh)
 WORKSPACE_TOKEN=$CACHE_TOKEN
 
 # Step 2: Run the workflow, as the run of the results from here. It runs the
 # configured workspace, so it stops when an input changed since the check
 # above (docs/design/cache-keys.md, "Operating assumptions", rule 2).
-strelka_run
-cache_out vcf "$VARIANTS"
-cache_out vcf_index "${VARIANTS}.tbi"
-cache_continue "$WORKSPACE_TOKEN" "${OUTPUT_DIR}/runWorkflow.py"
+strelka_run call
+cache_continue "$WORKSPACE_TOKEN" "$WORKFLOW"
 echo "[2/2] Running Strelka2 (this takes 1-2 hours for 30X WGS)..."
 run_in --cpus "$THREADS" --memory 16g \
   "$STRELKA_IMAGE" \

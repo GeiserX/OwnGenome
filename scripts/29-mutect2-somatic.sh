@@ -82,21 +82,28 @@ done
 FINAL_OUTPUT="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
 CACHE_RECIPE=1
-cache_step 29
+# The BED INTERVALS names, and the optional resources the run uses
+# (assets/cache_inputs.tsv): has_vcf decides, so a VCF without its .tbi
+# counts as absent.
+INTERVALS_BED=""
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+case "$INTERVALS" in
+  chip) INTERVALS_BED="${PGP_ROOT}/assets/chip_genes_grch38.bed" ;;
+  /genome/*) [ ! -f "${GENOME_DIR}/${INTERVALS#/genome/}" ] || INTERVALS_BED="${GENOME_DIR}/${INTERVALS#/genome/}" ;;
+esac
+GNOMAD_USED=""
+PON_USED=""
+COMMON_USED=""
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+[ "$HAVE_GNOMAD" = no ] || GNOMAD_USED=$GNOMAD_VCF
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+[ "$HAVE_PON" = no ] || PON_USED=$PON_VCF
+# shellcheck disable=SC2034  # read by cache_step (assets/cache_inputs.tsv)
+[ "$HAVE_COMMON" = no ] || COMMON_USED=$COMMON_VCF
+cache_step 29 call
 cache_image "$GATK_IMAGE"
 cache_image "$BCFTOOLS_IMAGE"
 cache_param intervals "$INTERVALS"
-case "$INTERVALS" in
-  chip) cache_res intervals_bed "${PGP_ROOT}/assets/chip_genes_grch38.bed" ;;
-  /genome/*) [ ! -f "${GENOME_DIR}/${INTERVALS#/genome/}" ] || cache_res intervals_bed "${GENOME_DIR}/${INTERVALS#/genome/}" ;;
-esac
-cache_in alignment "$BAM"
-cache_res reference "$REF_FASTA"
-# has_vcf decides what the run uses: a VCF without its .tbi counts as absent.
-cache_res_opt germline_resource "$([ "$HAVE_GNOMAD" = no ] || echo "$GNOMAD_VCF")"
-cache_res_opt panel_of_normals "$([ "$HAVE_PON" = no ] || echo "$PON_VCF")"
-cache_res_opt common_sites "$([ "$HAVE_COMMON" = no ] || echo "$COMMON_VCF")"
-cache_out vcf "$FINAL_OUTPUT"
 # old_run_matches: the check from before receipts, which adopts a result it
 # would have skipped once (docs/design/cache-keys.md). RUN_FILE held INTERVALS
 # and which optional resources were there, the pileup scope, then the BAM's

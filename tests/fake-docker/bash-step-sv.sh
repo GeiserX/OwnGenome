@@ -8,6 +8,8 @@
 #   GRIDSS (04b): runs with --workingdir sv_gridss/work, removed once the VCF
 #     is written; it is skipped, with the reason, when Docker has less memory
 #     than GRIDSS_MIN_MEM_GB (default 32; the fake Docker reports 16 GiB).
+#     A run that misses clears the working folder and assembly an earlier
+#     run left, and names the blacklist in its key exactly when it passes -b.
 #     After the raw VCF it writes sv_gridss/<sample>_gridss.high.vcf.gz with
 #     bcftools and GRIDSS's high-confidence rule (QUAL>=1000 && INFO/AS>0 &&
 #     INFO/RAS>0), and its index, and says its calls are left out of the SV
@@ -64,7 +66,11 @@ case "$args" in
     printf '##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${h}.vcf" ;;
   *" gridss "*|*"gridss.sh "*|*"/gridss "*)
     w=$(sed -n 's/.* --workingdir \([^ ]*\) .*/\1/p' <<<"$args")
-    if [ -n "$w" ]; then mkdir -p "$(host_path "$w")"; : > "$(host_path "$w")/intermediate.bam"; fi ;;
+    # What GRIDSS finds to resume from, as it starts.
+    if [ -n "$w" ]; then
+      find "$(dirname "$(host_path "$w")")" -name '*stale*' -o -name '*_assembly.bam' > "${CASE_WORK}/gridss-found"
+      mkdir -p "$(host_path "$w")"; : > "$(host_path "$w")/intermediate.bam"
+    fi ;;
   *" bcftools query -l "*"_sv.bcf "*)
     printf '%s\n' sample1 ;;
   *" bcftools stats "*)
@@ -182,6 +188,36 @@ GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-new-bam "${SCRIPTS}/04b-gridss.sh" sampl
 output_lacks gridss-new-bam 'skipping GRIDSS'
 docker_log_has '^run image=[^ ]*gridss' "step 04b kept the VCF of the replaced BAM"
 cp -p "${CASE_WORK}/bam.orig" "$BAM1"
+
+# A run that misses starts GRIDSS from nothing: the working folder and the
+# assembly an earlier run left are gone first, as GRIDSS would resume from
+# them. The blacklist is chosen once, for -b and the key alike: one removed
+# between the two (a DEBUG trap removes it right before the run is declared
+# again) leaves a VCF that the next run, without the blacklist, keeps only
+# if it was called without it.
+BL="${GENOME_DIR}/reference/ENCFF356LFX.bed"
+[ -s "$BL" ] || printf 'chr1\t0\t1\n' > "$BL"
+rm -rf "${GENOME_DIR}/sample1/sv_gridss"
+mkdir -p "${GENOME_DIR}/sample1/sv_gridss/work"
+: > "${GENOME_DIR}/sample1/sv_gridss/work/stale-intermediate.bam"
+: > "${GENOME_DIR}/sample1/sv_gridss/sample1_assembly.bam"
+cat > "${CASE_WORK}/race-env" <<'EOF'
+[ "${0##*/}" = 04b-gridss.sh ] || return 0
+race_n=0
+trap 'case $BASH_COMMAND in gridss_run*) race_n=$((race_n + 1)); [ "$race_n" -ne 2 ] || rm -f "${GENOME_DIR}/reference/ENCFF356LFX.bed" ;; esac' DEBUG
+EOF
+: > "$FAKE_DOCKER_LOG"
+BASH_ENV="${CASE_WORK}/race-env" GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-race "${SCRIPTS}/04b-gridss.sh" sample1
+[ ! -e "$BL" ] || fail "the DEBUG trap did not remove the blacklist"
+[ ! -s "${CASE_WORK}/gridss-found" ] || fail "GRIDSS started with what an earlier run left: $(cat "${CASE_WORK}/gridss-found")"
+had_b=no
+if grep -q '^run image=[^ ]*gridss.* -b ' "$FAKE_DOCKER_LOG"; then had_b=yes; fi
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-race-next "${SCRIPTS}/04b-gridss.sh" sample1
+again=no
+if grep -q '^run image=[^ ]*gridss' "$FAKE_DOCKER_LOG"; then again=yes; fi
+[ "$had_b" = "$again" ] \
+  || fail "GRIDSS ran with the blacklist: ${had_b}; the next run, without it, ran GRIDSS again: ${again}"
 
 # --- Delly ----------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
