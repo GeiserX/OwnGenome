@@ -24,8 +24,9 @@
 #     regions (.bed or .bed.gz): DeepVariant calls only those, as the Nextflow
 #     route does with --capture_bed. Reads outside the capture are off-target
 #     strays, and the exome model is trained on the targets. Not with
-#     INTERVALS (cut the BED to your regions instead). Unset, an exome is
-#     called over the whole BAM, with a warning. Read only with WES.
+#     INTERVALS (cut the BED to your regions instead). Required with WES:
+#     unset, the step stops before DeepVariant runs, as the Nextflow route
+#     does. Read only with WES.
 #   THREADS      CPUs and DeepVariant shards (default 8)
 #   DV_MEM       container memory (default 32g)
 set -euo pipefail
@@ -73,7 +74,13 @@ esac
 CAPTURE_BED=${CAPTURE_BED:-}
 CAPTURE_MOUNT=()
 CAPTURE_C=""
-if [ "$MODEL_TYPE" = WES ] && [ -n "$CAPTURE_BED" ]; then
+# Without it the whole BAM would be called, and weak off-target calls would
+# reach ClinVar, PharmCAT, VEP and CPSR with nothing to mark them.
+if [ "$MODEL_TYPE" = WES ] && [ -z "$CAPTURE_BED" ]; then
+  echo "ERROR: MODEL_TYPE=WES needs CAPTURE_BED, the BED of the capture kit's target regions: outside them the reads are off-target strays and their calls are weak, and the exome model is trained on the targets. Your sequencing provider can give you the BED (docs/wes-guide.md). To call some regions only, cut the capture BED to them (bedtools intersect) and give that as CAPTURE_BED." >&2
+  exit 2
+fi
+if [ "$MODEL_TYPE" = WES ]; then
   if [ -n "$INTERVALS" ]; then
     echo "ERROR: INTERVALS and CAPTURE_BED both set DeepVariant's regions. Give one BED: the capture regions cut to the regions you want (bedtools intersect), as CAPTURE_BED." >&2
     exit 2
@@ -103,12 +110,8 @@ echo "Threads: ${THREADS}, memory: ${DV_MEM}"
 if [ -n "$INTERVALS" ]; then
   echo "Regions: ${INTERVALS}"
 fi
-if [ -n "$INTERVALS" ] && [ "$MODEL_TYPE" = WES ]; then
-  echo "WARNING: MODEL_TYPE=WES with INTERVALS: DeepVariant calls those intervals, not restricted to a capture kit's target regions. Give the capture regions cut to the regions you want as CAPTURE_BED instead (docs/wes-guide.md)." >&2
-elif [ -n "$CAPTURE_C" ]; then
+if [ -n "$CAPTURE_C" ]; then
   echo "Regions: the capture BED ${CAPTURE_BED}"
-elif [ "$MODEL_TYPE" = WES ]; then
-  echo "WARNING: MODEL_TYPE=WES without CAPTURE_BED: DeepVariant calls the whole BAM, and the off-target calls are weak. Set CAPTURE_BED to the capture kit's BED to call only its target regions (docs/wes-guide.md)." >&2
 fi
 case "$SEX" in
   male) echo "Ploidy: male, chrX and chrY haploid outside the PARs (${PAR_BED#"${PGP_ROOT}"/})" ;;
