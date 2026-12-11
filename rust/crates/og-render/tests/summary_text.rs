@@ -1769,3 +1769,99 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+/// Step 23's summary table of the MANE fixture with every call check
+/// replaced by `checks`; `None` leaves out the CALL_CHECK column.
+fn clinical_checks(d: &Sample, checks: Option<[&str; 3]>) {
+    let rows = [
+        (
+            "chr13\t200\tA\tAT\t0/1\tHIGH\tBRCA2",
+            "frameshift_variant\t0.0001",
+            "rare",
+        ),
+        (
+            "chr14\t500\tCTTT\tC\t0/1\tHIGH\tDSP",
+            "frameshift_variant\t.",
+            "unknown",
+        ),
+        (
+            "chr11\t400\tG\tA\t1/1\tHIGH\tMYBPC3",
+            "stop_gained\t0.0001",
+            "rare",
+        ),
+    ];
+    let mut table =
+        "CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tMAX_AF\tFREQ_TIER".to_owned();
+    if checks.is_some() {
+        table.push_str("\tCALL_CHECK");
+    }
+    table.push('\n');
+    for (i, (site, csq, tier)) in rows.iter().enumerate() {
+        table.push_str(&format!("{site}\t{csq}\t{tier}"));
+        if let Some(c) = checks {
+            table.push_str(&format!("\t{}", c[i]));
+        }
+        table.push('\n');
+    }
+    d.put("clinical/S_clinical_summary.tsv", &table);
+}
+
+#[test]
+fn calls_that_could_not_be_checked_are_not_reported_as_zero_weak_calls() {
+    let d = Sample::new("report-unverified-calls", "S");
+    put_clinical_mane(&d, false);
+    // An array or GT-only VCF: no call had a GQ, DP or AD to judge.
+    clinical_checks(&d, Some(["unknown", "unknown", "unknown"]));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &["Genotype quality not checked: the input has no GQ, DP or AD"],
+        );
+        assert!(!txt.contains("Weak genotype calls"), "{txt}");
+        has(
+            html,
+            &[
+                "Genotype quality not checked",
+                "the input has no GQ, DP or AD",
+            ],
+        );
+        assert!(!html.contains("Weak genotype calls"));
+    });
+    // Some calls checked, some not: both counts.
+    clinical_checks(&d, Some(["weak", "unknown", "unknown"]));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "Weak genotype calls (check the reads): 1",
+                "Unverified genotype calls (no GQ, DP or AD; array or GT-only VCF): 2",
+            ],
+        );
+        has(
+            html,
+            &[
+                "Weak genotype calls",
+                "Unverified genotype calls (no GQ, DP or AD; array or GT-only VCF)",
+            ],
+        );
+        assert!(!txt.contains("Genotype quality not checked"));
+    });
+    // Every call checked: the weak count alone, as before.
+    clinical_checks(&d, Some(["weak", "ok", "ok"]));
+    with_reports(&d, |txt, html| {
+        has(txt, &["Weak genotype calls (check the reads): 1"]);
+        for report in [txt, html] {
+            assert!(!report.contains("Unverified genotype calls"));
+            assert!(!report.contains("Genotype quality not checked"));
+        }
+    });
+    // A table from before the call check: neither line.
+    clinical_checks(&d, None);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("Weak genotype calls"));
+            assert!(!report.contains("Unverified genotype calls"));
+            assert!(!report.contains("Genotype quality not checked"));
+        }
+    });
+}

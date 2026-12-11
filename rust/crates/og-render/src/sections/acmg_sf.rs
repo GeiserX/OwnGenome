@@ -510,10 +510,18 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         ));
     }
     if d.has("weak_calls") {
-        w.push(format!(
-            "  Weak genotype calls (check the reads): {}",
-            d.s("weak_calls")?
-        ));
+        match call_check(&d)? {
+            CallCheck::None => w.push(format!("  {NOT_CHECKED}")),
+            CallCheck::Some(unverified) => {
+                w.push(format!(
+                    "  Weak genotype calls (check the reads): {}",
+                    d.s("weak_calls")?
+                ));
+                if let Some(n) = unverified {
+                    w.push(format!("  {UNVERIFIED}: {n}"));
+                }
+            }
+        }
     }
     if let Some(sf) = d.opt("acmg_sf")? {
         w.extend(sf_text(&sf, s)?);
@@ -522,6 +530,29 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     w.push(String::new());
     Ok(w)
+}
+
+/// Step 23 marks a call with no GQ, DP or AD (an array or a GT-only VCF)
+/// `unknown`: it was never checked, so a weak count of 0 says nothing.
+const NOT_CHECKED: &str = "Genotype quality not checked: the input has no GQ, DP or AD";
+const UNVERIFIED: &str = "Unverified genotype calls (no GQ, DP or AD; array or GT-only VCF)";
+
+enum CallCheck {
+    /// No call of the table could be checked.
+    None,
+    /// Some or all were; the count of the unverified ones, if any.
+    Some(Option<String>),
+}
+
+fn call_check(d: &D<'_>) -> Result<CallCheck, Malformed> {
+    let Some(unverified) = d.opt("unverified_calls")? else {
+        return Ok(CallCheck::Some(None));
+    };
+    let unverified = unverified.text()?;
+    if d.has("variants") && d.s("variants")? == unverified {
+        return Ok(CallCheck::None);
+    }
+    Ok(CallCheck::Some(Some(unverified)))
 }
 
 /// The counts card, always there; a stat's missing count prints `None`.
@@ -548,7 +579,18 @@ fn counts_card(d: &D<'_>) -> Result<Card, Malformed> {
         ));
     }
     if d.has("weak_calls") {
-        body.push(stat("Weak genotype calls".to_owned(), d.s("weak_calls")?));
+        match call_check(d)? {
+            CallCheck::None => {
+                let (label, value) = NOT_CHECKED.split_once(": ").unwrap_or((NOT_CHECKED, ""));
+                body.push(stat(label.to_owned(), value.to_owned()));
+            }
+            CallCheck::Some(unverified) => {
+                body.push(stat("Weak genotype calls".to_owned(), d.s("weak_calls")?));
+                if let Some(n) = unverified {
+                    body.push(stat(UNVERIFIED.to_owned(), n));
+                }
+            }
+        }
     }
     Ok(Card {
         title: "Clinical Variant Filter".to_owned(),

@@ -106,11 +106,18 @@ impl Clinical {
                 m.insert("frequency_unknown".into(), int(n));
             }
             if r.get("CALL_CHECK").is_some() {
-                let n = rows
-                    .iter()
-                    .filter(|r| cell(r, "CALL_CHECK") == Some("weak"))
-                    .count();
-                m.insert("weak_calls".into(), int(n));
+                let count = |check: &str| {
+                    rows.iter()
+                        .filter(|r| cell(r, "CALL_CHECK") == Some(check))
+                        .count()
+                };
+                m.insert("weak_calls".into(), int(count("weak")));
+                // A call with no GQ, DP or AD (an array or a GT-only VCF)
+                // was never checked: it is no weak call, and no sound one.
+                let unverified = count("unknown");
+                if unverified > 0 {
+                    m.insert("unverified_calls".into(), int(unverified));
+                }
             }
         }
         Ok(Clinical(Value::Object(m)))

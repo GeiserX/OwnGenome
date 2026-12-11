@@ -1,0 +1,1 @@
+- The clinical filter's counts no longer show "Weak genotype calls: 0" for an array or GT-only VCF, where no call had a GQ, DP or AD to check. Such calls are now counted apart (`unverified_calls` in `summary.json`, "Unverified genotype calls" in both reports), and when no call could be checked the reports say "Genotype quality not checked: the input has no GQ, DP or AD".
