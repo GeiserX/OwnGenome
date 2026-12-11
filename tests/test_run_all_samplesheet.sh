@@ -20,6 +20,8 @@
 #   FASTQ row, BAM and VCF now, its run stopped
 #     with a task unfinished                    -> kept, unchanged
 #   the same, its run ended                     -> BAM+VCF row
+#   a VCF alone                                 -> VCF row, and run_manifest.tsv
+#     has run input vcf (also the BAM+VCF run; the FASTQ run has none)
 #
 #   bash tests/test_run_all_samplesheet.sh [RUN_ALL]
 #       No Docker, no Nextflow, no Java (guard.yml runs it on every pull
@@ -112,6 +114,22 @@ leftover s6 "${S}/fastq/s6_R1.fastq.gz,${S}/fastq/s6_R2.fastq.gz,,,,"; ended s6
 run s6
 expect s6 "the row of a run that ended gives way to its BAM and VCF" \
   "$(printf '%s\ns6,,,%s,%s,%s,%s,male' "$HEADER" "$B" "${B}.bai" "$V" "${V}.tbi")"
+
+# 7. The run input row of run_manifest.tsv (bin/write_manifest.sh), which
+#    og summary collect reads to tell a vendor VCF from step 03's calls: a run
+#    whose row names a VCF (alone, or beside the BAM) writes run input vcf, as
+#    main.nf's HTML_REPORT does; a run from FASTQ writes none
+input_row() { awk -F'\t' '$1 == "run" && $2 == "input" {print $3}' "${G}/$1/run_manifest.tsv" 2>/dev/null; }
+S="${G}/s7" V="${G}/s7/vcf/s7.vcf.gz"
+touchf "$V" "${V}.tbi"
+run s7
+expect s7 "a VCF alone is the input" "$(printf '%s\ns7,,,,,%s,%s,male' "$HEADER" "$V" "${V}.tbi")"
+for c in "s7 vcf a run from a VCF alone" "s3 vcf a run from the BAM and the VCF" "s5 - a run from FASTQ"; do
+  read -r smp want what <<< "$c"
+  got=$(input_row "$smp"); [ "$want" != - ] || want=""
+  if [ "$got" = "$want" ]; then echo "PASS ${what}: run input '${got}'"
+  else FAILS=$((FAILS + 1)); echo "FAIL ${what}: run input '${got}', want '${want}'"; tail -n 20 "${WORK}/${smp}.out" | sed 's/^/  | /'; fi
+done
 
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} case(s) failed"; exit 1; }
 echo "run-all.sh starts from the most processed input and keeps a samplesheet that still names it."
