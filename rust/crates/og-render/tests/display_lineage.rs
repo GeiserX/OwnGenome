@@ -81,7 +81,7 @@ fn prs_shows_admixture_caveat_between_two_groups() {
 fn ystr_shows_ftdna_scale_counts_and_confidence() {
     let s = summary(
         r#""y_str": {"state": "ok", "source": "y_str/TEST_y_str.tsv", "data": {
-            "high": 1, "low": 1, "no_call": 1, "not_callable": 1,
+            "high": 1, "low": 1, "no_call": 1, "not_callable": 1, "no_region": 0,
             "markers": [
                 {"order": "1", "panel": "Y-12", "marker": "DYS19", "count": "15", "confidence": "high"},
                 {"order": "2", "panel": "Y-12", "marker": "DYS389II", "count": "30", "confidence": "low"},
@@ -337,4 +337,41 @@ fn y_tree_null_breadth_and_conflict_columns_invent_nothing() {
         assert!(!out.contains("terminal support"), "{out}");
         assert!(!out.contains("None"), "{out}");
     }
+}
+
+fn ystr_counts_line(extra: &str) -> String {
+    let s = summary(&format!(
+        r#""y_str": {{"state": "ok", "source": "y_str/TEST_y_str.tsv", "data": {{
+            "high": 1, "low": 0, "no_call": 0, "not_callable": 3{extra},
+            "markers": [
+                {{"order": "1", "panel": "Y-12", "marker": "DYS19", "count": "15", "confidence": "high"}},
+                {{"order": "4", "panel": "Y-12", "marker": "DYS385a", "count": "", "confidence": "not callable"}},
+                {{"order": "13", "panel": "Y-25", "marker": "DYS439", "count": "", "confidence": "not callable"}},
+                {{"order": "33", "panel": "Y-37", "marker": "DYS447", "count": "", "confidence": "not callable"}}
+            ]
+        }}}}"#
+    ));
+    text::report(&s).expect("text report")
+}
+
+#[test]
+fn ystr_counts_markers_missing_from_the_marker_set_apart_from_short_read_limits() {
+    // DYS439 and DYS447 have no region in HipSTR's marker set: that is not a
+    // limit of short reads.
+    let txt = ystr_counts_line(r#", "no_region": 2"#);
+    assert!(
+        txt.contains("0 no call, 1 not callable from short reads, 2 not in HipSTR's marker set"),
+        "{txt}"
+    );
+    // An older summary has no such count: the line names every reason.
+    let txt = ystr_counts_line("");
+    assert!(
+        txt.contains("3 not callable (multi-copy, longer than the reads, or no region in HipSTR's marker set)"),
+        "{txt}"
+    );
+    assert!(!txt.contains("not callable from short reads"), "{txt}");
+    assert!(
+        txt.contains("no region in HipSTR's marker set are not called"),
+        "{txt}"
+    );
 }

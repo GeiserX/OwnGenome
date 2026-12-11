@@ -1426,7 +1426,8 @@
     "high": 1,
     "low": 1,
     "no_call": 1,
-    "not_callable": 1
+    "not_callable": 1,
+    "no_region": 0
    }
   },
   "consumer_export": {
