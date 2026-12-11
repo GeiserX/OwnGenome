@@ -7,6 +7,7 @@
 #        scripts/ci/e2e-shards.sh cover FILE
 #        scripts/ci/e2e-shards.sh merge EXPECTED RESULTS...
 #        scripts/ci/e2e-shards.sh times TRACE...
+#        scripts/ci/e2e-shards.sh medians RESULTS...
 #        scripts/ci/e2e-shards.sh seconds
 #        scripts/ci/e2e-shards.sh check
 #
@@ -50,6 +51,13 @@
 #            scripts/ci/e2e-run.sh with E2E_TRACE=true). Keeps each case's
 #            stage and needs, adds the traced needs. Exits 1 when the trace
 #            saw no case read another case's files, which means it saw nothing.
+#   medians RESULTS...  prints a new e2e-case-times.tsv from result files of
+#            several runs ("CASE<TAB>RESULT<TAB>SECONDS<TAB>JOB" lines, as
+#            merge reads them). A case's seconds become the median of its
+#            passing rows (the mean of the middle two, rounded, for an even
+#            count); a case with no passing row keeps its seconds. Keeps the
+#            header, each case's stage and needs. Exits 1 when no row passed.
+#            scripts/ci/e2e-recal-times.sh feeds it the results of run ids.
 #   seconds  prints "CASE<TAB>SECONDS" for every case, the time plan and
 #            count weigh it by: its row, or E2E_SECONDS where that names it.
 #   check    exits 1 unless the table is well formed and every case has a
@@ -470,6 +478,33 @@ times() {
     }' <(cases) <(table_rows) "$@"
 }
 
+medians() {
+  check_table
+  [ "$#" -gt 0 ] || die "medians: no result file given"
+  grep -E '^[[:space:]]*#' "$TIMES" || true
+  awk -F'\t' -v OFS='\t' -v def="$DEFAULT_SECONDS" '
+    FILENAME == ARGV[1] { order[++n] = $1; next }
+    FILENAME == ARGV[2] { stage[$1] = $2; secs[$1] = $3; needs[$1] = $4; next }
+    NF >= 3 && $2 == "pass" && $3 ~ /^[0-9]+$/ {
+      # Insertion into the case'"'"'s sorted list of seconds.
+      c = $1; k = ++cnt[c]; v = $3 + 0
+      while (k > 1 && val[c, k - 1] > v) { val[c, k] = val[c, k - 1]; k-- }
+      val[c, k] = v; passed++
+    }
+    END {
+      if (passed == 0) { print "ERROR: medians: no passing row in the result files" > "/dev/stderr"; exit 1 }
+      for (i = 1; i <= n; i++) {
+        c = order[i]
+        st = (c in stage) ? stage[c] : "shard"
+        if (c in cnt) {
+          m = cnt[c]
+          s = (m % 2) ? val[c, (m + 1) / 2] : int((val[c, m / 2] + val[c, m / 2 + 1]) / 2 + 0.5)
+        } else s = (c in secs) ? secs[c] : def
+        print c, st, s, ((c in needs) ? needs[c] : "-")
+      }
+    }' <(cases) <(table_rows) "$@"
+}
+
 # seconds: the weight of every case, as groups() reads it.
 seconds() {
   check_table
@@ -498,7 +533,8 @@ case "$cmd" in
   cover) cover "${1:?Usage: $0 cover FILE}" ;;
   merge) [ "$#" -ge 1 ] || die "Usage: $0 merge EXPECTED RESULTS..."; merge "$@" ;;
   times) times "$@" ;;
+  medians) medians "$@" ;;
   seconds) seconds ;;
   check) check ;;
-  *) sed -n '2,73p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,81p' "$0" >&2; exit 2 ;;
 esac
