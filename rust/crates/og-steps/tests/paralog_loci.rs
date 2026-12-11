@@ -20,6 +20,9 @@
 //!     bin/cn_loci.tsv but RHCE's cross-check of RHD; every catalog gene
 //!     assets/callability_genes.tsv lists has the owner parascopy, and the
 //!     catalog genes it does not list are the 17 of NOT_IN_CALLABILITY.
+//!  5. a pooled copy inside a recurrent CNV region: each model with a copy
+//!     inside a 1q21.1 or 15q13 interval row of bin/cn_loci.tsv points its
+//!     reading to those rows and is not tagged carrier.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -498,4 +501,85 @@ fn one_owner_per_locus() {
         !callability_problems(&catalog, &planted_cal).is_empty(),
         "control: owner '.' is refused"
     );
+}
+
+/// (band, locus, chrom, start, end) of each interval row of bin/cn_loci.tsv
+/// whose locus starts with one of `bands`: the span from its first target to
+/// its last, 1-based inclusive. The interval rows leave the segmental
+/// duplications out of their targets, so a model copy can sit inside a
+/// region's span without touching a target.
+fn interval_spans<'a>(text: &str, bands: &[&'a str]) -> Vec<(&'a str, String, String, i64, i64)> {
+    let mut out = Vec::new();
+    for r in table_rows(text) {
+        let Some(band) = bands.iter().find(|b| r["locus"].starts_with(**b)) else {
+            continue;
+        };
+        if r["kind"] != "interval" {
+            continue;
+        }
+        let ends: Vec<(i64, i64)> = r["targets"]
+            .split(';')
+            .filter_map(|t| t.split(':').nth(1)?.split_once('-'))
+            .map(|(s, e)| (s.parse::<i64>().unwrap() + 1, e.parse().unwrap()))
+            .collect();
+        let start = ends.iter().map(|x| x.0).min().unwrap();
+        let end = ends.iter().map(|x| x.1).max().unwrap();
+        out.push((*band, r["locus"].clone(), r["chrom"].clone(), start, end));
+    }
+    out
+}
+
+/// A model with a copy inside a recurrent CNV region of 1q21.1 or 15q13
+/// pools that copy into its agCN, so a change of one copy can come from the
+/// CNV and not from the row's disease gene. Its reading names the region,
+/// says depth alone cannot tell which copy changed, and points to the
+/// interval rows; and the row is not tagged carrier.
+#[test]
+fn a_pooled_copy_inside_a_recurrent_cnv_region_is_named() {
+    let f = fix();
+    let spans = interval_spans(&read(&repo("bin/cn_loci.tsv")), &["1q21.1", "15q13"]);
+    assert!(
+        spans.iter().any(|s| s.0 == "1q21.1") && spans.iter().any(|s| s.0 == "15q13"),
+        "interval rows to compare with: {spans:?}"
+    );
+    let mut found = BTreeSet::new();
+    let mut wrong = Vec::new();
+    for r in table_rows(&f.catalog) {
+        let regions = &f.regions[&r["model"]];
+        let bands: BTreeSet<&str> = spans
+            .iter()
+            .filter(|(_, _, c, s, e)| {
+                regions
+                    .iter()
+                    .any(|(rc, rs, re, _)| rc == c && rs <= e && s <= re)
+            })
+            .map(|x| x.0)
+            .collect();
+        if bands.is_empty() {
+            continue;
+        }
+        let (model, reading) = (r["model"].as_str(), r["reading"].as_str());
+        found.insert(model.to_owned());
+        for b in bands {
+            if !reading.contains(&format!("see the {b} rows of the copy-number intervals")) {
+                wrong.push(format!(
+                    "{model}: the reading does not point to the {b} rows"
+                ));
+            }
+        }
+        if !reading.contains("total depth alone cannot tell which copy changed") {
+            wrong.push(format!("{model}: the reading blames one copy"));
+        }
+        if r["tag"] == "carrier" {
+            wrong.push(format!("{model}: a pooled change is tagged carrier"));
+        }
+    }
+    assert_eq!(
+        found,
+        ["CHRNA7.gz", "HYDIN.gz", "NOTCH2.gz"]
+            .map(str::to_owned)
+            .into(),
+        "the models with a copy in a 1q21.1 or 15q13 region"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
