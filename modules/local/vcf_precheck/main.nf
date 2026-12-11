@@ -51,11 +51,12 @@
     every GRCh38 build. Lengths are header lines, so the build is also read
     from the records, whatever the lengths say: input-validation.sh
     refcheck compares the REF bases of up to 100 records of every reference
-    contig that has records (2500 at most) with the reference, the same
-    check the standalone Bash steps run. bcftools norm -c x drops a record
-    whose REF differs, and the records it keeps give the count. On GRCh38 none or
-    almost none differ; on another build most do. More than 5% different
-    stops here, naming the count and the rate (a line drawn, not measured).
+    contig that has records with the reference, the same check the
+    standalone Bash steps and validate-setup.sh run. bcftools norm -c x
+    drops a record whose REF differs, and the records it keeps give the
+    count. A file called on this reference has none or almost none. More
+    than 5% different on any one contig stops here, naming the count, the
+    rate and each such contig (a line drawn, not measured).
     Records of which none is on a reference contig, or a comparison bcftools
     norm cannot make, leave the build unverified, and that stops here too.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

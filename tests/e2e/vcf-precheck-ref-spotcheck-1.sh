@@ -38,11 +38,13 @@ sheet "${CASE_TMP}/grch37.csv" "${SPOT}/${SAMPLE}.vcf.gz"
 nf_run spot-grch37 "${CASE_TMP}/grch37.csv" roh
 LOG=$(cat "$NF_LOG")
 check "GRCh37 without contig lengths: the run fails" test "$NF_RC" -ne 0
-check "GRCh37 without contig lengths: the message names the sample and the build" \
-  has "Sample '${SAMPLE}': ${SAMPLE}\.vcf\.gz is not on GRCh38: its REF bases differ from the reference" "$LOG"
+check "GRCh37 without contig lengths: the message names the sample and what was measured" \
+  has "Sample '${SAMPLE}': ${SAMPLE}\.vcf\.gz: its REF bases differ from the reference in more than 5% of the records sampled on" "$LOG"
 check "GRCh37 without contig lengths: the message gives the count and the rate" \
   has 'differ from the reference in 45 of 60 records' "$LOG"
 check "GRCh37 without contig lengths: the message gives the rate" has 'contig\(s\) \(75\.0%\)' "$LOG"
+check "GRCh37 without contig lengths: the message names each contig with its counts" \
+  has '2 of 2 contig\(s\): chr1 \([0-9]+ of 30\), chr20 \([0-9]+ of 30\)\.' "$LOG"
 check "GRCh37 without contig lengths: the message says what to do" has 'start from the FASTQ' "$LOG"
 check "GRCh37 without contig lengths: no analysis task started" only_precheck
 check "GRCh37 without contig lengths: no ROH file published" test ! -e "${NF_OUT}/${SAMPLE}/roh"

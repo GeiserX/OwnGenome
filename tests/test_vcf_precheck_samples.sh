@@ -6,9 +6,11 @@
 # GRCh38 header through. Every VCF, whatever its header lengths, also gets
 # the REF bases of up to 100 records of each reference contig compared with
 # the reference by the shared intake check (input-validation.sh refcheck):
-# more than 5% different stops the run, 5% or less goes on. So a GRCh37 file
+# more than 5% of a contig's sampled records different stops the run, naming
+# each such contig with its counts; 5% or less goes on. So a GRCh37 file
 # given GRCh38 lengths (reheadered without a liftover) stops, and so does an
-# old-build contig after the first records. Records none of which can be
+# old-build contig after the first records, or one with few records, beside
+# many contigs that match. Records none of which can be
 # compared, or a comparison bcftools norm cannot make, stop too. A GT key after
 # another FORMAT key stops the run with exit 2 before a reader can mistake
 # depth or quality for a genotype.
@@ -164,7 +166,8 @@ FAKE
 
 # --- a small reference -------------------------------------------------------
 # chr1 and chrM, every base G except the REF bases of the fixture's three
-# records: chr1:10000100 A, chr1:10000200 C, chrM:100 T.
+# records: chr1:10000100 A, chr1:10000200 C, chrM:100 T; and 21 short
+# contigs, ctg01 to ctg21, every base G.
 awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
   # seq NAME LENGTH: NAME of LENGTH bases, all G but those in base[]
   function seq(name, len,   s, p) {
@@ -182,6 +185,7 @@ awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
   BEGIN {
     base[10000100] = "A"; base[10000200] = "C"; seq("chr1", 10001500)
     base[100] = "T"; seq("chrM", 16569)
+    for (i = 1; i <= 21; i++) seq(sprintf("ctg%02d", i), 400)
   }'
 
 # run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED]: sets TASK_DIR, OUT and RC.
@@ -410,7 +414,8 @@ fi
 awk -F'\t' -v OFS='\t' '!/^#/ { $4 = ($1 == "chrM" ? "A" : "T") } { print }' \
   "${WORK}/grch38-all.vcf" > "${WORK}/grch38-lengths-wrong-ref.vcf"
 run_precheck "${WORK}/grch38-lengths-wrong-ref.vcf"
-if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38: its REF bases differ from the reference in 3 of 3 records" <<<"$OUT" \
+if [ "$RC" -ne 0 ] && grep -qF "Sample 'S1': input.vcf.gz: its REF bases differ from the reference in more than 5% of the records sampled on" <<<"$OUT" \
+   && grep -qF '2 of 2 contig(s): chr1 (2 of 2), chrM (1 of 1).' <<<"$OUT" \
    && grep -q 'sampled across 2 contig(s) (100.0%)' <<<"$OUT"; then
   pass "VCF_PRECHECK compares REF bases under GRCh38 lengths and stops a file whose REF bases differ"
 else
@@ -442,7 +447,8 @@ spot_vcf() {
 # Every REF different: the stop names the sample, the count, the rate and the fix.
 spot_vcf "${WORK}/spot_all.vcf" 0 20
 run_precheck "${WORK}/spot_all.vcf"
-if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38: its REF bases differ from the reference in 20 of 20 records" <<<"$OUT" \
+if [ "$RC" -ne 0 ] && grep -qF "Sample 'S1': input.vcf.gz: its REF bases differ from the reference in more than 5% of the records sampled on" <<<"$OUT" \
+   && grep -qF '1 of 1 contig(s): chr1 (20 of 20).' <<<"$OUT" \
    && grep -q 'sampled across 1 contig(s) (100.0%)' <<<"$OUT" \
    && grep -q 'start from the FASTQ' <<<"$OUT" && ! grep -q 'FILTER counts' <<<"$OUT"; then
   pass "VCF_PRECHECK stops a header without contig lengths whose REF bases are not the reference's"
@@ -490,11 +496,54 @@ spot_vcf "${WORK}/spot_late.vcf" 1000 0
 awk 'BEGIN { OFS = "\t"; for (i = 1; i <= 100; i++) print "chrM", 200 + i, ".", "T", "A", 50, "PASS", ".", "GT", "0/1" }' \
   >> "${WORK}/spot_late.vcf"
 run_precheck "${WORK}/spot_late.vcf"
-if [ "$RC" -ne 0 ] && grep -q 'not on GRCh38: its REF bases differ from the reference in 100 of 200 records' <<<"$OUT" \
-   && grep -q 'sampled across 2 contig(s) (50.0%)' <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q 'differ from the reference in 100 of 200 records sampled across 2 contig(s) (50.0%)' <<<"$OUT" \
+   && grep -qF '1 of 2 contig(s): chrM (100 of 100).' <<<"$OUT"; then
   pass "VCF_PRECHECK samples every contig and stops an old-build contig after the first 1000 records"
 else
   fail "VCF_PRECHECK on a wrong contig after 1000 matching records: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# many_vcf FILE N_CHRM: 100 records on each of 21 contigs whose REF is the
+# reference's, then N_CHRM chrM records whose REF is not.
+many_vcf() {
+  {
+    grep -v '^##contig' "${FIX}/one_sample.vcf" | grep '^#'
+    awk -v m="$2" 'BEGIN { OFS = "\t"
+      for (c = 1; c <= 21; c++) for (i = 1; i <= 100; i++) print sprintf("ctg%02d", c), i + 1, ".", "G", "A", 50, "PASS", ".", "GT", "0/1"
+      for (i = 1; i <= m; i++) print "chrM", 200 + i, ".", "T", "A", 50, "PASS", ".", "GT", "0/1" }'
+  } > "$1"
+}
+
+# One wrong contig beside many that match: pooled, its 100 records are 100
+# of 2200 (4.5%), under the line. Per contig, all of chrM's differ, and the
+# run stops naming chrM with its counts.
+many_vcf "${WORK}/spot_diluted.vcf" 100
+run_precheck "${WORK}/spot_diluted.vcf"
+if [ "$RC" -ne 0 ] && grep -q 'differ from the reference in 100 of 2200 records sampled across 22 contig(s) (4.5%)' <<<"$OUT" \
+   && grep -qF '1 of 22 contig(s): chrM (100 of 100).' <<<"$OUT" && ! grep -q 'FILTER counts' <<<"$OUT"; then
+  pass "VCF_PRECHECK stops one wrong contig that a pooled rate over many matching ones would hide"
+else
+  fail "VCF_PRECHECK on one wrong contig beside 21 matching ones: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# A wrong contig with few records beside many that match: 3 of 2103 (0.1%)
+# pooled, 3 of 3 on chrM.
+many_vcf "${WORK}/spot_sparse.vcf" 3
+run_precheck "${WORK}/spot_sparse.vcf"
+if [ "$RC" -ne 0 ] && grep -q 'differ from the reference in 3 of 2103 records sampled across 22 contig(s) (0.1%)' <<<"$OUT" \
+   && grep -qF '1 of 22 contig(s): chrM (3 of 3).' <<<"$OUT"; then
+  pass "VCF_PRECHECK stops a sparsely populated wrong contig beside many matching ones"
+else
+  fail "VCF_PRECHECK on a sparse wrong contig: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# The same 21 contigs alone: every contig matches, the file goes on.
+many_vcf "${WORK}/spot_many_ok.vcf" 0
+run_precheck "${WORK}/spot_many_ok.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'differ from the reference in 0 of 2100 records sampled across 21 contig(s) (0.0%)' <<<"$OUT"; then
+  pass "VCF_PRECHECK samples 100 records of every contig, with no cap over them"
+else
+  fail "VCF_PRECHECK on 21 matching contigs: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 # Records none of which is on a reference contig: nothing can be compared,

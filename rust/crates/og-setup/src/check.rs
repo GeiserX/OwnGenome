@@ -1349,27 +1349,28 @@ impl Check {
         }
     }
 
-    /// check_vcf_ref_bases: the REF bases of the VCF's first 1000 records
-    /// against REF_FASTA (bcftools norm -c x).
+    /// check_vcf_ref_bases: the REF bases of up to 100 records of each
+    /// reference contig against REF_FASTA, by the intake's own check
+    /// (`scripts/lib/input-validation.sh refcheck`), so validate-setup and
+    /// the run decide alike, contig by contig.
     fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) {
         let v = format!("/genome/{0}/vcf/{0}.vcf.gz", self.sample);
-        let script = r#"set -e
-    bcftools view -h "$1" > /tmp/in.vcf
-    bcftools view -H "$1" | head -n 1000 >> /tmp/in.vcf
-    bcftools norm -c x -f "$2" -o /tmp/kept.vcf /tmp/in.vcf 2>/dev/null
-    echo "$(grep -vc '^#' /tmp/in.vcf) $(grep -vc '^#' /tmp/kept.vcf)""#;
+        let validator = format!(
+            "{}:/pgp-input-validation.sh:ro",
+            self.root.join("scripts/lib/input-validation.sh").display()
+        );
         let (rc, out) = self.run_in(&[
+            "-v",
+            &validator,
             img,
             "sh",
             "-c",
-            script,
+            r#"bash /pgp-input-validation.sh refcheck "$1" "$2" "$2.fai" VCF 2>&1"#,
             "check-vcf-ref",
             &v,
             &self.ref_fasta_c,
         ]);
-        let counts = if rc == 0 { out } else { String::new() };
-        let (n, kept) = vcf_counts(&counts);
-        r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref());
+        r.vcf_ref_bases_verdict(rc, &out);
     }
 
     /// The whole check; its exit status.
@@ -1869,52 +1870,52 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// `read -r n kept <<< "$counts"`: the first two words of the first line,
-/// the second keeping the rest of the line.
-fn vcf_counts(counts: &str) -> (Option<String>, Option<String>) {
-    let first = counts.split('\n').next().unwrap_or("");
-    let t = first.trim_matches(|c| c == ' ' || c == '\t');
-    if t.is_empty() {
-        return (None, None);
-    }
-    let mut it = t.splitn(2, [' ', '\t']);
-    let n = it.next().map(str::to_owned);
-    let kept = it
-        .next()
-        .map(|k| k.trim_matches(|c| c == ' ' || c == '\t').to_owned());
-    (n, kept)
-}
-
 impl Report<'_> {
-    /// The verdict of check_vcf_ref_bases from N records read and KEPT
-    /// records whose REF matched.
-    pub fn vcf_ref_bases_verdict(&mut self, n: Option<&str>, kept: Option<&str>) {
-        let (Some(n), Some(kept)) = (n.filter(|x| digits(x)), kept.filter(|x| digits(x))) else {
-            self.warn("Could not compare the VCF's REF bases with the reference (bcftools norm failed). Check the build yourself:");
-            self.say("       docs/vendor-guide.md, Genome Build.");
-            return;
-        };
-        let n: i64 = n.parse().unwrap_or(0);
-        let kept: i64 = kept.parse().unwrap_or(0);
-        if n == 0 {
-            self.info("VCF has no records to compare with the reference");
-            return;
-        }
-        let bad = n - kept;
-        if bad == 0 {
-            self.pass(&format!(
-                "VCF REF bases match the reference in all of the first {n} records"
-            ));
-        } else if bad * 20 > n {
-            self.fail(&format!(
-                "VCF REF bases differ from the reference in {bad} of the first {n} records: the VCF is not on GRCh38"
-            ));
-            self.say("       The pipeline needs GRCh38, and every position would be read on the wrong build. Get a GRCh38");
-            self.say("       VCF from your provider, or start from the FASTQ (docs/vendor-guide.md, Genome Build).");
-        } else {
-            self.warn(&format!(
-                "VCF REF bases differ from the reference in {bad} of the first {n} records"
-            ));
+    /// The verdict of check_vcf_ref_bases from the shared check's exit
+    /// status RC and its lines OUT: its measured line ("VCF: REF bases differ
+    /// from the reference in D of N records sampled across C contig(s)"),
+    /// or its error, which names each contig it stops on.
+    pub fn vcf_ref_bases_verdict(&mut self, rc: i32, out: &str) {
+        let lines: Vec<&str> = out
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let measured = lines
+            .iter()
+            .find_map(|l| l.strip_prefix("VCF: REF bases differ from the reference in "));
+        let error = lines.iter().position(|l| l.starts_with("ERROR: "));
+        match (rc, measured, error) {
+            (0, Some(m), _) if m.starts_with("0 of ") => {
+                self.pass(&format!(
+                    "VCF REF bases match the reference: they differ in {m}"
+                ));
+            }
+            (0, Some(m), _) => {
+                self.warn(&format!("VCF REF bases differ from the reference in {m}"));
+            }
+            (0, None, _)
+                if lines.iter().any(|l| {
+                    l.ends_with("no record, so no REF base to compare with the reference")
+                }) =>
+            {
+                self.info("VCF has no records to compare with the reference");
+            }
+            (rc, _, Some(at)) if rc != 0 => {
+                let first = lines[at]
+                    .trim_start_matches("ERROR: ")
+                    .trim_start_matches("VCF: ");
+                self.fail(&format!("VCF REF bases: {first}"));
+                for (i, l) in lines.iter().enumerate() {
+                    if i != at && !l.starts_with("VCF: REF bases differ from the reference in ") {
+                        self.say(&format!("       {l}"));
+                    }
+                }
+            }
+            _ => {
+                self.warn("Could not compare the VCF's REF bases with the reference. Check the build yourself:");
+                self.say("       docs/vendor-guide.md, Genome Build.");
+            }
         }
     }
 }

@@ -134,17 +134,21 @@ normalize_variant() {
 # ref_check INPUT FASTA FAI [LABEL]: the build, read from the records. A
 # header can carry GRCh38 lengths over GRCh37 positions (bcftools reheader
 # --fai without a liftover), so its lengths do not decide. Up to 100 records
-# of every reference contig that has records, in file order and 2500 at
-# most, go through bcftools norm -c x, which drops a record whose REF bases
-# are not the reference's. On GRCh38 none or almost none differ; more than 5%
-# stops (a line drawn, not measured). Records of which none is on a
-# reference contig, or a comparison bcftools norm cannot make, leave the
-# build unverified, and that stops too. A file with no record has nothing to
-# compare and nothing to misread. The whole file is read, so nothing dies of
-# SIGPIPE. The spot VCF declares the reference's contigs, which bcftools norm
-# needs to write a record.
+# of every reference contig that has records, in file order, go through
+# bcftools norm -c x, which drops a record whose REF bases are not the
+# reference's. The decision is per contig: a file can hold one contig from
+# another build, or a contig with few records, beside many that match, and a
+# rate pooled over all of them would hide it. On a file called on this
+# reference none or almost none differ; more than 5% of a contig's sampled
+# records stops (a line drawn, not measured), and the error names each such
+# contig with its counts. Records of which none is on a reference contig, or
+# a comparison bcftools norm cannot make, leave the build unverified, and
+# that stops too. A file with no record has nothing to compare and nothing to
+# misread. The whole file is read, so nothing dies of SIGPIPE. The spot VCF
+# declares the reference's contigs, which bcftools norm needs to write a
+# record. validate-setup.sh runs this same check.
 ref_check() {
-  local input=$1 fasta=$2 fai=$3 label=${4:-$1} n_all n_contigs n_spot n_kept n_diff pct
+  local input=$1 fasta=$2 fai=$3 label=${4:-$1} n_all n_contigs n_spot n_kept n_diff pct n_bad bad
   bcftools view -h "$input" |
     awk -F '\t' -v fai="$fai" '
       /^##contig=/ { next }
@@ -154,7 +158,7 @@ ref_check() {
     awk -F '\t' -v counts="$work/spot-counts" '
       NR == FNR { ref[$1] = 1; next }
       { all++ }
-      ($1 in ref) && kept < 2500 && n[$1] < 100 { if (!n[$1]) contigs++; n[$1]++; kept++; print }
+      ($1 in ref) && n[$1] < 100 { if (!n[$1]) contigs++; n[$1]++; print }
       END { print all + 0, contigs + 0 > counts }' "$fai" - > "$work/spot-records"
   read -r n_all n_contigs < "$work/spot-counts"
   n_spot=$(wc -l < "$work/spot-records" | tr -d ' ')
@@ -185,13 +189,29 @@ ref_check() {
   pct=$(awk -v d="$n_diff" -v n="$n_spot" 'BEGIN { printf "%.1f", 100 * d / n }')
   printf '%s: REF bases differ from the reference in %s of %s records sampled across %s contig(s) (%s%%)\n' \
     "$label" "$n_diff" "$n_spot" "$n_contigs" "$pct" >&2
-  if [ $((n_diff * 20)) -gt "$n_spot" ]; then
+  # Each contig whose sampled records differ in more than 5%, in the order of
+  # the sample: "chrN (d of n)".
+  bad=$(awk -F '\t' '
+      NR == FNR { if (!/^#/) kept[$1]++; next }
+      !($1 in n) { order[++k] = $1 }
+      { n[$1]++ }
+      END {
+        for (i = 1; i <= k; i++) {
+          c = order[i]; d = n[c] - kept[c]
+          if (d * 20 > n[c]) printf "%s (%d of %d)\n", c, d, n[c]
+        }
+      }' "$work/spot-kept.vcf" "$work/spot-records")
+  if [ -n "$bad" ]; then
+    n_bad=$(grep -c . <<<"$bad")
     {
-      printf 'ERROR: %s is not on GRCh38: its REF bases differ from the reference in %s of %s records\n' "$label" "$n_diff" "$n_spot"
-      printf 'sampled across %s contig(s) (%s%%). On GRCh38 none or almost none differ; more than 5%% stops the run.\n' "$n_contigs" "$pct"
-      printf 'The positions are on another build (GRCh37, hg19, for example), whatever the header'"'"'s contig\n'
-      printf 'lengths say, and every position would be read on the wrong one. Renaming the contigs does not\n'
-      printf 'fix that. Get a GRCh38 VCF from your provider, or start from the FASTQ so the pipeline aligns\n'
+      printf 'ERROR: %s: its REF bases differ from the reference in more than 5%% of the records sampled on\n' "$label"
+      printf '%s of %s contig(s): %s.\n' "$n_bad" "$n_contigs" \
+        "$(awk 'NR <= 10' <<<"$bad" | paste -sd, - | sed 's/,/, /g')$([ "$n_bad" -le 10 ] || printf ', and %s more' $((n_bad - 10)))"
+      printf 'A file called on this reference has none or almost none; more than 5%% of a contig stops the run.\n'
+      printf 'A file on another build (GRCh37, hg19, for example) gives this, and so do a file that mixes builds,\n'
+      printf 'a file called on another FASTA, and REF values that are not bases. Either way the records on those\n'
+      printf 'contigs cannot be read on this reference, and renaming the contigs does not fix that. Check how the\n'
+      printf 'file was made. Get a GRCh38 VCF from your provider, or start from the FASTQ so the pipeline aligns\n'
       printf 'and calls the reads on GRCh38 (docs/vendor-guide.md, Genome Build).\n'
     } >&2
     exit 1
