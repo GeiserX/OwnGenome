@@ -181,17 +181,14 @@ fi
 # The receipts carry the run from here: a record from before them must not
 # adopt the results of an interrupted run.
 rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
-# The key of the inputs the workspace was configured from (the BAM, the
-# reference and the ploidy cut): the run below is sealed with it, and og
-# cache seals its results legacy when the workspace's receipt is.
-# shellcheck disable=SC2154  # set by cache_step (scripts/lib/cache.sh)
-WORKSPACE_TOKEN=$CACHE_TOKEN
 
-# Step 2: Run the workflow, as the run of the results from here. It runs the
-# configured workspace, so it stops when an input changed since the check
-# above (docs/design/cache-keys.md, "Operating assumptions", rule 2).
+# Step 2: Run the workflow, as the run of the results from here. Its token
+# reads the configured workspace with the inputs: the step stops unless the
+# workspace was configured from these inputs (the BAM, the reference and the
+# ploidy cut), and og cache seals the results legacy when the workspace's
+# receipt is (docs/design/cache-keys.md, "Operating assumptions", rule 2).
 strelka_run call
-cache_continue "$WORKSPACE_TOKEN" "$WORKFLOW"
+cache_continue "$WORKFLOW"
 echo "[2/2] Running Strelka2 (this takes 1-2 hours for 30X WGS)..."
 run_in --cpus "$THREADS" --memory 16g \
   "$STRELKA_IMAGE" \

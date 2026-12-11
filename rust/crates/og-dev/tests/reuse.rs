@@ -414,6 +414,8 @@ fn each_form_of_a_time_read_is_a_site() {
             true,
         ),
         ("stat_bsd_s", "eval \"$(stat -s \"$f\")\"", true),
+        // stat by its path is the same command (rv60).
+        ("absolute_stat", "t=$(/usr/bin/stat -f %m \"$f\")", true),
         ("find_name", "find \"$d\" -name '*.vcf' -print", false),
         ("date_now", "t=$(date +%s)", false),
         ("bcftools_stats", "bcftools stats \"$f\" > s.txt", false),
@@ -677,20 +679,22 @@ fn a_require_in_a_here_document_or_a_quote_covers_nothing() {
     }
 }
 
-/// A keyed step reads only what its rows in the inputs table declare: a
-/// read of a known input it does not declare fails (directly, through a
-/// variable that holds the same path, through `cpath`, or through stdin),
-/// and so does an inline declaration. A declared read, an index of a
-/// declared file, a presence test, a message and a step with no
-/// `cache_step` pass.
+/// A keyed run reads only what its rows in the inputs table declare: a
+/// read of a known input it does not declare is reported (directly, through
+/// a variable that holds the same path, through `cpath`, through stdin, in
+/// a run whose rows do not name it though another run's do, through a
+/// call of the step's own function that names it in its arguments or its
+/// environment, and through a file beside a declared one), and so is an
+/// inline declaration. A declared read, an index of a declared file, a
+/// presence test, a message and a step with no `cache_step` pass.
 #[test]
-fn a_read_of_an_input_the_step_does_not_declare_fails() {
+fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
     let root = std::env::temp_dir().join(format!("og-reuse-{}-undeclared", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("assets")).unwrap();
     fs::write(
         root.join(reuse::TABLE),
-        "step\trun\tkind\trole\tpath\n29\tmain\tin\talignment\t$BAM\n29\tmain\tres\treference\t$REF_FASTA\n29\tmain\tout\tvcf\t$OUT\n28\tmain\tin\talignment\t$BAM\n06\tmain\tres\tclinvar\t$CLINVAR\n",
+        "step\trun\tkind\trole\tpath\n29\tmain\tin\talignment\t$BAM\n29\tmain\tres\treference\t$REF_FASTA\n29\tmain\tout\tvcf\t$OUT\n29\tlater\tres\tclinvar\t$CLINVAR\n28\tmain\tin\talignment\t$BAM\n06\tmain\tres\tclinvar\t$CLINVAR\n06\tmain\tres\tpanel\t$PON_USED\n",
     )
     .unwrap();
     let contract = reuse::contract_paths(&root);
@@ -741,6 +745,40 @@ fn a_read_of_an_input_the_step_does_not_declare_fails() {
             "the reference, where no row declares it",
             "28",
             "CACHE_RECIPE=1\ncache_step 28 main\ncut -f1 \"${REF_FASTA}.fai\"\n".to_owned(),
+            true,
+        ),
+        (
+            "in run main, declared only by run later",
+            "29",
+            format!("{head}bcftools view \"$CLINVAR\"\ncache_step 29 later\n"),
+            true,
+        ),
+        (
+            "in run later, which declares it",
+            "29",
+            format!("{head}cache_step 29 later\nbcftools view \"$CLINVAR\"\n"),
+            false,
+        ),
+        (
+            "through the environment of the step's own function",
+            "29",
+            format!(
+                "read_env() {{\n  cat \"$IN_FILE\"\n}}\n{head}IN_FILE=\"$PON_USED\" read_env\n"
+            ),
+            true,
+        ),
+        (
+            "through an argument of the step's own function",
+            "29",
+            format!("probe() {{\n  cat \"$1\"\n}}\n{head}probe \"$PON_USED\"\n"),
+            true,
+        ),
+        (
+            "a file beside a declared one, by dirname",
+            "29",
+            format!(
+                "{head}REF_DIR=$(dirname \"$REF_FASTA\")\nPON_USED=\"${{REF_DIR}}/pon.vcf.gz\"\nbcftools view \"$PON_USED\"\n"
+            ),
             true,
         ),
         (
@@ -800,4 +838,21 @@ fn an_mtime_decision_in_a_nextflow_script_is_a_site() {
     let mut found = reuse::Counts::new();
     reuse::scan_text("workflows/x.nf", text, &contract, &mut found);
     assert!(found.keys().any(|k| k.2 == "last-modified"), "{found:?}");
+}
+
+/// The undeclared-read check reports and never fails: a planted read of a
+/// ClinVar file step 29 does not declare is a warning, and the check of the
+/// same file passes.
+#[test]
+fn an_undeclared_read_warns_and_never_fails() {
+    let root = repo();
+    let (_, rel, extra, pat, rows) = reuse::PLANTED[6];
+    assert_eq!(pat, "undeclared-read");
+    let problems = reuse::check_file(&root, rel, extra, rows).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let warned = reuse::warn_file(&root, rel, extra, rows).unwrap();
+    assert!(
+        warned.iter().any(|w| w.contains("undeclared-read")),
+        "{warned:?}"
+    );
 }

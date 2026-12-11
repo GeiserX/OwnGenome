@@ -28,25 +28,27 @@
 # inputs, by content) or kept from before the upgrade (adopted, or made from
 # such a file), which nothing verified: CACHE_LEGACY is yes for those. og
 # cache decides it from the receipts; no step sets it. A step configured in
-# one run and run in another carries the first run's token and its
-# workspace with cache_continue.
+# one run and run in another names the workspace with cache_continue.
 #
 # cache_step takes the token of the inputs (CACHE_TOKEN: each file, each
 # index beside it, each declared absence, by content and receipt) at once,
-# before the step's own code reads anything. cache_hit is true only when
+# before the step's own code reads anything. It keeps what the token saw of
+# each declared path: cache_has ROLE is true when it was there. A step builds
+# its arguments from cache_has and never tests a declared path itself, so
+# the arguments and the key come from one look at the disk. cache_hit is true only when
 # every output is the one these inputs make, by content. It writes nothing,
 # so it works on a read-only GENOME_DIR. cache_hit, cache_seal and
 # cache_unchanged stop the step with exit 2 when the inputs no longer have
 # that token: a step never records or writes a result from inputs that
 # changed while it ran (docs/design/cache-keys.md, "Operating assumptions",
-# rule 2). og dev reuse check fails a read of a known input that the step's
-# rows do not declare. The other declarations of the design (another step's
-# output) come with the first step that uses them.
+# rule 2). og dev reuse check warns about a read of a known input that the
+# run's rows do not declare. The other declarations of the design (another
+# step's output) come with the first step that uses them.
 
 CACHE_ARGS=()
 CACHE_TOKEN=
 CACHE_LEGACY=no
-CACHE_CONTINUES=
+_CACHE_SEEN=
 _CACHE_KEY=
 _CACHE_TABLE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/assets/cache_inputs.tsv"
 
@@ -57,15 +59,15 @@ _cache_stop() {
 }
 # cache_step STEP RUN: start RUN of STEP with its CACHE_RECIPE, declare its
 # rows of assets/cache_inputs.tsv and take the token. A required input or
-# output whose variable is empty stops the step; an optional one is left
-# out.
+# output whose variable is empty stops the step; an optional one is declared
+# absent.
 cache_step() {
   [ -n "${CACHE_RECIPE:-}" ] || _cache_stop "sets no CACHE_RECIPE before cache_step"
   [ "$#" -eq 2 ] || _cache_stop "cache_step wants STEP and RUN: cache_step $*"
   CACHE_ARGS=(--step "$1" --recipe "$CACHE_RECIPE")
   CACHE_TOKEN=
   CACHE_LEGACY=no
-  CACHE_CONTINUES=
+  _CACHE_SEEN=
   local step run kind role path var suffix value rows=0
   while IFS=$'\t' read -r step run kind role path || [ -n "$step" ]; do
     [ "$step" = "$1" ] && [ "$run" = "$2" ] || continue
@@ -80,14 +82,33 @@ cache_step() {
     value=${!var-}
     case "$kind" in
       in | res | out) [ -n "$value" ] || _cache_stop "step $1 run $2 names ${role} by \$${var}, which is empty" ;;
-      in-opt | res-opt) [ -n "$value" ] || continue ;;
+      in-opt | res-opt) [ -n "$value" ] || suffix= ;;
       *) _cache_stop "assets/cache_inputs.tsv: step $1 run $2: unknown kind ${kind}" ;;
     esac
     CACHE_ARGS+=("--${kind}" "${role}=${value}${suffix}")
     rows=$((rows + 1))
   done < "$_CACHE_TABLE"
   [ "$rows" -gt 0 ] || _cache_stop "cache_step $1 $2 names no run of assets/cache_inputs.tsv"
-  CACHE_TOKEN=$(_cache_og token) || exit 2
+  _cache_look
+}
+# _cache_look: take the token of the declared run, and what it saw of each
+# declared path (cache_has), in one look.
+_cache_look() {
+  local seen
+  seen=$(_cache_og token --presence) || exit 2
+  CACHE_TOKEN=${seen%%$'\n'*}
+  _CACHE_SEEN=$'\n'"${seen#"$CACHE_TOKEN"}"$'\n'
+}
+# cache_has ROLE: true when the token saw the declared path of ROLE there
+# (res/ROLE for a resource; ROLE#.bai and the like for an index beside it),
+# false when it saw it absent. A role the run does not declare stops the step.
+cache_has() {
+  _cache_started cache_has
+  case "$_CACHE_SEEN" in
+    *$'\n'"present $1"$'\n'*) return 0 ;;
+    *$'\n'"absent $1"$'\n'*) return 1 ;;
+  esac
+  _cache_stop "calls cache_has $1, which step ${CACHE_ARGS[1]} does not declare"
 }
 # cache_image REF: a pinned image the step runs.
 cache_image() { CACHE_ARGS+=(--image "$1"); }
@@ -155,18 +176,20 @@ cache_unchanged() {
 # receipt is.
 cache_seal() {
   _cache_started cache_seal
-  _cache_og seal --token "$CACHE_TOKEN" ${CACHE_CONTINUES:+--continues "$CACHE_CONTINUES"} || exit 2
+  _cache_og seal --token "$CACHE_TOKEN" || exit 2
 }
-# cache_continue TOKEN WORKSPACE: for the second part of a run whose first
-# part (a configured workspace, sealed in WORKSPACE) took TOKEN at its
-# cache_step: stop with exit 2 when the token cache_step took now is another,
-# and seal with TOKEN. og cache seals legacy when WORKSPACE's receipt is,
-# and refuses a WORKSPACE with no receipt of TOKEN.
+# cache_continue WORKSPACE: the run resumes WORKSPACE, which a first part of
+# the step configured and sealed. It takes the token again with WORKSPACE
+# among the inputs, after the run's images and settings: og cache stops the
+# step with exit 2 unless WORKSPACE's receipt has this run's key and its
+# lineage agrees with the inputs', and the seal refuses when WORKSPACE or an
+# input changed since. og cache seals the outputs legacy when WORKSPACE's
+# receipt is.
 cache_continue() {
-  [ -n "${1:-}" ] && [ -n "${2:-}" ] || _cache_stop "calls cache_continue with no token or no workspace"
+  [ "$#" -eq 1 ] && [ -n "$1" ] || _cache_stop "calls cache_continue with no workspace"
   _cache_started cache_continue
-  _CACHE_KEY=$CACHE_TOKEN CACHE_TOKEN=$1 CACHE_CONTINUES=$2
-  _cache_same
+  CACHE_ARGS+=(--continues "$1")
+  _cache_look
 }
 # cache_current GATE [ARGS]: true when the step may skip. Either its outputs
 # are the ones these inputs make (cache_hit), or none of them has a receipt

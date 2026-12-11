@@ -33,11 +33,30 @@ pub enum Kind {
     Require,
 }
 
+/// One declared thing a run reads. How it was declared ([`Kind`]) is
+/// settled here, once: the role it has in the key and the lineage, where its
+/// upgrade evidence lives, and whether it must come with its producer's
+/// receipt. The resolver reads these fields and never the kind.
 #[derive(Clone, Debug)]
 struct In {
     role: String,
     group: Option<String>,
-    kind: Kind,
+    /// The role in the key and the lineage: `res/ROLE` for a resource,
+    /// `GROUP/ROLE` for a person's file in a step that reads several
+    /// people's, else ROLE.
+    qualified: String,
+    /// Its entry in its sample folder's upgrade snapshot (ROLE, or
+    /// `req/ROLE` for a required input); None for a resource, whose entry is
+    /// in GENOME_DIR by role and hashed path. A person's file that is not in
+    /// a sample folder is kept there too.
+    sample_entry: Option<String>,
+    /// Another step's output: it must carry its producer's receipt, or be a
+    /// prerequisite from before receipts that the upgrade snapshot vouches for.
+    required: bool,
+    /// The workspace a run resumes (`--continues`): read with the inputs at
+    /// the token, its receipt must carry the run's key, and it decides with
+    /// them whether the outputs are legacy. Not in the key.
+    workspace: bool,
     path: Option<PathBuf>,
     optional: bool,
 }
@@ -395,6 +414,12 @@ struct Resolved {
     /// An input is legacy (adopted, made from a legacy file, or a
     /// prerequisite from before receipts): what is made from it is too.
     legacy: bool,
+    /// The workspace the run resumes was adopted from before the upgrade:
+    /// its outputs were made partly before it, so they count as adopted.
+    adopted: bool,
+    /// What the token saw of each declared file (by its qualified role) and
+    /// of each index beside one (`ROLE#LABEL`): there or not.
+    presence: Vec<(String, bool)>,
 }
 
 /// Where a lineage entry came from, for the message of a conflict: the
@@ -502,10 +527,22 @@ impl Action {
         path: Option<&Path>,
         optional: bool,
     ) -> Self {
+        let qualified = match (kind, group) {
+            (Kind::Resource, _) => format!("res/{role}"),
+            (_, Some(g)) => format!("{g}/{role}"),
+            (_, None) => role.to_owned(),
+        };
         self.inputs.push(In {
             role: role.to_owned(),
             group: group.map(str::to_owned),
-            kind,
+            qualified,
+            sample_entry: match kind {
+                Kind::Input => Some(role.to_owned()),
+                Kind::Require => Some(format!("req/{role}")),
+                Kind::Resource => None,
+            },
+            required: kind == Kind::Require,
+            workspace: false,
             path: path.map(Path::to_path_buf),
             optional,
         });
@@ -551,14 +588,6 @@ impl Action {
         self
     }
 
-    fn qualified(i: &In) -> String {
-        match (&i.kind, &i.group) {
-            (Kind::Resource, _) => format!("res/{}", i.role),
-            (_, Some(g)) => format!("{g}/{}", i.role),
-            (_, None) => i.role.clone(),
-        }
-    }
-
     fn redo(&self, role: &str) -> String {
         match self.hints.get(role) {
             Some(h) => format!("\n  Run {h} again, then this step."),
@@ -566,16 +595,23 @@ impl Action {
         }
     }
 
-    /// Where a declared file's upgrade evidence lives: in the sample folder
-    /// for a person's file (a required input under `req/`, apart from the
-    /// sources a prerequisite from before receipts counts as made from), in
-    /// GENOME_DIR for a resource, by role and hashed path.
+    /// Where a declared file's upgrade evidence lives: in its sample folder
+    /// for a person's file there (a required input under `req/`, apart from
+    /// the sources a prerequisite from before receipts counts as made from);
+    /// in GENOME_DIR, by role and hashed path, for a resource and for any
+    /// other file under GENOME_DIR (a capture BED at its top level). A
+    /// workspace has none.
     fn snapshot_at(&self, i: &In, p: &Path) -> Option<(PathBuf, String)> {
-        match i.kind {
-            Kind::Input => Some((self.sample_dir(p)?, i.role.clone())),
-            Kind::Require => Some((self.sample_dir(p)?, format!("req/{}", i.role))),
-            Kind::Resource => Some((self.genome.clone()?, resource_role(&i.role, p))),
+        if i.workspace {
+            return None;
         }
+        if let Some(e) = &i.sample_entry
+            && let Some(d) = self.sample_dir(p)
+        {
+            return Some((d, e.clone()));
+        }
+        let g = self.genome.clone()?;
+        (i.sample_entry.is_none() || p.starts_with(&g)).then(|| (g, resource_role(&i.role, p)))
     }
 
     /// A fact as the user knows it: its file, and the role it is read in.
@@ -588,6 +624,19 @@ impl Action {
         }
     }
 
+    /// The run's inputs as one observed list, and one decision over it.
+    ///
+    /// Every declared thing the run reads becomes facts the same way, at
+    /// once: each declared file (or the absence of an optional one), each
+    /// index a tool may open beside it (there or not), and the workspace a
+    /// run resumes. Each fact carries its bytes, the receipt that vouches for
+    /// them and its upgrade evidence. Then one pass merges what every fact
+    /// says it was made from into the lineage: its own id (or [`ABSENT`]),
+    /// its receipt's lineage, or for a required input from before receipts
+    /// the upgrade snapshot of its sample. Two facts that disagree refuse.
+    /// The token is the hash of every fact and of the merged lineage, so a
+    /// seal refuses whatever changed in between, and a hit compares the
+    /// lineage each output was sealed with.
     fn resolve(&self) -> Result<Resolved, Refused> {
         let number: u64 = self.recipe.parse().map_err(|_| {
             Refused(format!(
@@ -595,7 +644,7 @@ impl Action {
                 self.step, self.recipe
             ))
         })?;
-        for i in self.inputs.iter().filter(|i| i.kind == Kind::Require) {
+        for i in self.inputs.iter().filter(|i| i.required) {
             if !self.producers.contains_key(&i.role) {
                 return Err(Refused(format!(
                     "ERROR: step {}: the required input {} names no producer, so nothing can tell whether its step's current code made it.",
@@ -608,16 +657,35 @@ impl Action {
             identify(p, memo)
                 .map_err(|e| Refused(format!("ERROR: cannot read {} ({what}): {e}", shown(p))))
         };
-        // Every declared input as facts, taken at once: the file (or its
+        // The declarations: the inputs, and the workspace a run resumes.
+        let workspace = self.continues.as_ref().map(|ws| In {
+            role: "workspace".to_owned(),
+            group: None,
+            qualified: "workspace".to_owned(),
+            sample_entry: None,
+            required: false,
+            workspace: true,
+            path: Some(ws.clone()),
+            optional: false,
+        });
+        let decls: Vec<&In> = self.inputs.iter().chain(workspace.as_ref()).collect();
+        // Every declaration as facts, taken at once: the file (or its
         // absence) and each index a tool may open beside it (there or not).
         // An index the run writes itself (`bcftools index` of its input) is
-        // its output, not what it reads.
+        // its output, not what it reads. A workflow launcher has no index.
         let mut facts: Vec<Fact> = Vec::new();
-        for (n, i) in self.inputs.iter().enumerate() {
+        for (n, i) in decls.iter().enumerate() {
             let (id, receipt) = match &i.path {
                 Some(p) if p.exists() => {
                     let (id, r) = read(p, &i.role)?;
                     (Some(id), r)
+                }
+                Some(p) if i.workspace => {
+                    return Err(Refused(format!(
+                        "ERROR: step {}: the workspace {} the run resumes does not exist.\n  Run the step again.",
+                        self.step,
+                        shown(p)
+                    )));
                 }
                 Some(p) if !i.optional => {
                     return Err(Refused(format!(
@@ -630,10 +698,9 @@ impl Action {
                 _ => (None, None),
             };
             let at = i.path.as_deref().and_then(|p| self.snapshot_at(i, p));
-            let q = Self::qualified(i);
             facts.push(Fact {
                 of: n,
-                role: q.clone(),
+                role: i.qualified.clone(),
                 beside: None,
                 path: i.path.clone(),
                 id,
@@ -642,7 +709,9 @@ impl Action {
                 held: None,
                 since: None,
             });
-            let Some(p) = &i.path else { continue };
+            let Some(p) = i.path.as_ref().filter(|_| !i.workspace) else {
+                continue;
+            };
             for (label, side) in sidecar_names(p)
                 .into_iter()
                 .filter(|(_, s)| !self.outputs.iter().any(|(_, o)| o == s))
@@ -655,7 +724,7 @@ impl Action {
                 };
                 facts.push(Fact {
                     of: n,
-                    role: format!("{q}#{label}"),
+                    role: format!("{}#{label}", i.qualified),
                     beside: Some(p.clone()),
                     path: Some(side),
                     id,
@@ -710,8 +779,10 @@ impl Action {
         let changed_since_upgrade = facts
             .iter()
             .find_map(|f| f.since.map(|why| format!("{} {why}", self.fact_shown(f))));
+        // One decision over the list.
         let mut inputs = BTreeMap::new();
         let mut legacy = false;
+        let mut adopted = false;
         let mut lineage: BTreeMap<String, (String, Origin)> = BTreeMap::new();
         let mut add = |k: String, id: String, o: Origin| -> Result<(), Refused> {
             match lineage.get(&k) {
@@ -733,23 +804,25 @@ impl Action {
             }
         };
         for f in &facts {
-            let i = &self.inputs[f.of];
+            let i = decls[f.of];
             let Some(id) = &f.id else {
-                // Declared and absent: in the key, and in the lineage, so a
-                // reader with the file and one without it never agree. An
-                // index that is not there is in neither.
+                // Declared and absent, or no index there: in the lineage, so
+                // a reader with the file and one without it never agree
+                // (an index too: a result made through no `.bai` and a
+                // reader that now has one differ). In the key only when
+                // declared; an index that appears changes the key anyway.
                 if f.beside.is_none() {
                     inputs.insert(f.role.clone(), None);
-                    add(
-                        f.role.clone(),
-                        ABSENT.to_owned(),
-                        Origin {
-                            path: None,
-                            role: i.role.clone(),
-                            direct: true,
-                        },
-                    )?;
                 }
+                add(
+                    f.role.clone(),
+                    ABSENT.to_owned(),
+                    Origin {
+                        path: None,
+                        role: i.role.clone(),
+                        direct: true,
+                    },
+                )?;
                 continue;
             };
             let Some(path) = f.path.as_deref() else {
@@ -772,7 +845,16 @@ impl Action {
                     self.redo(&i.role)
                 ))
             };
-            if f.beside.is_none() && i.kind == Kind::Require {
+            // The workspace's own bytes are in the token, not the lineage: a
+            // later hit reads the outputs without it, and its receipt's
+            // lineage (below) is what it was configured from.
+            if !i.workspace {
+                add(f.role.clone(), id.clone(), origin(true))?;
+            }
+            // A required input is its producer's, as its step runs now: by
+            // its receipt, or, made before receipts, by the upgrade
+            // snapshot of its sample.
+            if i.required && f.beside.is_none() {
                 let p = &self.producers[&i.role];
                 match &f.receipt {
                     Some(r) => {
@@ -795,125 +877,45 @@ impl Action {
                         }
                     }
                     None => {
-                        if receipt_path(path).exists() {
-                            return Err(refuse(
-                                "was changed after the step that wrote it recorded it",
-                            ));
-                        }
-                        if p.number != 1 {
-                            return Err(refuse(
-                                "was made before OwnGenome kept receipts, by an older version of its step",
-                            ));
-                        }
-                        // Made before receipts existed: it counts as made
-                        // from its sample's sources as the upgrade snapshot
-                        // holds them, with the resources of the upgrade, by
-                        // the producer recipe the snapshot recorded.
-                        let Some(d) = self.sample_dir(path) else {
-                            return Err(refuse("has no record of what it was made from"));
-                        };
-                        if !snaps.contains_key(&d) {
-                            snaps.insert(d.clone(), read_snapshot(&d).map_err(Refused)?);
-                        }
-                        let recipe_key = recipe_role(&p.step, &p.output);
-                        let want = format!("sha256:{}", p.recipe);
-                        let held = match snaps.get(&d).and_then(|m| m.get(&recipe_key)) {
-                            Some(v) => Some(v.clone()),
-                            None => record_snapshot(&d, &recipe_key, &want).map_err(Refused)?,
-                        };
-                        if held.is_some_and(|h| h != want) {
-                            return Err(refuse(
-                                "was made before OwnGenome kept receipts, and its step has changed since (other images or another og)",
-                            ));
-                        }
-                        // The facts that lineage rests on: the sample's
-                        // sources and the resources, each with its indexes,
-                        // and the prerequisite itself. Each must be the file
-                        // of the upgrade, or there when nothing was there.
-                        for g in &facts {
-                            let Some((gd, e)) = &g.at else { continue };
-                            let rests = self.genome.as_ref() == Some(gd)
-                                || (*gd == d && (g.of == f.of || !e.starts_with("req/")));
-                            if !rests {
-                                continue;
-                            }
-                            let why = match (g.since, &g.id, &g.held) {
-                                (Some(why), _, _) => why,
-                                (None, Some(_), None) => {
-                                    "has no record of what it was when OwnGenome was upgraded"
-                                }
-                                _ => continue,
-                            };
-                            return Err(refuse(&format!(
-                                "was made before OwnGenome kept receipts, and {} {why}, so nothing shows which one it was made from",
-                                self.fact_shown(g)
-                            )));
-                        }
-                        let snap: Vec<(String, String)> = snaps
-                            .get(&d)
-                            .into_iter()
-                            .flatten()
-                            .filter(|(k, _)| {
-                                !k.starts_with("recipe/")
-                                    && !k.starts_with("req/")
-                                    && !k.contains('#')
-                            })
-                            .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect();
-                        for (k, v) in snap {
+                        let d = self.sample_dir(path);
+                        let snapshot = self.before_receipts(f, d.as_deref(), &facts, &mut snaps);
+                        for (k, v) in snapshot.map_err(|why| refuse(&why))? {
                             add(qualify(&k), v, origin(false))?;
                         }
                         legacy = true;
                     }
                 }
             }
-            add(f.role.clone(), id.clone(), origin(true))?;
+            // What the bytes were made from, by the receipt that vouches for
+            // them: a data file, an index beside one, or the workspace.
             if let Some(r) = &f.receipt {
                 legacy |= r.is_legacy();
-                if f.beside.is_none() {
-                    for (k, v) in &r.lineage {
-                        add(qualify(k), v.clone(), origin(false))?;
-                    }
+                adopted |= i.workspace && r.adopted;
+                for (k, v) in &r.lineage {
+                    add(qualify(k), v.clone(), origin(false))?;
                 }
             }
-            inputs.insert(f.role.clone(), Some(id.clone()));
+            if !i.workspace {
+                inputs.insert(f.role.clone(), Some(id.clone()));
+            }
         }
-        // An index a lineage names beside a file this step reads, and that
-        // is not there now: what was made through it may differ from what
-        // this step reads.
-        for (k, (had, first)) in &lineage {
-            let Some((base, label)) = k.split_once('#') else {
-                continue;
-            };
-            if had == ABSENT || inputs.contains_key(k) {
-                continue;
-            }
-            let Some(f) = facts
-                .iter()
-                .find(|f| f.beside.is_none() && f.id.is_some() && f.role == base)
-            else {
-                continue;
-            };
-            let Some(p) = &f.path else { continue };
-            let written = sidecar_names(p)
-                .iter()
-                .any(|(l, s)| l == label && self.outputs.iter().any(|(_, o)| o == s));
-            if written {
-                continue;
-            }
-            let role = &self.inputs[f.of].role;
-            let none = Origin {
-                path: None,
-                role: role.clone(),
-                direct: true,
-            };
+        let recipe = recipe_hash(number, &self.images, self.og.as_deref());
+        let key = compute_key(&self.step, &recipe, &self.params, &inputs);
+        // A resumed workspace counts only with a receipt of this run's key:
+        // configured from these inputs, images and settings.
+        if let Some(f) = facts.iter().find(|f| decls[f.of].workspace)
+            && f.receipt.as_ref().is_none_or(|r| r.key != key)
+        {
             return Err(Refused(format!(
-                "{}{}",
-                conflict(k, first, had, &none, ABSENT).0,
-                self.redo(&first.role)
+                "ERROR: step {}: the workspace {} has no receipt of these inputs, so nothing shows what it was configured from.\n  Delete it and run the step again.",
+                self.step,
+                f.path.as_deref().map(shown).unwrap_or_default()
             )));
         }
-        // The token: every fact's role, bytes and provenance, in one order.
+        let lineage: BTreeMap<String, String> =
+            lineage.into_iter().map(|(k, (v, _))| (k, v)).collect();
+        // The token: every fact's role, bytes and provenance, and the
+        // lineage they bring, in one order.
         let mut lines: Vec<String> = facts
             .iter()
             .filter(|f| f.id.is_some() || f.beside.is_none())
@@ -925,21 +927,97 @@ impl Action {
                     f.provenance()
                 )
             })
+            .chain(lineage.iter().map(|(k, v)| format!("lineage\t{k}\t{v}\n")))
             .collect();
         lines.sort();
         let token = sha256_hex(lines.concat().as_bytes());
-        let recipe = recipe_hash(number, &self.images, self.og.as_deref());
-        let key = compute_key(&self.step, &recipe, &self.params, &inputs);
+        let presence = facts
+            .iter()
+            .filter(|f| !decls[f.of].workspace)
+            .map(|f| (f.role.clone(), f.id.is_some()))
+            .collect();
         Ok(Resolved {
             key,
             token,
             number,
             recipe,
             inputs,
-            lineage: lineage.into_iter().map(|(k, (v, _))| (k, v)).collect(),
+            lineage,
             changed_since_upgrade,
             legacy,
+            adopted,
+            presence,
         })
+    }
+
+    /// The lineage of the required input `f`, made before receipts existed:
+    /// it counts as made from its sample's sources as the upgrade snapshot
+    /// holds them, with the resources of the upgrade, by the producer recipe
+    /// the snapshot recorded. Its own receipt file must be absent, its
+    /// producer still at recipe 1, and each fact it rests on (itself, and
+    /// the sources and resources of this run, each with its indexes) the
+    /// file of the upgrade, or there when nothing was there. Other required
+    /// inputs have their own receipts to answer for them. The reason to
+    /// refuse when not.
+    fn before_receipts(
+        &self,
+        f: &Fact,
+        d: Option<&Path>,
+        facts: &[Fact],
+        snaps: &mut BTreeMap<PathBuf, BTreeMap<String, String>>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let path = f.path.as_deref().unwrap_or(Path::new(""));
+        let p = &self.producers[&self.inputs[f.of].role];
+        if receipt_path(path).exists() {
+            return Err("was changed after the step that wrote it recorded it".into());
+        }
+        if p.number != 1 {
+            return Err(
+                "was made before OwnGenome kept receipts, by an older version of its step".into(),
+            );
+        }
+        let Some(d) = d else {
+            return Err("has no record of what it was made from".into());
+        };
+        if !snaps.contains_key(d) {
+            snaps.insert(d.to_path_buf(), read_snapshot(d)?);
+        }
+        let recipe_key = recipe_role(&p.step, &p.output);
+        let want = format!("sha256:{}", p.recipe);
+        let held = match snaps.get(d).and_then(|m| m.get(&recipe_key)) {
+            Some(v) => Some(v.clone()),
+            None => record_snapshot(d, &recipe_key, &want)?,
+        };
+        if held.is_some_and(|h| h != want) {
+            return Err("was made before OwnGenome kept receipts, and its step has changed since (other images or another og)".into());
+        }
+        for g in facts {
+            let Some((gd, _)) = &g.at else { continue };
+            let rests = self.genome.as_ref() == Some(gd)
+                || (gd == d && (g.of == f.of || !self.inputs[g.of].required));
+            if !rests {
+                continue;
+            }
+            let why = match (g.since, &g.id, &g.held) {
+                (Some(why), _, _) => why,
+                (None, Some(_), None) => "has no record of what it was when OwnGenome was upgraded",
+                _ => continue,
+            };
+            return Err(format!(
+                "was made before OwnGenome kept receipts, and {} {why}, so nothing shows which one it was made from",
+                self.fact_shown(g)
+            ));
+        }
+        // The snapshot's sources: each source file and the indexes beside
+        // it, as first seen. Producer recipes and required inputs are
+        // recorded there too, and are not sources.
+        Ok(snaps
+            .get(d)
+            .into_iter()
+            .flatten()
+            .filter(|(k, _)| !k.starts_with("recipe/") && !k.starts_with("req/"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
     }
 
     /// The key of the inputs as they are now: take it before the tool runs
@@ -947,6 +1025,15 @@ impl Action {
     /// tool ran is never recorded as what the output was made from.
     pub fn token(&self) -> Result<String, Refused> {
         Ok(self.resolve()?.token)
+    }
+
+    /// [`Action::token`], and what it saw of each declared file and each
+    /// index beside one: its role (`ROLE#LABEL` for an index) and whether it
+    /// was there. A step builds its arguments from this, so they and the key
+    /// come from one look at the disk.
+    pub fn token_presence(&self) -> Result<(String, Vec<(String, bool)>), Refused> {
+        let r = self.resolve()?;
+        Ok((r.token, r.presence))
     }
 
     /// Whether every output on disk is the one these inputs make. A refusal
@@ -971,9 +1058,24 @@ impl Action {
         if hit != Hit::Hit {
             return Ok((hit, r.token, false));
         }
-        let mut legacy = false;
+        // An output made from inputs as they are now, whose inputs are now
+        // legacy, is legacy too.
+        let mut legacy = r.legacy;
         for (_, path) in &self.outputs {
             if let Ok(Some(rec)) = Receipt::read(path) {
+                // What the inputs were made from is part of what the output
+                // was made from: an input made again from other sources,
+                // with the same bytes and key, misses.
+                if rec.lineage != r.lineage {
+                    return Ok((
+                        Hit::Miss(format!(
+                            "{} was made from inputs whose own sources have changed since",
+                            shown(path)
+                        )),
+                        r.token,
+                        false,
+                    ));
+                }
                 if rec.legacy && !rec.adopted && !r.legacy {
                     return Ok((
                         Hit::Miss(format!(
@@ -1082,32 +1184,12 @@ impl Action {
         }
         // Legacy or verified is the seal's to decide, from the receipts of
         // what the outputs were made from: the inputs, and the workspace a
-        // run resumed. No caller can make a result verified. A run of a
-        // workspace kept from before the upgrade made its outputs partly
-        // before it too: they count as adopted, so they stay legacy hits.
-        let mut legacy = r.legacy;
-        let mut adopted = adopted;
-        if let Some(ws) = &self.continues {
-            let (_, rec) = identify(ws, self.memo.as_ref()).map_err(|e| {
-                Refused(format!(
-                    "ERROR: cannot read the workspace {}: {e}",
-                    shown(ws)
-                ))
-            })?;
-            match rec {
-                Some(rec) if rec.key == r.key => {
-                    legacy |= rec.legacy;
-                    adopted |= rec.adopted;
-                }
-                _ => {
-                    return Err(Refused(format!(
-                        "ERROR: step {}: the workspace {} has no receipt of these inputs, so nothing shows what it was configured from.\n  Delete it and run the step again.",
-                        self.step,
-                        shown(ws)
-                    )));
-                }
-            }
-        }
+        // run resumed, all read at the token. No caller can make a result
+        // verified. A run of a workspace kept from before the upgrade made
+        // its outputs partly before it too: they count as adopted, so they
+        // stay legacy hits.
+        let legacy = r.legacy;
+        let adopted = adopted || r.adopted;
         let mut outputs = BTreeMap::new();
         for (role, path) in &self.outputs {
             let d: FileDigest = digest(path, self.memo.as_ref()).map_err(|e| {
