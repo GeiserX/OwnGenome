@@ -162,10 +162,43 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             } else {
                 format!("{name}: {phenotype}")
             };
-            Ok(Some(Finding::new(Level::Medicine, "cpic", &["pgx", &text_or_null(gene)], title,
-                format!("{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."))
-                .gene(gene).detail(format!("{name} {diplotype}"))
-                .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])))
+            // Step 27 gives no drug guidance for an ambiguous gene, so the
+            // body must not send the reader to the CPIC report for it.
+            let body = if status == "ambiguous" {
+                let n = diplotype
+                    .rsplit_once(" (1 of ")
+                    .and_then(|(_, r)| r.strip_suffix(" possible)"))
+                    .unwrap_or("several");
+                let list = phenotype
+                    .strip_prefix("ambiguous: one of ")
+                    .unwrap_or(&phenotype);
+                format!(
+                    "PharmCAT could not choose between {n} possible {name} diplotypes with different phenotypes ({list}). No drug guidance is given for {name}; a clinical test can settle it."
+                )
+            } else {
+                format!(
+                    "{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
+                )
+            };
+            Ok(Some(
+                Finding::new(
+                    Level::Medicine,
+                    "cpic",
+                    &["pgx", &text_or_null(gene)],
+                    title,
+                    body,
+                )
+                .gene(gene)
+                .detail(format!("{name} {diplotype}"))
+                .evidence_fields(
+                    g,
+                    &[
+                        ("Diplotype", "diplotype"),
+                        ("Phenotype", "phenotype"),
+                        ("Status", "status"),
+                    ],
+                ),
+            ))
         });
     }
 }
@@ -173,6 +206,26 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ambiguous_gene_promises_no_drug_guidance() {
+        let summary = Summary::parse(
+            r#"{"sections":{"cpic":{"state":"ok","data":{"ambiguous":1,"warnings":[],
+            "genes":[{"gene":"CYP2C19","diplotype":"*1/*2 (1 of 2 possible)","status":"ambiguous",
+            "phenotype":"ambiguous: one of Normal Metabolizer, Intermediate Metabolizer"}]}}}}"#,
+        )
+        .expect("summary");
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].text,
+            "PharmCAT could not choose between 2 possible CYP2C19 diplotypes with different \
+             phenotypes (Normal Metabolizer, Intermediate Metabolizer). No drug guidance is \
+             given for CYP2C19; a clinical test can settle it."
+        );
+        assert!(!found[0].text.contains("CPIC report"));
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {

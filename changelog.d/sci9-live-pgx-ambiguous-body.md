@@ -1,0 +1,1 @@
+- Live site: the finding for a gene PharmCAT left ambiguous now says PharmCAT could not choose between its possible diplotypes, that no drug guidance is given for it and that a clinical test can settle it, instead of pointing to drug guidance in the CPIC report.
