@@ -436,21 +436,40 @@ fn couple_rows(d: &Path, base: &str, hide: bool) -> Result<Vec<Row>, Unreadable>
     Ok(rows)
 }
 
-/// Whether step 39's gene table starts with its header: a first line that
-/// names the `gene` and `result` columns.
-fn gene_table_header(path: &Path) -> Result<bool, Unreadable> {
+/// Whether step 39's gene table can be counted: its first line names the
+/// `gene` and `result` columns, and every row (as `read_tsv` reads them)
+/// has a field for each column and a result. A header alone counts: no
+/// finding. A row cut short, as a truncated write leaves it, does not.
+fn gene_table_complete(path: &Path) -> Result<bool, Unreadable> {
     let f = fs::File::open(path).map_err(|e| Unreadable::of(&e))?;
     let mut lines = Lines::new(BufReader::new(f), Utf8::Replace);
     let mut line = String::new();
     if !lines.read_line(&mut line).map_err(|e| Unreadable::of(&e))? {
         return Ok(false);
     }
-    let head: Vec<&str> = line
+    let head: Vec<String> = line
         .trim_end_matches(['\r', '\n'])
         .trim_start_matches('#')
         .split('\t')
+        .map(str::to_owned)
         .collect();
-    Ok(["gene", "result"].iter().all(|k| head.contains(k)))
+    let (Some(_), Some(result)) = (
+        head.iter().position(|h| h == "gene"),
+        head.iter().position(|h| h == "result"),
+    ) else {
+        return Ok(false);
+    };
+    while lines.read_line(&mut line).map_err(|e| Unreadable::of(&e))? {
+        let l = line.trim_end_matches(['\r', '\n']);
+        if pycompat::text::strip(l, None).is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let vals: Vec<&str> = l.split('\t').collect();
+        if vals.len() < head.len() || vals[result].trim().is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn people_rows(people: &People) -> Vec<Value> {
@@ -538,11 +557,11 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         // couple screened, whether or not the page may link it (a partner who
         // opted out of secondary findings withholds both links, and
         // couple_rows hides the protected genes). A table that is there but
-        // empty or without gene and result columns gives no count: null, not
-        // zero.
+        // empty, without gene and result columns, or with a row cut short
+        // gives no count: null, not zero.
         let path = d.join(&tsv);
         let screened = is_file(&path) && inside(&path, d);
-        let counted = !screened || gene_table_header(&path)?;
+        let counted = !screened || gene_table_complete(&path)?;
         let n = |w: &str| {
             if counted {
                 Value::Int(count(w))

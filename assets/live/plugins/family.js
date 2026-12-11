@@ -67,7 +67,11 @@
     if (!f.couples.length) { box.appendChild(para('The pedigree names no partners.', 'muted')); }
     f.couples.forEach(function (c) {
       var p = el('p', { 'data-couple': c.a + ' ' + c.b });
-      if (!c.screened) {
+      // A couple report kept without its gene table: as on the family page (family-page.js).
+      if (!c.screened && c.report) {
+        p.textContent = c.a + ' and ' + c.b + ': the gene table is missing, so the findings are not counted. ';
+        p.appendChild(link(c.report, 'Read the couple report'));
+      } else if (!c.screened) {
         p.textContent = c.a + ' and ' + c.b + ': not screened yet (step 39).';
       } else if (c.shared == null || c.x_linked == null) {
         p.textContent = c.a + ' and ' + c.b + ': the gene table could not be read, so the findings are not counted. ';

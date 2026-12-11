@@ -321,12 +321,18 @@ fn family_a_state_is_what_the_steps_wrote() {
 fn a_couple_report_without_its_gene_table_counts_nothing() {
     let root = genome();
     let tsv = root.join("family_a/couple_father_a_mother_a.tsv");
-    let head = fs::read_to_string(&tsv)
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap()
-        .to_owned();
+    let full = fs::read_to_string(&tsv).unwrap();
+    let head = full.lines().next().unwrap().to_owned();
+    let row = full.lines().nth(1).unwrap().to_owned();
+    let result = head.split('\t').position(|h| h == "result").unwrap();
+    // The first row cut short before its result, and with its result blank.
+    let cut = row.split('\t').take(result).collect::<Vec<_>>().join("\t");
+    let blank = row
+        .split('\t')
+        .enumerate()
+        .map(|(i, v)| if i == result { "" } else { v })
+        .collect::<Vec<_>>()
+        .join("\t");
     fs::remove_file(&tsv).unwrap();
     let s = state(&root, "family_a");
     assert_eq!(
@@ -354,6 +360,14 @@ fn a_couple_report_without_its_gene_table_counts_nothing() {
             "a header without the result column",
             "gene\tinheritance\nGENE1\tAR\n".to_owned(),
         ),
+        // Red first (review): a row cut short read as a table with no
+        // finding in it, so the couple counted zero shared findings.
+        ("a header and a row cut short", format!("{head}\n{cut}\n")),
+        (
+            "a full row, then one cut short",
+            format!("{head}\n{row}\n{cut}\n"),
+        ),
+        ("a row with a blank result", format!("{head}\n{blank}\n")),
     ] {
         fs::write(&tsv, text).unwrap();
         let s = state(&root, "family_a");
