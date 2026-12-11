@@ -116,6 +116,34 @@ bcftools_run() {
   run_in ${opt[@]+"${opt[@]}"} --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" "$@"
 }
 
+# The normalised ClinVar's key (Step 1), taken before this step reads anything
+# from ClinVar or the reference: every later check compares the files with it,
+# so the contigs below, the normalised copy and the screen all come from one
+# release and one reference (docs/design/cache-keys.md, "Operating
+# assumptions", rule 2). og cache also keys every index beside them (a .csi
+# bcftools may read before the .tbi, a .gzi).
+cache_step 06
+cache_image "$BCFTOOLS_IMAGE"
+cache_res clinvar "$CLINVAR"
+cache_res clinvar_index "${CLINVAR}.tbi"
+cache_res reference "$REF"
+cache_res reference_index "${REF}.fai"
+cache_out norm "$CLINVAR_NORM"
+cache_out norm_index "${CLINVAR_NORM}.tbi"
+NORM_CURRENT=yes
+cache_hit || NORM_CURRENT=no
+# screen_unchanged: before a result is published, stop with exit 2 when ClinVar,
+# the reference or an index beside them changed since the key above, and
+# remove this screen's results, so no screen mixes two releases.
+screen_unchanged() {
+  (cache_unchanged) && return 0
+  local f
+  for f in "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$DEEP_TSV" "$CDNA_TSV" "$SCAN_TSV"; do
+    rm -f "$f" "${f}.part"
+  done
+  exit 2
+}
+
 # Step 0: the contigs both files hold records on, that the reference has too.
 # bcftools norm stops at the first record whose contig the reference lacks (a
 # vendor scaffold, ClinVar's NT_ contigs), and a record on a contig the other
@@ -125,8 +153,7 @@ REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
 SAMPLE_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$VCF")" | awk '$3 > 0 {print $1}' | sort -u)
 CLINVAR_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
 # ClinVar's side depends on the reference only, so the normalised copy below
-# stays valid for every sample. The copy reads its contigs again once its key is
-# taken (Step 1): these are the sample's and the conflicting list's.
+# stays valid for every sample.
 CLINVAR_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
 SAMPLE_KEEP=$(comm -12 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$CLINVAR_KEEP") | grep . || true)
 if [ -z "$SAMPLE_KEEP" ]; then
@@ -166,16 +193,8 @@ SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$S
 # beside it, even when a run stops halfway.
 # Each pipeline below runs in bash with pipefail: under sh a failed first
 # bcftools would go unnoticed when the second one exits 0.
-cache_step 06
-cache_image "$BCFTOOLS_IMAGE"
-cache_res clinvar "$CLINVAR"
-cache_res clinvar_index "${CLINVAR}.tbi"
-cache_res reference "$REF"
-cache_res reference_index "${REF}.fai"
-cache_out norm "$CLINVAR_NORM"
-cache_out norm_index "${CLINVAR_NORM}.tbi"
 norm_stale() { ! cache_hit; }
-if norm_stale; then
+if [ "$NORM_CURRENT" = no ]; then
   if [ ! -w "${GENOME_DIR}/clinvar" ]; then
     echo "ERROR: ${CLINVAR_NORM} must be rebuilt, but ${GENOME_DIR}/clinvar is not writable by you." >&2
     exit 1
@@ -198,28 +217,18 @@ if norm_stale; then
   trap 'lock_release "${NORM_LOCK}.d"; cleanup_input_validation' EXIT
   if norm_stale; then
     echo "Normalising ClinVar into ${CLINVAR_NORM} ..."
-    # The contigs to keep, read after the check above took the key the seal
-    # compares: ClinVar or the reference replaced since Step 0 is read here, and
-    # one replaced from now on is refused at the seal.
-    NORM_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
-    NORM_REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
-    NORM_KEEP=$(comm -12 <(printf '%s\n' "$NORM_CONTIGS") <(printf '%s\n' "$NORM_REF_CONTIGS") | grep . || true)
-    if [ -z "$NORM_KEEP" ]; then
-      echo "ERROR: ${CLINVAR} and ${REF} have no contig name in common." >&2
-      exit 1
-    fi
-    NORM_TARGETS="${OUTPUT_DIR}/${SAMPLE}_clinvar_norm_targets.tsv"
-    printf '%s\n' "$NORM_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$NORM_TARGETS"
+    # The check above stopped the step if ClinVar or the reference changed since
+    # Step 0 read their contigs, so its targets are this release's; one replaced
+    # from now on is refused at the seal.
     rm -f "${CLINVAR_NORM}.part.vcf.gz" "${CLINVAR_NORM}.part.vcf.gz.tbi"
     # The normalised copy is shared by every sample, so clinvar/ is writable here.
     run_in --rw "$(dirname "$CLINVAR_NORM")" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$NORM_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
+      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
         | bcftools norm -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "${CLINVAR_NORM}.part.vcf.gz")' -"
     bcftools_run --rw "$(dirname "$CLINVAR_NORM")" bcftools index -t "$(cpath "${CLINVAR_NORM}.part.vcf.gz")"
     rm -f "$CLINVAR_NORM"
     mv "${CLINVAR_NORM}.part.vcf.gz.tbi" "${CLINVAR_NORM}.tbi"
     mv "${CLINVAR_NORM}.part.vcf.gz" "$CLINVAR_NORM"
-    rm -f "$NORM_TARGETS"
     cache_seal
   fi
   lock_release "${NORM_LOCK}.d"
@@ -347,6 +356,7 @@ mv "${HITS}.header" "${HITS}.part"
   printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\n'
   cat "${HITS_TSV}.body"
 } > "${HITS_TSV}.part"
+screen_unchanged
 mv "${HITS}.part" "$HITS"
 mv "${HITS_TSV}.part" "$HITS_TSV"
 
@@ -374,6 +384,7 @@ else
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
     /pgp-bin/og clinvar conflicting-hits --skip "run setup.sh --refresh clinvar" > "${CONFLICTING_TSV}.part"
 fi
+screen_unchanged
 mv "${CONFLICTING_TSV}.part" "$CONFLICTING_TSV"
 rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_TARGETS" \
   "$JOINED" "${JOINED}.tbi" "$CANDIDATES" "${CANDIDATES}.tbi"
@@ -407,6 +418,7 @@ NO_GVCF=(); [ "$HAS_GVCF" = yes ] || NO_GVCF=(--no-gvcf)
 # The list can live outside GENOME_DIR (CLINVAR_ALWAYS_REPORT), so it goes in on stdin.
 run_in -i -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar deep-intronic ${NO_GVCF[@]+"${NO_GVCF[@]}"} \
   --min-gq "$MIN_GQ" --min-dp "$MIN_DP" - "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "${DEEP_TSV}.gvcf")" < "$SITES" > "${DEEP_TSV}.part"
+screen_unchanged
 mv "${DEEP_TSV}.part" "$DEEP_TSV"
 rm -f "$SITES_POS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
 
@@ -435,6 +447,7 @@ run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/ass
   --construct /pgp-assets/construct_variants.tsv "${CDNA_ARGS[@]}"
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
   /pgp-bin/og cdna scan --out "${SCAN_TSV##*/}.part" "${SCAN_ARGS[@]}"
+screen_unchanged
 mv "${SCAN_TSV}.part" "$SCAN_TSV"
 mv "${CDNA_TSV}.part" "$CDNA_TSV"
 

@@ -24,9 +24,12 @@
 #     reuses it, an older time on it changes nothing, a ClinVar file replaced
 #     by another release with the same size and time has it rebuilt, and so
 #     does a repaired ClinVar index or reference .fai;
-#   - the copy keeps the contigs of the ClinVar file it is made from: a
-#     release that arrives after the step first read the contigs, and before
-#     the build, is normalised on its own contigs.
+#   - a .csi beside ClinVar's .tbi that appears or changes rebuilds the
+#     copy (og cache keys every index beside an input);
+#   - ClinVar replaced after the step read its contigs stops the step with
+#     exit 2, before it builds the copy (a stale copy) or writes a hit (a
+#     current one), and leaves no hits; the next run builds the copy and
+#     screens the sample on the new release's contigs.
 # The docker run hook runs each container command for real, with /genome
 # mapped to GENOME_DIR and a fake bcftools and og first on PATH. The fake
 # tools write plain text and stamp every write with an id, which an index
@@ -244,14 +247,62 @@ FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
 printf 'chr1\t248956422\t6\t60\t61\nchr2\t242193529\t253105753\t60\t61\n' > "$FAI"
 rebuilt repaired-fai "a repaired reference .fai kept the copy whose contigs the old .fai named"
 
-# --- A release that arrives between Step 0 and the build ---------------------------------
-# Step 0 reads chr1 from the old release; the new one, on chr1 and chr2, is in
-# place before the build takes its key. The copy must keep chr2.
-printf 'placeholder\n##contigs=chr1,chr2\n' > "${CASE_WORK}/release2"
-FAKE_SWAP_TO="${CASE_WORK}/release2" rebuilt swap-after-targets "a release that arrived before the build was not normalised"
-[ ! -e "${CASE_WORK}/release2" ] || fail "swap-after-targets: the planted swap never ran"
-grep -q '^targets chr1,chr2$' "$FAKE_TOOL_LOG" \
-  || fail "the copy of a release on chr1 and chr2 was built on the contigs of the release before it: $(grep '^targets' "$FAKE_TOOL_LOG" | paste -sd' ' -)"
+# --- A sibling .csi that changes, data and .tbi unchanged -----------------------------
+# bcftools may read a .csi beside the file before its .tbi, so og cache keys it.
+printf 'csi of other contigs\n' > "${CV}.csi"
+rebuilt new-clinvar-csi "a .csi that appeared beside ClinVar's .tbi kept the copy made without it"
+printf 'csi repaired\n' > "${CV}.csi"
+rebuilt repaired-clinvar-csi "a repaired .csi beside ClinVar's .tbi kept the copy made with the old one"
+
+# --- A release that arrives after Step 0 read the contigs ------------------------------
+# Step 0 reads chr1 from the release in place; the new one, on chr1 and chr2,
+# replaces it right after. The sample has records on both. Whether the copy
+# must be built (stale) or is current, the step stops with exit 2 before it
+# builds the copy or writes a hit, and leaves no hits; the next run builds the
+# copy and screens on the new release's contigs only.
+S1V="${GENOME_DIR}/sample1/vcf/sample1.vcf.gz"
+printf 'placeholder\n##contigs=chr1,chr2\n' > "$S1V"
+printf 'placeholder\n' > "${S1V}.tbi"
+# swap_stops NAME: a stopped screen, with the swap planted.
+swap_stops() {
+  printf 'placeholder\n##contigs=chr1,chr2\n' > "${CASE_WORK}/release2"
+  rm -rf "${GENOME_DIR}/sample1/clinvar"
+  : > "$FAKE_TOOL_LOG"
+  FAKE_SWAP_TO="${CASE_WORK}/release2" run_rc "$1" "${SCRIPTS}/06-clinvar-screen.sh" sample1
+  [ ! -e "${CASE_WORK}/release2" ] || fail "$1: the planted swap never ran"
+  expect_rc "$1" 2
+  grep -q 'changed while it ran' "${CASE_WORK}/$1.out" || fail "$1: the stop does not say an input changed"
+  ! grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" \
+    || fail "$1: the copy was built from targets of the release before the one it read"
+  local f
+  for f in hits.vcf hits.tsv conflicting.tsv deep_intronic.tsv cdna_check.tsv cdna_scan.tsv; do
+    [ ! -e "${GENOME_DIR}/sample1/clinvar/sample1_clinvar_${f}" ] || fail "$1: a screen of two releases wrote sample1_clinvar_${f}"
+  done
+  [ ! -e "${C}/.norm.lock.d" ] || fail "$1: the stop left the lock folder clinvar/.norm.lock.d behind"
+  echo "$1: ClinVar replaced after Step 0 stops the step before any hit: PASS"
+}
+# One release on chr1 only, with its copy current.
+printf 'placeholder one\n' > "$CV"
+printf 'placeholder\n' > "${CV}.tbi"
+rm -f "${CV}.csi"
+run_rc chr1-release "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc chr1-release 0
+swap_stops swap-current-copy
+# The same with a copy that must be built.
+printf 'placeholder one\n' > "$CV"
+printf 'placeholder\n' > "${CV}.tbi"
+old_norm
+swap_stops swap-stale-copy
+# The run after it reads one release: every target list it builds is chr1,chr2.
+: > "$FAKE_TOOL_LOG"
+run_rc after-swap "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc after-swap 0
+grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "the run after the swap kept the copy of the release before"
+targets=$(grep '^targets' "$FAKE_TOOL_LOG" | sort -u | paste -sd' ' -)
+[ "$targets" = 'targets chr1,chr2' ] || fail "the run after the swap built targets of another release: ${targets}"
+[ -f "${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf" ] || fail "the run after the swap wrote no hits"
+echo "the run after the swap copies and screens the new release on chr1 and chr2: PASS"
+printf 'placeholder\n' > "$S1V"
 
 # The callset may be read-only even when the screen can write its output.
 if [ "$(id -u)" -ne 0 ]; then
