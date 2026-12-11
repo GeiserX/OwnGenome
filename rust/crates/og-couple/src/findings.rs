@@ -89,6 +89,9 @@ pub struct Finding {
     /// threshold or more on a call with FILTER PASS or `.`: an expansion the
     /// evidence supports, also when another allele of the call is unresolved.
     pub repeat_expanded: u8,
+    /// Evidence with no change it supports (an FXN call that is only
+    /// unresolved): shown for review, never counted as carrying a change.
+    pub unconfirmed: bool,
 }
 
 impl Finding {
@@ -104,6 +107,7 @@ impl Finding {
             fmr1_premutations: 0,
             modelable_gt: false,
             repeat_expanded: 0,
+            unconfirmed: false,
         }
     }
 }
@@ -879,6 +883,7 @@ fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Opti
     );
     f.low = unresolved;
     f.repeat_expanded = supported;
+    f.unconfirmed = unresolved && supported == 0;
     Some(f)
 }
 

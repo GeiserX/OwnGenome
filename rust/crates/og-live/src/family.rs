@@ -666,8 +666,9 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
         rs.sort_by_key(|r| match cell(r, "result") {
             Some("shared") => 0,
             Some("x_linked") => 1,
-            Some("one_partner") => 2,
-            _ => 3,
+            Some("unresolved") => 2,
+            Some("one_partner") => 3,
+            _ => 4,
         });
         couples.insert(
             format!("{a} {b}"),

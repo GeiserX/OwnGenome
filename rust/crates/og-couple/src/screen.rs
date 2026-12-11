@@ -14,7 +14,7 @@
 //! For every two samples the pedigree marks as partners, and that both have
 //! a ClinVar screen (step 06's `<id>_clinvar_hits.vcf`), it writes
 //! `D/couple_A_B.tsv` (one row per gene where either partner has a finding:
-//! shared, x_linked or one_partner), `D/couple_A_B.md` (the same in words,
+//! shared, x_linked, one_partner or unresolved), `D/couple_A_B.md` (the same in words,
 //! what was not assessed, and the residual risk) and a copy of the table for
 //! each partner's own report, `D/A_couple_carrier.tsv` and
 //! `D/B_couple_carrier.tsv`.
@@ -261,6 +261,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut found: HashMap<String, Vec<Finding>> = HashMap::new();
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
+        let mut fxn_gaps: HashMap<String, String> = HashMap::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         for s in [x, y] {
@@ -391,10 +392,17 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     gaps.push(format!(
                         "{locus} repeat of {s}: ExpansionHunter wrote no repeat estimate for it."
                     ));
+                    if locus == "FXN" {
+                        fxn_gaps.insert(
+                            s.clone(),
+                            "ExpansionHunter wrote no FXN repeat estimate".to_owned(),
+                        );
+                    }
                 }
                 f.extend(r);
             } else {
                 info.eh = "not assessed (no ExpansionHunter, step 09)".to_owned();
+                fxn_gaps.insert(s.clone(), "no ExpansionHunter (step 09)".to_owned());
                 gaps.push(format!(
                     "FMR1 and FXN repeats of {s}: no ExpansionHunter (step 09)."
                 ));
@@ -402,7 +410,10 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             found.insert(s.clone(), f);
             assessed.insert(s.clone(), info);
         }
-        let rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        // A partner with no FXN estimate may carry an expansion this screen
+        // did not see, so a one-partner FXN row says so in every partner's copy.
+        prose::note_partner_gaps(&mut rows, "FXN", &fxn_gaps);
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
@@ -423,8 +434,12 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();
         let shared = count(Outcome::Shared);
+        let unresolved = match count(Outcome::Unresolved) {
+            0 => String::new(),
+            n => format!(", {n} unresolved"),
+        };
         let mut lines = vec![format!(
-            "{x} and {y}: {shared} shared gene{}, {} X-linked, {} with one partner only ({base}.tsv)",
+            "{x} and {y}: {shared} shared gene{}, {} X-linked, {} with one partner only{unresolved} ({base}.tsv)",
             if shared == 1 { "" } else { "s" },
             count(Outcome::XLinked),
             count(Outcome::OnePartner)

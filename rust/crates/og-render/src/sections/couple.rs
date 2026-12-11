@@ -1,5 +1,7 @@
 //! Step 39's couple carrier screen: the counts, then each shared and
-//! X-linked gene with the chance for a child and both partners' findings.
+//! X-linked gene with the chance for a child and both partners' findings,
+//! each one-partner gene whose other partner was not fully assessed, and
+//! each gene with unresolved evidence only.
 
 use crate::model::{Card, HtmlPart, Line, Malformed, State, Summary};
 use crate::notes::COUPLE_NOTE;
@@ -20,7 +22,15 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         count("x_linked")?,
         d.s_or("one_partner", "0")?
     )];
-    for (label, key) in [("Shared", "shared"), ("X-linked", "x_linked")] {
+    for (label, key) in [
+        ("Shared", "shared"),
+        ("X-linked", "x_linked"),
+        (
+            "One partner, the other not fully assessed",
+            "one_partner_not_assessed",
+        ),
+        ("Unresolved, not counted as a change", "unresolved"),
+    ] {
         let Some(list) = d.get(key)? else { continue };
         for x in list.items()? {
             let current = !x.s_or("genotype_model", "")?.is_empty();

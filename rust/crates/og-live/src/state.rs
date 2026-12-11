@@ -412,7 +412,10 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
         ),
         "couple" => (
             with_note(&sec::couple::lines(&d)?, COUPLE_NOTE),
-            flag("shared") || flag("x_linked"),
+            flag("shared")
+                || flag("x_linked")
+                || flag("one_partner_not_assessed")
+                || flag("unresolved"),
         ),
         "roh" => {
             let lines = sec::roh::lines(&x)?;

@@ -90,6 +90,11 @@ fn picture(f: Option<Found>, limit: u64) -> Result<Value, String> {
 
 // --- step 39 --------------------------------------------------------------------
 
+/// The words step 39 adds to a one-partner row's `offspring_risk` when the
+/// partner without a finding was not fully assessed for that gene. The
+/// summary lists such a row, which the one-partner count alone would hide.
+pub const ONE_PARTNER_NOT_ASSESSED: &str = "; the other partner not fully assessed";
+
 pub fn couple(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("couple/{}_couple_carrier.tsv", c.s())) else {
         return Ok(None);
@@ -120,7 +125,7 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             || (cell(r, "partner_a") != sample && cell(r, "partner_b") != sample)
             || !matches!(
                 cell(r, "result").as_str(),
-                "shared" | "x_linked" | "one_partner"
+                "shared" | "x_linked" | "one_partner" | "unresolved"
             );
         if bad {
             return unreadable(format!(
@@ -168,12 +173,23 @@ pub fn couple(c: &Ctx<'_>) -> Out {
         })
     };
     let of = |kind| Value::Array(visible(kind).map(side).collect());
-    let v = Obj::new()
+    let unassessed: Vec<Value> = visible("one_partner")
+        .filter(|r| cell(r, "offspring_risk").ends_with(ONE_PARTNER_NOT_ASSESSED))
+        .map(side)
+        .collect();
+    let mut v = Obj::new()
         .set("partner", opt_s(partner.as_deref()))
         .set("shared", of("shared"))
         .set("x_linked", of("x_linked"))
-        .set("one_partner", count(visible("one_partner").count()))
-        .val();
+        .set("one_partner", count(visible("one_partner").count()));
+    // Rows a reader must see that the counts would hide, kept only when any.
+    if visible("unresolved").next().is_some() {
+        v = v.set("unresolved", of("unresolved"));
+    }
+    if !unassessed.is_empty() {
+        v = v.set("one_partner_not_assessed", Value::Array(unassessed));
+    }
+    let v = v.val();
     Ok(Some((p, v)))
 }
 

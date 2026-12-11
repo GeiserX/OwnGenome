@@ -13,7 +13,8 @@
   var U = window.PGPUI;
   if (!U) { return; }
   var el = U.el, add = U.add, root = document.documentElement;
-  var RESULT = { shared: 'Both have findings', x_linked: 'X-linked', one_partner: 'One partner' };
+  var RESULT = { shared: 'Both have findings', x_linked: 'X-linked', one_partner: 'One partner',
+    unresolved: 'Unresolved, not counted as a change' };
   var STALE = ' (older than its input)';
 
   // A chapter: its roman number in brass, its title in the serif.
@@ -192,9 +193,11 @@
       }
       var rows = (f.couples || {})[c.a + ' ' + c.b] || [];
       var one = rows.filter(function (r) { return r.result === 'one_partner'; }).length;
+      var unresolved = rows.filter(function (r) { return r.result === 'unresolved'; }).length;
       // A count of zero is not a clean result: the screen sees only what it lists as assessed.
       p.textContent = c.a + ' and ' + c.b + ': ' + c.shared + ' shared-gene findings, ' + c.x_linked +
-        ' X-linked, ' + one + ' with findings in one partner. ';
+        ' X-linked, ' + one + ' with findings in one partner' +
+        (unresolved ? ', ' + unresolved + ' unresolved, not counted as a change' : '') + '. ';
       if (c.report) { add(p, el('a', { href: c.report }, 'What the screen does not see')); }
       add(s, p);
       rows.filter(function (r) { return r.result === 'shared'; }).forEach(function (r) {

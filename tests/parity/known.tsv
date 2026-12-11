@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+couple-screen	x-linked-repeats	out/A_couple_carrier.tsv	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
+couple-screen	x-linked-repeats	out/B_couple_carrier.tsv	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
+couple-screen	x-linked-repeats	out/couple_A_B.tsv	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
+couple-screen	x-linked-repeats	out/couple_A_B.md	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
+couple-screen	x-linked-repeats	stdout	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene

@@ -1769,3 +1769,66 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+const COUPLE_HEADER_12: &str = "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\tgenotype_model\n";
+
+/// Step 39's row (og-couple's couple_report test writes this case) for two
+/// FXN calls that are only unresolved: both of B's reports list it as
+/// unresolved and count no gene where both carry a change.
+#[test]
+fn both_reports_list_unresolved_only_fxn_calls_without_counting_them_as_shared() {
+    let d = Sample::new("report-couple-fxn-unresolved", "B");
+    d.put(
+        COUPLE,
+        format!(
+            "{COUPLE_HEADER_12}FXN\t.\tACMG\tCondition-specific review\tunresolved\tcondition-specific review\tA\t\
+             FXN 12 GAA (12–12, under the expanded range) / 60 GAA (50–78, interval crosses 66)\tB\t\
+             FXN 12 GAA (12–12, under the expanded range) / 60 GAA (58–62, under the expanded range)\t\
+             The FXN call of A and B is unresolved: no allele has the evidence to count as changed, so it is neither counted as a change nor ruled out; a clinical test resolves it.\t.\n"
+        ),
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "Genes where both carry a change: 0",
+                    "Unresolved, not counted as a change: FXN (Condition-specific review): condition-specific review",
+                    "so it is neither counted as a change nor ruled out",
+                ],
+            );
+            assert!(!report.contains("Shared: FXN"), "{report}");
+        }
+    });
+}
+
+/// Step 39's row for a supported FXN expansion in A beside a B with no FXN
+/// estimate: both of B's reports list it with the gap, not only as a count.
+#[test]
+fn both_reports_list_a_one_partner_fxn_row_whose_partner_was_not_called() {
+    let d = Sample::new("report-couple-fxn-gap", "B");
+    let gap = "FXN was not fully assessed for B: ExpansionHunter wrote no FXN repeat estimate. This is not \
+               evidence that B carries no FXN change; a change there could make this a shared gene.";
+    d.put(
+        COUPLE,
+        format!(
+            "{COUPLE_HEADER_12}FXN\tAR\tACMG\tFriedreich ataxia\tone_partner\tone partner with a finding; the other \
+             partner not fully assessed\tA\ta-expansion\tB\t.\tA has a finding for Friedreich ataxia. {gap}\t.\n\
+             GJB2\tAR\tACMG\tGJB2 disease\tone_partner\tone partner with a finding\tA\ta-only\tB\t.\tx\t.\n"
+        ),
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "genes where only one partner carries a change: 2",
+                    "One partner, the other not fully assessed: FXN (Friedreich ataxia): one partner with a \
+                     finding; the other partner not fully assessed. This sample: .. A: a-expansion",
+                    gap,
+                ],
+            );
+            assert!(!report.contains("GJB2 (GJB2 disease)"), "{report}");
+        }
+    });
+}
