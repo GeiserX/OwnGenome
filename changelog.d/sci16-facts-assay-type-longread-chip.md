@@ -1,0 +1,1 @@
+- The OwnHealth file (`og facts`) gives `assay.type` `chip` for a run from a genotyping-array VCF (the `##source=OwnGenome-chip-to-vcf` header of the sample VCF, or of step 06's hits VCF when the results folder has no input VCF), where it said `vcf_only`. A run with reads keeps `wgs` or `wes`.
