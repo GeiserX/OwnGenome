@@ -1177,13 +1177,16 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
                 "  LCE3B/LCE3C copies (from depth): 1 (estimate 0.98). Reading: LCE3B and LCE3C deleted",
                 "  CCL3L1/CCL3L3 copies (from depth): not assessed (check_failed)\n",
                 "  Copy-number intervals (ClinGen recurrent regions, carrier deletions, AZF; from depth): 3 rows (2 called, 1 not assessed); 1 with a deletion or a duplication\n",
-                "    1 with a change that concerns your own health: see Clinical, Structural variants, Recurrent copy-number regions (step 35, from depth)\n",
+                "    1 with a change of a ClinGen recurrent region or an AZF region: see Clinical, Structural variants, Recurrent copy-number regions (step 35, from depth)\n",
+                "    Each change is read from depth alone, with unknown breakpoints: a clinical test (chromosomal microarray or MLPA; for an AZF loss a Y-chromosome microdeletion test) is needed to confirm it\n",
             ],
         );
         assert!(!txt.contains("CFTRdele2,3"));
-        // The person's own recurrent CNV is a Clinical finding with its
+        // The person's own recurrent CNV is a Clinical row with its
         // reading, never only a carrier line under "pass on to a child".
-        let row = "  Deletion: 22q11.2 recurrent (DGS/VCFS) region (proximal, A-D) (includes TBX1) (22q11.2_LCR_A-LCR_D, chr22:18924718-21111383), 1 of 2 copies\n    Reading: a change of this region can affect your own health";
+        // The recurrent-region BED holds no ClinGen score for a direction,
+        // so it is a depth observation, not a classified finding.
+        let row = "  Deletion: 22q11.2 recurrent (DGS/VCFS) region (proximal, A-D) (includes TBX1) (22q11.2_LCR_A-LCR_D, chr22:18924718-21111383), 1 of 2 copies\n    Reading: a depth observation, not a classified finding";
         let at = txt.find(row).expect("the row and its reading");
         let carrier = txt.find(": What could I pass on to a child?").unwrap();
         let clinical = txt
@@ -1194,14 +1197,15 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
         has(
             &txt[at..],
             &[
-                "confirm with a clinical test (chromosomal microarray or MLPA) and see a clinical geneticist",
+                "read from depth with unknown breakpoints: a clinical test (chromosomal microarray or MLPA) tells whether it is there, and a clinical geneticist what it means",
             ],
         );
+        assert!(!txt.contains("can affect your own health"), "{txt}");
         let clinical_card = card(full, "Recurrent copy-number regions (step 35, from depth)");
         has(
             clinical_card,
             &[
-                "<td>22q11.2_LCR_A-LCR_D</td><td>chr22:18924718-21111383</td><td>1 of 2</td><td>deletion</td><td>a change of this region can affect your own health",
+                "<td>22q11.2_LCR_A-LCR_D</td><td>chr22:18924718-21111383</td><td>1 of 2</td><td>deletion</td><td>a depth observation, not a classified finding",
             ],
         );
         has(
@@ -1212,7 +1216,8 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
                 ">HP (haptoglobin) copies (from depth)<",
                 ">CCL3L1/CCL3L3 copies (from depth)<",
                 "3 rows (2 called, 1 not assessed); 1 with a deletion or a duplication",
-                "1 with a change that concerns your own health: see Clinical",
+                "1 with a change of a ClinGen recurrent region or an AZF region: see Clinical",
+                "Each change is read from depth alone, with unknown breakpoints",
             ],
         );
         assert!(!html.contains("<td>22q11.2_LCR_A-LCR_D</td>"));
@@ -1225,7 +1230,7 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
             .expect("the carrier line");
         assert!(at > txt.find(": What could I pass on to a child?").unwrap());
         assert!(!txt.contains("Recurrent copy-number regions"));
-        assert!(!txt.contains("concerns your own health"));
+        assert!(!txt.contains("see Clinical, Structural variants"));
         has(
             card(html, "SMN1/SMN2 Copy Number (Parascopy)"),
             &["<td>CFTR_dele2_3</td>"],
@@ -1259,6 +1264,96 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
         );
         assert!(!txt.contains("no deletion or duplication"));
     });
+}
+
+/// The reading of a step 35 interval row follows its locus and the
+/// direction of its change: an AZF loss is a Y-chromosome microdeletion, an
+/// AZF gain is not; a 1p36 loss and an Xq28 MECP2 gain carry ClinGen's
+/// dosage score 3, the opposite directions do not; every other region is a
+/// depth observation.
+#[test]
+fn an_interval_reading_needs_its_locus_and_direction() {
+    let d = Sample::new("report-cn-directions", "S");
+    put_cn_tables(&d);
+    let row = |locus: &str, name: &str, chrom: &str, copies: &str, expected: &str, change: &str| {
+        format!(
+            "{locus}\t{name}\t{chrom}\t100\t200\tcalled\t{copies}\t{expected}\t{change}\t{copies}.0\t.\n"
+        )
+    };
+    let cases = [
+        (
+            row("AZFa", "AZFa", "chrY", "0", "1", "deletion"),
+            "Y-chromosome microdeletion) can affect sperm production",
+        ),
+        (
+            row("AZFc_DAZ", "AZFc", "chrY", "6", "4", "duplication"),
+            "a gain in an AZF region is not an AZF microdeletion",
+        ),
+        (
+            row(
+                "1p36_terminal",
+                "1p36 terminal region",
+                "chr1",
+                "1",
+                "2",
+                "deletion",
+            ),
+            "ClinGen curates this change of this region as a cause of disease",
+        ),
+        (
+            row(
+                "1p36_terminal",
+                "1p36 terminal region",
+                "chr1",
+                "3",
+                "2",
+                "duplication",
+            ),
+            "a depth observation, not a classified finding",
+        ),
+        (
+            row(
+                "Xq28_MECP2",
+                "Xq28 region (includes MECP2)",
+                "chrX",
+                "2",
+                "1",
+                "duplication",
+            ),
+            "ClinGen curates this change of this region as a cause of disease",
+        ),
+        (
+            row(
+                "Xq28_MECP2",
+                "Xq28 region (includes MECP2)",
+                "chrX",
+                "0",
+                "1",
+                "deletion",
+            ),
+            "a depth observation, not a classified finding",
+        ),
+    ];
+    for (line, want) in cases {
+        d.put(INTERVALS, format!("{IV_COLS}{line}"));
+        with_reports(&d, |txt, full| {
+            let at = txt.find("    Reading: ").expect("a reading");
+            let reading = &txt[at..txt[at..].find('\n').map_or(txt.len(), |e| at + e)];
+            assert!(reading.contains(want), "{line}: {reading}");
+            for other in [
+                "can affect sperm production",
+                "is not an AZF microdeletion",
+                "as a cause of disease",
+                "not a classified finding",
+            ] {
+                if !want.contains(other) {
+                    assert!(!reading.contains(other), "{line}: {reading}");
+                }
+            }
+            let clinical = card(full, "Recurrent copy-number regions (step 35, from depth)");
+            assert!(clinical.contains(want), "{line}: {clinical}");
+        });
+    }
 }
 
 #[test]

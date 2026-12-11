@@ -614,6 +614,57 @@ fn apoe_text_stays_behind_its_warning() {
     }
 }
 
+/// The live site has no Clinical chapter, so a 22q11.2 change of step 35
+/// shows on the paralogs card itself, with the reports' reading: a depth
+/// observation with unknown breakpoints that a clinical test confirms. No
+/// line points to a Clinical block the site does not draw; the carrier
+/// allele keeps its plain line.
+#[test]
+fn a_live_22q11_change_keeps_its_depth_only_reading() {
+    let work = Work::new("journal-cn-22q11");
+    let input = r#"{"sections":{
+        "paralogs":{"state":"ok","data":{"genes":[{"gene":"SMN1","copy_number":"2","status":"called"}]}},
+        "parascopy":{"state":"ok","data":{"rows":1,"smn1":{"cn":2,"text":"resolved"},
+            "smn2":{"cn":2,"text":"resolved"},
+            "cn_intervals":{"rows":3,"by_status":{"called":3},"changes":[
+                {"locus":"22q11.2_DGS_proximal_A-D","name":"22q11.2 recurrent (DGS) region (proximal, A-D) (includes TBX1)",
+                 "chrom":"chr22","start":"18939749","end":"21111383","copies":"1","expected":"2","change":"deletion"},
+                {"locus":"CFTR_dele2_3","name":"CFTRdele2,3","chrom":"chr7","start":"117479000","end":"117481000",
+                 "copies":"1","expected":"2","change":"deletion"}]}}}
+    }}"#;
+    let doc = results(&summary(&work, input), &[]);
+    let lines: Vec<&str> = list(field(card(&doc, "paralogs"), "lines"))
+        .iter()
+        .map(text)
+        .collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("Deletion: 22q11.2 recurrent (DGS) region (proximal, A-D)"))
+        .unwrap_or_else(|| panic!("{lines:?}"));
+    assert_eq!(
+        lines[at + 1],
+        format!(
+            "Reading: {}",
+            og_render::sections::cn_intervals::DEPTH_READING
+        )
+    );
+    assert!(lines[at + 1].contains("read from depth with unknown breakpoints"));
+    assert!(lines[at + 1].contains("chromosomal microarray or MLPA"));
+    assert!(
+        lines.contains(&og_render::sections::cn_intervals::DEPTH_NOTE),
+        "{lines:?}"
+    );
+    let carrier = lines
+        .iter()
+        .position(|l| l.starts_with("Deletion: CFTRdele2,3"))
+        .unwrap_or_else(|| panic!("{lines:?}"));
+    assert!(!lines[carrier + 1].starts_with("Reading:"), "{lines:?}");
+    assert!(
+        lines.iter().all(|l| !l.contains("see Clinical")),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn widgets_keep_their_source_values_and_have_browser_drawers() {
     let work = Work::new("journal-widget-values");

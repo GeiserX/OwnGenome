@@ -326,7 +326,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let parascopy = summary.section("parascopy");
             let pc = data(summary, "parascopy");
             if parascopy.state.ran() {
-                out.lines = parascopy::text_lines(&parascopy)?;
+                out.lines = parascopy::live_text_lines(&parascopy)?;
                 if truthy(val(pc, "smn1_marker")) {
                     out.fact("SMN1 copies", default(val(pc, "smn1"), "text", "."));
                     out.fact(

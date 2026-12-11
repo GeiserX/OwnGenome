@@ -3,10 +3,17 @@
 //! then the rows with a deletion or a duplication.
 //!
 //! The carrier deletion alleles stay with step 35 in the Carrier chapter. A
-//! change of a ClinGen region or an AZF region is about the person's own
-//! health (Riggs 2020, PMID 31690835), so those rows are shown in the
-//! Clinical chapter, under Structural variants, each with its reading; the
-//! Carrier chapter only points there.
+//! change of a ClinGen region or an AZF region may concern the person's own
+//! health, so those rows are shown in the Clinical chapter, under Structural
+//! variants, each with its reading; the Carrier chapter only points there.
+//! A reading claims a health effect only where the locus and the direction
+//! have curated evidence: an AZF loss (a Y-chromosome microdeletion; Krausz
+//! 2024, PMID 37674303), a 1p36 loss (ClinGen ISCA-37434, haploinsufficiency
+//! score 3) and an Xq28 MECP2 gain (ISCA-46304, triplosensitivity score 3).
+//! ClinGen scores a region's loss and gain separately (Riggs 2020, PMID
+//! 31690835) and the recurrent-region BED holds no score, so every other
+//! change is a depth observation with a neutral reading. Every reading says
+//! the call is from depth with unknown breakpoints and needs a clinical test.
 
 use pycompat::json::Value;
 
@@ -28,15 +35,32 @@ pub const CARRIER_ALLELES: [&str; 5] = [
 /// The title of the Clinical chapter's block.
 pub const HEALTH_TITLE: &str = "Recurrent copy-number regions (step 35, from depth)";
 
-/// What a change of a ClinGen recurrent region means.
-pub const REGION_READING: &str = "a change of this region can affect your own health; it is a depth-based \
-     screen with unknown breakpoints: confirm with a clinical test (chromosomal microarray or MLPA) and \
-     see a clinical geneticist";
+/// A loss of an AZF region: a Y-chromosome microdeletion.
+pub const AZF_LOSS_READING: &str = "a loss in an AZF region (a Y-chromosome microdeletion) can affect \
+     sperm production; read from depth with unknown breakpoints: confirm with a clinical Y-chromosome \
+     microdeletion test and see a clinical geneticist";
 
-/// What a change of an AZF region means.
-pub const AZF_READING: &str = "a change of this region can affect your own fertility (sperm \
-     production); it is a depth-based screen with unknown breakpoints: confirm with a clinical \
-     Y-chromosome microdeletion test and see a clinical geneticist";
+/// A gain of an AZF region: no curated reading.
+pub const AZF_GAIN_READING: &str = "a depth observation: a gain in an AZF region is not an AZF \
+     microdeletion, and no curated reading applies to it; read from depth with unknown breakpoints: \
+     a clinical test tells whether it is there";
+
+/// A 1p36 loss or an Xq28 MECP2 gain: ClinGen curates that direction as a
+/// cause of disease.
+pub const CURATED_READING: &str = "ClinGen curates this change of this region as a cause of disease \
+     (dosage score 3); read from depth with unknown breakpoints: confirm with a clinical test \
+     (chromosomal microarray or MLPA) and see a clinical geneticist";
+
+/// Any other change of a ClinGen region: no curation in this report.
+pub const DEPTH_READING: &str = "a depth observation, not a classified finding: ClinGen scores a \
+     region's loss and gain separately, and this report holds no score for this change; read from \
+     depth with unknown breakpoints: a clinical test (chromosomal microarray or MLPA) tells whether \
+     it is there, and a clinical geneticist what it means";
+
+/// Said under step 35's rows with a change: they come from depth alone.
+pub const DEPTH_NOTE: &str = "Each change is read from depth alone, with unknown breakpoints: a \
+     clinical test (chromosomal microarray or MLPA; for an AZF loss a Y-chromosome microdeletion \
+     test) is needed to confirm it";
 
 /// The label of the summary line.
 pub const LABEL: &str =
@@ -79,13 +103,20 @@ fn health_rows(iv: Option<&Value>) -> Result<Vec<&Value>, Malformed> {
     Ok(out)
 }
 
-/// The reading of a row about the person's own health.
-fn reading(r: &Value) -> Result<&'static str, Malformed> {
-    let locus = need(r, "locus", "an interval row").and_then(py)?;
-    Ok(if locus.starts_with("AZF") {
-        AZF_READING
-    } else {
-        REGION_READING
+/// The reading of a row that is not a carrier allele, by its locus and the
+/// direction of its change.
+pub fn reading(r: &Value) -> Result<&'static str, Malformed> {
+    let f = |k: &str| need(r, k, "an interval row").and_then(py);
+    let (locus, change) = (f("locus")?, f("change")?);
+    let loss = change == "deletion";
+    // The AZF rows: AZFa, AZFb and AZFc_DAZ.
+    let azf = locus.starts_with("AZF");
+    Ok(match locus.as_str() {
+        _ if azf && loss => AZF_LOSS_READING,
+        _ if azf => AZF_GAIN_READING,
+        "1p36_terminal" if loss => CURATED_READING,
+        "Xq28_MECP2" if change == "duplication" => CURATED_READING,
+        _ => DEPTH_READING,
     })
 }
 
@@ -93,7 +124,7 @@ fn reading(r: &Value) -> Result<&'static str, Malformed> {
 /// chapter shows.
 fn pointer(n: usize) -> String {
     format!(
-        "{n} with a change that concerns your own health: see Clinical, Structural variants, {HEALTH_TITLE}"
+        "{n} with a change of a ClinGen recurrent region or an AZF region: see Clinical, Structural variants, {HEALTH_TITLE}"
     )
 }
 
@@ -196,6 +227,26 @@ pub fn lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
     if n > 0 {
         out.push(format!("  {}", pointer(n)));
     }
+    if !changes(iv)?.is_empty() {
+        out.push(format!("  {DEPTH_NOTE}"));
+    }
+    Ok(out)
+}
+
+/// The live site's lines: it has no Clinical chapter, so the summary, then
+/// every row with a change, each one that is not a carrier allele with its
+/// reading, then [`DEPTH_NOTE`].
+pub fn live_lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
+    let mut out = vec![summary(iv)?];
+    for r in changes(iv)? {
+        out.push(row_line(r)?);
+        if !is_carrier(r)? {
+            out.push(format!("    Reading: {}", reading(r)?));
+        }
+    }
+    if !changes(iv)?.is_empty() {
+        out.push(format!("  {DEPTH_NOTE}"));
+    }
     Ok(out)
 }
 
@@ -297,6 +348,9 @@ pub fn html(iv: Option<&Value>) -> Result<Vec<Line>, Malformed> {
     let n = health_rows(iv)?.len();
     if n > 0 {
         out.push(Line::Note(pointer(n)));
+    }
+    if !changes(iv)?.is_empty() {
+        out.push(Line::Note(DEPTH_NOTE.to_owned()));
     }
     Ok(out)
 }

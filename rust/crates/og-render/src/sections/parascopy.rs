@@ -105,6 +105,16 @@ pub fn text_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
+/// [`text_lines`] for the live site, which has no Clinical chapter: the
+/// interval rows that the reports show there come with their readings here
+/// ([`cn_intervals::live_lines`]).
+pub fn live_text_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
+    let mut out = lines(d)?;
+    out.extend(locus_lines(d)?);
+    out.extend(cn_intervals::live_lines(d.get("cn_intervals")?)?);
+    Ok(out)
+}
+
 /// The HTML card's lines after its status: the step's lines as label and
 /// value, the table of the other loci with its caveat, the intervals.
 pub fn html_lines(d: &Section<'_>) -> Result<(Vec<Line>, Vec<&'static str>), Malformed> {

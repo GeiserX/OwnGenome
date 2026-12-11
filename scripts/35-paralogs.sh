@@ -409,7 +409,8 @@ echo "CYP21A2:     ${CYP21_OUT}: $(awk -F'\t' '$1 == "status" {st = $2} $1 == "c
   END {print st ", " c " CYP21A2 copies, module total " t ", finding " f (r != "." ? " (" r ")" : "")}' "$CYP21_OUT")"
 echo "Intervals:   ${INTERVAL_OUT} (sex ${SEX}); rows with a change:"
 awk -F'\t' 'NR > 1 && ($9 == "deletion" || $9 == "duplication") {print "  " $1 ": " $9 " (" $7 " copies, " $8 " expected)"; n++}
-  END {if (NR <= 1) print "  none assessed: the table lists no row"; else if (!n) print "  none"}' "$INTERVAL_OUT"
+  END {if (NR <= 1) print "  none assessed: the table lists no row"; else if (!n) print "  none"
+    else print "  Each change is read from depth alone, with unknown breakpoints: a clinical test (chromosomal microarray or MLPA; for an AZF loss a Y-chromosome microdeletion test) is needed to confirm it"}' "$INTERVAL_OUT"
 for t in "${TABLES[@]}"; do
   echo "Copy number: ${OUTDIR}/${t}"
   column -t -s $'\t' "${OUTDIR}/${t}" 2>/dev/null || cat "${OUTDIR}/${t}"

@@ -35,9 +35,9 @@
 ## Recurrent copy-number regions (step 35, from depth)
 ---
   Deletion: 22q11.2 A-D (x, chr22:18912231-21465659), 1 of 2 copies
-    Reading: a change of this region can affect your own health; it is a depth-based screen with unknown breakpoints: confirm with a clinical test (chromosomal microarray or MLPA) and see a clinical geneticist
+    Reading: a depth observation, not a classified finding: ClinGen scores a region's loss and gain separately, and this report holds no score for this change; read from depth with unknown breakpoints: a clinical test (chromosomal microarray or MLPA) tells whether it is there, and a clinical geneticist what it means
   Duplication: AZFc <b&r> (y, .:.-.), 2 of 1 copies
-    Reading: a change of this region can affect your own health; it is a depth-based screen with unknown breakpoints: confirm with a clinical test (chromosomal microarray or MLPA) and see a clinical geneticist
+    Reading: a depth observation, not a classified finding: ClinGen scores a region's loss and gain separately, and this report holds no score for this change; read from depth with unknown breakpoints: a clinical test (chromosomal microarray or MLPA) tells whether it is there, and a clinical geneticist what it means
 
 ## Repeat Expansions (ExpansionHunter)
 ---
@@ -67,7 +67,8 @@
   CYP21A2 (RCCX module, from depth and six PSV sites): not assessed (.)
   Gene-dosage loci (HP, LCE3B/LCE3C, CCL3L1): not assessed (step 35's <id>_cn_dosage.tsv is not in this run's output)
   Copy-number intervals (ClinGen recurrent regions, carrier deletions, AZF; from depth): 3 rows (3 not assessed); 2 with a deletion or a duplication
-    2 with a change that concerns your own health: see Clinical, Structural variants, Recurrent copy-number regions (step 35, from depth)
+    2 with a change of a ClinGen recurrent region or an AZF region: see Clinical, Structural variants, Recurrent copy-number regions (step 35, from depth)
+    Each change is read from depth alone, with unknown breakpoints: a clinical test (chromosomal microarray or MLPA; for an AZF loss a Y-chromosome microdeletion test) is needed to confirm it
   Parascopy reads short reads at SMN1 and SMN2 and at the other loci of its catalog. A quality under 20 or a filter other than PASS leaves a copy unresolved. HBA1 and HBA2, CYP21A2 and the gene-dosage loci have no Parascopy model: step 35 counts them from read depth against flanking sequence (CYP21A2 also from six sites where it differs from its pseudogene CYP21A1P), which cannot say which chromosome lost or gained a copy. The copy-number intervals (ClinGen's recurrent CNV regions, carrier deletion alleles, the AZF regions) are read from depth too. A research estimate, not a diagnostic test: confirm a result with a clinical laboratory (MLPA or qPCR; gap-PCR for alpha-thalassaemia).
 
 ## Steps Not Run
