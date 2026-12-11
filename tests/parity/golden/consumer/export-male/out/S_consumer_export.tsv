@@ -16,3 +16,4 @@ no_call: inside a deletion or a longer allele	1
 no_call: no gVCF record	2
 no_call: no-call in the gVCF	1
 no_call: two alleles on a haploid site (chrM heteroplasmy, or male chrX/chrY)	2
+male_chrx_het_dropped	1
