@@ -207,23 +207,28 @@ fn stars_text(n: u8) -> String {
 }
 
 /// Q318X as defined by step 35's GRCh38 CYP21A2 PSV catalog.
+/// The bundled copy-number catalog's CYP21A2 row.
+static CYP21A2: LazyLock<og_cn::catalog::Locus> = LazyLock::new(|| {
+    let row = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bin/cn_loci.tsv"
+    ))
+    .lines()
+    .find(|row| row.starts_with("CYP21A2\t"))
+    .expect("the bundled copy-number catalog contains CYP21A2");
+    og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
+        .expect("the bundled CYP21A2 catalog row is valid")
+});
+
 fn cyp21a2_q318x(hit: &Hit) -> bool {
     static SITE: LazyLock<(String, og_cn::catalog::PsvSite)> = LazyLock::new(|| {
-        let row = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../bin/cn_loci.tsv"
-        ))
-        .lines()
-        .find(|row| row.starts_with("CYP21A2\t"))
-        .expect("the bundled copy-number catalog contains CYP21A2");
-        let locus = og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
-            .expect("the bundled CYP21A2 catalog row is valid");
-        let site = locus
+        let site = CYP21A2
             .psv
-            .into_iter()
+            .iter()
             .find(|site| site.name == "PSV_Q318X")
-            .expect("CYP21A2 defines the Q318X PSV");
-        (locus.chrom, site)
+            .expect("CYP21A2 defines the Q318X PSV")
+            .clone();
+        (CYP21A2.chrom.clone(), site)
     });
     let (chrom, site) = &*SITE;
     plain_chrom(&hit.chrom) == plain_chrom(chrom)
@@ -936,7 +941,9 @@ pub struct Cyp21a2 {
 
 /// CYP21A2 from depth and PSV sites (step 35's `<id>_cyp21a2_psv.tsv`). A
 /// deletion or a possible conversion is a finding on one copy, on two when
-/// a site has no CYP21A2 copy left. An isolated Q318X deficit with extra
+/// a site has no CYP21A2 copy left; that one carries step 35's no-copy
+/// reading (a possible change on both chromosomes, copy number and phase
+/// unconfirmed). An isolated Q318X deficit with extra
 /// RCCX modules needs copy assignment before it can count.
 pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
     let t = cyp21a2_table(path)?;
@@ -1006,22 +1013,37 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
                 gap: Some(gap),
             });
         }
-        let text = if kind == Some("deletion") {
+        let two = t.get("cyp21a2_copies").map(String::as_str) == Some("0");
+        let text = if two {
+            // An estimate of no copy is a possible change on both
+            // chromosomes, with step 35's no-copy reading: copy number and
+            // phase still need a clinical test.
+            let zero: Vec<&str> = CYP21A2
+                .psv
+                .iter()
+                .map(|p| p.name.as_str())
+                .filter(|n| get(&format!("psv_{n}")).contains("; copies 0 ("))
+                .collect();
+            let zero = if zero.is_empty() {
+                vec!["the low sites"]
+            } else {
+                zero
+            };
             format!(
-                "CYP21A2 deletion from depth and PSV sites ({what}): the 30 kb chimeric deletion pattern"
+                "possible CYP21A2 change on both chromosomes ({what}, PSV sites): {}",
+                og_cn::engine::psv_no_copy_reading(Some(&CYP21A2), &zero)
+            )
+        } else if kind == Some("deletion") {
+            format!(
+                "CYP21A2 deletion from depth and PSV sites ({what}): the 30 kb chimeric deletion pattern; unconfirmed, short reads"
             )
         } else {
             format!(
-                "possible CYP21A2 conversion at {} ({what}, PSV sites)",
+                "possible CYP21A2 conversion at {} ({what}, PSV sites); unconfirmed, short reads",
                 sites.replace("PSV_", "")
             )
         };
-        let two = t.get("cyp21a2_copies").map(String::as_str) == Some("0");
-        findings.push(Finding::new(
-            "CYP21A2",
-            format!("{text}; unconfirmed, short reads"),
-            if two { 2 } else { 1 },
-        ));
+        findings.push(Finding::new("CYP21A2", text, if two { 2 } else { 1 }));
     }
     Ok(Cyp21a2 {
         findings,

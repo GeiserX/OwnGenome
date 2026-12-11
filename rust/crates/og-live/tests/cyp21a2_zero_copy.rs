@@ -59,6 +59,40 @@ fn live_results_reread_a_stored_zero_copy_cyp21a2_table() {
     }
 }
 
+/// Step 39's finding for a partner whose CYP21A2 table estimates no copy
+/// at a site (og-couple's couple_report test writes this text): the live
+/// couple card shows its possible-biallelic, copy-number and phase wording.
+#[test]
+fn the_live_couple_card_keeps_a_zero_copy_cyp21a2_finding_qualified() {
+    let finding = "possible CYP21A2 change on both chromosomes (CYP21A2 0 copies, RCCX module total 2 of 4, PSV sites): an estimate of 0 CYP21A2 copies with the gene's own base at PSV_In2G (c.293-13A/C>G (In2G, intron 2)), from read depth: a possible pattern of a CYP21A2 change on both chromosomes (the 30 kb chimeric deletion or a pseudogene conversion on each, or one of each), as in 21-hydroxylase deficiency (congenital adrenal hyperplasia), not a carrier pattern; not established: a depth estimate rounds, reads with the gene's base can remain, and short reads do not tell which chromosome carries a change; it needs clinical confirmation of copy number and phase (MLPA, long-range PCR or targeted sequencing)";
+    let root = std::env::temp_dir().join(format!("og-live-cyp21a2-couple-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let file = root.join("couple/B_couple_carrier.tsv");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        format!(
+            "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n\
+             CYP21A2\tAR\tACMG\t21-hydroxylase deficiency\tshared\t1 in 4 per pregnancy\tA\t{finding}\tB\tCYP21A2 deletion from depth and PSV sites (CYP21A2 1 copies, RCCX module total 2 of 4): the 30 kb chimeric deletion pattern; unconfirmed, short reads\tx\n"
+        ),
+    )
+    .unwrap();
+    let repo = Path::new(REPO);
+    let summary = post::collect(&Input {
+        sample: "B".into(),
+        sample_dir: root.display().to_string(),
+        declared_sex: None,
+        assets: repo.join("assets").display().to_string(),
+        group: Group::All,
+        tables: repo.join("bin").display().to_string(),
+    })
+    .unwrap();
+    let live = og_live::results::build("B", &summary, None).unwrap();
+    let _ = fs::remove_dir_all(&root);
+    let json = dumps(&live, &Dump::default()).unwrap();
+    assert!(json.contains(finding), "{json}");
+}
+
 /// The first string anywhere in the results that holds the CYP21A2 line.
 fn find_line(v: &Value) -> Option<&Value> {
     match v {

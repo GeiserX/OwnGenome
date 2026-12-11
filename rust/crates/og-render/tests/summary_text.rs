@@ -129,6 +129,30 @@ fn stale_and_failed_inputs_are_visible_in_both_reports() {
     });
 }
 
+/// Step 39's finding for a partner whose CYP21A2 table estimates no copy
+/// at a site (og-couple's couple_report test writes this text): both
+/// reports show its possible-biallelic, copy-number and phase wording.
+pub const CYP21A2_ZERO_COPY: &str = "possible CYP21A2 change on both chromosomes (CYP21A2 0 copies, RCCX module total 2 of 4, PSV sites): an estimate of 0 CYP21A2 copies with the gene's own base at PSV_In2G (c.293-13A/C>G (In2G, intron 2)), from read depth: a possible pattern of a CYP21A2 change on both chromosomes (the 30 kb chimeric deletion or a pseudogene conversion on each, or one of each), as in 21-hydroxylase deficiency (congenital adrenal hyperplasia), not a carrier pattern; not established: a depth estimate rounds, reads with the gene's base can remain, and short reads do not tell which chromosome carries a change; it needs clinical confirmation of copy number and phase (MLPA, long-range PCR or targeted sequencing)";
+
+#[test]
+fn both_reports_keep_a_zero_copy_cyp21a2_couple_finding_qualified() {
+    let couple = Sample::new("report-couple-cyp21a2", "B");
+    couple.put(
+        COUPLE,
+        format!(
+            "{COUPLE_HEADER}CYP21A2\tAR\tACMG\t21-hydroxylase deficiency\tshared\t1 in 4 per pregnancy\t\
+             A\t{CYP21A2_ZERO_COPY}\tB\tCYP21A2 deletion from depth and PSV sites (CYP21A2 1 copies, RCCX module total 2 of 4): the 30 kb chimeric deletion pattern; unconfirmed, short reads\tx\n"
+        ),
+    );
+    with_reports(&couple, |txt, html| {
+        assert!(txt.contains(CYP21A2_ZERO_COPY), "{txt}");
+        assert!(
+            html.contains(&og_render::escape::e(CYP21A2_ZERO_COPY).to_string()),
+            "{html}"
+        );
+    });
+}
+
 #[test]
 fn both_reports_give_the_couple_the_same_findings_and_risk() {
     let couple = Sample::new("report-couple", "B");

@@ -486,6 +486,53 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
     assert!(!report.contains("CYP21A2 carrier status unresolved"));
 }
 
+/// A CYP21A2 table estimating no copy with the gene's base at a site: the
+/// saved couple finding names a possible change on both chromosomes, the
+/// sites at 0 copies, and that copy number and phase need a clinical test,
+/// never the one-copy (carrier) wording or the bare short-read warning.
+#[test]
+fn a_zero_copy_cyp21a2_finding_keeps_its_copy_number_and_phase_qualification() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-zero");
+    let table = |copies: u8| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{copies}\nmodule_total\t2\n\
+             expected_total\t4\nfinding\tdeletion\nconversion_sites\t.\n\
+             psv_PSV_In2G\t0 gene, 45 pseudogene, 0 other reads; copies {copies} ({copies}.00); ratio 0.00\n\
+             psv_PSV_I172N\t15 gene, 30 pseudogene, 0 other reads; copies 1 (1.00); ratio 0.50\n"
+        )
+    };
+    let (zero, one) = (t.put("zero.tsv", &table(0)), t.put("one.tsv", &table(1)));
+    let (a, b) = (format!("A={zero}"), format!("B={one}"));
+    let (rc, log, rows, report) = empty_screen(&f, &t, "zero", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    let found = cell(&rows, "CYP21A2", "findings_a");
+    // The text the summary, report and live tests take as step 39's.
+    assert_eq!(
+        found,
+        "possible CYP21A2 change on both chromosomes (CYP21A2 0 copies, RCCX module total 2 of 4, PSV sites): an estimate of 0 CYP21A2 copies with the gene's own base at PSV_In2G (c.293-13A/C>G (In2G, intron 2)), from read depth: a possible pattern of a CYP21A2 change on both chromosomes (the 30 kb chimeric deletion or a pseudogene conversion on each, or one of each), as in 21-hydroxylase deficiency (congenital adrenal hyperplasia), not a carrier pattern; not established: a depth estimate rounds, reads with the gene's base can remain, and short reads do not tell which chromosome carries a change; it needs clinical confirmation of copy number and phase (MLPA, long-range PCR or targeted sequencing)"
+    );
+    for want in [
+        "possible CYP21A2 change on both chromosomes (CYP21A2 0 copies, RCCX module total 2 of 4, PSV sites)",
+        "at PSV_In2G (",
+        "not a carrier pattern",
+        "clinical confirmation of copy number and phase",
+    ] {
+        assert!(found.contains(want), "{want:?} not in {found}");
+        assert!(report.contains(want), "{want:?} not in the report");
+    }
+    for gone in [
+        "chimeric deletion pattern; unconfirmed, short reads",
+        "PSV_I172N",
+    ] {
+        assert!(!found.contains(gone), "{gone:?} in {found}");
+    }
+    assert!(
+        cell(&rows, "CYP21A2", "findings_b")
+            .contains("the 30 kb chimeric deletion pattern; unconfirmed, short reads")
+    );
+}
+
 #[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();
