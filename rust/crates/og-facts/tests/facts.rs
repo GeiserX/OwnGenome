@@ -456,6 +456,49 @@ fn pgx_calls_carry_terms_and_guidance_and_cyp2d6_its_caller() {
     }
 }
 
+/// The example's CYP3A5 *1/*1 is a Normal Metabolizer, an expresser: its
+/// fact carries PharmCAT's tacrolimus guidance with the settings CPIC's
+/// guidance covers, the starting-dose cap and drug monitoring as a
+/// limitation; no other gene's fact carries that note.
+#[test]
+fn a_cyp3a5_expresser_fact_carries_the_transplant_scope_of_its_guidance() {
+    let row = r#"{"gene":"CYP3A4","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    let sections = full_sections();
+    assert!(sections.contains(row));
+    let sections = sections.replacen(
+        row,
+        &format!(
+            r#"{{"gene":"CYP3A5","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}},{row}"#
+        ),
+        1,
+    );
+    let (b, _) = run("pgx-cyp3a5", &sections);
+    let f = fact(&b, "pgx", "CYP3A5")[0];
+    assert!(
+        arr(f, "drug_guidance")
+            .iter()
+            .any(|g| st(g, &["drug"]) == "tacrolimus" && st(g, &["source"]) == "CPIC"),
+        "{f:?}"
+    );
+    let scoped = |f: &Value| {
+        arr(f, "limitations").iter().any(|l| {
+            let Value::Str(l) = l else { return false };
+            l.starts_with("A CYP3A5 Normal Metabolizer is an expresser.")
+                && l.contains("kidney, heart, lung and hematopoietic stem cell transplant")
+                && l.contains("does not cover other uses of tacrolimus")
+                && l.contains("0.3 mg/kg/day")
+                && l.contains("therapeutic drug monitoring")
+        })
+    };
+    assert!(scoped(f), "{f:?}");
+    for other in facts(&b)
+        .iter()
+        .filter(|f| st(f, &["category"]) == "pgx" && st(f, &["gene"]) != "CYP3A5")
+    {
+        assert!(!scoped(other), "{other:?}");
+    }
+}
+
 #[test]
 fn hla_prs_and_lpa() {
     let (b, _) = run("other", &full_sections());

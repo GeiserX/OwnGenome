@@ -1,6 +1,16 @@
 use super::clinvar::text_or_null;
 use super::*;
+use og_pgx::report::{CYP3A5_EXPRESSER_NOTE, cyp3a5_expresser_phenotype};
 use og_render::sections::{hla, pgx};
+
+/// A CPIC row of a complete CYP3A5 Normal (or legacy Extensive)
+/// Metabolizer call: an expresser, which CPIC's tacrolimus guidance does
+/// not dose as standard (step 27's rule).
+fn cyp3a5_expresser(g: &Value) -> bool {
+    string(g, "gene") == "CYP3A5"
+        && string(g, "status") == "normal"
+        && cyp3a5_expresser_phenotype(string(g, "phenotype"))
+}
 
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
@@ -44,11 +54,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     .iter()
                     .map(|g| {
                         let phenotype = val(g, "phenotype");
+                        let mark = if cyp3a5_expresser(g) {
+                            pgx::CYP3A5_EXPRESSER_MARK
+                        } else {
+                            ""
+                        };
                         vec![
                             cell(val(g, "gene")),
                             cell(val(g, "diplotype")),
                             if truthy(phenotype) {
-                                format!("\"{}\"", text(phenotype))
+                                format!("\"{}\"{mark}", text(phenotype))
                             } else {
                                 ".".into()
                             },
@@ -150,13 +165,37 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
         add_row(found, "cpic", Level::Review, || {
             object_row(g)?;
             let status = string(g, "status");
-            if !matches!(status, "non-normal" | "ambiguous") {
+            let expresser = cyp3a5_expresser(g);
+            if !expresser && !matches!(status, "non-normal" | "ambiguous") {
                 return Ok(None);
             }
             let gene = val(g, "gene");
             let name = text(gene);
             let diplotype = text(val(g, "diplotype"));
             let phenotype = text(val(g, "phenotype"));
+            if expresser {
+                return Ok(Some(
+                    Finding::new(
+                        Level::Medicine,
+                        "cpic",
+                        &["pgx", &text_or_null(gene)],
+                        format!("{name}: {phenotype} (expresser)"),
+                        format!(
+                            "{name} {diplotype} reads as \"{phenotype}\" in CPIC's words: {CYP3A5_EXPRESSER_NOTE}"
+                        ),
+                    )
+                    .gene(gene)
+                    .detail(format!("{name} {diplotype}"))
+                    .evidence_fields(
+                        g,
+                        &[
+                            ("Diplotype", "diplotype"),
+                            ("Phenotype", "phenotype"),
+                            ("Status", "status"),
+                        ],
+                    ),
+                ));
+            }
             let title = if status == "ambiguous" {
                 format!("{name}: more than one possible result")
             } else {
@@ -173,6 +212,51 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A CYP3A5 Normal Metabolizer (an expresser) gets the expresser mark
+    /// on its CPIC row and a prescriber finding with the transplant scope,
+    /// the starting-dose cap and drug monitoring. A CYP3A5 normal call in
+    /// other words, and a normal call of another gene, get neither.
+    #[test]
+    fn a_cyp3a5_expresser_is_marked_on_its_row_and_found_for_the_prescriber() {
+        let summary = Summary::parse(
+            r#"{"sections":{"cpic":{"state":"ok","data":{"non_normal":0,"warnings":[],
+            "genes":[{"gene":"CYP3A5","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"},
+                     {"gene":"CYP3A5","diplotype":"*1/*3","status":"normal","phenotype":"Typical"},
+                     {"gene":"CYP2C19","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}]}}}}"#,
+        )
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        let table = out.table.expect("CPIC rows");
+        let rows = array(&table, "rows").expect("CPIC rows");
+        let phenotype = |i: usize| str_val(&list(&rows[i])[2]).to_owned();
+        assert_eq!(
+            phenotype(0),
+            format!("\"Normal Metabolizer\"{}", pgx::CYP3A5_EXPRESSER_MARK)
+        );
+        assert_eq!(phenotype(1), "\"Typical\"");
+        assert_eq!(phenotype(2), "\"Normal Metabolizer\"");
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert_eq!(
+            found.len(),
+            1,
+            "{:?}",
+            found.iter().map(|f| &f.title).collect::<Vec<_>>()
+        );
+        let f = &found[0];
+        assert!(matches!(f.level, Level::Medicine));
+        assert_eq!(f.title, "CYP3A5: Normal Metabolizer (expresser)");
+        for says in [
+            "CYP3A5 *1/*1",
+            "kidney, heart, lung and hematopoietic stem cell transplant",
+            "does not cover other uses of tacrolimus",
+            "0.3 mg/kg/day",
+            "therapeutic drug monitoring",
+        ] {
+            assert!(f.text.contains(says), "{says}: {}", f.text);
+        }
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {

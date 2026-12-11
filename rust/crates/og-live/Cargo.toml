@@ -23,6 +23,8 @@ og-io.workspace = true
 og-pedigree.workspace = true
 og-render.workspace = true
 og-bloodtype.workspace = true
+# The CYP3A5 expresser rule and its note, from step 27's own reader.
+og-pgx.workspace = true
 # og live serve: the summary the step headlines read while summary.json is
 # older than the steps that are done (og summary collect, in-process).
 og-summary.workspace = true

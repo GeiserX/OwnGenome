@@ -1169,6 +1169,13 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                     guidance_limits.push(s(&note));
                 }
             }
+            // A CYP3A5 expresser's tacrolimus guidance holds for transplant
+            // settings only, with a starting-dose cap and drug monitoring,
+            // which PharmCAT's row may not name: the fact carries them.
+            if call.cyp3a5_expresser() {
+                let note = og_pgx::report::CYP3A5_EXPRESSER_NOTE;
+                guidance_limits.push(s(&format!("{}{}", note[..1].to_uppercase(), &note[1..])));
+            }
         }
         let on_cpic = ctx.panels.cpic.iter().any(|g| g == gene);
         let (level, native) = if on_cpic {
