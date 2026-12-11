@@ -194,7 +194,8 @@ pub enum Verdict {
 }
 
 /// Decides what `label` means for `sample`, whose record holds `aliases`.
-/// A label equal to another row's declared name in this run is refused.
+/// A label equal to another row's declared name in this run is refused,
+/// even when an earlier run kept it as this sample's alias.
 pub fn decide(
     sample: &str,
     input: &str,
@@ -208,15 +209,17 @@ pub fn decide(
     if label == sample {
         return Ok(Verdict::Declared);
     }
-    if aliases.contains(label) {
-        return Ok(Verdict::KnownAlias);
-    }
+    // The roster first: a label an earlier run kept as this sample's alias
+    // is another row's name in this run, so the files may be swapped.
     if others.roster.contains(label) {
         return Err(IdentityError::Transposed {
             sample: sample.to_owned(),
             input: input.to_owned(),
             other: label.to_owned(),
         });
+    }
+    if aliases.contains(label) {
+        return Ok(Verdict::KnownAlias);
     }
     let holders: Vec<String> = others
         .samples

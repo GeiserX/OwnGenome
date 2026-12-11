@@ -6,7 +6,9 @@
 # header line: extract writes it into the sketch. relate refuses a call
 # without --sites and writes a pairs table in somalier 0.3.7's layout
 # (relatedness 0.98 over 6,412 sites for one person, 0.05 for two, and 412
-# sites when either is THIN), and logs each call's flags to RELATE_LOG.
+# sites when either is THIN), and logs each call's flags to RELATE_LOG. As
+# somalier does, extract finds no site of a VCF whose contigs are named
+# otherwise than the sites' (1 against chr1): its sketch has no het.
 #
 #   - a row's first input sets the anchor; a second input of the same person
 #     is bound (status verified) and another person's is refused;
@@ -61,10 +63,12 @@ set -euo pipefail
 person() { gzip -dcf "$1" | awk -F= '/^##test_person=/ { print $2; exit }'; }
 case "$1" in
   extract)
-    shift; dir="" input="" prefix=""
+    shift; dir="" input="" prefix="" sites=""
     while [ $# -gt 0 ]; do
-      case "$1" in -d) dir=$2; shift 2 ;; --sample-prefix) prefix=$2; shift 2 ;; --sites|-f) shift 2 ;; *) input=$1; shift ;; esac
+      case "$1" in -d) dir=$2; shift 2 ;; --sample-prefix) prefix=$2; shift 2 ;; --sites) sites=$2; shift 2 ;; -f) shift 2 ;; *) input=$1; shift ;; esac
     done
+    first() { gzip -dcf "$1" 2>/dev/null | awk -F'\t' '!/^#/ { print $1; exit }' || true; }
+    in_chrom=$(first "$input") site_chrom=$(first "$sites")
     mkdir -p "$dir"
     # As somalier 0.3.7 does: SOMALIER_SAMPLE_NAME names a BAM's sketch; a
     # VCF's is named after its sample column, and the prefix goes only
@@ -72,7 +76,15 @@ case "$1" in
     sm=$(gzip -dcf "$input" | awk -F'\t' '/^#CHROM/ { print $10; exit }')
     [ -n "$sm" ] || sm=${SOMALIER_SAMPLE_NAME:?}
     [ -n "$prefix" ] || { echo "fake somalier: extract without --sample-prefix" >&2; exit 2; }
-    person "$input" > "${dir}/${sm}.somalier" ;;
+    case "$in_chrom" in chr[0-9XY]* | [0-9XY] | [0-9][0-9]) ;; *) in_chrom="" ;; esac
+    in_chr=no site_chr=no
+    case "$in_chrom" in chr*) in_chr=yes ;; esac
+    case "$site_chrom" in chr*) site_chr=yes ;; esac
+    if [ -n "$in_chrom" ] && [ -n "$site_chrom" ] && [ "$in_chr" != "$site_chr" ]; then
+      echo NOSITES > "${dir}/${sm}.somalier"
+    else
+      person "$input" > "${dir}/${sm}.somalier"
+    fi ;;
   relate)
     shift; flags=""
     if [ "$1" = --unknown ]; then flags=unknown; shift; fi
@@ -82,11 +94,12 @@ case "$1" in
     echo "relate ${flags:-plain}" >> "${RELATE_LOG:?}"
     set -- relate "$@"
     [ "$2" = -o ] || { echo "fake somalier: unexpected relate call: $*" >&2; exit 2; }
-    a=$(cat "$4") b=$(cat "$5") rel=0.05 n=6412
-    [ "$a" != "$b" ] || rel=0.98
+    a=$(cat "$4") b=$(cat "$5") rel=0.05 n=6412 hets=2000 shared=1000
+    [ "$a" != "$b" ] || { rel=0.98; shared=1990; }
     case "$a $b" in *THIN*) n=412 ;; esac
+    case "$a $b" in *NOSITES*) hets=0 shared=0 n=17766 ;; esac
     printf '#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n' > "${3}pairs.tsv"
-    printf 'new\tanchor\t%s\t0\t5000\t0.9\t2000\t2000\t4000\t1900\t900\t900\t890\t%s\t0\t200\t-1\n' "$rel" "$n" >> "${3}pairs.tsv" ;;
+    printf 'new\tanchor\t%s\t0\t5000\t0.9\t%s\t2000\t4000\t%s\t900\t900\t890\t%s\t0\t200\t-1\n' "$rel" "$hets" "$shared" "$n" >> "${3}pairs.tsv" ;;
   *) echo "fake somalier: unexpected call: $*" >&2; exit 2 ;;
 esac
 FAKE
@@ -94,7 +107,7 @@ chmod +x "${WORK}/bin/somalier"
 export PATH="${WORK}/bin:${PATH}"
 export RELATE_LOG="${WORK}/relate.log"
 : > "$RELATE_LOG"
-: > "${WORK}/sites.vcf.gz"
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\n' > "${WORK}/sites.vcf.gz"
 : > "${WORK}/ref.fa"
 
 # vcf FILE LABEL PERSON: a one-sample VCF named LABEL, of PERSON.
@@ -260,6 +273,20 @@ if [ "$RC" -eq 0 ] && [ "$(status_of)" = inconclusive_override ] && [ "$(note_of
   pass "the override accepts it, and the status names the override"
 else
   fail "thin pair with the override: rc=${RC}: ${OUT}"
+fi
+
+# --- a VCF whose contigs are named 1, 2 ... rather than chr1, chr2 ... ------------
+# The pipeline's input checks rename them later; the sketch must find them
+# now, on a copy of the sites with chr dropped.
+bam "${WORK}/k.bam" K
+{ gzip -dc "${WORK}/k.bam"; printf '##test_person=PK\n'; } | gzip -c > "${WORK}/kp.bam"
+vcf "${WORK}/k.vcf" K PK
+sed -i.bak $'s/^chr1\t/1\t/' "${WORK}/k.vcf"; rm -f "${WORK}/k.vcf.bak"
+row K "K" -- "bam=${WORK}/kp.bam" "vcf=${WORK}/k.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && grep -q $'^1\t1\t' "${TASK}/work/sites-nochr.vcf"; then
+  pass "a VCF with contigs named 1 rather than chr1 is sketched on the sites without chr, and verified"
+else
+  fail "chr-less VCF: rc=${RC}, $(status_of): ${OUT}"
 fi
 
 # --- no sites file: labels only, nothing refused that never ran ------------------

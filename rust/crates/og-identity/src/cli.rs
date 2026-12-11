@@ -5,13 +5,17 @@
 //!   `label`, `verdict`, `kind`, `action` (`none` or `sketch`) and one
 //!   `compare<TAB>SAMPLE<TAB>SKETCH<TAB>METHOD` line per anchor to compare
 //!   with (`-` for an anchor that has no sketch; METHOD `plain`, `unknown`
-//!   for `somalier relate --unknown`, or `none`: run nothing). Its stdout is
-//!   for `scripts/lib/identity.sh`, which never prints it.
+//!   for `somalier relate --unknown`, or `none`: run nothing, as for an
+//!   anchor sketched on another sites panel). Its stdout is for
+//!   `scripts/lib/identity.sh`, which never prints it.
 //! - `bind` decides with the sketch and the pairs tables and writes the
 //!   record. It prints `label`, `verdict`, `kind`, `status` and `note` (the
 //!   status in words) lines, and
-//!   its notices on stderr. `--no-sites`: the run has no somalier sites
-//!   file, so no comparison ran and the input is bound as not checked.
+//!   its notices on stderr.
+//! - Both take the run's policy: `--sites FILE` (somalier's sites file,
+//!   read for its panel digest) or `--no-sites` (no comparison can run, so
+//!   the input is bound as not checked), and `--allow-unverified`. A
+//!   decision kept from a run with another policy is made again.
 //! - `cohort plan|decide` settles the labels rows of one Nextflow run share:
 //!   `plan` prints one `pair<TAB>A<TAB>B<TAB>SKETCH_A<TAB>SKETCH_B<TAB>METHOD`
 //!   line per pair, `decide` reads their pairs tables (`--pairs A:B=FILE`).
@@ -24,16 +28,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::IdentityError;
-use crate::bind::{self, Assay, Evidence, Request};
+use crate::bind::{self, Assay, Evidence, Policy, Request};
 use crate::cohort;
 use crate::genotype::{self, Verdict as Gt};
 use crate::header;
 use crate::label::{Role, Verdict};
+use crate::record;
 
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome]
+                        [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified]
        og identity bind --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome] [--sketch FILE] [--pairs SAMPLE=PAIRS.tsv]... [--allow-unverified] [--no-sites]
+                        [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified] [--sketch FILE] [--pairs SAMPLE=PAIRS.tsv]...
        og identity cohort plan --genome-dir DIR --roster FILE
        og identity cohort decide --genome-dir DIR --roster FILE [--pairs A:B=PAIRS.tsv]... [--allow-unverified] [--no-sites]
        og identity compare PAIRS.tsv
@@ -53,6 +58,7 @@ struct Args {
     pairs: Vec<(String, PathBuf)>,
     allow_unverified: bool,
     no_sites: bool,
+    sites: Option<PathBuf>,
 }
 
 fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
@@ -92,10 +98,9 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
                     .ok_or_else(|| format!("--pairs needs SAMPLE=FILE, not '{v}'"))?;
                 a.pairs.push((s.to_owned(), f.into()));
             }
-            "--allow-unverified" if verb == "bind" || verb == "cohort decide" => {
-                a.allow_unverified = true
-            }
-            "--no-sites" if verb == "bind" || verb == "cohort decide" => a.no_sites = true,
+            "--allow-unverified" if verb != "cohort plan" => a.allow_unverified = true,
+            "--no-sites" if verb != "cohort plan" => a.no_sites = true,
+            "--sites" if verb == "plan" || verb == "bind" => a.sites = Some(v.into()),
             other => return Err(format!("unrecognized argument '{other}'")),
         }
         i += 1;
@@ -174,6 +179,11 @@ fn run(
     let a = parse(verb, args).map_err(Err)?;
     let (header_text, roster) = request_parts(&a)?;
     let run_id = a.run.clone().unwrap_or_default();
+    let panel = match (&a.sites, a.no_sites) {
+        (Some(f), false) => Some(record::panel_digest(f).map_err(Ok)?),
+        (None, true) => None,
+        _ => return Err(Err("give --sites FILE or --no-sites".into())),
+    };
     let req = Request {
         genome_dir: a.genome_dir.as_deref().expect("checked"),
         sample: a.sample.as_deref().expect("checked"),
@@ -183,6 +193,10 @@ fn run(
         roster: roster.as_deref(),
         run: &run_id,
         assay: a.assay,
+        policy: Policy {
+            panel,
+            allow_unverified: a.allow_unverified,
+        },
     };
     match verb {
         "plan" => {
@@ -200,7 +214,13 @@ fn run(
                     .sketch
                     .as_ref()
                     .map_or("-".into(), |s| s.display().to_string());
-                let _ = writeln!(out, "compare\t{}\t{sketch}\t{}", c.with, c.method.as_str());
+                // Sketches on two panels: nothing to relate.
+                let method = if c.same_panel {
+                    c.method.as_str()
+                } else {
+                    "none"
+                };
+                let _ = writeln!(out, "compare\t{}\t{sketch}\t{method}", c.with);
             }
         }
         "bind" => {
@@ -211,8 +231,6 @@ fn run(
             let ev = Evidence {
                 sketch: a.sketch.clone(),
                 pairs,
-                allow_unverified: a.allow_unverified,
-                no_sites: a.no_sites,
             };
             let o = bind::bind(&req, &ev).map_err(Ok)?;
             for n in &o.notices {

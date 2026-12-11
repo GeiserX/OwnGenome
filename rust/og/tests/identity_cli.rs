@@ -25,6 +25,17 @@ fn tmp(tag: &str) -> PathBuf {
     d
 }
 
+/// A somalier sites file of two sites, written beside the test's files.
+fn sites(g: &Path) -> String {
+    let p = g.join("sites.vcf");
+    fs::write(
+        &p,
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t5\t.\tA\tG\t.\t.\t.\nchr2\t7\t.\tC\tT\t.\t.\t.\n",
+    )
+    .unwrap();
+    p.display().to_string()
+}
+
 fn gz_vcf(path: &Path, sample: &str) {
     let mut e =
         flate2::write::GzEncoder::new(fs::File::create(path).unwrap(), flate2::Compression::fast());
@@ -49,6 +60,24 @@ fn help_and_usage_errors() {
     let (code, _, err) = og(&["identity", "plan", "--sample", "S"]);
     assert_eq!(code, 2);
     assert!(err.contains("--genome-dir is required"), "{err}");
+    let g = tmp("usage");
+    let vcf = g.join("in.vcf.gz");
+    gz_vcf(&vcf, "S");
+    let (code, _, err) = og(&[
+        "identity",
+        "plan",
+        "--genome-dir",
+        g.to_str().unwrap(),
+        "--sample",
+        "S",
+        "--role",
+        "vcf",
+        "--input",
+        vcf.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 2);
+    assert!(err.contains("give --sites FILE or --no-sites"), "{err}");
+    let _ = fs::remove_dir_all(&g);
 }
 
 #[test]
@@ -58,6 +87,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     gz_vcf(&vcf, "KIT7");
     let gd = g.join("genome");
     fs::create_dir_all(&gd).unwrap();
+    let sites = sites(&g);
     let common = |verb: &str| -> Vec<String> {
         [
             "identity",
@@ -72,6 +102,8 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
             vcf.to_str().unwrap(),
             "--run",
             "r1",
+            "--sites",
+            sites.as_str(),
         ]
         .map(String::from)
         .to_vec()
@@ -121,6 +153,8 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
         "gvcf",
         "--input",
         vcf2.to_str().unwrap(),
+        "--sites",
+        sites.as_str(),
     ];
     let (_, out, _) = og(&args);
     let compare: Vec<&str> = out.lines().filter(|l| l.starts_with("compare\t")).collect();
@@ -171,6 +205,7 @@ fn a_transposed_label_is_refused_at_plan() {
         vcf.to_str().unwrap(),
         "--roster",
         roster.to_str().unwrap(),
+        "--no-sites",
     ]);
     assert_eq!(code, 1);
     assert!(
@@ -207,6 +242,7 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
     let g = tmp("cohort");
     let gd = g.join("genome");
     fs::create_dir_all(&gd).unwrap();
+    let sites = sites(&g);
     // Nextflow binds each row in its own task, against its own record only;
     // the cohort step then reads all of the run's records together.
     for (s, f) in [("A", "a.vcf.gz"), ("B", "b.vcf.gz")] {
@@ -229,6 +265,8 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
             vcf.to_str().unwrap(),
             "--sketch",
             sketch.to_str().unwrap(),
+            "--sites",
+            sites.as_str(),
         ]);
         assert_eq!(code, 0, "{err}");
         let to = gd.join(".owngenome-identity");

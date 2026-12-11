@@ -1,12 +1,14 @@
 //! Each sample's private record:
 //! `GENOME_DIR/.owngenome-identity/<sample>/binding.json`, with the somalier
-//! sketches next to it. The record holds labels, roles, sizes and header
-//! digests, never a genotype. The folder is created mode 0700 and sits
+//! sketches next to it. The record holds labels, roles, sizes, header and
+//! content digests and the sites panel each sketch was made on, never a
+//! genotype. The folder is created mode 0700 and sits
 //! outside every sample folder, so no report, og-live, facts or export
 //! reads it.
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -38,13 +40,20 @@ pub struct Input {
     pub path: String,
     pub size: u64,
     pub header_sha256: String,
+    /// The sha256 of the whole file: the genotypes are in its records, not
+    /// its header.
+    pub content_sha256: String,
     pub label: Option<String>,
     /// `anchor`, `anchor-unchecked` (no sketch: no sites file), `same`,
-    /// `known` (the label alone settled it), `not-checked` (no comparison
-    /// could run: no sites file) or `unverified-override`.
+    /// `known` (the label alone settled it), `not-checked` (a comparison
+    /// could not run: no sites file, or an anchor with no sketch) or
+    /// `unverified-override`.
     pub verdict: String,
     /// The sketch's file name in the record's folder, when one was made.
     pub sketch: Option<String>,
+    /// The digest of the sites panel ([`panel_digest`]) the run that bound
+    /// it had, if any.
+    pub panel: Option<String>,
     pub run: String,
 }
 
@@ -58,31 +67,80 @@ pub struct Binding {
     pub inputs: Vec<Input>,
 }
 
-/// A file's stamp: its size and the sha256 of its header text. A step that
-/// reads a bound input again compares these and binds a changed file again.
+/// A file's stamp: its size, the sha256 of its header text and the sha256
+/// of the whole file. A bound input is reused only when all three match: a
+/// file with the same header and size but other genotypes is bound again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stamp {
     pub size: u64,
     pub header_sha256: String,
+    pub content_sha256: String,
 }
 
 impl Stamp {
     pub fn of(path: &Path, header: &[u8]) -> Result<Stamp, IdentityError> {
-        let size = fs::metadata(path)
-            .map_err(|e| IdentityError::Io(format!("cannot read {}: {e}", path.display())))?
-            .len();
+        let fail =
+            |e: std::io::Error| IdentityError::Io(format!("cannot read {}: {e}", path.display()));
+        let mut f = fs::File::open(path).map_err(fail)?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        let mut size = 0u64;
+        loop {
+            let n = f.read(&mut buf).map_err(fail)?;
+            if n == 0 {
+                break;
+            }
+            size += n as u64;
+            h.update(&buf[..n]);
+        }
         Ok(Stamp {
             size,
             header_sha256: sha256_hex(header),
+            content_sha256: hex(&h.finalize()),
         })
     }
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The identity of a somalier sites panel: the sha256 of its sites in file
+/// order, each as `CHROM POS REF ALT` with a leading `chr` dropped. somalier
+/// compares two sketches site by site in this order, so two sketches compare
+/// only when their panels match; recompressing the file, its header lines or
+/// naming the contigs `1` rather than `chr1` do not change it.
+pub fn panel_digest(path: &Path) -> Result<String, IdentityError> {
+    let fail = |e: std::io::Error| {
+        IdentityError::Io(format!(
+            "cannot read the sites file {}: {e}",
+            path.display()
+        ))
+    };
+    let r = og_io::open(path).map_err(fail)?;
+    let mut h = Sha256::new();
+    for line in r.lines() {
+        let line = line.map_err(fail)?;
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        let (Some(chrom), Some(pos), Some(re), Some(alt)) =
+            (f.first(), f.get(1), f.get(3), f.get(4))
+        else {
+            return Err(IdentityError::Io(format!(
+                "the sites file {} has a short line",
+                path.display()
+            )));
+        };
+        let chrom = chrom.strip_prefix("chr").unwrap_or(chrom);
+        h.update(format!("{chrom}\t{pos}\t{re}\t{alt}\n").as_bytes());
+    }
+    Ok(hex(&h.finalize()))
 }
 
 /// The record folder of `sample`.
@@ -132,8 +190,24 @@ impl Binding {
     /// The input already bound with this stamp and role, if any.
     pub fn bound(&self, role: &str, stamp: &Stamp) -> Option<usize> {
         self.inputs.iter().position(|i| {
-            i.role == role && i.size == stamp.size && i.header_sha256 == stamp.header_sha256
+            i.role == role
+                && i.size == stamp.size
+                && i.header_sha256 == stamp.header_sha256
+                && i.content_sha256 == stamp.content_sha256
         })
+    }
+
+    /// Drops input `i`, whose decision is to be made again. Returns the
+    /// file name of the sketch it kept, if it was the anchor.
+    pub fn forget(&mut self, i: usize) -> Option<String> {
+        let gone = self.inputs.remove(i);
+        let was_anchor = self.anchor == Some(i);
+        self.anchor = match self.anchor {
+            Some(a) if a == i => None,
+            Some(a) if a > i => Some(a - 1),
+            a => a,
+        };
+        if was_anchor { gone.sketch } else { None }
     }
 
     pub fn anchor_input(&self) -> Option<&Input> {
@@ -163,8 +237,9 @@ impl Binding {
             "anchor": self.anchor,
             "inputs": self.inputs.iter().map(|i| json!({
                 "role": i.role, "kind": i.kind, "path": i.path, "size": i.size,
-                "header_sha256": i.header_sha256, "label": i.label,
-                "verdict": i.verdict, "sketch": i.sketch, "run": i.run,
+                "header_sha256": i.header_sha256, "content_sha256": i.content_sha256,
+                "label": i.label, "verdict": i.verdict, "sketch": i.sketch,
+                "panel": i.panel, "run": i.run,
             })).collect::<Vec<_>>(),
         })
     }
@@ -214,9 +289,11 @@ impl Binding {
                         .and_then(Value::as_u64)
                         .ok_or("an input has no size")?,
                     header_sha256: text_of(i, "header_sha256")?,
+                    content_sha256: text_of(i, "content_sha256")?,
                     label: i.get("label").and_then(Value::as_str).map(str::to_owned),
                     verdict: text_of(i, "verdict")?,
                     sketch: i.get("sketch").and_then(Value::as_str).map(str::to_owned),
+                    panel: i.get("panel").and_then(Value::as_str).map(str::to_owned),
                     run: text_of(i, "run").unwrap_or_default(),
                 })
             })
@@ -339,9 +416,11 @@ mod tests {
             path: "/x/b.vcf.gz".into(),
             size: 42,
             header_sha256: sha256_hex(b"#CHROM"),
+            content_sha256: sha256_hex(b"#CHROM\n"),
             label: Some("KIT1".into()),
             verdict: "anchor".into(),
             sketch: None,
+            panel: Some("p".into()),
             run: "r1".into(),
         });
         b.anchor = Some(0);
@@ -364,6 +443,73 @@ mod tests {
         let text = fs::read_to_string(dir(&g, "B").join("binding.json")).unwrap();
         assert!(!text.contains("GT") && !text.contains("0/1"), "{text}");
         assert!(Binding::load(&g, "A").unwrap().inputs.is_empty());
+        let _ = fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn the_stamp_reads_the_genotypes_and_the_panel_its_sites() {
+        let g = tmp("stamp");
+        let head =
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let a = g.join("a.vcf");
+        let b = g.join("b.vcf");
+        // Same header, same size, other genotypes.
+        fs::write(
+            &a,
+            format!("{head}chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+        )
+        .unwrap();
+        fs::write(
+            &b,
+            format!("{head}chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n"),
+        )
+        .unwrap();
+        let (sa, sb) = (
+            Stamp::of(&a, head.as_bytes()).unwrap(),
+            Stamp::of(&b, head.as_bytes()).unwrap(),
+        );
+        assert_eq!((sa.size, &sa.header_sha256), (sb.size, &sb.header_sha256));
+        assert_ne!(sa, sb);
+        let mut rec = Binding::new("S");
+        rec.inputs.push(Input {
+            role: "vcf".into(),
+            kind: "wgs-vcf".into(),
+            path: "a.vcf".into(),
+            size: sa.size,
+            header_sha256: sa.header_sha256.clone(),
+            content_sha256: sa.content_sha256.clone(),
+            label: None,
+            verdict: "anchor".into(),
+            sketch: Some("k.somalier".into()),
+            panel: None,
+            run: "r".into(),
+        });
+        rec.anchor = Some(0);
+        assert_eq!(rec.bound("vcf", &sa), Some(0));
+        assert_eq!(rec.bound("vcf", &sb), None);
+        assert_eq!(rec.forget(0).as_deref(), Some("k.somalier"));
+        assert_eq!(rec.anchor, None);
+        // The panel: sites in order; chr, header lines and compression aside.
+        let site = |c: &str, p: u32| format!("{c}\t{p}\t.\tA\tG\t.\t.\t.\n");
+        let p1 = g.join("p1.vcf");
+        let p2 = g.join("p2.vcf.gz");
+        let p3 = g.join("p3.vcf");
+        fs::write(&p1, format!("##x\n{}{}", site("chr1", 5), site("chr2", 7))).unwrap();
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(
+            &mut e,
+            format!("{}{}", site("1", 5), site("2", 7)).as_bytes(),
+        )
+        .unwrap();
+        fs::write(&p2, e.finish().unwrap()).unwrap();
+        fs::write(&p3, format!("{}{}", site("chr2", 7), site("chr1", 5))).unwrap();
+        let d1 = panel_digest(&p1).unwrap();
+        assert_eq!(d1, panel_digest(&p2).unwrap());
+        assert_ne!(
+            d1,
+            panel_digest(&p3).unwrap(),
+            "a reordered panel is another panel"
+        );
         let _ = fs::remove_dir_all(&g);
     }
 

@@ -2,9 +2,10 @@
 //! rule, in two calls.
 //!
 //! [`plan`] reads the label, refuses a transposition, and says what the
-//! genotype rule needs: nothing (the input is bound already, same stamp),
-//! or a sketch of the input, compared with each listed anchor sketch by the
-//! listed [`Method`]. The caller runs `somalier extract` and
+//! genotype rule needs: nothing (the input is bound already: same stamp,
+//! and its decision still stands under the run's [`Policy`]), or a sketch
+//! of the input, compared with each listed anchor sketch by the listed
+//! [`Method`]. The caller runs `somalier extract` and
 //! `somalier relate` (in their image) and calls [`bind`] with the sketch and
 //! the pairs tables. [`bind`] plans again, decides, and writes the record.
 //!
@@ -21,6 +22,11 @@
 //! - Without somalier's sites file no comparison runs: the label rules
 //!   still apply, the input is accepted as not checked, and a WARNING says
 //!   how to turn the check on. A refusal needs a check that ran.
+//! - Sketches compare only when made on the same sites panel; an anchor
+//!   sketched on another cannot settle anything.
+//! - A decision made without a comparison, under the override, or on
+//!   another panel is made again when the run can compare, has no override,
+//!   or has another panel.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -29,6 +35,17 @@ use std::path::{Path, PathBuf};
 use crate::genotype::{self, Kind, Method, Verdict as Gt};
 use crate::label::{self, Role, Verdict};
 use crate::record::{self, Binding, Input, Stamp};
+
+/// What the run compares with and allows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Policy {
+    /// The digest of the run's somalier sites panel
+    /// ([`record::panel_digest`]); `None`: the run has no sites file, so no
+    /// comparison can run.
+    pub panel: Option<String>,
+    /// The operator accepts a pairing the genotypes cannot settle.
+    pub allow_unverified: bool,
+}
 use crate::{IdentityError, Unsure};
 
 /// What the run says of its inputs' coverage.
@@ -77,6 +94,7 @@ pub struct Request<'a> {
     /// The run that binds it, kept in the record.
     pub run: &'a str,
     pub assay: Assay,
+    pub policy: Policy,
 }
 
 /// One comparison the genotype rule needs.
@@ -94,6 +112,15 @@ pub struct Compare {
     pub method: Method,
     /// That sample has an anchor (a sample known only by its folder has none).
     pub anchored: bool,
+    /// The anchor's sketch, if any, was made on the run's sites panel.
+    pub same_panel: bool,
+}
+
+impl Compare {
+    /// `somalier relate` is to run for this pair.
+    pub fn runs(&self) -> bool {
+        self.method != Method::Cannot && self.sketch.is_some() && self.same_panel
+    }
 }
 
 /// What binding an input needs.
@@ -103,8 +130,12 @@ pub struct Plan {
     pub verdict: Verdict,
     pub kind: Kind,
     pub stamp: Stamp,
-    /// Bound already, with the same stamp: nothing more to do.
+    /// Bound already, with the same stamp, by a decision that still stands:
+    /// nothing more to do.
     pub already: bool,
+    /// Bound before with the same stamp, by a decision this run makes
+    /// again: why.
+    pub again: Option<&'static str>,
     /// The sample has no anchor yet: this input sets it.
     pub first: bool,
     pub compare: Vec<Compare>,
@@ -113,12 +144,7 @@ pub struct Plan {
 impl Plan {
     /// A sketch of the input is wanted: for the anchor, or to compare.
     pub fn wants_sketch(&self) -> bool {
-        !self.already
-            && (self.first
-                || self
-                    .compare
-                    .iter()
-                    .any(|c| c.method != Method::Cannot && c.sketch.is_some()))
+        !self.already && (self.first || self.compare.iter().any(Compare::runs))
     }
 }
 
@@ -130,10 +156,6 @@ pub struct Evidence {
     /// The `somalier relate` pairs table of the input against each sample's
     /// anchor, by that sample's name.
     pub pairs: BTreeMap<String, String>,
-    /// The operator accepts a pairing the genotypes cannot settle.
-    pub allow_unverified: bool,
-    /// The run has no somalier sites file: no comparison could run.
-    pub no_sites: bool,
 }
 
 /// The identity status a report shows for a sample. Each has its own code
@@ -258,13 +280,35 @@ fn sketch_name(role: Role, stamp: &Stamp) -> String {
     format!(
         "{}-{}-{}.somalier",
         role.as_str(),
-        &stamp.header_sha256[..16],
+        &stamp.content_sha256[..16],
         stamp.size
     )
 }
 
+/// Why the decision kept for `i` does not stand under `policy`, if so.
+fn stale(i: &Input, policy: &Policy) -> Option<&'static str> {
+    match i.verdict.as_str() {
+        "anchor-unchecked" | "not-checked" if policy.panel.is_some() => {
+            Some("it was bound without a genotype comparison, and this run can compare")
+        }
+        "unverified-override" if !policy.allow_unverified => {
+            Some("it was accepted under the identity override, and this run has none")
+        }
+        "anchor" if policy.panel.is_some() && i.panel != policy.panel => {
+            Some("its sketch was made with another somalier sites file")
+        }
+        _ => None,
+    }
+}
+
 /// The anchor of `b` as a comparison for an input of kind `kind`.
-fn anchor_compare(genome_dir: &Path, b: &Binding, own: bool, kind: Kind) -> Option<Compare> {
+fn anchor_compare(
+    genome_dir: &Path,
+    b: &Binding,
+    own: bool,
+    kind: Kind,
+    policy: &Policy,
+) -> Option<Compare> {
     let a = b.anchor_input()?;
     let anchor_kind = Kind::parse(&a.kind).unwrap_or(Kind::Dense);
     Some(Compare {
@@ -277,19 +321,26 @@ fn anchor_compare(genome_dir: &Path, b: &Binding, own: bool, kind: Kind) -> Opti
         kind: anchor_kind,
         method: Method::of(kind, anchor_kind),
         anchored: true,
+        same_panel: a.sketch.is_none() || policy.panel.is_none() || a.panel == policy.panel,
     })
 }
 
 /// Reads the label, applies the label rules and says what the genotype rule
 /// needs.
 pub fn plan(req: &Request) -> Result<Plan, IdentityError> {
+    plan_record(req).map(|(p, _)| p)
+}
+
+/// [`plan`], with the sample's record as the plan sees it: an input bound
+/// before by a decision that no longer stands is dropped from it.
+fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     let input = req.input.display().to_string();
     let label = if req.role.is_alignment() {
         label::alignment_label(req.sample, &input, req.header)?
     } else {
         Some(label::vcf_label(req.sample, &input, req.header)?)
     };
-    let binding = Binding::load(req.genome_dir, req.sample)?;
+    let mut binding = Binding::load(req.genome_dir, req.sample)?;
     let others = record::others(req.genome_dir, req.sample, req.roster)?;
     let verdict = label::decide(
         req.sample,
@@ -300,44 +351,66 @@ pub fn plan(req: &Request) -> Result<Plan, IdentityError> {
     )?;
     let kind = kind(req.role, req.header, req.assay);
     let stamp = Stamp::of(req.input, req.header.as_bytes())?;
-    let already = binding.bound(req.role.as_str(), &stamp).is_some();
+    let mut already = false;
+    let mut again = None;
+    if let Some(i) = binding.bound(req.role.as_str(), &stamp) {
+        match stale(&binding.inputs[i], &req.policy) {
+            None => already = true,
+            Some(why) => {
+                binding.forget(i);
+                again = Some(why);
+            }
+        }
+    }
     let first = binding.anchor.is_none();
     let mut compare = Vec::new();
     if !already {
-        compare.extend(anchor_compare(req.genome_dir, &binding, true, kind));
+        compare.extend(anchor_compare(
+            req.genome_dir,
+            &binding,
+            true,
+            kind,
+            &req.policy,
+        ));
         if let Verdict::Shared(holders) = &verdict {
             for other in holders {
                 let b = Binding::load(req.genome_dir, other)?;
                 // A sample known only by its folder has no anchor yet.
                 compare.push(
-                    anchor_compare(req.genome_dir, &b, false, kind).unwrap_or(Compare {
-                        with: other.clone(),
-                        own: false,
-                        sketch: None,
-                        kind: Kind::Dense,
-                        method: Method::of(kind, Kind::Dense),
-                        anchored: false,
-                    }),
+                    anchor_compare(req.genome_dir, &b, false, kind, &req.policy).unwrap_or(
+                        Compare {
+                            with: other.clone(),
+                            own: false,
+                            sketch: None,
+                            kind: Kind::Dense,
+                            method: Method::of(kind, Kind::Dense),
+                            anchored: false,
+                            same_panel: true,
+                        },
+                    ),
                 );
             }
         }
     }
-    Ok(Plan {
-        label,
-        verdict,
-        kind,
-        stamp,
-        already,
-        first,
-        compare,
-    })
+    Ok((
+        Plan {
+            label,
+            verdict,
+            kind,
+            stamp,
+            already,
+            again,
+            first,
+            compare,
+        },
+        binding,
+    ))
 }
 
 /// Plans again, applies the genotype rule to `ev` and writes the record.
 pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
-    let p = plan(req)?;
+    let (p, mut binding) = plan_record(req)?;
     let input = req.input.display().to_string();
-    let mut binding = Binding::load(req.genome_dir, req.sample)?;
     let mut notices = Vec::new();
     if p.already {
         return Ok(Outcome {
@@ -347,6 +420,12 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             status: Status::of(&binding),
             notices,
         });
+    }
+    if let Some(why) = p.again {
+        notices.push(format!(
+            "NOTICE: sample '{}': {input} is bound again: {why}",
+            req.sample
+        ));
     }
     let label_text = p.label.clone().unwrap_or_default();
     let mut overridden = false;
@@ -377,12 +456,14 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             format!("sample '{}', which carries the same label", c.with)
         };
         // No sites file: nothing ran, so nothing is refused.
-        if ev.no_sites {
+        if req.policy.panel.is_none() {
             not_run.push((whom, NotRun::NoSites));
             continue;
         }
         let verdict = if c.method == Method::Cannot {
             Err(Unsure::Sparse)
+        } else if !c.same_panel {
+            Err(Unsure::Panel)
         } else {
             match (&c.sketch, ev.pairs.get(&c.with)) {
                 // A pairs table is the sketch compared; the sketch itself is
@@ -434,7 +515,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             }
             (_, Ok(Gt::Inconclusive { .. })) => unreachable!("mapped to Unsure above"),
             (_, Err(why)) => {
-                if !ev.allow_unverified {
+                if !req.policy.allow_unverified {
                     return Err(unverified(why));
                 }
                 overridden = true;
@@ -466,16 +547,18 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             .map_err(|e| IdentityError::Io(format!("cannot keep the sample's sketch: {e}")))?;
         sketch = Some(name);
     }
+    // The word comes from the comparisons that ran: a pairing left
+    // unchecked stays not checked, even on the input that sets the anchor.
     let verdict_word = if overridden {
         "unverified-override"
+    } else if !not_run.is_empty() {
+        "not-checked"
     } else if p.first {
         if sketch.is_some() {
             "anchor"
         } else {
             "anchor-unchecked"
         }
-    } else if !not_run.is_empty() {
-        "not-checked"
     } else if same_as_anchor {
         "same"
     } else {
@@ -500,9 +583,11 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         path: input,
         size: p.stamp.size,
         header_sha256: p.stamp.header_sha256.clone(),
+        content_sha256: p.stamp.content_sha256.clone(),
         label: p.label.clone(),
         verdict: verdict_word.to_owned(),
         sketch,
+        panel: req.policy.panel.clone(),
         run: req.run.to_owned(),
     });
     if p.first {

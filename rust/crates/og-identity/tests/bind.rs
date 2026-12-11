@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use og_identity::bind::{self, Assay, Evidence, Request, Status};
+use og_identity::bind::{self, Assay, Evidence, Policy, Request, Status};
 use og_identity::genotype::{self, Kind, Method, Verdict as Gt};
 use og_identity::label::{Role, Verdict};
 use og_identity::record::{self, Binding, PRIVATE_DIR};
@@ -91,7 +91,26 @@ fn req<'a>(
         roster: None,
         run: "run1",
         assay: Assay::Wgs,
+        policy: Policy {
+            panel: Some(PANEL.into()),
+            allow_unverified: false,
+        },
     }
+}
+
+/// The digest of the run's sites panel, as og identity computes it.
+const PANEL: &str = "panel-1";
+
+/// `r` in a run with no somalier sites file.
+fn ns(mut r: Request<'_>) -> Request<'_> {
+    r.policy.panel = None;
+    r
+}
+
+/// `r` under the override.
+fn allow(mut r: Request<'_>, yes: bool) -> Request<'_> {
+    r.policy.allow_unverified = yes;
+    r
 }
 
 fn ev(sketch: Option<PathBuf>, pairs: &[(&str, &str)]) -> Evidence {
@@ -101,17 +120,12 @@ fn ev(sketch: Option<PathBuf>, pairs: &[(&str, &str)]) -> Evidence {
             .iter()
             .map(|(s, f)| (s.to_string(), data(f)))
             .collect::<BTreeMap<_, _>>(),
-        allow_unverified: false,
-        no_sites: false,
     }
 }
 
-/// `ev` for a run with no somalier sites file.
+/// No sketch and no comparison: a run with no somalier sites file.
 fn no_sites() -> Evidence {
-    Evidence {
-        no_sites: true,
-        ..ev(None, &[])
-    }
+    ev(None, &[])
 }
 
 /// Binds `sample`'s first input, a VCF labelled `label`, with a sketch.
@@ -301,7 +315,7 @@ fn compare_reads_one_person_a_relative_a_stranger_and_too_few_sites() {
         genotype::from_pairs(&data("thin.pairs.tsv")).unwrap(),
         Gt::Inconclusive {
             sites: 412,
-            hets: 158
+            why: Unsure::Sites(412)
         }
     );
 }
@@ -412,9 +426,8 @@ fn the_override_accepts_a_pairing_that_cannot_be_settled_and_says_so() {
     anchor(&g, "S", "S");
     let vcf = vcf_header("S");
     let fv = g.input("s2.vcf", &format!("{vcf}more"));
-    let mut e = ev(None, &[("S", "thin.pairs.tsv")]);
-    e.allow_unverified = true;
-    let o = bind::bind(&req(&g, "S", Role::Gvcf, &fv, &vcf), &e).unwrap();
+    let e = ev(None, &[("S", "thin.pairs.tsv")]);
+    let o = bind::bind(&allow(req(&g, "S", Role::Gvcf, &fv, &vcf), true), &e).unwrap();
     assert_eq!(o.status, Status::InconclusiveOverride);
     assert!(
         o.notices.iter().any(|n| n.contains("identity override")),
@@ -428,7 +441,7 @@ fn without_a_sites_file_a_pairing_is_accepted_as_not_checked() {
     let g = Genome::new("no-sites");
     let bam = bam_header(&["S"]);
     let fb = g.input("s.bam", &bam);
-    let o = bind::bind(&req(&g, "S", Role::Bam, &fb, &bam), &no_sites()).unwrap();
+    let o = bind::bind(&ns(req(&g, "S", Role::Bam, &fb, &bam)), &no_sites()).unwrap();
     assert_eq!(o.status, Status::NotChecked);
     let vcf = vcf_header("KIT9");
     let fv = g.input("s.vcf", &vcf);
@@ -436,7 +449,7 @@ fn without_a_sites_file_a_pairing_is_accepted_as_not_checked() {
     assert_eq!(p.compare[0].sketch, None);
     // Nothing ran, so nothing is refused: the pairing is bound as not
     // checked, and the WARNING says how to turn the check on.
-    let o = bind::bind(&req(&g, "S", Role::Vcf, &fv, &vcf), &no_sites()).unwrap();
+    let o = bind::bind(&ns(req(&g, "S", Role::Vcf, &fv, &vcf)), &no_sites()).unwrap();
     assert_eq!(o.status, Status::NotChecked);
     let w = o
         .notices
@@ -467,7 +480,7 @@ fn without_a_sites_file_a_pairing_is_accepted_as_not_checked() {
     let ft = g.input("t.vcf", &swapped);
     let mut r = req(&g, "S", Role::Gvcf, &ft, &swapped);
     r.roster = Some("S\nT\n");
-    let e = bind::bind(&r, &no_sites()).unwrap_err();
+    let e = bind::bind(&ns(r), &no_sites()).unwrap_err();
     assert!(matches!(e, IdentityError::Transposed { .. }), "{e}");
 }
 
@@ -478,7 +491,7 @@ fn a_sketched_anchor_in_a_run_without_sites_file_is_still_not_checked() {
     anchor(&g, "S", "S");
     let vcf = vcf_header("S");
     let fv = g.input("s2.vcf", &format!("{vcf}later"));
-    let o = bind::bind(&req(&g, "S", Role::Gvcf, &fv, &vcf), &no_sites()).unwrap();
+    let o = bind::bind(&ns(req(&g, "S", Role::Gvcf, &fv, &vcf)), &no_sites()).unwrap();
     assert_eq!(
         o.status,
         Status::NotChecked,
@@ -496,7 +509,7 @@ fn an_anchor_bound_without_sites_file_leaves_a_later_pairing_not_checked() {
     let g = Genome::new("unsketched-anchor");
     let bam = bam_header(&["S"]);
     let fb = g.input("s.bam", &bam);
-    bind::bind(&req(&g, "S", Role::Bam, &fb, &bam), &no_sites()).unwrap();
+    bind::bind(&ns(req(&g, "S", Role::Bam, &fb, &bam)), &no_sites()).unwrap();
     // This run has the sites file, but the anchor has no sketch.
     let vcf = vcf_header("S");
     let fv = g.input("s.vcf", &vcf);
@@ -869,15 +882,15 @@ fn no_message_names_a_sketch_the_private_folder_or_a_genotype() {
     let mut messages = Vec::new();
     let vcf = vcf_header("S");
     let fv = g.input("s2.vcf", "other");
-    for (pairs, allow) in [
+    for (pairs, allow_it) in [
         ("unrelated.pairs.tsv", false),
         ("parent.pairs.tsv", false),
         ("thin.pairs.tsv", false),
         ("thin.pairs.tsv", true),
     ] {
-        let mut e = ev(Some(g.sketch("n.somalier")), &[("S", pairs)]);
-        e.allow_unverified = allow;
-        match bind::bind(&req(&g, "S", Role::Vcf, &fv, &vcf), &e) {
+        let yes = allow_it;
+        let e = ev(Some(g.sketch("n.somalier")), &[("S", pairs)]);
+        match bind::bind(&allow(req(&g, "S", Role::Vcf, &fv, &vcf), yes), &e) {
             Ok(o) => messages.extend(o.notices),
             Err(e) => messages.push(e.to_string()),
         }
@@ -900,7 +913,7 @@ fn no_message_names_a_sketch_the_private_folder_or_a_genotype() {
     )
     .map_err(|e| messages.push(e.to_string()));
     let fw = g.input("w.vcf", "w");
-    if let Ok(o) = bind::bind(&req(&g, "S", Role::Vcf, &fw, &vcf), &no_sites()) {
+    if let Ok(o) = bind::bind(&ns(req(&g, "S", Role::Vcf, &fw, &vcf)), &no_sites()) {
         messages.extend(o.notices);
     }
     assert!(messages.len() >= 8, "{messages:?}");
@@ -909,4 +922,191 @@ fn no_message_names_a_sketch_the_private_folder_or_a_genotype() {
             assert!(!m.contains(bad), "a message names '{bad}': {m}");
         }
     }
+}
+
+// --- reuse: the bytes, the panel and the run's policy -------------------------
+
+#[test]
+fn a_saved_alias_does_not_beat_a_row_of_this_run() {
+    let g = Genome::new("alias-then-row");
+    // Run 1 lists A alone: A's input labelled 'B' is kept as A's alias.
+    let h = vcf_header("B");
+    let f = g.input("a.vcf", &h);
+    let o = bind::bind(
+        &req(&g, "A", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("a.somalier")), &[]),
+    )
+    .unwrap();
+    assert_eq!(o.verdict, Verdict::NewAlias);
+    // Run 2 lists A and B: the same file under A names another row.
+    let mut r = req(&g, "A", Role::Vcf, &f, &h);
+    r.roster = Some("A\nB\n");
+    let e = bind::plan(&r).unwrap_err();
+    assert!(
+        matches!(e, IdentityError::Transposed { ref other, .. } if other == "B"),
+        "{e}"
+    );
+    assert!(bind::bind(&r, &ev(None, &[])).is_err());
+}
+
+#[test]
+fn a_file_with_the_same_header_and_size_but_other_genotypes_is_bound_again() {
+    let g = Genome::new("same-size");
+    let h = vcf_header("S");
+    let f = g.input(
+        "s.vcf",
+        &format!("{h}chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+    );
+    bind::bind(
+        &req(&g, "S", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("s.somalier")), &[]),
+    )
+    .unwrap();
+    assert!(
+        bind::plan(&req(&g, "S", Role::Vcf, &f, &h))
+            .unwrap()
+            .already
+    );
+    // Replaced in place by another person's file of the same length.
+    fs::write(&f, format!("{h}chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n")).unwrap();
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &f, &h)).unwrap();
+    assert!(!p.already && !p.first, "{p:?}");
+    assert!(p.compare[0].own && p.compare[0].runs());
+    let e = bind::bind(
+        &req(&g, "S", Role::Vcf, &f, &h),
+        &ev(
+            Some(g.sketch("s2.somalier")),
+            &[("S", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap_err();
+    assert!(matches!(e, IdentityError::NotOnePerson { .. }), "{e}");
+}
+
+#[test]
+fn a_pairing_bound_without_sites_is_checked_once_the_run_has_them() {
+    let g = Genome::new("sites-later");
+    let bam = bam_header(&["S"]);
+    let fb = g.input("s.bam", &bam);
+    let vcf = vcf_header("S");
+    let fv = g.input("s.vcf", &vcf);
+    bind::bind(&ns(req(&g, "S", Role::Bam, &fb, &bam)), &no_sites()).unwrap();
+    let o = bind::bind(&ns(req(&g, "S", Role::Vcf, &fv, &vcf)), &no_sites()).unwrap();
+    assert_eq!(o.status, Status::NotChecked);
+    // The same files in a run without sites: nothing more to do.
+    assert!(
+        bind::plan(&ns(req(&g, "S", Role::Bam, &fb, &bam)))
+            .unwrap()
+            .already
+    );
+    // With the sites file the BAM is sketched as the anchor again ...
+    let p = bind::plan(&req(&g, "S", Role::Bam, &fb, &bam)).unwrap();
+    assert!(!p.already && p.first && p.wants_sketch(), "{p:?}");
+    let o = bind::bind(
+        &req(&g, "S", Role::Bam, &fb, &bam),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
+    .unwrap();
+    assert!(
+        o.notices.iter().any(|n| n.contains("is bound again")),
+        "{:?}",
+        o.notices
+    );
+    // ... and the VCF is compared with it.
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &fv, &vcf)).unwrap();
+    assert!(!p.already && !p.first && p.compare[0].runs(), "{p:?}");
+    let o = bind::bind(
+        &req(&g, "S", Role::Vcf, &fv, &vcf),
+        &ev(Some(g.sketch("v.somalier")), &[("S", "same.pairs.tsv")]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Verified);
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(b.inputs.len(), 2);
+    assert_eq!(b.anchor_input().unwrap().role, "bam");
+}
+
+#[test]
+fn a_pairing_kept_under_the_override_is_checked_again_without_it() {
+    let g = Genome::new("override-gone");
+    anchor(&g, "S", "S");
+    let vcf = vcf_header("S");
+    let fv = g.input("s2.vcf", &format!("{vcf}more"));
+    let e = ev(Some(g.sketch("t.somalier")), &[("S", "thin.pairs.tsv")]);
+    bind::bind(&allow(req(&g, "S", Role::Gvcf, &fv, &vcf), true), &e).unwrap();
+    assert!(
+        bind::plan(&allow(req(&g, "S", Role::Gvcf, &fv, &vcf), true))
+            .unwrap()
+            .already
+    );
+    // Without the override the same file is compared again, and refused.
+    let p = bind::plan(&req(&g, "S", Role::Gvcf, &fv, &vcf)).unwrap();
+    assert!(!p.already);
+    let err = bind::bind(&req(&g, "S", Role::Gvcf, &fv, &vcf), &e).unwrap_err();
+    assert!(matches!(err, IdentityError::Unverified { .. }), "{err}");
+}
+
+#[test]
+fn an_anchor_sketched_on_another_panel_cannot_settle_anything() {
+    let g = Genome::new("panel");
+    let h = vcf_header("S");
+    let fa = g.input("a.vcf", &h);
+    bind::bind(
+        &req(&g, "S", Role::Vcf, &fa, &h),
+        &ev(Some(g.sketch("a.somalier")), &[]),
+    )
+    .unwrap();
+    fn other(mut r: Request<'_>) -> Request<'_> {
+        r.policy.panel = Some("panel-2".into());
+        r
+    }
+    // A new input on another panel: nothing to relate, so it is refused as
+    // inconclusive, or kept under the override.
+    let fv = g.input("b.vcf", &format!("{h}b"));
+    let p = bind::plan(&other(req(&g, "S", Role::Gvcf, &fv, &h))).unwrap();
+    assert!(!p.compare[0].same_panel && !p.compare[0].runs());
+    let e = bind::bind(&other(req(&g, "S", Role::Gvcf, &fv, &h)), &ev(None, &[])).unwrap_err();
+    assert!(
+        matches!(
+            e,
+            IdentityError::Unverified {
+                why: Unsure::Panel,
+                ..
+            }
+        ),
+        "{e}"
+    );
+    assert!(e.to_string().contains("another somalier sites file"), "{e}");
+    // The anchor's own file again: sketched on this panel.
+    let p = bind::plan(&other(req(&g, "S", Role::Vcf, &fa, &h))).unwrap();
+    assert!(!p.already && p.first && p.wants_sketch(), "{p:?}");
+    bind::bind(
+        &other(req(&g, "S", Role::Vcf, &fa, &h)),
+        &ev(Some(g.sketch("a2.somalier")), &[]),
+    )
+    .unwrap();
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(b.anchor_input().unwrap().panel.as_deref(), Some("panel-2"));
+    let p = bind::plan(&other(req(&g, "S", Role::Gvcf, &fv, &h))).unwrap();
+    assert!(p.compare[0].runs());
+}
+
+#[test]
+fn a_first_input_compared_with_an_unsketched_holder_stays_not_checked() {
+    let g = Genome::new("first-unsketched-holder");
+    // A's anchor, labelled kit1, was bound without the sites file.
+    let ha = vcf_header("kit1");
+    let fa = g.input("a.vcf", &ha);
+    bind::bind(&ns(req(&g, "A", Role::Vcf, &fa, &ha)), &no_sites()).unwrap();
+    // B's first input carries kit1 too, in a run with the sites file.
+    let fb = g.input("b.vcf", &format!("{ha}b"));
+    let o = bind::bind(
+        &req(&g, "B", Role::Vcf, &fb, &ha),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::NotChecked, "{:?}", o.notices);
+    let b = Binding::load(&g.dir, "B").unwrap();
+    assert_eq!(b.inputs[0].verdict, "not-checked");
+    assert!(b.anchor_input().unwrap().sketch.is_some());
 }
