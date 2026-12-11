@@ -342,7 +342,8 @@ refchange_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i
 grep -v '^WANT' <<<"$refchange_rows" > "${refchange_g}/S1/raw/S1_raw.txt"
 echo "--- refchange: chip-to-vcf.sh S1 23andme"
 rc=0
-GENOME_DIR="$refchange_g" REF_FASTA="${refchange_g}/reference/test38.fasta" \
+# Nine rows with no build in the header are too few for the build check: say GRCh37.
+GENOME_DIR="$refchange_g" REF_FASTA="${refchange_g}/reference/test38.fasta" CHIP_BUILD=GRCh37 \
   "${REPO}/scripts/chip-to-vcf.sh" S1 23andme > "${WORK}/refchange.log" 2>&1 || rc=$?
 sed 's/^/    /' "${WORK}/refchange.log"
 if [ "$rc" -eq 0 ]; then pass "refchange: chip-to-vcf.sh exited 0"
