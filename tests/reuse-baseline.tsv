@@ -53,9 +53,7 @@ rust/crates/og-live/src/family.rs	site_page	modified	fs::metadata(&comp).and_the
 rust/crates/og-live/src/state.rs	read	modified	.modified()
 rust/crates/og-lookup/src/vcf.rs	older	modified	let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
 rust/crates/og-lookup/src/vcf.rs	read_indexed	index-open	let mut reader = tabix::Reader::with_index(path, index).map_err(|e| Error::io(&e, path))?;
-rust/crates/og-map/src/genes.rs	abandoned	modified	.and_then(|m| m.modified())
 rust/crates/og-map/src/stamp.rs	stamp	modified	.modified()
-rust/crates/og-runlog/src/state.rs	read	mtime-order	&& pycompat::mtime::mtime(&pt_path)? < st
 rust/crates/og-setup/src/check.rs	mtime_path	modified	std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
 rust/crates/og-setup/src/install/base/clinvar.rs	conflicting	modified	let mtime = |path| fs::metadata(path).and_then(|m| m.modified()).ok();
 rust/crates/og-setup/src/install/base/clinvar.rs	conflicting	mtime-order	let stale = !keep::is_file(&format!("{subset}.tbi")) || mtime(&chr) > mtime(&subset);

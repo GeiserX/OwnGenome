@@ -575,12 +575,18 @@ fn a_prerequisite_from_before_receipts_is_refused_when_its_source_was_made_again
     let g = scratch("snapshot-remade");
     fs::create_dir_all(g.join("S1")).unwrap();
     write(&g.join("S1/reads.fq"), b"reads");
-    write(&g.join("S1/a.bam"), b"bam realigned after the upgrade");
+    write(&g.join("S1/a.bam"), b"bam of the upgrade");
     write(
         &g.join("S1/S1_outside_calls.tsv"),
         b"made before the upgrade",
     );
+    first_call(&g);
     // Alignment ran again after the upgrade, so the BAM has a receipt.
+    write(&g.join("S1/a.bam"), b"bam realigned after the upgrade");
+    set_mtime(
+        &g.join("S1/a.bam"),
+        SystemTime::now() + Duration::from_secs(5),
+    );
     Action::new("02", "1")
         .genome_dir(Some(&g))
         .input(
@@ -596,7 +602,10 @@ fn a_prerequisite_from_before_receipts_is_refused_when_its_source_was_made_again
     let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
         panic!("nothing shows which BAM the old outside calls came from");
     };
-    assert!(msg.contains("made again since"), "{msg}");
+    assert!(
+        msg.contains("a.bam") && msg.contains("another file"),
+        "{msg}"
+    );
 }
 
 #[test]
@@ -1210,6 +1219,39 @@ fn an_index_under_the_other_names_the_tools_look_for_misses() {
     );
 }
 
+/// Every FASTA extension htsjdk knows has its dictionary keyed, both names:
+/// `ref.dict` beside `ref.fas`, and beside a compressed `ref.txt.gz`.
+#[test]
+fn a_dictionary_beside_any_fasta_extension_misses() {
+    for fasta in ["ref.fas", "ref.txt.gz", "ref.fasta.gz"] {
+        let d = scratch(&format!("dict-{fasta}"));
+        made(&d);
+        write(&d.join(fasta), b">chr1\nACGT\n");
+        let with_ref = || {
+            step29(&d, None).input(
+                Kind::Resource,
+                "reference",
+                None,
+                Some(&d.join(fasta)),
+                false,
+            )
+        };
+        with_ref().seal_now(false).unwrap();
+        assert_eq!(with_ref().hit(), Ok(Hit::Hit), "{fasta}");
+        write(&d.join("ref.dict"), b"@SQ\tSN:chr1\tLN:4\n");
+        assert!(
+            matches!(with_ref().hit(), Ok(Hit::Miss(_))),
+            "{fasta}: ref.dict"
+        );
+        with_ref().seal_now(false).unwrap();
+        write(&d.join(format!("{fasta}.dict")), b"@SQ\tSN:chr1\tLN:4\n");
+        assert!(
+            matches!(with_ref().hit(), Ok(Hit::Miss(_))),
+            "{fasta}: {fasta}.dict"
+        );
+    }
+}
+
 /// An index the run writes beside its input (`bcftools index`) is its
 /// output, not its input: the key taken before the run still holds after
 /// it, and another VCF misses whatever the times of the two files say.
@@ -1460,6 +1502,111 @@ fn an_index_beside_an_input_replaced_appeared_or_removed_since_the_upgrade_adopt
     assert!(matches!(step04(&g).seal_now(true), Ok(Sealed::Sealed)));
 }
 
+/// An index the upgrade stamps saw beside the source, removed before any
+/// step read the sample: the outside calls from before the upgrade may come
+/// through it, so they are refused, as adoption would be.
+#[test]
+fn a_prerequisite_from_before_receipts_is_refused_once_an_index_the_stamps_saw_is_gone() {
+    let g = upgraded_sample("side-prerequisite-gone");
+    write(&g.join("S1/a.bam.bai"), b"bai A");
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    first_call(&g);
+    fs::remove_file(g.join("S1/a.bam.bai")).unwrap();
+    let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
+        panic!("outside calls from before the upgrade may come through the index that is gone");
+    };
+    assert!(msg.contains("a.bam.bai beside"), "{msg}");
+    // Control: the index kept, the calls pass.
+    let g = upgraded_sample("side-prerequisite-kept");
+    write(&g.join("S1/a.bam.bai"), b"bai A");
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    first_call(&g);
+    assert!(matches!(step07_in(&g, "a.bam").hit(), Ok(Hit::Miss(_))));
+}
+
+/// An input a run sealed with other bytes since the upgrade gives an old
+/// output no evidence: the index from before receipts was made from the
+/// VCF of the upgrade, not from the one sealed since.
+#[test]
+fn an_input_sealed_with_other_bytes_since_the_upgrade_adopts_nothing() {
+    let g = upgraded_sample("sealed-since");
+    write(&g.join("S1/v.vcf.gz"), b"vep A");
+    write(&g.join("S1/v.vcf.gz.tbi"), b"index of A");
+    first_call(&g);
+    let producer = || {
+        Action::new("13", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "alignment",
+                None,
+                Some(&g.join("S1/a.bam")),
+                false,
+            )
+            .output("vep", &g.join("S1/v.vcf.gz"))
+    };
+    let before = producer().token().unwrap();
+    write(&g.join("S1/v.vcf.gz"), b"vep B");
+    assert_eq!(producer().seal(&before, false), Ok(Sealed::Sealed));
+    let index = || {
+        Action::new("30", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "vep",
+                None,
+                Some(&g.join("S1/v.vcf.gz")),
+                false,
+            )
+            .output("vep_index", &g.join("S1/v.vcf.gz.tbi"))
+    };
+    let Ok(Sealed::NotAdopted(why)) = index().seal_now(true) else {
+        panic!("the index of the VCF of the upgrade was adopted for the VCF sealed since");
+    };
+    assert!(why.contains("v.vcf.gz"), "{why}");
+}
+
+/// An index adopted from before the upgrade is legacy, and so is a result
+/// read through it: its reader seals legacy, never verified.
+#[test]
+fn a_result_read_through_an_adopted_index_is_legacy() {
+    let g = upgraded_sample("adopted-index");
+    write(&g.join("S1/v.vcf.gz"), b"vep A");
+    write(&g.join("S1/v.vcf.gz.tbi"), b"index of A");
+    first_call(&g);
+    let index = Action::new("30", "1")
+        .genome_dir(Some(&g))
+        .input(
+            Kind::Input,
+            "vep",
+            None,
+            Some(&g.join("S1/v.vcf.gz")),
+            false,
+        )
+        .output("vep_index", &g.join("S1/v.vcf.gz.tbi"));
+    assert_eq!(index.seal_now(true), Ok(Sealed::Sealed));
+    write(&g.join("S1/out.txt"), b"annotated");
+    let reader = || {
+        Action::new("31", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "vep",
+                None,
+                Some(&g.join("S1/v.vcf.gz")),
+                false,
+            )
+            .output("out", &g.join("S1/out.txt"))
+    };
+    assert_eq!(reader().seal_now(false), Ok(Sealed::Sealed));
+    let r = og_cache::Receipt::read(&g.join("S1/out.txt"))
+        .unwrap()
+        .unwrap();
+    assert!(r.is_legacy(), "{r:?}");
+    let (hit, _, legacy) = reader().hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, true));
+}
+
 #[test]
 fn a_prerequisite_from_before_receipts_is_refused_once_an_index_beside_its_source_changed() {
     let g = upgraded_sample("side-prerequisite");
@@ -1474,4 +1621,64 @@ fn a_prerequisite_from_before_receipts_is_refused_once_an_index_beside_its_sourc
         panic!("outside calls from before the upgrade may come through the old index");
     };
     assert!(msg.contains("a.bam.bai beside"), "{msg}");
+}
+
+/// A run that resumes a configured workspace: the seal decides from the
+/// workspace's receipt whether its outputs are legacy; the caller cannot.
+#[test]
+fn a_run_resuming_a_legacy_workspace_seals_legacy() {
+    let g = upgraded_sample("continues");
+    let ws = g.join("S1/ws/runWorkflow.py");
+    fs::create_dir_all(ws.parent().unwrap()).unwrap();
+    write(&ws, b"configured from bam A");
+    let run = || {
+        Action::new("04", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "alignment",
+                None,
+                Some(&g.join("S1/a.bam")),
+                false,
+            )
+            .output("calls", &g.join("S1/S1.vcf.gz"))
+            .continues(Some(&ws))
+    };
+    // No receipt on the workspace: nothing shows what it was configured from.
+    let Err(Refused(msg)) = run().seal_now(false) else {
+        panic!("a workspace without a receipt must refuse the seal");
+    };
+    assert!(msg.contains("runWorkflow.py"), "{msg}");
+    // Kept from before the upgrade (adopted): the run's calls are legacy,
+    // though the caller seals them as made now.
+    let configure_only = || {
+        Action::new("04", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "alignment",
+                None,
+                Some(&g.join("S1/a.bam")),
+                false,
+            )
+            .output("workspace", &ws)
+    };
+    assert_eq!(configure_only().seal_now(true).unwrap(), Sealed::Sealed);
+    assert_eq!(run().seal_now(false).unwrap(), Sealed::Sealed);
+    let r = og_cache::Receipt::read(&g.join("S1/S1.vcf.gz"))
+        .unwrap()
+        .unwrap();
+    assert!(r.is_legacy(), "{r:?}");
+    let (hit, _, legacy) = step04(&g).hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, true));
+    // Configured now: verified.
+    write(&ws, b"configured again from bam A");
+    let _ = fs::remove_file(receipt_path(&ws));
+    configure_only().seal_now(false).unwrap();
+    run().seal_now(false).unwrap();
+    let (hit, _, legacy) = step04(&g).hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, false));
+    // A workspace configured from other inputs: refused.
+    write(&g.join("S1/a.bam"), b"bam B");
+    assert!(run().seal_now(false).is_err());
 }
