@@ -1,0 +1,1 @@
+- Step 41 now reads ABCG2 c.421C>A (p.Gln141Lys), the common weak Jra allele: on both copies, or beside a null copy, the Junior row reads Jr(a+w) possible with confidence at most medium, instead of Jr(a+) with high confidence, and the allele is named instead of "another allele at this position".

@@ -1018,3 +1018,44 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// Red first: ABCG2 c.421C>A (Q141K, rs2231142), the weak Jra allele
+/// ABCG2*01W.01, was named only as "another allele" at the c.420dup null
+/// row, and the Junior row read Jr(a+) with high confidence.
+#[test]
+fn the_weak_jra_allele_q141k_is_read_beside_the_nulls() {
+    let d = dir("jr-weak");
+    let q141k = |gt: &str| format!("chr4\t88131171\t.\tG\tT\t50\tPASS\t.\tGT\t{gt}\n");
+    // Reference calls everywhere but at the records given.
+    let junior = |recs: &[String]| {
+        let at = |r: &str| r.splitn(3, '\t').take(2).collect::<Vec<_>>().join(":");
+        let given: Vec<String> = recs.iter().map(|r| at(r)).collect();
+        let mut all: Vec<String> = reference_records()
+            .into_iter()
+            .filter(|r| !given.contains(&at(r)))
+            .collect();
+        all.extend(recs.iter().cloned());
+        run(&d, &all, Some(depth(&d, 2.0, &HashMap::new())))["Junior"].clone()
+    };
+
+    let both = junior(&[q141k("1/1")]);
+    assert_eq!(both[0], "Jr(a+w) possible", "{both:?}");
+    assert_eq!(both[2], "medium", "{both:?}");
+    assert!(both[3].contains("ABCG2 c.421C>A (p.Gln141Lys)"), "{both:?}");
+    assert!(!both[3].contains("another allele"), "{both:?}");
+
+    let with_null = junior(&[q141k("0/1"), rec("JR_01N01", "0/1")]);
+    assert_eq!(with_null[..3], ["Jr(a+w) possible", "Jra/null", "medium"]);
+    assert!(with_null[3].contains("phase not read"), "{with_null:?}");
+
+    let one = junior(&[q141k("0/1")]);
+    assert_eq!(one[..3], ["Jr(a+)", "Jra/Jra", "high"]);
+    assert!(
+        one[3].contains("on one copy; the other copy makes Jra"),
+        "{one:?}"
+    );
+
+    let none = junior(&[q141k("0/0")]);
+    assert_eq!(none[..3], ["Jr(a+)", "Jra/Jra", "high"]);
+    assert!(!none[3].contains("on one copy"), "{none:?}");
+}

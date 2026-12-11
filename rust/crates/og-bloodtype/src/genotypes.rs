@@ -489,13 +489,31 @@ fn apply_record(
             at + i64::try_from(sites[i].row.ref_.len().max(1)).unwrap_or(1) - 1 <= e
         })
     };
+    // The ALTs the other rows at a position read with this REF: not
+    // "another allele" for a row that shares the position (JR_421 beside
+    // JR_01N15).
+    let others = |i: usize, names: &[usize]| -> Vec<&str> {
+        names
+            .iter()
+            .filter(|&&k| k != i && sites[k].row.ref_ == rf)
+            .flat_map(|&k| sites[k].row.alt.split(','))
+            .collect()
+    };
     for (&at, names) in hits {
         if names.iter().any(|&i| covers(i, at)) {
             for &i in names {
                 if covers(i, at) {
                     ev[i].add(read_block(&alleles, &quality, filt));
                 } else if at == p
-                    && let Some(r) = read_record(&sites[i].row, rf, &alts, filt, &alleles, &quality)
+                    && let Some(r) = read_record(
+                        &sites[i].row,
+                        rf,
+                        &alts,
+                        filt,
+                        &alleles,
+                        &quality,
+                        &others(i, names),
+                    )
                 {
                     ev[i].add(r);
                 }
@@ -504,7 +522,15 @@ fn apply_record(
         }
         if at == p {
             for &i in names {
-                if let Some(r) = read_record(&sites[i].row, rf, &alts, filt, &alleles, &quality) {
+                if let Some(r) = read_record(
+                    &sites[i].row,
+                    rf,
+                    &alts,
+                    filt,
+                    &alleles,
+                    &quality,
+                    &others(i, names),
+                ) {
                     ev[i].add(r);
                 }
             }
@@ -544,7 +570,8 @@ fn changes_base(rf: &str, alts: &[&str], alleles: &[&str], offset: usize) -> boo
 
 /// What one record at the site's position says about it; `None` when it
 /// says nothing: a reference-only record whose REF is shorter than the
-/// marker's, which reads no base past its own.
+/// marker's, which reads no base past its own. `others` are the ALTs another
+/// row at the position reads, which are not named as another allele here.
 fn read_record(
     r: &Marker,
     rf: &str,
@@ -552,6 +579,7 @@ fn read_record(
     filt: &str,
     alleles: &[&str],
     quality: &Quality,
+    others: &[&str],
 ) -> Option<Reading> {
     // A null row may list several ALTs (null alleles at one position): any of them counts.
     let wants: Vec<&str> = if r.ref_ == rf {
@@ -606,9 +634,16 @@ fn read_record(
             }
         }
     }
+    let claimed = |a: &str| {
+        a.parse::<usize>()
+            .ok()
+            .and_then(|k| k.checked_sub(1))
+            .and_then(|k| alts.get(k))
+            .is_some_and(|alt| others.contains(alt))
+    };
     let note = if alleles
         .iter()
-        .any(|a| *a != "0" && !idx.iter().any(|i| i == a))
+        .any(|a| *a != "0" && !idx.iter().any(|i| i == a) && !claimed(a))
     {
         format!(
             "another allele at this position ({rf}>{}, genotype {joined})",
@@ -845,7 +880,8 @@ mod tests {
     fn records(s: &mut Site, recs: &[Rec]) {
         let mut e = Evidence::default();
         for (rf, alts, filt, alleles) in recs {
-            if let Some(r) = read_record(&s.row, rf, alts, filt, alleles, &Quality::default()) {
+            if let Some(r) = read_record(&s.row, rf, alts, filt, alleles, &Quality::default(), &[])
+            {
                 e.add(r);
             }
         }
@@ -985,7 +1021,7 @@ mod tests {
         let mut s = site(r, alt);
         let mut e = Evidence::default();
         let q = Quality::of(fmt, smp, smp[0]);
-        if let Some(rd) = read_record(&s.row, r, &[alt], "PASS", alleles, &q) {
+        if let Some(rd) = read_record(&s.row, r, &[alt], "PASS", alleles, &q, &[]) {
             e.add(rd);
         }
         e.settle(&mut s);
