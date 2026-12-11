@@ -171,7 +171,7 @@ LAZY_IMAGES=" DEEPVARIANT_IMAGE PHARMCAT_IMAGE GATK_IMAGE MEGANE_IMAGE VNTYPER_I
 lazy_images() {
   grep -hoE '^[A-Z0-9_]+_IMAGE="[^"]+"' "${REPO}/versions.env" \
     | while IFS='=' read -r name ref; do
-        [[ "$LAZY_IMAGES" == *" ${name} "* ]] && echo "${ref//\"/}"
+        if [[ "$LAZY_IMAGES" == *" ${name} "* ]]; then echo "${ref//\"/}"; fi
       done
   return 0
 }
@@ -627,7 +627,7 @@ lazy_drop() {
   if [ -n "$why" ]; then
     echo "${why}: removing the lazy images"
     for i in ${E2E_LAZY_IMAGES:-}; do
-      docker image inspect "$i" > /dev/null 2>&1 && { docker image rm -f "$i" > /dev/null || true; }
+      if docker image inspect "$i" > /dev/null 2>&1; then docker image rm -f "$i" > /dev/null || true; fi
     done
   fi
   return 0

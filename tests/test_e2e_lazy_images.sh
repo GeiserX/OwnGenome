@@ -57,19 +57,19 @@ export E2E_WORK="${T}/work" E2E_LAZY_IMAGES="lazy/deepvariant:1 lazy/pharmcat:2"
 ROOT="${T}/docker-root"
 BOTH="lazy/deepvariant:1 lazy/pharmcat:2"
 
-# expect WHAT WORK ROOT INFO KEEP_GB WANT: lazy_drop, under set -euo
-# pipefail, with df answering WORK and ROOT, docker info answering INFO and
-# E2E_LAZY_KEEP_GB=KEEP_GB (empty: unset) must return 0 and remove WANT
+# expect WHAT WORK ROOT INFO KEEP_GB WANT: lazy_drop, in a bash of its own
+# under set -euo pipefail (a subshell left of || would run with errexit off),
+# with df answering WORK and ROOT, docker info answering INFO and
+# E2E_LAZY_KEEP_GB=KEEP_GB (empty: unset) must exit 0 and remove WANT
 # (empty: nothing).
 expect() {
   local got rc=0
   : > "$FAKE_RM"
-  (
+  FAKE_WORK=$2 FAKE_ROOT=$3 FAKE_INFO=$4 KEEP=$5 bash -c '
     set -euo pipefail
-    export FAKE_WORK=$2 FAKE_ROOT=$3 FAKE_INFO=$4
-    if [ -n "$5" ]; then export E2E_LAZY_KEEP_GB=$5; else unset E2E_LAZY_KEEP_GB; fi
-    lazy_drop
-  ) > /dev/null 2>&1 || rc=$?
+    if [ -n "$KEEP" ]; then export E2E_LAZY_KEEP_GB=$KEEP; else unset E2E_LAZY_KEEP_GB; fi
+    eval "$1"
+    lazy_drop' _ "$fn" > /dev/null 2>&1 || rc=$?
   got=$(paste -sd' ' - < "$FAKE_RM")
   if [ "$rc" -ne 0 ]; then no "$1 (lazy_drop exited ${rc}, removed '${got}')"
   elif [ "$got" = "$6" ]; then ok "$1"
@@ -95,5 +95,16 @@ expect "E2E_LAZY_KEEP_GB=45G with 10 GB free: both go" 10 10 "$ROOT" 45G "$BOTH"
 expect "E2E_LAZY_KEEP_GB=0 with 10 GB free: both go" 10 10 "$ROOT" 0 "$BOTH"
 expect "E2E_LAZY_KEEP_GB=-5 with 10 GB free: both go" 10 10 "$ROOT" -5 "$BOTH"
 expect "E2E_LAZY_KEEP_GB=abc with 60 GB free: 45 counts, the images stay" 60 60 "$ROOT" abc ""
+
+# --lazy-images (the save step of e2e.yml reads it under bash -e) exits 0 and
+# prints exactly the images versions.env names for the five lazy names.
+rc=0
+got=$(bash "${REPO}/scripts/ci/e2e-run.sh" --lazy-images 2> /dev/null | LC_ALL=C sort) || rc=$?
+# shellcheck source=../versions.env
+want=$(. "${REPO}/versions.env" && printf '%s\n' "$DEEPVARIANT_IMAGE" "$PHARMCAT_IMAGE" "$GATK_IMAGE" \
+  "$MEGANE_IMAGE" "$VNTYPER_IMAGE" | LC_ALL=C sort)
+if [ "$rc" -ne 0 ]; then no "e2e-run.sh --lazy-images exits 0 (exited ${rc})"
+elif [ "$got" = "$want" ] && [ "$(wc -l <<< "$got")" -eq 5 ]; then ok "e2e-run.sh --lazy-images exits 0 and prints the 5 lazy images"
+else no "e2e-run.sh --lazy-images printed '${got//$'\n'/ }', want '${want//$'\n'/ }'"; fi
 
 exit "$failed"

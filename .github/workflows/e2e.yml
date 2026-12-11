@@ -1302,7 +1302,7 @@ jobs:
               else shown=$(numfmt --to=iec "$size"); fi
               if [ "$size" = 0 ]; then :
               elif [[ "$ref" == *@* ]]; then state="not saved: pinned by digest"
-              elif grep -qxF "$ref" "${RUNNER_TEMP}/lazy-images.txt"; then
+              elif grep -qxF "$ref" "${RUNNER_TEMP}/lazy-images.txt" 2> /dev/null; then
                 # e2e-run.sh keeps a lazy image while the disk has room; it
                 # is pulled at first use, never cached.
                 state="not saved: a lazy image"
