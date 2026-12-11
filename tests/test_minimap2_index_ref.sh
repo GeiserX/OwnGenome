@@ -16,11 +16,34 @@ CHECK=$(awk '/^    if \(params\.minimap2_index\) \{/{on=1} on{print} on&&/^    \
 if [ -z "$CHECK" ]; then
   fail "main.nf has no --minimap2_index check"
 else
-  if grep -qF 'file(params.reference).name.contains('"'"'_maskedGRC.'"'"')' <<<"$CHECK" &&
-     grep -qF 'file(params.minimap2_index.toString()).name.contains('"'"'_maskedGRC'"'"')' <<<"$CHECK"; then
-    pass "main.nf reads _maskedGRC from both names, as validate-setup.sh does"
+  # One rule, one closure, reads both names. Its marker is taken from main.nf
+  # and applied to real name pairs, so a second rule for either name fails.
+  marker=$(sed -nE "s/^ *def masked_name = \{ String name -> name\.contains\('([^']+)'\) \}$/\1/p" <<<"$CHECK")
+  if [ -n "$marker" ] &&
+     grep -qxF '        def masked_ref = masked_name(file(params.reference).name)' <<<"$CHECK" &&
+     grep -qxF '        def masked_mmi = masked_name(file(params.minimap2_index.toString()).name)' <<<"$CHECK" &&
+     [ "$(grep -c 'contains(' <<<"$CHECK")" -eq 1 ]; then
+    pass "main.nf reads _maskedGRC from both names with one rule"
+    masked() { [[ $1 == *"$marker"* ]] && echo masked || echo default; }
+    # reference, index, expected verdict
+    while IFS=' ' read -r ref mmi want; do
+      if [ "$(masked "$ref")" = "$(masked "$mmi")" ]; then got=accept; else got=reject; fi
+      if [ "$got" = "$want" ]; then
+        pass "$ref with $mmi: $want"
+      else
+        fail "$ref with $mmi: $got, expected $want"
+      fi
+    done <<'PAIRS'
+GRCh38_no_alt_analysis_set_maskedGRC.fasta GRCh38_no_alt_analysis_set_maskedGRC.sr.mmi accept
+GRCh38_no_alt_analysis_set.fasta GRCh38_no_alt_analysis_set.sr.mmi accept
+GRCh38_maskedGRC_v2.fasta GRCh38_maskedGRC_v2.sr.mmi accept
+GRCh38_no_alt_analysis_set_maskedGRC.fasta GRCh38_no_alt_analysis_set.sr.mmi reject
+GRCh38_maskedGRC_v2.fasta GRCh38_no_alt_analysis_set.sr.mmi reject
+GRCh38_no_alt_analysis_set.fasta GRCh38_no_alt_analysis_set_maskedGRC.sr.mmi reject
+GRCh38_no_alt_analysis_set.fasta GRCh38_maskedGRC_v2.sr.mmi reject
+PAIRS
   else
-    fail "main.nf does not read _maskedGRC from both the reference and the index name"
+    fail "main.nf does not read _maskedGRC from the reference and the index name with one rule"
   fi
   if grep -qF 'if (masked_ref != masked_mmi) {' <<<"$CHECK" && grep -q 'error "--minimap2_index' <<<"$CHECK"; then
     pass "main.nf stops when the two disagree, either way"
