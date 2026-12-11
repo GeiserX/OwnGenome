@@ -647,9 +647,9 @@ pub fn delly(
 ) -> Result<(Vec<Finding>, DellySkips), Die> {
     let mut out = Vec::new();
     let mut skip = DellySkips::default();
-    // Contig lengths from the header: a call near a chromosome end has
-    // control regions cut short, and Delly's RDCN reads high for it
-    // (`Rdcn::from_format_clipped`).
+    // Contig lengths from the header: a call near a chromosome end or with
+    // reference gaps in its windows needs read-bearing length correction
+    // (`Rdcn::from_format_corrected`).
     let contigs = std::cell::RefCell::new(std::collections::HashMap::<String, i64>::new());
     let over_exon = |chrom: &str, pos: i64, end: i64| {
         index
@@ -693,7 +693,14 @@ pub fn delly(
             SvKind::Del,
             chrom,
             size,
-            Rdcn::from_format_clipped(&fmt, &vals, pos, end, contigs.borrow().get(chrom).copied()),
+            Rdcn::from_format_corrected(
+                &fmt,
+                &vals,
+                chrom,
+                pos,
+                end,
+                contigs.borrow().get(chrom).copied(),
+            ),
             sv_sex(sex),
             depth_in_par,
         ) {

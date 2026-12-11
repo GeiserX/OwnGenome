@@ -123,8 +123,8 @@ const KEPT: [&str; 4] = ["END", "SVTYPE", "CIPOS", "CIEND"];
 const RDCN_FORMAT: &str = "##FORMAT=<ID=RDCN,Number=1,Type=Integer,Description=\"Read-depth based copy-number estimate for autosomal sites\">";
 
 /// The header line of the INFO key a Delly record gets when its RDCN was
-/// corrected for control regions a contig end cut short.
-const RDCN_DELLY_INFO: &str = "##INFO=<ID=RDCN_DELLY,Number=1,Type=Integer,Description=\"The RDCN Delly wrote, before og sv add-callers corrected FORMAT/RDCN for control regions a contig end cut short\">";
+/// corrected for read-bearing window lengths.
+const RDCN_DELLY_INFO: &str = "##INFO=<ID=RDCN_DELLY,Number=1,Type=Integer,Description=\"The RDCN Delly wrote, before og sv add-callers corrected FORMAT/RDCN for read-bearing control and call lengths\">";
 
 /// The RDCN Delly wrote in a record's first sample, as written; `None`
 /// without one.
@@ -139,10 +139,11 @@ fn rdcn_written<'a>(fields: &[&'a str]) -> Option<&'a str> {
 /// RDCN of a record's first sample when it is a whole number (Delly
 /// writes an integer, `-1` with no reads in the flanks), else `.` so the
 /// field stays an Integer; `None` when FORMAT has no RDCN. A call whose
-/// control regions the end of the contig cut short gets the RDCN corrected
-/// for their length ([`Rdcn::from_format_clipped`]), so step 05 judges the
-/// value the keep rule judged. The cell is owned only when it was
-/// corrected, never for a value merely written another way (`02`).
+/// control regions a contig end cut short or whose windows hold reference
+/// gaps gets the RDCN corrected for read-bearing length
+/// ([`Rdcn::from_format_corrected`]), so step 05 judges the value the keep
+/// rule judged. The cell is owned only when it was corrected, never for a
+/// value merely written another way (`02`).
 fn rdcn_cell<'a>(
     fields: &[&'a str],
     span: (i64, i64),
@@ -159,11 +160,13 @@ fn rdcn_cell<'a>(
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Cow::Borrowed("."));
     }
-    let clipped = Rdcn::from_format_clipped(&keys, &vals, span.0, span.1, chrom_len);
-    if let Rdcn::Copies(n) = clipped
-        && clipped != Rdcn::from_format(&keys, &vals)
-    {
-        return Some(Cow::Owned(n.to_string()));
+    let corrected = Rdcn::from_format_corrected(&keys, &vals, fields[0], span.0, span.1, chrom_len);
+    if corrected != Rdcn::from_format(&keys, &vals) {
+        return Some(match corrected {
+            Rdcn::Copies(n) => Cow::Owned(n.to_string()),
+            Rdcn::NoEvidence => Cow::Owned(".".to_owned()),
+            Rdcn::Absent => Cow::Borrowed(v),
+        });
     }
     Some(Cow::Borrowed(v))
 }
@@ -474,7 +477,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         let mut t = Taken::default();
         // The file's contig lengths, read in the same pass: they say where
         // Delly's control regions were cut short
-        // ([`Rdcn::from_format_clipped`]). Without them a call is read as
+        // ([`Rdcn::from_format_corrected`]). Without them a call is read as
         // before.
         let lens = RefCell::new(HashMap::<String, i64>::new());
         let on_header = |h: &str| {
@@ -578,7 +581,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 } else {
                     (Vec::new(), Vec::new())
                 };
-                let rdcn = Rdcn::from_format_clipped(&keys, &vals, s, e, chrom_len);
+                let rdcn = Rdcn::from_format_corrected(&keys, &vals, f[0], s, e, chrom_len);
                 if rdcn != Rdcn::from_format(&keys, &vals) {
                     corrected += 1;
                 }
@@ -597,7 +600,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         ));
         if corrected > 0 {
             summary.push(format!(
-                "delly: RDCN corrected for {corrected} PASS calls whose control regions a contig end cut short (an added one keeps the value Delly wrote in INFO RDCN_DELLY)"
+                "delly: RDCN corrected for {corrected} PASS calls whose control regions a contig end cut short or whose windows hold reference gaps (an added one keeps the value Delly wrote in INFO RDCN_DELLY)"
             ));
         }
     }
