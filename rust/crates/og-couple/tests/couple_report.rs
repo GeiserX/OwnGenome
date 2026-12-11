@@ -410,6 +410,110 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+/// A partner whose ClinVar screen was not assessed (step 06's status file
+/// says "not assessed: ...", and there are no hits) makes the couple not
+/// assessed: the screen exits 0, its report says so and why, and it writes
+/// no gene table and no partner copy that could read as a screen with no
+/// findings. The status decides over a hits file an earlier run left. The
+/// control: both partners assessed, the table and both copies are written.
+#[test]
+fn a_partner_not_assessed_makes_the_couple_not_assessed() {
+    let f = Fixture::new();
+    let t = Dir::new("couple-not-assessed");
+    let ped = t.put("pedigree.tsv", PED);
+    let none = t.put("none.vcf", HEAD);
+    let not = t.put(
+        "A_status.txt",
+        "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar \
+         (no GT, or GT ./. throughout)\n",
+    );
+    let yes = t.put("B_status.txt", "assessed\n");
+    let run = |name: &str, partner_a: &[String]| {
+        let out = t.path(name);
+        let (cb, sb) = (format!("B={none}"), format!("B={yes}"));
+        let mut args: Vec<&str> = vec![
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &cb,
+            "--clinvar-status",
+            &sb,
+        ];
+        args.extend(partner_a.iter().map(String::as_str));
+        args.extend(["--out-dir", &out]);
+        let (rc, log) = og("screen", &args);
+        (rc, log, out)
+    };
+    let status_a = format!("A={not}");
+    let hits_a = format!("A={none}");
+    for (name, partner_a) in [
+        (
+            "status-only",
+            vec!["--clinvar-status".to_owned(), status_a.clone()],
+        ),
+        (
+            "stale-hits",
+            vec![
+                "--clinvar".to_owned(),
+                hits_a.clone(),
+                "--clinvar-status".to_owned(),
+                status_a.clone(),
+            ],
+        ),
+    ] {
+        let (rc, log, out) = run(name, &partner_a);
+        assert_eq!(rc, 0, "{name}: {log}");
+        assert!(log.contains("A and B: not assessed"), "{name}: {log}");
+        let md = read(&format!("{out}/couple_A_B.md"));
+        assert!(
+            md.contains(
+                "Not assessed: A's ClinVar screen (step 06) was not assessed, because the VCF has no \
+                 called genotype on the contigs it shares with ClinVar"
+            ) && md.contains("wrote no gene table"),
+            "{name}: {md}"
+        );
+        for table in [
+            "couple_A_B.tsv",
+            "A_couple_carrier.tsv",
+            "B_couple_carrier.tsv",
+        ] {
+            assert!(
+                !std::path::Path::new(&format!("{out}/{table}")).exists(),
+                "{name}: {table} written"
+            );
+        }
+    }
+    let assessed_a = format!("A={yes}");
+    let (rc, log, out) = run(
+        "both-assessed",
+        &[
+            "--clinvar".to_owned(),
+            hits_a,
+            "--clinvar-status".to_owned(),
+            assessed_a,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    for table in [
+        "couple_A_B.tsv",
+        "A_couple_carrier.tsv",
+        "B_couple_carrier.tsv",
+    ] {
+        assert!(
+            std::path::Path::new(&format!("{out}/{table}")).exists(),
+            "{table} missing: {log}"
+        );
+    }
+    assert!(
+        !read(&format!("{out}/couple_A_B.md")).contains("Not assessed"),
+        "{log}"
+    );
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(

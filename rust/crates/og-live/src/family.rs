@@ -428,7 +428,25 @@ fn opted_out_members(d: &Path, people: &People) -> HashSet<String> {
         .collect()
 }
 
+/// The reason line of a couple report written when the screen was not
+/// assessed (a partner's ClinVar screen was not assessed), or `None`.
+fn couple_not_assessed(d: &Path, base: &str) -> Option<String> {
+    let md = d.join(format!("{base}.md"));
+    if !(is_file(&md) && inside(&md, d)) {
+        return None;
+    }
+    let text = fs::read_to_string(&md).ok()?;
+    text.lines()
+        .find(|l| l.starts_with(og_summary::collect::sections::COUPLE_NOT_ASSESSED))
+        .map(str::to_owned)
+}
+
+/// A couple's table rows. A report that says the screen was not assessed
+/// is the latest outcome: a table an earlier run left beside it is not read.
 fn couple_rows(d: &Path, base: &str, hide: bool) -> Result<Vec<Row>, Unreadable> {
+    if couple_not_assessed(d, base).is_some() {
+        return Ok(Vec::new());
+    }
     let mut rows = read_tsv(&d.join(format!("{base}.tsv")))?;
     if hide {
         rows.retain(|row| !cell(row, "gene").is_some_and(og_summary::secondary_findings::hides));
@@ -517,14 +535,29 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         let rows = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
+        let not_assessed = couple_not_assessed(d, &base);
         couples.push(obj([
             ("a", s(&a)),
             ("b", s(&b)),
             ("report", link(&md)),
-            ("table", link(&format!("{base}.tsv"))),
+            (
+                "table",
+                if not_assessed.is_some() {
+                    Value::Null
+                } else {
+                    link(&format!("{base}.tsv"))
+                },
+            ),
             (
                 "screened",
-                Value::Bool(!rows.is_empty() || (is_file(&d.join(&md)) && inside(&d.join(&md), d))),
+                Value::Bool(
+                    not_assessed.is_none()
+                        && (!rows.is_empty() || (is_file(&d.join(&md)) && inside(&d.join(&md), d))),
+                ),
+            ),
+            (
+                "not_assessed",
+                not_assessed.as_deref().map_or(Value::Null, s),
             ),
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),

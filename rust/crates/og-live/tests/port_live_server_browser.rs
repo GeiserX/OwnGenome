@@ -307,7 +307,7 @@ fn a_not_assessed_clinvar_card_shows_its_gvcf_lines() {
         return;
     };
     const REASON: &str = "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)";
-    let card_text = |name: &str, data: &str| -> String {
+    let card_text = |name: &str, note: &str, data: &str| -> String {
         let w = Work::new(name);
         make_root(&w);
         write(
@@ -315,7 +315,7 @@ fn a_not_assessed_clinvar_card_shows_its_gvcf_lines() {
             &format!(
                 r#"{{"databases": {{}}, "sections": {{
                   "clinvar": {{"title": "ClinVar screen", "state": "missing", "step": "06",
-                    "note": "{REASON}", "data": {data}}}}}}}"#
+                    "note": "{note}", "data": {data}}}}}}}"#
             ),
         );
         let ev = fixture_events();
@@ -347,6 +347,7 @@ fn a_not_assessed_clinvar_card_shows_its_gvcf_lines() {
     };
     let listed = card_text(
         "browser-clinvar-gvcf",
+        REASON,
         r#"{"deep_intronic": [
           {"chrom": "chr1", "pos": 100, "ref": "A", "alt": "G", "gene": "GENE1", "hgvs": "NM_1:c.1-500A>G",
            "clinvar_id": "1", "call": "het", "detail": "GQ 45, DP 28"},
@@ -363,8 +364,23 @@ fn a_not_assessed_clinvar_card_shows_its_gvcf_lines() {
         "{listed}"
     );
     assert!(listed.contains("gVCF alone"), "{listed}");
-    let plain = card_text("browser-clinvar-plain", "{}");
-    assert!(plain.contains("Not assessed"), "{plain}");
+    // Step 06's own reason is the card's notice, with or without the list.
+    const SAID: &str = "Not assessed: the VCF has no called genotype on the contigs it shares \
+                        with ClinVar (no GT, or GT ./. throughout).";
+    const GENERIC: &str = "its step ended without a result for this section";
+    assert!(
+        listed.contains(SAID) && !listed.contains(GENERIC),
+        "{listed}"
+    );
+    let plain = card_text("browser-clinvar-plain", REASON, "{}");
+    assert!(plain.contains(SAID) && !plain.contains(GENERIC), "{plain}");
     assert!(!plain.contains("Known deep intronic site"), "{plain}");
     assert!(!plain.contains("gVCF alone"), "{plain}");
+    // A step that wrote nothing, with no reason of its own, keeps the
+    // generic notice.
+    let absent = card_text("browser-clinvar-absent", "", "{}");
+    assert!(
+        absent.contains(GENERIC) && !absent.contains("no called genotype"),
+        "{absent}"
+    );
 }

@@ -8,6 +8,7 @@
 //!                  [--exons EXONS.bed] [--benign-sv BENIGN_LOSS.bed]
 //!                  [--cn-intervals ID=CN_INTERVALS.tsv ...] [--cnvpytor ID=CNVS.vcf.gz ...]
 //!                  [--cyp21a2 ID=CYP21A2_PSV.tsv ...] [--par-bed PAR.bed]
+//!                  [--clinvar-status ID=STATUS.txt ...]
 //!                  [--declared-sex ID=SEX ...] --out-dir D
 //! ```
 //!
@@ -19,11 +20,18 @@
 //! each partner's own report, `D/A_couple_carrier.tsv` and
 //! `D/B_couple_carrier.tsv`.
 //!
+//! A partner whose ClinVar screen ran but could not assess the sample (the
+//! first line of step 06's `<id>_clinvar_screen_status.txt`, given with
+//! `--clinvar-status`, starts "not assessed") makes the couple not
+//! assessed: `D/couple_A_B.md` says why, and no table is written, so
+//! nothing reads as a screen with no findings.
+//!
 //! Without `--par-bed` the PARs are GRCh38's, the rows of `assets/par_grch38.bed`.
 //!
 //! A rerun discards prior outputs for the named pairs before checking the
 //! screen inputs. Every couple is computed before any new report is written.
-//! Exits 1 when no couple could be screened, 2 on an input problem.
+//! Exits 1 when no couple could be screened or reported as not assessed, 2
+//! on an input problem.
 
 use crate::args::{self, Kind, Spec};
 use crate::cn::{self, Intervals};
@@ -39,7 +47,7 @@ const USAGE: &str =
     "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--delly ID=VCF]
                         [--eh ID=VCF] [--smn ID=TSV] [--cn-intervals ID=TSV] [--cyp21a2 ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
-                        [--declared-sex ID=SEX] --out-dir OUT_DIR
+                        [--clinvar-status ID=TXT] [--declared-sex ID=SEX] --out-dir OUT_DIR
 ";
 
 const SPEC: Spec = Spec {
@@ -49,6 +57,7 @@ const SPEC: Spec = Spec {
         ("--pedigree", Kind::One),
         ("--genes", Kind::One),
         ("--clinvar", Kind::Append),
+        ("--clinvar-status", Kind::Append),
         ("--delly", Kind::Append),
         ("--eh", Kind::Append),
         ("--smn", Kind::Append),
@@ -65,8 +74,9 @@ const SPEC: Spec = Spec {
 };
 
 /// The per-sample inputs, in the order they are checked.
-const INPUTS: [&str; 7] = [
+const INPUTS: [&str; 8] = [
     "clinvar",
+    "clinvar-status",
     "delly",
     "eh",
     "smn",
@@ -244,7 +254,49 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
     let mut done: Vec<Written> = Vec::new();
     // What stdout says, line by line, for each couple once it is written.
     let mut lines_of: Vec<Vec<String>> = Vec::new();
+    // Couples whose screen is not assessed: (report base, markdown).
+    let mut unassessed: Vec<(String, String)> = Vec::new();
     for (x, y) in &couples {
+        // A partner whose latest ClinVar screen was not assessed has no
+        // hits by design; that status decides over any hits file.
+        let mut why = Vec::new();
+        for s in [x, y] {
+            if let Some(reason) = of("clinvar-status", s)
+                .map(not_assessed)
+                .transpose()?
+                .flatten()
+            {
+                why.push(format!(
+                    "{s}'s ClinVar screen (step 06) was not assessed, because {reason}."
+                ));
+            }
+        }
+        if !why.is_empty() {
+            said.push(format!(
+                "{x} and {y}: not assessed, {}",
+                why.join(" ").trim_end_matches('.')
+            ));
+            let markdown = [
+                format!("# Couple carrier screen: {x} and {y}"),
+                String::new(),
+                format!(
+                    "{} {} The couple screen needs both partners' ClinVar results, so it did not run for \
+                     this couple and wrote no gene table.",
+                    og_summary::collect::sections::COUPLE_NOT_ASSESSED,
+                    why.join(" ")
+                ),
+                String::new(),
+            ]
+            .join("\n");
+            unassessed.push((
+                Path::new(out_dir)
+                    .join(format!("couple_{x}_{y}"))
+                    .to_string_lossy()
+                    .into_owned(),
+                markdown,
+            ));
+            continue;
+        }
         let lack: Vec<&str> = [x, y]
             .into_iter()
             .filter(|s| of("clinvar", s).is_none())
@@ -440,7 +492,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             markdown,
         });
     }
-    if done.is_empty() {
+    if done.is_empty() && unassessed.is_empty() {
         return Err(Die {
             lines: vec![
                 "no couple of the pedigree has a ClinVar screen for both partners: run step 06 for each".to_owned(),
@@ -457,6 +509,9 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         }
         write(&format!("{}.md", w.base), &w.markdown)?;
     }
+    for (base, markdown) in &unassessed {
+        write(&format!("{base}.md"), markdown)?;
+    }
     let mut each = lines_of.into_iter();
     let mut full = Vec::new();
     for line in said.drain(..) {
@@ -472,6 +527,25 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
 
 /// An input failure must leave no previous report that a reader could use
 /// as the result of this screen.
+/// The reason of a ClinVar status file whose first line says the screen
+/// was not assessed ("not assessed: <why>"), without that prefix; `None`
+/// for an assessed screen.
+fn not_assessed(path: &str) -> Result<Option<String>, Die> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Die::one(format!("--clinvar-status: cannot read {path}: {e}")))?;
+    let first = text.lines().next().unwrap_or("").trim();
+    Ok(first
+        .strip_prefix(og_summary::collect::sections::NOT_ASSESSED)
+        .map(|rest| {
+            let why = rest.trim_start_matches(':').trim();
+            if why.is_empty() {
+                "step 06 gave no reason".to_owned()
+            } else {
+                why.to_owned()
+            }
+        }))
+}
+
 fn discard_reports(out_dir: &Path, couples: &BTreeSet<(String, String)>) -> Result<bool, Die> {
     let mut removed = false;
     let mut errors = Vec::new();

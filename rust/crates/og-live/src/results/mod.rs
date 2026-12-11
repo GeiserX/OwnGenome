@@ -299,6 +299,18 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
             notes::text(name)
         })
         .collect();
+    // A step that ran but could not assess the sample (step 06 on a VCF
+    // with no called genotype) says why in its note; the card's notice
+    // gives that reason instead of the generic one.
+    let reason = sections
+        .iter()
+        .find_map(|sec| match sec.note {
+            Value::Str(n) if sec.state == State::Missing && n.starts_with("not assessed") => {
+                Some(s(n))
+            }
+            _ => None,
+        })
+        .unwrap_or(Value::Null);
     for sec in sections {
         let raw = get(raw_sections, sec.key);
         let step = raw
@@ -395,6 +407,7 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         ),
         ("links".into(), report_links(&adapter.links, files)),
         ("notes".into(), strings(state_notes)),
+        ("reason".into(), reason),
         ("flagged".into(), Value::Bool(flagged)),
         ("chapter".into(), s(chapter)),
     ]);

@@ -23,7 +23,9 @@
                       --ancestry_fine_panel
       COUPLE_CARRIER  the carrier screen of two partners (step 39): only
                       when the pedigree marks two members as partners and
-                      main.nf hands their ClinVar hits over
+                      main.nf hands their ClinVar hits over (a partner
+                      whose ClinVar screen was not assessed makes the
+                      couple not assessed: its report says why, no table)
 
     Everything is published under <outdir>/<family>/ (--family_name, default
     family/), and each partner's copy of the couple table under
@@ -54,7 +56,7 @@ workflow FAMILY {
     ch_reference      // channel: val(path) — reference FASTA
     ch_reference_fai  // channel: val(path) — reference .fai
     ch_par_bed        // channel: val(path) — assets/par_grch38.bed
-    ch_couple_outputs // channel: path — the partners' ClinVar hits, Delly VCF, ExpansionHunter VCF, SMN1
+    ch_couple_outputs // channel: path — the partners' ClinVar hits and screen status, Delly VCF, ExpansionHunter VCF, SMN1
                       //   table, step 35's interval table and CNVpytor VCF, named <id>_*; empty when the
                       //   pedigree marks no partners
     ch_carrier_genes  // channel: val(path) — assets/carrier_genes.tsv

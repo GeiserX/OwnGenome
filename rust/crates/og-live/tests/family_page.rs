@@ -287,8 +287,10 @@ fn family_a_state_is_what_the_steps_wrote() {
         *at(&s, &["couples"]),
         j(
             r#"[{"a": "father_a", "b": "mother_a", "report": "/family/family_a/couple_father_a_mother_a.md",
-               "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "shared": 1, "x_linked": 1},
-              {"a": "gf_a", "b": "gm_a", "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
+               "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "not_assessed": null,
+               "shared": 1, "x_linked": 1},
+              {"a": "gf_a", "b": "gm_a", "report": null, "table": null, "screened": false, "not_assessed": null,
+               "shared": 0, "x_linked": 0}]"#
         ),
         "the couple screen counted from step 39's table, the grandparents not screened"
     );
@@ -307,7 +309,8 @@ fn family_a_state_is_what_the_steps_wrote() {
     assert_eq!(
         *at(&b, &["couples"]),
         j(
-            r#"[{"a": "partner_x", "b": "partner_y", "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
+            r#"[{"a": "partner_x", "b": "partner_y", "report": null, "table": null, "screened": false,
+                "not_assessed": null, "shared": 0, "x_linked": 0}]"#
         ),
         "family_b (pedigree.tsv only): a couple not screened yet"
     );
@@ -329,6 +332,55 @@ fn control_a_swapped_parent_in_the_state() {
     assert!(
         !children_problems(&state(&root, "family_a")).is_empty(),
         "control: a swapped parent was NOT caught"
+    );
+}
+
+/// Step 39 reports a couple whose partner's ClinVar screen was not
+/// assessed in couple_<a>_<b>.md alone. The family state reads it as not
+/// assessed (the report's reason, no table, never screened), and the page
+/// shows no row of a table an earlier run left beside it. The control is
+/// the fixture's own report: screened, with its table and counts.
+#[test]
+fn a_couple_not_assessed_is_never_read_as_screened() {
+    let root = genome();
+    let s = state(&root, "family_a");
+    let first = &list(at(&s, &["couples"]))[0];
+    assert_eq!(
+        *at(first, &["screened"]),
+        Value::Bool(true),
+        "{}",
+        show(first)
+    );
+    assert_eq!(*at(first, &["not_assessed"]), Value::Null);
+    const REASON: &str = "Not assessed: father_a's ClinVar screen (step 06) was not assessed, \
+                          because the VCF has no called genotype on the contigs it shares with \
+                          ClinVar (no GT, or GT ./. throughout). The couple screen needs both \
+                          partners' ClinVar results, so it did not run for this couple and wrote \
+                          no gene table.";
+    fs::write(
+        root.join("family_a/couple_father_a_mother_a.md"),
+        format!("# Couple carrier screen: father_a and mother_a\n\n{REASON}\n"),
+    )
+    .unwrap();
+    let s = state(&root, "family_a");
+    let first = &list(at(&s, &["couples"]))[0];
+    assert_eq!(
+        *at(first, &["screened"]),
+        Value::Bool(false),
+        "{}",
+        show(first)
+    );
+    assert_eq!(st(at(first, &["not_assessed"])), REASON);
+    assert_eq!(*at(first, &["table"]), Value::Null);
+    assert_eq!(
+        (at(first, &["shared"]), at(first, &["x_linked"])),
+        (&Value::Int(0), &Value::Int(0))
+    );
+    let page = family_page("family_a", &root.join("family_a")).unwrap();
+    assert!(
+        list(at(&page, &["couples", "father_a mother_a"])).is_empty(),
+        "{}",
+        show(at(&page, &["couples"]))
     );
 }
 

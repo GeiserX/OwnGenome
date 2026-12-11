@@ -307,9 +307,11 @@ if [ "$CALLED" -eq 0 ]; then
   # the reports take the hits file as assessed. They go, and the status file
   # says why the screen is not assessed, never zero hits or the old answer.
   rm -f "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$DEEP_TSV" "$SCAN_TSV"
-  echo "WARNING: ${VCF} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
+  # The log names no sample, path or call: the status file and the
+  # always-report table hold them.
+  echo "WARNING: the input VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
   echo "  The ClinVar screen cannot tell which alleles this sample carries, so it reports the screen as not assessed instead of zero hits." >&2
-  echo "  The results of an earlier screen of ${SAMPLE} were removed, and ${SCREEN_STATUS} says why." >&2
+  echo "  The results of an earlier screen were removed, and the screen status file says why." >&2
   echo "  Use a VCF with this sample's genotype calls." >&2
   if [ -n "$GVCF" ]; then
     # The verified gVCF of the same sample still calls each listed site on
@@ -327,8 +329,7 @@ if [ "$CALLED" -eq 0 ]; then
     always_report "$GVCF_SITES"
     rm -f "$GVCF_SITES" "${GVCF_SITES}.tbi" "$GVCF_POS"
     printf '%s\n%s\n' "${CLINVAR_NOT_ASSESSED_REASON}" "${ALWAYS_REPORT_FROM_GVCF}" > "$SCREEN_STATUS"
-    echo "  The always-report list was read from the gVCF alone: ${DEEP_TSV}" >&2
-    awk -F'\t' 'NR > 1 {printf "  %s %s %s:%s %s>%s: %s%s\n", $5, $6, $1, $2, $3, $4, $8, ($9 != "" ? ", " $9 : "")}' "$DEEP_TSV"
+    echo "  The always-report list was read from the gVCF alone: $(awk 'NR > 1' "$DEEP_TSV" | wc -l | tr -d ' ') sites, in the always-report table." >&2
   else
     echo "${CLINVAR_NOT_ASSESSED_REASON}" > "$SCREEN_STATUS"
   fi

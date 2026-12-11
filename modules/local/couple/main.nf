@@ -16,10 +16,13 @@
     short reads). It writes couple_<a>_<b>.tsv and .md, published
     under the family's folder, <outdir>/<family>/ (--family_name, default family/), and one copy of the table per partner,
     <id>_couple_carrier.tsv, published under <outdir>/<id>/couple/ for that
-    partner's report.
+    partner's report. A partner whose ClinVar screen was not assessed (its
+    <id>_clinvar_screen_status.txt starts "not assessed") makes the couple
+    not assessed: couple_<a>_<b>.md says why and no table is written, so the
+    tables are optional and the task ends without an error.
 
     The step outputs come as one list; each file is matched to its sample by
-    its name (<id>_clinvar_hits.vcf, <id>_sv.vcf.gz, <id>_eh.vcf,
+    its name (<id>_clinvar_hits.vcf, <id>_clinvar_screen_status.txt, <id>_sv.vcf.gz, <id>_eh.vcf,
     <id>_smn_copy_number.tsv, <id>_cn_intervals.tsv, <id>_cnvs.vcf.gz,
     <id>_cyp21a2_psv.tsv).
 
@@ -46,9 +49,9 @@ process COUPLE_CARRIER {
     path(par_bed)
 
     output:
-    path "couple_*.tsv",          emit: table
+    path "couple_*.tsv",          emit: table, optional: true
     path "couple_*.md",           emit: report
-    path "*_couple_carrier.tsv",  emit: partner_tables
+    path "*_couple_carrier.tsv",  emit: partner_tables, optional: true
     path "versions.yml",          emit: versions
 
     when:
@@ -56,7 +59,7 @@ process COUPLE_CARRIER {
 
     script:
     def files = outputs instanceof List ? outputs : [outputs]
-    def kinds = [clinvar: '_clinvar_hits.vcf', delly: '_sv.vcf.gz', eh: '_eh.vcf', smn: '_smn_copy_number.tsv',
+    def kinds = [clinvar: '_clinvar_hits.vcf', 'clinvar-status': '_clinvar_screen_status.txt', delly: '_sv.vcf.gz', eh: '_eh.vcf', smn: '_smn_copy_number.tsv',
                  'cn-intervals': '_cn_intervals.tsv', cnvpytor: '_cnvs.vcf.gz', cyp21a2: '_cyp21a2_psv.tsv']
     def args = files.collect { f ->
         // A staged input's name is its stage path (in/<file>): keep the file name only

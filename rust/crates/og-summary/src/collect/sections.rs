@@ -220,6 +220,12 @@ pub const SELECTED_NO_RESULT: &str = "selected, no result";
 /// `missing`, its note is the reason, and its `not_run` line gives it.
 pub const NOT_ASSESSED: &str = "not assessed";
 
+/// How the body of a couple report (`couple_<a>_<b>.md`) starts when the
+/// couple screen could not be assessed: a partner's ClinVar screen was not
+/// assessed, so no gene table is written. The family page reads such a
+/// report as not assessed, never as screened.
+pub const COUPLE_NOT_ASSESSED: &str = "Not assessed:";
+
 /// The sections whose step the run selected and that have no file, in the
 /// order of `sections`, each with a note that says so.
 ///

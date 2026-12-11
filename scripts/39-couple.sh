@@ -6,7 +6,10 @@
 #        $GENOME_DIR/<family_name>/pedigree.tsv), or a families file
 #        (assets/families.example.tsv) holding the family <family_name>,
 #        with partner pairs, one per sample, and for each partner step 06's ClinVar hits
-#        ($GENOME_DIR/<sample>/clinvar/<sample>_clinvar_hits.vcf). Read when
+#        ($GENOME_DIR/<sample>/clinvar/<sample>_clinvar_hits.vcf), or its
+#        status file (<sample>_clinvar_screen_status.txt beside it): a partner
+#        whose screen was not assessed makes the couple not assessed, its
+#        report says why and no table is written. Read when
 #        they are there: Delly's calls (step 19, <sample>/delly/<sample>_sv.vcf.gz),
 #        ExpansionHunter's (step 09, <sample>/expansion_hunter/<sample>_eh.vcf),
 #        Parascopy's SMN1 table (step 35, <sample>/paralogs/<sample>_smn_copy_number.tsv),
@@ -116,7 +119,8 @@ for s in ${NAMED[@]+"${NAMED[@]}"}; do
     exit 2
   fi
   [ -d "${GENOME_DIR}/${s}" ] || continue
-  for kind in "clinvar:clinvar/${s}_clinvar_hits.vcf:06" "delly:delly/${s}_sv.vcf.gz:19" \
+  for kind in "clinvar:clinvar/${s}_clinvar_hits.vcf:06" "clinvar-status:clinvar/${s}_clinvar_screen_status.txt:06" \
+              "delly:delly/${s}_sv.vcf.gz:19" \
               "eh:expansion_hunter/${s}_eh.vcf:09" "smn:paralogs/${s}_smn_copy_number.tsv:35" \
               "cn-intervals:paralogs/${s}_cn_intervals.tsv:35" "cyp21a2:paralogs/${s}_cyp21a2_psv.tsv:35" \
               "cnvpytor:cnvpytor/${s}_cnvs.vcf.gz:18"; do

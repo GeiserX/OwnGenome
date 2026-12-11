@@ -207,9 +207,6 @@ process CLINVAR_SCREEN {
         fi
         og clinvar deep-intronic ${has_gvcf == 'yes' ? '' : '--no-gvcf '}--min-gq ${min_gq} --min-dp ${min_dp} ${sites} sites_vcf.txt sites_gvcf.txt \\
             > ${meta.id}_clinvar_deep_intronic.tsv
-        echo "Known deep intronic sites, always reported:"
-        awk -F'\\t' 'NR > 1 { printf "  %s %s %s:%s %s>%s: %s%s\\n", \$5, \$6, \$1, \$2, \$3, \$4, \$8, (\$9 != "" ? ", " \$9 : "") }' \\
-            ${meta.id}_clinvar_deep_intronic.tsv
     }
     awk -F'\\t' -v OFS='\\t' '!/^#/ && \$1 != "chrom" && NF >= 7 { print \$1, \$2 }' ${sites} | sort -k1,1 -k2,2n -u > sites_pos.tsv
     # The hits need genotype calls: a record counts when its GT holds an
@@ -228,7 +225,9 @@ process CLINVAR_SCREEN {
     fi
     if [ "\${CALLED}" -eq 0 ]; then
         echo "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)" > ${meta.id}_clinvar_screen_status.txt
-        echo "WARNING: ${vcf} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
+        # The log names no sample, path or call: the status file and the
+        # always-report table hold them.
+        echo "WARNING: the input VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
         echo "The ClinVar screen cannot tell which alleles this sample carries, so the report reads it as not assessed instead of zero hits." >&2
         echo "Use a VCF with this sample's genotype calls." >&2
         if [ "${has_gvcf}" = yes ]; then
@@ -242,6 +241,7 @@ process CLINVAR_SCREEN {
             bcftools index -t gvcf_sites.vcf.gz
             always_report gvcf_sites.vcf.gz
             echo "always-report list: read from the gVCF" >> ${meta.id}_clinvar_screen_status.txt
+            echo "The always-report list was read from the gVCF alone: \$(awk 'NR > 1' ${meta.id}_clinvar_deep_intronic.tsv | wc -l | tr -d ' ') sites, in the always-report table." >&2
         fi
         printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
         exit 0
@@ -330,6 +330,9 @@ process CLINVAR_SCREEN {
 
     # Step 3b: the always-report list (always_report, above).
     always_report ${meta.id}_pass.vcf.gz
+    echo "Known deep intronic sites, always reported:"
+    awk -F'\\t' 'NR > 1 { printf "  %s %s %s:%s %s>%s: %s%s\\n", \$5, \$6, \$1, \$2, \$3, \$4, \$8, (\$9 != "" ? ", " \$9 : "") }' \\
+        ${meta.id}_clinvar_deep_intronic.tsv
 
     HITS=\$(grep -c -v '^#' ${meta.id}_clinvar_hits.vcf || true)
     echo "ClinVar pathogenic hits: \${HITS}"

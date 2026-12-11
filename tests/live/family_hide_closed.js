@@ -8,6 +8,8 @@
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
+//   4. A couple whose screen step 39 could not assess (a partner's ClinVar screen was not assessed) shows the
+//      report's reason and no count; a screened couple (the control) shows its counts and no reason.
 // Controls: the same checks on a core.js with the trio rule cut out must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
@@ -183,9 +185,30 @@ async function noActChecks(core) {
   return [['no result to act on: every row shows', shows(p.text, 'DEMO-003').length === 3 && shows(p.text, 'DEMO-005').length === 3 &&
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
+async function coupleChecks(core) {
+  const NA = 'Not assessed: DEMO-001’s ClinVar screen (step 06) was not assessed, because the VCF has no called genotype.';
+  const base = { a: 'DEMO-001', b: 'DEMO-002', report: '/family/DEMO-FAMILY/couple_DEMO-001_DEMO-002.md', shared: 0, x_linked: 0 };
+  const out = [];
+  for (const [label, couple] of [['not assessed', Object.assign({}, base, { table: null, screened: false, not_assessed: NA })],
+    ['screened control', Object.assign({}, base, { table: '/family/DEMO-FAMILY/couple_DEMO-001_DEMO-002.tsv', screened: true, not_assessed: null })]]) {
+    const f = files(ROWS, false);
+    f['/runs/DEMO-FAMILY/family.json'].state.couples = [couple];
+    const win = load(core, f);
+    await settle(win);
+    const text = pageOf(win).text, counted = text.indexOf('DEMO-001 and DEMO-002: 0 shared-gene findings') >= 0;
+    if (couple.not_assessed) {
+      out.push(['couple not assessed: the reason shows, no count', text.indexOf('DEMO-001 and DEMO-002: ' + NA) >= 0 && !counted &&
+        text.indexOf('carrier screen was not assessed') >= 0, text]);
+    } else {
+      out.push(['couple ' + label + ': the counts show, no reason', counted && text.indexOf('Not assessed: DEMO-001') < 0, text]);
+    }
+  }
+  return out;
+}
 
 (async () => {
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
+  for (const c of await coupleChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
   // Controls: the trio rule cut out of core.js (rows kept whoever is gated) must fail the closed checks.

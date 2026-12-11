@@ -390,7 +390,10 @@
       add(text, add(el('p', { 'class': 'notassessed' }), el('b', {}, 'Not assessed. '),
         'Step ' + (c.steps || []).join(', ') + ' failed: the step timeline says why, and a rerun of the step fills this section.'));
     } else if (g === 'empty') {
-      add(text, el('p', { 'class': 'notassessed' }, 'Not assessed: its step ended without a result for this section.'));
+      // A step that ran but could not assess the sample gives its own reason ("not assessed: ...").
+      var why = c.reason ? c.reason.charAt(0).toUpperCase() + c.reason.slice(1) + (/\.$/.test(c.reason) ? '' : '.') :
+        'Not assessed: its step ended without a result for this section.';
+      add(text, el('p', { 'class': 'notassessed' }, why));
       add(text, missingLines(c));
     } else {
       (c.notes || []).forEach(function (n) { add(text, el('p', { 'class': 'note-stale' }, n)); });

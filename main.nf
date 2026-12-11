@@ -1165,8 +1165,11 @@ workflow {
             log.warn "--pedigree marks ${couple_ids.join(' and ')} as partners, but clinvar is not in --tools: " +
                      "the couple carrier screen reads each partner's ClinVar hits, so it does not run."
         }
+        // Each partner's ClinVar screen status goes too: a partner whose screen
+        // was not assessed has no hits, and the couple is then reported as not
+        // assessed instead of failing the task.
         def ch_couple_outputs = couple_ids && tools_list.contains('clinvar') ? Channel.empty().mix(
-            PGX.out.clinvar_dir, SV.out.delly_vcf, BAM_ANALYSIS.out.expansion_vcf, BAM_ANALYSIS.out.smn_copy_number,
+            PGX.out.clinvar_dir, PGX.out.clinvar_screen_status, SV.out.delly_vcf, BAM_ANALYSIS.out.expansion_vcf, BAM_ANALYSIS.out.smn_copy_number,
             BAM_ANALYSIS.out.cn_intervals, SV.out.cnvpytor_vcf, BAM_ANALYSIS.out.cyp21a2
         ).filter { meta, f -> couple_ids.contains(meta.id) }.map { meta, f -> f } : Channel.empty()
         FAMILY(

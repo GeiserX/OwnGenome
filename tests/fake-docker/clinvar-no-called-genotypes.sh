@@ -16,6 +16,9 @@
 # and a screen of a 0/0 VCF (a hits file with no record) as an assessed zero.
 # A Nextflow rerun publishes the new status but never removes the hits an
 # earlier run published: the status decides, in both directions.
+# The log of a screen that was not assessed names no sample, no path and no
+# call in either mirror: the status file and the always-report table hold
+# them.
 # With a verified gVCF of the same sample, both mirrors still read the
 # always-report list from the gVCF alone (an ALT call and a confident
 # reference block, read by the real og clinvar deep-intronic) and say so on
@@ -55,6 +58,20 @@ HITS="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf"
 MSG="has no called genotype on the contigs it shares with ClinVar"
 REASON="not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)"
 STATUS="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_screen_status.txt"
+# skip_lines NAME: step 06's output from its skip warning on (the step's own
+# header names the sample on every run, assessed or not).
+skip_lines() { awk '/^WARNING: /{ f = 1 } f' "${CASE_WORK}/$1.out"; }
+# no_leak WHAT TEXT WORD...: the log of a screen that was not assessed names
+# no sample, no path to its files and no call; the status file and the
+# always-report table hold them. Fails when TEXT is empty or holds a WORD.
+no_leak() {
+  local what=$1 text=$2 w
+  shift 2
+  [ -n "$text" ] || fail "${what}: no skip message"
+  for w in "$@"; do
+    if grep -qF -- "$w" <<<"$text"; then fail "${what} shows '${w}': ${text}"; fi
+  done
+}
 # json_field FILE KEY: the first string value of KEY in a JSON file.
 json_field() {
   tr -d '\n' < "$1" | sed -n 's/.*"'"$2"'": *"\([^"]*\)".*/\1/p'
@@ -99,6 +116,7 @@ CALLED_ANSWER=0 run_rc step06-none "${SCRIPTS}/06-clinvar-screen.sh" sample1
 output_has step06-none "$MSG"
 output_has step06-none "reports the screen as not assessed instead of zero hits"
 expect_rc step06-none 0
+no_leak "step 06's skip log" "$(skip_lines step06-none)" sample1
 [ ! -e "$HITS" ] || fail "step 06 left a hits file for a VCF with no called genotype"
 for f in clinvar_hits.tsv clinvar_conflicting.tsv clinvar_cdna_check.tsv clinvar_deep_intronic.tsv clinvar_cdna_scan.tsv; do
   [ ! -e "${OUT}/sample1_${f}" ] || fail "step 06 left the earlier screen's ${f}"
@@ -219,7 +237,8 @@ if $HAVE_OG; then
     run_rc step06-gvcf "${SCRIPTS}/06-clinvar-screen.sh" sample2
   expect_rc step06-gvcf 0
   output_has step06-gvcf "$MSG"
-  output_has step06-gvcf "read from the gVCF alone"
+  output_has step06-gvcf "read from the gVCF alone: 2 sites, in the always-report table"
+  no_leak "step 06's skip log with a gVCF" "$(skip_lines step06-gvcf)" sample2 GENE1 GENE2 NM_1 ': het' ': ref' 'GQ 50'
   [ ! -e "${OUT2}/sample2_clinvar_hits.vcf" ] || fail "step 06 wrote hits for a VCF with no called genotype"
   [ "$(cat "$STATUS2" 2>/dev/null)" = "$(printf '%s\n%s' "$REASON" "$GVCF_LINE")" ] \
     || fail "step 06 did not say the list was read from the gVCF: $(cat "$STATUS2" 2>/dev/null)"
@@ -256,7 +275,7 @@ BLOCK=$(awk '/^process CLINVAR_SCREEN \{/ { on = 1 }
   take && stop && /^    fi$/ { exit }' "$MOD")
 [ -n "$BLOCK" ] || fail "the ClinVar screen module has no called-genotype check"
 # shellcheck disable=SC2016  # the module's text, Groovy escapes included
-BLOCK=$(sed -e 's/\\\\/\\/g' -e 's/\\\$/$/g' -e 's/\${meta\.id}/S1/g' -e 's/\${vcf}/input.vcf.gz/g' \
+BLOCK=$(sed -e 's/\\\\/\\/g' -e 's/\\\$/$/g' -e 's/\${meta\.id}/S1/g' -e 's/\${vcf}/S1.vcf.gz/g' \
   -e 's/\${task\.process}/CLINVAR_SCREEN/g' -e 's/\${task\.container[^}]*}/1.24/g' \
   -e 's/\${sites}/sites.tsv/g' -e 's/\${reference}/ref.fa/g' -e 's/\${min_gq}/30/g' -e 's/\${min_dp}/10/g' <<<"$BLOCK")
 # The module with and without a gVCF (has_gvcf and the --no-gvcf it adds).
@@ -316,6 +335,7 @@ module_reads() {
 }
 module_check "${GT_LINE}"$'\n' $'S1\n' ''
 module_reads "GT ./. throughout"
+no_leak "the module's skip log" "$MOUT" S1
 module_check '##fileformat=VCFv4.2'$'\n' '' ''
 module_reads "a sites-only VCF"
 [ ! -e "${MDIR}/S1_clinvar_deep_intronic.tsv" ] || fail "the module wrote an always-report list with no gVCF"
@@ -324,6 +344,8 @@ module_reads "a sites-only VCF"
 GVCF_HEADER="${GT_LINE}"$'\n''##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">'$'\n''##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">'$'\n'
 MBLOCK=$BLOCK_GVCF module_check "$GVCF_HEADER" $'S1\n' ''
 [ "$MRC" -eq 0 ] || fail "with a gVCF: the module stops (exit ${MRC}): ${MOUT}"
+grep -qF "read from the gVCF alone" <<<"$MOUT" || fail "with a gVCF: the module does not say where the list came from: ${MOUT}"
+no_leak "the module's skip log with a gVCF" "$MOUT" S1 GENE1 GENE2 NM_1 ': het' ': ref' 'GQ 50'
 [ "$(cat "${MDIR}/S1_clinvar_screen_status.txt" 2>/dev/null)" = "$(printf '%s\n%s' "$REASON" "$GVCF_LINE")" ] \
   || fail "with a gVCF: the module did not say the list was read from the gVCF: $(cat "${MDIR}/S1_clinvar_screen_status.txt" 2>/dev/null)"
 if ! grep -q '^split view -f .,PASS -T sites_pos.tsv -Ou sample.g.vcf.gz$' "${MDIR}/calls.log" \
