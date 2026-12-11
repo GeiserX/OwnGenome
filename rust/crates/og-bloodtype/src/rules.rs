@@ -1237,12 +1237,13 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         }
     }
     let exon = |e: i64| exons.iter().find(|(x, _)| *x == e).map(|(_, c)| *c);
-    // An exon 3 to 7 at no more copies than the pseudogene copies can explain
-    // may lack an intact copy for the RHD the D+ call counts on (an
-    // RHD-RHCE hybrid such as RHD*03N.01 in trans to RHD*08N.01, a partial
-    // deletion), or may only be covered or mapped poorly: possible, not
-    // shown, so RhD is left open. Without pseudogene copies the cut is an
-    // exon with no RHD reads at all.
+    // An exon 3 to 7 whose depth estimate rounds to no more copies than the
+    // pseudogene markers count (under that count plus 0.5) may lack an intact
+    // copy for the RHD the D+ call counts on (an RHD-RHCE hybrid such as
+    // RHD*03N.01 in trans to RHD*08N.01, a partial deletion), or may only be
+    // covered or mapped poorly: possible, not shown, so RhD is left open.
+    // Without pseudogene copies the cut is an estimate that rounds to no
+    // copy (under 0.5). The note states the cut, not the rounded count.
     let in_trans = !pseudogene_unknown && n_psi > 0 && n_psi < call;
     let floor = if in_trans { n_psi as f64 + 0.5 } else { 0.5 };
     let hybrid: Vec<i64> = RHD_HYBRID_EXONS
@@ -1275,25 +1276,27 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     if !hybrid.is_empty() {
         let list: Vec<String> = hybrid.iter().map(i64::to_string).collect();
         let s = if hybrid.len() > 1 { "s" } else { "" };
+        let at = if hybrid.len() > 1 {
+            "those exons"
+        } else {
+            "that exon"
+        };
         let (basis, what) = if in_trans {
             (
                 format!("RHD copies by read depth {c2}"),
                 format!(
-                    "RHD exon{s} {} at no more copies than the RHD*08N.01 markers count ({n_psi}) while the gene has {c2} copies: a possible exon deficit. Read depth does not show which copy lacks {} or which allele it is: an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion on the copy that is not the pseudogene would give this pattern, and so would low coverage or poor mapping at {}",
+                    "RHD exon{s} {} under {} copies by read depth (rounded, no more than the {n_psi} RHD*08N.01 cop{} the markers count) while the gene has {c2} copies: a possible exon deficit. Read depth does not show which copy lacks {} or which allele it is: an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion on the copy that is not the pseudogene would give this pattern, and so would low coverage or poor mapping at {at}",
                     list.join(", "),
+                    fixed(floor, 1),
+                    if n_psi == 1 { "y" } else { "ies" },
                     if hybrid.len() > 1 { "them" } else { "it" },
-                    if hybrid.len() > 1 {
-                        "those exons"
-                    } else {
-                        "that exon"
-                    }
                 ),
             )
         } else {
             (
                 basis,
                 format!(
-                    "RHD exon{s} {} without RHD reads while the gene has {c2} copies: the pattern of an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion",
+                    "RHD exon{s} {} under 0.5 copies by read depth (rounded, no RHD copy) while the gene has {c2} copies: the pattern of an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion, and also of low coverage or poor mapping at {at}",
                     list.join(", ")
                 ),
             )

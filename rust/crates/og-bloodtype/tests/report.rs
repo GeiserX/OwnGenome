@@ -170,7 +170,22 @@ fn rhd_hybrid_needs_an_exon_under_half_a_copy() {
     let exons = |c: f64| (3..=7).map(|e| (e, c)).collect::<HashMap<i64, f64>>();
     let t = run(&d, &[], Some(depth(&d, 1.6, &exons(0.45))));
     assert_eq!(t["RhD"][0], "not determined");
-    assert!(t["RhD"][3].contains("exons 3, 4, 5, 6, 7 without RHD reads"));
+    assert!(
+        t["RhD"][3]
+            .contains("exons 3, 4, 5, 6, 7 under 0.5 copies by read depth (rounded, no RHD copy)"),
+        "{}",
+        t["RhD"][3]
+    );
+    assert!(
+        !t["RhD"][3].contains("without RHD reads"),
+        "{}",
+        t["RhD"][3]
+    );
+    assert!(
+        t["RhD"][3].contains("low coverage or poor mapping at those exons"),
+        "{}",
+        t["RhD"][3]
+    );
     assert_eq!(t["RhD"][1], "RHD copies by read depth 1.60");
     let markers = [rec("RHD_PSI_DUP", "0/0"), rec("RHD_PSI_609", "0/0")];
     let resolved_hybrid = run(&d, &markers, Some(depth(&d, 1.6, &exons(0.45))));
@@ -227,6 +242,54 @@ fn rhd_hybrid_in_trans_to_the_pseudogene() {
         "{}",
         t["RhD"][3]
     );
+}
+
+/// The two cuts of the exon screen, at their edges, and the note that
+/// states each: beside one RHD*08N.01 copy an exon is flagged under 1.5
+/// copies (1.49 rounds to one copy, which the note says, not "at no more
+/// copies"); 1.50 is not. Without the pseudogene the cut is 0.5, and a
+/// nonzero estimate under it is not called "without RHD reads".
+#[test]
+fn rhd_exon_screen_states_its_cut_at_the_edges() {
+    let d = dir("hybrid-edges");
+    let exon5 = |c: f64| HashMap::from([(5, c)]);
+    let psi = [rec("RHD_PSI_DUP", "0/1"), rec("RHD_PSI_609", "0/1")];
+    let t = run(&d, &psi, Some(depth(&d, 1.7, &exon5(1.49))));
+    assert_eq!(t["RhD"][0], "not determined");
+    let note = &t["RhD"][3];
+    assert!(
+        note.starts_with(
+            "RHD exon 5 under 1.5 copies by read depth (rounded, no more than the 1 RHD*08N.01 copy the markers count) while the gene has 1.70 copies: a possible exon deficit."
+        ),
+        "{note}"
+    );
+    assert!(
+        note.contains("low coverage or poor mapping at that exon"),
+        "{note}"
+    );
+    assert!(note.contains("exon 5 1.49"), "{note}");
+    assert!(!note.contains("at no more copies"), "{note}");
+    let t = run(&d, &psi, Some(depth(&d, 1.7, &exon5(1.5))));
+    assert!(!t["RhD"][3].contains("exon deficit"), "{}", t["RhD"][3]);
+    assert_eq!(t["RhD"][0], "D+");
+
+    let none = [rec("RHD_PSI_DUP", "0/0"), rec("RHD_PSI_609", "0/0")];
+    let t = run(&d, &none, Some(depth(&d, 1.7, &exon5(0.49))));
+    assert_eq!(t["RhD"][0], "not determined");
+    let note = &t["RhD"][3];
+    assert!(
+        note.starts_with(
+            "RHD exon 5 under 0.5 copies by read depth (rounded, no RHD copy) while the gene has 1.70 copies:"
+        ),
+        "{note}"
+    );
+    assert!(
+        note.contains("low coverage or poor mapping at that exon"),
+        "{note}"
+    );
+    assert!(!note.contains("without RHD reads"), "{note}");
+    let t = run(&d, &none, Some(depth(&d, 1.7, &exon5(0.5))));
+    assert_eq!(t["RhD"][0], "D+");
 }
 
 #[test]

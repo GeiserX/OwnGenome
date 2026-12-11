@@ -796,3 +796,6 @@ report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondr
 bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	The D+ note says the depth screen can miss an RHD-CE-D hybrid whose exons still have reads, instead of naming only hybrids that keep exons 3 to 7.
 bloodtype	bgzip-no-index-abo	t.tsv	The D+ note says the depth screen can miss an RHD-CE-D hybrid whose exons still have reads, instead of naming only hybrids that keep exons 3 to 7.
 bloodtype	indexed-abo	t.tsv	The D+ note says the depth screen can miss an RHD-CE-D hybrid whose exons still have reads, instead of naming only hybrids that keep exons 3 to 7.
+# RhD exon screen: the note states the cut it used (under 0.5 copies, rounded) and
+# names low coverage or poor mapping as alternatives.
+bloodtype	rhd-hybrid	t.tsv	the RhD exon-deficit note states its read-depth cut and rounding, and keeps low coverage or poor mapping as alternatives

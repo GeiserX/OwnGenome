@@ -79,6 +79,19 @@ fn blood_groups_display_the_supplied_notes() {
     }
 }
 
+/// The RhD exon screen's note, as og bloodtype writes it beside one
+/// RHD*08N.01 copy: both reports show it whole, with the cut it used
+/// (under 1.5 copies, rounded) and the low coverage or mapping alternative.
+#[test]
+fn blood_groups_show_the_rhd_exon_cut_and_its_alternatives() {
+    let data = r#"{"abo": "not determined", "rhd": "not determined", "systems": [
+        {"system": "RhD", "phenotype": "not determined", "genotype": "RHD copies by read depth 1.70",
+         "confidence": "not determined", "note": "RHD exon 5 under 1.5 copies by read depth (rounded, no more than the 1 RHD*08N.01 copy the markers count) while the gene has 1.70 copies: a possible exon deficit. Read depth does not show which copy lacks it or which allele it is: an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion on the copy that is not the pseudogene would give this pattern, and so would low coverage or poor mapping at that exon. Copies per exon: exon 5 1.49"}]}"#;
+    for report in reports("bloodtype", data) {
+        assert!(report.contains("RHD exon 5 under 1.5 copies by read depth (rounded, no more than the 1 RHD*08N.01 copy the markers count) while the gene has 1.70 copies: a possible exon deficit. Read depth does not show which copy lacks it or which allele it is: an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion on the copy that is not the pseudogene would give this pattern, and so would low coverage or poor mapping at that exon. Copies per exon: exon 5 1.49"), "missing the RhD note: {report}");
+    }
+}
+
 #[test]
 fn blood_group_reports_show_both_possible_weak_duffy_phenotypes() {
     let data = r#"{"systems": [

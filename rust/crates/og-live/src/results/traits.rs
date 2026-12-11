@@ -248,6 +248,25 @@ mod tests {
         );
     }
 
+    /// The RhD exon screen's note reaches the live card whole: the cut it
+    /// used (under 1.5 copies, rounded) and the coverage or mapping
+    /// alternative.
+    #[test]
+    fn shows_the_rhd_exon_cut_and_its_alternatives() {
+        let summary = Summary::parse(
+            r#"{"sections": {"bloodtype": {"data": {"systems": [
+                {"system": "RhD", "phenotype": "not determined", "note": "RHD exon 5 under 1.5 copies by read depth (rounded, no more than the 1 RHD*08N.01 copy the markers count) while the gene has 1.70 copies: a possible exon deficit. Read depth does not show which copy lacks it or which allele it is: an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion on the copy that is not the pseudogene would give this pattern, and so would low coverage or poor mapping at that exon. Copies per exon: exon 5 1.49"}]}}}}"#,
+        )
+        .unwrap();
+        let bloodtype = card("bloodtype", &summary).unwrap();
+        assert_eq!(
+            bloodtype.lines,
+            [
+                "RhD: RHD exon 5 under 1.5 copies by read depth (rounded, no more than the 1 RHD*08N.01 copy the markers count) while the gene has 1.70 copies: a possible exon deficit. Read depth does not show which copy lacks it or which allele it is: an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion on the copy that is not the pseudogene would give this pattern, and so would low coverage or poor mapping at that exon. Copies per exon: exon 5 1.49"
+            ]
+        );
+    }
+
     #[test]
     fn uses_the_hhv6_reading_for_reads_below_threshold() {
         let viral = card("viral", &summary()).unwrap();
