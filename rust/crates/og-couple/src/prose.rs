@@ -4,6 +4,7 @@
 use crate::findings::{DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
+use og_summary::collect::group_c::ONE_PARTNER_NOT_ASSESSED;
 use std::collections::{BTreeSet, HashMap};
 
 /// The columns of the couple table, in order.
@@ -498,6 +499,29 @@ pub fn screen_couple(
     }
     rows.sort_by(|x, y| (x.outcome, &x.gene).cmp(&(y.outcome, &y.gene)));
     rows
+}
+
+/// Qualifies each one-partner row of `gene` whose partner without a finding
+/// has a gap there (`gaps` by sample): that partner was not fully assessed,
+/// so the row cannot say only one partner carries a change. The risk ends
+/// with [`ONE_PARTNER_NOT_ASSESSED`] and the explanation names the gap.
+pub fn note_partner_gaps(rows: &mut [Row], gene: &str, gaps: &HashMap<String, String>) {
+    for r in rows
+        .iter_mut()
+        .filter(|r| r.outcome == Outcome::OnePartner && r.gene == gene)
+    {
+        let other = if r.findings_a == "." {
+            &r.partner_a
+        } else {
+            &r.partner_b
+        };
+        let Some(gap) = gaps.get(other) else { continue };
+        r.risk.push_str(ONE_PARTNER_NOT_ASSESSED);
+        r.explanation.push_str(&format!(
+            " {gene} was not fully assessed for {other}: {gap}. This is not evidence that {other} carries no \
+             {gene} change; a change there could make this a shared gene."
+        ));
+    }
 }
 
 /// The couple table as text: a header, then a line per row. A tab or a

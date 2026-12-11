@@ -24,7 +24,7 @@ mod traits;
 pub mod util;
 
 pub use sv::{prune_saved_annotsv, saved_annotsv_has_withheld_spans};
-pub use tables::normalize_mei_site_status;
+pub use tables::{ONE_PARTNER_NOT_ASSESSED, normalize_mei_site_status};
 
 use super::model::{Spec, State};
 

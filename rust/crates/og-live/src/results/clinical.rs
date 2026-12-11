@@ -286,30 +286,35 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Genes with findings in one partner",
                 default(d, "one_partner", "0"),
             );
-            let rows = [("Both have findings", shared), ("X-linked", x_linked)]
-                .into_iter()
-                .flat_map(|(label, items)| {
-                    items.iter().map(move |x| {
-                        let current = current_couple_assessment(x);
-                        vec![
-                            label.to_owned(),
-                            cell(val(x, "gene")),
-                            if current {
-                                cell(val(x, "condition"))
-                            } else {
-                                ".".to_owned()
-                            },
-                            if current {
-                                cell(val(x, "risk"))
-                            } else {
-                                COUPLE_RERUN.to_owned()
-                            },
-                            cell(val(x, "own")),
-                            cell(val(x, "partner_findings")),
-                        ]
-                    })
+            let unassessed = array(d, "one_partner_not_assessed")?;
+            let rows = [
+                ("Both have findings", shared),
+                ("X-linked", x_linked),
+                ("One partner, the other not fully assessed", unassessed),
+            ]
+            .into_iter()
+            .flat_map(|(label, items)| {
+                items.iter().map(move |x| {
+                    let current = current_couple_assessment(x);
+                    vec![
+                        label.to_owned(),
+                        cell(val(x, "gene")),
+                        if current {
+                            cell(val(x, "condition"))
+                        } else {
+                            ".".to_owned()
+                        },
+                        if current {
+                            cell(val(x, "risk"))
+                        } else {
+                            COUPLE_RERUN.to_owned()
+                        },
+                        cell(val(x, "own")),
+                        cell(val(x, "partner_findings")),
+                    ]
                 })
-                .collect();
+            })
+            .collect();
             out.table(
                 &[
                     "Result",
@@ -866,16 +871,18 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
         });
     }
     let cp = data(summary, "couple");
-    for key in ["shared", "x_linked"] {
+    for key in ["shared", "x_linked", "one_partner_not_assessed"] {
         for x in rows(val(cp, key)) {
             add_row(found, "couple", Level::Review, || {
                 object_row(x)?;
                 let gene = val(x, "gene");
                 let g = text(gene);
-                let label = if key == "shared" {
-                    format!("Both partners have findings in {g}")
-                } else {
-                    format!("X-linked finding in {g}")
+                let label = match key {
+                    "shared" => format!("Both partners have findings in {g}"),
+                    "x_linked" => format!("X-linked finding in {g}"),
+                    _ => format!(
+                        "One partner has a finding in {g}, the other was not fully assessed"
+                    ),
                 };
                 let current = current_couple_assessment(x);
                 let risk = if current {

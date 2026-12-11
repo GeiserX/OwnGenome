@@ -793,3 +793,15 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+couple-screen	no-exons	out/A_couple_carrier.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	no-exons	out/B_couple_carrier.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	no-exons	out/couple_A_B.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	no-exons	out/couple_A_B.md	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals	out/A_couple_carrier.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals	out/B_couple_carrier.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals	out/couple_A_B.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals	out/couple_A_B.md	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals-one-side	out/A_couple_carrier.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals-one-side	out/B_couple_carrier.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals-one-side	out/couple_A_B.tsv	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)
+couple-screen	cn-intervals-one-side	out/couple_A_B.md	a one-partner CYP21A2 row says the other partner was not fully assessed for CYP21A2 when that partner has no CYP21A2 table (step 35)

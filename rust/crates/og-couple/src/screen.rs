@@ -261,6 +261,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut found: HashMap<String, Vec<Finding>> = HashMap::new();
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
+        let mut cyp21a2_gaps: HashMap<String, String> = HashMap::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         for s in [x, y] {
@@ -365,12 +366,18 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 f.extend(c.findings);
                 if let Some(gap) = c.gap {
                     gaps.push(format!("CYP21A2 deletion and conversions of {s}: {gap}."));
+                    cyp21a2_gaps.insert(s.clone(), gap);
                 }
             } else {
                 gaps.push(format!(
                     "CYP21A2 deletion and conversions of {s}: step 35's CYP21A2 table was not passed to the \
                      couple screen (--cyp21a2)."
                 ));
+                cyp21a2_gaps.insert(
+                    s.clone(),
+                    "step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2)"
+                        .to_owned(),
+                );
             }
             if let Some(p) = of("eh", s) {
                 let r = findings::repeats(p, s, &list)?;
@@ -391,7 +398,10 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             found.insert(s.clone(), f);
             assessed.insert(s.clone(), info);
         }
-        let rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        // A partner with a CYP21A2 gap may carry a change this screen did not
+        // see, so a one-partner CYP21A2 row says so in every partner's copy.
+        prose::note_partner_gaps(&mut rows, "CYP21A2", &cyp21a2_gaps);
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))

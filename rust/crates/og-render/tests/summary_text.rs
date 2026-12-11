@@ -1802,3 +1802,38 @@ fn an_older_catalog_cyp21a2_negative_is_qualified_in_both_reports() {
         }
     });
 }
+
+/// Step 39's row (og-couple's couple_report test writes this text) for a
+/// CYP21A2 finding in A and five unread sites in B. Both of B's reports
+/// list it with the sites; a plain one-partner row stays a count.
+#[test]
+fn both_reports_list_a_one_partner_cyp21a2_row_whose_partner_was_not_fully_assessed() {
+    let d = Sample::new("report-couple-cyp-gap", "B");
+    let gap = "CYP21A2 was not fully assessed for B: CYP21A2 PSV sites not read (too few reads), so not \
+               assessed there: I172N, V237E, V281L, Q318X, R356W. This is not evidence that B carries no \
+               CYP21A2 change; a change there could make this a shared gene.";
+    d.put(
+        COUPLE,
+        format!(
+            "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\tgenotype_model\n\
+             CYP21A2\t.\tACMG\tCondition-specific review\tone_partner\tcondition-specific review; the other partner not fully assessed\tA\ta-deletion\t\
+             B\t.\tReview the CYP21A2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. {gap}\t.\n\
+             GJB2\tAR\tACMG\tGJB2 disease\tone_partner\tone partner with a finding\tA\ta-only\tB\t.\tA has a finding for GJB2 disease.\t.\n"
+        ),
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "genes where only one partner carries a change: 2",
+                    "One partner, the other not fully assessed: CYP21A2 (Condition-specific review): \
+                     condition-specific review; the other partner not fully assessed. This sample: .. A: \
+                     a-deletion",
+                    gap,
+                ],
+            );
+            assert!(!report.contains("GJB2 (GJB2 disease)"), "{report}");
+        }
+    });
+}

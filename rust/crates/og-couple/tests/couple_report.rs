@@ -529,6 +529,74 @@ fn unread_cyp21a2_sites_are_a_gap() {
     assert!(!report.contains("conversions of B: CYP21A2 PSV sites not read"));
 }
 
+/// A CYP21A2 finding in one partner and unread sites in the other is not a
+/// plain one-partner result: both partners' tables say the other was not
+/// fully assessed there and name the unread sites.
+#[test]
+fn a_one_partner_cyp21a2_row_names_the_other_partners_unread_sites() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-partner-unread");
+    let mut del = "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nmodule_total\t3\n\
+                   expected_total\t4\nfinding\tdeletion\nconversion_sites\t.\n"
+        .to_owned();
+    let mut unread = "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t4\n\
+                      expected_total\t4\nfinding\tnone\nconversion_sites\t.\n"
+        .to_owned();
+    for site in ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"] {
+        del += &format!(
+            "psv_PSV_{site}\t15 gene, 30 pseudogene, 0 other reads; copies 1 (1.00); ratio 0.50\n"
+        );
+        unread += &if site == "In2G" {
+            format!(
+                "psv_PSV_{site}\t30 gene, 30 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00\n"
+            )
+        } else {
+            format!("psv_PSV_{site}\t1 gene, 0 pseudogene, 0 other reads; copies . (.); ratio .\n")
+        };
+    }
+    let (ca, cb) = (t.put("A_cyp.tsv", &del), t.put("B_cyp.tsv", &unread));
+    let (a, b) = (format!("A={ca}"), format!("B={cb}"));
+    let (rc, log, rows, _) = empty_screen(
+        &f,
+        &t,
+        "partner-unread",
+        &["--cyp21a2", &a, "--cyp21a2", &b],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner", "{rows:?}");
+    assert_eq!(
+        cell(&rows, "CYP21A2", "offspring_risk"),
+        "condition-specific review; the other partner not fully assessed"
+    );
+    let why = cell(&rows, "CYP21A2", "explanation");
+    assert!(
+        why.contains(
+            "CYP21A2 was not fully assessed for B: CYP21A2 PSV sites not read (too few reads), so not \
+             assessed there: I172N, V237E, V281L, Q318X, R356W. This is not evidence that B carries no \
+             CYP21A2 change"
+        ),
+        "{why}"
+    );
+    let out = t.path("partner-unread");
+    let table = read(&format!("{out}/couple_A_B.tsv"));
+    for s in ["A", "B"] {
+        assert_eq!(read(&format!("{out}/{s}_couple_carrier.tsv")), table, "{s}");
+    }
+    // Both partners read: the row stays a plain one-partner result.
+    let all = unread.replace(
+        "1 gene, 0 pseudogene, 0 other reads; copies . (.); ratio .",
+        "30 gene, 30 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00",
+    );
+    let cr = t.put("B_read.tsv", &all);
+    let r = format!("B={cr}");
+    let (_, _, rows, _) = empty_screen(&f, &t, "partner-read", &["--cyp21a2", &a, "--cyp21a2", &r]);
+    assert_eq!(
+        cell(&rows, "CYP21A2", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(!cell(&rows, "CYP21A2", "explanation").contains("not fully assessed"));
+}
+
 #[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();
