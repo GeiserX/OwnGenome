@@ -1,7 +1,9 @@
 use super::clinvar::text_or_null;
 use super::*;
 use crate::widgets;
-use og_render::sections::{acmg_sf, carrier, clinvar::D, comphet, cpsr, parascopy, smn1, two_hits};
+use og_render::sections::{
+    acmg_sf, carrier, cdna, clinvar::D, comphet, cpsr, parascopy, smn1, two_hits,
+};
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
     if !truthy(sf) || truthy(val(sf, "unavailable")) {
@@ -509,7 +511,7 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     for x in cpsr_rows {
         add_row(found, "cpsr", Level::Review, || {
             object_row(x)?;
-            Ok(Some(cpsr_finding(x, cpsr_rows)))
+            Ok(Some(cpsr_finding(x, cpsr_rows)?))
         });
     }
     for gene in two_hit {
@@ -538,7 +540,7 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
 }
 
-fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
+fn cpsr_finding(row: &Value, rows: &[Value]) -> Read<Finding> {
     use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
     const COMPARE_CLASSES: &str = "Compare the classifications before drawing a conclusion.";
@@ -673,8 +675,18 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     if held.is_some() && disagreement {
         finding = finding.evidence("CPSR classification conflict", &s(COMPARE_CLASSES));
     }
+    // A row the cDNA read check flagged keeps its reads, and at a known
+    // lab-construct site the reason a real carrier stays the likelier cause,
+    // as the CPSR block in both reports says.
+    if flagged_reads {
+        let d = D::new(row, "sections.cpsr.data.plp[]");
+        finding = finding.evidence("cDNA read check", &s(&cdna::cdna_text(&d)?));
+        if d.at("cdna")?.flag("construct")? {
+            finding = finding.evidence("Known lab-construct site", &s(cdna::CONSTRUCT_CAVEAT));
+        }
+    }
     finding.close_with_act = true;
-    finding
+    Ok(finding)
 }
 
 fn definitive_carrier_assessment(meaning: &str) -> bool {
@@ -1107,6 +1119,54 @@ mod tests {
         assert_eq!(
             list(&items[2])[3],
             s("expanded allele transmission, conditional")
+        );
+    }
+
+    #[test]
+    fn a_flagged_cpsr_row_carries_its_reads_and_the_construct_site_caveat() {
+        let row = |gene: &str, pos: u32, construct: &str| {
+            format!(
+                r#"{{"gene":"{gene}","variant":"21:{pos} A>C","final":"Pathogenic","authority":"ClinVar",
+                  "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD",
+                  "cdna":{{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads",
+                    "alt_reads":9,"alt_clipped":9,"ref_reads":6,"ref_clipped":0,"construct":{construct}}}}}"#
+            )
+        };
+        let summary = parse(&format!(
+            r#""cpsr":{{"state":"ok","data":{{"plp":[{},{}]}}}}"#,
+            row("GENEX", 1151, r#""GENEX X1Y""#),
+            row("GENEY", 2151, "null")
+        ));
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 2);
+        let reads = "possible cDNA/transgene contamination: check the reads \
+                     (9 of 9 alt reads and 0 of 6 ref reads clipped at an exon edge)";
+        let at_site = evidence_of(&found[0]);
+        assert!(found[0].level == Level::Review);
+        assert!(
+            at_site.contains(&format!(
+                "cDNA read check: known lab-construct site (GENEX X1Y): {reads}"
+            )),
+            "{at_site:?}"
+        );
+        assert!(
+            at_site.contains(&format!(
+                "Known lab-construct site: {}",
+                cdna::CONSTRUCT_CAVEAT
+            )),
+            "{at_site:?}"
+        );
+        // control: a flagged row at no construct site keeps its reads and no caveat
+        let no_site = evidence_of(&found[1]);
+        assert!(found[1].level == Level::Review);
+        assert!(
+            no_site.contains(&format!("cDNA read check: {reads}")),
+            "{no_site:?}"
+        );
+        assert!(
+            !no_site.iter().any(|l| l.contains(cdna::CONSTRUCT_CAVEAT)),
+            "{no_site:?}"
         );
     }
 
