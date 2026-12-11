@@ -465,6 +465,36 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
     })
 }
 
+const PABPN1_SINGLE_GCN11_NOTE: &str = "One allele has 11 GCN repeats and the other is in the normal range. One (GCN)11 allele is a polymorphism carried by about 2% of people and does not cause oculopharyngeal muscular dystrophy on its own. It causes the autosomal recessive form only when both copies have it, and it can make the disease more severe beside a (GCN)12–18 allele. It can matter for a child if the other parent carries a PABPN1 allele of 11 or more repeats.";
+
+/// A sized (GCN)11 allele beside a sized allele whose whole interval is at
+/// most 10 repeats. One (GCN)11 allele causes no disease on its own
+/// (Brais et al. 1998, doi:10.1038/ng0298-164; GeneReviews NBK1126).
+fn pabpn1_single_gcn11(
+    alleles: &[&str],
+    intervals: &[String],
+    sizing: &[Sizing],
+    passed: bool,
+    allele_status: &[&str],
+) -> bool {
+    if !passed || alleles.len() != 2 || intervals.len() != 2 || sizing.len() != 2 {
+        return false;
+    }
+    let normal = |i: usize| {
+        sizing[i] == Sizing::Sized
+            && str_int(alleles[i]).is_some_and(|n| n <= 10)
+            && intervals[i]
+                .split_once('-')
+                .and_then(|(_, hi)| str_int(hi))
+                .is_some_and(|hi| hi <= 10)
+    };
+    match (alleles[0], alleles[1]) {
+        ("11", _) => allele_status.first() == Some(&"review") && normal(1),
+        (_, "11") => allele_status.get(1) == Some(&"review") && normal(0),
+        _ => false,
+    }
+}
+
 fn apply_clinical_policy(
     locus: &str,
     alleles: &[&str],
@@ -563,6 +593,16 @@ fn apply_clinical_policy(
         }
     }
     let citation = higher_citation.or_else(|| most_severe.map(|band| band.citation))?;
+    if locus == "PABPN1"
+        && higher_notes.is_empty()
+        && pabpn1_single_gcn11(alleles, intervals, sizing, passed, &allele_status)
+    {
+        item.put("clinical_status", s("normal"));
+        item.put("clinical_allele_status", s(&allele_status.join("/")));
+        item.put("clinical_note", s(PABPN1_SINGLE_GCN11_NOTE));
+        item.put("clinical_citation", s(citation));
+        return Some("normal");
+    }
     if locus == "PABPN1"
         && alleles == ["11", "11"]
         && most_severe.is_some_and(|band| band.status == "review")
@@ -1046,6 +1086,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     .entry(lid.clone())
                     .or_insert_with(|| why.to_owned());
             } else if (clinical_status.is_some() || abnormal)
+                // A clinical rule that reads the genotype as normal (one
+                // PABPN1 (GCN)11 allele) outranks Stranger's per-allele band.
+                && clinical_status != Some("normal")
                 && !matches!(rep.as_str(), "ATXN8OS" | "ATXN8OS_CTA")
             {
                 flagged.push(loci.len());
