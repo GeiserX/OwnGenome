@@ -34,9 +34,19 @@
 //!   ([`crate::genotype`]): a `--unknown` comparison comes with its joint
 //!   table ([`Evidence::joint`]).
 //! - [`Plan::token`] ties the evidence to what `plan` read: [`bind`] plans
-//!   again and refuses when the token differs, so a file, a sites file or
-//!   an anchor that changed in between is never paired with a sketch or a
-//!   table made from other bytes.
+//!   again and refuses when the token differs, so a file, a sites file, an
+//!   index, the reference or an anchor that changed in between is never
+//!   paired with a sketch or a table made from other bytes.
+//! - The evidence carries the token it was made under: the caller passes
+//!   [`Plan::sketch_prefix`] to `somalier extract --sample-prefix`, so the
+//!   name the sketch stores starts with it, and `relate` writes that name
+//!   and the anchor sketch's into each pairs table. [`bind`] reads them:
+//!   a sketch made under another plan, or a table that does not name this
+//!   input's sketch and the planned anchor's, is refused.
+//! - A sample holds a label only through its current inputs, one per role:
+//!   a newer file of a role replaces the older one once bound, and the
+//!   anchor only when the newer file was compared with it and is the same
+//!   person (it then becomes the anchor).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -74,6 +84,13 @@ impl Assay {
             _ => None,
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Assay::Wgs => "wgs",
+            Assay::Exome => "exome",
+        }
+    }
 }
 
 /// The header line chip-to-vcf writes (`scripts/chip-to-vcf.sh`).
@@ -104,6 +121,9 @@ pub struct Request<'a> {
     /// The run that binds it, kept in the record.
     pub run: &'a str,
     pub assay: Assay,
+    /// The reference FASTA `somalier extract` reads, if any: part of the
+    /// token whenever a sketch is made.
+    pub reference: Option<&'a Path>,
     pub policy: Policy,
 }
 
@@ -161,6 +181,13 @@ impl Plan {
     /// A sketch of the input is wanted: for the anchor, or to compare.
     pub fn wants_sketch(&self) -> bool {
         !self.already && (self.first || self.compare.iter().any(Compare::runs))
+    }
+
+    /// What the name the input's sketch stores starts with:
+    /// `og-<first 32 hex of the token>-`, for `somalier extract
+    /// --sample-prefix`.
+    pub fn sketch_prefix(&self) -> String {
+        format!("og-{}-", &self.token[..32])
     }
 }
 
@@ -307,19 +334,40 @@ fn sketch_name(role: Role, stamp: &Stamp) -> String {
 }
 
 /// Why the decision kept for `i` does not stand under `policy`, if so.
-fn stale(i: &Input, policy: &Policy) -> Option<&'static str> {
+/// `kind`: what the run now says the input is (its role, header and the
+/// run's assay). `against`: for an input that is not the anchor, the
+/// sample's current anchor and the method to compare with it, as
+/// [`Input::against`] keeps them.
+fn stale(
+    i: &Input,
+    policy: &Policy,
+    kind: Kind,
+    is_anchor: bool,
+    against: Option<&str>,
+) -> Option<&'static str> {
+    if i.kind != kind.as_str() {
+        return Some(
+            "the run gives it as another kind of input (its assay or header changed), so the comparison made for the old kind does not hold",
+        );
+    }
     match i.verdict.as_str() {
         "anchor-unchecked" | "not-checked" if policy.panel.is_some() => {
-            Some("it was bound without a genotype comparison, and this run can compare")
+            return Some("it was bound without a genotype comparison, and this run can compare");
         }
         "unverified-override" if !policy.allow_unverified => {
-            Some("it was accepted under the identity override, and this run has none")
+            return Some("it was accepted under the identity override, and this run has none");
         }
-        "anchor" if policy.panel.is_some() && i.panel != policy.panel => {
-            Some("its sketch was made with another somalier sites file")
+        "anchor" | "same" if is_anchor && policy.panel.is_some() && i.panel != policy.panel => {
+            return Some("its sketch was made with another somalier sites file");
         }
-        _ => None,
+        _ => {}
     }
+    if !is_anchor && policy.panel.is_some() && i.against.as_deref() != against {
+        return Some(
+            "the sample's anchor, or the method to compare with it, is not the one it was compared with",
+        );
+    }
+    None
 }
 
 /// The anchor of `b` as a comparison for an input of kind `kind`.
@@ -352,13 +400,37 @@ fn file_digest(p: &Path) -> String {
     fs::read(p).map_or_else(|_| "-".to_owned(), |b| record::sha256_hex(&b))
 }
 
+/// The sha256 of each index htslib may open beside `input`: `INPUT.bai`,
+/// `.crai`, `.csi` and `.tbi`, and a BAM's `.bai` or a CRAM's `.crai` in
+/// place of its extension. One line per index found.
+fn index_digests(input: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for ext in [".bai", ".crai", ".csi", ".tbi"] {
+        let mut p = input.as_os_str().to_owned();
+        p.push(ext);
+        found.push((format!("+{ext}"), PathBuf::from(p)));
+    }
+    for (ext, idx) in [("bam", "bai"), ("cram", "crai")] {
+        if input.extension().is_some_and(|e| e == ext) {
+            found.push((format!("~.{idx}"), input.with_extension(idx)));
+        }
+    }
+    found
+        .into_iter()
+        .filter(|(_, p)| p.is_file())
+        .map(|(k, p)| format!("index\t{k}\t{}\n", file_digest(&p)))
+        .collect()
+}
+
 /// [`Plan::token`]: a sha256 over every fact the plan's comparisons rest
-/// on.
-fn token(req: &Request, p: &Plan) -> String {
+/// on. When a sketch is to be made, that includes each index beside the
+/// input and the reference `somalier extract` reads.
+fn token(req: &Request, p: &Plan) -> Result<String, IdentityError> {
     let mut t = format!(
-        "og-identity-plan-v1\nsample\t{}\nrole\t{}\nstamp\t{}\t{}\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
+        "og-identity-plan-v2\nsample\t{}\nrole\t{}\nassay\t{}\nstamp\t{}\t{}\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
         req.sample,
         req.role.as_str(),
+        req.assay.as_str(),
         p.stamp.size,
         p.stamp.header_sha256,
         p.stamp.content_sha256,
@@ -371,6 +443,16 @@ fn token(req: &Request, p: &Plan) -> String {
         p.again,
         p.first,
     );
+    if p.wants_sketch() {
+        for line in index_digests(req.input) {
+            t.push_str(&line);
+        }
+        let reference = match req.reference {
+            Some(r) => record::file_sha256(r)?,
+            None => "-".to_owned(),
+        };
+        t.push_str(&format!("reference\t{reference}\n"));
+    }
     for c in &p.compare {
         t.push_str(&format!(
             "compare\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
@@ -386,7 +468,7 @@ fn token(req: &Request, p: &Plan) -> String {
                 .map_or_else(|| "-".to_owned(), file_digest),
         ));
     }
-    record::sha256_hex(t.as_bytes())
+    Ok(record::sha256_hex(t.as_bytes()))
 }
 
 /// Reads the label, applies the label rules and says what the genotype rule
@@ -417,8 +499,25 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     let stamp = Stamp::of(req.input, req.header.as_bytes())?;
     let mut already = false;
     let mut again = None;
+    // The anchor and method an input that is not the anchor is compared
+    // with now.
+    let against = binding.anchor_input().map(|a| {
+        let anchor_kind = Kind::parse(&a.kind).unwrap_or(Kind::Dense);
+        format!(
+            "{}:{}",
+            a.content_sha256,
+            Method::of(kind, anchor_kind).as_str()
+        )
+    });
     if let Some(i) = binding.bound(req.role.as_str(), &stamp) {
-        match stale(&binding.inputs[i], &req.policy) {
+        let is_anchor = binding.anchor == Some(i);
+        match stale(
+            &binding.inputs[i],
+            &req.policy,
+            kind,
+            is_anchor,
+            against.as_deref(),
+        ) {
             None => already = true,
             Some(why) => {
                 binding.forget(i);
@@ -440,7 +539,9 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
                     open.push(h);
                 }
             }
-            if open.is_empty() {
+            if open.is_empty() && label.as_deref() == Some(req.sample) {
+                Verdict::Declared
+            } else if open.is_empty() {
                 Verdict::KnownAlias
             } else {
                 Verdict::Shared(open)
@@ -509,8 +610,56 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
         compare,
         token: String::new(),
     };
-    plan.token = token(req, &plan);
+    plan.token = token(req, &plan)?;
     Ok((plan, binding))
+}
+
+/// Refuses evidence not made under `p`: a sketch whose stored name does
+/// not carry the plan's token, and a pairs or joint table that does not
+/// name the input's sketch and the planned anchor's. Only a comparison
+/// that runs reads a table.
+fn check_evidence(
+    req: &Request,
+    p: &Plan,
+    ev: &Evidence,
+    input: &str,
+) -> Result<(), IdentityError> {
+    let prefix = p.sketch_prefix();
+    let stale = |what: String| IdentityError::Stale {
+        sample: req.sample.to_owned(),
+        input: input.to_owned(),
+        what,
+    };
+    let input_id = match &ev.sketch {
+        Some(s) => {
+            let id = record::sketch_id(s)?;
+            if !id.starts_with(&prefix) {
+                return Err(stale("sketch".into()));
+            }
+            Some(id)
+        }
+        None => None,
+    };
+    let is_input = |n: &str| match &input_id {
+        Some(id) => n == id,
+        None => n.starts_with(&prefix),
+    };
+    for c in p.compare.iter().filter(|c| c.runs()) {
+        let Some(anchor_sketch) = &c.sketch else {
+            continue;
+        };
+        let anchor_id = record::sketch_id(anchor_sketch)?;
+        for (what, table) in [("pairs", &ev.pairs), ("joint", &ev.joint)] {
+            let Some(text) = table.get(&c.with) else {
+                continue;
+            };
+            let (a, b) = genotype::pair_names(text)?;
+            if !((is_input(&a) && b == anchor_id) || (is_input(&b) && a == anchor_id)) {
+                return Err(stale(format!("{what} table for sample '{}'", c.with)));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Plans again, applies the genotype rule to `ev` and writes the record.
@@ -535,6 +684,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             notices,
         });
     }
+    check_evidence(req, &p, ev, &input)?;
     if let Some(why) = p.again {
         notices.push(format!(
             "NOTICE: sample '{}': {input} is bound again: {why}",
@@ -670,8 +820,16 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             *why == NotRun::AnchorUnsketched,
         ));
     }
+    let role = req.role.as_str();
+    // The newer file of a role replaces the anchor only when it was
+    // compared with it and is the same person; it then becomes the anchor.
+    let replaces_anchor = same_as_anchor
+        && !overridden
+        && not_run.is_empty()
+        && ev.sketch.is_some()
+        && binding.anchor_input().is_some_and(|a| a.role == role);
     let mut sketch = None;
-    if p.first
+    if (p.first || replaces_anchor)
         && let Some(src) = &ev.sketch
     {
         let name = sketch_name(req.role, &p.stamp);
@@ -696,7 +854,9 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     } else if same_as_anchor {
         "same"
     } else {
-        "known"
+        // Every later input is compared with the anchor, so this is not
+        // reached; were it, nothing showed the input is the person's.
+        "not-checked"
     };
     if let Some(l) = &p.label {
         match &p.verdict {
@@ -716,8 +876,33 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             _ => {}
         }
     }
+    // One current file per role: the older ones of this role go, the anchor
+    // only when this file replaces it. Their labels and settlements go
+    // with them.
+    let mut gone_sketch = None;
+    let mut i = 0;
+    while i < binding.inputs.len() {
+        if binding.inputs[i].role == role && (binding.anchor != Some(i) || replaces_anchor) {
+            if let Some(s) = binding.forget(i) {
+                gone_sketch = Some(s);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let against = if replaces_anchor {
+        None
+    } else {
+        p.compare.iter().find(|c| c.own).map(|c| {
+            format!(
+                "{}:{}",
+                c.anchor_content.as_deref().unwrap_or_default(),
+                c.method.as_str()
+            )
+        })
+    };
     binding.inputs.push(Input {
-        role: req.role.as_str().to_owned(),
+        role: role.to_owned(),
         kind: p.kind.as_str().to_owned(),
         path: input,
         size: p.stamp.size,
@@ -725,14 +910,21 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         content_sha256: p.stamp.content_sha256.clone(),
         label: p.label.clone(),
         verdict: verdict_word.to_owned(),
-        sketch,
+        sketch: sketch.clone(),
         panel: req.policy.panel.clone(),
+        against,
         run: req.run.to_owned(),
     });
-    if p.first {
+    if p.first || replaces_anchor {
         binding.anchor = Some(binding.inputs.len() - 1);
     }
     binding.save(req.genome_dir)?;
+    // The replaced anchor's sketch is no longer anyone's.
+    if let Some(old) = gone_sketch
+        && sketch.as_deref() != Some(old.as_str())
+    {
+        let _ = fs::remove_file(record::dir(req.genome_dir, req.sample).join(old));
+    }
     Ok(Outcome {
         label: p.label,
         verdict: p.verdict,

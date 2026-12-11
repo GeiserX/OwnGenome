@@ -6,11 +6,17 @@
 //!   `compare<TAB>SAMPLE<TAB>SKETCH<TAB>METHOD` line per anchor to compare
 //!   with (`-` for an anchor that has no sketch; METHOD `plain`, `unknown`
 //!   for `somalier relate --unknown`, or `none`: run nothing, as for an
-//!   anchor sketched on another sites panel), then `token<TAB>T`. Its stdout
-//!   is for `scripts/lib/identity.sh`, which never prints it.
+//!   anchor sketched on another sites panel), then `token<TAB>T` and
+//!   `prefix<TAB>og-<first 32 hex of T>-`: the `--sample-prefix` for
+//!   `somalier extract`, so the sketch's stored name carries the token.
+//!   Its stdout is for `scripts/lib/identity.sh`, which never prints it.
+//! - `--reference FASTA` names the reference `somalier extract` reads: the
+//!   token covers it, and each index beside the input, when a sketch is
+//!   made.
 //! - `bind` takes the plan's token (`--token T`) and refuses when a plan
 //!   made now differs: the input, the sites file or an anchor changed
-//!   since. It decides with the sketch and the pairs tables (`--pairs`, and
+//!   since, and refuses a sketch or a table not made under that token. It
+//!   decides with the sketch and the pairs tables (`--pairs`, and
 //!   `--joint` for each `unknown` pair: the same pair related without
 //!   `--unknown`) and writes the record. It prints `label`, `verdict`,
 //!   `kind`, `status` and `note` (the status in words) lines, and its
@@ -44,9 +50,9 @@ use crate::label::{Role, Verdict};
 use crate::record;
 
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified]
+                        [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--allow-unverified]
        og identity bind --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified] --token T [--sketch FILE]
+                        [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--allow-unverified] --token T [--sketch FILE]
                         [--pairs SAMPLE=PAIRS.tsv]... [--joint SAMPLE=PAIRS.tsv]...
        og identity cohort plan --genome-dir DIR --roster FILE --sites FILE|--no-sites
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
@@ -64,6 +70,7 @@ struct Args {
     roster: Option<PathBuf>,
     run: Option<String>,
     assay: Assay,
+    reference: Option<PathBuf>,
     sketch: Option<PathBuf>,
     pairs: Vec<(String, PathBuf)>,
     joint: Vec<(String, PathBuf)>,
@@ -103,6 +110,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--assay" => {
                 a.assay = Assay::parse(&v).ok_or_else(|| format!("unknown assay '{v}'"))?
             }
+            "--reference" if verb == "plan" || verb == "bind" => a.reference = Some(v.into()),
             "--sketch" if verb == "bind" => a.sketch = Some(v.into()),
             "--pairs" | "--joint" if verb == "bind" || verb == "cohort decide" => {
                 let (s, f) = v
@@ -228,6 +236,7 @@ fn run(
         roster: roster.as_deref(),
         run: &run_id,
         assay: a.assay,
+        reference: a.reference.as_deref(),
         policy: Policy {
             panel,
             allow_unverified: a.allow_unverified,
@@ -258,6 +267,7 @@ fn run(
                 let _ = writeln!(out, "compare\t{}\t{sketch}\t{method}", c.with);
             }
             let _ = writeln!(out, "token\t{}", p.token);
+            let _ = writeln!(out, "prefix\t{}", p.sketch_prefix());
         }
         "bind" => {
             let ev = Evidence {

@@ -14,9 +14,14 @@
 #     (relate --unknown, for a whole-genome VCF that leaves out hom-ref
 #     sites) or none (an exome or chip VCF: nothing to run); an unknown pair
 #     is related a second time without --unknown, for the sites both inputs
-#     genotyped, as two people need a mismatch there. og identity bind gets
-#     the token plan printed, refuses if anything plan read has changed since,
-#     then decides and writes the private record under
+#     genotyped, as two people need a mismatch there. The sketch is made
+#     under plan's token: --sample-prefix og-<first 32 hex of it>- puts the
+#     token into the name the sketch stores, and relate writes that name
+#     into each pairs table. og identity bind gets the token plan printed,
+#     refuses if anything plan read has changed since (the input, an index
+#     beside it, the reference, the sites file or an anchor), refuses a
+#     sketch or a table not made under it, then decides and writes the
+#     private record under
 #     GENOME_DIR/.owngenome-identity. plan and bind get the run's policy:
 #     --sites IDENTITY_SITES (og keeps its panel digest with each sketch)
 #     and the override, so a decision kept from a run with another policy
@@ -31,8 +36,10 @@
 #     is the reference FASTA, IDENTITY_RUN the run's name, IDENTITY_ASSAY
 #     wgs (the default) or exome, and OG_IDENTITY_UNVERIFIED=accept the
 #     operator's override.
-#   identity_row SAMPLE GENOME_DIR WORK ROSTER PRIOR STATUS ROLE=FILE[=INDEX]...
-#     Binds a samplesheet row's inputs in the order given (the first one sets
+#   identity_row SAMPLE GENOME_DIR WORK ROSTER PRIOR STATUS ROLE FILE INDEX...
+#     Binds a samplesheet row's inputs, each as three words (INDEX may be
+#     empty, and no word is parsed, so any file name passes), in the order
+#     given (the first one sets
 #     the anchor of a new sample), starting from the records in PRIOR (a run's
 #     .owngenome-identity folder, or a missing path), and writes STATUS: the
 #     sample's identity status for the report (verified, single_source,
@@ -72,30 +79,33 @@ identity_sites_for() {
 
 identity_check() {
   local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
-  local plan name key with path method n=0 log dir sketch f count=0 sites
+  local plan prefix name key with path method n=0 log dir sketch f count=0 sites
   local -a common extra unknown
   common=(--genome-dir "$genome" --sample "$sample" --role "$role" --input "$input" --run "${IDENTITY_RUN:-}"
     --assay "${IDENTITY_ASSAY:-wgs}")
   extra=()
+  [ -z "${IDENTITY_REF:-}" ] || common+=(--reference "$IDENTITY_REF")
   [ -z "$roster" ] || common+=(--roster "$roster")
   [ -z "$header" ] || common+=(--header "$header")
   if [ -n "${IDENTITY_SITES:-}" ]; then common+=(--sites "$IDENTITY_SITES"); else common+=(--no-sites); fi
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then common+=(--allow-unverified); fi
   plan=$(identity_og identity plan "${common[@]}") || return 1
   extra+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
+  prefix=$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "prefix" { print $2 }')
   if printf '%s\n' "$plan" | grep -qx 'action	sketch' && [ -n "${IDENTITY_SITES:-}" ]; then
-    # A name of its own inside the sketch, so relate never sees two samples
-    # of one name; the anchor keeps it. somalier takes SOMALIER_SAMPLE_NAME
-    # for a BAM or CRAM only: a VCF's or gVCF's sketch is named after its
-    # sample column, whatever the variable says. So each extract writes to
-    # a folder of its own, --sample-prefix makes the name inside unique, and
-    # the one sketch written there is the input's.
+    # The name inside the sketch starts with plan's token, so bind can tell
+    # a sketch, or a pairs table, made under another plan; the anchor keeps
+    # it. somalier takes SOMALIER_SAMPLE_NAME for a BAM or CRAM only: a
+    # VCF's or gVCF's sketch is named after its sample column, whatever the
+    # variable says. So each extract writes to a folder of its own,
+    # --sample-prefix puts the token in the name inside, and the one sketch
+    # written there is the input's.
     name="og-identity-${role}-$$-${RANDOM}"
     log="${work}/${name}.log"
     dir="${work}/${name}"
     mkdir -p "$dir"
     sites=$(identity_sites_for "$role" "$input" "$work")
-    if ! identity_somalier env SOMALIER_SAMPLE_NAME="$name" somalier extract -d "$dir" --sample-prefix "${name}-" \
+    if ! identity_somalier env SOMALIER_SAMPLE_NAME="$role" somalier extract -d "$dir" --sample-prefix "$prefix" \
         --sites "$sites" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
       echo "ERROR: sample '${sample}': somalier extract failed on the ${role} input; its genotypes could not be read" >&2
       return 1
@@ -140,16 +150,19 @@ identity_check() {
 }
 
 identity_row() {
-  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note="" shared=""
+  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0
   shift 6
+  if [ $(($# % 3)) -ne 0 ] || [ "$#" -eq 0 ]; then
+    echo "ERROR: sample '${sample}': identity_row takes each input as three words: ROLE FILE INDEX" >&2
+    return 1
+  fi
   mkdir -p "${genome}/.owngenome-identity" "$work"
   chmod 700 "${genome}/.owngenome-identity" "$work"
   if [ -d "$prior" ]; then cp -R "${prior}/." "${genome}/.owngenome-identity/"; fi
-  for spec in "$@"; do
-    role=${spec%%=*}
-    file=${spec#*=}
-    index=""
-    case "$file" in *=*) index=${file#*=}; file=${file%%=*} ;; esac
+  while [ "$#" -gt 0 ]; do
+    role=$1 file=$2 index=$3
+    shift 3
+    count=$((count + 1))
     # htslib finds an index beside its file under the name it expects.
     if [ -n "$index" ] && [ ! -e "${file}.${index##*.}" ]; then
       ln -s "$(cd "$(dirname "$index")" && pwd)/$(basename "$index")" "${file}.${index##*.}"
@@ -160,7 +173,7 @@ identity_row() {
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
     if printf '%s\n' "$out" | grep -qx $'verdict\tshared-label'; then shared=yes; fi
   done
-  printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\nnote\t%s\n' "$sample" "${status:-not_checked}" "$#" \
+  printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\nnote\t%s\n' "$sample" "${status:-not_checked}" "$count" \
     "${note:-NOT CHECKED: no input was bound}" > "$status_file"
   # A label another sample holds, not settled against it: the row is paired
   # with that sample even with one input, so a not_checked status is warned

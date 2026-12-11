@@ -1,13 +1,28 @@
 //! The output rule's label check: a file the pipeline wrote into a
 //! sample's folder may name only one of that sample's labels. Those are the
-//! declared name, the aliases its inputs used (a vendor name passes through
-//! tools, docs/nextflow.md "Before you share outputs"), and the forms a
-//! tool makes of them, such as CPSR's id (`bin/cpsr_sample_id`).
+//! declared name, the labels its current inputs carry (a vendor name passes
+//! through tools, docs/nextflow.md "Before you share outputs"), and the
+//! forms a tool makes of them, such as CPSR's id (`bin/cpsr_sample_id`).
+//!
+//! A label alone never settles whose a file is. When another sample also
+//! holds the label (its name, or a label its current inputs carry), two
+//! people's outputs read alike: B's file copied to A's exact path passes
+//! both the path and the label. Such a file is accepted only with producer
+//! provenance: the step that wrote it records, in the sample's private
+//! folder (`produced.tsv`), the output's path and sha256 and the content
+//! sha256 of the bound input it read ([`produced`]). The file must match
+//! that row, and the row's input must be one of the sample's current
+//! inputs. An old output with no row is refused, never adopted.
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 
 use crate::IdentityError;
-use crate::record::Binding;
+use crate::record::{self, Binding};
+
+/// The provenance file in a sample's private folder.
+const PRODUCED: &str = "produced.tsv";
 
 /// A tool that rewrites the sample's label in its own output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,30 +46,125 @@ pub fn cpsr_id(label: &str) -> String {
     }
 }
 
+/// The forms a file may name `label` in.
+fn forms(label: &str, form: Form) -> Vec<String> {
+    match form {
+        Form::Plain => vec![label.to_owned()],
+        Form::Cpsr => vec![cpsr_id(label), label.to_owned()],
+    }
+}
+
 /// Every label a file of this sample may name, in `form`.
 pub fn allowed(binding: &Binding, form: Form) -> BTreeSet<String> {
-    std::iter::once(binding.declared.clone())
-        .chain(binding.aliases.iter().map(|a| a.label.clone()))
-        .flat_map(|l| match form {
-            Form::Plain => vec![l],
-            Form::Cpsr => vec![cpsr_id(&l), l],
-        })
+    binding
+        .labels()
+        .iter()
+        .flat_map(|l| forms(l, form))
         .collect()
 }
 
-/// Refuses `observed` unless it is one of this sample's labels in `form`.
+/// Records that a step of `sample` wrote `output` from the bound input whose
+/// content sha256 is `input_content`, in place of an earlier row for that
+/// path.
+pub fn produced(
+    genome_dir: &Path,
+    sample: &str,
+    output: &Path,
+    input_content: &str,
+) -> Result<(), IdentityError> {
+    let path = output.display().to_string();
+    if path.contains(['\t', '\n']) {
+        return Err(IdentityError::Io(
+            "an output path with a tab or a line break cannot be recorded".into(),
+        ));
+    }
+    let sha = record::file_sha256(output)?;
+    let file = record::dir(genome_dir, sample).join(PRODUCED);
+    let mut body: String = rows(&file)?
+        .into_iter()
+        .filter(|(p, _, _)| *p != path)
+        .map(|(p, s, i)| format!("{p}\t{s}\t{i}\n"))
+        .collect();
+    body.push_str(&format!("{path}\t{sha}\t{input_content}\n"));
+    Binding::load(genome_dir, sample)?.save(genome_dir)?;
+    og_io::write_atomic(&file, body.as_bytes())
+        .map_err(|e| IdentityError::Io(format!("cannot write the provenance record: {e}")))
+}
+
+/// The rows of a provenance file: path, output sha256, input content sha256.
+fn rows(file: &Path) -> Result<Vec<(String, String, String)>, IdentityError> {
+    let text = match fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(IdentityError::Io(format!(
+                "cannot read the provenance record: {e}"
+            )));
+        }
+    };
+    Ok(text
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            Some((
+                f.next()?.to_owned(),
+                f.next()?.to_owned(),
+                f.next()?.to_owned(),
+            ))
+        })
+        .collect())
+}
+
+/// Refuses `observed`, the label `file` names, unless it is one of this
+/// sample's labels in `form` and, when another sample holds that label
+/// too, a provenance row ties the file to one of this sample's current
+/// inputs.
 pub fn check_label(
+    genome_dir: &Path,
     binding: &Binding,
-    file: &str,
+    file: &Path,
     observed: &str,
     form: Form,
 ) -> Result<(), IdentityError> {
-    if allowed(binding, form).contains(observed) {
+    let mine: Vec<String> = binding
+        .labels()
+        .into_iter()
+        .filter(|l| forms(l, form).iter().any(|f| f == observed))
+        .collect();
+    if mine.is_empty() {
+        return Err(IdentityError::ForeignOutput {
+            sample: binding.declared.clone(),
+            file: file.display().to_string(),
+            label: observed.to_owned(),
+        });
+    }
+    let others = record::others(genome_dir, &binding.declared, None)?;
+    let shared = mine.iter().any(|l| {
+        others
+            .samples
+            .iter()
+            .any(|(o, labels)| o == l || labels.contains(l))
+    });
+    if !shared {
+        return Ok(());
+    }
+    let path = file.display().to_string();
+    let sha = record::file_sha256(file)?;
+    let current: BTreeSet<&str> = binding
+        .inputs
+        .iter()
+        .map(|i| i.content_sha256.as_str())
+        .collect();
+    let file_rows = rows(&record::dir(genome_dir, &binding.declared).join(PRODUCED))?;
+    if file_rows
+        .iter()
+        .any(|(p, s, i)| *p == path && *s == sha && current.contains(i.as_str()))
+    {
         Ok(())
     } else {
-        Err(IdentityError::ForeignOutput {
+        Err(IdentityError::Unprovenanced {
             sample: binding.declared.clone(),
-            file: file.to_owned(),
+            file: path,
             label: observed.to_owned(),
         })
     }
@@ -63,6 +173,40 @@ pub fn check_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::record::Input;
+    use std::path::PathBuf;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("og-identity-output-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A sample whose one current input, of content `content`, carries
+    /// `label`.
+    fn sample(g: &Path, name: &str, label: &str, content: &str) -> Binding {
+        let mut b = Binding::new(name);
+        b.add_alias(label, "vcf", "r1");
+        b.inputs.push(Input {
+            role: "vcf".into(),
+            kind: "wgs-vcf".into(),
+            path: format!("{name}.vcf"),
+            size: 1,
+            header_sha256: "0".repeat(64),
+            content_sha256: content.repeat(64),
+            label: Some(label.into()),
+            verdict: "anchor".into(),
+            sketch: None,
+            panel: None,
+            against: None,
+            run: "r1".into(),
+        });
+        b.anchor = Some(0);
+        b.save(g).unwrap();
+        b
+    }
 
     #[test]
     fn cpsr_ids_match_the_shell_rule() {
@@ -72,17 +216,67 @@ mod tests {
     }
 
     #[test]
-    fn a_file_may_name_the_sample_or_its_aliases_only() {
-        let mut b = Binding::new("S1");
-        b.add_alias("KIT1", "vcf", "r1");
-        assert!(check_label(&b, "f", "S1", Form::Plain).is_ok());
-        assert!(check_label(&b, "f", "KIT1", Form::Plain).is_ok());
-        assert!(check_label(&b, "f", "S1_cpsr", Form::Cpsr).is_ok());
-        let e = check_label(&b, "cpsr/T.cpsr.tsv.gz", "T", Form::Cpsr).unwrap_err();
+    fn a_file_may_name_the_sample_or_its_current_labels_only() {
+        let g = tmp("labels");
+        let mut b = sample(&g, "S1", "KIT1", "a");
+        let f = g.join("out.vcf");
+        fs::write(&f, "x").unwrap();
+        assert!(check_label(&g, &b, &f, "S1", Form::Plain).is_ok());
+        assert!(check_label(&g, &b, &f, "KIT1", Form::Plain).is_ok());
+        assert!(check_label(&g, &b, &f, "S1_cpsr", Form::Cpsr).is_ok());
+        let t = g.join("cpsr/T.cpsr.tsv.gz");
+        let e = check_label(&g, &b, &t, "T", Form::Cpsr).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "sample 'S1': cpsr/T.cpsr.tsv.gz names sample 'T', which is not one of this sample's labels. The file is not used."
+            format!(
+                "sample 'S1': {} names sample 'T', which is not one of this sample's labels. The file is not used.",
+                t.display()
+            )
         );
-        assert!(check_label(&b, "f", "S1_cpsr", Form::Plain).is_err());
+        assert!(check_label(&g, &b, &f, "S1_cpsr", Form::Plain).is_err());
+        // An alias whose file was replaced is no longer the sample's.
+        b.add_alias("OLD", "vcf", "r0");
+        assert!(check_label(&g, &b, &f, "OLD", Form::Plain).is_err());
+        let _ = fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn a_label_two_people_hold_needs_the_producers_record() {
+        // Two people's kits came as sample1. B's ClinVar VCF copied to A's
+        // exact path names sample1, one of A's labels.
+        let g = tmp("shared");
+        let a = sample(&g, "A", "sample1", "a");
+        sample(&g, "B", "sample1", "b");
+        let a_path = g.join("A/clinvar/A.clinvar.vcf");
+        fs::create_dir_all(a_path.parent().unwrap()).unwrap();
+        fs::write(&a_path, "B's calls").unwrap();
+        let e = check_label(&g, &a, &a_path, "sample1", Form::Plain).unwrap_err();
+        assert!(matches!(e, IdentityError::Unprovenanced { .. }), "{e}");
+        assert!(
+            e.to_string()
+                .contains("a label another sample's files also carry"),
+            "{e}"
+        );
+        // A's own output, recorded by the step that wrote it from A's input.
+        fs::write(&a_path, "A's calls").unwrap();
+        produced(&g, "A", &a_path, &"a".repeat(64)).unwrap();
+        assert!(check_label(&g, &a, &a_path, "sample1", Form::Plain).is_ok());
+        // B's file put in its place afterwards: the row names other bytes.
+        fs::write(&a_path, "B's calls").unwrap();
+        assert!(check_label(&g, &a, &a_path, "sample1", Form::Plain).is_err());
+        // A row made from an input the sample no longer has settles nothing.
+        fs::write(&a_path, "A's calls").unwrap();
+        produced(&g, "A", &a_path, &"c".repeat(64)).unwrap();
+        assert!(check_label(&g, &a, &a_path, "sample1", Form::Plain).is_err());
+        // A label only A holds needs no row: an output from an old folder,
+        // which adoption gives none, passes on it.
+        let b2 = sample(&g, "A", "KITA", "a");
+        let old = g.join("A/old.vcf");
+        fs::write(&old, "old").unwrap();
+        assert!(check_label(&g, &b2, &old, "KITA", Form::Plain).is_ok());
+        // An old output under the shared label, with no row, is refused.
+        let a3 = sample(&g, "A", "sample1", "a");
+        assert!(check_label(&g, &a3, &old, "sample1", Form::Plain).is_err());
+        let _ = fs::remove_dir_all(&g);
     }
 }

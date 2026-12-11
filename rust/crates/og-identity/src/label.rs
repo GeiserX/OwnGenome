@@ -7,12 +7,14 @@
 //! - Single-sample VCF or gVCF: exactly one sample column.
 //! - Joint VCF: each roster member exactly once.
 //!
-//! A label equal to the declared name or one of this sample's aliases
-//! passes. One equal to another sample's declared name in this run's roster
-//! is a transposition and is refused. One equal to another sample's alias,
-//! or to a declared name known only from an earlier run, proves nothing
-//! (vendors reuse placeholders such as `sample1`), so the genotype rule
-//! settles it. Any other label becomes a new alias.
+//! A label alone never settles identity. One equal to another sample's
+//! declared name in this run's roster is a transposition and is refused.
+//! Otherwise the one holders rule applies to every label, the declared name
+//! included: each other sample whose name it is, or whose current inputs
+//! carry it, is a holder, and a label with holders proves nothing (vendors
+//! reuse placeholders such as `sample1`), so the genotype rule settles it
+//! against each. A label no other sample holds is the declared name, an
+//! alias this sample's current inputs carry, or a new alias.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -181,7 +183,8 @@ impl Others {
 pub enum Verdict {
     /// The input names no sample.
     Unlabelled,
-    /// The declared name itself.
+    /// The declared name itself, and no other sample holds it (or each
+    /// that does was settled: `bind::plan` decides that).
     Declared,
     /// An alias this sample's record already holds, and no other sample
     /// holds it (or each that does was settled on the files both still
@@ -195,12 +198,12 @@ pub enum Verdict {
     Shared(Vec<String>),
 }
 
-/// Decides what `label` means for `sample`, whose record holds `aliases`.
-/// A label equal to another row's declared name in this run is refused,
-/// even when an earlier run kept it as this sample's alias. A label other
-/// samples hold is [`Verdict::Shared`] even when it is this sample's alias
-/// too: a pairing an earlier run kept without a comparison must be
-/// compared once the run can.
+/// Decides what `label` means for `sample`, whose current inputs carry
+/// `aliases`. A label equal to another row's declared name in this run is
+/// refused, even when an earlier run kept it as this sample's alias. A
+/// label other samples hold is [`Verdict::Shared`] even when it is this
+/// sample's alias or its declared name: a pairing an earlier run kept
+/// without a comparison must be compared once the run can.
 pub fn decide(
     sample: &str,
     input: &str,
@@ -211,12 +214,9 @@ pub fn decide(
     let Some(label) = label else {
         return Ok(Verdict::Unlabelled);
     };
-    if label == sample {
-        return Ok(Verdict::Declared);
-    }
     // The roster first: a label an earlier run kept as this sample's alias
     // is another row's name in this run, so the files may be swapped.
-    if others.roster.contains(label) {
+    if label != sample && others.roster.contains(label) {
         return Err(IdentityError::Transposed {
             sample: sample.to_owned(),
             input: input.to_owned(),
@@ -229,8 +229,13 @@ pub fn decide(
         .filter(|(o, a)| o.as_str() != sample && (o.as_str() == label || a.contains(label)))
         .map(|(o, _)| o.clone())
         .collect();
+    // Holders first, for the declared name too: another sample that holds
+    // it as an alias is compared like any holder, so a file one sample
+    // bound under this name cannot pass as this sample's by its label.
     if !holders.is_empty() {
         Ok(Verdict::Shared(holders))
+    } else if label == sample {
+        Ok(Verdict::Declared)
     } else if aliases.contains(label) {
         Ok(Verdict::KnownAlias)
     } else {
@@ -331,6 +336,7 @@ mod tests {
         others.add_roster("A");
         others.add_alias("A", "sample1");
         others.add_declared("OLD");
+        others.add_alias("OLD", "KIT7");
         let mine = set(&["KIT9"]);
         let d = |l: Option<&str>| decide("B", "b.vcf.gz", l, &mine, &others);
         assert_eq!(d(None).unwrap(), Verdict::Unlabelled);
@@ -351,6 +357,12 @@ mod tests {
         assert_eq!(
             decide("B", "b.vcf.gz", Some("sample1"), &both, &others).unwrap(),
             Verdict::Shared(vec!["A".into()])
+        );
+        // The declared name another sample holds as an alias: that sample
+        // is a holder, so the label alone settles nothing.
+        assert_eq!(
+            decide("KIT7", "k.vcf.gz", Some("KIT7"), &mine, &others).unwrap(),
+            Verdict::Shared(vec!["OLD".into()])
         );
         // Another row's declared name in this run: the two files are swapped.
         let e = d(Some("A")).unwrap_err();

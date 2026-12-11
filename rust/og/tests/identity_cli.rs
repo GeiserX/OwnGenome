@@ -47,21 +47,58 @@ fn gz_vcf(path: &Path, sample: &str) {
     e.finish().unwrap();
 }
 
-/// `out` without its `token` line, and the token.
+/// `out` without its `token` and `prefix` lines, and the token.
 fn token_of(out: &str) -> (String, String) {
     let mut rest = String::new();
     let mut token = String::new();
     for l in out.lines() {
-        match l.strip_prefix("token\t") {
-            Some(t) => token = t.to_owned(),
-            None => {
-                rest.push_str(l);
-                rest.push('\n');
-            }
+        if let Some(t) = l.strip_prefix("token\t") {
+            token = t.to_owned();
+        } else if let Some(p) = l.strip_prefix("prefix\t") {
+            assert_eq!(p, prefix_of(&token), "{out}");
+        } else {
+            rest.push_str(l);
+            rest.push('\n');
         }
     }
     assert_eq!(token.len(), 64, "{out}");
     (rest, token)
+}
+
+/// The prefix `og identity plan` prints for its token.
+fn prefix_of(token: &str) -> String {
+    format!("og-{}-", &token[..32])
+}
+
+/// A sketch in somalier 0.3.7's layout: a version byte, the stored name's
+/// length, the name, then bytes standing for the counts.
+fn write_sketch(path: &Path, name: &str) {
+    let mut b = vec![2u8, name.len() as u8];
+    b.extend_from_slice(name.as_bytes());
+    b.extend_from_slice(b"counts");
+    fs::write(path, b).unwrap();
+}
+
+/// The name a sketch stores.
+fn stored(path: &str) -> String {
+    let b = fs::read(path).unwrap();
+    String::from_utf8(b[2..2 + usize::from(b[1])].to_vec()).unwrap()
+}
+
+/// A pairs table with its one pair named `a` and `b`, as `somalier relate`
+/// names a pair by its sketches' stored names.
+fn named(table: &str, a: &str, b: &str) -> String {
+    table
+        .lines()
+        .map(|l| {
+            if l.starts_with('#') {
+                format!("{l}\n")
+            } else {
+                let rest: Vec<&str> = l.split('\t').skip(2).collect();
+                format!("{a}\t{b}\t{}\n", rest.join("\t"))
+            }
+        })
+        .collect()
 }
 
 /// A pairs table of files that cover the same sites: equal genotypes at a
@@ -74,16 +111,36 @@ fn table(rel: f64) -> String {
 /// `og identity plan` then `bind` on one input, as identity_check runs them:
 /// bind gets the plan's token, `sketch` when the plan asks for one, and
 /// `extra` (the tables). Returns bind's exit code, stdout and stderr.
+/// The sketch stores a name that starts with the plan's prefix, and each
+/// table in `extra` is renamed to that sketch and the anchor the plan
+/// names for its sample, as `somalier extract` and `relate` would write
+/// them.
 fn plan_bind(common: &[&str], sketch: &Path, extra: &[&str]) -> (i32, String, String) {
     let mut args = vec!["identity", "plan"];
     args.extend_from_slice(common);
     let (code, out, err) = og(&args);
     assert_eq!(code, 0, "{err}");
     let (rest, token) = token_of(&out);
+    let id = format!("{}input", prefix_of(&token));
     args[1] = "bind";
     args.extend(["--token", token.as_str()]);
     if rest.contains("action\tsketch\n") {
+        write_sketch(sketch, &id);
         args.extend(["--sketch", sketch.to_str().unwrap()]);
+    }
+    for arg in extra {
+        let Some((with, file)) = arg.split_once('=') else {
+            continue;
+        };
+        let anchor = rest
+            .lines()
+            .filter_map(|l| l.strip_prefix(&format!("compare\t{with}\t")))
+            .find_map(|l| l.split('\t').next())
+            .filter(|p| *p != "-");
+        if let Some(anchor) = anchor {
+            let text = fs::read_to_string(file).unwrap();
+            fs::write(file, named(&text, &id, &stored(anchor))).unwrap();
+        }
     }
     args.extend_from_slice(extra);
     og(&args)
@@ -159,7 +216,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
         "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\naction\tsketch\n"
     );
     let sketch = g.join("x.somalier");
-    fs::write(&sketch, "s").unwrap();
+    write_sketch(&sketch, &format!("{}x", prefix_of(&token)));
     // bind needs the plan's token.
     let mut args = common("bind");
     args.extend(["--sketch".into(), sketch.to_str().unwrap().into()]);
@@ -212,6 +269,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let (_, out, _) = og(&args);
     let (_, token) = token_of(&out);
     let compare: Vec<&str> = out.lines().filter(|l| l.starts_with("compare\t")).collect();
+    let anchor = stored(compare[0].split('\t').nth(2).unwrap());
     assert_eq!(compare.len(), 1, "{out}");
     // A gVCF against the variants-only anchor: relate --unknown.
     assert!(
@@ -222,7 +280,13 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     let pairs = g.join("p.pairs.tsv");
     fs::write(
         &pairs,
-        format!("{PAIRS}a\tb\t0.04\t300\t900\t0.4\t2000\t2000\t1\t1\t1\t1\t1\t5000\t0\t0\t-1\n"),
+        named(
+            &format!(
+                "{PAIRS}a\tb\t0.04\t300\t900\t0.4\t2000\t2000\t1\t1\t1\t1\t1\t5000\t0\t0\t-1\n"
+            ),
+            &format!("{}in2", prefix_of(&token)),
+            &anchor,
+        ),
     )
     .unwrap();
     let pairs_arg = format!("S={}", pairs.display());
@@ -334,7 +398,6 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         let vcf = g.join(f);
         gz_vcf(&vcf, "sample1");
         let sketch = g.join(format!("{s}.somalier"));
-        fs::write(&sketch, s).unwrap();
         let (code, _, err) = plan_bind(
             &[
                 "--genome-dir",
@@ -383,8 +446,9 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         "{out}"
     );
     let pairs = g.join("ab.tsv");
+    let (id_a, id_b) = (stored(f[3]), stored(f[4]));
     let decide = |rel: f64, token: &str| {
-        fs::write(&pairs, table(rel)).unwrap();
+        fs::write(&pairs, named(&table(rel), &id_a, &id_b)).unwrap();
         let mut args = base.to_vec();
         args[2] = "decide";
         let p = format!("A:B={}", pairs.display());
@@ -445,7 +509,6 @@ fn a_cohort_retry_on_a_reordered_panel_is_not_related_on_the_old_sketches() {
         let own = g.join(format!("task-{s}"));
         fs::create_dir_all(&own).unwrap();
         let sketch = g.join(format!("{s}.somalier"));
-        fs::write(&sketch, s).unwrap();
         for role in ["gvcf", "vcf"] {
             let f = g.join(format!("{s}.{role}.gz"));
             gz_vcf(&f, "sample1");
@@ -508,12 +571,13 @@ fn a_cohort_retry_on_a_reordered_panel_is_not_related_on_the_old_sketches() {
         og(&args)
     };
     let two = g.join("two.tsv");
-    fs::write(&two, table(0.05)).unwrap();
     let two_arg = format!("A:B={}", two.display());
     // P': the pair is not related, and cannot be settled.
     let (code, out, err) = cohort("plan", &reordered, &[]);
     assert_eq!(code, 0, "{err}");
     let (rest, token) = token_of(&out);
+    let f: Vec<&str> = rest.trim_end().split('\t').collect();
+    fs::write(&two, named(&table(0.05), &stored(f[3]), &stored(f[4]))).unwrap();
     assert!(rest.trim_end().ends_with("\tnone"), "{rest}");
     let (code, _, err) = cohort("decide", &reordered, &["--token", &token]);
     assert_eq!(code, 1, "{err}");

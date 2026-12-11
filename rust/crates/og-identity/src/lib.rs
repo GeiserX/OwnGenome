@@ -125,6 +125,21 @@ pub enum IdentityError {
     /// The input, the run's sites file or an anchor changed between `plan`
     /// and `bind`: the evidence may describe other bytes.
     Changed { sample: String, input: String },
+    /// A sketch or a pairs table that was not made under the current plan:
+    /// it carries another plan's token or names other sketches. `what`
+    /// names it (`sketch`, `pairs table for sample 'X'`).
+    Stale {
+        sample: String,
+        input: String,
+        what: String,
+    },
+    /// An output whose label another sample's current inputs also carry,
+    /// with no record that a step of this sample wrote it.
+    Unprovenanced {
+        sample: String,
+        file: String,
+        label: String,
+    },
     /// The record or a table could not be read or written.
     Io(String),
 }
@@ -269,6 +284,22 @@ impl fmt::Display for IdentityError {
             IdentityError::Changed { sample, input } => write!(
                 f,
                 "sample '{sample}': {input}, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound. Run the step again."
+            ),
+            IdentityError::Stale {
+                sample,
+                input,
+                what,
+            } => write!(
+                f,
+                "sample '{sample}': the somalier {what} given for {input} was made for another check (another input, anchor, index, reference or run); nothing was bound. Run the step again."
+            ),
+            IdentityError::Unprovenanced {
+                sample,
+                file,
+                label,
+            } => write!(
+                f,
+                "sample '{sample}': {file} names '{label}', a label another sample's files also carry, and no step of this sample is recorded as writing it, so the label cannot tell whose it is. The file is not used; produce it again."
             ),
             IdentityError::Io(msg) => f.write_str(msg),
         }
