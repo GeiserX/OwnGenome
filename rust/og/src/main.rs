@@ -74,7 +74,7 @@ Pipeline helpers (the steps run these):
   og sv postfilter [args]
   og sv survivor-prep [args]
   og sv consensus-check [args]
-  og pgx cpic-report|step36-outside [args]
+  og pgx cpic-report|html-warning|step36-outside [args]
   og pgx refblock-fill|mito-merge|cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]
   og pgx outside-calls|hla-concordance|pypgx-summary [args]
   og paraphase check-bam|table [args]
@@ -192,7 +192,7 @@ const OWN_HELP: &[&str] = &[
     "cn",
     "paraphase",
     "ancient",
-    "pgx cpic-report|step36-outside|refblock-fill|mito-merge|outside-calls|hla-concordance|pypgx-summary",
+    "pgx cpic-report|html-warning|step36-outside|refblock-fill|mito-merge|outside-calls|hla-concordance|pypgx-summary",
     "vcf csq-rank|index",
     "table constraint-join",
     "sv svlen-fix|inv-filter|add-callers|postfilter",
@@ -472,7 +472,7 @@ fn main() -> ExitCode {
                 )),
                 #[cfg(not(feature = "bam"))]
                 Some(_) => no_bam(&format!("pgx {other}")),
-                // cpic-report and step36-outside, and the usage for any other verb.
+                // cpic-report, html-warning and step36-outside, and the usage for any other verb.
                 None => ExitCode::from(og_pgx::main(rest)),
             },
             None => ExitCode::from(og_pgx::main(rest)),

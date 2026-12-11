@@ -145,6 +145,7 @@ pgx-2-outside-calls	shard	9	nextflow-from-fastq-2-nextflow
 pgx-4-parascopy	shard	65	-
 pgx-5-kir	shard	115	-
 pgx-6-gvcf-column	shard	49	nextflow-from-fastq-1-bash,nextflow-from-fastq-2-nextflow
+pgx-chip-array-label-1-native-html	shard	120	-
 pgx-inhibitor-rows-1-contraindication	shard	72	-
 pgx-parse-fixes-1-labels	shard	1	nextflow-hardening-2-nf
 pharmcat-indel-refblocks-1	shard	12	-

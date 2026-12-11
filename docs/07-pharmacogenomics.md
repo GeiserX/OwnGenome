@@ -117,6 +117,7 @@ docker run --rm \
 
 ## Output
 - HTML report with drug recommendations per gene, including HLA-A, HLA-B and CYP2D6 when [step 36](36-pgx-consensus.md) passed them as outside calls, and MT-RNR1 (aminoglycosides) when step 20's chrM calls gave it a call
+- When the input VCF holds genotyping array calls (a `##source=OwnGenome-chip-to-vcf` header from [chip-to-vcf.sh](chip-data-guide.md)), the HTML report opens with the warning [step 27](27-cpic-lookup.md) gives: every gene result and drug line is an array call, to confirm with clinical testing. `og pgx html-warning` adds it after PharmCAT, in the script and in the PHARMCAT module. When the input VCF's header cannot be read, the report opens with step 27's unknown-source warning instead. A sequencing VCF leaves the report as PharmCAT wrote it.
 - JSON report used by step 27 (`${SAMPLE}.report.json`)
 - Preprocessed VCF (`${SAMPLE}.preprocessed.vcf.bgz`) generated as an intermediate
 - `${SAMPLE}.missing_pgx_var.vcf` lists required PGx positions with no usable call. With a gVCF, these include uncovered sites, rejected calls, and multi-base positions whose REF span lacks confident reference evidence. With a variants-only VCF, sites absent from the file also remain missing.

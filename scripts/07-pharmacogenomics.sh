@@ -171,6 +171,14 @@ run_in \
     -reporterJson \
     -reporterHtml
 
+# PharmCAT's own HTML report shows the same diplotypes and drug
+# recommendations as step 27. When the input VCF holds genotyping array calls
+# (chip-to-vcf.sh), or its header cannot be read, og pgx html-warning puts
+# step 27's warning at the top of the report.
+run_in --cpus 1 --memory 1g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
+  "${PHARMCAT_IMAGE}" \
+  /pgp-bin/og pgx html-warning --vcf "/data/${SAMPLE}.vcf.gz" --html "/data/${SAMPLE}.report.html"
+
 rm -f "${OUTPUT_DIR}/${SAMPLE}.pharmcat_input.vcf" "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz" \
   "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz.tbi" "$MERGED"
 

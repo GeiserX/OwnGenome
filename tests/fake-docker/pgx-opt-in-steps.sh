@@ -8,7 +8,9 @@
 #                       install, not from PyPI)
 #   step 36             writes the outside calls with og pgx outside-calls
 #   step 07             gives PharmCAT -po with a non-empty outside-call file,
-#                       and no -po with an empty one
+#                       and no -po with an empty one; puts the array warning
+#                       at the top of PharmCAT's HTML report when the VCF's
+#                       header is chip-to-vcf.sh's, and only then
 #   step 35             refuses to run before its data is installed, and says
 #                       how to install it
 #   steps 21 and 32     run the CYP2D6 depth check with og (og pgx cyp2d6-bed,
@@ -70,6 +72,10 @@ case "$args" in
       exit 1
     fi
     put "${@: -1}${@: -2:1}.tsv" 'Sample\tGenotype\tFilter\nsample1\tNone\tNot_assigned_to_haplotypes\n' ;;
+  *"/pgp-bin/og pgx html-warning "*)
+    # The real marker, on the host's copies of the VCF and the HTML report.
+    exec "${OG:-${REPO_ROOT}/bin/og}" pgx html-warning --vcf "$(host_path "$(opt --vcf)")" \
+      --html "$(host_path "$(opt --html)")" ;;
   *"og pgx step36-outside"*)
     # The lister on the report: the real one, OG or the host's bin/og (the
     # Guard fake-docker job builds it into bin/.og).
@@ -156,6 +162,29 @@ printf 'HLA-A\t*02:01/*24:02\n' > "$OUT"
 run_expect 0 pharmcat-po "${SCRIPTS}/07-pharmacogenomics.sh" sample1
 grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -q -- "-v ${OUT}:/outside_calls.tsv:ro .*-po /outside_calls.tsv" \
   || fail "PharmCAT did not get the outside calls: $(grep pharmcat.jar "$FAKE_DOCKER_LOG")"
+
+# PharmCAT's own HTML report gets step 27's array warning when the VCF's
+# header is chip-to-vcf.sh's; a sequencing header leaves it as PharmCAT wrote it.
+V="${G}/sample1/vcf/sample1.vcf.gz"
+HTML="${G}/sample1/vcf/sample1.report.html"
+VCF_HEAD='#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
+for src in OwnGenome-chip-to-vcf DeepVariant; do
+  printf "##fileformat=VCFv4.2\n##source=%s\n${VCF_HEAD}" "$src" > "$V"
+  printf '<html><body>\n<h1>DPYD</h1>\n</body></html>\n' > "$HTML"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 0 "pharmcat-html-${src}" "${SCRIPTS}/07-pharmacogenomics.sh" sample1
+  grep -q -- '/pgp-bin/og pgx html-warning --vcf /data/sample1\.vcf\.gz --html /data/sample1\.report\.html' \
+    "$FAKE_DOCKER_LOG" || fail "step 07 did not run og pgx html-warning on the sample's VCF and HTML report"
+  case "$src" in
+    OwnGenome-chip-to-vcf)
+      grep -q '<body><div id="og-call-source-warning" role="alert"[^>]*>WARNING: The input VCF holds genotyping array (chip) calls\.' "$HTML" \
+        || fail "a chip-to-vcf.sh VCF left PharmCAT's HTML report without the array warning: $(cat "$HTML")" ;;
+    *)
+      if grep -q 'og-call-source-warning' "$HTML"; then fail "a sequencing VCF marked PharmCAT's HTML report as array data"; fi ;;
+  esac
+done
+printf 'placeholder\n' > "$V"
+rm -f "$HTML"
 
 # --- opt-in data not installed ---------------------------------------------------
 run_expect 1 paralogs "${SCRIPTS}/35-paralogs.sh" sample1

@@ -1,4 +1,4 @@
-//! `og pgx cpic-report` and `og pgx step36-outside`.
+//! `og pgx cpic-report`, `og pgx html-warning` and `og pgx step36-outside`.
 
 use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
 use crate::pyio::{PyErr, basename, load_json};
@@ -33,6 +33,7 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
                           [--contraindications pgx_contraindications.tsv
                            [--clinvar-hits S_clinvar_hits.vcf|.tsv]]
                           [--vcf S.vcf.gz]
+       og pgx html-warning --vcf S.vcf.gz --html S.report.html
        og pgx step36-outside --report R.json
 ";
 
@@ -44,6 +45,10 @@ const VERBS: &str = "
                   --vcf (PharmCAT's input VCF) marks every call as an array call when its
                   header says it came from a genotyping array, and as of unknown source
                   when its header cannot be read
+  html-warning    puts cpic-report's array (or unknown-source) warning at the top of
+                  PharmCAT's own HTML report when --vcf, PharmCAT's input VCF, is marked
+                  as genotyping array data or its header cannot be read; leaves it as it
+                  is otherwise
   step36-outside  prints the step 36 genes (CYP2D6, HLA-A, HLA-B) the report calls from an
                   outside call, one per line
   An optional option given as an empty string counts as not given.
@@ -176,6 +181,13 @@ pub fn main(args: &[String]) -> u8 {
             }
             cpic_report(&a)
         }
+        Some("html-warning") => match options(&args[1..], &["--vcf", "--html"]) {
+            Ok(v) => match (&v[0], &v[1]) {
+                (Some(vcf), Some(html)) => html_warning(vcf, html),
+                _ => usage_error("the following arguments are required: --vcf, --html"),
+            },
+            Err(e) => usage_error(&e),
+        },
         Some("step36-outside") => match options(&args[1..], &["--report"]) {
             Ok(v) => match &v[0] {
                 Some(report) => step36_outside(report),
@@ -457,6 +469,63 @@ const ARRAY_WARNING: &str = "WARNING: The input VCF holds genotyping array (chip
 
 /// The report's header line when the input VCF's header could not be read.
 const UNKNOWN_SOURCE_WARNING: &str = "WARNING: The header of the input VCF could not be read, so this report cannot tell whether its calls come from a genotyping array (chip). If the data may come from a chip, confirm every gene result and drug line below with clinical testing before acting on any of them.";
+
+/// The id of the warning `html-warning` puts in PharmCAT's HTML report.
+const HTML_WARNING_ID: &str = "og-call-source-warning";
+
+/// `og pgx html-warning`: PharmCAT's own HTML report shows the same
+/// diplotypes and drug recommendations as step 27, so it gets the same
+/// warning at its top (after the `<body>` tag) when PharmCAT's input VCF is
+/// marked as genotyping array data or its header cannot be read. An
+/// unmarked header leaves the report as it is, and a report that already
+/// has the warning is not changed again. Exit 1 when the report cannot be
+/// read or written. The messages name no file: the names carry the sample.
+pub fn html_warning(vcf: &str, html: &str) -> u8 {
+    let warning = match array_input(vcf) {
+        Ok(Some(false)) => return 0,
+        Ok(Some(true)) => ARRAY_WARNING,
+        Ok(None) | Err(_) => {
+            eprintln!(
+                "WARNING: the header of PharmCAT's input VCF could not be read; its HTML report is marked as of unknown call source"
+            );
+            UNKNOWN_SOURCE_WARNING
+        }
+    };
+    let page = match std::fs::read_to_string(html) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("og pgx html-warning: cannot read PharmCAT's HTML report ({e})");
+            return 1;
+        }
+    };
+    if page.contains(HTML_WARNING_ID) {
+        return 0;
+    }
+    let text = warning
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let banner = format!(
+        "<div id=\"{HTML_WARNING_ID}\" role=\"alert\" style=\"border:3px solid #b00020;background:#fdecea;color:#5f0010;padding:1em 1.25em;margin:1em;font:bold 1.05em/1.4 sans-serif\">{text}</div>"
+    );
+    // After the `<body ...>` tag; at the start when there is none.
+    let at = page
+        .to_ascii_lowercase()
+        .find("<body")
+        .and_then(|b| page[b..].find('>').map(|e| b + e + 1))
+        .unwrap_or(0);
+    let out = format!("{}{banner}{}", &page[..at], &page[at..]);
+    match write_atomic(Path::new(html), out.as_bytes()) {
+        Ok(()) => {
+            println!("PharmCAT's HTML report: marked with the call-source warning");
+            0
+        }
+        Err(e) => {
+            eprintln!("og pgx html-warning: cannot write PharmCAT's HTML report ({e})");
+            1
+        }
+    }
+}
 
 /// `og pgx cpic-report`: `DIR/S_phenotypes.tsv`, `DIR/S_cpic_recommendations.txt`
 /// and, with `--pypgx` and `--comparison`, the PharmCAT/pypgx comparison.

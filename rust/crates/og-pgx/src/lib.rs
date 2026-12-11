@@ -1,4 +1,4 @@
-//! `og pgx cpic-report` and `og pgx step36-outside`: the pipeline's one
+//! `og pgx cpic-report`, `og pgx html-warning` and `og pgx step36-outside`: the pipeline's one
 //! reader of PharmCAT's `report.json` (`docs/27-cpic-lookup.md`).
 //!
 //! PharmCAT turns a VCF into star-allele diplotypes and phenotypes per
@@ -31,6 +31,6 @@ pub mod sections;
 pub mod status;
 pub mod tables;
 
-pub use cli::{CpicArgs, cpic_report, main, step36_outside};
+pub use cli::{CpicArgs, cpic_report, html_warning, main, step36_outside};
 pub use report::{GeneCall, Parsed};
 pub use status::{Status, is_non_normal, is_normal};

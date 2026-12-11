@@ -51,6 +51,9 @@
 //!    the table's shape, a pathogenic POLG hit and the hits that add
 //!    nothing, no or an unreadable hits table, and the control: the table
 //!    without its POLG row gives no valproic acid line for the same hit.
+//! 10. `html-warning` puts the array warning at the top of PharmCAT's own
+//!     HTML report for a chip-to-vcf.sh input, and the unknown-source one
+//!     for an unreadable header; a sequencing VCF leaves the page as it was.
 
 use std::fs;
 use std::io::Write;
@@ -2612,4 +2615,79 @@ fn unreadable_input_vcf_marks_every_call_of_unknown_source() {
             strs(&["Gene", "Diplotype", "Phenotype", "Status", "Call_source"])
         );
     }
+}
+
+/// PharmCAT's own HTML report shows the same chip-derived diplotypes and
+/// drug recommendations as step 27, so `html-warning` gives it the same
+/// warning, once, right after `<body>`. A sequencing VCF changes nothing; an
+/// unreadable header gives the unknown-source warning.
+#[test]
+fn html_warning_marks_pharmcats_own_report_for_array_input() {
+    let work = Scratch::new("html-warning");
+    const PAGE: &str = "<!DOCTYPE html>\n<html><head><title>PharmCAT</title></head>\n<body class=\"report\">\n<h1>DPYD</h1><p>fluorouracil: Reduce the starting dose by 50%.</p>\n</body></html>\n";
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let row = "chr1\t97450058\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\n";
+    let chip = work.file(
+        "chip.vcf",
+        &format!("##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n{header}{row}"),
+    );
+    let seq = work.file(
+        "seq.vcf",
+        &format!("##fileformat=VCFv4.2\n##source=DeepVariant\n{header}{row}"),
+    );
+    let cut = work.file("cut.vcf", "##fileformat=VCFv4.2\n##source=Deep");
+    let run = |vcf: &str, html: &str| {
+        og_pgx::main(&strs(&["html-warning", "--vcf", vcf, "--html", html]))
+    };
+
+    let html = work.file("chip.report.html", PAGE);
+    assert_eq!(run(&chip, &html), 0);
+    let page = fs::read_to_string(&html).unwrap();
+    let banner = "<body class=\"report\"><div id=\"og-call-source-warning\" role=\"alert\"";
+    assert!(page.contains(banner), "the warning opens the body: {page}");
+    assert!(
+        page.contains("WARNING: The input VCF holds genotyping array (chip) calls.")
+            && page.contains("Confirm with clinical testing before acting on any of them."),
+        "the warning is step 27's: {page}"
+    );
+    assert_eq!(
+        page.replacen(
+            &page[page.find("<div id=").unwrap()..page.find("</div>").unwrap() + 6],
+            "",
+            1
+        ),
+        PAGE,
+        "nothing else on the page changes"
+    );
+    assert_eq!(run(&chip, &html), 0);
+    assert_eq!(
+        fs::read_to_string(&html).unwrap(),
+        page,
+        "a second run adds no second warning"
+    );
+
+    let html = work.file("seq.report.html", PAGE);
+    assert_eq!(run(&seq, &html), 0);
+    assert_eq!(
+        fs::read_to_string(&html).unwrap(),
+        PAGE,
+        "a sequencing VCF leaves the page as it was"
+    );
+
+    for vcf in [cut.clone(), work.path("missing.vcf.gz")] {
+        let html = work.file("cut.report.html", PAGE);
+        assert_eq!(run(&vcf, &html), 0);
+        let page = fs::read_to_string(&html).unwrap();
+        assert!(
+            page.contains("id=\"og-call-source-warning\"")
+                && page.contains("cannot tell whether its calls come from a genotyping array"),
+            "an unreadable header gives the unknown-source warning: {page}"
+        );
+    }
+
+    assert_eq!(
+        run(&chip, &work.path("no-such.report.html")),
+        1,
+        "a report that cannot be read is an error"
+    );
 }
