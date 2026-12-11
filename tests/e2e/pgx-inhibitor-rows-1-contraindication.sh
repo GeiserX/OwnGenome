@@ -16,7 +16,12 @@
 #     hits and gives the valproic acid WARNING;
 #   - control: a copy of the pipeline whose main.nf passes [] for the
 #     contraindication table gives no such line, so the check above depends
-#     on main.nf's ch_contraindications line.
+#     on main.nf's ch_contraindications line;
+#   - PharmCAT's input VCF reaches the parser (--vcf): a chip-to-vcf.sh
+#     header in vcf/<sample>.vcf.gz marks every call as a genotyping array
+#     call in step 27's report and table, a corrupt one marks them as of
+#     unknown source, and CPIC_LOOKUP gets the sample's VCF from the PGx
+#     workflow, whose sequencing header gives neither mark.
 . "$(dirname "$0")/lib.sh"
 
 G="$GENOME_DIR"
@@ -66,6 +71,33 @@ OUT=$(cat "$REC" 2>/dev/null)
 check "control, step 27 without the hits table: the genes are listed as not checked" \
   has 'Not checked: no ClinVar hits table' "$OUT"
 check "control, step 27 without the hits table: no valproic acid line" lacks 'WARNING: valproic acid' "$OUT"
+
+# --- bash step 27: PharmCAT's input VCF says where the calls came from ------------
+S2_VCF="${G}/${S2}/vcf/${S2}.vcf.gz"
+mkdir -p "${S2_VCF%/*}"
+printf '##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$S2" > "$S2_VCF"
+# Older than the PharmCAT report, as after step 07.
+touch -t 202001010000 "$S2_VCF"
+run_step 27-cpic-lookup.sh "$S2"
+check_step_exit 27-cpic-lookup.sh
+OUT=$(cat "$REC" 2>/dev/null)
+check "step 27, chip VCF: the report opens with the array WARNING" \
+  has '^WARNING: The input VCF holds genotyping array \(chip\) calls\.' "$OUT"
+check "step 27, chip VCF: the CYP2C9 result is labelled an array call" \
+  has '^CYP2C9 .*\[Genotyping array call\. Confirm with clinical testing\]$' "$OUT"
+check "step 27, chip VCF: the phenotypes table records the source" \
+  grep -q $'^CYP2C9\t\\*1/\\*1\tNormal Metabolizer\tnormal\tgenotyping array$' "$PHENO"
+printf '\037\213\010\000not a gzip stream\n' > "$S2_VCF"
+touch -t 202001010000 "$S2_VCF"
+run_step 27-cpic-lookup.sh "$S2"
+check_step_exit 27-cpic-lookup.sh
+OUT=$(cat "$REC" 2>/dev/null)
+check "unreadable control, step 27: the report says the call source is not known" \
+  has '^WARNING: The header of the input VCF could not be read' "$OUT"
+check "unreadable control, step 27: the phenotypes table records an unknown source" \
+  grep -q $'^CYP2C9\t\\*1/\\*1\tNormal Metabolizer\tnormal\tunknown$' "$PHENO"
+check "unreadable control, step 27: no array WARNING" lacks 'genotyping array \(chip\) calls\.' "$OUT"
+rm -f "$S2_VCF"
 
 # --- Nextflow: CLINVAR_SCREEN's hits reach CPIC_LOOKUP -----------------------------
 if ! command -v nextflow >/dev/null; then
@@ -117,6 +149,14 @@ check_ge "CLINVAR_SCREEN: the POLG record is a hit" \
 NF_REC=$(cat "${NF_OUT}/${SAMPLE}/cpic/${SAMPLE}_cpic_recommendations.txt" 2>/dev/null)
 check "CPIC_LOOKUP: the POLG hit gives the valproic acid WARNING" \
   has "WARNING: valproic acid -- POLG ${PC}:${PP} ${PR}>${PA}, genotype [^,]+, ClinVar Pathogenic\." "$NF_REC"
+# The PGx workflow hands CPIC_LOOKUP the sample's VCF; its sequencing header
+# is read to #CHROM, so the report has neither the array nor the unknown mark.
+CPIC_CMD=$(grep -l 'og pgx cpic-report' "${E2E_WORK}"/nf-work-contra/*/*/.command.sh 2>/dev/null | head -1)
+check "CPIC_LOOKUP: the task gets PharmCAT's input VCF (--vcf)" \
+  grep -Eq -- '--vcf [^ ]+\.vcf(\.gz)?' "${CPIC_CMD:-/dev/null}"
+check "CPIC_LOOKUP: a sequencing VCF gives no array WARNING" lacks 'genotyping array' "$NF_REC"
+check "CPIC_LOOKUP: the VCF's header was read (no unknown-source WARNING)" \
+  lacks 'header of the input VCF could not be read' "$NF_REC"
 
 # Control: the same run from a copy of the pipeline whose main.nf passes []
 # for the contraindication table.

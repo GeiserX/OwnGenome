@@ -809,6 +809,44 @@ fn the_members_side_by_side() {
     );
 }
 
+/// A member's CPIC call that step 27 marked as genotyping array data keeps
+/// that note on the family page; a call without it shows none.
+#[test]
+fn a_cpic_call_from_array_data_is_marked_side_by_side() {
+    let review = "Genotyping array call. Confirm with clinical testing";
+    let mut chip = summary(
+        "*1/*1",
+        &[("DPYD", "*1/*2A", "Intermediate Metabolizer")],
+        "H1",
+        None,
+    );
+    set(
+        &mut chip,
+        &["sections", "cpic", "data", "genes"],
+        j(
+            r#"[{"gene": "DPYD", "diplotype": "*1/*2A", "phenotype": "Intermediate Metabolizer",
+              "call_source": "genotyping array"}]"#,
+        ),
+    );
+    let plain = summary(
+        "*1/*1",
+        &[("DPYD", "*1/*2A", "Intermediate Metabolizer")],
+        "H1",
+        None,
+    );
+    let sb = side_by_side(
+        &names(&["A", "B"]),
+        &sums(&[("A", Some(chip)), ("B", Some(plain))]),
+    );
+    assert_eq!(
+        values(&sb, "Medicines", "DPYD"),
+        vec![
+            format!("*1/*2A \"Intermediate Metabolizer\" [{review}]"),
+            "*1/*2A \"Intermediate Metabolizer\"".to_owned(),
+        ]
+    );
+}
+
 #[test]
 fn a_summary_linking_out_of_its_run_is_never_read() {
     let root = tmp("root");

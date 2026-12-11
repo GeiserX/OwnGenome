@@ -21,7 +21,8 @@
 #   step 27             passes step 36's table, even a missing one, to the
 #                       parser when PharmCAT's report has outside calls, so
 #                       outside calls step 36 no longer confirms get no
-#                       drug guidance
+#                       drug guidance; and passes PharmCAT's input VCF
+#                       (--vcf), whose header marks genotyping array data
 # Files in CASE_WORK steer the hook: depth-status (the depth check's verdict,
 # ok by default) and interrupt (the caller writes its result, then fails).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -271,6 +272,8 @@ run_expect 0 cpic-bash-newer "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has cpic-bash-newer 'Input: .*vcf/sample1\.report\.json$'
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 dropped a PyPGx summary made from unchanged inputs before the PharmCAT report"
+docker_log_has 'og pgx cpic-report .*--vcf /genome/sample1/vcf/sample1\.vcf\.gz' \
+  "step 27 did not pass PharmCAT's input VCF, whose header says whether the calls come from a genotyping array"
 # A BAM or VCF newer than the summary makes it stale. Step 27 stops before
 # the parser and removes its earlier CYP2C19 result (here a normal one),
 # so no result is left without the summary's review hold.
