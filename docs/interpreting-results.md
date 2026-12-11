@@ -86,7 +86,7 @@ Each chapter of the report has its own page in this guide. The links below keep 
     - [Lp(a) and the LPA KIV-2 Count (Step 46, opt-in)](results/structural-and-repeats.md#lpa-and-the-lpa-kiv-2-count-step-46-opt-in){ #lpa-and-the-lpa-kiv-2-count-step-46-opt-in }
     - [Mobile Element Insertions (Step 50, opt-in)](results/structural-and-repeats.md#mobile-element-insertions-step-50-opt-in){ #mobile-element-insertions-step-50-opt-in }
 - [Ancestry, Lineage and Polygenic Scores](results/ancestry-and-lineage.md)
-    - [ROH Analysis (Step 11)](results/ancestry-and-lineage.md#roh-analysis-step-11){ #roh-analysis-step-11 }: [What It Means](results/ancestry-and-lineage.md#what-it-means){ #what-it-means_1 }, [How to Read](results/ancestry-and-lineage.md#how-to-read){ #how-to-read }, [Centromeric Artifacts](results/ancestry-and-lineage.md#centromeric-artifacts){ #centromeric-artifacts }
+    - [ROH Analysis (Step 11)](results/ancestry-and-lineage.md#roh-analysis-step-11){ #roh-analysis-step-11 }: [What It Means](results/ancestry-and-lineage.md#what-it-means){ #what-it-means_1 }, [How to Read](results/ancestry-and-lineage.md#how-to-read){ #how-to-read }, [Centromeres and Heterochromatin](results/ancestry-and-lineage.md#centromeric-artifacts){ #centromeric-artifacts }
     - [Mitochondrial Haplogroup (Step 12)](results/ancestry-and-lineage.md#mitochondrial-haplogroup-step-12){ #mitochondrial-haplogroup-step-12 }: [What It Means](results/ancestry-and-lineage.md#what-it-means_1){ #what-it-means_2 }, [Common European Haplogroups](results/ancestry-and-lineage.md#common-european-haplogroups){ #common-european-haplogroups }, [Medical Relevance](results/ancestry-and-lineage.md#medical-relevance){ #medical-relevance }, [Exploring Your Branch](results/ancestry-and-lineage.md#exploring-your-branch){ #exploring-your-branch }
     - [Mitochondrial Variants (Step 20)](results/ancestry-and-lineage.md#mitochondrial-variants-step-20){ #mitochondrial-variants-step-20 }
     - [Ancient Populations (Step 44, opt-in)](results/ancestry-and-lineage.md#ancient-populations-step-44-opt-in){ #ancient-populations-step-44-opt-in }
@@ -218,12 +218,13 @@ No Pathogenic or Likely pathogenic variant, in the cancer panel or in the second
 ### ROH (Step 11)
 
 ```
-Autosomal ROH >5MB (potential consanguinity signal):
+Autosomal ROH of 5 Mb or more outside centromere and heterochromatin bands (potential consanguinity signal):
 
-NOTE: Centromeric ROH (chr1:125-143MB, chr9:42-60MB, chr18:15-20MB) are technical artifacts, not real.
+NOTE: allele frequencies: <source>. Only the panel's
+      sites were used. The long segments are the signal; segment edges and the short segments are estimates.
 ```
 
-No line under the heading means no segment of 5 Mb or more: no evidence of related parents. If there are some, add them up and compare the total with the table in [step 11](11-roh-analysis.md#total-roh-and-parental-relationship).
+No line under the heading means no segment of 5 Mb or more: no evidence of related parents. If there are some, add them up (their lengths already leave out the bands, so subtract nothing) and compare the total with the table in [step 11](11-roh-analysis.md#total-roh-and-parental-relationship).
 
 ### Telomere Length (Step 10) { #telomere-length-step-10_1 }
 
