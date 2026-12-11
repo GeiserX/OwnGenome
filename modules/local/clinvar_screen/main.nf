@@ -226,10 +226,10 @@ process CLINVAR_SCREEN {
         { print }
     ' hits_tagged.vcf hits_tagged.vcf > ${meta.id}_clinvar_hits.vcf
 
-    # The same hits as a table, one row per hit
-    printf 'chrom\\tpos\\tref\\talt\\tgenotype\\tclinvar_id\\tgeneinfo\\tclnsig\\tclnrevstat\\n' > ${meta.id}_clinvar_hits.tsv
-    bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \\
-        ${meta.id}_clinvar_hits.vcf >> ${meta.id}_clinvar_hits.tsv
+    # The same hits as a table, one row per hit, as scripts/06 writes it
+    # (og clinvar hits --table): the record's nine columns, then the marks
+    # the reports show and CLNDN
+    og clinvar hits --table ${meta.id}_clinvar_hits.vcf > ${meta.id}_clinvar_hits.tsv
 
     # Step 3c: the conflicting records some labs call pathogenic, matched as
     # scripts/06 matches them (the same candidates, the subset split and
