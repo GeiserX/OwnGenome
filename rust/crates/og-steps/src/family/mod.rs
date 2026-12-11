@@ -31,6 +31,8 @@ mod vcf;
 
 use og_pedigree::Die;
 
+pub use check::chrx_sex;
+
 const USAGE: &str = "usage: og family {plan,prepare,check,report,segments,ibd} ...\n";
 
 /// Runs `og family ARGS`; returns the exit code.

@@ -155,27 +155,10 @@ pub fn x_sex(row: &Row) -> Option<Sex> {
         num(cell(row, "X_hom_alt"))?,
     );
     // A missing column passes (older somalier); a value that is not a
-    // number (nan from 0/0) fails, as somalier's own `< 0.06` does.
-    if let Some(raw) = cell(row, "p_middling_ab") {
-        match num(Some(raw)) {
-            Some(m) if m < 0.06 => {}
-            _ => return None,
-        }
-    }
-    if n <= 10.0 {
-        return None;
-    }
-    if hom == 0.0 {
-        return (het > 0.0).then_some(Sex::Female);
-    }
-    let ratio = het / hom;
-    if ratio < 0.05 {
-        Some(Sex::Male)
-    } else if ratio > 0.4 {
-        Some(Sex::Female)
-    } else {
-        None
-    }
+    // number (nan from 0/0) fails, as somalier's own `< 0.06` does. The
+    // rule is shared with `og family check`'s sex check.
+    let middling = cell(row, "p_middling_ab").map(|raw| num(Some(raw)));
+    og_steps::family::chrx_sex(n, het, hom, middling).and_then(Sex::from_word)
 }
 
 /// The inputs of the verdict.
