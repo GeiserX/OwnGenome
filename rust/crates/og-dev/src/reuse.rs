@@ -10,22 +10,29 @@
 //! writes (`assets/output_contract.tsv`) read without `cache_require`, and in
 //! Nextflow `readlink -f`, `.exists()`, `storeDir`, a `cache` directive and
 //! an index linked into an output. Each site is keyed by file, function
-//! (`main` for top-level code, the process in Nextflow) and pattern, with a
-//! count, never by line.
+//! (`main` for top-level code, the process in Nextflow), pattern and the
+//! site's own text with spaces collapsed, never by line number, so a changed
+//! line or a new bypass in an old one's place is a new site. A
+//! `cache_require` covers a read only when it comes before the read in the
+//! same function, at the read's depth or above, and stops the step when it
+//! refuses; one in another function, in a message or after the read covers
+//! nothing.
 //!
 //! `tests/reuse-baseline.tsv` lists the sites that existed when the check
-//! landed; each rollout pull request removes its own. `tests/reuse-allow.tsv`
-//! lists sites that only check a tool finished, a log or a lock, each with a
-//! reason. A site in neither fails, and so does a row whose site is gone, so
-//! the baseline can only shrink. With `--base REV` it also fails a baseline
-//! that grew since REV, and a step whose code changed since REV without a
+//! landed, one row per site; each rollout pull request removes its own.
+//! `tests/reuse-allow.tsv` lists sites that only check a tool finished, a
+//! log or a lock, each with a reason. A site in neither fails, and so does a
+//! row whose site is gone, so the baseline can only shrink. With `--base
+//! REV` it also fails a baseline that grew since REV, a step that dropped
+//! its `CACHE_RECIPE`, and a step whose code changed since REV without a
 //! raised `CACHE_RECIPE` (a log line, a message or a comment needs none; a
-//! commit trailer `Cache-Recipe: same <step> (<reason>)` lets a change that
-//! cannot alter the output pass, and `Cache-Recipe: same all (<reason>)` a
-//! change to every step at once). A step's code is its own lines, the
-//! library functions it calls and the awk programs and `bin/` helpers
-//! either names. `--self-test` plants each listed case of
-//! the design note in a copy of its file and must catch it.
+//! message that also runs a command is code; a commit trailer
+//! `Cache-Recipe: same <step> (<reason>)` lets a change that cannot alter
+//! the output pass, and `Cache-Recipe: same all (<reason>)` a change to
+//! every step at once). A step's code is its own lines, the library
+//! functions it calls and the awk programs and `bin/` helpers either names.
+//! `--self-test` plants each listed case of the design note in a copy of its
+//! file and must catch it.
 
 use regex::{Regex, RegexSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,8 +49,13 @@ pub const BASELINE: &str = "tests/reuse-baseline.tsv";
 pub const ALLOW: &str = "tests/reuse-allow.tsv";
 const CONTRACT: &str = "assets/output_contract.tsv";
 
-/// (file, function, pattern) → how many lines.
-pub type Counts = BTreeMap<(String, String, String), usize>;
+/// (file, function, pattern, site text) → how many lines have that text.
+pub type Counts = BTreeMap<(String, String, String, String), usize>;
+
+/// A site's text as the tables hold it: trimmed, spaces collapsed.
+pub fn site_text(line: &str) -> String {
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lang {
@@ -131,8 +143,58 @@ static PRESENCE_EXIT: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static VAR_REF: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)"));
+static REQUIRE: LazyLock<Regex> = LazyLock::new(|| re(r"^(if\s+!\s*)?cache_require\s"));
+static STOP: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(?:exit|return)\s+[1-9][0-9]*\b|^die\b|^fail\b"));
 static ASSIGN: LazyLock<Regex> =
     LazyLock::new(|| re(r"^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\+?="));
+
+/// The text after the first control operator (`;`, `&`, `|`, a redirection)
+/// outside quotes, or None when the line is one plain command.
+fn unquoted_tail(t: &str) -> Option<&str> {
+    let (mut sq, mut dq, mut esc) = (false, false, false);
+    for (i, c) in t.char_indices() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        match c {
+            '\\' if !sq => esc = true,
+            '\'' if !dq => sq = !sq,
+            '"' if !sq => dq = !dq,
+            ';' | '&' | '|' | '>' | '<' if !sq && !dq => return Some(&t[i..]),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether line `i` is a `cache_require` that stops the step when it
+/// refuses: a plain call (cache.sh exits 2), one followed by `|| exit N` or
+/// `|| return N` with N above 0, or `if ! cache_require …; then` whose
+/// branch starts by stopping. Not one in a message, after `||`, or in a
+/// condition that goes on.
+fn is_require(lines: &[&str], i: usize) -> bool {
+    let t = lines[i].trim();
+    let Some(m) = REQUIRE.captures(t) else {
+        return false;
+    };
+    if m.get(1).is_some() {
+        let then = t.trim_end().ends_with("then");
+        let next = lines.get(i + 1).map(|l| l.trim()).unwrap_or("");
+        return then && STOP.is_match(next);
+    }
+    match unquoted_tail(t) {
+        None => true,
+        Some(rest) => rest
+            .strip_prefix("||")
+            .is_some_and(|r| STOP.is_match(r.trim_start()) && unquoted_tail(r).is_none()),
+    }
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
 
 /// The step of a step script, from its name (`scripts/07-pharmacogenomics.sh` → `07`).
 fn script_step(rel: &str) -> Option<String> {
@@ -302,9 +364,9 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         lines.truncate(i);
     }
     let funcs = functions(lang, &lines);
-    let mut add = |f: &str, p: &str| {
+    let mut add = |f: &str, p: &str, site: &str| {
         *counts
-            .entry((rel.to_owned(), f.to_owned(), p.to_owned()))
+            .entry((rel.to_owned(), f.to_owned(), p.to_owned(), site.to_owned()))
             .or_default() += 1;
     };
     let pats: &[(&str, Regex)] = match lang {
@@ -313,44 +375,57 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         Lang::Rust => &RUST,
     };
     let own_step = script_step(rel);
-    // cache_require lines by function, and the variables they name.
-    let mut requires: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    if lang == Lang::Bash {
-        for (i, l) in lines.iter().enumerate() {
-            if l.contains("cache_require") && !is_comment(lang, l) {
-                requires.entry(funcs[i].as_str()).or_default().push(l);
-            }
-        }
-    }
-    let all_requires: Vec<&str> = requires.values().flatten().copied().collect();
-    // The contract paths a cache_require covers: spelled in it, or assigned
-    // to a variable it names.
-    let mut required: BTreeSet<usize> = BTreeSet::new();
-    for l in &all_requires {
-        required.extend(contract.set.matches(l).iter());
-        for v in VAR_REF.captures_iter(l) {
-            for m in lines.iter().filter(|m| !is_comment(lang, m)) {
-                if ASSIGN.captures(m).is_some_and(|a| a[1] == v[1]) {
-                    required.extend(contract.set.matches(m).iter());
-                }
-            }
-        }
-    }
+    // The lines that are a guarding cache_require.
+    let requires: Vec<usize> = if lang == Lang::Bash {
+        (0..lines.len())
+            .filter(|&i| !is_comment(lang, lines[i]) && is_require(&lines, i))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // Whether a require for contract path `k` (spelled in it, or through a
+    // variable `var`) comes before line `at` in its function, at its depth
+    // or above.
+    // Whether require `j` names contract path `k`: spelled in it, through
+    // `var`, or through a variable assigned that path earlier in its
+    // function.
+    let names = |j: usize, k: usize, var: Option<&str>| {
+        let p = &contract.paths[k].re;
+        p.is_match(lines[j])
+            || VAR_REF.captures_iter(lines[j]).any(|m| {
+                let n = &m[1];
+                var == Some(n)
+                    || (0..j).any(|a| {
+                        funcs[a] == funcs[j]
+                            && p.is_match(lines[a])
+                            && ASSIGN.captures(lines[a]).is_some_and(|x| &x[1] == n)
+                    })
+            })
+    };
+    let guards = |k: usize, var: Option<&str>, at: usize| {
+        requires.iter().any(|&j| {
+            j < at
+                && funcs[j] == funcs[at]
+                && indent(lines[j]) <= indent(lines[at])
+                && names(j, k, var)
+        })
+    };
     for (i, line) in lines.iter().enumerate() {
         if is_comment(lang, line) {
             continue;
         }
         let f = &funcs[i];
+        let site = site_text(line);
         for (name, r) in pats {
             if r.is_match(line) {
-                add(f, name);
+                add(f, name, &site);
             }
         }
         if lang == Lang::Rust
             && rel.starts_with("rust/crates/og-setup/")
             && RUST_MARKER.is_match(line)
         {
-            add(f, "marker");
+            add(f, "marker", &site);
         }
         if lang != Lang::Bash {
             continue;
@@ -386,17 +461,17 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
                 .iter()
                 .any(|l| l.contains("exit 1") || l.contains("exit 2") || l.contains("return 1"))
             {
-                add(f, "have-output-gate");
+                add(f, "have-output-gate", &site);
             }
         } else if HAVE_OUTPUT_IF.is_match(line) {
             if exits0(&branch()) {
-                add(f, "have-output-skip");
+                add(f, "have-output-skip", &site);
             }
         } else if (PRESENCE_IF.is_match(line) && exits0(&branch())) || PRESENCE_EXIT.is_match(line)
         {
-            add(f, "presence-skip");
+            add(f, "presence-skip", &site);
         }
-        if line.contains("cache_require") {
+        if requires.contains(&i) {
             continue;
         }
         for k in contract.set.matches(line).iter() {
@@ -404,15 +479,32 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
             if own_step.as_deref() == Some(c.step.as_str()) {
                 continue;
             }
-            // A read is covered only by a cache_require of its own path,
-            // never by one of another path in the same function.
-            let satisfied = required.contains(&k)
-                || ASSIGN.captures(line).is_some_and(|m| {
-                    let v = re(&format!(r#"\$\{{?{}\}}?\b"#, regex::escape(&m[1])));
-                    all_requires.iter().any(|l| v.is_match(l))
-                });
-            if !satisfied {
-                add(f, &format!("contract-read:{}", c.step));
+            // A path put in a variable is read where the variable is used:
+            // each use in the function must come after a require of it.
+            let covered = match ASSIGN.captures(line) {
+                Some(m) => {
+                    let v = m[1].to_owned();
+                    let used = re(&format!(r#"\$\{{?{}\b"#, regex::escape(&v)));
+                    let uses: Vec<usize> = (i + 1..lines.len())
+                        .filter(|&u| {
+                            funcs[u] == funcs[i]
+                                && !requires.contains(&u)
+                                && !is_comment(lang, lines[u])
+                                && !is_message(lines[u].trim())
+                                && used.is_match(lines[u])
+                        })
+                        .collect();
+                    // A require of it must follow in the function, and
+                    // come before each use.
+                    requires
+                        .iter()
+                        .any(|&j| j > i && funcs[j] == funcs[i] && names(j, k, Some(&v)))
+                        && uses.iter().all(|&u| guards(k, Some(&v), u))
+                }
+                None => guards(k, None, i),
+            };
+            if !covered {
+                add(f, &format!("contract-read:{}", c.step), &site);
             }
         }
     }
@@ -478,39 +570,47 @@ pub fn scan(root: &Path) -> Counts {
     counts
 }
 
-/// A baseline or allowlist: (file, function, pattern) → count.
-pub fn read_table(text: &str) -> Result<Counts, String> {
+/// A baseline or allowlist: one row per site (file, function, pattern,
+/// site text), and in the allowlist its reason. A site whose text appears
+/// twice in its function has two rows.
+pub fn read_table(text: &str, reasons: bool) -> Result<Counts, String> {
     let mut out = Counts::new();
+    let want = if reasons { 5 } else { 4 };
     for (n, line) in text.lines().enumerate() {
         if line.starts_with('#') || line.trim().is_empty() || line.starts_with("file\t") {
             continue;
         }
         let c: Vec<&str> = line.split('\t').collect();
-        let count = c.get(3).and_then(|v| v.parse::<usize>().ok());
-        match (c.len() >= 4, count) {
-            (true, Some(k)) if k > 0 => {
-                if c.len() >= 5 && c[4].trim().is_empty() {
-                    return Err(format!("line {}: an allowlist row needs a reason", n + 1));
-                }
-                let key = (c[0].to_owned(), c[1].to_owned(), c[2].to_owned());
-                if out.insert(key, k).is_some() {
-                    return Err(format!("line {}: the row is listed twice", n + 1));
-                }
-            }
-            _ => {
-                return Err(format!(
-                    "line {}: not file, function, pattern, count",
-                    n + 1
-                ));
-            }
+        if c.len() != want || c[..4].iter().any(|v| v.trim().is_empty()) {
+            return Err(format!(
+                "line {}: not file, function, pattern, site{}",
+                n + 1,
+                if reasons { ", reason" } else { "" }
+            ));
         }
+        if reasons && c[4].trim().is_empty() {
+            return Err(format!("line {}: an allowlist row needs a reason", n + 1));
+        }
+        if site_text(c[3]) != c[3] {
+            return Err(format!(
+                "line {}: the site is not written as the check writes it (trimmed, spaces collapsed)",
+                n + 1
+            ));
+        }
+        let key = (
+            c[0].to_owned(),
+            c[1].to_owned(),
+            c[2].to_owned(),
+            c[3].to_owned(),
+        );
+        *out.entry(key).or_default() += 1;
     }
     Ok(out)
 }
 
-fn read_file_table(path: &Path) -> Result<Counts, String> {
+fn read_file_table(path: &Path, reasons: bool) -> Result<Counts, String> {
     match fs::read_to_string(path) {
-        Ok(t) => read_table(&t).map_err(|e| format!("{}: {e}", path.display())),
+        Ok(t) => read_table(&t, reasons).map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Counts::new()),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
@@ -539,16 +639,16 @@ pub fn compare(
             baseline.get(k).copied().unwrap_or(0),
             allow.get(k).copied().unwrap_or(0),
         );
-        let (file, func, pat) = k;
+        let (file, func, pat, site) = k;
         if f > b + a {
             out.push(format!(
-                "{file}: {func}: {pat}: {f} site(s), {} known. Reuse through og cache (docs/design/cache-keys.md), or list a site that only checks a tool finished in {ALLOW} with a reason.",
+                "{file}: {func}: {pat}: a new site: {site} ({f} found, {} known). Reuse through og cache (docs/design/cache-keys.md), or list a site that only checks a tool finished in {ALLOW} with a reason.",
                 b + a
             ));
         } else if f < b + a {
             let table = if b > 0 { BASELINE } else { ALLOW };
             out.push(format!(
-                "{file}: {func}: {pat}: {f} site(s) now, {} listed. Lower or remove the row in {table} (og dev reuse check --write-baseline).",
+                "{file}: {func}: {pat}: a listed site is gone: {site} ({f} found, {} listed). Remove its row from {table} (og dev reuse check --write-baseline).",
                 b + a
             ));
         }
@@ -559,14 +659,15 @@ pub fn compare(
 fn baseline_text(found: &Counts, allow: &Counts) -> String {
     let mut s = String::from(
         "# tests/reuse-baseline.tsv: the reuse sites that do not go through og cache yet\n\
-         # (og dev reuse check, docs/design/cache-keys.md). Each rollout pull request removes\n\
-         # its own rows; the list only shrinks. Rewrite it with og dev reuse check --write-baseline.\n\
-         file\tfunction\tpattern\tcount\n",
+         # (og dev reuse check, docs/design/cache-keys.md), one row per site with its text. Each\n\
+         # rollout pull request removes its own rows; the list only shrinks. Rewrite it with\n\
+         # og dev reuse check --write-baseline.\n\
+         file\tfunction\tpattern\tsite\n",
     );
     for (k, f) in found {
         let n = f.saturating_sub(allow.get(k).copied().unwrap_or(0));
-        if n > 0 {
-            s.push_str(&format!("{}\t{}\t{}\t{n}\n", k.0, k.1, k.2));
+        for _ in 0..n {
+            s.push_str(&format!("{}\t{}\t{}\t{}\n", k.0, k.1, k.2, k.3));
         }
     }
     s
@@ -591,8 +692,9 @@ fn at(root: &Path, rev: &str, rel: &str) -> Option<String> {
     git(root, &["show", &format!("{rev}:{rel}")]).ok()
 }
 
-/// A message to the terminal or log: an `echo` or `printf` with no
-/// redirection into a file and no pipe outside quotes.
+/// A message to the terminal or log: one `echo` or `printf` with no
+/// redirection into a file, and no pipe, `;`, `&&`, `||` or `&` outside
+/// quotes and no command substitution, so it runs nothing else.
 fn is_message(t: &str) -> bool {
     // `printf -v VAR` sets a variable; it prints nothing.
     if !(t == "echo" || t.starts_with("echo ") || t.starts_with("printf "))
@@ -603,17 +705,22 @@ fn is_message(t: &str) -> bool {
     let t = ["1>&2", ">&2", "2>&1", "> /dev/stderr", ">/dev/stderr"]
         .iter()
         .fold(t.to_owned(), |s, r| s.replace(r, ""));
-    let (mut sq, mut dq, mut esc) = (false, false, false);
-    for c in t.chars() {
+    if unquoted_tail(&t).is_some() {
+        return false;
+    }
+    // `$(…)` and backticks run a command even inside double quotes.
+    let (mut sq, mut esc) = (false, false);
+    let b = t.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
         if esc {
             esc = false;
             continue;
         }
         match c {
-            '\\' if !sq => esc = true,
-            '\'' if !dq => sq = !sq,
-            '"' if !sq => dq = !dq,
-            '>' | '|' if !sq && !dq => return false,
+            b'\\' if !sq => esc = true,
+            b'\'' => sq = !sq,
+            b'`' if !sq => return false,
+            b'$' if !sq && b.get(i + 1) == Some(&b'(') => return false,
             _ => {}
         }
     }
@@ -749,11 +856,17 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
     steps.sort();
     for rel in steps {
         let now = fs::read_to_string(root.join(&rel)).unwrap_or_default();
-        let (Some(n_now), Some(then)) = (recipe_of(&now), at(root, base, &rel)) else {
+        let Some(then) = at(root, base, &rel) else {
             continue;
         };
         let Some(n_then) = recipe_of(&then) else {
             continue; // the step takes up receipts in this change
+        };
+        let Some(n_now) = recipe_of(&now) else {
+            problems.push(format!(
+                "{rel}: CACHE_RECIPE was {n_then} at {base} and is gone now. A step that keeps receipts keeps its number; raise it instead."
+            ));
+            continue;
         };
         if n_now > n_then {
             continue;
@@ -877,8 +990,8 @@ pub fn check_file(root: &Path, rel: &str, extra: &str) -> Result<Vec<String>, St
     let only: BTreeSet<String> = [rel.to_owned()].into();
     Ok(compare(
         &found,
-        &read_file_table(&root.join(BASELINE))?,
-        &read_file_table(&root.join(ALLOW))?,
+        &read_file_table(&root.join(BASELINE), false)?,
+        &read_file_table(&root.join(ALLOW), true)?,
         Some(&only),
     ))
 }
@@ -956,7 +1069,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     let found = scan(&root);
-    let allow = match read_file_table(&root.join(ALLOW)) {
+    let allow = match read_file_table(&root.join(ALLOW), true) {
         Ok(a) => a,
         Err(e) => {
             let _ = writeln!(out, "FAIL: {e}");
@@ -972,7 +1085,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
         };
     }
-    let baseline = match read_file_table(&root.join(BASELINE)) {
+    let baseline = match read_file_table(&root.join(BASELINE), false) {
         Ok(b) => b,
         Err(e) => {
             let _ = writeln!(out, "FAIL: {e}");
@@ -982,14 +1095,14 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut problems = compare(&found, &baseline, &allow, None);
     if let Some(base) = &base {
         if let Some(old) = at(&root, base, BASELINE) {
-            match read_table(&old) {
+            match read_table(&old, false) {
                 Ok(old) => {
                     for (k, n) in &baseline {
                         let was = old.get(k).copied().unwrap_or(0);
                         if *n > was {
                             problems.push(format!(
-                                "{BASELINE}: {} {} {} grew from {was} to {n} since {base}; the baseline only shrinks. Reuse through og cache, or list a site that only checks a tool finished in {ALLOW} with a reason.",
-                                k.0, k.1, k.2
+                                "{BASELINE}: {} {} {}: {} grew from {was} to {n} row(s) since {base}; the baseline only shrinks. Reuse through og cache, or list a site that only checks a tool finished in {ALLOW} with a reason.",
+                                k.0, k.1, k.2, k.3
                             ));
                         }
                     }
@@ -1031,6 +1144,13 @@ mod tests {
         assert!(!is_message("printf '%s\\n' x | sort"));
         assert!(!is_message("bcftools view x"));
         assert!(!is_message("printf -v KEY '%s' \"$x\""));
+        // A message that also runs something is code.
+        assert!(!is_message("echo ok && cp old-result.tsv report.tsv"));
+        assert!(!is_message("echo ok; cp a b"));
+        assert!(!is_message("echo \"$(cp a b)\""));
+        assert!(!is_message("echo `cp a b`"));
+        assert!(!is_message("echo ok & cp a b"));
+        assert!(is_message("echo 'a && b; $(c)'"));
     }
 
     #[test]
@@ -1065,7 +1185,8 @@ mod tests {
         let mut n = Counts::new();
         scan_text("scripts/07-pharmacogenomics.sh", bad, &c, &mut n);
         assert_eq!(n.len(), 1, "{n:?}");
-        let good = format!("{bad}cache_require outside_calls \"$OUTSIDE\"\n");
+        let good = bad.replace("\n[ -s", "\ncache_require outside_calls \"$OUTSIDE\"\n[ -s");
+        assert_ne!(good, bad);
         let mut n = Counts::new();
         scan_text("scripts/07-pharmacogenomics.sh", &good, &c, &mut n);
         assert!(n.is_empty(), "{n:?}");
@@ -1076,22 +1197,71 @@ mod tests {
     }
 
     #[test]
-    fn a_table_row_needs_a_count_and_an_allow_row_a_reason() {
-        assert!(read_table("file\tfunction\tpattern\tcount\na\tb\tc\t2\n").is_ok());
-        assert!(read_table("a\tb\tc\tx\n").is_err());
-        assert!(read_table("a\tb\tc\t1\t \n").is_err());
-        assert!(read_table("a\tb\tc\t1\na\tb\tc\t1\n").is_err());
+    fn a_table_row_names_its_site_and_an_allow_row_a_reason() {
+        let t = read_table(
+            "file\tfunction\tpattern\tsite\na\tb\tc\tx -nt y\na\tb\tc\tx -nt y\n",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            t.values().copied().collect::<Vec<_>>(),
+            [2],
+            "a repeated site has two rows"
+        );
+        assert!(read_table("a\tb\tc\n", false).is_err());
+        assert!(
+            read_table("a\tb\tc\tx  -nt y\n", false).is_err(),
+            "spaces collapsed"
+        );
+        assert!(read_table("a\tb\tc\tx\t \n", true).is_err());
+        assert!(read_table("a\tb\tc\tx\twhy\n", true).is_ok());
+        assert!(read_table("a\tb\tc\tx\twhy\n", false).is_err());
     }
 
     #[test]
-    fn the_baseline_only_matches_exact_counts() {
-        let k = ("f".to_owned(), "main".to_owned(), "nt".to_owned());
-        let found: Counts = [(k.clone(), 2)].into();
-        let one: Counts = [(k.clone(), 1)].into();
-        let three: Counts = [(k.clone(), 3)].into();
+    fn the_baseline_only_matches_exact_sites() {
+        let k = |t: &str| {
+            (
+                "f".to_owned(),
+                "main".to_owned(),
+                "nt".to_owned(),
+                t.to_owned(),
+            )
+        };
+        let found: Counts = [(k("[ a -nt b ]"), 2)].into();
+        let one: Counts = [(k("[ a -nt b ]"), 1)].into();
+        let three: Counts = [(k("[ a -nt b ]"), 3)].into();
         assert!(compare(&found, &found, &Counts::new(), None).is_empty());
         assert!(compare(&found, &one, &Counts::new(), None)[0].contains("1 known"));
-        assert!(compare(&found, &three, &Counts::new(), None)[0].contains("Lower or remove"));
+        assert!(compare(&found, &three, &Counts::new(), None)[0].contains("is gone"));
         assert!(compare(&found, &one, &one, None).is_empty());
+        // A new bypass in the place of an old one: the old row does not cover it.
+        let swapped: Counts = [(k("[ a -nt c ]"), 2)].into();
+        let p = compare(&swapped, &found, &Counts::new(), None);
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert!(
+            p.iter().any(|m| m.contains("a new site: [ a -nt c ]")),
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn a_require_guards_only_as_a_command_that_stops() {
+        let l = [
+            "cache_require r \"$P\"",
+            "cache_require r \"$P\" || exit 2",
+            "cache_require r \"$P\" || true",
+            "echo cache_require r \"$P\"",
+            "false && cache_require r \"$P\"",
+            "if ! cache_require r \"$P\"; then",
+            "  exit 2",
+            "if ! cache_require r \"$P\"; then",
+            "  echo missing",
+        ];
+        let got: Vec<bool> = [0, 1, 2, 3, 4, 5, 7]
+            .iter()
+            .map(|&i| is_require(&l, i))
+            .collect();
+        assert_eq!(got, [true, true, false, false, false, true, false]);
     }
 }

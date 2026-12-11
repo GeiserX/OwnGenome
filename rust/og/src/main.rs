@@ -47,7 +47,7 @@ Run a genome (docs/getting-started.md):
                        experimental: a local, read-only MCP server over a run and its report, for an AI client (docs/mcp.md)
 
 Pipeline helpers (the steps run these):
-  og cache hit|seal|digest|id [args]
+  og cache hit|seal|recipe|digest|id [args]
                        reuse a step's outputs only when they are the ones its inputs make (docs/design/cache-keys.md)
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
   og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names)

@@ -1,223 +1,385 @@
 # tests/reuse-baseline.tsv: the reuse sites that do not go through og cache yet
-# (og dev reuse check, docs/design/cache-keys.md). Each rollout pull request removes
-# its own rows; the list only shrinks. Rewrite it with og dev reuse check --write-baseline.
-file	function	pattern	count
-main.nf	workflow	exists	15
-main.nf	workflow	store-dir	1
-modules/local/bloodtype/main.nf	BLOODTYPE	nt	2
-modules/local/exomiser/main.nf	EXOMISER	readlink-f	1
-modules/local/glnexus/main.nf	GLNEXUS	readlink-f	1
-modules/local/html_report/main.nf	report_layout	index-link	1
-modules/local/manta/main.nf	MANTA	readlink-f	1
-modules/local/mei/main.nf	MEI	readlink-f	1
-modules/local/mito_haplogroup/main.nf	MITO_EXTRACT_CHRM	readlink-f	1
-modules/local/prs/main.nf	PRS	readlink-f	3
-modules/local/vntyper/main.nf	VNTYPER	index-link	1
-modules/local/y_haplogroup/main.nf	Y_HAPLOGROUP	readlink-f	1
-rust/crates/og-bam/src/cdna.rs	check	index-open	1
-rust/crates/og-bam/src/cdna.rs	scan	index-open	1
-rust/crates/og-bam/src/cdna.rs	scan_contig	index-open	1
-rust/crates/og-bam/src/lib.rs	main	index-open	1
-rust/crates/og-bam/src/lib.rs	open	index-open	1
-rust/crates/og-bloodtype/src/genotypes.rs	usable_index	index-open	1
-rust/crates/og-bloodtype/src/genotypes.rs	usable_index	modified	2
-rust/crates/og-intervals/src/fasta.rs	main	index-open	1
-rust/crates/og-intervals/src/fasta.rs	open	index-open	1
-rust/crates/og-io/src/tabix.rs	open	index-open	1
-rust/crates/og-io/src/tabix.rs	with_index	index-open	1
-rust/crates/og-live/src/family.rs	candidates_given	modified	1
-rust/crates/og-live/src/family.rs	site_page	modified	1
-rust/crates/og-live/src/state.rs	read	modified	1
-rust/crates/og-lookup/src/vcf.rs	older	modified	1
-rust/crates/og-lookup/src/vcf.rs	read_indexed	index-open	1
-rust/crates/og-map/src/genes.rs	abandoned	modified	1
-rust/crates/og-map/src/stamp.rs	stamp	modified	1
-rust/crates/og-runlog/src/state.rs	read	mtime-order	1
-rust/crates/og-setup/src/check.rs	mtime_path	modified	1
-rust/crates/og-setup/src/install/base/clinvar.rs	conflicting	modified	1
-rust/crates/og-setup/src/install/base/clinvar.rs	conflicting	mtime-order	1
-rust/crates/og-setup/src/install/base/clinvar.rs	publish	marker	1
-rust/crates/og-setup/src/install/keep.rs	newer	modified	2
-rust/crates/og-setup/src/install/panels.rs	ancestry_fine_panel	marker	6
-rust/crates/og-setup/src/install/panels.rs	ancient_panel	marker	2
-rust/crates/og-setup/src/install/panels.rs	archaic	marker	4
-rust/crates/og-setup/src/install/panels.rs	fine_maps	marker	3
-rust/crates/og-setup/src/install/panels.rs	fine_panel_complete	marker	1
-rust/crates/og-setup/src/install/panels.rs	finish_mocha_bed	marker	1
-rust/crates/og-setup/src/install/panels.rs	mocha_data	marker	2
-rust/crates/og-setup/src/install/tools.rs	locityper_data	marker	3
-rust/crates/og-steps/src/pypgx_summary.rs	open	index-open	1
-rust/crates/og-summary/src/collect/group_b.rs	pharmcat_at	mtime-order	1
-rust/crates/og-summary/src/collect/group_c/chrm.rs	contamination_note	mtime-order	1
-rust/crates/og-summary/src/collect/group_c/chrm.rs	mito_annotation	mtime-order	1
-rust/crates/og-summary/src/collect/group_c/repeats.rs	expansions	mtime-order	1
-rust/crates/og-summary/src/collect/group_c/repeats.rs	motif_table	mtime-order	1
-rust/crates/og-summary/src/collect/group_c/traits.rs	window	index-open	1
-rust/crates/og-summary/src/collect/pgx.rs	read_with_index	mtime-order	2
-rust/crates/og-summary/src/collect/phase.rs	verified_sites	index-open	1
-rust/crates/og-summary/src/collect/two_hits.rs	read_step35	mtime-order	1
-rust/crates/og-summary/src/mito.rs	clinvar_alleles	index-open	1
-scripts/01b-fastp-qc.sh	main	input-stamp	1
-scripts/01b-fastp-qc.sh	main	presence-skip	1
-scripts/02-alignment.sh	main	index-guard	2
-scripts/02a-alignment-bwamem2.sh	main	index-guard	1
-scripts/03-deepvariant.sh	main	index-guard	1
-scripts/03a-gatk-haplotypecaller.sh	main	have-output-skip	1
-scripts/03a-gatk-haplotypecaller.sh	main	input-stamp	1
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	4
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	3
-scripts/03b-freebayes.sh	main	have-output-skip	1
-scripts/03b-freebayes.sh	main	input-stamp	1
-scripts/03b-freebayes.sh	main	run-file	4
-scripts/03b-freebayes.sh	main	run-key	3
-scripts/03c-strelka2-germline.sh	main	index-guard	2
-scripts/03c-strelka2-germline.sh	main	input-stamp	1
-scripts/03c-strelka2-germline.sh	main	run-file	3
-scripts/03c-strelka2-germline.sh	main	run-key	3
-scripts/03d-octopus.sh	main	have-output-skip	1
-scripts/03d-octopus.sh	main	index-guard	2
-scripts/03d-octopus.sh	main	input-stamp	1
-scripts/03d-octopus.sh	main	run-file	4
-scripts/03d-octopus.sh	main	run-key	3
-scripts/03e-clair3.sh	main	index-guard	1
-scripts/04-manta.sh	main	index-guard	6
-scripts/04-manta.sh	main	presence-skip	1
-scripts/04a-tiddit.sh	publish_tiddit	index-guard	1
-scripts/04b-gridss.sh	main	have-output-skip	1
-scripts/04c-sniffles2.sh	main	index-guard	1
-scripts/05-annotsv.sh	main	contract-read:04	1
-scripts/05-annotsv.sh	main	contract-read:18	2
-scripts/05-annotsv.sh	main	contract-read:19	1
-scripts/05-annotsv.sh	main	index-guard	1
-scripts/05-annotsv.sh	main	nt	1
-scripts/06-clinvar-screen.sh	main	index-guard	2
-scripts/07-pharmacogenomics.sh	main	contract-read:02	4
-scripts/07-pharmacogenomics.sh	main	contract-read:03	2
-scripts/07-pharmacogenomics.sh	main	contract-read:20	2
-scripts/07-pharmacogenomics.sh	main	contract-read:36	2
-scripts/07-pharmacogenomics.sh	main	index-guard	1
-scripts/08-hla-typing.sh	main	contract-read:36	2
-scripts/09b-stranger.sh	main	index-guard	2
-scripts/09b-stranger.sh	main	nt	2
-scripts/11-roh-analysis.sh	main	contract-read:03	1
-scripts/11-roh-analysis.sh	main	contract-read:25	1
-scripts/11-roh-analysis.sh	main	index-guard	1
-scripts/12-mito-haplogroup.sh	main	contract-read:03	1
-scripts/12-mito-haplogroup.sh	main	contract-read:20	1
-scripts/13-vep-annotation.sh	main	index-guard	1
-scripts/14-imputation-prep.sh	main	contract-read:03	2
-scripts/15-duphold.sh	main	contract-read:02	2
-scripts/15-duphold.sh	main	contract-read:04	1
-scripts/16b-mosdepth.sh	main	have-output-gate	1
-scripts/16b-mosdepth.sh	main	index-guard	1
-scripts/17-cpsr.sh	main	index-guard	1
-scripts/18-cnvpytor.sh	main	contract-read:02	2
-scripts/19-delly.sh	main	contract-read:02	2
-scripts/20-mtoolbox.sh	main	contract-read:02	3
-scripts/20-mtoolbox.sh	main	index-guard	1
-scripts/21-cyrius.sh	main	contract-read:02	3
-scripts/21-cyrius.sh	main	contract-read:36	2
-scripts/22-survivor-merge.sh	main	contract-read:04	1
-scripts/22-survivor-merge.sh	main	contract-read:18	2
-scripts/22-survivor-merge.sh	main	contract-read:19	1
-scripts/23-clinical-filter.sh	main	contract-read:06	1
-scripts/23-clinical-filter.sh	main	contract-read:13	4
-scripts/23-clinical-filter.sh	main	contract-read:30	1
-scripts/23-clinical-filter.sh	main	index-guard	1
-scripts/23-clinical-filter.sh	main	nt	3
-scripts/25-prs.sh	main	contract-read:03	2
-scripts/26-ancestry.sh	main	contract-read:25	2
-scripts/26b-ancestry-fine.sh	main	contract-read:03	2
-scripts/26b-ancestry-fine.sh	main	marker	1
-scripts/27-cpic-lookup.sh	main	contract-read:02	1
-scripts/27-cpic-lookup.sh	main	contract-read:03	1
-scripts/27-cpic-lookup.sh	main	contract-read:06	1
-scripts/27-cpic-lookup.sh	main	contract-read:32	1
-scripts/27-cpic-lookup.sh	main	contract-read:36	1
-scripts/27-cpic-lookup.sh	main	nt	4
-scripts/28-multiqc.sh	main	contract-read:02	2
-scripts/29-mutect2-somatic.sh	call_unit	run-file	1
-scripts/29-mutect2-somatic.sh	call_unit	run-key	1
-scripts/29-mutect2-somatic.sh	has_vcf	index-guard	1
-scripts/29-mutect2-somatic.sh	main	have-output-skip	1
-scripts/29-mutect2-somatic.sh	main	input-stamp	1
-scripts/29-mutect2-somatic.sh	main	run-file	3
-scripts/29-mutect2-somatic.sh	main	run-key	2
-scripts/30-vcfanno.sh	_spliceai_file	index-guard	1
-scripts/30-vcfanno.sh	main	contract-read:13	4
-scripts/30-vcfanno.sh	main	index-guard	8
-scripts/30-vcfanno.sh	main	nt	3
-scripts/30-vcfanno.sh	main	presence-skip	1
-scripts/31-slivar.sh	main	contract-read:13	5
-scripts/31-slivar.sh	main	contract-read:30	1
-scripts/31-slivar.sh	main	index-guard	2
-scripts/31-slivar.sh	main	nt	3
-scripts/32-pypgx.sh	main	contract-read:02	2
-scripts/32-pypgx.sh	main	contract-read:03	2
-scripts/32-pypgx.sh	main	contract-read:36	2
-scripts/33-sample-qc.sh	main	contract-read:02	2
-scripts/33-sample-qc.sh	main	contract-read:03	2
-scripts/33-sample-qc.sh	vb2	contract-read:02	1
-scripts/36-pgx-consensus.sh	main	contract-read:08	2
-scripts/36-pgx-consensus.sh	main	contract-read:21	2
-scripts/36-pgx-consensus.sh	main	contract-read:32	2
-scripts/37-y-haplogroup.sh	main	contract-read:03	1
-scripts/37-y-haplogroup.sh	main	contract-read:16	1
-scripts/38-family.sh	ibd_panel_ok	marker	1
-scripts/38-family.sh	main	contract-read:03	1
-scripts/38-family.sh	main	contract-read:06	1
-scripts/38-family.sh	main	contract-read:23	2
-scripts/38-family.sh	main	index-guard	1
-scripts/39-couple.sh	main	contract-read:06	1
-scripts/39-couple.sh	main	contract-read:18	1
-scripts/39-couple.sh	main	contract-read:19	1
-scripts/39-couple.sh	main	contract-read:35	4
-scripts/40-export-consumer.sh	main	contract-read:03	2
-scripts/41-bloodtype.sh	main	contract-read:03	2
-scripts/41-bloodtype.sh	main	index-guard	2
-scripts/41-bloodtype.sh	main	nt	2
-scripts/42-traits.sh	main	contract-read:03	2
-scripts/42-traits.sh	main	index-guard	1
-scripts/43-archaic.sh	main	contract-read:03	2
-scripts/43-archaic.sh	main	index-guard	1
-scripts/43-archaic.sh	main	marker	1
-scripts/44-ancient.sh	main	contract-read:03	2
-scripts/44-ancient.sh	main	marker	1
-scripts/45-y-str.sh	main	contract-read:16	1
-scripts/46-lpa.sh	main	index-guard	1
-scripts/48-exomiser.sh	main	contract-read:03	1
-scripts/49-chip.sh	main	index-guard	4
-scripts/51-mocha.sh	main	contract-read:03	1
-scripts/51-mocha.sh	main	marker	1
-scripts/52-vntyper.sh	main	index-guard	1
-scripts/benchmark-variants.sh	main	contract-read:03	1
-scripts/benchmark-variants.sh	main	contract-read:03a	1
-scripts/benchmark-variants.sh	main	index-guard	1
-scripts/chip-to-vcf.sh	main	contract-read:03	3
-scripts/generate-report.sh	main	contract-read:24	4
-scripts/generate-report.sh	summary_current	contract-read:24	4
-scripts/generate-report.sh	summary_current	newer	4
-scripts/lib/common.sh	input_stamp	input-stamp	3
-scripts/lib/common.sh	input_stamp	mtime-read	1
-scripts/lib/common.sh	trimmed_reads_current	input-stamp	1
-scripts/lib/common.sh	trimmed_reads_usable	presence-skip	1
-scripts/owngenome-live.sh	main	index-guard	1
-scripts/owngenome-lookup.sh	main	contract-read:03	2
-scripts/owngenome-lookup.sh	main	contract-read:13	2
-scripts/owngenome-lookup.sh	main	contract-read:30	1
-scripts/owngenome-view.sh	main	contract-read:04	1
-scripts/owngenome-view.sh	main	contract-read:22	1
-scripts/run-all.sh	arg	index-guard	2
-scripts/run-all.sh	family_steps	contract-read:03	1
-scripts/run-all.sh	family_steps	contract-read:06	1
-scripts/run-all.sh	family_steps	index-guard	1
-scripts/run-all.sh	family_steps	marker	1
-scripts/run-all.sh	main	contract-read:03	1
-scripts/run-all.sh	main	contract-read:24	2
-scripts/run-all.sh	main	index-guard	3
-scripts/run-all.sh	main	marker	1
-scripts/run-all.sh	rank	contract-read:03	1
-scripts/run-all.sh	rank	index-guard	5
-scripts/run-all.sh	rank	marker	1
-workflows/family.nf	FAMILY	exists	1
-workflows/upstream.nf	UPSTREAM	exists	1
+# (og dev reuse check, docs/design/cache-keys.md), one row per site with its text. Each
+# rollout pull request removes its own rows; the list only shrinks. Rewrite it with
+# og dev reuse check --write-baseline.
+file	function	pattern	site
+main.nf	workflow	exists	&& !file("${params.locityper_data}/DONE").exists()) {
+main.nf	workflow	exists	ch_ancestry_sites = Channel.value(ancestry_sites && ancestry_sites.exists() ? ancestry_sites : [])
+main.nf	workflow	exists	ch_input_dict = Channel.value(input_dict_path != params.reference && input_dict.exists() ? input_dict : [])
+main.nf	workflow	exists	def saved = sf_choice == null && preference.exists() ? preference.text.trim() : null
+main.nf	workflow	exists	if (!proof.exists()) {
+main.nf	workflow	exists	if (!workflow.stubRun && !file("${params.archaic_data}/DONE").exists()) {
+main.nf	workflow	exists	if (ancestry_sites && !ancestry_sites.exists() && !workflow.stubRun) {
+main.nf	workflow	exists	if (file("${params.outdir}/somalier/versions.yml").exists()) {
+main.nf	workflow	exists	if (file("${projectDir}/rust/og.sh").exists()) {
+main.nf	workflow	exists	if (params.ancestry_fine_panel && !workflow.stubRun && !file("${params.ancestry_fine_panel}/model/DONE").exists()) {
+main.nf	workflow	exists	if (params.ancient_panel && !workflow.stubRun && !file("${params.ancient_panel}/DONE").exists()) {
+main.nf	workflow	exists	if (params.pgsc_calc && !file("${params.pgsc_calc}/main.nf").exists()) {
+main.nf	workflow	exists	if (ref_fai.exists()) {
+main.nf	workflow	exists	if (sf_choice == null && saved == null && dir.resolve("logs/run_status.tsv").exists()) {
+main.nf	workflow	exists	} else if (tasks_file.exists()) {
+main.nf	workflow	store-dir	.collectFile(name: 'software_versions.yml', storeDir: "${params.outdir}/pipeline_info", sort: true)
+modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then SEL=-R OVERLAP=--regions-overlap; fi
+modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then region_flag=-R; fi
+modules/local/exomiser/main.nf	EXOMISER	readlink-f	JAVA_OPTS="${xmx}" EXOMISER_DATA_DIRECTORY="\$(readlink -f ${exomiser_data})" \\
+modules/local/glnexus/main.nf	GLNEXUS	readlink-f	def links = [ids, gl].transpose().collect { p -> "ln -s \"\$(readlink -f ${p[1]})\" gvcf/${p[0]}.g.vcf.gz" }.join('\n ')
+modules/local/html_report/main.nf	report_layout	index-link	ln -s "\$(readlink -f "input/\$gvcf_index")" "\$S/vcf/${id}.g.vcf.gz.${gvcf_suffix}"
+modules/local/manta/main.nf	MANTA	readlink-f	LIBEXEC="\$(dirname "\$(readlink -f "\$(command -v configManta.py)")")/../libexec"
+modules/local/mei/main.nf	MEI	readlink-f	ln -s \$(readlink -f ${fasta}) mei_ref.fa
+modules/local/mito_haplogroup/main.nf	MITO_EXTRACT_CHRM	readlink-f	{ echo ">chrM"; dd if="\$(readlink -f ${reference})" bs=1 skip="\$OFF" count="\$((LEN + (LEN + LB - 1) / LB * (LW - LB)))" status=none; } > chrM_ref.fa
+modules/local/prs/main.nf	PRS	readlink-f	--scorefile "\$(readlink -f pgs)/*.txt.gz" \\
+modules/local/prs/main.nf	PRS	readlink-f	VCF=\$(readlink -f target/*)
+modules/local/prs/main.nf	PRS	readlink-f	def ancestry = panel ? '--run_ancestry "$(readlink -f -- ancestry-panel.tar.zst)"' : ''
+modules/local/vntyper/main.nf	VNTYPER	index-link	ln -s "\$W/${bai}" in/${bai}
+modules/local/y_haplogroup/main.nf	Y_HAPLOGROUP	readlink-f	Yleaf -bam ${bam} -o yleaf -rg hg38 --ref-fasta "\$(readlink -f ${reference})" -tree yfull \\
+rust/crates/og-bam/src/cdna.rs	check	index-open	let reader = bam::IndexedReader::from_path(bam).map_err(|e| format!("{bam}: {e}"))?;
+rust/crates/og-bam/src/cdna.rs	scan	index-open	let r = bam::IndexedReader::from_path(bam).map_err(|e| format!("{bam}: {e}"))?;
+rust/crates/og-bam/src/cdna.rs	scan_contig	index-open	let mut reader = bam::IndexedReader::from_path(bam).map_err(|e| format!("{bam}: {e}"))?;
+rust/crates/og-bam/src/lib.rs	main	index-open	reader: bam::IndexedReader,
+rust/crates/og-bam/src/lib.rs	open	index-open	reader: bam::IndexedReader::from_path(path)?,
+rust/crates/og-bloodtype/src/genotypes.rs	usable_index	index-open	let reader = og_io::tabix::Reader::with_index(path, &index).ok()?;
+rust/crates/og-bloodtype/src/genotypes.rs	usable_index	modified	let index_time = std::fs::metadata(&index).ok()?.modified().ok()?;
+rust/crates/og-bloodtype/src/genotypes.rs	usable_index	modified	let vcf_time = std::fs::metadata(path).ok()?.modified().ok()?;
+rust/crates/og-intervals/src/fasta.rs	main	index-open	pub fn with_index(
+rust/crates/og-intervals/src/fasta.rs	open	index-open	Indexed::with_index(path, PathBuf::from(fai))
+rust/crates/og-io/src/tabix.rs	open	index-open	Reader::with_index(path, index)
+rust/crates/og-io/src/tabix.rs	with_index	index-open	pub fn with_index(path: impl AsRef<Path>, index: impl AsRef<Path>) -> io::Result<Reader> {
+rust/crates/og-live/src/family.rs	candidates_given	modified	.and_then(|m| m.modified())
+rust/crates/og-live/src/family.rs	site_page	modified	fs::metadata(&comp).and_then(|m| m.modified()).ok()
+rust/crates/og-live/src/state.rs	read	modified	.modified()
+rust/crates/og-lookup/src/vcf.rs	older	modified	let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+rust/crates/og-lookup/src/vcf.rs	read_indexed	index-open	let mut reader = tabix::Reader::with_index(path, index).map_err(|e| Error::io(&e, path))?;
+rust/crates/og-map/src/genes.rs	abandoned	modified	.and_then(|m| m.modified())
+rust/crates/og-map/src/stamp.rs	stamp	modified	.modified()
+rust/crates/og-runlog/src/state.rs	read	mtime-order	&& pycompat::mtime::mtime(&pt_path)? < st
+rust/crates/og-setup/src/check.rs	mtime_path	modified	std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
+rust/crates/og-setup/src/install/base/clinvar.rs	conflicting	modified	let mtime = |path| fs::metadata(path).and_then(|m| m.modified()).ok();
+rust/crates/og-setup/src/install/base/clinvar.rs	conflicting	mtime-order	let stale = !keep::is_file(&format!("{subset}.tbi")) || mtime(&chr) > mtime(&subset);
+rust/crates/og-setup/src/install/base/clinvar.rs	publish	marker	let release = dir_path.join("RELEASE");
+rust/crates/og-setup/src/install/keep.rs	newer	modified	let Ok(ma) = std::fs::metadata(a).and_then(|m| m.modified()) else {
+rust/crates/og-setup/src/install/keep.rs	newer	modified	match std::fs::metadata(b).and_then(|m| m.modified()) {
+rust/crates/og-setup/src/install/panels.rs	ancestry_fine_panel	marker	echo_to(&model.join("DONE"), &mstamp, err)?;
+rust/crates/og-setup/src/install/panels.rs	ancestry_fine_panel	marker	echo_to(&panel.join("DONE"), &pstamp, err)?;
+rust/crates/og-setup/src/install/panels.rs	ancestry_fine_panel	marker	if cat(&model.join("DONE")) != mstamp {
+rust/crates/og-setup/src/install/panels.rs	ancestry_fine_panel	marker	invalidate_stamp(&model.join("DONE"), err)?;
+rust/crates/og-setup/src/install/panels.rs	ancestry_fine_panel	marker	invalidate_stamp(&model.join("DONE"), err)?;
+rust/crates/og-setup/src/install/panels.rs	ancestry_fine_panel	marker	invalidate_stamp(&panel.join("DONE"), err)?;
+rust/crates/og-setup/src/install/panels.rs	ancient_panel	marker	&part.join("DONE"),
+rust/crates/og-setup/src/install/panels.rs	ancient_panel	marker	if nonempty(&dir.join("DONE")) {
+rust/crates/og-setup/src/install/panels.rs	archaic	marker	echo_to(&dir.join("DONE"), &stamp, err)?;
+rust/crates/og-setup/src/install/panels.rs	archaic	marker	if have && cat(&dir.join("DONE")) == stamp {
+rust/crates/og-setup/src/install/panels.rs	archaic	marker	invalidate_stamp(&dir.join("DONE"), err)?;
+rust/crates/og-setup/src/install/panels.rs	archaic	marker	let mut stamps = vec![dir.join("DONE")];
+rust/crates/og-setup/src/install/panels.rs	fine_maps	marker	echo_to(&maps.join("DONE"), &stamp, err)
+rust/crates/og-setup/src/install/panels.rs	fine_maps	marker	if whole && cat(&maps.join("DONE")) == stamp {
+rust/crates/og-setup/src/install/panels.rs	fine_maps	marker	rm_rf(&maps.join("DONE"), err);
+rust/crates/og-setup/src/install/panels.rs	fine_panel_complete	marker	cat(&panel.join("DONE")) == stamp
+rust/crates/og-setup/src/install/panels.rs	finish_mocha_bed	marker	echo_to(&dir.join("DONE"), stamp, err)
+rust/crates/og-setup/src/install/panels.rs	mocha_data	marker	if cat(&dir.join("DONE")) == stamp && mocha_bed_complete(&dir, &chroms) {
+rust/crates/og-setup/src/install/panels.rs	mocha_data	marker	invalidate_stamp(&dir.join("DONE"), err)?;
+rust/crates/og-setup/src/install/tools.rs	locityper_data	marker	if !rm_rf(&at("DONE"), err) {
+rust/crates/og-setup/src/install/tools.rs	locityper_data	marker	if cat(&at("DONE")) == stamp
+rust/crates/og-setup/src/install/tools.rs	locityper_data	marker	|| !write_line(&at("DONE"), &stamp, err)
+rust/crates/og-steps/src/pypgx_summary.rs	open	index-open	let reader = og_io::tabix::Reader::open(path)?;
+rust/crates/og-summary/src/collect/group_b.rs	pharmcat_at	mtime-order	reports.sort_by_key(|f| std::cmp::Reverse(f.stamp.mtime_ns()));
+rust/crates/og-summary/src/collect/group_c/chrm.rs	contamination_note	mtime-order	if mtime(&f.path)? < mtime(&vcf.path)? {
+rust/crates/og-summary/src/collect/group_c/chrm.rs	mito_annotation	mtime-order	if mtime(&p.path)? < mtime(&vcf.path)? {
+rust/crates/og-summary/src/collect/group_c/repeats.rs	expansions	mtime-order	(Some(a), Some(b)) => mtime(&a.path)? < mtime(&b.path)?,
+rust/crates/og-summary/src/collect/group_c/repeats.rs	motif_table	mtime-order	if mtime(&p.path)? < mtime(after)? {
+rust/crates/og-summary/src/collect/group_c/traits.rs	window	index-open	let mut rd = og_io::tabix::Reader::with_index(path, &tbi).map_err(|e| e.to_string())?;
+rust/crates/og-summary/src/collect/pgx.rs	read_with_index	mtime-order	if report_mtime.is_some_and(|report| stamp.mtime_ns() < report) {
+rust/crates/og-summary/src/collect/pgx.rs	read_with_index	mtime-order	if stamp.mtime_ns() < minimum {
+rust/crates/og-summary/src/collect/phase.rs	verified_sites	index-open	og_io::tabix::Reader::with_index(path, format!("{path}.tbi")).map_err(|e| e.to_string())?;
+rust/crates/og-summary/src/collect/two_hits.rs	read_step35	mtime-order	tables.sort_by(|a, b| pycompat::mtime::py_cmp(&a.1, &b.1));
+rust/crates/og-summary/src/mito.rs	clinvar_alleles	index-open	let mut reader = tabix::Reader::open(path).map_err(|e| format!("{}: {e}", basename(path)))?;
+scripts/01b-fastp-qc.sh	main	input-stamp	input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
+scripts/01b-fastp-qc.sh	main	presence-skip	if [ -s "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz" ] && [ -s "${OUTPUT_DIR}/${SAMPLE}_R2.fastq.gz" ] \
+scripts/02-alignment.sh	main	index-guard	[ -s "${TMP_BAM}.bai" ] || { echo "ERROR: samtools markdup wrote no index" >&2; exit 1; }
+scripts/02-alignment.sh	main	index-guard	if [ -f "${GENOME_DIR}/reference/GRCh38.mmi" ]; then
+scripts/02a-alignment-bwamem2.sh	main	index-guard	[ -s "${TMP_BAM}.bai" ] || { echo "ERROR: samtools markdup wrote no index" >&2; exit 1; }
+scripts/03-deepvariant.sh	main	index-guard	if ! have_output "$f" || [ ! -s "${f}.tbi" ]; then
+scripts/03a-gatk-haplotypecaller.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03a-gatk-haplotypecaller.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
+scripts/03a-gatk-haplotypecaller.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+scripts/03a-gatk-haplotypecaller.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03a-gatk-haplotypecaller.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03a-gatk-haplotypecaller.sh	main	run-file	rm -f "$RUN_FILE"
+scripts/03a-gatk-haplotypecaller.sh	main	run-key	RUN_KEY="${RUN_DESC}
+scripts/03a-gatk-haplotypecaller.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03a-gatk-haplotypecaller.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03b-freebayes.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03b-freebayes.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
+scripts/03b-freebayes.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+scripts/03b-freebayes.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03b-freebayes.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03b-freebayes.sh	main	run-file	rm -f "$RUN_FILE"
+scripts/03b-freebayes.sh	main	run-key	RUN_KEY="${RUN_DESC}
+scripts/03b-freebayes.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03b-freebayes.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03c-strelka2-germline.sh	main	index-guard	if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
+scripts/03c-strelka2-germline.sh	main	index-guard	if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
+scripts/03c-strelka2-germline.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
+scripts/03c-strelka2-germline.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+scripts/03c-strelka2-germline.sh	main	run-file	if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
+scripts/03c-strelka2-germline.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03c-strelka2-germline.sh	main	run-key	RUN_KEY="${RUN_DESC}
+scripts/03c-strelka2-germline.sh	main	run-key	if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
+scripts/03c-strelka2-germline.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03d-octopus.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03d-octopus.sh	main	index-guard	[ -s "${u%.bed}.vcf.gz.tbi" ] || run_in --cpus 1 --memory 1g "$BCFTOOLS_IMAGE" \
+scripts/03d-octopus.sh	main	index-guard	if have_output "$OUT" && [ ! -s "${OUT}.tbi" ]; then
+scripts/03d-octopus.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
+scripts/03d-octopus.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+scripts/03d-octopus.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03d-octopus.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03d-octopus.sh	main	run-file	rm -f "$RUN_FILE" "${OUT}.tbi"
+scripts/03d-octopus.sh	main	run-key	RUN_KEY="${RUN_DESC}
+scripts/03d-octopus.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/03d-octopus.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/03e-clair3.sh	main	index-guard	if [ -f "${CLAIR3_VCF}.tbi" ]; then
+scripts/04-manta.sh	main	index-guard	if ! have_output "$DIPLOID" || [ ! -s "${DIPLOID}.tbi" ]; then
+scripts/04-manta.sh	main	index-guard	if [ ! -f "$DIPLOID" ] || [ ! -f "${DIPLOID}.tbi" ]; then
+scripts/04-manta.sh	main	index-guard	if [ ! -f "${RAW}.tbi" ] && [ ! -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; then
+scripts/04-manta.sh	main	index-guard	if [ ! -f "${RAW}.tbi" ]; then
+scripts/04-manta.sh	main	index-guard	if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; then
+scripts/04-manta.sh	main	index-guard	if [ -f "$RAW" ] || { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; }; then
+scripts/04-manta.sh	main	presence-skip	if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; then
+scripts/04a-tiddit.sh	publish_tiddit	index-guard	if [ ! -s "${WORK}/${VCF}" ] || [ ! -f "${WORK}/${VCF}.tbi" ]; then
+scripts/04b-gridss.sh	main	have-output-skip	if have_output "$RAW"; then
+scripts/04c-sniffles2.sh	main	index-guard	if [ ! -f "${OUTPUT_DIR}/${SAMPLE}_sv.vcf.gz.tbi" ]; then
+scripts/05-annotsv.sh	main	contract-read:04	MANTA_VCF="${SAMPLE_DIR}/manta/results/variants/diploidSV.vcf.gz"
+scripts/05-annotsv.sh	main	contract-read:18	CNVPYTOR_VCF="${SAMPLE_DIR}/cnvpytor/${SAMPLE}_cnvs.vcf.gz"
+scripts/05-annotsv.sh	main	contract-read:18	if [ -f "${SAMPLE_DIR}/cnvpytor/${SAMPLE}_cnvs.txt" ]; then
+scripts/05-annotsv.sh	main	contract-read:19	DELLY_VCF="${SAMPLE_DIR}/delly/${SAMPLE}_sv.vcf.gz"
+scripts/05-annotsv.sh	main	index-guard	if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && ! [ "$MANTA_VCF" -nt "$FILTERED" ]; then
+scripts/05-annotsv.sh	main	nt	if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && ! [ "$MANTA_VCF" -nt "$FILTERED" ]; then
+scripts/06-clinvar-screen.sh	main	index-guard	if [ ! -f "$BAM" ] || [ ! -f "${BAM}.bai" ]; then
+scripts/06-clinvar-screen.sh	main	index-guard	if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
+scripts/07-pharmacogenomics.sh	main	contract-read:02	BAM_C="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
+scripts/07-pharmacogenomics.sh	main	contract-read:02	echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be a named allele, not Reference."
+scripts/07-pharmacogenomics.sh	main	contract-read:02	if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
+scripts/07-pharmacogenomics.sh	main	contract-read:02	if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
+scripts/07-pharmacogenomics.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/07-pharmacogenomics.sh	main	contract-read:03	echo " docker run --rm -v \"${GENOME_DIR}:/genome\" ${BCFTOOLS_IMAGE} bcftools index -t /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" >&2
+scripts/07-pharmacogenomics.sh	main	contract-read:20	MERGE_ARGS=(--mito "/genome/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz")
+scripts/07-pharmacogenomics.sh	main	contract-read:20	MITO="${GENOME_DIR}/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz"
+scripts/07-pharmacogenomics.sh	main	contract-read:36	OUTSIDE="${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv"
+scripts/07-pharmacogenomics.sh	main	contract-read:36	[ ! -s "$OUTSIDE" ] || MERGE_ARGS+=(--outside "/genome/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv")
+scripts/07-pharmacogenomics.sh	main	index-guard	if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
+scripts/08-hla-typing.sh	main	contract-read:36	"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
+scripts/08-hla-typing.sh	main	contract-read:36	rm -f "${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv" \
+scripts/09b-stranger.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
+scripts/09b-stranger.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
+scripts/09b-stranger.sh	main	nt	elif [ -n "$STRANGER_RAN" ] || [ ! -e "$OTHER_TSV" ] || [ "$OUT_VCF" -nt "$OTHER_TSV" ] \
+scripts/09b-stranger.sh	main	nt	elif [ -z "$STRANGER_RAN" ] && [ -s "$MOTIF_TSV" ] && [ "$MOTIF_TSV" -nt "$OUT_VCF" ] \
+scripts/11-roh-analysis.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/11-roh-analysis.sh	main	contract-read:25	ANCESTRY="${GENOME_DIR}/${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv"
+scripts/11-roh-analysis.sh	main	index-guard	if "$ROH_LOCKED" && [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
+scripts/12-mito-haplogroup.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/12-mito-haplogroup.sh	main	contract-read:20	MUTECT2="${GENOME_DIR}/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz"
+scripts/13-vep-annotation.sh	main	index-guard	if $file && $index && [ -f "$CLINVAR" ] && [ -f "${CLINVAR}.tbi" ]; then
+scripts/14-imputation-prep.sh	main	contract-read:03	GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/14-imputation-prep.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/15-duphold.sh	main	contract-read:02	-b "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" \
+scripts/15-duphold.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
+scripts/15-duphold.sh	main	contract-read:04	MANTA_VCF="${SAMPLE_DIR}/manta/results/variants/diploidSV.vcf.gz"
+scripts/16b-mosdepth.sh	main	have-output-gate	if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; }; then
+scripts/16b-mosdepth.sh	main	index-guard	if [ ! -f "${BAM}.bai" ]; then
+scripts/17-cpsr.sh	main	index-guard	if [ ! -f "$BAM" ] || [ ! -f "${BAM}.bai" ]; then
+scripts/18-cnvpytor.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
+scripts/18-cnvpytor.sh	main	contract-read:02	cnvpytor_run cnvpytor -root "$PYTOR" -rd "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" -chrom "${CANONICAL_CHROMS[@]}" -j 4
+scripts/19-delly.sh	main	contract-read:02	"/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
+scripts/19-delly.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
+scripts/20-mtoolbox.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
+scripts/20-mtoolbox.sh	main	contract-read:02	bash -c "samtools idxstats /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam > /genome/${SAMPLE}/mito/${SAMPLE}_idxstats.txt"
+scripts/20-mtoolbox.sh	main	contract-read:02	samtools view -b /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam chrM \
+scripts/20-mtoolbox.sh	main	index-guard	[ -s "${CLINVAR_VCF}.tbi" ] || echo " WARNING: no ${CLINVAR_VCF}.tbi (setup.sh installs ClinVar): no ClinVar columns."
+scripts/21-cyrius.sh	main	contract-read:02	BAI="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai"
+scripts/21-cyrius.sh	main	contract-read:02	BAI="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai"
+scripts/21-cyrius.sh	main	contract-read:02	BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
+scripts/21-cyrius.sh	main	contract-read:36	"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
+scripts/21-cyrius.sh	main	contract-read:36	rm -f "${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv" \
+scripts/22-survivor-merge.sh	main	contract-read:04	"manta ${S}/manta/results/variants/diploidSV.vcf.gz"
+scripts/22-survivor-merge.sh	main	contract-read:18	CNV_TXT="${S}/cnvpytor/${SAMPLE}_cnvs.txt"
+scripts/22-survivor-merge.sh	main	contract-read:18	CNV_VCF="${S}/cnvpytor/${SAMPLE}_cnvs.vcf.gz"
+scripts/22-survivor-merge.sh	main	contract-read:19	"delly ${S}/delly/${SAMPLE}_sv.vcf.gz"
+scripts/23-clinical-filter.sh	main	contract-read:06	CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
+scripts/23-clinical-filter.sh	main	contract-read:13	-o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp && \
+scripts/23-clinical-filter.sh	main	contract-read:13	VEP_VCF_GZ="${GENOME_DIR}/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/23-clinical-filter.sh	main	contract-read:13	bcftools index -f -t /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/23-clinical-filter.sh	main	contract-read:13	mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz && \
+scripts/23-clinical-filter.sh	main	contract-read:30	ANNOTATED_VCF="${GENOME_DIR}/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz"
+scripts/23-clinical-filter.sh	main	index-guard	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
+scripts/23-clinical-filter.sh	main	nt	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
+scripts/23-clinical-filter.sh	main	nt	if [ -s "$ANNOTATED_VCF" ] && { [ -z "$VEP_SRC" ] || [ "$ANNOTATED_VCF" -nt "$VEP_SRC" ]; }; then
+scripts/23-clinical-filter.sh	main	nt	if [ -s "$VEP_VCF" ] && { [ ! -s "$VEP_VCF_GZ" ] || [ "$VEP_VCF" -nt "$VEP_VCF_GZ" ]; }; then
+scripts/25-prs.sh	main	contract-read:03	GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/25-prs.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/26-ancestry.sh	main	contract-read:25	OUT="${GENOME_DIR}/${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv"
+scripts/26-ancestry.sh	main	contract-read:25	echo "ERROR: step 25 ran with the panel but wrote no ${OUT}; see ${GENOME_DIR}/${SAMPLE}/prs/pgsc_calc/pgsc_calc.log" >&2
+scripts/26b-ancestry-fine.sh	main	contract-read:03	GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/26b-ancestry-fine.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/26b-ancestry-fine.sh	main	marker	if [ "${ANCESTRY_FINE_DIR:-}" = none ] || [ ! -s "${PANEL}/model/DONE" ]; then
+scripts/27-cpic-lookup.sh	main	contract-read:02	for f in "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "$VCF"; do
+scripts/27-cpic-lookup.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/27-cpic-lookup.sh	main	contract-read:06	CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
+scripts/27-cpic-lookup.sh	main	contract-read:32	PYPGX_SUMMARY="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv"
+scripts/27-cpic-lookup.sh	main	contract-read:36	CONSENSUS="${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
+scripts/27-cpic-lookup.sh	main	nt	elif [[ "$FILE" != "$PHARMCAT_JSON" && ! "$PHARMCAT_JSON" -nt "$FILE" ]] \
+scripts/27-cpic-lookup.sh	main	nt	if [ -f "$PYPGX_SUMMARY" ] && [ "$f" -nt "$PYPGX_SUMMARY" ]; then
+scripts/27-cpic-lookup.sh	main	nt	if [[ -f "$VCF" && "$VCF" -nt "$PHARMCAT_JSON" ]]; then
+scripts/27-cpic-lookup.sh	main	nt	if [[ -z "$PHARMCAT_JSON" || "$FILE" -nt "$PHARMCAT_JSON" ]]; then
+scripts/28-multiqc.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
+scripts/28-multiqc.sh	main	contract-read:02	samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
+scripts/29-mutect2-somatic.sh	call_unit	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/29-mutect2-somatic.sh	call_unit	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+scripts/29-mutect2-somatic.sh	has_vcf	index-guard	has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
+scripts/29-mutect2-somatic.sh	main	have-output-skip	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/29-mutect2-somatic.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
+scripts/29-mutect2-somatic.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
+scripts/29-mutect2-somatic.sh	main	run-file	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/29-mutect2-somatic.sh	main	run-file	rm -f "$RUN_FILE"
+scripts/29-mutect2-somatic.sh	main	run-key	RUN_KEY="${RUN_DESC}${PILEUP_SCOPE}
+scripts/29-mutect2-somatic.sh	main	run-key	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+scripts/30-vcfanno.sh	_spliceai_file	index-guard	[ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
+scripts/30-vcfanno.sh	main	contract-read:13	CURRENT_VCF="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/30-vcfanno.sh	main	contract-read:13	bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \
+scripts/30-vcfanno.sh	main	contract-read:13	bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/30-vcfanno.sh	main	contract-read:13	mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/30-vcfanno.sh	main	index-guard	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
+scripts/30-vcfanno.sh	main	index-guard	if [ -f "$ALPHAMISSENSE" ] && [ -f "${ALPHAMISSENSE}.tbi" ]; then
+scripts/30-vcfanno.sh	main	index-guard	if [ -f "$CADD_INDEL" ] && [ -f "${CADD_INDEL}.tbi" ]; then
+scripts/30-vcfanno.sh	main	index-guard	if [ -f "$CADD_SNV" ] && [ -f "${CADD_SNV}.tbi" ]; then
+scripts/30-vcfanno.sh	main	index-guard	if [ -f "$REVEL" ] && [ -f "${REVEL}.tbi" ]; then
+scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_INDEL" ] && [ -f "${SPLICEAI_INDEL}.tbi" ]; then
+scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_SNV" ] && [ -f "${SPLICEAI_SNV}.tbi" ]; then
+scripts/30-vcfanno.sh	main	index-guard	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
+scripts/30-vcfanno.sh	main	nt	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
+scripts/30-vcfanno.sh	main	nt	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
+scripts/30-vcfanno.sh	main	nt	if [ -s "$VEP_VCF_GZ" ] && { [ ! -f "$VEP_VCF_PLAIN" ] || [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }; then
+scripts/30-vcfanno.sh	main	presence-skip	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
+scripts/31-slivar.sh	main	contract-read:13	-o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp && \
+scripts/31-slivar.sh	main	contract-read:13	CONTAINER_INPUT="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/31-slivar.sh	main	contract-read:13	VEP_VCF_GZ="${SAMPLE_DIR}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/31-slivar.sh	main	contract-read:13	bcftools index -f -t /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+scripts/31-slivar.sh	main	contract-read:13	mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz && \
+scripts/31-slivar.sh	main	contract-read:30	ANNOTATED_VCF="${SAMPLE_DIR}/vep/${SAMPLE}_annotated.vcf.gz"
+scripts/31-slivar.sh	main	index-guard	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
+scripts/31-slivar.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
+scripts/31-slivar.sh	main	nt	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
+scripts/31-slivar.sh	main	nt	if [ -s "$ANNOTATED_VCF" ] && { [ -z "$VEP_SRC" ] || [ "$ANNOTATED_VCF" -nt "$VEP_SRC" ]; }; then
+scripts/31-slivar.sh	main	nt	if [ -s "$VEP_VCF" ] && { [ ! -s "$VEP_VCF_GZ" ] || [ "$VEP_VCF" -nt "$VEP_VCF_GZ" ]; }; then
+scripts/32-pypgx.sh	main	contract-read:02	BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
+scripts/32-pypgx.sh	main	contract-read:02	BAM="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
+scripts/32-pypgx.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/32-pypgx.sh	main	contract-read:03	VCF="/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/32-pypgx.sh	main	contract-read:36	"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
+scripts/32-pypgx.sh	main	contract-read:36	rm -f "${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv" \
+scripts/33-sample-qc.sh	main	contract-read:02	"/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
+scripts/33-sample-qc.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
+scripts/33-sample-qc.sh	main	contract-read:03	MOSAIC_ARGS+=(--vcf "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz")
+scripts/33-sample-qc.sh	main	contract-read:03	if [ -s "${SAMPLE_DIR}/vcf/${SAMPLE}.vcf.gz" ]; then
+scripts/33-sample-qc.sh	vb2	contract-read:02	--BamFile "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" \
+scripts/36-pgx-consensus.sh	main	contract-read:08	input "HLA types (step 08)" --hla "${S}/hla_t1k/${SAMPLE}_hla_genotype.tsv"
+scripts/36-pgx-consensus.sh	main	contract-read:08	input "OptiType HLA types (step 08, HLA_QC=true)" --optitype "${S}/hla_optitype/${SAMPLE}_optitype_result.tsv"
+scripts/36-pgx-consensus.sh	main	contract-read:21	[ -f "$DEPTH" ] || DEPTH="${S}/cyrius/${SAMPLE}_cyp2d6_depth_check.tsv"
+scripts/36-pgx-consensus.sh	main	contract-read:21	input "Cyrius (step 21)" --cyrius "${S}/cyrius/${SAMPLE}_cyp2d6.tsv"
+scripts/36-pgx-consensus.sh	main	contract-read:32	DEPTH="${S}/pypgx/${SAMPLE}_cyp2d6_depth_check.tsv"
+scripts/36-pgx-consensus.sh	main	contract-read:32	input "pypgx (step 32)" --pypgx "${S}/pypgx/${SAMPLE}_pypgx_summary.tsv"
+scripts/37-y-haplogroup.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/37-y-haplogroup.sh	main	contract-read:16	PED="${S}/indexcov/indexcov-indexcov.ped"
+scripts/38-family.sh	ibd_panel_ok	marker	ibd_panel_ok() { [ "$IBD_PANEL" != none ] && [ -s "${IBD_PANEL}/panel/DONE" ] && [ -d "${IBD_PANEL}/maps" ]; }
+scripts/38-family.sh	main	contract-read:03	g="${GENOME_DIR}/${s}/vcf/${s}.g.vcf.gz"
+scripts/38-family.sh	main	contract-read:06	for s in ${NAMED[@]+"${NAMED[@]}"}; do [ ! -f "${GENOME_DIR}/${s}/clinvar/${s}_clinvar_hits.vcf" ] || CLINVAR_HAVE+=("$s"); done
+scripts/38-family.sh	main	contract-read:23	[ -f "$c" ] && CANDS+=(--candidates "${s}=/genome/${s}/clinical/${s}_clinical.vcf.gz")
+scripts/38-family.sh	main	contract-read:23	c="${GENOME_DIR}/${s}/clinical/${s}_clinical.vcf.gz"
+scripts/38-family.sh	main	index-guard	if [ -f "$g" ] && [ -f "${g}.tbi" ] && [ -s "${g}.pair.tsv" ]; then
+scripts/39-couple.sh	main	contract-read:06	for kind in "clinvar:clinvar/${s}_clinvar_hits.vcf:06" "delly:delly/${s}_sv.vcf.gz:19" \
+scripts/39-couple.sh	main	contract-read:18	"cnvpytor:cnvpytor/${s}_cnvs.vcf.gz:18"; do
+scripts/39-couple.sh	main	contract-read:19	for kind in "clinvar:clinvar/${s}_clinvar_hits.vcf:06" "delly:delly/${s}_sv.vcf.gz:19" \
+scripts/39-couple.sh	main	contract-read:35	"cn-intervals:paralogs/${s}_cn_intervals.tsv:35" "cyp21a2:paralogs/${s}_cyp21a2_psv.tsv:35" \
+scripts/39-couple.sh	main	contract-read:35	"cn-intervals:paralogs/${s}_cn_intervals.tsv:35" "cyp21a2:paralogs/${s}_cyp21a2_psv.tsv:35" \
+scripts/39-couple.sh	main	contract-read:35	"eh:expansion_hunter/${s}_eh.vcf:09" "smn:paralogs/${s}_smn_copy_number.tsv:35" \
+scripts/39-couple.sh	main	contract-read:35	"eh:expansion_hunter/${s}_eh.vcf:09" "smn:paralogs/${s}_smn_copy_number.tsv:35" \
+scripts/40-export-consumer.sh	main	contract-read:03	GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/40-export-consumer.sh	main	contract-read:03	prepare_variant_inputs "${S}/vcf/${SAMPLE}.vcf.gz" "$GVCF" required "$OUTDIR"
+scripts/41-bloodtype.sh	main	contract-read:03	GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/41-bloodtype.sh	main	contract-read:03	VCF=${2:-"${S}/vcf/${SAMPLE}.vcf.gz"}
+scripts/41-bloodtype.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
+scripts/41-bloodtype.sh	main	index-guard	if [ -z "${2:-}" ] && [ -f "$GVCF" ] && [ ! -f "${VCF}.tbi" ] && [ ! -f "${VCF}.csi" ]; then
+scripts/41-bloodtype.sh	main	nt	if [ ! "$VCF" -nt "$VCF.$x" ]; then SEL=-R OVERLAP=--regions-overlap; fi
+scripts/41-bloodtype.sh	main	nt	if [ ! "$VCF" -nt "$VCF.$x" ]; then region_flag=-R; fi
+scripts/42-traits.sh	main	contract-read:03	GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/42-traits.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/42-traits.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
+scripts/43-archaic.sh	main	contract-read:03	GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/43-archaic.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/43-archaic.sh	main	index-guard	[ -f "${REF_FASTA}.fai" ] || { echo "ERROR: File not found: ${REF_FASTA}.fai" >&2; exit 1; }
+scripts/43-archaic.sh	main	marker	if [ "${ARCHAIC_DIR:-}" = none ] || [ ! -s "${DATA}/DONE" ]; then
+scripts/44-ancient.sh	main	contract-read:03	GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+scripts/44-ancient.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/44-ancient.sh	main	marker	if [ "$PANEL" = none ] || [ ! -s "${PANEL}/DONE" ]; then
+scripts/45-y-str.sh	main	contract-read:16	PED="${S}/indexcov/indexcov-indexcov.ped"
+scripts/46-lpa.sh	main	index-guard	[ -f "${BAM}.bai" ] || { echo "ERROR: File not found: ${BAM}.bai" >&2; exit 1; }
+scripts/48-exomiser.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/49-chip.sh	main	index-guard	if [ ! -f "$GNOMAD_VCF" ] || [ ! -f "${GNOMAD_VCF}.tbi" ]; then
+scripts/49-chip.sh	main	index-guard	if [ -f "$COMMON_VCF" ] && [ -f "${COMMON_VCF}.tbi" ]; then
+scripts/49-chip.sh	main	index-guard	if [ -f "$GNOMAD_VCF" ] && [ -f "${GNOMAD_VCF}.tbi" ]; then
+scripts/49-chip.sh	main	index-guard	if [ -f "$PON_VCF" ] && [ -f "${PON_VCF}.tbi" ]; then
+scripts/51-mocha.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/51-mocha.sh	main	marker	if [ "$PHASING" = beagle ] && { [ ! -s "${DATA}/DONE" ] || [ ! -f "${DATA}/cnps.bed" ]; }; then
+scripts/52-vntyper.sh	main	index-guard	[ -f "${BAM}.bai" ] || { echo "ERROR: File not found: ${BAM}.bai" >&2; exit 1; }
+scripts/benchmark-variants.sh	main	contract-read:03	DV_VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/benchmark-variants.sh	main	contract-read:03a	GATK_VCF="${GENOME_DIR}/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz"
+scripts/benchmark-variants.sh	main	index-guard	if [ ! -f "${vcf}.tbi" ]; then
+scripts/chip-to-vcf.sh	main	contract-read:03	' _ "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz" "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/chip-to-vcf.sh	main	contract-read:03	bcftools index -t -f "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+scripts/chip-to-vcf.sh	main	contract-read:03	bcftools stats "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" 2>/dev/null | \
+scripts/generate-report.sh	main	contract-read:24	--charts-json "$destination/${SAMPLE}_charts.json")
+scripts/generate-report.sh	main	contract-read:24	-o "$destination/${SAMPLE}_report.txt"
+scripts/generate-report.sh	main	contract-read:24	REPORT="${SAMPLE_DIR}/${SAMPLE}_report.txt"
+scripts/generate-report.sh	main	contract-read:24	from+=(--search-index "$destination/${SAMPLE}_search_index.json"
+scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_charts.json" ! -name "${SAMPLE}_delta.txt" ! -name "${SAMPLE}_delta.html" \
+scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_report.html" ! -name "${SAMPLE}_report.txt" ! -name "${SAMPLE}_search_index.json" \
+scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_report.html" ! -name "${SAMPLE}_report.txt" ! -name "${SAMPLE}_search_index.json" \
+scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_report.html" ! -name "${SAMPLE}_report.txt" ! -name "${SAMPLE}_search_index.json" \
+scripts/generate-report.sh	summary_current	newer	-o ! -type d -newer summary.json \
+scripts/generate-report.sh	summary_current	newer	-o -type d ! -path . ! -path ./logs -newer summary.json -print -quit \
+scripts/generate-report.sh	summary_current	newer	newer=$(find "${PGP_ROOT}/bin" "${PGP_ROOT}/bin/.og" "${PGP_ROOT}/assets" -maxdepth 0 -newer "$s" -print -quit 2> /dev/null) \
+scripts/generate-report.sh	summary_current	newer	newer=$(find "${PGP_ROOT}/bin" "${PGP_ROOT}/bin/.og" "${PGP_ROOT}/assets" -maxdepth 1 ! -type d -newer "$s" -print -quit 2> /dev/null) \
+scripts/lib/common.sh	input_stamp	input-stamp	[ -f "$f" ] || { echo "ERROR: input_stamp: no file ${f}" >&2; return 1; }
+scripts/lib/common.sh	input_stamp	input-stamp	input_stamp() {
+scripts/lib/common.sh	input_stamp	input-stamp	|| { echo "ERROR: input_stamp: could not checksum ${f}" >&2; return 1; }
+scripts/lib/common.sh	input_stamp	mtime-read	sm=$(stat -L -c '%s %Y' "$f" 2>/dev/null || stat -L -f '%z %m' "$f") || return 1
+scripts/lib/common.sh	trimmed_reads_current	input-stamp	now=$(input_stamp "${d}/fastq/${s}_R1.fastq.gz" "${d}/fastq/${s}_R2.fastq.gz") || return 1
+scripts/lib/common.sh	trimmed_reads_usable	presence-skip	[ -f "${d}/fastq/${s}_R1.fastq.gz" ] && [ -f "${d}/fastq/${s}_R2.fastq.gz" ] || return 0
+scripts/owngenome-live.sh	main	index-guard	elif [ ! -f "${REF_FASTA}.fai" ]; then
+scripts/owngenome-lookup.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
+scripts/owngenome-lookup.sh	main	contract-read:03	prepare_variant_inputs "$VCF" "${S}/vcf/${SAMPLE}.g.vcf.gz" lookup "${TMPDIR:-/tmp}" "$reference_index"
+scripts/owngenome-lookup.sh	main	contract-read:13	echo "Annotation: ${ANN:-none (step 13 writes vep/${SAMPLE}_vep.vcf.gz)}"
+scripts/owngenome-lookup.sh	main	contract-read:13	for f in "${S}/vep/${SAMPLE}_annotated.vcf.gz" "${S}/vep/${SAMPLE}_vep.vcf.gz"; do
+scripts/owngenome-lookup.sh	main	contract-read:30	for f in "${S}/vep/${SAMPLE}_annotated.vcf.gz" "${S}/vep/${SAMPLE}_vep.vcf.gz"; do
+scripts/owngenome-view.sh	main	contract-read:04	SV_VCF=${SV_VCF:-$(first_file "${S}/manta/results/variants/diploidSV.vcf.gz" \
+scripts/owngenome-view.sh	main	contract-read:22	"${S}/sv_merged/${SAMPLE}_sv_consensus.vcf.gz" || true)}
+scripts/run-all.sh	arg	index-guard	[ ! -e "${f}.tbi" ] || SCORES+=("--${s#*:}" "$f" "--${s#*:}_index" "${f}.tbi")
+scripts/run-all.sh	arg	index-guard	f="${A}/${s%%:*}"; [ -e "${f}.tbi" ] || f=${f/.raw./.masked.}
+scripts/run-all.sh	family_steps	contract-read:03	for f in "$G"/*/vcf/*.g.vcf.gz; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/vcf/${m}.g.vcf.gz" ] || [ ! -f "${f}.tbi" ] || [ ! -s "${f}.pair.tsv" ] || HG+=("$m"); done
+scripts/run-all.sh	family_steps	contract-read:06	for f in "$G"/*/clinvar/*_clinvar_hits.vcf; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/clinvar/${m}_clinvar_hits.vcf" ] || [ ! -f "$f" ] || HC+=("$m"); done
+scripts/run-all.sh	family_steps	index-guard	for f in "$G"/*/vcf/*.g.vcf.gz; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/vcf/${m}.g.vcf.gz" ] || [ ! -f "${f}.tbi" ] || [ ! -s "${f}.pair.tsv" ] || HG+=("$m"); done
+scripts/run-all.sh	family_steps	marker	IBD=no; [ "$AF" = none ] || { [ -s "${AF}/panel/DONE" ] && [ -d "${AF}/maps" ] && IBD=yes; } || true
+scripts/run-all.sh	main	contract-read:03	B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
+scripts/run-all.sh	main	contract-read:24	echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
+scripts/run-all.sh	main	contract-read:24	echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
+scripts/run-all.sh	main	index-guard	&& for r in chip_germline_resource:af-only-gnomad chip_pon:1000g_pon chip_common_sites:small_exac_common_3; do f="${G}/somatic/${r#*:}.hg38.vcf.gz"; [ ! -e "${f}.tbi" ] || arg "--${r%%:*}" "$f"; done
+scripts/run-all.sh	main	index-guard	MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -s "$MC" ] && [ -s "${MC}.tbi" ]; then NF+=(--mito_clinvar "$MC"); fi; arg --gnomad_mito "${G}/gnomad_mito/${GNOMAD_MITO_URL##*/}"
+scripts/run-all.sh	main	index-guard	if [ -s "$RAF" ] && [ -s "${RAF}.tbi" ]; then
+scripts/run-all.sh	main	marker	elif [ -e "${AR}/DONE" ] && [ -n "$fv" ] && [ -z "$GROW" ]; then echo "$NOGV"; else need "${AR}/DONE"; fi)" \
+scripts/run-all.sh	rank	contract-read:03	IFS=, read -r f1 _ fb _ fv _ <<< "$row"; NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
+scripts/run-all.sh	rank	index-guard	&& { CC="${G}/clinvar/clinvar_conflicting_plp_chr.vcf.gz"; [ ! -s "${CC}.tbi" ] || arg --clinvar_conflicting "$CC"; }
+scripts/run-all.sh	rank	index-guard	elif [ -f "$B" ] && [ -f "${B}.bai" ]; then first=",,${B},${B}.bai,,"
+scripts/run-all.sh	rank	index-guard	elif [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,,,${V},${V}.tbi"; fi
+scripts/run-all.sh	rank	index-guard	if [ -f "$B" ] && [ -f "${B}.bai" ] && [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,${B},${B}.bai,${V},${V}.tbi"
+scripts/run-all.sh	rank	index-guard	if [ -z "$recovery" ] && [ -f "$GV" ] && [ -f "${GV}.tbi" ] && [ -s "${GV}.pair.tsv" ]; then
+scripts/run-all.sh	rank	marker	plan "21 Cyrius CYP2D6" cyrius "$([ -n "$CYOK" ] || if [ -e "${CY}/INSTALLED" ] || [[ ",${T// /}," == *",cyrius,"* ]]; then
+workflows/family.nf	FAMILY	exists	ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed
+workflows/upstream.nf	UPSTREAM	exists	if (!mmi.exists()) {

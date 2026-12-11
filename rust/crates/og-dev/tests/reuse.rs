@@ -15,6 +15,10 @@
 //! 5. A time anywhere in a `stat` format and a negated skip
 //!    (`[ ! -s "$OUT" ] || exit 0`) are sites, and a `cache_require`
 //!    covers the read of its own path, not another path in its function.
+//! 6. A message line that also runs a command needs a raise; a dropped
+//!    CACHE_RECIPE fails; a require after the read, in another function, in
+//!    a message or one that does not stop covers nothing; a new bypass in
+//!    an old site's place is a new site.
 
 use og_dev::reuse;
 use std::fs;
@@ -94,8 +98,9 @@ impl Git {
         );
         g.write(
             "tests/reuse-baseline.tsv",
-            "file\tfunction\tpattern\tcount\nscripts/x.sh\tmain\tnt\t1\n",
+            "file\tfunction\tpattern\tsite\nscripts/x.sh\tmain\tnt\tif [ a -nt b ]; then :; fi\n",
         );
+        g.write("scripts/x.sh", "if [ a -nt b ]; then :; fi\n");
         g.commit("base");
         g
     }
@@ -254,12 +259,12 @@ fn a_baseline_that_grew_since_the_base_fails() {
     );
     g.write(
         "tests/reuse-baseline.tsv",
-        "file\tfunction\tpattern\tcount\nscripts/x.sh\tmain\tnt\t2\n",
+        "file\tfunction\tpattern\tsite\nscripts/x.sh\tmain\tnt\tif [ a -nt b ]; then :; fi\nscripts/x.sh\tmain\tnt\tif [ c -nt d ]; then :; fi\n",
     );
     g.commit("grow");
     let (rc, out) = check(&["check", "--root", g.0.to_str().unwrap(), "--base", &base]);
     assert_eq!(rc, 1, "{out}");
-    assert!(out.contains("grew from 1 to 2"), "{out}");
+    assert!(out.contains("grew from 0 to 1"), "{out}");
     // Without --base only the sites are compared, and they match.
     let (rc, out) = check(&["check", "--root", g.0.to_str().unwrap()]);
     assert_eq!(rc, 0, "{out}");
@@ -317,7 +322,7 @@ fn an_mtime_read_and_a_skip_by_return_are_sites() {
     reuse::scan_text("scripts/x.sh", text, &contract, &mut found);
     let got: Vec<(String, String)> = found
         .keys()
-        .map(|(_, f, p)| (f.clone(), p.clone()))
+        .map(|(_, f, p, _)| (f.clone(), p.clone()))
         .collect();
     let want: Vec<(String, String)> = [
         ("a", "mtime-read"),
@@ -342,7 +347,7 @@ fn a_time_inside_a_longer_stat_format_and_a_negated_skip_are_sites() {
     reuse::scan_text("scripts/x.sh", text, &contract, &mut found);
     let got: Vec<(String, String)> = found
         .keys()
-        .map(|(_, f, p)| (f.clone(), p.clone()))
+        .map(|(_, f, p, _)| (f.clone(), p.clone()))
         .collect();
     let want: Vec<(String, String)> = [
         ("a", "mtime-read"),
@@ -373,11 +378,97 @@ fn a_cache_require_covers_its_own_path_only() {
     );
     let got: Vec<(String, String, u64)> = found
         .iter()
-        .map(|((_, f, p), n)| (f.clone(), p.clone(), *n as u64))
+        .map(|((_, f, p, _), n)| (f.clone(), p.clone(), *n as u64))
         .collect();
     assert_eq!(
         got,
         vec![("main_like".to_owned(), "contract-read:06".to_owned(), 1)],
         "the outside calls are required, step 06's hits in the same function are not"
     );
+}
+
+#[test]
+fn a_message_line_that_also_runs_a_command_needs_a_raise() {
+    let g = Git::new("compound");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit(
+        "scripts/29-step.sh",
+        "echo \"Calling ${SAMPLE}\"",
+        "echo \"Calling ${SAMPLE}\" && cp old-result.tsv out.txt",
+    );
+    g.commit("a log line that also copies");
+    let p = g.problems(&base);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains("command lines changed"), "{p:?}");
+}
+
+#[test]
+fn a_dropped_recipe_fails() {
+    let g = Git::new("dropped");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=1\n", "");
+    g.commit("drop the number");
+    let p = g.problems(&base);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains("is gone now"), "{p:?}");
+}
+
+#[test]
+fn a_require_covers_a_read_only_before_it_in_its_function_and_as_a_command() {
+    let contract = reuse::contract_paths(&repo());
+    let path = "\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"";
+    let req = "cache_require outside_calls \"$OUTSIDE\" \"scripts/36-pgx-consensus.sh ${SAMPLE}\"";
+    let cases = [
+        (
+            "before",
+            format!("f() {{\n  OUTSIDE={path}\n  {req}\n  cat \"$OUTSIDE\"\n}}\n"),
+            false,
+        ),
+        (
+            "after",
+            format!("f() {{\n  OUTSIDE={path}\n  cat \"$OUTSIDE\"\n  {req}\n}}\n"),
+            true,
+        ),
+        (
+            "other function",
+            format!("g() {{\n  {req}\n}}\nf() {{\n  OUTSIDE={path}\n  cat \"$OUTSIDE\"\n}}\n"),
+            true,
+        ),
+        (
+            "message",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  echo \"{}\"\n  cat \"$OUTSIDE\"\n}}\n",
+                req.replace('"', "'")
+            ),
+            true,
+        ),
+        (
+            "does not stop",
+            format!("f() {{\n  OUTSIDE={path}\n  {req} || true\n  cat \"$OUTSIDE\"\n}}\n"),
+            true,
+        ),
+        (
+            "deeper",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if false; then\n    {req}\n  fi\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "direct path, before",
+            format!("f() {{\n  cache_require outside_calls {path}\n  cat {path}\n}}\n"),
+            false,
+        ),
+    ];
+    for (name, text, site) in cases {
+        let mut found = reuse::Counts::new();
+        reuse::scan_text(
+            "scripts/07-pharmacogenomics.sh",
+            &text,
+            &contract,
+            &mut found,
+        );
+        let reads = found.keys().filter(|k| k.2 == "contract-read:36").count();
+        assert_eq!(reads > 0, site, "{name}: {found:?}");
+    }
 }

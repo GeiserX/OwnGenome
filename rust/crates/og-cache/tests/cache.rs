@@ -8,6 +8,22 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+/// A seal right after its hit, as a step with nothing to run between them.
+trait SealNow {
+    fn seal_now(&self, adopted: bool) -> Result<Sealed, Refused>;
+}
+
+impl SealNow for Action {
+    fn seal_now(&self, adopted: bool) -> Result<Sealed, Refused> {
+        self.seal(&self.token()?, adopted)
+    }
+}
+
+/// The recipe of step 36 at `n`: no image, no og.
+fn r36(n: u64) -> String {
+    og_cache::receipt::recipe_hash(n, &[], None)
+}
+
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("og-cache-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
@@ -67,14 +83,14 @@ fn a_sealed_output_hits_until_an_input_changes() {
     made(&d);
     let a = step29(&d, None);
     assert!(matches!(a.hit(), Ok(Hit::Miss(_))), "no receipt yet");
-    assert_eq!(a.seal(false), Ok(Sealed::Sealed));
+    assert_eq!(a.seal_now(false), Ok(Sealed::Sealed));
     assert_eq!(a.hit(), Ok(Hit::Hit));
     // A new panel where there was none misses.
     write(&d.join("pon.vcf.gz"), b"panel");
     assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
     // So do another setting and another recipe number.
     let a = step29(&d, None);
-    a.seal(false).unwrap();
+    a.seal_now(false).unwrap();
     assert!(matches!(
         a.clone().param("intervals", "genome").hit(),
         Ok(Hit::Miss(_))
@@ -104,7 +120,7 @@ fn a_sealed_output_hits_until_an_input_changes() {
 fn an_absent_optional_input_differs_from_an_empty_one() {
     let d = scratch("absent");
     made(&d);
-    step29(&d, None).seal(false).unwrap();
+    step29(&d, None).seal_now(false).unwrap();
     write(&d.join("pon.vcf.gz"), b"");
     assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
 }
@@ -126,7 +142,7 @@ fn a_same_size_same_mtime_edit_misses_even_with_a_settled_memo() {
         "settled: memoised"
     );
     let a = step29(&d, Some(memo.clone()));
-    a.seal(false).unwrap();
+    a.seal_now(false).unwrap();
     assert_eq!(a.hit(), Ok(Hit::Hit));
     // Same size, same mtime, other bytes.
     write(&bam, b"reads of S2");
@@ -164,7 +180,7 @@ fn a_file_changed_within_the_settle_time_is_not_memoised() {
 fn a_copied_receipt_does_not_match_another_output() {
     let d = scratch("copied");
     made(&d);
-    step29(&d, None).seal(false).unwrap();
+    step29(&d, None).seal_now(false).unwrap();
     let e = d.join("other");
     fs::create_dir_all(&e).unwrap();
     write(&e.join("S1.bam"), b"reads of S2");
@@ -188,7 +204,7 @@ fn a_byte_identical_copy_a_moved_folder_and_links_all_hit() {
     made(&g);
     write(&g.join("pon.vcf.gz"), b"panel");
     let memo = Memo::at(d.join("memo"));
-    step29(&g, Some(memo.clone())).seal(false).unwrap();
+    step29(&g, Some(memo.clone())).seal_now(false).unwrap();
     // A byte-identical copy (a new inode and time) of the input and the panel.
     for f in ["S1.bam", "pon.vcf.gz"] {
         let p = g.join(f);
@@ -230,7 +246,7 @@ fn a_byte_identical_copy_a_moved_folder_and_links_all_hit() {
 fn a_hit_writes_nothing_into_the_genome_folder() {
     let d = scratch("readonly");
     made(&d);
-    step29(&d, None).seal(false).unwrap();
+    step29(&d, None).seal_now(false).unwrap();
     let list = |p: &Path| {
         let mut v: Vec<(OsString, SystemTime)> = fs::read_dir(p)
             .unwrap()
@@ -293,6 +309,7 @@ fn step07(dir: &Path, bam: &str) -> Action {
             false,
         )
         .hint("outside_calls", "scripts/36-pgx-consensus.sh S1")
+        .producer("outside_calls", "36", "outside_calls", 1, &r36(1))
         .output("report", &dir.join("S1_pharmcat.json"))
 }
 
@@ -302,9 +319,9 @@ fn a_prerequisite_from_another_alignment_is_refused() {
     write(&d.join("a.bam"), b"bam A");
     write(&d.join("b.bam"), b"bam B");
     write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
-    step36(&d, "a.bam").seal(false).unwrap();
+    step36(&d, "a.bam").seal_now(false).unwrap();
     write(&d.join("S1_pharmcat.json"), b"{}");
-    assert!(step07(&d, "a.bam").seal(false).is_ok());
+    assert!(step07(&d, "a.bam").seal_now(false).is_ok());
     let Err(Refused(msg)) = step07(&d, "b.bam").hit() else {
         panic!("outside calls from BAM A must refuse with BAM B");
     };
@@ -328,7 +345,7 @@ fn a_required_input_with_no_receipt_or_edited_after_it_is_refused() {
         panic!("no receipt")
     };
     assert!(msg.contains("has no record"), "{msg}");
-    step36(&d, "a.bam").seal(false).unwrap();
+    step36(&d, "a.bam").seal_now(false).unwrap();
     write(&d.join("S1_outside_calls.tsv"), b"y");
     let Err(Refused(msg)) = step07(&d, "a.bam").hit() else {
         panic!("edited")
@@ -344,15 +361,15 @@ fn a_producer_run_again_on_the_same_inputs_does_not_disturb_its_consumer() {
         &d.join("S1_outside_calls.tsv"),
         b"##date=Monday\nCYP2D6\t*1/*4\n",
     );
-    step36(&d, "a.bam").seal(false).unwrap();
+    step36(&d, "a.bam").seal_now(false).unwrap();
     write(&d.join("S1_pharmcat.json"), b"{}");
-    step07(&d, "a.bam").seal(false).unwrap();
+    step07(&d, "a.bam").seal_now(false).unwrap();
     // The tool stamps another date: other bytes, the same inputs.
     write(
         &d.join("S1_outside_calls.tsv"),
         b"##date=Tuesday\nCYP2D6\t*1/*4\n",
     );
-    step36(&d, "a.bam").seal(false).unwrap();
+    step36(&d, "a.bam").seal_now(false).unwrap();
     assert_eq!(step07(&d, "a.bam").hit(), Ok(Hit::Hit));
 }
 
@@ -364,7 +381,7 @@ fn two_partners_may_differ_but_one_persons_inputs_may_not() {
         fs::create_dir_all(&pd).unwrap();
         write(&pd.join("a.bam"), bam.as_bytes());
         write(&pd.join("S1_outside_calls.tsv"), bam.as_bytes());
-        step36(&pd, "a.bam").seal(false).unwrap();
+        step36(&pd, "a.bam").seal_now(false).unwrap();
     }
     write(&d.join("couple.tsv"), b"risk");
     let couple = |second: &str| {
@@ -397,9 +414,10 @@ fn two_partners_may_differ_but_one_persons_inputs_may_not() {
                 Some(&d.join(second)),
                 false,
             )
+            .producer("hits", "36", "outside_calls", 1, &r36(1))
             .output("risk", &d.join("couple.tsv"))
     };
-    assert_eq!(couple("p2/a.bam").seal(false), Ok(Sealed::Sealed));
+    assert_eq!(couple("p2/a.bam").seal_now(false), Ok(Sealed::Sealed));
     assert!(couple("p1/a.bam").hit().is_err(), "P2's hits with P1's BAM");
     // A resource is shared: two partners on two references are refused.
     write(&d.join("ref1.fa"), b">chr1\nA\n");
@@ -428,7 +446,7 @@ fn an_old_output_is_adopted_once_and_then_keyed_like_any_other() {
     let d = scratch("adopt");
     made(&d);
     let a = step29(&d, None);
-    assert_eq!(a.seal(true), Ok(Sealed::Sealed));
+    assert_eq!(a.seal_now(true), Ok(Sealed::Sealed));
     let r = og_cache::Receipt::read(&d.join("S1_somatic.vcf.gz"))
         .unwrap()
         .unwrap();
@@ -442,14 +460,14 @@ fn an_old_output_is_adopted_once_and_then_keyed_like_any_other() {
     write(&d.join("S1.bam"), b"reads of S1, realigned");
     assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
     assert!(matches!(
-        step29(&d, None).seal(true),
+        step29(&d, None).seal_now(true),
         Ok(Sealed::NotAdopted(_))
     ));
     // An output that is missing is not adopted.
     let e = scratch("adopt-missing");
     write(&e.join("S1.bam"), b"x");
     assert!(matches!(
-        step29(&e, None).seal(true),
+        step29(&e, None).seal_now(true),
         Ok(Sealed::NotAdopted(_))
     ));
 }
@@ -460,7 +478,7 @@ fn an_id_is_the_digest_for_a_source_and_the_key_for_a_sealed_output() {
     made(&d);
     let (id, r) = identify(&d.join("S1.bam"), None).unwrap();
     assert!(id.starts_with("sha256:") && r.is_none());
-    step29(&d, None).seal(false).unwrap();
+    step29(&d, None).seal_now(false).unwrap();
     let (id, r) = identify(&d.join("S1_somatic.vcf.gz"), None).unwrap();
     assert!(id.starts_with("out:") && r.is_some());
 }
@@ -484,6 +502,7 @@ fn step07_in(g: &Path, bam: &str) -> Action {
             false,
         )
         .hint("outside_calls", "scripts/36-pgx-consensus.sh S1")
+        .producer("outside_calls", "36", "outside_calls", 1, &r36(1))
         .output("report", &g.join("S1/S1_pharmcat.json"))
 }
 
@@ -505,7 +524,7 @@ fn a_prerequisite_from_before_receipts_passes_until_a_source_changes() {
         !snap.starts_with(g.join("S1/.owngenome-cache")),
         "the snapshot must outlive a cleared cache folder"
     );
-    step07_in(&g, "a.bam").seal(false).unwrap();
+    step07_in(&g, "a.bam").seal_now(false).unwrap();
     assert_eq!(step07_in(&g, "a.bam").hit(), Ok(Hit::Hit));
     // The alignment replaced after the upgrade, and the cache folder cleared
     // to free space: the old outside calls are still refused.
@@ -541,7 +560,7 @@ fn a_prerequisite_from_before_receipts_is_refused_when_its_source_was_made_again
             false,
         )
         .output("alignment", &g.join("S1/a.bam"))
-        .seal(false)
+        .seal_now(false)
         .unwrap();
     let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
         panic!("nothing shows which BAM the old outside calls came from");
@@ -588,6 +607,34 @@ fn a_folder_digest_changes_with_any_file_in_it() {
     assert_ne!(digest(&t, None).unwrap(), digest(&e, None).unwrap());
 }
 
+#[test]
+fn a_file_behind_a_linked_folder_counts_and_a_loop_is_an_error() {
+    let d = scratch("dirlink");
+    let data = d.join("data");
+    fs::create_dir_all(&data).unwrap();
+    write(&data.join("catalog.json"), b"[1]");
+    let v = d.join("res");
+    fs::create_dir_all(&v).unwrap();
+    std::os::unix::fs::symlink(&data, v.join("cat")).unwrap();
+    let a = digest(&v, None).unwrap();
+    // The link is unchanged; the file behind it is not.
+    write(&data.join("catalog.json"), b"[2]");
+    assert_ne!(
+        digest(&v, None).unwrap(),
+        a,
+        "a file behind a linked folder counts"
+    );
+    // The same files through a link or as a real folder: the same digest.
+    let real = d.join("real");
+    fs::create_dir_all(real.join("cat")).unwrap();
+    write(&real.join("cat/catalog.json"), b"[2]");
+    assert_eq!(digest(&real, None).unwrap(), digest(&v, None).unwrap());
+    // A link back to a folder above it is a loop.
+    std::os::unix::fs::symlink(&v, data.join("up")).unwrap();
+    let err = digest(&v, None).unwrap_err();
+    assert!(err.to_string().contains("leads back"), "{err}");
+}
+
 /// Step 36 at CACHE_RECIPE `n`.
 fn step36_at(dir: &Path, n: &str) -> Action {
     Action::new("36", n)
@@ -615,7 +662,7 @@ fn an_output_of_older_code_is_neither_adopted_nor_taken_as_current() {
             false,
         )
         .output("vcf", &d.join("S1_somatic.vcf.gz"));
-    let Ok(Sealed::NotAdopted(why)) = raised.seal(true) else {
+    let Ok(Sealed::NotAdopted(why)) = raised.seal_now(true) else {
         panic!("an output from before receipts must not be adopted at recipe 2");
     };
     assert!(why.contains("CACHE_RECIPE is 2"), "{why}");
@@ -627,19 +674,19 @@ fn an_output_of_older_code_is_neither_adopted_nor_taken_as_current() {
     write(&d.join("a.bam"), b"bam A");
     write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
     write(&d.join("S1_pharmcat.json"), b"{}");
-    step36_at(&d, "1").seal(false).unwrap();
+    step36_at(&d, "1").seal_now(false).unwrap();
     let r = og_cache::Receipt::read(&d.join("S1_outside_calls.tsv"))
         .unwrap()
         .unwrap();
     assert_eq!(r.cache_recipe, 1);
     assert!(
         step07(&d, "a.bam")
-            .producer_recipe("outside_calls", 1)
+            .producer("outside_calls", "36", "outside_calls", 1, &r36(1))
             .hit()
             .is_ok()
     );
     let Err(Refused(msg)) = step07(&d, "a.bam")
-        .producer_recipe("outside_calls", 2)
+        .producer("outside_calls", "36", "outside_calls", 2, &r36(2))
         .hit()
     else {
         panic!("outside calls from recipe 1 must not pass once step 36 is at 2");
@@ -649,10 +696,10 @@ fn an_output_of_older_code_is_neither_adopted_nor_taken_as_current() {
         "{msg}"
     );
     assert!(msg.contains("scripts/36-pgx-consensus.sh S1"), "{msg}");
-    step36_at(&d, "2").seal(false).unwrap();
+    step36_at(&d, "2").seal_now(false).unwrap();
     assert!(
         step07(&d, "a.bam")
-            .producer_recipe("outside_calls", 2)
+            .producer("outside_calls", "36", "outside_calls", 2, &r36(2))
             .hit()
             .is_ok()
     );
@@ -669,12 +716,12 @@ fn a_prerequisite_from_before_receipts_is_older_code_once_its_producer_is_above_
     );
     assert!(
         step07_in(&g, "a.bam")
-            .producer_recipe("outside_calls", 1)
+            .producer("outside_calls", "36", "outside_calls", 1, &r36(1))
             .hit()
             .is_ok()
     );
     let Err(Refused(msg)) = step07_in(&g, "a.bam")
-        .producer_recipe("outside_calls", 2)
+        .producer("outside_calls", "36", "outside_calls", 2, &r36(2))
         .hit()
     else {
         panic!("the snapshot must not vouch for older code's output");
@@ -723,7 +770,7 @@ fn upgraded_sample(name: &str) -> PathBuf {
 fn an_adopted_upstream_output_still_vouches_for_a_prerequisite_from_before_receipts() {
     // The producer adopts its old output first, then the consumer runs.
     let g = upgraded_sample("snapshot-adopted-first");
-    assert_eq!(step04(&g).seal(true), Ok(Sealed::Sealed));
+    assert_eq!(step04(&g).seal_now(true), Ok(Sealed::Sealed));
     assert!(
         matches!(step07_calls(&g).hit(), Ok(Hit::Miss(_))),
         "an adopted VCF is the file from before the upgrade, not one made since"
@@ -731,9 +778,9 @@ fn an_adopted_upstream_output_still_vouches_for_a_prerequisite_from_before_recei
     // The consumer runs first, then the producer adopts, then the consumer again.
     let g = upgraded_sample("snapshot-adopted-later");
     assert!(matches!(step07_calls(&g).hit(), Ok(Hit::Miss(_))));
-    assert_eq!(step04(&g).seal(true), Ok(Sealed::Sealed));
+    assert_eq!(step04(&g).seal_now(true), Ok(Sealed::Sealed));
     write(&g.join("S1/S1_pharmcat.json"), b"{}");
-    step07_calls(&g).seal(false).unwrap();
+    step07_calls(&g).seal_now(false).unwrap();
     assert_eq!(
         step07_calls(&g).hit(),
         Ok(Hit::Hit),
@@ -741,7 +788,7 @@ fn an_adopted_upstream_output_still_vouches_for_a_prerequisite_from_before_recei
     );
     // Calls made again from other bytes after that: the old outside calls are refused.
     write(&g.join("S1/S1.vcf.gz"), b"calls made again, other bytes");
-    step04(&g).seal(false).unwrap();
+    step04(&g).seal_now(false).unwrap();
     assert!(matches!(step07_calls(&g).hit(), Err(Refused(_))));
 }
 
@@ -774,7 +821,7 @@ fn two_runs_that_start_together_both_keep_their_snapshot_entries() {
         for t in runs {
             t.join().unwrap();
         }
-        let snap = og_cache::action::read_snapshot(&g.join("S1"));
+        let snap = og_cache::action::read_snapshot(&g.join("S1")).unwrap();
         let got: Vec<&String> = snap.keys().collect();
         assert_eq!(got, roles.iter().collect::<Vec<_>>(), "round {round}");
         let left: Vec<_> = fs::read_dir(g.join("S1").join(og_cache::action::SNAPSHOT))
@@ -784,4 +831,207 @@ fn two_runs_that_start_together_both_keep_their_snapshot_entries() {
             .collect();
         assert!(left.is_empty(), "no temporary file is left behind");
     }
+}
+
+#[test]
+fn an_output_made_without_an_optional_file_is_refused_by_a_reader_that_has_one() {
+    let d = scratch("absent-lineage");
+    made(&d);
+    // Step 29 runs with no panel: its lineage records the panel as absent.
+    step29(&d, None).seal_now(false).unwrap();
+    let r = og_cache::Receipt::read(&d.join("S1_somatic.vcf.gz"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.lineage.get("res/pon").map(String::as_str), Some("-"));
+    let reader = |pon: bool| {
+        let a = Action::new("30", "1")
+            .input(
+                Kind::Require,
+                "somatic",
+                None,
+                Some(&d.join("S1_somatic.vcf.gz")),
+                false,
+            )
+            .producer("somatic", "29", "vcf", 1, &step29_recipe())
+            .output("report", &d.join("S1_report.tsv"));
+        a.input(
+            Kind::Resource,
+            "pon",
+            None,
+            pon.then(|| d.join("pon.vcf.gz")).as_deref(),
+            true,
+        )
+    };
+    write(&d.join("S1_report.tsv"), b"report");
+    assert!(
+        reader(false).hit().is_ok(),
+        "no panel on either side agrees"
+    );
+    write(&d.join("pon.vcf.gz"), b"panel");
+    let Err(Refused(msg)) = reader(true).hit() else {
+        panic!("a reader with a panel must not take an output made without one");
+    };
+    assert!(msg.contains("without a pon file"), "{msg}");
+}
+
+fn step29_recipe() -> String {
+    og_cache::receipt::recipe_hash(1, &["broadinstitute/gatk:4.6@sha256:00".to_owned()], None)
+}
+
+#[test]
+fn a_required_input_is_checked_against_its_producers_step_output_and_recipe() {
+    let d = scratch("producer-identity");
+    write(&d.join("a.bam"), b"bam A");
+    write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
+    write(&d.join("S1_pharmcat.json"), b"{}");
+    step36_at(&d, "1").seal_now(false).unwrap();
+    assert!(step07(&d, "a.bam").hit().is_ok());
+    // Another step wrote it.
+    let Err(Refused(msg)) = step07(&d, "a.bam")
+        .producer("outside_calls", "35", "outside_calls", 1, &r36(1))
+        .hit()
+    else {
+        panic!("a receipt from another step must not pass");
+    };
+    assert!(msg.contains("not by step 35"), "{msg}");
+    // The step now runs another image at the same number.
+    let other = og_cache::receipt::recipe_hash(1, &["pharmcat:3@sha256:11".to_owned()], None);
+    let Err(Refused(msg)) = step07(&d, "a.bam")
+        .producer("outside_calls", "36", "outside_calls", 1, &other)
+        .hit()
+    else {
+        panic!("a receipt from another image must not pass");
+    };
+    assert!(msg.contains("other images"), "{msg}");
+    // A required input that names no producer.
+    let Err(Refused(msg)) = Action::new("07", "1")
+        .input(
+            Kind::Require,
+            "outside_calls",
+            None,
+            Some(&d.join("S1_outside_calls.tsv")),
+            false,
+        )
+        .output("report", &d.join("S1_pharmcat.json"))
+        .hit()
+    else {
+        panic!("a required input must name its producer");
+    };
+    assert!(msg.contains("names no producer"), "{msg}");
+}
+
+#[test]
+fn a_prerequisite_from_before_receipts_is_refused_once_its_steps_images_change() {
+    let g = scratch("legacy-recipe");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1/a.bam"), b"bam A");
+    write(
+        &g.join("S1/S1_outside_calls.tsv"),
+        b"made before the upgrade",
+    );
+    assert!(step07_in(&g, "a.bam").hit().is_ok());
+    let other = og_cache::receipt::recipe_hash(1, &["pharmcat:3@sha256:11".to_owned()], None);
+    let Err(Refused(msg)) = step07_in(&g, "a.bam")
+        .producer("outside_calls", "36", "outside_calls", 1, &other)
+        .hit()
+    else {
+        panic!("the snapshot must not vouch for an output of the step's older images");
+    };
+    assert!(msg.contains("its step has changed since"), "{msg}");
+}
+
+#[test]
+fn a_seal_refuses_an_input_replaced_while_the_tool_ran() {
+    let d = scratch("token");
+    made(&d);
+    let token = step29(&d, None).token().unwrap();
+    write(&d.join("S1.bam"), b"reads replaced while the tool ran");
+    let Err(Refused(msg)) = step29(&d, None).seal(&token, false) else {
+        panic!("a seal must not record inputs the tool never read");
+    };
+    assert!(msg.contains("changed while the step ran"), "{msg}");
+    assert!(!receipt_path(&d.join("S1_somatic.vcf.gz")).exists());
+}
+
+#[test]
+fn outputs_from_two_runs_of_the_same_key_miss() {
+    let d = scratch("coherent");
+    write(&d.join("in"), b"input");
+    let step = || {
+        Action::new("x", "1")
+            .input(Kind::Input, "src", None, Some(&d.join("in")), false)
+            .output("data", &d.join("out.vcf.gz"))
+            .output("index", &d.join("out.vcf.gz.tbi"))
+    };
+    write(&d.join("out.vcf.gz"), b"data, run 1");
+    write(&d.join("out.vcf.gz.tbi"), b"index, run 1");
+    step().seal_now(false).unwrap();
+    let keep = fs::read(receipt_path(&d.join("out.vcf.gz.tbi"))).unwrap();
+    write(&d.join("out.vcf.gz"), b"data, run 2");
+    write(&d.join("out.vcf.gz.tbi"), b"index, run 2");
+    step().seal_now(false).unwrap();
+    assert_eq!(step().hit(), Ok(Hit::Hit));
+    // The index of run 1 comes back beside the data of run 2.
+    write(&d.join("out.vcf.gz.tbi"), b"index, run 1");
+    fs::write(receipt_path(&d.join("out.vcf.gz.tbi")), keep).unwrap();
+    let Ok(Hit::Miss(why)) = step().hit() else {
+        panic!("a data file and an index from two runs must not hit");
+    };
+    assert!(why.contains("another run"), "{why}");
+}
+
+#[test]
+fn a_damaged_snapshot_is_an_error_not_a_new_snapshot() {
+    let g = upgraded_sample("snapshot-damaged");
+    assert!(step07_in(&g, "a.bam").hit().is_ok());
+    let entry = g
+        .join("S1")
+        .join(og_cache::action::SNAPSHOT)
+        .join("alignment");
+    write(&entry, b"");
+    let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
+        panic!("an empty snapshot entry must not be taken again");
+    };
+    assert!(msg.contains("is damaged"), "{msg}");
+    // The snapshot folder in the way as a file.
+    let g = upgraded_sample("snapshot-blocked");
+    write(
+        &g.join("S1").join(og_cache::action::SNAPSHOT),
+        b"not a folder",
+    );
+    assert!(matches!(step07_in(&g, "a.bam").hit(), Err(Refused(_))));
+}
+
+#[test]
+fn an_old_output_is_not_adopted_once_a_source_or_resource_changed_since_the_upgrade() {
+    // A source: the first run saw bam A, the bam is now another.
+    let g = upgraded_sample("adopt-source-changed");
+    assert!(matches!(step04(&g).hit(), Ok(Hit::Miss(_))));
+    write(&g.join("S1/a.bam"), b"bam B");
+    let Ok(Sealed::NotAdopted(why)) = step04(&g).seal_now(true) else {
+        panic!("the old calls were made from bam A, not bam B");
+    };
+    assert!(why.contains("changed since"), "{why}");
+    assert!(!receipt_path(&g.join("S1/S1.vcf.gz")).exists());
+    // A resource: the first run saw one reference, it is now another.
+    let g = upgraded_sample("adopt-resource-changed");
+    write(&g.join("ref.fa"), b"reference 1");
+    let with_ref = || {
+        step04(&g).input(
+            Kind::Resource,
+            "reference",
+            None,
+            Some(&g.join("ref.fa")),
+            false,
+        )
+    };
+    assert!(matches!(with_ref().hit(), Ok(Hit::Miss(_))));
+    write(&g.join("ref.fa"), b"reference 2");
+    let Ok(Sealed::NotAdopted(why)) = with_ref().seal_now(true) else {
+        panic!("the old calls were made with reference 1");
+    };
+    assert!(why.contains("reference"), "{why}");
+    // Unchanged: adopted.
+    write(&g.join("ref.fa"), b"reference 1");
+    assert_eq!(with_ref().seal_now(true), Ok(Sealed::Sealed));
 }
