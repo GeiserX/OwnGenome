@@ -280,8 +280,10 @@ identity_row() {
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
     if printf '%s\n' "$out" | grep -qx $'verdict\tshared-label'; then shared=yes; fi
   done
-  printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\nnote\t%s\n' "$sample" "${status:-not_checked}" "$count" \
-    "${note:-NOT CHECKED: no input was bound}" > "$status_file"
+  # Into the status file only, never the log.
+  printf 'key\tvalue\nsample\t%s\n' "$sample" > "$status_file"
+  printf 'identity\t%s\ninputs\t%s\nnote\t%s\n' "${status:-not_checked}" "$count" \
+    "${note:-NOT CHECKED: no input was bound}" >> "$status_file"
   # A label another sample holds, not settled against it: the row is paired
   # with that sample even with one input, so a not_checked status is warned
   # apart from a lone source's.

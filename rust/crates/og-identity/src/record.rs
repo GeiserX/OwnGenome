@@ -229,7 +229,7 @@ fn digest_sites(tag: &str, sites: &[(String, u64, String, String)]) -> String {
 }
 
 /// The layout of a somalier sites panel: the sha256 of its sites in the
-/// order somalier keeps them ([`sites`], sorted on the names as written),
+/// order somalier keeps them (`sites`, sorted on the names as written),
 /// each as `CHROM POS REF ALT` with a leading `chr` then dropped. A sketch
 /// holds one count per site in this order, so two sketches compare only
 /// when their layouts match. Recompressing the file, its header lines, the

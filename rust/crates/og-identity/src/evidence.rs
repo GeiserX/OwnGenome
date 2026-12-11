@@ -165,7 +165,7 @@ fn index_type(input: &Path) -> &'static str {
 /// `tbx_index_load` call. It is the first of these that exists:
 /// `INPUT.csi` (`+.csi`); the input's name with its last `.` suffix
 /// replaced by `.csi` (`~.csi`, the bare stem: `s.vcf.gz` -> `s.vcf.csi`);
-/// then the same two for the input's own type ([`index_type`]). htslib
+/// then the same two for the input's own type (`index_type`). htslib
 /// looks for the last `.` over the whole path, so an input with no
 /// extension in a folder with one (`d.v2/s`) has the bare stem `d.csi`.
 /// `None`: htslib finds no index. `tests/test_identity_somalier_index.sh`
