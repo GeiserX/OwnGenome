@@ -159,7 +159,7 @@
   DNMT3A R882H: VAF 0.05 (3 of 60 reads), .
   No CHIP gene has the depth to find a clone: no result either way.
   1 other protein changes listed, not counted: chip/S_chip.tsv.
-  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.
+  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.
 
 ## Mosaic Chromosomal Alterations (MoChA, step 51)
 ---
