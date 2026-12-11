@@ -868,6 +868,30 @@ impl Cyp2d6 {
 mod tests {
     use super::*;
 
+    /// Step 27 puts what the converted phenotype is not for (the inhibitor
+    /// itself) on the warning line, so the summary, which keeps only the
+    /// warnings, keeps it with the converted phenotype; the drug list under
+    /// it is not a warning.
+    #[test]
+    fn a_phenoconversion_warning_keeps_its_own_inhibitor_qualification() {
+        let note = "Not for paroxetine itself: CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition, so read its guidance with the genotype phenotype.";
+        let lines = [
+            "Medications and Phenoconversion (CYP2D6, CYP2C19, CYP2C9, CYP3A4, CYP3A5):".to_owned(),
+            format!(
+                "  WARNING: CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Poor Metabolizer (phenoconverted by paroxetine), activity score adjusted to 0. {note}"
+            ),
+            "    CPIC: a strong CYP2D6 inhibitor".to_owned(),
+            "    Drugs affected by CYP2D6: codeine.".to_owned(),
+        ];
+        let cpic = Cpic::from_outputs(&[], &lines);
+        assert_eq!(
+            cpic.warnings,
+            [format!(
+                "CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Poor Metabolizer (phenoconverted by paroxetine), activity score adjusted to 0. {note}"
+            )]
+        );
+    }
+
     #[test]
     fn json_errors_read_as_python_words_them() {
         assert_eq!(

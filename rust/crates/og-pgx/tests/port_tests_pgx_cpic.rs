@@ -2415,34 +2415,119 @@ fn control_without_the_polg_row_no_valproate_line() {
     );
 }
 
+/// The phenoconversion section and its warning line for `gene`, on the
+/// medication list `list`, with `related` as PharmCAT's related drugs of
+/// CYP2D6 when given.
+fn self_listed(name: &str, list: &str, related: Option<&[&str]>) -> (String, Report) {
+    let work = Scratch::new(name);
+    let mut report = pheno_report(Some("2.0"));
+    if let Some(drugs) = related
+        && let Value::Object(genes) = at(&mut report, "genes")
+        && let Some(Value::Object(d6)) = genes.get_mut("CYP2D6")
+    {
+        d6.insert(
+            "relatedDrugs".to_owned(),
+            a(drugs.iter().map(|d| o(vec![("name", s(d))])).collect()),
+        );
+    }
+    let r = run_report(&work, &name.to_uppercase(), &report, &meds(list));
+    (section(&r.rec).to_owned(), r)
+}
+
+fn warning_of<'a>(sec: &'a str, gene: &str) -> &'a str {
+    sec.lines()
+        .find(|l| l.starts_with(&format!("  WARNING: {gene} genotype phenotype")))
+        .unwrap_or_else(|| panic!("no {gene} warning: {sec}"))
+}
+
+fn drug_list<'a>(sec: &'a str, gene: &str) -> Option<&'a str> {
+    sec.lines()
+        .find(|l| l.contains(&format!("Drugs affected by {gene}:")))
+}
+
 #[test]
 fn an_inhibitor_is_not_listed_among_the_drugs_it_converts() {
     // Paroxetine is a strong CYP2D6 inhibitor and a CYP2D6 drug. CPIC's
-    // SSRI guideline already allows for its own inhibition, so the
-    // converted phenotype is for the other drugs: paroxetine is left out
-    // of the list and gets a line of its own; codeine stays listed.
-    let work = Scratch::new("phenoself");
-    let r = run_report(
-        &work,
-        "PHENOSELF",
-        &pheno_report(Some("2.0")),
-        &meds("paroxetine\ncodeine\n"),
-    );
-    let sec = section(&r.rec);
-    let listed = sec
-        .lines()
-        .find(|l| l.contains("Drugs affected by CYP2D6:"))
-        .unwrap_or_else(|| panic!("no drug list: {sec}"));
+    // SSRI guideline allows for its own inhibition, so the converted
+    // phenotype is for the other drugs (codeine, a substrate): paroxetine
+    // is left out of the list, and the warning itself says why, so the
+    // reports and the live page, which keep only the warning, say it too.
+    let paroxetine = "Not for paroxetine itself: CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition, so read its guidance with the genotype phenotype.";
+    let (sec, r) = self_listed("phenoself", "paroxetine\ncodeine\n", None);
+    let listed = drug_list(&sec, "CYP2D6").unwrap_or_else(|| panic!("no drug list: {sec}"));
     assert!(listed.contains("codeine"), "{listed}");
     assert!(!listed.contains("paroxetine"), "{listed}");
-    assert!(
-        sec.contains(
-            "    Not for paroxetine itself: its own CYP2D6 inhibition is already part of its guidance (for paroxetine, CPIC's SSRI guideline). Read its guideline with the genotype phenotype."
-        ),
-        "{sec}"
-    );
+    let warning = warning_of(&sec, "CYP2D6");
+    assert!(warning.ends_with(&format!(". {paroxetine}")), "{warning}");
+    assert_eq!(sec.matches("Not for paroxetine itself").count(), 1, "{sec}");
     assert_eq!(
         cell(&r.rows, "CYP2D6", 4),
         "Poor Metabolizer (phenoconverted by paroxetine)"
+    );
+    // Paroxetine alone: the same warning, and it is in no drug list.
+    let (sec, _) = self_listed("phenoselfalone", "paroxetine\n", None);
+    assert!(warning_of(&sec, "CYP2D6").ends_with(paroxetine), "{sec}");
+    assert!(
+        drug_list(&sec, "CYP2D6").is_none_or(|l| !l.contains("paroxetine")),
+        "{sec}"
+    );
+    // With another CYP2D6 inhibitor its guidance does not allow for that
+    // one: the warning names it, and sends paroxetine to the clinician
+    // instead of to the genotype phenotype.
+    let (sec, _) = self_listed("phenoselfother", "paroxetine\nbupropion\ncodeine\n", None);
+    let warning = warning_of(&sec, "CYP2D6");
+    assert!(
+        warning.ends_with(
+            "Not for paroxetine itself: CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition, but not for the other inhibitors; read its guidance with your clinician, taking bupropion (also on the list, also a CYP2D6 inhibitor) into account."
+        ),
+        "{warning}"
+    );
+    assert!(
+        !warning.contains("with the genotype phenotype"),
+        "{warning}"
+    );
+    let listed = drug_list(&sec, "CYP2D6").unwrap_or_else(|| panic!("no drug list: {sec}"));
+    assert!(
+        listed.contains("codeine") && !listed.contains("paroxetine"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn an_inhibitor_without_its_own_recommendation_is_not_sent_to_the_genotype_phenotype() {
+    // Fluoxetine, a strong CYP2D6 inhibitor PharmCAT relates to CYP2D6:
+    // CPIC's SSRI guideline gives no CYP2D6-based dosing recommendation for
+    // it, so neither phenotype sets its dose.
+    let (sec, _) = self_listed(
+        "phenofluox",
+        "fluoxetine\ncodeine\n",
+        Some(&["codeine", "fluoxetine"]),
+    );
+    let warning = warning_of(&sec, "CYP2D6");
+    assert!(
+        warning.ends_with(
+            "Not for fluoxetine itself: CPIC's SSRI guideline gives no CYP2D6-based dosing recommendation for fluoxetine, so neither phenotype sets its dose."
+        ),
+        "{warning}"
+    );
+    let listed = drug_list(&sec, "CYP2D6").unwrap_or_else(|| panic!("no drug list: {sec}"));
+    assert!(
+        listed.contains("codeine") && !listed.contains("fluoxetine"),
+        "{listed}"
+    );
+    // Voriconazole inhibits CYP2C19 and is a CYP2C19 drug. Nothing here
+    // says whether its guidance allows for that, so the warning claims
+    // nothing either way.
+    let (sec, _) = self_listed("phenovori", "voriconazole\n", None);
+    let warning = warning_of(&sec, "CYP2C19");
+    assert!(
+        warning.ends_with(
+            "Not for voriconazole itself: whether its CYP2C19 guidance already allows for its own CYP2C19 inhibition is not stated here; read it with your clinician."
+        ),
+        "{warning}"
+    );
+    assert!(
+        drug_list(&sec, "CYP2C19").is_none_or(|l| !l.contains("voriconazole")),
+        "{sec}"
     );
 }

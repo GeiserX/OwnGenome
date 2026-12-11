@@ -174,6 +174,25 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 mod tests {
     use super::*;
 
+    /// The live CPIC card shows step 27's whole phenoconversion warning,
+    /// with what the converted phenotype is not for.
+    #[test]
+    fn a_phenoconversion_warning_keeps_its_own_inhibitor_qualification() {
+        let warning = "CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Poor Metabolizer (phenoconverted by paroxetine), activity score adjusted to 0. Not for paroxetine itself: CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition, so read its guidance with the genotype phenotype.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"warnings":["{warning}"],
+            "genes":[{{"gene":"CYP2D6","diplotype":"*1/*2","status":"normal",
+            "phenotype":"Normal Metabolizer"}}]}}}}}}}}"#
+        ))
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        assert!(
+            out.lines.contains(&format!("WARNING: {warning}")),
+            "{:?}",
+            out.lines
+        );
+    }
+
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
         let summary = Summary::parse(

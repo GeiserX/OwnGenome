@@ -502,6 +502,71 @@ pub struct Phenoconversion {
     pub lines: Vec<String>,
 }
 
+/// What a guideline says about a drug of `gene` that also inhibits `gene`.
+enum OwnInhibition {
+    /// Its guidance already allows for its own inhibition (the source).
+    Allowed(&'static str),
+    /// The guideline gives no dosing recommendation on this gene (why).
+    NoRecommendation(&'static str),
+    /// Nothing here says whether its guidance allows for it.
+    NotStated,
+}
+
+/// The drug-specific word on an inhibitor that is a drug of its own gene.
+/// Only what a guideline states: paroxetine's CYP2D6 recommendations allow
+/// for its own CYP2D6 inhibition, and fluoxetine has no CYP2D6-based dosing
+/// recommendation (CPIC SSRI guideline, Bousman et al. 2023).
+fn own_inhibition(drug: &str, gene: &str) -> OwnInhibition {
+    match (lower(drug).as_str(), gene) {
+        ("paroxetine", "CYP2D6") => OwnInhibition::Allowed(
+            "CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition",
+        ),
+        ("fluoxetine", "CYP2D6") => OwnInhibition::NoRecommendation(
+            "CPIC's SSRI guideline gives no CYP2D6-based dosing recommendation for fluoxetine",
+        ),
+        _ => OwnInhibition::NotStated,
+    }
+}
+
+/// One sentence for each drug in `own` (drugs of `gene` that are also
+/// inhibitors of it on the list, `hits`): the converted phenotype is for
+/// the other drugs taken with the inhibitors, not for the inhibitor itself.
+/// Another inhibitor on the list stays named, as its effect is not part of
+/// the drug's own guidance.
+fn own_inhibitor_notes(gene: &str, own: &[String], hits: &[&str]) -> Vec<String> {
+    own.iter()
+        .map(|d| {
+            let others: Vec<&str> = hits
+                .iter()
+                .copied()
+                .filter(|h| !h.eq_ignore_ascii_case(d))
+                .collect();
+            let also = if others.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ", taking {} (also on the list, also a {gene} inhibitor) into account",
+                    others.join(", ")
+                )
+            };
+            match own_inhibition(d, gene) {
+                OwnInhibition::Allowed(source) if others.is_empty() => format!(
+                    "Not for {d} itself: {source}, so read its guidance with the genotype phenotype."
+                ),
+                OwnInhibition::Allowed(source) => format!(
+                    "Not for {d} itself: {source}, but not for the other inhibitors; read its guidance with your clinician{also}."
+                ),
+                OwnInhibition::NoRecommendation(why) => format!(
+                    "Not for {d} itself: {why}, so neither phenotype sets its dose."
+                ),
+                OwnInhibition::NotStated => format!(
+                    "Not for {d} itself: whether its {gene} guidance already allows for its own {gene} inhibition is not stated here; read it with your clinician{also}."
+                ),
+            }
+        })
+        .collect()
+}
+
 /// Phenoconversion by an opt-in medication list. Every drug of a line
 /// counts, so a combination product converts by each of its drugs; a line
 /// none of whose drugs is in the inhibitor table is listed as not checked. The genotype phenotype is
@@ -570,6 +635,21 @@ pub fn phenoconversion(
             continue;
         };
         let drugs = gene_drugs(gene, guidance, related);
+        // An inhibitor on the list that is also a drug of the gene
+        // (paroxetine for CYP2D6) is not among the drugs the converted
+        // phenotype is for. What its own guidance says is in the warning.
+        let (own, drugs): (Vec<String>, Vec<String>) = drugs
+            .into_iter()
+            .partition(|d| hits.iter().any(|h| h.0.eq_ignore_ascii_case(d)));
+        let hit_names: Vec<&str> = hits.iter().map(|h| h.0).collect();
+        let own_notes = own_inhibitor_notes(gene, &own, &hit_names);
+        let with_own = |line: String| {
+            if own_notes.is_empty() {
+                line
+            } else {
+                format!("{line} {}", own_notes.join(" "))
+            }
+        };
         if gene == "CYP2D6" {
             // CYP2D6 rows always carry a factor (read_inhibitors checks it).
             let factor = hits
@@ -627,10 +707,10 @@ pub fn phenoconversion(
                 continue;
             };
             let label = format!("{converted} (phenoconverted by {})", strongest.join(", "));
-            lines.push(format!(
+            lines.push(with_own(format!(
                 "  WARNING: CYP2D6 genotype phenotype {}; phenoconverted phenotype {label}, {how}.",
                 c.shown()
-            ));
+            )));
             column.insert(gene, label);
             let rule = cpic_cyp2d6_rule(strength)
                 .ok_or_else(|| PyErr::new("KeyError", crate::pyio::repr(strength)))?;
@@ -656,10 +736,10 @@ pub fn phenoconversion(
                 .next()
                 .map(|f| f.to_uppercase().chain(first).collect())
                 .unwrap_or_default();
-            lines.push(format!(
+            lines.push(with_own(format!(
                 "  WARNING: {gene} genotype phenotype {}; on {on}. {why_cap}, so no converted phenotype is computed.",
                 c.shown()
-            ));
+            )));
             // A poor metabolizer (CYP3A5 *3/*3, the usual genotype) already
             // has no or little activity for an inhibitor to lower.
             if !lower(&c.phenotype).contains("poor metabolizer") {
@@ -668,22 +748,10 @@ pub fn phenoconversion(
                 ));
             }
         }
-        // An inhibitor on the list that is also a drug of the gene
-        // (paroxetine for CYP2D6) is left out: its own inhibition is
-        // already part of its guidance, so the converted phenotype is for
-        // the other drugs taken with it.
-        let (own, drugs): (Vec<String>, Vec<String>) = drugs
-            .into_iter()
-            .partition(|d| hits.iter().any(|h| h.0.eq_ignore_ascii_case(d)));
         if !drugs.is_empty() {
             lines.push(format!(
                 "    Drugs affected by {gene}: {}.",
                 drugs.join(", ")
-            ));
-        }
-        for d in own {
-            lines.push(format!(
-                "    Not for {d} itself: its own {gene} inhibition is already part of its guidance (for paroxetine, CPIC's SSRI guideline). Read its guideline with the genotype phenotype."
             ));
         }
     }
