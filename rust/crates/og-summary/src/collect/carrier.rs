@@ -28,6 +28,24 @@ struct Raw {
     item: IndexMap<String, Value>,
 }
 
+/// Why a call cannot carry a reading of its own yet: no read-level
+/// evidence (an array row, no GQ or DP) or a GQ or DP below step 06's
+/// floor. `whose` names the call ("the hypomorph", "this").
+fn unreliable_call(r: &Raw, whose: &str) -> Option<String> {
+    if let Some(Value::Str(reason)) = r.item.get("call_evidence") {
+        return Some(format!("{whose} call is not confirmed ({reason})"));
+    }
+    if r.item.get("low_confidence") == Some(&Value::Bool(true)) {
+        let n = |v: Option<i128>| v.map_or_else(|| ".".to_owned(), |v| v.to_string());
+        return Some(format!(
+            "{whose} call is low confidence (GQ {}, DP {}): check the reads",
+            n(r.gq),
+            n(r.dp)
+        ));
+    }
+    None
+}
+
 /// An explicit panel condition or a recognized name for that gene's condition.
 pub fn matches_condition(gene: &str, panel: &str, label: &str) -> bool {
     let name = words(label);
@@ -264,20 +282,32 @@ impl Carrier {
                         {
                             return None;
                         }
+                        // Both calls must be reliable before the pair is
+                        // read: an unconfirmed or low-confidence call keeps
+                        // its evidence and holds the phase and the reading.
+                        let held: Vec<String> = [(hypomorph, "the hypomorph"), (raw, "this")]
+                            .into_iter()
+                            .filter_map(|(r, whose)| unreliable_call(r, whose))
+                            .collect();
                         let copies = biallelic_diploid_alt_copies(hypomorph.gt.as_bytes());
                         let phase =
                             match (copies, row.copy, other.copy) {
+                                _ if !held.is_empty() => "unknown",
                                 (Some(2), _, _) => "both",
                                 (_, Some((a, mine)), Some((b, theirs))) if a == b => {
                                     if mine == theirs { "cis" } else { "trans" }
                                 }
                                 _ => "unknown",
                             };
-                        Some(obj([
+                        let mut entry = vec![
                             ("variant", hypomorph.item["variant"].clone()),
                             ("name", hypomorph.item["name"].clone()),
                             ("phase", Value::Str(phase.into())),
-                        ]))
+                        ];
+                        if !held.is_empty() {
+                            entry.push(("held", Value::Str(held.join("; "))));
+                        }
+                        Some(obj(entry))
                     })
                     .collect();
                 if !found.is_empty() {
@@ -432,7 +462,7 @@ mod tests {
     fn a_cf_causing_allele_names_the_5t_allele_and_their_phase() {
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
         let (cf, five_t) = (("117559600", "C", "T"), ("117548628", "GTT", "G"));
-        let card = |phase: Option<&str>, five_t_gt: &str| {
+        let card = |phase: Option<&str>, cf_gt: &str, five_t_gt: &str| {
             let dir = Dir::new("cftr-5t-phase");
             let mut context = Context::production(assets);
             context.source = phase::SourceSites::Supplied;
@@ -456,8 +486,14 @@ mod tests {
             }
             let hits = Ok((
                 Floor::default(),
-                [(cf, "0/1:60:30:15,15"), (five_t, five_t_gt)]
+                [(cf, cf_gt), (five_t, five_t_gt)]
                     .map(|((pos, reference, alternate), sample)| {
+                        // `GT:AD` alone has no read-level quality.
+                        let format = if sample.split(':').count() == 2 {
+                            "GT:AD"
+                        } else {
+                            "GT:GQ:DP:AD"
+                        };
                         [
                             "chr7",
                             pos,
@@ -467,7 +503,7 @@ mod tests {
                             ".",
                             "PASS",
                             "GENEINFO=CFTR:1080;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN=Cystic_fibrosis",
-                            "GT:GQ:DP:AD",
+                            format,
                             sample,
                         ]
                         .map(str::to_owned)
@@ -483,13 +519,45 @@ mod tests {
                 .unwrap()
                 .to_json()
         };
-        for (phase, five_t_gt, expected) in [
-            (Some("trans"), "0/1:60:30:15,15", "trans"),
-            (Some("cis"), "0/1:60:30:15,15", "cis"),
-            (None, "0/1:60:30:15,15", "unknown"),
-            (None, "1/1:60:30:0,30", "both"),
+        const CF: &str = "0/1:60:30:15,15";
+        for (phase, cf_gt, five_t_gt, expected, held) in [
+            (Some("trans"), CF, "0/1:60:30:15,15", "trans", None),
+            (Some("cis"), CF, "0/1:60:30:15,15", "cis", None),
+            (None, CF, "0/1:60:30:15,15", "unknown", None),
+            (None, CF, "1/1:60:30:0,30", "both", None),
+            // A 5T 1/1 with no read-level quality, or below the floor, and
+            // a CF-causing call below the floor beside a verified 5T 1/1:
+            // the pair is held, with each call's evidence.
+            (
+                None,
+                CF,
+                "1/1:0,30",
+                "unknown",
+                Some("the hypomorph call is not confirmed (No genotype quality or read depth"),
+            ),
+            (
+                None,
+                CF,
+                "1/1:60:5:0,5",
+                "unknown",
+                Some("the hypomorph call is low confidence (GQ 60, DP 5): check the reads"),
+            ),
+            (
+                Some("trans"),
+                CF,
+                "0/1:60:5:3,2",
+                "unknown",
+                Some("the hypomorph call is low confidence (GQ 60, DP 5)"),
+            ),
+            (
+                None,
+                "0/1:60:5:3,2",
+                "1/1:60:30:0,30",
+                "unknown",
+                Some("this call is low confidence (GQ 60, DP 5): check the reads"),
+            ),
         ] {
-            let card = card(phase, five_t_gt);
+            let card = card(phase, cf_gt, five_t_gt);
             let Value::Object(fields) = &card else {
                 panic!("{card:?}");
             };
@@ -497,7 +565,11 @@ mod tests {
                 Some(Value::Array(rows)) => rows.clone(),
                 _ => Vec::new(),
             };
-            let carriers = list("carriers");
+            // A CF-causing call below the floor is listed as uncertain.
+            let carriers: Vec<_> = list("carriers")
+                .into_iter()
+                .chain(list("uncertain"))
+                .collect();
             assert_eq!(carriers.len(), 1, "{expected}: {card:?}");
             assert_eq!(list("set_aside").len(), 1, "{expected}: {card:?}");
             let Value::Object(row) = &carriers[0] else {
@@ -518,6 +590,11 @@ mod tests {
                 Some(&Value::Str("chr7:117548628 GTT>G".into()))
             );
             assert_eq!(h.get("phase"), Some(&Value::Str(expected.into())), "{h:?}");
+            match (held, h.get("held")) {
+                (None, None) => {}
+                (Some(want), Some(Value::Str(got))) if got.contains(want) => {}
+                _ => panic!("{expected}, held {held:?}: {h:?}"),
+            }
             assert!(
                 matches!(h.get("name"), Some(Value::Str(n)) if n.contains("the 5T allele") && n.contains("TG repeat")),
                 "{h:?}"

@@ -699,6 +699,11 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             const PAIR: &str =
                 "the two together can cause the condition or a milder or partial form of it";
             let said = match text(found, &["phase"]) {
+                // An unconfirmed or low-confidence call: no reading of the pair.
+                _ if text(found, &["held"]).is_some() => format!(
+                    "was also found, but the two are not read together until both calls are reliable: {}",
+                    text(found, &["held"]).unwrap_or_default()
+                ),
                 Some("cis") => "was also found on the same copy, by read-backed phase".to_owned(),
                 Some("trans") => format!(
                     "is also on the other copy: {PAIR}, so this is not only a carrier result"

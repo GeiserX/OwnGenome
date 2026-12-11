@@ -3196,14 +3196,26 @@ fn a_cftr_carrier_fact_names_the_5t_allele_beside_it_and_their_phase() {
             "cis",
             "was also found on the same copy, by read-backed phase",
         ),
+        // The 5T call is below step 06's floor: the pair is not read.
+        (
+            "held",
+            "was also found, but the two are not read together until both calls are reliable: the hypomorph call is low confidence (GQ 60, DP 5): check the reads",
+        ),
     ] {
+        let (phase, held) = match phase {
+            "held" => (
+                "unknown",
+                r#","held":"the hypomorph call is low confidence (GQ 60, DP 5): check the reads""#,
+            ),
+            p => (p, ""),
+        };
         let (b, _) = run(
-            &format!("cftr-5t-{phase}"),
+            &format!("cftr-5t-{phase}{}", held.len()),
             &format!(
                 r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
                 "carrier":{{"state":"ok","data":{{"carriers":[{{"gene":"CFTR","variant":"{key}",
                   "genotype":"het","inheritance":"AR","hypomorph_also":[{{
-                  "variant":"chr7:117548628 GTT>G","name":"c.1210-12T[5], the 5T allele","phase":"{phase}"}}]}}]}}}}"#,
+                  "variant":"chr7:117548628 GTT>G","name":"c.1210-12T[5], the 5T allele","phase":"{phase}"{held}}}]}}]}}}}"#,
             ),
         );
         let carriers = fact(&b, "carrier", "CFTR");
@@ -3217,5 +3229,9 @@ fn a_cftr_carrier_fact_names_the_5t_allele_beside_it_and_their_phase() {
             "{phase}: {summary}"
         );
         assert!(summary.contains(said), "{phase}: {summary}");
+        if !held.is_empty() {
+            assert!(!summary.contains("not only a carrier result"), "{summary}");
+            assert!(!summary.contains("if it is on the other copy"), "{summary}");
+        }
     }
 }

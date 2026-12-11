@@ -27,9 +27,10 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
 
 /// The note on a row whose gene also has a hypomorph allele set aside in
 /// this sample (`hypomorph_also`), with the read-backed phase between the
-/// two, and whether the row is more than a carrier result: the hypomorph
-/// is, or may be, on the other copy, so the pair can cause the condition
-/// or a milder or partial form of it.
+/// two, and whether the row needs more than a carrier reading: the
+/// hypomorph is, or may be, on the other copy, so the pair can cause the
+/// condition or a milder or partial form of it. A pair whose calls are not
+/// both reliable (`held`) is not read; the note says why.
 pub fn hypomorph_note(x: &D<'_>) -> Result<Option<(String, bool)>, Malformed> {
     let Some(found) = x.opt("hypomorph_also")? else {
         return Ok(None);
@@ -40,7 +41,16 @@ pub fn hypomorph_note(x: &D<'_>) -> Result<Option<(String, bool)>, Malformed> {
     let mut beyond_carrier = false;
     for h in found.items()? {
         let phase = h.s_or("phase", "unknown")?;
+        let held = match h.opt("held")? {
+            Some(reason) => Some(reason.text()?),
+            None => None,
+        };
         let said = match phase.as_str() {
+            // An unconfirmed or low-confidence call: no reading of the pair.
+            _ if held.is_some() => format!(
+                "The two are not read together until both calls are reliable: {}. {ASK}",
+                held.as_deref().unwrap_or_default()
+            ),
             "cis" => "Read-backed phase puts it on the same copy, so the other copy does not \
                       carry it"
                 .to_owned(),

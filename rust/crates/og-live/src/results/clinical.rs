@@ -997,13 +997,21 @@ mod tests {
     #[test]
     fn a_cf_causing_carrier_beside_the_5t_allele_names_it_and_its_phase() {
         let summary = |phase: &str| {
+            // "held": the 5T call is below step 06's floor.
+            let (phase, held) = match phase {
+                "held" => (
+                    "unknown",
+                    r#","held":"the hypomorph call is low confidence (GQ 60, DP 5): check the reads""#,
+                ),
+                p => (p, ""),
+            };
             parse(&format!(
                 r#""carrier":{{"state":"ok","data":{{"carriers":[
                   {{"gene":"CFTR","variant":"chr7:117559590 ATCT>A","genotype":"het",
                    "inheritance":"AR","condition":"Cystic fibrosis",
                    "hypomorph_also":[{{"variant":"chr7:117548628 GTT>G",
                      "name":"c.1210-12T[5], the 5T allele: its penetrance depends on the TG repeat on the same copy",
-                     "phase":"{phase}"}}]}}
+                     "phase":"{phase}"{held}}}]}}
                 ],"set_aside":[{{"gene":"CFTR","variant":"chr7:117548628 GTT>G","genotype":"het",
                    "name":"c.1210-12T[5], the 5T allele","kind":"hypomorph"}}]}}}}"#
             ))
@@ -1030,6 +1038,12 @@ mod tests {
                 Level::Carrier,
                 "Read-backed phase puts it on the same copy, so the other copy does not carry it",
             ),
+            (
+                "held",
+                Level::Review,
+                "The two are not read together until both calls are reliable: the hypomorph call \
+                 is low confidence (GQ 60, DP 5): check the reads",
+            ),
         ] {
             let summary = summary(phase);
             let mut found = Vec::new();
@@ -1049,6 +1063,11 @@ mod tests {
             let shown = str_val(&list(&rows(val(&table, "rows"))[0])[7]).to_owned();
             assert!(shown.contains(said), "{phase}: {shown}");
             assert!(shown.contains("TG repeat"), "{phase}: {shown}");
+            if phase == "held" {
+                for claim in ["not only a carrier result", "if it is on the other copy"] {
+                    assert!(!text.contains(claim) && !shown.contains(claim), "{text}");
+                }
+            }
         }
     }
 
