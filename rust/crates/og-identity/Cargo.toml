@@ -13,6 +13,9 @@ sha2.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
+# tests/htslib_index.rs checks evidence::index_of against htslib's own
+# index lookup. The library itself does not link htslib.
+rust-htslib.workspace = true
 
 [lints]
 workspace = true

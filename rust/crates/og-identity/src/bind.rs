@@ -59,7 +59,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::evidence;
-use crate::genotype::{self, Kind, Method, Verdict as Gt};
+use crate::genotype::{self, Kind, Method, Pairing, Verdict as Gt};
 use crate::label::{self, Role, Verdict};
 use crate::record::{self, Binding, Input, Settled, Stamp};
 
@@ -165,9 +165,16 @@ pub struct Compare {
 }
 
 impl Compare {
-    /// `somalier relate` is to run for this pair.
+    /// `somalier relate` is to run for this pair, in a run with the sites
+    /// file: the one rule ([`genotype::pairing`]) says it can be related.
     pub fn runs(&self) -> bool {
-        self.method != Method::Cannot && self.sketch.is_some() && self.same_panel
+        genotype::pairing(
+            true,
+            self.method,
+            self.anchored,
+            self.sketch.is_some(),
+            self.same_panel,
+        ) == Pairing::Relate
     }
 }
 
@@ -315,24 +322,11 @@ impl Status {
     }
 }
 
-/// Why no comparison ran for one pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NotRun {
-    /// The run has no sites file.
-    NoSites,
-    /// The anchor was bound without one, so it has no sketch.
-    AnchorUnsketched,
-}
-
-/// The WARNING of an input bound with no comparison.
-pub fn not_checked_warning(sample: &str, input: &str, whom: &str, unsketched: bool) -> String {
-    let why = if unsketched {
-        "its first input was bound without somalier's sites file, so there is no sketch to compare with"
-    } else {
-        "the run has no somalier sites file"
-    };
+/// The WARNING of an input bound with no comparison: the run has no
+/// sites file.
+pub fn not_checked_warning(sample: &str, input: &str, whom: &str) -> String {
     format!(
-        "WARNING: sample '{sample}': {input} was not checked against {whom}: {why}. Its label was read; its genotypes were not compared, and every report shows the sample as not checked. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts)."
+        "WARNING: sample '{sample}': {input} was not checked against {whom}: the run has no somalier sites file. Its label was read; its genotypes were not compared, and every report shows the sample as not checked. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts)."
     )
 }
 
@@ -463,6 +457,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     }
     let ev = evidence::fingerprint(
         req.input,
+        req.role,
         &stamp.content_sha256,
         req.reference,
         req.policy.panel.as_deref(),
@@ -647,11 +642,11 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     }
     let mut notices = Vec::new();
     if p.already {
-        // Reused: it is one of the inputs this attempt holds.
-        if binding.attempt.is_some() {
-            binding.in_attempt(&p.stamp.content_sha256);
-            binding.save(req.genome_dir)?;
-        }
+        // Reused: it is one of the inputs this attempt holds. A bind with
+        // no attempt ends the saved one, so every input is current again:
+        // the record is written either way.
+        binding.in_attempt(&p.stamp.content_sha256);
+        binding.save(req.genome_dir)?;
         return Ok(Outcome {
             label: p.label,
             verdict: p.verdict,
@@ -701,47 +696,44 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         } else {
             format!("sample '{}', which carries the same label", c.with)
         };
-        // No sites file: nothing ran, so nothing is refused.
-        if req.policy.panel.is_none() {
-            not_run.push((whom, NotRun::NoSites));
-            continue;
-        }
-        let verdict = if c.method == Method::Cannot {
-            Err(Unsure::Sparse)
-        } else if !c.same_panel {
-            Err(Unsure::Panel)
-        } else {
-            match (&c.sketch, ev.pairs.get(&c.with)) {
-                // A pairs table is the sketch compared; the sketch itself is
-                // needed only to keep as the anchor.
-                (Some(_), Some(text)) => {
-                    // A --unknown table counts imputed sites: two people
-                    // need a mismatch at the sites both inputs genotyped.
-                    let joint = match (c.method, ev.joint.get(&c.with)) {
-                        (Method::Unknown, None) => {
-                            return Err(IdentityError::Io(format!(
-                                "sample '{}': no somalier comparison of {input} with sample '{}' without --unknown was given (og identity bind needs --joint {}=PAIRS.tsv beside --pairs)",
-                                req.sample, c.with, c.with
-                            )));
-                        }
-                        (Method::Unknown, Some(j)) => Some(j.as_str()),
-                        _ => None,
-                    };
-                    match genotype::from_pairs(text, joint)? {
-                        v @ Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
-                        v => Ok(v),
-                    }
-                }
-                _ if !c.anchored => Err(Unsure::NoAnchor),
-                (None, _) => {
-                    not_run.push((whom, NotRun::AnchorUnsketched));
-                    continue;
-                }
-                (Some(_), None) => {
+        // One rule decides whether the pair is related: without a sites
+        // file nothing runs and nothing is refused; with one, a pairing no
+        // comparison can settle is inconclusive ([`genotype::pairing`]).
+        let pairing = genotype::pairing(
+            req.policy.panel.is_some(),
+            c.method,
+            c.anchored,
+            c.sketch.is_some(),
+            c.same_panel,
+        );
+        let verdict = match pairing {
+            Pairing::NoSites => {
+                not_run.push(whom);
+                continue;
+            }
+            Pairing::Cannot(why) => Err(why),
+            Pairing::Relate => {
+                let Some(text) = ev.pairs.get(&c.with) else {
                     return Err(IdentityError::Io(format!(
                         "sample '{}': no somalier comparison of {input} with sample '{}' was given (og identity bind needs --pairs {}=PAIRS.tsv, or --no-sites when the run has no sites file)",
                         req.sample, c.with, c.with
                     )));
+                };
+                // A --unknown table counts imputed sites: two people need a
+                // mismatch at the sites both inputs genotyped.
+                let joint = match (c.method, ev.joint.get(&c.with)) {
+                    (Method::Unknown, None) => {
+                        return Err(IdentityError::Io(format!(
+                            "sample '{}': no somalier comparison of {input} with sample '{}' without --unknown was given (og identity bind needs --joint {}=PAIRS.tsv beside --pairs)",
+                            req.sample, c.with, c.with
+                        )));
+                    }
+                    (Method::Unknown, Some(j)) => Some(j.as_str()),
+                    _ => None,
+                };
+                match genotype::from_pairs(text, joint)? {
+                    v @ Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
+                    v => Ok(v),
                 }
             }
         };
@@ -788,13 +780,8 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             req.sample
         ));
     }
-    for (whom, why) in &not_run {
-        notices.push(not_checked_warning(
-            req.sample,
-            &input,
-            whom,
-            *why == NotRun::AnchorUnsketched,
-        ));
+    for whom in &not_run {
+        notices.push(not_checked_warning(req.sample, &input, whom));
     }
     let role = req.role.as_str();
     // The newer file of a role replaces the anchor only when it was

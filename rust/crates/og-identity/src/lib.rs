@@ -283,6 +283,10 @@ impl fmt::Display for IdentityError {
                         f,
                         "sample '{sample}': {input} cannot be compared with {whom}: that input was sketched with another somalier sites file, and somalier compares sketches site by site. Run with the sites file it was bound with, or give its first input again so it is sketched with this one."
                     )?,
+                    Unsure::Unsketched => write!(
+                        f,
+                        "sample '{sample}': {input} cannot be compared with {whom}: that input was bound in a run without somalier's sites file, so it has no sketch. Give its first input again in this run, so it is sketched with this run's sites file."
+                    )?,
                 }
                 f.write_str(" Or rerun with the override (--allow_unverified_identity in Nextflow, OG_IDENTITY_UNVERIFIED=accept for the scripts); every report surface then names the override.")
             }
@@ -355,6 +359,9 @@ pub enum Unsure {
     /// The anchor was sketched on another somalier sites panel: somalier
     /// compares sketches site by site in panel order.
     Panel,
+    /// The anchor was bound in a run without somalier's sites file, so it
+    /// has no sketch, and this run has the sites file.
+    Unsketched,
 }
 
 impl Unsure {
@@ -371,6 +378,9 @@ impl Unsure {
                 thousands(sites.into())
             ),
             Unsure::Panel => "sketches made on different somalier sites files".to_owned(),
+            Unsure::Unsketched => {
+                "an input bound without the sites file, so with no sketch".to_owned()
+            }
         }
     }
 }

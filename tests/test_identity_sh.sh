@@ -307,7 +307,7 @@ bam "${WORK}/k.bam" K
 vcf "${WORK}/k.vcf" K PK
 sed -i.bak $'s/^chr1\t/1\t/' "${WORK}/k.vcf"; rm -f "${WORK}/k.vcf.bak"
 row K "K" -- bam "${WORK}/kp.bam" "" vcf "${WORK}/k.vcf" ""; note
-if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && cat "${TASK}"/work/sites-nochr-*.vcf | grep -q $'^1\t1\t'; then
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && grep -qh $'^1\t1\t' "${TASK}"/work/sites-nochr-*.vcf; then
   pass "a VCF with contigs named 1 rather than chr1 is sketched on the sites without chr, and verified"
 else
   fail "chr-less VCF: rc=${RC}, $(status_of): ${OUT}"
@@ -378,6 +378,33 @@ if [ "$RC" -ne 0 ] && grep -q "names sample 'M', which is another sample here" <
   pass "without a sites file the label rules still refuse a roster collision"
 else
   fail "no sites file, roster collision: rc=${RC}: ${OUT}"
+fi
+
+# --- an anchor bound without the sites file, then a run with it ------------------
+# No pairing is let through without a comparison. The anchor's input given
+# again (here after the other input) is bound first and sketched, and the
+# other input is compared with it; without it the pairing needs the override.
+vcf "${WORK}/u1.vcf" U P10
+SITES="" row U "U" -- vcf "${WORK}/u1.vcf" ""; note
+vcf "${WORK}/u2.vcf" U P10
+row U "U" -- gvcf "${WORK}/u2.vcf" ""; note
+if [ "$RC" -ne 0 ] && grep -q "that input was bound in a run without somalier's sites file, so it has no sketch" <<<"$OUT" &&
+   ! grep -q 'u2.vcf' "${G}/.owngenome-identity/U/binding.json"; then
+  pass "with the sites file, an input paired with an anchor that has no sketch is refused"
+else
+  fail "an anchor without a sketch, its input not given: rc=${RC}: ${OUT}"
+fi
+OG_IDENTITY_UNVERIFIED=accept row U "U" -- gvcf "${WORK}/u2.vcf" ""; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = inconclusive_override ]; then
+  pass "the override accepts that pairing as inconclusive, never as verified"
+else
+  fail "an anchor without a sketch, under the override: rc=${RC}/$(status_of): ${OUT}"
+fi
+row U "U" -- gvcf "${WORK}/u2.vcf" "" vcf "${WORK}/u1.vcf" ""; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && ls "${G}/.owngenome-identity/U/"vcf-*.somalier >/dev/null 2>&1; then
+  pass "the anchor's input given again is bound first and sketched, and the other input is verified against it"
+else
+  fail "an anchor without a sketch, its input given again: rc=${RC}/$(status_of): ${OUT}"
 fi
 
 # --- evidence tied to the bytes plan read ----------------------------------------

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::evidence::{self, Form};
-use crate::genotype::{self, Kind, Method, Verdict as Gt};
+use crate::genotype::{self, Kind, Method, Pairing, Verdict as Gt};
 use crate::record::{self, Binding};
 use crate::{IdentityError, Unsure};
 
@@ -81,8 +81,12 @@ pub fn plan(
     active: Option<&str>,
 ) -> Result<Vec<Pair>, IdentityError> {
     let mut records = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    // A row named twice is one sample, never a pair with itself.
     for s in roster {
-        records.push(Binding::load(genome_dir, s)?);
+        if seen.insert(s.as_str()) {
+            records.push(Binding::load(genome_dir, s)?);
+        }
     }
     let mut out = Vec::new();
     for (i, a) in records.iter().enumerate() {
@@ -168,11 +172,17 @@ fn related(
     tables: &BTreeMap<String, String>,
     joint: &BTreeMap<String, String>,
 ) -> Result<Result<Gt, Unsure>, IdentityError> {
-    if !p.same_panel {
-        return Ok(Err(Unsure::Panel));
-    }
-    if p.method == Method::Cannot {
-        return Ok(Err(Unsure::Sparse));
+    // The run has the sites file here: the one rule says whether the pair
+    // can be related ([`genotype::pairing`]).
+    let pairing = genotype::pairing(
+        true,
+        Method::of(p.kinds.0, p.kinds.1),
+        p.evidence_a.is_some() && p.evidence_b.is_some(),
+        p.sketch_a.is_some() && p.sketch_b.is_some(),
+        p.same_panel,
+    );
+    if let Pairing::Cannot(why) = pairing {
+        return Ok(Err(why));
     }
     let j = match (p.method, joint.get(&p.key())) {
         (Method::Unknown, None) => {
@@ -263,18 +273,13 @@ pub fn decide(
                     p.a, p.b, label
                 ));
             }
-            let unsketched = p.sketch_a.is_none() || p.sketch_b.is_none();
-            if no_sites || unsketched {
+            // Without a sites file nothing is compared. With one, a pair
+            // the rule cannot relate (an anchor with no sketch among them)
+            // is inconclusive: refused, or kept under the override.
+            if no_sites {
                 return Ok(format!(
-                    "WARNING: samples '{}' and '{}' share the label '{}'; their genotypes were not compared ({}), so it is kept as a shared label and neither is checked against the other. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts).",
-                    p.a,
-                    p.b,
-                    label,
-                    if no_sites {
-                        "the run has no somalier sites file"
-                    } else {
-                        "one was bound without somalier's sites file"
-                    }
+                    "WARNING: samples '{}' and '{}' share the label '{}'; their genotypes were not compared (the run has no somalier sites file), so it is kept as a shared label and neither is checked against the other. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts).",
+                    p.a, p.b, label
                 ));
             }
             let verdict = related(p, tables, joint)?;
@@ -704,6 +709,21 @@ mod tests {
     }
 
     #[test]
+    fn a_row_named_twice_is_one_sample_never_paired_with_itself() {
+        let g = tmp("twice");
+        row(&g, "A", "kit", Kind::WgsVcf);
+        row(&g, "B", "kit", Kind::WgsVcf);
+        let roster: Vec<String> = ["A", "B", "A"].map(String::from).to_vec();
+        let pairs: Vec<(String, String)> = plan(&g, &roster, P)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.a, p.b))
+            .collect();
+        assert_eq!(pairs, [("A".to_string(), "B".to_string())]);
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
     fn without_a_sites_file_a_shared_placeholder_is_kept_as_not_checked() {
         let g = tmp("nosites");
         row(&g, "A", "sample1", Kind::Dense);
@@ -722,15 +742,29 @@ mod tests {
             w.contains("setup.sh --sample-qc-data") && w.contains("--somalier_sites"),
             "{w}"
         );
-        // An anchor bound without the sites file has no sketch: not checked
-        // either, even when this run has the file.
+        // An anchor bound without the sites file has no sketch. When this
+        // run has the file, the pairing is never let through unchecked:
+        // refused, or kept under the override as inconclusive.
         let mut b = Binding::load(&g, "B").unwrap();
         b.inputs[0].sketch = None;
         b.save(&g).unwrap();
         let pairs = plan(&g, &roster, P).unwrap();
-        let w = decide(&pairs, NONE, NONE, false, false).remove(0).unwrap();
+        let e = decide(&pairs, NONE, NONE, false, false)
+            .remove(0)
+            .unwrap_err();
         assert!(
-            w.contains("one was bound without somalier's sites file"),
+            matches!(
+                e,
+                IdentityError::Unverified {
+                    why: Unsure::Unsketched,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        let w = decide(&pairs, NONE, NONE, true, false).remove(0).unwrap();
+        assert!(
+            w.starts_with("WARNING: samples 'A' and 'B' share the label 'sample1' and were kept under the identity override"),
             "{w}"
         );
         // With the sites file and both sketches, a missing table is the

@@ -78,6 +78,49 @@ pub enum Method {
     Cannot,
 }
 
+/// Whether two inputs can be related in this run. Bind and the cohort
+/// both decide a pairing through [`pairing`], so they cannot disagree on
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pairing {
+    /// Relate them, and the genotypes decide.
+    Relate,
+    /// The run has no sites file: nothing is related, and the pairing is
+    /// accepted as not checked.
+    NoSites,
+    /// The run has the sites file, but no comparison can settle the
+    /// pairing: only the operator's override accepts it.
+    Cannot(Unsure),
+}
+
+/// The one rule for a pairing. Without a sites file nothing is compared.
+/// With one, a pairing is related only when both sides can be: a dense or
+/// whole-genome method, an anchor on record, a sketch for it, made on this
+/// run's panel. Anything else is inconclusive, never released unchecked:
+/// an anchor bound without the sites file is sketched again when its file
+/// is bound again in this run, and otherwise needs the override.
+pub fn pairing(
+    sites: bool,
+    method: Method,
+    anchored: bool,
+    sketched: bool,
+    same_panel: bool,
+) -> Pairing {
+    if !sites {
+        Pairing::NoSites
+    } else if method == Method::Cannot {
+        Pairing::Cannot(Unsure::Sparse)
+    } else if !anchored {
+        Pairing::Cannot(Unsure::NoAnchor)
+    } else if !sketched {
+        Pairing::Cannot(Unsure::Unsketched)
+    } else if !same_panel {
+        Pairing::Cannot(Unsure::Panel)
+    } else {
+        Pairing::Relate
+    }
+}
+
 impl Method {
     pub fn of(a: Kind, b: Kind) -> Method {
         if a.sparse() || b.sparse() {

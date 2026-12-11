@@ -334,6 +334,128 @@ fn a_transposed_label_is_refused_at_plan() {
         err.contains("names sample 'A', which is another sample here"),
         "{err}"
     );
+    // A stale header sidecar beside the VCF, naming the row's own sample:
+    // og reads the VCF's own header, so the sidecar cannot hide the swap.
+    let side = g.join("b.header.txt");
+    fs::write(
+        &side,
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tB\n",
+    )
+    .unwrap();
+    let zeros = "0".repeat(64);
+    let genome = g.join("genome");
+    for verb in ["plan", "bind"] {
+        let mut args = vec![
+            "identity",
+            verb,
+            "--genome-dir",
+            genome.to_str().unwrap(),
+            "--sample",
+            "B",
+            "--role",
+            "vcf",
+            "--input",
+            vcf.to_str().unwrap(),
+            "--roster",
+            roster.to_str().unwrap(),
+            "--header",
+            side.to_str().unwrap(),
+            "--no-sites",
+        ];
+        if verb == "bind" {
+            args.extend(["--token", zeros.as_str()]);
+        }
+        let (code, out, err) = og(&args);
+        assert_eq!(code, 2, "{verb}: {out}{err}");
+        assert!(
+            err.contains("--header is read for a CRAM only"),
+            "{verb}: {err}"
+        );
+    }
+    assert!(
+        !g.join("genome")
+            .join(".owngenome-identity")
+            .join("B")
+            .exists()
+    );
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn the_helper_verbs_print_the_one_rule() {
+    // cpsr-id: CPSR's 3..40 characters, counted in characters.
+    for (name, want) in [
+        ("A", "A_cpsr"),
+        ("S1", "S1_cpsr"),
+        ("abc", "abc"),
+        (&*"a".repeat(40), &*"a".repeat(40)),
+        (&*"b".repeat(41), &*"b".repeat(40)),
+    ] {
+        let (code, out, err) = og(&["identity", "cpsr-id", name]);
+        assert_eq!(
+            (code, out.as_str()),
+            (0, format!("{want}\n").as_str()),
+            "{err}"
+        );
+    }
+    let (code, _, _) = og(&["identity", "cpsr-id"]);
+    assert_eq!(code, 2);
+    // roster: the first column, CRLF line ends, a header row, comments and
+    // blank lines.
+    let g = tmp("verbs");
+    let r = g.join("roster.tsv");
+    fs::write(&r, "sample\tfastq_1\r\nA\tx.fq\r\n# note\r\n\r\nB\r\n").unwrap();
+    let (code, out, err) = og(&["identity", "roster", r.to_str().unwrap()]);
+    assert_eq!((code, out.as_str()), (0, "A\nB\n"), "{err}");
+    // anchor-role: nothing for a sample with no record, else the anchor's
+    // role.
+    let gd = g.join("genome");
+    fs::create_dir_all(&gd).unwrap();
+    let role = |s: &str| {
+        og(&[
+            "identity",
+            "anchor-role",
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--sample",
+            s,
+        ])
+    };
+    assert_eq!(role("S"), (0, String::new(), String::new()));
+    let vcf = g.join("s.vcf.gz");
+    gz_vcf(&vcf, "S");
+    let (code, out, err) = og(&[
+        "identity",
+        "plan",
+        "--genome-dir",
+        gd.to_str().unwrap(),
+        "--sample",
+        "S",
+        "--role",
+        "gvcf",
+        "--input",
+        vcf.to_str().unwrap(),
+        "--no-sites",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let (_, token) = token_of(&out);
+    let (code, _, err) = og(&[
+        "identity",
+        "bind",
+        "--genome-dir",
+        gd.to_str().unwrap(),
+        "--sample",
+        "S",
+        "--role",
+        "gvcf",
+        "--input",
+        vcf.to_str().unwrap(),
+        "--no-sites",
+        "--token",
+        &token,
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(role("S"), (0, "gvcf\n".into(), String::new()));
     let _ = fs::remove_dir_all(&g);
 }
 

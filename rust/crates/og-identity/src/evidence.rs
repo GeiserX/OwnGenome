@@ -5,20 +5,24 @@
 //!   them ([`Form`]). Plan, bind, a retry, the cohort and the output check
 //!   all read a sample's labels through it.
 //! - [`fingerprint`]: every file `somalier extract` opens for an input: the
-//!   input, each index htslib can find beside it, the reference with its
-//!   `.fai` and `.gzi`, and the sites file extraction reads.
+//!   input, the index htslib opens for it ([`index_of`]), the reference with
+//!   its `.fai` and `.gzi`, and the sites file extraction reads.
 //! - [`key`]: what a saved verdict or settlement was decided on. A saved
 //!   decision is reused only while its key is the current one
 //!   ([`still_holds`]).
 //! - [`roster`]: the run's declared samples, read from the roster file.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
+use std::io::Read;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use crate::IdentityError;
 use crate::bind::Policy;
 use crate::genotype::{Kind, Method};
+use crate::label::Role;
 use crate::record::{self, Binding, Input};
 
 /// A tool that rewrites the sample's label in its own output.
@@ -136,41 +140,98 @@ pub fn file_digest(p: &Path) -> String {
     fs::read(p).map_or_else(|_| "-".to_owned(), |b| record::sha256_hex(&b))
 }
 
-/// Every name htslib's index lookup tries for `input` (`hts_idx_getfn` in
-/// hts.c): for each index type, `INPUT.EXT`, then the input's name with its
-/// last extension replaced by `.EXT` (`s.bam` -> `s.bai`, `s.vcf.gz` ->
-/// `s.vcf.csi`).
-fn index_candidates(input: &Path) -> Vec<(String, PathBuf)> {
-    let mut out = Vec::new();
-    for ext in ["csi", "bai", "tbi", "crai"] {
-        let mut beside = input.as_os_str().to_owned();
-        beside.push(format!(".{ext}"));
-        out.push((format!("+.{ext}"), PathBuf::from(beside)));
-        if input.extension().is_some() {
-            out.push((format!("~.{ext}"), input.with_extension(ext)));
-        }
+/// htslib's marker for an index named inside a file name
+/// (`FILE##idx##INDEX`, `HTS_IDX_DELIM` in hts.h).
+const IDX_DELIM: &[u8] = b"##idx##";
+
+/// The type of index htslib loads for `input` after a CSI: `.crai` for a
+/// file that starts with CRAM's magic (htslib picks it by the file's
+/// format, not its name), `.bai` for another alignment, `.tbi` for a VCF or
+/// gVCF.
+fn index_type(input: &Path, role: Role) -> &'static str {
+    let mut magic = [0u8; 4];
+    let cram = fs::File::open(input)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && &magic == b"CRAM";
+    if cram {
+        "crai"
+    } else if role.is_alignment() {
+        "bai"
+    } else {
+        "tbi"
     }
-    out
 }
 
-/// A sha256 over every file `somalier extract` opens for `input`, whose
-/// content sha256 is `content`: each index htslib can find beside it, the
-/// reference with its `.fai` and `.gzi`, and `panel`, the digest of the
-/// sites file extraction reads (`bind::plan` checks that file against the
-/// run's panel). `panel` `None`: no extraction runs (the run has no sites
-/// file), so only the content counts.
+/// The index htslib opens for `input`, an input of `role`, and the form of
+/// its name: htslib 1.19.1's `hts_idx_check_local` (hts.c), which
+/// `sam_index_load` and `tbx_index_load` call. It is the first of these
+/// that exists: `INPUT.csi` (`+.csi`); the input's name with its last
+/// `.` suffix replaced by `.csi` (`~.csi`, the bare stem: `s.vcf.gz` ->
+/// `s.vcf.csi`); then the same two for the input's own type
+/// ([`index_type`]). htslib looks for the last `.` over the whole path, so
+/// an input with no extension in a folder with one (`d.v2/s`) has the
+/// bare stem `d.csi`. `None`: htslib finds no index.
+/// `tests/htslib_index.rs` checks this against htslib itself on every form.
+pub fn index_of(input: &Path, role: Role) -> Option<(String, PathBuf)> {
+    let name = input.as_os_str().as_bytes();
+    // htslib's loop stops before the first byte: a leading `.` is no suffix.
+    let stem = name
+        .iter()
+        .enumerate()
+        .skip(1)
+        .rev()
+        .find(|(_, c)| **c == b'.')
+        .map(|(i, _)| &name[..i]);
+    for ext in ["csi", index_type(input, role)] {
+        let suffix = format!(".{ext}");
+        let mut forms = vec![(format!("+.{ext}"), [name, suffix.as_bytes()].concat())];
+        if let Some(stem) = stem {
+            forms.push((format!("~.{ext}"), [stem, suffix.as_bytes()].concat()));
+        }
+        for (form, bytes) in forms {
+            let path = PathBuf::from(OsString::from_vec(bytes));
+            // htslib's test is stat(2): a folder or a link to a file counts.
+            if fs::metadata(&path).is_ok() {
+                return Some((form, path));
+            }
+        }
+    }
+    None
+}
+
+/// A sha256 over every file `somalier extract` opens for `input`, an input
+/// of `role` whose content sha256 is `content`: the index htslib opens for
+/// it ([`index_of`]), the reference with the `.fai` and `.gzi` htslib reads
+/// beside it (`fai_load`), and `panel`, the digest of the sites file
+/// extraction reads (`bind::plan` checks that file against the run's
+/// panel). `panel` `None`: no extraction runs (the run has no sites file),
+/// so only the content counts. An input whose name holds `##idx##` is
+/// refused: htslib would read the name as a file and its index, so the
+/// file it opens is not the one this digest reads.
 pub fn fingerprint(
     input: &Path,
+    role: Role,
     content: &str,
     reference: Option<&Path>,
     panel: Option<&str>,
 ) -> Result<String, IdentityError> {
-    let mut t = format!("og-identity-evidence-v1\ncontent\t{content}\n");
+    if input
+        .as_os_str()
+        .as_bytes()
+        .windows(IDX_DELIM.len())
+        .any(|w| w == IDX_DELIM)
+    {
+        return Err(IdentityError::Io(format!(
+            "{}: htslib reads a file name with ##idx## as a file and its index; rename the file",
+            input.display()
+        )));
+    }
+    let mut t = format!("og-identity-evidence-v2\ncontent\t{content}\n");
     if let Some(panel) = panel {
-        for (k, p) in index_candidates(input) {
-            if p.is_file() {
-                t.push_str(&format!("index\t{k}\t{}\n", file_digest(&p)));
-            }
+        match index_of(input, role) {
+            Some((form, p)) => t.push_str(&format!("index\t{form}\t{}\n", file_digest(&p))),
+            None => t.push_str("index\t-\n"),
         }
         match reference {
             Some(r) => {
@@ -179,7 +240,7 @@ pub fn fingerprint(
                     let mut side = r.as_os_str().to_owned();
                     side.push(format!(".{ext}"));
                     let side = PathBuf::from(side);
-                    if side.is_file() {
+                    if fs::metadata(&side).is_ok() {
                         t.push_str(&format!("reference.{ext}\t{}\n", file_digest(&side)));
                     }
                 }
@@ -300,25 +361,41 @@ mod tests {
     }
 
     #[test]
-    fn htslib_finds_an_index_under_each_of_its_names() {
-        let names: Vec<String> = index_candidates(Path::new("/d/s.vcf.gz"))
-            .into_iter()
-            .map(|(_, p)| p.display().to_string())
-            .collect();
-        for want in [
-            "/d/s.vcf.gz.csi",
-            "/d/s.vcf.csi",
-            "/d/s.vcf.gz.tbi",
-            "/d/s.vcf.tbi",
-            "/d/s.vcf.gz.bai",
+    fn htslib_opens_one_index_csi_first_then_the_inputs_own_type() {
+        let d = std::env::temp_dir().join(format!("og-identity-index-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("d.v2")).unwrap();
+        let vcf = d.join("s.vcf.gz");
+        fs::write(&vcf, "vcf").unwrap();
+        let at = |input: &Path, role| index_of(input, role).map(|(f, _)| f);
+        assert_eq!(at(&vcf, Role::Vcf), None);
+        for (name, form) in [
+            ("s.vcf.tbi", "~.tbi"),
+            ("s.vcf.gz.tbi", "+.tbi"),
+            ("s.vcf.csi", "~.csi"),
+            ("s.vcf.gz.csi", "+.csi"),
         ] {
-            assert!(names.iter().any(|n| n == want), "{want}: {names:?}");
+            fs::write(d.join(name), "i").unwrap();
+            assert_eq!(at(&vcf, Role::Vcf).as_deref(), Some(form), "{name}");
         }
-        let bam: Vec<String> = index_candidates(Path::new("/d/s.bam"))
-            .into_iter()
-            .map(|(_, p)| p.display().to_string())
-            .collect();
-        assert!(bam.iter().any(|n| n == "/d/s.bai") && bam.iter().any(|n| n == "/d/s.csi"));
+        // A BAM's own type is .bai, a CRAM's .crai, whatever its role says.
+        let bam = d.join("s.bam");
+        fs::write(&bam, "BAM").unwrap();
+        fs::write(d.join("s.bai"), "i").unwrap();
+        fs::write(d.join("s.bam.tbi"), "i").unwrap();
+        assert_eq!(at(&bam, Role::Bam).as_deref(), Some("~.bai"));
+        fs::write(&bam, "CRAM").unwrap();
+        assert_eq!(at(&bam, Role::Bam), None);
+        // No extension, in a folder with one: the bare stem is the folder's.
+        let bare = d.join("d.v2/s");
+        fs::write(&bare, "vcf").unwrap();
+        fs::write(d.join("d.csi"), "i").unwrap();
+        assert_eq!(
+            index_of(&bare, Role::Vcf).map(|(_, p)| p),
+            Some(d.join("d.csi"))
+        );
+        assert!(fingerprint(&d.join("s.vcf.gz##idx##x.tbi"), Role::Vcf, "c", None, None).is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
