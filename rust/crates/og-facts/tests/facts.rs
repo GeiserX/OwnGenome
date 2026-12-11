@@ -3174,3 +3174,53 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// A truncating BRCA2 variant that ClinVar names only for Fanconi anemia is
+/// held by step 23 (its row in `not_reported`, with the note on why it may
+/// count): no ACMG fact, no other fact, and the left-out entry carries the
+/// note. Control: the same variant on step 23's reported list is a fact.
+#[test]
+fn a_held_truncating_variant_named_for_another_condition_is_left_out_with_its_note() {
+    let (r, a) = snv(32_320_000);
+    let reported = format!(
+        r#""acmg_sf":{{"clinvar_hits":[{{"gene":"BRCA2","variant":"chr13:32320000 {r}>{a}"}}]}}"#
+    );
+    let note = "ClinVar names Fanconi anemia complementation group D1. Loss of function in BRCA2 \
+                causes hereditary breast and ovarian cancer, and VEP predicts this variant truncates \
+                the protein (frameshift_variant), but that does not show it truncates the hereditary \
+                breast and ovarian cancer transcript: a splice change can keep the reading frame and \
+                a stop near the end can escape nonsense-mediated decay. It is held until a P/LP \
+                classification for hereditary breast and ovarian cancer or a check of the transcript \
+                says it counts";
+    let held = format!(
+        r#""acmg_sf":{{"clinvar_hits":[],"not_reported":[{{"gene":"BRCA2","variant":"chr13:32320000 {r}>{a}",
+        "condition_not_acmg":true,"clinvar_condition":"Fanconi anemia complementation group D1",
+        "mechanism_note":"{note}","reason":"{note}."}}]}}"#
+    );
+    let sections = full_sections();
+    assert!(sections.contains(&reported));
+    let (b, _) = run(
+        "acmg-held-truncating",
+        &sections.replacen(&reported, &held, 1),
+    );
+    assert!(fact(&b, "acmg_sf", "BRCA2").is_empty(), "{:?}", facts(&b));
+    assert!(
+        facts(&b).iter().all(|f| {
+            !arr(f, "variants")
+                .iter()
+                .any(|v| get(v, &["pos"]) == Some(&Value::Int(32_320_000)))
+        }),
+        "{:?}",
+        facts(&b)
+    );
+    assert!(
+        b.warnings.iter().any(|w| w.contains("32320000")
+            && w.contains("ClinVar condition needs review")
+            && w.contains(note)),
+        "{:?}",
+        b.warnings
+    );
+    // Control: on the reported list it is an ACMG fact.
+    let (b, _) = run("acmg-reported-truncating", &sections);
+    assert_eq!(fact(&b, "acmg_sf", "BRCA2").len(), 1);
+}

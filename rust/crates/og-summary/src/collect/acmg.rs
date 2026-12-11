@@ -16,10 +16,12 @@
 //! the disease ACMG lists the gene for (`phenotype`). When every condition
 //! named is another disease (a RET variant asserted for Hirschsprung
 //! disease only, not for MEN2), the row carries `condition_not_acmg: true`.
-//! The secondary-findings card sets it aside for review. A variant that
-//! truncates the protein in a gene where loss of function causes the ACMG
-//! disease (`lof` yes) is not marked: it counts for that disease, with
-//! ClinVar's other condition in `mechanism_note`.
+//! The secondary-findings card sets it aside for review. A variant that VEP
+//! predicts truncates the protein in a gene where loss of function causes
+//! the ACMG disease (`lof` yes) is set aside too: the prediction does not
+//! show that it truncates the transcript of that disease (an in-frame
+//! splice rescue or a stop in the last exon can keep the protein), so its
+//! `mechanism_note` says what would settle it.
 //!
 //! HIGH-impact records are predictions for review. The `lof` column guides
 //! review according to the disease mechanism. It is built from ClinGen
@@ -1171,29 +1173,28 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     };
     let clinical_high = clinical_vcf.and_then(|c| c.high.as_ref().ok());
     // ACMG lists a gene for its disease, and ClinVar's CLNDN is every
-    // condition any submitter named, not the one the class rests on. In a
-    // gene where loss of function causes that disease (lof yes), a P/LP
-    // variant that truncates the protein in the clinical VCF counts for it
-    // whatever other condition ClinVar names: an LMNA stop-gain named for
-    // Charcot-Marie-Tooth type 2, a BRCA2 frameshift named for Fanconi
-    // anemia D1. A variant that does not truncate, or whose consequence is
-    // not known here, keeps the condition check.
+    // condition any submitter named. In a gene where loss of function causes
+    // that disease (lof yes), a P/LP variant that VEP predicts truncates the
+    // protein may count for it even when ClinVar names only another
+    // condition: an LMNA stop-gain named for Charcot-Marie-Tooth type 2, a
+    // BRCA2 frameshift named for Fanconi anemia D1. The prediction does not
+    // show loss of function in the disease's transcript (a splice variant
+    // can keep the frame, a late stop can escape nonsense-mediated decay),
+    // so the hit stays held; its note says why it may count and what would
+    // settle it.
     for x in clinvar
         .iter_mut()
         .filter(|x| x.disease.mismatch && rules[&x.gene].lof == Lof::Yes)
     {
-        let truncates = x
+        let Some(consequence) = x
             .key
             .as_ref()
             .and_then(|k| clinical_high.and_then(|h| h.get(k)))
             .and_then(|r| r.genes.get(&x.gene))
-            .is_some_and(|c| truncating(c));
-        if !truncates {
+            .filter(|c| truncating(c))
+        else {
             continue;
-        }
-        x.disease.mismatch = false;
-        x.fields
-            .insert("condition_not_acmg".into(), Value::Bool(false));
+        };
         let named = match x.fields.get("clinvar_condition") {
             Some(Value::Str(name)) => name.clone(),
             _ => "another condition".into(),
@@ -1205,9 +1206,13 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         x.fields.insert(
             "mechanism_note".into(),
             Value::Str(format!(
-                "ClinVar names {named}. Loss of function causes {listed} in {gene}, so a \
-                 truncating variant of {gene} counts for {listed}",
-                gene = x.gene
+                "ClinVar names {named}. Loss of function in {gene} causes {listed}, and VEP predicts \
+                 this variant truncates the protein ({consequence}), but that does not show it \
+                 truncates the {listed} transcript: a splice change can keep the reading frame and a \
+                 stop near the end can escape nonsense-mediated decay. It is held until a P/LP \
+                 classification for {listed} or a check of the transcript says it counts",
+                gene = x.gene,
+                consequence = consequence.replace(',', ", ")
             )),
         );
     }
@@ -1370,6 +1375,12 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             let apart = x.apart.filter(|_| !(held_only && mismatch));
             let reason = apart.unwrap_or_else(|| {
                 if f.get("condition_not_acmg") == Some(&Value::Bool(true)) {
+                    // A truncating variant of a loss-of-function gene says
+                    // why it may count and what would settle it; both
+                    // reports and the live page show this reason.
+                    if let Some(Value::Str(note)) = f.get("mechanism_note") {
+                        return format!("{note}.");
+                    }
                     let condition = match f.get("clinvar_condition") {
                         Some(Value::Str(name)) => name.as_str(),
                         _ => "unspecified",
@@ -1674,11 +1685,16 @@ mod tests {
         m.get(key)
     }
 
-    /// A truncating P/LP variant of a gene where loss of function causes the
-    /// ACMG disease counts for it whatever other condition ClinVar names
-    /// (ACMG SF v3.2 and v3.3 report every P/LP variant of these genes).
+    /// A P/LP variant that VEP predicts truncates the protein, in a gene where
+    /// loss of function causes the ACMG disease, stays held when ClinVar
+    /// names only another condition: the prediction does not show loss of
+    /// function in that disease's transcript (a splice change can keep the
+    /// frame, a late stop can escape nonsense-mediated decay). Its note says
+    /// why it may count and what would settle it. A splice-donor case and a
+    /// stop-gain are both held, so the rule does not rest on the kind of
+    /// truncation.
     #[test]
-    fn a_truncating_variant_counts_whatever_condition_clinvar_names() {
+    fn a_truncating_variant_named_for_another_condition_stays_held_with_a_note() {
         for (gene, condition, id, consequence) in [
             (
                 "LMNA",
@@ -1721,35 +1737,58 @@ mod tests {
                 None,
                 Some(consequence),
             );
-            let row = clinvar_row(&summary, "clinvar_hits", gene)
-                .unwrap_or_else(|| panic!("{gene} {condition} not counted: {summary:?}"));
+            assert!(
+                clinvar_row(&summary, "clinvar_hits", gene).is_none(),
+                "{gene} {condition} counted: {summary:?}"
+            );
+            let row = clinvar_row(&summary, "not_reported", gene)
+                .unwrap_or_else(|| panic!("{gene} {condition} not held: {summary:?}"));
             assert_eq!(
                 field(row, "condition_not_acmg"),
-                Some(&Value::Bool(false)),
-                "{row:?}"
-            );
-            // One allele is enough: the Fanconi anemia label is the
-            // recessive disease of the same gene, not a two-allele rule.
-            let rule = if gene == "LMNA" {
-                "All P and LP (See text)"
-            } else {
-                "All P and LP"
-            };
-            assert_eq!(
-                field(row, "rule"),
-                Some(&Value::Str(rule.into())),
+                Some(&Value::Bool(true)),
                 "{row:?}"
             );
             let Some(Value::Str(note)) = field(row, "mechanism_note") else {
                 panic!("{row:?}");
             };
-            assert!(note.contains("ClinVar names"), "{note}");
+            assert!(note.starts_with("ClinVar names "), "{note}");
+            assert!(note.contains(&format!("({consequence})")), "{note}");
             assert!(
-                note.contains(&format!("truncating variant of {gene}")),
+                note.contains("It is held until a P/LP classification for"),
                 "{note}"
             );
-            assert!(clinvar_row(&summary, "not_reported", gene).is_none());
+            // Both reports and the live page show the held row's reason.
+            assert_eq!(
+                field(row, "reason"),
+                Some(&Value::Str(format!("{note}."))),
+                "{row:?}"
+            );
         }
+    }
+
+    /// Control: a known reportable BRCA2 truncation that ClinVar classifies
+    /// for hereditary breast and ovarian cancer counts, with no note: the
+    /// condition-specific P/LP is the evidence the held rows lack.
+    #[test]
+    fn a_truncation_classified_for_the_acmg_disease_counts() {
+        let summary = sf_case_with_consequence(
+            SF_CASE_ASSETS,
+            "BRCA2",
+            "Hereditary breast ovarian cancer syndrome|Fanconi anemia complementation group D1",
+            Some("MONDO:MONDO:0700269,OMIM:612555|OMIM:605724"),
+            false,
+            None,
+            Some("frameshift_variant"),
+        );
+        let row = clinvar_row(&summary, "clinvar_hits", "BRCA2")
+            .unwrap_or_else(|| panic!("not counted: {summary:?}"));
+        assert_eq!(
+            field(row, "condition_not_acmg"),
+            Some(&Value::Bool(false)),
+            "{row:?}"
+        );
+        assert!(field(row, "mechanism_note").is_none(), "{row:?}");
+        assert!(clinvar_row(&summary, "not_reported", "BRCA2").is_none());
     }
 
     /// The condition check still holds where the variant does not truncate,

@@ -423,3 +423,45 @@ fn a_legacy_deletion_pair_is_provisional_in_both_reports() {
         }
     }
 }
+
+/// A truncating variant ClinVar names only for another condition of a
+/// loss-of-function gene is held by step 23: its row is in `not_reported`
+/// with the note on why it may count and what would settle it, and both
+/// reports show that note as the reason it is set aside.
+#[test]
+fn a_held_truncating_variant_shows_its_note_in_both_reports() {
+    let note = "ClinVar names Fanconi anemia complementation group D1. Loss of function in BRCA2 \
+                causes hereditary breast and ovarian cancer, and VEP predicts this variant truncates \
+                the protein (frameshift_variant), but that does not show it truncates the hereditary \
+                breast and ovarian cancer transcript: a splice change can keep the reading frame and \
+                a stop near the end can escape nonsense-mediated decay. It is held until a P/LP \
+                classification for hereditary breast and ovarian cancer or a check of the transcript \
+                says it counts";
+    let s = summary(&section(
+        "clinical",
+        "Clinical Variant Filter",
+        "23",
+        "ok",
+        &format!(
+            r#"{{"variants": 3, "genes": 3, "by_impact": {{"HIGH": 1, "MODERATE": 2}},
+                "acmg_sf": {{"version": "ACMG SF v3.3", "genes_on_list": 84, "rules": "assets/acmg_sf.tsv",
+                  "clinvar_hits": [], "clinvar_checked": true,
+                  "high_impact": [], "high_impact_checked": true,
+                  "high_impact_rare": 0, "high_impact_weak": 0, "high_impact_frequency_unknown": 0,
+                  "structural": [], "structural_checked": false, "structural_note": null,
+                  "not_reported": [{}], "two_hit_note": null}}}}"#,
+            hit(
+                "BRCA2",
+                "chr13:32340300 CT>C",
+                &format!(
+                    r#", "clinvar_condition": "Fanconi anemia complementation group D1",
+                       "acmg_phenotype": "hereditary breast and ovarian cancer", "condition_not_acmg": true,
+                       "mechanism_note": "{note}", "source": "ClinVar", "reason": "{note}.""#
+                )
+            )
+        ),
+    ));
+    let (t, h) = reports(&s);
+    assert!(t.contains(note), "{t}");
+    assert!(h.contains(og_render::escape::e(note).as_ref()), "{h}");
+}

@@ -401,7 +401,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         &["sections", "clinical", "data", "acmg_sf"],
         &["sections", "acmg_sf", "data"],
     ];
-    let mismatches: HashSet<_> = acmg_cards
+    // Each held row with the reason step 23 gives for it (a truncating
+    // variant of a loss-of-function gene says why it may count and what
+    // would settle it), so the left-out entry says the same.
+    let mismatches: HashMap<(&str, &str), Option<&str>> = acmg_cards
         .into_iter()
         .filter_map(|path| get(summary, path))
         .flat_map(|card| {
@@ -410,7 +413,12 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 .flat_map(move |key| list(card, &[key]))
         })
         .filter(|hit| condition_mismatch(hit))
-        .filter_map(|hit| Some((text(hit, &["variant"])?, text(hit, &["gene"])?)))
+        .filter_map(|hit| {
+            Some((
+                (text(hit, &["variant"])?, text(hit, &["gene"])?),
+                text(hit, &["mechanism_note"]),
+            ))
+        })
         .collect();
     let primary: HashSet<(&str, &str)> = if hide {
         list(summary, &["sections", "cpsr", "data", "plp"])
@@ -476,11 +484,16 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             );
             continue;
         }
-        if condition_mismatch(h) || mismatches.contains(&(at.as_str(), gene.as_str())) {
+        let held = mismatches.get(&(at.as_str(), gene.as_str()));
+        if condition_mismatch(h) || held.is_some() {
+            let why = "the ClinVar condition needs review before assigning a panel condition";
             ctx.leave_out(
                 &gene,
                 &format!("{sig} {gene} {at}"),
-                "the ClinVar condition needs review before assigning a panel condition",
+                &match held.copied().flatten() {
+                    Some(note) => format!("{why}: {note}"),
+                    None => why.to_owned(),
+                },
             );
             continue;
         }

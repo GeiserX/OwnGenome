@@ -1251,6 +1251,48 @@ mod tests {
           "acmg_phenotype": "hereditary breast and ovarian cancer", "condition_not_acmg": false,
           "rule": "All P and LP", "rule_note": null, "severity": null}]}}}"#;
 
+    /// A truncating BRCA2 variant that ClinVar names only for Fanconi anemia
+    /// is held by step 23 with a note on why it may count: the live page
+    /// shows it for review with that note, never as a secondary finding.
+    #[test]
+    fn a_held_truncating_variant_is_a_review_card_with_its_note() {
+        let note = "ClinVar names Fanconi anemia complementation group D1. Loss of function in \
+                    BRCA2 causes hereditary breast and ovarian cancer, and VEP predicts this variant \
+                    truncates the protein (frameshift_variant), but that does not show it truncates \
+                    the hereditary breast and ovarian cancer transcript: a splice change can keep the \
+                    reading frame and a stop near the end can escape nonsense-mediated decay. It is \
+                    held until a P/LP classification for hereditary breast and ovarian cancer or a \
+                    check of the transcript says it counts";
+        let summary = parse(&format!(
+            r#""acmg_sf": {{"state": "ok", "data": {{
+            "version": "ACMG SF v3.3", "clinvar_hits": [], "high_impact": [], "structural": [],
+            "not_reported": [{{"gene": "BRCA2", "variant": "chr13:32340300 CT>C", "genotype": "het",
+              "significance": "Pathogenic", "source": "ClinVar",
+              "clinvar_condition": "Fanconi anemia complementation group D1",
+              "acmg_phenotype": "hereditary breast and ovarian cancer", "condition_not_acmg": true,
+              "mechanism_note": "{note}", "reason": "{note}."}}]}}}}"#
+        ));
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        let held: Vec<&Finding> = found
+            .iter()
+            .filter(|f| f.text.contains("chr13:32340300 CT>C"))
+            .collect();
+        assert_eq!(
+            held.len(),
+            1,
+            "{:?}",
+            found.iter().map(|f| &f.text).collect::<Vec<_>>()
+        );
+        assert!(held[0].level == Level::Review);
+        assert!(held[0].text.contains(note), "{}", held[0].text);
+        assert!(
+            !found
+                .iter()
+                .any(|f| f.title.starts_with("Secondary finding in"))
+        );
+    }
+
     #[test]
     fn array_secondary_and_cancer_matches_are_review_cards() {
         let summary = parse(
