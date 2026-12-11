@@ -960,12 +960,42 @@ fn the_large_deletions_are_counted_listed_and_named() {
     ));
     let line = txt
         .lines()
-        .find(|l| l.contains("m.8470_13446del (4977 bp)  level 10.2%"))
+        .find(|l| {
+            l.contains(
+                "m.8470_13446del (4977 bp)  estimated level 10.2% of copies in the sequenced sample",
+            )
+        })
         .expect("the common deletion");
     assert!(
         line.contains("The common 4977 bp deletion") && line.contains("ClinVar 430680"),
         "{line}"
     );
+    // Red first (review): each catalogued row reads as a candidate within
+    // the 50 bp the match allows, with an estimated level, in both reports.
+    for (span, level) in [
+        ("m.8470_13446del (4977 bp)", "10.2"),
+        ("m.8483_13459del (4977 bp)", "2.5"),
+    ] {
+        let row = format!(
+            "{span}  estimated level {level}% of copies in the sequenced sample  candidate: breakpoints within 50 bp of m.8483_13459del (ClinVar 430680)"
+        );
+        assert!(txt.contains(&row), "text: {row}");
+        assert!(
+            page.contains(&og_render::escape::e(&row).into_owned()),
+            "HTML: {row}"
+        );
+        let full = txt.lines().find(|l| l.contains(&row)).unwrap();
+        assert!(full.contains("; needs clinical confirmation"), "{full}");
+    }
+    let unnamed = txt
+        .lines()
+        .find(|l| l.contains("m.9001_13999del"))
+        .expect("the unnamed deletion");
+    assert!(
+        unnamed.contains("estimated level 3.1% of copies") && !unnamed.contains("candidate"),
+        "{unnamed}"
+    );
+    assert!(!txt.contains("%  The common") && !page.contains("  level 10.2%"));
     assert!(txt.contains("often found in muscle and not in blood"));
     // Red control: a table with no deletion lists none.
     let d = mito_dir(&work, "Snodel", &[(73, "A", "G", "1.00")], Some(&[]), None);

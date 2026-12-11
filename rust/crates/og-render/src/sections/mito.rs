@@ -228,7 +228,8 @@ fn plus(x: &Value, d: i128) -> Result<String, Malformed> {
 }
 
 /// One large deletion: its span (across the origin when the 3' breakpoint
-/// comes first), its level, and the confirmed deletion it matches.
+/// comes first), its estimated level, and the catalogued deletion whose
+/// ends its breakpoints lie near: a candidate, not a confirmed match.
 pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.deletions.listed[]";
     let (b5, b3) = (need(r, "bkp5", p)?, need(r, "bkp3", p)?);
@@ -251,15 +252,19 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
             or_none(get(r, "length", p)?)?
         )
     };
-    let mut out = format!("{span}  level {}%", py(need(r, "level_pct", p)?)?);
+    let mut out = format!(
+        "{span}  estimated level {}% of copies in the sequenced sample",
+        py(need(r, "level_pct", p)?)?
+    );
     if let Some(k) = get(r, "known", p)?.filter(|v| truthy(v)) {
         let kp = "sections.mito.data.deletions.listed[].known";
         let pmids = text_of(need(k, "pmids", kp)?, "a deletion's PubMed ids")?;
         out += &format!(
-            "  {}; ClinVar {} ({}); PMID {}",
-            py(need(k, "disease", kp)?)?,
-            py(need(k, "clinvar_id", kp)?)?,
+            "  candidate: breakpoints within {} bp of {} (ClinVar {}), catalogued for {}; PMID {}; needs clinical confirmation",
+            og_summary::collect::group_c::MITO_DEL_TOLERANCE,
             py(need(k, "hgvs", kp)?)?,
+            py(need(k, "clinvar_id", kp)?)?,
+            py(need(k, "disease", kp)?)?,
             pmids.replace(';', ", ")
         );
     }

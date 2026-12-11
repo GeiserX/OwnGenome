@@ -793,3 +793,60 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Large mtDNA deletion rows: estimated level, and a catalogue match read as a candidate.
+report-render	a-escape	a-escape.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-escape	a-escape.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-failed	a-failed.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-failed	a-failed.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-full	a-full.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-full	a-full.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-missing	a-missing.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-missing	a-missing.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-no-painting	a-no-painting.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-no-painting	a-no-painting.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-numbers	a-numbers.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-painting	a-painting.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-painting	a-painting.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-partial	a-partial.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-partial	a-partial.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-prs-raw	a-prs-raw.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-prs-raw	a-prs-raw.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-prs-sex	a-prs-sex.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-prs-sex	a-prs-sex.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-since	a-since.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-since	a-since.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-stale	a-stale.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-stale	a-stale.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-unreadable	a-unreadable.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-unreadable	a-unreadable.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-y-calls	a-y-calls.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	a-y-calls	a-y-calls.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	all-history	all-history.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	all	all.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	c-float--inf	c-float--inf.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	c-float-inf	c-float-inf.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	c-float-nan	c-float-nan.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	c-full	c-full.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	m-mito-ok	m-mito-ok.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	m-mito-ok	m-mito-ok.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-consumer-reasons	s-consumer-reasons.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-consumer-reasons	s-consumer-reasons.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-consumer-stale	s-consumer-stale.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-consumer-stale	s-consumer-stale.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-detected	s-sexloss-detected.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-detected	s-sexloss-detected.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-failed	s-sexloss-failed.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-failed	s-sexloss-failed.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-odd	s-sexloss-odd.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sexloss-odd	s-sexloss-odd.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sv-mixed	s-sv-mixed.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sv-mixed	s-sv-mixed.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sv-stale	s-sv-stale.html	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation
+report-render	s-sv-stale	s-sv-stale.txt	each large mtDNA deletion row gives an estimated level of copies, and a catalogued one reads as a candidate within 50 bp that needs clinical confirmation

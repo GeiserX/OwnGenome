@@ -55,7 +55,9 @@ const CLINVAR_BENIGN: [&str; 4] = [
     "Benign/Likely_benign",
     "not_provided",
 ];
-const MITO_DEL_TOLERANCE: i128 = 50;
+/// How far, in bases, each eKLIPse breakpoint may lie from a catalogued
+/// deletion's ends for the deletion to be listed as that one.
+pub const MITO_DEL_TOLERANCE: i128 = 50;
 const MITO_DEL_LIST_PCT: f64 = 1.0;
 const MITO_CN_COLS: [&str; 8] = [
     "status",

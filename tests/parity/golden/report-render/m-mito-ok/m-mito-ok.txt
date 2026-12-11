@@ -47,9 +47,9 @@
   Confirmed disease variants (assets/mito_confirmed.tsv): 1
     m.3243A>G (MT-TL1)  AF 0.40  filter .  MELAS; ClinVar 9589; PMID 2102678, 123. Heteroplasmic.
   Large deletions (eKLIPse): 3, of them 1 named in assets/mito_confirmed.tsv; listed: named ones and any at 1.0% or more
-    m.8470_13446del (4977 bp)  level 10.2%  The common deletion; ClinVar 430680 (m.8483_13459del); PMID 2711184, 2541333
-    m.16001 to m.499 across the origin (1068 bp)  level 2.0%
-    m.101.0_199del (99 bp)  level 1.5%
+    m.8470_13446del (4977 bp)  estimated level 10.2% of copies in the sequenced sample  candidate: breakpoints within 50 bp of m.8483_13459del (ClinVar 430680), catalogued for The common deletion; PMID 2711184, 2541333; needs clinical confirmation
+    m.16001 to m.499 across the origin (1068 bp)  estimated level 2.0% of copies in the sequenced sample
+    m.101.0_199del (99 bp)  estimated level 1.5% of copies in the sequenced sample
   A single large mtDNA deletion is often found in muscle and not in blood (except in Pearson syndrome), so a blood sample with none does not rule one out (docs/20-mtoolbox.md).
   mtDNA copy number: 200.0 per cell (chrM depth 100.0 times the autosomal depth)
   mtDNA copies per cell: twice the chrM depth over the autosomal depth, from the read counts of the BAM index, for a whole-genome BAM (an exome gives no such number). It depends on the tissue and the library, so it compares samples of one kind only.

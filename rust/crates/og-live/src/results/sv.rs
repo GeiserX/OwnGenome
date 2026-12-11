@@ -958,6 +958,13 @@ mod tests {
         };
         let (shown, (headline, tone)) = deletion("5.0");
         assert_eq!((shown.attention, tone), (true, "attention"));
+        // The card's row carries the same candidate reading as the headline.
+        assert!(
+            shown.lines.iter().any(|l| l
+                == "  m.8470_13446del (4977 bp)  estimated level 5.0% of copies in the sequenced sample  candidate: breakpoints within 50 bp of m.8470_13446del (ClinVar 1), catalogued for Test condition; PMID 1; needs clinical confirmation"),
+            "{:?}",
+            shown.lines
+        );
         assert!(
             headline.contains("candidate has breakpoints near m.8470_13446del")
                 && headline.contains("an estimated 5% of copies in the sequenced sample")
@@ -968,6 +975,40 @@ mod tests {
         // Below the floor a known deletion can be the build-up of ageing tissue.
         let (shown, (_, tone)) = deletion("0.5");
         assert_eq!((shown.attention, tone), (false, "info"));
+
+        // The results page lists the 5% candidate as a Review finding, and
+        // nothing for the one below the floor.
+        let review = |level: &str| -> Vec<(String, String, String)> {
+            let raw = format!(
+                r#"{{"sections":{{"mito":{{"state":"ok","data":{{"deletions":{{"total":1,"list_floor_pct":1.0,"listed":[{{
+                    "bkp5":8469,"bkp3":13447,"length":4977,"level_pct":{level},
+                    "known":{{"disease":"Test condition","clinvar_id":"1","hgvs":"m.8470_13446del","pmids":"1"}}
+                }}]}}}}}}}}}}"#
+            );
+            let doc =
+                crate::results::build("S", &pycompat::json::loads(&raw).unwrap(), None).unwrap();
+            list(val(&doc, "findings"))
+                .iter()
+                .filter(|f| str_val(val(f, "card")) == "mito")
+                .map(|f| {
+                    (
+                        text(val(f, "level")),
+                        text(val(f, "title")),
+                        text(val(f, "text")),
+                    )
+                })
+                .collect()
+        };
+        let found = review("5.0");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "review", "{found:?}");
+        assert!(
+            found[0]
+                .2
+                .contains("candidate has breakpoints near m.8470_13446del"),
+            "{found:?}"
+        );
+        assert!(review("0.5").is_empty());
     }
 
     #[test]
