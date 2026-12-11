@@ -1,0 +1,1 @@
+- Step 41 no longer reads a B with high confidence when c.796C>A, B's second marker, has no call: the ABO note says B was read from c.803G>C alone, and the confidence is at most medium.

@@ -914,6 +914,16 @@ fn system_abo(sites: &Genotyped) -> Row {
         used.push(s796);
     }
     let mut low = false;
+    // c.796C>A is B's second marker: without it the c.796/c.803 check
+    // cannot run, so a B rests on c.803G>C alone.
+    let b_alone = n_b != 0 && s796.n.is_none();
+    if b_alone {
+        extra.push(format!(
+            "{}: {}: B read from c.803G>C alone",
+            s796.row.hgvs,
+            s796.status.as_str()
+        ));
+    }
     if let Some(n796) = s796.n
         && n796 != n_b
     {
@@ -939,7 +949,10 @@ fn system_abo(sites: &Genotyped) -> Row {
         "ABO alleles outside these five variants (weak A and B subgroups, cis-AB, O alleles other than O.01 and O.02) are not assessed"
             .to_owned(),
     );
-    let conf = if low { "low" } else { level_of(&used) };
+    let conf = match if low { "low" } else { level_of(&used) } {
+        "high" if b_alone => "medium",
+        c => c,
+    };
     if n_b != 0 && n_a != 0 {
         extra.push("A and B on different chromosomes assumed (no phase)".to_owned());
     }
