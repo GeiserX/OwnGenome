@@ -13,7 +13,7 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{ReviewStatus, combined_note, unverified_call, zygosity};
+use og_clinvar::{ReviewStatus, combined_note, neighbour_note, unverified_call, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -160,6 +160,11 @@ pub struct Hit {
     pub significance: String,
     pub review_status: String,
     pub combined_allele: String,
+    /// Step 06's `PGP_NEIGHBOUR` in words ([`neighbour_note`]): a called
+    /// variant a few bases away that may share the hit's allele, so the
+    /// single record's classification may not describe it. `None` when the
+    /// hit has no such neighbour.
+    pub neighbour: Option<String>,
     pub dp: Option<i128>,
     pub gq: Option<i128>,
     pub low_confidence: bool,
@@ -328,6 +333,10 @@ impl Hit {
                 gt.as_bytes(),
             ))
             .into_owned(),
+            neighbour: (!get("PGP_NEIGHBOUR").is_empty()).then(|| {
+                String::from_utf8_lossy(&neighbour_note(get("PGP_NEIGHBOUR").as_bytes()))
+                    .into_owned()
+            }),
             dp,
             gq,
             low_confidence: call_evidence.is_some()
@@ -384,6 +393,9 @@ impl Hit {
             "combined_allele",
             Value::Str(self.combined_allele.clone()),
         );
+        if let Some(n) = &self.neighbour {
+            put(&mut m, "neighbour", Value::Str(n.clone()));
+        }
         put(&mut m, "dp", opt_int(self.dp));
         put(&mut m, "gq", opt_int(self.gq));
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));

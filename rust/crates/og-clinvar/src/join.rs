@@ -58,7 +58,7 @@ const HEADER_LINES: [&[u8]; 3] = [
 ];
 const PASS_LINE: &[u8] = b"##FILTER=<ID=PASS,Description=\"All filters passed\">";
 /// The INFO header line [`tag_near`] adds when it reads the sample's calls.
-const NEIGHBOUR_LINE: &[u8] = b"##INFO=<ID=PGP_NEIGHBOUR,Number=1,Type=String,Description=\"Step 06: called variants at most the join window away from this hit that can sit on its haplotype, CHROM:POS:REF:ALT:DISTANCE:PHASE joined by |, PHASE cis (same haplotype) or unknown: no combined ClinVar record matched, and the combined change may alter the same codon or reading frame\">";
+const NEIGHBOUR_LINE: &[u8] = b"##INFO=<ID=PGP_NEIGHBOUR,Number=1,Type=String,Description=\"Step 06: called variants at most the join window away from this hit that can sit on its haplotype, CHROM:POS:REF:ALT:DISTANCE:PHASE:GENE joined by |, PHASE cis (same haplotype) or unknown, GENE same_gene (inside a GENCODE span of the hit's gene) or gene_unchecked (no gene annotation for it): no combined ClinVar record matched, and the combined change may alter the same codon or reading frame\">";
 
 /// Why a join could not finish.
 #[derive(Debug)]
@@ -493,9 +493,10 @@ struct Hit {
     call: (Vec<u8>, Vec<u8>),
 }
 
-/// The alleles of a GT, each `true` when it is an ALT, and whether every
-/// separator is `|`; `None` for a GT with no ALT or that is not a GT.
-fn alt_alleles(gt: &[u8]) -> Option<(Vec<bool>, bool)> {
+/// The alleles of a GT, `Some(true)` for an ALT, `Some(false)` for the REF
+/// and `None` for a missing one (`.`), and whether every separator is `|`;
+/// `None` for a GT with no ALT or that is not a GT.
+fn alt_alleles(gt: &[u8]) -> Option<(Vec<Option<bool>>, bool)> {
     if gt.is_empty() {
         return None;
     }
@@ -504,31 +505,99 @@ fn alt_alleles(gt: &[u8]) -> Option<(Vec<bool>, bool)> {
         if !(is_digits(a) || a == b".") {
             return None;
         }
-        alleles.push(a.iter().any(|c| (b'1'..=b'9').contains(c)));
+        alleles.push((a != b".").then(|| a.iter().any(|c| (b'1'..=b'9').contains(c))));
     }
     let phased = gt.contains(&b'|') && !gt.contains(&b'/');
-    alleles.contains(&true).then_some((alleles, phased))
+    alleles.contains(&Some(true)).then_some((alleles, phased))
 }
 
 /// How a called neighbour sits against a hit, from the two (GT, PS):
 /// `cis` when the genotypes put both ALTs on one haplotype (one of the two
 /// is homozygous, or both are phased in one phase set with an ALT on the
 /// same haplotype), `None` when one phase set puts them on different
-/// haplotypes, else `unknown` (unphased, or in different phase sets).
+/// haplotypes with every allele known, else `unknown` (unphased, in
+/// different phase sets, or a missing allele that may be the other ALT).
 fn neighbour_phase(hit: (&[u8], &[u8]), call: (&[u8], &[u8])) -> Option<&'static [u8]> {
     let (h, hp) = alt_alleles(hit.0)?;
     let (c, cp) = alt_alleles(call.0)?;
-    if h.iter().all(|&a| a) || c.iter().all(|&a| a) {
+    let all_alt = |v: &[Option<bool>]| v.iter().all(|a| *a == Some(true));
+    if all_alt(&h) || all_alt(&c) {
         return Some(b"cis");
     }
     if hp && cp && hit.1 == call.1 && h.len() == c.len() {
-        return if h.iter().zip(&c).any(|(a, b)| *a && *b) {
-            Some(b"cis")
-        } else {
-            None
-        };
+        let pairs = || h.iter().zip(&c);
+        if pairs().any(|(a, b)| *a == Some(true) && *b == Some(true)) {
+            return Some(b"cis");
+        }
+        // A `.` is not a REF: with it the two ALTs may share a haplotype.
+        return pairs()
+            .any(|(a, b)| *a != Some(false) && *b != Some(false))
+            .then_some(&b"unknown"[..]);
     }
     Some(b"unknown")
+}
+
+/// One gene span: chrom, start, end (1-based, inclusive).
+type Span = (Vec<u8>, i64, i64);
+
+/// GENCODE's gene spans by gene name, from the `gene` lines of a GTF.
+pub struct Genes(HashMap<Vec<u8>, Vec<Span>>);
+
+impl Genes {
+    /// The `gene` lines of `gtf` (GENCODE's basic annotation, gene lines
+    /// only, as setup.sh installs it): each `gene_name` with its span.
+    /// Comment lines and other features are skipped.
+    pub fn read(gtf: impl BufRead) -> io::Result<Genes> {
+        let mut by_name: HashMap<Vec<u8>, Vec<Span>> = HashMap::new();
+        for line in gtf.split(b'\n') {
+            let line = line?;
+            if line.starts_with(b"#") {
+                continue;
+            }
+            let f = split(&line, b'\t');
+            if f.len() < 9 || f[2] != b"gene" {
+                continue;
+            }
+            let (Some(start), Some(end), Some(name)) =
+                (whole(f[3]), whole(f[4]), gtf_attr(f[8], b"gene_name"))
+            else {
+                continue;
+            };
+            by_name.entry(name.to_vec()).or_default().push((
+                f[0].to_vec(),
+                start as i64,
+                end as i64,
+            ));
+        }
+        Ok(Genes(by_name))
+    }
+
+    /// The spans on `chrom` of the genes named, `None` when none of them is
+    /// in the annotation there.
+    fn spans(&self, chrom: &[u8], names: &[Vec<u8>]) -> Option<Vec<(i64, i64)>> {
+        let v: Vec<(i64, i64)> = names
+            .iter()
+            .filter_map(|n| self.0.get(n))
+            .flatten()
+            .filter(|(c, _, _)| c == chrom)
+            .map(|(_, s, e)| (*s, *e))
+            .collect();
+        (!v.is_empty()).then_some(v)
+    }
+}
+
+/// The value of attribute `key` in a GTF attribute column
+/// (`key "value"; ...`), quotes removed.
+fn gtf_attr<'a>(attrs: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    split(attrs, b';').into_iter().find_map(|a| {
+        let rest = a.trim_ascii().strip_prefix(key)?;
+        let v = rest.trim_ascii();
+        (rest.len() > v.len()).then(|| {
+            v.strip_prefix(b"\"")
+                .and_then(|v| v.strip_suffix(b"\""))
+                .unwrap_or(v)
+        })
+    })
 }
 
 /// Each hit's called neighbours, by hit index: `(CHROM:POS:REF:ALT,
@@ -537,8 +606,21 @@ type Near = HashMap<usize, Vec<(Vec<u8>, Vec<u8>)>>;
 
 /// For each hit (by index), the calls of `calls` at most `window` bases
 /// before or after it that do not overlap it and carry an ALT, with their
-/// distance and [`neighbour_phase`]: `CHROM:POS:REF:ALT:DISTANCE:PHASE`.
-fn neighbours(hits: &[Hit], calls: impl BufRead, window: i64) -> io::Result<Near> {
+/// distance, [`neighbour_phase`] and whether they lie in the hit's gene:
+/// `CHROM:POS:REF:ALT:DISTANCE:PHASE:GENE`. With `genes`, a call outside
+/// every span of the hit's genes is left out (it cannot change that gene's
+/// codon or frame) and the rest are `same_gene`; without them, or when the
+/// annotation has none of the hit's genes, a call is `gene_unchecked`.
+fn neighbours(
+    hits: &[Hit],
+    calls: impl BufRead,
+    window: i64,
+    genes: Option<&Genes>,
+) -> io::Result<Near> {
+    let spans: Vec<Option<Vec<(i64, i64)>>> = hits
+        .iter()
+        .map(|h| genes.and_then(|g| g.spans(&h.chrom, &h.genes)))
+        .collect();
     let mut by_chrom: HashMap<&[u8], Vec<(i64, i64, usize)>> = HashMap::new();
     for (i, h) in hits.iter().enumerate() {
         if let Some((pos, end)) = h.span {
@@ -589,10 +671,18 @@ fn neighbours(hits: &[Hit], calls: impl BufRead, window: i64) -> io::Result<Near
             let Some(phase) = neighbour_phase((&h.call.0, &h.call.1), call) else {
                 continue;
             };
+            let gene: &[u8] = match &spans[i] {
+                Some(s) if !s.iter().any(|(gs, ge)| pos <= *ge && end >= *gs) => continue,
+                Some(_) => b"same_gene",
+                None => b"gene_unchecked",
+            };
             let key = [c, b":", f[1], b":", ref_, b":", alt].concat();
             let list = found.entry(i).or_default();
             if !list.iter().any(|(k, _)| *k == key) {
-                list.push((key, [d.to_string().as_bytes(), b":", phase].concat()));
+                list.push((
+                    key,
+                    [d.to_string().as_bytes(), b":", phase, b":", gene].concat(),
+                ));
             }
         }
     }
@@ -623,7 +713,7 @@ fn genes(info: &[u8]) -> Vec<Vec<u8>> {
 /// gene, on the same haplotype, at most `window` bases away, when neither is
 /// a combined record or a part of one (naming those hits in file order).
 pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result<()> {
-    tag_near(input, window, None::<&[u8]>, out)
+    tag_near(input, window, None::<&[u8]>, None, out)
 }
 
 /// [`tag`], and with the sample's split calls (`calls`, the records the
@@ -632,12 +722,16 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
 /// that carry an ALT and can sit on its haplotype (not the hit itself, nor a
 /// hit its `PGP_ONE_ALLELE` already names), each with its distance and its
 /// phase, `cis` when the genotypes show one haplotype and `unknown` when they
-/// cannot tell. A call that one phase set puts on the other haplotype is
-/// left out. The tag adds its `##INFO` line before `#CHROM`.
+/// cannot tell (a missing allele leaves it unknown). A call that one phase
+/// set puts on the other haplotype, with every allele called, is left out,
+/// and so is one outside the spans of the hit's genes when `gene_spans` has
+/// them; each call then ends `same_gene`, or `gene_unchecked` when there is
+/// no span to check. The tag adds its `##INFO` line before `#CHROM`.
 pub fn tag_near(
     input: impl BufRead,
     window: u64,
     calls: Option<impl BufRead>,
+    gene_spans: Option<&Genes>,
     out: &mut impl Write,
 ) -> io::Result<()> {
     let window = window as i64;
@@ -678,7 +772,7 @@ pub fn tag_near(
         });
     }
     let near = match calls {
-        Some(c) => neighbours(&hits, c, window)?,
+        Some(c) => neighbours(&hits, c, window, gene_spans)?,
         None => HashMap::new(),
     };
     let has_line = lines

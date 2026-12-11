@@ -47,6 +47,7 @@ workflow PGX {
     ch_medications    // channel: val(path) — the opt-in medication list (--medications), or []
     ch_inhibitors     // channel: val(path) — assets/pgx_inhibitors.tsv
     ch_contraindications // channel: val(path) — assets/pgx_contraindications.tsv
+    ch_genes_gtf      // channel: val(path) — GENCODE's gene lines (--hla_genes), or []: the ClinVar neighbour gene check
 
     main:
     ch_versions    = Channel.empty()
@@ -79,7 +80,8 @@ workflow PGX {
             ch_clinvar_conflicting,
             ch_reference,
             ch_reference_fai,
-            Channel.value(file("${projectDir}/assets/deep_intronic_sites.tsv", checkIfExists: true))
+            Channel.value(file("${projectDir}/assets/deep_intronic_sites.tsv", checkIfExists: true)),
+            ch_genes_gtf
         )
         ch_clinvar_dir = CLINVAR_SCREEN.out.isec_dir
         ch_clinvar_pass = CLINVAR_SCREEN.out.pass_vcf

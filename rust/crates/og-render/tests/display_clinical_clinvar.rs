@@ -325,3 +325,23 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// Step 06's neighbour note on the synthetic hit chr22:30000210 C>T
+/// (SYNTH2) with a called C>G one base away in the same gene; the same
+/// hit and neighbour as the og-clinvar, og-facts and og-live regressions.
+const NEIGHBOUR: &str = "a called variant chr22:30000211 C>G sits 1 bp away (phase unknown, in the hit's gene); no ClinVar record of the combined change matched, and it may alter the same codon or reading frame, so this single-record classification may not apply";
+
+#[test]
+fn a_called_neighbour_qualifies_the_hit_in_both_reports() {
+    let [text, html] = reports(&format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 1, "by_stars": {{"4": 0, "3": 0, "2": 0, "1": 1, "0": 0}},
+            "hits": [{{"chrom": "chr22", "pos": 30000210, "ref": "C", "alt": "T", "genotype": "het",
+              "gene": "SYNTH2", "significance": "Pathogenic",
+              "review_status": "criteria provided, single submitter", "stars": 1,
+              "combined_allele": "{NEIGHBOUR}", "neighbour": "{NEIGHBOUR}"}}]}}}}"#
+    ));
+    assert!(text.contains(NEIGHBOUR), "{text}");
+    let escaped = NEIGHBOUR.replace('>', "&gt;").replace('\'', "&#x27;");
+    assert!(html.contains(&escaped), "{html}");
+}

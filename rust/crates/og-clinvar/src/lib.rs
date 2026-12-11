@@ -148,9 +148,10 @@ pub fn combined_note(
     }
 }
 
-/// `PGP_NEIGHBOUR` (`CHROM:POS:REF:ALT:DISTANCE:PHASE` joined by `|`) in
-/// words: each called variant, how far it sits and whether it is on the
-/// same haplotype, then why the single record's classification may not
+/// `PGP_NEIGHBOUR` (`CHROM:POS:REF:ALT:DISTANCE:PHASE:GENE` joined by `|`)
+/// in words: each called variant, how far it sits, whether it is on the
+/// same haplotype and whether it was checked to lie in the hit's gene, then
+/// why the single record's classification may not
 /// describe the allele. It never calls the neighbour harmless.
 pub fn neighbour_note(v: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -164,6 +165,12 @@ pub fn neighbour_note(v: &[u8]) -> Vec<u8> {
             b"same haplotype"
         } else {
             b"phase unknown"
+        };
+        // Older tags carry no GENE field: the gene was not checked there.
+        let gene: &[u8] = if g(7) == b"same_gene" {
+            b", in the hit's gene"
+        } else {
+            b"; whether it lies in the hit's gene was not checked"
         };
         out.extend(
             [
@@ -179,6 +186,7 @@ pub fn neighbour_note(v: &[u8]) -> Vec<u8> {
                 g(5),
                 b" bp away (",
                 phase,
+                gene,
                 b")",
             ]
             .concat(),
@@ -343,22 +351,33 @@ mod tests {
     fn a_called_neighbour_qualifies_the_single_record() {
         let tail = "; no ClinVar record of the combined change matched, and it may alter the same codon or reading frame, so this single-record classification may not apply";
         assert_eq!(
-            String::from_utf8(combined_note(b"", b"", b"", b"chr1:101:A:G:1:cis", b"0|1")).unwrap(),
-            format!("a called variant chr1:101 A>G sits 1 bp away (same haplotype){tail}")
+            String::from_utf8(combined_note(
+                b"",
+                b"",
+                b"",
+                b"chr1:101:A:G:1:cis:same_gene",
+                b"0|1"
+            ))
+            .unwrap(),
+            format!(
+                "a called variant chr1:101 A>G sits 1 bp away (same haplotype, in the hit's gene){tail}"
+            )
         );
         assert_eq!(
             String::from_utf8(combined_note(
                 b"",
                 b"",
                 b"chr1:90:C:T",
-                b"chr1:101:A:G:1:unknown|chr1:95:G:GA:5:cis",
+                b"chr1:101:A:G:1:unknown:gene_unchecked|chr1:95:G:GA:5:cis",
                 b"0/1"
             ))
             .unwrap(),
             format!(
                 "possibly one allele with chr1:90 C>T: check ClinVar for a combined record; \
-                 a called variant chr1:101 A>G sits 1 bp away (phase unknown); \
-                 a called variant chr1:95 G>GA sits 5 bp away (same haplotype){tail}"
+                 a called variant chr1:101 A>G sits 1 bp away (phase unknown; whether it lies \
+                 in the hit's gene was not checked); \
+                 a called variant chr1:95 G>GA sits 5 bp away (same haplotype; whether it lies \
+                 in the hit's gene was not checked){tail}"
             )
         );
     }

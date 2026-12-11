@@ -67,6 +67,7 @@ CONFLICTING_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_conflicting.tsv"
 CDNA_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_cdna_check.tsv"
 BAM="${GENOME_DIR}/${SAMPLE}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam"
 EXONS_BED=$(data_file gencode_exons) || true
+GENES_GTF=$(data_file gencode_genes) && GENES_ARG="--genes '$(cpath "$GENES_GTF")'" || GENES_ARG=""
 GVCF="${GENOME_DIR}/${SAMPLE}/${VCF_DIR}/${SAMPLE}.g.vcf.gz"
 SITES=${CLINVAR_ALWAYS_REPORT:-${PGP_ROOT}/assets/deep_intronic_sites.tsv}
 DEEP_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_deep_intronic.tsv"
@@ -280,6 +281,8 @@ echo "Combined alleles of neighbouring records: $(bcftools_run bcftools index -n
 # called variant at most 10 bases away that can sit on its haplotype
 # (PGP_NEIGHBOUR, cis or phase unknown): the combined change may alter the
 # same codon or reading frame, so the single record may not describe it.
+# With GENCODE's gene lines (setup.sh) a neighbour outside the hit's gene is
+# left out: it cannot change that gene's codon or frame.
 # The condition goes on too: CLNDN (ClinVar's disease name) and CLNDISDB (its
 # MONDO, OMIM and MedGen ids). A gene can carry more than one disease, and a
 # later step needs to know which one ClinVar asserted for this allele. Every
@@ -291,6 +294,7 @@ case "$CLINVAR_COLS" in
   *CLNDN*CLNDISDB) ;;
   *) echo "NOTICE: ${CLINVAR} does not define CLNDN and CLNDISDB; the hits carry no ClinVar condition" ;;
 esac
+[ -n "$GENES_ARG" ] || echo "NOTICE: GENCODE's gene annotation is not installed (setup.sh); the called neighbours of ClinVar hits are not checked against their gene"
 SHARED="${OUTPUT_DIR}/${SAMPLE}_shared.vcf.gz"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -o pipefail -c "set -e
@@ -299,7 +303,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bcftools annotate --no-version -a '$(cpath "$CLINVAR_NORM")' --pair-logic exact \
       -c '${CLINVAR_COLS}' -Ou '$(cpath "$SHARED")' \
       | bcftools view --no-version -i 'GT~\"[1-9]\"' -Ov -o '$(cpath "${HITS}.untagged")'
-    /pgp-bin/og clinvar join-adjacent --mode tag --calls '$(cpath "$PASS_VCF")' '$(cpath "${HITS}.untagged")' > '$(cpath "${HITS}.part")'
+    /pgp-bin/og clinvar join-adjacent --mode tag --calls '$(cpath "$PASS_VCF")' ${GENES_ARG} '$(cpath "${HITS}.untagged")' > '$(cpath "${HITS}.part")'
     rm -f '$(cpath "${HITS}.untagged")'
     bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \
       -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"

@@ -187,6 +187,16 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 )
             };
+            // Step 06's PGP_NEIGHBOUR: a called variant that may share the
+            // hit's copy, so the single record may not describe the allele.
+            let neighbour = val(h, "neighbour");
+            let detail = if str_val(neighbour).is_empty() {
+                detail
+            } else {
+                format!(
+                    "{detail} A called variant a few bases away may sit on the same copy and change the same codon or reading frame, so ClinVar's classification of this single change may not describe this allele."
+                )
+            };
             let mut finding = Finding::new(
                 Level::Review,
                 "clinvar",
@@ -209,6 +219,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             .evidence("ClinVar condition", val(h, "clinvar_condition"))
             .evidence("Frequency", &s(&frequency(&d)?))
             .evidence("Call", &s(&call(&d)?))
+            .evidence("Nearby call", neighbour)
             .viewer(locus(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
