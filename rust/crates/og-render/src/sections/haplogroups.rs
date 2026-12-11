@@ -32,6 +32,15 @@ pub fn shows_body(sec: &Section<'_>) -> bool {
     )
 }
 
+/// Whether Yleaf's section holds a haplogroup Yleaf called. Its
+/// "insufficient markers" (Yleaf's NA) is no haplogroup. The Y one-line
+/// note goes with the Y haplogroup the reader sees: Yleaf's call, or else
+/// the current tree's placement ([`y_tree`]), so it shows once.
+pub fn yleaf_called(sec: &Section<'_>) -> bool {
+    get_text(sec.data, "haplogroup", ".", &path(sec))
+        .is_ok_and(|h| h != "insufficient markers" && h != ".")
+}
+
 fn path(sec: &Section<'_>) -> String {
     format!("sections.{}.data", sec.key)
 }
@@ -138,7 +147,9 @@ fn y_text(s: &Summary) -> Result<Vec<String>, Malformed> {
             n("valid_markers")?,
             n("qc_score")?
         ));
-        w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
+        if yleaf_called(&sec) {
+            w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
+        }
         w.extend(
             explore_lines(sec.data, &p)?
                 .iter()
@@ -173,7 +184,9 @@ fn y_card(s: &Summary) -> Result<Option<Card>, Malformed> {
         }
         let (links, note) = explore_html(sec.data, &p)?;
         c.body.extend(links);
-        c.caveats.push(Y_HAPLOGROUP_NOTE);
+        if yleaf_called(&sec) {
+            c.caveats.push(Y_HAPLOGROUP_NOTE);
+        }
         if note {
             c.caveats.push(EXPLORE_NOTE);
         }

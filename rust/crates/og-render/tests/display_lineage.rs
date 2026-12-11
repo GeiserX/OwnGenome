@@ -375,3 +375,42 @@ fn a_current_tree_branch_beside_yleaf_keeps_the_note_once() {
         assert_eq!(out.matches(Y_HAPLOGROUP_NOTE).count(), 1, "{out}");
     }
 }
+
+/// Yleaf ran and found too few markers ("insufficient markers", its NA),
+/// and the current tree placed the sample: the placement is the only Y
+/// haplogroup shown, so its block carries the one-line note, once in each
+/// report. Control: Yleaf's no-call alone shows no haplogroup and no note.
+#[test]
+fn a_current_tree_branch_beside_a_yleaf_no_call_carries_the_note() {
+    use og_render::notes::Y_HAPLOGROUP_NOTE;
+    let no_call = r#""y_haplogroup": {"state": "ok", "source": "y_haplogroup/TEST_y_haplogroup.txt", "data": {
+            "haplogroup": "insufficient markers", "valid_markers": "3", "qc_score": "0.2", "explore": []
+        }}"#;
+    let s = summary(&format!("{no_call}, {Y_TREE_ONLY}"));
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(
+            out.contains("insufficient markers") && out.contains("R-FT12345"),
+            "{out}"
+        );
+        assert_eq!(out.matches(Y_HAPLOGROUP_NOTE).count(), 1, "{out}");
+        // Yleaf's block comes first; the note sits after the placement's
+        // title that follows it, not in Yleaf's block.
+        let yleaf = out.find("Y-Chromosome Haplogroup").expect("Yleaf's block");
+        let placement = yleaf
+            + out[yleaf..]
+                .find("Y Placement on the Current Public Tree")
+                .expect("the placement block");
+        assert!(out.find(Y_HAPLOGROUP_NOTE).unwrap() > placement, "{out}");
+    }
+    // Controls: Yleaf's no-call alone, and beside a tree walk that placed
+    // the sample on no branch, show no Y haplogroup and no note.
+    let unplaced = Y_TREE_ONLY.replacen("R-FT12345", "no branch has a derived call", 1);
+    for s in [summary(no_call), summary(&format!("{no_call}, {unplaced}"))] {
+        for out in [text::report(&s).unwrap(), html::report(&s).unwrap()] {
+            assert!(out.contains("insufficient markers"), "{out}");
+            assert!(!out.contains(Y_HAPLOGROUP_NOTE), "{out}");
+        }
+    }
+}

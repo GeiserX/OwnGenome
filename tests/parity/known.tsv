@@ -813,3 +813,7 @@ y-tree-place	outvoted	stdout	a placement on the current Y tree prints the one-li
 y-tree-place	split	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
 y-tree-place	twosingles	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
 y-tree-place	unblocked	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+report-render	all-nf	all-nf.html	a Yleaf no-call (insufficient markers) with no current-tree placement shows no Y haplogroup, so no one-line note
+report-render	all-nf	all-nf.txt	a Yleaf no-call (insufficient markers) with no current-tree placement shows no Y haplogroup, so no one-line note
+report-render	c-nf	c-nf.html	a Yleaf no-call (insufficient markers) with no current-tree placement shows no Y haplogroup, so no one-line note
+report-render	c-nf	c-nf.txt	a Yleaf no-call (insufficient markers) with no current-tree placement shows no Y haplogroup, so no one-line note
