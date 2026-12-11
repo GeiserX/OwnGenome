@@ -106,7 +106,7 @@ def report_layout(meta) {
             ${id}_hla_genotype.tsv)                       place hla_t1k "\$f" ;;
             ${id}_optitype_result.tsv|${id}_hla_concordance.tsv) place hla_optitype "\$f" ;;
             ${id}_kir_genotype.tsv)                       place kir "\$f" ;;
-            ${id}_eh.vcf|${id}_eh_stranger.vcf|${id}_rfc1_motif.tsv|${id}_str_motifs.tsv|${id}_eh_catalog.json) place expansion_hunter "\$f" ;;
+            ${id}_eh.vcf|${id}_eh_stranger.vcf|${id}_rfc1_motif.tsv|${id}_str_motifs.tsv|${id}_eh_catalog.json|${id}_eh_not_run.txt) place expansion_hunter "\$f" ;;
             diploidSV.vcf.gz)                             place manta "\$f" ;;
             ${id}_sv.vcf.gz)                              place delly "\$f" ;;
             ${id}_cnvs.txt|${id}_cnvs.vcf.gz)             place cnvpytor "\$f" ;;

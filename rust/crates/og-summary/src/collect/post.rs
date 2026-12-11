@@ -194,6 +194,8 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         &NOT_A_STEP,
         declared_sex.as_deref(),
     );
+    let mut selected = selected;
+    long_read_skips(&mut sections, &folder.index, input, selected.as_mut());
     let not_run = not_run(&sections, selected.as_deref().unwrap_or_default());
     let not_assessed = not_assessed(&sections);
     let now = std::time::SystemTime::now()
@@ -368,9 +370,57 @@ fn in_order(mut sections: Vec<Section>) -> Vec<Section> {
     sections
 }
 
+/// What steps 09 and 10 write, in place of a result, when the BAM's read
+/// groups say long reads; the line starts with [`LONG_READS`].
+const LONG_READ_SKIPS: [(&str, &str); 2] = [
+    ("expansions", "expansion_hunter/{s}_eh_not_run.txt"),
+    ("telomere", "telomere/{s}/{s}_telomere_not_run.txt"),
+];
+
+/// The start of the line that says a step skipped a long-read BAM.
+const LONG_READS: &str = "not run: long reads";
+
+/// ExpansionHunter and TelomereHunter measure short reads, so steps 09 and
+/// 10 skip a BAM whose read groups say PL:PACBIO or PL:ONT and write why
+/// ([`LONG_READ_SKIPS`]). A section with no file and that line gets the
+/// line as its note, and is no longer "selected, no result": its `not_run`
+/// line gives the reason.
+fn long_read_skips(
+    sections: &mut [Section],
+    index: &scan::FolderIndex,
+    input: &Input,
+    mut selected: Option<&mut Vec<&'static str>>,
+) {
+    let sample = pycompat::mtime::escape(&input.sample);
+    for sec in sections.iter_mut().filter(|s| s.state == State::Missing) {
+        let Some((_, pattern)) = LONG_READ_SKIPS.iter().find(|(k, _)| *k == sec.spec.key) else {
+            continue;
+        };
+        let Some(rel) = index.first(&[pattern.replace("{s}", &sample)]) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(crate::join(&input.sample_dir, rel)) else {
+            continue;
+        };
+        let Some(line) = text
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|l| l.starts_with(LONG_READS))
+        else {
+            continue;
+        };
+        sec.note = Some(line.to_owned());
+        if let Some(keys) = selected.as_deref_mut() {
+            keys.retain(|k| *k != sec.spec.key);
+        }
+    }
+}
+
 /// The steps whose section has no file, with " (step N failed)" for a step
-/// that failed in the last run and " (selected, no result)" for one the run
-/// selected (`selected`, section keys).
+/// that failed in the last run, the reason for a step that skipped a
+/// long-read BAM, and " (selected, no result)" for one the run selected
+/// (`selected`, section keys).
 fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
     sections
         .iter()
@@ -379,6 +429,8 @@ fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
         .map(|s| {
             if s.state == State::Failed {
                 format!("{} (step {} failed)", s.spec.title, s.spec.step)
+            } else if let Some(why) = s.note.as_deref().filter(|n| n.starts_with(LONG_READS)) {
+                format!("{} ({why})", s.spec.title)
             } else if selected.contains(&s.spec.key) {
                 format!("{} ({})", s.spec.title, super::sections::SELECTED_NO_RESULT)
             } else {
