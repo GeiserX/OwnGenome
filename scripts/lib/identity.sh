@@ -205,7 +205,7 @@ identity_check() {
     # it; bind refuses a VCF's sketch without the mark.
     if [ "$seen" = vcf ]; then
       identity_og identity exact-sketch --input "$input" --sites "$sites" --sketch "$sketch" \
-        --prefix "$prefix" > /dev/null || return 1
+        --prefix "$prefix" ${row:+--row "$row"} --column "$column" > /dev/null || return 1
     fi
     extra+=(--sketch "$sketch")
     while IFS=$'\t' read -r key with path method; do

@@ -215,6 +215,10 @@ pub enum IdentityError {
         given: &'static str,
         found: &'static str,
     },
+    /// A variants-only VCF's sketch could not be kept to its exact calls
+    /// (`og identity exact-sketch`): `why` names what failed, never the
+    /// file.
+    NotExact { at: At, why: String },
     /// The record or a table could not be read or written.
     Io(String),
 }
@@ -376,6 +380,10 @@ impl fmt::Display for IdentityError {
             IdentityError::WrongFormat { at, given, found } => write!(
                 f,
                 "{at}: the file was given as a {given}, but its bytes are a {found}; nothing was bound. Give it as the {found} it is."
+            ),
+            IdentityError::NotExact { at, why } => write!(
+                f,
+                "{at}: the sketch of the VCF could not be kept to its exact calls ({why}); nothing was compared. Run the step again."
             ),
             IdentityError::Io(msg) => f.write_str(msg),
         }
@@ -548,6 +556,11 @@ mod tests {
                         with: None,
                     },
                     IdentityError::Unprovenanced { at: a.clone() },
+                    IdentityError::NotExact {
+                        at: a.clone(),
+                        why: "a somalier sketch could not be made exact: the sketch is short"
+                            .into(),
+                    },
                     IdentityError::WrongFormat {
                         at: a.clone(),
                         given: "CRAM",
@@ -591,12 +604,13 @@ mod tests {
                 | IdentityError::Changed { .. }
                 | IdentityError::Stale { .. }
                 | IdentityError::Unprovenanced { .. }
-                | IdentityError::WrongFormat { .. } => {
+                | IdentityError::WrongFormat { .. }
+                | IdentityError::NotExact { .. } => {
                     text.starts_with("samplesheet row ") || text.starts_with("a samplesheet row")
                 }
-                // An I/O failure: built from io errors and fixed text in
-                // this crate, never from a sample.
-                IdentityError::Io(_) => true,
+                // No exemption: an I/O failure names no row, so no refusal
+                // in this list may be one.
+                IdentityError::Io(_) => false,
             };
             assert!(named_row, "a refusal that does not name its row: {text}");
         }

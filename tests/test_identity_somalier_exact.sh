@@ -21,8 +21,18 @@
 #     check needs, and the row must be not checked, with the WARNING that
 #     says 600 of 1,000. Before exact-sketch, somalier counted 1,200 sites
 #     and the row was verified.
-#   - the control: the VCF with exact calls at all 1,200 sites (0/0 at
-#     601-1200) and no deletion: 1,200 sites, verified. Exact calls keep
+#   - three more anchors with exact calls at sites 1-600, and at sites
+#     601-1200 a record somalier would read as a call: rv61's depth
+#     fallback (ALT G,<DEL>, no GT and no AD, DP 30: somalier takes the DP
+#     as a hom-ref depth); a FILTERed (LowQual) 0/0 call under a PASS <DEL>
+#     spanning those sites; and a called 0/0 whose ALT lists G and <DEL>.
+#     A site counts only when the record somalier reads there is PASS or
+#     '.', called, lists the panel's REF and ALT and holds no symbolic
+#     allele (exact.rs), so each must count 600 sites and be not checked,
+#     never verified.
+#   - two controls: the VCF with exact calls at all 1,200 sites (0/0 at
+#     601-1200) and no deletion, and the same with ALT G,T (the panel's ALT
+#     first, then another base): 1,200 sites, verified. Exact calls keep
 #     their counts.
 #
 # somalier comes from $SOMALIER, else `somalier` on PATH, else
@@ -117,9 +127,11 @@ COLS=$'#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t'"$SENT"
 # snv I: the call at site I: het, every tenth hom-alt.
 snv_gt() { if [ $(($1 % 10)) -eq 0 ]; then echo "1/1:0,30:30"; else echo "0/1:15,15:30"; fi; }
 
-# vcf NAME MODE: the anchor VCF. MODE del: exact calls at sites 1-600 and a
-# <DEL> spanning sites 301-1200; MODE exact: exact calls at 1-600 and 0/0
-# calls at 601-1200.
+# vcf NAME MODE: the anchor VCF, with exact calls at sites 1-600. At sites
+# 601-1200, by MODE: del, nothing, and a <DEL> spanning sites 301-1200;
+# depth, ALT G,<DEL> with no GT and no AD, DP 30; filtered, a LowQual 0/0
+# call, under a PASS <DEL> spanning sites 601-1200; multisym, a called 0/0
+# with ALT G,<DEL>; exact, a 0/0 call; multi, a 0/0 call with ALT G,T.
 vcf() {
   local name=$1 mode=$2 i pos
   {
@@ -129,11 +141,20 @@ vcf() {
       if [ "$mode" = del ] && [ "$i" -eq 301 ]; then
         printf 'chr1\t30050\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=120050\tGT:DP\t0/1:30\n'
       fi
+      if [ "$mode" = filtered ] && [ "$i" -eq 601 ]; then
+        printf 'chr1\t60050\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=120050\tGT:DP\t0/1:30\n'
+      fi
       if [ "$i" -le 600 ]; then
         printf 'chr1\t%s\t.\tA\tG\t50\tPASS\t.\tGT:AD:DP\t%s\n' "$pos" "$(snv_gt "$i")"
-      elif [ "$mode" = exact ]; then
-        printf 'chr1\t%s\t.\tA\tG\t50\tPASS\t.\tGT:AD:DP\t0/0:30,0:30\n' "$pos"
+        continue
       fi
+      case "$mode" in
+        depth) printf 'chr1\t%s\t.\tA\tG,<DEL>\t50\tPASS\t.\tDP\t30\n' "$pos" ;;
+        filtered) printf 'chr1\t%s\t.\tA\tG\t50\tLowQual\t.\tGT:AD:DP\t0/0:30,0:30\n' "$pos" ;;
+        multisym) printf 'chr1\t%s\t.\tA\tG,<DEL>\t50\tPASS\t.\tGT:AD:DP\t0/0:30,0,0:30\n' "$pos" ;;
+        exact) printf 'chr1\t%s\t.\tA\tG\t50\tPASS\t.\tGT:AD:DP\t0/0:30,0:30\n' "$pos" ;;
+        multi) printf 'chr1\t%s\t.\tA\tG,T\t50\tPASS\t.\tGT:AD:DP\t0/0:30,0,0:30\n' "$pos" ;;
+      esac
     done
   } > "${WORK}/${name}.vcf"
   (cd "$WORK" && tool bgzip -f "${name}.vcf" && tool tabix -f -p vcf "${name}.vcf.gz")
@@ -154,8 +175,7 @@ vcf() {
 } > "${WORK}/s1.g.vcf"
 (cd "$WORK" && tool bgzip -f s1.g.vcf && tool tabix -f -p vcf s1.g.vcf.gz)
 
-vcf del del
-vcf exact exact
+for m in del depth filtered multisym exact multi; do vcf "$m" "$m"; done
 echo "$SENT" > "${WORK}/roster.txt"
 
 # row TAG ANCHOR: identity_row on ANCHOR's VCF then the gVCF, in a fresh
@@ -184,33 +204,42 @@ n_of() {
 }
 status_of() { awk -F'\t' '$1 == "identity" { print $2 }' "${WORK}/${1}/status.tsv"; }
 
-if row del del; then
-  n=$(n_of del)
-  st=$(status_of del)
-  echo "deletion case: n=${n}, status=${st}"
-  if [ "$n" = 600 ]; then pass "the <DEL> adds no site: somalier counts the 600 sites both inputs called"
-  else fail "the pairs table counts ${n} sites; the inputs both called 600 (the <DEL> made hom-ref calls)"; fi
-  if [ "$st" = not_checked ]; then pass "600 of 1,000 sites: not checked"
-  else fail "a VCF that called 600 of the 1,000 sites a check needs shows ${st}, not not_checked"; fi
-  if grep -q "they share 600 of the 1,000 a check needs" "${WORK}/del/err"; then pass "the WARNING says 600 of 1,000"
-  else fail "no WARNING with the count: $(cat "${WORK}/del/err")"; fi
-else
-  fail "identity_row refused the deletion case"
-fi
+# Each thin case: the record somalier reads at sites 601-1200 is no exact
+# call, so the pairs table counts the 600 sites both inputs called, and the
+# row is not checked with the WARNING that says so.
+for c in del depth filtered multisym; do
+  if row "$c" "$c"; then
+    n=$(n_of "$c")
+    st=$(status_of "$c")
+    echo "${c}: n=${n}, status=${st}"
+    if [ "$n" = 600 ] && [ "$st" = not_checked ] &&
+        grep -q "they share 600 of the 1,000 a check needs" "${WORK}/${c}/err"; then
+      pass "${c}: the sites the VCF never called add nothing: 600 of 1,000, not checked"
+    else
+      fail "${c}: n=${n}, status=${st}; want 600 and not_checked with the WARNING: $(cat "${WORK}/${c}/err")"
+    fi
+  else
+    fail "identity_row refused the ${c} case"
+  fi
+done
 
-if row exact exact; then
-  n=$(n_of exact)
-  st=$(status_of exact)
-  echo "control: n=${n}, status=${st}"
-  if [ "$n" = 1200 ] && [ "$st" = verified ]; then pass "exact calls at 1,200 sites keep their counts: verified"
-  else fail "the control: n=${n}, status=${st}; want 1200 and verified"; fi
-else
-  fail "identity_row refused the control"
-fi
+# The controls: exact calls keep their counts, with the panel's ALT alone or
+# first of two bases.
+for c in exact multi; do
+  if row "$c" "$c"; then
+    n=$(n_of "$c")
+    st=$(status_of "$c")
+    echo "control ${c}: n=${n}, status=${st}"
+    if [ "$n" = 1200 ] && [ "$st" = verified ]; then pass "control ${c}: exact calls at 1,200 sites keep their counts: verified"
+    else fail "control ${c}: n=${n}, status=${st}; want 1200 and verified"; fi
+  else
+    fail "identity_row refused the control ${c}"
+  fi
+done
 
 # What the rows printed, and the logs somalier and og left in the task
 # folder: none names the sample or its label.
-if cat "${WORK}"/del/out "${WORK}"/del/err "${WORK}"/exact/out "${WORK}"/exact/err "${WORK}"/*/work/*.log 2>/dev/null |
+if cat "${WORK}"/*/out "${WORK}"/*/err "${WORK}"/*/work/*.log 2>/dev/null |
     grep -n "$SENT"; then
   fail "a line or a log names the sample (the token ${SENT} above)"
 else

@@ -85,14 +85,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::IdentityError;
-use crate::bind::{self, Evidence, Policy, Request, Status};
+use crate::bind::{self, Evidence, Policy, Request};
 use crate::cohort;
 use crate::evidence;
 use crate::exact;
 use crate::genotype::{Kind, Pairing};
 use crate::header;
 use crate::label::{Role, Verdict};
-use crate::pair::{self, PairStatus, pair_status};
+use crate::pair::{self, Outcome, pair_status};
 use crate::record;
 
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
@@ -104,7 +104,7 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
                                  [--allow-unverified] [--status-dir DIR]
        og identity compare PAIRS.tsv
-       og identity exact-sketch --input VCF --sites FILE --sketch FILE --prefix P
+       og identity exact-sketch --input VCF --sites FILE --sketch FILE --prefix P [--row N] [--column C]
        og identity cpsr-id NAME
        og identity roster FILE
        og identity anchor-role --genome-dir DIR --sample S
@@ -158,13 +158,12 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--sample" => a.sample = Some(v),
             // Where the input sits, for the messages: the samplesheet row
             // (else its place in --roster) and column (else the role).
-            "--row" if verb == "format" => {
-                a.row = Some(
-                    v.parse()
-                        .map_err(|_| format!("--row needs a number, not '{v}'"))?,
-                );
+            "--row" if matches!(verb, "format" | "exact-sketch") => {
+                a.row = Some(v.parse().map_err(|_| "--row needs a number".to_owned())?);
             }
-            "--column" if matches!(verb, "plan" | "bind" | "format") => a.column = Some(v),
+            "--column" if matches!(verb, "plan" | "bind" | "format" | "exact-sketch") => {
+                a.column = Some(v)
+            }
             "--role" => {
                 a.role = Some(Role::parse(&v).ok_or_else(|| format!("unknown role '{v}'"))?);
             }
@@ -187,7 +186,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--pairs" if verb == "bind" || verb == "cohort decide" => {
                 let (s, f) = v
                     .split_once('=')
-                    .ok_or_else(|| format!("{flag} needs SAMPLE=FILE, not '{v}'"))?;
+                    .ok_or_else(|| format!("{flag} needs SAMPLE=FILE"))?;
                 a.pairs.push((s.to_owned(), f.into()));
             }
             "--token" if verb == "bind" || verb == "cohort decide" => a.token = Some(v),
@@ -195,7 +194,9 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--no-sites" => a.no_sites = true,
             "--sites" => a.sites = Some(v.into()),
             "--status-dir" if verb == "cohort decide" => a.status_dir = Some(v.into()),
-            other => return Err(format!("unrecognized argument '{other}'")),
+            // The argument itself is never echoed: it may be a sample's name
+            // or a path.
+            _ => return Err(format!("unrecognized argument (argument {})", i + 1)),
         }
         i += 1;
     }
@@ -348,12 +349,25 @@ fn run(
                 "exact-sketch takes --input VCF --sites FILE --sketch FILE --prefix P".into(),
             ));
         };
-        if header::detect(input).map_err(Ok)?.0 != header::Format::Vcf {
-            return Err(Err(
-                "exact-sketch reads a VCF without reference blocks only".into(),
-            ));
+        // Every failure names the caller's row and column (--row,
+        // --column), never the file.
+        let at = crate::At {
+            row: a.row,
+            column: Some(a.column.clone().unwrap_or_else(|| "vcf".to_owned())),
+        };
+        let not_exact = |why: String| {
+            Ok(IdentityError::NotExact {
+                at: at.clone(),
+                why,
+            })
+        };
+        match header::detect(input) {
+            Ok((header::Format::Vcf, ..)) => {}
+            Ok(_) => return Err(not_exact("the file has reference blocks".into())),
+            Err(e) => return Err(not_exact(e.to_string())),
         }
-        let n = exact::exact_sketch(input, sites, sketch, prefix).map_err(Ok)?;
+        let n = exact::exact_sketch(input, sites, sketch, prefix)
+            .map_err(|e| not_exact(e.to_string()))?;
         let _ = writeln!(out, "zeroed\t{n}");
         return Ok(());
     }
@@ -372,13 +386,13 @@ fn run(
             table: Some(&text),
         })
         .map_err(Ok)?;
-        let (word, rel, sites) = match status {
-            PairStatus::Same { relatedness, sites } => ("same", format!("{relatedness:.4}"), sites),
-            PairStatus::Different { relatedness, sites } => {
+        let (word, rel, sites) = match status.outcome() {
+            Outcome::Same { relatedness, sites } => ("same", format!("{relatedness:.4}"), sites),
+            Outcome::Different { relatedness, sites } => {
                 ("different", format!("{relatedness:.4}"), sites)
             }
-            PairStatus::Unsure { sites, .. } => ("inconclusive", "NA".into(), sites.unwrap_or(0)),
-            PairStatus::Chips | PairStatus::NotChecked(_) => {
+            Outcome::Unsure { sites, .. } => ("inconclusive", "NA".into(), sites.unwrap_or(0)),
+            Outcome::Chips | Outcome::NotChecked(_) => {
                 unreachable!("two dense inputs, related")
             }
         };
@@ -499,24 +513,24 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         )));
     }
     let main = tables(&a.pairs).map_err(Ok)?;
+    let decided = cohort::decide(&pairs, &main, a.allow_unverified);
+    // Both samples of a pair kept with a caveat show it on every surface:
+    // their status files (--status-dir, the copies the reports read) say
+    // inconclusive_override or not_checked, as a row's own would. The
+    // caveat comes from cohort::marks, built from what cohort::decide kept
+    // from pair_status: nothing else can make one.
+    let marks = cohort::marks(
+        pairs
+            .iter()
+            .zip(&decided)
+            .filter_map(|(p, v)| v.as_ref().ok().map(|k| (p, k))),
+    );
     let mut first_error = None;
-    let mut caveats: BTreeMap<String, Status> = BTreeMap::new();
-    for (p, v) in pairs
-        .iter()
-        .zip(cohort::decide(&pairs, &main, a.allow_unverified))
-    {
+    for v in decided {
         match v {
             Ok(kept) => {
-                if !kept.notice.is_empty() {
+                if !kept.is_empty() {
                     eprintln!("{kept}");
-                }
-                if let Some(c) = kept.caveat {
-                    for s in [&p.a, &p.b] {
-                        let e = caveats.entry(s.clone()).or_insert(c);
-                        if c == Status::InconclusiveOverride {
-                            *e = c;
-                        }
-                    }
                 }
             }
             Err(e) => {
@@ -532,21 +546,14 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         let _ = writeln!(out, "pairs\t{}", pairs.len());
         return Err(Ok(e));
     }
-    // Both samples of a pair kept with a caveat show it on every surface:
-    // their status files (--status-dir, the copies the reports read) say
-    // inconclusive_override or not_checked, as a row's own would. The
-    // caveat is the one cohort::decide read from pair_status, never
-    // another. One `status` line per such sample gives its samplesheet row
-    // (its place in the roster, never its name) and the status it ends
-    // with.
-    for (s, caveat) in &caveats {
+    // One `status` line per such sample gives its samplesheet row (its
+    // place in the roster, never its name) and the status it ends with.
+    for (s, m) in marks {
         let shown = match &a.status_dir {
-            Some(dir) => {
-                cohort::mark(&dir.join(format!("{s}.identity.tsv")), *caveat).map_err(Ok)?
-            }
-            None => *caveat,
+            Some(dir) => cohort::mark(&dir.join(format!("{s}.identity.tsv")), m).map_err(Ok)?,
+            None => m.status(),
         };
-        let row = roster.iter().position(|r| r == s).map_or(0, |i| i + 1);
+        let row = roster.iter().position(|r| *r == s).map_or(0, |i| i + 1);
         let _ = writeln!(out, "status\t{row}\t{}", shown.as_str());
     }
     let _ = writeln!(out, "pairs\t{}", pairs.len());

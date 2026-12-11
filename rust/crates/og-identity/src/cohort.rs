@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use crate::bind::{Status, anchor_side};
 use crate::evidence::{self, Form};
 use crate::genotype::{self, Kind, Method, Pairing};
-use crate::pair::{self, PairStatus, pair_status};
+use crate::pair::{self, Outcome, PairStatus, pair_status};
 use crate::record::{self, Binding};
 use crate::{At, IdentityError, Other};
 
@@ -169,12 +169,61 @@ pub fn token(pairs: &[Pair], active: Option<&str>) -> String {
 }
 
 /// A pair the cohort keeps: the notice for the log, and whether it was
-/// kept with a caveat both samples' status must show.
+/// kept with a caveat both samples' status must show. Only [`decide`]
+/// builds one, from the pair's status [`pair_status`] gave: its fields are
+/// private to this module.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
-    pub notice: String,
+    notice: String,
     /// `inconclusive_override` or `not_checked` for both samples, if so.
-    pub caveat: Option<Status>,
+    caveat: Option<Status>,
+}
+
+impl Kept {
+    /// The caveat both samples' status must show, if any.
+    pub fn caveat(&self) -> Option<Status> {
+        self.caveat
+    }
+}
+
+/// The caveat a sample's status file takes from the cohort: the strongest
+/// one [`decide`] kept for a pair of the sample. Only [`marks`] builds one,
+/// from what [`decide`] kept, so a status file is written from a pair's
+/// status and nothing else.
+///
+/// ```compile_fail,E0451
+/// use og_identity::bind::Status;
+/// use og_identity::cohort::Mark;
+/// let forged = Mark { status: Status::Verified };
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mark {
+    status: Status,
+}
+
+impl Mark {
+    /// The caveat's status code.
+    pub fn status(self) -> Status {
+        self.status
+    }
+}
+
+/// The caveat each sample of a kept pair takes: `inconclusive_override`
+/// over `not_checked` when its pairs gave both.
+pub fn marks<'a>(kept: impl IntoIterator<Item = (&'a Pair, &'a Kept)>) -> BTreeMap<String, Mark> {
+    let mut out: BTreeMap<String, Mark> = BTreeMap::new();
+    for (p, k) in kept {
+        let Some(status) = k.caveat else {
+            continue;
+        };
+        for s in [&p.a, &p.b] {
+            let m = out.entry(s.clone()).or_insert(Mark { status });
+            if rank(status) > rank(m.status) {
+                m.status = status;
+            }
+        }
+    }
+    out
 }
 
 impl std::ops::Deref for Kept {
@@ -224,8 +273,8 @@ fn table<'a>(
 /// when a variants-only VCF shares too few called sites to tell; nothing to
 /// say otherwise.
 fn unshared(p: &Pair, status: PairStatus, allow_unverified: bool) -> Result<Kept, IdentityError> {
-    match status {
-        PairStatus::Same { relatedness, sites } if allow_unverified => Ok(Kept {
+    match status.outcome() {
+        Outcome::Same { relatedness, sites } if allow_unverified => Ok(Kept {
             notice: format!(
                 "WARNING: {}: their inputs are one person's genotypes (relatedness {relatedness:.2} over {} sites) under two rows, and were kept under the identity override; both show the status {}",
                 p.rows(),
@@ -234,13 +283,13 @@ fn unshared(p: &Pair, status: PairStatus, allow_unverified: bool) -> Result<Kept
             ),
             caveat: Some(Status::InconclusiveOverride),
         }),
-        PairStatus::Same { relatedness, sites } => Err(IdentityError::OneGenomeTwoRows {
+        Outcome::Same { relatedness, sites } => Err(IdentityError::OneGenomeTwoRows {
             a: p.rows.0,
             b: p.rows.1,
             relatedness,
             sites,
         }),
-        PairStatus::NotChecked(caveat) => Ok(Kept {
+        Outcome::NotChecked(caveat) => Ok(Kept {
             notice: format!(
                 "WARNING: {}: their inputs were not checked for one person's genotypes under two rows: {} Both show the status {}.",
                 p.rows(),
@@ -295,15 +344,15 @@ fn decide_one(
         column: None,
     };
     let other = Other::Row(p.rows.0);
-    match status {
-        PairStatus::Chips => Ok(kept(format!(
+    match status.outcome() {
+        Outcome::Chips => Ok(kept(format!(
             "NOTICE: {} share a label; both are chips, which no genotype check can compare, so it is kept as a shared label",
             p.rows()
         ))),
         // Without a sites file nothing is compared; a variants-only VCF on
         // too few called sites is not checked either. Kept, never refused
         // for it, and both rows show it.
-        PairStatus::NotChecked(caveat) => Ok(Kept {
+        Outcome::NotChecked(caveat) => Ok(Kept {
             notice: format!(
                 "WARNING: {} share a label, and were not checked against each other: {} The label is kept as shared; both show the status {}.",
                 p.rows(),
@@ -312,13 +361,13 @@ fn decide_one(
             ),
             caveat: Some(Status::NotChecked),
         }),
-        PairStatus::Same { relatedness, sites } => Err(IdentityError::SameAsOther {
+        Outcome::Same { relatedness, sites } => Err(IdentityError::SameAsOther {
             at,
             other,
             relatedness,
             sites,
         }),
-        PairStatus::Different { relatedness, sites } => Ok(kept(format!(
+        Outcome::Different { relatedness, sites } => Ok(kept(format!(
             "NOTICE: {} share a label; the genotypes show two people (relatedness {relatedness:.2} over {} sites), so it is kept as a shared label",
             p.rows(),
             crate::thousands(sites)
@@ -326,7 +375,7 @@ fn decide_one(
         // A pair the rule cannot relate (an anchor with no sketch on this
         // run's panel among them), or one relate could not settle:
         // refused, or kept under the override.
-        PairStatus::Unsure { why, .. } if allow_unverified => Ok(Kept {
+        Outcome::Unsure { why, .. } if allow_unverified => Ok(Kept {
             notice: format!(
                 "WARNING: {} share a label and were kept under the identity override ({}); both show the status {}",
                 p.rows(),
@@ -335,7 +384,7 @@ fn decide_one(
             ),
             caveat: Some(Status::InconclusiveOverride),
         }),
-        PairStatus::Unsure { why, .. } => Err(IdentityError::Unverified {
+        Outcome::Unsure { why, .. } => Err(IdentityError::Unverified {
             at,
             other: Some(other),
             why,
@@ -364,7 +413,8 @@ fn rank(s: Status) -> u8 {
 /// cohort kept with a caveat, so a report never shows them as one input or
 /// verified, even when the row's own inputs were verified. Returns the
 /// status the file shows.
-pub fn mark(path: &Path, caveat: Status) -> Result<Status, IdentityError> {
+pub fn mark(path: &Path, caveat: Mark) -> Result<Status, IdentityError> {
+    let caveat = caveat.status;
     // A status file is named after its sample: no message names its path.
     let text = std::fs::read_to_string(path)
         .map_err(|e| IdentityError::Io(format!("cannot read a status file: {e}")))?;
@@ -495,18 +545,33 @@ mod tests {
         // A row verified on its own inputs still shows the cohort's caveat.
         for own in [Status::Verified, Status::SingleSource] {
             std::fs::write(&f, file(own)).unwrap();
-            assert_eq!(mark(&f, Status::NotChecked).unwrap(), Status::NotChecked);
+            assert_eq!(
+                mark(
+                    &f,
+                    Mark {
+                        status: Status::NotChecked
+                    }
+                )
+                .unwrap(),
+                Status::NotChecked
+            );
             assert_eq!(
                 std::fs::read_to_string(&f).unwrap(),
                 marked(Status::NotChecked, Status::NotChecked)
             );
             let st = Status::InconclusiveOverride;
-            assert_eq!(mark(&f, st).unwrap(), st);
+            assert_eq!(mark(&f, Mark { status: st }).unwrap(), st);
             assert_eq!(std::fs::read_to_string(&f).unwrap(), marked(st, st));
         }
         // The stronger caveat stays, in both rows.
         assert_eq!(
-            mark(&f, Status::NotChecked).unwrap(),
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .unwrap(),
             Status::InconclusiveOverride
         );
         assert_eq!(
@@ -519,7 +584,16 @@ mod tests {
         let lone =
             "key\tvalue\nsample\tA\nidentity\tnot_checked\ninputs\t1\nnote\tNOT CHECKED: own\n";
         std::fs::write(&f, lone).unwrap();
-        assert_eq!(mark(&f, Status::NotChecked).unwrap(), Status::NotChecked);
+        assert_eq!(
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .unwrap(),
+            Status::NotChecked
+        );
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             format!("{lone}cohort\tnot_checked\n")
@@ -529,7 +603,13 @@ mod tests {
         let own = file(Status::InconclusiveOverride);
         std::fs::write(&f, &own).unwrap();
         assert_eq!(
-            mark(&f, Status::NotChecked).unwrap(),
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .unwrap(),
             Status::InconclusiveOverride
         );
         assert_eq!(
@@ -537,8 +617,24 @@ mod tests {
             format!("{own}cohort\tnot_checked\n")
         );
         std::fs::write(&f, "key\tvalue\nsample\tA\n").unwrap();
-        assert!(mark(&f, Status::NotChecked).is_err());
-        assert!(mark(&g.join("missing.identity.tsv"), Status::NotChecked).is_err());
+        assert!(
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            mark(
+                &g.join("missing.identity.tsv"),
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .is_err()
+        );
         let _ = std::fs::remove_dir_all(&g);
     }
 
