@@ -323,6 +323,58 @@ mod tests {
         );
     }
 
+    /// The same mark on a summary collected from an exome's run manifest
+    /// and ClinVar hits file alone: no sample VCF, so the contigs are not
+    /// known, but the capture scope is. The whole-genome control has none.
+    #[test]
+    fn an_exome_screen_collected_without_its_sample_vcf_shows_its_capture_scope() {
+        let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let dir = std::env::temp_dir().join(format!(
+            "og-live-clinvar-exome-novcf-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("clinvar")).unwrap();
+        std::fs::write(
+            dir.join("clinvar/S_clinvar_hits.vcf"),
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        )
+        .unwrap();
+        let scope_of = |model: &str| {
+            std::fs::write(
+                dir.join("run_manifest.tsv"),
+                format!("run\tmodel_type\t{model}\n"),
+            )
+            .unwrap();
+            let v = og_summary::collect::post::collect(&og_summary::collect::Input {
+                sample: "S".into(),
+                sample_dir: dir.to_string_lossy().into_owned(),
+                declared_sex: None,
+                assets: format!("{repo}/assets"),
+                group: og_summary::collect::Group::All,
+                tables: format!("{repo}/bin"),
+            })
+            .unwrap();
+            let text = pycompat::json::dumps(&v, &pycompat::json::Dump::default()).unwrap();
+            card(&Summary::parse(&text).unwrap())
+                .unwrap()
+                .facts
+                .into_iter()
+                .find(|f| format!("{f:?}").contains("Scope"))
+        };
+        let exome = scope_of("WES");
+        let genome = scope_of("WGS");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            exome,
+            Some(strings([
+                "Scope",
+                "partial: exome, limited to the capture targets"
+            ]))
+        );
+        assert_eq!(genome, None);
+    }
+
     #[test]
     fn mixed_call_quality_counts_are_separate_in_live_facts() {
         let summary = Summary::parse(

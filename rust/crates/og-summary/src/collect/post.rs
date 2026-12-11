@@ -275,8 +275,10 @@ pub const EXOME_MARK: &str = "partial: exome, limited to the capture targets";
 /// `scope`: what part of the genome the run called, from the contigs of
 /// the sample VCF's records (`chr20` and `20` alike), the intervals the
 /// run manifest records (`run intervals`) and whether it records an exome
-/// (`run model_type` WES). `None` (no `scope` key) without a sample VCF read
-/// to its end: the scope is then not known, and nothing is marked.
+/// (`run model_type` WES). Without a sample VCF read to its end the
+/// contigs are not known: an exome or a run limited to intervals is still
+/// partial, from the manifest alone, with `autosomes_covered`, `autosomes`
+/// and `chrx` null; any other run has no `scope` key, and nothing is marked.
 ///
 /// The run is partial when it is an exome, when the calls cover fewer than
 /// the 22 autosomes, or when the run was limited to intervals. An exome has
@@ -284,7 +286,25 @@ pub const EXOME_MARK: &str = "partial: exome, limited to the capture targets";
 /// recorded but makes no run partial: the genome-wide sections read the
 /// autosomes.
 fn scope(contigs: Option<&[String]>, intervals: Option<&str>, exome: bool) -> Option<Value> {
-    let names: Vec<&str> = contigs?
+    let Some(contigs) = contigs else {
+        let mark = if exome {
+            EXOME_MARK.to_owned()
+        } else {
+            format!("partial: limited to the run's intervals ({})", intervals?)
+        };
+        let mut out = indexmap::IndexMap::new();
+        for key in ["autosomes_covered", "autosomes", "chrx"] {
+            out.insert(key.to_owned(), Value::Null);
+        }
+        out.insert(
+            "intervals".to_owned(),
+            intervals.map_or(Value::Null, |i| Value::Str(i.to_owned())),
+        );
+        out.insert("partial".to_owned(), Value::Bool(true));
+        out.insert("mark".to_owned(), Value::Str(mark));
+        return Some(Value::Object(out));
+    };
+    let names: Vec<&str> = contigs
         .iter()
         .map(|c| c.strip_prefix("chr").unwrap_or(c))
         .collect();
