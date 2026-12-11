@@ -757,11 +757,12 @@ fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>, exact: bool) -> &
 }
 
 /// The length of a call as `depth_support` reads it: SV_length, else its
-/// coordinates; 0 when neither gives an interval.
+/// coordinates; 0 when neither gives an interval or the length overflows.
 fn call_len(row: &Row) -> i64 {
     let declared = match row.get("SV_length") {
         "" => Some(0),
-        s => int(s).map(i64::abs),
+        // A length with no absolute value in i64 is no length.
+        s => int(s).and_then(i64::checked_abs),
     };
     match declared {
         Some(0) => row.start_end().map_or(0, |(s, e)| (e - s).abs()),

@@ -716,7 +716,7 @@ fn a_large_manta_deletion_with_normal_depth_across_the_call_is_class_3() {
     let d = scratch("duphold-whole");
     let big = 5_001_000;
     // (id, end, caller, "GT:DHFFC:DHBFC:DHFC" values, Depth_support)
-    let cases: [(&str, i64, &str, &str, &str); 23] = [
+    let cases: [(&str, i64, &str, &str, &str); 24] = [
         // HG002 chr1 and chrY: DHFFC passes, the whole call reads normal.
         ("WHOLE", big, "manta", "0/1:0.58:0.98:1.0", "no"),
         // Heterozygous and homozygous deletions keep their support.
@@ -726,6 +726,7 @@ fn a_large_manta_deletion_with_normal_depth_across_the_call_is_class_3() {
         ("B079", big, "manta", "0/1:0.58:0.79:1.0", "yes"),
         ("B080", big, "manta", "0/1:0.58:0.8:1.0", "no"),
         ("C079", big, "manta", "0/1:0.58:1.0:0.79", "yes"),
+        ("C080", big, "manta", "0/1:0.58:1.0:0.8", "no"),
         // The two readings disagree: not demoted.
         ("DISAGREE", big, "manta", "0/1:0.58:0.98:0.55", "yes"),
         // DHFFC keeps its old meaning: `inf` fails, a negative value passes
@@ -833,6 +834,31 @@ fn the_records_own_duphold_reading_keeps_inf_and_negative_values() {
 }
 
 #[test]
+fn whole_call_depth_reads_the_length_column_safely() {
+    let d = scratch("duphold-len");
+    let body = [
+        // No SV_length: the coordinates give 5 Mb.
+        dh_row("NOLEN", 5_001_000, "manta", "0/1:0.58:0.98:1.0").replacen(
+            "\t-5000000\t",
+            "\t\t",
+            1,
+        ),
+        // A length with no absolute value in i64 is no length (it panicked).
+        dh_row("OVERFLOW", 5_001_000, "manta", "0/1:0.58:0.98:1.0").replacen(
+            "\t-5000000\t",
+            "\t-9223372036854775808\t",
+            1,
+        ),
+    ]
+    .concat();
+    let rows = postfilter_rows(&d, &body, None);
+    let sup = |id: &str| rows.iter().find(|r| r["ID"] == id).unwrap()["Depth_support"].clone();
+    assert_eq!(sup("NOLEN"), "no");
+    assert_eq!(sup("OVERFLOW"), "yes");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn whole_call_depth_leaves_out_a_call_over_a_quarter_of_its_chromosome() {
     // duphold takes DHBFC's and DHFC's reference from the call's chromosome,
     // the call included: a real heterozygous 20 Mb deletion over most of
@@ -900,9 +926,11 @@ fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
         row("XCROSS", "X", 150_000_000, 156_035_000),
         // PAR1 of chrY, crossed by a call with both ends outside it.
         row("YPAR", "Y", 5_000, 3_500_000),
+        // A male's real loss outside the PARs is hemizygous and reads 0.
+        "a\tX\t20000000\t25000000\t-5000000\tDEL\tHEMI\tSVTYPE=DEL;SVCALLER=manta\tGT:DHFFC:DHBFC:DHFC\t1:0.02:0.0:0.0\tfull\tG\t\t4\t0.9\n".to_owned(),
     ]
     .concat();
-    let run = |par_bed: Option<String>| {
+    let run_as = |par_bed: Option<String>, sex: Sex| {
         let c45 = put(&d, "c45.tsv", &format!("{C45_HEAD}{body}"));
         let out = d.join("checked.tsv").to_string_lossy().into_owned();
         postfilter::run(&postfilter::Opts {
@@ -910,7 +938,7 @@ fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
             genes: None,
             rules: None,
             consensus: None,
-            sex: Sex::Unknown,
+            sex,
             par_bed,
             out: out.clone(),
         })
@@ -930,13 +958,14 @@ fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
             })
             .collect::<Vec<_>>()
     };
+    let run = |par_bed: Option<String>| run_as(par_bed, Sex::Unknown);
     let sup = |v: &[(String, String)], id: &str| {
         v.iter()
             .find(|(i, _)| i == id)
             .map(|(_, s)| s.clone())
             .unwrap()
     };
-    let with_par = run(Some(par));
+    let with_par = run(Some(par.clone()));
     assert_eq!(sup(&with_par, "YOUT"), "no");
     assert_eq!(
         sup(&with_par, "XIN"),
@@ -972,6 +1001,14 @@ fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
     assert_eq!(sup(&bare, "XIN"), "yes");
     assert_eq!(sup(&bare, "XOUT"), "yes");
     assert_eq!(sup(&bare, "CHR1"), "no");
+    // The declared sex does not change the check: it reads the PAR file.
+    for sex in [Sex::Male, Sex::Female] {
+        let v = run_as(Some(par.clone()), sex);
+        assert_eq!(sup(&v, "XOUT"), "no", "{sex:?}");
+        assert_eq!(sup(&v, "YOUT"), "no", "{sex:?}");
+        assert_eq!(sup(&v, "XIN"), "yes", "{sex:?}");
+        assert_eq!(sup(&v, "HEMI"), "yes", "{sex:?}");
+    }
     std::fs::remove_dir_all(d).unwrap();
 }
 
