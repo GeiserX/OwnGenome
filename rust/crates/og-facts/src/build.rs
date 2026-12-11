@@ -601,6 +601,32 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        // Step 06's cDNA read check: a call it flagged (alt reads clipped at
+        // an exon edge, as reads of construct DNA are) stays conditional,
+        // whatever its depth and quality, and names the reads; a known
+        // lab-construct site carries the site caveat, and the hold when the
+        // reads were flagged, as both reports and the live page say.
+        let cdna_flagged = text(h, &["cdna", "check"]) == Some("flagged");
+        let construct_site = get(h, &["cdna", "construct"]).is_some_and(|c| match c {
+            Value::Str(t) => !t.is_empty(),
+            Value::Bool(b) => *b,
+            _ => false,
+        });
+        let (conf, basis) = if cdna_flagged {
+            let n = |k: &str| {
+                int(get(h, &["cdna", k])).map_or_else(|| "?".to_owned(), |v| v.to_string())
+            };
+            let reads = format!(
+                "the cDNA read check flagged the call: {} of {} alt reads and {} of {} ref reads clipped at an exon edge",
+                n("alt_clipped"),
+                n("alt_reads"),
+                n("ref_clipped"),
+                n("ref_reads")
+            );
+            ("medium", format!("{basis}; {reads}"))
+        } else {
+            (conf, basis)
+        };
         let mut genotype = obj([
             ("call_state", s("alt")),
             (
@@ -688,6 +714,16 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         }
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
+        }
+        if construct_site {
+            summary_text.push(' ');
+            summary_text.push_str(og_summary::CONSTRUCT_CAVEAT);
+            if cdna_flagged {
+                summary_text.push(' ');
+                summary_text.push_str(og_summary::CONSTRUCT_FLAGGED_HOLD);
+            }
+        } else if cdna_flagged {
+            summary_text.push_str(" The cDNA read check flagged its reads: possible cDNA or transgene contamination, so check the reads and confirm it before acting on it.");
         }
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),

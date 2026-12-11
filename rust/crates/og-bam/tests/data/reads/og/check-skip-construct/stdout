@@ -2,4 +2,4 @@ cDNA read check: 0 flagged, 0 clear, 5 not checked
   KNOWN CONSTRUCT SITE GENET X1Y at chrT:1151 A>C: not checked (no BAM)
   KNOWN CONSTRUCT SITE GENEQ Q2R at chrQ:500 A>G: not checked (no BAM)
   KNOWN CONSTRUCT SITE GENET X1Y at T:1151 a>c: not checked (no BAM)
-  Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.
+  Lab constructs carry these alleles, and so do real carriers, so a call at such a site can be real. The mark means check the reads.

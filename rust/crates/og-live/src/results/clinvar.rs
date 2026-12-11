@@ -132,11 +132,12 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }
-    // A hit marked at a known lab-construct site: a real carrier is the
-    // likelier cause, as step 06's log and both reports say.
+    // A hit marked at a known lab-construct site: the site caveat, and the
+    // hold when one was flagged by the read check, as step 06's log and
+    // both reports say.
     let all: Vec<D<'_>> = hits.iter().map(|h| D::new(h, "ClinVar hit")).collect();
-    if !cdna::construct_past_cap(&all, 0)?.is_empty() {
-        out.lines.push(cdna::CONSTRUCT_CAVEAT.to_owned());
+    for note in cdna::construct_notes(&all)? {
+        out.lines.push(note.to_owned());
     }
     out.lines.extend(cdna_scan::lines(&sec)?);
     conflicting(&D::of(&sec), &mut out)?;
@@ -223,6 +224,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     s(cdna::CONSTRUCT_CAVEAT)
                 },
             )
+            .evidence(
+                "Held for confirmation",
+                &match cdna::construct_notes(std::slice::from_ref(&d))?.get(1) {
+                    Some(hold) => s(hold),
+                    None => Value::Null,
+                },
+            )
             .viewer(locus(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
@@ -306,13 +314,13 @@ mod tests {
     }
 
     #[test]
-    fn a_hit_at_a_construct_site_says_a_real_carrier_is_likelier() {
-        let at_site = |construct: &str| {
+    fn a_hit_at_a_construct_site_carries_the_caveat_and_a_flagged_one_the_hold() {
+        let checked = |check: &str, construct: &str| {
             Summary::parse(&format!(
                 r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{"count":1,"by_stars":{{}},
                   "hits":[{{"chrom":"chr21","pos":1151,"ref":"A","alt":"C","genotype":"het","gene":"GENEX",
                     "significance":"Pathogenic","stars":2,
-                    "cdna":{{"check":"clear","note":"","alt_reads":8,"alt_clipped":0,"ref_reads":6,
+                    "cdna":{{"check":"{check}","note":"possible cDNA/transgene contamination: check the reads","alt_reads":8,"alt_clipped":0,"ref_reads":6,
                       "ref_clipped":0,"construct":{construct}}}}}]}}}}}}}}"#
             ))
             .unwrap()
@@ -327,6 +335,7 @@ mod tests {
                 .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
                 .collect::<Vec<_>>()
         };
+        let at_site = |construct: &str| checked("clear", construct);
         let site = at_site(r#""GENEX X1Y""#);
         let shown = card(&site).unwrap();
         assert!(
@@ -334,6 +343,41 @@ mod tests {
             "{:?}",
             shown.lines
         );
+        // Clear reads: the site caveat, no hold.
+        assert!(
+            !shown
+                .lines
+                .iter()
+                .any(|l| l.contains(cdna::CONSTRUCT_FLAGGED_HOLD)),
+            "{:?}",
+            shown.lines
+        );
+        assert!(
+            !evidence(&site)
+                .iter()
+                .any(|e| e.contains(cdna::CONSTRUCT_FLAGGED_HOLD))
+        );
+        // Flagged reads at the site: the card and the finding hold it.
+        let flagged = checked("flagged", r#""GENEX X1Y""#);
+        assert!(
+            card(&flagged)
+                .unwrap()
+                .lines
+                .contains(&cdna::CONSTRUCT_FLAGGED_HOLD.to_owned())
+        );
+        assert!(
+            evidence(&flagged).contains(&format!(
+                "Held for confirmation: {}",
+                cdna::CONSTRUCT_FLAGGED_HOLD
+            )),
+            "{:?}",
+            evidence(&flagged)
+        );
+        // Flagged reads at no construct site: no site text.
+        let off_site = checked("flagged", "null");
+        assert!(!card(&off_site).unwrap().lines.iter().any(|l| {
+            l.contains(cdna::CONSTRUCT_FLAGGED_HOLD) || l.contains(cdna::CONSTRUCT_CAVEAT)
+        }));
         let ev = evidence(&site);
         assert!(
             ev.iter()

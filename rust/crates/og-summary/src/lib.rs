@@ -14,6 +14,10 @@
 //! when an input cannot be read or the table cannot be written, and 2 with
 //! the usage for a command line it cannot read.
 
+/// The texts beside the known lab-construct mark of step 06's read check,
+/// shared by its log (og-bam), both reports, the live page, the genome facts
+/// and the genome chart.
+pub use og_bam::cdna::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD};
 pub mod callability;
 pub mod collect;
 pub mod lpa;

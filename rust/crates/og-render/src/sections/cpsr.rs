@@ -5,7 +5,7 @@
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Summary};
 use crate::notes::CPSR_NOTE;
-use crate::sections::cdna::{CONSTRUCT_CAVEAT, cdna_text};
+use crate::sections::cdna::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD, cdna_text};
 use crate::sections::clinvar::{D, call_text};
 use crate::{html, text};
 
@@ -114,10 +114,11 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
                 site |= c.flag("construct")?;
             }
         }
-        // A row marked at a known lab-construct site: a real carrier is the
-        // likelier cause, as step 06's log and the ClinVar card say.
+        // A flagged row at a known lab-construct site: the site caveat and
+        // the hold, as step 06's log and the ClinVar card say them.
         if site {
             out.push(format!("  {CONSTRUCT_CAVEAT}"));
+            out.push(format!("  {CONSTRUCT_FLAGGED_HOLD}"));
         }
     }
     Ok(out)

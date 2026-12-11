@@ -3174,3 +3174,69 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// The CFTR carrier hit of `full_sections` with step 06's read check.
+fn with_cdna(check: &str, construct: Option<&str>) -> String {
+    let plain = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let construct = construct.map_or("null".to_owned(), |c| format!("\"{c}\""));
+    let tagged = format!(
+        r#"{},"cdna":{{"check":"{check}","note":"possible cDNA/transgene contamination: check the reads",
+        "alt_reads":12,"alt_clipped":9,"ref_reads":20,"ref_clipped":1,"construct":{construct}}}}}"#,
+        plain.strip_suffix('}').unwrap()
+    );
+    full_sections().replacen(&plain, &tagged, 1)
+}
+
+#[test]
+fn a_flagged_read_check_keeps_the_fact_conditional_and_a_construct_site_says_so() {
+    let carrier = |name: &str, sections: &str| {
+        let (b, _) = run(name, sections);
+        let f = fact(&b, "carrier", "CFTR");
+        assert_eq!(f.len(), 1, "{:?}", facts(&b));
+        (
+            st(f[0], &["confidence", "level"]).to_owned(),
+            st(f[0], &["confidence", "basis"]).to_owned(),
+            st(f[0], &["summary"]).to_owned(),
+        )
+    };
+    let caveat = og_summary::CONSTRUCT_CAVEAT;
+    let hold = og_summary::CONSTRUCT_FLAGGED_HOLD;
+    // Flagged at a known construct site: conditional, the reads named, the
+    // site caveat and the hold, at GQ 60 and DP 35.
+    let (level, basis, summary) = carrier(
+        "cdna-flagged-construct",
+        &with_cdna("flagged", Some("CFTR F508del (pcDNA3-CFTR)")),
+    );
+    assert_eq!(level, "medium");
+    assert!(basis.contains("9 of 12 alt reads"), "{basis}");
+    assert!(
+        summary.contains(caveat) && summary.contains(hold),
+        "{summary}"
+    );
+    // Clear at the same site: the caveat alone, high as before.
+    let (level, basis, summary) = carrier(
+        "cdna-clear-construct",
+        &with_cdna("clear", Some("CFTR F508del (pcDNA3-CFTR)")),
+    );
+    assert_eq!((level.as_str(), basis.as_str()), ("high", "GQ 60, DP 35"));
+    assert!(
+        summary.contains(caveat) && !summary.contains(hold),
+        "{summary}"
+    );
+    // Flagged away from any construct site: conditional, no site text.
+    let (level, basis, summary) = carrier("cdna-flagged", &with_cdna("flagged", None));
+    assert_eq!(level, "medium");
+    assert!(basis.contains("cDNA read check flagged"), "{basis}");
+    assert!(
+        summary.contains("cDNA read check flagged its reads"),
+        "{summary}"
+    );
+    assert!(!summary.contains(caveat), "{summary}");
+    // No read check: unchanged.
+    let (level, _, summary) = carrier("cdna-none", &full_sections());
+    assert_eq!(level, "high");
+    assert!(
+        !summary.contains("cDNA") && !summary.contains(caveat),
+        "{summary}"
+    );
+}

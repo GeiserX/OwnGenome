@@ -479,16 +479,18 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
         let site = "known lab-construct site (APP Swedish K670N/M671L): clear, no sign of construct DNA in the reads (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
         has(txt, &[&format!("reads: {site}")]);
         has(html, &[&format!("<td>{site}</td>")]);
-        // A real carrier is the likelier cause: the mark asks for a look at
-        // the reads, not for doubt about the call.
+        // The site alone says a call there can be real: check the reads.
+        // The reads here are clear, so nothing is held.
         for report in [txt, html] {
             has(
                 report,
                 &[
-                    "Lab constructs carry these alleles, but so do real carriers",
-                    "The mark means check the reads, not doubt the call.",
+                    "Lab constructs carry these alleles, and so do real carriers",
+                    "The mark means check the reads.",
                 ],
             );
+            assert!(!report.contains("much more likely"));
+            assert!(!report.contains("is held: it can be real or come from construct DNA"));
         }
     });
     d.put(
@@ -1779,4 +1781,39 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
     ] {
         assert!(!report.contains(hidden), "{hidden}");
     }
+}
+
+#[test]
+fn a_flagged_hit_at_a_construct_site_is_held_in_both_reports() {
+    use og_render::sections::cdna::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD};
+    let d = Sample::new("report-construct-flagged", "S");
+    put_construct(&d);
+    let mut summary = d.collect();
+    let sections = object(object(&mut summary).get_mut("sections").unwrap());
+    let clinvar = object(sections.get_mut("clinvar").unwrap());
+    let data = object(clinvar.get_mut("data").unwrap());
+    let Value::Array(hits) = data.get_mut("hits").unwrap() else {
+        panic!("missing ClinVar hits")
+    };
+    let app = hits
+        .iter_mut()
+        .find(|hit| matches!(hit, Value::Object(fields) if fields["gene"] == Value::Str("APP".into())))
+        .unwrap();
+    let cdna = object(object(app).get_mut("cdna").unwrap());
+    cdna.insert("check".into(), Value::Str("flagged".into()));
+    cdna.insert(
+        "note".into(),
+        Value::Str("possible cDNA/transgene contamination: check the reads".into()),
+    );
+    cdna.insert("alt_clipped".into(), Value::Int(11));
+    render_value(&d, &summary, |txt, html| {
+        has(txt, &[CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD]);
+        has(
+            html,
+            &[
+                &og_render::escape::e(CONSTRUCT_CAVEAT),
+                &og_render::escape::e(CONSTRUCT_FLAGGED_HOLD),
+            ],
+        );
+    });
 }

@@ -902,3 +902,59 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
 }
+
+#[test]
+fn a_genome_hit_mark_carries_the_read_check_and_the_construct_site_notes() {
+    use og_render::sections::cdna::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD};
+    let s = fixture();
+    let plain = chart(&s, "genome");
+    let first = plain
+        .marks
+        .iter()
+        .find(|m| m.kind == Some(MarkKind::Hit))
+        .expect("a drawn ClinVar hit");
+    let i = first.id.strip_prefix("hit-").unwrap().to_owned();
+    let tagged = |check: &str, construct: &str| {
+        let mut v = s.clone();
+        set(
+            &mut v,
+            &["sections", "clinvar", "data", "hits", &i, "cdna"],
+            &format!(
+                r#"{{"check":"{check}","note":"possible cDNA/transgene contamination: check the reads",
+                "alt_reads":12,"alt_clipped":9,"ref_reads":20,"ref_clipped":1,"construct":{construct}}}"#
+            ),
+        );
+        let g = chart(&v, "genome");
+        g.marks.into_iter().find(|m| m.id == first.id).unwrap()
+    };
+    let site = r#""CFTR F508del (pcDNA3-CFTR)""#;
+    // Flagged at a construct site: muted, the reads, the caveat and the hold.
+    let m = tagged("flagged", site);
+    assert_eq!(m.tone, charts::Tone::Muted);
+    assert!(m.detail.contains("9 of 12 alt reads"), "{}", m.detail);
+    let cav = m.caveat.unwrap();
+    assert!(
+        cav.contains(CONSTRUCT_CAVEAT) && cav.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{cav}"
+    );
+    // Clear at the same site: the caveat alone, the tone unchanged.
+    let m = tagged("clear", site);
+    assert_eq!(m.tone, first.tone);
+    let cav = m.caveat.unwrap();
+    assert!(
+        cav.contains(CONSTRUCT_CAVEAT) && !cav.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{cav}"
+    );
+    // Flagged away from any construct site: muted with its reads, no site notes.
+    let m = tagged("flagged", "null");
+    assert_eq!(m.tone, charts::Tone::Muted);
+    assert!(
+        m.detail.contains("cDNA read check: possible cDNA"),
+        "{}",
+        m.detail
+    );
+    assert!(!m.caveat.unwrap().contains(CONSTRUCT_CAVEAT));
+    // No read check: the frequency caveat alone, as before.
+    assert_eq!(first.caveat.as_deref(), notes::text("CLINVAR_FREQ_NOTE"));
+    assert!(!first.detail.contains("cDNA"));
+}

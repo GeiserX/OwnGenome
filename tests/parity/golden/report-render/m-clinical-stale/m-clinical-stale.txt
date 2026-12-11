@@ -58,7 +58,8 @@
                frequency: gnomAD AF unknown
                call: No genotype quality or read depth. Confirm with clinical testing
                reads: not checked: not in the read-check table
-  Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.
+  Lab constructs carry these alleles, and so do real carriers, so a call at such a site can be real. The mark means check the reads.
+  A hit here that the cDNA read check flagged, its alt reads clipped at an exon edge as reads of construct DNA are, is held: it can be real or come from construct DNA, so confirm it with a clinical test on a new sample before acting on it.
   cDNA scan of every exon: 1 loci with reads across two or more exon junctions (2 genes with spliced reads)
     chr1:100-200: 2 junctions, 5 reads
   A locus with reads that jump from one exon to the next is spliced DNA: cDNA or plasmid contamination, or a processed copy of the gene the person carries. Check the reads before trusting a variant call there.

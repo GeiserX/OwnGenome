@@ -243,7 +243,8 @@
     <div class="stat"><span class="label">By stars (4/3/2/1/0)</span><span class="value">0 / 2 / 3 / 0 / 0</span></div>
     <div class="stat"><span class="label">Loci with spliced reads (cDNA scan)</span><span class="value"><span class="badge badge-red">1</span></span></div>
     <div class="stat"><span class="label">Hits at a known lab-construct site (check the reads)</span><span class="value"><span class="badge badge-yellow">1</span></span></div>
-    <p class="note">Lab constructs carry these alleles, but so do real carriers, and in a person&#x27;s own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.</p>
+    <p class="note">Lab constructs carry these alleles, and so do real carriers, so a call at such a site can be real. The mark means check the reads.</p>
+    <p class="note">A hit here that the cDNA read check flagged, its alt reads clipped at an exon edge as reads of construct DNA are, is held: it can be real or come from construct DNA, so confirm it with a clinical test on a new sample before acting on it.</p>
     <div class="stat"><span class="label">Flagged by the cDNA read check</span><span class="value"><span class="badge badge-red">1</span></span></div>
     <div class="stat"><span class="label">ClinVar file date</span><span class="value">unknown</span></div>
     <p class="note">gnomAD AF from vep/S_vep.vcf.gz: 2 hit(s) above 1%</p>

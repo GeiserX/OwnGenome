@@ -11,7 +11,7 @@ use super::{Kind, Mark, MarkKind, NotDrawn, ROH_MIN_MB, Spec, Tone, chrom_len, d
 use crate::model::{Malformed, Summary, get, need, py, py_eq, truthy};
 use crate::notes;
 use crate::sections::clinvar::{D, HITS_ANCHOR, HITS_SHOWN, call_quality_counts};
-use crate::sections::{ancestry_fine, prs};
+use crate::sections::{ancestry_fine, cdna, prs};
 
 /// The specs of the five charts, in report order (ClinVar, genome, mito,
 /// fine-grained ancestry, PRS), for the sections that ran, each drawn.
@@ -545,9 +545,25 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             m.anchor = Some(hit_anchor(i).to_owned());
             m.locus = Some(format!("{chrom}:{}", py(pos)?));
             m.kind = Some(MarkKind::Hit);
-            m.caveat = Some(caveat("CLINVAR_FREQ_NOTE")?.to_owned());
+            // Step 06's read check, as the ClinVar block of both reports
+            // shows it: a flagged hit is drawn muted with its reads, and a
+            // known lab-construct site carries the site caveat (and the hold
+            // when flagged) beside the frequency caveat.
+            let d = D::new(h, hp);
+            let read_check = match d.opt("cdna")? {
+                Some(c) => {
+                    if c.at("check")?.is("flagged") {
+                        m.tone = Tone::Muted;
+                    }
+                    format!("; cDNA read check: {}", cdna::cdna_text(&d)?)
+                }
+                None => String::new(),
+            };
+            let mut notes = vec![caveat("CLINVAR_FREQ_NOTE")?];
+            notes.extend(cdna::construct_notes(std::slice::from_ref(&d))?);
+            m.caveat = Some(notes.join(" "));
             m.detail = format!(
-                "{}, {} star{one}, {}{}",
+                "{}, {} star{one}, {}{}{read_check}",
                 s_truthy(h, "significance", ".", hp)?,
                 py(&stars)?,
                 s_truthy(h, "genotype", ".", hp)?,

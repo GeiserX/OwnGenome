@@ -396,10 +396,19 @@ fn bare(c: &str) -> &str {
 
 type ConstructKey = (String, i64, String, String);
 
-/// Said once under the `KNOWN CONSTRUCT SITE` lines, as both reports say it
-/// (`og-render` sections/cdna.rs): a real carrier of a founder allele such
-/// as LRRK2 G2019S is far more common than a sample with construct DNA in it.
-pub const CONSTRUCT_CAVEAT: &str = "Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.";
+/// Said once under the `KNOWN CONSTRUCT SITE` lines, and beside the
+/// construct mark in both reports, the live page, the genome facts and the
+/// genome chart, which all take it from here (through og-summary). It says
+/// what the site alone tells: these alleles are both lab-construct alleles
+/// and real ones (LRRK2 G2019S is a founder allele), so a call there can be
+/// real. It says nothing of how likely either is: the reads tell that.
+pub const CONSTRUCT_CAVEAT: &str = "Lab constructs carry these alleles, and so do real carriers, so a call at such a site can be real. The mark means check the reads.";
+
+/// Said beside [`CONSTRUCT_CAVEAT`] where a hit at a known construct site
+/// was also flagged by the read check: its alt reads are clipped at an exon
+/// edge as reads of construct DNA are, so the call is held, real carriage
+/// still possible, until another test confirms it.
+pub const CONSTRUCT_FLAGGED_HOLD: &str = "A hit here that the cDNA read check flagged, its alt reads clipped at an exon edge as reads of construct DNA are, is held: it can be real or come from construct DNA, so confirm it with a clinical test on a new sample before acting on it.";
 
 /// The construct catalog: `GENE name` by (contig without chr, pos, REF, ALT).
 pub fn read_construct(path: &str) -> Result<HashMap<ConstructKey, String>, String> {
@@ -697,6 +706,12 @@ pub fn check_cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u
     }
     if any_site {
         said += &format!("  {CONSTRUCT_CAVEAT}\n");
+        if rows
+            .iter()
+            .any(|r| !r.construct.is_empty() && r.check == "flagged")
+        {
+            said += &format!("  {CONSTRUCT_FLAGGED_HOLD}\n");
+        }
     }
     match out.write_all(said.as_bytes()) {
         Ok(()) => 0,

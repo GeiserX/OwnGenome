@@ -676,13 +676,15 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Read<Finding> {
         finding = finding.evidence("CPSR classification conflict", &s(COMPARE_CLASSES));
     }
     // A row the cDNA read check flagged keeps its reads, and at a known
-    // lab-construct site the reason a real carrier stays the likelier cause,
-    // as the CPSR block in both reports says.
+    // lab-construct site the site caveat and the hold until confirmed, as
+    // the CPSR block in both reports says.
     if flagged_reads {
         let d = D::new(row, "sections.cpsr.data.plp[]");
         finding = finding.evidence("cDNA read check", &s(&cdna::cdna_text(&d)?));
         if d.at("cdna")?.flag("construct")? {
-            finding = finding.evidence("Known lab-construct site", &s(cdna::CONSTRUCT_CAVEAT));
+            finding = finding
+                .evidence("Known lab-construct site", &s(cdna::CONSTRUCT_CAVEAT))
+                .evidence("Held for confirmation", &s(cdna::CONSTRUCT_FLAGGED_HOLD));
         }
     }
     finding.close_with_act = true;
@@ -1157,6 +1159,13 @@ mod tests {
             )),
             "{at_site:?}"
         );
+        assert!(
+            at_site.contains(&format!(
+                "Held for confirmation: {}",
+                cdna::CONSTRUCT_FLAGGED_HOLD
+            )),
+            "{at_site:?}"
+        );
         // control: a flagged row at no construct site keeps its reads and no caveat
         let no_site = evidence_of(&found[1]);
         assert!(found[1].level == Level::Review);
@@ -1165,7 +1174,10 @@ mod tests {
             "{no_site:?}"
         );
         assert!(
-            !no_site.iter().any(|l| l.contains(cdna::CONSTRUCT_CAVEAT)),
+            !no_site
+                .iter()
+                .any(|l| l.contains(cdna::CONSTRUCT_CAVEAT)
+                    || l.contains(cdna::CONSTRUCT_FLAGGED_HOLD)),
             "{no_site:?}"
         );
     }

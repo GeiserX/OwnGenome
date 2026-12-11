@@ -1,9 +1,10 @@
 //! The CPSR block lists the P/LP rows its cDNA read check flagged, and marks
 //! a row at a known lab-construct site. With that mark it says what the
-//! ClinVar card and step 06's log say: a real carrier is the likelier cause.
-//! The live CPSR card reads the same lines.
+//! ClinVar card and step 06's log say: the call can be real, check the reads,
+//! and a flagged call there is held until a clinical test confirms it. The
+//! live CPSR card reads the same lines.
 
-use og_render::sections::cdna::CONSTRUCT_CAVEAT;
+use og_render::sections::cdna::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD};
 use og_render::sections::clinvar::D;
 use og_render::sections::cpsr::lines;
 
@@ -20,7 +21,7 @@ fn block(construct: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_flagged_cpsr_row_at_a_construct_site_says_a_real_carrier_is_likelier() {
+fn a_flagged_cpsr_row_at_a_construct_site_is_held_for_confirmation() {
     let out = block(r#""GENEX X1Y""#);
     assert!(
         out.iter()
@@ -31,10 +32,20 @@ fn a_flagged_cpsr_row_at_a_construct_site_says_a_real_carrier_is_likelier() {
         out.iter().any(|l| l.trim() == CONSTRUCT_CAVEAT),
         "the construct mark without the caveat: {out:?}"
     );
+    assert!(
+        out.iter().any(|l| l.trim() == CONSTRUCT_FLAGGED_HOLD),
+        "a flagged row at a construct site without the hold: {out:?}"
+    );
+    // The caveat no longer says which cause is likelier.
+    assert!(!CONSTRUCT_CAVEAT.contains("likel"), "{CONSTRUCT_CAVEAT}");
 }
 
 #[test]
 fn a_flagged_cpsr_row_at_no_construct_site_gets_no_caveat() {
     let out = block("null");
     assert!(!out.iter().any(|l| l.contains(CONSTRUCT_CAVEAT)), "{out:?}");
+    assert!(
+        !out.iter().any(|l| l.contains(CONSTRUCT_FLAGGED_HOLD)),
+        "{out:?}"
+    );
 }
