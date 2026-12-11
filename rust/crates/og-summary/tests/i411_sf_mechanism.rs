@@ -65,6 +65,11 @@ static N: AtomicUsize = AtomicUsize::new(0);
 
 /// The clinical VCF of `records`, read from a file.
 fn clinical(records: &[String]) -> Result<ClinicalVcf, String> {
+    clinical_with(HEADER, records)
+}
+
+/// The clinical VCF of `records` under `header`, read from a file.
+fn clinical_with(header: &str, records: &[String]) -> Result<ClinicalVcf, String> {
     let dir = std::env::temp_dir().join(format!(
         "og-i411-sf-mechanism-{}-{}",
         std::process::id(),
@@ -72,7 +77,7 @@ fn clinical(records: &[String]) -> Result<ClinicalVcf, String> {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join("S_clinical.vcf");
-    std::fs::write(&p, format!("{HEADER}{}", records.concat())).unwrap();
+    std::fs::write(&p, format!("{header}{}", records.concat())).unwrap();
     let c = ClinicalVcf::read(&p.display().to_string());
     std::fs::remove_dir_all(&dir).unwrap();
     c
@@ -475,4 +480,74 @@ fn only_a_gene_rule_eligible_held_call_can_interrupt_recessive_review() {
             assert_eq!(s(apart[1], "reason"), og_summary::collect::phase::UNCLEAR);
         }
     }
+}
+
+#[test]
+fn only_a_truncating_high_impact_call_reads_as_a_predicted_loss_of_function() {
+    for (cons, why) in [
+        ("stop_lost", "lengthens the protein"),
+        ("start_lost", "first codon"),
+        ("transcript_amplification", "extra copy"),
+    ] {
+        let call = record(BRCA2, cons, "HIGH", "BRCA2", "0.0001", OK);
+        let v = tier(Vec::new(), Some(&[call]));
+        assert!(of(&v, "high_impact", "BRCA2").is_empty(), "{cons}: {v:?}");
+        let apart = of(&v, "not_reported", "BRCA2");
+        assert_eq!(apart.len(), 1, "{cons}: {v:?}");
+        let r = s(apart[0], "reason");
+        assert!(
+            r.contains(why) && r.contains("not counted as a predicted loss of function"),
+            "{cons}: {r}"
+        );
+        assert_eq!(int(&v, "high_impact_rare"), Some(0), "{cons}");
+    }
+    // LMNA keeps its case-evidence condition beside the reason.
+    let call = record(LMNA, "start_lost", "HIGH", "LMNA", "0.0001", OK);
+    let v = tier(Vec::new(), Some(&[call]));
+    let apart = of(&v, "not_reported", "LMNA");
+    assert_eq!(apart.len(), 1, "{v:?}");
+    let r = s(apart[0], "reason");
+    assert!(r.contains("first codon") && r.contains("footnote e"), "{r}");
+    // A frameshift is unchanged.
+    let call = record(BRCA2, "frameshift_variant", "HIGH", "BRCA2", "0.0001", OK);
+    let v = tier(Vec::new(), Some(&[call]));
+    assert_eq!(of(&v, "high_impact", "BRCA2").len(), 1, "{v:?}");
+}
+
+#[test]
+fn a_last_exon_truncating_call_is_marked_for_nonsense_mediated_decay() {
+    let header = HEADER.replace("|MAX_AF\">", "|MAX_AF|EXON\">");
+    let at = |n: i128| ("chr13", BRCA2.1 + n);
+    let records: Vec<String> = [
+        (at(0), "stop_gained", "27/27"),
+        (at(1), "frameshift_variant", "27/27"),
+        (at(2), "stop_gained", "11/27"),
+        (at(3), "splice_donor_variant", "27/27"),
+    ]
+    .iter()
+    .map(|(site, cons, exon)| {
+        record(*site, cons, "HIGH", "BRCA2", "0.0001", OK)
+            .replace("\tGT:", &format!("|{exon}\tGT:"))
+    })
+    .collect();
+    let c = clinical_with(&header, &records);
+    let h: Result<HitRecords, String> = Ok((Floor::default(), Vec::new()));
+    let d = DeletionInputs {
+        annotsv: Ok(None),
+        step35: Ok(None),
+    };
+    let v = acmg_sf(&Inputs {
+        assets: ASSETS,
+        hits: Some(&h),
+        clinical: Some(&c),
+        deletions: &d,
+    })
+    .unwrap();
+    let rep = of(&v, "high_impact", "BRCA2");
+    assert_eq!(rep.len(), 4, "{v:?}");
+    let marked: Vec<bool> = rep
+        .iter()
+        .map(|r| r.get("last_exon") == Some(&Value::Bool(true)))
+        .collect();
+    assert_eq!(marked, [true, true, false, false], "{v:?}");
 }
