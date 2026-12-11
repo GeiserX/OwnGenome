@@ -70,6 +70,9 @@ Compare two or more caller VCFs against each other to measure agreement. This te
 | `Jaccard` | `Shared / (Shared + A_Unique + B_Unique)`: agreement on which alleles are present |
 | `GT_Concordant` | shared sites where the two genotypes are also the same |
 | `GT_Concordance` | `GT_Concordant / Shared`; `N/A` when nothing is shared |
+| `Scope` | the part of the genome the pair was compared on: the `--regions` BED or `INTERVALS` given to the script, `whole files`, or `common contigs <list>` |
+
+Both VCFs of a pair must cover the same part of the genome, or every call outside the narrower one counts as a disagreement. A caller run with `INTERVALS=chr22` holds records on chr22 only. Run the script with the same `INTERVALS` (or `--regions`) as the callers. Without either, the script reads the contigs that hold records in each VCF. When two VCFs differ, it prints a warning and compares that pair on the contigs both hold; a pair with no contig in common is not compared (`N/A`). `summary.txt` and the `Scope` column name the scope of every pair.
 
 A site one caller calls 0/1 and the other 1/1 counts in `Shared` and in the Jaccard index, but not in `GT_Concordant`. Genotypes are compared without phase and with their alleles sorted (`1|0` equals `0/1`), and a homozygous call equals its haploid form (`1/1` equals `1`), so a caller that writes male chrX haploid still agrees with one that writes it diploid. A site with no genotype on either side (`./.`, `.`, or a record with no `GT` field) does not count as concordant.
 
