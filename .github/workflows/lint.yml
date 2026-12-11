@@ -63,13 +63,19 @@ jobs:
           # Each *.sh, and each other tracked file whose first line is a sh
           # or bash shebang. .beads/ holds the tracker's own hooks.
           shell_files() {
-            local f first shebang='^#!.*[/ ](ba)?sh( |$)'
+            local f first prefix LC_ALL=C shebang='^#!.*[/ ](ba)?sh( |$)'
             git ls-files -z | while IFS= read -r -d '' f; do
               case "$f" in .beads/*) continue ;; esac
               [ -f "$f" ] || continue
               case "$f" in
                 *.sh) ;;
-                *) first=$(head -n1 -- "$f" | LC_ALL=C tr -d '\0'); [[ $first =~ $shebang ]] || continue ;;
+                *)
+                  # Avoid spawning head and tr for every non-script in both scans.
+                  if IFS= read -r -n 2 prefix < "$f" && [[ $prefix != '#!' ]]; then
+                    continue
+                  fi
+                  first=$(head -n1 -- "$f" | tr -d '\0')
+                  [[ $first =~ $shebang ]] || continue ;;
               esac
               printf '%s\0' "$f"
             done
@@ -281,8 +287,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The changelog check compares the pull request with its base.
-          fetch-depth: 0
+          # Only PR and manual runs compare changelog fragments with a base.
+          fetch-depth: ${{ github.event_name == 'push' && '1' || '0' }}
 
       # A user-facing change brings its changelog entry as a file in
       # changelog.d/, never as an edit to CHANGELOG.md, so open pull requests
@@ -308,14 +314,14 @@ jobs:
           echo "Checking internal markdown links..."
           rm -f /tmp/link_fail
           for md in docs/*.md docs/results/*.md README.md; do
+            dir=$(dirname "$md")
             # Extract markdown links: [text](target)
             grep -oP '\]\([^)]+\)' "$md" 2>/dev/null | \
               grep -oP '\(([^)]+)\)' | tr -d '()' | \
               grep -v '^http' | grep -v '^#' | \
               while read -r link; do
-                file=$(echo "$link" | cut -d'#' -f1)
+                file=${link%%#*}
                 if [ -n "$file" ]; then
-                  dir=$(dirname "$md")
                   target="${dir}/${file}"
                   if [ ! -f "$target" ]; then
                     echo "BROKEN: ${md} -> ${link} (file not found: ${target})"
@@ -334,6 +340,10 @@ jobs:
   # carries the header phrase its row names, and NOTICE names every
   # third-party row (og dev licences check, rust/crates/og-dev/src/licences.rs).
   data-sources:
+    # This one-off licence check needs no debug symbols or incremental state.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
