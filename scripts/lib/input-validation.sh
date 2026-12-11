@@ -146,7 +146,10 @@ normalize_variant() {
 # that stops too. A file with no record has nothing to compare and nothing to
 # misread. The whole file is read, so nothing dies of SIGPIPE. The spot VCF
 # declares the reference's contigs, which bcftools norm needs to write a
-# record. validate-setup.sh runs this same check.
+# record. A primary chromosome alias (1, X, MT) the reference lacks is read
+# as its reference name (chr1, chrX, chrM), as normalize maps it, so a file
+# not yet normalized (validate-setup.sh runs this same check on the user's
+# VCF) is decided as the run decides it.
 ref_check() {
   local input=$1 fasta=$2 fai=$3 label=${4:-$1} n_all n_contigs n_spot n_kept n_diff pct n_bad bad
   bcftools view -h "$input" |
@@ -155,9 +158,10 @@ ref_check() {
       /^#CHROM/ { while ((getline line < fai) > 0) { split(line, f, "\t"); printf "##contig=<ID=%s,length=%s>\n", f[1], f[2] } }
       { print }' > "$work/spot.vcf"
   bcftools view -H "$input" |
-    awk -F '\t' -v counts="$work/spot-counts" '
+    awk -F '\t' -v OFS='\t' -v counts="$work/spot-counts" "$canonical_contig_awk"'
       NR == FNR { ref[$1] = 1; next }
       { all++ }
+      !($1 in ref) && (canonical($1) in ref) { $1 = canonical($1) }
       ($1 in ref) && n[$1] < 100 { if (!n[$1]) contigs++; n[$1]++; print }
       END { print all + 0, contigs + 0 > counts }' "$fai" - > "$work/spot-records"
   read -r n_all n_contigs < "$work/spot-counts"

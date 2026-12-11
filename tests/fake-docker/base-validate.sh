@@ -121,8 +121,8 @@ spot_records() {
     for (i = 1; i <= b; i++) print "chr2", 1000 + i, ".", "A", "G", 50, "PASS", ".", "GT", "0/1" }' > "${CASE_WORK}/spot-records.txt"
 }
 spot_wrong() { printf '%s\n' "$@" > "${CASE_WORK}/spot-wrong.txt"; }
-# The reference has chr2 as well.
-printf 'chr2\t242193529\t253105752\t60\t61\n' >> "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+# The reference has chr2 and chrM as well.
+printf 'chr2\t242193529\t253105752\t60\t61\nchrM\t16569\t499291315\t60\t61\n' >> "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
 
 # GRCh38 chr1 length: OK by the header, and the REF check runs anyway, on
 # up to 100 records of each contig.
@@ -170,11 +170,22 @@ run_expect 1 build-37 "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-37 '\[FAIL\].*VCF genome build: GRCh37/hg19'
 
 # A supported Ensembl alias warns on GRCh38. The same name on GRCh37 still fails.
-vcf_header '##contig=<ID=1,length=248956422>'
+# The REF check reads the records on 1 and MT as chr1 and chrM, as the run's
+# intake does once it has normalized the names: OK when their bases match,
+# FAIL naming the contig when they differ.
+vcf_header '##contig=<ID=1,length=248956422>' '##contig=<ID=MT,length=16569>'
+awk 'BEGIN { OFS = "\t"
+  for (i = 1; i <= 1000; i++) print "1", 1000 + i, ".", "A", "G", 50, "PASS", ".", "GT", "0/1"
+  for (i = 1; i <= 5; i++) print "MT", 100 + i, ".", "A", "G", 50, "PASS", ".", "GT", "1/1" }' > "${CASE_WORK}/spot-records.txt"
 run_expect 0 build-ensembl-38 "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-ensembl-38 '\[WARN\].*VCF uses chromosome aliases .*pipeline normalizes supported aliases and rejects collisions'
 output_has build-ensembl-38 '\[OK\].*VCF genome build: GRCh38'
+output_has build-ensembl-38 '\[OK\].*VCF REF bases match the reference: they differ in 0 of 105 records sampled across 2 contig\(s\) \(0\.0%\)'
 output_lacks build-ensembl-38 'likely GRCh37'
+spot_wrong chr1
+run_expect 1 build-ensembl-38-wrong "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-ensembl-38-wrong '1 of 2 contig\(s\): chr1 \(100 of 100\)\.'
+spot_records 1000; spot_wrong ''
 vcf_header '##contig=<ID=1,length=249250621>'
 run_expect 1 build-ensembl-37 "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-ensembl-37 '\[FAIL\].*VCF genome build: GRCh37/hg19'
