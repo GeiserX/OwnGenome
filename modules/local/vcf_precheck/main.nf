@@ -86,15 +86,19 @@ process VCF_PRECHECK {
     def allow_unfiltered = params.allow_unfiltered?.toString() == 'true' ? 'true' : 'false'
     def index_type = vcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
     """
-    mkdir checked
-    bash "${validator}" normalize "${vcf}" "${reference_fai}" VCF "checked/${vcf.name}" ${index_type}
-    if [ ! -e "checked/${vcf.name}" ]; then
-        # The user's index is never read: a stale one, or one made for another
-        # file, hides a contig from every reader (bcftools index -s reads the
-        # contigs from the index). The index is built here from the data, once,
-        # since Nextflow caches the task (docs/design/cache-keys.md).
-        ln -s "\$PWD/${vcf}" "checked/${vcf.name}"
-        if [ "${index_type}" = csi ]; then bcftools index -c "checked/${vcf.name}"; else bcftools index -t "checked/${vcf.name}"; fi
+    # The user's index is never read: a stale one, or one made for another
+    # file, hides a contig from every reader (bcftools index -s reads the
+    # contigs from the index), the alias check of normalize first. The index
+    # is built here from the data before anything reads the file, once, since
+    # Nextflow caches the task (docs/design/cache-keys.md).
+    mkdir checked norm
+    ln -s "\$PWD/${vcf}" "checked/${vcf.name}"
+    if [ "${index_type}" = csi ]; then bcftools index -c "checked/${vcf.name}"; else bcftools index -t "checked/${vcf.name}"; fi
+    # Chromosome aliases (1, MT) renamed: normalize writes a copy only then.
+    bash "${validator}" normalize "checked/${vcf.name}" "${reference_fai}" VCF "norm/${vcf.name}" ${index_type}
+    if [ -e "norm/${vcf.name}" ]; then
+        mv -f "norm/${vcf.name}" "checked/${vcf.name}"
+        mv -f "norm/${vcf.name}.${index_type}" "checked/${vcf.name}.${index_type}"
     fi
 
     # gVCF: by name (PharmCAT's own rule), by header, or by reference blocks
