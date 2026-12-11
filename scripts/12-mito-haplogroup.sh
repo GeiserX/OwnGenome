@@ -115,6 +115,6 @@ if [ -s "$CHECK" ]; then
 else
   echo "Contamination (haplocheck): not checked (needs step 20's Mutect2 calls)"
 fi
-[ -s "$FASTA" ] && echo "mtDNA sequence for YFull or FamilyTreeDNA Discover: ${FASTA} (nothing is uploaded; docs/12-mito-haplogroup.md lists the routes)"
+[ -s "$FASTA" ] && echo "mtDNA sequence for YFull's mtDNA analysis: ${FASTA} (nothing is uploaded; docs/12-mito-haplogroup.md lists the routes)"
 echo ""
 echo "Quality > 0.9 = high confidence. Common European: H, U, J, T, K, V, W, X"
