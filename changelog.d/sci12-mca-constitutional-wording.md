@@ -1,0 +1,1 @@
+- The MoChA note, the live mosaic finding and the step 51 docs now say a reported mosaic event can also be constitutional, present since early development (a mosaic uniparental disomy or a mosaic trisomy), and that one blood sample cannot tell when it arose or which tissues carry it.
