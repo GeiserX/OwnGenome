@@ -114,15 +114,59 @@ callability_pass() {
   rm -rf "$work"
 }
 
-# Skip if output already exists. mosdepth writes the summary last, so a
-# non-empty summary means the run finished. The gene pass runs on its own
-# when only its tables are missing (a folder from before one existed): the
-# gene table, or the exon table when the exon table names a gene of it.
-if have_output "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"; then
+# Each pass is reused only while it was made from these inputs, by content
+# (scripts/lib/cache.sh): the coverage summary from this BAM, image and
+# CAPTURE_BED, the callability tables from this BAM, image and gene and exon
+# tables. A realigned or replaced BAM, even under the same name, size and
+# time, is read again. The gene pass runs on its own when only its tables are
+# out of date.
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+mosdepth_run() {
+  cache_step 16b
+  cache_image "$MOSDEPTH_IMAGE"
+  cache_in alignment "$BAM"
+  cache_in_opt capture_bed "${CAPTURE_BED:-}"
+  cache_out summary "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
+  cache_out distribution "${OUTPUT_DIR}/${SAMPLE}.mosdepth.global.dist.txt"
+  cache_out regions "${OUTPUT_DIR}/${SAMPLE}.regions.bed.gz"
+  cache_out thresholds "${OUTPUT_DIR}/${SAMPLE}.thresholds.bed.gz"
+}
+callability_run() {
+  cache_step 16b
+  cache_image "$MOSDEPTH_IMAGE"
+  cache_in alignment "$BAM"
+  cache_res genes "$CALLABILITY_GENES"
+  cache_res_opt exons "$([ ! -s "$CALLABILITY_EXONS" ] || echo "$CALLABILITY_EXONS")"
+  cache_out genes "$CALLABLE"
+  # No exon of these genes in the exon table: the pass writes no exon table.
+  [ -z "$(exon_bed | head -1)" ] || cache_out exons "$CALLABLE_EXONS"
+}
+# The checks from before receipts, which adopt what they would have skipped
+# once (docs/design/cache-keys.md). mosdepth writes the summary last, so a
+# non-empty summary means the run finished.
+old_mosdepth_done() {
+  have_output "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" &&
+    [ -f "${OUTPUT_DIR}/${SAMPLE}.mosdepth.global.dist.txt" ] &&
+    [ -f "${OUTPUT_DIR}/${SAMPLE}.regions.bed.gz" ] && [ -f "${OUTPUT_DIR}/${SAMPLE}.thresholds.bed.gz" ]
+}
+old_callability_done() {
+  have_output "$CALLABLE" && { have_output "$CALLABLE_EXONS" || [ -z "$(exon_bed | head -1)" ]; }
+}
+# callability: the gene pass, unless its tables are current.
+callability() {
+  callability_run
+  cache_current old_callability_done && return 0
+  callability_pass
+  # No gene table (mosdepth wrote none): nothing to keep, the next run tries again.
+  [ -f "$CALLABLE" ] || return 0
+  callability_run
+  cache_seal
+}
+mosdepth_run
+if cache_current old_mosdepth_done; then
   echo "mosdepth output already exists in ${OUTPUT_DIR}/, skipping."
-  if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; }; then
-    callability_pass
-  fi
+  callability
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
 fi
@@ -162,8 +206,11 @@ run_in --cpus "${THREADS}" --memory 4g \
     "/genome/${SAMPLE}/mosdepth/${SAMPLE}" \
     "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 
+mosdepth_run
+cache_seal
+
 rm -f "$CALLABLE" "$CALLABLE_EXONS"
-callability_pass
+callability
 
 echo "=== mosdepth complete ==="
 echo "Summary:        ${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"

@@ -88,9 +88,27 @@ if [ -n "$BWA_MISSING" ]; then
   exit 1
 fi
 
-# Skip only a finished VCF (complete BGZF file with a VCF header); a file cut
-# short by a killed run is called again.
-if have_output "$RAW"; then
+# Skip only a finished VCF that was called from this BAM, reference, image
+# and blacklist, by content (scripts/lib/cache.sh). A file cut short by a
+# killed run, and one called from a replaced BAM, even under the same name,
+# size and time, are called again.
+BLACKLIST="${GENOME_DIR}/reference/ENCFF356LFX.bed"
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+# gridss_run BLACKLIST_OR_EMPTY: declare this run, with the blacklist it uses.
+gridss_run() {
+  cache_step 04b
+  cache_image "$GRIDSS_IMAGE"
+  cache_in alignment "$BAM"
+  cache_res reference "$REF_FASTA"
+  cache_res_opt blacklist "$1"
+  cache_out vcf "$RAW"
+}
+# old_gridss_done: the check from before receipts, which adopts a finished VCF
+# once (docs/design/cache-keys.md).
+old_gridss_done() { have_output "$RAW"; }
+gridss_run "$([ ! -s "$BLACKLIST" ] || echo "$BLACKLIST")"
+if cache_current old_gridss_done; then
   echo "GRIDSS output already exists, skipping GRIDSS."
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   write_high
@@ -118,7 +136,6 @@ mkdir -p "$OUTPUT_DIR"
 # Download the ENCODE blacklist for hg38 if not present, from the commit of
 # the GRIDSS repository pinned in versions.env. An empty file left by an
 # earlier version of this script is fetched again.
-BLACKLIST="${GENOME_DIR}/reference/ENCFF356LFX.bed"
 if [ ! -s "$BLACKLIST" ]; then
   echo "Downloading ENCODE blacklist for GRCh38..."
   rm -f "$BLACKLIST"  # not kept: an empty file an earlier version left, never the download
@@ -166,6 +183,8 @@ if ! wrote_vcf "$RAW"; then
   exit 1
 fi
 rm -rf "${OUTPUT_DIR}/work"
+gridss_run "$([ -z "$BLACKLIST" ] || [ ! -f "$BLACKLIST" ] || echo "$BLACKLIST")"
+cache_seal
 write_high
 
 echo "=== GRIDSS complete ==="

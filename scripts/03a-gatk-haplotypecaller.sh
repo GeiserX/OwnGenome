@@ -65,28 +65,44 @@ done
 mkdir -p "$OUTPUT_DIR"
 
 # A finished VCF is reused only when it was called the way this run would
-# call it: RUN_FILE, written last, holds INTERVALS, SCATTER, sex=male for a
-# male sample, the BAM's path, the reference and the image on its first line, then the BAM's input_stamp
-# (size, modification time and the sha256 of its first and last MiB), so a
-# realigned or replaced BAM is called again even under the same name, size
-# and time. A subset VCF never stands in for a whole-genome request, and
-# SCATTER=false after a scattered run calls again in one process. A female
-# sample and one of no sex are called the same way, so they share a record.
+# call it, by content (scripts/lib/cache.sh): the same BAM, reference and
+# images, INTERVALS and SCATTER, and for a male sample the PAR cut. A subset
+# VCF never stands in for a whole-genome request, SCATTER=false after a
+# scattered run calls again in one process, and a realigned or replaced BAM
+# is called again even under the same name, size and time. A female sample
+# and one of no sex are called the same way, so they share a result.
 OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}"
-BAM_STAMP=$(input_stamp "$BAM")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}"
-if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Output already exists: ${OUT} (${RUN_DESC}, the same BAM)"
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+cache_step 03a
+cache_image "$GATK_IMAGE"
+cache_image "$BCFTOOLS_IMAGE"
+cache_param intervals "$INTERVALS"
+cache_param scatter "${SCATTER:-true}"
+cache_in alignment "$BAM"
+cache_res reference "$REF_FASTA"
+if [ "$SEX" = male ]; then cache_param ploidy male; cache_res par "$PAR_BED"; fi
+cache_out vcf "$OUT"
+cache_out vcf_index "${OUT}.tbi"
+# old_run_matches: the check from before receipts, which adopts a VCF it
+# would have skipped once (docs/design/cache-keys.md). RUN_FILE held INTERVALS,
+# SCATTER, sex=male for a male sample, the BAM's path, the reference and the
+# image, then the BAM's input_stamp.
+old_run_matches() {
+  local run_file="${OUTPUT_DIR}/${SAMPLE}.run"
+  have_output "$OUT" "${OUT}.tbi" && [ -f "$run_file" ] || return 1
+  [ "$(cat "$run_file")" = "INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}
+$(input_stamp "$BAM")" ]
+}
+if cache_current old_run_matches; then
+  echo "Output already exists: ${OUT} (called from this BAM with these settings)"
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi
 if [ -e "$OUT" ]; then
-  echo "Calling again: ${OUT} is unfinished or was not called with ${RUN_DESC} on this BAM."
+  echo "Calling again: ${OUT} is unfinished or was not called from this BAM with these settings."
 fi
-rm -f "$RUN_FILE"
+rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
 
 UNITS_DIR="${OUTPUT_DIR}/scatter"
 mapfile -t UNITS < <(scatter_beds "$UNITS_DIR" "$INTERVALS")
@@ -147,7 +163,7 @@ echo "=== [2/3] Indexing VCF with bcftools ==="
 run_in --cpus 2 --memory 2g \
   "$BCFTOOLS_IMAGE" \
   bcftools index -ft "/genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz"
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+cache_seal
 
 echo "=== [3/3] Variant statistics ==="
 echo "VCF: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"

@@ -151,9 +151,11 @@ H="${GENOME_DIR}/sample1/sv_gridss/sample1_gridss"
 output_has gridss 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
 # A second run finds the raw VCF: it skips GRIDSS and writes the high-confidence
 # file again from that VCF. The raw VCF is a finished one, ending with the BGZF
-# end-of-file block as htslib writes it, so the step takes it as done.
+# end-of-file block as htslib writes it, with no receipt (a VCF from before
+# receipts), so the step adopts it as done and writes its receipt.
 { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
   printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
+rm -f "${H}.vcf.gz.ogkey"
 : > "$FAKE_DOCKER_LOG"
 rm -f "${H}.high.vcf.gz" "${H}.high.vcf.gz.tbi"
 GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-skip "${SCRIPTS}/04b-gridss.sh" sample1
@@ -164,6 +166,18 @@ fi
 [ -f "${H}.high.vcf.gz" ] && [ -f "${H}.high.vcf.gz.tbi" ] \
   || fail "step 04b did not write the high-confidence VCF and its index from the existing raw VCF"
 output_has gridss-skip 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
+[ -s "${H}.vcf.gz.ogkey" ] || fail "step 04b did not adopt the VCF from before receipts"
+# A replaced BAM, with the same name, size and time, is called again.
+BAM1="${GENOME_DIR}/sample1/aligned/sample1_sorted.bam"
+cp -p "$BAM1" "${CASE_WORK}/bam.orig"
+LC_ALL=C tr 'A-Za-z' 'N-ZA-Mn-za-m' < "${CASE_WORK}/bam.orig" > "$BAM1"
+touch -r "${CASE_WORK}/bam.orig" "$BAM1"
+cmp -s "$BAM1" "${CASE_WORK}/bam.orig" && fail "the test did not change the BAM's bytes"
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-new-bam "${SCRIPTS}/04b-gridss.sh" sample1
+output_lacks gridss-new-bam 'skipping GRIDSS'
+docker_log_has '^run image=[^ ]*gridss' "step 04b kept the VCF of the replaced BAM"
+cp -p "${CASE_WORK}/bam.orig" "$BAM1"
 
 # --- Delly ----------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"

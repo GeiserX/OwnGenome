@@ -47,27 +47,54 @@ for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" ${MANTA_CALL_REGIONS:+"$MANTA_C
   fi
 done
 
-# A finished run is not repeated: configManta.py refuses a runDir that
-# already holds a workflow, which made every second run-all report Manta
-# as failed.
-if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; then
-  echo "Manta already done for ${SAMPLE}: ${DIPLOID}"
-  echo "To run it again, delete ${MANTA_DIR}/ first."
-  exit 0
-fi
+# A finished run is not repeated, by content (scripts/lib/cache.sh): Manta's
+# calls (diploidSV.raw.vcf.gz) are reused while they were made from this BAM,
+# reference, image and call regions, and the converted file while it was made
+# from those calls by this og. A replaced BAM, even under the same name, size
+# and time, is called again. configManta.py refuses a runDir that already
+# holds a workflow, which made every second run-all report Manta as failed:
+# the configured workflow carries a receipt too, so an interrupted run of
+# this BAM is resumed and any other is removed first.
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+manta_call() {
+  cache_step 04
+  cache_image "$MANTA_IMAGE"
+  cache_in alignment "$BAM"
+  cache_res reference "$REF_FASTA"
+  cache_res_opt call_regions "${MANTA_CALL_REGIONS:-}"
+}
+manta_inversions() {
+  cache_step 04
+  cache_image "$MANTA_IMAGE"
+  cache_og
+  cache_in raw "$RAW"
+  cache_res reference "$REF_FASTA"
+  cache_out diploid "$DIPLOID"
+  cache_out diploid_index "${DIPLOID}.tbi"
+}
+# The checks from before receipts, which adopt what they would have reused
+# once (docs/design/cache-keys.md): Manta's calls, a configured workflow
+# without them, and the converted file.
+old_manta_called() { [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; }
+old_manta_configured() { [ -f "${MANTA_DIR}/runWorkflow.py" ] && [ ! -f "$RAW" ]; }
+old_manta_done() { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && old_manta_called; }
 
-if [ -f "$RAW" ] || { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; }; then
-  # Manta finished earlier (a run from before the inversion conversion, or one
-  # stopped during it): only the conversion below is left.
-  echo "Manta results found in ${VARIANTS}/; converting the inversions only."
+manta_call
+cache_out raw "$RAW"
+cache_out raw_index "${RAW}.tbi"
+if cache_current old_manta_called; then
+  echo "Manta calls found in ${VARIANTS}/, made from this BAM."
 else
-  # Step 1: Configure Manta (skipped when an interrupted run can be resumed)
-  if [ -f "${MANTA_DIR}/runWorkflow.py" ]; then
-    echo "Found an unfinished Manta run in ${MANTA_DIR}/; resuming it."
+  # Step 1: Configure Manta (skipped when an interrupted run of this BAM can be resumed)
+  manta_call
+  cache_out workflow "${MANTA_DIR}/runWorkflow.py"
+  if cache_current old_manta_configured; then
+    echo "Found an unfinished Manta run of this BAM in ${MANTA_DIR}/; resuming it."
   else
     if [ -d "$MANTA_DIR" ]; then
       # Files written by the container belong to root, so remove them from a container
-      echo "Removing leftover ${MANTA_DIR}/ (no workflow and no results)..."
+      echo "Removing ${MANTA_DIR}/: it holds no run configured on this BAM with these settings..."
       # --root: a directory left by an earlier version of this script belongs to root.
       run_in --root \
         "${MANTA_IMAGE}" \
@@ -82,6 +109,7 @@ else
         --referenceFasta "${REF_FASTA_C}" \
         ${REGION_ARGS[@]+"${REGION_ARGS[@]}"} \
         --runDir "/genome/${SAMPLE}/manta"
+    cache_seal
   fi
 
   # Step 2: Run Manta workflow
@@ -96,7 +124,23 @@ else
     echo "  Delete ${MANTA_DIR}/ and run this step again." >&2
     exit 1
   fi
+  # Manta's own file keeps its own name; the converted file takes the one the
+  # later steps read (step 3).
+  mv -f "$DIPLOID" "$RAW"
+  mv -f "${DIPLOID}.tbi" "${RAW}.tbi"
+  manta_call
+  cache_out raw "$RAW"
+  cache_out raw_index "${RAW}.tbi"
+  cache_seal
 fi
+
+manta_inversions
+if cache_current old_manta_done; then
+  echo "Manta already done for ${SAMPLE}: ${DIPLOID}"
+  echo "To run it again, delete ${MANTA_DIR}/ first."
+  exit 0
+fi
+echo "Converting the inversions of Manta's calls."
 
 # Step 3: Inversions. Manta writes each inversion junction as two breakend
 # (BND) records, flagged INV3 or INV5; a balanced inversion has one junction
@@ -111,19 +155,6 @@ fi
 # one under 1 kb INVDUP_CANDIDATE (more likely an inverted insertion or
 # duplication). Manta's own file stays as diploidSV.raw.vcf.gz, and the
 # converted file takes the name the later steps read.
-# Each file moves on its own, so a run stopped between the two moves finishes
-# them on the next run.
-if [ ! -f "$RAW" ]; then
-  mv -f "$DIPLOID" "$RAW"
-fi
-if [ ! -f "${RAW}.tbi" ] && [ ! -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; then
-  mv -f "${DIPLOID}.tbi" "${RAW}.tbi"
-fi
-if [ ! -f "${RAW}.tbi" ]; then
-  echo "ERROR: ${RAW} has no .tbi beside it." >&2
-  echo "  Delete ${MANTA_DIR}/ and run this step again." >&2
-  exit 1
-fi
 # The breakends convertInversion.py converts: ALT [p[t or t]p] with the mate
 # on the same chromosome, two records per inversion.
 N_BND=$(gzip -cd "$RAW" | awk -F'\t' '!/^#/ && ($5 ~ /^\[/ || $5 ~ /\]$/) {
@@ -155,6 +186,7 @@ else
   N_INV=$(gzip -cd "$DIPLOID" | awk -F'\t' '!/^#/ && $8 ~ /(^|;)SVTYPE=INV(;|$)/ { n++ } END { print n + 0 }')
   echo "Inversion conversion: ${N_BND} inversion breakend records in, ${N_INV} SVTYPE=INV records out"
 fi
+cache_seal
 
 echo "=== Manta complete ==="
 echo "Diploid SVs: ${DIPLOID} (Manta's own file: ${RAW})"

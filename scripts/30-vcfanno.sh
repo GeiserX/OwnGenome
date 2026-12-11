@@ -43,14 +43,64 @@ else
   exit 1
 fi
 
-# Skip only if a previous run left a complete output that is newer than its
-# input: non-empty, indexed, with a header bcftools can read. Anything else
-# (an older output after step 13 ran again included) is rebuilt.
-if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
-   run_in \
-     "${BCFTOOLS_IMAGE}" \
-     bcftools view -h "/genome/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz" > /dev/null 2>&1; then
-  echo "Output already exists and is newer than ${VEP_SRC}: ${OUTPUT_FILE}"
+# --- Discover available annotation tracks ---
+# CADD (no chr prefix)
+CADD_SNV="${ANNOT_DIR}/whole_genome_SNVs.tsv.gz"
+CADD_INDEL="${ANNOT_DIR}/gnomad.genomes.r4.0.indel.tsv.gz"
+# SpliceAI (chr prefix). Illumina publishes raw and masked score files; either
+# set works. Raw is used when present and indexed, masked otherwise.
+_spliceai_file() {
+  local kind="$1" set
+  for set in raw masked; do
+    if [ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz" ] && \
+       [ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
+      echo "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz"
+      return
+    fi
+  done
+  echo "${ANNOT_DIR}/spliceai_scores.raw.${kind}.hg38.vcf.gz"
+}
+SPLICEAI_SNV=$(_spliceai_file snv)
+SPLICEAI_INDEL=$(_spliceai_file indel)
+# REVEL (chr prefix)
+REVEL="${ANNOT_DIR}/revel_grch38.tsv.gz"
+# AlphaMissense (chr prefix)
+ALPHAMISSENSE="${ANNOT_DIR}/AlphaMissense_hg38.tsv.gz"
+
+# Skip only if a previous run left a complete output made from this VEP output
+# with these images and these annotation tracks, by content
+# (scripts/lib/cache.sh): a re-run of step 13, a track added, removed or
+# replaced (even under the same name, size and time) rebuilds it.
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+# The tracks used below, ROLE=FILE: each one whose file and index are there
+# (the test each track passes below), ROLE= for one that is not.
+TRACKS=()
+for track in "cadd_snv=${CADD_SNV}" "cadd_indel=${CADD_INDEL}" "spliceai_snv=${SPLICEAI_SNV}" \
+  "spliceai_indel=${SPLICEAI_INDEL}" "revel=${REVEL}" "alphamissense=${ALPHAMISSENSE}"; do
+  if [ -f "${track#*=}" ] && [ -f "${track#*=}.tbi" ]; then TRACKS+=("$track"); else TRACKS+=("${track%%=*}="); fi
+done
+# vcfanno_run VEP_VCF: declare this run, from that VEP output.
+vcfanno_run() {
+  cache_step 30
+  cache_image "$VCFANNO_IMAGE"
+  cache_image "$BCFTOOLS_IMAGE"
+  cache_in vep "$1"
+  local track
+  for track in "${TRACKS[@]}"; do cache_res_opt "${track%%=*}" "${track#*=}"; done
+  cache_out vcf "$OUTPUT_FILE"
+  cache_out vcf_index "${OUTPUT_FILE}.tbi"
+}
+# old_vcfanno_done: the check from before receipts, which adopts an output it
+# would have skipped once (docs/design/cache-keys.md): complete, indexed,
+# newer than its input and readable by bcftools.
+old_vcfanno_done() {
+  [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] &&
+    run_in "${BCFTOOLS_IMAGE}" bcftools view -h "/genome/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz" > /dev/null 2>&1
+}
+vcfanno_run "$VEP_SRC"
+if cache_current old_vcfanno_done; then
+  echo "Output already exists, made from ${VEP_SRC} with these tracks: ${OUTPUT_FILE}"
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi
@@ -80,29 +130,6 @@ fi
 
 echo "Input VCF (indexed): ${VEP_VCF}"
 
-# --- Discover available annotation tracks ---
-# CADD (no chr prefix)
-CADD_SNV="${ANNOT_DIR}/whole_genome_SNVs.tsv.gz"
-CADD_INDEL="${ANNOT_DIR}/gnomad.genomes.r4.0.indel.tsv.gz"
-# SpliceAI (chr prefix). Illumina publishes raw and masked score files; either
-# set works. Raw is used when present and indexed, masked otherwise.
-_spliceai_file() {
-  local kind="$1" set
-  for set in raw masked; do
-    if [ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz" ] && \
-       [ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
-      echo "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz"
-      return
-    fi
-  done
-  echo "${ANNOT_DIR}/spliceai_scores.raw.${kind}.hg38.vcf.gz"
-}
-SPLICEAI_SNV=$(_spliceai_file snv)
-SPLICEAI_INDEL=$(_spliceai_file indel)
-# REVEL (chr prefix)
-REVEL="${ANNOT_DIR}/revel_grch38.tsv.gz"
-# AlphaMissense (chr prefix)
-ALPHAMISSENSE="${ANNOT_DIR}/AlphaMissense_hg38.tsv.gz"
 
 NOCHR_TRACKS=()   # Tracks that use bare chromosome names (1, 2, 3)
 CHR_TRACKS=()     # Tracks that use chr-prefixed names (chr1, chr2, chr3)
@@ -173,6 +200,8 @@ if [ ${#NOCHR_TRACKS[@]} -eq 0 ] && [ ${#CHR_TRACKS[@]} -eq 0 ]; then
   cp "${VEP_VCF}.tbi" "${OUTPUT_FILE}.tbi.tmp"
   mv "${OUTPUT_FILE}.tmp" "${OUTPUT_FILE}"
   mv "${OUTPUT_FILE}.tbi.tmp" "${OUTPUT_FILE}.tbi"
+  vcfanno_run "$VEP_VCF"
+  cache_seal
   exit 0
 fi
 
@@ -395,6 +424,8 @@ fi
 mv "${WORK_DIR}/final.vcf.gz.tbi" "${OUTPUT_FILE}.tbi.tmp"
 mv "${WORK_DIR}/final.vcf.gz" "${OUTPUT_FILE}"
 mv "${OUTPUT_FILE}.tbi.tmp" "${OUTPUT_FILE}.tbi"
+vcfanno_run "$VEP_VCF"
+cache_seal
 
 # --- Summary ---
 echo ""

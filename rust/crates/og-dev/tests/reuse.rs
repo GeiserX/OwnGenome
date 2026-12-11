@@ -15,6 +15,9 @@
 //! 5. A time anywhere in a `stat` format and a negated skip
 //!    (`[ ! -s "$OUT" ] || exit 0`) are sites, and a `cache_require`
 //!    covers the read of its own path, not another path in its function.
+//! 6. `assets/cache_recipes.tsv` follows the step scripts: a step raised
+//!    above 1 must be listed at its number, `--write-baseline` writes it,
+//!    and a row left behind when the step goes back to 1 fails.
 
 use og_dev::reuse;
 use std::fs;
@@ -379,5 +382,36 @@ fn a_cache_require_covers_its_own_path_only() {
         got,
         vec![("main_like".to_owned(), "contract-read:06".to_owned(), 1)],
         "the outside calls are required, step 06's hits in the same function are not"
+    );
+}
+
+#[test]
+fn the_recipe_table_follows_the_scripts() {
+    let g = Git::new("recipes");
+    g.write("scripts/x.sh", "if [ a -nt b ]; then :; fi\n");
+    let root = g.0.to_str().unwrap();
+    // Every step at 1: no table needed.
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 0, "{out}");
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=1", "CACHE_RECIPE=2");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("step 29 is at 2 in its script but absent in the table"),
+        "{out}"
+    );
+    let (rc, out) = check(&["check", "--root", root, "--write-baseline"]);
+    assert_eq!(rc, 0, "{out}");
+    let table = fs::read_to_string(g.0.join("assets/cache_recipes.tsv")).unwrap();
+    assert!(table.ends_with("step\tcache_recipe\n29\t2\n"), "{table}");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 0, "{out}");
+    // Back to 1 with the row left: the table no longer says what the step is.
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=2", "CACHE_RECIPE=1");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("step 29 is at 1 (no CACHE_RECIPE above 1) in its script but 2 in the table"),
+        "{out}"
     );
 }

@@ -1,0 +1,12 @@
+# assets/cache_recipes.tsv: the CACHE_RECIPE of each step whose number is above 1
+# (docs/design/cache-keys.md). A step not listed is at 1, as a file without a receipt
+# counts. og dev reuse check derives it from the step scripts and fails when it
+# differs; rewrite it with og dev reuse check --write-baseline.
+step	cache_recipe
+07	2
+09b	2
+25	2
+27	2
+35	2
+37	2
+41	2

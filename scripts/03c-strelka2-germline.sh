@@ -55,38 +55,63 @@ for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED"; do
 done
 
 
-# A run is reused only when it was configured on this BAM: RUN_FILE, written
-# right after the configure script, holds sex=male for a male sample, the
-# BAM's path, the reference and the image on its first line, then the BAM's
-# input_stamp (size, modification time and the sha256 of its first and last
-# MiB). With it a finished run is not repeated (the configure script refuses
-# a runDir that already holds a workflow, so a second run used to fail) and
-# an interrupted one is resumed.
-# Without it, or with another BAM (realigned or replaced, even under the same
-# name), the old run is removed and the BAM is called again; so is a run of
-# the other ploidy. A female sample and one of no sex are called the same
-# way, so they share a record.
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-RUN_DESC="$([ "$SEX" != male ] || echo 'sex=male ')bam=${BAM} reference=${REF_FASTA} image=${STRELKA_IMAGE}"
-BAM_STAMP=$(input_stamp "$BAM")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}"
-SAME_RUN=false
-if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
-  echo "Strelka2 already done for ${SAMPLE}: ${OUTPUT_DIR}/results/variants/variants.vcf.gz"
+# A run is reused only when it was configured on this BAM, by content
+# (scripts/lib/cache.sh): the same BAM, reference and images, and for a male
+# sample the PAR cut. The configure script's runWorkflow.py and the final VCF
+# each carry a receipt. With them a finished run is not repeated (the
+# configure script refuses a runDir that already holds a workflow, so a second
+# run used to fail) and an interrupted one is resumed. With another BAM
+# (realigned or replaced, even under the same name, size and time), the old
+# run is removed and the BAM is called again; so is a run of the other
+# ploidy. A female sample and one of no sex are called the same way, so they
+# share a result.
+VARIANTS="${OUTPUT_DIR}/results/variants/variants.vcf.gz"
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+# strelka_run: declare this run; the caller adds the outputs.
+strelka_run() {
+  cache_step 03c
+  cache_image "$STRELKA_IMAGE"
+  cache_image "$BCFTOOLS_IMAGE"
+  cache_in alignment "$BAM"
+  cache_res reference "$REF_FASTA"
+  if [ "$SEX" = male ]; then
+    cache_image "$SAMTOOLS_IMAGE"
+    cache_param ploidy male
+    cache_res par "$PAR_BED"
+  fi
+}
+# old_run_matches: the check from before receipts, which adopts a finished or
+# configured run it would have reused once (docs/design/cache-keys.md).
+# RUN_FILE, written right after the configure script, held sex=male for a male
+# sample, the BAM's path, the reference and the image, then the BAM's
+# input_stamp.
+old_run_matches() {
+  local run_file="${OUTPUT_DIR}/${SAMPLE}.run"
+  [ -f "$run_file" ] && [ "$(cat "$run_file")" = "$([ "$SEX" != male ] || echo 'sex=male ')bam=${BAM} reference=${REF_FASTA} image=${STRELKA_IMAGE}
+$(input_stamp "$BAM")" ]
+}
+old_run_finished() { old_run_matches && [ -f "$VARIANTS" ] && [ -f "${VARIANTS}.tbi" ]; }
+old_run_configured() { old_run_matches && [ -f "${OUTPUT_DIR}/runWorkflow.py" ]; }
+strelka_run
+cache_out vcf "$VARIANTS"
+cache_out vcf_index "${VARIANTS}.tbi"
+if cache_current old_run_finished; then
+  echo "Strelka2 already done for ${SAMPLE}: ${VARIANTS}"
   echo "To run it again, delete ${OUTPUT_DIR}/ first."
   exit 0
 fi
 
 # Step 1: Configure Strelka2 germline workflow (skipped when an interrupted
 # run of this BAM can be resumed)
-if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/runWorkflow.py" ]; then
+strelka_run
+cache_out workflow "${OUTPUT_DIR}/runWorkflow.py"
+if cache_current old_run_configured; then
   echo "[1/2] Found an unfinished Strelka2 run in ${OUTPUT_DIR}/; resuming it."
 else
   if [ -d "$OUTPUT_DIR" ]; then
     # --root: a directory left by an earlier version of this script belongs to root.
-    echo "Removing ${OUTPUT_DIR}/: it holds no run configured on ${RUN_DESC} with this BAM..."
+    echo "Removing ${OUTPUT_DIR}/: it holds no run configured on this BAM with these settings..."
     run_in --root "$STRELKA_IMAGE" \
       rm -rf "/genome/${SAMPLE}/vcf_strelka2"
   fi
@@ -144,8 +169,11 @@ else
       --referenceFasta "${REF_FASTA_C}" \
       ${PLOIDY_ARGS[@]+"${PLOIDY_ARGS[@]}"} \
       --runDir "/genome/${SAMPLE}/vcf_strelka2"
-  printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+  cache_seal
 fi
+# The receipts carry the run from here: a record from before them must not
+# adopt the results of an interrupted run.
+rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
 
 # Step 2: Run the workflow
 echo "[2/2] Running Strelka2 (this takes 1-2 hours for 30X WGS)..."
@@ -160,6 +188,10 @@ if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT
   echo "  Delete ${OUTPUT_DIR}/ and run this step again." >&2
   exit 1
 fi
+strelka_run
+cache_out vcf "$VARIANTS"
+cache_out vcf_index "${VARIANTS}.tbi"
+cache_seal
 
 VARIANT_COUNT=$(run_in \
   "$BCFTOOLS_IMAGE" \

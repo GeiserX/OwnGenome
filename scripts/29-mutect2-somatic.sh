@@ -71,37 +71,54 @@ for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
 done
 
 # Check for idempotent skip. A finished result is reused only when it was
-# called the way this run would call it: RUN_FILE holds the INTERVALS value and
-# which optional resources (gnomAD, Panel of Normals, common sites) were there,
-# then the BAM's path, the reference and the image, then the BAM's
-# input_stamp (size, modification time and the sha256 of its first and last
-# MiB), and is written last. A CHIP result never stands in for a whole-genome
-# request, a result filtered without the contamination estimate is redone once
-# the common-sites VCF is installed, a realigned or replaced BAM is called
-# again, and so is a result without the record (from an older version of this
-# step).
+# called the way this run would call it, by content (scripts/lib/cache.sh): the
+# same BAM, reference and images, INTERVALS (and the CHIP BED or a BED under
+# /genome it names), and the same optional resources (gnomAD, Panel of Normals,
+# common sites), each present or absent. A CHIP result never stands in for a
+# whole-genome request, a result filtered without the contamination estimate is
+# redone once the common-sites VCF is installed, a new panel or gnomAD file is
+# used even at the same path, size and time, and a realigned or replaced BAM is
+# called again.
 FINAL_OUTPUT="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
-RUN_DESC="INTERVALS=${INTERVALS} germline_resource=${HAVE_GNOMAD} panel_of_normals=${HAVE_PON} common_sites=${HAVE_COMMON}"
-# Invalidate older restricted calls with contamination estimates made at
-# the intersection of their call intervals and the common sites.
-PILEUP_SCOPE=""
-if [ "$HAVE_COMMON" = yes ] && [ "$INTERVALS" != genome ]; then
-  PILEUP_SCOPE=" pileup_scope=common-sites"
-fi
-BAM_STAMP=$(input_stamp "$BAM")
-RUN_KEY="${RUN_DESC}${PILEUP_SCOPE}
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+cache_step 29
+cache_image "$GATK_IMAGE"
+cache_image "$BCFTOOLS_IMAGE"
+cache_param intervals "$INTERVALS"
+case "$INTERVALS" in
+  chip) cache_res intervals_bed "${PGP_ROOT}/assets/chip_genes_grch38.bed" ;;
+  /genome/*) [ ! -f "${GENOME_DIR}/${INTERVALS#/genome/}" ] || cache_res intervals_bed "${GENOME_DIR}/${INTERVALS#/genome/}" ;;
+esac
+cache_in alignment "$BAM"
+cache_res reference "$REF_FASTA"
+# has_vcf decides what the run uses: a VCF without its .tbi counts as absent.
+cache_res_opt germline_resource "$([ "$HAVE_GNOMAD" = no ] || echo "$GNOMAD_VCF")"
+cache_res_opt panel_of_normals "$([ "$HAVE_PON" = no ] || echo "$PON_VCF")"
+cache_res_opt common_sites "$([ "$HAVE_COMMON" = no ] || echo "$COMMON_VCF")"
+cache_out vcf "$FINAL_OUTPUT"
+# old_run_matches: the check from before receipts, which adopts a result it
+# would have skipped once (docs/design/cache-keys.md). RUN_FILE held INTERVALS
+# and which optional resources were there, the pileup scope, then the BAM's
+# path, the reference and the image, then the BAM's input_stamp.
+old_run_matches() {
+  local run_file="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run" scope=""
+  have_output "$FINAL_OUTPUT" && [ -f "$run_file" ] || return 1
+  if [ "$HAVE_COMMON" = yes ] && [ "$INTERVALS" != genome ]; then scope=" pileup_scope=common-sites"; fi
+  [ "$(cat "$run_file")" = "INTERVALS=${INTERVALS} germline_resource=${HAVE_GNOMAD} panel_of_normals=${HAVE_PON} common_sites=${HAVE_COMMON}${scope}
 bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}
-${BAM_STAMP}"
-if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Output already exists: ${FINAL_OUTPUT} (${RUN_DESC}, the same BAM)"
+$(input_stamp "$BAM")" ]
+}
+RUN_DESC="INTERVALS=${INTERVALS} germline_resource=${HAVE_GNOMAD} panel_of_normals=${HAVE_PON} common_sites=${HAVE_COMMON}"
+if cache_current old_run_matches; then
+  echo "Output already exists: ${FINAL_OUTPUT} (${RUN_DESC}, the same BAM and resources)"
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi
 if [ -e "$FINAL_OUTPUT" ]; then
-  echo "Calling again: ${FINAL_OUTPUT} is unfinished or was not called with ${RUN_DESC} on this BAM."
+  echo "Calling again: ${FINAL_OUTPUT} is unfinished or was not called with ${RUN_DESC} on this BAM and these resources."
 fi
-rm -f "$RUN_FILE"
+rm -f "${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
 
 # GATK needs .dict file
 if [ ! -f "$REF_DICT" ]; then
@@ -246,7 +263,7 @@ echo "=== [4/4] Filtering somatic calls (FilterMutectCalls) ==="
 run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
   "$GATK_IMAGE" \
   "${FILTER_CMD[@]}"
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+cache_seal
 rm -rf "${OUTPUT_DIR}/scatter"
 
 echo ""

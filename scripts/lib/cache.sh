@@ -13,10 +13,18 @@
 #   cache_out norm "$CLINVAR_NORM"
 #   if cache_hit; then echo "Up to date: ${CLINVAR_NORM}"; else ... run the tool ...; cache_seal; fi
 #
+# A step that skips its own finished outputs declares its person's inputs and
+# settings too, and checks with cache_current:
+#
+#   cache_param intervals "$INTERVALS"
+#   cache_in alignment "$BAM"             # the person's data, or another step's output
+#   cache_res_opt pon "$PON_VCF"          # absent counts as none, not as empty
+#   if cache_current old_run_matches; then echo "Up to date: ${OUT}"; exit 0; fi
+#
 # cache_hit is true only when every output is the one these inputs make, by
 # content. It writes nothing, so it works on a read-only GENOME_DIR. The
-# other declarations of the design (settings, a person's inputs, another
-# step's output, adoption) come with the first step that uses them.
+# other declarations of the design (another step's output) come with the
+# first step that uses them.
 
 CACHE_ARGS=()
 
@@ -30,9 +38,19 @@ cache_step() {
 }
 # cache_image REF: a pinned image the step runs.
 cache_image() { CACHE_ARGS+=(--image "$1"); }
+# cache_og: og itself computes the output, so og's version counts.
+cache_og() { CACHE_ARGS+=(--og); }
+# cache_param KEY VALUE: a setting. A setting that names a file is an input.
+cache_param() { CACHE_ARGS+=(--param "$1=$2"); }
+# cache_in ROLE FILE: the person's data, or another step's output.
+cache_in() { CACHE_ARGS+=(--in "$1=$2"); }
+# cache_in_opt ROLE [FILE]: an optional one; absent differs from empty.
+cache_in_opt() { CACHE_ARGS+=(--in-opt "$1=${2:-}"); }
 # cache_res ROLE FILE: a resource every person shares (ClinVar, the
 # reference), keyed by its content.
 cache_res() { CACHE_ARGS+=(--res "$1=$2"); }
+# cache_res_opt ROLE [FILE]: an optional resource; absent differs from empty.
+cache_res_opt() { CACHE_ARGS+=(--res-opt "$1=${2:-}"); }
 # cache_out ROLE FILE: a file the step writes.
 cache_out() { CACHE_ARGS+=(--out "$1=$2"); }
 
@@ -49,3 +67,14 @@ _cache() {
 cache_hit() { _cache hit; }
 # cache_seal: record that the outputs on disk are the ones these inputs make.
 cache_seal() { _cache seal || exit 2; }
+# cache_current GATE [ARGS]: true when the step may skip. Either its outputs
+# are the ones these inputs make (cache_hit), or none of them has a receipt
+# yet (made before receipts existed) and GATE, the step's check from before
+# receipts, would have skipped them: then they are sealed once as adopted,
+# with the inputs as they are now. og adopts only while CACHE_RECIPE is 1,
+# and never an output whose receipt exists but misses.
+cache_current() {
+  cache_hit && return 0
+  "$@" || return 1
+  _cache seal --adopted
+}

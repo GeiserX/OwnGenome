@@ -1,7 +1,9 @@
 # tests/reuse-allow.tsv: reuse sites og dev reuse check lets stand, each with its reason
 # (docs/design/cache-keys.md, "Enforcement"): a check that a tool finished, a log
 # liveness test, a lock, a staged link followed, or a date that only names a kept
-# copy. A site that reuses an earlier output never belongs here.
+# copy, or a step's check from before receipts kept as its adoption gate, which
+# cache_current runs only for outputs without a receipt (until the next major
+# release removes it). Any other site that reuses an earlier output never belongs here.
 file	function	pattern	count	reason
 modules/local/html_report/main.nf	report_layout	readlink-f	5	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
 modules/local/somalier/main.nf	FAMILY_RELATE	readlink-f	2	follows a staged gVCF and its index to link them under a per-person name; no earlier output is read
@@ -13,3 +15,13 @@ scripts/owngenome-view.sh	first_file	presence-skip	1	picks the first existing fi
 scripts/lib/nextflow-watchdog.sh	run_nextflow	nt	1	a log liveness test: whether this launch has written its Nextflow log yet
 scripts/lib/nextflow-watchdog.sh	stop_nextflow	nt	1	a log liveness test: whether this launch has written its Nextflow log yet
 scripts/lib/nextflow-watchdog.sh	watch_nextflow	nt	1	a log liveness test: whether this launch has written its Nextflow log yet
+scripts/03a-gatk-haplotypecaller.sh	old_run_matches	input-stamp	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/03b-freebayes.sh	old_run_matches	input-stamp	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/03c-strelka2-germline.sh	old_run_finished	index-guard	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/03c-strelka2-germline.sh	old_run_matches	input-stamp	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/03d-octopus.sh	old_run_matches	input-stamp	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/04-manta.sh	old_manta_called	index-guard	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/04-manta.sh	old_manta_done	index-guard	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/29-mutect2-somatic.sh	old_run_matches	input-stamp	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/30-vcfanno.sh	old_vcfanno_done	index-guard	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
+scripts/30-vcfanno.sh	old_vcfanno_done	nt	1	adoption gate: the step's check from before receipts, run by cache_current only for outputs without a receipt, to adopt them once (docs/design/cache-keys.md)
