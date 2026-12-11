@@ -68,8 +68,6 @@ No crate besides og-caveat holds caveat text or tests a caveat's condition.
 
 ## 5. Conformance
 
-`og dev caveat check` lives in og-dev, beside `og dev contract --static`.
-
 **Presentations.** One view can show a result more than once. The family page shows a shared couple gene as a card and again as a table row (`assets/live/family-page.js:200-215`), and the person page shows a finding as an article or as a list line (`person.js:635-639`). `assets/caveat_surfaces.tsv` therefore has one row per kind and presentation. A row gives:
 - the surface and the presentation: card, table row, list line, article, tooltip, gauge mark, count line, stdout block, log line or fact;
 - the fixture state that reaches it;
@@ -81,7 +79,7 @@ Every element that renders a result carries the presentation in its region marke
 
 **One rendering path.** Every presentation prints caveats through the one renderer of its surface: `caveats()` in `core.js`, one function in og-render, og-live, og-facts, og-mcp and og-map, and `og caveat lines` on stdout and in logs. A surface never derives result text from evidence. The STR mark label of `person.js:191-199` adds "not sized from short reads" from the `sizing` field itself. That condition becomes a caveat of `str.locus`, and the label shows the caveat through the renderer.
 
-**The drivers.** Guard's rust job runs the Rust surfaces, `og caveat` and the node harness. Guard's fake-docker job runs each bash step on fixture tool outputs and reads its stdout. The same job runs each module's script block, rendered with its inputs and with fake tools on PATH, as `tests/test_cpsr_sample_id.sh` does. It also runs the Groovy helper's `og caveat lines` call on the published fixture files. A drift test feeds each fixture's raw step files, joins and the capture-BED case included, through the step-file adapter and through og-summary's real collector, then compares the caveats from both.
+**The drivers.** `og dev caveat check` lives in og-dev, beside `og dev contract --static`. Guard's rust job runs the Rust surfaces, `og caveat` and the node harness. Guard's fake-docker job runs each bash step on fixture tool outputs and reads its stdout. The same job runs each module's script block, rendered with its inputs and with fake tools on PATH, as `tests/test_cpsr_sample_id.sh` does. It also runs the Groovy helper's `og caveat lines` call on the published fixture files. A drift test feeds each fixture's raw step files, joins and the capture-BED case included, through the step-file adapter and through og-summary's real collector, then compares the caveats from both.
 
 **Activation.** A kind is active when it has a fixture, every presentation that shows it has a driver (step stdout and the module log included), and every cell passes. `og dev caveat check --coverage` lists each kind as active, or inactive with its missing fixture, drivers and red cells. The guarantee holds only for active kinds, and the check never reports an inactive kind as covered. A PR activates a kind only with all of that, so no cell enters a baseline before it can be measured.
 
@@ -93,15 +91,26 @@ Every element that renders a result carries the presentation in its region marke
 5. outside og-caveat and the adapters, an evidence field of a kind (the fields of its struct) decides text or a branch: an `if`, a ternary, a `match`, a filter or a Groovy condition in Rust, `assets/live/**/*.js`, `main.nf` or `workflows/*.nf`;
 6. a `&str` constant or literal outside og-caveat names a caveat (`*_NOTE`, `*_CAVEAT`, `*_HOLD`, `*_LIMIT`, `NOTICE`), or is pushed into `limitations`, a `caveat` field, a label or a tooltip, or repeats a registry text in any Rust, JS, shell or `.nf` file. Numbers are out of scope. Page instructions sit on an allowlist with a reason, which stays after the rollout.
 
-**Self-test.** It plants each fault in an archived copy of the tree and requires a failure. `-2-core` plants faults on a synthetic kind with two presentations of one result in one view:
-- a caveat dropped from one presentation while the other keeps it, once for each presentation;
-- a caveat outside its region, a presentation the fixture no longer reaches, a preview without the full text, and a derived result without `merge`;
-- a duplicated predicate on an evidence field, in Rust, in JS and in a Groovy `log.warn`;
-- an inline caveat in a tooltip literal, a new `FOO_NOTE` constant, an element without a region marker, and a report-only row without a report-time key.
-
-Each area PR adds the plants of the surfaces it moves. Examples: the og-live CPSR card, a `findingLine` that drops caveats, the facts trans pair without `merge`, the family couple card, and a caveat echoed in a module.
+**Self-test.** It plants each fault in an archived copy of the tree and requires a failure. `-2-core` plants them on a synthetic kind with two presentations of one result in one view: a caveat dropped from each presentation in turn, a caveat outside its region, a presentation the fixture no longer reaches, a preview without the full text, a derived result without `merge`, a duplicated predicate in Rust, JS and a Groovy `log.warn`, an inline tooltip caveat, a new `FOO_NOTE` constant, an unmarked element, and a report-only row without a report-time key. Each area PR adds the plants of the surfaces it moves, such as the og-live CPSR card, a `findingLine` that drops caveats, the facts trans pair without `merge` and a caveat echoed in a module.
 
 **Baseline.** `tests/caveat-baseline.tsv` holds only static sites, measured over the whole tree on the day the check lands. A site is a caveat constant or literal (rule 6) or an evidence condition outside og-caveat (rule 5), by file, item and text. There are no counts, no line numbers and no cells. A new site fails at once. A row whose site is gone also fails, so the list only shrinks. Each PR removes the rows of the code it moves.
+
+### Guarantee scope: what the check catches, what we assume
+
+**Catches**, each through the rule named:
+- **Presentations (rules 1 and 2).** On every surface of §1, the check covers each presentation of an active kind. These are the card, table row, list line, article, tooltip, gauge mark, count line, stdout block, log line and fact. Rule 1 fails one that is absent, drops a caveat, or shows a derived result without its members' caveats. Rule 2 fails a lost fixture, driver or row, and a "no" row that prints the kind.
+- **Runners (rules 1 and 5).** Bash step stdout and each module's script block run in the fake-docker job. Host `log.warn` runs through the Groovy helper's call. Rule 1 checks their text, and rule 5 checks any Groovy condition.
+- **New paths (rule 3).** An element without a region marker fails. So does a new JS file under `assets/live/`, og-live results builder, og-mcp tool or `og` subcommand that prints results and has no row.
+- **Drift (rule 4 and the drift test).** Step stdout must match the report for every caveat that is not report-only. The report-only flag must match the closed key set. Step files and summary.json must give the same caveats.
+- **Bypass (rules 5 and 6, and the baseline).** Rule 5 fails a condition on an evidence field outside og-caveat and the adapters. Rule 6 fails a caveat constant or literal, caveat text in `limitations`, a caveat field, a label or a tooltip, and a registry text repeated in Rust, JS, shell or `.nf`. The baseline fails a new static site and a row whose site is gone.
+
+**Assumes.** A finding outside these two lists is a question about scope, not a defect of this design.
+- **Known surfaces.** Results reach people only through the surfaces of §1 and the paths that rule 3 names. A surface that renders outside any listed presentation is a new surface, and rule 3 makes it fail.
+- **Active kinds.** The guarantee covers active kinds only. `--coverage` lists the rest, and §7 activates every kind by `-7`.
+- **Correct evidence.** Producers write the evidence fields correctly. The PR that adds a caveat reviews its condition and text. The check proves that a caveat reaches every presentation, not that the caveat is true.
+- **Real shapes.** Invented fixtures have the shape of real step output, and the rendered script block is the one Nextflow runs. The e2e CI tests Nextflow staging, publishing and channel wiring.
+- **Named patterns.** Rules 5 and 6 catch the patterns they name. Review catches a disguised condition, such as a lookup table keyed on an evidence value.
+- **Out of scope.** Native tool reports (the CPSR and Exomiser HTML, the pgsc_calc files) are not surfaces. The output contract marks them `native`, and the step and our report say that they lack our caveats. Markup may differ between presentations, but words may not. Page instructions on the allowlist and numbers are not caveats. The report-time key set stays closed.
 
 ## 6. Recorded instances
 
@@ -145,11 +154,4 @@ About 116 fix branches wait in the fixup queue. Reviewers classify each blocking
 ## 9. Choices made
 
 - **Shared functions, not a stored ledger.** A caveat follows from evidence that the step already writes. The same function on the same fields gives the same answer, so storing the answer would add columns, a summary schema and recipe changes for nothing. The drift test covers the one risk: a step table and summary.json that hold the evidence in different shapes.
-- **Presentations, not a page grep.** A caveat in the table does not cover the card beside it.
-- **Active kinds only.** A kind counts as covered only once its fixture and every driver exist and every cell passes, so the baseline never holds a number it could not measure.
-- **Evidence set on the inputs.** A fixture per kind covers every caveat, and derived builders are tested through their members.
-- **Text, not ids, in facts.** The facts schema keeps its strings.
-- **Native tool reports are not surfaces** (the CPSR and Exomiser HTML, the pgsc_calc files). The output contract marks them `native`. The step and our report say that these files lack our caveats, and name the view that has them.
 - **A caveat shared by many rows of one card** shows once on that card and names its rows. A finding view always shows its own.
-- **Stdout** prints run, finding and owned section caveats (§4).
-- **Parked branches** wait until their kinds are active (§8).
