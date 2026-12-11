@@ -146,14 +146,52 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// GRCh38's pseudoautosomal regions, the rows of `assets/par_grch38.bed`
+/// (0-based start, end): there a man has two copies of chrX and chrY.
+const PAR: [(&str, i64, i64); 4] = [
+    ("chrX", 10000, 2781479),
+    ("chrX", 155701382, 156030895),
+    ("chrY", 10000, 2781479),
+    ("chrY", 56887902, 57217415),
+];
+
+/// Whether the run measured one copy of the chromosome at `chrom:pos`: a
+/// position of chrX or chrY outside the pseudoautosomal regions, where
+/// step 16's current sex check measured a copy number of 1 for that
+/// chromosome (within the karyotype tolerance). An autosome, a
+/// pseudoautosomal position, and a missing, stale or other copy number are
+/// not one copy.
+fn measured_one_copy(summary: &Summary, chrom: &str, pos: i64) -> bool {
+    let chrom = format!("chr{}", chrom.strip_prefix("chr").unwrap_or(chrom));
+    let key = match chrom.as_str() {
+        "chrX" => "cn_chrX",
+        "chrY" => "cn_chrY",
+        _ => return false,
+    };
+    let sc = summary.section("sex_check");
+    let cn = match val(sc.data, key) {
+        Value::Str(t) => t.trim().parse::<f64>().ok(),
+        Value::Int(n) => Some(*n as f64),
+        Value::Float(x) => Some(*x),
+        _ => None,
+    };
+    matches!(sc.state, og_render::model::State::Ok)
+        && cn.is_some_and(|cn| (cn - 1.0).abs() <= og_summary::collect::sections::KARYOTYPE_TOL)
+        && !PAR
+            .iter()
+            .any(|&(c, start, end)| c == chrom && start < pos && pos <= end)
+}
+
 /// Whether a step 27 warning carries the evidence for a Medicine finding:
 /// a disease-variant contraindication with every copy changed (both
-/// copies of the same allele, or one hemizygous copy), or a CYP2D6
-/// phenotype converted by a drug on the medication list. A single
-/// heterozygous variant, two variants whose phase is not known, and a
+/// copies of the same allele, or one copy where the run measured one copy
+/// of that chromosome), or a CYP2D6 phenotype converted by a drug on the
+/// medication list. A single heterozygous variant, two variants whose
+/// phase is not known, a one-copy genotype the run's copy numbers do not
+/// back (an autosome, a pseudoautosomal position, no sex check), and a
 /// warning about the run's own inputs or calls are not: the drug labels
 /// name a disorder, which one variant does not show.
-fn medicine_warning(w: &str) -> bool {
+fn medicine_warning(w: &str, summary: &Summary) -> bool {
     if w.starts_with("CYP2D6 genotype phenotype ") && w.contains("; phenoconverted phenotype ") {
         return true;
     }
@@ -164,11 +202,10 @@ fn medicine_warning(w: &str) -> bool {
     if w.contains(", both copies changed in this recessive gene") {
         return true;
     }
-    let Some(gt) = w
-        .split_once(", genotype ")
-        .and_then(|(_, rest)| rest.split_once(", ClinVar "))
-        .map(|(gt, _)| gt.trim())
-    else {
+    let Some((site, gt)) = w.split_once(" -- ").and_then(|(_, rest)| {
+        let (site, rest) = rest.split_once(", genotype ")?;
+        Some((site, rest.split_once(", ClinVar ")?.0.trim()))
+    }) else {
         return false;
     };
     if gt == "hom" {
@@ -179,7 +216,19 @@ fn medicine_warning(w: &str) -> bool {
         .split(['/', '|'])
         .map(|a| a.trim().parse().ok())
         .collect();
-    matches!(copies.first(), Some(Some(alt)) if *alt > 0) && copies.iter().all(|c| *c == copies[0])
+    if !matches!(copies.first(), Some(Some(alt)) if *alt > 0) {
+        return false;
+    }
+    match copies.len() {
+        // One copy: hemizygous only where the run measured one copy.
+        1 => site
+            .split_whitespace()
+            .nth(1)
+            .and_then(|at| at.rsplit_once(':'))
+            .and_then(|(chrom, pos)| Some((chrom, pos.parse::<i64>().ok()?)))
+            .is_some_and(|(chrom, pos)| measured_one_copy(summary, chrom, pos)),
+        _ => copies.iter().all(|c| *c == copies[0]),
+    }
 }
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
@@ -187,8 +236,9 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     // wording sorts them: one Medicine finding lists the ones with the
     // evidence for it, one Review finding the rest. The card shows all.
     let warnings = rows(val(data(summary, "cpic"), "warnings"));
-    let (medicine, review): (Vec<&Value>, Vec<&Value>) =
-        warnings.iter().partition(|w| medicine_warning(&text(w)));
+    let (medicine, review): (Vec<&Value>, Vec<&Value>) = warnings
+        .iter()
+        .partition(|w| medicine_warning(&text(w), summary));
     if !medicine.is_empty() {
         let n = medicine.len();
         let (title, these) = if n == 1 {
@@ -260,6 +310,79 @@ mod tests {
     /// by a drug on the list. A single heterozygous variant (POLG, whose
     /// valproate label names POLG-related disease), an unphased pair and a
     /// medication-input error are listed for review, never as a medicine.
+    /// Step 16's sex check of a man: one chrX, one chrY.
+    const MALE: &str = r#""sex_check":{"state":"ok","data":{"inferred_sex":"male",
+        "cn_chrX":"1.02","cn_chrY":"0.97","karyotype":null}},"#;
+
+    /// A summary with the `sex_check` section `sex` (JSON with its key and a
+    /// trailing comma, or empty) and these CPIC warnings.
+    fn summary_with(sex: &str, warnings: &[&str]) -> Summary {
+        let warnings = warnings
+            .iter()
+            .map(|w| format!("\"{w}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        Summary::parse(&format!(
+            r#"{{"sections":{{{sex}"cpic":{{"state":"ok","data":{{"non_normal":0,"ambiguous":0,
+            "not_called":0,"incomplete":0,"warnings":[{warnings}],
+            "genes":[{{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal",
+            "phenotype":"Normal Metabolizer"}}]}}}}}}}}"#
+        ))
+        .expect("summary")
+    }
+
+    fn found_in(s: &Summary) -> Vec<Finding> {
+        let mut found = Vec::new();
+        findings(s, &mut found);
+        found
+    }
+
+    /// Red first (review): a one-copy genotype was a Medicine finding on
+    /// any chromosome. It now needs a position the run measured as one
+    /// copy: chrX or chrY outside the pseudoautosomal regions, with a
+    /// current sex check giving that chromosome copy number 1. An autosomal
+    /// one-copy call (a malformed or incomplete POLG genotype) and a chrX
+    /// call whose copy number is not measured as 1 go to review.
+    #[test]
+    fn a_one_copy_genotype_is_medicine_only_where_one_copy_was_measured() {
+        let level = |sex: &str, w: &str| {
+            let found = found_in(&summary_with(sex, &[w]));
+            assert_eq!(found.len(), 1, "{sex} {w}");
+            found[0].level
+        };
+        let autosomal = "valproic acid -- POLG chr15:89300000 C>T, genotype 1, ClinVar Pathogenic.";
+        let x_linked = "valproic acid -- OTC chrX:38400000 G>A, genotype 1, ClinVar Pathogenic.";
+        let par = "valproic acid -- OTC chrX:1000000 G>A, genotype 1, ClinVar Pathogenic.";
+        // Autosomal haploid control: never one copy, even in a man.
+        assert_eq!(level(MALE, autosomal), Level::Review);
+        assert_eq!(
+            level(MALE, &autosomal.replace("chr15", "15")),
+            Level::Review
+        );
+        // A valid X-linked hemizygote, with or without the chr prefix.
+        assert_eq!(level(MALE, x_linked), Level::Medicine);
+        assert_eq!(level(MALE, &x_linked.replace("chrX", "X")), Level::Medicine);
+        // Inside PAR1 a man has two copies.
+        assert_eq!(level(MALE, par), Level::Review);
+        // Uncertain provenance: no sex check, a stale or failed one, two X
+        // copies, a copy number between whole numbers, or none written.
+        for sex in [
+            "",
+            &MALE.replace(r#""state":"ok""#, r#""state":"stale""#),
+            &MALE.replace(r#""state":"ok""#, r#""state":"failed""#),
+            &MALE.replace(r#""cn_chrX":"1.02""#, r#""cn_chrX":"2.01""#),
+            &MALE.replace(r#""cn_chrX":"1.02""#, r#""cn_chrX":"1.5""#),
+            &MALE.replace(r#""cn_chrX":"1.02","#, ""),
+        ] {
+            assert_eq!(level(sex, x_linked), Level::Review, "{sex}");
+        }
+        // Two copies of the allele stay a Medicine finding whatever the sex check says.
+        assert_eq!(
+            level("", &x_linked.replace("genotype 1,", "genotype 1/1,")),
+            Level::Medicine
+        );
+    }
+
     #[test]
     fn cpic_warnings_set_attention_and_only_actionable_ones_are_medicine() {
         let biallelic = "valproic acid -- ASL chr7:65000000 C>T, genotype 1/1, ClinVar Pathogenic, both copies changed in this recessive gene.";
@@ -268,25 +391,7 @@ mod tests {
         let carrier = "valproic acid -- POLG chr15:89300000 C>T, genotype 0/1, ClinVar Pathogenic.";
         let unphased = "valproic acid -- CPS1 chr2:210500000 G>A, genotype 0/1, ClinVar Pathogenic, 2 variants in CPS1, a recessive gene (phase not known).";
         let med_error = "could not read the medication list or the inhibitor table (No such file or directory (os error 2)); no phenotype is converted";
-        let summary = |warnings: &[&str]| {
-            let warnings = warnings
-                .iter()
-                .map(|w| format!("\"{w}\""))
-                .collect::<Vec<_>>()
-                .join(",");
-            Summary::parse(&format!(
-                r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"non_normal":0,"ambiguous":0,
-                "not_called":0,"incomplete":0,"warnings":[{warnings}],
-                "genes":[{{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal",
-                "phenotype":"Normal Metabolizer"}}]}}}}}}}}"#
-            ))
-            .expect("summary")
-        };
-        let found_in = |s: &Summary| {
-            let mut found = Vec::new();
-            findings(s, &mut found);
-            found
-        };
+        let summary = |warnings: &[&str]| summary_with(MALE, warnings);
 
         // Medically supported warnings: one Medicine finding lists them.
         let with = summary(&[biallelic, hemizygous, converted]);
