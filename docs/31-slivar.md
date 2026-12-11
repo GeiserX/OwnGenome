@@ -33,14 +33,14 @@ export GENOME_DIR=/path/to/your/data
 
 "Rare" is the rule step 23 uses (`og vcf csq-rank`): VEP's `MAX_AF` (highest frequency in any 1000 Genomes or gnomAD exome/genome population) below 1%; without `MAX_AF`, the values of `gnomADe_AF` and `gnomADg_AF` below 1%. Exome frequency alone would call a variant that is common in genomes but absent from exomes rare. A variant with no frequency value at all is not rare: VEP found no gnomAD allele that matches it, which happens to common indels written differently from gnomAD. HIGH and MODERATE variants of unknown frequency go into their own tier, `freq_unknown`. With none of these fields the tiers are not filtered by frequency and the step prints a notice.
 
-The tiers take the impact of the most severe consequence over every transcript (`bcftools +split-vep -s worst`). Step 23 ranks on the MANE Select transcript instead; the TSVs here show that consequence beside the worst one.
+Tier 1 takes the impact on the MANE Select transcript, else the canonical one, as step 23 does (`PGP_IMPACT` of `og vcf csq-rank`). VEP gives HIGH by the consequence alone, whatever the transcript, so a HIGH consequence only on a non-coding, retained-intron or nonsense-mediated-decay transcript does not count. The other tiers take the impact of the most severe consequence over every transcript (`bcftools +split-vep -s worst`); the TSVs show that worst consequence beside the MANE Select one.
 
 ### Tier 1: rare_high
-- PASS variants with HIGH VEP impact (stop-gain, frameshift, splice donor/acceptor)
+- PASS variants with HIGH VEP impact (stop-gain, frameshift, splice donor/acceptor) on the MANE Select transcript, else the canonical one
 - Rare
 
 ### Tier 2: rare_moderate_deleterious
-- PASS variants with MODERATE VEP impact (missense, in-frame indel)
+- PASS variants with MODERATE VEP impact (missense, in-frame indel), as the worst consequence or on the MANE Select (else canonical) transcript
 - Rare
 - At least one deleterious predictor hit (if vcfanno annotations available):
   - CADD PHRED >= 20 (SNV and/or indel tags, whichever are present)
@@ -117,7 +117,7 @@ Variants in constrained genes are more likely to be pathogenic -- these genes ar
 ## Interpretation
 
 A typical 30X WGS sample produces:
-- **rare_high:** 50-200 variants (loss-of-function in rare alleles)
+- **rare_high:** 50-200 variants (rare HIGH impact on the MANE Select or canonical transcript: candidate loss of function, not confirmed)
 - **rare_moderate_deleterious:** 200-1,000 variants (depends on predictor availability)
 - **clinvar_pathogenic:** 0-10 variants (most are heterozygous carriers)
 - **compound het candidates:** 1,000-2,000 pairs across 100-200 genes (combinatorial: N variants in a gene = N*(N-1)/2 pairs). Most variants of a gene lie further apart than a read pair spans, so most pairs read `unknown`

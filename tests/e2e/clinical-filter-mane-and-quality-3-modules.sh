@@ -88,7 +88,7 @@ check "CLINICAL_FILTER: the clinical VCF names the floor it used" \
 L="${O}/results/${S}/slivar/${S}"
 SUM31="${GENOME_DIR}/${L}_slivar_summary.tsv"
 cat "$SUM31" 2>/dev/null
-check_eq "SLIVAR_PRIORITIZE: prioritized keeps 3000 for the compound-het search, not 4000" \
+check_eq "SLIVAR_PRIORITIZE: prioritized keeps 3000 for the compound-het search, not 4000 or 7000 (HIGH off MANE)" \
   "$(positions "${L}_prioritized.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100
 check_eq "SLIVAR_PRIORITIZE: the summary has 15 columns" "$(awk -F'\t' 'NR == 1 {print NF}' "$SUM31" 2>/dev/null)" 15
 check_eq "SLIVAR_PRIORITIZE: 3000's frequency tier" "$(cell "$SUM31" 3000 FREQ_TIER)" unknown

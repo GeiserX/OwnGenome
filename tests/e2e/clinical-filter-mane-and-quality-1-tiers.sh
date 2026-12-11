@@ -15,6 +15,10 @@
 #   6000 HIGH and 6100 MODERATE in one gene, both het and rare
 #                                    -> step 31's compound-het TSV, with the
 #                                       gnomAD AF and the MANE consequence
+#   7000 HIGH only on a non-MANE transcript, intronic on the MANE Select one,
+#        rare, not in ClinVar      -> in no tier of step 23 or step 31; 5000
+#                                       (HIGH off its canonical transcript) is
+#                                       step 31's MODERATE tier, not rare_high
 # Then step 23 again with CLINICAL_MIN_GQ=0: 2000 is no longer weak, 2500 still
 # is (its alt reads), so the floor is the one the variable sets.
 # A second sample (AMTX) carries an AlphaMissense score of 0.9 on two rare
@@ -67,6 +71,9 @@ stop_gained HIGH GENEG - - 0.0001 0.0001 0.0001 -
 stop_gained HIGH GENEH YES NM_0008.1 0.0002 0.0001 0.0002 -
 6100 G A 0/1:50:30:15,15 1
 missense_variant MODERATE GENEH YES NM_0008.1 0.0002 0.0001 0.0002 -
+7000 T A 0/1:50:30:15,15 2
+intron_variant MODIFIER GENEI YES NM_0009.1 0.0001 0.0001 0.0001 -
+stop_gained HIGH GENEI - - 0.0001 0.0001 0.0001 -
 RECORDS
 } > "${GENOME_DIR}/${S}/vep/${S}_vep.vcf"
 grep -v '^##' "${GENOME_DIR}/${S}/vep/${S}_vep.vcf"
@@ -117,7 +124,11 @@ L="${S}/slivar/${S}"
 check_eq "step 31: the deletion with no frequency is not rare_high" \
   "$(positions "${L}_freq_unknown.vcf.gz")" 3000
 check "step 31: the log counts it apart" has 'freq_unknown \(HIGH/MODERATE, not rare\): 1$' "$LOG31"
-check_eq "step 31: prioritized keeps it for the compound-het search" \
+check_eq "step 31: rare_high is HIGH on the MANE/canonical transcript, not HIGH anywhere" \
+  "$(positions "${L}_rare_high.vcf.gz")" 2000,2500,2600,6000
+check_eq "step 31: 5000 (MODERATE on its canonical transcript) is in the MODERATE tier" \
+  "$(positions "${L}_rare_moderate_del.vcf.gz")" 5000,6100
+check_eq "step 31: prioritized keeps it for the compound-het search, not 7000" \
   "$(positions "${L}_prioritized.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100
 SUM31="${GENOME_DIR}/${L}_slivar_summary.tsv"
 CH="${GENOME_DIR}/${L}_compound_hets.tsv"

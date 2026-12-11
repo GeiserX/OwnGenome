@@ -79,14 +79,17 @@ process SLIVAR_PRIORITIZE {
     RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
 
     # --- Filter 1: rare_high (PASS + HIGH impact + rare) ---
-    bcftools +split-vep ranked.vcf.gz -c IMPACT -s worst -i 'IMPACT="HIGH"' | \\
-        bcftools view -i "\${RARE_FREQ}" -Oz -o ${meta.id}_rare_high.vcf.gz
+    # HIGH on the MANE Select transcript, else the canonical one (PGP_IMPACT),
+    # as scripts/31 and step 23: a HIGH consequence only on another transcript
+    # (NMD, retained intron, non-coding) does not count.
+    bcftools view -i "INFO/PGP_IMPACT=\\"HIGH\\" && \${RARE_FREQ}" ranked.vcf.gz -Oz -o ${meta.id}_rare_high.vcf.gz
     bcftools index -t ${meta.id}_rare_high.vcf.gz
 
     # --- Filter 2: rare_moderate_deleterious (two-pass: CSQ then INFO predictors) ---
-    # Pass 1: extract rare MODERATE via split-vep (CSQ fields)
-    bcftools +split-vep ranked.vcf.gz -c IMPACT -s worst -i 'IMPACT="MODERATE"' | \\
-        bcftools view -i "\${RARE_FREQ}" -Oz -o ${meta.id}_rare_moderate_all.vcf.gz
+    # Pass 1: rare MODERATE as the worst consequence (split-vep) or on the
+    # MANE/canonical transcript, as scripts/31
+    bcftools +split-vep ranked.vcf.gz -c IMPACT -s worst | \\
+        bcftools view -i "(INFO/IMPACT=\\"MODERATE\\" || INFO/PGP_IMPACT=\\"MODERATE\\") && \${RARE_FREQ}" -Oz -o ${meta.id}_rare_moderate_all.vcf.gz
     bcftools index -t ${meta.id}_rare_moderate_all.vcf.gz
 
     # Pass 2: gate on deleteriousness predictors in INFO fields (added by vcfanno)
