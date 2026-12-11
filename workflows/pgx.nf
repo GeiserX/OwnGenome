@@ -27,6 +27,24 @@ include { CYRIUS              } from '../modules/local/cyrius/main'
 include { CPIC_LOOKUP          } from '../modules/local/cpic_lookup/main'
 include { selected_tools } from './exome'
 
+// content_id FILE: [the SHA-256 of FILE's bytes, FILE], from og cache digest
+// on the host. A task that takes the digest beside the file runs again when
+// the file's content changes, even at the same path, size and time, which
+// Nextflow's own key does not see (docs/design/cache-keys.md). og's memo makes
+// a second launch one stat per file.
+def content_id(f) {
+    def og = System.getenv('OG') ?: "${projectDir}/bin/og"
+    def proc = [og.toString(), 'cache', 'digest', f.toString()].execute()
+    def out = new StringBuilder()
+    def err = new StringBuilder()
+    proc.waitForProcessOutput(out, err)
+    def digest = out.toString().tokenize('\t')[0]
+    if (proc.exitValue() != 0 || !digest) {
+        error("og cache digest ${f} failed (exit ${proc.exitValue()}): ${err.toString().trim()}")
+    }
+    return tuple(digest, f)
+}
+
 workflow PGX {
 
     take:
@@ -67,7 +85,12 @@ workflow PGX {
     //
     if (tools.contains('clinvar') && params.clinvar) {
         // ClinVar normalised once for every sample, from this run's files.
-        CLINVAR_NORM(ch_clinvar, ch_clinvar_index, ch_reference, ch_reference_fai)
+        CLINVAR_NORM(
+            ch_clinvar.map { f -> content_id(f) },
+            ch_clinvar_index.map { f -> content_id(f) },
+            ch_reference.map { f -> content_id(f) },
+            ch_reference_fai.map { f -> content_id(f) }
+        )
         ch_versions = ch_versions.mix(CLINVAR_NORM.out.versions)
         // Each sample's VCF with its gVCF, or [] without one: the always-report
         // list reads a reference block's GQ from it.

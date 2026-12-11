@@ -12,9 +12,10 @@
     NT_ contigs). That depends on ClinVar and the reference alone, so one task
     serves every sample of the run.
 
-    ClinVar and the reference are staged inputs, so Nextflow runs this task
-    again for another release or reference, and a resumed run reuses it only
-    for the same files. Nothing is read from beside the source file: a copy
+    ClinVar, the reference and their indexes are staged inputs, each with
+    its digest, so Nextflow runs this task again for another release or
+    reference, even one replaced at the same path, size and time, and a
+    resumed run reuses it only for the same content. Nothing is read from beside the source file: a copy
     kept there can be older than the release it sits next to
     (docs/design/cache-keys.md, listed case 2).
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -25,10 +26,13 @@ process CLINVAR_NORM {
     label 'process_single'
 
     input:
-    path(clinvar)
-    path(clinvar_index)
-    path(reference)
-    path(reference_fai)
+    // Each file with its digest: Nextflow keys a staged file on its path,
+    // size and time, so the digest makes a file replaced at the same path,
+    // size and time a new task (docs/design/cache-keys.md).
+    tuple val(clinvar_id), path(clinvar)
+    tuple val(clinvar_index_id), path(clinvar_index)
+    tuple val(reference_id), path(reference)
+    tuple val(reference_fai_id), path(reference_fai)
 
     output:
     tuple path("clinvar_norm.vcf.gz"), path("clinvar_norm.vcf.gz.tbi"), emit: norm
