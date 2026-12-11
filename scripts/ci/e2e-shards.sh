@@ -301,9 +301,10 @@ units() {
   | sort -t "$(printf '\t')" -k1,1n -k2,2nr -k3,3
 }
 
-# plan N: plans every level of units, then keeps the level whose
-# busiest shard has the fewest seconds (the lowest level on a tie, so a split
-# that does not shorten the longest shard is not made). Units go to the least
+# plan N: plans every level of units that has at least N units (the last
+# level when none has), then keeps the level whose busiest shard has the
+# fewest seconds (the lowest level on a tie, so a split that does not shorten
+# the longest shard is not made). Units go to the least
 # loaded shard, heaviest first. A shard that got the canonical copy of a case
 # runs no feeder copy of it, and a shard runs one feeder copy at most.
 plan() {
@@ -314,8 +315,12 @@ plan() {
     FNR == 1 { top = 0 }
     { L = $1 + 0; if (L > top) top = L; k = ++nu[L]; uw[L, k] = $2; um[L, k] = $4 }
     END {
+      # A level with fewer units than shards leaves a shard with no case, and
+      # e2e.yml fails that job; count sizes N from the last level.
+      L0 = top
+      for (L = top; L >= 0; L--) if (nu[L] >= n) L0 = L
       bestL = -1
-      for (L = 0; L <= top; L++) {
+      for (L = L0; L <= top; L++) {
         split("", load); split("", kind); split("", cases)
         for (s = 1; s <= n; s++) load[s] = 0
         for (k = 1; k <= nu[L]; k++) {
