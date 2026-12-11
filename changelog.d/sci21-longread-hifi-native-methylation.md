@@ -1,0 +1,1 @@
+- The long-read guide's capability table no longer credits only ONT with native methylation: PacBio HiFi BAMs carry 5mC CpG calls in the MM/ML tags, which step 02b keeps when it aligns an unaligned BAM.
