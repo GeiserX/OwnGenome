@@ -1,0 +1,1 @@
+- The HTML report's gene callability card shows a count of zero genes not read as a gray badge, not a green one. A gene that passed can still have an unread stretch, and genes outside the catalog are not measured, so a zero is not an all-clear.
