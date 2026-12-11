@@ -2137,6 +2137,12 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
 
+/// The note on a gene assessed on the genome's mean depth alone. Its middle
+/// clause is og-render's COVERAGE_NOTE word for word (a test ties them).
+const MEAN_DEPTH_ONLY: &str = "assessed on the genome's mean depth only: gene callability (step 16b) \
+    checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are \
+    not checked one by one, so this gene was not necessarily read well";
+
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
 fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
@@ -2205,7 +2211,19 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 None,
                 Some(note.clone()),
             ),
-            (None, None) => cov(gene, panel, "assessed", None, None, None),
+            (None, None) if ctx.panels.callability.contains(gene) => {
+                cov(gene, panel, "assessed", None, None, None)
+            }
+            // Off the catalogue only the genome's mean depth stands for the
+            // gene (og-render's COVERAGE_NOTE says the same).
+            (None, None) => cov(
+                gene,
+                panel,
+                "assessed",
+                None,
+                None,
+                Some(MEAN_DEPTH_ONLY.to_owned()),
+            ),
         }
     };
     let hide = secondary_findings::filtered(summary);
