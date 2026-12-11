@@ -27,7 +27,7 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 | 3 | Expert panel reviewed | High — reviewed by specialists |
 | 4 | Practice guideline | Highest — established clinical standard |
 
-**Focus on 2+ star entries.** Single-submitter (1-star) pathogenic calls are sometimes reclassified. If you find a scary-looking pathogenic variant with 0-1 stars, check the ClinVar entry directly at [ncbi.nlm.nih.gov/clinvar](https://www.ncbi.nlm.nih.gov/clinvar/) — look at the "Review status" and "Last evaluated" date.
+**Stars show how much review a classification has had, not whether it is right.** Most pathogenic records have one star because one lab submitted them, and a well-supported single-submitter result can be important. A 0-star record (no assertion criteria) deserves the most scrutiny. For any hit that worries you, read the ClinVar entry at [ncbi.nlm.nih.gov/clinvar](https://www.ncbi.nlm.nih.gov/clinvar/) (its "Review status" and "Last evaluated" date) and take it to a genetic counsellor.
 
 ---
 
