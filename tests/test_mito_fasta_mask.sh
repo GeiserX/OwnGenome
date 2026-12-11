@@ -20,6 +20,11 @@
 #      too few chrM positions (docs/chip-data-guide.md), and the module's
 #      chrM VCF output is optional so the skip does not fail the task. The
 #      chip check of step 12 runs here on synthetic VCFs.
+#   5. Without the BAM, both paths name the record
+#      <sample>_chrM_reference_filled and say why in its description, so a
+#      FASTA whose uncalled positions are the reference whether read or not
+#      is labelled in the file itself (tests/e2e/haplogroup-explore-1-files.sh
+#      reads the artifact of a run without a BAM).
 #
 # Run: bash tests/test_mito_fasta_mask.sh
 set -euo pipefail
@@ -59,7 +64,12 @@ for f in "$SH" "$NF"; do
   grep -qE 'bcftools view -H -i ("[$]5"|\x27[$][{]keep[}]\x27)' "$f" \
     || fail "${name}: an empty or no-call-only chrM VCF still gives a FASTA (the check counts every record)"
   grep -q "##source=OwnGenome-chip-to-vcf" "$f" || fail "${name}: a chip (array) VCF still runs the step"
+  grep -qE 'FASTA_ID="[$][{](SAMPLE|meta[.]id)[}]_chrM_reference_filled read depth unknown [(]no BAM[)]: ' "$f" \
+    || fail "${name}: a FASTA written without the BAM is not labelled reference-filled in the file"
+  grep -qE 'awk -v n="([\\]?[$]FASTA_ID|[$]7)"' "$f" || fail "${name}: the record is not named from FASTA_ID"
 done
+# shellcheck disable=SC2016  # the dollar signs are the script's own
+grep -q '"$FASTA_ID" "$BAM_C"' "$SH" || fail "scripts/12-mito-haplogroup.sh: the record name is not FASTA_ID"
 grep -q 'emit: chrm_vcf, optional: true' "$NF" || fail "MITO_EXTRACT_CHRM fails when it skips a chip VCF"
 
 # The chip check of step 12, run on synthetic VCFs: a chip export is
@@ -69,6 +79,7 @@ if [ -n "$CHIP_CHECK" ]; then
   T=$(mktemp -d)
   printf '##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchrM\t73\t.\tA\tG\t.\t.\t.\tGT\t1\n' | gzip > "$T/chip.vcf.gz"
   printf '##fileformat=VCFv4.2\n##source=DeepVariant\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchrM\t73\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n' | gzip > "$T/wgs.vcf.gz"
+  # shellcheck disable=SC2034,SC2154  # VCF is read and CHIP set by the eval'd check
   for c in chip:1 wgs:0; do
     VCF="$T/${c%%:*}.vcf.gz"
     eval "$CHIP_CHECK"

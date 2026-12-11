@@ -98,18 +98,22 @@ fi
 # position is N (bcftools mpileup's depth, mito-depth-mask.awk), so an
 # uncovered base is not written as an observed rCRS base. Without the BAM the
 # depth is not known, and a position without a call reads as the reference
-# whether it was read or not. With no call to apply (no record, only
+# whether it was read or not: the record itself says so, named
+# <sample>_chrM_reference_filled, so the label travels with the file. With
+# no call to apply (no record, only
 # no-calls, or no majority allele) there is no FASTA.
 read -r MLEN MOFF MLB MLW < <(awk -F'\t' '$1 == "chrM" { print $2, $3, $4, $5 }' "${REF_FASTA}.fai" 2>/dev/null) || true
 if [ -n "${MLEN:-}" ] && [ -f "$REF_FASTA" ]; then
   echo "Writing the mtDNA sequence (FASTA)..."
   if [ "$SOURCE" = Mutect2 ]; then KEEP='FMT/AF>=0.5'; else KEEP='GT="A" || GT="AA"'; fi
   BAM_C=""
+  FASTA_ID="${SAMPLE}_chrM"
   if [ -f "$BAM" ]; then
     BAM_C=$(cpath "$BAM")
     echo "  positions with fewer than 10 reads in ${BAM} are written as N"
   else
-    echo "  WARNING: no BAM (${BAM}): positions without a call read as the reference, whether the reads covered them or not"
+    FASTA_ID="${SAMPLE}_chrM_reference_filled read depth unknown (no BAM): a position without a call is the reference base, whether reads covered it or not"
+    echo "  WARNING: no BAM (${BAM}): positions without a call read as the reference, whether the reads covered them or not; the record is named ${SAMPLE}_chrM_reference_filled"
   fi
   run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/scripts/lib/mito-depth-mask.awk:/mito-depth-mask.awk:ro" \
     "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
@@ -127,7 +131,7 @@ if [ -n "${MLEN:-}" ] && [ -f "$REF_FASTA" ]; then
      bcftools consensus -f "$4.ref.fa" ${mask[@]+"${mask[@]}"} -H A -i "$5" "$6" | awk -v n="$7" "NR == 1 { print \">\" n; next } 1" > "$4"
      rm -f "$4.ref.fa" "$4.mask.bed"' \
     _ "$REF_FASTA_C" "$MOFF" "$((MLEN + (MLEN + MLB - 1) / MLB * (MLW - MLB)))" "$(cpath "$FASTA")" "$KEEP" \
-    "$(cpath "$CHRM")" "${SAMPLE}_chrM" "$BAM_C" "$MLEN"
+    "$(cpath "$CHRM")" "$FASTA_ID" "$BAM_C" "$MLEN"
 else
   echo "mtDNA FASTA: not written (no chrM in ${REF_FASTA}.fai)"
 fi
