@@ -184,7 +184,8 @@ impl Rdcn {
     /// read-bearing bases, or as a rule of thumb when the read-bearing
     /// controls are under 10% of the read-bearing call (too little flanking
     /// sequence to trust the ratio against unmasked repeats), it returns
-    /// [`Rdcn::NoEvidence`]. Off chrX and
+    /// [`Rdcn::NoEvidence`], but only for counts that reproduce the written
+    /// RDCN. Off chrX and
     /// chrY, Delly's ploidy is always 2, so only ploidy 2 is checked; on
     /// chrX and chrY both 1 and 2 are checked and disagreement keeps
     /// Delly's value. Where `chrom_len` or a count is missing, or the counts
@@ -233,6 +234,17 @@ impl Rdcn {
         if !clipped && !overlaps_mask {
             return base;
         }
+        let ratio = rc / (left_rc + right_rc);
+        let sex_chrom = chrom_key(chrom).eq_ignore_ascii_case("X") || is_y(chrom);
+        let ploidies: &[f64] = if sex_chrom { &[1.0, 2.0] } else { &[2.0] };
+        // Counts that do not reproduce the written RDCN keep it, even when
+        // the flanks are too short to correct it.
+        if !ploidies
+            .iter()
+            .any(|&ploidy| (ploidy * ratio).round() == written as f64)
+        {
+            return base;
+        }
         let bearing_call = len - call_rf;
         let bearing_controls = (left - left_rf) + (right - right_rf);
         if bearing_call <= 0
@@ -241,10 +253,7 @@ impl Rdcn {
         {
             return Rdcn::NoEvidence;
         }
-        let ratio = rc / (left_rc + right_rc);
         let scale = bearing_controls as f64 / bearing_call as f64;
-        let sex_chrom = chrom_key(chrom).eq_ignore_ascii_case("X") || is_y(chrom);
-        let ploidies: &[f64] = if sex_chrom { &[1.0, 2.0] } else { &[2.0] };
         let mut corrected: Option<u64> = None;
         for &ploidy in ploidies {
             let raw = ploidy * ratio;

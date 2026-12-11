@@ -2026,6 +2026,35 @@ fn corrected_rdcn_returns_no_evidence_when_controls_or_call_lack_read_bearing_ba
 }
 
 #[test]
+fn corrected_rdcn_keeps_written_value_when_counts_do_not_fit_even_without_flanks() {
+    // Read-bearing controls under 10% of the call, but 2 * 100 / 200 = 1 does
+    // not reproduce the written 0: the counts cannot be trusted, so Delly's
+    // value stays instead of becoming NoEvidence.
+    assert_eq!(
+        corrected(
+            "chr1",
+            1_000_000,
+            240_000_000,
+            Some(CHR1),
+            [100, 100, 100, 0]
+        ),
+        Rdcn::Copies(0)
+    );
+    // Control: the same window with counts that do reproduce the written 1
+    // still has too little flanking sequence, so it is NoEvidence.
+    assert_eq!(
+        corrected(
+            "chr1",
+            1_000_000,
+            240_000_000,
+            Some(CHR1),
+            [100, 100, 100, 1]
+        ),
+        Rdcn::NoEvidence
+    );
+}
+
+#[test]
 fn corrected_rdcn_never_uses_ploidy_one_on_an_autosome() {
     // On an autosome Delly's ploidy is always 2: ratio 1.61 reproduces
     // written 2 only under ploidy 1 (ploidy 2 gives 3), so an autosomal call
@@ -2382,7 +2411,7 @@ fn clipped_rdcn_never_overflows_on_extreme_coordinates() {
     // which is under 10% of the call, so it returns NoEvidence without
     // overflowing END + half.
     assert_eq!(
-        corrected("chrUn", 0, i64::MAX - 10, Some(i64::MAX), [1, 10, 1, 5]),
+        corrected("chrUn", 0, i64::MAX - 10, Some(i64::MAX), [1, 10, 1, 10]),
         Rdcn::NoEvidence
     );
     // Extreme coordinates with controls >= 10% of the call also never
