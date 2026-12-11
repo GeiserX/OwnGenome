@@ -115,7 +115,8 @@ check "WES: MITO_VARIANTS still runs" test -n "$(grep -E '[ :>]MITO_VARIANTS ' "
 check "WES: SURVIVOR_MERGE still runs" test -n "$(grep -E '[ :>]SURVIVOR_MERGE ' "${DIR}/run.log")"
 check "WES: the mito line says what is not run" has 'mito_variants: not run: exome: the mtDNA copy number' "$LOG"
 check "WES: the log warns of the thin exome from MOSDEPTH's summary" \
-  has 'ex1: mosdepth: the mean depth over the capture regions is 0.00x, under 10x' "$LOG"
+  has 'mosdepth: the mean depth over the capture regions is 0.00x, under 10x' "$LOG"
+check "WES: the thin-exome warning does not print the sample's id" lacks 'ex1: mosdepth:' "$LOG"
 check "WES: the thin-exome warning names the possible causes" has 'Low depth there has more than one cause' "$LOG"
 check "WES: without --gencode_exons the share of exons is not checked" \
   has "without --gencode_exons the share of its bases on GENCODE's exons" "$LOG"

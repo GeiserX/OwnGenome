@@ -223,7 +223,7 @@ workflow BAM_ANALYSIS {
             MOSDEPTH.out.summary.subscribe { meta, summary ->
                 def thin = thin_exome_warning(summary)
                 if (thin) {
-                    log.warn "${meta.id}: mosdepth: ${thin}"
+                    log.warn "mosdepth: ${thin}"
                 }
             }
         }
