@@ -1,7 +1,7 @@
 use super::*;
 use og_render::sections::qc;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
-use og_summary::qc::{LOW_DEPTH_WARN, low_depth};
+use og_summary::qc::{LOW_DEPTH_WARN, depth_label, low_depth};
 use pycompat::fmt::{fixed, general};
 
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
@@ -181,22 +181,30 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     let coverage = data(summary, "coverage");
     if let Some(depth) = low_depth(num(get(coverage, "mean_depth"))) {
+        let label = depth_label(matches!(
+            get(coverage, "on_target"),
+            Some(Value::Bool(true))
+        ));
+        // Malformed parts of the summary read as "not measured" here: the
+        // card shows the error.
+        let callable = og_render::sections::coverage::callable_coverage(summary)
+            .unwrap_or_else(|_| "Callable coverage was not measured".to_owned());
         found.push(
             Finding::new(
                 Level::Trust,
                 "qc",
                 &["low-depth"],
                 format!(
-                    "Mean depth {}x is under {}x",
+                    "{label} {}x is under {}x",
                     fixed(depth, 1),
                     general(LOW_DEPTH_WARN, 6)
                 ),
                 format!(
-                    "Below {}x, small-variant calls are less accurate, so a negative result in any section is weaker: a variant that is there can go uncalled. Clinical genomes aim for 30x.",
+                    "Below {}x, small-variant calls (SNVs and small indels) are less accurate, so a negative small-variant result is weaker: a variant that is there can go uncalled. Copy-number, repeat and typing results have their own read checks. Clinical genomes aim for 30x. {callable}.",
                     general(LOW_DEPTH_WARN, 6)
                 ),
             )
-            .evidence("Mean depth", val(coverage, "mean_depth")),
+            .evidence(label, val(coverage, "mean_depth")),
         );
     }
     let d = data(summary, "sample_qc");

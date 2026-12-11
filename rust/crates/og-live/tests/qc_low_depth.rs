@@ -1,7 +1,7 @@
 //! A shallow genome says so on the live site.
 //!
 //! Below 15x mean depth small-variant calls lose accuracy
-//! (docs/16b-mosdepth.md), so a negative result in any section is weaker.
+//! (docs/16b-mosdepth.md), so a negative small-variant result is weaker.
 //! The site used to list the depth as a plain fact and lead with "No
 //! finding in what these steps assessed needs a doctor" at any depth. Now a
 //! low depth raises a Trust finding, flags the QC card, and the lead says
@@ -15,8 +15,7 @@ use pycompat::json::{Value, loads};
 use std::fs;
 use util::Work;
 
-const CAVEAT: &str =
-    "small-variant calls are less accurate and a negative result in any section is weaker.";
+const CAVEAT: &str = "small-variant calls are less accurate, so a negative small-variant result is weaker. Callable coverage was not measured: gene callability (step 16b) gave no result.";
 
 fn results(work: &Work, summary: &str, flags: &[&str]) -> Value {
     let path = work.dir.join("summary.json");
@@ -149,4 +148,26 @@ fn a_30x_genome_and_a_60x_exome_keep_todays_lead() {
         );
         assert!(!lead.contains(CAVEAT), "{lead}");
     }
+}
+
+/// An exome's finding and lead name its mean as the on-target mean.
+#[test]
+fn a_shallow_exome_names_its_on_target_mean() {
+    let work = Work::new("qc-low-depth-exome");
+    let summary = run(r#"{"mean_depth":8.0,"on_target":true}"#, false);
+    let doc = results(&work, &summary, &[]);
+    let found = low_depth_findings(&doc);
+    assert_eq!(found.len(), 1, "{:?}", field(&doc, "findings"));
+    assert_eq!(
+        text(field(found[0], "title")),
+        "Mean on-target depth 8.0x is under 15x"
+    );
+    let overview = results(&work, &summary, &["--overview"]);
+    let lead = text(field(&overview, "lead"));
+    assert!(
+        lead.contains(&format!(
+            "At a mean on-target depth of 8.0×, under 15×, {CAVEAT}"
+        )),
+        "{lead}"
+    );
 }

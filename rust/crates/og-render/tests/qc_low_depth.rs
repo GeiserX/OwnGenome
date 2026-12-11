@@ -1,16 +1,22 @@
 //! Both reports flag a mean depth under 15x.
 //!
 //! Below 15x small-variant calls lose accuracy (docs/16b-mosdepth.md), so a
-//! negative result in any section is weaker. The QC card used to print the
+//! negative small-variant result is weaker. The warning says only that, and
+//! gives the callable coverage the run measured beside it. The QC card used to print the
 //! depth as plain text at any depth. An exome's mean in the summary is its
 //! on-target mean, so a 60x exome is not flagged.
 
 use og_render::model::Summary;
 use og_render::{html, text};
 
-const WARNING: &str = "Mean depth 8.0x is under 15x: small-variant calls are less accurate and a negative result in any section is weaker";
+const WARNING: &str = "Mean depth 8.0x is under 15x: small-variant calls (SNVs and small indels) are less accurate, so a negative small-variant result is weaker. Callable coverage was not measured: gene callability (step 16b) gave no result";
 
 fn summary(coverage: &str) -> Summary {
+    with(coverage, "")
+}
+
+/// A summary with the coverage data given and `more` sections after it.
+fn with(coverage: &str, more: &str) -> Summary {
     Summary::parse(&format!(
         r#"{{
  "schema_version": 2, "sample": "S1", "generated_utc": "2026-11-20 12:00 UTC",
@@ -19,7 +25,7 @@ fn summary(coverage: &str) -> Summary {
  "manifest": [],
  "sections": {{
   "coverage": {{"title": "Coverage (mosdepth)", "state": "ok", "step": "16b", "source": "qc/S1.mosdepth.summary.txt",
-               "file_date": "2026-11-20 11:00:00", "note": null, "data": {coverage}}}
+               "file_date": "2026-11-20 11:00:00", "note": null, "data": {coverage}}}{more}
  }},
  "cyp2d6": null, "not_run": [], "not_assessed": []
 }}"#
@@ -64,4 +70,39 @@ fn a_30x_genome_and_a_60x_exome_are_not_flagged() {
         assert!(!card.contains("Low depth"), "{card}");
         assert!(!card.contains("is under 15x"), "{card}");
     }
+}
+
+/// An exome names its mean as the on-target mean in the warning.
+#[test]
+fn a_shallow_exome_is_flagged_as_its_on_target_mean() {
+    let s = summary(r#"{"mean_depth": 8.0, "on_target": true}"#);
+    let txt = text::report(&s).expect("the text report");
+    assert!(
+        txt.contains("  ** Mean on-target depth 8.0x is under 15x: small-variant calls"),
+        "{txt}"
+    );
+}
+
+/// The warning gives the callable coverage step 16b measured.
+#[test]
+fn the_warning_gives_the_callable_coverage_the_run_measured() {
+    let callability = r#",
+  "callability": {"title": "Gene callability", "state": "ok", "step": "16b", "source": "qc/S1.callability.tsv",
+                  "file_date": "2026-11-20 11:00:00", "note": null,
+                  "data": {"read": 140, "catalog_genes": 150}}"#;
+    let s = with(r#"{"mean_depth": 8.0}"#, callability);
+    let w = og_render::sections::coverage::low_depth_warning(&s)
+        .expect("a summary")
+        .expect("a warning");
+    assert!(
+        w.ends_with(
+            "Callable coverage: 140 of the 150 hard-to-read genes of the callability catalogue were read (step 16b)"
+        ),
+        "{w}"
+    );
+    let s = with(r#"{"mean_depth": 30.0}"#, callability);
+    assert_eq!(
+        og_render::sections::coverage::low_depth_warning(&s).expect("a summary"),
+        None
+    );
 }

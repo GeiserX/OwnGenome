@@ -2088,6 +2088,29 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         )),
         _ => None,
     };
+    // Between that floor and og-summary's LOW_DEPTH_WARN a gene stays
+    // assessed (the floor is unchanged), but small-variant calls there are
+    // less accurate, so each such row carries the reports' caveat.
+    let shallow = match (
+        &unproven,
+        depth.and_then(|d| og_summary::qc::low_depth(Some(d))),
+    ) {
+        (None, Some(d)) => {
+            let on_target = section(summary, "coverage")
+                .is_some_and(|c| matches!(get(c, &["on_target"]), Some(Value::Bool(true))));
+            Some(format!(
+                "the {} is {}x, under {}x: small-variant calls (SNVs and small indels) are less accurate, so a negative result in this gene is weaker",
+                if on_target {
+                    "exome's mean on-target depth"
+                } else {
+                    "genome's mean depth"
+                },
+                pycompat::fmt::fixed(d, 1),
+                pycompat::fmt::general(og_summary::qc::LOW_DEPTH_WARN, 6)
+            ))
+        }
+        _ => None,
+    };
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let screen = |gene: &str, panel: &str| -> Value {
@@ -2111,7 +2134,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 None,
                 Some(note.clone()),
             ),
-            (None, None) => cov(gene, panel, "assessed", None, None, None),
+            (None, None) => cov(gene, panel, "assessed", None, None, shallow.clone()),
         }
     };
     let hide = secondary_findings::filtered(summary);

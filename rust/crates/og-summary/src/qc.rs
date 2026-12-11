@@ -62,10 +62,23 @@ pub fn low_depth(mean_depth: Option<f64>) -> Option<f64> {
     mean_depth.filter(|d| *d < LOW_DEPTH_WARN)
 }
 
-/// The warning both reports and the live site show for a low mean depth.
-pub fn low_depth_warning(depth: f64) -> String {
+/// What the mean depth is called: the mean over the capture regions for an
+/// exome (`on_target`), else the genome's mean.
+pub fn depth_label(on_target: bool) -> &'static str {
+    if on_target {
+        "Mean on-target depth"
+    } else {
+        "Mean depth"
+    }
+}
+
+/// The warning both reports and the live site show for a low mean depth. It
+/// is about small-variant calls only: copy-number, repeat, typing and other
+/// results have their own read checks.
+pub fn low_depth_warning(depth: f64, on_target: bool) -> String {
     format!(
-        "Mean depth {}x is under {}x: small-variant calls are less accurate and a negative result in any section is weaker",
+        "{} {}x is under {}x: small-variant calls (SNVs and small indels) are less accurate, so a negative small-variant result is weaker",
+        depth_label(on_target),
         fixed(depth, 1),
         general(LOW_DEPTH_WARN, 6)
     )

@@ -774,6 +774,51 @@ fn a_gene_is_assessed_only_with_evidence_that_it_was_read() {
     assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "assessed");
 }
 
+/// Under 15x small-variant calls are less accurate, as both reports and
+/// the live site warn. The depth floor of 10 is unchanged: 8x is not
+/// assessed, 12x is assessed with the caveat on the row, and an exome's
+/// on-target mean is named as such. 31.5x and a 60x exome carry no caveat.
+#[test]
+fn a_shallow_genome_s_assessed_genes_carry_the_small_variant_caveat() {
+    let at = |name: &str, data: &str| {
+        let (b, _) = run(
+            name,
+            &swap(
+                "coverage",
+                &format!(r#""coverage":{{"state":"ok","data":{data}}}"#),
+            ),
+        );
+        coverage(&b, "BRCA1")[0].clone()
+    };
+    let row = at("depth-8", r#"{"mean_depth":8.0}"#);
+    assert_eq!(
+        (st(&row, &["state"]), st(&row, &["reason"])),
+        ("not_assessed", "low_depth"),
+        "{row:?}"
+    );
+    let row = at("depth-12", r#"{"mean_depth":12.0}"#);
+    assert_eq!(st(&row, &["state"]), "assessed", "{row:?}");
+    assert_eq!(
+        st(&row, &["note"]),
+        "the genome's mean depth is 12.0x, under 15x: small-variant calls (SNVs and small indels) are less accurate, so a negative result in this gene is weaker"
+    );
+    let row = at("exome-12", r#"{"mean_depth":12.0,"on_target":true}"#);
+    assert_eq!(st(&row, &["state"]), "assessed", "{row:?}");
+    assert!(
+        st(&row, &["note"]).starts_with("the exome's mean on-target depth is 12.0x, under 15x"),
+        "{row:?}"
+    );
+    for (name, data) in [
+        ("depth-31", r#"{"mean_depth":31.5}"#),
+        ("exome-60", r#"{"mean_depth":60.0,"on_target":true}"#),
+        ("depth-15", r#"{"mean_depth":15.0}"#),
+    ] {
+        let row = at(name, data);
+        assert_eq!(st(&row, &["state"]), "assessed", "{name}: {row:?}");
+        assert!(get(&row, &["note"]).is_none(), "{name}: {row:?}");
+    }
+}
+
 #[test]
 fn a_call_never_sits_beside_not_assessed_nor_assessed_with_an_allele_missing() {
     // Without step 16b, CACNA1S and RYR1 (on both the ACMG SF and CPIC
