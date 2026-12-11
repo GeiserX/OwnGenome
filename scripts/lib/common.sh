@@ -454,7 +454,7 @@ pass_filter_for() {
     echo $p $d $o $c' _ "$(cpath "$vcf")") || counts=""
   read -r n_pass n_dot n_other chip <<<"$counts" || true
   if ! [[ "${n_pass:-} ${n_dot:-} ${n_other:-} ${chip:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [01]$ ]]; then
-    echo "ERROR: could not read the FILTER column of ${vcf} (got '${counts}')." >&2
+    echo "ERROR: could not read the FILTER column of the VCF (got '${counts}')." >&2
     return 1
   fi
   PASS_FILTER=PASS
@@ -467,28 +467,28 @@ pass_filter_for() {
       if [ "$n_dot" -gt 0 ]; then
         PASS_FILTER=".,PASS"
         UNFILTERED_REASON=allow_unfiltered
-        echo "WARNING: ${vcf} has no PASS record; ALLOW_UNFILTERED is set, so FILTER '.' (unfiltered) records are read as PASS." >&2
+        echo "WARNING: the VCF has no PASS record; ALLOW_UNFILTERED is set, so FILTER '.' (unfiltered) records are read as PASS." >&2
         return 0
       fi ;;
   esac
   if [ "$n_dot" -gt 0 ] && [ "$n_other" -eq 0 ] && [ "$chip" -eq 1 ]; then
     PASS_FILTER=".,PASS"
     UNFILTERED_REASON=array_export
-    echo "NOTICE: ${vcf} is an array export (FILTER '.' throughout); its calls are read as PASS for review. Confirm any finding in a clinical lab."
+    echo "NOTICE: the VCF is an array export (FILTER '.' throughout); its calls are read as PASS for review. Confirm any finding in a clinical lab."
     return 0
   fi
   if [ "$n_dot" -gt 0 ] && [ "$n_other" -gt 0 ]; then
-    echo "ERROR: ${vcf} has no PASS record: some calls are unfiltered (FILTER '.') and the others failed a filter." >&2
+    echo "ERROR: the VCF has no PASS record: some calls are unfiltered (FILTER '.') and the others failed a filter." >&2
     echo "  This step reads PASS records only, so it would report zero findings." >&2
     echo "  Filter the calls with your caller's recommended filters and run step 13 again," >&2
     echo "  or set ALLOW_UNFILTERED=1 to read FILTER '.' as PASS (no quality filter is then applied)." >&2
   elif [ "$n_dot" -gt 0 ]; then
-    echo "ERROR: ${vcf} has no PASS record: its calls are unfiltered (FILTER '.'), as raw GATK HaplotypeCaller and FreeBayes calls are." >&2
+    echo "ERROR: the VCF has no PASS record: its calls are unfiltered (FILTER '.'), as raw GATK HaplotypeCaller and FreeBayes calls are." >&2
     echo "  This step reads PASS records only, so it would report zero findings." >&2
     echo "  Filter the calls with your caller's recommended filters and run step 13 again," >&2
     echo "  or set ALLOW_UNFILTERED=1 to read FILTER '.' as PASS (no quality filter is then applied)." >&2
   else
-    echo "ERROR: ${vcf} has no PASS record: every record failed a filter, so this step would report zero findings." >&2
+    echo "ERROR: the VCF has no PASS record: every record failed a filter, so this step would report zero findings." >&2
   fi
   return 1
 }

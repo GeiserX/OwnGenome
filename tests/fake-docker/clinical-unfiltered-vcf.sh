@@ -71,6 +71,13 @@ no_tier_ran() {
   fi
 }
 
+# unnamed NAME: the FILTER check's messages name "the VCF", never the
+# sample's file.
+unnamed() {
+  output_lacks "$1" "sample1_vep[.]vcf[.]gz (has no PASS|is an array)|FILTER column of [^ ]*sample1"
+  output_has "$1" "the VCF (has no PASS|is an array)|FILTER column of the VCF"
+}
+
 # note_is STEP DIR REASON: the step's unfiltered note holds REASON.
 note_is() {
   local f="${GENOME_DIR}/sample1/$2/sample1_unfiltered.tsv"
@@ -84,6 +91,7 @@ for step in 23-clinical-filter 31-slivar; do
   : > "$FAKE_DOCKER_LOG"
   export FILTER_ANSWER="0 1 0 0"
   run_rc "${step}-dot" "${SCRIPTS}/${step}.sh" sample1
+  unnamed "${step}-dot"
   expect_rc "${step}-dot" 1
   output_has "${step}-dot" "has no PASS record: its calls are unfiltered \(FILTER '\.'\)"
   output_has "${step}-dot" 'ALLOW_UNFILTERED=1'
@@ -101,6 +109,7 @@ for step in 23-clinical-filter 31-slivar; do
   : > "$FAKE_DOCKER_LOG"
   export FILTER_ANSWER="0 1 0 0"
   ALLOW_UNFILTERED=1 run_rc "${step}-optin" "${SCRIPTS}/${step}.sh" sample1
+  unnamed "${step}-optin"
   output_has "${step}-optin" "ALLOW_UNFILTERED is set, so FILTER '\.' \(unfiltered\) records are read as PASS"
   docker_log_has 'bcftools view -f \.\\?,PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read '.,PASS' with ALLOW_UNFILTERED=1"
   note_is "${step}-optin" "$dir" allow_unfiltered
@@ -109,6 +118,7 @@ for step in 23-clinical-filter 31-slivar; do
   : > "$FAKE_DOCKER_LOG"
   export FILTER_ANSWER="0 1 0 1"
   run_rc "${step}-chip" "${SCRIPTS}/${step}.sh" sample1
+  unnamed "${step}-chip"
   output_has "${step}-chip" 'is an array export'
   docker_log_has 'bcftools view -f \.\\?,PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read '.,PASS' for a chip-to-vcf export"
   note_is "${step}-chip" "$dir" array_export
@@ -134,6 +144,7 @@ for step in 23-clinical-filter 31-slivar; do
   for mode in missing body; do
     : > "$FAKE_DOCKER_LOG"
     FAKE_BCF_MODE=$mode run_rc "${step}-read-${mode}" "${SCRIPTS}/${step}.sh" sample1
+    unnamed "${step}-read-${mode}"
     expect_rc "${step}-read-${mode}" 1
     output_has "${step}-read-${mode}" 'could not read the FILTER column'
     output_lacks "${step}-read-${mode}" 'no PASS record'
