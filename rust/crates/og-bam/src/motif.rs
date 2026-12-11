@@ -58,7 +58,7 @@ const BENIGN_SHARE: f64 = 0.5;
 
 const COLUMNS: &str = "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\t\
                        dominant_share\tmotif_shares\tverdict\tnote";
-/// The last column of the table: its cells hold [`MIN_ANCHOR_MAPQ`]. A table
+/// The last column of the table: its cells hold `MIN_ANCHOR_MAPQ` (20). A table
 /// without it was counted before reads had to be placed at the locus, and
 /// `og summary collect` does not read its verdicts.
 pub const ANCHOR_COLUMN: &str = "PGP_MOTIF_ANCHOR_V2";
