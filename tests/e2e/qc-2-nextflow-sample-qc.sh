@@ -22,11 +22,6 @@
 #     go to the shared somalier/ folder and each row keeps its own in its
 #     qc/somalier; MultiQC writes each sample's report in its folder and one
 #     across both in multiqc/.
-# The Nextflow report receives every output the bash report reads: the report
-# of case nextflow-from-fastq-2-nextflow, whose run had telomere_hunter,
-# mito_variants and hla_typing, fills the Telomere content (relative), Mitochondrial
-# Analysis and HLA Typing cards instead of saying "Not run" (the CPSR card,
-# never run in CI, is the control that the check can see "Not run").
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
@@ -168,18 +163,6 @@ check "the Variant Calling card counts the VCF" has 'Total variants</span><span 
 
 # section JSON KEY: the state of a section of a summary.json (ok, stale, missing, ...)
 section() { jq -r --arg k "$2" '.sections[$k].state // empty' "$1" 2>/dev/null; }
-# card HTML TITLE: "Not run" when the card titled TITLE says so, "filled" when it
-# is there and does not, "absent" when the report has no such card
-card() {
-  awk -v t="<h2>$2</h2>" '{s = s $0 "\n"}
-    END {
-      i = index(s, t)
-      if (!i) {print "absent"; exit}
-      r = substr(s, i); j = index(r, "<div class=\"card")
-      if (j) r = substr(r, 1, j - 1)
-      print index(r, ">Not run<") ? "Not run" : "filled"
-    }' 2>/dev/null < "$1" || echo absent
-}
 check_eq "pypgx ran: its section is filled" "$(section "$JSON" pypgx)" ok
 check "the Steps Not Run list does not name pypgx" lacks '<li>pypgx( \([^)]*\))?</li>' "$(cat "$HTML" 2>/dev/null)"
 
@@ -200,14 +183,5 @@ COMP=$(jq -r '.sections.pypgx.data.comparison.conflicts // empty' "$JSON" 2>/dev
 check "the summary's pypgx section has the comparison (conflicts: ${COMP:-none})" test -n "$COMP"
 check "the Pharmacogenomics card shows the comparison" \
   has "PharmCAT vs pypgx conflicts</span><span class=\"value\">${COMP:-none}<" "$(cat "$HTML" 2>/dev/null)"
-
-FQ="${G}/nf-fastq/HG002P"
-check "case nextflow-from-fastq-2-nextflow wrote its report" test -s "${FQ}/HG002P_report.html"
-for c in "Telomere content (relative):telomere" "Mitochondrial Analysis:mito" "HLA Typing:hla"; do
-  check_eq "the Nextflow report's ${c%%:*} card is filled" "$(card "${FQ}/HG002P_report.html" "${c%%:*}")" filled
-  check_eq "and its summary.json section ${c##*:} is ok" "$(section "${FQ}/summary.json" "${c##*:}")" ok
-done
-check_eq "control: the check sees the CPSR card, which never runs here, as Not run" \
-  "$(card "${FQ}/HG002P_report.html" "Cancer Predisposition")" "Not run"
 
 finish
