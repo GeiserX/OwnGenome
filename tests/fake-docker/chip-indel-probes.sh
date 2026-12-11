@@ -43,8 +43,13 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-chip"
 # probes (D), beside SNPs and a no-call. The I/D rows leave before the MT remap:
 # the MT probe in the chain gap (301) is listed, not dropped, and the one past
 # the gap (400) keeps its vendor position, while the MT SNP at 350 moves to 349.
+# Each file's header names build 37: the hook reports no heterozygous calls,
+# so the build check on the data cannot settle the build by itself.
 mkdir -p "${G}/S1/raw"
-printf '# rsid\tchromosome\tposition\tgenotype\n' > "${G}/S1/raw/S1_raw.txt"
+{
+  printf '# We are using reference human assembly build 37.\n'
+  printf '# rsid\tchromosome\tposition\tgenotype\n'
+} > "${G}/S1/raw/S1_raw.txt"
 printf '%s\t%s\t%s\t%s\n' \
   rs9000001 1 101 AG \
   i9000002 1 202 DI \
@@ -82,6 +87,7 @@ output_has 23andme '^  Indel probes \(I/D genotypes\): 6 not assessed, listed in
 mkdir -p "${G}/S2/raw"
 {
   printf '#AncestryDNA raw data download\n'
+  printf '#Genotypes use human reference build 37.1 coordinates.\n'
   printf 'rsid\tchromosome\tposition\tallele1\tallele2\n'
   printf '%s\t%s\t%s\t%s\t%s\n' \
     rs9100001 1 101 A G \
@@ -96,7 +102,7 @@ output_has ancestrydna '^  Indel probes \(I/D genotypes\): 1 not assessed'
 
 # --- No I/D row: an empty list, a count of 0 and no warning. A list left by an
 # earlier run of the same sample is replaced.
-printf '# rsid\tchromosome\tposition\tgenotype\nrs9000001\t1\t101\tAG\n' > "${G}/S1/raw/S1_raw.txt"
+printf '# We are using reference human assembly build 37.\n# rsid\tchromosome\tposition\tgenotype\nrs9000001\t1\t101\tAG\n' > "${G}/S1/raw/S1_raw.txt"
 run_expect 0 no-indels "${SCRIPTS}/chip-to-vcf.sh" S1 23andme
 [ "$(cat "${G}/S1/raw/S1_unsupported_indels.tsv")" = "$(printf 'rsid\tchrom\tpos\tcall')" ] \
   || fail "no-indels: the list should hold its header only, got: $(cat "${G}/S1/raw/S1_unsupported_indels.tsv")"
