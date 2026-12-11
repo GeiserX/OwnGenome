@@ -181,8 +181,10 @@ impl Rdcn {
     /// or `CIEND` shifts. It runs whenever the controls are clipped or any
     /// of the three windows overlaps [`READ_FREE_REGIONS`]; otherwise it
     /// returns [`Rdcn::from_format`]'s value unchanged. If the call has no
-    /// read-bearing bases or the read-bearing controls are under 10% of the
-    /// read-bearing call, it returns [`Rdcn::NoEvidence`]. Off chrX and
+    /// read-bearing bases, or as a rule of thumb when the read-bearing
+    /// controls are under 10% of the read-bearing call (too little flanking
+    /// sequence to trust the ratio against unmasked repeats), it returns
+    /// [`Rdcn::NoEvidence`]. Off chrX and
     /// chrY, Delly's ploidy is always 2, so only ploidy 2 is checked; on
     /// chrX and chrY both 1 and 2 are checked and disagreement keeps
     /// Delly's value. Where `chrom_len` or a count is missing, or the counts
@@ -461,24 +463,32 @@ pub const MASKED_BANDS: [(&str, i128, i128); 25] = [
 ];
 
 /// GRCh38's read-free regions of at least 100 kb on chr1-22, chrX and chrY:
-/// UCSC hg38 `gap.txt.gz` and `centromeres.txt.gz` merged, as (chrom,
-/// 0-based start, exclusive end) (68 rows, 202,058,510 bp). Delly requires
-/// MAPQ >= 5 on both reads of a pair, so it counts almost no reads in N gaps
-/// or centromere models; [`Rdcn::from_format_corrected`] subtracts these
-/// spans from each window's length.
+/// UCSC hg38 `gap.txt.gz` and `centromeres.txt.gz`, plus the two chrY PARs
+/// hard-masked with N in NCBI's GRCh38 no-ALT analysis set (not listed in
+/// UCSC's gap table), merged as (chrom, 0-based start, exclusive end) (69
+/// rows, 204,975,853 bp). Delly requires MAPQ >= 5 on both reads of a pair,
+/// so it counts almost no reads in N gaps, centromere models or the N-masked
+/// chrY PARs; [`Rdcn::from_format_corrected`] subtracts these spans from
+/// each window's length.
 ///
 /// Sources (retrieved 2026-12-11):
 /// - `https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/gap.txt.gz`
 ///   (sha256 `c466135bf8553f007960b3bd7d747343d014143a0415c127d1452bbe484bf1c1`)
 /// - `https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/centromeres.txt.gz`
 ///   (sha256 `013c8d165402908f7c9e6de7860534fad2c85ac75e9dd2127166a23b06cac3bd`)
+/// - `https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/GCA_000001405.15_GRCh38/seqs_for_alignment_pipelines.ucsc_ids/unmasked_cognates_of_masked_CEN_PAR.txt`
+///   (sha256 `376130b575dd1a585381ec786ceb9813d15c8111e756f05f0b81e207412a7492`;
+///   chrY PAR1 and PAR2, hard-masked with N in the analysis set as described
+///   in `README_analysis_sets.txt`)
 ///
 /// Regenerate with:
-///   gzip -cd gap.txt.gz centromeres.txt.gz \
-///     | awk -F'\t' '$2 ~ /^chr([1-9]|1[0-9]|2[0-2]|X|Y)$/ { print $2, $3, $4 }' \
+///   ( gzip -cd gap.txt.gz centromeres.txt.gz \
+///       | awk -F'\t' '$2 ~ /^chr([1-9]|1[0-9]|2[0-2]|X|Y)$/ { print $2, $3, $4 }'; \
+///     awk -F'\t' '$2 == "chrY" && $6 ~ /^PAR#/ { print $2, $3 - 1, $4 }' \
+///       unmasked_cognates_of_masked_CEN_PAR.txt ) \
 ///     | sort -k1,1V -k2,2n \
 ///     | awk '{ if ($1 == c && $2 <= e) { if ($3 > e) e = $3 } else { if (c != "" && e - s >= 100000) printf "(\"%s\", %d, %d),\n", c, s, e; c = $1; s = $2; e = $3 } } END { if (c != "" && e - s >= 100000) printf "(\"%s\", %d, %d),\n", c, s, e }'
-pub const READ_FREE_REGIONS: [(&str, i64, i64); 68] = [
+pub const READ_FREE_REGIONS: [(&str, i64, i64); 69] = [
     ("chr1", 121_976_459, 124_932_824),
     ("chr1", 125_184_587, 143_184_587),
     ("chr2", 89_330_679, 89_530_679),
@@ -544,9 +554,10 @@ pub const READ_FREE_REGIONS: [(&str, i64, i64); 68] = [
     ("chrX", 49_348_394, 49_528_394),
     ("chrX", 58_555_579, 62_462_542),
     ("chrX", 115_738_949, 115_838_949),
-    ("chrY", 1_949_345, 2_132_994),
+    ("chrY", 10_000, 2_781_479),
     ("chrY", 10_266_944, 10_594_039),
     ("chrY", 26_673_214, 56_673_214),
+    ("chrY", 56_887_902, 57_217_415),
 ];
 
 /// Bases of the 0-based, half-open window `[start, end)` inside
