@@ -18,7 +18,10 @@
 //!   decision kept from a run with another policy is made again.
 //! - `cohort plan|decide` settles the labels rows of one Nextflow run share:
 //!   `plan` prints one `pair<TAB>A<TAB>B<TAB>SKETCH_A<TAB>SKETCH_B<TAB>METHOD`
-//!   line per pair, `decide` reads their pairs tables (`--pairs A:B=FILE`).
+//!   line per pair, `decide` reads their pairs tables (`--pairs A:B=FILE`)
+//!   and prints a `status<TAB>SAMPLE<TAB>CODE` line for each sample of a
+//!   pair kept under the override or without a comparison, whose status
+//!   file in `--status-dir` it marks, and `pairs<TAB>N`.
 //! - `compare` prints the verdict of one `somalier relate` pairs table.
 //!
 //! A refusal is `ERROR: ...` on stderr and exit 1; a usage error exit 2.
@@ -28,7 +31,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::IdentityError;
-use crate::bind::{self, Assay, Evidence, Policy, Request};
+use crate::bind::{self, Assay, Evidence, Policy, Request, Status};
 use crate::cohort;
 use crate::genotype::{self, Verdict as Gt};
 use crate::header;
@@ -41,6 +44,7 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
                         [--run ID] [--assay wgs|exome] --sites FILE|--no-sites [--allow-unverified] [--sketch FILE] [--pairs SAMPLE=PAIRS.tsv]...
        og identity cohort plan --genome-dir DIR --roster FILE
        og identity cohort decide --genome-dir DIR --roster FILE [--pairs A:B=PAIRS.tsv]... [--allow-unverified] [--no-sites]
+                                 [--status-dir DIR]
        og identity compare PAIRS.tsv
 ";
 
@@ -59,6 +63,7 @@ struct Args {
     allow_unverified: bool,
     no_sites: bool,
     sites: Option<PathBuf>,
+    status_dir: Option<PathBuf>,
 }
 
 fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
@@ -101,6 +106,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--allow-unverified" if verb != "cohort plan" => a.allow_unverified = true,
             "--no-sites" if verb != "cohort plan" => a.no_sites = true,
             "--sites" if verb == "plan" || verb == "bind" => a.sites = Some(v.into()),
+            "--status-dir" if verb == "cohort decide" => a.status_dir = Some(v.into()),
             other => return Err(format!("unrecognized argument '{other}'")),
         }
         i += 1;
@@ -286,9 +292,25 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         tables.insert(k.clone(), read_text(f).map_err(Ok)?);
     }
     let mut first_error = None;
-    for v in cohort::decide(&pairs, &tables, a.allow_unverified, a.no_sites) {
+    let mut caveats: BTreeMap<String, Status> = BTreeMap::new();
+    for (p, v) in pairs.iter().zip(cohort::decide(
+        &pairs,
+        &tables,
+        a.allow_unverified,
+        a.no_sites,
+    )) {
         match v {
-            Ok(notice) => eprintln!("{notice}"),
+            Ok(kept) => {
+                eprintln!("{kept}");
+                if let Some(c) = kept.caveat {
+                    for s in [&p.a, &p.b] {
+                        let e = caveats.entry(s.clone()).or_insert(c);
+                        if c == Status::InconclusiveOverride {
+                            *e = c;
+                        }
+                    }
+                }
+            }
             Err(e) => {
                 if first_error.is_some() {
                     eprintln!("ERROR: {e}");
@@ -298,11 +320,25 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
             }
         }
     }
-    let _ = writeln!(out, "pairs\t{}", pairs.len());
-    match first_error {
-        Some(e) => Err(Ok(e)),
-        None => Ok(()),
+    if let Some(e) = first_error {
+        let _ = writeln!(out, "pairs\t{}", pairs.len());
+        return Err(Ok(e));
     }
+    // Both samples of a pair kept with a caveat show it on every surface:
+    // their status files (--status-dir, the copies the reports read) say
+    // inconclusive_override or not_checked, as a row's own would. One
+    // `status` line per such sample gives the status it ends with.
+    for (s, caveat) in &caveats {
+        let shown = match &a.status_dir {
+            Some(dir) => {
+                cohort::mark(&dir.join(format!("{s}.identity.tsv")), *caveat).map_err(Ok)?
+            }
+            None => *caveat,
+        };
+        let _ = writeln!(out, "status\t{s}\t{}", shown.as_str());
+    }
+    let _ = writeln!(out, "pairs\t{}", pairs.len());
+    Ok(())
 }
 
 /// `og identity VERB ARGS`: the exit code.

@@ -320,5 +320,48 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
         ),
         "{err}"
     );
+    // Too few sites, under the override: both samples' status files, the
+    // copies the reports read, say so.
+    let status = g.join("status");
+    fs::create_dir_all(&status).unwrap();
+    for s in ["A", "B"] {
+        fs::write(
+            status.join(format!("{s}.identity.tsv")),
+            format!(
+                "key\tvalue\nsample\t{s}\nidentity\tsingle_source\ninputs\t1\nnote\tone input\n"
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(
+        &pairs,
+        format!("{PAIRS}a\tb\t0.99\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t300\t0\t0\t-1\n"),
+    )
+    .unwrap();
+    let mut args = base.to_vec();
+    args[2] = "decide";
+    let p = format!("A:B={}", pairs.display());
+    args.extend(["--pairs", &p]);
+    let (code, _, err) = og(&args);
+    assert_eq!(code, 1, "too few sites without the override: {err}");
+    let st = status.to_str().unwrap();
+    args.extend(["--allow-unverified", "--status-dir", st]);
+    let (code, out, err) = og(&args);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            "status\tA\tinconclusive_override\nstatus\tB\tinconclusive_override\npairs\t1\n"
+        ),
+        "{err}"
+    );
+    for s in ["A", "B"] {
+        let text = fs::read_to_string(status.join(format!("{s}.identity.tsv"))).unwrap();
+        assert!(text.contains("identity\tinconclusive_override\n"), "{text}");
+        assert!(
+            text.contains("note\tINCONCLUSIVE, accepted under the override: "),
+            "{text}"
+        );
+    }
     let _ = fs::remove_dir_all(&g);
 }

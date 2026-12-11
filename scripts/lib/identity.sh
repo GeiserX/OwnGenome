@@ -37,7 +37,7 @@
 #     words, with no label or genotype. PRIOR's records of the other
 #     samples in ROSTER are left out: rows of one run do not wait for each
 #     other, and identity_cohort settles them.
-#   identity_cohort GENOME_DIR WORK ROSTER
+#   identity_cohort GENOME_DIR WORK ROSTER [STATUS_DIR]
 #     Once every row of a Nextflow run is bound: og identity cohort plan
 #     names each pair of ROSTER's samples whose records share a label,
 #     somalier relate compares their anchors' sketches (one call per pair,
@@ -45,7 +45,12 @@
 #     decide keeps a label two people share and refuses one person under
 #     two rows. Without IDENTITY_SITES nothing is compared: decide gets
 #     --no-sites and keeps each shared label as not checked, with a
-#     WARNING. Prints "pairs<TAB>N"; a refusal is og's ERROR line and
+#     WARNING. A pair kept under OG_IDENTITY_UNVERIFIED=accept, or kept
+#     with no comparison, marks both samples' status files in STATUS_DIR
+#     (<sample>.identity.tsv, as identity_row writes them)
+#     inconclusive_override or not_checked, unless a file shows the
+#     stronger caveat already, and prints a "status<TAB>SAMPLE<TAB>CODE"
+#     line for each. Prints "pairs<TAB>N"; a refusal is og's ERROR line and
 #     return 1.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
@@ -170,7 +175,7 @@ identity_row() {
 }
 
 identity_cohort() {
-  local genome=$1 work=$2 roster=$3 key a b ska skb method n=0 log plan
+  local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 log plan
   local -a pairs unknown
   pairs=()
   log="${work}/cohort.log"
@@ -194,5 +199,6 @@ identity_cohort() {
   done <<<"$plan"
   [ -n "${IDENTITY_SITES:-}" ] || pairs+=(--no-sites)
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then pairs+=(--allow-unverified); fi
+  [ -z "$status" ] || pairs+=(--status-dir "$status")
   identity_og identity cohort decide --genome-dir "$genome" --roster "$roster" ${pairs[@]+"${pairs[@]}"}
 }

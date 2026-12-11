@@ -36,7 +36,8 @@
 #     compares nothing and keeps the shared label with a WARNING;
 #   - IDENTITY_BIND's and IDENTITY_COHORT's script: blocks, rendered as
 #     Nextflow would, run the same and write the status, the record and the
-#     cohort's verdict.
+#     cohort's verdict;
+#   - only IDENTITY_COHORT publishes, so a refused run publishes nothing.
 #
 # Needs og built for this machine (scripts/setup.sh --og, or OG=path/to/og).
 # Without og the test is skipped with a note; with OG_REQUIRED set, the skip
@@ -351,16 +352,23 @@ else
   fail "row with the run's other records in the prior folder: rc=${RC}: ${OUT}"
 fi
 # cohort NAME: identity_cohort over the records of rows a and NAME; sets OUT, RC.
+# With STATUS set, CA's and CB's status files go to that folder first and
+# identity_cohort gets it.
 cohort() {
   local c="${WORK}/cohort-$1"
   rm -rf "$c"
   mkdir -p "${c}/genome/.owngenome-identity"
   cp -R "${WORK}/alone-a/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" \
     "${c}/genome/.owngenome-identity/"
+  if [ -n "${STATUS:-}" ]; then
+    rm -rf "$STATUS"; mkdir -p "$STATUS"
+    cp "${WORK}/alone-a/status.tsv" "${STATUS}/CA.identity.tsv"
+    cp "${WORK}/alone-$1/status.tsv" "${STATUS}/CB.identity.tsv"
+  fi
   : > "$RELATE_LOG"
   set +e
   OUT=$(IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} bash -c '. "$1"; shift; identity_cohort "$@"' _ \
-    "${REPO}/scripts/lib/identity.sh" "${c}/genome" "${c}/work" "${WORK}/cohort-roster.txt" 2>&1)
+    "${REPO}/scripts/lib/identity.sh" "${c}/genome" "${c}/work" "${WORK}/cohort-roster.txt" ${STATUS:+"$STATUS"} 2>&1)
   RC=$?
   set -e
 }
@@ -385,6 +393,29 @@ if [ "$RC" -eq 0 ] && [ ! -s "$RELATE_LOG" ] && grep -qx $'pairs\t1' <<<"$OUT" &
   pass "without a sites file the cohort compares nothing and keeps the shared label as not checked"
 else
   fail "cohort without sites: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+# A pair the genotypes cannot settle: refused, or kept under the override
+# with both samples' status files marked, as their own row's override is.
+bind_alone d CB kit1 THIN
+STATUS="${WORK}/cohort-status" cohort d; note
+if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT" &&
+   grep -qx $'identity\tsingle_source' "${WORK}/cohort-status/CA.identity.tsv"; then
+  pass "the cohort refuses a shared label the genotypes cannot settle"
+else
+  fail "cohort, thin pair: rc=${RC}: ${OUT}"
+fi
+OG_IDENTITY_UNVERIFIED=accept STATUS="${WORK}/cohort-status" cohort d; note
+marked=0
+for s in CA CB; do
+  grep -qx $'identity\tinconclusive_override' "${WORK}/cohort-status/${s}.identity.tsv" &&
+    grep -q $'^note\tINCONCLUSIVE, accepted under the override: ' "${WORK}/cohort-status/${s}.identity.tsv" &&
+    grep -qx $'sample\t'"$s" "${WORK}/cohort-status/${s}.identity.tsv" && marked=$((marked + 1))
+done
+if [ "$RC" -eq 0 ] && [ "$marked" -eq 2 ] && grep -qx $'status\tCA\tinconclusive_override' <<<"$OUT" && grep -qx $'status\tCB\tinconclusive_override' <<<"$OUT" &&
+   grep -qx $'pairs\t1' <<<"$OUT"; then
+  pass "a shared label kept under the override marks both samples' status files"
+else
+  fail "cohort override: rc=${RC}, marked ${marked}: ${OUT} $(cat "${WORK}/cohort-status/"*.tsv 2>&1)"
 fi
 
 # --- IDENTITY_BIND's script: block --------------------------------------------------
@@ -440,21 +471,55 @@ sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -
 if grep -n "[$]{" "${WORK}/cohort.sh" | grep -v '[$]{\(r\|og_tree\)}'; then
   fail "IDENTITY_COHORT's block has a Groovy value this test does not render"
 fi
-T3=$(mktemp -d "${WORK}/nf.XXXXXX")
-mkdir -p "${T3}/records"
-cp -R "${WORK}/alone-a/genome/.owngenome-identity/CA" "${WORK}/alone-b/genome/.owngenome-identity/CB" "${T3}/records/"
-cp "${REPO}/scripts/lib/identity.sh" "${T3}/identity.sh"
-: > "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
-set +e
-OUT=$(cd "$T3" && bash -euo pipefail "${WORK}/cohort.sh" 2>&1)
-RC=$?
-set -e
-note
+# cohort_block B ALLOW: run the rendered block over rows a and B, with their
+# status files staged under bound/ as links, as Nextflow stages them; sets
+# T3, OUT and RC.
+cohort_block() {
+  T3=$(mktemp -d "${WORK}/nf.XXXXXX")
+  mkdir -p "${T3}/records" "${T3}/bound" "${T3}/bound-src"
+  cp -R "${WORK}/alone-a/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" "${T3}/records/"
+  cp "${WORK}/alone-a/status.tsv" "${T3}/bound-src/CA.identity.tsv"
+  cp "${WORK}/alone-$1/status.tsv" "${T3}/bound-src/CB.identity.tsv"
+  ln -s ../bound-src/CA.identity.tsv "${T3}/bound/CA.identity.tsv"
+  ln -s ../bound-src/CB.identity.tsv "${T3}/bound/CB.identity.tsv"
+  cp "${REPO}/scripts/lib/identity.sh" "${T3}/identity.sh"
+  : > "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
+  sed -e "s|OG_IDENTITY_UNVERIFIED=''|OG_IDENTITY_UNVERIFIED='$2'|" "${WORK}/cohort.sh" > "${T3}/cohort.sh"
+  set +e
+  OUT=$(cd "$T3" && bash -euo pipefail ./cohort.sh 2>&1)
+  RC=$?
+  set -e
+}
+cohort_block b ""; note
 if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' "${T3}/cohort.tsv" && grep -q 'somalier: test' "${T3}/versions.yml" &&
-   grep -q "the genotypes show two people" <<<"$OUT"; then
-  pass "IDENTITY_COHORT's block settles the rows' shared label and writes its verdict"
+   grep -q "the genotypes show two people" <<<"$OUT" &&
+   cmp -s "${T3}/status/CA.identity.tsv" "${T3}/bound-src/CA.identity.tsv" &&
+   cmp -s "${T3}/status/CB.identity.tsv" "${T3}/bound-src/CB.identity.tsv" && [ ! -L "${T3}/status/CA.identity.tsv" ] &&
+   [ -d "${T3}/keep/CA" ] && [ ! -L "${T3}/keep/CA" ] && [ -d "${T3}/keep/CB" ] && [ ! -L "${T3}/keep/CB" ]; then
+  pass "IDENTITY_COHORT's block settles the rows' shared label and passes their status files and records on"
 else
   fail "IDENTITY_COHORT's block: rc=${RC}: ${OUT} $(cat "${T3}/cohort.tsv" 2>&1)"
+fi
+cohort_block d accept; note
+if [ "$RC" -eq 0 ] && grep -qx $'status\tCB\tinconclusive_override' "${T3}/cohort.tsv" &&
+   grep -qx $'identity\tinconclusive_override' "${T3}/status/CA.identity.tsv" &&
+   grep -qx $'identity\tinconclusive_override' "${T3}/status/CB.identity.tsv" &&
+   grep -qx $'identity\tsingle_source' "${T3}/bound-src/CB.identity.tsv"; then
+  pass "IDENTITY_COHORT's block marks a pair kept under the override in its copies, not IDENTITY_BIND's files"
+else
+  fail "IDENTITY_COHORT's block under the override: rc=${RC}: ${OUT} $(cat "${T3}/status/"*.tsv 2>&1)"
+fi
+
+# --- who publishes ---------------------------------------------------------------
+# Nextflow copies a task's outputs to publishDir only when the task succeeds.
+# So the records and status files must be published by IDENTITY_COHORT
+# alone, which fails when it refuses the run's rows: a refused run then
+# leaves no anchor in the output folder for a retry to reuse.
+publishers=$(awk '/^process / { p = $2 } /^ *publishDir / { print p }' "${REPO}/modules/local/identity/main.nf" | sort -u | tr '\n' ' ')
+if [ "$publishers" = "IDENTITY_COHORT " ]; then
+  pass "only IDENTITY_COHORT publishes, so a refused run publishes no record or status"
+else
+  fail "the identity processes that publish are: ${publishers:-none}; only IDENTITY_COHORT may"
 fi
 
 # --- what the lines may print -----------------------------------------------------

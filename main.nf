@@ -729,20 +729,26 @@ workflow {
     IDENTITY_BIND(ch_identity_rows, IDENTITY_ROSTER.out.roster,
         identity_root.exists() ? identity_root : [], ch_identity_sites,
         ch_reference, ch_reference_fai, ch_identity_lib)
+    IDENTITY_COHORT(IDENTITY_BIND.out.record.collect(), IDENTITY_BIND.out.binding.map { meta, f -> f }.collect(),
+        IDENTITY_ROSTER.out.roster, ch_identity_sites, ch_identity_lib)
+    ch_identity_ok = IDENTITY_COHORT.out.done.first()
+    // Each sample's final status: IDENTITY_BIND's, or the override a pair
+    // of rows was kept under in IDENTITY_COHORT. The report reads it.
+    ch_identity_status = IDENTITY_COHORT.out.status.flatten()
+        .map { f -> [f.name - ~/\.identity\.tsv$/, f] }
     // The run log names a row whose inputs were not shown to be one person:
     // paired but not compared (no sites file), or accepted under the
-    // override. The status file holds the same words for the reports.
-    IDENTITY_BIND.out.binding.subscribe { meta, status ->
+    // override, its own or the cohort's. The status file holds the same
+    // words for the reports.
+    ch_identity_status.subscribe { id, status ->
         def kv = status.readLines().collectEntries { l ->
             def p = l.split('\t', 2)
             p.size() == 2 ? [(p[0]): p[1]] : [:]
         }
         if (kv.identity == 'inconclusive_override' || (kv.identity == 'not_checked' && (kv.inputs ?: '0').toInteger() > 1)) {
-            log.warn "Sample '${meta.id}': input identity ${kv.note}"
+            log.warn "Sample '${id}': input identity ${kv.note}"
         }
     }
-    IDENTITY_COHORT(IDENTITY_BIND.out.record.collect(), IDENTITY_ROSTER.out.roster, ch_identity_sites, ch_identity_lib)
-    ch_identity_ok = IDENTITY_COHORT.out.done.first()
     ch_bam_call   = ch_bam_call.combine(ch_identity_ok).map { meta, bam, bai, ok -> [meta, bam, bai] }
     ch_bam_given  = ch_bam_given.combine(ch_identity_ok).map { meta, bam, bai, ok -> [meta, bam, bai] }
     ch_vcf_given  = ch_vcf_given.combine(ch_identity_ok).map { meta, vcf, idx, ok -> [meta, vcf, idx] }
@@ -1628,8 +1634,8 @@ workflow {
         .join(ch_mocha_summary.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(ch_locityper.map                    { meta, f -> [meta.id, f] }, remainder: true)
         .join(ch_couple_tables.map                { meta, f -> [meta.id, f] }, remainder: true)
-        // the input identity status (IDENTITY_BIND): the report head shows it
-        .join(IDENTITY_BIND.out.binding.map       { meta, f -> [meta.id, f] }, remainder: true)
+        // the input identity status (IDENTITY_COHORT's final copy): the report head shows it
+        .join(ch_identity_status, remainder: true)
         .filter { items -> items[1] != null }
         .map { items -> [items[1], items[2], items[3..-1].collectMany { f -> (f instanceof List ? f : [f]) }.findAll { f -> f != null } + report_assets] }
         // The sample's gVCF and its index (DEEPVARIANT's, or the samplesheet's

@@ -25,18 +25,24 @@ import java.nio.file.attribute.PosixFilePermissions
       for its genotypes: a pairing is accepted as not_checked, with a
       WARNING that says how to turn the check on.
 
-    The record (labels, header digests and the anchor's somalier sketch, no
-    genotype) goes to <outdir>/.owngenome-identity/<id>/, copied, never
-    linked, in a folder only the owner can read. <id>.identity.tsv, the
-    status the report shows, goes to the sample's qc folder: it names no
-    label and no genotype.
+    The record (labels, header and content digests and the anchor's
+    somalier sketch, no genotype) and <id>.identity.tsv, the status the
+    report shows (no label and no genotype), are published by
+    IDENTITY_COHORT once it accepts the run's rows: the record to
+    <outdir>/.owngenome-identity/<id>/, copied, never linked, in a folder
+    only the owner can read, and the status to the sample's qc folder. A
+    refused run leaves no new record behind.
 
     A row is bound against its own record and the records of earlier runs,
     not those of this run's other rows: rows never wait for each other.
     IDENTITY_COHORT runs once every row is bound and settles the labels
     rows of this run share (identity_cohort): two people keep the shared
     label, one person under two rows stops the run, two chips share it.
-    main.nf holds every supplied BAM, VCF and gVCF back until it is done.
+    A pair it keeps under --allow_unverified_identity, or keeps with no
+    comparison, marks both samples' status files inconclusive_override or
+    not_checked, so the report, the run log and every export read the
+    caveat as a row's own would. main.nf holds
+    every supplied BAM, VCF and gVCF back until it is done.
 
     identity_private, called by main.nf at launch, makes the records' folder
     owner-only before any task publishes into it, and moves the somalier
@@ -84,11 +90,8 @@ process IDENTITY_BIND {
     tag "$meta.id"
     label 'process_low'
 
-    // Copied: a link into the work folder would leave the record there.
-    publishDir "${params.outdir}/.owngenome-identity", mode: 'copy',
-        saveAs: { f -> f in ["rec/${meta.id}".toString(), meta.id] ? meta.id : null }
-    publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode,
-        pattern: "*.identity.tsv"
+    // Nothing is published here: IDENTITY_COHORT publishes the record and
+    // the status once it accepts the run's rows.
 
     input:
     // roles: bam, cram, vcf or gvcf, one per input, the anchor first
@@ -139,15 +142,35 @@ process IDENTITY_BIND {
 process IDENTITY_COHORT {
     label 'process_single'
 
+    // Only once the cohort accepts the rows: a refused run publishes no
+    // record, so a retry is checked again rather than reusing its anchors.
+    // Each sample's final status, under its own qc folder.
+    publishDir "${params.outdir}", mode: params.publish_dir_mode,
+        saveAs: { f ->
+            def n = f.tokenize('/')[-1]
+            n.endsWith('.identity.tsv') ? "${n - ~/\.identity\.tsv$/}/qc/${n}" : null
+        }
+    // Each record, copied: a link into the work folder would leave it there.
+    publishDir "${params.outdir}/.owngenome-identity", mode: 'copy',
+        saveAs: { f ->
+            // keep/<id>, the one output that is a record folder.
+            def n = f.tokenize('/')[-1]
+            def other = n in ['cohort.tsv', 'versions.yml'] || n.endsWith('.identity.tsv')
+            (f.startsWith('keep/') || f == n) && !other ? n : null
+        }
+
     input:
     path(records, stageAs: 'records/*')   // every row's record folder, named by its sample
+    path(statuses, stageAs: 'bound/*')    // every row's <id>.identity.tsv, as IDENTITY_BIND wrote it
     path(roster)
     path(sites)                           // somalier's sites, or [] for label rules only
     path(identity_lib)
 
     output:
-    path "cohort.tsv",   emit: done
-    path "versions.yml", emit: versions
+    path "cohort.tsv",              emit: done
+    path "status/*.identity.tsv",   emit: status
+    path "keep/*",                  emit: records
+    path "versions.yml",            emit: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -157,10 +180,19 @@ process IDENTITY_COHORT {
     def sites_path = sites ? "${sites}" : ''
     """
     . ./${identity_lib}
-    mkdir -p genome/.owngenome-identity
-    for r in records/*; do ln -s "\$(cd "\$r" && pwd)" "genome/.owngenome-identity/\$(basename "\$r")"; done
+    mkdir -p genome/.owngenome-identity status
+    mkdir -m 700 keep
+    # Copies of the records, to publish once accepted; the cohort reads them.
+    for r in records/*; do
+        [ -e "\$r" ] || continue
+        cp -RL "\$r" "keep/\$(basename "\$r")"
+        chmod 700 "keep/\$(basename "\$r")"
+        ln -s "\$PWD/keep/\$(basename "\$r")" "genome/.owngenome-identity/\$(basename "\$r")"
+    done
+    # Copies: a caveat rewrites them, never IDENTITY_BIND's own files.
+    for f in bound/*.identity.tsv; do [ -e "\$f" ] || continue; cp -L "\$f" status/; done
     IDENTITY_SITES='${sites_path}' OG_IDENTITY_UNVERIFIED='${allow}' \\
-        identity_cohort genome work '${roster}' > cohort.tsv
+        identity_cohort genome work '${roster}' status > cohort.tsv
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    somalier: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
@@ -168,6 +200,9 @@ process IDENTITY_COHORT {
 
     stub:
     """
+    mkdir status keep
+    for f in bound/*.identity.tsv; do [ -e "\$f" ] || continue; cp -L "\$f" status/; done
+    for r in records/*; do [ -e "\$r" ] || continue; cp -RL "\$r" keep/; done
     printf 'pairs\\t0\\n' > cohort.tsv
     printf '"%s":\\n    somalier: %s\\n    owngenome: stub\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """

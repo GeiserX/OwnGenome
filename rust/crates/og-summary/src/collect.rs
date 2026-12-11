@@ -539,8 +539,8 @@ fn with_mtime(path: &str, rel: String, data: Data) -> Read {
     Ok(Some((rel, t, data)))
 }
 
-/// The input identity status `IDENTITY_BIND` wrote to
-/// `qc/<sample>.identity.tsv` (docs/design/sample-identity.md): `verified`,
+/// The input identity status `IDENTITY_BIND` wrote, and `IDENTITY_COHORT`
+/// published to `qc/<sample>.identity.tsv` (docs/design/sample-identity.md): `verified`,
 /// `single_source`, `not_checked` or `inconclusive_override`, the codes of
 /// og identity's `Status`. None when the run did not bind the sample's
 /// inputs. A file that names another sample, or a status

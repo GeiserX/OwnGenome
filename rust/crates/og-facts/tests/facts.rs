@@ -3182,7 +3182,12 @@ fn qc_identity_carries_the_input_identity_status() {
     let _ = std::fs::remove_dir_all(&dir);
     // Each status reaches the facts as its own code: not checked and the
     // override never read as verified.
-    for status in ["verified", "not_checked", "inconclusive_override"] {
+    for status in [
+        "verified",
+        "single_source",
+        "not_checked",
+        "inconclusive_override",
+    ] {
         let dir = folder(&format!("identity-{status}"), &full_sections());
         let p = dir.join("summary.json");
         let text = std::fs::read_to_string(&p).unwrap().replace(
