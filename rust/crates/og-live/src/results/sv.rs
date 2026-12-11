@@ -962,8 +962,8 @@ mod tests {
     }
 
     /// The live mito card and headline of a synthetic sample whose only
-    /// ClinVar P/LP chrM records have no star, from `og summary collect`'s
-    /// own reading of its folder.
+    /// ClinVar P/LP chrM records have no star, or name only a trait of
+    /// cultured cells, from `og summary collect`'s own reading of its folder.
     fn zero_star_mito_card(haplocheck: Option<&str>) -> (Adapter, (String, &'static str)) {
         use og_summary::collect::{Group, Input};
         use std::io::Write;
@@ -980,7 +980,8 @@ mod tests {
         vcf.write_all(
             b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
               chrM\t5000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
-              chrM\t5001\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n",
+              chrM\t5001\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+              chrM\t2939\t.\tC\tA\t50\tPASS\t.\tGT:AF\t0/1:0.30\n",
         )
         .unwrap();
         std::fs::write(
@@ -994,7 +995,8 @@ mod tests {
              chrom\tpos\tref\talt\tfilter\taf\tclinvar_id\tclinvar_significance\tclinvar_review\t\
              clinvar_condition\tgnomad_af_hom\tgnomad_af_het\tgnomad_max_hl\n\
              chrM\t5000\tC\tT\tPASS\t0.4\t1\tPathogenic\tno_assertion_criteria_provided\tTetralogy_of_Fallot\t0\t0\t0\n\
-             chrM\t5001\tC\tT\tPASS\t0.4\t2\tLikely_pathogenic\tno_classification_for_the_single_variant\tTetralogy_of_Fallot\t0\t0\t0\n",
+             chrM\t5001\tC\tT\tPASS\t0.4\t2\tLikely_pathogenic\tno_classification_for_the_single_variant\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t2939\tC\tA\tPASS\t0.3\t9626\tPathogenic\tcriteria_provided,_single_submitter\tChloramphenicol_resistance\t0\t0\t0\n",
         )
         .unwrap();
         if let Some(check) = haplocheck {
@@ -1041,6 +1043,30 @@ mod tests {
                     .contains(&strings(["ClinVar pathogenic or likely pathogenic", "0",])),
                 "{check:?}"
             );
+            // Each row the count leaves out says why on the card.
+            for (site, why) in [
+                (
+                    "chrM:5000 C>T",
+                    "0-star ClinVar record (no assertion criteria): not counted",
+                ),
+                (
+                    "chrM:5001 C>T",
+                    "no recognized nonzero ClinVar review status: not counted",
+                ),
+                (
+                    "chrM:2939 C>A",
+                    "a trait of cultured cells, not a disease (ClinVar condition): not counted",
+                ),
+            ] {
+                assert!(
+                    shown
+                        .lines
+                        .iter()
+                        .any(|l| l.trim_start().starts_with(site) && l.ends_with(why)),
+                    "{check:?}: {site} says {why:?}: {:#?}",
+                    shown.lines
+                );
+            }
         }
     }
 

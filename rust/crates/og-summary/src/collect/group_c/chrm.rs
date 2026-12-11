@@ -57,7 +57,11 @@ const CLINVAR_BENIGN: [&str; 4] = [
 ];
 /// ClinVar conditions that are a trait of cultured cells, not a disease.
 const CLINVAR_NOT_DISEASE: [&str; 1] = ["Chloramphenicol_resistance"];
+/// The reason for a record whose review status says no assertion criteria.
 const NOT_COUNTED_ZERO_STAR: &str = "0-star ClinVar record (no assertion criteria): not counted";
+/// The reason for every other 0-star row: no status, `no_classification...`
+/// or a status this reader does not know, so the reason is not established.
+const NOT_COUNTED_NO_STATUS: &str = "no recognized nonzero ClinVar review status: not counted";
 const NOT_COUNTED_NOT_DISEASE: &str =
     "a trait of cultured cells, not a disease (ClinVar condition): not counted";
 
@@ -76,8 +80,13 @@ fn clinvar_not_counted(r: &DictRow) -> Option<&'static str> {
         Some(NOT_COUNTED_NOT_DISEASE)
     } else if og_clinvar::ReviewStatus::parse(review.as_bytes()).stars() == 0 {
         // At least one star (criteria provided, or better) counts. Every
-        // other status, an unknown one, or none (`.`) is 0 stars.
-        Some(NOT_COUNTED_ZERO_STAR)
+        // other status, an unknown one, or none (`.`) is 0 stars; only the
+        // explicit status is named as having no assertion criteria.
+        if review.replace(' ', "_") == "no_assertion_criteria_provided" {
+            Some(NOT_COUNTED_ZERO_STAR)
+        } else {
+            Some(NOT_COUNTED_NO_STATUS)
+        }
     } else {
         None
     }
@@ -860,14 +869,16 @@ mod tests {
              chrM\t5000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
              chrM\t5001\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
              chrM\t5002\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t5003\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
              chrM\t2939\t.\tC\tA\t50\tPASS\t.\tGT:AF\t0/1:0.30\n";
-        // A 1-star disease record; three 0-star ones (no assertion
+        // A 1-star disease record; four 0-star ones (no assertion
         // criteria, a status without stars that a denylist would miss,
-        // no status at all); a 1-star cell-culture trait.
+        // no status (`.`), an empty status); a 1-star cell-culture trait.
         let annot = "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0\n\
              chrM\t5000\tC\tT\tPASS\t0.4\t1\tPathogenic\tno_assertion_criteria_provided\tTetralogy_of_Fallot\t0\t0\t0\n\
              chrM\t5001\tC\tT\tPASS\t0.4\t2\tLikely_pathogenic\tno_classification_for_the_single_variant\tTetralogy_of_Fallot\t0\t0\t0\n\
              chrM\t5002\tC\tT\tPASS\t0.4\t3\tPathogenic\t.\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t5003\tC\tT\tPASS\t0.4\t4\tPathogenic\t\tTetralogy_of_Fallot\t0\t0\t0\n\
              chrM\t2939\tC\tA\tPASS\t0.3\t9626\tPathogenic\tcriteria_provided,_single_submitter\tChloramphenicol_resistance\t0\t0\t0\n";
         let field = |d: &Value, k: &str| -> Vec<Option<Value>> {
             items(at(d, &["annotation", "variants"]))
@@ -879,6 +890,7 @@ mod tests {
                 .collect()
         };
         let zero = Some(s(NOT_COUNTED_ZERO_STAR));
+        let unknown = Some(s(NOT_COUNTED_NO_STATUS));
         let d = section(calls, annot);
         // Only the 1-star disease record is a disease signal.
         assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
@@ -886,9 +898,10 @@ mod tests {
             field(&d, "clinvar_not_counted"),
             [
                 None,
-                zero.clone(),
-                zero.clone(),
                 zero,
+                unknown.clone(),
+                unknown.clone(),
+                unknown,
                 Some(s(NOT_COUNTED_NOT_DISEASE))
             ]
         );
@@ -899,7 +912,7 @@ mod tests {
         assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(0));
         assert_eq!(
             field(&d, "origin_unresolved"),
-            [Some(Value::Bool(true)), None, None, None, None]
+            [Some(Value::Bool(true)), None, None, None, None, None]
         );
     }
 
