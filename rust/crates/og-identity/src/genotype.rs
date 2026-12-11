@@ -8,9 +8,15 @@
 //! [`SAME_PERSON`] over at least [`MIN_IDENTITY_SITES`] sites, the cutoffs
 //! the sample QC section uses, and at least [`MIN_IDENTITY_HETS`] hets on
 //! each side (`hets_a`, `hets_b`), which `--unknown` cannot make up. Fewer
-//! cannot tell.
+//! cannot tell. Two people also need the sides to share at most
+//! [`MAX_SHARED_HETS_DIFFERENT`] of the sparser side's hets (`shared_hets`):
+//! more is one person's files that cover different sites, which
+//! `--unknown` scores low.
 
-use crate::{IdentityError, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, SAME_PERSON, Unsure};
+use crate::{
+    IdentityError, MAX_SHARED_HETS_DIFFERENT, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, SAME_PERSON,
+    Unsure,
+};
 
 /// What an input's sketch can say about a site where the person carries
 /// no alternate allele.
@@ -97,19 +103,37 @@ pub enum Verdict {
         relatedness: f64,
         sites: i128,
     },
-    /// `hets`: the fewer of the two sides' het counts.
+    /// `why`: too few sites or hets, or the coverage differs.
     Inconclusive {
         sites: i128,
-        hets: i128,
+        why: Unsure,
     },
 }
 
 impl Verdict {
-    pub fn from_values(relatedness: f64, sites: i128, hets: i128) -> Verdict {
-        if sites < MIN_IDENTITY_SITES || hets < MIN_IDENTITY_HETS || !relatedness.is_finite() {
-            Verdict::Inconclusive { sites, hets }
+    /// `hets`: the fewer of the two sides' het counts; `shared`: the hets
+    /// both sides hold.
+    pub fn from_values(relatedness: f64, sites: i128, hets: i128, shared: i128) -> Verdict {
+        if sites < MIN_IDENTITY_SITES || !relatedness.is_finite() {
+            Verdict::Inconclusive {
+                sites,
+                why: Unsure::Sites(sites),
+            }
+        } else if hets < MIN_IDENTITY_HETS {
+            Verdict::Inconclusive {
+                sites,
+                why: Unsure::Hets(hets),
+            }
         } else if relatedness >= SAME_PERSON {
             Verdict::Same { relatedness, sites }
+        } else if shared as f64 > MAX_SHARED_HETS_DIFFERENT * hets as f64 {
+            Verdict::Inconclusive {
+                sites,
+                why: Unsure::Coverage {
+                    shared: i64::try_from(shared).unwrap_or(i64::MAX),
+                    hets: i64::try_from(hets).unwrap_or(i64::MAX),
+                },
+            }
         } else {
             Verdict::Different { relatedness, sites }
         }
@@ -134,10 +158,7 @@ impl Verdict {
     /// Why an inconclusive verdict could not decide; none for the others.
     pub fn unsure(&self) -> Option<Unsure> {
         match *self {
-            Verdict::Inconclusive { sites, .. } if sites < MIN_IDENTITY_SITES => {
-                Some(Unsure::Sites(sites))
-            }
-            Verdict::Inconclusive { hets, .. } => Some(Unsure::Hets(hets)),
+            Verdict::Inconclusive { why, .. } => Some(why),
             _ => None,
         }
     }
@@ -156,7 +177,7 @@ pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
         })
     };
     let (rel_at, n_at) = (at("relatedness")?, at("n")?);
-    let (ha_at, hb_at) = (at("hets_a")?, at("hets_b")?);
+    let (ha_at, hb_at, sh_at) = (at("hets_a")?, at("hets_b")?, at("shared_hets")?);
     let rows: Vec<&str> = lines.collect();
     if rows.len() != 1 {
         return Err(IdentityError::Io(format!(
@@ -186,6 +207,7 @@ pub fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
         relatedness,
         sites,
         hets(ha_at)?.min(hets(hb_at)?),
+        hets(sh_at)?,
     ))
 }
 
@@ -194,11 +216,60 @@ mod tests {
     use super::*;
 
     /// A pairs table as somalier 0.3.7 writes it (relate.nim:177).
+    /// Shared hets follow the relatedness, as for fully covered files.
     fn pairs(rel: &str, n: &str) -> String {
+        let shared = rel
+            .parse::<f64>()
+            .map_or(0, |r| (2000.0 * r.clamp(0.0, 1.0)) as i64);
+        table(rel, n, 2000, 2010, shared)
+    }
+
+    fn table(rel: &str, n: &str, hets_a: i64, hets_b: i64, shared: i64) -> String {
         format!(
             "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n\
-             a\tb\t{rel}\t0\t5000\t0.99\t2000\t2010\t4010\t1995\t900\t905\t899\t{n}\t0\t200\t-1\n"
+             a\tb\t{rel}\t0\t5000\t0.99\t{hets_a}\t{hets_b}\t{}\t{shared}\t900\t905\t899\t{n}\t0\t200\t-1\n",
+            hets_a + hets_b
         )
+    }
+
+    #[test]
+    fn a_mismatch_needs_files_that_cover_the_same_sites() {
+        // One person, one file covering half the other's sites (relate
+        // --unknown reads the rest as hom-ref): 500 shared hets of 500 and
+        // 1,000, relatedness about 0.67. Not two people: cannot tell.
+        let v = from_pairs(&table("0.667", "17766", 500, 1000, 500)).unwrap();
+        assert_eq!(
+            v.unsure(),
+            Some(Unsure::Coverage {
+                shared: 500,
+                hets: 500
+            })
+        );
+        // One person, partly overlapping files: each holds hets the other
+        // does not cover, and 90% of the sparser side's are shared.
+        let v = from_pairs(&table("0.75", "17766", 1600, 1700, 1440)).unwrap();
+        assert!(matches!(v.unsure(), Some(Unsure::Coverage { .. })), "{v:?}");
+        // Two unrelated people on the same partly overlapping files: the
+        // hets they both cover disagree, so few are shared.
+        assert!(matches!(
+            from_pairs(&table("0.04", "17766", 1600, 1700, 520)).unwrap(),
+            Verdict::Different { .. }
+        ));
+        // Siblings share about two thirds: still two people.
+        assert!(matches!(
+            from_pairs(&table("0.52", "6412", 2400, 2380, 1500)).unwrap(),
+            Verdict::Different { .. }
+        ));
+        // The line: 80% of the sparser side's hets.
+        assert!(matches!(
+            Verdict::from_values(0.5, 6000, 1000, 800),
+            Verdict::Different { .. }
+        ));
+        assert!(matches!(
+            Verdict::from_values(0.5, 6000, 1000, 801),
+            Verdict::Inconclusive { .. }
+        ));
+        assert_eq!(MAX_SHARED_HETS_DIFFERENT, 0.8);
     }
 
     #[test]
@@ -224,7 +295,7 @@ mod tests {
             from_pairs(&pairs("1.0", "412")).unwrap(),
             Verdict::Inconclusive {
                 sites: 412,
-                hets: 2000
+                why: Unsure::Sites(412)
             }
         );
         assert!(matches!(
@@ -252,7 +323,7 @@ mod tests {
             v,
             Verdict::Inconclusive {
                 sites: 17766,
-                hets: 0
+                why: Unsure::Hets(0)
             }
         );
         assert_eq!(v.unsure(), Some(Unsure::Hets(0)));
@@ -293,11 +364,11 @@ mod tests {
         assert_eq!(SAME_PERSON, 0.9);
         assert_eq!(MIN_IDENTITY_SITES, 1000);
         assert!(matches!(
-            Verdict::from_values(0.9, 1000, 500),
+            Verdict::from_values(0.9, 1000, 500, 450),
             Verdict::Same { .. }
         ));
         assert!(matches!(
-            Verdict::from_values(0.8999, 1000, 500),
+            Verdict::from_values(0.8999, 1000, 500, 250),
             Verdict::Different { .. }
         ));
     }

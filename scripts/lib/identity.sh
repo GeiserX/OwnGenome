@@ -14,10 +14,16 @@
 #     (relate --unknown, for a whole-genome VCF that leaves out hom-ref
 #     sites) or none (an exome or chip VCF: nothing to run). og identity bind
 #     then decides and writes the private record under
-#     GENOME_DIR/.owngenome-identity. Without IDENTITY_SITES nothing is
-#     compared: bind gets --no-sites, keeps the label rules, and binds a
-#     pairing as not checked with a WARNING (a refusal needs a check that
-#     ran). Prints bind's label, verdict, kind, status and note lines; a
+#     GENOME_DIR/.owngenome-identity. plan and bind get the run's policy:
+#     --sites IDENTITY_SITES (og keeps its panel digest with each sketch)
+#     and the override, so a decision kept from a run with another policy
+#     is made again. Without IDENTITY_SITES nothing is compared: they get
+#     --no-sites, keep the label rules, and bind a pairing as not checked
+#     with a WARNING (a refusal needs a check that ran). A VCF or gVCF
+#     whose contigs are named 1, 2 ... rather than chr1, chr2 ... (the
+#     pipeline's input checks rename them later) is sketched against a copy
+#     of the sites with chr dropped: the same sites in the same order, so
+#     its sketch compares with one made on the original. Prints bind's label, verdict, kind, status and note lines; a
 #     refusal is og's ERROR line and return 1. IDENTITY_REF
 #     is the reference FASTA, IDENTITY_RUN the run's name, IDENTITY_ASSAY
 #     wgs (the default) or exome, and OG_IDENTITY_UNVERIFIED=accept the
@@ -50,15 +56,38 @@
 identity_og() { og "$@"; }
 identity_somalier() { "$@"; }
 
+# identity_sites_for ROLE INPUT WORK: the sites file somalier extract reads
+# for INPUT: IDENTITY_SITES, or a copy in WORK with chr dropped from its
+# contigs when INPUT is a VCF or gVCF whose first record names 1 ... 22, X
+# or Y and the sites name chr1 ... chr22.
+identity_sites_for() {
+  local role=$1 input=$2 work=$3 chrom site
+  case "$role" in vcf | gvcf) ;; *) printf '%s\n' "$IDENTITY_SITES"; return 0 ;; esac
+  # Each reader stops at the first record; its writer may end on SIGPIPE.
+  chrom=$(gzip -dcf "$input" 2>/dev/null | awk -F'\t' '!/^#/ { print $1; exit }' || true)
+  site=$(gzip -dcf "$IDENTITY_SITES" 2>/dev/null | awk -F'\t' '!/^#/ { print $1; exit }' || true)
+  case "$site" in chr*) ;; *) printf '%s\n' "$IDENTITY_SITES"; return 0 ;; esac
+  if printf '%s\n' "$chrom" | grep -qxE '[1-9]|1[0-9]|2[0-2]|X|Y'; then
+    if [ ! -s "${work}/sites-nochr.vcf" ]; then
+      gzip -dcf "$IDENTITY_SITES" | sed -e 's/^chr//' -e 's/ID=chr/ID=/' > "${work}/sites-nochr.vcf"
+    fi
+    printf '%s\n' "${work}/sites-nochr.vcf"
+  else
+    printf '%s\n' "$IDENTITY_SITES"
+  fi
+}
+
 identity_check() {
   local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
-  local plan name key with path method n=0 log dir sketch f count=0
+  local plan name key with path method n=0 log dir sketch f count=0 sites
   local -a common extra unknown
   common=(--genome-dir "$genome" --sample "$sample" --role "$role" --input "$input" --run "${IDENTITY_RUN:-}"
     --assay "${IDENTITY_ASSAY:-wgs}")
   extra=()
   [ -z "$roster" ] || common+=(--roster "$roster")
   [ -z "$header" ] || common+=(--header "$header")
+  if [ -n "${IDENTITY_SITES:-}" ]; then common+=(--sites "$IDENTITY_SITES"); else common+=(--no-sites); fi
+  if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then common+=(--allow-unverified); fi
   plan=$(identity_og identity plan "${common[@]}") || return 1
   if printf '%s\n' "$plan" | grep -qx 'action	sketch' && [ -n "${IDENTITY_SITES:-}" ]; then
     # A name of its own inside the sketch, so relate never sees two samples
@@ -71,8 +100,9 @@ identity_check() {
     log="${work}/${name}.log"
     dir="${work}/${name}"
     mkdir -p "$dir"
+    sites=$(identity_sites_for "$role" "$input" "$work")
     if ! identity_somalier env SOMALIER_SAMPLE_NAME="$name" somalier extract -d "$dir" --sample-prefix "${name}-" \
-        --sites "$IDENTITY_SITES" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
+        --sites "$sites" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
       echo "ERROR: sample '${sample}': somalier extract failed on the ${role} input; its genotypes could not be read" >&2
       return 1
     fi
@@ -102,8 +132,6 @@ identity_check() {
       extra+=(--pairs "${with}=${work}/pairs-${n}.pairs.tsv")
     done <<<"$plan"
   fi
-  [ -n "${IDENTITY_SITES:-}" ] || extra+=(--no-sites)
-  if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then extra+=(--allow-unverified); fi
   identity_og identity bind "${common[@]}" ${extra[@]+"${extra[@]}"}
 }
 

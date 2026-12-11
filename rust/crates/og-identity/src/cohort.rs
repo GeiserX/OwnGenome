@@ -26,6 +26,8 @@ pub struct Pair {
     pub sketch_b: Option<PathBuf>,
     pub kinds: (Kind, Kind),
     pub method: Method,
+    /// Both anchors, when sketched, were sketched on one sites panel.
+    pub same_panel: bool,
 }
 
 impl Pair {
@@ -35,15 +37,16 @@ impl Pair {
     }
 }
 
-fn anchor(genome_dir: &Path, b: &Binding) -> (Option<PathBuf>, Kind) {
+fn anchor(genome_dir: &Path, b: &Binding) -> (Option<PathBuf>, Kind, Option<String>) {
     match b.anchor_input() {
         Some(a) => (
             a.sketch
                 .as_ref()
                 .map(|s| record::dir(genome_dir, &b.declared).join(s)),
             Kind::parse(&a.kind).unwrap_or(Kind::Dense),
+            a.panel.clone(),
         ),
-        None => (None, Kind::Dense),
+        None => (None, Kind::Dense, None),
     }
 }
 
@@ -62,8 +65,9 @@ pub fn plan(genome_dir: &Path, roster: &[String]) -> Result<Vec<Pair>, IdentityE
                 .next()
                 .cloned();
             let Some(label) = shared else { continue };
-            let (sketch_a, kind_a) = anchor(genome_dir, a);
-            let (sketch_b, kind_b) = anchor(genome_dir, b);
+            let (sketch_a, kind_a, panel_a) = anchor(genome_dir, a);
+            let (sketch_b, kind_b, panel_b) = anchor(genome_dir, b);
+            let same_panel = sketch_a.is_none() || sketch_b.is_none() || panel_a == panel_b;
             out.push(Pair {
                 a: a.declared.clone(),
                 b: b.declared.clone(),
@@ -71,7 +75,12 @@ pub fn plan(genome_dir: &Path, roster: &[String]) -> Result<Vec<Pair>, IdentityE
                 sketch_a,
                 sketch_b,
                 kinds: (kind_a, kind_b),
-                method: Method::of(kind_a, kind_b),
+                method: if same_panel {
+                    Method::of(kind_a, kind_b)
+                } else {
+                    Method::Cannot
+                },
+                same_panel,
             });
         }
     }
@@ -110,7 +119,9 @@ pub fn decide(
                     }
                 ));
             }
-            let verdict = if p.method == Method::Cannot {
+            let verdict = if !p.same_panel {
+                Err(Unsure::Panel)
+            } else if p.method == Method::Cannot {
                 Err(Unsure::Sparse)
             } else {
                 match tables.get(&p.key()) {
@@ -150,12 +161,7 @@ pub fn decide(
                     p.a,
                     p.b,
                     p.label,
-                    match why {
-                        Unsure::Sites(n) => format!("{} shared sites", crate::thousands(n)),
-                        Unsure::Hets(n) => format!("{} heterozygous sites on one side", crate::thousands(n)),
-                        Unsure::Sparse => "an exome or chip VCF".to_owned(),
-                        Unsure::NoAnchor => "no genotype check".to_owned(),
-                    }
+                    why.short()
                 )),
                 Err(why) => Err(IdentityError::Unverified {
                     sample: p.b.clone(),
@@ -190,9 +196,11 @@ mod tests {
             path: "x".into(),
             size: 1,
             header_sha256: "0".repeat(64),
+            content_sha256: "0".repeat(64),
             label: Some(label.into()),
             verdict: "anchor".into(),
             sketch: Some("s.somalier".into()),
+            panel: Some("p".into()),
             run: "r".into(),
         });
         b.anchor = Some(0);
@@ -248,6 +256,29 @@ mod tests {
                 .unwrap()
                 .contains("identity override")
         );
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn anchors_sketched_on_two_panels_cannot_be_compared() {
+        let g = tmp("panels");
+        row(&g, "A", "sample1", Kind::Dense);
+        row(&g, "B", "sample1", Kind::Dense);
+        let mut b = Binding::load(&g, "B").unwrap();
+        b.inputs[0].panel = Some("another panel".into());
+        b.save(&g).unwrap();
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let pairs = plan(&g, &roster).unwrap();
+        assert!(!pairs[0].same_panel);
+        // Nothing to relate: the shell skips method none.
+        assert_eq!(pairs[0].method, Method::Cannot);
+        assert!(matches!(
+            decide(&pairs, &BTreeMap::new(), false, false)[0],
+            Err(IdentityError::Unverified {
+                why: Unsure::Panel,
+                ..
+            })
+        ));
         let _ = std::fs::remove_dir_all(&g);
     }
 

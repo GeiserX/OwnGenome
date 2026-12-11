@@ -42,10 +42,21 @@ pub const MIN_IDENTITY_SITES: i128 = 1000;
 /// rule to decide. `somalier relate --unknown` gives every site a genotype,
 /// so its `n` is the full site count and [`MIN_IDENTITY_SITES`] never
 /// fires; it never makes a het up (relate.nim:411-416 in 0.3.7), so the
-/// hets are what was observed. An empty VCF, one that names `1` for `chr1`,
-/// or an exome VCF read as a whole genome falls below. A whole genome holds
+/// hets are what was observed. An empty VCF, or an exome VCF read as a
+/// whole genome, falls below. A whole genome holds
 /// thousands at somalier's sites: this is a floor, not a fit.
 pub const MIN_IDENTITY_HETS: i128 = 500;
+
+/// The share of the sparser side's hets the other side may also hold for a
+/// pair to be called two people. `relate --unknown` reads a site one side
+/// did not cover as hom-ref, so two files of one person that cover
+/// different sites lose relatedness: 500 shared hets plus 500 more on one
+/// side give about 0.67 with no opposite call. Hets are never imputed, so
+/// one person shares nearly all of the sparser side's hets, while two
+/// people share about half (unrelated or first-degree) or less than two
+/// thirds (siblings). A pair below [`SAME_PERSON`] that shares more cannot
+/// tell.
+pub const MAX_SHARED_HETS_DIFFERENT: f64 = 0.8;
 
 /// Why an input or an output was refused. `Display` is the message the user
 /// reads: what was found, by label and count only, and what to do.
@@ -207,7 +218,7 @@ impl fmt::Display for IdentityError {
                     )?,
                     Unsure::Hets(n) => write!(
                         f,
-                        "sample '{sample}': too few genotypes were read ({} heterozygous sites on one side, {} needed) to tell whether {input} is the same person as {whom}. An empty VCF, contigs named 1 rather than chr1, or an exome VCF in a whole-genome run reads so; an exome run needs --model_type WES (IDENTITY_ASSAY=exome for the scripts).",
+                        "sample '{sample}': too few genotypes were read ({} heterozygous sites on one side, {} needed) to tell whether {input} is the same person as {whom}. An empty VCF, or an exome VCF in a whole-genome run, reads so; an exome run needs --model_type WES (IDENTITY_ASSAY=exome for the scripts).",
                         thousands(*n),
                         thousands(MIN_IDENTITY_HETS)
                     )?,
@@ -218,6 +229,16 @@ impl fmt::Display for IdentityError {
                     Unsure::Sparse => write!(
                         f,
                         "sample '{sample}': {input} cannot be compared with {whom} by genotypes: an exome or chip VCF leaves out the sites it did not cover, so somalier cannot tell one person from two. Give a BAM, a gVCF or a whole-genome VCF."
+                    )?,
+                    Unsure::Coverage { shared, hets } => write!(
+                        f,
+                        "sample '{sample}': {input} and {whom} cover different sites: they share {} of the sparser one's {} heterozygous sites, as one person's files do, yet somalier reads the sites only one covers as differences. They cannot be told apart from one person with this coverage. Give files that cover the same genome (a whole-genome BAM, gVCF or VCF).",
+                        thousands((*shared).into()),
+                        thousands((*hets).into())
+                    )?,
+                    Unsure::Panel => write!(
+                        f,
+                        "sample '{sample}': {input} cannot be compared with {whom}: that input was sketched with another somalier sites file, and somalier compares sketches site by site. Run with the sites file it was bound with, or give its first input again so it is sketched with this one."
                     )?,
                 }
                 f.write_str(" Or rerun with the override (--allow_unverified_identity in Nextflow, OG_IDENTITY_UNVERIFIED=accept for the scripts); every report surface then names the override.")
@@ -249,6 +270,31 @@ pub enum Unsure {
     /// The other sample has no genotype record: its folder predates the
     /// check.
     NoAnchor,
+    /// Relatedness below [`SAME_PERSON`], yet the sides share more than
+    /// [`MAX_SHARED_HETS_DIFFERENT`] of the sparser side's hets: the files
+    /// cover different sites. `shared` of `hets` (the sparser side's).
+    Coverage { shared: i64, hets: i64 },
+    /// The anchor was sketched on another somalier sites panel: somalier
+    /// compares sketches site by site in panel order.
+    Panel,
+}
+
+impl Unsure {
+    /// A few words for a log line.
+    pub fn short(self) -> String {
+        match self {
+            Unsure::Sites(n) => format!("{} shared sites", thousands(n)),
+            Unsure::Hets(n) => format!("{} heterozygous sites on one side", thousands(n)),
+            Unsure::Sparse => "an exome or chip VCF".to_owned(),
+            Unsure::NoAnchor => "no genotype check".to_owned(),
+            Unsure::Coverage { shared, hets } => format!(
+                "the files cover different sites: {} of {} hets shared",
+                thousands(shared.into()),
+                thousands(hets.into())
+            ),
+            Unsure::Panel => "sketches made on different somalier sites files".to_owned(),
+        }
+    }
 }
 
 /// `12345` as `12,345`.
