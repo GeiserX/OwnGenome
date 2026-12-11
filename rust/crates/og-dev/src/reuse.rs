@@ -90,9 +90,17 @@ static BASH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     ]
 });
 
-/// A time read from a file's metadata (`stat -c '%s %Y'`, `stat -f '%z %m'`,
-/// `date -r`), in a step or in a Nextflow task's script.
-const MTIME_READ: &str = r#"\bstat\s+(?:-L\s+)?(?:-c|--format=?|-f)\s*(?:'[^']*%[YZmc]|"[^"]*%[YZmc]|%[YZmc])|\bdate\s+-r\b"#;
+/// A time read from a file's metadata, in a step or in a Nextflow task's
+/// script: GNU `stat -c` with `%X %Y %Z %W` or `%x %y %z %w`; BSD `stat -f`
+/// with `%a %m %c %B`, width, precision and format modifiers included
+/// (`%.9Fm`, `%Sm`); `date -r`; `find` tests on a time (`-mmin`, `-mtime`,
+/// `-newerXY`, `-anewer`, `-cnewer`; plain `-newer` is its own pattern).
+const MTIME_READ: &str = concat!(
+    r#"\bstat\s+(?:-L\s+)?(?:-c|--format=?|--printf=?)\s*(?:'[^']*%[XYZWxyzw]|"[^"]*%[XYZWxyzw]|%[XYZWxyzw])"#,
+    r#"|\bstat\s+(?:-L\s+)?-f\s*(?:'[^']*%[-+# 0]*[0-9]*(?:\.[0-9]*)?[DOUXFS]?[HLM]?[amcB]|"[^"]*%[-+# 0]*[0-9]*(?:\.[0-9]*)?[DOUXFS]?[HLM]?[amcB]|%[-+# 0]*[0-9]*(?:\.[0-9]*)?[DOUXFS]?[HLM]?[amcB])"#,
+    r#"|\bdate\s+-r\b"#,
+    r#"|\s-(?:[acm](?:min|time)|[ac]newer|newer[aBcmt]{2})\b"#,
+);
 
 static NF: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     vec![
