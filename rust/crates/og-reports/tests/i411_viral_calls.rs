@@ -80,6 +80,8 @@ struct Case {
     hits: String,
     /// The unplaced unmapped reads in the sample's BAM.
     unplaced: Option<u64>,
+    /// The human mean depth; 30 when unset.
+    human: Option<u32>,
 }
 
 struct Out {
@@ -115,7 +117,10 @@ fn run(tag: &str, c: Case) -> Out {
         ("vdepth.tsv", dep),
         (
             "hcov.tsv",
-            format!("{COV_HEAD}chr1\t1\t100000\t1000\t100000\t100\t30\t30\t60\n"),
+            format!(
+                "{COV_HEAD}chr1\t1\t100000\t1000\t100000\t100\t{}\t30\t60\n",
+                c.human.unwrap_or(30)
+            ),
         ),
         ("hits.sam", format!("@HD\tVN:1.6\n{}", c.hits)),
         (
@@ -229,6 +234,44 @@ fn hhv6_at_half_the_autosomal_depth_reads_integrated() {
     assert_eq!(cell(&o, B, "relative_depth"), "0.500");
     assert_eq!(cell(&o, B, "copies_per_cell"), "1.0000");
     assert_eq!(cell(&o, A, "call"), "not found");
+}
+
+/// Red first: under 5x human depth one integrated copy can fall under the
+/// 0.30 of the call, so an HHV-6 genome found below it says integration is
+/// not assessed, never that none was detected; at 30x the same row is the
+/// scoped negative.
+#[test]
+fn hhv6_under_the_integration_depth_at_4x_is_not_assessed() {
+    let hits: String = (0..13).map(|i| read(B, 0, 1 + i * 150, 150)).collect();
+    let case = |human, d| Case {
+        depth: HashMap::from([(B, depth(move |_| d))]),
+        aligned: HashMap::from([(B, 13)]),
+        hits: hits.clone(),
+        human: Some(human),
+        ..Case::default()
+    };
+    let o = run("shallow", case(4, 1));
+    assert_eq!(cell(&o, B, "call"), "viral DNA found");
+    assert_eq!(cell(&o, B, "relative_depth"), "0.250");
+    let note = cell(&o, B, "note");
+    assert!(
+        !note.contains("no full-length integration detected"),
+        "{note}"
+    );
+    assert!(
+        note.contains("integration is not assessed at this depth")
+            && note.contains("The integration screen of Liu et al. 2020")
+            && note.contains("a clinical test is needed to confirm or rule out integration"),
+        "{note}"
+    );
+    assert!(!o.stdout.contains("integrat"), "{}", o.stdout);
+    let o = run("deep", case(30, 3));
+    assert_eq!(cell(&o, B, "relative_depth"), "0.100");
+    let note = cell(&o, B, "note");
+    assert!(
+        note.contains("no full-length integration detected") && !note.contains("not assessed"),
+        "{note}"
+    );
 }
 
 /// A 400x pile-up on 100 bases and nothing else is no copy per cell.

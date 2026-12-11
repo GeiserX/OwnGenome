@@ -60,6 +60,10 @@ const MIN_READS: i128 = 10;
 /// `covbases * FOUND_BREADTH_DIV >= length`, in whole numbers.
 const FOUND_BREADTH_DIV: i128 = 10;
 const ICI_RELATIVE_DEPTH: f64 = 0.30;
+/// The human depth under which an HHV-6 negative is not assessed: below it
+/// the mode depth of one integrated copy can fall short of the 0.30 of the
+/// call. The summary and the reports hold the HHV-6 result at the same 5x.
+const HHV6_MIN_HUMAN_DEPTH: f64 = 5.0;
 /// The lowest mapping quality a counted read has.
 const MIN_MAPQ: u32 = 20;
 /// A read whose DUST score is above this is low complexity and not counted.
@@ -615,6 +619,8 @@ struct Evidence {
     length: i128,
     /// Mode depth over the human depth; `None` without a human depth.
     relative: Option<f64>,
+    /// The human depth; `None` without one.
+    human: Option<f64>,
 }
 
 /// The call and its note for one viral genome (before the HHV-6 pair rule).
@@ -670,22 +676,26 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
         );
     }
     let note = if hhv6(b).is_some() {
-        if e.relative.is_some() {
-            "Below the integration threshold of Liu et al. 2020: no full-length integration detected at this depth. Shallow or uneven coverage can miss one, and a partial integration (one direct repeat, solo-DR) is not detected this way."
-        } else {
-            "No human depth (no read on chr1 to chr22): integration is not assessed."
+        match e.human {
+            Some(h) if h < HHV6_MIN_HUMAN_DEPTH => format!(
+                "Human depth {} is under the {}x an HHV-6 negative needs: integration is not assessed at this depth. The integration screen of Liu et al. 2020 compares the viral depth with the human depth, and a clinical test is needed to confirm or rule out integration (Liu et al. 2020 used droplet digital PCR).",
+                crate::fixed(h, 2),
+                crate::fixed(HHV6_MIN_HUMAN_DEPTH, 0)
+            ),
+            Some(_) => "Below the integration threshold of Liu et al. 2020: no full-length integration detected at this depth. Shallow or uneven coverage can miss one, and a partial integration (one direct repeat, solo-DR) is not detected this way.".to_owned(),
+            None => "No human depth (no read on chr1 to chr22): integration is not assessed.".to_owned(),
         }
     } else if b == RNA_VIRUS {
-        "An RNA virus with no DNA stage: DNA reads point to a contamination or an integration (Moustafa et al. 2017)."
+        "An RNA virus with no DNA stage: DNA reads point to a contamination or an integration (Moustafa et al. 2017).".to_owned()
     } else {
-        ""
+        String::new()
     };
     let call = if e.counted.covbases * FOUND_BREADTH_DIV >= e.length {
         ViralCall::Found
     } else {
         ViralCall::FewReads
     };
-    (call, note.into())
+    (call, note)
 }
 
 /// One row: the cells of [`HEADER`] before `copies_per_cell`, and the call.
@@ -739,6 +749,7 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
             counted,
             length: c.length,
             relative,
+            human: hdepth,
         };
         let (call, note) = if assessed {
             call_row(acc, &e)
@@ -916,6 +927,7 @@ mod tests {
             counted: Counted { reads, covbases },
             length,
             relative,
+            human: relative.map(|_| 30.0),
         }
     }
 
@@ -975,6 +987,48 @@ mod tests {
             note.contains("Shallow or uneven coverage can miss one"),
             "{note}"
         );
+    }
+
+    /// Red first: under 5x human depth a ratio under the integration
+    /// threshold rules nothing out, so the note keeps the screen and the
+    /// clinical test and never reads as a negative; 5x is the scoped negative.
+    #[test]
+    fn red_first_a_shallow_hhv6_row_is_not_a_negative() {
+        let shallow = Evidence {
+            human: Some(3.0),
+            ..ev(50, 1500, 2000, Some(0.10))
+        };
+        let (call, note) = call_row("NC_000898.1", &shallow);
+        assert_eq!(call, ViralCall::Found);
+        assert!(
+            !note.contains("no full-length integration detected"),
+            "{note}"
+        );
+        assert!(
+            note.starts_with("Human depth 3.00 is under the 5x an HHV-6 negative needs")
+                && note.contains("integration is not assessed at this depth")
+                && note.contains("screen of Liu et al. 2020")
+                && note.contains("a clinical test is needed to confirm or rule out integration"),
+            "{note}"
+        );
+        let at_floor = Evidence {
+            human: Some(5.0),
+            ..ev(50, 1500, 2000, Some(0.10))
+        };
+        let (_, note) = call_row("NC_000898.1", &at_floor);
+        assert!(
+            note.contains("no full-length integration detected"),
+            "{note}"
+        );
+        // A positive under 5x stays the screen signal.
+        let (call, _) = call_row(
+            "NC_000898.1",
+            &Evidence {
+                human: Some(3.0),
+                ..ev(50, 1500, 2000, Some(0.40))
+            },
+        );
+        assert_eq!(call, ViralCall::Ici);
     }
 
     /// Red first (#411 trait-54): 1 to 9 counted reads read "below threshold"
