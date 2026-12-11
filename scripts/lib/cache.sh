@@ -186,61 +186,6 @@ cache_current() {
     *) exit 2 ;;
   esac
 }
-# report_key SAMPLE_DIR SAMPLE: the content key of what og summary collect
-# reads, for the reuse of SAMPLE_DIR/summary.json by generate-report.sh. It
-# digests (og cache digest) every file of the sample folder except what is
-# written from the summary or beside it: the summary, the reports, the search
-# index, the charts, the delta, the logs other than run_status.tsv, facts/,
-# nextflow/ (the Nextflow launch folder with work/) and OwnGenome's own
-# .owngenome-* folders. It digests every file of bin/ (og, bin/.og with its
-# builds, and the tables og reads there) and of assets/ too. Each path counts
-# from its root, so a moved GENOME_DIR keeps its key, and a file added or
-# removed changes it. Fails, and prints nothing, when a file cannot be read.
-# shellcheck disable=SC2154  # PGP_ROOT: set by common.sh, which sources this file
-report_key() {
-  local dir=$1 sample=$2 list key rc=0
-  list=$(mktemp "${TMPDIR:-/tmp}/og-report-key.XXXXXX") || return 1
-  # Both lists must be whole: a find, an xargs or a digest that fails (an
-  # unreadable file, a dangling link) gives no key, never one of the files
-  # read before it.
-  (
-    set -o pipefail
-    (cd "$dir" && find . \( -path ./nextflow -o -path ./facts -o -path ./summary.json -o -name '.owngenome-*' \) -prune \
-      -o ! -type d ! \( -path './logs/*' ! -path ./logs/run_status.tsv \) \
-      ! -name "${sample}_report.html" ! -name "${sample}_report.txt" ! -name "${sample}_search_index.json" \
-      ! -name "${sample}_charts.json" ! -name "${sample}_delta.txt" ! -name "${sample}_delta.html" \
-      ! -name "${sample}_delta.json" -print0 |
-      xargs -0 env GENOME_DIR="${GENOME_DIR:-}" "$(og_bin)" cache digest) | sed 's/^/sample\t/' || exit 1
-    (cd "$PGP_ROOT" && find bin -maxdepth 2 ! -type d -print0 && find assets ! -type d -print0) |
-      (cd "$PGP_ROOT" && xargs -0 env GENOME_DIR="${GENOME_DIR:-}" "$(og_bin)" cache digest) | sed 's/^/code\t/'
-  ) > "$list" || rc=1
-  if [ "$rc" -eq 0 ]; then
-    LC_ALL=C sort -o "$list" "$list" &&
-      key=$(set -o pipefail; GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache digest "$list" | cut -f1) || rc=1
-  fi
-  rm -f "$list"
-  [ "$rc" -eq 0 ] && [ -n "$key" ] || return 1
-  printf '%s\n' "$key"
-}
-# report_key_record SAMPLE_DIR SAMPLE KEY: after a collect put summary.json in
-# place, record that it was made from KEY, the key report_key gave before the
-# collect read anything, in logs/summary.key with the summary's own digest.
-# When the key is not KEY any more (a file changed while the collect read
-# it), or KEY is empty, it records nothing, so the next report collects again
-# (docs/design/cache-keys.md, "Operating assumptions", rule 2).
-report_key_record() {
-  local dir=$1 sample=$2 before=$3 now sum f="$1/logs/summary.key"
-  rm -f "$f"
-  [ -n "$before" ] || return 0
-  now=$(report_key "$dir" "$sample") || return 0
-  if [ "$now" != "$before" ]; then
-    echo "NOTE: a file the summary reads changed while it was collected; the next report collects it again." >&2
-    return 0
-  fi
-  sum=$(GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache digest "$dir/summary.json" | cut -f1) || return 0
-  [ -n "$sum" ] || return 0
-  mkdir -p "$dir/logs" && printf '%s\t%s\n' "$now" "$sum" > "$f.tmp" && mv -f "$f.tmp" "$f"
-}
 # cache_kept: after a skip, say whether the outputs kept are verified or kept
 # from before the upgrade, which no check verified.
 cache_kept() {

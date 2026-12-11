@@ -1,22 +1,16 @@
 #!/usr/bin/env bash
-# generate-report.sh reuses ${SAMPLE}/summary.json only while the content of
-# everything a collect reads is the content it was collected from (report_key
-# in scripts/lib/cache.sh, recorded by step 24 in logs/summary.key;
-# docs/design/cache-keys.md). Each case starts from the summary step 24 just
-# wrote, as in a run-all.sh run:
-#   1. nothing changed: the summary is reused;
-#   2. no byte changed, but every file of the sample folder and
-#      assets/caveats.tsv has a new time: the summary is reused;
-#   3. only assets/caveats.tsv changed, its time kept: collected again;
-#   4. a section's source changed, its time kept: collected again;
-#   5. a file added to the sample folder: collected again;
-#   6. a source summary.json lists is gone: collected again, and it says so;
-#      it never counts as current;
-#   7. an entry that cannot be digested (a dangling link) beside the listed
-#      sources: step 24 records no key, and a source changed after it, its
-#      time kept, is collected again: a partial list never makes a key.
-# With the modification-time check this replaced, 2 collects again (a time
-# alone), and 3 and 4 reuse the old summary (the times say nothing changed).
+# generate-report.sh collects ${SAMPLE}/summary.json again on every report,
+# after step 24 wrote it, so the report reads every file as it is then
+# (docs/design/cache-keys.md, rollout -4b). Each case starts from the
+# summary step 24 just wrote, as in a run-all.sh run:
+#   1. only assets/caveats.tsv changed, its time kept: collected again;
+#   2. a source summary.json lists is gone: collected again, never current;
+#   3. .owngenome-secondary-findings turned from false to true: the next
+#      report shows the secondary finding (a MYBPC3 hit) it held back;
+#   4. a second PharmCAT report touched to be the newest: the next report
+#      reads it, as a fresh step 24 would.
+# With the content key this replaced, 3 and 4 reused the summary: the key
+# left out the setting, and the collect chooses a PharmCAT report by time.
 # The report renderer (og report render) runs with the host's bin/og, on the
 # host side of the call's mounts, so it is the real code. The Guard
 # fake-docker job builds og into bin/.og.
@@ -66,15 +60,19 @@ cp -p "$CAV" "${CASE_WORK}/caveats.case"
 restore() { if [ -e "${CASE_WORK}/caveats.saved" ]; then cp -p "${CASE_WORK}/caveats.saved" "$CAV"; else rm -f "$CAV"; fi; }
 trap restore EXIT
 
-# fresh NAME: step 24 collects the summary and records its key, as run-all.sh
-# runs it just before generate-report.sh; then a second passes, so any time
-# set after it is newer.
+# fresh NAME: step 24 collects the summary, as run-all.sh runs it just
+# before generate-report.sh; then a second passes, so any time set after it
+# is newer.
 fresh() {
   run_expect 0 "step24-$1" "${SCRIPTS}/24-html-report.sh" sample1
-  [ -s "${S}/logs/summary.key" ] || fail "step 24 recorded no key for summary.json (logs/summary.key)"
   /bin/sleep 1
 }
-reused() { grep -q '^Rendering from summary.json' "${CASE_WORK}/$1.out"; }
+# collected NAME: generate-report.sh collected the summary, never rendered
+# from the one step 24 wrote.
+collected() {
+  ! grep -q '^Rendering from summary.json' "${CASE_WORK}/$1.out" &&
+    grep -q '/pgp-bin/og report render --assets ' "$FAKE_DOCKER_LOG"
+}
 # rewrite FILE TEXT: FILE's bytes become TEXT, in place (same inode, its
 # folder untouched), and its time stays what it was.
 rewrite() {
@@ -83,57 +81,51 @@ rewrite() {
   touch -r "${CASE_WORK}/time.ref" "$1"
 }
 
-# 1. nothing changed
-fresh unchanged
-run_expect 0 unchanged "${SCRIPTS}/generate-report.sh" sample1
-reused unchanged || fail "generate-report.sh collected the summary again, but nothing changed after step 24 wrote it"
-
-# 2. every time new, no byte changed
-fresh touched
-find "$S" -type f ! -name summary.json ! -path "${S}/logs/*" -exec touch {} +
-touch "$CAV" "${REPO_ROOT}/assets"
-run_expect 0 touched "${SCRIPTS}/generate-report.sh" sample1
-reused touched || fail "generate-report.sh collected the summary again for new times alone; no byte changed"
-
-# 3. only assets/caveats.tsv, its time kept
+# 1. only assets/caveats.tsv, its time kept
 fresh caveats
 rewrite "$CAV" "$(cat "$CAV")"$'\nfake-docker\tone more row\n'
+: > "$FAKE_DOCKER_LOG"
 run_expect 0 caveats "${SCRIPTS}/generate-report.sh" sample1
 cp -p "${CASE_WORK}/caveats.case" "$CAV"
-! reused caveats || fail "generate-report.sh reused the summary, but assets/caveats.tsv changed after it was collected"
+collected caveats || fail "generate-report.sh did not collect the summary again after assets/caveats.tsv changed"
 
-# 4. a section's source, its time kept
-fresh source
+# 2. a listed source gone
+fresh gone
 grep -q '"source": "clinvar/sample1_clinvar_hits.vcf"' "${S}/summary.json" \
   || fail "summary.json does not list the ClinVar hits as a source: $(grep -m3 '"source"' "${S}/summary.json")"
-rewrite "$HITS" "$(sed 's/CLNSIG=Likely_pathogenic/CLNSIG=Pathogenic/' "$HITS")"$'\n'
-run_expect 0 source "${SCRIPTS}/generate-report.sh" sample1
-! reused source || fail "generate-report.sh reused the summary, but the ClinVar hits changed after it was collected"
-
-# 5. a file added
-fresh added
-: > "${S}/clinvar/sample1_extra.txt"
-run_expect 0 added "${SCRIPTS}/generate-report.sh" sample1
-rm -f "${S}/clinvar/sample1_extra.txt"
-! reused added || fail "generate-report.sh reused the summary, but a file was added to the sample folder after it was collected"
-
-# 6. a listed source gone
-fresh gone
 mv "$HITS" "${CASE_WORK}/hits.away"
+: > "$FAKE_DOCKER_LOG"
 run_expect 0 gone "${SCRIPTS}/generate-report.sh" sample1
 mv "${CASE_WORK}/hits.away" "$HITS"
-! reused gone || fail "generate-report.sh reused the summary, but clinvar/sample1_clinvar_hits.vcf, a source it lists, is gone"
-output_has gone 'summary\.json reads clinvar/sample1_clinvar_hits\.vcf, which is gone: collecting the summary again'
+collected gone || fail "generate-report.sh did not collect the summary again, but clinvar/sample1_clinvar_hits.vcf, a source it lists, is gone"
+if grep -q '"source": "clinvar/sample1_clinvar_hits.vcf"' "${S}/summary.json"; then
+  fail "summary.json still lists clinvar/sample1_clinvar_hits.vcf after it was gone"
+fi
 
-# 7. a dangling link in the sample folder
-ln -s "${CASE_WORK}/nowhere" "${S}/clinvar/0-dangling"
-run_expect 0 step24-dangling "${SCRIPTS}/24-html-report.sh" sample1
-[ ! -e "${S}/logs/summary.key" ] || fail "step 24 recorded a key while a file of the sample folder could not be digested: $(cat "${S}/logs/summary.key")"
-run_expect 0 dangling "${SCRIPTS}/generate-report.sh" sample1
-! reused dangling || fail "generate-report.sh reused the summary, but a file of the sample folder could not be digested"
-rewrite "$HITS" "$(sed 's/CLNSIG=Pathogenic/CLNSIG=Likely_pathogenic/' "$HITS")"$'\n'
-run_expect 0 dangling-source "${SCRIPTS}/generate-report.sh" sample1
-! reused dangling-source || fail "generate-report.sh reused the summary, but the ClinVar hits changed beside an entry it could not digest"
-rm -f "${S}/clinvar/0-dangling"
+# 3. secondary findings turned on: a MYBPC3 hit, held back while they were off
+printf 'chr11\t47332000\t.\tG\tA\t.\tPASS\tCLNSIG=Pathogenic;CLNREVSTAT=%s;GENEINFO=MYBPC3:4607\tGT\t0/1\n' "$REV" >> "$HITS"
+printf 'false\n' > "${S}/.owngenome-secondary-findings"
+fresh secondary
+if grep -q 'MYBPC3' "${S}/sample1_report.html"; then
+  fail "step 24 showed the MYBPC3 secondary finding with secondary findings off"
+fi
+printf 'true\n' > "${S}/.owngenome-secondary-findings"
+run_expect 0 secondary "${SCRIPTS}/generate-report.sh" sample1
+grep -q 'MYBPC3' "${S}/sample1_report.txt" \
+  || fail "the report after secondary findings were turned on does not show the MYBPC3 finding: $(grep -m3 -i 'pathogenic' "${S}/sample1_report.txt")"
+rm -f "${S}/.owngenome-secondary-findings"
 
-echo "summary.json is reused when nothing changed and when only times did, and collected again when assets/caveats.tsv, a source's bytes or the file list changed, or a listed source is gone, and never keyed on a partial file list."
+# 4. a second PharmCAT report, touched to be the newest
+mkdir -p "${S}/pharmcat" "${S}/vcf"
+printf '{"pharmcatVersion":"3.4.0"}\n' > "${S}/pharmcat/sample1.report.json"
+printf '{"pharmcatVersion":"3.5.0"}\n' > "${S}/vcf/sample1.report.json"
+touch -t 202001010000 "${S}/vcf/sample1.report.json"
+fresh pharmcat
+grep -q '"source": "pharmcat/sample1.report.json"' "${S}/summary.json" \
+  || fail "step 24 did not read the newest PharmCAT report, pharmcat/sample1.report.json: $(grep -m5 '"source"' "${S}/summary.json")"
+touch "${S}/vcf/sample1.report.json"
+run_expect 0 pharmcat "${SCRIPTS}/generate-report.sh" sample1
+grep -q '"source": "vcf/sample1.report.json"' "${S}/summary.json" \
+  || fail "the report after vcf/sample1.report.json became the newest PharmCAT report did not read it: $(grep -m5 '"source"' "${S}/summary.json")"
+
+echo "generate-report.sh collects the summary again on every report: after assets/caveats.tsv changed, with a listed source gone, with secondary findings turned on, and with another PharmCAT report the newest."

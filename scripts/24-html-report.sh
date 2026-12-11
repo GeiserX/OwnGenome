@@ -45,10 +45,6 @@ if [ ! -f "${SAMPLE_DIR}/run_manifest.tsv" ]; then
 fi
 
 echo "Reading pipeline outputs and writing the report..."
-# The key of what the collect reads, before it reads anything, for
-# generate-report.sh's reuse of summary.json (report_key in lib/cache.sh).
-rm -f "${SAMPLE_DIR}/logs/summary.key"
-key=$(report_key "$SAMPLE_DIR" "$SAMPLE") || key=
 destination="/genome/$SAMPLE"
 stage=
 if [ -n "$run_id" ] && [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
@@ -79,7 +75,6 @@ if [ ! -f "$OUTPUT" ]; then
   echo "ERROR: the report was not written: ${OUTPUT}" >&2
   exit 1
 fi
-report_key_record "$SAMPLE_DIR" "$SAMPLE" "$key"
 REPORT_KB=$(( $(wc -c < "$OUTPUT") / 1024 ))
 
 echo ""

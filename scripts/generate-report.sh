@@ -38,37 +38,10 @@ if [ ! -f "${SAMPLE_DIR}/run_manifest.tsv" ]; then
   GENOME_DIR="$GENOME_DIR" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" generate-report.sh
 fi
 
-# summary_current: 0 when SAMPLE_DIR/summary.json is the one logs/summary.key
-# records (by its digest) and report_key, the content of everything a collect
-# reads (the sample folder but for what is written from the summary, bin/ and
-# assets/), is still the key it was collected from. A file whose bytes changed,
-# one added or removed, a summary without a key, or one replaced since, means
-# collect again; a time alone does not. A section's source that is gone (its
-# file or its whole folder removed), or the run status the summary read, means
-# the same, and says so.
-summary_current() {
-  local s="${SAMPLE_DIR}/summary.json" k="${SAMPLE_DIR}/logs/summary.key" src want sum
-  [ -s "$s" ] && [ ! -L "$s" ] || return 1
-  [ -z "$run_id" ] || grep -Fqx -e " \"run_id\": \"$run_id\"" -e " \"run_id\": \"$run_id\"," "$s" || return 1
-  if grep -q '^  "status_file": true' "$s"; then
-    [ -e "${SAMPLE_DIR}/logs/run_status.tsv" ] || return 1
-  fi
-  # Each section's "source", at the sections' depth of og's one-space indent.
-  while IFS= read -r src; do
-    case $src in *\\*) return 1 ;; esac
-    if [ ! -e "${SAMPLE_DIR}/${src}" ]; then
-      echo "summary.json reads ${src}, which is gone: collecting the summary again"
-      return 1
-    fi
-  done < <(sed -n 's/^   "source": "\([^"]*\)",\{0,1\}$/\1/p' "$s")
-  [ -f "$k" ] && IFS=$'\t' read -r want sum < "$k" || return 1
-  [ "$(GENOME_DIR=$GENOME_DIR "$(og_bin)" cache digest "$s" | cut -f1)" = "$sum" ] || return 1
-  [ "$(report_key "$SAMPLE_DIR" "$SAMPLE")" = "$want" ]
-}
-
-reuse=false
-key=
-if summary_current; then reuse=true; fi
+# The summary is collected again on every report: a collect takes seconds,
+# and whatever it reads (the sample folder, its settings such as
+# .owngenome-secondary-findings, which of two candidate files is newest, bin/
+# and assets/) is read as it is now (docs/design/cache-keys.md, rollout -4b).
 destination="/genome/$SAMPLE"
 stage=
 if [ -n "$run_id" ] && [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
@@ -78,21 +51,12 @@ if [ -n "$run_id" ] && [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
 else
   rm -f "$REPORT"
 fi
-if $reuse; then
-  echo "Rendering from summary.json: step 24 wrote it and nothing it reads has changed since"
-  from=(--summary "/genome/${SAMPLE}/summary.json")
-else
-  # The key of what the collect reads, before it reads anything; recorded
-  # beside the summary once it is in place, if nothing changed meanwhile.
-  rm -f "${SAMPLE_DIR}/logs/summary.key"
-  key=$(report_key "$SAMPLE_DIR" "$SAMPLE") || key=
-  # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
-  from=(--assets /pgp-assets --json "$destination/summary.json")
-  [ -z "$run_id" ] || from+=(--run-id "$run_id")
-  if [ -n "${stage:-}" ]; then
-    from+=(--search-index "$destination/${SAMPLE}_search_index.json"
-      --charts-json "$destination/${SAMPLE}_charts.json")
-  fi
+# assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
+from=(--assets /pgp-assets --json "$destination/summary.json")
+[ -z "$run_id" ] || from+=(--run-id "$run_id")
+if [ -n "${stage:-}" ]; then
+  from+=(--search-index "$destination/${SAMPLE}_search_index.json"
+    --charts-json "$destination/${SAMPLE}_charts.json")
 fi
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
@@ -114,7 +78,6 @@ if [ ! -f "$REPORT" ]; then
   echo "ERROR: the report was not written: ${REPORT}" >&2
   exit 1
 fi
-$reuse || report_key_record "$SAMPLE_DIR" "$SAMPLE" "$key"
 cat "$REPORT"
 echo ""
 echo "Report saved to: ${REPORT}"
