@@ -107,6 +107,7 @@ file	{sample}/coverage/{sample}.regions.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	
 file	{sample}/coverage/{sample}.thresholds.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	nextflow	-
 file	{sample}/coverage/{sample}_callability.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	nextflow	-
 file	{sample}/coverage/{sample}_callability_exons.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	nextflow	-
+file	{sample}/coverage/{sample}_capture_bed_exons.txt	16b	MOSDEPTH	nextflow	text	stable	-	-
 file	{sample}/cpic/{sample}_cpic_recommendations.txt	27	CPIC_LOOKUP	both	text	stable	both	-
 file	{sample}/cpic/{sample}_phenotypes.tsv	27	CPIC_LOOKUP	both	tsv	stable	both	-
 file	{sample}/cpsr/{sample}.cpsr.grch38.classification.tsv.gz	17	CPSR	both	tsv	stable	-	-
@@ -179,6 +180,7 @@ file	{sample}/locityper/{sample}_locityper.log	53	LOCITYPER	both	text	experiment
 file	{sample}/locityper/{sample}_locityper.tsv	53	LOCITYPER	both	tsv	experimental	-	-
 file	{sample}/locityper/work	53	LOCITYPER	both	dir	experimental	-	-
 file	{sample}/mosdepth/{sample}.mosdepth.summary.txt	16b	-	bash	tsv	stable	bash	chrom,length,bases,mean,min,max
+file	{sample}/mosdepth/{sample}_capture_bed_exons.txt	16b	-	bash	text	stable	-	-
 file	{sample}/multiqc/multiqc_report.html	28	MULTIQC	both	html	stable	-	-
 file	{sample}/multiqc/multiqc_report_data	28	MULTIQC	both	dir	stable	-	-
 file	{sample}/paralogs/{sample}_*_copy_number.tsv	35	PARASCOPY	both	tsv	experimental	-	-

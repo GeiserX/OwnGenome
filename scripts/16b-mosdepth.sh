@@ -174,6 +174,17 @@ if [ -n "${CAPTURE_BED:-}" ]; then
   thin=$(bash "${PGP_ROOT}/bin/thin-exome-warning" "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt")
   [ -z "$thin" ] || echo "WARNING: ${thin}" >&2
 fi
+# A capture BED with few of its bases on GENCODE's exons may be from another
+# build that fits GRCh38's contigs, and the depth over it can still look
+# normal. The warning goes beside the summary: og summary collect reads it
+# into the coverage section, so the reports, the live page and the genome
+# facts show it with the depth. No warning, no file.
+EXONS_NOTE="${OUTPUT_DIR}/${SAMPLE}_capture_bed_exons.txt"
+if [ -n "${CAPTURE_BED_EXONS_NOTE:-}" ]; then
+  printf '%s\n' "$CAPTURE_BED_EXONS_NOTE" > "$EXONS_NOTE"
+else
+  rm -f "$EXONS_NOTE"
+fi
 
 rm -f "$CALLABLE" "$CALLABLE_EXONS"
 callability_pass

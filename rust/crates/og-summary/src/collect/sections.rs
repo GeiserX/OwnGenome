@@ -149,6 +149,11 @@ sequencing, a capture that did not work, or a capture BED from another build tha
 (a GRCh37/hg19 BED on this GRCh38 run). Check the build of the BED, and if it is not GRCh38, \
 call the exome again with the kit's GRCh38 BED (docs/wes-guide.md).";
 
+/// What the reports, the live page and og facts put before an exome's
+/// capture-BED warning (`Coverage::capture_bed_note`).
+pub const CAPTURE_BED_NOTE_HEAD: &str = "The capture BED may not be the kit's GRCh38 targets, \
+so a normal mean depth over it does not show the exome was read where it should be: ";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Coverage {
     /// The `mean` of the `total` row, the last one when there are several;
@@ -159,6 +164,20 @@ pub struct Coverage {
     /// only then, so a whole genome's section keeps its one key; og facts
     /// reads it to write the assay type `wes`.
     pub on_target: bool,
+    /// An exome's capture-BED warning: fewer than a quarter of the BED's
+    /// bases lie on GENCODE's exons, so it may be from another build whose
+    /// intervals fit GRCh38's contigs, and the depth over it can still look
+    /// normal. Step 16b and MOSDEPTH write it beside the summary as
+    /// `<sample>_capture_bed_exons.txt` (scripts/lib/capture-bed-exons.sh);
+    /// `None` without that file, or for a whole genome.
+    pub capture_bed_note: Option<String>,
+}
+
+/// The capture-BED warning file beside mosdepth's summary `summary`.
+fn capture_bed_note_path(summary: &str) -> Option<String> {
+    summary
+        .strip_suffix(".mosdepth.summary.txt")
+        .map(|stem| format!("{stem}_capture_bed_exons.txt"))
 }
 
 impl Coverage {
@@ -202,9 +221,17 @@ impl Coverage {
             Some(m) if !m.is_empty() => Some(float(&m).map_err(|e| py_error("ValueError", &e))?),
             _ => None,
         };
+        // The warning is read only for an exome: it is about a capture BED.
+        let capture_bed_note = on_target
+            .then(|| capture_bed_note_path(path))
+            .flatten()
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|b| String::from_utf8_lossy(&b).trim().to_owned())
+            .filter(|n| !n.is_empty());
         Ok(Coverage {
             mean_depth,
             on_target,
+            capture_bed_note,
         })
     }
 
@@ -212,6 +239,9 @@ impl Coverage {
         let mut pairs = vec![("mean_depth", opt_float(self.mean_depth))];
         if self.on_target {
             pairs.push(("on_target", Value::Bool(true)));
+        }
+        if let Some(n) = &self.capture_bed_note {
+            pairs.push(("capture_bed_note", Value::Str(n.clone())));
         }
         obj(pairs)
     }

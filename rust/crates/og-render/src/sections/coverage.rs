@@ -29,6 +29,24 @@ did not work, or a capture BED from another build than the reads (a GRCh37/hg19 
 run). Check the build of the BED, and if it is not GRCh38, call the exome again with the kit's GRCh38 \
 BED (docs/wes-guide.md).";
 
+pub use og_summary::collect::sections::CAPTURE_BED_NOTE_HEAD;
+
+/// An exome's capture-BED warning from step 16b (summary.json's
+/// `coverage.capture_bed_note`: few of the BED's bases on GENCODE's exons),
+/// with [`CAPTURE_BED_NOTE_HEAD`] before it, or `None` without one.
+pub fn capture_bed_note(s: &Summary) -> Result<Option<String>, Malformed> {
+    let cov = s.section("coverage");
+    if !matches!(cov.get("on_target")?, Some(Value::Bool(true))) {
+        return Ok(None);
+    }
+    Ok(match cov.get("capture_bed_note")? {
+        Some(Value::Str(n)) if !n.trim().is_empty() => {
+            Some(format!("{CAPTURE_BED_NOTE_HEAD}{}", n.trim()))
+        }
+        _ => None,
+    })
+}
+
 /// The run is an exome (og summary marked its coverage `on_target`) whose
 /// mean depth over the capture regions is under [`THIN_EXOME_DEPTH`].
 pub fn thin_exome(s: &Summary) -> Result<bool, Malformed> {

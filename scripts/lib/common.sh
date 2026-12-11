@@ -541,9 +541,12 @@ data_file() {
 # neither still passes that: it then warns, and goes on, when fewer than a
 # quarter of the BED's bases lie on GENCODE's GRCh38 exons
 # (scripts/lib/capture-bed-exons.sh; data file gencode_exons). CAPTURE_BED_PANEL=1
-# skips that warning for a panel of non-coding regions.
+# skips that warning for a panel of non-coding regions. The warning is also left
+# in CAPTURE_BED_EXONS_NOTE (empty without one), which step 16b writes beside its
+# coverage summary for the reports, the live page and the genome facts.
 check_capture_bed() {
   local bed=$1 why exons note
+  CAPTURE_BED_EXONS_NOTE=""
   if [ ! -s "${REF_FASTA}.fai" ]; then
     echo "WARNING: ${REF_FASTA}.fai not found: the build of CAPTURE_BED is checked from its header only." >&2
   fi
@@ -558,6 +561,8 @@ check_capture_bed() {
   fi
   if note=$(bash "${PGP_ROOT}/scripts/lib/capture-bed-exons.sh" "$bed" "$exons") && [ -n "$note" ]; then
     echo "WARNING: ${note}" >&2
+    # shellcheck disable=SC2034  # read by step 16b
+    CAPTURE_BED_EXONS_NOTE=$note
   fi
   return 0
 }

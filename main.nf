@@ -29,6 +29,7 @@ include { PGX          } from './workflows/pgx'
 include { ANNOTATION   } from './workflows/annotation'
 include { CLINICAL     } from './workflows/clinical'
 include { BAM_ANALYSIS } from './workflows/bam_analysis'
+include { capture_bed_exons_check } from './modules/local/mosdepth/main'
 include { SV           } from './workflows/sv'
 include { REPORTING    } from './workflows/reporting'
 include { FAMILY       } from './workflows/family'
@@ -239,8 +240,11 @@ workflow {
             if (bed_contigs && !bed_contigs.any { c -> ref_contigs.contains(c) }) {
                 error "--capture_bed ${params.capture_bed}: none of its contigs (${bed_contigs.take(3).join(', ')}" +
                       "${bed_contigs.size() > 3 ? ', ...' : ''}) is in the reference (${ref_fai.name}: " +
-                      "${ref_contigs.take(3).join(', ')}, ...). The pipeline's reference is GRCh38 with chr names: " +
-                      "use the kit's GRCh38 BED, or add chr to a BED named like '1' (sed 's/^/chr/'; chrMT is chrM)."
+                      "${ref_contigs.take(3).join(', ')}, ...). The pipeline's reference is GRCh38 with chr names. " +
+                      "Names do not tell the build: GRCh37/b37 BEDs name contigs '1' too, and renaming does not " +
+                      "convert one. Check the BED's assembly first (the kit vendor's documentation or the file's " +
+                      "source). Use the kit's GRCh38 BED; only a BED you have confirmed is GRCh38 may get chr " +
+                      "added to names like '1' (sed 's/^/chr/'; chrMT is chrM)."
             }
             // Names do not tell the build: a GRCh37/hg19 kit BED has chr names
             // too. scripts/lib/capture-bed-check.sh, which step 16b also runs,
@@ -278,32 +282,17 @@ workflow {
                 log.info "NOTE: --capture_bed: without --gencode_exons the share of its bases on GENCODE's exons, " +
                          "which flags a BED of another build that fits GRCh38's contigs, is not checked."
             }
+            // MOSDEPTH also publishes the warning beside its summary
+            // (capture_bed_exons_note in modules/local/mosdepth), so the
+            // reports, the live page and the genome facts show it with the
+            // depth, which can still look normal over such a BED.
             if (!params.capture_bed_panel && params.gencode_exons) {
-                def exons = file(params.gencode_exons, checkIfExists: true)
-                def exons_copy = java.nio.file.Files.createTempFile('capture-bed-exons',
-                    exons.name.endsWith('.gz') ? '.bed.gz' : '.bed')
-                exons_copy.toFile().deleteOnExit()
-                exons.withInputStream { s ->
-                    java.nio.file.Files.copy(s, exons_copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                }
-                def overlap = ['bash', "${projectDir}/scripts/lib/capture-bed-exons.sh", '-',
-                               exons_copy.toString(), params.capture_bed.toString()].execute()
-                def overlap_out = new StringBuilder()
-                def overlap_err = new StringBuilder()
-                // It prints at its end only, so writing all of stdin first
-                // cannot block on its output.
-                try {
-                    overlap.outputStream.withWriter('UTF-8') { w -> w << bed_text }
-                } catch (IOException ignored) {
-                    // it stopped before reading all of it; its exit status says why
-                }
-                overlap.waitForProcessOutput(overlap_out, overlap_err)
-                java.nio.file.Files.deleteIfExists(exons_copy)
-                if (overlap.exitValue() != 0) {
-                    log.warn "--capture_bed: the share of its bases on GENCODE's exons is not checked: " +
-                             overlap_err.toString().trim()
-                } else if (overlap_out.toString().trim()) {
-                    log.warn "--capture_bed: " + overlap_out.toString().trim()
+                def overlap = capture_bed_exons_check(bed_text,
+                    file(params.gencode_exons, checkIfExists: true), params.capture_bed.toString())
+                if (overlap[1]) {
+                    log.warn "--capture_bed: the share of its bases on GENCODE's exons is not checked: " + overlap[1]
+                } else if (overlap[0]) {
+                    log.warn "--capture_bed: " + overlap[0]
                 }
             }
         }

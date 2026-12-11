@@ -194,3 +194,32 @@ fn only_an_exome_says_its_mean_is_on_target() {
         }
     }
 }
+
+/// The capture-BED warning step 16b and MOSDEPTH write beside the summary
+/// (`<sample>_capture_bed_exons.txt`, few of the BED's bases on GENCODE's
+/// exons) reaches the coverage section of an exome, at a normal 99x depth,
+/// from either runner's folder. No file, or a whole genome, gives no key.
+#[test]
+fn an_exomes_capture_bed_warning_goes_on_the_coverage_section() {
+    const NOTE: &str = "capture BED kit.bed: only 2.2% of its bases lie on GENCODE's GRCh38 exons.";
+    for dir in ["coverage", "mosdepth"] {
+        let d = Dir::new(&format!("capture-note-{dir}"));
+        d.put(&format!("{dir}/S.mosdepth.summary.txt"), SUMMARY);
+        d.put(
+            &format!("{dir}/S_capture_bed_exons.txt"),
+            &format!("{NOTE}\n"),
+        );
+        assert_eq!(mean_depth(&d), Value::Float(99.0));
+        assert_eq!(
+            coverage_data(&d, "capture_bed_note"),
+            Value::Str(NOTE.into()),
+            "{dir}"
+        );
+    }
+    // Controls: an exome with no warning file, and a whole genome with one.
+    let plain = folder("capture-note-none", SUMMARY, "");
+    assert_eq!(coverage_data(&plain, "capture_bed_note"), Value::Null);
+    let genome = folder("capture-note-wgs", WINDOWS, "");
+    genome.put("coverage/S_capture_bed_exons.txt", NOTE);
+    assert_eq!(coverage_data(&genome, "capture_bed_note"), Value::Null);
+}

@@ -26,6 +26,7 @@ include { STRANGER_RFC1    } from '../modules/local/stranger/main'
 include { TELOMERE_HUNTER  } from '../modules/local/telomere_hunter/main'
 include { MOSDEPTH         } from '../modules/local/mosdepth/main'
 include { thin_exome_warning } from '../modules/local/mosdepth/main'
+include { capture_bed_exons_note } from '../modules/local/mosdepth/main'
 include { MITO_VARIANTS    } from '../modules/local/mito_variants/main'
 include { MITO_VARIANTS_ANNOTATE } from '../modules/local/mito_variants/main'
 include { MITO_DELETIONS   } from '../modules/local/mito_variants/main'
@@ -203,9 +204,15 @@ workflow BAM_ANALYSIS {
     //
     if (tools.contains('mosdepth')) {
         MOSDEPTH(ch_bam, Channel.value(["callability_genes.tsv", "callability_exons.tsv"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }),
-                 Channel.value(params.capture_bed ? file(params.capture_bed, checkIfExists: true) : []))
+                 Channel.value(params.capture_bed ? file(params.capture_bed, checkIfExists: true) : []),
+                 Channel.value(capture_bed_exons_note()))
         ch_callability    = MOSDEPTH.out.callability
+        // The capture BED's share-of-exons warning goes with the summary:
+        // the report places both in coverage/, where og summary collect
+        // reads the warning beside the depth.
         ch_coverage       = MOSDEPTH.out.summary
+            .join(MOSDEPTH.out.capture_note, remainder: true)
+            .map { meta, summary, note -> [meta, note ? [summary, note] : summary] }
         ch_mosdepth_depth = MOSDEPTH.out.summary.join(MOSDEPTH.out.global_dist)
         ch_mosdepth_regions = MOSDEPTH.out.regions_bed
         ch_versions       = ch_versions.mix(MOSDEPTH.out.versions)

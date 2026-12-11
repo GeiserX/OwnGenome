@@ -3225,3 +3225,73 @@ fn a_thin_exome_names_the_possible_causes_of_its_low_depth() {
         .is_empty()
     );
 }
+
+/// An exome's depth and capture BED hold for the whole assay, so they reach
+/// the coverage rows even when gene callability (step 16b's catalogue) did
+/// not run: a coverage-only summary of an exome read at 1.2x gets an
+/// assay-level low-depth row, and one whose capture BED has few bases on
+/// GENCODE's exons gets an assay-level row at a normal 80x. Controls: an
+/// ordinary genome and a well-read exome with no warning get neither.
+#[test]
+fn an_exomes_depth_and_capture_bed_reach_the_coverage_rows_without_callability() {
+    use og_summary::collect::sections::{CAPTURE_BED_NOTE_HEAD, THIN_EXOME_CAUSES};
+    let note = "capture BED kit.bed: only 2.2% of its bases lie on GENCODE exons";
+    let panel_rows = |name: &str, coverage: &str| -> Vec<(String, String, String, String)> {
+        let (b, _) = run(name, coverage);
+        arr(&b.doc, "coverage")
+            .iter()
+            .filter(|r| {
+                st(r, &["scope"]) == "panel"
+                    && matches!(st(r, &["id"]), "capture_regions" | "capture_bed")
+            })
+            .map(|r| {
+                [&["id"][..], &["state"], &["reason"], &["note"]]
+                    .map(|k| st(r, k).to_owned())
+                    .into()
+            })
+            .collect()
+    };
+    let thin = panel_rows(
+        "thin-exome-only",
+        r#""coverage":{"state":"ok","data":{"mean_depth":1.2,"on_target":true}}"#,
+    );
+    assert_eq!(thin.len(), 1, "{thin:?}");
+    let (id, state, reason, text) = &thin[0];
+    assert_eq!(
+        (id.as_str(), state.as_str(), reason.as_str()),
+        ("capture_regions", "partial", "low_depth")
+    );
+    assert!(
+        text.contains(
+            "the mean depth over the capture regions is 1.2, below the 10 reads a gene needs"
+        ) && text.contains(THIN_EXOME_CAUSES),
+        "{text}"
+    );
+    let off = panel_rows(
+        "capture-bed-only",
+        &format!(
+            r#""coverage":{{"state":"ok","data":{{"mean_depth":80.0,"on_target":true,"capture_bed_note":"{note}"}}}}"#
+        ),
+    );
+    assert_eq!(
+        off,
+        vec![(
+            "capture_bed".to_owned(),
+            "partial".to_owned(),
+            "other".to_owned(),
+            format!("{CAPTURE_BED_NOTE_HEAD}{note}")
+        )]
+    );
+    for (name, coverage) in [
+        (
+            "genome-only",
+            r#""coverage":{"state":"ok","data":{"mean_depth":30.0}}"#,
+        ),
+        (
+            "exome-80x-only",
+            r#""coverage":{"state":"ok","data":{"mean_depth":80.0,"on_target":true}}"#,
+        ),
+    ] {
+        assert!(panel_rows(name, coverage).is_empty(), "{name}");
+    }
+}

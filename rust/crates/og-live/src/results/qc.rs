@@ -1,5 +1,5 @@
 use super::*;
-use og_render::sections::coverage::{THIN_EXOME_NOTE, thin_exome};
+use og_render::sections::coverage::{THIN_EXOME_NOTE, capture_bed_note, thin_exome};
 use og_render::sections::qc;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
 use pycompat::fmt::fixed;
@@ -82,6 +82,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     || possible.is_some();
             }
             out.lines = qc::karyotype_lines(summary)?;
+            if let Some(note) = capture_bed_note(summary)? {
+                out.lines.insert(0, note);
+            }
             if thin_exome(summary)? {
                 out.lines.insert(0, THIN_EXOME_NOTE.to_owned());
             }
@@ -192,6 +195,23 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             ),
         );
     }
+    // A capture BED with few bases on the exons: the depth over it can look
+    // normal, so the finding stands whatever the depth.
+    if let Ok(Some(note)) = capture_bed_note(summary) {
+        found.push(
+            Finding::new(
+                Level::Trust,
+                "qc",
+                &["capture-bed-exons"],
+                "The exome's capture BED may not be the kit's GRCh38 targets",
+                &note,
+            )
+            .evidence(
+                "Mean depth over the capture regions",
+                val(data(summary, "coverage"), "mean_depth"),
+            ),
+        );
+    }
     let d = data(summary, "sample_qc");
     if string(d, "sex_check") == "mismatch" {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
@@ -289,6 +309,47 @@ mod tests {
                 r#"{{"sections":{{"coverage":{{"state":"ok","data":{data}}}}}}}"#
             ))
             .unwrap();
+            assert!(!card("qc", &summary).unwrap().attention, "{data}");
+            let mut found = Vec::new();
+            findings(&summary, &mut found);
+            assert!(found.is_empty(), "{data}");
+        }
+    }
+
+    /// An exome's capture-BED warning reaches the live QC card and a Trust
+    /// finding at a normal 80x, where the thin-exome note stays quiet.
+    /// Controls: no warning (the panel override writes none), and a whole
+    /// genome carrying one.
+    #[test]
+    fn a_capture_bed_off_the_exons_needs_reading_first_at_a_normal_depth() {
+        use og_render::sections::coverage::CAPTURE_BED_NOTE_HEAD;
+        let note = "capture BED kit.bed: only 2.2% of its bases lie on GENCODE exons";
+        let parse = |data: &str| {
+            Summary::parse(&format!(
+                r#"{{"sections":{{"coverage":{{"state":"ok","data":{data}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let off = parse(&format!(
+            r#"{{"mean_depth":80.0,"on_target":true,"capture_bed_note":"{note}"}}"#
+        ));
+        let shown = card("qc", &off).unwrap();
+        let line = format!("{CAPTURE_BED_NOTE_HEAD}{note}");
+        assert!(shown.attention);
+        assert_eq!(shown.lines.first(), Some(&line));
+        let mut found = Vec::new();
+        findings(&off, &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Trust);
+        assert_eq!(
+            found[0].title,
+            "The exome's capture BED may not be the kit's GRCh38 targets"
+        );
+        for data in [
+            r#"{"mean_depth":80.0,"on_target":true}"#.to_owned(),
+            format!(r#"{{"mean_depth":30.0,"capture_bed_note":"{note}"}}"#),
+        ] {
+            let summary = parse(&data);
             assert!(!card("qc", &summary).unwrap().attention, "{data}");
             let mut found = Vec::new();
             findings(&summary, &mut found);

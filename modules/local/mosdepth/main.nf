@@ -55,6 +55,61 @@ def thin_exome_warning(summary) {
     return out.toString().trim()
 }
 
+// scripts/lib/capture-bed-exons.sh on a capture BED whose text is bed_text,
+// against GENCODE's exons `exons` (read into a local copy, so exons in object
+// storage are read too); NAME names the BED. Returns [warning, error]: the
+// warning, or '' when fewer than a quarter of its bases are not off the
+// exons; the error, or '' when the check ran. main.nf logs both at the start
+// of a run; capture_bed_exons_note() gives MOSDEPTH the warning to publish.
+def capture_bed_exons_check(String bed_text, exons, String name) {
+    def exons_copy = java.nio.file.Files.createTempFile('capture-bed-exons',
+        exons.name.endsWith('.gz') ? '.bed.gz' : '.bed')
+    exons_copy.toFile().deleteOnExit()
+    exons.withInputStream { s ->
+        java.nio.file.Files.copy(s, exons_copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+    def run = ['bash', "${projectDir}/scripts/lib/capture-bed-exons.sh", '-',
+               exons_copy.toString(), name].execute()
+    def out = new StringBuilder()
+    def err = new StringBuilder()
+    // It prints at its end only, so writing all of stdin first cannot block
+    // on its output.
+    try {
+        run.outputStream.withWriter('UTF-8') { w -> w << bed_text }
+    } catch (IOException ignored) {
+        // it stopped before reading all of it; its exit status says why
+    }
+    run.waitForProcessOutput(out, err)
+    java.nio.file.Files.deleteIfExists(exons_copy)
+    if (run.exitValue() != 0) {
+        return ['', err.toString().trim() ?: "capture-bed-exons.sh exited ${run.exitValue()}"]
+    }
+    return [out.toString().trim(), '']
+}
+
+// S in single quotes for a task's bash script.
+def shell_quote(String s) {
+    return "'" + s.replace("'", "'\\''") + "'"
+}
+
+// The share-of-exons warning on --capture_bed that MOSDEPTH publishes beside
+// its summary (<id>_capture_bed_exons.txt, as step 16b writes it), so og
+// summary collect puts it on the coverage section and the reports, the live
+// page and the genome facts show it with the depth. '' without one: no
+// --capture_bed, --capture_bed_panel, no --gencode_exons, or a BED that
+// passes.
+def capture_bed_exons_note() {
+    if (!params.capture_bed || params.capture_bed_panel || !params.gencode_exons) {
+        return ''
+    }
+    def capture = file(params.capture_bed, checkIfExists: true)
+    def text = capture.name.endsWith('.gz')
+        ? new java.util.zip.GZIPInputStream(capture.newInputStream()).getText('UTF-8')
+        : capture.text
+    return capture_bed_exons_check(text, file(params.gencode_exons, checkIfExists: true),
+                                   params.capture_bed.toString())[0]
+}
+
 process MOSDEPTH {
     tag "$meta.id"
     label 'process_medium'
@@ -65,6 +120,7 @@ process MOSDEPTH {
     tuple val(meta), path(bam), path(bai)
     path(callability_tables)  // assets/callability_genes.tsv, and assets/callability_exons.tsv when exons are measured
     path(capture_bed)         // --capture_bed with --model_type WES, or []
+    val(capture_note)         // capture_bed_exons_note(): the BED's share-of-exons warning, or ''
 
     output:
     tuple val(meta), path("*.mosdepth.summary.txt"),     emit: summary
@@ -72,6 +128,7 @@ process MOSDEPTH {
     tuple val(meta), path("*.regions.bed.gz"),           emit: regions_bed, optional: true
     tuple val(meta), path("*.thresholds.bed.gz"),        emit: thresholds_bed, optional: true
     tuple val(meta), path("*_callability*.bed.gz"),      emit: callability   // the gene table, and the exon table when exons were measured
+    tuple val(meta), path("*_capture_bed_exons.txt"),    emit: capture_note, optional: true
     path "versions.yml",                                 emit: versions
 
     when:
@@ -79,7 +136,9 @@ process MOSDEPTH {
 
     script:
     def prefix = task.ext.prefix ?: "${meta.id}"
+    def note = capture_note ? capture_note.toString() : ''
     """
+    ${note ? "printf '%s\\n' ${shell_quote(note)} > ${prefix}_capture_bed_exons.txt" : ''}
     mosdepth \\
         ${mosdepth_by(capture_bed)} \\
         --fast-mode \\
@@ -144,6 +203,7 @@ process MOSDEPTH {
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
     echo "mosdepth options: ${mosdepth_by(capture_bed)}"
+    ${capture_note ? "printf '%s\\n' ${shell_quote(capture_note.toString())} > ${prefix}_capture_bed_exons.txt" : ''}
     ${capture_bed ? stub_exome_summary(prefix) : "touch ${prefix}.mosdepth.summary.txt"}
     touch ${prefix}.mosdepth.global.dist.txt
     echo | gzip > ${prefix}.regions.bed.gz

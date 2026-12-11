@@ -21,7 +21,7 @@ use pycompat::json::{self, Value};
 use crate::panels::{Carrier, Panels, Site};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
-use og_summary::collect::sections::THIN_EXOME_CAUSES;
+use og_summary::collect::sections::{CAPTURE_BED_NOTE_HEAD, THIN_EXOME_CAUSES};
 use og_summary::collect::{
     acmg::{Phenotype, explicit_disease_name},
     carrier::{condition_key, matches_condition},
@@ -2263,6 +2263,40 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         if seen.insert(c.span.gene.clone()) {
             rows.push(screen(&c.span.gene, "carrier"));
         }
+    }
+    // An exome's depth and capture BED hold for every gene, whether or not
+    // the callability catalogue ran: one row each for the whole assay.
+    if let Some(d) = depth.filter(|d| on_target && *d < min_depth) {
+        rows.push(obj([
+            ("scope", s("panel")),
+            ("id", s("capture_regions")),
+            ("panel", s("callability")),
+            ("state", s("partial")),
+            ("reason", s("low_depth")),
+            ("note", s(&clean_text(&format!(
+                "the mean depth over the capture regions is {d}, below the {min_depth} reads a gene needs, so calls there are uncertain. {THIN_EXOME_CAUSES}"
+            )))),
+        ]));
+    }
+    if let Some(note) = coverage
+        .filter(|_| on_target)
+        .and_then(|c| text(c, &["capture_bed_note"]))
+        .filter(|n| !n.trim().is_empty())
+    {
+        rows.push(obj([
+            ("scope", s("panel")),
+            ("id", s("capture_bed")),
+            ("panel", s("callability")),
+            ("state", s("partial")),
+            ("reason", s("other")),
+            (
+                "note",
+                s(&clean_text(&format!(
+                    "{CAPTURE_BED_NOTE_HEAD}{}",
+                    note.trim()
+                ))),
+            ),
+        ]));
     }
     if call.is_none() {
         rows.push(obj([

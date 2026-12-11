@@ -8,13 +8,19 @@
 # (main.nf, step 16b) measure, regions that are not the kit's targets. This
 # check stops such a BED in two ways:
 #   - an interval that ends past the end of its contig in the reference.
-#     GRCh37's chromosomes 1, 9, 10, 19, 21 and 22, among others, are
-#     longer than GRCh38's, and a whole-exome kit has targets near their
-#     ends (COL6A1 on chr21, SHANK3 on chr22). Contigs the reference does
-#     not have are not checked (a kit BED may list alt contigs).
-#   - a track or browser line that declares an older build (`db=hg19`,
-#     hg18, GRCh37, b37, hs37d5). An explicit db= wins over any other
-#     mention, so `db=hg19 description="convert to hg38"` stops.
+#     Such an interval does not fit the reference: the BED may be from
+#     another build (GRCh37's chromosomes 1, 9, 10, 19, 21 and 22, among
+#     others, are longer than GRCh38's, and a whole-exome kit has targets
+#     near their ends: COL6A1 on chr21, SHANK3 on chr22), or the interval is
+#     wrong. Contigs the reference does not have are not checked (a kit BED
+#     may list alt contigs).
+#   - a track or browser line whose own db= attribute declares an older
+#     build (`db=hg19`, hg18, GRCh37, b37, hs37d5). The line is read as UCSC
+#     custom-track attributes (https://genome.ucsc.edu/goldenPath/help/customTrack.html#TRACK):
+#     name=value pairs, a value in double or single quotes taken whole, so a
+#     db= inside a quoted description is text, not a declaration. The
+#     attribute wins over any other mention, so `db=hg19 description="convert
+#     to hg38"` stops and `description="was db=hg19" db=hg38` passes.
 #   - with no db= declaration, a track, browser or # header line that names
 #     an older build while no header line names hg38 or GRCh38.
 # A BED of the right build with no such line, or a small hg19 panel far from
@@ -56,16 +62,37 @@ BEGIN {
     if (f[2] ~ /^[0-9]+$/) len[f[1]] = f[2] + 0
   }
 }
+# The value of the db= attribute of a track or browser line, lowercased, or ""
+# when it has none. The line is name=value pairs after the keyword; a value
+# that starts with a double or single quote runs to the matching quote.
+function topdb(s,    n, i, c, key, val, q) {
+  sub(/^[ \t]*(track|browser)/, "", s)
+  n = length(s); i = 1
+  while (i <= n) {
+    while (i <= n && substr(s, i, 1) ~ /[ \t]/) i++
+    key = ""
+    while (i <= n && substr(s, i, 1) !~ /[ \t=]/) { key = key substr(s, i, 1); i++ }
+    if (i > n || substr(s, i, 1) != "=") continue
+    i++
+    val = ""; c = substr(s, i, 1)
+    if (c == "\"" || c == "\047") {
+      q = c; i++
+      while (i <= n && substr(s, i, 1) != q) { val = val substr(s, i, 1); i++ }
+      i++
+    } else {
+      while (i <= n && substr(s, i, 1) !~ /[ \t]/) { val = val substr(s, i, 1); i++ }
+    }
+    if (tolower(key) == "db") return tolower(val)
+  }
+  return ""
+}
 { sub(/\r$/, "") }
 /^(track|browser|#)/ {
   low = tolower($0)
-  # An explicit db= on a track or browser line declares the build.
-  if (low ~ /^(track|browser)/ && match(low, /(^|[ \t])db="?[a-z0-9_.]+/)) {
-    db = substr(low, RSTART, RLENGTH)
-    sub(/^[ \t]*db="?/, "", db)
-    if (db ~ /^(hg19|hg18|grch37|b37|hs37d5)$/) { if (declared_old == "") declared_old = $0 }
-    else if (db ~ /^(hg38|grch38)$/) declared_new = 1
-  }
+  # The db= attribute of a track or browser line declares the build.
+  db = low ~ /^(track|browser)/ ? topdb($0) : ""
+  if (db ~ /^(hg19|hg18|grch37|b37|hs37d5)$/) { if (declared_old == "") declared_old = $0 }
+  else if (db ~ /^(hg38|grch38)$/) declared_new = 1
   if (low ~ /(hg38|grch38)/) newer = 1
   if (old == "" && low ~ /(^|[^a-z0-9])(hg19|hg18|grch37|b37|hs37d5)([^a-z0-9]|$)/) old = $0
   next
@@ -77,9 +104,9 @@ NF >= 3 && ($1 in len) && $3 ~ /^[0-9]+$/ && $3 + 0 > len[$1] {
 END {
   if (past) {
     printf "capture BED %s: %d interval(s) end past the end of their contig in the reference, the first %s. ", bed, past, first
-    printf "The BED is from another build than the reference (GRCh38), most likely GRCh37/hg19, whose chromosomes 1, 9, 10, 19, 21 and 22, among others, are longer. "
-    printf "Its coordinates are not the kit targets in GRCh38: DeepVariant would call, and mosdepth measure, the wrong regions. "
-    printf "Renaming contigs does not convert a BED. %s\n", lift
+    printf "Such an interval does not fit the reference (GRCh38). The BED may be from another build, such as GRCh37/hg19, whose chromosomes 1, 9, 10, 19, 21 and 22, among others, are longer, or the interval may be wrong. "
+    printf "Either way DeepVariant would call, and mosdepth measure, regions that are not the kit targets in GRCh38. "
+    printf "Check the build of the BED first. If it is not GRCh38: %s Renaming contigs does not convert a BED. If it is GRCh38, correct or remove the intervals past the contig ends.\n", lift
     exit 1
   }
   if (declared_old != "") {

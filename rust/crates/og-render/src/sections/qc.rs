@@ -11,7 +11,7 @@ use crate::model::{
     py_eq, truthy,
 };
 use crate::notes::{COVERAGE_NOTE, KARYOTYPE_NOTE, stale_note};
-use crate::sections::coverage::{THIN_EXOME_NOTE, mean_depth, thin_exome};
+use crate::sections::coverage::{THIN_EXOME_NOTE, capture_bed_note, mean_depth, thin_exome};
 use crate::text;
 
 /// The four summary keys of the section, in the order their notes show.
@@ -217,6 +217,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         }
         w.push(format!("  {THIN_EXOME_NOTE}"));
     }
+    if let Some(note) = capture_bed_note(s)? {
+        if let Some(last) = w.last_mut().filter(|_| !thin_exome(s).unwrap_or(false)) {
+            last.push_str("  ** CAPTURE BED OFF THE EXONS **");
+        }
+        w.push(format!("  {note}"));
+    }
     if rdc.state.ran() {
         let flag = if is_str(rdc.get("read_count_check")?, "mismatch") {
             "  ** READS LOST IN ALIGNMENT **"
@@ -313,10 +319,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     };
     let depth = mean_depth(s)?.unwrap_or_else(|| "not available".to_owned());
     let thin = thin_exome(s)?;
+    let capture = capture_bed_note(s)?;
     let mut body = vec![
         stat(
             "Mean depth",
-            if thin {
+            if thin || capture.is_some() {
                 badge(depth, Colour::Red)
             } else {
                 Inline::Text(depth)
@@ -328,6 +335,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Inline::Text(or_text(declared, "not declared")?),
         ),
     ];
+    if let Some(note) = capture {
+        body.push(Line::Warn(note));
+    }
     if rdc.state.ran() {
         let colour = if is_str(rdc.get("read_count_check")?, "ok") {
             Colour::Green
@@ -389,6 +399,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if thin {
         caveats.push(THIN_EXOME_NOTE);
     }
+
     for line in karyotype_lines(s)? {
         let named = line.split_once(": ").map_or("", |(_, b)| b).to_owned();
         body.push(stat("Sex chromosomes", badge(named, Colour::Red)));
@@ -599,6 +610,38 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             page.contains("a GRCh37/hg19 BED on this GRCh38 run"),
             "{page}"
         );
+    }
+
+    /// An exome whose capture BED has few bases on GENCODE's exons (step
+    /// 16b's warning, `coverage.capture_bed_note`) is flagged in both
+    /// reports at a normal depth: that depth does not show the kit's targets
+    /// were read. Controls: the same exome with the panel override
+    /// (CAPTURE_BED_PANEL=1 writes no warning), and a whole genome.
+    #[test]
+    fn a_capture_bed_off_the_exons_is_flagged_at_a_normal_depth() {
+        let note = "capture BED kit.bed: only 2.2% of its bases lie on GENCODE exons";
+        let [txt, page] = coverage_reports(&format!(
+            r#"{{"mean_depth": 80.0, "on_target": true, "capture_bed_note": "{note}"}}"#
+        ));
+        assert!(
+            txt.contains("  Mean depth: 80.0x  ** CAPTURE BED OFF THE EXONS **\n"),
+            "{txt}"
+        );
+        let shown = format!("{}{note}", super::super::coverage::CAPTURE_BED_NOTE_HEAD);
+        assert!(txt.contains(&format!("  {shown}\n")), "{txt}");
+        assert!(page.contains(&stat("Mean depth", "red", "80.0x")), "{page}");
+        assert!(page.contains(&*crate::escape::e(&shown)), "{page}");
+        for coverage in [
+            r#"{"mean_depth": 80.0, "on_target": true}"#.to_owned(),
+            format!(r#"{{"mean_depth": 30.0, "capture_bed_note": "{note}"}}"#),
+        ] {
+            let [txt, page] = coverage_reports(&coverage);
+            assert!(
+                !txt.contains("CAPTURE BED OFF") && !txt.contains(note),
+                "{coverage}: {txt}"
+            );
+            assert!(!page.contains(note), "{coverage}: {page}");
+        }
     }
 
     #[test]

@@ -747,6 +747,9 @@
           },
           "on_target": {
            "const": true
+          },
+          "capture_bed_note": {
+           "type": "string"
           }
          }
         }

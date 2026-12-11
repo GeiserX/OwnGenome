@@ -55,6 +55,20 @@ printf 'track name=panel db=hg19 description="convert to hg38"\nchr1\t65564\t655
 # A track line that declares hg38, with hg19 named in its description
 DECLARED38="${WORK}/panel_db_hg38.bed"
 printf 'track name=panel db=hg38 description="lifted from hg19"\nchr1\t65564\t65573\tT1\n' > "$DECLARED38"
+# A db= inside a quoted description is text: the track line's own db= decides,
+# in either order, for either build (UCSC custom-track attributes)
+QUOTED19="${WORK}/panel_quoted_hg19.bed"
+printf 'track name=panel description="previous source db=hg38" db=hg19\nchr1\t65564\t65573\tT1\n' > "$QUOTED19"
+QUOTED19B="${WORK}/panel_quoted_hg19_first.bed"
+printf "track name=panel db=hg19 description='previous source db=hg38'\nchr1\t65564\t65573\tT1\n" > "$QUOTED19B"
+QUOTED38="${WORK}/panel_quoted_hg38.bed"
+printf 'track name=panel description="previous source db=hg19" db=hg38\nchr1\t65564\t65573\tT1\n' > "$QUOTED38"
+QUOTED38B="${WORK}/panel_quoted_hg38_first.bed"
+printf "track name=panel db=hg38 description='previous source db=hg19'\nchr1\t65564\t65573\tT1\n" > "$QUOTED38B"
+# A BED declared GRCh38 with an interval past chr21's end: it still stops,
+# and the message does not call it hg19
+PAST38="${WORK}/kit_db_hg38_past.bed"
+printf 'track name=kit db=hg38\nchr1\t65564\t65573\tT1\nchr21\t47401600\t47401800\tCOL6A1\n' > "$PAST38"
 # An alt contig the reference does not have is not checked
 ALT="${WORK}/kit_alt.bed"
 printf 'chr1\t65564\t65573\tT1\nchr6_GL000250v2_alt\t1\t9999999\tALT\n' > "$ALT"
@@ -98,6 +112,24 @@ else
     'declares another build than the reference (GRCh38): "track name=panel db=hg19'
   expect_check "db=hg38 passes even when the description names hg19" 0 "$DECLARED38"
   expect_check "a header naming hg38 too passes" 0 "$LIFTED"
+  expect_check "db=hg19 stops though a quoted description before it says db=hg38" 1 "$QUOTED19" \
+    "its header declares another build"
+  expect_check "db=hg19 stops though a quoted description after it says db=hg38" 1 "$QUOTED19B" \
+    "its header declares another build"
+  expect_check "db=hg38 passes though a quoted description before it says db=hg19" 0 "$QUOTED38"
+  expect_check "db=hg38 passes though a quoted description after it says db=hg19" 0 "$QUOTED38B"
+  expect_check "a BED declared GRCh38 past its contig's end stops" 1 "$PAST38" \
+    "Such an interval does not fit the reference (GRCh38). The BED may be from another build, such as GRCh37/hg19"
+  expect_check "the stop names a wrong interval as a cause too" 1 "$PAST38" "or the interval may be wrong"
+  expect_check "the stop asks for the build before any change" 1 "$PAST38" "Check the build of the BED first."
+  set +e
+  out=$(bash "$CHECK" "$PAST38" "$FAI" 2>&1)
+  set -e
+  if grep -qiF "most likely" <<<"$out"; then
+    fail "a BED declared GRCh38 past its contig's end is called most likely hg19: ${out}"
+  else
+    pass "a BED past its contig's end is not called most likely hg19"
+  fi
   expect_check "a contig the reference lacks is not checked" 0 "$ALT"
   # BED - reads the text on stdin (main.nf passes the text it read), and
   # NAME names it in the message.
@@ -258,13 +290,29 @@ elif grep -qF "$THIN" <<<"$OUT"; then
 else
   pass "16b warns of an hg19 BED that fits GRCh38's contigs at 80x, and runs mosdepth"
 fi
+# The warning goes beside mosdepth's summary, where og summary collect reads
+# it into the coverage section: the depth over the BED looked normal (80x).
+NOTE_FILE="${GD}/S1/mosdepth/S1_capture_bed_exons.txt"
+if [ -s "$NOTE_FILE" ] && grep -qF "capture BED ${GD}/reference/kit_hg19_fits.bed: only 2.2% of its bases" "$NOTE_FILE"; then
+  pass "16b writes the share-of-exons warning beside its summary, at 80x"
+else
+  fail "16b, an hg19 BED that fits GRCh38 at 80x: no ${NOTE_FILE##*/}: $(cat "$NOTE_FILE" 2>&1)"
+fi
 PANEL=1 run_16b "${GD}/reference/kit_hg19_fits.bed"
+if [ -e "$NOTE_FILE" ]; then
+  fail "16b, CAPTURE_BED_PANEL=1: a warning file was written: $(cat "$NOTE_FILE")"
+else
+  pass "16b writes no warning file for a panel (CAPTURE_BED_PANEL=1)"
+fi
 if grep -qF "$SHARE" <<<"$OUT" || [ -z "$MOSDEPTH" ]; then
   fail "16b, CAPTURE_BED_PANEL=1: $(tail -2 <<<"$OUT" | tr '\n' '|')"
 else
   pass "16b skips the share of exons for a panel (CAPTURE_BED_PANEL=1)"
 fi
 run_16b "${GD}/reference/kit_hg38.bed"
+if [ -e "$NOTE_FILE" ]; then
+  fail "16b, a GRCh38 BED on the exons: a warning file was written: $(cat "$NOTE_FILE")"
+fi
 if grep -qF "$SHARE" <<<"$OUT" || grep -qF "NOTE: GENCODE's exons" <<<"$OUT"; then
   fail "16b, a GRCh38 BED with GENCODE's exons installed: $(tail -2 <<<"$OUT" | tr '\n' '|')"
 else
@@ -277,14 +325,53 @@ else
   pass "16b still stops a BED past its contig's end with CAPTURE_BED_PANEL=1"
 fi
 
+# Step 16b reads the track line's own db= too: a quoted description naming the
+# other build changes nothing, in either order.
+cp "$QUOTED19" "$QUOTED19B" "$QUOTED38" "$QUOTED38B" "${GD}/reference/"
+for bed in panel_quoted_hg19.bed panel_quoted_hg19_first.bed; do
+  run_16b "${GD}/reference/${bed}"
+  if [ "$RC" -ne 0 ] && [ -z "$MOSDEPTH" ] && grep -qF "its header declares another build" <<<"$OUT"; then
+    pass "16b stops ${bed} (db=hg19, db=hg38 only in its description)"
+  else
+    fail "16b, ${bed}: exit ${RC}: $(tail -2 <<<"$OUT" | tr '\n' '|')"
+  fi
+done
+for bed in panel_quoted_hg38.bed panel_quoted_hg38_first.bed; do
+  run_16b "${GD}/reference/${bed}"
+  if [ "$RC" -eq 0 ] && [ -n "$MOSDEPTH" ]; then
+    pass "16b runs ${bed} (db=hg38, db=hg19 only in its description)"
+  else
+    fail "16b, ${bed}: exit ${RC}: $(tail -2 <<<"$OUT" | tr '\n' '|')"
+  fi
+done
+
 # --- 3. main.nf -------------------------------------------------------------------------
+# A BED none of whose contigs is in the reference: the error asks for the
+# assembly to be checked before any renaming, since names do not tell it.
+contig_err=$(awk '/none of its contigs/,/chrMT is chrM/' "${REPO}/main.nf")
+if grep -qF "Check the BED's assembly first" <<<"$contig_err" &&
+  grep -qF "only a BED you have confirmed is GRCh38 may get chr" <<<"$contig_err" &&
+  ! grep -qF "or add chr to a BED named like" <<<"$contig_err"; then
+  pass "main.nf's contig error asks for the assembly before a rename"
+else
+  fail "main.nf's contig error suggests a rename before the assembly is checked: ${contig_err}"
+fi
+# shellcheck disable=SC2016  # the patterns are Groovy text, never expanded here
+if grep -qF 'Channel.value(capture_bed_exons_note())' "${REPO}/workflows/bam_analysis.nf" &&
+  grep -qF 'emit: capture_note, optional: true' "${REPO}/modules/local/mosdepth/main.nf" &&
+  grep -qF '${id}_capture_bed_exons.txt) place coverage' "${REPO}/modules/local/html_report/main.nf"; then
+  pass "MOSDEPTH publishes the share-of-exons warning and the report places it in coverage/"
+else
+  fail "the Nextflow run does not carry the share-of-exons warning to the report"
+fi
 if grep -qF "scripts/lib/capture-bed-check.sh\", '-'," "${REPO}/main.nf" &&
   grep -qF "w -> w << bed_text" "${REPO}/main.nf"; then
   pass "main.nf runs the build check on --capture_bed"
 else
   fail "main.nf does not run scripts/lib/capture-bed-check.sh on --capture_bed"
 fi
-if grep -qF "scripts/lib/capture-bed-exons.sh\", '-'," "${REPO}/main.nf" &&
+if grep -qF "scripts/lib/capture-bed-exons.sh\", '-'," "${REPO}/modules/local/mosdepth/main.nf" &&
+  grep -qF "capture_bed_exons_check(bed_text," "${REPO}/main.nf" &&
   grep -qF "params.capture_bed_panel" "${REPO}/main.nf"; then
   pass "main.nf runs the share of exons on --capture_bed, unless --capture_bed_panel"
 else
