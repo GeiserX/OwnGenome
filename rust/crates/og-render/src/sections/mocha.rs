@@ -31,6 +31,39 @@ fn no_size(x: &Value) -> Result<bool, Malformed> {
     Ok(is_str(Some(need(x, "cell_fraction", PATH)?), "."))
 }
 
+/// A call's cell fraction as the tables show it: `not estimated` for an
+/// untyped call MoChA did not size, never a bare `.`.
+pub fn cell_fraction(x: &Value) -> Result<String, Malformed> {
+    if no_size(x)? {
+        Ok("not estimated".to_owned())
+    } else {
+        need(x, "cell_fraction", PATH).and_then(py)
+    }
+}
+
+/// How many reported calls are untyped calls MoChA did not size.
+pub fn not_sized(d: &Section<'_>) -> Result<usize, Malformed> {
+    let mut n = 0;
+    for x in calls(d)? {
+        n += usize::from(no_size(x)?);
+    }
+    Ok(n)
+}
+
+/// The count of reported calls: `calls_reported`, or, when an untyped call
+/// MoChA did not size is among them, how many are at or above the floor
+/// and how many are not sized (its size against the floor is unresolved).
+pub fn reported(d: &Section<'_>) -> Result<String, Malformed> {
+    let (calls, n_unsized) = (calls(d)?, not_sized(d)?);
+    if n_unsized == 0 {
+        return or(d, "calls_reported", "0");
+    }
+    Ok(format!(
+        "{} at or above the floor, {n_unsized} not sized",
+        calls.len() - n_unsized
+    ))
+}
+
 fn assessed(d: &Section<'_>) -> Result<bool, Malformed> {
     Ok(is_str(d.get("status")?, "assessed"))
 }
@@ -154,11 +187,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     Cell::Text(f("arms")?),
                     Cell::Text(format!("{}:{}-{}", f("chrom")?, f("start")?, f("end")?)),
                     Cell::Text(f("length_mb")?),
-                    Cell::Text(if no_size(x)? {
-                        "not estimated".to_owned()
-                    } else {
-                        f("cell_fraction")?
-                    }),
+                    Cell::Text(cell_fraction(x)?),
                     Cell::viewer(
                         need(x, "chrom", PATH)?,
                         need(x, "start", PATH)?,
@@ -166,18 +195,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     )?,
                 ]);
             }
-            // the count at the floor leaves out the calls MoChA did not size
-            let reported = if notes.is_empty() {
-                or(&d, "calls_reported", "0")?
-            } else {
-                format!(
-                    "{} at or above the floor, {} not sized",
-                    rows.len() - notes.len(),
-                    notes.len()
-                )
-            };
             card.body = vec![
-                Line::Stat("Calls reported".to_owned(), Inline::Text(reported)),
+                Line::Stat("Calls reported".to_owned(), Inline::Text(reported(&d)?)),
                 Line::Stat(
                     "Cell-fraction floor".to_owned(),
                     Inline::Text(or(&d, "floor", ".")?),

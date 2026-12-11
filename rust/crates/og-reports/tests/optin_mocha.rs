@@ -89,6 +89,7 @@ fn sample() -> Sample {
 
 struct Run {
     code: u8,
+    stdout: String,
     rows: Vec<HashMap<String, String>>,
     summary: HashMap<String, String>,
 }
@@ -153,6 +154,7 @@ fn run(tag: &str, calls: &[Call], s: &Sample) -> Run {
     let code = og_reports::mocha::cli(Some("report"), &args, &mut o, &mut e);
     let mut r = Run {
         code,
+        stdout: String::from_utf8_lossy(&o).into_owned(),
         rows: Vec::new(),
         summary: HashMap::new(),
     };
@@ -461,6 +463,12 @@ fn an_unsized_undetermined_call_is_reported() {
         ]
     );
     assert_eq!(r.summary["calls_reported"], "2");
+    // Red first (review): the step's line counted both as above the floor.
+    assert_eq!(
+        r.stdout,
+        "S: assessed; 2 of 2 MoChA calls reported (1 at or above the floor 0.050, 1 of undetermined type that MoChA \
+         did not size, their size against the floor unresolved; depth 30.0x)\n"
+    );
     // a typed call with no cell fraction is still left out
     let typed = run(
         "typed-nan",
@@ -473,6 +481,11 @@ fn an_unsized_undetermined_call_is_reported() {
     assert_eq!(
         [typed.rows[0]["reported"].as_str(), &typed.rows[0]["reason"]],
         ["no", "cell fraction not estimated"]
+    );
+    // control: with no unsized call the line keeps its floor form
+    assert_eq!(
+        typed.stdout,
+        "S: assessed; 0 of 1 MoChA calls reported (floor 0.050, depth 30.0x)\n"
     );
     // at a floor above its CN-LOH estimate (0.120) but under its loss
     // estimate (0.214), it is still reported, with its size left open

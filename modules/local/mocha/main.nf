@@ -14,7 +14,8 @@
                     phase check of og mocha report names it), MoChA
                     (bcftools +mocha, the common germline CNVs as --cnp), and
                     the per-chromosome site counts
-      MOCHA_REPORT  og mocha report (bin/og): the calls above the floor
+      MOCHA_REPORT  og mocha report (bin/og): the calls at or above the floor,
+                    and the untyped calls MoChA did not size
 
     Equivalent to: scripts/51-mocha.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

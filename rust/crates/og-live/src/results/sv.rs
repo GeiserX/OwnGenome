@@ -503,12 +503,24 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let d = sec.data;
             let calls = array(d, "calls")?;
             out.fact("Status", cell(val(d, "status")));
+            // As the reports count them: an untyped call MoChA did not size
+            // is apart from the calls at or above the floor.
             out.fact(
                 "Calls reported",
-                get(d, "calls_reported").map_or_else(|| calls.len().to_string(), cell),
+                if mocha::not_sized(&sec)? > 0 {
+                    mocha::reported(&sec)?
+                } else {
+                    get(d, "calls_reported").map_or_else(|| calls.len().to_string(), cell)
+                },
             );
             out.fact("Smallest cell fraction it can see", cell(val(d, "floor")));
-            out.fields_table(
+            let mut rows = Vec::new();
+            for x in calls {
+                let mut r = row(x, &["chrom", "start", "end", "length_mb", "type"]);
+                r.push(mocha::cell_fraction(x)?);
+                rows.push(r);
+            }
+            out.table(
                 &[
                     "Chromosome",
                     "Start",
@@ -517,15 +529,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "Type",
                     "Cell fraction",
                 ],
-                calls,
-                &[
-                    "chrom",
-                    "start",
-                    "end",
-                    "length_mb",
-                    "type",
-                    "cell_fraction",
-                ],
+                rows,
             );
             out.lines = mocha::lines(&sec)?;
             out.attention = !calls.is_empty();
@@ -779,7 +783,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let kind = text_or(val(c, "type"), "change");
             let chrom = val(c, "chrom");
             let start = val(c, "start");
-            let fraction = val(c, "cell_fraction");
+            // "not estimated" for an untyped call MoChA did not size, with
+            // the reason that gives its point estimates.
+            let fraction = s(&mocha::cell_fraction(c)?);
+            let unsized_reason = if str_val(val(c, "cell_fraction")) == "." {
+                val(c, "reason").clone()
+            } else {
+                Value::Null
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
@@ -790,7 +801,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         "MoChA sees a {kind} of {} Mb on {} in a share of the blood cells ({}).",
                         text(val(c, "length_mb")),
                         text(chrom),
-                        text(fraction)
+                        text(&fraction)
                     ),
                 )
                 .evidence(
@@ -802,7 +813,8 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         text(val(c, "end"))
                     )),
                 )
-                .evidence("Cell fraction", fraction),
+                .evidence("Cell fraction", &fraction)
+                .evidence("Size against the floor", &unsized_reason),
             ))
         });
     }
@@ -850,6 +862,71 @@ mod tests {
         let mut found = Vec::new();
         findings(summary, true, &mut found);
         found
+    }
+
+    /// Red first (review): the live mosaic card counted an untyped call
+    /// MoChA did not size beside the floor as if it were at or above it,
+    /// and showed its cell fraction as a bare dot. It now uses the reports'
+    /// tally, shows "not estimated", and the finding gives the reason.
+    #[test]
+    fn an_unsized_mocha_call_is_counted_apart_and_not_estimated_in_live() {
+        const REASON: &str = "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750; point \
+            estimates of the cell fraction from it: 0.150 as CN-LOH (2 x BAF deviation), 0.261 as the loss of one \
+            copy, more as a gain): its size against the floor 0.050 is unresolved";
+        let call = |chrom: &str, kind: &str, cf: &str, reason: &str| {
+            format!(
+                r#"{{"chrom":"{chrom}","start":"60000","end":"20000000","length_mb":"19.94",
+                "arms":"20p, to the p telomere","type":"{kind}","cell_fraction":"{cf}","n_hets":"6600",
+                "lod_baf_phase":"900.0","reported":"yes","reason":"{reason}"}}"#
+            )
+        };
+        let mosaic = |calls: &str, n: usize| {
+            parse(&format!(
+                r#""mosaic":{{"state":"ok","data":{{"status":"assessed","message":".","depth":"30.0",
+                "het_sites":"18000","het_per_10mb":"3000","chromosomes":"chr20","floor_read":"0.020",
+                "floor_min":"0.05","floor":"0.050","calls_mocha":"{n}","calls_reported":"{n}",
+                "phasing":"input","not_reported":0,"calls":[{calls}]}}}}"#
+            ))
+        };
+        let sized = call("chr20", "CN-LOH", "0.150", ".");
+        let unsized_call = call("chr1", "undetermined", ".", REASON);
+        let summary = mosaic(&format!("{sized},{unsized_call}"), 2);
+        let out = card("mosaic-mca", &summary).unwrap();
+        assert!(
+            out.facts.contains(&strings([
+                "Calls reported",
+                "1 at or above the floor, 1 not sized"
+            ])),
+            "{:?}",
+            out.facts
+        );
+        let table = out.table.unwrap();
+        let cells: Vec<String> = list(val(&table, "rows"))
+            .iter()
+            .map(|r| text(&list(r)[5]))
+            .collect();
+        assert_eq!(cells, ["0.150", "not estimated"]);
+        assert!(
+            out.lines.iter().any(|l| l.ends_with(REASON)),
+            "{:?}",
+            out.lines
+        );
+        let found = findings_of(&summary);
+        let f = found
+            .iter()
+            .find(|f| f.title == "A undetermined on chr1 in some blood cells")
+            .unwrap();
+        assert!(f.text.ends_with("(not estimated)."), "{}", f.text);
+        assert_eq!(
+            f.evidence[1..],
+            [
+                strings(["Cell fraction", "not estimated"]),
+                strings(["Size against the floor", REASON])
+            ]
+        );
+        // control: with every call sized, the count is calls_reported
+        let out = card("mosaic-mca", &mosaic(&sized, 1)).unwrap();
+        assert!(out.facts.contains(&strings(["Calls reported", "1"])));
     }
 
     #[test]

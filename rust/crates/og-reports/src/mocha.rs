@@ -582,12 +582,29 @@ fn run(
             .map_or("", |(_, v)| v.as_str())
     };
     let msg = get("message");
+    // An untyped call MoChA did not size (cell fraction ".") is reported
+    // apart from the calls at or above the floor.
+    let at = |k: &str| CALL_COLUMNS.iter().position(|c| *c == k).unwrap_or(0);
+    let (cf, yes) = (at("cell_fraction"), at("reported"));
+    let n_unsized = rows
+        .iter()
+        .filter(|r| r[yes] == "yes" && r[cf] == ".")
+        .count();
+    let tally = if n_unsized == 0 {
+        format!("(floor {}, ", get("floor"))
+    } else {
+        let sized = rows.iter().filter(|r| r[yes] == "yes").count() - n_unsized;
+        format!(
+            "({sized} at or above the floor {}, {n_unsized} of undetermined type that MoChA did not size, \
+             their size against the floor unresolved; ",
+            get("floor")
+        )
+    };
     Ok(format!(
-        "{sample}: {}; {} of {} MoChA calls reported (floor {}, depth {}x){}\n",
+        "{sample}: {}; {} of {} MoChA calls reported {tally}depth {}x){}\n",
         get("status"),
         get("calls_reported"),
         get("calls_mocha"),
-        get("floor"),
         get("depth"),
         if msg == "." {
             String::new()
