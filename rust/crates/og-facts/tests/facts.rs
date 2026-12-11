@@ -2776,6 +2776,52 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Red first (review): a saved summary whose OptiType concordance has no
+/// HLA-B row backs no HLA-B call. Whether the summary marks B*57:01
+/// uncertain (as it does now) or absent (as an older one could), and even
+/// when step 36 passed the gene, the facts file never says absent.
+#[test]
+fn hla_facts_never_read_absence_from_an_incomplete_optitype_check() {
+    let consensus = "Gene\tResult\tOutside_call\tReason\tEvidence\n\
+                     HLA-B\t*07:02/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields\tT1K\n";
+    for (name, state, dispute) in [
+        (
+            "incomplete-uncertain",
+            "uncertain",
+            r#","optitype_dispute":"its concordance table has no row for this gene","withheld_from_pharmcat":true"#,
+        ),
+        ("incomplete-absent", "absent", ""),
+    ] {
+        let sections = format!(
+            r#""hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":["HLA-B*07:02:01","HLA-B*08:01:01"],"low_confidence":false{dispute}}}],
+                "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"{state}"}}]}},
+                "optitype":{{"reason":"","genes":[
+                    {{"gene":"HLA-A","t1k":"*01:01/*02:01","optitype":"*01:01/*02:01","agree":"yes","note":"-"}},
+                    {{"gene":"HLA-C","t1k":"*06:02/*07:01","optitype":"*06:02/*07:01","agree":"yes","note":"-"}}]}},
+                "step36_sha256":"{}"
+            }}}}"#,
+            sha256_hex(consensus.as_bytes())
+        );
+        let dir = folder(name, &sections);
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            consensus,
+        )
+        .unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        assert!(fact(&b, "hla", "HLA-B").is_empty(), "{name}");
+        assert!(
+            b.warnings
+                .iter()
+                .any(|w| w.starts_with("HLA-B*57:01: left out")),
+            "{name}: {:?}",
+            b.warnings
+        );
+    }
+}
+
 #[test]
 fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
     for (name, alleles, state, optitype, step36, expect) in [

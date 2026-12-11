@@ -6,7 +6,9 @@
 
 use super::util::{Obj, at, bin_rows, count, key_error, lines, s, strs, table};
 use super::{Ctx, Out};
-use og_steps::pgx_rules::{Allele, HLA_GENES, pharmcat_ambiguity, same_t1k_evidence};
+use og_steps::pgx_rules::{
+    Allele, HLA_GENES, OPTITYPE_GENES, pharmcat_ambiguity, same_t1k_evidence,
+};
 use pycompat::json::Value;
 use sha2::{Digest, Sha256};
 
@@ -351,10 +353,11 @@ fn first_comment(path: &str) -> Result<String, String> {
         .unwrap_or_default())
 }
 
-/// A class I gene whose OptiType check does not back T1K's call, as step
-/// 36 reads it: the callers disagree at two fields, or OptiType made no
-/// call or reported one allele. An expression suffix alone is not one:
-/// step 36 passes that pair.
+/// A class I gene whose OptiType check does not back T1K's call: the
+/// callers disagree at two fields, OptiType made no call or reported one
+/// allele, the callers were not compared, or the gene has no row this
+/// version reads. An expression suffix alone is not one: step 36 passes
+/// that pair.
 #[derive(Debug, Clone)]
 struct Dispute {
     why: String,
@@ -364,83 +367,95 @@ struct Dispute {
 
 /// The disputed genes of OptiType's concordance, by gene (`B`), then the
 /// HLA-A and HLA-B rows step 36 did not pass to PharmCAT (`withheld`, its
-/// reasons by gene). A check step 08 asked for that left only a reason
-/// (OptiType failed or did not run) backs no class I call.
+/// reasons by gene). Once step 08 asked for the check, each class I gene
+/// T1K called needs a row that backs that call: agreement, or an expression
+/// suffix alone. A missing, unread or uncompared row backs nothing.
 fn disputes(
     ot: Option<&Value>,
     withheld: &indexmap::IndexMap<String, String>,
 ) -> indexmap::IndexMap<String, Dispute> {
     let mut out = indexmap::IndexMap::new();
-    let add_withheld = |out: &mut indexmap::IndexMap<String, Dispute>| {
-        for (gene, reason) in withheld {
-            out.entry(gene.clone()).or_insert_with(|| Dispute {
-                why: if reason.is_empty() {
-                    "step 36 did not pass it to PharmCAT".to_owned()
-                } else {
-                    format!("step 36 did not pass it to PharmCAT ({reason})")
+    if let Some(ot) = ot {
+        let field = |v: &Value, k: &str| -> String {
+            match v {
+                Value::Object(o) => match o.get(k) {
+                    Some(Value::Str(x)) => x.clone(),
+                    _ => String::new(),
                 },
-                optitype: Vec::new(),
-            });
-        }
-    };
-    let Some(Value::Object(ot)) = ot else {
-        add_withheld(&mut out);
-        return out;
-    };
-    let Some(Value::Array(genes)) = ot.get("genes") else {
-        add_withheld(&mut out);
-        return out;
-    };
-    if genes.is_empty()
-        && let Some(Value::Str(reason)) = ot.get("reason")
-        && !reason.is_empty()
-    {
-        for gene in ["A", "B", "C"] {
-            out.insert(
-                gene.to_owned(),
-                Dispute {
-                    why: format!("it did not compare the callers ({reason})"),
-                    optitype: Vec::new(),
-                },
-            );
-        }
-    }
-    for g in genes {
-        let Value::Object(g) = g else { continue };
-        let field = |k: &str| match g.get(k) {
-            Some(Value::Str(v)) => v.as_str(),
-            _ => "",
-        };
-        let note = field("note");
-        let t1k = field("t1k");
-        let why = match field("agree") {
-            "no" if !note.starts_with("T1K's call has an expression suffix") => {
-                "the callers disagree at two fields"
+                _ => String::new(),
             }
-            "not compared"
-                if !matches!(t1k, "" | "no call" | "unresolved")
-                    && note.starts_with("a caller made no call") =>
-            {
-                "OptiType made no call"
-            }
-            "not compared" if note.starts_with("OptiType reported only one allele") => {
-                "OptiType reported only one allele"
-            }
-            _ => continue,
         };
-        let optitype = match field("optitype") {
-            "no call" => Vec::new(),
-            calls => calls.split('/').map(|a| a.trim().to_owned()).collect(),
-        };
-        out.insert(
-            name(field("gene")).to_owned(),
-            Dispute {
-                why: why.to_owned(),
-                optitype,
+        let genes = match ot {
+            Value::Object(o) => match o.get("genes") {
+                Some(Value::Array(g)) => Some(g.as_slice()),
+                _ => None,
             },
-        );
+            _ => None,
+        };
+        let reason = field(ot, "reason");
+        for gene in OPTITYPE_GENES {
+            let rows: Vec<&Value> = genes
+                .unwrap_or_default()
+                .iter()
+                .filter(|g| field(g, "gene") == gene)
+                .collect();
+            let unread = |why: String| Some((why, Vec::new()));
+            let dispute = if genes.is_none() {
+                unread("its result is not one this version reads".to_owned())
+            } else if rows.is_empty() && !reason.is_empty() {
+                unread(format!("it did not compare the callers ({reason})"))
+            } else if rows.is_empty() {
+                unread("its concordance table has no row for this gene".to_owned())
+            } else {
+                rows.iter().find_map(|g| {
+                    let note = field(g, "note");
+                    let t1k = field(g, "t1k");
+                    let why = match field(g, "agree").as_str() {
+                        "yes" => return None,
+                        "no" if note.starts_with("T1K's call has an expression suffix") => {
+                            return None;
+                        }
+                        // T1K called nothing here: there is no call to back.
+                        "not compared" if matches!(t1k.as_str(), "" | "no call" | "unresolved") => {
+                            return None;
+                        }
+                        "no" => "the callers disagree at two fields".to_owned(),
+                        "not compared" if note.starts_with("a caller made no call") => {
+                            "OptiType made no call".to_owned()
+                        }
+                        "not compared" if note.starts_with("OptiType reported only one allele") => {
+                            "OptiType reported only one allele".to_owned()
+                        }
+                        "not compared" => format!(
+                            "it did not compare the callers ({})",
+                            note.split("; step 36").next().unwrap_or_default()
+                        ),
+                        other => {
+                            format!("its row for this gene is not one this version reads (Agree '{other}')")
+                        }
+                    };
+                    let optitype = match field(g, "optitype").as_str() {
+                        "" | "no call" => Vec::new(),
+                        calls => calls.split('/').map(|a| a.trim().to_owned()).collect(),
+                    };
+                    Some((why, optitype))
+                })
+            };
+            if let Some((why, optitype)) = dispute {
+                out.insert(name(gene).to_owned(), Dispute { why, optitype });
+            }
+        }
     }
-    add_withheld(&mut out);
+    for (gene, reason) in withheld {
+        out.entry(gene.clone()).or_insert_with(|| Dispute {
+            why: if reason.is_empty() {
+                "step 36 did not pass it to PharmCAT".to_owned()
+            } else {
+                format!("step 36 did not pass it to PharmCAT ({reason})")
+            },
+            optitype: Vec::new(),
+        });
+    }
     out
 }
 
@@ -1019,6 +1034,88 @@ mod tests {
                 "{b:?}"
             );
         }
+    }
+
+    /// Red first (review): a concordance table with rows, but none this
+    /// version reads for HLA-B (a missing row, an unknown or missing
+    /// `Agree`, a comparison not made), backs no HLA-B call: B*57:01 is
+    /// not read as absent. With no OptiType check at all, T1K's call stands.
+    #[test]
+    fn an_incomplete_or_unread_concordance_backs_no_class_i_call() {
+        let d = Dir::new("hla-concordance-incomplete");
+        let other = "HLA-B\t2\tHLA-B*07:02:01\t10\t60\tHLA-B*08:01:01\t9\t48\n\
+                     HLA-C\t2\tHLA-C*06:02:01\t10\t60\tHLA-C*07:01:01\t9\t48\n";
+        let uncertain = Value::Str("uncertain".into());
+        let check = |table: &str| {
+            d.put("S/hla_optitype/S_hla_concordance.tsv", table);
+            let sec = hla(&d, other);
+            std::fs::remove_file(d.path("S/hla_optitype/S_hla_concordance.tsv")).unwrap();
+            sec
+        };
+        for (table, why) in [
+            (
+                "Gene\tT1K\tOptiType\tAgree\tNote\n\
+                 HLA-A\t*01:01/*02:01\t*01:01/*02:01\tyes\t-\n\
+                 HLA-C\t*06:02/*07:01\t*06:02/*07:01\tyes\t-\n",
+                "its concordance table has no row for this gene",
+            ),
+            (
+                "Gene\tT1K\tOptiType\tAgree\tNote\n\
+                 HLA-B\t*07:02/*08:01\t*07:02/*08:01\tperhaps\t-\n\
+                 HLA-C\t*06:02/*07:01\t*06:02/*07:01\tyes\t-\n",
+                "its row for this gene is not one this version reads (Agree 'perhaps')",
+            ),
+            (
+                "Gene\tT1K\tOptiType\tNote\n\
+                 HLA-B\t*07:02/*08:01\t*07:02/*08:01\t-\n\
+                 HLA-C\t*06:02/*07:01\t*06:02/*07:01\t-\n",
+                "its row for this gene is not one this version reads (Agree '')",
+            ),
+            (
+                "Gene\tT1K\tOptiType\tAgree\tNote\n\
+                 HLA-B\t*07:02/*08:01\t*07:02/*08:01\tnot compared\tT1K ties candidates; step 36 does not pass it to PharmCAT\n\
+                 HLA-C\t*06:02/*07:01\t*06:02/*07:01\tyes\t-\n",
+                "it did not compare the callers (T1K ties candidates)",
+            ),
+        ] {
+            let sec = check(table);
+            assert_eq!(
+                state(&sec, "B*57:01"),
+                (uncertain.clone(), Value::Bool(true)),
+                "{why}"
+            );
+            assert_eq!(
+                reason(&sec, "B*57:01"),
+                Value::Str(format!("OptiType check: {why}"))
+            );
+            assert_eq!(
+                locus_field(&sec, "HLA-B", "optitype_dispute"),
+                Value::Str(why.into())
+            );
+        }
+
+        // Control: the HLA-B row agrees; only the HLA-C row is missing.
+        let sec = check(
+            "Gene\tT1K\tOptiType\tAgree\tNote\n\
+             HLA-B\t*07:02/*08:01\t*07:02/*08:01\tyes\t-\n",
+        );
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (Value::Str("absent".into()), Value::Bool(false))
+        );
+        assert_eq!(state(&sec, "C*06:02").0, uncertain);
+
+        // Control: no OptiType check was asked for; T1K's call stands.
+        let sec = hla(&d, other);
+        let Value::Object(data) = get(&sec, "data") else {
+            panic!()
+        };
+        assert!(data.get("optitype").is_none());
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (Value::Str("absent".into()), Value::Bool(false))
+        );
+        assert_eq!(locus_field(&sec, "HLA-B", "optitype_dispute"), Value::Null);
     }
 
     #[test]

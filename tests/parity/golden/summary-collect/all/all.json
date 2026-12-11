@@ -13509,7 +13509,8 @@
       "candidates": [
        1
       ],
-      "one_allele_type": true
+      "one_allele_type": true,
+      "optitype_dispute": "its concordance table has no row for this gene"
      },
      {
       "gene": "HLA-DQA1",

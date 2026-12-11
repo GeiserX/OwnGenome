@@ -516,6 +516,61 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let _ = fs::remove_dir_all(work);
 }
 
+/// Red first (review): when OptiType's check does not back T1K's HLA-B
+/// call (a disagreement, or a concordance table with no HLA-B row), both
+/// reports name the reason on the HLA-B line and leave B*57:01 uncertain
+/// with that reason, never absent.
+#[test]
+fn both_reports_show_why_the_optitype_check_leaves_hla_b_unresolved() {
+    let work = scratch("hla-optitype-dispute");
+    let a = "HLA-A\t*01:01/*02:01\t*01:01/*02:01\tyes\t-\n";
+    let c = "HLA-C\t*06:02/*07:01\t*06:02/*07:01\tyes\t-\n";
+    for (name, b, why) in [
+        (
+            "disagree",
+            "HLA-B\t*07:02/*08:01\t*57:01/*08:01\tno\tthe callers disagree at two fields; step 36 does not pass it to PharmCAT\n",
+            "the callers disagree at two fields",
+        ),
+        (
+            "no-row",
+            "",
+            "its concordance table has no row for this gene",
+        ),
+    ] {
+        let d = work.join(name).join("S");
+        fs::create_dir_all(d.join("hla_optitype")).expect("folder");
+        fs::write(
+            d.join("hla_optitype/S_hla_concordance.tsv"),
+            format!("Gene\tT1K\tOptiType\tAgree\tNote\n{a}{b}{c}"),
+        )
+        .expect("concordance");
+        let json = hla_summary(
+            &work,
+            name,
+            &[
+                ("HLA-B", "B*07:02:01", 40, Some(("B*08:01:01", 40))),
+                ("HLA-C", "C*06:02:01", 40, Some(("C*07:01:01", 40))),
+            ],
+        );
+        assert_eq!(state_of(&json, "B*57:01"), "uncertain", "{name}");
+        assert_eq!(schema_errors(&json), Vec::<String>::new(), "{name}");
+        let (txt, page) = reports(&json);
+        let locus = format!("; OptiType check: {why}, not passed to PharmCAT");
+        let derived = format!("B*57:01 uncertain (OptiType check: {why}): abacavir");
+        for w in [&locus, &derived] {
+            assert!(txt.contains(w.as_str()), "text {name}: {w}\n{txt}");
+            assert!(
+                page.contains(&og_render::escape::e(w).into_owned()),
+                "HTML {name}: {w}"
+            );
+        }
+        for report in [&txt, &page] {
+            assert!(!report.contains("B*57:01 absent"), "{name}");
+        }
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
 /// The KIR block of the text report, as one string.
 fn kir_block(txt: &str) -> String {
     let start = txt
