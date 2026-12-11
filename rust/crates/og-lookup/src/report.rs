@@ -158,6 +158,55 @@ fn call_problem(r: &Rec) -> Option<&'static str> {
     }
 }
 
+/// In a record that mixes sequence and structural ALTs, which GT index is
+/// which allele; empty for any other record.
+fn allele_key(r: &Rec) -> String {
+    if !(r.is_structural() && r.has_sequence_alt()) {
+        return String::new();
+    }
+    let named: Vec<String> = r
+        .alts
+        .iter()
+        .enumerate()
+        .map(|(i, a)| format!("{} {a}", i + 1))
+        .collect();
+    format!(" (alleles: 0 {}, {})", r.ref_, named.join(", "))
+}
+
+/// A record's genotype and zygosity as a variant listing prints them. A
+/// structural record's GT says whether its structural allele is there, not
+/// what the bases are (GT 0 is only the absence of that allele), so it is
+/// printed raw and never as bases with a zygosity.
+fn listed_gt(r: &Rec) -> Result<(String, &'static str), Error> {
+    if r.is_structural() {
+        return Ok((
+            format!("VCF GT {}{}", r.fmt("GT").unwrap_or("."), allele_key(r)),
+            "structural record: the genotype says whether each allele is present, not the bases",
+        ));
+    }
+    let (bases, phased) = r.bases()?;
+    Ok((fmt_gt(&bases, phased), zygosity(&bases)))
+}
+
+/// The bases where a structural record, as GT calls it, contradicts a
+/// reference block. A called structural allele affects POS+1..END: a
+/// symbolic allele's REF is the padding base before the event, kept on that
+/// copy (VCF 4.4 and later, symbolic alleles). A called sequence ALT
+/// contradicts the REF span. An unreadable GT contradicts the whole record.
+fn sv_mask(r: &Rec) -> Vec<(u64, u64)> {
+    let (Ok(sv), Ok(seq)) = (r.calls_structural(), r.calls_sequence_alt()) else {
+        return vec![(r.pos, r.end)];
+    };
+    let mut spans = Vec::new();
+    if seq {
+        spans.push((r.pos, r.sequence_end()));
+    }
+    if sv && r.pos < r.end {
+        spans.push((r.pos + 1, r.end));
+    }
+    spans
+}
+
 /// True when a `GT=0` reference block at `chrom:pos` is biologically haploid:
 /// mitochondrial contigs always, and non-PAR chrX/chrY unless the sample is known
 /// to be female. Autosomes and PAR regions are diploid.
@@ -210,17 +259,7 @@ fn site_genotype(
             .map(|p| format!(", no usable call: {p}"))
             .unwrap_or_default();
         // In a mixed record, say which index is which allele.
-        let alleles = if r.has_sequence_alt() {
-            let named: Vec<String> = r
-                .alts
-                .iter()
-                .enumerate()
-                .map(|(i, a)| format!("{} {a}", i + 1))
-                .collect();
-            format!(" (alleles: 0 {}, {})", r.ref_, named.join(", "))
-        } else {
-            String::new()
-        };
+        let alleles = allele_key(r);
         sv_lines.push(format!(
             "structural variant: {}:{}-{} {}, VCF GT {}{alleles}{problem}; the genotype says whether this structural allele is present, not the bases at this position",
             contig_name(&r.chrom),
@@ -260,10 +299,11 @@ fn site_genotype(
     let mut lines = Vec::new();
     let at = format!("{}:{}-{}", contig_name(&r.chrom), r.pos, r.end);
     // A called structural allele over a reference block contradicts the
-    // block's reference genotype, as a held ALT does in the coverage count.
+    // block's reference genotype where it affects the bases, as a held ALT
+    // does in the coverage count; its padding base keeps the block's call.
     let sv_called = structural
         .iter()
-        .any(|s| s.calls_structural().unwrap_or(true));
+        .any(|s| sv_mask(s).iter().any(|&(a, b)| a <= pos && pos <= b));
     if r.is_block() && sv_called {
         lines.push(format!(
             "genotype: no usable call (the reference block {at} lies under a called structural variant)"
@@ -459,17 +499,15 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                 );
             }
             for r in recs {
-                let (bases, phased) = r.bases()?;
+                let (gt, zygosity) = listed_gt(r)?;
                 push(
                     out,
                     format!(
-                        "  variant: {}:{} {}>{} {} ({})",
+                        "  variant: {}:{} {}>{} {gt} ({zygosity})",
                         contig_name(&r.chrom),
                         r.pos,
                         r.ref_,
                         r.alts.join(","),
-                        fmt_gt(&bases, phased),
-                        zygosity(&bases)
                     ),
                 );
                 for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
@@ -524,9 +562,17 @@ fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Erro
             (Evidence::Block, last)
         } else if r.calls_structural().unwrap_or(true) {
             // A called structural allele does not call the bases of its
-            // span, but it contradicts reference coverage there (as does
-            // an unreadable GT on a structural record).
-            (Evidence::HeldAlt, last)
+            // span, but it contradicts reference coverage where it affects
+            // them (as does an unreadable GT on a structural record).
+            for (a, b) in sv_mask(r) {
+                let (a, b) = (a.max(start), b.min(end));
+                if a <= b {
+                    let source = Evidence::HeldAlt as usize;
+                    bounds.push((u128::from(a), source, 1));
+                    bounds.push((u128::from(b) + 1, source, -1));
+                }
+            }
+            continue;
         } else if r.has_sequence_alt() {
             // A sequence call, read over the REF span only when the record
             // also holds a structural ALT that GT does not name.
@@ -608,7 +654,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             if !ann.csq.is_empty() && !r.symbols(&ann.csq).iter().any(|s| text::upper(s) == up) {
                 continue;
             }
-            let (bases, phased) = r.bases()?;
+            let (gt, zygosity) = listed_gt(r)?;
             let ids = r.ids(&ann.csq).join(",");
             let flag = if filtered(r) {
                 format!(", filter {}", r.filter)
@@ -618,13 +664,11 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             push(
                 out,
                 format!(
-                    "  - {}:{} {}>{} {} ({}; {}; {}{flag})",
+                    "  - {}:{} {}>{} {gt} ({zygosity}; {}; {}{flag})",
                     contig_name(&r.chrom),
                     r.pos,
                     r.ref_,
                     r.alts.join(","),
-                    fmt_gt(&bases, phased),
-                    zygosity(&bases),
                     if ids.is_empty() { "no rsID" } else { &ids },
                     depth_text(r)
                 ),
@@ -643,7 +687,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             if r.is_block() || !r.has_alt_call()? {
                 continue;
             }
-            let (bases, phased) = r.bases()?;
+            let (gt, zygosity) = listed_gt(r)?;
             let flag = if filtered(r) {
                 format!(", filter {}", r.filter)
             } else {
@@ -652,13 +696,11 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             push(
                 out,
                 format!(
-                    "  - {}:{} {}>{} {} ({}; {}{flag})",
+                    "  - {}:{} {}>{} {gt} ({zygosity}; {}{flag})",
                     contig_name(&r.chrom),
                     r.pos,
                     r.ref_,
                     r.real_alts().join(","),
-                    fmt_gt(&bases, phased),
-                    zygosity(&bases),
                     depth_text(r)
                 ),
             );
@@ -712,12 +754,26 @@ mod tests {
                 "{line}"
             );
         }
-        // A called SV still masks the reference block under it; one that is
-        // not called leaves the block counted.
+        // A called SV still masks the reference block over the bases it
+        // deletes, 150-159 (POS 149 is its padding base, which the block
+        // keeps); one that is not called leaves the block counted.
         let block = "chr7\t100\t.\tC\t<*>\t0\t.\tEND=199\tGT:GQ:MIN_DP\t0/0:40:28";
         let held = "chr7\t149\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=159\tGT:GQ\t0/1:60";
         let absent = "chr7\t149\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=159\tGT:GQ\t0/0:60";
-        assert_eq!(covered(&region(&[block, held]), "7", 100, 199).unwrap(), 89);
+        assert_eq!(covered(&region(&[block, held]), "7", 100, 199).unwrap(), 90);
+        for (pos, n) in [(148, 1), (149, 1), (150, 0), (159, 0), (160, 1)] {
+            assert_eq!(
+                covered(&region(&[block, held]), "7", pos, pos).unwrap(),
+                n,
+                "{pos}"
+            );
+            let lines = site_genotype(&region(&[block, held]), "7", pos, "C", None).unwrap();
+            let masked = lines[0].starts_with("genotype: no usable call (the reference block");
+            assert_eq!(masked, n == 0, "{pos}: {lines:?}");
+        }
+        // A breakend keeps its REF base: it masks none of the block.
+        let bnd = "chr7\t150\t.\tA\tA[chr9:500[\t50\tPASS\tSVTYPE=BND\tGT:GQ\t0/1:60";
+        assert_eq!(covered(&region(&[block, bnd]), "7", 100, 199).unwrap(), 100);
         assert_eq!(
             covered(&region(&[block, absent]), "7", 100, 199).unwrap(),
             100
@@ -755,12 +811,15 @@ mod tests {
                     && l.contains("not the bases at this position")),
                 "{pos}: {lines:?}"
             );
-            // A called SV over the block leaves no usable nucleotide call.
+            // A called SV over the block leaves no usable nucleotide call
+            // inside its span; its padding base (POS) keeps the block's.
             let lines = site_genotype(&region(&[block, called]), "7", pos, "A", None).unwrap();
-            assert!(
-                lines[0].starts_with("genotype: no usable call (the reference block chr7:100-199 lies under a called structural variant)"),
-                "{pos}: {lines:?}"
-            );
+            let expected = if pos == 120 {
+                "genotype: A/A (homozygous reference, inside the reference block chr7:100-199)"
+            } else {
+                "genotype: no usable call (the reference block chr7:100-199 lies under a called structural variant)"
+            };
+            assert!(lines[0].starts_with(expected), "{pos}: {lines:?}");
             // The SV alone gives no sequence call.
             let lines = site_genotype(&region(&[absent]), "7", pos, "A", None).unwrap();
             assert_eq!(
@@ -805,7 +864,9 @@ mod tests {
         assert_eq!(count(&[&both]), 0);
         assert_eq!(count(&[block, &snv]), 100);
         assert_eq!(count(&[block, &ref_]), 100);
-        assert_eq!(count(&[block, &sv]), 59);
+        // A called <DEL> masks 121-160; its padding base 120 is masked only
+        // when GT also names `T` there.
+        assert_eq!(count(&[block, &sv]), 60);
         assert_eq!(count(&[block, &both]), 59);
 
         // Site lookup at POS: the called literal allele is the genotype.
@@ -837,9 +898,20 @@ mod tests {
             "genotype: no sequence call (only a structural-variant record covers this position)"
         );
         // A called <DEL> (alone or with T) is never the site genotype and
-        // masks the block at POS and inside its span.
+        // masks the block inside its span; at POS, its padding base, only a
+        // called `T` masks it.
+        let lines = site(&[block, &sv], 120);
+        assert!(
+            lines[0].starts_with(
+                "genotype: A/A (homozygous reference, inside the reference block chr7:100-199)"
+            ),
+            "{lines:?}"
+        );
         for gt in [&sv, &both] {
             for pos in [120, 140] {
+                if gt == &sv && pos == 120 {
+                    continue;
+                }
                 let lines = site(&[block, gt], pos);
                 assert!(
                     lines[0].starts_with(
@@ -855,6 +927,86 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The variant listings of a full site and gene answer print a
+    /// structural record's raw GT, never bases and a zygosity: a 0/0
+    /// `<DEL>` asked inside its span is not `A/A (homozygous)`.
+    #[test]
+    fn site_and_gene_listings_never_read_a_structural_gt_as_bases() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let csq = Csq(["Allele", "Consequence", "SYMBOL"]
+            .map(String::from)
+            .to_vec());
+        let lines = [
+            "chr7\t120\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=160;CSQ=deletion|feature_truncation|GENEX\tGT:GQ:DP\t0/0:60:30",
+            "chr7\t130\t.\tA\tT,<DEL>\t50\tPASS\tSVTYPE=DEL;END=170;CSQ=T|missense_variant|GENEX\tGT:GQ:DP\t0/1:60:30",
+            "chr7\t140\t.\tG\tC\t50\tPASS\tCSQ=C|missense_variant|GENEX\tGT:GQ:DP\t0/1:60:30",
+        ];
+        let ann = Region {
+            csq: csq.clone(),
+            records: lines.iter().map(|l| rec(l)).collect(),
+        };
+        let gvcf = Region {
+            csq: Csq::default(),
+            records: lines.iter().map(|l| rec(l)).collect(),
+        };
+        let row = |kind, start, end| Row {
+            kind,
+            chrom: "7".into(),
+            start,
+            end,
+            ref_: ".".into(),
+            source: String::new(),
+        };
+        let answer = |query: &str, row: &Row, ann: Option<&Region>| {
+            let mut out = String::new();
+            let a = Ask {
+                query,
+                row,
+                gvcf: &gvcf,
+                ann,
+                summary: None,
+                hide_secondary: false,
+            };
+            write(&a, &mut out).unwrap();
+            out
+        };
+        let sv = "VCF GT 0/0 (structural record: the genotype says whether each allele is present, not the bases";
+        let mixed = "VCF GT 0/1 (alleles: 0 A, 1 T, 2 <DEL>) (structural record: the genotype says whether each allele is present, not the bases";
+
+        // Site inside both structural spans.
+        let out = answer("chr7:150", &row("site", 150, 150), Some(&ann));
+        assert!(
+            out.contains(&format!("  variant: chr7:120 A><DEL> {sv})")),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!("  variant: chr7:130 A>T,<DEL> {mixed})")),
+            "{out}"
+        );
+        assert!(!out.contains("A/A"), "{out}");
+        assert!(!out.contains("homozygous"), "{out}");
+
+        // Gene, from the annotated VCF and from the gVCF alone.
+        let gene_row = row("gene", 100, 199);
+        for out in [
+            answer("GENEX", &gene_row, Some(&ann)),
+            answer("GENEX", &gene_row, None),
+        ] {
+            assert!(
+                out.contains(&format!("  - chr7:130 A>T,<DEL> {mixed};")),
+                "{out}"
+            );
+            assert!(!out.contains("A/A"), "{out}");
+            assert!(!out.contains("A/T"), "{out}");
+            assert!(out.contains("  - chr7:140 G>C G/C (heterozygous;"), "{out}");
+        }
+        let out = answer("GENEX", &gene_row, Some(&ann));
+        assert!(
+            out.contains(&format!("  - chr7:120 A><DEL> {sv};")),
+            "{out}"
+        );
     }
 
     #[test]

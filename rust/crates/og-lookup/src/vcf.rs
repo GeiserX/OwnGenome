@@ -190,13 +190,23 @@ impl Rec {
         if !self.is_structural() {
             return Ok(false);
         }
+        self.calls_alt(structural_allele)
+    }
+
+    /// Whether GT names a sequence ALT (`T` of `T,<DEL>`) on some copy.
+    pub fn calls_sequence_alt(&self) -> Result<bool, Error> {
+        self.calls_alt(|a| !structural_allele(a))
+    }
+
+    /// Whether GT names, on some copy, a real ALT that `kind` accepts.
+    fn calls_alt(&self, kind: fn(&str) -> bool) -> Result<bool, Error> {
         let (idx, _) = self.gt()?;
         Ok(idx.into_iter().flatten().any(|i| {
             usize::try_from(i)
                 .ok()
                 .and_then(|i| i.checked_sub(1))
                 .and_then(|i| self.alts.get(i))
-                .is_some_and(|a| !SYMBOLIC.contains(&a.as_str()) && structural_allele(a))
+                .is_some_and(|a| !SYMBOLIC.contains(&a.as_str()) && kind(a))
         }))
     }
 
