@@ -462,6 +462,27 @@ fn the_cited_subset_is_well_formed_and_the_docs_print_its_ranges() {
             "{l}: the results doc prints {lo}-{hi} in its row: {row}"
         );
     }
+    // The risk of expansion depends on the parent who passes the allele on:
+    // HTT mostly the father (GeneReviews NBK1305), FMR1 only the mother, and a
+    // gray-zone FMR1 allele does not reach a full mutation in one generation
+    // (GeneReviews NBK1384; ACMG 2021).
+    let label = |l: &str| {
+        rows.iter()
+            .find(|r| r["locus"] == l)
+            .map_or("", |r| r["label"].as_str())
+    };
+    assert!(
+        label("HTT").contains("mostly when passed on by the father"),
+        "HTT: {}",
+        label("HTT")
+    );
+    for part in [
+        "when passed on by the mother",
+        "not known to reach a full mutation in one generation",
+        "a father passes it to daughters without expanding to a full mutation",
+    ] {
+        assert!(label("FMR1").contains(part), "FMR1: {part}");
+    }
     assert!(
         !cited("GeneReviews: x, https://example.org/NBK1/"),
         "control: a citation elsewhere"
