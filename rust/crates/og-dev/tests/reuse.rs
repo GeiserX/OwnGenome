@@ -740,7 +740,7 @@ fn a_read_of_an_input_the_step_does_not_declare_fails() {
         (
             "the reference, where no row declares it",
             "28",
-            format!("CACHE_RECIPE=1\ncache_step 28 main\ncut -f1 \"${{REF_FASTA}}.fai\"\n"),
+            "CACHE_RECIPE=1\ncache_step 28 main\ncut -f1 \"${REF_FASTA}.fai\"\n".to_owned(),
             true,
         ),
         (

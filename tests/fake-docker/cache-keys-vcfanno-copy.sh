@@ -156,7 +156,8 @@ cat > "${CASE_WORK}/og-tbi" <<'WRAP'
 #!/usr/bin/env bash
 rc=0
 "${REPO_ROOT:?}/bin/og" "$@" || rc=$?
-if [ "${1:-} ${2:-}" = "cache hit" ] && [[ " $* " == *" revel="* ]] && [ -f "${TBI_AFTER_KEY:?}" ]; then
+# Right after the annotation run takes its key (og cache token).
+if [ "${1:-} ${2:-}" = "cache token" ] && [[ " $* " == *"_annotated.vcf.gz "* ]] && [ -f "${TBI_AFTER_KEY:?}" ]; then
   printf 'index\n' > "${GENOME_DIR:?}/annotations/revel_grch38.tsv.gz.tbi"
   rm -f "$TBI_AFTER_KEY"
 fi
