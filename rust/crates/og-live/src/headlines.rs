@@ -168,11 +168,13 @@ pub(crate) fn lead(summary: &Summary, found: &[Finding]) -> Vec<LeadPart> {
             _ => None,
         }
     {
-        let checked = string(qc, "contamination") == "ok" && string(qc, "sex_check") == "ok";
-        let note = if checked {
-            "the identity and contamination checks raised no flag."
-        } else {
-            "the identity and contamination checks have no result here: section 5 says why."
+        // A sex mismatch is a data-quality finding and never reaches here.
+        let note = match (string(qc, "contamination"), string(qc, "sex_check")) {
+            ("ok", "ok") => "the identity and contamination checks raised no flag.",
+            ("ok", _) => {
+                "the contamination check raised no flag; the sex check has no result here: section 5 says why."
+            }
+            _ => "the identity and contamination checks have no result here: section 5 says why.",
         };
         lead.push(LeadPart::new(
             format!("Mean depth {}×; {note}", fixed(depth, 1)),

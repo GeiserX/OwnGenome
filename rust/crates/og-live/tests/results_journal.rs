@@ -510,6 +510,81 @@ fn lead_distinguishes_a_completed_screen_from_a_screen_with_no_result() {
     }
 }
 
+/// Step 33's whole table for a run that gave somalier the declared male
+/// sex as its pedigree, which somalier left standing, with this FREEMIX.
+fn pedigree_left_standing(work: &Work, freemix: &str) -> String {
+    use og_summary::qc::{FREEMIX_WARN, Inputs, Sex, table};
+    let (sp, sm) = (work.dir.join("s.samples.tsv"), work.dir.join("s.selfSM"));
+    fs::write(
+        &sp,
+        "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\t\
+original_pedigree_sex\tgt_depth_mean\tn_hom_ref\tn_het\tn_hom_alt\tp_middling_ab\t\
+X_depth_mean\tX_n\tX_hom_ref\tX_het\tX_hom_alt\tY_depth_mean\tY_n\n\
+S\tS\t-9\t-9\t1\t-9\tmale\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0\t5\n",
+    )
+    .unwrap();
+    fs::write(&sm, format!("#SEQ_ID\tFREEMIX\nS\t{freemix}\n")).unwrap();
+    table(&Inputs {
+        sample: "S",
+        samples_tsv: sp.to_str().unwrap(),
+        selfsm: sm.to_str(),
+        declared: Some(Sex::Male),
+        freemix_warn: FREEMIX_WARN,
+        markers: Some(10_000),
+        ..Inputs::default()
+    })
+    .unwrap()
+    .iter()
+    .map(|(k, v)| format!("\"{k}\": \"{v}\""))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+#[test]
+fn an_unchecked_sex_shows_its_reason_and_leaves_the_contamination_lead() {
+    let work = Work::new("journal-sex-not-checked");
+    let data = pedigree_left_standing(&work, "0.0010");
+    assert!(data.contains(r#""sex_check": "not_checked""#), "{data}");
+    assert!(data.contains(r#""contamination": "ok""#), "{data}");
+    let input = |data: &str| {
+        format!(
+            r#"{{"sections":{{"sample_qc":{{"state":"ok","data":{{{data}}}}},
+                "coverage":{{"state":"ok","data":{{"mean_depth":30.0}}}}}}}}"#
+        )
+    };
+    let path = summary(&work, &input(&data));
+    let doc = results(&path, &[]);
+    let sex = list(field(card(&doc, "qc"), "facts"))
+        .iter()
+        .map(|fact| list(fact).iter().map(text).collect::<Vec<_>>())
+        .find(|fact| fact[0] == "Sex from the reads (somalier)")
+        .expect("the somalier sex fact");
+    assert_eq!(
+        sex[1],
+        "unknown. Not checked: somalier was given the declared sex as its pedigree, \
+so its sex column does not show its own call: run step 33 again"
+    );
+    let lead = text(field(&results(&path, &["--overview"]), "lead")).to_owned();
+    assert!(
+        lead.ends_with(
+            "Mean depth 30.0×; the contamination check raised no flag; \
+the sex check has no result here: section 5 says why."
+        ),
+        "{lead}"
+    );
+    // Both checks done: neither has a missing result.
+    let both = data.replace(r#""sex_check": "not_checked""#, r#""sex_check": "ok""#);
+    let lead = text(field(
+        &results(&summary(&work, &input(&both)), &["--overview"]),
+        "lead",
+    ))
+    .to_owned();
+    assert!(
+        lead.ends_with("Mean depth 30.0×; the identity and contamination checks raised no flag."),
+        "{lead}"
+    );
+}
+
 #[test]
 fn lpa_draws_an_interval_only_for_an_estimated_count() {
     let work = Work::new("journal-lpa");

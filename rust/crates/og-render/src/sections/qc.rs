@@ -551,4 +551,65 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         assert_eq!(og_summary::qc::MIN_IDENTITY_SITES, 1000);
         assert_eq!(super::THIN_MATCH, "on fewer than 1,000 shared sites");
     }
+
+    /// Step 33's whole table for a run that gave somalier the declared
+    /// male sex as its pedigree, which somalier left standing.
+    fn pedigree_left_standing() -> Vec<(&'static str, String)> {
+        let d = std::env::temp_dir().join(format!("og-render-ped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (sp, sm) = (d.join("s.samples.tsv"), d.join("s.selfSM"));
+        std::fs::write(&sp, SAMPLES.replace("\t-9\t30.0", "\tmale\t30.0")).unwrap();
+        std::fs::write(&sm, "#SEQ_ID\tFREEMIX\nS\t0.0010\n").unwrap();
+        let rows = table(&Inputs {
+            sample: "S",
+            samples_tsv: sp.to_str().unwrap(),
+            selfsm: sm.to_str(),
+            declared: Some(og_summary::qc::Sex::Male),
+            freemix_warn: FREEMIX_WARN,
+            markers: Some(10_000),
+            ..Inputs::default()
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        rows
+    }
+
+    #[test]
+    fn both_reports_say_why_a_pedigree_sex_left_standing_is_not_checked() {
+        let rows = pedigree_left_standing();
+        let row = |key: &str| rows.iter().find(|(k, _)| *k == key).unwrap().1.clone();
+        assert_eq!(row("sex_check"), "not_checked");
+        assert_eq!(row("contamination"), "ok");
+        let why = row("sex_check_reason");
+        assert!(why.contains("run step 33 again"), "{why}");
+        let data = rows
+            .iter()
+            .map(|(k, v)| format!("\"{k}\": \"{v}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let summary = Summary::parse(&format!(
+            r#"{{"sample": "S", "generated_utc": "2026-01-02 03:04 UTC",
+                "run": {{"started_utc": null, "declared_sex": "male"}},
+                "databases": {{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}},
+                "cyp2d6": null, "manifest": [], "not_run": [], "not_assessed": [],
+                "sections": {{"sample_qc": {{"state": "ok", "data": {{{data}}}}}}}}}"#
+        ))
+        .unwrap();
+        let txt = text::report(&summary).unwrap();
+        assert!(
+            txt.contains(&format!(
+                "  Sex from the reads (somalier): unknown\n    not checked: {why}\n"
+            )),
+            "{txt}"
+        );
+        let page = html::report(&summary).unwrap();
+        assert!(
+            page.contains(&format!(
+                r#"<span class="label">Not checked</span><span class="value"><span style="font-weight:normal;font-size:13px">{}</span>"#,
+                crate::escape::e(&why)
+            )),
+            "{page}"
+        );
+    }
 }
