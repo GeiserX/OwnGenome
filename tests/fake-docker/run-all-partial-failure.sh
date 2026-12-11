@@ -153,7 +153,7 @@ for r in "$TXT" "$HTML"; do
 done
 # One collect per run: generate-report.sh renders the text report from the
 # summary step 24 wrote just before it, so both reports carry one time.
-grep -q '^Rendering from summary.json' "${S}/logs/generate-report.log" \
+grep -q '^Rendered from summary.json' "${S}/logs/generate-report.log" \
   || miss "generate-report.sh collected the summary again after step 24 wrote it: $(head -3 "${S}/logs/generate-report.log")"
 t_txt=$(sed -n 's/^  Generated: //p' "$TXT" | head -1)
 t_html=$(grep -o 'Generated: [^<&]*' "$HTML" | head -1 | sed 's/^Generated: //; s/ *$//')
@@ -163,7 +163,7 @@ t_html=$(grep -o 'Generated: [^<&]*' "$HTML" | head -1 | sed 's/^Generated: //; 
 # leaves it (the run's history/ copy came after it), and waits a second, so
 # only the change it makes is newer.
 fresh() { touch "${S}/summary.json" && /bin/sleep 1; }
-rendered_from() { grep -q '^Rendering from summary.json' "${CASE_WORK}/$1.out" 2> /dev/null; }
+rendered_from() { grep -q '^Rendered from summary.json' "${CASE_WORK}/$1.out" 2> /dev/null; }
 fresh
 run_expect 0 current "${SCRIPTS}/generate-report.sh" sample1
 rendered_from current || miss "generate-report.sh collected again, but nothing changed after summary.json was written"
@@ -230,6 +230,19 @@ printf 'true\n' > "$SFM"
 touch -d '30 days ago' "$SFM"   # an older copy restored (cp -p, a sync tool)
 run_expect 0 sf-restored "${SCRIPTS}/generate-report.sh" sample1
 ! rendered_from sf-restored || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker now says true with an older time"
+# The marker removed while the recorded launch command holds one escaped
+# --outdir path that ends in the opt-out's text: og reads it as a path, so on.
+printf 'false\n' > "$SFM"
+run_expect 0 sf-off-outdir "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "generate-report.sh did not collect a filtered summary before the --outdir case"
+cp -p "$ST" "${CASE_WORK}/run_status.keep"
+printf 'meta\tcommand\t%s\n' 'cd /d && /x/scripts/run-all.sh sample1 male --outdir /data/output\ --cpsr_secondary_findings=false' >> "$ST"
+touch -r "${CASE_WORK}/run_status.keep" "$ST"
+fresh
+rm -f "$SFM"
+run_expect 0 sf-outdir "${SCRIPTS}/generate-report.sh" sample1
+! rendered_from sf-outdir || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed and the recorded command has no opt-out, only an --outdir path with its text"
+cp -p "${CASE_WORK}/run_status.keep" "$ST"
 rm -f "$SFM"
 
 # --- 3. the same failure on a first run: nothing cached ------------------------------------
