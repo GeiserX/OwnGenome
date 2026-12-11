@@ -1951,3 +1951,40 @@ fn a_detached_export_in_a_folder_named_for_its_sample_renders_with_either_right_
     let (rc, err) = render_at("false", export, |_| {}, sample_dir);
     assert_eq!(rc, 0, "{err}");
 }
+
+/// Collect shown, opt out, and render with a `--sample-dir` that is not the
+/// sample's folder: exit 2, and no report.
+fn assert_bad_sample_dir_refused(flags: fn(&Sample) -> Vec<String>) {
+    let d = Sample::new("report-bad-sample-dir", "S");
+    put_acmg_secondary_findings(&d);
+    let value = d.collect();
+    d.put("summary.json", dumps(&value, &Dump::default()).unwrap());
+    d.put(SF_MARKER, "false\n");
+    let mut args: Vec<String> = vec![
+        "--summary".into(),
+        d.path("summary.json").display().to_string(),
+    ];
+    args.extend(flags(&d));
+    args.extend(["-o".into(), d.path("S_report.txt").display().to_string()]);
+    let mut err = Vec::new();
+    let rc = og_render::render::cli(&args, &mut std::io::sink(), &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("is not a readable folder"), "{err}");
+    assert!(!d.path("S_report.txt").exists(), "a report was written");
+}
+
+#[test]
+fn a_mistyped_sample_dir_exits_2_and_writes_no_report() {
+    assert_bad_sample_dir_refused(|d| {
+        vec![
+            "--sample-dir".into(),
+            d.path("no-such-sample").display().to_string(),
+        ]
+    });
+}
+
+#[test]
+fn an_empty_sample_dir_exits_2_and_writes_no_report() {
+    assert_bad_sample_dir_refused(|_| vec!["--sample-dir=".into()]);
+}
