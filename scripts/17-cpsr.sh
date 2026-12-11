@@ -72,10 +72,11 @@ CPSR_ID=$(sh "${PGP_ROOT}/bin/cpsr_sample_id" "$SAMPLE")
 # CPSR 2.3 gives every variant in the panel genes its own class
 # (CPSR_CLASSIFICATION), so 2.2's --classify_all is gone (2.3 refuses it).
 # The final class (CLASSIFICATION, source in ASSERTION_AUTHORITY) is
-# ClinVar's unless ClinVar has no record or a conflicted one: the default
-# --clinvar_trust_level 0. The reports (og summary collect) count the
-# final class and list every row where CPSR's own class and ClinVar's
-# disagree on P/LP.
+# ClinVar's unless ClinVar has no record, a conflicted one or a zero-star
+# one (no assertion criteria): --clinvar_trust_level 1. At CPSR's default
+# level 0 an unreviewed zero-star submission would replace CPSR's own ACMG
+# class. The reports (og summary collect) count the final class and list
+# every row where CPSR's own class and ClinVar's disagree on P/LP.
 
 # ACMG secondary findings (genes outside CPSR's cancer panels, such as cardiac
 # and metabolic ones) are reported unless CPSR_SECONDARY_FINDINGS=false: some
@@ -108,6 +109,7 @@ run_in --cpus 4 --memory 16g \
     --output_dir /mnt/outputs/report \
     --genome_assembly grch38 \
     --sample_id "${CPSR_ID}" \
+    --clinvar_trust_level 1 \
     --panel_id 0 \
     ${CPSR_EXTRA[@]+"${CPSR_EXTRA[@]}"} \
     --force_overwrite

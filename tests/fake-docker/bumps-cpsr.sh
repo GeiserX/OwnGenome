@@ -5,6 +5,8 @@
 #     2.2.5), the bundle mounted at /mnt/bundle is pcgr_data/PCGR_DATA_BUNDLE,
 #     and VEP gets the cache directory that holds PCGR_VEP_CACHE_RELEASE;
 #   - --classify_all is not passed: CPSR 2.3 dropped it and stops on it;
+#   - --clinvar_trust_level 1 is passed (step 17 and the Nextflow module), so
+#     a zero-star ClinVar record does not replace CPSR's own class;
 #   - with only the 2.2.5 data (VEP 113 cache, bundle 20250314) the step stops
 #     before docker and names the cache and the bundle it needs;
 #   - a sample called S1 (CPSR 2.3.2 takes 3 to 40 characters) reaches CPSR
@@ -50,12 +52,17 @@ docker_log_has "^run image=[^ ]* :: .* -v [^ ]*/vep_cache:/mnt/\.vep .* --vep_di
   "step 17 did not give CPSR the VEP cache directory"
 docker_log_has "^run image=[^ ]* :: .* cpsr .*--panel_id 0 .*--secondary_findings .*--force_overwrite" \
   "step 17 did not pass --panel_id 0, --secondary_findings and --force_overwrite"
+docker_log_has "^run image=[^ ]* :: .* cpsr .*--clinvar_trust_level 1 " \
+  "step 17 did not pass --clinvar_trust_level 1, so a zero-star ClinVar record would replace CPSR's class"
 docker_log_has " --user $(id -u):$(id -g) .* cpsr .*--output_dir /mnt/outputs/report " \
   "step 17 did not run as the caller with the sorter inside the output mount"
 if grep -q -- '--classify_all' "$FAKE_DOCKER_LOG"; then fail "step 17 passed --classify_all, which CPSR 2.3 refuses"; fi
 # A flag line of the module's script block (the header comment names it too).
 if grep -qE -- '^[[:space:]]+--classify_all' "${REPO_ROOT}/modules/local/cpsr/main.nf"; then
   fail "the Nextflow CPSR module passes --classify_all, which CPSR 2.3 refuses"
+fi
+if ! grep -qE -- '^[[:space:]]+--clinvar_trust_level 1 ' "${REPO_ROOT}/modules/local/cpsr/main.nf"; then
+  fail "the Nextflow CPSR module does not pass --clinvar_trust_level 1"
 fi
 # A two-character sample: CPSR gets S1_cpsr, and the files it writes under
 # that name are renamed to S1's. The hook writes them as CPSR would.
