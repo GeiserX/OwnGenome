@@ -77,10 +77,16 @@ check "MOCHA_IMAGE is pinned by digest" has '@sha256:[0-9a-f]{64}$' "$MOCHA_IMAG
 USAGE=$(docker run --rm "$MOCHA_IMAGE" bcftools +mocha 2>&1 || true)
 check "the image's plugin prints MOCHA_VERSION (${MOCHA_VERSION})" has "\(version ${MOCHA_VERSION}" "$USAGE"
 # shellcheck disable=SC2329  # called through retry, below
-define_at() { curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" | sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p'; }
-retry define_at "$MOCHA_COMMIT" > "${T}/define.txt"
+# define_at COMMIT SHA256: the MOCHA_VERSION define of mocha.c at COMMIT, the
+# file held to SHA256 (from the runner's mirror folder first,
+# tests/fixtures/mirrors.tsv, else GitHub). A new MOCHA_COMMIT needs its
+# mocha.c sha256 here and a mirror row.
+MOCHA_C_SHA256=c79ed02d6dc95748124bde545f9a81c09d0eb640c415f60cc22b192eacf396f9
+# shellcheck disable=SC2329  # called through retry
+define_at() { pinned_get "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" "$2" "${T}/mocha-$1.c" && sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p' "${T}/mocha-$1.c"; }
+retry define_at "$MOCHA_COMMIT" "$MOCHA_C_SHA256" > "${T}/define.txt"
 check_eq "mocha.c at MOCHA_COMMIT defines MOCHA_VERSION" "$(cat "${T}/define.txt")" "$MOCHA_VERSION"
-retry define_at 3eacae195e6228877ab354b3bef6c6a7ad360700 > "${T}/define_old.txt"
+retry define_at 3eacae195e6228877ab354b3bef6c6a7ad360700 b015b4adc7fb48fe85183c695c65343ab9db162006695d4511eceb3a82117565 > "${T}/define_old.txt"
 check "control: mocha.c of 2024-09-27 defines another version ($(cat "${T}/define_old.txt"))" \
   differs "$(cat "${T}/define_old.txt")" "$MOCHA_VERSION"
 
