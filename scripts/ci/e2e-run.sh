@@ -2,7 +2,7 @@
 # e2e-run.sh — run every end-to-end case in tests/e2e/ on the HG002 fixture.
 #
 # Usage: scripts/ci/e2e-run.sh [pattern]
-#        scripts/ci/e2e-run.sh --self-test-pull | --image-groups | --pull-images
+#        scripts/ci/e2e-run.sh --self-test-pull | --image-groups | --lazy-images | --pull-images
 #        scripts/ci/e2e-run.sh --pull-image REF
 #        scripts/ci/e2e-run.sh --self-test-base
 #   pattern  optional shell glob; runs only the cases whose file name matches
@@ -13,6 +13,8 @@
 #   --self-test-base  checks the base archive guard with synthetic files.
 #   --image-groups  prints "GROUP IMAGE" for every image the cases use (the
 #            e2e workflow's image cache entries) and exits.
+#   --lazy-images  prints the lazy images (pulled at first use, never cached)
+#            and exits.
 #   --pull-images  pulls those images, as step 3 below does, and exits.
 #   --pull-image REF  pulls one image with the same retry (the docker shim's
 #            pulls of the lazy images at their first use), and exits.
@@ -195,6 +197,11 @@ image_groups() {
 
 if [ "${1:-}" = --image-groups ]; then
   image_groups
+  exit 0
+fi
+# --lazy-images: the e2e workflow's save step leaves these out of the cache.
+if [ "${1:-}" = --lazy-images ]; then
+  lazy_images
   exit 0
 fi
 
@@ -583,30 +590,46 @@ disk_check() {
 }
 
 # lazy_drop: after a case, removes the lazy images when less than
-# E2E_LAZY_KEEP_GB (default 45) is free under E2E_WORK or under Docker's
-# data root (on /mnt when a leg has a spare disk), and keeps them otherwise,
-# so a later case that runs one does not pull it again: shard 1 pulled
-# DeepVariant 3 times and PharmCAT 6 times while it never had less than 60 GB
-# free (run 48823670079). No case needs more than the heaviest leg used during
-# all its cases, 26 to 33 GB (docs/testing.md; shard 1 of run 48823670079 went
-# from 87 to 60 GB). So with 45 GB free after a case, the next one still ends
-# with 12 GB, over the 10 GB of E2E_MIN_FREE_GB; under 45 GB the images go
-# as they always did (DeepVariant's and PharmCAT's took 15 GB together in
-# the base leg of run 41960912641).
+# E2E_LAZY_KEEP_GB is free under E2E_WORK or under Docker's data root (on
+# /mnt when a leg has a spare disk), or when either cannot be read; keeps
+# them otherwise. The default is 45, and so is any value that is not a whole
+# number from 1 to 999999. It never stops the run. A kept image is not
+# pulled again by a later case: shard 1 pulled DeepVariant 3 times and
+# PharmCAT 6 times while it never had less than 60 GB free (run
+# 48823670079). No case needs more than the heaviest leg used during all its
+# cases, 26 to 33 GB (docs/testing.md; shard 1 of run 48823670079 went from
+# 87 to 60 GB). So with 45 GB free after a case, the next one still ends with
+# 12 GB, over the 10 GB of E2E_MIN_FREE_GB; under 45 GB the images go as they
+# always did (DeepVariant's and PharmCAT's took 15 GB together in the base
+# leg of run 41960912641).
 lazy_drop() {
-  local free root f i
-  free=$(df --output=avail -k "$E2E_WORK" | tail -1)
+  local keep_gb=${E2E_LAZY_KEEP_GB:-45} work root rootfree free why i
+  # A threshold that is not a whole number from 1 to 999999 counts as 45.
+  if ! [[ "$keep_gb" =~ ^[0-9]{1,6}$ ]] || [ "$((10#$keep_gb))" -eq 0 ]; then keep_gb=45; fi
+  keep_gb=$((10#$keep_gb))
+  # Fail safe: a df or docker info that fails or prints no number leaves a
+  # reading empty, and an empty reading removes the images.
+  work=$(df --output=avail -k "$E2E_WORK" 2> /dev/null | tail -1) || work=
   root=$(docker info -f '{{.DockerRootDir}}' 2> /dev/null) || root=
+  rootfree=
   if [ -n "$root" ]; then
-    f=$(df --output=avail -k "$root" 2> /dev/null | tail -1) || f=
-    [ -n "$f" ] && [ "$f" -lt "$free" ] && free=$f
+    rootfree=$(df --output=avail -k "$root" 2> /dev/null | tail -1) || rootfree=
   fi
-  free=$((free / 1048576))
-  [ "$free" -lt "${E2E_LAZY_KEEP_GB:-45}" ] || return 0
-  echo "${free} GB free for the work area or Docker's images, under ${E2E_LAZY_KEEP_GB:-45} GB: removing the lazy images"
-  for i in ${E2E_LAZY_IMAGES:-}; do
-    docker image inspect "$i" > /dev/null 2>&1 && { docker image rm -f "$i" > /dev/null || true; }
-  done
+  work=${work//[[:space:]]/} rootfree=${rootfree//[[:space:]]/}
+  if [[ "$work" =~ ^[0-9]+$ ]] && [[ "$rootfree" =~ ^[0-9]+$ ]]; then
+    free=$((10#$work < 10#$rootfree ? 10#$work : 10#$rootfree))
+    free=$((free / 1048576))
+    if [ "$free" -ge "$keep_gb" ]; then why=""
+    else why="${free} GB free for the work area or Docker's images, under ${keep_gb} GB"; fi
+  else
+    why="the free disk of the work area or of Docker's data root could not be read"
+  fi
+  if [ -n "$why" ]; then
+    echo "${why}: removing the lazy images"
+    for i in ${E2E_LAZY_IMAGES:-}; do
+      docker image inspect "$i" > /dev/null 2>&1 && { docker image rm -f "$i" > /dev/null || true; }
+    done
+  fi
   return 0
 }
 

@@ -804,6 +804,7 @@ jobs:
           grep -qx 'IMAGE_GROUPS=4' scripts/ci/e2e-run.sh \
             || { echo "::error::IMAGE_GROUPS in scripts/ci/e2e-run.sh is not 4: change the cache steps of e2e.yml with it."; exit 1; }
           scripts/ci/e2e-run.sh --image-groups > "${RUNNER_TEMP}/image-groups.txt"
+          scripts/ci/e2e-run.sh --lazy-images > "${RUNNER_TEMP}/lazy-images.txt"
           for g in 0 1 2 3; do
             # Only refs that can be saved: a digest bump never changes an entry.
             h=$(awk -v g="$g" '$1 == g && $2 !~ /@/ {print $2}' "${RUNNER_TEMP}/image-groups.txt" | sort | sha256sum | cut -c1-16)
@@ -1301,6 +1302,10 @@ jobs:
               else shown=$(numfmt --to=iec "$size"); fi
               if [ "$size" = 0 ]; then :
               elif [[ "$ref" == *@* ]]; then state="not saved: pinned by digest"
+              elif grep -qxF "$ref" "${RUNNER_TEMP}/lazy-images.txt"; then
+                # e2e-run.sh keeps a lazy image while the disk has room; it
+                # is pulled at first use, never cached.
+                state="not saved: a lazy image"
               elif grep -qxF "$(tr '/:' '__' <<< "$ref").tar.zst" "${RUNNER_TEMP}/images-loaded.txt" 2> /dev/null \
                    && { [ "$hit" = true ] || [ -n "$why" ]; }; then
                 # Loaded from the cache and not saved again by this run.
