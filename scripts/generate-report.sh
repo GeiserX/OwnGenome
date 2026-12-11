@@ -91,9 +91,13 @@ collect_args() {
   # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
   from=(--assets /pgp-assets --json "$destination/summary.json")
   [ -z "$run_id" ] || from+=(--run-id "$run_id")
+  # A summary collected here replaces the published one, with its search
+  # index, charts and HTML report: render the HTML from it too, or the
+  # publication drops step 24's HTML and the live report has none.
   if [ -n "${stage:-}" ]; then
     from+=(--search-index "$destination/${SAMPLE}_search_index.json"
-      --charts-json "$destination/${SAMPLE}_charts.json")
+      --charts-json "$destination/${SAMPLE}_charts.json"
+      -o "$destination/${SAMPLE}_report.html")
   fi
 }
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
