@@ -1,0 +1,1 @@
+- `owngenome-lookup` now reads a DeepVariant `RefCall` record whose genotype is all reference (`0/0`) as a reference call when its depth and genotype quality pass, at a site and in a gene's callable-base count, instead of "no usable call (record failed the caller's filter)". A `RefCall` that names an alternate allele or leaves one missing stays unusable.
