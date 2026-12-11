@@ -1,0 +1,1 @@
+- Reports: `generate-report.sh` collects the summary again when the secondary-findings setting differs from the one `summary.json` was collected under. Removing `.owngenome-secondary-findings`, or restoring an older copy of it, used to reuse a summary that withheld the ACMG secondary findings the sample now shows.

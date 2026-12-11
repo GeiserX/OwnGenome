@@ -206,6 +206,31 @@ fresh
 rm -f "$extra"
 run_expect 0 recollect-asset "${SCRIPTS}/generate-report.sh" sample1
 ! rendered_from recollect-asset || miss "generate-report.sh rendered from summary.json, but a file was removed from assets/ after it was written"
+# The secondary-findings setting the summary was collected under, compared by
+# value: removing the marker, or restoring an older copy of it, leaves nothing
+# newer than summary.json, and a reuse would withhold findings now asked for.
+sf_off() { grep -Eq '^ "secondary_findings": false,?$' "${S}/summary.json"; }
+SFM="${S}/.owngenome-secondary-findings"
+! sf_off || fail "summary.json was collected with secondary findings off before the marker cases"
+printf 'false\n' > "$SFM"
+run_expect 0 sf-off "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "generate-report.sh did not collect a filtered summary after the setting was turned off: $(head -3 "${CASE_WORK}/sf-off.out")"
+fresh
+run_expect 0 sf-off-current "${SCRIPTS}/generate-report.sh" sample1
+rendered_from sf-off-current || miss "generate-report.sh collected again, but the secondary-findings setting is still the one summary.json was collected under"
+fresh
+rm -f "$SFM"   # back to the run status, which records no opt-out: on
+run_expect 0 sf-removed "${SCRIPTS}/generate-report.sh" sample1
+! rendered_from sf-removed || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed, so they are on"
+printf 'false\n' > "$SFM"
+run_expect 0 sf-off-again "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "generate-report.sh did not collect a filtered summary after the setting was turned off again"
+fresh
+printf 'true\n' > "$SFM"
+touch -d '30 days ago' "$SFM"   # an older copy restored (cp -p, a sync tool)
+run_expect 0 sf-restored "${SCRIPTS}/generate-report.sh" sample1
+! rendered_from sf-restored || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker now says true with an older time"
+rm -f "$SFM"
 
 # --- 3. the same failure on a first run: nothing cached ------------------------------------
 awk -F'\t' -v OFS='\t' '{$2 += $3; $3 = 0; print}' "${CASE_WORK}/resume.tsv" > "${CASE_WORK}/first.tsv"
