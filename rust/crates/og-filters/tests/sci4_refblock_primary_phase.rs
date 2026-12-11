@@ -91,6 +91,17 @@ static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 /// The verb with `--primary` on the VCF `vcf` (none for `None`), `opts`
 /// before it: exit code, stdout, stderr.
 fn run(records: &str, stream: &str, vcf: Option<&str>, opts: &[&str]) -> (i32, String, String) {
+    let (rc, out, err, _) = run_held(records, stream, vcf, opts);
+    (rc, out, err)
+}
+
+/// [`run`], with `--held` beside `--primary`: also the held file's text.
+fn run_held(
+    records: &str,
+    stream: &str,
+    vcf: Option<&str>,
+    opts: &[&str],
+) -> (i32, String, String, String) {
     let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("sci4-refblock-primary-{}-{n}", std::process::id()));
@@ -102,9 +113,12 @@ fn run(records: &str, stream: &str, vcf: Option<&str>, opts: &[&str]) -> (i32, S
         p.to_string_lossy().into_owned()
     };
     let mut argv: Vec<String> = opts.iter().map(|s| (*s).to_owned()).collect();
+    let held = dir.join("held.tsv");
     if let Some(v) = vcf {
         argv.push("--primary".to_owned());
         argv.push(path("primary.vcf", v));
+        argv.push("--held".to_owned());
+        argv.push(held.to_string_lossy().into_owned());
     }
     argv.push(path("positions.vcf", POSITIONS));
     argv.push(path("records.vcf", records));
@@ -125,6 +139,7 @@ fn run(records: &str, stream: &str, vcf: Option<&str>, opts: &[&str]) -> (i32, S
         .unwrap()
         .wait_with_output()
         .unwrap();
+    let held = fs::read_to_string(&held).unwrap_or_default();
     let _ = fs::remove_dir_all(&dir);
     let after = |b: &[u8]| {
         let s = String::from_utf8_lossy(b);
@@ -136,6 +151,7 @@ fn run(records: &str, stream: &str, vcf: Option<&str>, opts: &[&str]) -> (i32, S
         out.status.code().unwrap_or(-1),
         after(&out.stdout),
         after(&out.stderr),
+        held,
     )
 }
 
@@ -339,4 +355,78 @@ fn a_gvcf_phase_set_never_joins_the_vcf_phase_set() {
         sample_at(&out, 18_138_997),
         pair("GT:GQ:PS", "1|0:40:18130000")
     );
+}
+
+/// The VCF's records at *3C (matching the gVCF, phased) and `extra`.
+fn vcf_with(extra: &str) -> String {
+    let head = HEADER.split("#CHROM").next().unwrap();
+    format!(
+        "{head}{PS_LINE}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+         chr6\t18130687\t.\tT\tC\t40\tPASS\t.\tGT:GQ:PS\t0|1:40:18130000\n{extra}"
+    )
+}
+
+#[test]
+fn another_ref_representation_is_compared_by_the_change_it_makes() {
+    let (records, stream) = gvcf("0/1", "0/1");
+    // The VCF writes an MNV at *3B where the gVCF calls the SNV C>T: not
+    // the same change, so *3B is left out and the held file says so.
+    let mnv = vcf_with("chr6\t18138997\t.\tCA\tTG\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n");
+    let (rc, out, err, held) = run_held(&records, &stream, Some(&mnv), &[]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        sample_at(&out, 18_138_997),
+        None,
+        "an SNV against an MNV at one position: left out: {out}"
+    );
+    assert_eq!(
+        held,
+        fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/refblock_held_tpmt.tsv"
+        ))
+        .unwrap(),
+        "the held file names the position and why (the fixture og pgx cpic-report reads)"
+    );
+    // The same SNV written with a longer REF is the gVCF's call.
+    let long = vcf_with("chr6\t18138997\t.\tCA\tTA\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n");
+    let (rc, out, err, held) = run_held(&records, &stream, Some(&long), &[]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        sample_at(&out, 18_138_997),
+        pair("GT:GQ", "0/1:40"),
+        "C>T written as CA>TA is the same change: kept: {out}"
+    );
+    assert_eq!(held, "#chrom\tpos\tgene\treason\n", "nothing held");
+}
+
+#[test]
+fn a_gvcf_snv_under_an_earlier_vcf_deletion_is_left_out() {
+    let (records, stream) = gvcf("0/1", "0/1");
+    // The VCF's deletion starts one base before *3B and covers it; the VCF
+    // has no call at *3B, where the gVCF calls the SNV.
+    let deletion = vcf_with("chr6\t18138996\t.\tGC\tG\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n");
+    let (rc, out, err, held) = run_held(&records, &stream, Some(&deletion), &[]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        sample_at(&out, 18_138_997),
+        None,
+        "a gVCF SNV the VCF's deletion covers: left out: {out}"
+    );
+    assert!(err.contains("TPMT chr6:18138997"), "stderr names it: {err}");
+    assert!(held.contains("chr6\t18138997\tTPMT\t"), "{held}");
+    // With the same SNV in the VCF too (the deletion on the other copy),
+    // the files agree at *3B.
+    let both = vcf_with(
+        "chr6\t18138996\t.\tGC\tG\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n\
+         chr6\t18138997\t.\tC\tT\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n",
+    );
+    let (rc, out, err, held) = run_held(&records, &stream, Some(&both), &[]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        sample_at(&out, 18_138_997),
+        pair("GT:GQ", "0/1:40"),
+        "the VCF calls the same SNV: kept: {out}"
+    );
+    assert!(!held.contains("18138997"), "{held}");
 }

@@ -29,7 +29,13 @@
 //! since 3.0: two TPMT variants on one copy are *1/*3A, on both copies
 //! *3B/*3C). Where the two files call different alleles, or the VCF calls
 //! a variant over a reference block, the position is left out, so PharmCAT
-//! reads it as missing, and stderr names it.
+//! reads it as missing, and stderr names it. Two REF representations at one
+//! position are compared as the changes they make (the bases they share at
+//! either end trimmed); when those differ, or a VCF variant that starts
+//! before the position covers it and the VCF has no matching call there, the
+//! position is left out too. `--held FILE` writes each position left out
+//! (`#chrom pos gene reason`), which `og pgx cpic-report --held` shows beside
+//! the position in the CPIC report.
 //!
 //! Fixes against the Python, each with a golden in `tests/parity`:
 //! - when the expanded stream had a record at a filled position that was
@@ -53,8 +59,8 @@ use crate::args::{self, ArgError, Spec};
 
 const SPEC: Spec = Spec {
     prog: "og pgx refblock-fill",
-    usage: "usage: og pgx refblock-fill [--min-gq N] [--input-kind gvcf|vcf] [--primary VCF] POSITIONS GVCF < input.vcf > out.vcf\n",
-    options: &["--min-gq", "--input-kind", "--primary"],
+    usage: "usage: og pgx refblock-fill [--min-gq N] [--input-kind gvcf|vcf] [--primary VCF] [--held FILE] POSITIONS GVCF < input.vcf > out.vcf\n",
+    options: &["--min-gq", "--input-kind", "--primary", "--held"],
     positionals: &["positions", "gvcf"],
     required: &[],
 };
@@ -67,6 +73,22 @@ const FLAG_HEADER: &str = "##INFO=<ID=PGX_REFBLOCK,Number=0,Type=Flag,Descriptio
 const PREFIX: &str = "pgx_refblock_fill";
 /// Declares PS for the phase sets `--primary` copies from the VCF.
 const PS_HEADER: &str = "##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"Phase set\">\n";
+/// Why `--primary` leaves a position out, as `--held` writes it.
+pub const HELD_REASON: &str = "the VCF and the gVCF disagree";
+
+/// A PharmCAT position left out because the VCF and the gVCF disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldPosition {
+    pub gene: String,
+    pub chrom: String,
+    pub pos: i128,
+}
+
+impl fmt::Display for HeldPosition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}:{}", self.gene, self.chrom, self.pos)
+    }
+}
 
 /// Why the inputs could not be read.
 #[derive(Debug)]
@@ -506,7 +528,7 @@ fn read_primary(
     path: &str,
     targets: &Targets,
     min_gq: i128,
-) -> Result<(Primaries, HashSet<(String, i128)>), RefblockError> {
+) -> Result<(Primaries, Spanned), RefblockError> {
     let mut out = Primaries::new();
     let mut spans: HashMap<String, Vec<(i128, i128)>> = HashMap::new();
     let mut number = 0;
@@ -554,17 +576,70 @@ fn read_primary(
         };
         out.entry(key).and_modify(|e| *e = None).or_insert(Some(p));
     }
-    let spanned = targets
-        .genes
-        .keys()
-        .filter(|(chrom, at)| {
-            spans
-                .get(chrom)
-                .is_some_and(|s| s.iter().any(|&(start, end)| start <= *at && *at <= end))
-        })
-        .cloned()
-        .collect();
-    Ok((out, spanned))
+    let inside = |strictly: bool| -> HashSet<(String, i128)> {
+        targets
+            .genes
+            .keys()
+            .filter(|(chrom, at)| {
+                spans.get(chrom).is_some_and(|s| {
+                    s.iter().any(|&(start, end)| {
+                        start <= *at && *at <= end && !(strictly && start == *at)
+                    })
+                })
+            })
+            .cloned()
+            .collect()
+    };
+    Ok((
+        out,
+        Spanned {
+            any: inside(false),
+            before: inside(true),
+        },
+    ))
+}
+
+/// The PharmCAT positions inside a passing alternate call of the primary
+/// VCF: one that starts at or before them (`any`), and one that starts
+/// before them (`before`).
+#[derive(Default)]
+struct Spanned {
+    any: HashSet<(String, i128)>,
+    before: HashSet<(String, i128)>,
+}
+
+/// An allele as the change it makes from `ref_`, the bases the two share at
+/// the end trimmed and then those at the start, keeping one base each: two
+/// REF representations of one change give the same key (`CAT>CT` and
+/// `CA>C`). `None` for the reference allele.
+fn change(ref_: &str, allele: &str) -> Option<(usize, String, String)> {
+    if allele == ref_ {
+        return None;
+    }
+    let (mut r, mut a) = (ref_.as_bytes(), allele.as_bytes());
+    while r.len() > 1 && a.len() > 1 && r.last() == a.last() {
+        r = &r[..r.len() - 1];
+        a = &a[..a.len() - 1];
+    }
+    let mut at = 0;
+    while r.len() > 1 && a.len() > 1 && r[0] == a[0] {
+        r = &r[1..];
+        a = &a[1..];
+        at += 1;
+    }
+    Some((
+        at,
+        String::from_utf8_lossy(r).into_owned(),
+        String::from_utf8_lossy(a).into_owned(),
+    ))
+}
+
+/// The changes of a genotype's alleles, sorted: equal for one genotype
+/// written with two REF representations at one position.
+fn changes(ref_: &str, alleles: &[String]) -> Vec<Option<(usize, String, String)>> {
+    let mut out: Vec<_> = alleles.iter().map(|a| change(ref_, a)).collect();
+    out.sort();
+    out
 }
 
 /// A gVCF record with its own phase dropped: GT unphased, PS missing.
@@ -613,14 +688,14 @@ fn overlay(c: &[&str], p: Option<&Primary>) -> Overlay {
     else {
         return Overlay::Keep;
     };
-    let reference = alleles.iter().all(|a| *a == c[3]);
     if p.ref_ != c[3] {
-        // Another representation: comparable only when the gVCF says
-        // reference where the VCF calls a variant.
-        return if reference && p.variant() {
-            Overlay::Conflict
-        } else {
+        // Another REF representation at the position: the two agree only
+        // when their alleles make the same changes. A gVCF SNV where the
+        // VCF calls a deletion or an MNV is not the VCF's call.
+        return if changes(c[3], &alleles) == changes(&p.ref_, &p.alleles) {
             Overlay::Keep
+        } else {
+            Overlay::Conflict
         };
     }
     let (mut a, mut b) = (alleles.clone(), p.alleles.clone());
@@ -703,7 +778,7 @@ pub struct Outcome {
     /// Calls that took the primary VCF's phase (`--primary`).
     pub phased: usize,
     /// Positions where the primary VCF and the gVCF disagree, left out.
-    pub conflicts: Vec<String>,
+    pub conflicts: Vec<HeldPosition>,
     /// gVCF calls whose own phase was dropped: the primary VCF is the only
     /// source of phase once it phases a call (`--primary`).
     pub unphased: usize,
@@ -736,7 +811,7 @@ fn filter(
             let (p, s) = read_primary(path, &targets, min_gq)?;
             (Some(p), s)
         }
-        None => (None, HashSet::new()),
+        None => (None, Spanned::default()),
     };
     // Phase sets of two independently phased files share one number space:
     // the same PS in both does not put two calls on one copy. Once the VCF
@@ -750,14 +825,16 @@ fn filter(
             .and_then(|m| m.get(&(chrom.to_owned(), pos)))
             .and_then(Option::as_ref)
     };
-    let label_at = |chrom: &str, pos: i128| {
-        let gene = targets
+    let label_at = |chrom: &str, pos: i128| HeldPosition {
+        gene: targets
             .genes
             .get(&(chrom.to_owned(), pos))
-            .map_or("?", String::as_str);
-        format!("{gene} {chrom}:{pos}")
+            .map_or("?", String::as_str)
+            .to_owned(),
+        chrom: chrom.to_owned(),
+        pos,
     };
-    let mut conflicts: Vec<String> = Vec::new();
+    let mut conflicts: Vec<HeldPosition> = Vec::new();
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
@@ -770,7 +847,7 @@ fn filter(
                 // The VCF calls a variant where the gVCF shows reference,
                 // or a VCF variant that starts before reaches this position.
                 if primary_at(chrom, t.start).is_some_and(Primary::variant)
-                    || spanned.contains(&(chrom.clone(), t.start))
+                    || spanned.any.contains(&(chrom.clone(), t.start))
                 {
                     conflicts.push(label_at(chrom, t.start));
                     continue;
@@ -918,7 +995,11 @@ fn filter(
         if c.len() >= 10 {
             let reference = call == Call::Reference;
             let at = (c[0].to_owned(), key.1);
-            if reference && spanned.contains(&at) {
+            // A gVCF alternate under a VCF variant that starts before it,
+            // with no VCF call here to match: the two files disagree too.
+            let uncovered =
+                !reference && spanned.before.contains(&at) && primary_at(c[0], key.1).is_none();
+            if (reference && spanned.any.contains(&at)) || uncovered {
                 let label = label_at(c[0], key.1);
                 if !outcome.conflicts.contains(&label) {
                     outcome.conflicts.push(label);
@@ -970,7 +1051,7 @@ fn filter(
 /// `og pgx refblock-fill`: exit 0, or 2 for a usage error or unreadable
 /// input.
 pub fn cli(argv: &[String]) -> u8 {
-    type Parsed = (String, String, Option<String>, i128, bool);
+    type Parsed = (String, String, Option<String>, Option<String>, i128, bool);
     let parse = || -> Result<Parsed, ArgError> {
         let a = args::parse(&SPEC, argv)?;
         let min_gq = a.typed("--min-gq", MIN_GQ, "int", args::int)?;
@@ -989,11 +1070,12 @@ pub fn cli(argv: &[String]) -> u8 {
             a.pos[0].clone(),
             a.pos[1].clone(),
             primary,
+            a.get("--held").map(str::to_owned),
             min_gq,
             from_gvcf,
         ))
     };
-    let (positions, calls, primary, min_gq, from_gvcf) = match parse() {
+    let (positions, calls, primary, held, min_gq, from_gvcf) = match parse() {
         Ok(p) => p,
         Err(e) => return args::report(&SPEC, &e),
     };
@@ -1064,8 +1146,26 @@ pub fn cli(argv: &[String]) -> u8 {
                 eprintln!(
                     "{PREFIX}: WARNING: the VCF and the gVCF call different alleles at {} PharmCAT positions, left out so PharmCAT reads them as missing: {}",
                     o.conflicts.len(),
-                    o.conflicts.join(", ")
+                    o.conflicts
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 );
+            }
+            if let Some(path) = &held {
+                // Every run writes the file, so an old one never outlives it.
+                let mut text = String::from("#chrom\tpos\tgene\treason\n");
+                for h in &o.conflicts {
+                    text.push_str(&format!(
+                        "{}\t{}\t{}\t{HELD_REASON}\n",
+                        h.chrom, h.pos, h.gene
+                    ));
+                }
+                if let Err(e) = std::fs::write(path, text) {
+                    eprintln!("{PREFIX}: cannot write {path}: {e}");
+                    return 2;
+                }
             }
             0
         }

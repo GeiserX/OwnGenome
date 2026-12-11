@@ -24,7 +24,9 @@
     the same filter: a gVCF call whose alleles match the VCF's passing call
     takes the VCF's phased GT and PS (PharmCAT reads phase sets), and a
     position where the two call different alleles is left out, so PharmCAT
-    reads it as missing. The preprocessor receives a plain VCF.
+    reads it as missing, and listed in <id>.pgx_held.tsv (--held), which
+    CPIC_LOOKUP reads to say why the position was not read. The
+    preprocessor receives a plain VCF.
 
     PharmCAT types neither HLA nor CYP2D6 from a VCF. When PGX_CONSENSUS
     wrote outside calls for the sample (HLA-A and HLA-B from T1K, a CYP2D6
@@ -66,6 +68,7 @@ process PHARMCAT_PREPROCESS {
 
     output:
     tuple val(meta), path("*.preprocessed.vcf.bgz"), emit: preprocessed_vcf
+    tuple val(meta), path("${meta.id}.pgx_held.tsv"), emit: held, optional: true
     path "versions.yml",                             emit: versions
 
     when:
@@ -80,7 +83,7 @@ process PHARMCAT_PREPROCESS {
     bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o vcf_records.vcf ${vcf}
     bcftools convert --gvcf2vcf -f ${reference} -R /pharmcat/pharmcat_regions.bed -Ou ${gvcf} \\
         | bcftools view --trim-alt-alleles -i 'GT!="mis"' -Ov \\
-        | og pgx refblock-fill --primary vcf_records.vcf /pharmcat/pharmcat_positions.vcf.bgz gvcf_records.vcf \\
+        | og pgx refblock-fill --primary vcf_records.vcf --held ${meta.id}.pgx_held.tsv /pharmcat/pharmcat_positions.vcf.bgz gvcf_records.vcf \\
         | bcftools view -Oz -o ${pgx_input} --write-index=tbi
     rm -f gvcf_records.vcf vcf_records.vcf
     """ : """
@@ -100,8 +103,10 @@ process PHARMCAT_PREPROCESS {
     """
 
     stub:
+    def held_stub = gvcf ? "printf '#chrom\\tpos\\tgene\\treason\\n' > ${meta.id}.pgx_held.tsv" : ''
     """
     touch ${meta.id}.preprocessed.vcf.bgz
+    ${held_stub}
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

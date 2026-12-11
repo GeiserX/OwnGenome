@@ -1,0 +1,2 @@
+#chrom	pos	gene	reason
+chr6	18138997	TPMT	the VCF and the gVCF disagree

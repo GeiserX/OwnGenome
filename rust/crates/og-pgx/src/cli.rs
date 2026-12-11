@@ -3,8 +3,8 @@
 use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
 use crate::pyio::{PyErr, basename, load_json};
 use crate::report::{
-    CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, cyp2c19_review_call, parse_genes,
-    parse_genes_with_core_hold, related_drugs, text,
+    CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, cyp2c19_review_call, mark_held,
+    parse_genes, parse_genes_with_core_hold, read_held, related_drugs, text,
 };
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
@@ -29,6 +29,7 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
                           [--medications LIST --inhibitors pgx_inhibitors.tsv]
                           [--contraindications pgx_contraindications.tsv
                            [--clinvar-hits S_clinvar_hits.vcf|.tsv]]
+                          [--held S.pgx_held.tsv]
        og pgx step36-outside --report R.json
 ";
 
@@ -56,6 +57,10 @@ pub struct CpicArgs {
     pub inhibitors: Option<String>,
     pub contraindications: Option<String>,
     pub clinvar_hits: Option<String>,
+    /// Step 07's positions left out of PharmCAT's input because the VCF and
+    /// the gVCF disagree (`og pgx refblock-fill --held`): an unread position
+    /// it names shows the reason.
+    pub held: Option<String>,
     /// The `Date:` line (`YYYY-MM-DD`); today in UTC when `None`. Hidden:
     /// for fixed test outputs.
     pub date: Option<String>,
@@ -106,7 +111,7 @@ pub fn main(args: &[String]) -> u8 {
     }
     match args.first().map(String::as_str) {
         Some("cpic-report") => {
-            const NAMES: [&str; 11] = [
+            const NAMES: [&str; 12] = [
                 "--sample",
                 "--report",
                 "--outdir",
@@ -118,6 +123,7 @@ pub fn main(args: &[String]) -> u8 {
                 "--contraindications",
                 "--clinvar-hits",
                 "--date",
+                "--held",
             ];
             let v = match options(&args[1..], &NAMES) {
                 Ok(v) => v,
@@ -148,6 +154,7 @@ pub fn main(args: &[String]) -> u8 {
                 contraindications: given(8),
                 clinvar_hits: given(9),
                 date: given(10),
+                held: given(11),
             };
             if a.medications.is_some() && a.inhibitors.is_none() {
                 return usage_error("--medications needs --inhibitors (assets/pgx_inhibitors.tsv)");
@@ -459,6 +466,15 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             return 1;
         }
     };
+    if let Some(path) = &a.held {
+        match read_held(path) {
+            Ok(held) => mark_held(&data, &mut calls, &held),
+            // The positions still read as not read; only the reason is lost.
+            Err(e) => {
+                eprintln!("WARNING: could not read {path}: {e}; held positions are not named")
+            }
+        }
+    }
     let guidance = drug_guidance(&data);
     let related = related_drugs(&data);
 

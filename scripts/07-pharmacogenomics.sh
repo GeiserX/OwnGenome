@@ -40,11 +40,13 @@ done
 # expand its blocks and fill multi-base reference calls only where the whole
 # REF span has confident evidence, and keep the VCF's phase: a gVCF call whose
 # alleles match the VCF's passing call takes its phased GT and PS, and a
-# position where the two call different alleles is left out (--primary).
-# Ordinary VCFs supply their own calls only.
+# position where the two call different alleles is left out (--primary) and
+# listed in ${SAMPLE}.pgx_held.tsv (--held), which step 27 reads to say why
+# the position was not read. Ordinary VCFs supply their own calls only.
 GVCF="${OUTPUT_DIR}/${SAMPLE}.g.vcf.gz"
 PGX_INPUT="${SAMPLE}.pgx_regions.vcf.gz"
-rm -f "${OUTPUT_DIR}/${PGX_INPUT}" "${OUTPUT_DIR}/${PGX_INPUT}.tbi"
+PGX_HELD="${SAMPLE}.pgx_held.tsv"
+rm -f "${OUTPUT_DIR}/${PGX_INPUT}" "${OUTPUT_DIR}/${PGX_INPUT}.tbi" "${OUTPUT_DIR}/${PGX_HELD}"
 prepare_variant_inputs "$VCF" "$GVCF"
 INPUT_KIND=vcf
 VCF_SOURCE=$(cpath "$CHECKED_VCF")
@@ -56,7 +58,7 @@ if [ -n "$CHECKED_GVCF" ]; then
 else
   echo "Input: ${VCF} (no gVCF: only explicit genotypes are available)"
 fi
-# shellcheck disable=SC2016  # $1 to $5 belong to the inner bash
+# shellcheck disable=SC2016  # $1 to $6 belong to the inner bash
 run_in \
   --cpus 1 --memory 2g \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
@@ -71,14 +73,14 @@ run_in \
       bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o "$primary" "$5" &&
       bcftools convert --gvcf2vcf -f "$1" -R /pharmcat/pharmcat_regions.bed -Ou "$2" \
         | bcftools view --trim-alt-alleles -i "GT!=\"mis\"" -Ov \
-        | /pgp-bin/og pgx refblock-fill --primary "$primary" /pharmcat/pharmcat_positions.vcf.bgz "$records"
+        | /pgp-bin/og pgx refblock-fill --primary "$primary" --held "$6" /pharmcat/pharmcat_positions.vcf.bgz "$records"
     else
       bcftools view -Ov "$2" \
         | /pgp-bin/og pgx refblock-fill --input-kind vcf /pharmcat/pharmcat_positions.vcf.bgz "$2"
     fi | bcftools view -Oz -o "$3.part" --write-index=tbi
     mv -f "$3.part" "$3"
     mv -f "$3.part.tbi" "$3.tbi"' \
-  _ "${REF_FASTA_C}" "$PGX_SOURCE" "/data/${PGX_INPUT}" "$INPUT_KIND" "$VCF_SOURCE"
+  _ "${REF_FASTA_C}" "$PGX_SOURCE" "/data/${PGX_INPUT}" "$INPUT_KIND" "$VCF_SOURCE" "/data/${PGX_HELD}"
 
 # Step 1: Preprocess VCF (normalize, filter to PGx positions)
 ref_dir=$(dirname "$REF_FASTA")

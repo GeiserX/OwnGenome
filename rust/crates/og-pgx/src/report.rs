@@ -241,22 +241,74 @@ pub fn unread_positions(g: &Value) -> Vec<String> {
         if !strip(&call, None).is_empty() || !defines {
             continue;
         }
-        let pos = truthy_field(v, "position").map(text);
-        let name = match (
-            truthy_field(v, "dbSnpId"),
-            truthy_field(v, "chromosome"),
-            pos,
-        ) {
-            (Some(id), _, _) => text(id),
-            (None, Some(chr), Some(pos)) => format!("{}:{pos}", text(chr)),
-            (None, _, Some(pos)) => pos,
-            (None, _, None) => "a position with no name".to_owned(),
-        };
+        let name = variant_name(v);
         if !out.contains(&name) {
             out.push(name);
         }
     }
     out
+}
+
+/// How [`unread_positions`] names a variant of the report: its rsID, else
+/// `chromosome:position`.
+fn variant_name(v: &Value) -> String {
+    let pos = truthy_field(v, "position").map(text);
+    match (
+        truthy_field(v, "dbSnpId"),
+        truthy_field(v, "chromosome"),
+        pos,
+    ) {
+        (Some(id), _, _) => text(id),
+        (None, Some(chr), Some(pos)) => format!("{}:{pos}", text(chr)),
+        (None, _, Some(pos)) => pos,
+        (None, _, None) => "a position with no name".to_owned(),
+    }
+}
+
+/// `{(chromosome, position): reason}` of `og pgx refblock-fill --held`
+/// (`#chrom pos gene reason`).
+///
+/// # Errors
+///
+/// The file cannot be read.
+pub fn read_held(path: &str) -> std::io::Result<HashMap<(String, String), String>> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (c.len() >= 4).then(|| ((c[0].to_owned(), c[1].to_owned()), c[3].to_owned()))
+        })
+        .collect())
+}
+
+/// Each unread position of `calls` that step 07 left out (`held`) named
+/// with the reason: `rs1800460 (the VCF and the gVCF disagree)`, so the
+/// phenotype's mark and the section of positions not read say why.
+pub fn mark_held(data: &Value, calls: &mut [GeneCall], held: &HashMap<(String, String), String>) {
+    let Some(genes) = field(data, "genes") else {
+        return;
+    };
+    visit_gene_entries(genes, |gene, g| {
+        let Some(call) = calls.iter_mut().find(|c| c.gene == gene) else {
+            return;
+        };
+        for v in list(g, "variants") {
+            let (Some(chr), Some(pos)) =
+                (truthy_field(v, "chromosome"), truthy_field(v, "position"))
+            else {
+                continue;
+            };
+            let Some(why) = held.get(&(text(chr), text(pos))) else {
+                continue;
+            };
+            let name = variant_name(v);
+            if let Some(u) = call.unread.iter_mut().find(|u| **u == name) {
+                *u = format!("{name} ({why})");
+            }
+        }
+    });
 }
 
 pub(crate) const CYP2C19_REVIEW: &str =

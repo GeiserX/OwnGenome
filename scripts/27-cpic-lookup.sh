@@ -167,6 +167,12 @@ if [ ! -f "$CONSENSUS" ]; then
     /pgp-bin/og pgx step36-outside --report "$(cpath "$PHARMCAT_JSON")" | paste -sd' ' -) \
     || STEP36_OUTSIDE=""
 fi
+# Step 07's PharmCAT positions left out because the VCF and the gVCF disagree
+# there: the report says so beside each one it lists as not read.
+HELD="$(dirname "$PHARMCAT_JSON")/${SAMPLE}.pgx_held.tsv"
+if [ -f "$HELD" ]; then
+  PYPGX_ARGS+=(--held "$(cpath "$HELD")")
+fi
 if [ -f "$CONSENSUS" ]; then
   echo "Outside-call consensus (step 36): ${CONSENSUS}"
   PYPGX_ARGS+=(--consensus "$(cpath "$CONSENSUS")")

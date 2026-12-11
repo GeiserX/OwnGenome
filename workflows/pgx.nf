@@ -188,6 +188,7 @@ workflow PGX {
     //
     ch_pharmcat_html = Channel.empty()
     ch_pharmcat_json = Channel.empty()
+    ch_pharmcat_held = Channel.empty()
     if (tools.contains('pharmcat')) {
         // A sample with a gVCF has its reference blocks expanded over
         // PharmCAT's regions, so a PGx position where it matches the
@@ -216,6 +217,9 @@ workflow PGX {
         )
         ch_pharmcat_html = PHARMCAT.out.html_report
         ch_pharmcat_json = PHARMCAT.out.json_report
+        // the PharmCAT positions PHARMCAT_PREPROCESS left out because the
+        // VCF and the gVCF disagree there (gVCF input only)
+        ch_pharmcat_held = PHARMCAT_PREPROCESS.out.held
         ch_versions = ch_versions.mix(PHARMCAT_PREPROCESS.out.versions, PHARMCAT.out.versions)
     }
 
@@ -239,8 +243,9 @@ workflow PGX {
             .join(ch_pypgx_summary.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_consensus.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_clinvar_hits.map { meta, vcf -> [meta.id, vcf] }, remainder: true)
+            .join(ch_pharmcat_held.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
-            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: []) }
+            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: [], row[6] ?: []) }
         CPIC_LOOKUP(ch_cpic_input, ch_medications, ch_inhibitors, ch_contraindications)
         ch_cpic_recommendations = CPIC_LOOKUP.out.recommendations
         ch_cpic_phenotypes      = CPIC_LOOKUP.out.phenotypes
