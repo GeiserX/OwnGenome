@@ -485,37 +485,43 @@ fn is_pgp_info(line: &[u8]) -> bool {
     })
 }
 
-/// Writes the pending pairs that start before `limit` (all of them with
-/// none), lowest POS first.
+/// The record a pair gives: the candidate line with `prepare`, the combined
+/// record with `build` (none when the parts cannot be one allele).
+fn record(pair: &Pair, mode: &mut Mode<'_>, samples: usize) -> Result<Option<Vec<u8>>, JoinError> {
+    match mode {
+        Mode::Prepare => Ok(Some(pair.prepare())),
+        Mode::Build(fasta) => {
+            if samples != 1 {
+                return Err(JoinError::Samples(samples));
+            }
+            let name = String::from_utf8_lossy(&pair.chrom).into_owned();
+            let beg = (pair.first.0 - 1 - pair.lead()).max(0) as u64;
+            let span = (pair.lead() + pair.span() + i64::from(pair.d < 1)) as u64;
+            let seq = fasta
+                .fetch(&name, beg, beg + span)?
+                .ok_or(JoinError::NoSequence(name))?;
+            Ok(pair.finish(&seq))
+        }
+    }
+}
+
+/// The POS column of a record line (0 when it has none).
+fn pos_of(record: &[u8]) -> i64 {
+    whole(nth(&split(record, b'\t'), 2)).map_or(0, |p| p as i64)
+}
+
+/// Writes the pending records whose POS is before `limit` (all of them
+/// with none), lowest POS first and, at one POS, in the order found.
 fn flush(
-    pending: &mut BTreeMap<(i64, u64), Pair>,
+    pending: &mut BTreeMap<(i64, u64), Vec<u8>>,
     limit: Option<i64>,
-    mode: &mut Mode<'_>,
-    samples: usize,
     out: &mut impl Write,
-) -> Result<(), JoinError> {
+) -> io::Result<()> {
     while let Some(entry) = pending.first_entry() {
         if limit.is_some_and(|l| entry.key().0 >= l) {
             break;
         }
-        let pair = entry.remove();
-        match mode {
-            Mode::Prepare => put(out, &pair.prepare())?,
-            Mode::Build(fasta) => {
-                if samples != 1 {
-                    return Err(JoinError::Samples(samples));
-                }
-                let name = String::from_utf8_lossy(&pair.chrom).into_owned();
-                let beg = (pair.first.0 - 1 - pair.lead()).max(0) as u64;
-                let span = (pair.lead() + pair.span() + i64::from(pair.d < 1)) as u64;
-                let seq = fasta
-                    .fetch(&name, beg, beg + span)?
-                    .ok_or(JoinError::NoSequence(name))?;
-                if let Some(rec) = pair.finish(&seq) {
-                    put(out, &rec)?;
-                }
-            }
-        }
+        put(out, &entry.remove())?;
     }
     Ok(())
 }
@@ -523,6 +529,14 @@ fn flush(
 /// Reads the sample's split, left-aligned calls (sorted by POS) and writes
 /// the header and one record per pair of neighbours that can be one allele,
 /// lowest POS first and, at one POS, in the order the pairs were found.
+///
+/// The POS is the record's own, not its first part's: parts that together
+/// delete their whole span are written from the base before it, one before
+/// the first part, and a combined allele whose REF and ALT share leading
+/// bases starts after them. A pair is never written before its first part's
+/// POS less one, and every later pair starts at or after the first part a
+/// later record can still pair with, so the records before that part's POS
+/// are written as soon as it is known.
 pub fn join(
     mut mode: Mode<'_>,
     window: u64,
@@ -536,7 +550,7 @@ pub fn join(
     let mut samples = 0;
     let mut chrom: Option<Vec<u8>> = None;
     let mut parts: Vec<Part> = Vec::new();
-    let mut pending: BTreeMap<(i64, u64), Pair> = BTreeMap::new();
+    let mut pending: BTreeMap<(i64, u64), Vec<u8>> = BTreeMap::new();
     let mut found = 0u64;
     // How the header defines FORMAT/GQ and FORMAT/DP.
     let (mut has_gq, mut has_dp) = (Declared::Absent, Declared::Absent);
@@ -582,7 +596,7 @@ pub fn join(
         let f = split(&line, b'\t');
         let c = nth(&f, 1);
         if chrom.as_deref().is_none_or(|x| !same(x, c)) {
-            flush(&mut pending, None, &mut mode, samples, out)?;
+            flush(&mut pending, None, out)?;
             parts.clear();
             chrom = Some(c.to_vec());
         }
@@ -626,21 +640,22 @@ pub fn join(
                 smp.push(b':');
                 smp.extend_from_slice(filter);
             }
-            pending.insert(
-                (b.pos, found),
-                Pair {
-                    chrom: chrom_now.clone(),
-                    first: (b.pos, b.ref_.clone(), b.alt.clone()),
-                    second: (pos, ref_.to_vec(), alt.to_vec()),
-                    d,
-                    fmt,
-                    smp,
-                },
-            );
+            let pair = Pair {
+                chrom: chrom_now.clone(),
+                first: (b.pos, b.ref_.clone(), b.alt.clone()),
+                second: (pos, ref_.to_vec(), alt.to_vec()),
+                d,
+                fmt,
+                smp,
+            };
+            if let Some(rec) = record(&pair, &mut mode, samples)? {
+                pending.insert((pos_of(&rec), found), rec);
+            }
             found += 1;
         }
         // Keep only parts a later record can still pair with (the input is
-        // sorted by POS), then write every pair that starts before them.
+        // sorted by POS), then write every record before the first of them:
+        // a later pair is written at that part's POS less one or after it.
         parts.retain(|b| b.end >= pos - window);
         parts.push(Part {
             pos,
@@ -653,28 +668,44 @@ pub fn join(
             dp: dp.map(<[u8]>::to_vec),
             failed_filter: failed_filter.map(<[u8]>::to_vec),
         });
-        flush(&mut pending, Some(parts[0].pos), &mut mode, samples, out)?;
+        flush(&mut pending, Some(parts[0].pos), out)?;
     }
     for h in header.drain(..) {
         put(out, &h)?;
     }
-    flush(&mut pending, None, &mut mode, samples, out)?;
+    flush(&mut pending, None, out)?;
     Ok(())
 }
 
 /// `bcftools +fill-from-fasta`'s filled candidates in, the combined records
 /// out: REF from INFO/PGP_JOIN_SEQ, ALT built, INFO only PGP_JOINED_FROM.
+///
+/// A combined record can start after its candidate's POS (REF and ALT share
+/// leading bases), never before it, so the records are held until a
+/// candidate at a later POS, or another contig, shows none can come before
+/// them, and written lowest POS first, as `build` writes them.
 pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
     let mut line = Vec::new();
+    let mut held: BTreeMap<(i64, u64), Vec<u8>> = BTreeMap::new();
+    let mut chrom: Option<Vec<u8>> = None;
+    let mut n = 0u64;
     while read_line(&mut input, &mut line)? {
         if line.starts_with(b"##INFO=<ID=PGP_JOIN_SEQ,") {
             continue;
         }
         if line.starts_with(b"#") {
+            flush(&mut held, None, out)?;
             put(out, &line)?;
             continue;
         }
         let f = split(&line, b'\t');
+        if chrom.as_deref().is_none_or(|x| !same(x, nth(&f, 1))) {
+            flush(&mut held, None, out)?;
+            chrom = Some(nth(&f, 1).to_vec());
+        }
+        if let Some(at) = whole(nth(&f, 2)) {
+            flush(&mut held, Some(at as i64), out)?;
+        }
         let info = nth(&f, 8);
         let seq = info_get(info, b"PGP_JOIN_SEQ");
         let from = info_get(info, b"PGP_JOINED_FROM");
@@ -704,9 +735,10 @@ pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
         rec = set_column(&rec, 4, &seq);
         rec = set_column(&rec, 5, &alt);
         rec = set_column(&rec, 8, &[&b"PGP_JOINED_FROM="[..], from].concat());
-        put(out, &rec)?;
+        held.insert((pos, n), rec);
+        n += 1;
     }
-    Ok(())
+    flush(&mut held, None, out)
 }
 
 /// One hit of the step 06 hits VCF, as the tag pass sees it.
