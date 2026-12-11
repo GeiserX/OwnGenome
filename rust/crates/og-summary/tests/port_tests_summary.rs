@@ -1539,6 +1539,104 @@ fn extra_repeats_name_every_tg_count_the_5t_copy_may_carry() {
 }
 
 #[test]
+fn extra_repeats_keep_a_valid_poly_t_bound_beside_a_missing_one() {
+    // A saved 6T/7T with REPCI 5-7/.: the 5-7 bound holds 5T and the other
+    // copy has no interval, so 5T stays open; neither bound is dropped.
+    let cftr = |t_ci: &str| {
+        let d = Sample::new("extra-repeats-ci-dot", "S");
+        put_extra_repeats(
+            &d,
+            ExtraRepeats {
+                tg: "11/11",
+                tg_ci: "11-11/11-11",
+                t: "6/7",
+                t_ci,
+                ugt: "7/7",
+                r117h: Some("G/G"),
+                ..ExtraRepeats::default()
+            },
+        );
+        let summary = d.collect();
+        let cftr = repeat_reading(&summary, "CFTR").clone();
+        (
+            at(&cftr, "five_t").clone(),
+            string(&cftr, "reading").to_owned(),
+        )
+    };
+    let (five, reading) = cftr("5-7/.");
+    assert_eq!(five, Value::Str("unresolved".into()), "{reading}");
+    assert!(
+        reading.starts_with(
+            "5T not settled (6T/7T, 95% interval 5-7/.): a poly-T interval holds 5T and another length, and another is missing or unreadable"
+        ),
+        "{reading}"
+    );
+    assert!(!reading.contains("No 5T copy"), "{reading}");
+    // A bound that is not lo-hi with lo <= hi is no bound: 5T stays open.
+    let (five, reading) = cftr("7-6/7-7");
+    assert_eq!(five, Value::Str("unresolved".into()), "{reading}");
+    assert!(
+        reading.contains(": a poly-T interval is missing or unreadable,"),
+        "{reading}"
+    );
+    // Control: two valid bounds that leave out 5T read no 5T copy.
+    let (five, reading) = cftr("6-6/7-7");
+    assert_eq!(five, Value::Bool(false), "{reading}");
+    assert!(reading.starts_with("No 5T copy (6T/7T)"), "{reading}");
+}
+
+#[test]
+fn extra_repeats_bound_a_wide_tg_interval_and_name_the_tg12_boundary() {
+    // One 5T copy, TG intervals 9-30 and 12-13: the reading names the ends
+    // of the long range, not every count, and says the open counts reach
+    // both sides of TG12.
+    let reading = |tg: &str, tg_ci: &str| {
+        let d = Sample::new("extra-repeats-ci-tg-wide", "S");
+        put_extra_repeats(
+            &d,
+            ExtraRepeats {
+                tg,
+                tg_ci,
+                t: "5/7",
+                t_ci: "5-5/7-7",
+                ugt: "7/7",
+                r117h: Some("G/G"),
+                ..ExtraRepeats::default()
+            },
+        );
+        let summary = d.collect();
+        string(repeat_reading(&summary, "CFTR"), "reading").to_owned()
+    };
+    let wide = reading("11/13", "9-30/12-13");
+    assert!(
+        wide.contains("5T: 1 copy with the 5T poly-T tract, TG9 to TG30 possible on the 5T copy (TG11/TG13, 95% interval 9-30/12-13)."),
+        "{wide}"
+    );
+    assert!(!wide.contains("TG10, TG11"), "{wide}");
+    assert!(
+        wide.contains("Those TG counts reach both below TG12 and TG12 or more, so the counts do not tell whether a 5T copy carries the TG12 or TG13 that raises its risk."),
+        "{wide}"
+    );
+    // A TG copy with no readable interval leaves its count open.
+    let unread = reading("11/12", "11-11/.");
+    assert!(
+        unread.contains("TG11 or a count not read on one copy possible on the 5T copy"),
+        "{unread}"
+    );
+    assert!(
+        unread.contains("reach both below TG12 and TG12 or more"),
+        "{unread}"
+    );
+    // Control: open counts all at TG12 or more do not cross the boundary.
+    let high = reading("12/12", "12-13/12-13");
+    assert!(
+        high.contains("TG12 or TG13 possible on the 5T copy"),
+        "{high}"
+    );
+    assert!(!high.contains("reach both below TG12"), "{high}");
+}
+
+#[test]
 fn extra_repeats_keep_unknown_phase_and_pharmcat_disagreement() {
     let d = Sample::new("extra-repeats-exc", "S");
     put_extra_repeats(

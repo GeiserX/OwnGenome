@@ -793,3 +793,67 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# CFTR: TG counts left open on both sides of TG12 (here two pairings, TG11 or TG12
+# on the 5T copy) add a sentence that the counts do not tell the 5T copy's risk.
+report-render	a-escape	a-escape.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-escape	a-escape.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-failed	a-failed.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-failed	a-failed.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-full	a-full.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-full	a-full.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-missing	a-missing.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-missing	a-missing.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-no-painting	a-no-painting.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-no-painting	a-no-painting.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-numbers	a-numbers.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-painting	a-painting.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-painting	a-painting.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-partial	a-partial.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-partial	a-partial.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-prs-raw	a-prs-raw.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-prs-raw	a-prs-raw.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-prs-sex	a-prs-sex.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-prs-sex	a-prs-sex.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-since	a-since.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-since	a-since.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-stale	a-stale.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-stale	a-stale.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-unreadable	a-unreadable.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-unreadable	a-unreadable.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-y-calls	a-y-calls.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	a-y-calls	a-y-calls.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	all	all.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	all-history	all-history.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	all-inf	all-inf.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	all-inf	all-inf.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	c-float--inf	c-float--inf.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	c-float-inf	c-float-inf.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	c-float-nan	c-float-nan.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	c-full	c-full.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-consumer-reasons	s-consumer-reasons.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-consumer-stale	s-consumer-stale.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-consumer-stale	s-consumer-stale.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-detected	s-sexloss-detected.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-failed	s-sexloss-failed.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-odd	s-sexloss-odd.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sv-mixed	s-sv-mixed.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sv-mixed	s-sv-mixed.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sv-stale	s-sv-stale.html	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+report-render	s-sv-stale	s-sv-stale.txt	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+summary-collect	all	all.json	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+summary-collect	all-history	all-history.json	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+summary-collect	all-inf	all-inf.json	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+summary-collect	c-float--inf	float--inf.json	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+summary-collect	c-float-inf	float-inf.json	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+summary-collect	c-float-nan	float-nan.json	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
+summary-collect	c-full	full.json	the CFTR reading says when the TG counts left open reach both sides of TG12, where a 5T copy's risk rises
