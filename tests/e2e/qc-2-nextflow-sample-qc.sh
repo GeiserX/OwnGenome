@@ -26,9 +26,10 @@
 #     qc/somalier; MultiQC writes each sample's report in its folder and one
 #     across both in multiqc/.
 #   - the sample identity check (IDENTITY_BIND) runs with the same sites:
-#     the slices hold too few of them to tie the VCF to the BAM, so every run
-#     here passes --allow_unverified_identity, and the status file and the
-#     report name the override.
+#     the slices hold fewer than 1,000 of them, and the VCF lists only its
+#     variant calls, so the VCF is not checked against the BAM. Every run
+#     here passes --allow_unverified_identity, which changes nothing for such
+#     a VCF: the status file and the report say not checked.
 # The Nextflow report receives every output the bash report reads: the report
 # of case nextflow-from-fastq-2-nextflow, whose run had telomere_hunter,
 # mito_variants and hla_typing, fills the Telomere content (relative), Mitochondrial
@@ -176,18 +177,19 @@ check_eq "somalier's table: the samplesheet's male as the pedigree's sex, both r
 HTML="${R}/${SAMPLE}_report.html"
 JSON="${R}/summary.json"
 check "the report exists" test -s "$HTML"
-# The identity check: the slices hold too few heterozygous sites to tie the
-# VCF to the BAM, so both rows are bound under the override, and every
-# surface says so, never "verified".
+# The identity check: the slices hold fewer than 1,000 sites both inputs
+# called, and the VCF lists only its variant calls, so both rows are not
+# checked, under the override too, and every surface says so, never
+# "verified".
 for id in "$SAMPLE" "$D"; do
-  check_eq "${id}: the identity status file names the override" \
-    "$(tv "${OUT}/${id}/qc/${id}.identity.tsv" identity)" inconclusive_override
-  check "${id}: and its note says inconclusive" \
-    has '^INCONCLUSIVE, accepted under the override' "$(tv "${OUT}/${id}/qc/${id}.identity.tsv" note)"
+  check_eq "${id}: the identity status file says not checked" \
+    "$(tv "${OUT}/${id}/qc/${id}.identity.tsv" identity)" not_checked
+  check "${id}: and its note says not checked" \
+    has '^NOT CHECKED: ' "$(tv "${OUT}/${id}/qc/${id}.identity.tsv" note)"
 done
-check_eq "the summary carries the override" "$(jq -r '.run.input_identity // empty' "$JSON" 2>/dev/null)" inconclusive_override
-check "the report head names the override" \
-  has 'Input identity: INCONCLUSIVE, accepted under the override' "$(cat "$HTML" 2>/dev/null)"
+check_eq "the summary carries not checked" "$(jq -r '.run.input_identity // empty' "$JSON" 2>/dev/null)" not_checked
+check "the report head says not checked" \
+  has 'Input identity: NOT CHECKED' "$(cat "$HTML" 2>/dev/null)"
 check "the report never calls the inputs verified" lacks 'Input identity: verified' "$(cat "$HTML" 2>/dev/null)"
 check "the record folder is the owner's only" \
   test "$(stat -c %a "${OUT}/.owngenome-identity" 2>/dev/null)" = 700

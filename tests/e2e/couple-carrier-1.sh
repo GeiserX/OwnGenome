@@ -19,9 +19,10 @@
 #     inputs (no Delly calls: the pipeline calls Delly from a BAM), and the
 #     partner's HTML report has the card. somalier gets 20 sites, so the pair
 #     is "not checked" rather than measured. The sample identity check gets
-#     the same 20 sites, too few to tie each row's VCF to its gVCF, so the
-#     run passes --allow_unverified_identity and both rows' status names the
-#     override.
+#     the same 20 sites. Each row's VCF lists only its variant calls, and it
+#     shares fewer than 1,000 called sites with its gVCF, so both rows are
+#     not_checked. The run passes --allow_unverified_identity, which changes
+#     nothing for such a VCF: the status still says not_checked.
 #   - a stub run with partners and without clinvar in --tools schedules no
 #     COUPLE_CARRIER (red control: the same run with the gate taken out).
 # Cost: about 5 minutes, most of it the Nextflow runs.
@@ -210,8 +211,8 @@ cp "${CASE_TMP}/.nextflow.log" "${E2E_WORK}/logs/${CASE_NAME}.nextflow.log" 2>/d
 check_eq "pipeline with --pedigree: exit" "$NF_RC" 0
 check "COUPLE_CARRIER ran" has 'COUPLE_CARRIER' "$(cat "${CASE_TMP}/nf.log")"
 for id in HG002 PARTNER; do
-  check_eq "${id}: 20 sites cannot tie the row's inputs; the status names the override" \
-    "$(awk -F'\t' '$1 == "identity" {print $2}' "${OUT}/${id}/qc/${id}.identity.tsv" 2>/dev/null)" inconclusive_override
+  check_eq "${id}: a VCF on 20 sites is not checked, even under the override" \
+    "$(awk -F'\t' '$1 == "identity" {print $2}' "${OUT}/${id}/qc/${id}.identity.tsv" 2>/dev/null)" not_checked
 done
 NT="${OUT}/family/couple_HG002_PARTNER.tsv"
 check_eq "the pipeline's shared gene: NAGA" "$(genes_of "$NT" shared)" NAGA
