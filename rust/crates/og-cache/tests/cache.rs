@@ -874,6 +874,47 @@ fn an_output_made_without_an_optional_file_is_refused_by_a_reader_that_has_one()
     assert!(msg.contains("without a pon file"), "{msg}");
 }
 
+#[test]
+fn an_output_made_with_an_optional_file_is_refused_by_a_reader_without_one() {
+    let d = scratch("present-lineage");
+    made(&d);
+    // Step 29 runs with a panel: its lineage records the panel's id.
+    write(&d.join("pon.vcf.gz"), b"panel");
+    step29(&d, None).seal_now(false).unwrap();
+    let r = og_cache::Receipt::read(&d.join("S1_somatic.vcf.gz"))
+        .unwrap()
+        .unwrap();
+    assert_ne!(r.lineage.get("res/pon").map(String::as_str), Some("-"));
+    let reader = |pon: bool| {
+        Action::new("30", "1")
+            .input(
+                Kind::Require,
+                "somatic",
+                None,
+                Some(&d.join("S1_somatic.vcf.gz")),
+                false,
+            )
+            .producer("somatic", "29", "vcf", 1, &step29_recipe())
+            .input(
+                Kind::Resource,
+                "pon",
+                None,
+                pon.then(|| d.join("pon.vcf.gz")).as_deref(),
+                true,
+            )
+            .output("report", &d.join("S1_report.tsv"))
+    };
+    write(&d.join("S1_report.tsv"), b"report");
+    assert!(
+        reader(true).hit().is_ok(),
+        "the same panel on both sides agrees"
+    );
+    let Err(Refused(msg)) = reader(false).hit() else {
+        panic!("a reader without a panel must not take an output made with one");
+    };
+    assert!(msg.contains("was made with a pon file"), "{msg}");
+}
+
 fn step29_recipe() -> String {
     og_cache::receipt::recipe_hash(1, &["broadinstitute/gatk:4.6@sha256:00".to_owned()], None)
 }
