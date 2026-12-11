@@ -52,7 +52,7 @@ identity_somalier() { "$@"; }
 
 identity_check() {
   local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
-  local plan name key with path method n=0 log
+  local plan name key with path method n=0 log dir sketch f count=0
   local -a common extra unknown
   common=(--genome-dir "$genome" --sample "$sample" --role "$role" --input "$input" --run "${IDENTITY_RUN:-}"
     --assay "${IDENTITY_ASSAY:-wgs}")
@@ -62,15 +62,30 @@ identity_check() {
   plan=$(identity_og identity plan "${common[@]}") || return 1
   if printf '%s\n' "$plan" | grep -qx 'action	sketch' && [ -n "${IDENTITY_SITES:-}" ]; then
     # A name of its own inside the sketch, so relate never sees two samples
-    # of one name; the anchor keeps it.
+    # of one name; the anchor keeps it. somalier takes SOMALIER_SAMPLE_NAME
+    # for a BAM or CRAM only: a VCF's or gVCF's sketch is named after its
+    # sample column, whatever the variable says. So each extract writes to
+    # a folder of its own, --sample-prefix makes the name inside unique, and
+    # the one sketch written there is the input's.
     name="og-identity-${role}-$$-${RANDOM}"
     log="${work}/${name}.log"
-    if ! identity_somalier env SOMALIER_SAMPLE_NAME="$name" somalier extract -d "$work" \
+    dir="${work}/${name}"
+    mkdir -p "$dir"
+    if ! identity_somalier env SOMALIER_SAMPLE_NAME="$name" somalier extract -d "$dir" --sample-prefix "${name}-" \
         --sites "$IDENTITY_SITES" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
       echo "ERROR: sample '${sample}': somalier extract failed on the ${role} input; its genotypes could not be read" >&2
       return 1
     fi
-    extra+=(--sketch "${work}/${name}.somalier")
+    for f in "$dir"/*.somalier; do
+      [ -e "$f" ] || continue
+      count=$((count + 1))
+      sketch=$f
+    done
+    if [ "$count" -ne 1 ]; then
+      echo "ERROR: sample '${sample}': somalier extract wrote ${count} sketches for the ${role} input; one was expected" >&2
+      return 1
+    fi
+    extra+=(--sketch "$sketch")
     while IFS=$'\t' read -r key with path method; do
       [ "$key" = compare ] && [ "$path" != - ] && [ "$method" != none ] || continue
       n=$((n + 1))
@@ -80,7 +95,7 @@ identity_check() {
       # REF as the B allele, and --unknown imputes those wrongly without it.
       # One call per pair, as --unknown applies to the whole call.
       if ! identity_somalier somalier relate ${unknown[@]+"${unknown[@]}"} --sites "$IDENTITY_SITES" -o "${work}/pairs-${n}." \
-          "${work}/${name}.somalier" "$path" >> "$log" 2>&1; then
+          "$sketch" "$path" >> "$log" 2>&1; then
         echo "ERROR: sample '${sample}': somalier relate failed; the ${role} input could not be compared with sample '${with}'" >&2
         return 1
       fi
