@@ -1,0 +1,1 @@
+- Step 26 (ancestry) now passes the sex to the step 25 run it starts: its own second argument, else the sex `run-all.sh` recorded, else the sex the existing PRS summary was made with. Before, it reran step 25 with no sex, so a man's PRS summary lost its chrX rows and its sex check (a breast-cancer percentile came back). If step 25 fails, the summary it had is kept.
