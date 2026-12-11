@@ -516,6 +516,87 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let _ = fs::remove_dir_all(work);
 }
 
+/// Step 35b's HBA rows for a 3.7 kb deletion and a 4.2 kb duplication, as
+/// `og paraphase table` writes them: unphased (`no call`) or phased in
+/// trans (`called`, Paraphase's genotype).
+fn hba_table(phased: bool) -> String {
+    let (status, head) = if phased {
+        ("called", "genotype aaa/-a (4 alpha-globin genes)")
+    } else {
+        (
+            "no call",
+            "no genotype: the phase of the 3.7 kb and 4.2 kb rearrangements was not resolved; Paraphase's aaa/-a assumes they are on different chromosomes, and on one chromosome it would be aa/aa",
+        )
+    };
+    let detail = format!(
+        "{head}; 3.7 kb deletion (-a3.7): HBA2 and HBA1 fused into one gene, one alpha-globin gene lost (hba_3p7delhap1); 4.2 kb duplication (aaa anti-4.2): one extra HBA2 (hba_4p2duphap1); Paraphase reports 4 total alpha-globin copies; assigned copy counts are HBA1 1, HBA2 2, and 3.7 kb HBA1/HBA2 hybrid 1; gene-specific dosage unresolved because of the 3.7 kb hybrid"
+    );
+    let mut t = "region\tgene\tcopy_number\tstatus\tdetail\ttotal_cn\tregion_depth\tgenome_depth\n"
+        .to_owned();
+    for gene in ["HBA1", "HBA2"] {
+        t += &format!("hba\t{gene}\t.\t{status}\t{detail}\t4\t90\t31.5\n");
+    }
+    t
+}
+
+/// Red first (review): an HBA 3.7 kb and 4.2 kb pair Paraphase did not
+/// phase reaches both reports as `no call` on both rows, with the total
+/// copy number kept and no genotype called; the phased control shows
+/// Paraphase's genotype.
+#[test]
+fn both_reports_keep_an_unphased_hba_pair_without_a_genotype() {
+    let work = scratch("hba-phase");
+    for phased in [false, true] {
+        let d = work.join(format!("phased-{phased}")).join("S");
+        fs::create_dir_all(d.join("paralogs")).expect("folder");
+        fs::write(
+            d.join("paralogs/S_paraphase_copy_number.tsv"),
+            hba_table(phased),
+        )
+        .expect("table");
+        let (txt, page) = reports(&collect("S", &d));
+        for gene in ["HBA1", "HBA2"] {
+            let line = txt
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("{gene}: ")))
+                .unwrap_or_else(|| panic!("{gene}: {txt}"));
+            assert!(
+                line.contains("Paraphase reports 4 total alpha-globin copies"),
+                "{line}"
+            );
+            if phased {
+                assert!(
+                    line.contains("(called); genotype aaa/-a (4 alpha-globin genes)"),
+                    "{line}"
+                );
+            } else {
+                assert!(
+                    line.contains("(no call); no genotype: the phase of the 3.7 kb and 4.2 kb rearrangements was not resolved; Paraphase's aaa/-a assumes they are on different chromosomes, and on one chromosome it would be aa/aa") && !line.contains("genotype aaa/-a"),
+                    "{line}"
+                );
+            }
+        }
+        let head = if phased {
+            "genotype aaa/-a (4 alpha-globin genes)"
+        } else {
+            "no genotype: the phase of the 3.7 kb and 4.2 kb rearrangements was not resolved; Paraphase's aaa/-a assumes they are on different chromosomes, and on one chromosome it would be aa/aa"
+        };
+        assert_eq!(
+            page.matches(&og_render::escape::e(head).into_owned())
+                .count(),
+            2,
+            "HTML phased={phased}"
+        );
+        assert_eq!(
+            page.contains("genotype aaa/-a"),
+            phased,
+            "HTML phased={phased}"
+        );
+        assert!(page.contains("Paraphase reports 4 total alpha-globin copies"));
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
 /// The KIR block of the text report, as one string.
 fn kir_block(txt: &str) -> String {
     let start = txt

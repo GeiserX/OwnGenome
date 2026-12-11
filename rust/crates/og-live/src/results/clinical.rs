@@ -945,6 +945,74 @@ mod tests {
         Summary::parse(&format!(r#"{{"sections": {{{sections}}}}}"#)).unwrap()
     }
 
+    /// Red first (review): the live paralogs card, from a summary og
+    /// summary collect wrote, shows both HBA rows of an unphased 3.7 kb and
+    /// 4.2 kb pair as `no call` with the total copy number and no genotype;
+    /// the phased control shows Paraphase's genotype.
+    #[test]
+    fn the_paralogs_card_keeps_an_unphased_hba_pair_without_a_genotype() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        for phased in [false, true] {
+            let d =
+                std::env::temp_dir().join(format!("og-live-hba-{}-{phased}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(d.join("S/paralogs")).unwrap();
+            let (status, head) = if phased {
+                ("called", "genotype aaa/-a (4 alpha-globin genes)")
+            } else {
+                (
+                    "no call",
+                    "no genotype: the phase of the 3.7 kb and 4.2 kb rearrangements was not resolved; Paraphase's aaa/-a assumes they are on different chromosomes, and on one chromosome it would be aa/aa",
+                )
+            };
+            let mut t =
+                "region\tgene\tcopy_number\tstatus\tdetail\ttotal_cn\tregion_depth\tgenome_depth\n"
+                    .to_owned();
+            for gene in ["HBA1", "HBA2"] {
+                t += &format!(
+                    "hba\t{gene}\t.\t{status}\t{head}; 3.7 kb deletion (-a3.7): HBA2 and HBA1 fused into one gene, one alpha-globin gene lost (hba_3p7delhap1); 4.2 kb duplication (aaa anti-4.2): one extra HBA2 (hba_4p2duphap1); Paraphase reports 4 total alpha-globin copies; assigned copy counts are HBA1 1, HBA2 2, and 3.7 kb HBA1/HBA2 hybrid 1; gene-specific dosage unresolved because of the 3.7 kb hybrid\t4\t90\t31.5\n"
+                );
+            }
+            std::fs::write(d.join("S/paralogs/S_paraphase_copy_number.tsv"), t).unwrap();
+            let input = og_summary::collect::Input {
+                sample: "S".into(),
+                sample_dir: d.join("S").display().to_string(),
+                declared_sex: None,
+                assets: root.join("assets").display().to_string(),
+                group: og_summary::collect::Group::All,
+                tables: root.join("bin").display().to_string(),
+            };
+            let v = og_summary::collect::post::collect(&input).unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+            let summary =
+                Summary::parse(&pycompat::json::dumps(&v, &Default::default()).unwrap()).unwrap();
+            let shown = card("paralogs", &summary).unwrap();
+            let rows: Vec<Vec<String>> = shown
+                .table
+                .as_ref()
+                .map(|t| {
+                    list(val(t, "rows"))
+                        .iter()
+                        .map(|r| list(r).iter().map(text).collect())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for gene in ["HBA1", "HBA2"] {
+                let row = rows
+                    .iter()
+                    .find(|r| r.first().map(String::as_str) == Some(gene))
+                    .unwrap_or_else(|| panic!("{rows:?}"));
+                assert_eq!(row[2], status, "{row:?}");
+                assert!(
+                    row[3].starts_with(head)
+                        && row[3].contains("Paraphase reports 4 total alpha-globin copies"),
+                    "{row:?}"
+                );
+                assert_eq!(row[3].contains("genotype aaa/-a"), phased, "{row:?}");
+            }
+        }
+    }
+
     /// The evidence of a finding as "label: value" lines.
     fn evidence_of(f: &Finding) -> Vec<String> {
         f.evidence
