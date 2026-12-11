@@ -26,18 +26,25 @@ fn systems(v: &Value) -> Result<&[Value], Malformed> {
     }
 }
 
-/// The call's note for a system whose limits or phase affect the prediction.
+/// What step 41 writes in the note of a system with a null allele that
+/// ISBT also lists with weak antigens (KEL c.1664G>T: K0 or Kmod). The
+/// phenotype and confidence of such a row rest on that ambiguity.
+pub const WEAK_NULL_NOTE: &str = "ISBT lists it both as";
+
+/// The call's note for a system whose limits or phase affect the
+/// prediction, or whose null allele may still make weak antigens.
 pub fn system_note(row: &Value) -> Result<Option<(&str, &str)>, Malformed> {
     let Value::Str(system) = need(row, "system", PATH)? else {
         return Ok(None);
     };
-    if !matches!(system.as_str(), "ABO" | "RhD" | "Duffy") {
-        return Ok(None);
-    }
-    Ok(match get(row, "note", PATH)? {
-        Some(Value::Str(note)) if !matches!(note.trim(), "" | ".") => Some((system, note)),
-        _ => None,
-    })
+    let note = match get(row, "note", PATH)? {
+        Some(Value::Str(note)) if !matches!(note.trim(), "" | ".") => note,
+        _ => return Ok(None),
+    };
+    Ok(
+        (matches!(system.as_str(), "ABO" | "RhD" | "Duffy") || note.contains(WEAK_NULL_NOTE))
+            .then_some((system.as_str(), note.as_str())),
+    )
 }
 
 /// The text report's block.

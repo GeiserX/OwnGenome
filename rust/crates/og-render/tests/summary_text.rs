@@ -1686,6 +1686,35 @@ fn blood_group_rows_use_the_same_schema_as_the_reports() {
     });
 }
 
+/// KEL c.1664G>T on both chromosomes: both reports show why the Kell row
+/// reads absent or weak at confidence low (ISBT lists the allele as K0 and
+/// as Kmod). The unambiguous null c.1664G>A keeps the row alone.
+#[test]
+fn both_reports_show_why_a_kell_c1664g_t_call_is_k0_or_kmod() {
+    for (weak, name) in [(true, "report-kell-kmod"), (false, "report-kell-k0")] {
+        let d = Sample::new(name, "S");
+        put_kell_c1664(&d, weak);
+        with_reports(&d, |txt, html| {
+            let blood = card(html, "Blood Groups (predicted)");
+            for report in [txt, blood] {
+                assert_eq!(report.contains("ISBT lists it both as K0 (KEL*02N.47, no Kell antigens) and as Kmod (KEL*02M.18, weak Kell antigens)"), weak, "{name}: {report}");
+                assert!(
+                    !report.contains("no Kell antigen on the red cells (Ku-)"),
+                    "{name}: {report}"
+                );
+            }
+            has(
+                blood,
+                &[if weak {
+                    "null/null (K0 or Kmod)"
+                } else {
+                    "null/null"
+                }],
+            );
+        });
+    }
+}
+
 #[test]
 fn corrupt_vcf_leaves_clinvar_readable_in_both_reports() {
     let d = Sample::new("report-corrupt-vcf", "S");

@@ -852,6 +852,27 @@ fn blood_groups_require_the_phenotype_column_and_follow_step_41() {
     );
 }
 
+/// Step 41's K0-or-Kmod note of KEL c.1664G>T stays on the Kell row of the
+/// summary every report reads; the c.1664G>A control has none.
+#[test]
+fn the_bloodtype_section_keeps_the_kell_k0_or_kmod_note() {
+    for weak in [true, false] {
+        let d = Sample::new("kell-c1664", "S");
+        put_kell_c1664(&d, weak);
+        let summary = d.collect();
+        let kell = row(data(&summary, "bloodtype"), "systems", "system", "Kell");
+        expect(
+            kell,
+            "confidence",
+            if weak { r#""low""# } else { r#""high""# },
+        );
+        let Value::Str(text) = at(kell, "note") else {
+            panic!("no Kell note: {kell:?}")
+        };
+        assert_eq!(text.contains("ISBT lists it both as K0 (KEL*02N.47, no Kell antigens) and as Kmod (KEL*02M.18, weak Kell antigens)"), weak, "{text}");
+    }
+}
+
 #[test]
 fn roh_excludes_sex_chromosomes_and_masked_bands() {
     let d = Sample::new("masked-roh", "S");

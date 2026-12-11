@@ -950,6 +950,23 @@ pub fn put_acmg_secondary_findings(d: &Sample) {
 }
 
 pub const BLOODTYPE: &str = "bloodtype/S_bloodtype.tsv";
+
+/// Step 41's Kell row for KEL c.1664 on both chromosomes, as og-bloodtype's
+/// tests write it: c.1664G>T (`weak`), which ISBT lists both as K0 and as
+/// Kmod, or the unambiguous null c.1664G>A.
+pub fn put_kell_c1664(d: &Sample, weak: bool) {
+    let kell = if weak {
+        "Kell\tK-k-/+w Kp(a-b-/+w) Js(a-b-/+w)\tnull/null (K0 or Kmod)\tlow\ttwo null copies, at least one of them an allele also listed as Kmod: no Kell antigen on the red cells (K0) or weak Kell antigens (Kmod); -/+w marks an antigen that is absent or weak; null allele: KEL c.1664G>T x2; KEL c.1664G>T: ISBT lists it both as K0 (KEL*02N.47, no Kell antigens) and as Kmod (KEL*02M.18, weak Kell antigens), so a copy may still make weak Kell antigens; each null copy is placed with k, Kpb, Jsb first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read); lacks or has weak k, Kpb, Jsb, Ku, carried by most people (high prevalence)"
+    } else {
+        "Kell\tK-k- Kp(a-b-) Js(a-b-)\tnull/null\thigh\ttwo null copies: no Kell antigen on the red cells (Ku-); null allele: KEL c.1664G>A x2; each null copy is placed with k, Kpb, Jsb first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read); lacks k, Kpb, Jsb, Ku, carried by most people (high prevalence)"
+    };
+    d.put(
+        BLOODTYPE,
+        format!(
+            "system\tphenotype\tgenotype\tconfidence\tnote\n{kell}\nABO\tA1\tA1/O.01\thigh\t\nRhD\tD+\tRHD present\thigh\t\n"
+        ),
+    );
+}
 pub fn put_blood_groups(d: &Sample) {
     d.put(
         BLOODTYPE,
