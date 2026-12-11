@@ -1039,6 +1039,26 @@ struct Near {
     locality: String,
 }
 
+/// The AADR's data-type suffixes of a Group ID: shotgun pseudohaploid
+/// (`.SG`) and diploid (`.DG`) data, Agilent capture (`.AG`), and `.TW`
+/// and `.HO` for other assays (Mallick et al. 2024,
+/// doi:10.1038/s41597-024-03031-7). They name the assay, not the people.
+const DATA_TYPE_SUFFIXES: [&str; 5] = [".SG", ".DG", ".AG", ".TW", ".HO"];
+
+/// A Group ID without its trailing data-type suffixes, so the people of one
+/// population assayed in several ways form one group.
+fn population(group: &str) -> &str {
+    let mut g = group;
+    while let Some(rest) = DATA_TYPE_SUFFIXES
+        .iter()
+        .find_map(|s| g.strip_suffix(s))
+        .filter(|rest| !rest.is_empty())
+    {
+        g = rest;
+    }
+    g
+}
+
 /// The ancient groups ranked by the weighted distance from the person to
 /// the group's mean position on the first `n_pcs` PCs; the top [`TOP`] and
 /// the number of groups.
@@ -1061,8 +1081,9 @@ fn nearest_populations(
         if let Some((label, pcs)) = panel.get(gid)
             && label == ANCIENT_LABEL
         {
-            let g = groups.entry(r.group.as_str()).or_insert_with(|| {
-                order.push(r.group.as_str());
+            let name = population(&r.group);
+            let g = groups.entry(name).or_insert_with(|| {
+                order.push(name);
                 Vec::new()
             });
             g.push((pcs, r));
@@ -1720,6 +1741,36 @@ mod tests {
             axis_signs(&panel, "panel.evec", &run, "run.evec", 1).is_err(),
             "overflowing correlation (NaN) must be rejected"
         );
+    }
+
+    #[test]
+    fn one_population_assayed_two_ways_is_one_group() {
+        let panel = evec(
+            &[1.0, 1.0],
+            &[
+                ("a1", ANCIENT_LABEL, &[0.0, 0.0]),
+                ("a2", ANCIENT_LABEL, &[0.2, 0.0]),
+                ("a3", ANCIENT_LABEL, &[0.4, 0.0]),
+                ("b1", ANCIENT_LABEL, &[5.0, 5.0]),
+                ("c1", ANCIENT_LABEL, &[9.0, 9.0]),
+            ],
+        );
+        let ancients = vec![
+            ("a1".to_owned(), ancient("Spain_BA")),
+            ("a2".to_owned(), ancient("Spain_BA")),
+            ("a3".to_owned(), ancient("Spain_BA.SG")),
+            ("b1".to_owned(), ancient("Italy_IA.DG.SG")),
+            ("c1".to_owned(), ancient("Site.SG_Iron")),
+        ];
+        let (near, groups) = nearest_populations(&[0.0, 0.0], &panel, &ancients, 2).unwrap();
+        assert_eq!(groups, 3);
+        let names: Vec<(&str, usize)> = near.iter().map(|r| (r.group.as_str(), r.n)).collect();
+        assert_eq!(
+            names,
+            [("Spain_BA", 3), ("Italy_IA", 1), ("Site.SG_Iron", 1)]
+        );
+        assert_eq!(population(".SG"), ".SG");
+        assert_eq!(population("Germany_LN.AG"), "Germany_LN");
     }
 
     #[test]
