@@ -12,6 +12,17 @@ use og_summary::collect::acmg::{Phenotype, phenotypes};
 /// (`SPAN_PAD_BP` of its `sensitive.rs`).
 pub const SPAN_PAD_BP: u64 = 2_000;
 
+/// The chromosome of the ACMG SF genes that neither the carrier list nor
+/// OwnHealth's sensitive genes place (HGNC, GRCh38). A test checks that
+/// every ACMG SF gene has a chromosome.
+const ACMG_CHROM: [(&str, &str); 5] = [
+    ("ACVRL1", "chr12"),
+    ("CACNA1S", "chr1"),
+    ("ENG", "chr9"),
+    ("HNF1A", "chr12"),
+    ("TTR", "chr18"),
+];
+
 /// A gene's GRCh38 span, 1-based and closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
@@ -70,6 +81,9 @@ pub struct Panels {
     pub lpa: Vec<Site>,
     /// The site of each one-site PGx gene, which a PGx fact cites.
     pub pgx_sites: Vec<(String, Site)>,
+    /// The chromosome of each carrier gene, OwnHealth sensitive gene and
+    /// ACMG SF gene (`assets/acmg_sf.tsv` has no position column).
+    pub gene_chrom: HashMap<String, String>,
 }
 
 /// The PGx genes PharmCAT calls from one site, GRCh38 (PharmCAT's allele
@@ -153,8 +167,12 @@ impl Panels {
                 })
                 .map(|(kind, key)| (key.to_owned(), kind.to_owned()))
                 .collect();
+            let span = span(&r, &f)?;
+            p.gene_chrom
+                .entry(span.gene.clone())
+                .or_insert_with(|| span.chrom.clone());
             p.carrier.push(Carrier {
-                span: span(&r, &f)?,
+                span,
                 inheritance: col(&r, "inheritance", &f)?.to_owned(),
                 condition: col(&r, "condition", &f)?.to_owned(),
                 set_aside,
@@ -164,6 +182,16 @@ impl Panels {
         for r in rows(&f)? {
             p.sensitive
                 .push((span(&r, &f)?, col(&r, "group", &f)?.to_owned()));
+        }
+        for (s, _) in &p.sensitive {
+            p.gene_chrom
+                .entry(s.gene.clone())
+                .or_insert_with(|| s.chrom.clone());
+        }
+        for (gene, chrom) in ACMG_CHROM {
+            p.gene_chrom
+                .entry(gene.to_owned())
+                .or_insert_with(|| chrom.to_owned());
         }
         let f = oh.join("grch38_refget.tsv");
         for r in rows(&f)? {

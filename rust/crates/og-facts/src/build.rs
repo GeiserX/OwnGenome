@@ -2043,6 +2043,15 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
 
+/// A contig name without its `chr` prefix, chrM as MT, so the reference's
+/// names and the panel lists' compare.
+fn contig_key(name: &str) -> String {
+    match name.strip_prefix("chr").unwrap_or(name) {
+        "M" => "MT".to_owned(),
+        n => n.to_owned(),
+    }
+}
+
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
 fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
@@ -2088,6 +2097,18 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         )),
         _ => None,
     };
+    // The contigs the ClinVar screen never looked at, because the sample VCF
+    // has no record there (step 06 names them in the hits header). A summary
+    // from before that header has no key and names none.
+    let unscreened: HashMap<String, String> = section(summary, "clinvar")
+        .map(|c| {
+            list(c, &["unscreened_contigs"])
+                .iter()
+                .filter_map(|e| text(e, &["contig"]))
+                .map(|contig| (contig_key(contig), contig.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let screen = |gene: &str, panel: &str| -> Value {
@@ -2099,6 +2120,23 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 Some("not_run"),
                 None,
                 Some("the ClinVar screen (step 06) did not run".to_owned()),
+            );
+        }
+        if let Some(contig) = ctx
+            .panels
+            .gene_chrom
+            .get(gene)
+            .and_then(|c| unscreened.get(&contig_key(c)))
+        {
+            return cov(
+                gene,
+                panel,
+                "not_assessed",
+                Some("not_run"),
+                None,
+                Some(format!(
+                    "the sample VCF has no calls on {contig}, so the ClinVar screen (step 06) did not look there: no hit there is not a negative result"
+                )),
             );
         }
         match (unread.get(gene), &unproven) {

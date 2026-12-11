@@ -3174,3 +3174,55 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// A gene on a contig the sample VCF has no record on (step 06 names it in
+/// the hits header) was never screened: callable reads and a good depth do
+/// not make it assessed. A summary without the key keeps the old reading.
+#[test]
+fn a_gene_on_a_contig_the_clinvar_screen_skipped_is_not_assessed() {
+    let skipped = full_sections().replacen(
+        r#""call_floor":"#,
+        r#""unscreened_contigs":[{"contig":"chrX","plp_records":26504}],"call_floor":"#,
+        1,
+    );
+    assert_ne!(
+        skipped,
+        full_sections(),
+        "the clinvar section has a call floor"
+    );
+    let (b, _) = run("clinvar-unscreened-chrx", &skipped);
+    for (gene, panel) in [("GLA", "acmg_sf_v3.3"), ("OTC", "acmg_sf_v3.3")] {
+        let row = coverage(&b, gene)[0];
+        assert_eq!(
+            (
+                st(row, &["panel"]),
+                st(row, &["state"]),
+                st(row, &["reason"])
+            ),
+            (panel, "not_assessed", "not_run"),
+            "{row:?}"
+        );
+        assert!(st(row, &["note"]).contains("no calls on chrX"), "{row:?}");
+    }
+    // A CPIC gene that is also a carrier gene (no PharmCAT call here) is not
+    // assessed either.
+    let g6pd = coverage(&b, "G6PD")[0];
+    assert_eq!(st(g6pd, &["state"]), "not_assessed", "{g6pd:?}");
+    // A gene on a screened contig keeps its reading.
+    assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "assessed");
+
+    // Every ACMG SF and carrier gene has a chromosome to check.
+    let p = panels();
+    for gene in p
+        .acmg
+        .iter()
+        .map(|(g, _)| g)
+        .chain(p.carrier.iter().map(|c| &c.span.gene))
+    {
+        assert!(p.gene_chrom.contains_key(gene), "{gene} has no chromosome");
+    }
+
+    // The same summary without the key: chrX reads as before.
+    let (b, _) = run("clinvar-unscreened-none", &full_sections());
+    assert_eq!(st(coverage(&b, "GLA")[0], &["state"]), "assessed");
+}

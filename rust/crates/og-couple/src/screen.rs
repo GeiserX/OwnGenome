@@ -291,6 +291,19 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 ),
                 ..Assessed::default()
             };
+            if let Some(contigs) = &cv.unscreened {
+                let named: Vec<String> = contigs
+                    .split(',')
+                    .map(|c| match c.rsplit_once(':') {
+                        Some((contig, n)) => format!("{contig} ({n} ClinVar P/LP records)"),
+                        None => c.to_owned(),
+                    })
+                    .collect();
+                gaps.push(format!(
+                    "ClinVar hits of {s}: the VCF has no calls on {}, so the screen did not look there and no hit there is not a negative result.",
+                    named.join(", ")
+                ));
+            }
             for note in &cv.aside {
                 gaps.push(format!(
                     "Set aside for {s}, not a carrier finding on its own: {note}."

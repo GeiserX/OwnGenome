@@ -889,3 +889,31 @@ fn a_zero_findings_pair_can_repeat_and_a_colliding_pair_is_preserved() {
     assert_eq!([read(&tsv), read(&md)], prior);
     assert!(log.contains("belongs to another couple"), "{log}");
 }
+
+/// A partner's ClinVar hits file that names contigs the VCF has no record on
+/// (step 06's header line): the couple report says those were not screened,
+/// so no X-linked finding is not read as a negative. `none` and a file
+/// without the line add nothing.
+#[test]
+fn contigs_the_clinvar_screen_skipped_are_a_gap_of_the_couple_report() {
+    for (value, gap) in [
+        (Some("chrM:190,chrX:26504"), true),
+        (Some("none"), false),
+        (None, false),
+    ] {
+        let t = Dir::new("gate-clinvar-unscreened");
+        let header = value.map_or(String::new(), |v| {
+            format!("##PGP_CLINVAR_UNSCREENED_CONTIGS={v}\n")
+        });
+        let a = vcf("A", "").replacen('\n', &format!("\n{header}"), 1);
+        let b = vcf("B", "");
+        let (rc, log) = run(&t, &a, &b, &[]);
+        assert_eq!(rc, 0, "{log}");
+        let report = read(&t.path("out/couple_A_B.md"));
+        let line = "ClinVar hits of A: the VCF has no calls on chrM (190 ClinVar P/LP records), \
+                    chrX (26504 ClinVar P/LP records), so the screen did not look there and no hit \
+                    there is not a negative result.";
+        assert_eq!(report.contains(line), gap, "{value:?}: {report}");
+        assert!(!report.contains("ClinVar hits of B:"), "{report}");
+    }
+}
