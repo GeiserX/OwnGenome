@@ -123,6 +123,13 @@ const FREQUENCY_SOURCES: [&str; 11] = [
     "GNOMAD_G_NFE",
     "GNOMAD_G_SAS",
 ];
+/// The populations of [`FREQUENCY_SOURCES`], in words.
+const FREQUENCY_SEARCHED: &str = "UK10K; gnomAD AFR, AMR, EAS, NFE, SAS";
+/// The populations gnomAD has that [`FREQUENCY_SOURCES`] leaves out, as
+/// Exomiser's exome preset does (small or founder populations).
+const FREQUENCY_NOT_SEARCHED: &str = "gnomAD ASJ, FIN, AMI, MID and remaining not searched";
+/// The `max_frequency` of a variant with no frequency in [`FREQUENCY_SOURCES`].
+const NO_FREQUENCY: &str = "none in the sources searched";
 const PATHOGENICITY_SOURCES: [&str; 4] = ["REVEL", "MVP", "ALPHA_MISSENSE", "SPLICE_AI"];
 const REMOVED_EFFECTS: [&str; 11] = [
     "FIVE_PRIME_UTR_EXON_VARIANT",
@@ -703,7 +710,7 @@ fn top_rows(rows: &[og_tsv::Row], top: i64) -> Result<Vec<TopRow>, Error> {
             )
         };
         let freq = if g("MAX_FREQ").is_empty() {
-            "not seen".to_owned()
+            NO_FREQUENCY.to_owned()
         } else {
             format!("{} {}%", g("MAX_FREQ_SOURCE"), g("MAX_FREQ"))
         };
@@ -791,7 +798,16 @@ fn words(
                         pycompat::text::lower(&v[14].replace('_', " "))
                     ));
                 }
-                p.push_str(&format!(", highest population frequency {}", v[15]));
+                if v[15] == NO_FREQUENCY {
+                    p.push_str(&format!(
+                        ", no frequency in the populations searched ({FREQUENCY_SEARCHED}; {FREQUENCY_NOT_SEARCHED})"
+                    ));
+                } else {
+                    p.push_str(&format!(
+                        ", highest frequency in the populations searched ({FREQUENCY_SEARCHED}) {}",
+                        v[15]
+                    ));
+                }
                 p
             })
             .collect();
@@ -992,8 +1008,43 @@ mod tests {
         let (text, ranks) = words(&rows, &[("HP:0001250".into(), Some("Seizure".into()))], &[]);
         assert_eq!(ranks, 2);
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");
-        assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, ACMG likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest population frequency GNOMAD_E_NFE 0.01%; 1:20"));
+        assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, ACMG likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS) GNOMAD_E_NFE 0.01%; 1:20"));
         assert_eq!(text.len(), 4);
+    }
+
+    /// The frequency is the highest over the sources searched only, so a
+    /// variant with none there is not "not seen" in every population.
+    #[test]
+    fn the_frequency_names_the_populations_searched() {
+        let d = Dir::new("exo-freq");
+        let p = d.put(
+            "v.tsv",
+            &format!(
+                "{VHEAD}{}{}",
+                v(1, "A", "1", 10),
+                v(1, "A", "1", 20).replace("\tGNOMAD_E_NFE\t0.01\t", "\t\t\t")
+            ),
+        );
+        let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
+        assert_eq!(rows[0][15], "GNOMAD_E_NFE 0.01%");
+        assert_eq!(rows[1][15], "none in the sources searched");
+        let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[]);
+        assert!(
+            text[1].contains(", highest frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS) GNOMAD_E_NFE 0.01%;"),
+            "{}",
+            text[1]
+        );
+        assert!(
+            text[1].ends_with(", no frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS; gnomAD ASJ, FIN, AMI, MID and remaining not searched)."),
+            "{}",
+            text[1]
+        );
+        assert!(!text[1].contains("not seen"), "{}", text[1]);
+        assert!(
+            !text[1].contains("highest population frequency"),
+            "{}",
+            text[1]
+        );
     }
 
     #[test]
