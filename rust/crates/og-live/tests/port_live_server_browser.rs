@@ -295,3 +295,81 @@ fn repeat_gauges_flag_review_and_action_rows() {
     let errors = b.page_errors();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// A repeat gauge says what the intervals and sizing make of Stranger's
+/// flag: an HTT 39 whose interval (37-41) spans the bands of reduced and of
+/// full penetrance, and a 42 only a copy sized from flanking reads carries.
+/// A 42 whose own interval (41-44) lies above the range gets no such line.
+#[test]
+fn repeat_gauges_say_what_the_intervals_support() {
+    let Some(chrome) = chrome_or_skip("check repeat gauge interval wording") else {
+        return;
+    };
+    let w = Work::new("repeat-gauge-intervals");
+    let run = make_root(&w).join(RUN);
+    write(
+        &run.join("summary.json"),
+        r#"{"databases":{},"sections":{
+          "expansions":{"state":"ok","step":"09","data":{"records":3,"stranger":true,"intermediate":[],"unsized":["LOCUS5"],"loci":[
+            {"locus":"HTT","sizing":"sized","repeat_count":"20/39","status":"normal,full_mutation",
+             "normal_max":"26","pathologic_min":"36","ci":"20-20/37-41","allele_sizing":"sized/sized",
+             "penetrance_unresolved":"36-39","penetrance_interval":"37-41","penetrance_band":"./unresolved",
+             "penetrance_label":"reduced penetrance","penetrance_citation":"GeneReviews"},
+            {"locus":"LOCUS5","sizing":"flanking_only","repeat_count":"20/42","status":"normal,full_mutation",
+             "normal_max":"26","pathologic_min":"36","ci":"20-20/36-48","allele_sizing":"sized/flanking_only"},
+            {"locus":"LOCUS6","sizing":"sized","repeat_count":"20/42","status":"normal,full_mutation",
+             "normal_max":"26","pathologic_min":"36","ci":"20-20/41-44","allele_sizing":"sized/sized"}
+          ]}}
+        }}"#,
+    );
+    write(
+        &run.join("logs/run_status.tsv"),
+        "meta\tstarted_epoch\t1767347940\nstep\t09\tok\n",
+    );
+    let mut c = config(&w);
+    c.results = Some(og_live::results::FNS);
+    let srv = start(c);
+    let mut b = Browser::launch(&chrome, &w.dir.join("chrome")).unwrap();
+    b.go(&format!("http://127.0.0.1:{}/runs/{RUN}/", srv.port()))
+        .unwrap();
+    let rows = b.wait(
+        r#"(() => {
+          const rows = document.querySelectorAll('#card-expansions [data-widget="str"] .w-row');
+          if (rows.length !== 3) return false;
+          return Array.from(rows, row => [
+            row.querySelector('.w-name').textContent,
+            row.querySelector('.w-legend').textContent
+          ].join('|')).join('\n');
+        })()"#,
+        Duration::from_secs(30),
+    );
+    let rows = text(rows);
+    let row = |locus: &str| {
+        rows.lines()
+            .find(|r| r.starts_with(&format!("{locus}|")))
+            .unwrap_or_else(|| panic!("no {locus} row: {rows}"))
+            .to_owned()
+    };
+    assert!(
+        row("HTT").contains(
+            "39 repeats, but the interval 37-41 reaches outside 36-39, so the band is not resolved"
+        ) && row("HTT").contains(
+            "Whether it is in the range of reduced or of full penetrance is not settled."
+        ),
+        "{rows}"
+    );
+    assert!(
+        row("LOCUS5").contains(
+            "Only a copy that was not sized (flanking reads only, or no call) reaches the disease \
+             range, so it shows no size either way."
+        ),
+        "{rows}"
+    );
+    let control = row("LOCUS6");
+    assert!(
+        !control.contains("not resolved") && !control.contains("not sized"),
+        "{rows}"
+    );
+    let errors = b.page_errors();
+    assert!(errors.is_empty(), "{errors:?}");
+}

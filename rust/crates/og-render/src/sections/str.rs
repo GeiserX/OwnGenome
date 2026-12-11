@@ -539,6 +539,31 @@ pub fn unsized_copy(l: &Value) -> Result<bool, Malformed> {
         .any(|s| UNSIZED.contains(&s.as_str())))
 }
 
+/// Whether every copy at or above the locus's upper cutoff
+/// (`pathologic_min`) has no size (flanking reads only, or no call), and one
+/// does: Stranger grades a locus by its largest estimate, sized or not, so
+/// its flag then rests on a copy that shows no size either way.
+pub fn flag_only_on_unsized_copy(l: &Value) -> Result<bool, Malformed> {
+    let Ok(min) = text_or_empty(l, "pathologic_min")?.trim().parse::<i64>() else {
+        return Ok(false);
+    };
+    let sizing = per_allele(l, "allele_sizing")?;
+    let (mut no_size, mut sized) = (false, false);
+    for (i, c) in per_allele(l, "repeat_count")?.iter().enumerate() {
+        match c.trim().parse::<i64>() {
+            Ok(n) if n >= min => {
+                if sizing.get(i).is_some_and(|s| UNSIZED.contains(&s.as_str())) {
+                    no_size = true;
+                } else {
+                    sized = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(no_size && !sized)
+}
+
 /// The sentence on an unresolved band (`penetrance_unresolved`): it names
 /// only the bands the unresolved alleles' intervals reach, under the range
 /// of reduced penetrance, in it, or above it (full penetrance). An

@@ -204,6 +204,9 @@
       var thresholds = nmax !== null || pmin !== null;
       var legend = [nmax !== null ? 'catalog "normal" up to ' + nmax : '', pmin !== null ? 'catalog upper cutoff ' + pmin : '',
         l.penetrance ? 'reduced penetrance ' + l.penetrance : '',
+        // What the intervals and sizing say of Stranger's flag (an estimate that may be under the
+        // range, a band not resolved, a flag only an unsized copy carries): the status is raw.
+        l.note || '',
         component ? 'Component lengths. SCA8 ranges use combined CTA + CTG lengths.' :
         thresholds ? 'scale 0 to ' + max : 'No Stranger thresholds for this locus. Scale 0 to ' + max + '.']
         .filter(Boolean).join(' · ');

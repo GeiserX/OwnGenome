@@ -65,6 +65,50 @@ fn benign_rfc1(locus: &Value) -> bool {
         && string(val(locus, "rfc1_motif"), "verdict") == "benign_motif"
 }
 
+/// Why a repeat estimate's size is not confirmed: its interval reaches
+/// below the disease range, or it has no usable interval.
+const BELOW_VERIFIED: &str = "The interval of the estimate reaches below the disease range, so the true size may be under it.";
+const BELOW_UNBOUNDED: &str = "The estimate has no usable interval, so its size is not confirmed and may be under the disease range.";
+/// Why a flag that rests only on a copy with no size is not confirmed.
+const UNSIZED_FLAG: &str = "Only a copy that was not sized (flanking reads only, or no call) reaches \
+                            the disease range, so it shows no size either way.";
+
+/// Whether a locus's raw Stranger flag is the reading to report: no
+/// clinical grading or note replaces it, and not every copy that reaches the
+/// disease range went unsized.
+fn unsized_flag_only(l: &Value) -> Read<bool> {
+    Ok(repeats::clinical_status(l)?.is_empty()
+        && repeats::clinical_text(l)?.is_none()
+        && repeats::flag_only_on_unsized_copy(l)?)
+}
+
+/// What a locus's intervals and sizing say of Stranger's flag, for its
+/// gauge: the estimate may be under the disease range, its penetrance band
+/// is not resolved, or only an unsized copy reaches the range. `None` when
+/// the sizes support the flag, or a clinical note grades the locus.
+fn interval_reading(l: &Value) -> Read<Option<String>> {
+    if repeats::clinical_text(l)?.is_some() {
+        return Ok(None);
+    }
+    if let Some(verified) = repeats::below_range(l)? {
+        return Ok(Some(
+            if verified {
+                BELOW_VERIFIED
+            } else {
+                BELOW_UNBOUNDED
+            }
+            .to_owned(),
+        ));
+    }
+    if repeats::penetrance_unresolved(l)?
+        && !repeats::supported_above_range(l)?
+        && let Some(p) = repeats::penetrance_text(l)?
+    {
+        return Ok(Some(format!("{p}. {}", repeats::band_not_settled(l)?)));
+    }
+    Ok(unsized_flag_only(l)?.then(|| UNSIZED_FLAG.to_owned()))
+}
+
 /// Count independently supported expansion-sized alleles. An estimated lower
 /// bound can support an expansion without determining its exact size.
 fn supported_expansions(locus: &Value) -> usize {
@@ -232,6 +276,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut rows = Vec::new();
             let mut gauge = Vec::new();
             let mut penetrance = Vec::new();
+            let mut notes = Vec::new();
             for l in array(d, "loci")? {
                 object_row(l)?;
                 let taf1 = repeats::taf1_reference_repeat(l)?;
@@ -293,6 +338,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     // Only a range an interval places an allele in (a
                     // summary written before the bands may claim one anyway).
                     penetrance.push(repeats::resolved_range(l)?.map_or(Value::Null, |r| s(&r)));
+                    notes.push(if withheld || no_call {
+                        Value::Null
+                    } else {
+                        interval_reading(l)?.map_or(Value::Null, |n| s(&n))
+                    });
                 }
             }
             out.fact("Loci tested", cell(val(d, "records")));
@@ -330,15 +380,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             let mut widget = widgets::str_gauge(gauge);
             // person.js names a locus's range of reduced penetrance under its
-            // gauge; a locus without one carries no key.
+            // gauge, and what its intervals say of Stranger's flag; a locus
+            // without one carries no key.
             if let Value::Object(w) = &mut widget
                 && let Some(Value::Array(loci)) = w.get_mut("loci")
             {
-                for (g, p) in loci.iter_mut().zip(penetrance) {
-                    if let Value::Object(g) = g
-                        && truthy(&p)
-                    {
-                        g.insert("penetrance".into(), p);
+                for ((g, p), n) in loci.iter_mut().zip(penetrance).zip(notes) {
+                    if let Value::Object(g) = g {
+                        if truthy(&p) {
+                            g.insert("penetrance".into(), p);
+                        }
+                        if truthy(&n) {
+                            g.insert("note".into(), n);
+                        }
                     }
                 }
             }
@@ -634,10 +688,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 None
             };
             let below = below_verified.is_some();
+            // Stranger grades the largest estimate, sized or not: a flag only
+            // an unsized copy carries needs its size confirmed first.
+            let unsized_only = !below && unsized_flag_only(l)?;
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
                 && !needs_second
-                && !below;
+                && !below
+                && !unsized_only;
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -662,9 +720,9 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 (format!("{name} repeat result"), said)
             } else if below {
                 let mut why = if below_verified == Some(true) {
-                    "The interval of the estimate reaches below the disease range, so the true size may be under it."
+                    BELOW_VERIFIED
                 } else {
-                    "The estimate has no usable interval, so its size is not confirmed and may be under the disease range."
+                    BELOW_UNBOUNDED
                 }
                 .to_owned();
                 if repeats::unsized_copy(l)? {
@@ -676,6 +734,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     format!("{name} repeat estimate to confirm"),
                     format!(
                         "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". {why} Confirm the size with a clinical repeat test before acting on it."
+                    ),
+                )
+            } else if unsized_only && !needs_second {
+                (
+                    format!("{name} repeat estimate to confirm"),
+                    format!(
+                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". {UNSIZED_FLAG} Confirm the size with a clinical repeat test before acting on it."
                     ),
                 )
             } else if needs_second {
