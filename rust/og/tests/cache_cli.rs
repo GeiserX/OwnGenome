@@ -621,3 +621,41 @@ fn a_second_continues_is_refused() {
     assert!(err.contains("--continues is given twice"), "{err}");
     assert!(!g.join("S1/out.txt.ogkey").exists());
 }
+
+/// `token` prints the token hit prints, alone, whether or not the step
+/// must run, and with no image or setting declared yet: a step takes it at
+/// cache_step, before it reads anything. It takes no seal option.
+#[test]
+fn token_prints_the_token_hit_prints_before_any_image_or_setting() {
+    let d = scratch("token-verb");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    let reads = format!("reads={}", g.join("S1/reads.txt").display());
+    let panel = format!("panel={}", g.join("panel.txt").display());
+    let out = format!("result={}", g.join("S1/out.txt").display());
+    let bare = [
+        "token",
+        "--step",
+        "99",
+        "--recipe",
+        "1",
+        "--in",
+        &reads,
+        "--res-opt",
+        &panel,
+        "--out",
+        &out,
+    ];
+    let (rc, token, err) = og_raw(&g, Some(&cache), &bare);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(token.lines().count(), 1, "{token}");
+    let a = step(&g, "hit", "a", "1");
+    let mut a: Vec<&str> = a.iter().map(String::as_str).collect();
+    a.extend(["--image", "example/tool:1@sha256:00"]);
+    let (rc, hit, _) = og_raw(&g, Some(&cache), &a);
+    assert_eq!(rc, 1);
+    assert_eq!(hit.lines().next(), token.lines().next());
+    let mut t = bare.to_vec();
+    t.extend(["--token", "x"]);
+    assert_eq!(og_raw(&g, Some(&cache), &t).0, 2);
+}
