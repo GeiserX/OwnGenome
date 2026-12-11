@@ -21,9 +21,10 @@ hit: exit 0 when every output is the one these inputs make, 1 when the step must
 token: print hit's token alone, exit 0; a step takes it before it reads anything.
 seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
      input's bytes or receipt changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
-     --continues: the run resumed the workspace PATH, sealed with the same key; the outputs are legacy
-     when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace: a
-     second --continues is an error.
+     --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
+     it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
+     legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
+     a second --continues is an error.
 recipe: print the recipe hash of a step, for a reader's --producer.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
@@ -79,7 +80,6 @@ struct Built {
     act: Action,
     adopted: bool,
     token: Option<String>,
-    continues: bool,
 }
 
 fn build(args: &[String]) -> Result<Built, String> {
@@ -199,7 +199,6 @@ fn build(args: &[String]) -> Result<Built, String> {
         act,
         adopted,
         token,
-        continues: continues.is_some(),
     })
 }
 
@@ -270,13 +269,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 act,
                 adopted,
                 token,
-                continues,
             } = match build(rest) {
                 Ok(x) => x,
                 Err(e) => return usage_error(err, &e),
             };
-            if verb != Some("seal") && (adopted || token.is_some() || continues) {
-                return usage_error(err, "--adopted, --token and --continues are for seal");
+            if verb != Some("seal") && (adopted || token.is_some()) {
+                return usage_error(err, "--adopted and --token are for seal");
             }
             if verb == Some("token") {
                 return match act.token() {
