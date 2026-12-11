@@ -17,3 +17,4 @@ no_call: no gVCF record	5779
 no_call: no-call in the gVCF	2824
 no_call: reference base differs from the site table	29
 no_call: two alleles on a haploid site (chrM heteroplasmy, or male chrX/chrY)	211
+male_chrx_het_dropped	211

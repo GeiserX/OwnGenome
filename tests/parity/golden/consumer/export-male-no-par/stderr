@@ -1,0 +1,1 @@
+WARNING: 2 heterozygous non-PAR X calls dropped for --sex male; for a known sex-chromosome aneuploidy (for example 47,XXY) rerun without a sex (step 40 without its sex argument, an empty sex column in the Nextflow samplesheet, or og consumer export --sex '') to keep the gVCF ploidy

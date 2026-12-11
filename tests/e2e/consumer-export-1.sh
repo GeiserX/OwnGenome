@@ -15,6 +15,11 @@
 #  3b. a planted weak block (GQ 3 on the reference block over one called
 #      site) makes that site '--', and the summary counts as weak exactly the
 #      sites the floor takes, so the floor checks hold on any fixture;
+#  3c. --sex male counts the heterozygous chrX calls outside the PAR it makes
+#      '--' (male_chrx_het_dropped) and the step log warns with the same
+#      count, or has no warning when there is none; a planted heterozygous
+#      call on a chrX site outside the PAR adds one to the count and the
+#      warning, through the step 40 wrapper;
 #   4. round trip: scripts/chip-to-vcf.sh reads the exported 23andMe file and
 #      the AncestryDNA file back (bcftools tsv2vcf on GRCh37, UCSC's
 #      hg19ToHg38 chain, Picard LiftoverVcf): each lifted record lands on the
@@ -112,6 +117,15 @@ check "sites with no gVCF record (${NOREC:-0}) are under 1% of ${N_SITES}" test 
 check_ge "sites homozygous reference from the gVCF's reference blocks" "$(val from_reference_blocks "$SUM")" 1000
 check_eq "reference bases that differ from the table" "$(val reference_mismatch "$SUM")" 0
 check_ge "reference bases checked against the table" "$(val reference_checked "$SUM")" 100
+# The --sex male warning (3c): the summary's count and the log agree.
+XHET=$(val male_chrx_het_dropped "$SUM")
+if [ -n "$XHET" ]; then
+  check "the log warns about the ${XHET} heterozygous non-PAR X calls the summary counts" \
+    has "^WARNING: ${XHET} heterozygous non-PAR X calls dropped for --sex male; " "$(cat "$STEP_LOG")"
+else
+  check "no heterozygous non-PAR X call dropped, and no such warning in the log" \
+    lacks 'heterozygous non-PAR X calls dropped' "$(cat "$STEP_LOG")"
+fi
 
 # --- 3. a planted hole -----------------------------------------------------------
 H=HG002CXH
@@ -206,6 +220,36 @@ WWEAK=$(val 'no_call: weak reference call (GQ below 20, or filtered)' "${G}/${K}
 check_ge "planted weak block: sites the floor makes --" "$WFLOORED" 1
 check_eq "planted weak block: the summary's weak reference calls against the sites the floor makes --" "${WWEAK:-0}" "$WFLOORED"
 rm -rf "${G:?}/${K}"
+
+# --- 3c. a planted heterozygous chrX call outside the PAR --------------------------
+# A 0/1 record, the table's GRCh38 base and another one, at the first chrX
+# site of the table outside the PAR (chrX:2781480-155701382). --sex male
+# makes it -- and counts it with any heterozygous chrX call HG002 has there.
+X=HG002CXX
+rm -rf "${G:?}/${X}"
+mkdir -p "${G}/${X}/vcf"
+XSITE=$(gzip -dc "$SITES" | awk -F'\t' '!/^#/ && $2 == "X" && $5 >= 2781480 && $5 <= 155701382 {print $1 "\t" $5 "\t" $6}' \
+  | sort -n -k2,2 | head -n 1)
+read -r XID XPOS XREF <<< "$XSITE"
+check "planted chrX het: the table has a chrX site outside the PAR" test -n "${XID:-}"
+XALT=$(tr ACGT CATG <<< "${XREF:-A}")
+XREC=$(printf 'chrX\t%s\t.\t%s\t%s\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30' "${XPOS:-0}" "${XREF:-A}" "$XALT")
+gzip -dc "$GVCF" | awk -F'\t' -v OFS='\t' -v p="${XPOS:-0}" -v rec="$XREC" '
+  !/^#/ && !done && (($1 == "chrX" && $2 + 0 >= p + 0) || (seen && $1 != "chrX")) { print rec; done = 1 }
+  !/^#/ && $1 == "chrX" { seen = 1; if ($2 + 0 == p + 0) next }
+  { print }
+  END { if (seen && !done) print rec }' | bcf view -Oz -o "${X}/vcf/${X}.g.vcf.gz" --write-index=tbi -
+check "planted chrX het has a validated companion pair" \
+  fixture_variant_mate "$X" "Variant calls extracted from the fixture after planting a heterozygous chrX call"
+run_step 40-export-consumer.sh "$X" male
+check_step_exit "40-export-consumer.sh (planted chrX het)"
+unz "${G}/${X}/consumer_export/${X}_23andme_v5.zip" "${CASE_TMP}/xhet.txt"
+check_eq "planted chrX het: the site ${XID:-none} is --" "$(awk -F'\t' -v r="${XID:-none}" '$1 == r {print $4}' "${CASE_TMP}/xhet.txt")" "--"
+XHET_P=$(val male_chrx_het_dropped "${G}/${X}/consumer_export/${X}_consumer_export.tsv")
+check_eq "planted chrX het: the summary counts one more dropped heterozygous non-PAR X call" "${XHET_P:-0}" "$(( ${XHET:-0} + 1 ))"
+check "planted chrX het: the step log warns with that count and says how to keep the gVCF ploidy" \
+  has "^WARNING: ${XHET_P:-?} heterozygous non-PAR X calls dropped for --sex male; .*rerun without a sex" "$(cat "$STEP_LOG")"
+rm -rf "${G:?}/${X}"
 
 # --- 4. round trip through chip-to-vcf.sh ------------------------------------------
 # chip-to-vcf.sh reads GRCh37: a FASTA with the table's GRCh37 base at each

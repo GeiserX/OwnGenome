@@ -1105,6 +1105,14 @@ fn complement(b: u8) -> Option<u8> {
     }
 }
 
+/// The `--sex male` warning after the count of heterozygous non-PAR chrX
+/// calls made `--`. The CLI refuses a literal `empty`, so it names the ways
+/// to run without a sex.
+const X_HET_WARNING: &str = "heterozygous non-PAR X calls dropped for --sex male; \
+     for a known sex-chromosome aneuploidy (for example 47,XXY) rerun without a sex \
+     (step 40 without its sex argument, an empty sex column in the Nextflow samplesheet, \
+     or og consumer export --sex '') to keep the gVCF ploidy";
+
 /// `finalise`: the ploidy rules of the chip files and the GRCh37 strand;
 /// each call becomes the letters written, sorted. Returns how many
 /// heterozygous chrX calls outside the PAR the `male` rule made `--`: two
@@ -1448,11 +1456,7 @@ pub fn export(a: &ExportArgs, workers: NonZero<usize>) -> Result<String, Fail> {
         .and_then(|()| f.commit())
         .map_err(|e| Fail::io(&summary, &e))?;
     if x_het_dropped > 0 {
-        eprintln!(
-            "WARNING: {x_het_dropped} heterozygous non-PAR X calls dropped for --sex male; \
-             for a known sex-chromosome aneuploidy (for example 47,XXY) rerun with --sex \
-             empty to keep the gVCF ploidy"
-        );
+        eprintln!("WARNING: {x_het_dropped} {X_HET_WARNING}");
     }
 
     let pct = 100.0 * called as f64 / n as f64;
@@ -2022,5 +2026,25 @@ mod tests {
             date_of(None, None, 1_762_819_199).unwrap().to_string(),
             "2025-11-10"
         );
+    }
+
+    /// The --sex male warning names ways to run without a sex that the CLI
+    /// takes: `--sex empty` is refused as an invalid choice, `--sex ''` is
+    /// no sex.
+    #[test]
+    fn the_male_chrx_warning_names_a_sex_option_the_cli_takes() {
+        let refused = match cli(&["--sex".to_owned(), "empty".to_owned()]) {
+            Err(Usage(m)) => m,
+            Ok(rc) => format!("exit {rc}"),
+        };
+        assert!(refused.contains("invalid choice"), "{refused}");
+        assert!(
+            X_HET_WARNING.contains("--sex ''")
+                && X_HET_WARNING.contains("without its sex argument")
+                && !X_HET_WARNING.contains("--sex empty"),
+            "{X_HET_WARNING}"
+        );
+        let p = Args::parse(&["--sex".to_owned(), String::new()], &["sex"]).unwrap();
+        assert_eq!(p.get("sex"), Some(""));
     }
 }
