@@ -19,6 +19,10 @@ pattern_after() {
 keep=$(pattern_after "| grep -E '")
 preview=$(pattern_after "grep -vE '")
 [ -n "$keep" ] || { echo "FAIL: no step 4 keep pattern in $PAGE"; exit 1; }
+# Step 4's awk program, which turns the older chip converter's command line
+# into the array tag before the keep list drops command lines.
+mark=$(grep -m1 -- "| awk '" "$PAGE" | sed -E "s/.*awk '([^']*)'.*/\1/")
+[ -n "$mark" ] || { echo "FAIL: no step 4 awk line in $PAGE"; exit 1; }
 
 header=$(cat <<'EOF'
 ##fileformat=VCFv4.2
@@ -70,6 +74,42 @@ if [ "$dropped" = "$shown" ]; then
   pass "step 1 lists exactly the lines step 4 drops"
 else
   fail "step 1 lists other lines than step 4 drops: $(diff <(echo "$dropped") <(echo "$shown") | tr '\n' ' ')"
+fi
+
+# A file of the older chip converter, otherwise untagged: its only array mark
+# is the converter's command line, which holds the path and the sample id.
+legacy=$(cat <<'EOF'
+##fileformat=VCFv4.2
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##contig=<ID=chr1,length=248956422>
+##bcftools_convertCommand=convert --tsv2vcf /home/jexample/raw/jexample_tsv2vcf.tsv -f ref.fa -s jexample; Date=Mon Jan  1 00:00:00 2024
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	jexample
+EOF
+)
+out=$(awk "$mark" <<<"$legacy" | grep -E "$keep" || true)
+if [ "$(grep -cxF '##PGP_SOURCE=genotyping_array' <<<"$out")" = 1 ]; then
+  pass "step 4 turns the older converter's command line into the array tag"
+else
+  fail "step 4 loses the array mark of an older converter file: ${out}"
+fi
+if grep -v '^#CHROM' <<<"$out" | grep -qE 'jexample|/raw/|convertCommand'; then
+  fail "step 4 keeps the older converter's path or sample id: $(grep -v '^#CHROM' <<<"$out")"
+else
+  pass "step 4 drops the older converter's path and sample id"
+fi
+# A file that also has the tag keeps one copy of it; a command line without
+# the converter's marks is not an array tag.
+out=$(printf '%s\n' '##PGP_SOURCE=genotyping_array' "$legacy" | awk "$mark" | grep -E "$keep" || true)
+if [ "$(grep -cxF '##PGP_SOURCE=genotyping_array' <<<"$out")" = 1 ]; then
+  pass "step 4 keeps one array tag"
+else
+  fail "step 4 repeats the array tag: ${out}"
+fi
+out=$(awk "$mark" <<<"${legacy//\/raw\//\/vcf\/}" | grep -E "$keep" || true)
+if grep -q '^##PGP_SOURCE' <<<"$out"; then
+  fail "step 4 tags a file that is not the converter's"
+else
+  pass "step 4 tags only the converter's command line"
 fi
 
 if [ "$FAILS" -gt 0 ]; then
