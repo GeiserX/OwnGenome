@@ -33,7 +33,7 @@ use crate::evidence::{self, Form};
 use crate::genotype::{self, Kind, Method, Pairing};
 use crate::pair::{self, Outcome, PairStatus, pair_status};
 use crate::record::{self, Binding};
-use crate::{At, IdentityError, Other};
+use crate::{At, IdentityError, Other, Refusal};
 
 /// Two rows of the run: a label they share, or anchors `relate` can compare.
 #[derive(Debug, Clone, PartialEq)]
@@ -251,18 +251,18 @@ fn table<'a>(
         return Ok(None);
     }
     let Some(t) = tables.get(&p.key()) else {
-        return Err(IdentityError::Io(format!(
-            "{}: no somalier comparison of their inputs was given (og identity cohort decide needs --pairs A:B=PAIRS.tsv for each pair cohort plan prints, or --no-sites when the run has no sites file)",
-            p.rows()
-        )));
+        return Err(IdentityError::Failed(
+            Refusal::new("no somalier comparison of their inputs was given (og identity cohort decide needs --pairs A:B=PAIRS.tsv for each pair cohort plan prints, or --no-sites when the run has no sites file)")
+                .rows(&[p.rows.0, p.rows.1]),
+        ));
     };
     let sketch = |s: &Option<PathBuf>| record::sketch_id(s.as_deref().expect("sketched"));
     let (id_a, id_b) = (sketch(&p.sketch_a)?, sketch(&p.sketch_b)?);
     if !genotype::names_pair(t, &id_a, &id_b)? {
-        return Err(IdentityError::Io(format!(
-            "{}: a somalier pairs table given for them names other sketches (another run or another pair); nothing was settled. Run again.",
-            p.rows()
-        )));
+        return Err(IdentityError::Failed(
+            Refusal::new("a somalier pairs table given for them names other sketches (another run or another pair); nothing was settled. Run again.")
+                .rows(&[p.rows.0, p.rows.1]),
+        ));
     }
     Ok(Some(t))
 }
@@ -417,15 +417,15 @@ pub fn mark(path: &Path, caveat: Mark) -> Result<Status, IdentityError> {
     let caveat = caveat.status;
     // A status file is named after its sample: no message names its path.
     let text = std::fs::read_to_string(path)
-        .map_err(|e| IdentityError::Io(format!("cannot read a status file: {e}")))?;
+        .map_err(|e| IdentityError::Failed(Refusal::new("cannot read a status file").cause(&e)))?;
     let current = text
         .lines()
         .find_map(|l| l.strip_prefix("identity\t"))
-        .ok_or_else(|| IdentityError::Io("a status file has no identity row to mark".into()))?;
+        .ok_or_else(|| {
+            IdentityError::Failed(Refusal::new("a status file has no identity row to mark"))
+        })?;
     let current = Status::parse(current).ok_or_else(|| {
-        IdentityError::Io(format!(
-            "a status file shows an unknown identity status '{current}'"
-        ))
+        IdentityError::Failed(Refusal::new("a status file shows an unknown identity status"))
     })?;
     let cohort = text
         .lines()
@@ -469,7 +469,7 @@ pub fn mark(path: &Path, caveat: Mark) -> Result<Status, IdentityError> {
         out.push_str(&format!("cohort\t{}\n", cohort.as_str()));
     }
     og_io::write_atomic(path, out.as_bytes())
-        .map_err(|e| IdentityError::Io(format!("cannot write a status file: {e}")))?;
+        .map_err(|e| IdentityError::Failed(Refusal::new("cannot write a status file").cause(&e)))?;
     Ok(shown)
 }
 

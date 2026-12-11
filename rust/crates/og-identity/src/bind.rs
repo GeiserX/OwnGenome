@@ -78,7 +78,7 @@ pub struct Policy {
     /// The operator accepts a pairing the genotypes cannot settle.
     pub allow_unverified: bool,
 }
-use crate::{At, IdentityError, Other};
+use crate::{At, IdentityError, Other, Refusal};
 
 /// The header line chip-to-vcf writes (`scripts/chip-to-vcf.sh`).
 pub const CHIP_SOURCE: &str = "##source=OwnGenome-chip-to-vcf";
@@ -116,7 +116,7 @@ pub struct Request<'a> {
     pub roster: Option<&'a str>,
     /// The samplesheet column the input came from, for the messages; `None`:
     /// the column named after its role.
-    pub column: Option<&'a str>,
+    pub column: Option<Role>,
     /// The run that binds it, kept in the record.
     pub run: &'a str,
     /// The reference FASTA `somalier extract` reads, if any: part of the
@@ -139,7 +139,7 @@ impl Request<'_> {
         At::new(
             self.roster,
             self.sample,
-            Some(self.column.unwrap_or(self.role.as_str())),
+            Some(self.column.unwrap_or(self.role)),
         )
     }
 
@@ -222,7 +222,14 @@ impl Plan {
     /// `og-<first 32 hex of the token>-`, for `somalier extract
     /// --sample-prefix`.
     pub fn sketch_prefix(&self) -> String {
-        format!("og-{}-", &self.token[..32])
+        format!("{}{}-", exact::RAW, &self.token[..32])
+    }
+
+    /// What the name starts with once `og identity exact-sketch` has kept
+    /// a variants-only VCF's sketch to its exact calls:
+    /// `og.exact-<first 32 hex of the token>-` ([`exact::MARKED`]).
+    pub fn exact_prefix(&self) -> String {
+        format!("{}{}-", exact::MARKED, &self.token[..32])
     }
 }
 
@@ -496,6 +503,15 @@ pub fn plan(req: &Request) -> Result<Plan, IdentityError> {
 /// before by a decision that no longer stands is dropped from it.
 fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     let at = req.at();
+    // A record folder whose name starts with '.' is hidden: the scans that
+    // find a sample's earlier record, other holders and outputs skip it, so
+    // a retry would lose the row's anchor. Refused before anything is read.
+    if req.sample.starts_with('.') {
+        return Err(IdentityError::Failed(
+            Refusal::new("the sample name starts with '.', which would hide the sample's identity record from the next run; start it with a letter or digit")
+                .at(&at.row_only()),
+        ));
+    }
     // Every fact comes from the bytes: the format (the role is a claim
     // checked against it) and the header, a CRAM's included: og reads the
     // CRAM's own header, and a `--header` sidecar is only checked against
@@ -516,9 +532,9 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     if let (Some(panel), Some(sites)) = (&req.policy.panel, req.sites)
         && record::panel_digest(sites)? != *panel
     {
-        return Err(IdentityError::Io(format!(
-            "{at}: the somalier sites file read for the file is not the run's sites file; nothing was bound. Run again."
-        )));
+        return Err(IdentityError::Failed(
+            Refusal::new("the somalier sites file read for the file is not the run's sites file; nothing was bound. Run again.").at(&at),
+        ));
     }
     // What extraction queries: the sites file's contig names exactly as
     // written, so a copy that drops `chr` reads other records under the
@@ -527,9 +543,9 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     let query = match (&req.policy.panel, req.sites) {
         (Some(_), Some(sites)) => Some(record::query_digest(sites)?),
         (Some(_), None) => {
-            return Err(IdentityError::Io(format!(
-                "{at}: the run has a somalier sites panel, but no sites file was given for the file; og reads the panel and the query from that file's bytes. Nothing was bound."
-            )));
+            return Err(IdentityError::Failed(
+                Refusal::new("the run has a somalier sites panel, but no sites file was given for the file; og reads the panel and the query from that file's bytes. Nothing was bound.").at(&at),
+            ));
         }
         (None, _) => None,
     };
@@ -674,24 +690,29 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
 /// input's sketch and the planned anchor's. Only a comparison
 /// that runs reads a table. A VCF without reference blocks is compared at
 /// its exact panel calls only: its sketch must come from `og identity
-/// exact-sketch` ([`crate::exact`]), so the name it stores carries
-/// [`exact::MARK`], and so must the input's name in every table, whether
-/// or not the sketch itself was given.
+/// exact-sketch` ([`crate::exact`]), so the name it stores starts with
+/// [`Plan::exact_prefix`], and so must the input's name in every table,
+/// whether or not the sketch itself was given.
 fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), IdentityError> {
-    let prefix = p.sketch_prefix();
+    let raw = p.sketch_prefix();
+    let exact = p.exact_prefix();
+    // The two forms differ in their fixed head (`og-` and `og.exact-`), so
+    // no name somalier gives a raw sketch starts with the exact prefix,
+    // whatever label the VCF carries.
+    let ours = |id: &str| id.starts_with(&raw) || id.starts_with(&exact);
     let stale = |with: Option<Other>| IdentityError::Stale { at: req.at(), with };
     let exact_only = matches!(p.kind, Kind::Vcf | Kind::Chip);
-    let marked = |id: &str| id[prefix.len()..].starts_with(exact::MARK);
+    let marked = |id: &str| id.starts_with(&exact);
     let not_exact = || {
-        IdentityError::Io(format!(
-            "{}: the sketch of the VCF was not made exact (og identity exact-sketch after somalier extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.",
-            req.at()
-        ))
+        IdentityError::Failed(
+            Refusal::new("the sketch of the VCF was not made exact (og identity exact-sketch after somalier extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.")
+                .at(&req.at()),
+        )
     };
     let input_id = match &ev.sketch {
         Some(s) => {
             let id = record::sketch_id(s)?;
-            if !id.starts_with(&prefix) {
+            if !ours(&id) {
                 return Err(stale(None));
             }
             if exact_only && !marked(&id) {
@@ -703,7 +724,7 @@ fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), Identity
     };
     let is_input = |n: &str| match &input_id {
         Some(id) => n == id,
-        None => n.starts_with(&prefix),
+        None => ours(n),
     };
     for c in p.compare.iter().filter(|c| c.runs()) {
         let Some(anchor_sketch) = &c.sketch else {
@@ -781,12 +802,16 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         // ([`genotype::pairing`]); the pair's status comes from
         // [`pair_status`] alone.
         let table = match c.pairing {
-            Pairing::Relate => Some(ev.pairs.get(&c.with).ok_or_else(|| {
-                IdentityError::Io(format!(
-                    "{at}: no somalier comparison of the file with {} was given (og identity bind needs --pairs SAMPLE=PAIRS.tsv for each sample plan names, or --no-sites when the run has no sites file)",
-                    whom
-                ))
-            })?),
+            Pairing::Relate => {
+                Some(
+                    ev.pairs
+                        .get(&c.with)
+                        .ok_or_else(|| IdentityError::NoPairs {
+                            at: at.clone(),
+                            with: other.unwrap_or(Other::Own),
+                        })?,
+                )
+            }
             _ => None,
         };
         let status = pair_status(pair::Evidence {
@@ -861,8 +886,9 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         let name = sketch_name(req.role, &p.stamp);
         binding.save(req.genome_dir)?;
         let dest = record::dir(req.genome_dir, req.sample).join(&name);
-        fs::copy(src, &dest)
-            .map_err(|e| IdentityError::Io(format!("cannot keep the sample's sketch: {e}")))?;
+        fs::copy(src, &dest).map_err(|e| {
+            IdentityError::Failed(Refusal::new("cannot keep the sample's sketch").cause(&e))
+        })?;
         sketch = Some(name);
     }
     // The word comes from the comparisons that ran: a pairing left

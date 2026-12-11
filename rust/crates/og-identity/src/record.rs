@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::IdentityError;
 use crate::evidence::{self, Labels};
 use crate::label::Others;
+use crate::{IdentityError, Refusal};
 
 /// The private folder under a genome folder.
 pub const PRIVATE_DIR: &str = ".owngenome-identity";
@@ -112,7 +112,9 @@ pub struct Stamp {
 
 impl Stamp {
     pub fn of(path: &Path, header: &[u8]) -> Result<Stamp, IdentityError> {
-        let fail = |e: std::io::Error| IdentityError::Io(format!("cannot read the file: {e}"));
+        let fail = |e: std::io::Error| {
+            IdentityError::Failed(Refusal::new("cannot read the file").cause(&e))
+        };
         let mut f = fs::File::open(path).map_err(fail)?;
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 1 << 20];
@@ -144,7 +146,7 @@ pub fn file_sha256(path: &Path) -> Result<String, IdentityError> {
 /// `write_counts`). `relate` writes it into the pairs table's `sample_a`
 /// and `sample_b`.
 pub fn sketch_id(path: &Path) -> Result<String, IdentityError> {
-    let bad = || IdentityError::Io("a somalier sketch could not be read".into());
+    let bad = || IdentityError::Failed(Refusal::new("a somalier sketch could not be read"));
     let mut f = fs::File::open(path).map_err(|_| bad())?;
     let mut head = [0u8; 2];
     f.read_exact(&mut head).map_err(|_| bad())?;
@@ -168,16 +170,14 @@ fn hex(bytes: &[u8]) -> String {
 /// `chr` is dropped after the sort, so the order stays somalier's: a file
 /// naming `chr1` and `2` keeps `2` first, as somalier does.
 fn sites(path: &Path, strip: bool) -> Result<Vec<(String, u64, String, String)>, IdentityError> {
+    // The sites file is named by what it is: its path may sit in a
+    // sample's folder.
     let fail = |e: std::io::Error| {
-        IdentityError::Io(format!(
-            "cannot read the sites file {}: {e}",
-            path.display()
-        ))
+        IdentityError::Failed(Refusal::new("cannot read the somalier sites file").cause(&e))
     };
     let short = || {
-        IdentityError::Io(format!(
-            "the sites file {} has a short or malformed line",
-            path.display()
+        IdentityError::Failed(Refusal::new(
+            "the somalier sites file has a short or malformed line",
         ))
     };
     let r = og_io::open(path).map_err(fail)?;
@@ -270,11 +270,11 @@ impl Binding {
         match fs::read_to_string(&path) {
             // The record's path carries the sample's name: never printed.
             Ok(text) => Binding::from_json(&text, sample)
-                .map_err(|e| IdentityError::Io(format!("an unreadable identity record: {e}"))),
+                .map_err(|_| IdentityError::Failed(Refusal::new("an unreadable identity record"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Binding::new(sample)),
-            Err(e) => Err(IdentityError::Io(format!(
-                "cannot read an identity record: {e}"
-            ))),
+            Err(e) => Err(IdentityError::Failed(
+                Refusal::new("cannot read an identity record").cause(&e),
+            )),
         }
     }
 
@@ -283,11 +283,13 @@ impl Binding {
         let d = dir(genome_dir, &self.declared);
         make_private_dir(&genome_dir.join(PRIVATE_DIR))?;
         make_private_dir(&d)?;
-        let mut body = serde_json::to_string_pretty(&self.to_json())
-            .map_err(|e| IdentityError::Io(e.to_string()))?;
+        let mut body = serde_json::to_string_pretty(&self.to_json()).map_err(|_| {
+            IdentityError::Failed(Refusal::new("cannot encode the identity record"))
+        })?;
         body.push('\n');
-        og_io::write_atomic(d.join("binding.json"), body.as_bytes())
-            .map_err(|e| IdentityError::Io(format!("cannot write the identity record: {e}")))
+        og_io::write_atomic(d.join("binding.json"), body.as_bytes()).map_err(|e| {
+            IdentityError::Failed(Refusal::new("cannot write the identity record").cause(&e))
+        })
     }
 
     /// Starts attempt `id`, unless it is the latest already: the inputs it
@@ -522,9 +524,9 @@ fn make_private_dir(d: &Path) -> Result<(), IdentityError> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         // The folder's path carries the sample's name: never printed.
-        Err(e) => Err(IdentityError::Io(format!(
-            "cannot create the identity record's folder: {e}"
-        ))),
+        Err(e) => Err(IdentityError::Failed(
+            Refusal::new("cannot create the identity record's folder").cause(&e),
+        )),
     }
 }
 

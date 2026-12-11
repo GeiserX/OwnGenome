@@ -307,7 +307,7 @@ mod tests {
         let two = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n";
         let at = At {
             row: Some(2),
-            column: Some("vcf".into()),
+            column: Some(Role::Vcf),
         };
         let e = vcf_label(&at, two).unwrap_err();
         assert!(matches!(e, IdentityError::Columns { count: 2, .. }));
@@ -357,7 +357,7 @@ mod tests {
         others.add(Labels::declared_only("OLD").with(Some("KIT7")));
         let mine = Labels::declared_only("B").with(Some("KIT9"));
         let roster = Some("A\nB\n");
-        let at = At::new(roster, "B", Some("vcf"));
+        let at = At::new(roster, "B", Some(Role::Vcf));
         let d = |l: Option<&str>| decide("B", &at, roster, l, &mine, &others).unwrap();
         let none: Vec<String> = Vec::new();
         assert_eq!(d(None), (Verdict::Unlabelled, none.clone()));

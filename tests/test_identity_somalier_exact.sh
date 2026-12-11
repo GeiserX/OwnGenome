@@ -34,6 +34,13 @@
 #     601-1200) and no deletion, and the same with ALT G,T (the panel's ALT
 #     first, then another base): 1,200 sites, verified. Exact calls keep
 #     their counts.
+#   - rv64 and rvg99: the depth case again, its VCF's sample column renamed
+#     to start with `exact-`, the mark the sketch name once carried after
+#     the plan's prefix. somalier names a VCF's sketch after that column,
+#     so the raw sketch carried the mark, and with exact-sketch left out the
+#     row was verified on 1,200 sites. Made exact, it counts 600 and is not
+#     checked; with exact-sketch left out it is refused, in either order of
+#     the inputs, and never verified.
 #
 # somalier comes from $SOMALIER, else `somalier` on PATH, else
 # SOMALIER_IMAGE through docker; bgzip and tabix from beside $SOMALIER, PATH
@@ -176,24 +183,38 @@ vcf() {
 (cd "$WORK" && tool bgzip -f s1.g.vcf && tool tabix -f -p vcf s1.g.vcf.gz)
 
 for m in del depth filtered multisym exact multi; do vcf "$m" "$m"; done
+# The depth case under a label that starts with the old mark.
+gzip -dc "${WORK}/depth.vcf.gz" |
+  awk -v s="$SENT" 'BEGIN { FS = OFS = "\t" } /^#CHROM/ { $NF = "exact-" s } { print }' > "${WORK}/markdepth.vcf"
+(cd "$WORK" && tool bgzip -f markdepth.vcf && tool tabix -f -p vcf markdepth.vcf.gz)
 echo "$SENT" > "${WORK}/roster.txt"
 
 # row TAG ANCHOR: identity_row on ANCHOR's VCF then the gVCF, in a fresh
-# genome folder. Prints the status, the pairs table's n, and its stderr.
+# genome folder (the gVCF first with GVCF_FIRST=1). With NO_EXACT=1, og
+# identity exact-sketch is left out, as a step that skipped it would.
 row() {
   local tag=$1 anchor=$2 c="${WORK}/${1}"
+  local v=(vcf "${WORK}/${anchor}.vcf.gz" "${WORK}/${anchor}.vcf.gz.tbi")
+  local gv=(gvcf "${WORK}/s1.g.vcf.gz" "${WORK}/s1.g.vcf.gz.tbi")
+  local inputs=("${v[@]}" "${gv[@]}")
+  if [ -n "${GVCF_FIRST:-}" ]; then inputs=("${gv[@]}" "${v[@]}"); fi
   mkdir -p "$c"
   (
     cd "$WORK"
     # shellcheck source=../scripts/lib/identity.sh
     . "${REPO}/scripts/lib/identity.sh"
-    identity_og() { "$OG" "$@"; }
+    identity_og() {
+      if [ -n "${NO_EXACT:-}" ] && [ "$1 $2" = "identity exact-sketch" ]; then
+        printf 'zeroed\t0\n'
+        return 0
+      fi
+      "$OG" "$@"
+    }
     identity_somalier() { tool "$@"; }
     IDENTITY_SITES="${WORK}/sites.vcf" IDENTITY_REF="${WORK}/ref.fa" IDENTITY_RUN="run-${tag}"
     export IDENTITY_SITES IDENTITY_REF IDENTITY_RUN
     identity_row "$SENT" "${c}/genome" "${c}/work" "${WORK}/roster.txt" "${c}/none" "${c}/status.tsv" \
-      vcf "${WORK}/${anchor}.vcf.gz" "${WORK}/${anchor}.vcf.gz.tbi" \
-      gvcf "${WORK}/s1.g.vcf.gz" "${WORK}/s1.g.vcf.gz.tbi"
+      "${inputs[@]}"
   ) > "${c}/out" 2> "${c}/err" || { cat "${c}/err"; return 1; }
 }
 
@@ -234,6 +255,38 @@ for c in exact multi; do
     else fail "control ${c}: n=${n}, status=${st}; want 1200 and verified"; fi
   else
     fail "identity_row refused the control ${c}"
+  fi
+done
+
+# The label that starts with the old mark. Made exact: 600 sites, not
+# checked, as the depth case.
+if row markdepth markdepth; then
+  n=$(n_of markdepth)
+  st=$(status_of markdepth)
+  echo "exact- label, made exact: n=${n}, status=${st}"
+  if [ "$n" = 600 ] && [ "$st" = not_checked ]; then
+    pass "a VCF whose label starts with exact- counts its exact calls only: 600 of 1,000, not checked"
+  else
+    fail "exact- label, made exact: n=${n}, status=${st}; want 600 and not_checked"
+  fi
+else
+  fail "identity_row refused the exact- label made exact"
+fi
+# exact-sketch left out: refused, the VCF bound first or second.
+for order in vcf-first gvcf-first; do
+  first=""
+  [ "$order" = vcf-first ] || first=1
+  tag="markraw-${order}"
+  if GVCF_FIRST=$first NO_EXACT=1 row "$tag" markdepth > /dev/null; then
+    fail "exact- label without exact-sketch (${order}): bound as $(status_of "$tag")"
+  else
+    st=$( [ -f "${WORK}/${tag}/status.tsv" ] && status_of "$tag" || true)
+    echo "exact- label without exact-sketch (${order}): refused, status=${st:-none}"
+    if [ "$st" != verified ] && grep -q "the sketch of the VCF was not made exact" "${WORK}/${tag}/err"; then
+      pass "a raw sketch under a label that starts with exact- is refused (${order}), never verified"
+    else
+      fail "exact- label without exact-sketch (${order}): status ${st:-none}: $(cat "${WORK}/${tag}/err")"
+    fi
   fi
 done
 

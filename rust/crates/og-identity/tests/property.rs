@@ -576,7 +576,9 @@ fn labels_property(worlds: usize, control: Control) -> Report {
                 );
                 let transposed = *x != q.name && names.contains(x);
                 let got = if control == Control::RosterError && !transposed {
-                    Err(IdentityError::Io("control: an unrelated error".into()))
+                    Err(IdentityError::Failed(og_identity::Refusal::new(
+                        "control: an unrelated error",
+                    )))
                 } else {
                     bind::plan(&r)
                 };
@@ -703,15 +705,15 @@ fn bind_sketched(r: &Request, g: &Path, tag: &str) {
     fs::create_dir_all(sketch.parent().unwrap()).unwrap();
     // A VCF without reference blocks: the name `og identity exact-sketch`
     // gives its sketch.
-    let mark = if matches!(
+    let head = if matches!(
         p.kind,
         og_identity::genotype::Kind::Vcf | og_identity::genotype::Kind::Chip
     ) {
-        og_identity::exact::MARK
+        p.exact_prefix()
     } else {
-        ""
+        p.sketch_prefix()
     };
-    let id = format!("{}{mark}input", p.sketch_prefix());
+    let id = format!("{head}input");
     fs::write(&sketch, sketch_bytes(&id)).unwrap();
     let mut tables = BTreeMap::new();
     for c in &p.compare {
@@ -1529,15 +1531,15 @@ fn sketched(p: &bind::Plan, g: &Path, tag: &str, own: &str) -> Evidence {
     fs::create_dir_all(sketch.parent().unwrap()).unwrap();
     // A VCF without reference blocks: the name `og identity exact-sketch`
     // gives its sketch.
-    let mark = if matches!(
+    let head = if matches!(
         p.kind,
         og_identity::genotype::Kind::Vcf | og_identity::genotype::Kind::Chip
     ) {
-        og_identity::exact::MARK
+        p.exact_prefix()
     } else {
-        ""
+        p.sketch_prefix()
     };
-    let id = format!("{}{mark}input", p.sketch_prefix());
+    let id = format!("{head}input");
     fs::write(&sketch, sketch_bytes(&id)).unwrap();
     let mut pairs = BTreeMap::new();
     for c in p.compare.iter().filter(|c| c.runs()) {

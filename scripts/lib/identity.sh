@@ -22,9 +22,11 @@
 #     into each pairs table. For a VCF without reference blocks og identity
 #     exact-sketch then keeps the sketch to the VCF's exact panel calls
 #     (somalier reads a symbolic record spanning a site, a <DEL>, as a
-#     hom-ref call there) and marks its name; bind refuses a VCF's sketch
-#     without the mark. Messages name the row by its samplesheet position
-#     (ROSTER) and IDENTITY_COLUMN, the column, never by the sample's name. og identity bind gets the token plan printed,
+#     hom-ref call there) and renames it from og-<token>- to
+#     og.exact-<token>-; bind refuses a VCF's sketch without that head.
+#     Messages name the row by its samplesheet position (ROSTER) and
+#     IDENTITY_COLUMN, the column, never by the sample's name. og identity
+#     bind gets the token plan printed,
 #     refuses if anything plan read has changed since (the input, an index
 #     beside it, the reference, the sites file or an anchor), refuses a
 #     sketch or a table not made under it, then decides and writes the
@@ -201,8 +203,8 @@ identity_check() {
     fi
     # A VCF without reference blocks is compared at its exact panel calls
     # only: somalier reads a symbolic record spanning a site (a <DEL>) as a
-    # hom-ref call there. og keeps the sketch to the exact calls and marks
-    # it; bind refuses a VCF's sketch without the mark.
+    # hom-ref call there. og keeps the sketch to the exact calls and renames
+    # it to the og.exact- head; bind refuses a VCF's sketch without it.
     if [ "$seen" = vcf ]; then
       identity_og identity exact-sketch --input "$input" --sites "$sites" --sketch "$sketch" \
         --prefix "$prefix" ${row:+--row "$row"} --column "$column" > /dev/null || return 1

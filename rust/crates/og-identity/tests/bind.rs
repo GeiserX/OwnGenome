@@ -105,12 +105,12 @@ fn renamed(text: &str, a: &str, b: &str) -> String {
 /// table names that sketch and the planned anchor's.
 fn made_under(p: &bind::Plan, e: &mut Evidence) {
     e.token = p.token.clone();
-    let mark = if matches!(p.kind, Kind::Vcf | Kind::Chip) {
-        og_identity::exact::MARK
+    let head = if matches!(p.kind, Kind::Vcf | Kind::Chip) {
+        p.exact_prefix()
     } else {
-        ""
+        p.sketch_prefix()
     };
-    let id = format!("{}{mark}input", p.sketch_prefix());
+    let id = format!("{head}input");
     if let Some(s) = &e.sketch {
         fs::write(s, sketch_bytes(&id)).unwrap();
     }
@@ -2256,6 +2256,77 @@ fn a_vcf_compared_on_its_raw_sketch_is_refused_with_or_without_the_sketch() {
     // The same comparison on the marked sketch binds, sketch given or not.
     let o = bind_now(&r, &ev(None, &[("S", "same.pairs.tsv")])).unwrap();
     assert_eq!(o.status, Status::Verified);
+}
+
+/// rv64: a sample whose name starts with '.' keeps its record in a hidden
+/// folder, which the scans of a retry skip, so the row would lose its
+/// anchor. plan refuses it, naming the row, before anything is written.
+#[test]
+fn a_sample_name_that_starts_with_a_dot_is_refused_before_anything_is_written() {
+    let g = Genome::new("dot-sample");
+    let vh = vcf_header(".S");
+    let fv = g.input("s.vcf", &format!("{vh}calls"));
+    let mut r = req(&g, ".S", Role::Vcf, &fv, &vh);
+    let roster = "A\n.S\n";
+    r.roster = Some(roster);
+    let e = bind::plan(&r).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "samplesheet row 2: the sample name starts with '.', which would hide the sample's identity record from the next run; start it with a letter or digit"
+    );
+    assert!(!g.dir.join(".owngenome-identity").exists());
+    // The control: the same file under a name without the dot is planned.
+    let vh = vcf_header("S");
+    let fv = g.input("s2.vcf", &format!("{vh}calls"));
+    assert!(bind::plan(&req(&g, "S", Role::Vcf, &fv, &vh)).is_ok());
+}
+
+#[test]
+fn a_raw_sketch_whose_label_looks_marked_is_refused() {
+    // rv64 and rvg99: somalier names a VCF's sketch after the plan's prefix
+    // and the VCF's own sample column, so a sample called `exact-...` gave
+    // a raw sketch the old mark. The marked head comes before the token,
+    // where no label reaches: a raw name never starts with it.
+    let g = Genome::new("raw-marked-label");
+    let bh = bam_header(&["S"]);
+    let fb = g.input("s.bam", &format!("{bh}reads"));
+    bind_now(
+        &req(&g, "S", Role::Bam, &fb, &bh),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
+    .unwrap();
+    let vh = vcf_header("S");
+    let fv = g.input("s.vcf", &format!("{vh}calls"));
+    let r = req(&g, "S", Role::Vcf, &fv, &vh);
+    let p = bind::plan(&r).unwrap();
+    let labels = [
+        "exact-S".to_owned(),
+        "og.exact-S".to_owned(),
+        format!("{}S", p.exact_prefix()),
+    ];
+    for label in &labels {
+        let raw = format!("{}{label}", p.sketch_prefix());
+        assert!(!raw.starts_with(&p.exact_prefix()), "{raw}");
+        for given in [None, Some(g.sketch("v.somalier"))] {
+            let mut e = ev(given.clone(), &[("S", "same.pairs.tsv")]);
+            e.token = p.token.clone();
+            if let Some(s) = &given {
+                fs::write(s, sketch_bytes(&raw)).unwrap();
+            }
+            for c in &p.compare {
+                let anchor = record::sketch_id(c.sketch.as_ref().unwrap()).unwrap();
+                let text = e.pairs.get_mut(&c.with).unwrap();
+                *text = renamed(text, &raw, &anchor);
+            }
+            let err = bind::bind(&r, &e).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("the sketch of the VCF was not made exact"),
+                "label {label}, sketch given: {}: {err}",
+                given.is_some()
+            );
+        }
+    }
 }
 
 #[test]

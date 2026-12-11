@@ -84,7 +84,6 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::IdentityError;
 use crate::bind::{self, Evidence, Policy, Request};
 use crate::cohort;
 use crate::evidence;
@@ -94,6 +93,7 @@ use crate::header;
 use crate::label::{Role, Verdict};
 use crate::pair::{self, Outcome, pair_status};
 use crate::record;
+use crate::{IdentityError, Refusal};
 
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
                         [--run ID] [--assay wgs|exome] [--reference FASTA] --sites FILE|--no-sites [--extract-sites FILE] [--attempt ID] [--allow-unverified]
@@ -117,7 +117,7 @@ struct Args {
     genome_dir: Option<PathBuf>,
     sample: Option<String>,
     row: Option<usize>,
-    column: Option<String>,
+    column: Option<Role>,
     role: Option<Role>,
     input: Option<PathBuf>,
     header: Option<PathBuf>,
@@ -136,36 +136,63 @@ struct Args {
     attempt: Option<String>,
 }
 
-fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
+/// Whether `verb` takes `flag`. Checked before the flag's value is read,
+/// so an argument og does not know is named by its position only: it may
+/// be a sample's name or a path.
+fn takes(verb: &str, flag: &str) -> bool {
+    match flag {
+        "--genome-dir" | "--sample" | "--role" | "--input" | "--header" | "--roster" | "--run"
+        | "--assay" | "--no-sites" | "--sites" => true,
+        // Where the input sits, for the messages: the samplesheet row
+        // (else its place in --roster) and column (else the role).
+        "--row" => matches!(verb, "format" | "exact-sketch"),
+        "--column" => matches!(verb, "plan" | "bind" | "format" | "exact-sketch"),
+        "--reference" => matches!(verb, "plan" | "bind" | "evidence"),
+        "--sketch" => matches!(verb, "bind" | "exact-sketch"),
+        "--prefix" => verb == "exact-sketch",
+        "--extract-sites" | "--attempt" => matches!(verb, "plan" | "bind"),
+        "--pairs" | "--token" => matches!(verb, "bind" | "cohort decide"),
+        "--status-dir" => verb == "cohort decide",
+        "--allow-unverified" => verb != "cohort plan",
+        _ => false,
+    }
+}
+
+/// The arguments of `verb`. A usage error names the argument by its
+/// position, never its text ([`Refusal`]).
+fn parse(verb: &str, args: &[String]) -> Result<Args, Refusal> {
     let mut a = Args::default();
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
-        let takes = !matches!(flag, "--allow-unverified" | "--no-sites");
-        let value = if takes {
-            i += 1;
-            Some(
-                args.get(i)
-                    .ok_or_else(|| format!("{flag} needs a value"))?
-                    .clone(),
-            )
+        let at = i + 1;
+        if !takes(verb, flag) {
+            return Err(Refusal::new("unrecognized argument").argument(at));
+        }
+        let v = if matches!(flag, "--allow-unverified" | "--no-sites") {
+            String::new()
         } else {
-            None
+            i += 1;
+            args.get(i)
+                .ok_or_else(|| Refusal::new("the last flag needs a value").argument(at))?
+                .clone()
         };
-        let v = value.unwrap_or_default();
+        let bad = |reason: &'static str| Refusal::new(reason).argument(i + 1);
         match flag {
             "--genome-dir" => a.genome_dir = Some(v.into()),
             "--sample" => a.sample = Some(v),
-            // Where the input sits, for the messages: the samplesheet row
-            // (else its place in --roster) and column (else the role).
-            "--row" if matches!(verb, "format" | "exact-sketch") => {
-                a.row = Some(v.parse().map_err(|_| "--row needs a number".to_owned())?);
-            }
-            "--column" if matches!(verb, "plan" | "bind" | "format" | "exact-sketch") => {
-                a.column = Some(v)
+            "--row" => a.row = Some(v.parse().map_err(|_| bad("--row needs a number"))?),
+            "--column" => {
+                a.column =
+                    Some(Role::parse(&v).ok_or_else(|| {
+                        bad("unknown column: --column takes bam, cram, vcf or gvcf")
+                    })?)
             }
             "--role" => {
-                a.role = Some(Role::parse(&v).ok_or_else(|| format!("unknown role '{v}'"))?);
+                a.role = Some(
+                    Role::parse(&v)
+                        .ok_or_else(|| bad("unknown role: --role takes bam, cram, vcf or gvcf"))?,
+                )
             }
             "--input" => a.input = Some(v.into()),
             "--header" => a.header = Some(v.into()),
@@ -173,30 +200,24 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--run" => a.run = Some(v),
             // A claim og cannot check: the bytes say what was covered.
             "--assay" if matches!(v.as_str(), "wgs" | "exome") => {}
-            "--assay" => return Err(format!("unknown assay '{v}'")),
-            "--reference" if matches!(verb, "plan" | "bind" | "evidence") => {
-                a.reference = Some(v.into())
-            }
-            "--sketch" if verb == "bind" || verb == "exact-sketch" => a.sketch = Some(v.into()),
-            "--prefix" if verb == "exact-sketch" => a.prefix = Some(v),
-            "--extract-sites" if verb == "plan" || verb == "bind" => {
-                a.extract_sites = Some(v.into())
-            }
-            "--attempt" if verb == "plan" || verb == "bind" => a.attempt = Some(v),
-            "--pairs" if verb == "bind" || verb == "cohort decide" => {
+            "--assay" => return Err(bad("unknown assay: --assay takes wgs or exome")),
+            "--reference" => a.reference = Some(v.into()),
+            "--sketch" => a.sketch = Some(v.into()),
+            "--prefix" => a.prefix = Some(v),
+            "--extract-sites" => a.extract_sites = Some(v.into()),
+            "--attempt" => a.attempt = Some(v),
+            "--pairs" => {
                 let (s, f) = v
                     .split_once('=')
-                    .ok_or_else(|| format!("{flag} needs SAMPLE=FILE"))?;
+                    .ok_or_else(|| bad("--pairs needs SAMPLE=FILE"))?;
                 a.pairs.push((s.to_owned(), f.into()));
             }
-            "--token" if verb == "bind" || verb == "cohort decide" => a.token = Some(v),
-            "--allow-unverified" if verb != "cohort plan" => a.allow_unverified = true,
+            "--token" => a.token = Some(v),
+            "--allow-unverified" => a.allow_unverified = true,
             "--no-sites" => a.no_sites = true,
             "--sites" => a.sites = Some(v.into()),
-            "--status-dir" if verb == "cohort decide" => a.status_dir = Some(v.into()),
-            // The argument itself is never echoed: it may be a sample's name
-            // or a path.
-            _ => return Err(format!("unrecognized argument (argument {})", i + 1)),
+            "--status-dir" => a.status_dir = Some(v.into()),
+            _ => unreachable!("takes() lists every flag"),
         }
         i += 1;
     }
@@ -205,17 +226,16 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
 
 /// The text of `p`. A failure names what the file is (`what`), never its
 /// path: a path often holds the sample's name.
-fn read_text(p: &Path, what: &str) -> Result<String, IdentityError> {
-    std::fs::read_to_string(p)
-        .map_err(|e| IdentityError::Io(format!("cannot read the {what}: {e}")))
+fn read_text(p: &Path, what: &'static str) -> Result<String, IdentityError> {
+    std::fs::read_to_string(p).map_err(|e| IdentityError::Failed(Refusal::new(what).cause(&e)))
 }
 
 /// The run's panel digest: `--sites FILE` or `--no-sites`, one of them.
-fn active_panel(a: &Args) -> Result<Option<String>, Result<IdentityError, String>> {
+fn active_panel(a: &Args) -> Result<Option<String>, Result<IdentityError, Refusal>> {
     match (&a.sites, a.no_sites) {
         (Some(f), false) => Ok(Some(record::panel_digest(f).map_err(Ok)?)),
         (None, true) => Ok(None),
-        _ => Err(Err("give --sites FILE or --no-sites".into())),
+        _ => Err(Err(Refusal::new("give --sites FILE or --no-sites"))),
     }
 }
 
@@ -223,7 +243,10 @@ fn active_panel(a: &Args) -> Result<Option<String>, Result<IdentityError, String
 fn tables(list: &[(String, PathBuf)]) -> Result<BTreeMap<String, String>, IdentityError> {
     let mut out = BTreeMap::new();
     for (k, f) in list {
-        out.insert(k.clone(), read_text(f, "somalier pairs table")?);
+        out.insert(
+            k.clone(),
+            read_text(f, "cannot read a somalier pairs table")?,
+        );
     }
     Ok(out)
 }
@@ -243,24 +266,24 @@ fn verdict_word(v: &Verdict) -> &'static str {
 /// bytes ([`crate::header::of`]).
 fn request_parts(
     a: &Args,
-) -> Result<(Option<String>, Option<String>), Result<IdentityError, String>> {
-    let need = |o: bool, name: &str| {
+) -> Result<(Option<String>, Option<String>), Result<IdentityError, Refusal>> {
+    let need = |o: bool, reason: &'static str| {
         if o {
             Ok(())
         } else {
-            Err(Err(format!("{name} is required")))
+            Err(Err(Refusal::new(reason)))
         }
     };
-    need(a.genome_dir.is_some(), "--genome-dir")?;
-    need(a.sample.is_some(), "--sample")?;
-    need(a.role.is_some(), "--role")?;
-    need(a.input.is_some(), "--input")?;
+    need(a.genome_dir.is_some(), "--genome-dir is required")?;
+    need(a.sample.is_some(), "--sample is required")?;
+    need(a.role.is_some(), "--role is required")?;
+    need(a.input.is_some(), "--input is required")?;
     let header = match &a.header {
-        Some(h) => Some(read_text(h, "header given with --header").map_err(Ok)?),
+        Some(h) => Some(read_text(h, "cannot read the header given with --header").map_err(Ok)?),
         None => None,
     };
     let roster = match &a.roster {
-        Some(r) => Some(read_text(r, "roster").map_err(Ok)?),
+        Some(r) => Some(read_text(r, "cannot read the roster").map_err(Ok)?),
         None => None,
     };
     Ok((header, roster))
@@ -270,19 +293,19 @@ fn run(
     verb: &str,
     args: &[String],
     out: &mut dyn Write,
-) -> Result<(), Result<IdentityError, String>> {
+) -> Result<(), Result<IdentityError, Refusal>> {
     if verb == "cpsr-id" {
         let [name] = args else {
-            return Err(Err("cpsr-id takes one sample name".into()));
+            return Err(Err(Refusal::new("cpsr-id takes one sample name")));
         };
         let _ = writeln!(out, "{}", evidence::cpsr_id(name));
         return Ok(());
     }
     if verb == "roster" {
         let [file] = args else {
-            return Err(Err("roster takes one file".into()));
+            return Err(Err(Refusal::new("roster takes one file")));
         };
-        let text = read_text(Path::new(file), "roster").map_err(Ok)?;
+        let text = read_text(Path::new(file), "cannot read the roster").map_err(Ok)?;
         for name in evidence::roster(&text) {
             let _ = writeln!(out, "{name}");
         }
@@ -292,7 +315,11 @@ fn run(
         let (genome, sample) = match args {
             [g, gv, s, sv] if g == "--genome-dir" && s == "--sample" => (gv, sv),
             [s, sv, g, gv] if g == "--genome-dir" && s == "--sample" => (gv, sv),
-            _ => return Err(Err("anchor-role takes --genome-dir DIR --sample S".into())),
+            _ => {
+                return Err(Err(Refusal::new(
+                    "anchor-role takes --genome-dir DIR --sample S",
+                )));
+            }
         };
         let b = record::Binding::load(Path::new(genome), sample).map_err(Ok)?;
         if let Some(a) = b.anchor_input() {
@@ -303,7 +330,7 @@ fn run(
     if verb == "evidence" {
         let a = parse(verb, args).map_err(Err)?;
         let Some(input) = &a.input else {
-            return Err(Err("--input is required".into()));
+            return Err(Err(Refusal::new("--input is required")));
         };
         let content = record::file_sha256(input).map_err(Ok)?;
         let query = match &a.sites {
@@ -325,18 +352,20 @@ fn run(
     if verb == "format" {
         let a = parse(verb, args).map_err(Err)?;
         let Some(input) = &a.input else {
-            return Err(Err("--input is required".into()));
+            return Err(Err(Refusal::new("--input is required")));
+        };
+        // Every failure names the caller's row and column (--row,
+        // --column), never the file.
+        let at = crate::At {
+            row: a.row,
+            column: a.column.or(a.role),
         };
         let format = match a.role {
-            Some(role) => {
-                let at = crate::At {
-                    row: a.row,
-                    column: Some(a.column.clone().unwrap_or_else(|| role.as_str().to_owned())),
-                };
-                header::of(&at, input, role, None).map_err(Ok)?.0
-            }
-            None => header::detect(input).map_err(Ok)?.0,
-        };
+            Some(role) => header::of(&at, input, role, None),
+            None => header::detect(input),
+        }
+        .map_err(|e| Ok(e.placed(&at)))?
+        .0;
         let _ = writeln!(out, "format\t{}", Role::of_format(format).as_str());
         return Ok(());
     }
@@ -345,35 +374,39 @@ fn run(
         let (Some(input), Some(sites), Some(sketch), Some(prefix)) =
             (&a.input, &a.sites, &a.sketch, &a.prefix)
         else {
-            return Err(Err(
-                "exact-sketch takes --input VCF --sites FILE --sketch FILE --prefix P".into(),
-            ));
+            return Err(Err(Refusal::new(
+                "exact-sketch takes --input VCF --sites FILE --sketch FILE --prefix P",
+            )));
         };
         // Every failure names the caller's row and column (--row,
         // --column), never the file.
         let at = crate::At {
             row: a.row,
-            column: Some(a.column.clone().unwrap_or_else(|| "vcf".to_owned())),
+            column: Some(a.column.unwrap_or(Role::Vcf)),
         };
-        let not_exact = |why: String| {
-            Ok(IdentityError::NotExact {
+        let not_exact = |e: IdentityError| match e {
+            IdentityError::Failed(why) => Ok(IdentityError::NotExact {
                 at: at.clone(),
                 why,
-            })
+            }),
+            other => Ok(other.placed(&at)),
         };
         match header::detect(input) {
             Ok((header::Format::Vcf, ..)) => {}
-            Ok(_) => return Err(not_exact("the file has reference blocks".into())),
-            Err(e) => return Err(not_exact(e.to_string())),
+            Ok(_) => {
+                return Err(not_exact(IdentityError::Failed(Refusal::new(
+                    "the file has reference blocks",
+                ))));
+            }
+            Err(e) => return Err(not_exact(e)),
         }
-        let n = exact::exact_sketch(input, sites, sketch, prefix)
-            .map_err(|e| not_exact(e.to_string()))?;
+        let n = exact::exact_sketch(input, sites, sketch, prefix).map_err(not_exact)?;
         let _ = writeln!(out, "zeroed\t{n}");
         return Ok(());
     }
     if verb == "compare" {
         let [file] = args else {
-            return Err(Err("compare takes one pairs table".into()));
+            return Err(Err(Refusal::new("compare takes one pairs table")));
         };
         // The status of the table's pair as two dense inputs: the verb
         // knows no kinds, so the thin rule of a variants-only VCF never
@@ -413,7 +446,7 @@ fn run(
         input: a.input.as_deref().expect("checked"),
         cram_header: header_text.as_deref(),
         roster: roster.as_deref(),
-        column: a.column.as_deref(),
+        column: a.column,
         run: &run_id,
         reference: a.reference.as_deref(),
         sites: a.extract_sites.as_deref().or(a.sites.as_deref()),
@@ -425,7 +458,7 @@ fn run(
     };
     match verb {
         "plan" => {
-            let p = bind::plan(&req).map_err(Ok)?;
+            let p = bind::plan(&req).map_err(|e| Ok(e.placed(&req.at())))?;
             let _ = writeln!(out, "label\t{}", p.label.as_deref().unwrap_or(""));
             let _ = writeln!(out, "verdict\t{}", verdict_word(&p.verdict));
             let _ = writeln!(out, "kind\t{}", p.kind.as_str());
@@ -449,12 +482,14 @@ fn run(
         "bind" => {
             let ev = Evidence {
                 token: a.token.clone().ok_or_else(|| {
-                    Err("--token is required: the token og identity plan printed".to_owned())
+                    Err(Refusal::new(
+                        "--token is required: the token og identity plan printed",
+                    ))
                 })?,
                 sketch: a.sketch.clone(),
                 pairs: tables(&a.pairs).map_err(Ok)?,
             };
-            let o = bind::bind(&req, &ev).map_err(Ok)?;
+            let o = bind::bind(&req, &ev).map_err(|e| Ok(e.placed(&req.at())))?;
             for n in &o.notices {
                 eprintln!("{n}");
             }
@@ -470,16 +505,16 @@ fn run(
 }
 
 /// `og identity cohort plan|decide ARGS`.
-fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<IdentityError, String>> {
+fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<IdentityError, Refusal>> {
     let (mode, rest) = match args.split_first() {
         Some((m, rest)) if m == "plan" || m == "decide" => (m.as_str(), rest),
-        _ => return Err(Err("cohort needs plan or decide".into())),
+        _ => return Err(Err(Refusal::new("cohort needs plan or decide"))),
     };
     let a = parse(&format!("cohort {mode}"), rest).map_err(Err)?;
     let (Some(genome), Some(roster)) = (&a.genome_dir, &a.roster) else {
-        return Err(Err("--genome-dir and --roster are required".into()));
+        return Err(Err(Refusal::new("--genome-dir and --roster are required")));
     };
-    let roster = evidence::roster(&read_text(roster, "roster").map_err(Ok)?);
+    let roster = evidence::roster(&read_text(roster, "cannot read the roster").map_err(Ok)?);
     let active = active_panel(&a)?;
     let pairs = cohort::plan(genome, &roster, active.as_deref()).map_err(Ok)?;
     let token = cohort::token(&pairs, active.as_deref());
@@ -501,16 +536,16 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         return Ok(());
     }
     let Some(given) = &a.token else {
-        return Err(Err(
-            "--token is required: the token og identity cohort plan printed".into(),
-        ));
+        return Err(Err(Refusal::new(
+            "--token is required: the token og identity cohort plan printed",
+        )));
     };
     // The records or the sites file changed since the plan: its pairs and
     // tables may describe other files.
     if *given != token {
-        return Err(Ok(IdentityError::Io(
-            "the identity records or the somalier sites file changed while the run's shared labels were being checked; nothing was settled. Run again.".into(),
-        )));
+        return Err(Ok(IdentityError::Failed(Refusal::new(
+            "the identity records or the somalier sites file changed while the run's shared labels were being checked; nothing was settled. Run again.",
+        ))));
     }
     let main = tables(&a.pairs).map_err(Ok)?;
     let decided = cohort::decide(&pairs, &main, a.allow_unverified);
@@ -595,8 +630,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             let _ = writeln!(err, "ERROR: {e}");
             1
         }
-        Err(Err(msg)) => {
-            let _ = writeln!(err, "{USAGE}og identity {verb}: error: {msg}");
+        Err(Err(usage)) => {
+            let _ = writeln!(err, "{USAGE}og identity {verb}: error: {usage}");
             2
         }
     }
