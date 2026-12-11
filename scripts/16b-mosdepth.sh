@@ -77,6 +77,7 @@ exon_bed() {
 # that fewer than 10 fragments read, and a gene reads as read when it was not.
 callability_pass() {
   local work="${OUTPUT_DIR}/callability.part"
+  rm -f "$CALL_RUN_FILE"
   rm -rf "$work"
   mkdir -p "$work"
   gene_bed > "${work}/genes.bed"
@@ -97,6 +98,9 @@ callability_pass() {
   local t="${work}/c.thresholds.bed.gz"
   if [ ! -f "$t" ]; then
     echo "WARNING: mosdepth wrote no gene table; the report says the gene callability was not measured." >&2
+    rm -f "$CALLABLE" "$CALLABLE_EXONS"
+    rm -rf "$work"
+    return 0
   elif [ -s "${work}/exons.bed" ]; then
     # The header goes to both tables.
     gzip -dc "$t" | awk -F'\t' -v g="${work}/g" -v e="${work}/e" \
@@ -112,29 +116,8 @@ callability_pass() {
     mv "$t" "$CALLABLE"
   fi
   rm -rf "$work"
+  printf '%s\n' "$CALL_KEY" > "$CALL_RUN_FILE"
 }
-
-# Skip if output already exists. mosdepth writes the summary last, so a
-# non-empty summary means the run finished. The gene pass runs on its own
-# when only its tables are missing (a folder from before one existed): the
-# gene table, or the exon table when the exon table names a gene of it.
-if have_output "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"; then
-  echo "mosdepth output already exists in ${OUTPUT_DIR}/, skipping."
-  if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; }; then
-    callability_pass
-  fi
-  echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
-  exit 0
-fi
-
-# mosdepth flags:
-#   --by 500        Window size for per-region coverage (500bp bins; WGS default)
-#   --by <BED>      Capture BED for on-target coverage (WES; set CAPTURE_BED env var)
-#   --fast-mode     Skip the CIGAR and the mate-overlap correction: faster, and fine
-#                   for these depth summaries (the gene pass above runs without it)
-#   --no-per-base   Omit the large per-base BED (saves ~3-5 GB per WGS sample)
-#   --threads       Decompression threads (mosdepth uses 1 main + N decompression)
-#   --thresholds    Report fraction of bases at these coverage thresholds
 
 # Use capture BED for WES on-target coverage, or 500bp bins for WGS
 if [ -n "${CAPTURE_BED:-}" ]; then
@@ -150,6 +133,62 @@ else
   BY_FLAG="500"
 fi
 
+# The outputs are reused only when they were made the way this run would make
+# them. RUN_FILE, written after the genome-wide pass, holds the BAM's path,
+# the --by regions (500 or the capture BED) and the image, then the
+# input_stamp of the BAM and of the capture BED (size, modification time and
+# the sha256 of the first and last MiB). CALL_RUN_FILE, written last by the
+# gene pass, holds the same plus the two callability tables and their stamps.
+# So a run on another alignment (ALIGN_DIR), with another or edited
+# CAPTURE_BED, or on a BAM rewritten under the same name measures again, and
+# a run with another or edited gene or exon table redoes the gene pass. A
+# folder from before these records existed is measured again once.
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
+CALL_RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_callability.run"
+RUN_DESC="bam=${BAM} by=${BY_FLAG} image=${MOSDEPTH_IMAGE}"
+RUN_KEY="${RUN_DESC}
+$(input_stamp "$BAM")"
+if [ -n "${CAPTURE_BED:-}" ]; then
+  RUN_KEY="${RUN_KEY}
+$(input_stamp "$CAPTURE_BED")"
+fi
+CALL_KEY="${RUN_KEY}
+genes=${CALLABILITY_GENES}
+$(input_stamp "$CALLABILITY_GENES")
+exons=${CALLABILITY_EXONS}"
+if [ -s "$CALLABILITY_EXONS" ]; then
+  CALL_KEY="${CALL_KEY}
+$(input_stamp "$CALLABILITY_EXONS")"
+fi
+
+# Skip if output already exists. mosdepth writes the summary last, so a
+# non-empty summary means the run finished. The gene pass runs on its own
+# when its tables are missing or were made from other gene or exon tables:
+# the gene table, or the exon table when the exon table names a gene of it.
+if have_output "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" && [ -f "$RUN_FILE" ] \
+  && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+  echo "mosdepth output already exists in ${OUTPUT_DIR}/ (${RUN_DESC}, the same BAM), skipping."
+  if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; } \
+    || [ ! -f "$CALL_RUN_FILE" ] || [ "$(cat "$CALL_RUN_FILE")" != "$CALL_KEY" ]; then
+    callability_pass
+  fi
+  echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
+  exit 0
+fi
+if [ -e "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" ]; then
+  echo "Measuring again: the coverage in ${OUTPUT_DIR}/ is unfinished or was not made with ${RUN_DESC} from this BAM."
+fi
+rm -f "$RUN_FILE" "$CALL_RUN_FILE"
+
+# mosdepth flags:
+#   --by 500        Window size for per-region coverage (500bp bins; WGS default)
+#   --by <BED>      Capture BED for on-target coverage (WES; set CAPTURE_BED env var)
+#   --fast-mode     Skip the CIGAR and the mate-overlap correction: faster, and fine
+#                   for these depth summaries (the gene pass above runs without it)
+#   --no-per-base   Omit the large per-base BED (saves ~3-5 GB per WGS sample)
+#   --threads       Decompression threads (mosdepth uses 1 main + N decompression)
+#   --thresholds    Report fraction of bases at these coverage thresholds
+
 echo "Computing coverage statistics..."
 run_in --cpus "${THREADS}" --memory 4g \
   "${MOSDEPTH_IMAGE}" \
@@ -161,6 +200,7 @@ run_in --cpus "${THREADS}" --memory 4g \
     --thresholds 1,5,10,15,20,30,50 \
     "/genome/${SAMPLE}/mosdepth/${SAMPLE}" \
     "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 
 rm -f "$CALLABLE" "$CALLABLE_EXONS"
 callability_pass
