@@ -41,6 +41,10 @@ pub const BINS: [(f64, &str); 4] = [
     (0.177, "second degree"),
     (0.0884, "third degree"),
 ];
+/// The declared label of a pair the pedigree makes related below the
+/// third-degree bin (first cousins once removed, second cousins): relatives,
+/// not "unrelated".
+pub const DISTANT: &str = "fourth degree or more distant";
 
 /// A stop: each line is printed as `ERROR: <line>` on stderr, then the
 /// tool exits with `code`.
@@ -808,7 +812,10 @@ pub fn declared_relationship(a: &str, b: &str, members: &Members, expected: f64)
         };
     }
     if expected > 0.0 {
-        degree(expected).to_owned()
+        match degree(expected) {
+            "unrelated" => DISTANT.to_owned(),
+            deg => deg.to_owned(),
+        }
     } else {
         "unrelated".to_owned()
     }

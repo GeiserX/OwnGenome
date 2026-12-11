@@ -195,3 +195,26 @@ fn distantly_related_partners_do_not_say_unrelated() {
         "partners, third degree"
     );
 }
+
+#[test]
+fn relatives_beyond_third_degree_are_not_declared_unrelated() {
+    // d and e are first cousins once removed (1/16), e and f second
+    // cousins (1/32): below the third-degree bin, still relatives.
+    let (m, errors) = members(
+        "sample\tfather\tmother\tpartner\n\
+         gp\t.\t.\t.\ngm\t.\t.\t.\n\
+         a\tgp\tgm\t.\nb\tgp\tgm\t.\n\
+         c\ta\t.\t.\nd\t.\tb\t.\ne\tc\t.\t.\nf\t.\td\t.\n",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut kin = Kinship::new(&m);
+    for (x, y, want) in [("d", "e", 0.0625), ("e", "f", 0.03125)] {
+        let got = 2.0 * kin.phi(x, y);
+        assert!((got - want).abs() < 1e-9, "{x} {y}: {got}");
+        assert_eq!(
+            declared_relationship(x, y, &m, got),
+            "fourth degree or more distant",
+            "{x} {y}"
+        );
+    }
+}
