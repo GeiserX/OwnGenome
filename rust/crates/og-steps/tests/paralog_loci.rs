@@ -499,3 +499,35 @@ fn one_owner_per_locus() {
         "control: owner '.' is refused"
     );
 }
+
+/// ABCC6P1 matches ABCC6 exons 1-9 but ABCC6P2 only exons 1-4 (Pulkkinen
+/// 2001, PMID 11702217): in the model, the copy near 14.8 Mb is shorter than
+/// the main region. So the normal agCN is 6 over part of the region and 4
+/// over the rest, and the reading must not give one baseline of 6.
+#[test]
+fn the_abcc6_reading_gives_both_baselines() {
+    let f = fix();
+    let regions = &f.regions["ABCC6.gz"];
+    let len = |r: &(String, i64, i64, String)| r.2 - r.1 + 1;
+    let main = regions.iter().find(|r| r.3 == "main").unwrap();
+    let p2: i64 = regions
+        .iter()
+        .filter(|r| r.3 == "copy" && r.1 < 15_000_000)
+        .map(len)
+        .sum();
+    assert!(
+        p2 < len(main),
+        "control: the ABCC6P2 copy covers only part of the main region"
+    );
+    let rows = table_rows(&f.catalog);
+    let abcc6 = rows.iter().find(|r| r["table"] == "abcc6").unwrap();
+    let reading = &abcc6["reading"];
+    assert!(!reading.contains("under 6 means a deletion"), "{reading}");
+    assert!(reading.contains("6 over exons 1-4"), "{reading}");
+    assert!(reading.contains("4 over exons 5-9"), "{reading}");
+    assert!(reading.contains("cannot tell apart"), "{reading}");
+    assert!(
+        reading.contains("exon 23-29 deletion, is outside"),
+        "{reading}"
+    );
+}
