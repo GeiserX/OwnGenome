@@ -39,6 +39,8 @@
 //! current only at that number. The check fails when the table differs from
 //! the scripts, and `--write-baseline` writes it too.
 
+mod order;
+
 use regex::{Regex, RegexSet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -286,13 +288,15 @@ fn command_words(line: &str, sq: &mut bool, dq: &mut bool) -> Vec<String> {
     out
 }
 
-/// The branches each line of a bash script sits in, outermost first. Each
-/// `then`, `elif`, `else`, loop body and `case` arm opens a branch of its
-/// own, so a line runs whenever an earlier one does only when that line's
-/// branches are a prefix of its own. Lines inside a here-document, or in a
-/// quote that spans lines, open nothing.
-fn branches(lines: &[&str]) -> Vec<Vec<usize>> {
+/// The branches each line of a bash script sits in, outermost first, and
+/// whether the line is literal text: inside a here-document, or in a quote
+/// that spans lines. Each `then`, `elif`, `else`, loop body and `case` arm
+/// opens a branch of its own, so a line runs whenever an earlier one does
+/// only when that line's branches are a prefix of its own. A literal line
+/// opens nothing, and no command in it runs.
+fn lexical(lines: &[&str]) -> (Vec<Vec<usize>>, Vec<bool>) {
     let mut out = Vec::with_capacity(lines.len());
+    let mut literal = Vec::with_capacity(lines.len());
     let mut stack: Vec<(Block, Option<usize>)> = Vec::new();
     let mut next = 0usize;
     let (mut sq, mut dq) = (false, false);
@@ -308,11 +312,13 @@ fn branches(lines: &[&str]) -> Vec<Vec<usize>> {
     for line in lines {
         out.push(stack.iter().filter_map(|f| f.1).collect());
         if let Some(end) = &heredoc {
+            literal.push(true);
             if line.trim() == end {
                 heredoc = None;
             }
             continue;
         }
+        literal.push(sq || dq);
         let in_case_arm = |stack: &Vec<(Block, Option<usize>)>| {
             stack
                 .last()
@@ -362,7 +368,7 @@ fn branches(lines: &[&str]) -> Vec<Vec<usize>> {
             heredoc = Some(m[1].to_owned());
         }
     }
-    out
+    (out, literal)
 }
 
 /// The step of a step script, from its name (`scripts/07-pharmacogenomics.sh` → `07`).
@@ -387,12 +393,18 @@ pub struct ContractPath {
 pub struct Contract {
     pub paths: Vec<ContractPath>,
     set: RegexSet,
+    /// The functions of `scripts/lib`, for the order check.
+    lib: order::Lib,
 }
 
 pub fn contract_paths(root: &Path) -> Contract {
     let paths = contract_rows(root);
     let set = RegexSet::new(paths.iter().map(|c| c.re.as_str())).expect("valid patterns");
-    Contract { paths, set }
+    Contract {
+        paths,
+        set,
+        lib: order::Lib::load(root),
+    }
 }
 
 fn contract_rows(root: &Path) -> Vec<ContractPath> {
@@ -533,10 +545,10 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         lines.truncate(i);
     }
     let funcs = functions(lang, &lines);
-    let blocks = if lang == Lang::Bash {
-        branches(&lines)
+    let (blocks, literal) = if lang == Lang::Bash {
+        lexical(&lines)
     } else {
-        vec![Vec::new(); lines.len()]
+        (vec![Vec::new(); lines.len()], vec![false; lines.len()])
     };
     let mut add = |f: &str, p: &str, site: &str| {
         *counts
@@ -549,10 +561,11 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         Lang::Rust => &RUST,
     };
     let own_step = script_step(rel);
-    // The lines that are a guarding cache_require.
+    // The lines that are a guarding cache_require: never one in literal
+    // text (a here-document, a quote that spans lines), which runs nothing.
     let requires: Vec<usize> = if lang == Lang::Bash {
         (0..lines.len())
-            .filter(|&i| !is_comment(lang, lines[i]) && is_require(&lines, i))
+            .filter(|&i| !literal[i] && !is_comment(lang, lines[i]) && is_require(&lines, i))
             .collect()
     } else {
         Vec::new()
@@ -681,6 +694,12 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
             if !covered {
                 add(f, &format!("contract-read:{}", c.step), &site);
             }
+        }
+    }
+    // A step that reads a file it declares before it takes its key.
+    if lang == Lang::Bash && own_step.is_some() {
+        for (f, i) in order::reads_before_key(&lines, &contract.lib) {
+            add(&f, "read-before-key", &site_text(lines[i]));
         }
     }
 }
@@ -1191,7 +1210,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
 /// The listed cases of the design note, each as the code that had it: the
 /// file it goes in, the text planted at its end, and the pattern that must
 /// catch it.
-pub const PLANTED: [(&str, &str, &str, &str); 5] = [
+pub const PLANTED: [(&str, &str, &str, &str); 7] = [
     (
         "1 (precheck links the user's index)",
         "modules/local/vcf_precheck/main.nf",
@@ -1221,6 +1240,18 @@ pub const PLANTED: [(&str, &str, &str, &str); 5] = [
         "scripts/29-mutect2-somatic.sh",
         "planted_case_5() {\n  RUN_KEY=\"INTERVALS=${INTERVALS} panel_of_normals=${HAVE_PON}\"\n  if have_output \"$FINAL_OUTPUT\" && [ -f \"$RUN_FILE\" ] && [ \"$(cat \"$RUN_FILE\")\" = \"$RUN_KEY\" ]; then\n    echo \"Output already exists: ${FINAL_OUTPUT}\"\n    exit 0\n  fi\n}\n",
         "have-output-skip",
+    ),
+    (
+        "6 (a cache_require in a here-document stands before a read of step 36's outside calls)",
+        "scripts/07-pharmacogenomics.sh",
+        "planted_case_6() {\n  OUTSIDE=\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"\n  cat <<EOF\ncache_require outside_calls \"$OUTSIDE\" \"scripts/36-pgx-consensus.sh ${SAMPLE}\"\nEOF\n  PO_ARGS+=(-po \"$OUTSIDE\")\n}\n",
+        "contract-read:36",
+    ),
+    (
+        "7 (a step reads the reference's index before it takes its key)",
+        "scripts/29-mutect2-somatic.sh",
+        "planted_case_7() {\n  cache_step 29\n  cache_res reference \"$REF_FASTA\"\n  cut -f1 \"${REF_FASTA}.fai\" > \"${OUTPUT_DIR}/contigs.txt\"\n  cache_hit\n}\n",
+        "read-before-key",
     ),
 ];
 

@@ -213,6 +213,21 @@ report_key_record() {
   [ -n "$sum" ] || return 0
   mkdir -p "$dir/logs" && printf '%s\t%s\n' "$now" "$sum" > "$f.tmp" && mv -f "$f.tmp" "$f"
 }
+# cache_seal_kept LEGACY: cache_seal for a run that resumed a workspace. With
+# LEGACY yes (the workspace was kept from before the upgrade, or made from a
+# legacy input) the outputs are sealed as kept from before the upgrade too, so
+# no later skip calls them verified; og cache seals them as legacy anyway when
+# it cannot (an output that already has a receipt).
+cache_seal_kept() {
+  if [ "$1" = yes ]; then
+    if [ -z "$CACHE_TOKEN" ]; then
+      echo "ERROR: $(basename "$0") calls cache_seal_kept with no cache_hit before it" >&2
+      exit 2
+    fi
+    _cache seal --adopted --token "$CACHE_TOKEN" && return 0
+  fi
+  cache_seal
+}
 # cache_kept: after a skip, say whether the outputs kept are verified or kept
 # from before the upgrade, which no check verified.
 cache_kept() {

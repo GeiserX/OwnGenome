@@ -9,6 +9,8 @@
 # - the first run after the upgrade adopts a VCF its old run record vouches
 #   for, and calls nothing again;
 # - another capture BED runs mosdepth (16b) again;
+# - an exon table changed right after 16b chose its outputs from it stops
+#   the step with exit 2 and no exon table: the key comes before that read;
 # - a new Stranger catalog at the same path, size and time grades again (09b).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -158,6 +160,33 @@ same_time "$BED" sh -c 'printf "chr1\t300\t400\n" > "$1"' _ "$BED"
 : > "$FAKE_DOCKER_LOG"
 CAPTURE_BED=$BED run_expect 0 mosdepth-new-capture "${SCRIPTS}/16b-mosdepth.sh" sample1
 [ "$(count ' mosdepth --by /genome/capture\.bed ')" -eq 1 ] || fail "16b reused coverage of another capture BED"
+
+# An exon table that names none of the genes, then one that names a gene, swapped in
+# right after the read that chooses the outputs (an awk that reads it).
+GENES="${CASE_WORK}/genes.tsv" EXONS="${CASE_WORK}/exons.tsv"
+printf 'gene\thgnc_id\tchrom\tstart\tend\treasons\towner\nGENEA\tHGNC:1\tchr1\t100\t900\tsegdup\t.\n' > "$GENES"
+printf 'exon\tgene\ttranscript\tchrom\tstart\tend\nGENEB:exon1\tGENEB\tT1\tchr1\t200\t300\n' > "$EXONS"
+printf 'exon\tgene\ttranscript\tchrom\tstart\tend\nGENEA:exon1\tGENEA\tT1\tchr1\t200\t300\n' > "${CASE_WORK}/exons.new"
+mkdir -p "${CASE_WORK}/awk-swap"
+cat > "${CASE_WORK}/awk-swap/awk" <<'SHIM'
+#!/usr/bin/env bash
+rc=0
+"${REAL_AWK:?}" "$@" || rc=$?
+case " $* " in
+  *" ${EXONS_SWAP_TABLE:?} "*)
+    if [ -f "${EXONS_SWAP_TO:?}" ]; then cp "$EXONS_SWAP_TO" "$EXONS_SWAP_TABLE"; rm -f "$EXONS_SWAP_TO"; fi ;;
+esac
+exit "$rc"
+SHIM
+chmod +x "${CASE_WORK}/awk-swap/awk"
+rm -f "${GENOME_DIR}/sample1/mosdepth/sample1_callability"*
+REAL_AWK=$(command -v awk) PATH="${CASE_WORK}/awk-swap:${PATH}" EXONS_SWAP_TABLE=$EXONS EXONS_SWAP_TO="${CASE_WORK}/exons.new" \
+  CALLABILITY_GENES=$GENES CALLABILITY_EXONS=$EXONS CAPTURE_BED=$BED \
+  run_expect 2 mosdepth-exons-swap "${SCRIPTS}/16b-mosdepth.sh" sample1
+[ ! -e "${CASE_WORK}/exons.new" ] || fail "16b never read the exon table, so the planted swap never ran"
+output_has mosdepth-exons-swap 'changed while it ran'
+[ ! -e "${GENOME_DIR}/sample1/mosdepth/sample1_callability_exons.bed.gz" ] || fail "16b wrote an exon table it chose not to write from the table it read"
+echo "an exon table changed after 16b chose its outputs stops the step: PASS"
 
 # --- 09b: the Stranger catalog --------------------------------------------------------------
 EH_DIR="${GENOME_DIR}/sample1/expansion_hunter"
