@@ -2361,11 +2361,12 @@ fn clipped_rdcn_never_overflows_on_extreme_coordinates() {
         corrected("chrUn", 0, i64::MAX - 10, Some(i64::MAX), [1, 10, 1, 5]),
         Rdcn::NoEvidence
     );
-    // Extreme coordinates with controls >= 10% of the call also never overflow.
-    assert!(matches!(
-        corrected("chrUn", 0, i64::MAX / 2, Some(i64::MAX), [0, 10, 10, 2]),
-        Rdcn::Copies(_)
-    ));
+    // Extreme coordinates with controls >= 10% of the call also never
+    // overflow: the right control is half the call, so Delly's 4 is 2.
+    assert_eq!(
+        corrected("chrUn", 0, i64::MAX / 2, Some(i64::MAX), [0, 20, 10, 4]),
+        Rdcn::Copies(2)
+    );
     // A negative POS is no call to correct: it is checked before END - POS.
     assert_eq!(
         corrected("chrUn", -10, i64::MAX, Some(i64::MAX), [1, 10, 1, 5]),

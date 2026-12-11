@@ -351,8 +351,6 @@ struct Out {
     base_n: u64,
 }
 
-/// Whether a record of another caller is one to add: its fields, INFO,
-/// type and span.
 /// The keep rule of a caller: the record's fields, INFO, kind, span and
 /// its contig's length from the file's `##contig` lines.
 type Keep<'k> = dyn FnMut(&[&str], &Info, SvKind, (i64, i64), Option<i64>) -> bool + 'k;
@@ -362,6 +360,8 @@ type Keep<'k> = dyn FnMut(&[&str], &Info, SvKind, (i64, i64), Option<i64>) -> bo
 struct Taken {
     kept: usize,
     added: usize,
+    /// Added records whose RDCN was corrected, so they carry RDCN_DELLY.
+    marked: usize,
 }
 
 type CnvGaps = HashMap<(String, SvKind, i64, i64), f64>;
@@ -527,6 +527,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             {
                 items.push(format!("RDCN_DELLY={written}"));
                 added_rdcn_delly = true;
+                t.marked += 1;
             }
             items.push(format!("SVCALLER={caller}"));
             let mut row = [
@@ -600,7 +601,8 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         ));
         if corrected > 0 {
             summary.push(format!(
-                "delly: RDCN corrected for {corrected} PASS calls whose control regions a contig end cut short or whose windows hold reference gaps (an added one keeps the value Delly wrote in INFO RDCN_DELLY)"
+                "delly: RDCN corrected for {corrected} PASS calls whose control regions a contig end cut short or whose windows hold reference gaps; {} of them added, with the value Delly wrote in INFO RDCN_DELLY",
+                t.marked
             ));
         }
     }
