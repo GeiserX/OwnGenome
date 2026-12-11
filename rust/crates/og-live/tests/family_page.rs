@@ -809,6 +809,34 @@ fn the_members_side_by_side() {
     );
 }
 
+/// A gene PharmCAT and pypgx (step 32) disagree on: the member's CPIC cell
+/// names pypgx's call and says PharmCAT's is not confirmed; another gene,
+/// and another member, keep the plain call.
+#[test]
+fn a_gene_pharmcat_and_pypgx_disagree_on_reads_as_not_confirmed() {
+    let mut members = abc();
+    let a = members.get_mut("A").unwrap().as_mut().unwrap();
+    set(
+        a,
+        &["sections", "pypgx"],
+        j(r#"{"state": "ok", "data": {"comparison": {"conflicts": 1,
+            "conflict_genes": [{"gene": "CYP2C19", "pharmcat": "*1/*2", "pypgx": "*2/*2"}]}}}"#),
+    );
+    let sb = side_by_side(&names(&["A", "B", "C"]), &members);
+    assert_eq!(
+        values(&sb, "Medicines", "CYP2C19"),
+        [
+            "*1/*2 \"Intermediate Metabolizer\" (pypgx *2/*2: not confirmed)",
+            ".",
+            "no summary yet"
+        ]
+    );
+    assert_eq!(
+        values(&sb, "Medicines", "CYP2D6"),
+        ["*1/*4 \"Intermediate Metabolizer\"", ".", "no summary yet"]
+    );
+}
+
 #[test]
 fn a_summary_linking_out_of_its_run_is_never_read() {
     let root = tmp("root");
