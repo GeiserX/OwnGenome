@@ -15,7 +15,12 @@
 # (scripts/lib/companion-input.sh). Controls: a blanket "the bash steps" claim
 # and a list missing a step fail.
 #
-# Needs bcftools on PATH. Run: bash tests/test_vcf_pair_doc_claims.sh
+# The paired route runs through the page's own Setup block, so its bcftools
+# is the documented docker function. A docker stub stands in for docker: it
+# refuses an empty image name (BCFTOOLS_IMAGE not reaching a child shell),
+# then runs bcftools from PATH, or the real docker when there is none.
+#
+# Needs bcftools or docker. Run: bash tests/test_vcf_pair_doc_claims.sh
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,7 +36,9 @@ pass() { echo "ok:   $*"; }
 
 # bcftools from PATH, or else from BCFTOOLS_IMAGE (versions.env) through docker.
 HAVE_BCFTOOLS=true
-if ! command -v bcftools >/dev/null; then
+REAL_BCFTOOLS=$(command -v bcftools || true)
+REAL_DOCKER=$(command -v docker || true)
+if [ -z "$REAL_BCFTOOLS" ]; then
   if command -v docker >/dev/null; then
     # shellcheck source=../versions.env
     . "${REPO}/versions.env"
@@ -56,13 +63,36 @@ section_blocks() {
     b { sub(/^    /, ""); print }' "$1"
 }
 
+# The docker stub the page's bcftools function reaches.
+mkdir -p "${WORK}/stub"
+cat > "${WORK}/stub/docker" <<STUB
+#!/bin/sh
+image=
+for a in "\$@"; do
+  [ "\$a" = bcftools ] && break
+  image=\$a
+done
+if [ -z "\$image" ]; then
+  echo "docker stub: empty image name; BCFTOOLS_IMAGE did not reach this shell" >&2
+  exit 125
+fi
+if [ -n "${REAL_BCFTOOLS}" ]; then
+  while [ "\$1" != bcftools ]; do shift; done
+  shift
+  exec "${REAL_BCFTOOLS}" "\$@"
+fi
+exec "${REAL_DOCKER}" "\$@"
+STUB
+chmod 755 "${WORK}/stub/docker"
+
+SETUP=$(awk '/^```bash$/ { n++; b = 1; next } b && /^```$/ { b = 0; next } b && n == 2' "$PAGE")
 STEP4=$(awk '/^## 4\. / { on = 1; next } /^## / { on = 0 } on' "$PAGE" \
   | awk '/^```bash$/ { b = 1; next } b && /^```$/ { exit } b')
 PAIRED=$(section_blocks "$PAGE" '## A VCF and its gVCF from the same call run' text)
 if ! "$HAVE_BCFTOOLS"; then
   echo "SKIP: the paired route needs bcftools or docker"
-elif [ -z "$STEP4" ] || [ -z "$PAIRED" ]; then
-  fail "docs/vcf-first.md has no step 4 bash block or no paired-route text blocks"
+elif [ -z "$STEP4" ] || [ -z "$PAIRED" ] || ! grep -q '^bcftools() { docker run ' <<< "$SETUP"; then
+  fail "docs/vcf-first.md has no docker bcftools Setup block, no step 4 bash block or no paired-route text blocks"
 else
   D="${WORK}/pair"
   mkdir -p "$D"
@@ -92,13 +122,14 @@ else
 
   {
     echo 'set -euo pipefail'
-    echo 'bcftools() { command bcftools "$@"; }'
-    printf 'OWNGENOME=%q\nREF=%q\nVCF=%q\nLABEL=sample1\nIN=provider.vcf.gz\n' \
+    printf 'OWNGENOME=%q\nREF=%q\nVCF=%q\nLABEL=sample1\n' \
       "$REPO" "${D}/ref.fa" "${D}/provider.vcf.gz"
+    printf '%s\n' "$SETUP"
     printf '%s\n' "$STEP4"
     printf '%s\n' "$PAIRED" | sed "s|^GVCF=.*|GVCF=${D}/provider.g.vcf.gz|"
   } > "${WORK}/run-pair.sh"
-  if (cd "$D" && bash "${WORK}/run-pair.sh") > "${WORK}/run-pair.log" 2>&1; then
+  if (cd "$D" && env -u BCFTOOLS_IMAGE PATH="${WORK}/stub:${PATH}" bash "${WORK}/run-pair.sh") \
+    > "${WORK}/run-pair.log" 2>&1; then
     pass "the step 4 block and the paired-route blocks run as pasted"
   else
     fail "the paired route did not run: $(cat "${WORK}/run-pair.log")"
@@ -143,8 +174,44 @@ else
 fi
 
 # --- 2. The alias claim of docs/vendor-guide.md -------------------------------
-code_steps=$(grep -l 'prepare_variant_inputs' "${REPO}"/scripts/[0-9]*.sh \
-  | sed -E 's|.*/([0-9]+[a-z]?)-.*|\1|' | LC_ALL=C sort -u)
+# normalizes SCRIPT: "always" when every run of SCRIPT reaches
+# prepare_variant_inputs (a call outside any top-level if, or a top-level if
+# whose every branch, else included, calls it), "conditional" when some path
+# skips it (scripts/41-bloodtype.sh calls it only with an indexed companion
+# gVCF), "never" when it does not call it.
+normalizes() {
+  awk '
+    /^[[:space:]]*#/ { next }
+    /^if / { inif = 1; branches = 1; cur = 0; hasElse = 0; covered = 0; calls = 0; next }
+    inif && /^(elif |else)/ {
+      if (cur) covered++
+      branches++; cur = 0
+      if ($0 ~ /^else/) hasElse = 1
+      next
+    }
+    inif && /^fi/ {
+      if (cur) covered++
+      if (calls) { if (hasElse && covered == branches) always = 1; else cond = 1 }
+      inif = 0; next
+    }
+    /prepare_variant_inputs / && !/^prepare_variant_inputs\(\)/ {
+      if (inif) { cur = 1; calls++ } else always = 1
+    }
+    END { print (always ? "always" : (cond ? "conditional" : "never")) }' "$1"
+}
+
+always_steps=
+conditional_steps=
+for f in "${REPO}"/scripts/[0-9]*.sh; do
+  grep -q 'prepare_variant_inputs' "$f" || continue
+  step=$(basename "$f" | sed -E 's/^([0-9]+[a-z]?)-.*/\1/')
+  case $(normalizes "$f") in
+    always) always_steps+="${step}"$'\n' ;;
+    conditional) conditional_steps+="${step}"$'\n' ;;
+  esac
+done
+code_steps=$(printf '%s' "$always_steps" | LC_ALL=C sort -u)
+conditional_steps=$(printf '%s' "$conditional_steps" | LC_ALL=C sort -u)
 
 # doc_steps FILE: the steps the alias sentence names, one per line, sorted.
 doc_steps() {
@@ -163,18 +230,24 @@ doc_steps() {
 
 # check_guide FILE: prints each problem; returns 1 when there is one.
 check_guide() {
-  local f=$1 rc=0 named
+  local f=$1 rc=0 named step
   if grep -nE 'The bash steps that read a VCF rename' "$f"; then rc=1; fi
   named=$(doc_steps "$f")
   if [ "$named" != "$code_steps" ]; then
-    echo "${f}: names steps [$(echo "$named" | paste -sd' ' -)], the code [$(echo "$code_steps" | paste -sd' ' -)]"
+    echo "${f}: names steps [$(echo "$named" | paste -sd' ' -)] as always renaming, the code [$(echo "$code_steps" | paste -sd' ' -)]"
     rc=1
   fi
+  for step in $conditional_steps; do
+    if ! grep -qE "Step ${step#0} does so only when" "$f"; then
+      echo "${f}: step ${step} skips the rename on some paths, and the guide does not say when"
+      rc=1
+    fi
+  done
   return "$rc"
 }
 
 if out=$(check_guide "$GUIDE"); then
-  pass "docs/vendor-guide.md names exactly the bash steps that normalize aliases: $(echo "$code_steps" | paste -sd' ' -)"
+  pass "docs/vendor-guide.md names the bash steps that always rename aliases ($(echo "$code_steps" | paste -sd' ' -)) and when step(s) $(echo "$conditional_steps" | paste -sd' ' -) do"
 else
   fail "$out"
 fi
@@ -190,6 +263,12 @@ if out=$(check_guide "${WORK}/guide.md"); then
   fail "control: a list missing step 07 passed"
 else
   pass "control: a list missing step 07 fails: ${out}"
+fi
+sed 's/Step 41 does so only when/Step 41 renames them when/' "$GUIDE" > "${WORK}/guide.md"
+if out=$(check_guide "${WORK}/guide.md"); then
+  fail "control: a guide without step 41's exception passed"
+else
+  pass "control: a guide without step 41's exception fails: ${out}"
 fi
 
 if [ "$FAILS" -ne 0 ]; then
