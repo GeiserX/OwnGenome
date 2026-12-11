@@ -628,6 +628,61 @@ fn lineage_reads_both_y_placements_and_the_contamination_check() {
 }
 
 #[test]
+fn a_run_declared_other_than_male_reads_no_earlier_y_haplogroup() {
+    let d = Sample::new("y-stale", "S");
+    put_lineage(&d);
+    // No declared sex (a step run on its own): step 37 decided on indexcov.
+    expect(
+        data(&d.collect(), "y_haplogroup"),
+        "haplogroup",
+        r#""R-M269""#,
+    );
+    expect(
+        data(&d.collect_with_sex(Some("male")), "y_tree"),
+        "haplogroup",
+        r#""R-FT12345""#,
+    );
+    let withheld = |summary: &Value, key: &str, why: &str| {
+        let sec = section(summary, key);
+        expect(sec, "state", r#""missing""#);
+        expect(sec, "data", "{}");
+        let note = string(sec, "note");
+        assert!(note.contains("from an earlier run"), "{note}");
+        assert!(note.contains(why), "{note}");
+    };
+    let female = "declares the sample female";
+    // Nextflow's report passes the samplesheet's sex on the command line.
+    let summary = d.collect_with_sex(Some("female"));
+    withheld(&summary, "y_haplogroup", female);
+    withheld(&summary, "y_tree", female);
+    expect(
+        data(&summary, "haplogroup"),
+        "contamination_status",
+        r#""YES""#,
+    );
+    // With no declared sex, indexcov's reading decides, as it does for the
+    // script: female withholds the files, male reads them.
+    put_karyotype(&d, 2.0, 0.0);
+    let summary = d.collect();
+    withheld(&summary, "y_haplogroup", "indexcov infers female");
+    withheld(&summary, "y_tree", "indexcov infers female");
+    put_karyotype(&d, 1.0, 1.0);
+    expect(
+        data(&d.collect(), "y_haplogroup"),
+        "haplogroup",
+        r#""R-M269""#,
+    );
+    // A report rebuilt from the folder reads the run's manifest, which wins.
+    d.put("run_manifest.tsv", "run\tdeclared_sex\tfemale\n");
+    let summary = d.collect();
+    withheld(&summary, "y_haplogroup", female);
+    withheld(&summary, "y_tree", female);
+    // A malformed earlier file is not this run's either.
+    d.put("y_haplogroup/S_y_tree.txt", "Sample_name\n");
+    withheld(&d.collect(), "y_tree", female);
+}
+
+#[test]
 fn stranger_keeps_ungraded_loci_and_fresh_motifs_separate() {
     let d = Sample::new("repeat-followups", "S");
     put_ungraded_repeat(&d);

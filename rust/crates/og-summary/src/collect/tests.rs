@@ -212,6 +212,38 @@ fn the_declared_sex_comes_from_the_first_place_that_names_one() {
 }
 
 #[test]
+fn group_c_reads_no_y_haplogroup_for_a_run_declared_female() {
+    let d = Dir::new("collect-y-female");
+    d.put(
+        "S/y_haplogroup/S_y_haplogroup.txt",
+        "Sample_name\tHg\tValid_markers\tQC-score\nS_sorted\tR-M269\t42\t0.97\n",
+    );
+    let c = |sex: Option<&str>| {
+        collect(&Input {
+            sample: "S".into(),
+            sample_dir: d.path("S"),
+            declared_sex: sex.map(str::to_owned),
+            assets: d.path("assets"),
+            group: super::Group::C,
+            tables: String::new(),
+        })
+        .unwrap()
+        .to_json()
+    };
+    assert_eq!(
+        get(section(&c(Some("male")), "y_haplogroup"), "state"),
+        &s("ok")
+    );
+    let v = c(Some("female"));
+    let y = section(&v, "y_haplogroup");
+    assert_eq!(get(y, "state"), &s("missing"));
+    let Value::Str(note) = get(y, "note") else {
+        panic!("{y:?}")
+    };
+    assert!(note.contains("declares the sample female"), "{note}");
+}
+
+#[test]
 fn callability_against_the_catalog() {
     let d = Dir::new("collect-callability");
     assets(&d);

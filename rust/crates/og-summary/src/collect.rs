@@ -292,6 +292,8 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
             &group_c::Others::default(),
             declared_sex.as_deref(),
         );
+        let why = sections::not_male(declared_sex.as_deref(), None);
+        sections::withhold_y(&mut sections, why.as_deref());
         (sections, declared_sex)
     } else {
         let sections = read_a(input, &folder);

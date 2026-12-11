@@ -348,6 +348,43 @@ fn both_reports_show_ungraded_repeats_and_a_fresh_motif_count() {
 }
 
 #[test]
+fn a_rebuilt_report_of_a_female_run_shows_no_earlier_y_haplogroup() {
+    let d = Sample::new("report-y-stale", "S");
+    put_lineage(&d);
+    let y = [
+        "R-M269",
+        "R-FT12345",
+        "A0-T",
+        "<h2>Y-Chromosome Haplogroup</h2>",
+        "<h2>Y Placement on the Current Public Tree</h2>",
+        "## Y-Chromosome Haplogroup",
+    ];
+    d.put("run_manifest.tsv", "run\tdeclared_sex\tmale\n");
+    with_reports(&d, |txt, html| {
+        has(txt, &["R-M269 (42 markers", "Branch: R-FT12345"]);
+        has(html, &["<td>R-FT12345</td>", "<td>A0-T</td>"]);
+        for shown in &y[3..] {
+            assert!(txt.contains(shown) || html.contains(shown), "{shown}");
+        }
+    });
+    // The same files, rebuilt for a run that declares the sample female:
+    // step 37 did not run in it, so its files are an earlier run's.
+    d.put("run_manifest.tsv", "run\tdeclared_sex\tfemale\n");
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &["Contamination (haplocheck): YES, two mtDNA haplogroups"],
+        );
+        has(html, &["YES, two mtDNA haplogroups"]);
+        for report in [txt, html] {
+            for gone in y {
+                assert!(!report.contains(gone), "{gone}");
+            }
+        }
+    });
+}
+
+#[test]
 fn both_reports_render_cpsr_disagreements_and_database_versions() {
     let d = Sample::new("report-cpsr", "S");
     put_cpsr(&d);

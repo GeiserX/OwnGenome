@@ -185,6 +185,12 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         .map(str::to_owned);
     let declared_sex = declared(input, &folder, qc_declared(&a));
     post_c(input, &folder, &mut c, &others(&b), declared_sex.as_deref());
+    let inferred = a.iter().find_map(|s| match (&s.state, &s.data) {
+        (State::Ok | State::Stale, Some(Data::SexCheck(q))) => Some(q.inferred_sex),
+        _ => None,
+    });
+    let why = super::sections::not_male(declared_sex.as_deref(), inferred);
+    super::sections::withhold_y(&mut c, why.as_deref());
     let cyp2d6 = group_b::cyp2d6(input, &folder.index, &b);
     let mut sections = in_order(a.into_iter().chain(b).chain(c).collect());
     let selected = super::sections::selected_no_result(

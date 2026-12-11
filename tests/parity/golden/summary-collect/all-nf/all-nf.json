@@ -13671,38 +13671,20 @@
   "y_haplogroup": {
    "title": "Y-chromosome haplogroup (Yleaf)",
    "step": "37",
-   "state": "ok",
-   "source": "y_haplogroup/S_y_haplogroup.txt",
-   "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
-   "data": {
-    "haplogroup": "insufficient markers",
-    "valid_markers": ".",
-    "qc_score": ".",
-    "explore": []
-   }
+   "state": "missing",
+   "source": null,
+   "file_date": null,
+   "note": "not read: step 37 calls a Y haplogroup only for a male sample, and this run declares the sample female, so its file is from an earlier run",
+   "data": {}
   },
   "y_tree": {
    "title": "Y placement on the current public tree",
    "step": "37",
-   "state": "ok",
-   "source": "y_haplogroup/S_y_tree.txt",
-   "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
-   "data": {
-    "haplogroup": "no branch has a derived call",
-    "level": ".",
-    "tree": ".",
-    "path_derived": ".",
-    "path_ancestral": ".",
-    "path_no_call": ".",
-    "ancestral_in_terminal": ".",
-    "outvoted_ancestral": ".",
-    "snps_called": ".",
-    "min_depth": ".",
-    "explore": [],
-    "path": []
-   }
+   "state": "missing",
+   "source": null,
+   "file_date": null,
+   "note": "not read: step 37 calls a Y haplogroup only for a male sample, and this run declares the sample female, so its file is from an earlier run",
+   "data": {}
   },
   "y_str": {
    "title": "Y-STR markers (HipSTR)",
@@ -14398,6 +14380,8 @@
   "Variant calling",
   "Fine-grained ancestry",
   "Structural variants (Delly)",
+  "Y-chromosome haplogroup (Yleaf)",
+  "Y placement on the current public tree",
   "Y-STR markers (HipSTR)",
   "Blood groups (predicted)",
   "Archaic ancestry (IBDmix)",

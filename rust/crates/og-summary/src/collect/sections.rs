@@ -215,6 +215,45 @@ impl Coverage {
 /// selected that wrote nothing for the sample.
 pub const SELECTED_NO_RESULT: &str = "selected, no result";
 
+/// The sections of step 37, which calls a Y haplogroup only for a male
+/// sample (the script on indexcov's sex, Nextflow on the samplesheet's).
+const STEP_37: [&str; 2] = ["y_haplogroup", "y_tree"];
+
+/// Why step 37's files cannot be this run's: the run declares the sample
+/// other than male, or it declares no sex and indexcov infers female from
+/// the reads (`inferred_sex`, the sex-check section's). `None` when they can.
+pub fn not_male(declared_sex: Option<&str>, inferred_sex: Option<&str>) -> Option<String> {
+    match declared_sex {
+        Some("male") => None,
+        Some(sex) => Some(format!("this run declares the sample {sex}")),
+        None => (inferred_sex == Some("female")).then(|| {
+            "the run declares no sex and indexcov infers female from the reads".to_owned()
+        }),
+    }
+}
+
+/// Step 37's sections when they cannot be this run's (`why`, from
+/// [`not_male`]): a file of step 37 there is an earlier run's, so it is not
+/// read as this run's result. The section is `missing`, as for a sample step
+/// 37 never ran on, with a note that says why.
+pub fn withhold_y(sections: &mut [Section], why: Option<&str>) {
+    let Some(why) = why else {
+        return;
+    };
+    for s in sections.iter_mut().filter(|s| {
+        STEP_37.contains(&s.spec.key)
+            && matches!(s.state, State::Ok | State::Stale | State::Unreadable)
+    }) {
+        s.state = State::Missing;
+        s.source = None;
+        s.file_date = None;
+        s.data = None;
+        s.note = Some(format!(
+            "not read: step 37 calls a Y haplogroup only for a male sample, and {why}, so its file is from an earlier run"
+        ));
+    }
+}
+
 /// The sections whose step the run selected and that have no file, in the
 /// order of `sections`, each with a note that says so.
 ///
