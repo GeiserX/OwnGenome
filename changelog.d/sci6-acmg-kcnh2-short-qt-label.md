@@ -1,0 +1,1 @@
+- A KCNH2 or KCNQ1 secondary finding whose ClinVar conditions name only short QT syndrome is now shown as short QT syndrome, not as long QT syndrome. A finding that names both says "long QT syndrome type 2 (or type 1) or short QT syndrome". The two change the QT interval in opposite directions.
