@@ -38,11 +38,18 @@ jobs:
           docker_root=$(docker info --format '{{.DockerRootDir}}')
           echo 'Disk before cleanup'
           sudo df -h "$RUNNER_TEMP" "$docker_root"
-          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL &
-          tools=$!
+          # Remove disjoint tool trees concurrently with Docker pruning.
+          # Wait for every removal even if one of the cleanups fails.
+          tools=()
+          for path in /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf -- "$path" &
+            tools+=("$!")
+          done
           rc=0
           docker image prune --all --force || rc=$?
-          wait "$tools" || rc=$?
+          for pid in "${tools[@]}"; do
+            wait "$pid" || rc=$?
+          done
           if (( rc != 0 )); then exit "$rc"; fi
           echo 'Disk after cleanup'
           sudo df -h "$RUNNER_TEMP" "$docker_root"
