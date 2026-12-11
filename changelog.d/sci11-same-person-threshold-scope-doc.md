@@ -1,0 +1,1 @@
+- The sample-QC doc now says that step 33 lists a same-person match only from relatedness 0.9, while the family relationship check and the shared-segment estimate use KING's 0.707, and that step 33 does not list a pair between the two.
