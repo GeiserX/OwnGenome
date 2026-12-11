@@ -22,6 +22,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/secondary-findings.sh
+. "$(dirname "$0")/lib/secondary-findings.sh"
 validate_sample "$SAMPLE"
 require_complete_pipeline_outputs "$GENOME_DIR" "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
@@ -47,11 +49,21 @@ fi
 # summary (other than logs/) had a file added or removed since, and so did
 # bin/, bin/.og/ or assets/ when it is newer. A section's source that is gone
 # (its file or its whole folder removed), or the run status the summary read,
-# means the same: collect again.
+# means the same: collect again. So does a secondary-findings setting other
+# than the one the summary was collected under (it says "secondary_findings":
+# false when they were withheld): the setting is compared by value, because
+# removing .owngenome-secondary-findings, or restoring an older copy of it,
+# leaves nothing newer than the summary.
 summary_current() {
-  local s="${SAMPLE_DIR}/summary.json" newer src
+  local s="${SAMPLE_DIR}/summary.json" newer src sf
   [ -s "$s" ] && [ ! -L "$s" ] || return 1
   [ -z "$run_id" ] || grep -Fqx -e " \"run_id\": \"$run_id\"" -e " \"run_id\": \"$run_id\"," "$s" || return 1
+  sf=$(secondary_findings_setting "$SAMPLE_DIR" "") || return 1
+  if grep -Fqx -e ' "secondary_findings": false' -e ' "secondary_findings": false,' "$s"; then
+    [ "$sf" = false ] || return 1
+  else
+    [ "$sf" = true ] || return 1
+  fi
   if grep -q '^  "status_file": true' "$s"; then
     [ -e "${SAMPLE_DIR}/logs/run_status.tsv" ] || return 1
   fi
