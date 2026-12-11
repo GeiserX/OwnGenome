@@ -18,12 +18,19 @@
 #                       Mark a CYP2D6 call when the depth check fails. A
 #                       caller that stops after writing its result leaves no
 #                       call where step 36 reads it
+#   steps 21 and 32     on a long-read BAM with no depth to be had, read
+#                       the platform first: no short-read depth, header or
+#                       ALT check, no Cyrius (not even its install check),
+#                       and step 36 then passes no CYP2D6 call (control: the
+#                       same agreeing calls with a passed depth check are)
 #   step 27             passes step 36's table, even a missing one, to the
 #                       parser when PharmCAT's report has outside calls, so
 #                       outside calls step 36 no longer confirms get no
 #                       drug guidance
 # Files in CASE_WORK steer the hook: depth-status (the depth check's verdict,
-# ok by default) and interrupt (the caller writes its result, then fails).
+# ok by default), interrupt (the caller writes its result, then fails),
+# long-read (the BAM's read groups say long reads), no-depth (mosdepth and
+# the depth measurement fail) and real-outside (step 36 runs the real og).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 "${REPO_ROOT}/bin/og" version > /dev/null || fail "og does not run here: build it into bin/.og (rust/og.sh, the Guard fake-docker job does)"
@@ -60,7 +67,23 @@ put() {
 }
 case "$args" in
   *"/pgp-bin/og pgx cyp2d6-check "*)
-    put "$(opt --out)" "metric\\tvalue\\nstatus\\t$(cat "${CASE_WORK}/depth-status" 2>/dev/null || echo ok)\\nmessage\\tfake\\n" ;;
+    # As og: the platform first. Long reads get unsupported_platform with or
+    # without depth; on short reads --bam alone writes nothing.
+    if [ -e "${CASE_WORK}/long-read" ]; then
+      put "$(opt --out)" "metric\\tvalue\\nstatus\\tunsupported_platform\\nmessage\\tfake long reads\\n"
+    elif opt --all > /dev/null; then
+      put "$(opt --out)" "metric\\tvalue\\nstatus\\t$(cat "${CASE_WORK}/depth-status" 2>/dev/null || echo ok)\\nmessage\\tfake\\n"
+    fi ;;
+  "mosdepth "*|*"/pgp-bin/og pgx cyp2d6-measure "*)
+    [ ! -e "${CASE_WORK}/no-depth" ] || exit 1 ;;
+  *"/pgp-bin/og pgx outside-calls "*)
+    if [ -e "${CASE_WORK}/real-outside" ]; then
+      mapped=()
+      for w in "${@:5}"; do
+        case "$w" in /genome/*) mapped+=("$(host_path "$w")") ;; *) mapped+=("$w") ;; esac
+      done
+      exec "${OG:-${REPO_ROOT}/bin/og}" pgx outside-calls "${mapped[@]}"
+    fi ;;
   *"-m cyrius"*)
     # bash -c SCRIPT _ INSTALL BAM PREFIX OUTDIR
     if [ -e "${CASE_WORK}/interrupt" ]; then
@@ -192,6 +215,42 @@ run_rc pypgx-interrupted "${SCRIPTS}/32-pypgx.sh" sample1
 [ "$RC" -ne 0 ] || fail "step 32 exited 0 when its summary failed"
 [ ! -e "$SUMMARY" ] || fail "step 32 stopped after writing its summary and left that unchecked CYP2D6 call for step 36: $(cat "$SUMMARY")"
 rm -f "${CASE_WORK}/interrupt" "${CASE_WORK}/depth-status"
+
+# --- long reads with no depth to be had: the platform comes first ------------------
+touch "${CASE_WORK}/long-read" "${CASE_WORK}/no-depth" "${CASE_WORK}/real-outside"
+STAMP="${G}/tools/cyrius-${CYRIUS_VERSION}/INSTALLED"
+mv "$STAMP" "${STAMP}.away"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cyrius-long "${SCRIPTS}/21-cyrius.sh" sample1
+mv "${STAMP}.away" "$STAMP"
+[ "$(awk -F'\t' 'NR == 2 {print $2 "|" $3}' "$CY_TSV" 2>/dev/null)" = "None|not_run_long_reads" ] \
+  || fail "step 21 on long reads wrote no not_run_long_reads no-call: $(cat "$CY_TSV" 2>/dev/null)"
+RUNS=$(grep '^run image=' "$FAKE_DOCKER_LOG")
+if grep -E 'mosdepth|cyp2d6-measure|-m cyrius' <<<"$RUNS"; then
+  fail "step 21 measured short-read depth or ran Cyrius on a long-read BAM"
+fi
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 pypgx-long "${SCRIPTS}/32-pypgx.sh" sample1
+RUNS=$(grep '^run image=' "$FAKE_DOCKER_LOG")
+if grep -E 'mosdepth|cyp2d6-measure|samtools view -H|og cn check-bam|og bam contigs' <<<"$RUNS"; then
+  fail "step 32 did short-read work on a long-read BAM"
+fi
+grep -q -- '/pgp-bin/og pgx pypgx-summary .*--long-read' <<<"$RUNS" || fail "step 32 did not give the summary --long-read"
+DC="${G}/sample1/pypgx/sample1_cyp2d6_depth_check.tsv"
+[ "$(awk -F'\t' '$1 == "status" {print $2}' "$DC" 2>/dev/null)" = unsupported_platform ] \
+  || fail "step 32's depth check does not say unsupported_platform: $(cat "$DC" 2>/dev/null)"
+# Step 36 passes no CYP2D6 call even when Cyrius and pypgx agree; the same
+# calls with a passed depth check are passed on (the control).
+OUTSIDE="${G}/sample1/pgx_consensus/sample1_outside_calls.tsv"
+printf 'Sample\tGenotype\tFilter\nsample1\t*1/*2\tPASS\n' > "$CY_TSV"
+run_expect 0 consensus-long "${SCRIPTS}/36-pgx-consensus.sh" sample1
+if grep -q '^CYP2D6' "$OUTSIDE" 2>/dev/null; then fail "step 36 passed a CYP2D6 call from a long-read BAM: $(cat "$OUTSIDE")"; fi
+printf 'metric\tvalue\nstatus\tok\nmessage\tfake\n' > "$DC"
+run_expect 0 consensus-short "${SCRIPTS}/36-pgx-consensus.sh" sample1
+grep -q '^CYP2D6' "$OUTSIDE" 2>/dev/null \
+  || fail "control: step 36 passed no CYP2D6 call from two agreeing callers and a passed depth check: $(cat "$OUTSIDE" 2>/dev/null)"
+rm -f "${CASE_WORK}/long-read" "${CASE_WORK}/no-depth" "${CASE_WORK}/real-outside" "$DC" "$CY_TSV" "$OUTSIDE" \
+  "${G}/sample1/pgx_consensus/sample1_pgx_consensus.tsv"
 
 # --- step 27 after a caller step ran again (step 36's table removed) ---------------
 CONS="${G}/sample1/pgx_consensus/sample1_pgx_consensus.tsv"

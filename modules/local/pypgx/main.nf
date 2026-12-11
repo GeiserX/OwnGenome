@@ -22,7 +22,9 @@
     without its ALT contig. On a long-read BAM (read groups PL:PACBIO or
     PL:ONT) the check says unsupported_platform: no gene is called from depth,
     because pypgx's copy-number model reads short-read depth, and the summary
-    marks every bam gene 'not callable on long reads by this path'.
+    marks every bam gene 'not callable on long reads by this path'. The
+    platform is read first, so the ALT contig checks and the depth
+    measurement do not run then; the vcf genes are called as usual.
 
     Equivalent to: scripts/32-pypgx.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -70,25 +72,37 @@ process PYPGX {
     def alt_needs = pgx_rows.findAll { r -> r[1] == 'bam' && r[2] == 'no' }.collect { r -> "${r[0]}:${r[3]}" }.join(' ')
     def gq_floor = task.ext.gq_floor != null ? task.ext.gq_floor : 20
     """
-    # A BAM with ALT or HLA contigs is refused, as scripts/32-pypgx.sh does
-    # (og cn check-bam): its depth splits between a gene and its
-    # ALT copy, and a depth-based count reads that as a deletion. The contig
-    # names come from the BAM's header (og bam contigs).
-    og bam contigs ${bam} > bam_contigs.txt
-    og cn check-bam --header bam_contigs.txt
+    # The BAM's platform first, as scripts/32-pypgx.sh does: og writes the
+    # check here only for long reads (PL:PACBIO or PL:ONT). No gene is then
+    # called from depth, so the ALT contig checks and the depth measurement
+    # below do not run; the vcf genes are called as usual.
+    og pgx cyp2d6-check --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
+    DEPTH_STATUS=""
+    if [ -e ${meta.id}_cyp2d6_depth_check.tsv ]; then
+        DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
+    fi
     OUTBASE="${meta.id}_pypgx_results"
     mkdir -p "\$OUTBASE"
 
-    # CYP2D6 depth check (CYP2D6_DEPTH measured it), with the MAPQ >= 20 and
-    # gene-body shares counted here from the BAM, as scripts/32-pypgx.sh does
-    MEASURE=""
-    if og pgx cyp2d6-measure --bam ${bam} --out cyp2d6_mapq_shares.tsv && [ -s cyp2d6_mapq_shares.tsv ]; then
-        MEASURE="--measure cyp2d6_mapq_shares.tsv"
-    else
-        echo "WARNING: the MAPQ >= 20 and gene-body depth at CYP2D6 was not measured; the check says 'not measured'"
+    if [ "\$DEPTH_STATUS" != unsupported_platform ]; then
+        # A BAM with ALT or HLA contigs is refused, as scripts/32-pypgx.sh does
+        # (og cn check-bam): its depth splits between a gene and its
+        # ALT copy, and a depth-based count reads that as a deletion. The contig
+        # names come from the BAM's header (og bam contigs).
+        og bam contigs ${bam} > bam_contigs.txt
+        og cn check-bam --header bam_contigs.txt
+
+        # CYP2D6 depth check (CYP2D6_DEPTH measured it), with the MAPQ >= 20 and
+        # gene-body shares counted here from the BAM, as scripts/32-pypgx.sh does
+        MEASURE=""
+        if og pgx cyp2d6-measure --bam ${bam} --out cyp2d6_mapq_shares.tsv && [ -s cyp2d6_mapq_shares.tsv ]; then
+            MEASURE="--measure cyp2d6_mapq_shares.tsv"
+        else
+            echo "WARNING: the MAPQ >= 20 and gene-body depth at CYP2D6 was not measured; the check says 'not measured'"
+        fi
+        og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} \$MEASURE --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
+        DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
     fi
-    og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} \$MEASURE --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
-    DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
 
     # pypgx reads its bundle from ~/pypgx-bundle. HOME is the task directory,
     # so nothing is written inside the image (a read-only Singularity image
@@ -112,7 +126,7 @@ process PYPGX {
     # case: the summary says it is not callable on this reference, as
     # scripts/32-pypgx.sh does.
     NOT_CALLABLE=""
-    for NEED in ${alt_needs}; do
+    [ "\$DEPTH_STATUS" = unsupported_platform ] || for NEED in ${alt_needs}; do
       G=\${NEED%%:*} C=\${NEED#*:}
       if ! grep -qxF -e "\$C" bam_contigs.txt; then
         echo "NOTICE: the BAM has no \$C contig (reference without ALT contigs); \$G is not callable on this reference and is skipped"
@@ -121,8 +135,8 @@ process PYPGX {
       fi
     done
 
-    # Long reads (the check read the BAM's read groups): no gene is called
-    # from depth, as scripts/32-pypgx.sh does; the VCF genes are.
+    # Long reads (the platform check above): no gene is called from depth,
+    # as scripts/32-pypgx.sh does; the VCF genes are.
     LONG_READ=""
     if [ "\$DEPTH_STATUS" = unsupported_platform ]; then
         echo "NOTICE: \$(awk -F'\\t' '\$1 == "message" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)"

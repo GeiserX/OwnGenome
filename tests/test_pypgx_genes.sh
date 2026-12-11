@@ -14,7 +14,9 @@
 #     it, and not printed when the column says yes; the depth check is
 #     given the BAM, and when it says the BAM is long reads
 #     (unsupported_platform) no gene is called from depth, the vcf genes
-#     are, and the summary gets --long-read;
+#     are, and the summary gets --long-read; it says so before any
+#     short-read work, so a long-read BAM whose depth and header cannot be
+#     read still gets its vcf genes;
 #  4. the PYPGX module reads the same table and spells no gene list;
 #  5. the reports (og summary collect, then og report render): every bam
 #     gene has exactly one row in the PGx copy number block (its call, or why
@@ -33,6 +35,10 @@
 #  9. docs/32-pypgx.md names exactly the genes pypgx has no phenotype rule
 #     for (PhenotypeMethod N/A in its gene table) and, of those, the weakly
 #     supported ones no other tool here calls (second_caller none).
+# 10. the Nextflow tasks read the BAM's platform first, as the scripts do:
+#     CYP2D6_DEPTH before mosdepth, CYRIUS before Cyrius's install check,
+#     PYPGX before its ALT contig checks and depth measurement (a planted
+#     module with the order swapped must be reported).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -143,7 +149,12 @@ host() { printf '%s' "${GENOME_DIR}${1#/genome}"; }
 if [ "$1" = /pgp-bin/og ] && [ "$2" = bam ] && [ "$3" = contigs ]; then
   awk -F'\t' '$1 == "@SQ" {sub(/^SN:/, "", $2); print $2}' "$(host "$4")"
 elif [ "$1" = samtools ] && [ "$2" = view ] && [ "$3" = -H ]; then
+  printf 'samtools view -H\n' >> "$CHECK_LOG"
   [ -z "${FAKE_HEADER_FAIL:-}" ] || exit 1
+elif [ "$1" = mosdepth ] || { [ "$1" = /pgp-bin/og ] && [ "$3" = cyp2d6-measure ]; }; then
+  # Depth, which FAKE_NO_DEPTH makes unavailable.
+  printf '%s\n' "$*" >> "$CHECK_LOG"
+  [ -z "${FAKE_NO_DEPTH:-}" ] || exit 1
   cat "$(host "$4")"
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = cn ] && [ "$3" = check-bam ]; then
   [ -z "${FAKE_CHECK_FAIL:-}" ] || exit 3
@@ -173,7 +184,7 @@ run32() {
     FAKE_DOCKER_LOG="${WORK}/docker.log" FAKE_DOCKER_RUN_HOOK="${WORK}/hook" PYPGX_BIN="${WORK}/pypgx-bin" \
     PYPGX_LOG="${WORK}/$3.pypgx" SUMMARY_LOG="${WORK}/$3.summary" FAKE_PYPGX_FAIL="${FAKE_PYPGX_FAIL:-}" \
     FAKE_HEADER_FAIL="${FAKE_HEADER_FAIL:-}" FAKE_CHECK_FAIL="${FAKE_CHECK_FAIL:-}" \
-    FAKE_DEPTH_STATUS="${FAKE_DEPTH_STATUS:-}" CHECK_LOG="${WORK}/$3.check" \
+    FAKE_DEPTH_STATUS="${FAKE_DEPTH_STATUS:-}" FAKE_NO_DEPTH="${FAKE_NO_DEPTH:-}" CHECK_LOG="${WORK}/$3.check" \
     "$BASH" "${REPO}/scripts/32-pypgx.sh" "$S" > "${WORK}/$3.out" 2>&1 || rc=$?
   RC=$rc
 }
@@ -245,6 +256,16 @@ expect "long reads: the VCF-only calls as usual" "$(vcf_calls longread)" "$WANT_
 expect "long reads: the summary still lists every bam gene" "$(sum_arg longread bam-genes)" "$WANT_BAM"
 if grep -q -- '--long-read' "${WORK}/longread.summary"; then ok "long reads: --long-read to the summary"; else bad "long reads: no --long-read to the summary"; fi
 if grep -q -- ' --bam ' "${WORK}/shipped.check"; then ok "the depth check is given the BAM"; else bad "the depth check is not given the BAM"; fi
+# Long reads whose depth and header cannot be read: the platform comes
+# first, so no short-read step runs and the vcf genes are still called.
+FAKE_DEPTH_STATUS=unsupported_platform FAKE_NO_DEPTH=1 FAKE_HEADER_FAIL=1 run32 "$CAT" alt longread-nodepth
+expect "long reads, no depth: exit 0" "$RC" 0
+expect "long reads, no depth: the VCF-only calls as usual" "$(vcf_calls longread-nodepth)" "$WANT_VCF"
+expect "long reads, no depth: no short-read depth or header read" \
+  "$(grep -cE '^(mosdepth|/pgp-bin/og pgx cyp2d6-measure|samtools view -H)' "${WORK}/longread-nodepth.check")" 0
+expect "long reads, no depth: the platform is the only check" \
+  "$(sed -n 's/^.*cyp2d6-check //p' "${WORK}/longread-nodepth.check" | sed "s|/genome/$S/aligned/${S}_sorted.bam|BAM|")" "--bam BAM --out ${S}_cyp2d6_depth_check.tsv"
+if grep -qE '^(mosdepth|samtools view -H)' "${WORK}/shipped.check"; then ok "control: short reads measure depth and read the header"; else bad "short reads: no depth or header read logged"; fi
 if grep -q -- '--long-read' "${WORK}/shipped.summary"; then bad "short reads: --long-read passed"; else ok "control: short reads pass no --long-read"; fi
 
 set_col GSTT1 3 yes > "${WORK}/gstt1-yes.tsv"
@@ -443,6 +464,28 @@ done
 sed 's/^CYP2C9,\([^,]*,[^,]*,[^,]*,[^,]*,[^,]*\),Score,/CYP2C9,\1,N\/A,/' "$GT" > "${WORK}/gt-cyp2c9.csv"
 if [ "$(GT="${WORK}/gt-cyp2c9.csv" no_rule)" != "$(no_rule)" ]; then ok "control, CYP2C9 without a phenotype rule changes the no-rule set"
 else bad "control, CYP2C9 without a phenotype rule left the no-rule set as it was"; fi
+
+# --- 10. the Nextflow tasks read the platform first ----------------------------------
+# first_line FILE PATTERN: the line number of PATTERN's first match in the
+# script block of FILE, or 0
+first_line() { awk -v p="$2" '/^    script:/ {on = 1} /^    stub:/ {on = 0} on && index($0, p) {print NR; exit}' "$1" | grep . || echo 0; }
+# before FILE FIRST LATER: 0 when FIRST comes first and LATER is there
+before() {
+  local a b
+  a=$(first_line "$1" "$2") b=$(first_line "$1" "$3")
+  [ "$a" -gt 0 ] && [ "$b" -gt 0 ] && [ "$a" -lt "$b" ]
+}
+# shellcheck disable=SC2016  # ${bam} is the module's text, not this shell's
+GATE='og pgx cyp2d6-check --bam ${bam}'
+for pair in "pgx_consensus|mosdepth -n" "cyrius|INSTALLED" "pypgx|og cn check-bam" "pypgx|og pgx cyp2d6-measure"; do
+  mod="${REPO}/modules/local/${pair%%|*}/main.nf" later=${pair#*|}
+  if before "$mod" "$GATE" "$later"; then ok "${pair%%|*}: the platform is read before ${later}"
+  else bad "${pair%%|*}: the platform is not read before ${later}"; fi
+done
+awk -v g="$GATE" 'index($0, g) {held = $0; next} {print} index($0, "mosdepth -n") && held {print held; held = ""}' \
+  "${REPO}/modules/local/pgx_consensus/main.nf" > "${WORK}/planted-depth.nf"
+if before "${WORK}/planted-depth.nf" "$GATE" "mosdepth -n"; then bad "a planted CYP2D6_DEPTH with mosdepth first passed"
+else ok "control, a planted CYP2D6_DEPTH with mosdepth first reported"; fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "${FAILS} check(s) failed"

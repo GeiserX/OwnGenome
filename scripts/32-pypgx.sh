@@ -9,10 +9,11 @@
 # (og pgx cyp2d6-check, docs/rust.md).
 # When the reads there are multi-mapped (a BAM aligned to a reference with
 # ALT contigs), the summary's CYP2D6 row says Indeterminate instead of the
-# call, and <sample>_cyp2d6_depth_check.tsv says why. The check also reads
-# the BAM's read groups: on long reads (PL:PACBIO or PL:ONT) it says
-# unsupported_platform, no gene is called from depth (pypgx's copy-number
-# model reads short-read depth), and the summary marks every bam gene 'not
+# call, and <sample>_cyp2d6_depth_check.tsv says why. Before any of that, og
+# reads the BAM's read groups: on long reads (PL:PACBIO or PL:ONT) the check
+# says unsupported_platform, no gene is called from depth (pypgx's
+# copy-number model reads short-read depth), the ALT contig checks and the
+# depth measurement do not run, and the summary marks every bam gene 'not
 # callable on long reads by this path'. The vcf genes are called as usual.
 #
 # The summary (og pgx pypgx-summary) also looks up, for each
@@ -87,28 +88,43 @@ if [ "$BUNDLE_TAG" != "$PYPGX_BUNDLE_VERSION" ]; then
   exit 1
 fi
 
+# The BAM's platform before anything short-read: og pgx cyp2d6-check with
+# --bam alone reads the read groups and writes the check only for long reads
+# (PL:PACBIO or PL:ONT), as unsupported_platform. No gene is then called
+# from depth, so the ALT contig checks and the depth measurement below do
+# not run; the vcf genes, which need the bundle checked above, still are.
+CHECK="${OUTPUT_DIR}/${SAMPLE}_cyp2d6_depth_check.tsv"
+run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "${OG_IMAGE}" \
+  /pgp-bin/og pgx cyp2d6-check --bam "$(cpath "$BAM")" --out "${SAMPLE}_cyp2d6_depth_check.tsv"
+DEPTH_STATUS=""
+if [ -e "$CHECK" ]; then
+  DEPTH_STATUS=$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK")
+fi
+
 # A BAM aligned to a reference with ALT or HLA contigs is refused: pypgx
 # reads copy number from depth, and that depth splits between a gene and its
 # ALT copy, which reads as a deletion (og cn check-bam, exit 4; the step
 # exits 1). A check that cannot run (the header cannot be read, or og fails)
 # stops the step with exit 2: an unchecked BAM never reaches pypgx. It runs
 # after the bundle check, which starts no container.
-HDR="${OUTPUT_DIR}/bam_header.part"
-rc=0
-if run_in --cpus 1 --memory 1g "${SAMTOOLS_IMAGE}" samtools view -H "$(cpath "$BAM")" > "$HDR"; then
-  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${OG_IMAGE}" \
-    /pgp-bin/og cn check-bam --header "$(cpath "$HDR")" || rc=$?
-  rm -f "$HDR"
-  if [ "$rc" -eq 4 ]; then
-    exit 1
-  elif [ "$rc" -ne 0 ]; then
-    echo "ERROR: the ALT contig check of the BAM header failed (exit ${rc}), so ${BAM} was not checked; the step stops." >&2
+if [ "$DEPTH_STATUS" != unsupported_platform ]; then
+  HDR="${OUTPUT_DIR}/bam_header.part"
+  rc=0
+  if run_in --cpus 1 --memory 1g "${SAMTOOLS_IMAGE}" samtools view -H "$(cpath "$BAM")" > "$HDR"; then
+    run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${OG_IMAGE}" \
+      /pgp-bin/og cn check-bam --header "$(cpath "$HDR")" || rc=$?
+    rm -f "$HDR"
+    if [ "$rc" -eq 4 ]; then
+      exit 1
+    elif [ "$rc" -ne 0 ]; then
+      echo "ERROR: the ALT contig check of the BAM header failed (exit ${rc}), so the BAM was not checked; the step stops." >&2
+      exit 2
+    fi
+  else
+    rm -f "$HDR"
+    echo "ERROR: could not read the header of the BAM, so its ALT contig check could not run; the step stops." >&2
     exit 2
   fi
-else
-  rm -f "$HDR"
-  echo "ERROR: could not read the header of ${BAM}, so its ALT contig check could not run; the step stops." >&2
-  exit 2
 fi
 
 # The genes and how each is called come from assets/pgx_genes.tsv (one row per
@@ -156,37 +172,38 @@ GQ_FLOOR=${PYPGX_GQ_FLOOR:-20}
 # module does. The measurement runs in PYPGX_IMAGE and writes a relative
 # path from DEPTH_DIR.
 # A missing og stops the step (exit 127), even in `measure`.
-DEPTH_DIR="${OUTPUT_DIR}/cyp2d6_depth"
-CHECK="${OUTPUT_DIR}/${SAMPLE}_cyp2d6_depth_check.tsv"
-SHARES="${DEPTH_DIR}/mapq_shares.tsv"
-mkdir -p "$DEPTH_DIR"
-rm -f "$CHECK" "$SHARES"
-echo "CYP2D6 depth check..."
-run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "${OG_IMAGE}" \
-  /pgp-bin/og pgx cyp2d6-bed > "${DEPTH_DIR}/regions.bed"
-for Q in 0 1; do
-  run_in --cpus 2 --memory 2g "${MOSDEPTH_IMAGE}" \
-    mosdepth -n -c chr22 -t 2 -Q "$Q" -b "$(cpath "${DEPTH_DIR}/regions.bed")" \
-      "$(cpath "${DEPTH_DIR}/q${Q}")" "$(cpath "$BAM")"
-done
-MEASURE=()
-rc=0
-run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$DEPTH_DIR")" "${PYPGX_IMAGE}" \
-  /pgp-bin/og pgx cyp2d6-measure --bam "$(cpath "$BAM")" --out mapq_shares.tsv || rc=$?
-[ "$rc" -ne 127 ] || exit 1
-if [ "$rc" -eq 0 ] && [ -s "$SHARES" ]; then
-  MEASURE=(--measure cyp2d6_depth/mapq_shares.tsv)
-else
-  echo "WARNING: the MAPQ >= 20 and gene-body depth at CYP2D6 was not measured; the check says 'not measured'"
-  rm -f "$SHARES"
+if [ "$DEPTH_STATUS" != unsupported_platform ]; then
+  DEPTH_DIR="${OUTPUT_DIR}/cyp2d6_depth"
+  SHARES="${DEPTH_DIR}/mapq_shares.tsv"
+  mkdir -p "$DEPTH_DIR"
+  rm -f "$CHECK" "$SHARES"
+  echo "CYP2D6 depth check..."
+  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "${OG_IMAGE}" \
+    /pgp-bin/og pgx cyp2d6-bed > "${DEPTH_DIR}/regions.bed"
+  for Q in 0 1; do
+    run_in --cpus 2 --memory 2g "${MOSDEPTH_IMAGE}" \
+      mosdepth -n -c chr22 -t 2 -Q "$Q" -b "$(cpath "${DEPTH_DIR}/regions.bed")" \
+        "$(cpath "${DEPTH_DIR}/q${Q}")" "$(cpath "$BAM")"
+  done
+  MEASURE=()
+  rc=0
+  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$DEPTH_DIR")" "${PYPGX_IMAGE}" \
+    /pgp-bin/og pgx cyp2d6-measure --bam "$(cpath "$BAM")" --out mapq_shares.tsv || rc=$?
+  [ "$rc" -ne 127 ] || exit 1
+  if [ "$rc" -eq 0 ] && [ -s "$SHARES" ]; then
+    MEASURE=(--measure cyp2d6_depth/mapq_shares.tsv)
+  else
+    echo "WARNING: the MAPQ >= 20 and gene-body depth at CYP2D6 was not measured; the check says 'not measured'"
+    rm -f "$SHARES"
+  fi
+  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "${OG_IMAGE}" \
+    /pgp-bin/og pgx cyp2d6-check \
+      --all cyp2d6_depth/q0.regions.bed.gz \
+      --mapq1 cyp2d6_depth/q1.regions.bed.gz \
+      ${MEASURE[@]+"${MEASURE[@]}"} --bam "$(cpath "$BAM")" --out "${SAMPLE}_cyp2d6_depth_check.tsv"
+  # A check that wrote nothing counts as failed: CYP2D6 is then Indeterminate.
+  DEPTH_STATUS=$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null || true)
 fi
-run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "${OG_IMAGE}" \
-  /pgp-bin/og pgx cyp2d6-check \
-    --all cyp2d6_depth/q0.regions.bed.gz \
-    --mapq1 cyp2d6_depth/q1.regions.bed.gz \
-    ${MEASURE[@]+"${MEASURE[@]}"} --bam "$(cpath "$BAM")" --out "${SAMPLE}_cyp2d6_depth_check.tsv"
-# A check that wrote nothing counts as failed: CYP2D6 is then Indeterminate.
-DEPTH_STATUS=$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null || true)
 
 # A gene whose callable_without_alt is no lies on an ALT contig of GRCh38
 # (GSTT1 on chr22_KI270879v1_alt). A BAM aligned to a reference without ALT
@@ -195,7 +212,7 @@ DEPTH_STATUS=$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null || tr
 # callable on this reference (a property of the reference, not a tool error).
 NOT_CALLABLE=() CALL_BAM_GENES=$BAM_GENES
 mapfile -t NEED < <(awk -F'\t' '!/^#/ && $1 != "gene" && $2 == "bam" && $3 == "no" {print $1 "\t" $4}' "$PGX_GENES")
-if [ "${#NEED[@]}" -gt 0 ]; then
+if [ "${#NEED[@]}" -gt 0 ] && [ "$DEPTH_STATUS" != unsupported_platform ]; then
   CONTIGS=()
   for n in "${NEED[@]}"; do CONTIGS+=("${n#*$'\t'}"); done
   rc=0
@@ -220,8 +237,8 @@ if [ "${#NEED[@]}" -gt 0 ]; then
   done
 fi
 
-# Long reads (the check read the BAM's read groups): no gene is called from
-# depth; the summary says why for each bam gene.
+# Long reads (the platform check above): no gene is called from depth; the
+# summary says why for each bam gene.
 LONG_READ=()
 if [ "$DEPTH_STATUS" = unsupported_platform ]; then
   echo "NOTICE: $(awk -F'\t' '$1 == "message" {print $2}' "$CHECK")"

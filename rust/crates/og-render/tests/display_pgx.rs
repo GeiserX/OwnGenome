@@ -104,6 +104,47 @@ fn measured_depth_check_shows_mean_depths_and_all_four_shares() {
 }
 
 #[test]
+fn a_long_read_depth_check_shows_its_status_and_no_depth() {
+    // `og pgx cyp2d6-check` on a long-read BAM: no depth was measured.
+    let cells: String = [
+        "gene_depth_all",
+        "gene_depth_mapq1",
+        "flank_depth_all",
+        "flank_depth_mapq1",
+        "gene_mapq1_share",
+        "gene_mapq20_share",
+        "body_depth_all",
+        "body_mapq1_share",
+        "body_mapq20_share",
+    ]
+    .iter()
+    .map(|k| format!(r#", "{k}": "not measured""#))
+    .collect();
+    let s = summary(
+        &format!(
+            r#""pypgx": {{"state": "ok", "data": {{
+            "genes_called": 16, "genes_total": 29, "cyp2d6": "not called",
+            "depth_check": {{"status": "unsupported_platform"{cells}}}}}}}"#
+        ),
+        "null",
+    );
+    let lines = pgx::pypgx_lines(&s.section("pypgx")).expect("pypgx lines");
+    assert_eq!(
+        lines,
+        ["CYP2D6 depth check: unsupported_platform; MAPQ shares: not measured in this run"]
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for report in [&txt, &page] {
+        assert!(report.contains("CYP2D6 depth check: unsupported_platform"));
+        assert!(
+            !report.contains("mean depth, all reads"),
+            "a depth was shown"
+        );
+    }
+}
+
+#[test]
 fn cyp2d6_consensus_shows_weak_pypgx_evidence_even_when_callers_agree() {
     let s = summary(
         r#""pypgx": {"state": "ok", "data": {
