@@ -506,6 +506,10 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             .variant(VariantKey::parse(&variant))
             .event_if_none(EventKey::parse(&variant))
             .evidence("Variant", &s(&variant))
+            // The list that set it aside and why, which a finding merged
+            // by variant keeps (the genes ClinVar lists a hit under).
+            .evidence("Reporting list", &s(&sf_list))
+            .evidence("Not reported", &s(meaning.trim_end_matches('.')))
             .evidence("Evidence gaps", val(row, "evidence_notes"));
             if let Some(held) = held {
                 finding = finding.evidence("Call", &s(held));

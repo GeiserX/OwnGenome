@@ -372,12 +372,7 @@ impl Hit {
     /// lists it under several genes and does not say which one its
     /// classification is for. `None` for a hit with one named gene.
     pub fn gene_note(&self) -> Option<String> {
-        (!self.gene_resolved()).then(|| {
-            format!(
-                "ClinVar lists this variant under {} and does not say which gene the classification is for",
-                and_list(&self.genes())
-            )
-        })
+        (!self.gene_resolved()).then(|| unresolved_gene_note(&self.genes()))
     }
 
     /// `chrom:pos ref>alt`.
@@ -456,6 +451,15 @@ impl Hit {
         }
         Value::Object(m)
     }
+}
+
+/// Why a hit ClinVar lists under `genes` (two or more) counts for none of
+/// them as it stands; every report and the charts give this one text.
+pub fn unresolved_gene_note(genes: &[&str]) -> String {
+    format!(
+        "ClinVar lists this variant under {} and does not say which gene the classification is for",
+        and_list(genes)
+    )
 }
 
 /// `A`, `A and B`, `A, B and C`.
