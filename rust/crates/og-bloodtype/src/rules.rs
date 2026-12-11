@@ -559,6 +559,11 @@ fn with_lacks(mut row: Row, lacks: &[String], used: &[&Site]) -> Row {
     row
 }
 
+/// What lacking HPA-1a means beyond the shared platelet text: only an
+/// HPA-1a-negative person can make anti-HPA-1a, so an HPA-1a/1a person who
+/// lacks HPA-1b never gets it.
+const HPA1A_MEANING: &str = "HPA-1a is the platelet antigen most often behind FNAIT and post-transfusion purpura in white populations: an HPA-1a-negative (HPA-1b/1b) mother can make anti-HPA-1a against an HPA-1a-positive baby";
+
 /// The table's meaning column for the antigens the person lacks, as a note
 /// part: `lacks HPA-1a: <meaning>`. Only rows with a meaning (HPA, HNA) give one.
 fn meaning(system: &str, lacks: &[String], used: &[&Site]) -> Vec<String> {
@@ -572,6 +577,11 @@ fn meaning(system: &str, lacks: &[String], used: &[&Site]) -> Vec<String> {
     }
     let prefix = format!("{}-", system.split('-').next().unwrap_or_default());
     let names: Vec<String> = lacks.iter().map(|a| format!("{prefix}{a}")).collect();
+    let text = if system == "HPA-1" && lacks.iter().any(|a| a == "1a") {
+        format!("{HPA1A_MEANING}; {text}")
+    } else {
+        text.to_owned()
+    };
     vec![format!("lacks {}: {text}", names.join(", "))]
 }
 

@@ -50,7 +50,8 @@
 # caveat: why a short-read call at that site is less certain (confidence low in the table).
 # meaning: for the platelet and neutrophil antigens, what lacking one of them means, written
 #   into the note of the system's row when the genome predicts the person lacks it. It is
-#   information about the antigen, not advice.
+#   information about the antigen, not advice. Step 41 adds the HPA-1a sentence (anti-HPA-1a is
+#   the usual cause of FNAIT in white populations) only for a person who lacks HPA-1a.
 chrom	start	end	kind	system	name	ref	alt	ref_means	alt_means	hgvs	rsid	caveat	meaning	high_prevalence	null_on
 chr9	133257520	133257521	site	ABO	ABO_261	T	TC	O.01 (c.261delG)	no c.261delG	ABO c.261delG	rs8176719				
 chr9	133255928	133255929	site	ABO	ABO_802	C	T	not O.02	O.02	ABO c.802G>A	rs41302905				
@@ -279,7 +280,7 @@ chr19	48703806	48703807	site	Secretor	FUT2_01N18	C	A	Se	null	FUT2 c.851C>A	rs371
 chr19	48703837	48703838	site	Secretor	FUT2_01N12	G	A	Se	null	FUT2 c.882G>A	rs1800030				
 chr19	48703856	48703857	site	Secretor	FUT2_01N13	G	A	Se	null	FUT2 c.901G>A	rs144269088				
 chr19	48703938	48703939	site	Secretor	FUT2_01N14	C	T	Se	null	FUT2 c.983C>T	rs200626231				
-chr17	47283363	47283364	site	HPA-1	HPA1_176	T	C	1a	1b	ITGB3 c.176T>C	rs5918		HPA-1a is the platelet antigen most often behind FNAIT and post-transfusion purpura in white populations: an HPA-1a-negative (HPA-1b/1b) mother can make anti-HPA-1a against an HPA-1a-positive baby; a platelet antigen a person lacks can raise antibodies in a pregnancy (against the baby's platelets: fetal and neonatal alloimmune thrombocytopenia, FNAIT) or after a transfusion (post-transfusion purpura, refractoriness to platelet transfusions)	1a	
+chr17	47283363	47283364	site	HPA-1	HPA1_176	T	C	1a	1b	ITGB3 c.176T>C	rs5918		a platelet antigen a person lacks can raise antibodies in a pregnancy (against the baby's platelets: fetal and neonatal alloimmune thrombocytopenia, FNAIT) or after a transfusion (post-transfusion purpura, refractoriness to platelet transfusions)	1a	
 chr17	4933085	4933086	site	HPA-2	HPA2_482	C	T	2a	2b	GP1BA c.482C>T	rs6065		a platelet antigen a person lacks can raise antibodies in a pregnancy (against the baby's platelets: fetal and neonatal alloimmune thrombocytopenia, FNAIT) or after a transfusion (post-transfusion purpura, refractoriness to platelet transfusions)		
 chr17	44375696	44375697	site	HPA-3	HPA3_2621	A	C	3a	3b	ITGA2B c.2621T>G	rs5911		a platelet antigen a person lacks can raise antibodies in a pregnancy (against the baby's platelets: fetal and neonatal alloimmune thrombocytopenia, FNAIT) or after a transfusion (post-transfusion purpura, refractoriness to platelet transfusions)		
 chr17	47284586	47284587	site	HPA-4	HPA4_506	G	A	4a	4b	ITGB3 c.506G>A	rs5917		a platelet antigen a person lacks can raise antibodies in a pregnancy (against the baby's platelets: fetal and neonatal alloimmune thrombocytopenia, FNAIT) or after a transfusion (post-transfusion purpura, refractoriness to platelet transfusions)	4a	
