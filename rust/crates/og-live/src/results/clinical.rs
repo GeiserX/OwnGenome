@@ -954,6 +954,25 @@ mod tests {
     }
 
     #[test]
+    fn a_held_nested_interval_row_shows_its_reason_on_the_paralogs_card() {
+        let summary = parse(
+            r#""parascopy":{"state":"ok","data":{"cn_intervals":{"rows":2,
+              "by_status":{"called":1,"not assessed":1},
+              "changes":[{"locus":"D-F","name":"D-F region","chrom":"chr22","start":"99",
+                          "end":"200","copies":"1","expected":"2","change":"deletion"}],
+              "nested":[{"locus":"D-G","name":"D-G region","chrom":"chr22","start":"99",
+                         "end":"300","why":"outside_between_counts","inner":"D-F"}]}}}"#,
+        );
+        let out = card("paralogs", &summary).unwrap();
+        assert!(
+            out.lines.iter().any(|l| l.contains("D-G region")
+                && l.contains("the rest of it falls between two copy numbers")),
+            "{:?}",
+            out.lines
+        );
+    }
+
+    #[test]
     fn an_unclear_dmd_carrier_keeps_the_cardiac_follow_up() {
         let summary = parse(
             r#""carrier":{"state":"ok","data":{"uncertain":[

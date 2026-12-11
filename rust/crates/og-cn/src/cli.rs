@@ -344,6 +344,7 @@ fn bed(a: &Args, out: &mut dyn Write) -> Result<u8, Fail> {
     } else {
         loci.to_vec()
     };
+    let mut rows = Vec::new();
     for loc in &names {
         let Some(r) = cat.bedcov(loc) else {
             return Err(fail2(Error(format!(
@@ -352,6 +353,14 @@ fn bed(a: &Args, out: &mut dyn Write) -> Result<u8, Fail> {
             ))));
         };
         for (c, s, e, n) in r.regions() {
+            writeln!(out, "{c}\t{s}\t{e}\t{n}").map_err(unwritten)?;
+        }
+        rows.push(r);
+    }
+    // The interval rows' targets outside each smaller row they hold, which
+    // og cn intervals reads to tell nested changes apart (nested.rs).
+    if a.get("--kind").is_some() {
+        for (c, s, e, n) in nested::outside_regions(&rows) {
             writeln!(out, "{c}\t{s}\t{e}\t{n}").map_err(unwritten)?;
         }
     }
@@ -576,8 +585,23 @@ fn call_intervals(
     }
     // A larger row whose change is that of a smaller row inside it is not
     // reported as a change of its own (nested.rs).
+    // The outside parts the table measured; a missing one leaves its row
+    // unresolved (an older table), a moved one is refused as above.
+    let mut parts = Means::new();
+    for (c, s, e, n) in nested::outside_regions(rows) {
+        let Some(l) = by_name.get(n.as_str()) else {
+            continue;
+        };
+        if (l.chrom.as_str(), l.start, l.end) != (c.as_str(), s, e) {
+            return Err(Error(format!(
+                "segment {n} has other coordinates in the bedcov table"
+            )));
+        }
+        parts.insert(n, l.sum / (e - s) as f64);
+    }
     let verdicts = nested::resolve(
         &read.iter().map(|(r, b, m)| (*r, b, m)).collect::<Vec<_>>(),
+        &parts,
         sex,
     );
     let mut out = Vec::new();

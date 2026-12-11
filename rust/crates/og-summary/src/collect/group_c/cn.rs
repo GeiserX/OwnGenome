@@ -589,13 +589,13 @@ fn read_cn_intervals(path: &str) -> Result<Value, String> {
         let cell = |k: &str| r.get(k).flatten().unwrap_or_default().to_owned();
         *by.entry(cell("status")).or_default() += 1;
         // A larger row og cn did not report because a smaller row inside it
-        // holds the change (`explained_by:` or `not_separable_from:` and
-        // that row's locus).
+        // holds the change (`explained_by:`, `not_separable_from:`, or
+        // `outside_<why>:` when the rest of it could not say, and that row's
+        // locus).
         let reason = r.get("reason").flatten().unwrap_or_default();
-        if let Some((why, inner)) = reason
-            .split_once(':')
-            .filter(|(w, _)| matches!(*w, "explained_by" | "not_separable_from"))
-        {
+        if let Some((why, inner)) = reason.split_once(':').filter(|(w, _)| {
+            matches!(*w, "explained_by" | "not_separable_from") || w.starts_with("outside_")
+        }) {
             let keep = ["locus", "name", "chrom", "start", "end"];
             nested.push(
                 keep.iter()
@@ -850,6 +850,20 @@ mod tests {
         assert_eq!(
             key(&nested[0], "why"),
             Some(&Value::Str("explained_by".into()))
+        );
+        assert_eq!(key(&nested[0], "inner"), Some(&Value::Str("D-F".into())));
+        // A row the rest of which could not say is listed with its reason.
+        let v = read(
+            "unresolved",
+            "D-F\tD-F region\tchr22\t100\t200\tcalled\t1\t2\tdeletion\t1.00\t.\n\
+             D-G\tD-G region\tchr22\t100\t300\tnot assessed\t.\t2\t.\t1.27\toutside_between_counts:D-F\n",
+        );
+        let Some(Value::Array(nested)) = key(&v, "nested") else {
+            panic!("{v:?}")
+        };
+        assert_eq!(
+            key(&nested[0], "why"),
+            Some(&Value::Str("outside_between_counts".into()))
         );
         assert_eq!(key(&nested[0], "inner"), Some(&Value::Str("D-F".into())));
         // A table without such a row has no `nested` key.
