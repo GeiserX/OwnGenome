@@ -166,6 +166,32 @@ fn named_genotype(genotype: &str, members: &[Member]) -> String {
         .join(", ")
 }
 
+/// The name both reports and the live page give Exomiser's class.
+pub const ACMG_COLUMN: &str = "Exomiser automated ACMG-style class (includes your symptom match)";
+
+/// Exomiser's class with the criteria it applied (`acmg_evidence`, as
+/// `PM2,PP4`) in brackets, so a class raised by PP4 (the symptom terms) or
+/// PP5 (ClinVar) shows it; the class alone when the summary has no
+/// criteria (a table written before the column existed, or `.`).
+pub fn class_with_criteria(class: String, v: &Value) -> String {
+    let criteria = match v {
+        Value::Object(m) => match m.get("acmg_evidence") {
+            Some(Value::Str(c)) => c
+                .split(',')
+                .map(str::trim)
+                .filter(|c| !c.is_empty() && *c != ".")
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    if criteria.is_empty() {
+        class
+    } else {
+        format!("{class} ({})", criteria.join(", "))
+    }
+}
+
 fn genes<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
     list(Some(d.need("genes")?), &format!("{PATH}.genes"))
 }
@@ -217,12 +243,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                     format!("; {}", py(disease)?)
                 };
                 w.push(format!(
-                    "       {} {} {} {} ACMG {}{disease}",
+                    "       {} {} {} {} Exomiser ACMG-style class {}{disease}",
                     f("variant")?,
                     named_genotype(&f("genotype")?, &members),
                     f("consequence")?,
                     f("hgvs")?,
-                    f("acmg")?
+                    class_with_criteria(f("acmg")?, v)
                 ));
             }
         }
@@ -272,7 +298,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     format!("{variant} {}", named_genotype(&f("genotype")?, &members)),
                     format!("{} {}", f("consequence")?, f("hgvs")?),
                 ));
-                row.push(Cell::Text(f("acmg")?));
+                row.push(Cell::Text(class_with_criteria(f("acmg")?, v)));
                 row.push(Cell::Text(f("disease")?));
                 row.push(viewer_of(&variant));
                 rows.push(row);
@@ -302,7 +328,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     "Score",
                     "Symptom match",
                     "Variant",
-                    "ACMG (Exomiser)",
+                    ACMG_COLUMN,
                     "Linked disease",
                 ]
                 .map(str::to_owned)
