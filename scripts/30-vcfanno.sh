@@ -129,6 +129,9 @@ if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
 fi
 
 echo "Input VCF (indexed): ${VEP_VCF}"
+# The run from the compressed VEP output this step may just have made.
+vcfanno_run "$VEP_VCF"
+cache_start
 
 
 NOCHR_TRACKS=()   # Tracks that use bare chromosome names (1, 2, 3)
@@ -200,7 +203,6 @@ if [ ${#NOCHR_TRACKS[@]} -eq 0 ] && [ ${#CHR_TRACKS[@]} -eq 0 ]; then
   cp "${VEP_VCF}.tbi" "${OUTPUT_FILE}.tbi.tmp"
   mv "${OUTPUT_FILE}.tmp" "${OUTPUT_FILE}"
   mv "${OUTPUT_FILE}.tbi.tmp" "${OUTPUT_FILE}.tbi"
-  vcfanno_run "$VEP_VCF"
   cache_seal
   exit 0
 fi
@@ -424,7 +426,6 @@ fi
 mv "${WORK_DIR}/final.vcf.gz.tbi" "${OUTPUT_FILE}.tbi.tmp"
 mv "${WORK_DIR}/final.vcf.gz" "${OUTPUT_FILE}"
 mv "${OUTPUT_FILE}.tbi.tmp" "${OUTPUT_FILE}.tbi"
-vcfanno_run "$VEP_VCF"
 cache_seal
 
 # --- Summary ---

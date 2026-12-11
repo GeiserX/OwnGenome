@@ -112,7 +112,11 @@ else
     cache_seal
   fi
 
-  # Step 2: Run Manta workflow
+  # Step 2: Run Manta workflow, as the run of the calls from here
+  manta_call
+  cache_out raw "$RAW"
+  cache_out raw_index "${RAW}.tbi"
+  cache_start
   echo "Running Manta (this takes 1-3 hours for 30X WGS)..."
   run_in \
     --cpus "$THREADS" --memory 16g \
@@ -128,9 +132,6 @@ else
   # later steps read (step 3).
   mv -f "$DIPLOID" "$RAW"
   mv -f "${DIPLOID}.tbi" "${RAW}.tbi"
-  manta_call
-  cache_out raw "$RAW"
-  cache_out raw_index "${RAW}.tbi"
   cache_seal
 fi
 

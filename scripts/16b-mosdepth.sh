@@ -160,7 +160,6 @@ callability() {
   callability_pass
   # No gene table (mosdepth wrote none): nothing to keep, the next run tries again.
   [ -f "$CALLABLE" ] || return 0
-  callability_run
   cache_seal
 }
 mosdepth_run
@@ -206,7 +205,6 @@ run_in --cpus "${THREADS}" --memory 4g \
     "/genome/${SAMPLE}/mosdepth/${SAMPLE}" \
     "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 
-mosdepth_run
 cache_seal
 
 rm -f "$CALLABLE" "$CALLABLE_EXONS"

@@ -175,7 +175,11 @@ fi
 # adopt the results of an interrupted run.
 rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
 
-# Step 2: Run the workflow
+# Step 2: Run the workflow, as the run of the results from here
+strelka_run
+cache_out vcf "$VARIANTS"
+cache_out vcf_index "${VARIANTS}.tbi"
+cache_start
 echo "[2/2] Running Strelka2 (this takes 1-2 hours for 30X WGS)..."
 run_in --cpus "$THREADS" --memory 16g \
   "$STRELKA_IMAGE" \
@@ -188,9 +192,6 @@ if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT
   echo "  Delete ${OUTPUT_DIR}/ and run this step again." >&2
   exit 1
 fi
-strelka_run
-cache_out vcf "$VARIANTS"
-cache_out vcf_index "${VARIANTS}.tbi"
 cache_seal
 
 VARIANT_COUNT=$(run_in \
