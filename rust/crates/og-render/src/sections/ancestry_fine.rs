@@ -17,6 +17,10 @@ use crate::{html, text};
 
 const PATH: &str = "sections.ancestry_fine.data";
 
+/// The `group` of a `not_painted` row for a chromosome the panel has no
+/// genetic map for (`og_ancestry::chroms::NO_MAP`, which the tests check).
+pub const NO_MAP: &str = "no genetic map in the panel";
+
 /// The two levels the model reports, with their headings.
 pub const LEVELS: [(&str, &str); 2] = [
     ("continent", "Continental groups"),
@@ -114,19 +118,22 @@ pub fn left_out(d: &Value) -> Result<String, Malformed> {
 }
 
 /// The painted shares, or why there are none, and the chromosomes the
-/// painting failed on.
+/// painting failed on or the panel has no genetic map for.
 pub fn painted(d: &Value) -> Result<String, Malformed> {
-    let codes = list(d, "not_painted", PATH)?
-        .iter()
-        .map(
-            |r| match need(r, "code", &format!("{PATH}.not_painted[]"))? {
-                Value::Str(c) => Ok(c.clone()),
-                _ => Err(Malformed(format!(
-                    "{PATH}.not_painted[].code is not a text"
-                ))),
-            },
-        )
-        .collect::<Result<Vec<_>, _>>()?;
+    let at = format!("{PATH}.not_painted[]");
+    let (mut codes, mut no_map) = (Vec::new(), Vec::new());
+    for r in &list(d, "not_painted", PATH)? {
+        let Value::Str(c) = need(r, "code", &at)? else {
+            return Err(Malformed(format!(
+                "{PATH}.not_painted[].code is not a text"
+            )));
+        };
+        if matches!(get(r, "group", &at)?, Some(Value::Str(g)) if g == NO_MAP) {
+            no_map.push(c.clone());
+        } else {
+            codes.push(c.clone());
+        }
+    }
     let failed = codes.join(", ");
     let mut text = if has(d, "painting", PATH)? {
         let at = format!("{PATH}.painting[]");
@@ -141,13 +148,19 @@ pub fn painted(d: &Value) -> Result<String, Malformed> {
             })
             .collect::<Result<Vec<_>, Malformed>>()?
             .join(", ")
-    } else if failed.is_empty() {
+    } else if failed.is_empty() && no_map.is_empty() {
         "none (no chromosome long enough)".to_owned()
     } else {
         "none".to_owned()
     };
     if !failed.is_empty() {
         text += &format!("; not painted: the painting failed on {failed}");
+    }
+    if !no_map.is_empty() {
+        text += &format!(
+            "; not painted: the panel has no genetic map for {} (reinstall the panel)",
+            no_map.join(", ")
+        );
     }
     Ok(text)
 }

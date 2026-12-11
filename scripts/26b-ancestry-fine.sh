@@ -134,8 +134,16 @@ run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c \
   'bcftools view -Oz -o "$1.gz" "$1" && bcftools index -t "$1.gz" && rm -f "$1"' _ "${W}/genotypes.vcf"
 # The chromosomes to phase and paint: 100 genotyped SNVs or more spanning
 # 5 cM or more (og ancestry-fine chroms, rust/crates/og-ancestry, says why).
+# One with enough SNVs but no genetic map in the panel goes to the no-map
+# list, which the report names apart: a fault of the panel, not the genome.
 CHROMS=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
-  /pgp-bin/og ancestry-fine chroms --counts "${W}/counts.tsv" --maps "${P}/maps")
+  /pgp-bin/og ancestry-fine chroms --counts "${W}/counts.tsv" --maps "${P}/maps" \
+    --no-map "${W}/fractions/${SAMPLE}_no_map.txt")
+NO_MAP=""
+if [ -s "${WORK}/fractions/${SAMPLE}_no_map.txt" ]; then
+  NO_MAP=$(paste -sd' ' "${WORK}/fractions/${SAMPLE}_no_map.txt")
+  echo "WARNING: the panel has no genetic map for ${NO_MAP} (${PANEL}/maps), so they are not painted; scripts/setup.sh --ancestry-fine-panel installs the panel again" >&2
+fi
 
 # --- 2. The fractions: projection on the groups' frequencies --------------------
 # og ancestry-fine project writes each level's fractions (.Q), its bootstrap
@@ -148,7 +156,10 @@ run_in --cpus "$THREADS" --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE
     --sample "$SAMPLE" --bootstrap "$BOOT" --seed 1 --threads "$THREADS" --out-dir "${W}/fractions" \
   || { echo "ERROR: the projection failed (message above)" >&2; exit 1; }
 
-if [ -z "$CHROMS" ]; then
+if [ -z "$CHROMS" ] && [ -n "$NO_MAP" ]; then
+  echo "[3/5] No chromosome to paint: the panel has no genetic map for ${NO_MAP}, and no other has 100 genotyped SNVs spanning 5 cM: no phasing and no painting."
+  echo "[4/5] Skipped."
+elif [ -z "$CHROMS" ]; then
   echo "[3/5] No chromosome has 100 genotyped SNVs spanning 5 cM: no phasing and no painting."
   echo "[4/5] Skipped."
 else

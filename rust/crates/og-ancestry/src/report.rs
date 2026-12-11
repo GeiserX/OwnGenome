@@ -7,7 +7,9 @@
 //!   standard error and 2.5 to 97.5 percentile range, each continental
 //!   group's share of the painted genome, a `left_out` row for each group
 //!   the model leaves out and a `not_painted` row for each chromosome the
-//!   painting failed on (the paint folder's `failed.txt`).
+//!   painting failed on (the paint folder's `failed.txt`) and for each one
+//!   the panel has no genetic map for (`<S>_no_map.txt` in the fractions
+//!   folder, which `og ancestry-fine chroms --no-map` writes).
 //! - `<S>_painting.bed` and `<S>_painting.png`: the painting.
 //! - `<S>_ancestry_fine.txt`: the plain text, also printed.
 //!
@@ -431,6 +433,8 @@ pub struct Summary<'a> {
     pub painted_chroms: &'a [String],
     pub gone: &'a [(Level, String)],
     pub failed: &'a [String],
+    /// Chromosomes with enough SNVs that the panel has no genetic map for.
+    pub no_map: &'a [String],
 }
 
 /// Shares largest first, ties in order of first appearance.
@@ -498,7 +502,7 @@ pub fn text_block(s: &Summary<'_>) -> String {
                 rjust(&pct(Some(*sh)), 5)
             ));
         }
-    } else if s.failed.is_empty() {
+    } else if s.failed.is_empty() && s.no_map.is_empty() {
         out.push(
             "Chromosome painting: none. No chromosome had enough genotyped SNVs spanning 5 cM."
                 .into(),
@@ -510,6 +514,13 @@ pub fn text_block(s: &Summary<'_>) -> String {
         out.push(format!(
             "  Not painted: the painting failed on {} (the step's log says why).",
             s.failed.join(", ")
+        ));
+    }
+    if !s.no_map.is_empty() {
+        out.push(format!(
+            "  Not painted: the panel has no genetic map for {}. The panel folder is incomplete; \
+             setup.sh --ancestry-fine-panel installs it again.",
+            s.no_map.join(", ")
         ));
     }
     out.push(String::new());
@@ -614,6 +625,16 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
     } else {
         Vec::new()
     };
+    let no_map_path = Path::new(adm).join(format!("{sample}_no_map.txt"));
+    let no_map: Vec<String> = if no_map_path.is_file() {
+        crate::read_lines(&no_map_path)?
+            .iter()
+            .map(|l| pycompat::num::py_strip(l).to_owned())
+            .filter(|l| !l.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let stats = Path::new(adm).join(format!("{sample}_sites.txt"));
     let n_sites = if stats.is_file() {
         let text = std::fs::read(&stats).map_err(|e| crate::cannot_read(&stats, &e))?;
@@ -656,6 +677,12 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
     for c in &failed {
         table.push_str(&format!("not_painted\t{c}\tpainting failed\t.\t.\t.\t.\n"));
     }
+    for c in &no_map {
+        table.push_str(&format!(
+            "not_painted\t{c}\t{}\t.\t.\t.\t.\n",
+            crate::chroms::NO_MAP
+        ));
+    }
     let mut bed = String::from("#chrom\tstart\tend\thaplotype\tgroup\n");
     for r in &rows {
         bed.push_str(&format!(
@@ -674,6 +701,7 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
         painted_chroms: &painted_chroms,
         gone: &gone,
         failed: &failed,
+        no_map: &no_map,
     });
     let png = painting_png(&rows);
 

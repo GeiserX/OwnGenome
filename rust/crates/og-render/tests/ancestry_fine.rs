@@ -195,3 +195,42 @@ fn without_a_picture_the_card_has_no_image() {
         "no legend without the painting"
     );
 }
+
+#[test]
+fn a_chromosome_with_no_genetic_map_is_not_blamed_on_the_genome() {
+    assert_eq!(
+        og_render::sections::ancestry_fine::NO_MAP,
+        og_ancestry::chroms::NO_MAP
+    );
+    // No chromosome painted: the table og ancestry-fine report writes when
+    // chroms found chr7 with enough SNVs but no map in the panel.
+    let keep = |l: &&str| !l.starts_with("painting\t") && !l.starts_with("not_painted\t");
+    let base: Vec<&str> = TABLE.lines().filter(keep).collect();
+    let with = |extra: &str| format!("{}\n{extra}", base.join("\n"));
+    for (tag, table, want, not) in [
+        (
+            "nomap",
+            with(&format!(
+                "not_painted\tchr7\t{}\t.\t.\t.\t.\n",
+                og_ancestry::chroms::NO_MAP
+            )),
+            "none; not painted: the panel has no genetic map for chr7 (reinstall the panel)",
+            "no chromosome long enough",
+        ),
+        // Control: nothing named, so the genome's SNVs are the reason.
+        (
+            "sparse",
+            with(""),
+            "none (no chromosome long enough)",
+            "no genetic map",
+        ),
+    ] {
+        let d = sample(tag, false);
+        std::fs::write(d.join("ancestry_fine/S_ancestry_fine.tsv"), table).unwrap();
+        let (txt, page) = reports(&d);
+        for doc in [&txt, &page] {
+            assert!(doc.contains(want), "{tag}: {doc}");
+            assert!(!doc.contains(not), "{tag}: {doc}");
+        }
+    }
+}
