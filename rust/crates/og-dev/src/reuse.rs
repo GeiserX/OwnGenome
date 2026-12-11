@@ -144,6 +144,9 @@ static PRESENCE_EXIT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static VAR_REF: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)"));
 static REQUIRE: LazyLock<Regex> = LazyLock::new(|| re(r"^(if\s+!\s*)?cache_require\s"));
+/// A here-document's start (not a `<<<` here-string), and its end word.
+static HEREDOC: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"(?:^|[^<])<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)"#));
 static STOP: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:exit|return)\s+[1-9][0-9]*\b|^die\b|^fail\b"));
 static ASSIGN: LazyLock<Regex> =
@@ -192,8 +195,168 @@ fn is_require(lines: &[&str], i: usize) -> bool {
     }
 }
 
-fn indent(line: &str) -> usize {
-    line.len() - line.trim_start().len()
+/// A block a bash line can sit in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    If,
+    Loop,
+    Case,
+}
+
+/// The first word of each command of a bash line outside quotes, with the
+/// quote state carried from line to line: `;`, `&`, `|`, `(` and `)` end a
+/// command, and `;;` ends a `case` arm (returned as `;;`). A comment ends the
+/// line.
+fn command_words(line: &str, sq: &mut bool, dq: &mut bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut first = true;
+    let mut esc = false;
+    let mut prev = ' ';
+    let mut chars = line.chars().peekable();
+    let flush = |word: &mut String, first: &mut bool, out: &mut Vec<String>| {
+        if *first && !word.is_empty() {
+            out.push(std::mem::take(word));
+            *first = false;
+        }
+        word.clear();
+    };
+    while let Some(c) = chars.next() {
+        if esc {
+            esc = false;
+            prev = c;
+            continue;
+        }
+        if *sq {
+            if c == '\'' {
+                *sq = false;
+            }
+            prev = c;
+            continue;
+        }
+        if *dq {
+            match c {
+                '\\' => esc = true,
+                '"' => *dq = false,
+                _ => {}
+            }
+            prev = c;
+            continue;
+        }
+        match c {
+            '\\' => {
+                esc = true;
+                first = false;
+            }
+            '\'' => {
+                *sq = true;
+                first = false;
+            }
+            '"' => {
+                *dq = true;
+                first = false;
+            }
+            '#' if prev.is_whitespace() || prev == ';' => break,
+            ';' if chars.peek() == Some(&';') => {
+                chars.next();
+                flush(&mut word, &mut first, &mut out);
+                out.push(";;".into());
+                first = true;
+            }
+            ';' | '&' | '|' | '(' | ')' => {
+                flush(&mut word, &mut first, &mut out);
+                first = true;
+            }
+            c if c.is_whitespace() => flush(&mut word, &mut first, &mut out),
+            c => {
+                if first {
+                    word.push(c);
+                }
+            }
+        }
+        prev = c;
+    }
+    flush(&mut word, &mut first, &mut out);
+    out
+}
+
+/// The branches each line of a bash script sits in, outermost first. Each
+/// `then`, `elif`, `else`, loop body and `case` arm opens a branch of its
+/// own, so a line runs whenever an earlier one does only when that line's
+/// branches are a prefix of its own. Lines inside a here-document, or in a
+/// quote that spans lines, open nothing.
+fn branches(lines: &[&str]) -> Vec<Vec<usize>> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut stack: Vec<(Block, Option<usize>)> = Vec::new();
+    let mut next = 0usize;
+    let (mut sq, mut dq) = (false, false);
+    let mut heredoc: Option<String> = None;
+    let mut open = |stack: &mut Vec<(Block, Option<usize>)>, kind: Block| {
+        if let Some(top) = stack.last_mut()
+            && top.0 == kind
+        {
+            next += 1;
+            top.1 = Some(next);
+        }
+    };
+    for line in lines {
+        out.push(stack.iter().filter_map(|f| f.1).collect());
+        if let Some(end) = &heredoc {
+            if line.trim() == end {
+                heredoc = None;
+            }
+            continue;
+        }
+        let in_case_arm = |stack: &Vec<(Block, Option<usize>)>| {
+            stack
+                .last()
+                .is_some_and(|f| f.0 == Block::Case && f.1.is_none())
+        };
+        let was_quoted = sq || dq;
+        let words = command_words(line, &mut sq, &mut dq);
+        if was_quoted {
+            continue;
+        }
+        for w in words {
+            match w.as_str() {
+                "if" => stack.push((Block::If, None)),
+                "then" | "elif" | "else" => open(&mut stack, Block::If),
+                "fi" => {
+                    if stack.last().is_some_and(|f| f.0 == Block::If) {
+                        stack.pop();
+                    }
+                }
+                "for" | "while" | "until" | "select" => stack.push((Block::Loop, None)),
+                "do" => open(&mut stack, Block::Loop),
+                "done" => {
+                    if stack.last().is_some_and(|f| f.0 == Block::Loop) {
+                        stack.pop();
+                    }
+                }
+                "case" => stack.push((Block::Case, None)),
+                "esac" => {
+                    if stack.last().is_some_and(|f| f.0 == Block::Case) {
+                        stack.pop();
+                    }
+                }
+                ";;" => {
+                    if let Some(top) = stack.last_mut()
+                        && top.0 == Block::Case
+                    {
+                        top.1 = None;
+                    }
+                }
+                // Any other word where a `case` waits for its next pattern
+                // opens an arm.
+                _ if in_case_arm(&stack) => open(&mut stack, Block::Case),
+                _ => {}
+            }
+        }
+        if let Some(m) = HEREDOC.captures(line) {
+            heredoc = Some(m[1].to_owned());
+        }
+    }
+    out
 }
 
 /// The step of a step script, from its name (`scripts/07-pharmacogenomics.sh` → `07`).
@@ -364,6 +527,11 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         lines.truncate(i);
     }
     let funcs = functions(lang, &lines);
+    let blocks = if lang == Lang::Bash {
+        branches(&lines)
+    } else {
+        vec![Vec::new(); lines.len()]
+    };
     let mut add = |f: &str, p: &str, site: &str| {
         *counts
             .entry((rel.to_owned(), f.to_owned(), p.to_owned(), site.to_owned()))
@@ -384,8 +552,9 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         Vec::new()
     };
     // Whether a require for contract path `k` (spelled in it, or through a
-    // variable `var`) comes before line `at` in its function, at its depth
-    // or above.
+    // variable `var`) comes before line `at` in its function, in the
+    // branch of `at` or one that holds it: one inside an `if` the read is
+    // outside of, or in another branch, may not run.
     // Whether require `j` names contract path `k`: spelled in it, through
     // `var`, or through a variable assigned that path earlier in its
     // function.
@@ -406,7 +575,7 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         requires.iter().any(|&j| {
             j < at
                 && funcs[j] == funcs[at]
-                && indent(lines[j]) <= indent(lines[at])
+                && blocks[at].starts_with(&blocks[j])
                 && names(j, k, var)
         })
     };

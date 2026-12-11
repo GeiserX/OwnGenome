@@ -12,11 +12,16 @@ pub const USAGE: &str = "usage: og cache hit|seal [--token KEY] [--adopted] --st
        og cache recipe --recipe N [--image REF]... [--og]
        og cache digest FILE...
        og cache id FILE...
+       og cache verify DIGEST FILE [DIGEST FILE]...
+       og cache verify --unchanged
 hit: exit 0 when every output is the one these inputs make, 1 when the step must run; either way it
-     prints the key of the inputs as they are now, for seal's --token.
+     prints the key of the inputs as they are now, for seal's --token, and on a hit of legacy outputs
+     (adopted, or made from a legacy input) a second line, legacy.
 seal: record the outputs; --token is the key hit printed before the tool ran, and seal refuses when an
      input changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
 recipe: print the recipe hash of a step, for a reader's --producer.
+verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
+     note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
 Exit 2: the step must not run (inputs that disagree, a required input with no receipt), with what to do.
 ";
 
@@ -110,9 +115,13 @@ fn build(args: &[String]) -> Result<Built, String> {
     let genome = std::env::var_os("GENOME_DIR")
         .filter(|g| !g.is_empty())
         .map(std::path::PathBuf::from);
+    let downloads = std::env::var_os("OG_DOWNLOADS")
+        .filter(|g| !g.is_empty())
+        .map(std::path::PathBuf::from);
     let mut act = Action::new(&step, &recipe)
         .memo(Memo::for_host())
-        .genome_dir(genome.as_deref());
+        .genome_dir(genome.as_deref())
+        .downloads_dir(downloads.as_deref());
     let mut outs = 0;
     for (flag, v) in &ops {
         act = match flag.as_str() {
@@ -254,13 +263,18 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 if adopted || token.is_some() {
                     return usage_error(err, "--adopted and --token are for seal");
                 }
-                match act.hit_token() {
-                    Ok((hit, key)) => {
+                match act.hit_detail() {
+                    Ok((hit, key, legacy)) => {
                         if writeln!(out, "{key}").is_err() {
                             return 2;
                         }
                         match hit {
-                            Hit::Hit => 0,
+                            Hit::Hit => {
+                                if legacy && writeln!(out, "legacy").is_err() {
+                                    return 2;
+                                }
+                                0
+                            }
                             Hit::Miss(why) => {
                                 let _ = writeln!(err, "og cache: run: {why}");
                                 1
@@ -318,6 +332,14 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
             0
         }
+        Some("verify") => match crate::verify::cli(rest, Path::new(crate::verify::STATE)) {
+            Ok(()) => 0,
+            Err(crate::verify::Failed::Usage(e)) => usage_error(err, &e),
+            Err(crate::verify::Failed::Changed(e)) => {
+                let _ = writeln!(err, "{e}");
+                2
+            }
+        },
         Some(other) => usage_error(err, &format!("unknown verb {other:?}")),
         None => 2,
     }
