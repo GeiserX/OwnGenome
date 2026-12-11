@@ -12,6 +12,9 @@
 //!    and a baseline that grew fails.
 //! 4. An mtime read with `stat` or `date -r`, and a skip by `return 0`,
 //!    are sites.
+//! 5. A time anywhere in a `stat` format and a negated skip
+//!    (`[ ! -s "$OUT" ] || exit 0`) are sites, and a `cache_require`
+//!    covers the read of its own path, not another path in its function.
 
 use og_dev::reuse;
 use std::fs;
@@ -328,4 +331,53 @@ fn an_mtime_read_and_a_skip_by_return_are_sites() {
     .map(|(f, p)| ((*f).to_owned(), (*p).to_owned()))
     .collect();
     assert_eq!(got, want);
+}
+
+#[test]
+fn a_time_inside_a_longer_stat_format_and_a_negated_skip_are_sites() {
+    let none = std::env::temp_dir().join(format!("og-reuse-{}-none2", std::process::id()));
+    let contract = reuse::contract_paths(&none);
+    let text = "a() {\n  t=$(stat -c '%s %Y' \"$f\")\n}\nb() {\n  t=$(stat -f '%z %m' \"$f\")\n}\nc() {\n  t=$(stat --format=\"%n %Z\" \"$f\")\n}\nd() {\n  [ ! -s \"$OUT\" ] || exit 0\n}\ne() {\n  [[ ! -f \"$OUT\" ]] || return 0\n}\nf() {\n  n=$(stat -c '%s' \"$f\")\n  [ ! -s \"$OUT\" ] || echo present\n}\n";
+    let mut found = reuse::Counts::new();
+    reuse::scan_text("scripts/x.sh", text, &contract, &mut found);
+    let got: Vec<(String, String)> = found
+        .keys()
+        .map(|(_, f, p)| (f.clone(), p.clone()))
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("a", "mtime-read"),
+        ("b", "mtime-read"),
+        ("c", "mtime-read"),
+        ("d", "presence-skip"),
+        ("e", "presence-skip"),
+    ]
+    .iter()
+    .map(|(f, p)| ((*f).to_owned(), (*p).to_owned()))
+    .collect();
+    assert_eq!(
+        got, want,
+        "a size alone and a test that only prints are not sites"
+    );
+}
+
+#[test]
+fn a_cache_require_covers_its_own_path_only() {
+    let contract = reuse::contract_paths(&repo());
+    let text = "main_like() {\n  OUTSIDE=\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"\n  cache_require outside_calls \"$OUTSIDE\" \"scripts/36-pgx-consensus.sh ${SAMPLE}\"\n  [ -s \"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\" ] && echo outside\n  [ -f \"${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf\" ] && echo hits\n}\n";
+    let mut found = reuse::Counts::new();
+    reuse::scan_text(
+        "scripts/07-pharmacogenomics.sh",
+        text,
+        &contract,
+        &mut found,
+    );
+    let got: Vec<(String, String, u64)> = found
+        .iter()
+        .map(|((_, f, p), n)| (f.clone(), p.clone(), *n as u64))
+        .collect();
+    assert_eq!(
+        got,
+        vec![("main_like".to_owned(), "contract-read:06".to_owned(), 1)],
+        "the outside calls are required, step 06's hits in the same function are not"
+    );
 }

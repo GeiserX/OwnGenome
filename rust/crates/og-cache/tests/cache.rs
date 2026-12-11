@@ -499,10 +499,17 @@ fn a_prerequisite_from_before_receipts_passes_until_a_source_changes() {
     write(&g.join("S1/S1_pharmcat.json"), b"{}");
     // The first call takes the snapshot and vouches for what is there.
     assert!(matches!(step07_in(&g, "a.bam").hit(), Ok(Hit::Miss(_))));
-    assert!(g.join("S1").join(og_cache::action::SNAPSHOT).is_file());
+    let snap = g.join("S1").join(og_cache::action::SNAPSHOT);
+    assert!(snap.join("alignment").is_file());
+    assert!(
+        !snap.starts_with(g.join("S1/.owngenome-cache")),
+        "the snapshot must outlive a cleared cache folder"
+    );
     step07_in(&g, "a.bam").seal(false).unwrap();
     assert_eq!(step07_in(&g, "a.bam").hit(), Ok(Hit::Hit));
-    // The alignment replaced after the upgrade: the old outside calls are refused.
+    // The alignment replaced after the upgrade, and the cache folder cleared
+    // to free space: the old outside calls are still refused.
+    let _ = fs::remove_dir_all(g.join("S1/.owngenome-cache"));
     write(&g.join("S1/a.bam"), b"bam B");
     let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
         panic!("outside calls from before the upgrade must not pass with a new BAM");
@@ -571,6 +578,14 @@ fn a_folder_digest_changes_with_any_file_in_it() {
         .unwrap();
     }
     assert_eq!(digest(&w, None).unwrap(), digest(&v, None).unwrap());
+    // A name with a tab and one with a backslash and a t list differently.
+    let t = d.join("tab");
+    let e = d.join("esc");
+    fs::create_dir_all(&t).unwrap();
+    fs::create_dir_all(&e).unwrap();
+    write(&t.join("a\tb"), b"x");
+    write(&e.join("a\\tb"), b"x");
+    assert_ne!(digest(&t, None).unwrap(), digest(&e, None).unwrap());
 }
 
 /// Step 36 at CACHE_RECIPE `n`.
@@ -665,4 +680,108 @@ fn a_prerequisite_from_before_receipts_is_older_code_once_its_producer_is_above_
         panic!("the snapshot must not vouch for older code's output");
     };
     assert!(msg.contains("older version of its step"), "{msg}");
+}
+
+/// Step 07 reading the calls too, as a person's input next to the alignment.
+fn step07_calls(g: &Path) -> Action {
+    step07_in(g, "a.bam").input(
+        Kind::Input,
+        "calls",
+        None,
+        Some(&g.join("S1/S1.vcf.gz")),
+        false,
+    )
+}
+
+/// Step 04 in small: the calls from the alignment.
+fn step04(g: &Path) -> Action {
+    Action::new("04", "1")
+        .genome_dir(Some(g))
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&g.join("S1/a.bam")),
+            false,
+        )
+        .output("calls", &g.join("S1/S1.vcf.gz"))
+}
+
+fn upgraded_sample(name: &str) -> PathBuf {
+    let g = scratch(name);
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1/a.bam"), b"bam A");
+    write(&g.join("S1/S1.vcf.gz"), b"calls from bam A");
+    write(
+        &g.join("S1/S1_outside_calls.tsv"),
+        b"made before the upgrade",
+    );
+    g
+}
+
+#[test]
+fn an_adopted_upstream_output_still_vouches_for_a_prerequisite_from_before_receipts() {
+    // The producer adopts its old output first, then the consumer runs.
+    let g = upgraded_sample("snapshot-adopted-first");
+    assert_eq!(step04(&g).seal(true), Ok(Sealed::Sealed));
+    assert!(
+        matches!(step07_calls(&g).hit(), Ok(Hit::Miss(_))),
+        "an adopted VCF is the file from before the upgrade, not one made since"
+    );
+    // The consumer runs first, then the producer adopts, then the consumer again.
+    let g = upgraded_sample("snapshot-adopted-later");
+    assert!(matches!(step07_calls(&g).hit(), Ok(Hit::Miss(_))));
+    assert_eq!(step04(&g).seal(true), Ok(Sealed::Sealed));
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    step07_calls(&g).seal(false).unwrap();
+    assert_eq!(
+        step07_calls(&g).hit(),
+        Ok(Hit::Hit),
+        "adopting the VCF changes nothing the consumer was made from"
+    );
+    // Calls made again from other bytes after that: the old outside calls are refused.
+    write(&g.join("S1/S1.vcf.gz"), b"calls made again, other bytes");
+    step04(&g).seal(false).unwrap();
+    assert!(matches!(step07_calls(&g).hit(), Err(Refused(_))));
+}
+
+#[test]
+fn two_runs_that_start_together_both_keep_their_snapshot_entries() {
+    use std::sync::{Arc, Barrier};
+    for round in 0..10 {
+        let g = scratch(&format!("snapshot-race-{round}"));
+        fs::create_dir_all(g.join("S1")).unwrap();
+        let roles: Vec<String> = (0..8).map(|i| format!("source{i}")).collect();
+        for r in &roles {
+            write(&g.join("S1").join(r), r.as_bytes());
+        }
+        let start = Arc::new(Barrier::new(roles.len()));
+        let runs: Vec<_> = roles
+            .iter()
+            .map(|r| {
+                let (g, r, start) = (g.clone(), r.clone(), Arc::clone(&start));
+                std::thread::spawn(move || {
+                    start.wait();
+                    Action::new("x", "1")
+                        .genome_dir(Some(&g))
+                        .input(Kind::Input, &r, None, Some(&g.join("S1").join(&r)), false)
+                        .output("out", &g.join("S1").join(format!("{r}.out")))
+                        .hit()
+                        .unwrap();
+                })
+            })
+            .collect();
+        for t in runs {
+            t.join().unwrap();
+        }
+        let snap = og_cache::action::read_snapshot(&g.join("S1"));
+        let got: Vec<&String> = snap.keys().collect();
+        assert_eq!(got, roles.iter().collect::<Vec<_>>(), "round {round}");
+        let left: Vec<_> = fs::read_dir(g.join("S1").join(og_cache::action::SNAPSHOT))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "no temporary file is left behind");
+    }
 }

@@ -151,7 +151,13 @@ pub fn writable_dir(dir: &Path) -> bool {
     if fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let probe = dir.join(format!(".probe-{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let probe = dir.join(format!(
+        ".probe-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
     match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -210,6 +216,14 @@ fn ctime_reliable(_path: &Path) -> bool {
     false
 }
 
+/// A name on one line of a folder listing: a backslash, tab or newline in it
+/// cannot make two listings the same.
+fn escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
+}
+
 fn digest_dir(root: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
     let mut lines = Vec::new();
     let mut total = 0u64;
@@ -218,16 +232,16 @@ fn digest_dir(root: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
         for e in fs::read_dir(root.join(&rel))? {
             let e = e?;
             let r = rel.join(e.file_name());
-            let shown = r
-                .to_string_lossy()
-                .replace('\t', "\\t")
-                .replace('\n', "\\n");
+            let shown = escape(&r.to_string_lossy());
             let p = root.join(&r);
             let link = fs::symlink_metadata(&p)?.file_type().is_symlink();
             if p.is_dir() {
                 if link {
                     let to = fs::read_link(&p)?;
-                    lines.push(format!("dirlink\t{shown}\t{}\n", to.to_string_lossy()));
+                    lines.push(format!(
+                        "dirlink\t{shown}\t{}\n",
+                        escape(&to.to_string_lossy())
+                    ));
                 } else {
                     todo.push(r);
                 }

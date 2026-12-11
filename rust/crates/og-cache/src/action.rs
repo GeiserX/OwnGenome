@@ -75,40 +75,97 @@ pub struct Action {
     genome: Option<PathBuf>,
 }
 
-/// Where the upgrade snapshot of a sample folder lives.
-pub const SNAPSHOT: &str = ".owngenome-cache/upgrade.json";
+/// Where the upgrade snapshot of a sample folder lives: one file per source
+/// role, holding the digest that source had when og first saw it. It is not
+/// in `.owngenome-cache`, which may be cleared to free space: a snapshot
+/// taken again after that would vouch for whatever the sources are then.
+pub const SNAPSHOT: &str = ".owngenome-upgrade";
 
-/// The upgrade snapshot of sample folder `d`: role → id; empty when none.
+/// A role as a file name: bytes outside `[A-Za-z0-9_-]` as `%XX`.
+fn role_file(role: &str) -> String {
+    role.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn role_of(file: &str) -> Option<String> {
+    let mut out = Vec::new();
+    let b = file.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            out.push(u8::from_str_radix(file.get(i + 1..i + 3)?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A recorded snapshot entry: `sha256:` and a digest, alone on its line.
+fn snapshot_entry(p: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(p).ok()?;
+    let v = text.strip_suffix('\n')?;
+    (v.len() == 71 && v.starts_with("sha256:")).then(|| v.to_owned())
+}
+
+/// The upgrade snapshot of sample folder `d`: role → `sha256:` digest;
+/// empty when none.
 pub fn read_snapshot(d: &Path) -> BTreeMap<String, String> {
-    let Ok(text) = std::fs::read_to_string(d.join(SNAPSHOT)) else {
+    let Ok(rd) = std::fs::read_dir(d.join(SNAPSHOT)) else {
         return BTreeMap::new();
     };
-    serde_json::from_str::<serde_json::Value>(&text)
-        .ok()
-        .filter(|v| v.get("format").and_then(|f| f.as_str()) == Some("og-upgrade-1"))
-        .and_then(|v| {
-            v.get("sources")?
-                .as_object()?
-                .iter()
-                .map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-                .collect()
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            if name.starts_with('.') {
+                return None;
+            }
+            Some((role_of(&name)?, snapshot_entry(&e.path())?))
         })
-        .unwrap_or_default()
+        .collect()
 }
 
-/// Writes the snapshot; one that cannot be written (a read-only folder) is
-/// kept for this call only, which vouches for what is there now, as today.
-fn write_snapshot(d: &Path, m: &BTreeMap<String, String>) {
-    let v = serde_json::json!({ "format": "og-upgrade-1", "sources": m });
-    let p = d.join(SNAPSHOT);
-    if let Some(parent) = p.parent()
-        && std::fs::create_dir_all(parent).is_ok()
-    {
-        let mut text = serde_json::to_string_pretty(&v).unwrap_or_default();
-        text.push('\n');
-        let _ = og_io::write_atomic(&p, text.as_bytes());
+/// Records `id` for `role` unless a record is there, and returns the one
+/// that holds: a record is written once, by linking a finished file into
+/// place, so two runs that start together cannot undo each other's. One
+/// that cannot be written (a read-only folder) is kept for this call only,
+/// which vouches for what is there now, as today's code does.
+fn record_snapshot(d: &Path, role: &str, id: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let dir = d.join(SNAPSHOT);
+    let dest = dir.join(role_file(role));
+    if let Some(had) = snapshot_entry(&dest) {
+        return had;
+    }
+    if std::fs::create_dir_all(&dir).is_err() {
+        return id.to_owned();
+    }
+    let tmp = dir.join(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = std::fs::write(&tmp, format!("{id}\n"))
+        .and_then(|()| std::fs::File::open(&tmp)?.sync_all());
+    let linked = written.and_then(|()| std::fs::hard_link(&tmp, &dest));
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            snapshot_entry(&dest).unwrap_or_else(|| id.to_owned())
+        }
+        _ => id.to_owned(),
     }
 }
+
+/// An input as found on disk: its path, id, receipt and `sha256:` digest.
+type Found = (PathBuf, String, Option<Receipt>, String);
 
 /// The inputs as found on disk: the key's inputs and the lineage.
 struct Resolved {
@@ -140,13 +197,22 @@ pub fn shown(p: &Path) -> String {
 /// The id of a file: its receipt's output id when a receipt beside it
 /// records these bytes, else `sha256:` and its digest. The receipt comes too.
 pub fn identify(path: &Path, memo: Option<&Memo>) -> std::io::Result<(String, Option<Receipt>)> {
+    identify_digest(path, memo).map(|(id, r, _)| (id, r))
+}
+
+/// [`identify`], and `sha256:` with the file's digest whatever its receipt.
+fn identify_digest(
+    path: &Path,
+    memo: Option<&Memo>,
+) -> std::io::Result<(String, Option<Receipt>, String)> {
     let d = digest(path, memo)?;
+    let content = format!("sha256:{}", d.sha256);
     if let Some(r) = Receipt::read(path)?
         && r.outputs.get(&r.this) == Some(&d)
     {
-        return Ok((r.output_id(), Some(r)));
+        return Ok((r.output_id(), Some(r), content));
     }
-    Ok((format!("sha256:{}", d.sha256), None))
+    Ok((content.clone(), None, content))
 }
 
 impl Action {
@@ -261,7 +327,7 @@ impl Action {
         })?;
         let memo = self.memo.as_ref();
         // What each input is on disk: None for an absent optional one.
-        let mut found: Vec<Option<(PathBuf, String, Option<Receipt>)>> = Vec::new();
+        let mut found: Vec<Option<Found>> = Vec::new();
         for i in &self.inputs {
             let path = match &i.path {
                 Some(p) if p.exists() => p,
@@ -278,34 +344,30 @@ impl Action {
                     continue;
                 }
             };
-            let (id, receipt) = identify(path, memo).map_err(|e| {
+            let (id, receipt, content) = identify_digest(path, memo).map_err(|e| {
                 Refused(format!(
                     "ERROR: cannot read {} ({}): {e}",
                     shown(path),
                     i.role
                 ))
             })?;
-            found.push(Some((path.clone(), id, receipt)));
+            found.push(Some((path.clone(), id, receipt, content)));
         }
-        // The upgrade snapshot: per sample folder, the first id seen of each
-        // of the person's inputs that has no receipt.
-        let mut snaps: BTreeMap<PathBuf, (BTreeMap<String, String>, bool)> = BTreeMap::new();
+        // The upgrade snapshot: per sample folder, the first digest seen of
+        // each of the person's inputs that no run has made since the
+        // upgrade: one with no receipt, or one only adopted, which is still
+        // the file from before the upgrade.
+        let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
         for (i, f) in self.inputs.iter().zip(&found) {
-            if let (Kind::Input, Some((p, id, None))) = (i.kind, f)
+            if let (Kind::Input, Some((p, _, r, content))) = (i.kind, f)
+                && r.as_ref().is_none_or(|r| r.adopted)
                 && let Some(d) = self.sample_dir(p)
             {
-                let e = snaps
-                    .entry(d.clone())
-                    .or_insert_with(|| (read_snapshot(&d), false));
-                if !e.0.contains_key(&i.role) {
-                    e.0.insert(i.role.clone(), id.clone());
-                    e.1 = true;
+                let m = snaps.entry(d.clone()).or_insert_with(|| read_snapshot(&d));
+                if !m.contains_key(&i.role) {
+                    let held = record_snapshot(&d, &i.role, content);
+                    m.insert(i.role.clone(), held);
                 }
-            }
-        }
-        for (d, (m, changed)) in &snaps {
-            if *changed {
-                write_snapshot(d, m);
             }
         }
         let mut inputs = BTreeMap::new();
@@ -331,7 +393,7 @@ impl Action {
         };
         for (i, f) in self.inputs.iter().zip(&found) {
             let q = Self::qualified(i);
-            let Some((path, id, receipt)) = f else {
+            let Some((path, id, receipt, _)) = f else {
                 inputs.insert(q, None);
                 continue;
             };
@@ -378,20 +440,27 @@ impl Action {
                 let Some(d) = self.sample_dir(path) else {
                     return Err(refuse("has no record of what it was made from"));
                 };
-                let snap = snaps
-                    .get(&d)
-                    .map_or_else(|| read_snapshot(&d), |e| e.0.clone());
+                let mut snap = snaps.get(&d).cloned().unwrap_or_else(|| read_snapshot(&d));
                 for (j, g) in self.inputs.iter().zip(&found) {
-                    if j.kind == Kind::Input
-                        && j.group == i.group
-                        && !snap.contains_key(&j.role)
-                        && let Some((jp, _, _)) = g
-                    {
-                        return Err(refuse(&format!(
-                            "was made before OwnGenome kept receipts, and {} ({}) has been made again since, so nothing shows which one it was made from",
-                            shown(jp),
-                            j.role
-                        )));
+                    if j.kind != Kind::Input || j.group != i.group {
+                        continue;
+                    }
+                    let Some((jp, jid, _, jcontent)) = g else {
+                        continue;
+                    };
+                    match snap.get_mut(&j.role) {
+                        None => {
+                            return Err(refuse(&format!(
+                                "was made before OwnGenome kept receipts, and {} ({}) has been made again since, so nothing shows which one it was made from",
+                                shown(jp),
+                                j.role
+                            )));
+                        }
+                        // The same bytes as at the upgrade: the input as
+                        // this run knows it, whether adopted or made again
+                        // byte for byte. Other bytes conflict below.
+                        Some(v) if v == jcontent => *v = jid.clone(),
+                        Some(_) => {}
                     }
                 }
                 for (k, v) in &snap {

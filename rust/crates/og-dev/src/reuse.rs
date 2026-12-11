@@ -63,7 +63,10 @@ static BASH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("newer", re(r"\s-newer\s")),
         (
             "mtime-read",
-            re(r#"\bstat\s+(?:-c\s*|--format=?|-f\s*)['"]?%[YZmc]|\bdate\s+-r\b"#),
+            // A time anywhere in the format: `stat -c '%s %Y'`, `stat -f '%z %m'`.
+            re(
+                r#"\bstat\s+(?:-L\s+)?(?:-c|--format=?|-f)\s*(?:'[^']*%[YZmc]|"[^"]*%[YZmc]|%[YZmc])|\bdate\s+-r\b"#,
+            ),
         ),
         ("run-file", re(r"\bRUN_FILE\b")),
         ("run-key", re(r"\bRUN_KEY\b")),
@@ -121,8 +124,13 @@ static RUST_FN: LazyLock<Regex> = LazyLock::new(|| {
 static HAVE_OUTPUT_IF: LazyLock<Regex> = LazyLock::new(|| re(r"\bif\b.*\bhave_output\b"));
 static HAVE_OUTPUT_GATE: LazyLock<Regex> = LazyLock::new(|| re(r"\bif\s+!\s*have_output\b"));
 static PRESENCE_IF: LazyLock<Regex> = LazyLock::new(|| re(r#"\bif\s+(?:\[\[?|test)\s+-[sfe]\s"#));
-static PRESENCE_EXIT: LazyLock<Regex> =
-    LazyLock::new(|| re(r#"(?:\[\[?|test)\s+-[sfe]\s[^&|]*&&.*\b(?:exit|return) 0\b"#));
+// `[ -s "$OUT" ] && exit 0`, and its negation `[ ! -s "$OUT" ] || exit 0`.
+static PRESENCE_EXIT: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r#"(?:\[\[?|test)\s+-[sfe]\s[^&|]*&&.*\b(?:exit|return) 0\b|(?:\[\[?|test)\s+!\s*-[sfe]\s[^&|]*\|\|.*\b(?:exit|return) 0\b"#,
+    )
+});
+static VAR_REF: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)"));
 static ASSIGN: LazyLock<Regex> =
     LazyLock::new(|| re(r"^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\+?="));
 
@@ -315,6 +323,19 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         }
     }
     let all_requires: Vec<&str> = requires.values().flatten().copied().collect();
+    // The contract paths a cache_require covers: spelled in it, or assigned
+    // to a variable it names.
+    let mut required: BTreeSet<usize> = BTreeSet::new();
+    for l in &all_requires {
+        required.extend(contract.set.matches(l).iter());
+        for v in VAR_REF.captures_iter(l) {
+            for m in lines.iter().filter(|m| !is_comment(lang, m)) {
+                if ASSIGN.captures(m).is_some_and(|a| a[1] == v[1]) {
+                    required.extend(contract.set.matches(m).iter());
+                }
+            }
+        }
+    }
     for (i, line) in lines.iter().enumerate() {
         if is_comment(lang, line) {
             continue;
@@ -378,22 +399,18 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         if line.contains("cache_require") {
             continue;
         }
-        for c in contract
-            .set
-            .matches(line)
-            .iter()
-            .map(|k| &contract.paths[k])
-        {
+        for k in contract.set.matches(line).iter() {
+            let c = &contract.paths[k];
             if own_step.as_deref() == Some(c.step.as_str()) {
                 continue;
             }
-            let satisfied = match ASSIGN.captures(line) {
-                Some(m) => {
+            // A read is covered only by a cache_require of its own path,
+            // never by one of another path in the same function.
+            let satisfied = required.contains(&k)
+                || ASSIGN.captures(line).is_some_and(|m| {
                     let v = re(&format!(r#"\$\{{?{}\}}?\b"#, regex::escape(&m[1])));
                     all_requires.iter().any(|l| v.is_match(l))
-                }
-                None => requires.contains_key(f.as_str()),
-            };
+                });
             if !satisfied {
                 add(f, &format!("contract-read:{}", c.step));
             }
@@ -577,7 +594,10 @@ fn at(root: &Path, rev: &str, rel: &str) -> Option<String> {
 /// A message to the terminal or log: an `echo` or `printf` with no
 /// redirection into a file and no pipe outside quotes.
 fn is_message(t: &str) -> bool {
-    if !(t == "echo" || t.starts_with("echo ") || t.starts_with("printf ")) {
+    // `printf -v VAR` sets a variable; it prints nothing.
+    if !(t == "echo" || t.starts_with("echo ") || t.starts_with("printf "))
+        || t.starts_with("printf -v")
+    {
         return false;
     }
     let t = ["1>&2", ">&2", "2>&1", "> /dev/stderr", ">/dev/stderr"]
@@ -1010,6 +1030,7 @@ mod tests {
         assert!(!is_message("echo \"$KEY\" > \"$RUN_FILE\""));
         assert!(!is_message("printf '%s\\n' x | sort"));
         assert!(!is_message("bcftools view x"));
+        assert!(!is_message("printf -v KEY '%s' \"$x\""));
     }
 
     #[test]

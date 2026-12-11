@@ -204,6 +204,7 @@ scripts/generate-report.sh	main	contract-read:24	4
 scripts/generate-report.sh	summary_current	contract-read:24	4
 scripts/generate-report.sh	summary_current	newer	4
 scripts/lib/common.sh	input_stamp	input-stamp	3
+scripts/lib/common.sh	input_stamp	mtime-read	1
 scripts/lib/common.sh	trimmed_reads_current	input-stamp	1
 scripts/lib/common.sh	trimmed_reads_usable	presence-skip	1
 scripts/owngenome-live.sh	main	index-guard	1
