@@ -1,0 +1,1 @@
+- Step 35: the KLRC2 (NKG2C) reading now says the count covers the region's homologous segments between KLRC3 and KLRC1, not copies of the KLRC2 gene, and that a count of 3 or 2 fits the common KLRC2 deletion but copy number alone cannot confirm it.
