@@ -233,6 +233,11 @@ struct Quality {
     phased: bool,
     /// `PS`, when given and not `.`.
     ps: Option<String>,
+    /// Why the record holds no genotype evidence for the site, when it gives
+    /// an explicit depth of 0. `DP 0`: no read at the call. A block's
+    /// `MIN_DP 0` is its minimum: no read at one or more of its positions,
+    /// which does not establish coverage at the marker.
+    zero_depth: Option<String>,
 }
 
 impl Quality {
@@ -258,6 +263,18 @@ impl Quality {
             dp: num("MIN_DP").or_else(|| num("DP")),
             phased: gt.contains('|') && !gt.contains('/'),
             ps: get("PS").map(str::to_owned),
+            zero_depth: ["MIN_DP", "DP"].into_iter().find_map(|k| {
+                num(k).filter(|(_, x)| *x == 0.0).map(|(raw, _)| {
+                    if k == "MIN_DP" {
+                        format!(
+                            "MIN_DP {raw}: the block has no read at one or more of its positions, \
+                             so it does not establish coverage at this marker"
+                        )
+                    } else {
+                        format!("no reads (DP {raw})")
+                    }
+                })
+            }),
         }
     }
 
@@ -287,6 +304,10 @@ struct Evidence {
     others: Vec<String>,
     /// The first upstream record that changes the site's base.
     span: Option<String>,
+    /// The first such record with an explicit depth of 0: no read backs its
+    /// allele, so it vetoes nothing and is the site's note only when no
+    /// record at the site's position says anything.
+    unsupported_span: Option<String>,
     /// One dosage per called marker ALT, bounded by the marker's ALT list.
     alts: BTreeMap<String, i64>,
     /// Different calls of one ALT disagree about its dosage.
@@ -379,6 +400,10 @@ impl Evidence {
             } else {
                 b.note
             };
+        } else if let Some(note) = self.unsupported_span {
+            site.status = Status::NoCall;
+            site.n = None;
+            site.note = note;
         }
     }
 }
@@ -411,6 +436,9 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
     }
     if alleles.len() != 2 || !alleles.iter().all(|a| *a == "0") {
         return Reading::no_call(Weight::Other, format!("genotype {}", alleles.join("/")));
+    }
+    if let Some(zero) = &quality.zero_depth {
+        return Reading::no_call(Weight::Other, zero.clone());
     }
     Reading {
         weight: Weight::Reference,
@@ -512,16 +540,21 @@ fn apply_record(
         }
         let offset = usize::try_from(at - p).unwrap_or(0);
         if changes_base(rf, &alts, &alleles, offset) {
+            let what = format!(
+                "a record at {}:{} ({rf}>{}, genotype {}) spans this site",
+                f[0],
+                f[1],
+                f[4],
+                alleles.join("/")
+            );
             for &i in names {
-                ev[i].span.get_or_insert_with(|| {
-                    format!(
-                        "a record at {}:{} ({rf}>{}, genotype {}) spans this site",
-                        f[0],
-                        f[1],
-                        f[4],
-                        alleles.join("/")
-                    )
-                });
+                if let Some(zero) = &quality.zero_depth {
+                    ev[i]
+                        .unsupported_span
+                        .get_or_insert_with(|| format!("{what}, with {zero}"));
+                } else {
+                    ev[i].span.get_or_insert_with(|| what.clone());
+                }
             }
         }
     }
@@ -591,6 +624,9 @@ fn read_record(
     }
     if !(matches!(filt, "PASS" | ".") || (all_ref && filt == "RefCall")) {
         return Some(Reading::no_call(doubt, format!("FILTER {filt}")));
+    }
+    if let Some(zero) = &quality.zero_depth {
+        return Some(Reading::no_call(doubt, zero.clone()));
     }
     let n = alleles
         .iter()

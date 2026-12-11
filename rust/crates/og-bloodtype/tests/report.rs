@@ -1018,3 +1018,97 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// A gVCF reference block (or a call) with an explicit depth of 0 holds no
+/// read: it is a no call, not a reference genotype, even with the BAM's
+/// depth beside it. ABO, Kell and Duffy from zero-depth blocks are not
+/// determined (not O, K-k+, Fy(a+b-)); the same blocks with reads are read.
+#[test]
+fn zero_depth_blocks_and_calls_are_no_calls() {
+    let d = dir("zero-depth");
+    let reads = || Some(depth(&d, 2.0, &HashMap::new()));
+    let ms = read_markers(&markers()).unwrap();
+    let systems = ["ABO", "Kell", "Duffy"];
+    let blocks = |smp: &str| -> Vec<String> {
+        let mut v: Vec<(String, i64, String)> = ms
+            .values()
+            .filter(|m| systems.contains(&m.system.as_str()))
+            .map(|m| {
+                let base = &m.ref_[..1];
+                (
+                    m.chrom.clone(),
+                    m.pos,
+                    format!(
+                        "{}\t{}\t.\t{base}\t<*>\t0\t.\tEND={}\tGT:GQ:MIN_DP\t{smp}\n",
+                        m.chrom,
+                        m.pos,
+                        m.pos + m.ref_.len() as i64 - 1
+                    ),
+                )
+            })
+            .collect();
+        v.sort();
+        v.into_iter().map(|(_, _, l)| l).collect()
+    };
+    for smp in ["0/0:0:0", "0/0:50:0", "0/0:.:0"] {
+        let t = run(&d, &blocks(smp), reads());
+        for system in systems {
+            assert_eq!(t[system][0], "not determined", "{system} from blocks {smp}");
+        }
+        let ev = std::fs::read_to_string(d.join("e.tsv")).unwrap();
+        let row = ev.lines().find(|l| l.contains("\tKEL_578\t")).unwrap();
+        // A block's MIN_DP is its minimum: the note does not claim zero
+        // reads at the marker, only that coverage there is not established.
+        assert!(
+            row.contains("MIN_DP 0: the block has no read at one or more of its positions, so it does not establish coverage at this marker"),
+            "{row}"
+        );
+        assert!(!row.contains("no reads"), "{row}");
+    }
+    // Controls: the same blocks with reads are reference calls.
+    let t = run(&d, &blocks("0/0:50:30"), reads());
+    assert_eq!(t["ABO"][0], "O");
+    assert!(t["Kell"][0].starts_with("K-k+"), "{}", t["Kell"][0]);
+    assert_eq!(t["Duffy"][0], "Fy(a+b-)");
+    // A call with DP 0 is a no call too; with DP 1 it stays a weak call.
+    let kel = |smp: &str| run(&d, &[recf("KEL_578", "GT:GQ:DP", smp)], reads());
+    let t = kel("0/1:30:0");
+    assert!(
+        t["Kell"][0].starts_with("not determined"),
+        "{}",
+        t["Kell"][0]
+    );
+    let t = kel("0/1:30:1");
+    assert!(t["Kell"][0].starts_with("K+k+"), "{}", t["Kell"][0]);
+}
+
+/// An upstream deletion called with DP 0 has no read behind it: it does not
+/// veto the marker's own covered record (KEL c.578 0/1 stays K+k+ evidence),
+/// and is the site's note only when it is the only evidence. With reads, the
+/// deletion still vetoes the site. Through the index and a full pass.
+#[test]
+fn a_zero_depth_upstream_deletion_does_not_hide_the_marker_record() {
+    let d = dir("zero-depth-span");
+    let m = &read_markers(&markers()).unwrap()["KEL_578"];
+    let del = |dp: &str| {
+        format!(
+            "{}\t{}\t.\tCG\tC\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:{dp}\n",
+            m.chrom,
+            m.pos - 1
+        )
+    };
+    let kel = recf("KEL_578", "GT:GQ:DP", "0/1:50:30");
+    let (status, n, note) = site_both_ways(&d, &[del("0"), kel.clone()], "KEL_578");
+    assert_eq!((status.as_str(), n), ("called", Some(1)), "{note}");
+    // The only evidence: a no call that names the deletion and its depth.
+    let (status, n, note) = site_both_ways(&d, &[del("0")], "KEL_578");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(
+        note.contains("spans this site, with no reads (DP 0)"),
+        "{note}"
+    );
+    // Control: a deletion with reads still vetoes the site.
+    let (status, n, note) = site_both_ways(&d, &[del("30"), kel], "KEL_578");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(note.contains("spans this site"), "{note}");
+}
