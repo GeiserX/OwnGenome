@@ -51,6 +51,9 @@
 //!    the table's shape, a pathogenic POLG hit and the hits that add
 //!    nothing, no or an unreadable hits table, and the control: the table
 //!    without its POLG row gives no valproic acid line for the same hit.
+//! 10. `html-warning` puts the array warning at the top of PharmCAT's own
+//!     HTML report for a chip-to-vcf.sh input, and the unknown-source one
+//!     for an unreadable header; a sequencing VCF leaves the page as it was.
 
 use std::fs;
 use std::io::Write;
