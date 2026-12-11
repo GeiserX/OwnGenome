@@ -10,7 +10,7 @@ The surfaces are:
 - og-live: the individual, family and couple views, in `og-live/src/results`, `og-live/src/family.rs` and `assets/live/*.js`;
 - og-facts, and the couple and family outputs (`og-couple`, `og-steps/src/family`).
 
-In the review of the science fixes, 214 of 379 change requests named this one defect: a caveat on some surfaces and missing on another. Counted once per surface named, the gaps were og-live 130, HTML 100, Nextflow 51, og-facts 47, couple and family 43, stdout 14 and charts 7. Each fixup added the caveat to one more surface by hand, and the next round found the next gap. One branch needed 12 rounds. The defects have four shapes.
+In the review of the science fixes, at least 96 of 379 change requests named this one defect: a caveat on some surfaces and missing on another. Of the 136 fix branches whose last review asked for changes, 44 had at least one such item, and about 21 had only such items. An item counts when it says a surface omits, drops, lacks or shows without something, and names that surface by crate, file or output. The 104 items found named HTML 43 times, og-live 41, stdout 24, Nextflow 23, couple and family 20, og-facts 18 and charts 3. Each fixup added the caveat to one more surface by hand, and the next round found the next gap. One branch needed 12 rounds. The defects have four shapes.
 
 **Each surface decides again.** The condition is tested where the text is printed, so each surface carries its own copy of the test.
 - `og-live/src/results/mod.rs:288-301` derives the section caveats of `og-render/src/notes.rs:366` again: the ACMG filter, the ROH frequency mode and MEI. `og-render/src/charts/build.rs:548,614,661` picks a caveat per mark.
@@ -70,6 +70,7 @@ Each caveat has one text, and every surface uses it. A tooltip or a table cell w
 
 - `og caveat lines TABLE [--key K]` prints `  Caveat: <text>` for each caveat of each row, or of row K, of a table with a `caveats` column. `og caveat text ID [--arg k=v]...` prints one text, for a `log.warn` in `main.nf`.
 - A step prints a result through its og subcommand, which prints the caveats under it with the same function. A step that prints with `echo` or `awk` runs `og caveat lines` on the same file after it. The bash step and its Nextflow module call the same command, so the two runners print the same lines.
+- `og caveat section KEY --genome-dir G --sample S` prints the caveats of section KEY, decided by the same og-summary function that writes them into summary.json. The step that owns the section in `assets/steps.tsv` calls it after it writes its outputs, so a step that prints a section caveat today keeps it.
 - Rust tests cover the og subcommand's stdout. A `tests/fake-docker` case covers the bash step, and the module's `tests/e2e` case covers Nextflow in CI.
 
 ## 5. Conformance
@@ -81,7 +82,7 @@ Each caveat has one text, and every surface uses it. A tooltip or a table cell w
 **The run.** The check takes every caveat id, every kind it may attach to, and every surface that shows that kind. It loads the kind's fixture (`tests/caveats/<kind>/`, invented data) and injects the caveat, with probe arguments, into the fixture result's `caveats`. It then runs the driver and looks for the text inside that result's own region of the output:
 - JSON (live, facts, charts): the object whose finding key matches. Each live card, finding, table row and gauge is a region of its own.
 - Text and HTML: the result's row or card. The HTML marks each one with `data-finding`.
-- Stdout and logs: the lines between the result's line and the next result.
+- Stdout and logs: the lines between the result's line and the next result. For a section caveat, the stdout of the step that owns the section.
 - `assets/live/*.js`: the result's DOM subtree. The node harness of `tests/live/family_hide_closed.js` renders it from the live JSON of the same fixture.
 
 A caveat elsewhere on the page does not count. Injection is generic, so a new caveat needs no new fixture. The check tests section and run scopes the same way, on every section and run header.
@@ -126,16 +127,16 @@ The PRs stack in landing order. Each has under 90 reviewable files. Goldens unde
 
 1. **`prim-caveat-surfaces-1-design`**: this note.
 2. **`-2-core`** (about 35 files): og-caveat, the registry with every caveat on main, `og caveat lines|text`, and `og dev caveat check`. It brings drivers for render text and HTML, charts, live JSON and facts, the fixtures of the kinds on main, the generated baseline, the Guard wiring and the self-test. Tests: each planted fault fails, generic injection reaches each driver, and the baseline only shrinks.
-3. **`-3-sections`** (about 40): og-summary decides section and run scope, and every surface renders it from `caveats`. The extra decisions in og-live and charts go. Schema 3 and the old-summary path land here. Tests: a version 2 summary renders the caveats it does today, and a filtered ACMG run, each ROH mode and MEI agree on every surface.
+3. **`-3-sections`** (about 40): og-summary decides section and run scope, and every surface renders it from `caveats`. The extra decisions in og-live and charts go. Schema 3, the old-summary path and `og caveat section` land here. Tests: a version 2 summary renders the caveats it does today, and a filtered ACMG run, each ROH mode and MEI agree on every surface.
 4. **`-4-clinical`** (about 60): ClinVar, CPSR, ACMG, carrier and phase rows, with their facts, chart marks and live cards. Instances `construct_site`, `somatic_origin` and `cftr_5t_tg`.
 5. **`-5-genome`** (about 70): repeats, copy number, SV, PGx, HLA, lineage and ancestry. Instances `htt_interval`, `archaic.unread_runs`, and the report side of `cyp21a2_unread_sites`.
 6. **`-6-couple-family`** (about 60): og-couple and family TSVs with `caveats`, the family SVG, live family and couple JSON, and `family-page.js` with its node harness. Instances `cyp21a2_unread_sites` (live), `partner_not_assessed` and `unverified_parent`.
-7. **`-7-stdout-nextflow`** (about 70, split by step range if it passes 90): `og caveat lines` in every step and module that prints a result. Instances `small_variant_scope`, `paternal_line`, and the stdout side of the couple and CYP21A2 rows.
+7. **`-7-stdout-nextflow`** (about 70, split by step range if it passes 90): `og caveat lines` in every step and module that prints a result, and `og caveat section` in each step that owns a section. Instances `small_variant_scope`, `paternal_line`, and the stdout side of the couple and CYP21A2 rows.
 8. **`-8-close`** (about 10): remove the empty baseline.
 
 ## 8. Branches in flight
 
-About 116 fix branches wait in the fixup queue, and many hold at least one caveat-surface item.
+About 116 fix branches wait in the fixup queue. Reviewers now classify each blocking item as caveat-surface or other, and the branches whose items are all caveat-surface are parked.
 - **A branch with only caveat-surface items** stays parked, and no fixup works it. After the PR of its area lands, it is rebased. One registry row and one attach in its producer replace its hand-added surface code. Its instance test joins the area's tests, and it gets one review round.
 - **A branch with other items** goes on through the fixup queue. Fixups fix the other items only. Its caveat-surface items are recorded as family instances in `fixes/family.d`, and reviewers do not block on them.
 - **A branch that lands before `-2-core`** keeps its constants. The core PR generates its baseline from main as main is when it lands. Those constants and their red cells are then listed, and the area PR removes them.
@@ -149,9 +150,9 @@ About 116 fix branches wait in the fixup queue, and many hold at least one cavea
 - **Text, not ids, in facts.** The facts schema keeps its strings, and the check compares texts there.
 - **One wording per caveat.** Two wordings drift apart.
 
-## 10. Open product questions (defaults chosen)
+## 10. Product decisions
 
-1. **Native tool reports** (the CPSR and Exomiser HTML, the pgsc_calc score file). Are they surfaces? Default: no. The output contract marks them `native`. The step and our report say that these files lack our caveats, and name the view that has them.
-2. **A caveat shared by many rows of one card.** Default: the card shows it once and names the rows it applies to. The other choice is once per row. A finding view always shows its own.
-3. **Section caveats on stdout.** Default: stdout prints the run and finding caveats of the results it prints. Section caveats stay where the step prints them today.
-4. **Parked branches.** Default: they wait for their area PR. The other choice is to land them as they are, each strictly better than main, with their red cells in the baseline.
+1. **Native tool reports** (the CPSR and Exomiser HTML, the pgsc_calc files) are not surfaces. The output contract marks them `native`. The step and our report say that these files lack our caveats, and name the view that has them.
+2. **A caveat shared by many rows of one card** shows once on that card and names the rows it applies to. A finding view always shows its own.
+3. **Stdout** prints the run and finding caveats of the results it prints, and the section caveats of the sections its step owns (§4).
+4. **Parked branches** wait for the PR of their area (§8).
