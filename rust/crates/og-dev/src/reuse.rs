@@ -103,12 +103,13 @@ static BASH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
 
 /// A time read from a file's metadata, in a step or in a Nextflow task's
 /// script, by the command, whatever its format string or flags: any `stat`
-/// call (a size or mode read too, which an allowlist row answers), `date`
+/// call, by its name or a path to it (`/usr/bin/stat`; a size or mode read
+/// too, which an allowlist row answers), `date`
 /// with `-r` or `--reference` after any other flags, and `find` tests on a
 /// time (`-mmin`, `-mtime`, `-amin`, `-atime`, `-cmin`, `-ctime`,
 /// `-newerXY`, `-anewer`, `-cnewer`; plain `-newer` is its own pattern).
 const MTIME_READ: &str = concat!(
-    r#"(?:^|[\s;&|(`$"'])stat\s"#,
+    r#"(?:^|[\s;&|(`$"'/\\])stat\s"#,
     r#"|\bdate\b[^;&|]*\s(?:-[A-Za-z]*r\b|--reference\b)"#,
     r#"|\s-(?:[acm](?:min|time)|[ac]newer|newer[aBcmt]{2})\b"#,
 );
@@ -846,6 +847,28 @@ fn read_file_table(path: &Path, reasons: bool) -> Result<Counts, String> {
 
 /// Every difference between the sites found and the baseline plus allowlist,
 /// for the files in `only` (all when None).
+/// The patterns the check reports and never fails on: the undeclared-read
+/// check reads bash by variable names, so what it finds is a lead, not a
+/// proof, and what it misses is not proof of the reverse (docs/design/
+/// cache-keys.md, "What we assume").
+pub const WARN_ONLY: &[&str] = &["undeclared-read"];
+
+/// The warn-only sites of `found`, one line each, in `only`'s files when
+/// given.
+pub fn warnings(found: &Counts, only: Option<&BTreeSet<String>>) -> Vec<String> {
+    found
+        .keys()
+        .filter(|k| WARN_ONLY.contains(&k.2.as_str()))
+        .filter(|k| only.is_none_or(|o| o.contains(&k.0)))
+        .map(|(file, func, pat, site)| {
+            format!(
+                "{file}: {func}: {pat}: {site} (a read of a known input this run of the step does not declare in {}; declare it, or say why it is not an input)",
+                inputs::TABLE
+            )
+        })
+        .collect()
+}
+
 pub fn compare(
     found: &Counts,
     baseline: &Counts,
@@ -859,7 +882,7 @@ pub fn compare(
         .collect();
     let mut out = Vec::new();
     for k in keys {
-        if only.is_some_and(|o| !o.contains(&k.0)) {
+        if only.is_some_and(|o| !o.contains(&k.0)) || WARN_ONLY.contains(&k.2.as_str()) {
             continue;
         }
         let (f, b, a) = (
@@ -892,7 +915,10 @@ fn baseline_text(found: &Counts, allow: &Counts) -> String {
          # og dev reuse check --write-baseline.\n\
          file\tfunction\tpattern\tsite\n",
     );
-    for (k, f) in found {
+    for (k, f) in found
+        .iter()
+        .filter(|(k, _)| !WARN_ONLY.contains(&k.2.as_str()))
+    {
         let n = f.saturating_sub(allow.get(k).copied().unwrap_or(0));
         for _ in 0..n {
             s.push_str(&format!("{}\t{}\t{}\t{}\n", k.0, k.1, k.2, k.3));
@@ -1228,13 +1254,7 @@ pub const PLANTED: [(&str, &str, &str, &str, &str); 7] = [
 /// `rows` at the end of the inputs table) that the baseline and allowlist
 /// at `root` do not cover.
 pub fn check_file(root: &Path, rel: &str, extra: &str, rows: &str) -> Result<Vec<String>, String> {
-    let mut text = fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(extra);
-    let mut found = Counts::new();
-    scan_text(rel, &text, &contract_with(root, rows), &mut found);
+    let found = scan_file(root, rel, extra, rows)?;
     let only: BTreeSet<String> = [rel.to_owned()].into();
     Ok(compare(
         &found,
@@ -1244,11 +1264,45 @@ pub fn check_file(root: &Path, rel: &str, extra: &str, rows: &str) -> Result<Vec
     ))
 }
 
+/// The warnings of `rel`, planted as in [`check_file`].
+pub fn warn_file(root: &Path, rel: &str, extra: &str, rows: &str) -> Result<Vec<String>, String> {
+    let found = scan_file(root, rel, extra, rows)?;
+    let only: BTreeSet<String> = [rel.to_owned()].into();
+    Ok(warnings(&found, Some(&only)))
+}
+
+fn scan_file(root: &Path, rel: &str, extra: &str, rows: &str) -> Result<Counts, String> {
+    let mut text = fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(extra);
+    let mut found = Counts::new();
+    scan_text(rel, &text, &contract_with(root, rows), &mut found);
+    Ok(found)
+}
+
 /// Plants each listed case in a copy of its file: the check must catch it,
 /// by the case's pattern, and must pass the same file unplanted.
 pub fn self_test(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     for (case, rel, extra, pat, rows) in PLANTED {
+        if WARN_ONLY.contains(&pat) {
+            match warn_file(root, rel, extra, rows) {
+                Ok(w) => {
+                    let caught = extra.lines().map(site_text).any(|l| {
+                        !l.is_empty() && w.iter().any(|x| x.contains(&format!(": {pat}: {l} (")))
+                    });
+                    if !caught {
+                        out.push(format!(
+                            "case {case}: the planted fault in {rel} was not reported as {pat}"
+                        ));
+                    }
+                }
+                Err(e) => out.push(format!("case {case}: {e}")),
+            }
+            continue;
+        }
         match (
             check_file(root, rel, "", ""),
             check_file(root, rel, extra, rows),
@@ -1350,6 +1404,9 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         }
     };
+    for w in warnings(&found, None) {
+        let _ = writeln!(out, "WARN: {w}");
+    }
     let mut problems = compare(&found, &baseline, &allow, None);
     problems.extend(inputs::table_problems(
         &root,

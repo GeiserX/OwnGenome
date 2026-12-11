@@ -1887,3 +1887,216 @@ fn a_prerequisite_from_before_receipts_is_refused_once_an_index_beside_it_change
         );
     }
 }
+
+/// A chain of three steps: a source makes `m`, `m` makes `q`, `q` makes the
+/// result. The source changes and `m` is made again with the same bytes, so
+/// `q`'s bytes and the key of its receipt stay; what `q` was made from does
+/// not. The result misses, and a seal with the token taken before refuses.
+#[test]
+fn an_input_made_again_from_another_source_with_the_same_bytes_misses() {
+    let d = scratch("lineage-transitive");
+    let make_m = || {
+        Action::new("01", "1")
+            .input(Kind::Input, "source", None, Some(&d.join("s.txt")), false)
+            .output("mid", &d.join("m.txt"))
+    };
+    let make_q = || {
+        Action::new("02", "1")
+            .input(Kind::Input, "mid", None, Some(&d.join("m.txt")), false)
+            .output("q", &d.join("q.txt"))
+    };
+    let result = || {
+        Action::new("03", "1")
+            .input(Kind::Input, "q", None, Some(&d.join("q.txt")), false)
+            .output("result", &d.join("r.txt"))
+    };
+    write(&d.join("s.txt"), b"source A");
+    write(&d.join("m.txt"), b"mid");
+    make_m().seal_now(false).unwrap();
+    write(&d.join("q.txt"), b"q");
+    make_q().seal_now(false).unwrap();
+    write(&d.join("r.txt"), b"result");
+    result().seal_now(false).unwrap();
+    assert_eq!(result().hit(), Ok(Hit::Hit));
+    let before = result().token().unwrap();
+    write(&d.join("s.txt"), b"source B");
+    make_m().seal_now(false).unwrap();
+    assert!(matches!(make_q().hit(), Ok(Hit::Miss(_))));
+    make_q().seal_now(false).unwrap();
+    let Ok(Hit::Miss(why)) = result().hit() else {
+        panic!("a result made from q of source A must not hit once q is of source B");
+    };
+    assert!(why.contains("own sources have changed"), "{why}");
+    let Err(Refused(msg)) = result().seal(&before, false) else {
+        panic!("the token taken before q's lineage changed must not seal");
+    };
+    assert!(msg.contains("changed while the step ran"), "{msg}");
+    // Control: made again, it hits.
+    result().seal_now(false).unwrap();
+    assert_eq!(result().hit(), Ok(Hit::Hit));
+}
+
+/// The absence of an index is part of what a result was made through. Step
+/// 36 read the BAM with no `.bai`; a `.bai` that appears since makes step
+/// 07, which reads both, refuse the outside calls. Control: no index either
+/// time passes, and step 36 run again through the index passes.
+#[test]
+fn a_result_made_without_an_index_that_appeared_since_is_refused() {
+    let d = scratch("lineage-index-added");
+    write(&d.join("a.bam"), b"bam A");
+    write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
+    step36(&d, "a.bam").seal_now(false).unwrap();
+    write(&d.join("S1_pharmcat.json"), b"{}");
+    step07(&d, "a.bam").seal_now(false).unwrap();
+    assert_eq!(step07(&d, "a.bam").hit(), Ok(Hit::Hit));
+    write(&d.join("a.bam.bai"), b"bai A");
+    let Err(Refused(msg)) = step07(&d, "a.bam").hit() else {
+        panic!("outside calls made with no index must refuse a reader that has one");
+    };
+    assert!(
+        msg.contains(".bai") && msg.contains("S1_outside_calls.tsv"),
+        "{msg}"
+    );
+    step36(&d, "a.bam").seal_now(false).unwrap();
+    assert!(matches!(step07(&d, "a.bam").hit(), Ok(Hit::Miss(_))));
+}
+
+/// The workspace a run resumes is read at the token. Configure adopted it
+/// from before the upgrade; after the token, it gets a verified receipt of
+/// the same key and bytes. The seal refuses rather than seal the result
+/// verified, and writes nothing.
+#[test]
+fn a_workspace_whose_receipt_changed_after_the_token_does_not_seal() {
+    let g = upgraded_sample("continues-swapped");
+    let ws = g.join("S1/ws/runWorkflow.py");
+    fs::create_dir_all(ws.parent().unwrap()).unwrap();
+    write(&ws, b"configured from bam A");
+    let configure = || {
+        Action::new("04", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "alignment",
+                None,
+                Some(&g.join("S1/a.bam")),
+                false,
+            )
+            .output("workspace", &ws)
+    };
+    let run = || step04(&g).continues(Some(&ws));
+    assert_eq!(configure().seal_now(true), Ok(Sealed::Sealed));
+    let token = run().token().unwrap();
+    fs::remove_file(receipt_path(&ws)).unwrap();
+    assert_eq!(configure().seal_now(false), Ok(Sealed::Sealed));
+    let Err(Refused(msg)) = run().seal(&token, false) else {
+        panic!("a run that resumed the adopted workspace must not seal verified");
+    };
+    assert!(msg.contains("changed while the step ran"), "{msg}");
+    assert!(!receipt_path(&g.join("S1/S1.vcf.gz")).exists());
+    // Control: a token taken now seals, verified.
+    assert_eq!(run().seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(
+        step04(&g).hit_detail().map(|(h, _, l)| (h, l)),
+        Ok((Hit::Hit, false))
+    );
+}
+
+/// A person's file at the top of GENOME_DIR (a capture BED) has upgrade
+/// evidence like any other: changed or gone since the upgrade stamps, it
+/// adopts nothing. Control: unchanged, adopted.
+#[test]
+fn an_input_at_the_top_of_the_genome_folder_has_upgrade_evidence() {
+    for (name, change) in [("top-kept", 0), ("top-edited", 1), ("top-gone", 2)] {
+        let g = upgraded_sample(name);
+        write(&g.join("capture.bed"), b"chr1\t0\t100\n");
+        first_call(&g);
+        match change {
+            1 => write(&g.join("capture.bed"), b"chr1\t0\t200\n"),
+            2 => fs::remove_file(g.join("capture.bed")).unwrap(),
+            _ => {}
+        }
+        let with_bed = step04(&g).input(
+            Kind::Input,
+            "capture_bed",
+            None,
+            Some(&g.join("capture.bed")),
+            true,
+        );
+        let got = with_bed.seal_now(true);
+        if change == 0 {
+            assert_eq!(got, Ok(Sealed::Sealed), "{name}");
+        } else {
+            let Ok(Sealed::NotAdopted(why)) = got else {
+                panic!("{name}: the old output may come from the capture BED of before: {got:?}");
+            };
+            assert!(why.contains("capture.bed"), "{name}: {why}");
+        }
+    }
+}
+
+/// An index with a receipt says what it was made from. Made from an older
+/// version of its data file, it refuses the reader of the new one.
+#[test]
+fn an_index_whose_receipt_names_another_version_of_its_file_is_refused() {
+    let d = scratch("index-lineage");
+    let vcf = d.join("v.vcf.gz");
+    let index = || {
+        Action::new("30", "1")
+            .input(Kind::Input, "vep", None, Some(&vcf), false)
+            .output("vep_index", &d.join("v.vcf.gz.tbi"))
+    };
+    let reader = || {
+        Action::new("31", "1")
+            .input(Kind::Input, "vep", None, Some(&vcf), false)
+            .output("out", &d.join("out.txt"))
+    };
+    write(&vcf, b"vep old");
+    write(&d.join("v.vcf.gz.tbi"), b"index of old");
+    index().seal_now(false).unwrap();
+    assert!(reader().token().is_ok());
+    write(&vcf, b"vep new");
+    let Err(Refused(msg)) = reader().token() else {
+        panic!("an index made from the old VEP output must refuse a reader of the new one");
+    };
+    assert!(msg.contains("v.vcf.gz"), "{msg}");
+}
+
+/// A verified result whose input is now vouched for only by an adopted
+/// receipt (same bytes) hits as legacy, never as verified.
+#[test]
+fn a_verified_hit_over_an_input_now_only_adopted_is_legacy() {
+    let g = upgraded_sample("verified-over-adopted");
+    write(&g.join("S1/mid.vcf"), b"mid");
+    first_call(&g);
+    let mid = || {
+        Action::new("20", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "alignment",
+                None,
+                Some(&g.join("S1/a.bam")),
+                false,
+            )
+            .output("mid", &g.join("S1/mid.vcf"))
+    };
+    let reader = || {
+        Action::new("21", "1")
+            .genome_dir(Some(&g))
+            .input(Kind::Input, "mid", None, Some(&g.join("S1/mid.vcf")), false)
+            .output("out", &g.join("S1/out.txt"))
+    };
+    mid().seal_now(false).unwrap();
+    write(&g.join("S1/out.txt"), b"out");
+    reader().seal_now(false).unwrap();
+    assert_eq!(
+        reader().hit_detail().map(|(h, _, l)| (h, l)),
+        Ok((Hit::Hit, false))
+    );
+    fs::remove_file(receipt_path(&g.join("S1/mid.vcf"))).unwrap();
+    assert_eq!(mid().seal_now(true), Ok(Sealed::Sealed));
+    assert_eq!(
+        reader().hit_detail().map(|(h, _, l)| (h, l)),
+        Ok((Hit::Hit, true))
+    );
+}

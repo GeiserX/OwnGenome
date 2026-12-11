@@ -380,7 +380,7 @@ fn a_bad_call_exits_2_with_the_usage() {
                 "--out",
                 "r=/x",
             ][..],
-            "--adopted, --token and --continues are for seal",
+            "--adopted and --token are for seal",
         ),
         (&["digest"][..], "needs a FILE"),
         (
@@ -658,4 +658,76 @@ fn token_prints_the_token_hit_prints_before_any_image_or_setting() {
     let mut t = bare.to_vec();
     t.extend(["--token", "x"]);
     assert_eq!(og_raw(&g, Some(&cache), &t).0, 2);
+}
+
+/// `token --presence` prints, after the token, what it saw of each declared
+/// file and each index beside one: a step builds its arguments from these
+/// lines, so a file gone or new after the token cannot slip into the run
+/// unkeyed. An empty optional is declared absent; `--presence` is for token.
+#[test]
+fn token_presence_prints_what_the_token_saw_of_each_declared_file() {
+    let d = scratch("token-presence");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    let reads = format!("reads={}", g.join("S1/reads.txt").display());
+    let panel = format!("panel={}", g.join("panel.txt").display());
+    let gone = format!("blacklist={}", g.join("blacklist.bed").display());
+    fs::write(g.join("S1/reads.txt.tbi"), "index").unwrap();
+    fs::write(g.join("panel.txt"), "chr1\t5\n").unwrap();
+    let out = format!("result={}", g.join("S1/out.txt").display());
+    let args = [
+        "token",
+        "--presence",
+        "--step",
+        "99",
+        "--recipe",
+        "1",
+        "--in",
+        &reads,
+        "--res-opt",
+        &panel,
+        "--res-opt",
+        &gone,
+        "--res-opt",
+        "catalog=",
+        "--out",
+        &out,
+    ];
+    let (rc, text, err) = og_raw(&g, Some(&cache), &args);
+    assert_eq!(rc, 0, "{err}");
+    let lines: Vec<&str> = text.lines().collect();
+    let (rc, plain, _) = og_raw(
+        &g,
+        Some(&cache),
+        &args
+            .iter()
+            .copied()
+            .filter(|a| *a != "--presence")
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(rc, 0);
+    assert_eq!(Some(lines[0]), plain.lines().next());
+    for want in [
+        "present reads",
+        "present reads#.tbi",
+        "absent reads#.bai",
+        "present res/panel",
+        "absent res/blacklist",
+        "absent res/catalog",
+    ] {
+        assert!(lines.contains(&want), "{want} not in {text}");
+    }
+    // What it saw is in the token: the blacklist appearing changes it.
+    fs::write(g.join("blacklist.bed"), "chr1\t0\t10\n").unwrap();
+    let (_, after, _) = og_raw(&g, Some(&cache), &args);
+    assert_ne!(after.lines().next(), Some(lines[0]));
+    assert!(
+        after.lines().any(|l| l == "present res/blacklist"),
+        "{after}"
+    );
+    let mut hit = args.to_vec();
+    hit[0] = "hit";
+    let (rc, _, err) = og_raw(&g, Some(&cache), &hit);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("--presence is for token"), "{err}");
 }
