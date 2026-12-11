@@ -334,8 +334,9 @@ fn og_counts_only_when_asked_and_digest_and_id_print_what_they_say() {
         .lines()
         .map(|l| l.split('\t').next().unwrap())
         .collect();
+    // An id names the bytes, for a source and a sealed output alike.
     assert!(
-        ids[0].starts_with("sha256:") && ids[1].starts_with("out:"),
+        ids[0].starts_with("sha256:") && ids[1].starts_with("sha256:"),
         "{text}"
     );
     let missing = g.join("S1/none");
