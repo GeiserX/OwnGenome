@@ -43,10 +43,13 @@
 #     operator's override.
 #   identity_row SAMPLE GENOME_DIR WORK ROSTER PRIOR STATUS ROLE FILE INDEX...
 #     Binds a samplesheet row's inputs, each as three words (INDEX may be
-#     empty, and no word is parsed, so any file name passes), in the order
-#     given (the first one sets
-#     the anchor of a new sample), starting from the records in PRIOR (a run's
-#     .owngenome-identity folder, or a missing path), and writes STATUS: the
+#     empty, and no word is parsed, so any file name passes), starting from
+#     the records in PRIOR (a run's .owngenome-identity folder, or a missing
+#     path). The input of the role the sample's anchor was bound from goes
+#     first (og identity anchor-role), so an anchor bound without a sketch is
+#     sketched again before the others are compared with it; the rest keep
+#     the order given, and the first one sets the anchor of a new sample.
+#     It writes STATUS: the
 #     sample's identity status for the report (verified, single_source,
 #     not_checked or inconclusive_override) and its note, the status in
 #     words, with no label or genotype; and a `shared yes` row when an input
@@ -195,6 +198,8 @@ identity_check() {
 
 identity_row() {
   local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0 dir other
+  local names="" anchor i
+  local -a rows
   local IDENTITY_ATTEMPT
   IDENTITY_ATTEMPT="${IDENTITY_RUN:-run}-$(date +%s)-$$-${RANDOM}"
   shift 6
@@ -206,13 +211,25 @@ identity_row() {
   chmod 700 "${genome}/.owngenome-identity" "$work"
   # Earlier runs' records, but not those of this run's other rows: a row
   # never waits for another, so what it would see of them depends on which
-  # finished first. IDENTITY_COHORT settles the labels the rows share.
+  # finished first. IDENTITY_COHORT settles the labels the rows share. The
+  # roster is read as og reads it (og identity roster).
+  if [ -n "$roster" ]; then names=$(identity_og identity roster "$roster") || return 1; fi
   if [ -d "$prior" ]; then
     for dir in "$prior"/*; do
       [ -d "$dir" ] || continue
       other=${dir##*/}
-      if [ "$other" != "$sample" ] && [ -n "$roster" ] && grep -qxF -- "$other" "$roster"; then continue; fi
+      if [ "$other" != "$sample" ] && grep -qxF -- "$other" <<<"$names"; then continue; fi
       cp -R "$dir" "${genome}/.owngenome-identity/"
+    done
+  fi
+  anchor=$(identity_og identity anchor-role --genome-dir "$genome" --sample "$sample") || return 1
+  if [ -n "$anchor" ]; then
+    rows=("$@")
+    for ((i = 3; i < ${#rows[@]}; i += 3)); do
+      if [ "${rows[i]}" = "$anchor" ]; then
+        set -- "${rows[@]:i:3}" "${rows[@]:0:i}" "${rows[@]:i+3}"
+        break
+      fi
     done
   fi
   while [ "$#" -gt 0 ]; do

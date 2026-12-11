@@ -588,28 +588,63 @@ fn a_sketched_anchor_in_a_run_without_sites_file_is_still_not_checked() {
     );
 }
 
+/// Unsketched as the pairing rule says: an anchor with no sketch, in a run
+/// that has the sites file.
+fn unsketched(e: &IdentityError) -> bool {
+    matches!(
+        e,
+        IdentityError::Unverified {
+            why: Unsure::Unsketched,
+            ..
+        }
+    )
+}
+
 #[test]
-fn an_anchor_bound_without_sites_file_leaves_a_later_pairing_not_checked() {
+fn an_anchor_bound_without_sites_file_is_never_paired_unchecked() {
     let g = Genome::new("unsketched-anchor");
     let bam = bam_header(&["S"]);
     let fb = g.input("s.bam", &bam);
     bind_now(&ns(req(&g, "S", Role::Bam, &fb, &bam)), &no_sites()).unwrap();
-    // This run has the sites file, but the anchor has no sketch.
+    // This run has the sites file, but the anchor has no sketch: the
+    // pairing is refused, and nothing is bound.
     let vcf = vcf_header("S");
     let fv = g.input("s.vcf", &vcf);
-    let o = bind_now(
+    let e = bind_now(
         &req(&g, "S", Role::Vcf, &fv, &vcf),
         &ev(Some(g.sketch("v.somalier")), &[]),
     )
-    .unwrap();
-    assert_eq!(o.status, Status::NotChecked);
+    .unwrap_err();
+    assert!(unsketched(&e), "{e}");
     assert!(
-        o.notices
-            .iter()
-            .any(|n| n.contains("its first input was bound without somalier's sites file")),
-        "{:?}",
-        o.notices
+        e.to_string()
+            .contains("Give its first input again in this run"),
+        "{e}"
     );
+    assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
+    // Under the override it is kept, as inconclusive, never verified.
+    let o = bind_now(
+        &allow(req(&g, "S", Role::Vcf, &fv, &vcf), true),
+        &ev(Some(g.sketch("v.somalier")), &[]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::InconclusiveOverride);
+    // The anchor's own file again: sketched, and the VCF is compared with it.
+    let p = bind::plan(&req(&g, "S", Role::Bam, &fb, &bam)).unwrap();
+    assert!(!p.already && p.first && p.wants_sketch(), "{p:?}");
+    bind_now(
+        &req(&g, "S", Role::Bam, &fb, &bam),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
+    .unwrap();
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &fv, &vcf)).unwrap();
+    assert!(!p.already && p.compare[0].runs(), "{p:?}");
+    let o = bind_now(
+        &req(&g, "S", Role::Vcf, &fv, &vcf),
+        &ev(Some(g.sketch("v.somalier")), &[("S", "same.pairs.tsv")]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Verified);
 }
 
 #[test]
@@ -1179,7 +1214,7 @@ fn an_anchor_sketched_on_another_panel_cannot_settle_anything() {
 }
 
 #[test]
-fn a_first_input_compared_with_an_unsketched_holder_stays_not_checked() {
+fn a_first_input_compared_with_an_unsketched_holder_is_refused_unless_overridden() {
     let g = Genome::new("first-unsketched-holder");
     // A's anchor, labelled kit1, was bound without the sites file.
     let ha = vcf_header("kit1");
@@ -1187,15 +1222,85 @@ fn a_first_input_compared_with_an_unsketched_holder_stays_not_checked() {
     bind_now(&ns(req(&g, "A", Role::Vcf, &fa, &ha)), &no_sites()).unwrap();
     // B's first input carries kit1 too, in a run with the sites file.
     let fb = g.input("b.vcf", &format!("{ha}b"));
-    let o = bind_now(
+    let e = bind_now(
         &req(&g, "B", Role::Vcf, &fb, &ha),
         &ev(Some(g.sketch("b.somalier")), &[]),
     )
+    .unwrap_err();
+    assert!(unsketched(&e), "{e}");
+    assert!(
+        Binding::load(&g.dir, "B").is_err()
+            || Binding::load(&g.dir, "B").unwrap().inputs.is_empty()
+    );
+    let o = bind_now(
+        &allow(req(&g, "B", Role::Vcf, &fb, &ha), true),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
     .unwrap();
-    assert_eq!(o.status, Status::NotChecked, "{:?}", o.notices);
+    assert_eq!(o.status, Status::InconclusiveOverride, "{:?}", o.notices);
     let b = Binding::load(&g.dir, "B").unwrap();
-    assert_eq!(b.inputs[0].verdict, "not-checked");
+    assert_eq!(b.inputs[0].verdict, "unverified-override");
     assert!(b.anchor_input().unwrap().sketch.is_some());
+    // A's file bound again with the sites file: sketched, and compared with
+    // B, which holds kit1 too; then B is compared with A.
+    bind_now(
+        &req(&g, "A", Role::Vcf, &fa, &ha),
+        &ev(
+            Some(g.sketch("a.somalier")),
+            &[("B", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    let p = bind::plan(&req(&g, "B", Role::Vcf, &fb, &ha)).unwrap();
+    assert!(
+        !p.already && p.compare.iter().any(|c| c.with == "A" && c.runs()),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn a_bind_with_no_attempt_after_an_attempt_makes_every_input_current_on_disk() {
+    let g = Genome::new("attempt-cleared");
+    fn at<'a>(mut r: Request<'a>, id: Option<&'a str>) -> Request<'a> {
+        r.attempt = id;
+        r
+    }
+    let hy = vcf_header("S");
+    let fy = g.input("y.vcf", &hy);
+    let hx = vcf_header("kitX");
+    let fx = g.input("x.vcf", &hx);
+    // Attempt 1 binds both; attempt 2 stages only Y, so kitX is not current.
+    bind_now(
+        &at(req(&g, "S", Role::Vcf, &fy, &hy), Some("a1")),
+        &ev(Some(g.sketch("y.somalier")), &[]),
+    )
+    .unwrap();
+    bind_now(
+        &at(req(&g, "S", Role::Gvcf, &fx, &hx), Some("a1")),
+        &ev(Some(g.sketch("x.somalier")), &[("S", "same.pairs.tsv")]),
+    )
+    .unwrap();
+    let held = |g: &Genome| {
+        evidence::labels(&Binding::load(&g.dir, "S").unwrap())
+            .observed
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    assert!(held(&g).contains(&"kitX".to_string()));
+    let o = bind_now(
+        &at(req(&g, "S", Role::Vcf, &fy, &hy), Some("a2")),
+        &ev(Some(g.sketch("y.somalier")), &[]),
+    )
+    .unwrap();
+    assert!(!held(&g).contains(&"kitX".to_string()), "{:?}", o.notices);
+    // Y again, unchanged, by a caller that names no attempt (a step
+    // script): every input is current again, and the record on disk says
+    // so, so the next check sees kitX.
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &fy, &hy)).unwrap();
+    assert!(p.already, "{p:?}");
+    bind_now(&req(&g, "S", Role::Vcf, &fy, &hy), &ev(None, &[])).unwrap();
+    assert!(Binding::load(&g.dir, "S").unwrap().attempt.is_none());
+    assert!(held(&g).contains(&"kitX".to_string()));
 }
 
 // --- two people need a mismatch both inputs called --------------------------

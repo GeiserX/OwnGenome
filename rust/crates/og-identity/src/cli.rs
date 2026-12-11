@@ -1,4 +1,5 @@
-//! `og identity plan|bind|compare` (docs/design/sample-identity.md).
+//! `og identity plan|bind|cohort|compare|cpsr-id|roster|anchor-role`
+//! (docs/design/sample-identity.md).
 //!
 //! - `plan` reads an input's label, applies the label rules and prints what
 //!   the genotype rule needs, as `key<TAB>value` lines:
@@ -42,6 +43,16 @@
 //! - `compare` prints the verdict of one `somalier relate` pairs table, with
 //!   the same pair related without `--unknown` as a second table when the
 //!   first was related with it.
+//! - `cpsr-id NAME` prints the `--sample_id` CPSR gets for a sample
+//!   ([`evidence::cpsr_id`]): `bin/cpsr_sample_id` prints it, so the
+//!   producer and the output check use one rule.
+//! - `roster FILE` prints the run's declared samples, one per line
+//!   ([`evidence::roster`]), for `scripts/lib/identity.sh`.
+//! - `anchor-role` prints the role of the sample's anchor, or nothing:
+//!   `identity_row` binds that role's file first, so an anchor bound
+//!   without the sites file is sketched again before it is compared with.
+//! - `--header FILE` is read for a CRAM only. og reads the header of a BAM,
+//!   VCF or gVCF itself, so a stale header file cannot stand in for it.
 //!
 //! A refusal is `ERROR: ...` on stderr and exit 1; a usage error exit 2.
 
@@ -67,6 +78,9 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
                                  [--joint A:B=PAIRS.tsv]... [--allow-unverified] [--status-dir DIR]
        og identity compare PAIRS.tsv [JOINT.tsv]
+       og identity cpsr-id NAME
+       og identity roster FILE
+       og identity anchor-role --genome-dir DIR --sample S
 ";
 
 #[derive(Default)]
@@ -200,7 +214,12 @@ fn request_parts(a: &Args) -> Result<(String, Option<String>), Result<IdentityEr
     let input = a.input.as_ref().expect("checked");
     let role = a.role.expect("checked");
     let header = match &a.header {
-        Some(h) => read_text(h).map_err(Ok)?,
+        Some(h) if role == Role::Cram => read_text(h).map_err(Ok)?,
+        Some(_) => {
+            return Err(Err(
+                "--header is read for a CRAM only: og reads the header of a BAM, VCF or gVCF itself".into(),
+            ));
+        }
         None => header::read(input, role).map_err(Ok)?,
     };
     let roster = match &a.roster {
@@ -215,6 +234,35 @@ fn run(
     args: &[String],
     out: &mut dyn Write,
 ) -> Result<(), Result<IdentityError, String>> {
+    if verb == "cpsr-id" {
+        let [name] = args else {
+            return Err(Err("cpsr-id takes one sample name".into()));
+        };
+        let _ = writeln!(out, "{}", evidence::cpsr_id(name));
+        return Ok(());
+    }
+    if verb == "roster" {
+        let [file] = args else {
+            return Err(Err("roster takes one file".into()));
+        };
+        let text = read_text(Path::new(file)).map_err(Ok)?;
+        for name in evidence::roster(&text) {
+            let _ = writeln!(out, "{name}");
+        }
+        return Ok(());
+    }
+    if verb == "anchor-role" {
+        let (genome, sample) = match args {
+            [g, gv, s, sv] if g == "--genome-dir" && s == "--sample" => (gv, sv),
+            [s, sv, g, gv] if g == "--genome-dir" && s == "--sample" => (gv, sv),
+            _ => return Err(Err("anchor-role takes --genome-dir DIR --sample S".into())),
+        };
+        let b = record::Binding::load(Path::new(genome), sample).map_err(Ok)?;
+        if let Some(a) = b.anchor_input() {
+            let _ = writeln!(out, "{}", a.role);
+        }
+        return Ok(());
+    }
     if verb == "compare" {
         let (file, joint) = match args {
             [file] => (file, None),
@@ -415,7 +463,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(verb) = args.first().map(String::as_str) else {
         let _ = writeln!(
             err,
-            "{USAGE}og identity: error: a verb is required (plan, bind, cohort or compare)"
+            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, cpsr-id, roster or anchor-role)"
         );
         return 2;
     };
@@ -423,7 +471,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{USAGE}");
         return 0;
     }
-    if !matches!(verb, "plan" | "bind" | "cohort" | "compare") {
+    if !matches!(
+        verb,
+        "plan" | "bind" | "cohort" | "compare" | "cpsr-id" | "roster" | "anchor-role"
+    ) {
         let _ = writeln!(err, "{USAGE}og identity: error: unknown verb '{verb}'");
         return 2;
     }

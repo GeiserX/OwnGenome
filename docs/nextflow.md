@@ -446,7 +446,7 @@ Before any step reads a supplied BAM, CRAM, VCF or gVCF, `IDENTITY_BIND` ties it
 
 Only a check that ran can stop the run:
 
-- With `--somalier_sites`, an input that is another person stops it. So does a pairing the genotypes cannot settle (too few shared sites or heterozygous sites, or an exome or chip VCF), unless you add `--allow_unverified_identity`.
+- With `--somalier_sites`, an input that is another person stops it. So does a pairing the genotypes cannot settle, unless you add `--allow_unverified_identity`: too few shared sites or heterozygous sites, an exome or chip VCF, or an anchor bound in an earlier run without the sites file. Give that anchor's file again on its row: it is then sketched first, and the other inputs are compared with it.
 - Without `--somalier_sites`, nothing is compared. The label rules still apply, and a second input of a sample is accepted as not checked. The run log gives a WARNING that says how to turn the check on: install the sites file (`./scripts/setup.sh --sample-qc-data`) and pass it with `--somalier_sites`. `run-all.sh` passes it when step 33 (sample QC) runs.
 
 Each sample's status goes to `<sample>/qc/<sample>.identity.tsv`, in a code and in words, and to the head of both reports, og-live's QC card and the OwnHealth file's `qc.identity`:

@@ -1039,6 +1039,7 @@ version = "1.0.0"
 dependencies = [
  "flate2",
  "og-io",
+ "rust-htslib",
  "serde_json",
  "sha2",
 ]
