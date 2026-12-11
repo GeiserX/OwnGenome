@@ -409,6 +409,36 @@ fn locus_specific_intermediate_results_use_penetrance_and_sequence_caveats() {
     }
 }
 
+#[test]
+fn tbp_41_to_46_names_the_stub1_digenic_report() {
+    // 30 of 31 index cases with 41-46 TBP repeats also carried a
+    // pathogenic STUB1 variant (Magri et al. 2022, PMID 34906452).
+    for (n, digenic) in [(41, true), (43, true), (46, true), (47, false), (48, false)] {
+        let row = rec(
+            "TBP",
+            "SPANNING/SPANNING",
+            &format!("22/{n}"),
+            &format!("22-22/{n}-{n}"),
+            ["12/12", "0/0", "0/0"],
+            "pre_mutation",
+        );
+        let ls = loci(&format!("tbp-{n}"), &row);
+        let row = locus(&ls, "TBP");
+        assert_eq!(text(at(row, &["clinical_status"])), "review", "{n}");
+        let note = text(at(row, &["clinical_note"]));
+        assert!(note.contains("reduced penetrance"), "{n}: {note}");
+        assert_eq!(note.contains("STUB1"), digenic, "{n}: {note}");
+        assert_eq!(
+            text(at(row, &["clinical_citation"])).contains("34906452"),
+            digenic,
+            "{n}"
+        );
+        if digenic {
+            assert!(note.contains("cannot establish"), "{n}: {note}");
+        }
+    }
+}
+
 const SPAN2: &str = "SPANNING/SPANNING";
 
 #[test]

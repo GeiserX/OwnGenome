@@ -1,0 +1,1 @@
+- A TBP (SCA17) result of 41-46 repeats now says the disease at that size has been reported mainly together with a pathogenic STUB1 variant (digenic inheritance), and that the repeat result alone cannot establish that combined genotype or an individual risk.
