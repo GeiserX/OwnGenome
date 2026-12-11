@@ -178,24 +178,28 @@ cache_current() {
 # .owngenome-* folders. It digests every file of bin/ (og, bin/.og with its
 # builds, and the tables og reads there) and of assets/ too. Each path counts
 # from its root, so a moved GENOME_DIR keeps its key, and a file added or
-# removed changes it. Fails when a file cannot be read.
+# removed changes it. Fails, and prints nothing, when a file cannot be read.
 # shellcheck disable=SC2154  # PGP_ROOT: set by common.sh, which sources this file
 report_key() {
   local dir=$1 sample=$2 list key rc=0
   list=$(mktemp "${TMPDIR:-/tmp}/og-report-key.XXXXXX") || return 1
-  {
+  # Both lists must be whole: a find, an xargs or a digest that fails (an
+  # unreadable file, a dangling link) gives no key, never one of the files
+  # read before it.
+  (
+    set -o pipefail
     (cd "$dir" && find . \( -path ./nextflow -o -path ./facts -o -path ./summary.json -o -name '.owngenome-*' \) -prune \
       -o ! -type d ! \( -path './logs/*' ! -path ./logs/run_status.tsv \) \
       ! -name "${sample}_report.html" ! -name "${sample}_report.txt" ! -name "${sample}_search_index.json" \
       ! -name "${sample}_charts.json" ! -name "${sample}_delta.txt" ! -name "${sample}_delta.html" \
       ! -name "${sample}_delta.json" -print0 |
-      xargs -0 env GENOME_DIR="${GENOME_DIR:-}" "$(og_bin)" cache digest) | sed 's/^/sample\t/'
+      xargs -0 env GENOME_DIR="${GENOME_DIR:-}" "$(og_bin)" cache digest) | sed 's/^/sample\t/' || exit 1
     (cd "$PGP_ROOT" && find bin -maxdepth 2 ! -type d -print0 && find assets ! -type d -print0) |
       (cd "$PGP_ROOT" && xargs -0 env GENOME_DIR="${GENOME_DIR:-}" "$(og_bin)" cache digest) | sed 's/^/code\t/'
-  } > "$list" || rc=1
+  ) > "$list" || rc=1
   if [ "$rc" -eq 0 ]; then
     LC_ALL=C sort -o "$list" "$list" &&
-      key=$(GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache digest "$list" | cut -f1) || rc=1
+      key=$(set -o pipefail; GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache digest "$list" | cut -f1) || rc=1
   fi
   rm -f "$list"
   [ "$rc" -eq 0 ] && [ -n "$key" ] || return 1

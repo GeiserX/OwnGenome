@@ -11,7 +11,10 @@
 #   4. a section's source changed, its time kept: collected again;
 #   5. a file added to the sample folder: collected again;
 #   6. a source summary.json lists is gone: collected again, and it says so;
-#      it never counts as current.
+#      it never counts as current;
+#   7. an entry that cannot be digested (a dangling link) beside the listed
+#      sources: step 24 records no key, and a source changed after it, its
+#      time kept, is collected again: a partial list never makes a key.
 # With the modification-time check this replaced, 2 collects again (a time
 # alone), and 3 and 4 reuse the old summary (the times say nothing changed).
 # The report renderer (og report render) runs with the host's bin/og, on the
@@ -122,4 +125,15 @@ mv "${CASE_WORK}/hits.away" "$HITS"
 ! reused gone || fail "generate-report.sh reused the summary, but clinvar/sample1_clinvar_hits.vcf, a source it lists, is gone"
 output_has gone 'summary\.json reads clinvar/sample1_clinvar_hits\.vcf, which is gone: collecting the summary again'
 
-echo "summary.json is reused when nothing changed and when only times did, and collected again when assets/caveats.tsv, a source's bytes or the file list changed, or a listed source is gone."
+# 7. a dangling link in the sample folder
+ln -s "${CASE_WORK}/nowhere" "${S}/clinvar/0-dangling"
+run_expect 0 step24-dangling "${SCRIPTS}/24-html-report.sh" sample1
+[ ! -e "${S}/logs/summary.key" ] || fail "step 24 recorded a key while a file of the sample folder could not be digested: $(cat "${S}/logs/summary.key")"
+run_expect 0 dangling "${SCRIPTS}/generate-report.sh" sample1
+! reused dangling || fail "generate-report.sh reused the summary, but a file of the sample folder could not be digested"
+rewrite "$HITS" "$(sed 's/CLNSIG=Pathogenic/CLNSIG=Likely_pathogenic/' "$HITS")"$'\n'
+run_expect 0 dangling-source "${SCRIPTS}/generate-report.sh" sample1
+! reused dangling-source || fail "generate-report.sh reused the summary, but the ClinVar hits changed beside an entry it could not digest"
+rm -f "${S}/clinvar/0-dangling"
+
+echo "summary.json is reused when nothing changed and when only times did, and collected again when assets/caveats.tsv, a source's bytes or the file list changed, or a listed source is gone, and never keyed on a partial file list."
