@@ -380,7 +380,7 @@ fn a_bad_call_exits_2_with_the_usage() {
                 "--out",
                 "r=/x",
             ][..],
-            "--adopted and --token are for seal",
+            "--adopted, --token and --continues are for seal",
         ),
         (&["digest"][..], "needs a FILE"),
         (

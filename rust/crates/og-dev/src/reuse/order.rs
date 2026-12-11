@@ -430,6 +430,22 @@ fn words(cmd: &str) -> Vec<String> {
     out
 }
 
+/// The `X=…` words before a command's name: its environment.
+fn env_prefix(cmd: &str) -> Vec<(String, String)> {
+    let mut w = words(cmd);
+    while w.first().is_some_and(|f| KEYWORDS.contains(&f.as_str())) {
+        w.remove(0);
+    }
+    let mut out = Vec::new();
+    while w.len() > 1 && ASSIGN.is_match(&w[0]) && !w[0].starts_with('=') {
+        let a = w.remove(0);
+        if let Some(m) = ASSIGN.captures(&a) {
+            out.push((m[1].to_owned(), m[2].to_owned()));
+        }
+    }
+    out
+}
+
 /// A command's name and its arguments, past the keywords before it; None
 /// for an assignment, which reads nothing itself.
 fn name_args(cmd: &str) -> Option<(String, Vec<String>)> {
@@ -488,12 +504,16 @@ struct Run {
     outputs: BTreeSet<String>,
 }
 
+/// A function call: its name, whether its arguments pass a declared input,
+/// and the variables its `X=… f` prefix binds to one.
+type Call = (String, bool, Vec<String>);
+
 struct Scope<'a> {
     lib: &'a Lib,
     local: &'a BTreeMap<String, Body>,
     declared: BTreeSet<String>,
-    memo: BTreeMap<(String, bool), First>,
-    busy: BTreeSet<(String, bool)>,
+    memo: BTreeMap<Call, First>,
+    busy: BTreeSet<Call>,
 }
 
 impl Scope<'_> {
@@ -580,13 +600,13 @@ impl Scope<'_> {
         out
     }
 
-    /// Whether a command seals a run: `cache_seal`, `cache_seal_kept`, or a
-    /// call of a function of the step that does.
+    /// Whether a command seals a run: `cache_seal`, or a call of a function
+    /// of the step that does.
     fn seals(&self, cmd: &str, seen: &mut BTreeSet<String>) -> bool {
         let Some((name, _)) = name_args(cmd) else {
             return false;
         };
-        if matches!(name.as_str(), "cache_seal" | "cache_seal_kept") {
+        if name == "cache_seal" {
             return true;
         }
         let Some(body) = self.local.get(&name) else {
@@ -609,15 +629,24 @@ impl Scope<'_> {
             return First::Key;
         }
         let named = |s: &str| vars(s).iter().any(|v| set.contains(v));
+        // `X="$INPUT" cmd`: cmd finds the input in its environment.
+        let env: Vec<String> = env_prefix(cmd)
+            .into_iter()
+            .filter(|(_, v)| named(v))
+            .map(|(x, _)| x)
+            .collect();
         if self.body(&name).is_some() {
             let with_args = args.iter().any(|a| named(a));
-            return self.call(&name, with_args);
+            return self.call(&name, with_args, env);
         }
         if redirects_from(cmd, set) {
             return First::Read;
         }
         if NO_READ.contains(&name.as_str()) {
             return First::Clear;
+        }
+        if !env.is_empty() {
+            return First::Read;
         }
         if args.iter().any(|a| named(a)) || named(&name) {
             First::Read
@@ -627,9 +656,10 @@ impl Scope<'_> {
     }
 
     /// What a function does first; `with_args` when its call passes a
-    /// declared input, so its positional parameters hold one.
-    fn call(&mut self, f: &str, with_args: bool) -> First {
-        let k = (f.to_owned(), with_args);
+    /// declared input, so its positional parameters hold one; `env` the
+    /// variables its call's prefix binds to one.
+    fn call(&mut self, f: &str, with_args: bool, env: Vec<String>) -> First {
+        let k = (f.to_owned(), with_args, env.clone());
         if let Some(r) = self.memo.get(&k) {
             return *r;
         }
@@ -638,6 +668,7 @@ impl Scope<'_> {
         }
         let body = self.body(f).cloned().unwrap_or_default();
         let mut set = self.declared.clone();
+        set.extend(env);
         if with_args {
             set.extend(["1", "2", "3", "4", "5", "6", "7", "8", "9", "@", "*"].map(String::from));
         }

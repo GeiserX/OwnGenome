@@ -372,6 +372,51 @@ fn a_time_inside_a_longer_stat_format_and_a_negated_skip_are_sites() {
     );
 }
 
+/// Every way the scanner knows to read a file's time is a site, in a step
+/// and in a Nextflow task: one function per form; a size or a mode alone is
+/// not.
+#[test]
+fn each_form_of_a_time_read_is_a_site() {
+    let none = std::env::temp_dir().join(format!("og-reuse-{}-none3", std::process::id()));
+    let contract = reuse::contract_paths(&none);
+    let forms = [
+        ("gnu_human_mtime", "t=$(stat -c '%y' \"$f\")", true),
+        ("gnu_human_ctime", "t=$(stat -c '%d:%i:%s:%z' \"$f\")", true),
+        ("gnu_printf", "t=$(stat --printf='%Y' \"$f\")", true),
+        ("bsd_float_mtime", "t=$(stat -f '%.9Fm' \"$f\")", true),
+        (
+            "bsd_float_ctime",
+            "t=$(stat -f '%d:%i:%z:%.9Fc' \"$f\")",
+            true,
+        ),
+        ("bsd_width", "t=$(stat -f '%10m' \"$f\")", true),
+        ("bsd_string", "t=$(stat -f '%Sm' \"$f\")", true),
+        ("find_mmin", "find \"$d\" -mmin -5 -print", true),
+        ("find_mtime", "find \"$d\" -mtime +1 -delete", true),
+        ("find_newermt", "find \"$d\" -newermt '2026-01-01'", true),
+        ("find_cnewer", "find \"$d\" -cnewer \"$f\"", true),
+        ("bsd_size", "n=$(stat -f '%z' \"$f\")", false),
+        ("gnu_mode", "m=$(stat -c '%a' \"$f\")", false),
+        ("find_name", "find \"$d\" -name '*.vcf' -print", false),
+    ];
+    for lang in ["scripts/x.sh", "modules/local/x/main.nf"] {
+        for (name, line, site) in forms {
+            let text = if lang.ends_with(".nf") {
+                format!(
+                    "process X {{\n    script:\n    \"\"\"\n    {}\n    \"\"\"\n}}\n",
+                    line.replace('$', "\\$")
+                )
+            } else {
+                format!("{name}() {{\n  {line}\n}}\n")
+            };
+            let mut found = reuse::Counts::new();
+            reuse::scan_text(lang, &text, &contract, &mut found);
+            let got = found.keys().any(|k| k.2 == "mtime-read");
+            assert_eq!(got, site, "{lang} {name}: {found:?}");
+        }
+    }
+}
+
 #[test]
 fn a_cache_require_covers_its_own_path_only() {
     let contract = reuse::contract_paths(&repo());
@@ -656,6 +701,27 @@ fn a_read_of_a_declared_input_before_the_key_fails() {
             "a command with a variable set for it",
             format!("{head}{decl}LC_ALL=C sort \"$REF\" > /dev/null\ncache_hit && exit 0\n"),
             true,
+        ),
+        (
+            "through the environment of a command",
+            format!(
+                "{head}{decl}IN_FILE=\"${{REF}}.fai\" python3 -c 'import os; open(os.environ[\"IN_FILE\"])'\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "through the environment of a function of the step",
+            format!(
+                "{head}use_env() {{\n  cut -f1 \"$IN_FILE\"\n}}\n{decl}IN_FILE=\"${{REF}}.fai\" use_env > c.txt\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "a function given it in its environment that reads it after the key",
+            format!(
+                "{head}use_env() {{\n  cache_hit && exit 0\n  cut -f1 \"$IN_FILE\"\n}}\n{decl}IN_FILE=\"${{REF}}.fai\" use_env > c.txt\n"
+            ),
+            false,
         ),
         (
             "through stdin",

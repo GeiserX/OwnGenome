@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub const USAGE: &str = "usage: og cache hit|seal [--token KEY] [--adopted] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
+pub const USAGE: &str = "usage: og cache hit|seal [--token KEY] [--adopted] [--continues PATH] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
          [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH...
        og cache recipe --recipe N [--image REF]... [--og]
@@ -19,6 +19,8 @@ hit: exit 0 when every output is the one these inputs make, 1 when the step must
      (adopted, or made from a legacy input) a second line, legacy.
 seal: record the outputs; --token is the key hit printed before the tool ran, and seal refuses when an
      input changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
+     --continues: the run resumed the workspace PATH, sealed with the same key; the outputs are legacy
+     when it or an input is (exit 2 when it has no such receipt).
 recipe: print the recipe hash of a step, for a reader's --producer.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
@@ -74,12 +76,14 @@ struct Built {
     act: Action,
     adopted: bool,
     token: Option<String>,
+    continues: bool,
 }
 
 fn build(args: &[String]) -> Result<Built, String> {
     let (mut step, mut recipe) = (None, None);
     let mut adopted = false;
     let mut token = None;
+    let mut continues: Option<String> = None;
     let mut group: Option<String> = None;
     let mut ops: Vec<(String, String)> = Vec::new();
     let mut it = args.iter();
@@ -100,6 +104,7 @@ fn build(args: &[String]) -> Result<Built, String> {
             "--step" => step = Some(v),
             "--recipe" => recipe = Some(v),
             "--token" => token = Some(v),
+            "--continues" => continues = Some(v),
             "--image" | "--param" | "--group" | "--in" | "--in-opt" | "--res" | "--res-opt"
             | "--require" | "--producer" | "--hint" | "--out" => ops.push((flag.clone(), v)),
             other => return Err(format!("unknown option {other}")),
@@ -121,7 +126,8 @@ fn build(args: &[String]) -> Result<Built, String> {
     let mut act = Action::new(&step, &recipe)
         .memo(Memo::for_host())
         .genome_dir(genome.as_deref())
-        .downloads_dir(downloads.as_deref());
+        .downloads_dir(downloads.as_deref())
+        .continues(continues.as_deref().map(Path::new));
     let mut outs = 0;
     for (flag, v) in &ops {
         act = match flag.as_str() {
@@ -185,6 +191,7 @@ fn build(args: &[String]) -> Result<Built, String> {
         act,
         adopted,
         token,
+        continues: continues.is_some(),
     })
 }
 
@@ -255,13 +262,14 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 act,
                 adopted,
                 token,
+                continues,
             } = match build(rest) {
                 Ok(x) => x,
                 Err(e) => return usage_error(err, &e),
             };
             if verb == Some("hit") {
-                if adopted || token.is_some() {
-                    return usage_error(err, "--adopted and --token are for seal");
+                if adopted || token.is_some() || continues {
+                    return usage_error(err, "--adopted, --token and --continues are for seal");
                 }
                 match act.hit_detail() {
                     Ok((hit, key, legacy)) => {
