@@ -1000,6 +1000,113 @@ fn compound_het_pairs_only_in_a_gene_the_allele_qualifies_in() {
     assert_eq!(pairs.len(), 3, "{ch:?}");
 }
 
+/// On a candidate record with two ALTs each ALT counts only in the genes of
+/// the evidence for that ALT: VEP's CSQ entries by their Allele (an indel's
+/// shared first base dropped), snpEff's ANN entries by their allele. The
+/// record's ranked gene and INFO/GENE name no ALT, so a 1/2 call pairs in
+/// none of their genes.
+#[test]
+fn a_two_alt_candidate_pairs_only_in_genes_each_alt_qualifies_in() {
+    let kid12 = "1/2:30:0,15,15:50";
+    //             dad      kid      mum
+    let rows: Vec<Site> = vec![
+        ("chr10", 100, "C", "T,G", vec!["0/0", kid12, "0/0"]), // T stop-gain in GA, G stop-gain in GB
+        ("chr11", 100, "C", "T,G", vec!["0/0", kid12, "0/0"]), // T missense and G stop-gain in GC
+        ("chr12", 100, "AT", "A,ATT", vec!["0/0", kid12, "0/0"]), // A frameshift in GD and GE, ATT in GD
+        ("chr13", 100, "C", "T,G", vec!["0/0", kid12, "0/0"]), // T ClinVar pathogenic in GF, G missense in GG
+    ];
+    let samples = ["dad", "kid", "mum"];
+    let par = par();
+    let d = Tmp::new("report-two-alt-genes");
+    prepare(&d, TRIO, KDM, &[]);
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let rel = d.j("out/relationships.tsv");
+    run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &rel,
+    ]);
+    let vcf = joint(&d.j("family.vcf.gz"), &rows, &samples, false);
+    let report = |name: &str, body: &str| -> (Vec<(String, String)>, String) {
+        let cand = write(&d.j(&format!("{name}.vcf")), body);
+        let out = d.j(&format!("out-{name}"));
+        let kid_cand = format!("kid={cand}");
+        let (rc, log) = run(&[
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--candidates",
+            &kid_cand,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            &out,
+        ]);
+        assert!(rc == 0, "{name}: report runs (exit {rc}): {log}");
+        let ch = tsv(&format!("{out}/compound_het.tsv"));
+        let md = std::fs::read_to_string(format!("{out}/family_report.md")).unwrap();
+        let got = ch
+            .iter()
+            .map(|r| (get(r, "gene").to_owned(), get(r, "phase").to_owned()))
+            .collect();
+        (got, md)
+    };
+    let head = "##fileformat=VCFv4.2\n";
+    let cols = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\n";
+    let trans = |g: &str| (g.to_owned(), "in trans".to_owned());
+
+    let (csq, md) = report(
+        "csq",
+        &format!(
+            "{head}##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
+             Format: Allele|Consequence|IMPACT|SYMBOL|ClinVar_CLNSIG|ClinVar_GENEINFO\">\n{cols}\
+             chr10\t100\t.\tC\tT,G\t50\tPASS\tCSQ=T|stop_gained|HIGH|GA||,G|stop_gained|HIGH|GB||,G|synonymous_variant|LOW|GA||;PGP_GENE=GA;PGP_IMPACT=HIGH\tGT\t1/2\n\
+             chr11\t100\t.\tC\tT,G\t50\tPASS\tCSQ=T|missense_variant|MODERATE|GC||,G|stop_gained|HIGH|GC||;PGP_GENE=GC;PGP_IMPACT=HIGH\tGT\t1/2\n\
+             chr12\t100\t.\tAT\tA,ATT\t50\tPASS\tCSQ=-|frameshift_variant|HIGH|GD||,-|frameshift_variant|HIGH|GE||,TT|frameshift_variant|HIGH|GD||\tGT\t1/2\n\
+             chr13\t100\t.\tC\tT,G\t50\tPASS\tCSQ=T|intron_variant|MODIFIER|GF|Pathogenic|GF:1001,G|missense_variant|MODERATE|GG||,G|intron_variant|MODIFIER|GF||\tGT\t1/2\n"
+        ),
+    );
+    // GC: both ALTs hit it; GD: the indel's two ALTs, read by VEP's
+    // trimmed alleles. GA, GB, GE, GF, GG: one ALT only.
+    assert_eq!(csq, vec![trans("GC"), trans("GD")], "CSQ");
+    assert!(
+        md.contains(
+            "in one gene: 2; in trans (one from each parent, both copies of the gene hit) 2,"
+        ),
+        "{md}"
+    );
+
+    let (ann, _) = report(
+        "ann",
+        &format!(
+            "{head}##INFO=<ID=ANN,Number=.,Type=String,Description=\"Functional annotations: 'Allele | Annotation | Annotation_Impact | Gene_Name'\">\n{cols}\
+             chr10\t100\t.\tC\tT,G\t50\tPASS\tANN=T|stop_gained|HIGH|GA,G|stop_gained|HIGH|GB\tGT\t1/2\n\
+             chr11\t100\t.\tC\tT,G\t50\tPASS\tANN=T|missense_variant|MODERATE|GC,G|stop_gained|HIGH|GC\tGT\t1/2\n"
+        ),
+    );
+    assert_eq!(ann, vec![trans("GC")], "ANN");
+
+    let (gene, _) = report(
+        "gene",
+        &format!(
+            "{head}{cols}\
+             chr10\t100\t.\tC\tT,G\t50\tPASS\tGENE=GA\tGT\t1/2\n\
+             chr11\t100\t.\tC\tT,G\t50\tPASS\tGENE=GC;SpliceAI=T|GC|0.40|0.00|0.00|0.00|5|-2|10|3,G|GC|0.30|0.00|0.00|0.00|5|-2|10|3\tGT\t1/2\n"
+        ),
+    );
+    // INFO/GENE names no ALT; SpliceAI does.
+    assert_eq!(gene, vec![trans("GC")], "INFO/GENE");
+}
+
 /// A daughter's X comes from both parents: an allele the father carries is
 /// not de novo.
 #[test]

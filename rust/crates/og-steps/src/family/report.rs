@@ -94,6 +94,12 @@ type CandKey = (Vec<u8>, i64, Vec<u8>, Vec<u8>);
 /// ClinVar's gene) pairs in no gene. Without step 23's ranking or a CSQ
 /// IMPACT column every CSQ SYMBOL counts, as before; with no CSQ, snpEff's
 /// ANN gene, else INFO/GENE.
+///
+/// On a record with several ALTs (a direct candidate VCF need not be split)
+/// VEP and snpEff annotate each ALT on its own: an ALT counts only in the
+/// genes of the entries for that ALT. The ranked gene and INFO/GENE do not
+/// say which ALT they are for, so they count on a one-ALT record only, and
+/// a CSQ without an Allele column gives a several-ALT record no gene.
 fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, Die> {
     let r = og_io::open(path).map_err(|e| Die::io(path, &e))?;
     let mut lines = og_vcf::Lines::new(r);
@@ -112,6 +118,7 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
                     let at = |name: &[u8]| fields.iter().position(|&f| f == name);
                     csq = CsqColumns {
                         count: fields.len(),
+                        allele: at(b"Allele"),
                         symbol: at(b"SYMBOL"),
                         impact: at(b"IMPACT"),
                         clnsig: at(b"ClinVar_CLNSIG"),
@@ -139,62 +146,86 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
                 None => info.insert(kv, b""),
             };
         }
-        let mut genes: Vec<String> = Vec::new();
-        let ranked = info.get(&b"PGP_IMPACT"[..]).copied();
-        if matches!(ranked, Some(b"HIGH" | b"MODERATE"))
-            && let Some(g) = info
-                .get(&b"PGP_GENE"[..])
-                .copied()
-                .filter(|g| !g.is_empty() && *g != b".")
-        {
-            add_gene(&mut genes, g);
-        }
-        if let (Some(si), Some(v)) = (csq.symbol, info.get(&b"CSQ"[..])) {
-            for entry in v.split(|&b| b == b',') {
-                let f: Vec<&[u8]> = entry.split(|&b| b == b'|').collect();
-                let hits = match csq.impact {
-                    Some(ii) => matches!(f.get(ii), Some(&b"HIGH" | &b"MODERATE")),
-                    None => ranked.is_none(),
-                };
-                if let Some(g) = f.get(si).filter(|g| hits && !g.is_empty()) {
-                    add_gene(&mut genes, g);
-                }
-                for g in csq.clinvar_genes(&f) {
-                    add_gene(&mut genes, g);
-                }
-            }
-        } else if let (true, Some(a)) = (ann, info.get(&b"ANN"[..])) {
-            for entry in a.split(|&b| b == b',') {
-                if let Some(g) = entry.split(|&b| b == b'|').nth(3).filter(|g| !g.is_empty()) {
-                    add_gene(&mut genes, g);
-                }
-            }
-        } else if let Some(g) = info.get(&b"GENE"[..]).filter(|g| !g.is_empty()) {
-            for x in g.split(|&b| b == b',').filter(|x| !x.is_empty()) {
-                add_gene(&mut genes, x);
-            }
-        }
         let pos = vcf::pos(c[1], path, number)?;
-        let shared = Genes::new(genes.clone());
-        for alt in c[4].split(|&b| b == b',') {
-            let mut here = genes.clone();
+        let alts: Vec<&[u8]> = c[4].split(|&b| b == b',').collect();
+        let multi = alts.len() > 1;
+        let ranked = info.get(&b"PGP_IMPACT"[..]).copied();
+        for &alt in &alts {
+            // On a record with several ALTs the evidence counts for an ALT
+            // only where it names that ALT: a CSQ entry by its Allele, an
+            // ANN entry by its allele. The ranked gene and INFO/GENE are the
+            // record's, so they count on a record with one ALT only.
+            let mine = vep_allele(c[3], &alts, alt);
+            let mut genes: Vec<String> = Vec::new();
+            if !multi
+                && matches!(ranked, Some(b"HIGH" | b"MODERATE"))
+                && let Some(g) = info
+                    .get(&b"PGP_GENE"[..])
+                    .copied()
+                    .filter(|g| !g.is_empty() && *g != b".")
+            {
+                add_gene(&mut genes, g);
+            }
+            if let (Some(si), Some(v)) = (csq.symbol, info.get(&b"CSQ"[..])) {
+                for entry in v.split(|&b| b == b',') {
+                    let f: Vec<&[u8]> = entry.split(|&b| b == b'|').collect();
+                    if multi && csq.allele.and_then(|ai| f.get(ai)) != Some(&&mine[..]) {
+                        continue;
+                    }
+                    let hits = match csq.impact {
+                        Some(ii) => matches!(f.get(ii), Some(&b"HIGH" | &b"MODERATE")),
+                        None => ranked.is_none(),
+                    };
+                    if let Some(g) = f.get(si).filter(|g| hits && !g.is_empty()) {
+                        add_gene(&mut genes, g);
+                    }
+                    for g in csq.clinvar_genes(&f) {
+                        add_gene(&mut genes, g);
+                    }
+                }
+            } else if let (true, Some(a)) = (ann, info.get(&b"ANN"[..])) {
+                for entry in a.split(|&b| b == b',') {
+                    let f: Vec<&[u8]> = entry.split(|&b| b == b'|').collect();
+                    if multi && f.first() != Some(&alt) {
+                        continue;
+                    }
+                    if let Some(g) = f.get(3).filter(|g| !g.is_empty()) {
+                        add_gene(&mut genes, g);
+                    }
+                }
+            } else if let Some(g) = info.get(&b"GENE"[..]).filter(|g| !multi && !g.is_empty()) {
+                for x in g.split(|&b| b == b',').filter(|x| !x.is_empty()) {
+                    add_gene(&mut genes, x);
+                }
+            }
             for tag in [&b"SpliceAI"[..], &b"SpliceAI_indel"[..]] {
                 for g in spliceai_genes(info.get(tag).copied().unwrap_or_default(), alt) {
-                    add_gene(&mut here, g);
+                    add_gene(&mut genes, g);
                 }
             }
-            if here.is_empty() {
-                continue;
+            if !genes.is_empty() {
+                out.insert(
+                    (c[0].to_vec(), pos, c[3].to_vec(), alt.to_vec()),
+                    Genes::new(genes),
+                );
             }
-            let genes = if here.len() == genes.len() {
-                shared.clone()
-            } else {
-                Genes::new(here)
-            };
-            out.insert((c[0].to_vec(), pos, c[3].to_vec(), alt.to_vec()), genes);
         }
     }
     Ok(out)
+}
+
+/// The allele VEP writes in a CSQ entry for `alt` of a record with these
+/// `alts`: when every allele starts with the same base and one is longer
+/// than a base, VEP drops that base (`-` when nothing is left).
+fn vep_allele(reference: &[u8], alts: &[&[u8]], alt: &[u8]) -> Vec<u8> {
+    let snv = reference.len() == 1 && alts.iter().all(|a| a.len() == 1);
+    if snv || alts.iter().any(|a| a.first() != reference.first()) {
+        alt.to_vec()
+    } else if alt.len() > 1 {
+        alt[1..].to_vec()
+    } else {
+        b"-".to_vec()
+    }
 }
 
 /// `g` added to `genes` unless it is there.
@@ -209,6 +240,7 @@ fn add_gene(genes: &mut Vec<String>, g: &[u8]) {
 #[derive(Default)]
 struct CsqColumns {
     count: usize,
+    allele: Option<usize>,
     symbol: Option<usize>,
     impact: Option<usize>,
     clnsig: Option<usize>,
