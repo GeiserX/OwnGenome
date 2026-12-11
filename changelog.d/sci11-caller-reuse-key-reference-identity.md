@@ -1,0 +1,1 @@
+- The alternative callers (03a GATK, 03b FreeBayes, 03c Strelka2, 03d Octopus) now stamp the reference FASTA and its `.fai` in their run record, so a reference replaced at the same path is called again instead of reusing the calls made against the old sequence. A run record from before this change no longer matches, so each of these steps calls once more.

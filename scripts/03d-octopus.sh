@@ -57,9 +57,11 @@ done
 # call it: RUN_FILE, written last, holds INTERVALS, sex=male for a male
 # sample, the BAM's path, the reference and the image on its first line, then
 # the BAM's input_stamp (size, modification time and the sha256 of its first
-# and last MiB). A file cut
+# and last MiB), then the same stamp of the reference FASTA and its .fai. A
+# file cut
 # short by a killed run, a VCF without its .tbi, a VCF of other INTERVALS and
-# one called from another BAM, even under the same name, are called again. A
+# one called from another BAM or reference, even under the same name, are
+# called again. A
 # female sample and one of no sex are called the same way, so they share a
 # record.
 OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
@@ -70,10 +72,12 @@ if [[ "$SEX" != male && "${INTERVALS:-}" == *:* ]]; then
   RUN_DESC+=" interval_coordinates=1-based-inclusive"
 fi
 BAM_STAMP=$(input_stamp "$BAM")
+REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
 RUN_KEY="${RUN_DESC}
-${BAM_STAMP}"
+${BAM_STAMP}
+${REF_STAMP}"
 if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Octopus output already exists: ${OUT} (${RUN_DESC}, the same BAM), skipping."
+  echo "Octopus output already exists: ${OUT} (${RUN_DESC}, the same BAM and reference), skipping."
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
 fi
