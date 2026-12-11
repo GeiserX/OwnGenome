@@ -11,7 +11,7 @@
 | **Functional Annotation** | Impact prediction for every variant (VEP + CADD, SpliceAI, REVEL, AlphaMissense) | 13, 30 |
 | **Variant Prioritization** | Rare deleterious variants, compound hets, gene constraint filtering | 31 |
 | **Repeat Expansions** | Huntington's, Fragile X, ALS and the other disorders at STRchive's 82 disease loci | 9, 9b |
-| **Blood Groups** | ABO, RhD, RhCE, Kell, Duffy, Kidd, MNS, Lutheran, Diego, Dombrock, Colton, the platelet antigens HPA-1 to -6 and -15 and the neutrophil antigens HNA-1, -3, -4 and -5, predicted from the genome (opt-in) | 41 |
+| **Blood Groups** | ABO, RhD, RhCE, Kell, Duffy, Kidd, MNS, Lutheran, Diego, Dombrock, Colton, Vel, Langereis, Junior, H (with Bombay and para-Bombay), secretor status, the platelet antigens HPA-1 to -35 and the neutrophil antigens HNA-1, -3, -4 and -5, predicted from the genome (opt-in; [step 41](41-bloodtype.md) has the full list) | 41 |
 | **MUC1 VNTR (ADTKD-MUC1)** | Frameshifts inside the MUC1 coding repeat, which no standard caller sees, read by VNtyper with its sensitivity at the sample's depth (opt-in; needs the BAM) | 52 |
 | **Lp(a)** | LPA KIV-2 repeat count from read depth and the rs10455872 and rs3798220 markers (opt-in; needs the BAM) | 46 |
 | **Ancestry & Haplogroups** | Mitochondrial haplogroup (with an mtDNA contamination check), Y-chromosome haplogroup and Y-STR repeat counts in FamilyTreeDNA's order (opt-in), consanguinity check, projection onto a 1000 Genomes reference panel, admixture fractions and a chromosome painting against an 80-population panel (opt-in), the nearest ancient populations on a PCA of the AADR (opt-in) | 11, 12, 26, 26b, 37, 44, 45 |
