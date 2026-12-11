@@ -248,6 +248,71 @@ pub fn penetrance_alleles(l: &Value) -> Result<Option<(Vec<String>, bool)>, Malf
     Ok((!inside.is_empty()).then_some((inside, above)))
 }
 
+/// The counts inside a locus's intermediate range, then the alleles that
+/// are neither inside it nor below it.
+type ZoneAlleles = (Vec<String>, Vec<String>);
+
+/// The alleles of a locus inside its intermediate range (`zone`, `lo-hi`),
+/// and the others that are not below it: a sized count above the range, or
+/// an allele with no size. `None` when no sized allele can be read as
+/// inside the range.
+fn zone_alleles(l: &Value) -> Result<Option<ZoneAlleles>, Malformed> {
+    let Some(z) = at(l, "zone")?.filter(|v| truthy(v)) else {
+        return Ok(None);
+    };
+    let bound = |s: &str| s.trim().parse::<i64>().ok();
+    let Some((min, max)) = py(z)?
+        .split_once('-')
+        .and_then(|(a, b)| Some((bound(a)?, bound(b)?)))
+    else {
+        return Ok(None);
+    };
+    let sizing = text_or_empty(l, "allele_sizing")?;
+    let sizing: Vec<&str> = sizing.split('/').collect();
+    let counts = text_or_empty(l, "repeat_count")?;
+    let (mut inside, mut other) = (Vec::new(), Vec::new());
+    for (i, c) in counts.split('/').enumerate() {
+        let sized = matches!(sizing.get(i), Some(&("sized" | "unknown")));
+        match bound(c).filter(|_| sized) {
+            Some(n) if n < min => {}
+            Some(n) if n <= max => inside.push(c.trim().to_owned()),
+            Some(_) => other.push(format!("{} repeats", c.trim())),
+            None if c.trim().is_empty() => {}
+            None if c.trim() == "." => other.push("not called".to_owned()),
+            None => other.push(format!("{} (not sized)", c.trim())),
+        }
+    }
+    Ok((!inside.is_empty()).then_some((inside, other)))
+}
+
+/// A locus's intermediate range, naming the allele in it: `30 repeats in
+/// 27-35: intermediate (...)`. When the other allele is above the range or
+/// has no size, the range's reassurance (not disease-causing, no symptoms)
+/// would speak for the whole locus, so only the class is given and the
+/// other allele is named. `None` without the key.
+pub fn zone_text(l: &Value) -> Result<Option<String>, Malformed> {
+    let Some(z) = at(l, "zone")?.filter(|v| truthy(v)) else {
+        return Ok(None);
+    };
+    let path = format!("{PATH}.loci[]");
+    let label = py(need(l, "zone_label", &path)?)?;
+    Ok(Some(match zone_alleles(l)? {
+        Some((inside, other)) if other.is_empty() => {
+            format!("{} repeats in {}: {label}", inside.join(" and "), py(z)?)
+        }
+        Some((inside, other)) => {
+            let class = label.split(" (").next().unwrap_or(&label);
+            format!(
+                "{} repeats in {}: {class} allele; the other allele is {}, so read the locus by that allele, not by this range",
+                inside.join(" and "),
+                py(z)?,
+                other.join(" and ")
+            )
+        }
+        None => format!("{}: {label}", py(z)?),
+    }))
+}
+
 /// A locus's range of reduced penetrance, when a sized allele falls in it
 /// (`og summary collect`, `assets/str_penetrance_ranges.tsv`), naming that
 /// allele: `38 repeats in 36-39: reduced penetrance (...)`, so the other
@@ -315,14 +380,9 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
         };
         out.push(format!("{source} {}", py(m)?));
     }
-    if let Some(z) = at(l, "zone")?.filter(|v| truthy(v)) {
+    if let Some(z) = zone_text(l)? {
         let path = format!("{PATH}.loci[]");
-        out.push(format!(
-            "{}: {}; {}",
-            py(z)?,
-            py(need(l, "zone_label", &path)?)?,
-            py(need(l, "zone_citation", &path)?)?
-        ));
+        out.push(format!("{z}; {}", py(need(l, "zone_citation", &path)?)?));
     }
     if let Some(p) = penetrance_text(l)? {
         let path = format!("{PATH}.loci[]");
