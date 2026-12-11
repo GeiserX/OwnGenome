@@ -83,6 +83,9 @@ jobs:
       - uses: ./.github/actions/free-disk
         if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
 
+      - uses: ./.github/actions/retry-docker
+        if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
+
       - name: Resolve the Nextflow version
         if: steps.scope.outputs.run == 'true'
         id: nf

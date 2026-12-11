@@ -37,9 +37,10 @@ expect_code() {  # expect_code WANT WHAT REPO PATHS...
 # A small checkout: two pages, a top README, a skipped job's test file that
 # names one page, and the files guard-scope expects to find.
 T="${WORK}/repo"
-mkdir -p "$T"/{docs/results,tests/fake-docker,tests/schema,tests/parity/inputs,tests/demo,scripts/ci,rust/crates/og-browser/src,rust/crates/og-live/tests,rust/og/src}
-for f in scripts/ci/run-fake-docker-suite.sh scripts/ci/check-container-helpers.sh scripts/ci/check-exec-bits.sh \
-  scripts/ci/og-live-test-targets.sh scripts/ci/oracle-diff.sh tests/test_fixitfelix.sh tests/parity/cases.tsv \
+mkdir -p "$T"/{.github/actions/rust-images,tests/rust,rust/crates/og-bam/tests,docs/results,tests/fake-docker,tests/schema,tests/parity/inputs,tests/demo,scripts/ci,rust/crates/og-browser/src,rust/crates/og-live/tests,rust/og/src}
+for f in .github/actions/rust-images/action.yml tests/rust/og-in-images.sh rust/crates/og-bam/tests/samtools_fetch.sh \
+  scripts/ci/run-fake-docker-suite.sh scripts/ci/check-container-helpers.sh scripts/ci/check-exec-bits.sh \
+  scripts/ci/og-browser-shard.sh scripts/ci/og-live-test-targets.sh scripts/ci/oracle-diff.sh tests/test_fixitfelix.sh tests/parity/cases.tsv \
   tests/parity/inputs/a.tsv tests/schema/s.json tests/demo/gate-property.js rust/crates/og-browser/src/lib.rs rust/og/src/main.rs; do
   echo x > "${T}/${f}"
 done
