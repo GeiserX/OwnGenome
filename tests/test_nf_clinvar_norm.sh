@@ -25,6 +25,8 @@
 #      input's digest before its first read, og cache verify --unchanged
 #      after its last (tests/test_nf_clinvar_norm_resume.sh runs both on
 #      files replaced after the launch).
+#   5. ClinVar and the reference with no contig in common stop
+#      CLINVAR_NORM before it normalises, as step 06 and CLINVAR_SCREEN do.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -148,6 +150,27 @@ if [ "$first" = 'og cache verify ID_CV clinvar.vcf.gz ID_TBI clinvar.vcf.gz.tbi 
   pass "CLINVAR_NORM verifies each staged input's digest before it reads one, and that none changed after"
 else
   fail "CLINVAR_NORM's calls: $(tr '\n' '|' < "$CALL_LOG" 2>/dev/null)"
+fi
+
+# --- 5. no contig in common stops the task before it normalises -------------------
+# A ClinVar file named 1, 2... against a chr-named reference: the targets are
+# empty, and an empty copy would give every screen no hits that look clean.
+ET="${WORK}/empty-task"
+mkdir -p "$ET" "${WORK}/unnamed"
+printf '##release=NEW\n1\t100\tA\tG\n' > "${WORK}/unnamed/clinvar.vcf.gz"
+: > "${WORK}/unnamed/clinvar.vcf.gz.tbi"
+printf 'chr1\t1000\t6\t1000\t1001\n' > "${ET}/ref.fa.fai"
+: > "${ET}/ref.fa"
+ln -s "${WORK}/unnamed/clinvar.vcf.gz" "${ET}/clinvar.vcf.gz"
+ln -s "${WORK}/unnamed/clinvar.vcf.gz.tbi" "${ET}/clinvar.vcf.gz.tbi"
+rc=0
+(cd "$ET" && CALL_LOG="${WORK}/empty-calls.log" PATH="${WORK}/bin:${PATH}" bash -euo pipefail "${WORK}/norm.sh") > "${WORK}/empty.out" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'have no contig name in common' "${WORK}/empty.out" &&
+   grep -q 'not chr-named' "${WORK}/empty.out" &&
+   ! grep -q 'bcftools view' "${WORK}/empty-calls.log" && [ ! -e "${ET}/clinvar_norm.vcf.gz" ]; then
+  pass "CLINVAR_NORM stops, naming both files, when ClinVar and the reference share no contig"
+else
+  fail "CLINVAR_NORM with no contig in common: exit ${rc}, $(tr '\n' '|' < "${WORK}/empty.out"), calls $(tr '\n' '|' < "${WORK}/empty-calls.log" 2>/dev/null)"
 fi
 
 # --- 2. CLINVAR_SCREEN's step 1 beside an older release's newer copy --------------

@@ -58,6 +58,17 @@ process CLINVAR_NORM {
     bcftools index -s ${clinvar} | awk '\$3 > 0 { print \$1 }' | sort -u > clinvar_contigs.txt
     # Targets with a constant end: a header without contig lengths cannot shorten them
     comm -12 clinvar_contigs.txt ref_contigs.txt | awk -v OFS='\\t' '{ print \$1, 1, 2147483647 }' > clinvar_targets.tsv
+    # No contig in common would normalise an empty copy, and every screen
+    # would find no hits that look clean: stop, as step 06 does.
+    if [ ! -s clinvar_targets.tsv ]; then
+        echo "ERROR: ${clinvar} and ${reference} have no contig name in common." >&2
+        echo "  Reference contigs: \$(awk 'NR <= 3' ref_contigs.txt | paste -sd' ' -) ..." >&2
+        echo "  ClinVar contigs:   \$(awk 'NR <= 3' clinvar_contigs.txt | paste -sd' ' -) ..." >&2
+        if ! grep -q '^chr' clinvar_contigs.txt; then
+            echo "  The ClinVar file is not chr-named: use clinvar_pathogenic_chr.vcf.gz from scripts/setup.sh." >&2
+        fi
+        exit 1
+    fi
     bcftools view -T clinvar_targets.tsv -Ou ${clinvar} \\
         | bcftools norm -m -any -c w -f ${reference} -Oz -o clinvar_norm.vcf.gz -
     bcftools index -t clinvar_norm.vcf.gz
