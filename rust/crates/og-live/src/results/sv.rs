@@ -119,8 +119,9 @@ fn outside_par_on_x_or_y(sv: &str) -> Option<&'static str> {
 /// CNVpytor writes its genotype with two-copy rules on every chromosome
 /// (1/1 for depth under a quarter of the mean, ./1 for some gains). On a
 /// chromosome with one copy that is read depth, not a genotype: a possible
-/// loss or gain, unresolved unless another caller saw the event too.
-fn one_copy_genotype(gt: &str, how: OneCopy, corroborated: bool) -> String {
+/// loss or gain whose copy state stays unresolved. Another caller seeing
+/// the event supports the event, not its copy state.
+fn one_copy_genotype(gt: &str, how: OneCopy) -> String {
     let what = match gt {
         "1/1" | "1|1" => "a possible loss of the one copy",
         "./1" | ".|1" => "a possible gain",
@@ -136,10 +137,30 @@ fn one_copy_genotype(gt: &str, how: OneCopy, corroborated: bool) -> String {
             "if this chromosome has one copy, as the declared sex suggests (the sex check gives no usable copy estimate), read depth suggests {what}"
         ),
     };
-    if corroborated {
-        format!("{reading} (CNVpytor wrote {gt} with two-copy rules)")
-    } else {
-        format!("unresolved: {reading} (CNVpytor wrote {gt} with two-copy rules)")
+    format!("copy state unresolved: {reading} (CNVpytor wrote {gt} with two-copy rules)")
+}
+
+/// A CNVpytor genotype with no allele: read depth alone.
+fn depth_only_gt(x: &Value) -> bool {
+    str_val(val(x, "caller")) == "cnvpytor"
+        && matches!(str_val(val(x, "gt")), "" | "." | "./." | ".|.")
+}
+
+/// The genotype an AnnotSV row shows, in the card's table and in its
+/// finding alike. A CNVpytor genotype is read depth: with no allele it is
+/// unresolved, and on a one-copy X or Y it says what the depth means,
+/// with CNVpytor's own notation kept beside it.
+fn genotype(summary: &Summary, x: &Value) -> Value {
+    let gt = val(x, "gt");
+    if depth_only_gt(x) {
+        return s("unresolved (read-depth evidence)");
+    }
+    match (str_val(val(x, "caller")) == "cnvpytor")
+        .then(|| one_copy(summary, str_val(val(x, "sv"))))
+        .flatten()
+    {
+        Some(how) => s(&one_copy_genotype(str_val(gt), how)),
+        None => gt.clone(),
     }
 }
 
@@ -212,6 +233,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 object_row(x)?;
                 let record = D::new(x, "AnnotSV row");
                 let mut r = row(x, &["type", "sv", "gt", "length", "acmg_class"]);
+                r[2] = cell(&genotype(summary, x));
                 let genes = if matches!(val(x, "genes"), Value::Null) {
                     ".".into()
                 } else {
@@ -634,24 +656,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let genes = all.join(", ");
             let kind = text_or(val(x, "type"), "structural change");
             let class = val(x, "acmg_class");
-            let gt = val(x, "gt");
             let cnvpytor = str_val(val(x, "caller")) == "cnvpytor";
-            let depth_only = cnvpytor && matches!(str_val(gt), "" | "." | "./." | ".|.");
-            // Another caller saw the event: CNVpytor's depth is not alone.
+            // Another caller saw the event: that supports the event, not
+            // CNVpytor's copy state, which `genotype` keeps qualified.
             let corroborated = num(get(x, "support")).is_some_and(|n| n >= 2.0);
-            let genotype = if depth_only {
-                s("unresolved (read-depth evidence)")
-            } else if let Some(how) = cnvpytor
-                .then(|| one_copy(summary, str_val(val(x, "sv"))))
-                .flatten()
-            {
-                s(&one_copy_genotype(str_val(gt), how, corroborated))
-            } else {
-                gt.clone()
-            };
+            let genotype = genotype(summary, x);
             // A CNVpytor-only event is read depth: its genotype is CNVpytor's
             // heuristic, so it stays a result to review.
-            let depth_alone = depth_only || cnvpytor && !corroborated;
+            let depth_alone = depth_only_gt(x) || cnvpytor && !corroborated;
             let sv = val(x, "sv");
             let length = num(get(x, "length"))
                 .or_else(|| string(x, "length").trim().parse().ok())
@@ -1193,6 +1205,16 @@ mod tests {
         );
         assert_eq!(found[1].level, Level::Review);
         assert_eq!(found[2].level, Level::Act);
+        // The card's table reads the no-allele genotype as the finding does.
+        let table = card("structural-variants", &summary)
+            .unwrap()
+            .table
+            .unwrap();
+        let Value::Array(rows) = val(&table, "rows") else {
+            panic!("no rows")
+        };
+        assert_eq!(text(&list(&rows[0])[2]), "unresolved (read-depth evidence)");
+        assert_eq!(text(&list(&rows[1])[2]), "0/1");
     }
 
     #[test]
@@ -1237,22 +1259,42 @@ mod tests {
         let xy = summary("female", &check("ok", "male", "1.02", "0.97"));
         assert_eq!(
             genotype(&xy, 0),
-            "Genotype: unresolved: read depth suggests a possible loss of the one copy (CNVpytor wrote 1/1 with two-copy rules)"
+            "Genotype: copy state unresolved: read depth suggests a possible loss of the one copy (CNVpytor wrote 1/1 with two-copy rules)"
         );
-        assert!(genotype(&xy, 1).contains("unresolved: read depth suggests a possible gain"));
+        assert!(
+            genotype(&xy, 1).contains("copy state unresolved: read depth suggests a possible gain")
+        );
         // PAR1 has two copies: overlapping its last base keeps the notation.
         assert_eq!(genotype(&xy, 2), "Genotype: 1/1");
         assert!(genotype(&xy, 3).contains("a possible loss of the one copy"));
         assert!(genotype(&xy, 4).contains("a possible loss of the one copy"));
         assert_eq!(genotype(&xy, 5), "Genotype: 1/1");
-        // Another caller saw it: not unresolved, and class 5 may act.
+        // Another caller saw it: that supports the event, so class 5 may
+        // act, but not its copy state, which stays unresolved.
         assert_eq!(
             genotype(&xy, 6),
-            "Genotype: read depth suggests a possible loss of the one copy (CNVpytor wrote 1/1 with two-copy rules)"
+            "Genotype: copy state unresolved: read depth suggests a possible loss of the one copy (CNVpytor wrote 1/1 with two-copy rules)"
         );
         let found = findings_of(&xy);
         assert_eq!(found[0].level, Level::Review);
         assert_eq!(found[6].level, Level::Act);
+        // The card's Genotype column reads each row as its finding does,
+        // CNVpytor's notation kept beside the reading.
+        let shown = card("structural-variants", &xy).unwrap();
+        let table = shown.table.unwrap();
+        let column = |i: usize| match val(&table, "rows") {
+            Value::Array(r) => text(&list(&r[i])[2]),
+            _ => String::new(),
+        };
+        for i in 0..7 {
+            assert_eq!(
+                format!("Genotype: {}", column(i)),
+                genotype(&xy, i),
+                "row {i}"
+            );
+        }
+        assert!(column(0).contains("(CNVpytor wrote 1/1 with two-copy rules)"));
+        assert_eq!(column(5), "1/1");
         // No usable copy estimate: a missing, ambiguous or stale check, or a
         // noisy Y. Only the declared sex speaks, and only conditionally.
         for (declared, chk, i) in [
