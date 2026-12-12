@@ -1,6 +1,6 @@
 # Explorer checks
 
-From the repository root, run the pure transform and lookup budget tests with `node --test tests/explorer/overview.test.cjs`. The benchmark measures interval lookups over five million simulated point positions. It excludes file decoding, network time and painting.
+From the repository root, run the pure transform and lookup budget tests with `node --test tests/explorer/*.test.cjs`. The benchmark measures interval lookups over five million simulated point positions. It excludes file decoding, network time and painting.
 
 The Rust browser suite runs the real demo and checks navigation. Build `og` and run `cargo test --locked -p og-browser --test live_map explorer_opens` from `rust/`.
 

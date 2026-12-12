@@ -16,6 +16,14 @@ The picture uses WebGL2 when available and falls back to Canvas. The list, keybo
 
 [Watch a finding open on the map](images/demo-genome-explorer.gif) · Synthetic demo data
 
+### Guided review
+
+Choose a path at the top of Genome explorer. **Discuss first**, **Carrier status**, **Medicines** and **Worth a look** appear only when the current report has visible findings at that level. Choosing a path clears the search. **Next** and **Previous** walk through the matching findings. **All findings** returns to the full visible set. The ancestry and traits links open the corresponding report sections when available. Missing paths say nothing about whether a condition was tested.
+
+The medicine panel carries the report’s own phenotype, diplotype, status and warnings. For an unambiguous result it can also show examples from [step 27’s gene–drug reference table](27-cpic-lookup.md). These are general associations. They can differ from the drugs matched by PharmCAT. The panel omits the table for HLA, missing or conflicting calls and reports with warnings. Review the full report with the prescriber before making any change.
+
+![The synthetic medicine review and its general reference list](images/demo-guided-medicines.png){ loading=lazy }
+
 ## What the map shows
 
 The map has five levels. The level follows how many bases one screen pixel covers, so each level shows the same detail at any window size; the reads level is any view under 50 kb.
@@ -126,9 +134,3 @@ A gene file holds `g` (each gene's start, length, strand, name and type) and `x`
 ## Speed
 
 The map draws on one canvas. The genome rows are drawn once and kept, each lane finds the rows in view by a binary search, and text widths are measured once. `tests/browser/live_demo.rs` checks the budget in a headless Chrome on the demo with a genome-scale document (about 4,000 runs of homozygosity and a chromosome with 5,000 genes): the first paint within 150 ms of the document arriving (parsed within 30 ms), and over a scripted pan of 300 steps through the chromosome, region and gene levels, the work of each frame (the input handler and the drawing) at most 8 ms at the median and 16 ms at the 95th percentile. The same check run with a 20 ms busy loop in the drawing must fail.
-
-### Guided review
-
-Choose a path at the top of Genome explorer. **Discuss first**, **Carrier status**, **Medicines** and **Worth a look** appear only when the current report has visible findings at that level. Choosing a path clears the search. **Next** and **Previous** walk through the matching findings. **All findings** returns to the full visible set. The ancestry and traits links open the corresponding report sections when available. Missing paths say nothing about whether a condition was tested.
-
-The medicine panel carries the report’s own phenotype, diplotype, status and warnings. For an unambiguous result it can also show examples from [step 27’s gene–drug reference table](27-cpic-lookup.md). These are general associations. They can differ from the drugs matched by PharmCAT. The panel omits the table for HLA, missing or conflicting calls and reports with warnings. Review the full report with the prescriber before making any change.
