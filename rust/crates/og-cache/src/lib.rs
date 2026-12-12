@@ -8,8 +8,8 @@
 //! - [`action`]: a step run by role; `hit` says whether its outputs are
 //!   current and gives the token `seal` needs to record them; both refuse
 //!   inputs that disagree.
-//! - [`upgrade`]: upgrade stamps and shipped asset digests, recorded
-//!   together when the first action observes its inputs.
+//! - [`upgrade`]: upgrade stamps and optional shipped asset digests from
+//!   before the release checkout.
 //! - [`cli`]: `og cache hit|seal|recipe|digest|id|verify`, for the step
 //!   scripts and Nextflow.
 
@@ -17,6 +17,7 @@ pub mod action;
 pub mod cli;
 pub mod digest;
 pub mod receipt;
+mod stage;
 pub mod upgrade;
 pub mod verify;
 
