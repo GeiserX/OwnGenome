@@ -155,8 +155,10 @@ cp QZFILE8.vcf.gz companion.gz
 touch companion.idx
 bin/og-intake-receipt write 1 vcf QZFILE8.vcf.gz QZFILE8.tbi ticket
 bin/og-intake-receipt write 1 gvcf companion.gz companion.idx companion
-for route in companion missing extra; do
+for route in matching swapped companion missing extra; do
     case "$route" in
+        matching) receipts="[r,r2]" ;;
+        swapped) receipts="[r2,r]" ;;
         companion) receipts="[r,r2]" ; bin/og-intake-receipt write 2 gvcf companion.gz companion.idx companion ;;
         missing) receipts="[r]" ;;
         extra) receipts="[r,r2,file('extra')]"; cp ticket extra
@@ -173,11 +175,73 @@ workflow {
         file('roster'),[],file('sites'),file('ref'),file('fai'),file('identity.sh'))
 }
 NF
-    if run "bind-$route" -stub; then fail "accepted $route receipts"; fi
+    if run "bind-$route" -stub; then
+        [ "$route" = matching ] || fail "accepted $route receipts"
+        grep -qx 0 "bind-$route"/*/*/.exitcode || fail 'no positive binding task'
+        echo 'ok: matching companion receipts accepted by IDENTITY_BIND'
+        continue
+    fi
+    [ "$route" != matching ] || fail 'matching companion receipts refused'
     grep -q 'Error executing process.*IDENTITY_BIND' run.log || fail "$route did not reach binding"
     grep -Eq 'receipt or sha256 mismatch|wrong number of intake' run.log || fail "$route missed receipt refusal"
     private run.log || fail "$route printed a name"
     echo "ok: $route receipts refused by IDENTITY_BIND"
+done
+
+# Use the same tuples for digest refusals and rendered-command checks.
+render_task() {
+    local task=$1 module args
+    case "$task" in
+        IDENTITY_*) module=identity ;;
+        CRAM_TO_BAM) module=cram_archive ;;
+        VCF_PRECHECK) module=vcf_precheck ;;
+        *) module=input_validation ;;
+    esac
+    echo "include { $task } from './modules/local/$module/main'" > main.nf
+    cat >> main.nf <<'NF'
+workflow {
+    def m = [id:'QZDECL7']
+    def f = file('QZFILE8.vcf.gz')
+    def x = file('QZFILE8.tbi')
+    def r = file('ticket')
+NF
+    case "$task" in
+        INTAKE_FORMAT) args="channel.of(tuple(m,1,'vcf',[f,x],f,x))" ;;
+        CALLED_RECEIPT) args="channel.of(tuple(m,1,f,x,r))" ;;
+        ALIGNMENT_PRECHECK) args="channel.of(tuple(m,1,'bam',[f,x],f,x,r)), file('ref'), file('fai'), file('dict'), file('validator')" ;;
+        GVCF_PRECHECK)
+            touch QZFILE8.g.vcf.gz QZFILE8.g.tbi companion
+            args="channel.of(tuple(m,1,[f.name,'QZFILE8.g.vcf.gz','tbi','tbi'],f.name,'QZFILE8.g.vcf.gz',f,x,r,file('QZFILE8.g.vcf.gz'),file('QZFILE8.g.tbi'),file('companion'),file('QZFILE8.proof'))), file('fai'), file('validator')" ;;
+        CRAM_TO_BAM) args="channel.of(tuple(m,1,m.id,f,x,r)), file('ref'), file('fai')" ;;
+        IDENTITY_ROSTER) args="channel.value(m.id)" ;;
+        IDENTITY_BIND) args="channel.of(tuple(m,1,m.id,['vcf'],[['vcf.gz','tbi']],[f],[x],[r])), file('roster'), [], file('sites'), file('ref'), file('fai'), file('identity.sh')" ;;
+        IDENTITY_COHORT) args="[file(m.id)], [file(m.id+'.identity.tsv')], file('roster'), file('sites'), file('identity.sh')" ;;
+        VCF_PRECHECK) args="channel.of(tuple(m,'samplesheet row 1, column vcf',1,'vcf',[f.name,'tbi'],m.id,f.name,f,x,r)), file('ref'), file('fai'), file('validator')" ;;
+    esac
+    printf '    %s(%s)\n}\n' "$task" "$args" >> main.nf
+}
+
+# Change only the data digest. In the paired check the VCF must pass
+# first, so require the refusal to identify the gVCF column.
+for task in ALIGNMENT_PRECHECK GVCF_PRECHECK CRAM_TO_BAM; do
+    render_task "$task"
+    case "$task" in
+        ALIGNMENT_PRECHECK) column=bam ;;
+        CRAM_TO_BAM) column=cram ;;
+        GVCF_PRECHECK) column=gvcf ;;
+    esac
+    if [ "$column" = gvcf ]; then
+        bin/og-intake-receipt write 1 vcf QZFILE8.vcf.gz QZFILE8.tbi ticket
+        bin/og-intake-receipt write 1 gvcf QZFILE8.vcf.gz QZFILE8.g.tbi companion
+    else
+        bin/og-intake-receipt write 1 "$column" ref QZFILE8.tbi ticket
+    fi
+    if run "digest-$task" -stub; then fail "$task accepted a wrong digest"; fi
+    grep -q "Error executing process.*$task" run.log || fail "$task did not run"
+    grep -q "samplesheet row 1, column $column: .*receipt or sha256 mismatch" run.log ||
+        fail "$task missed the digest refusal"
+    private run.log || fail "$task printed a name"
+    echo "ok: $task refused a wrong digest"
 done
 
 # Change the file between attempts on the same output directory. A
@@ -209,34 +273,7 @@ for f in modules/local/*/main.nf; do
 done
 for task in INTAKE_FORMAT CALLED_RECEIPT ALIGNMENT_PRECHECK GVCF_PRECHECK CRAM_TO_BAM \
             IDENTITY_ROSTER IDENTITY_BIND IDENTITY_COHORT VCF_PRECHECK; do
-    case "$task" in
-        IDENTITY_*) module=identity ;;
-        CRAM_TO_BAM) module=cram_archive ;;
-        VCF_PRECHECK) module=vcf_precheck ;;
-        *) module=input_validation ;;
-    esac
-    echo "include { $task } from './modules/local/$module/main'" > main.nf
-    cat >> main.nf <<'NF'
-workflow {
-    def m = [id:'QZDECL7']
-    def f = file('QZFILE8.vcf.gz')
-    def x = file('QZFILE8.tbi')
-    def r = file('ticket')
-NF
-    case "$task" in
-        INTAKE_FORMAT) args="channel.of(tuple(m,1,'vcf',[f,x],f,x))" ;;
-        CALLED_RECEIPT) args="channel.of(tuple(m,1,f,x,r))" ;;
-        ALIGNMENT_PRECHECK) args="channel.of(tuple(m,1,'bam',[f,x],f,x,r)), file('ref'), file('fai'), file('dict'), file('validator')" ;;
-        GVCF_PRECHECK)
-            touch QZFILE8.g.vcf.gz QZFILE8.g.tbi companion
-            args="channel.of(tuple(m,1,[f.name,'QZFILE8.g.vcf.gz','tbi','tbi'],f.name,'QZFILE8.g.vcf.gz',f,x,r,file('QZFILE8.g.vcf.gz'),file('QZFILE8.g.tbi'),file('companion'),file('QZFILE8.proof'))), file('fai'), file('validator')" ;;
-        CRAM_TO_BAM) args="channel.of(tuple(m,1,m.id,f,x,r)), file('ref'), file('fai')" ;;
-        IDENTITY_ROSTER) args="channel.value(m.id)" ;;
-        IDENTITY_BIND) args="channel.of(tuple(m,1,m.id,['vcf'],[['vcf.gz','tbi']],[f],[x],[r])), file('roster'), [], file('sites'), file('ref'), file('fai'), file('identity.sh')" ;;
-        IDENTITY_COHORT) args="[file(m.id)], [file(m.id+'.identity.tsv')], file('roster'), file('sites'), file('identity.sh')" ;;
-        VCF_PRECHECK) args="channel.of(tuple(m,'samplesheet row 1, column vcf',1,'vcf',[f.name,'tbi'],m.id,f.name,f,x,r)), file('ref'), file('fai'), file('validator')" ;;
-    esac
-    printf '    %s(%s)\n}\n' "$task" "$args" >> main.nf
+    render_task "$task"
     if run "$task"; then fail "$task did not fail"; fi
     grep -q "Error executing process.*$task" run.log || fail "$task did not run"
     grep -q 'Command executed:' run.log || fail "$task report had no command"

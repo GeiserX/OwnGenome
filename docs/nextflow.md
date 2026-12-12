@@ -316,6 +316,7 @@ The pipeline does not anonymise anything: the outputs carry whatever identified 
 - **The input's header lines** pass through into the ClinVar VCFs, including the provider's and bcftools' command lines, which often name the sample or a file.
 - **A BAM the pipeline aligned** names the sample label in its `@RG` line, and its `@PG` lines hold the command lines with your file paths.
 - **The input file name** is in the `##bcftools_viewCommand` and `##bcftools_normCommand` lines of the ClinVar VCFs, and can be in the command lines other tools print into their outputs.
+- **Nextflow work directories** contain `.command.run` staging instructions with the original input paths. Keep these directories private.
 - **`pipeline_info/`** (report, timeline, trace) holds absolute paths of your machine, and the trace names each sample in its `name` and `tag` columns. `step_history/` holds neither, but it does say what ran on your box and when.
 - **The samplesheet's `sample` label** names every output folder and file.
 - **`.owngenome-identity/`** in the output folder holds each sample's identity record: the labels its inputs carried, digests of their headers, and the somalier sketch of its first input, a genotype fingerprint at about 17,000 sites. The pipeline makes the folder readable by you only and never puts it in a report or an export. Never share it.

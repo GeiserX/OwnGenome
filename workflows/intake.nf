@@ -22,8 +22,10 @@
     writes a receipt for each file (bin/og-intake-receipt): the row, the
     column, the role and the sha256 of the file and its index. Every later
     intake task (VCF_PRECHECK, GVCF_PRECHECK, ALIGNMENT_PRECHECK,
-    CRAM_TO_BAM, IDENTITY_BIND) checks it before it reads the file, so a
-    file that reaches one by any other route stops the run. No function
+    CRAM_TO_BAM, IDENTITY_BIND) checks it before reading the file.
+    IDENTITY_BIND also checks the companion count. CALLED_RECEIPT
+    checks the receipt DeepVariant wrote for its own VCF and index.
+    A missing or mismatched receipt stops the run. No function
     here returns a row with its paths: intake_rows() returns facts, and
     intake_check() only checks rows it is given.
 
