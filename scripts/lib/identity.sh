@@ -11,7 +11,7 @@
 #     the bytes show. og identity plan reads INPUT's label and refuses a
 #     label that is another row's declared name (ROSTER). When the
 #     genotype rule applies and IDENTITY_SITES names somalier's sites file,
-#     somalier extract makes a sketch of INPUT in WORK (a folder that exists,
+#     og identity extract makes a sketch of INPUT in WORK (a folder that exists,
 #     outside every sample folder) and somalier relate compares it with each
 #     anchor og names, by the method og names for the pair: plain (relate
 #     as it is, never --unknown, so a VCF that lists only its variant calls
@@ -20,7 +20,7 @@
 #     under plan's token: --sample-prefix og-<first 32 hex of it>- puts the
 #     token into the name the sketch stores, and relate writes that name
 #     into each pairs table. For a VCF without reference blocks og identity
-#     exact-sketch then keeps the sketch to the VCF's exact panel calls
+#     extract keeps the sketch to the VCF's exact panel calls
 #     (somalier reads a symbolic record spanning a site, a <DEL>, as a
 #     hom-ref call there) and renames it from og-<token>- to
 #     og.exact-<mask digest>-; bind refuses a VCF's sketch without that head.
@@ -94,7 +94,7 @@
 #     1.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
-# runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
+# runs `og ARGS`, identity_somalier CMD... runs relate. og needs somalier on PATH. Paths
 # are the ones those tools see. No line here prints a sketch, a genotype,
 # the record's path, a sample's name or a label: a message names the
 # samplesheet row and column (identity_where), with counts and relatedness
@@ -167,7 +167,7 @@ identity_reply() {
 
 identity_check() {
   local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
-  local plan prefix name key with path method n=0 reply dir sketch f count=0 sites seen where column row
+  local plan prefix name key with path method n=0 reply dir sketch sites seen where column row
   local -a common extra
   # The samplesheet column the input came from (IDENTITY_COLUMN, set by
   # identity_row), else the role: every message names the row and column.
@@ -212,28 +212,15 @@ identity_check() {
     # written there is the input's.
     name="og-identity-${role}-$$-${RANDOM}"
     dir="${work}/${name}"
-    mkdir -p "$dir"
-    if ! identity_somalier env SOMALIER_SAMPLE_NAME="$role" somalier extract -d "$dir" --sample-prefix "$prefix" \
-        --sites "$sites" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > /dev/null 2>&1; then
-      echo "ERROR: ${where}: somalier extract failed on the file; its genotypes could not be read" >&2
+    # The extractor owns the raw sketch. Only its completed result can
+    # reach relate or bind, even if a previous attempt left files behind.
+    sketch="${dir}/result.somalier"
+    reply=$(identity_og identity extract --input "$input" --sites "$sites" --out-dir "$dir" \
+      --prefix "$prefix" --reference "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" \
+      ${row:+--row "$row"} --column "$column") || return 1
+    if [[ ! "$reply" =~ ^zeroed$'\t'[0-9]+$ ]] || [ ! -s "$sketch" ]; then
+      echo "ERROR: ${where}: invalid identity extract reply" >&2
       return 1
-    fi
-    for f in "$dir"/*.somalier; do
-      [ -e "$f" ] || continue
-      count=$((count + 1))
-      sketch=$f
-    done
-    if [ "$count" -ne 1 ]; then
-      echo "ERROR: ${where}: somalier extract wrote ${count} sketches for the file; one was expected" >&2
-      return 1
-    fi
-    # A VCF without reference blocks is compared at its exact panel calls
-    # only: somalier reads a symbolic record spanning a site (a <DEL>) as a
-    # hom-ref call there. og keeps the sketch to the exact calls and renames
-    # it to the og.exact- head; bind refuses a VCF's sketch without it.
-    if [ "$seen" = vcf ]; then
-      identity_og identity exact-sketch --input "$input" --sites "$sites" --sketch "$sketch" \
-        --prefix "$prefix" ${row:+--row "$row"} --column "$column" > /dev/null || return 1
     fi
     extra+=(--sketch "$sketch")
     while IFS=$'\t' read -r key with path method; do

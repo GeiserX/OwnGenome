@@ -336,7 +336,7 @@ pub enum IdentityError {
         found: &'static str,
     },
     /// A variants-only VCF's sketch could not be kept to its exact calls
-    /// (`og identity exact-sketch`): `why` says what failed, in text fixed
+    /// (`og identity extract`): `why` says what failed, in text fixed
     /// in the code, never the file.
     NotExact { at: At, why: Refusal },
     /// A comparison the plan names was not given: no somalier pairs table

@@ -101,7 +101,7 @@ fn renamed(text: &str, a: &str, b: &str) -> String {
 
 /// `e` made under `p`, as `identity_check` makes it: the sketch stores a
 /// name that starts with the plan's prefix (and, for a VCF without
-/// reference blocks, the mark `og identity exact-sketch` adds), and each
+/// reference blocks, the mark `og identity extract` adds), and each
 /// table names that sketch and the planned anchor's.
 fn made_under(p: &bind::Plan, e: &mut Evidence) {
     e.token = p.token.clone();
@@ -2217,7 +2217,7 @@ fn bam_and_vcf(tag: &str) -> (Genome, PathBuf, String, PathBuf, String) {
 
 /// rvg93: a VCF compared on its raw sketch is refused whether or not the
 /// sketch itself is given: the input's name in every pairs table must carry
-/// the mark `og identity exact-sketch` adds.
+/// the mark `og identity extract` adds.
 #[test]
 fn a_vcf_compared_on_its_raw_sketch_is_refused_with_or_without_the_sketch() {
     let g = Genome::new("raw-vcf-sketch");
