@@ -53,45 +53,14 @@ proof = ch_proof
 versions = INTAKE_FORMAT.out.versions
 API
 
-# Outside the gate the only permitted parameter reads are literal dotted
-# fields other than input. Never pass the params map, index it dynamically
-# or call a getter. Fail closed on unfamiliar syntax, including split lines.
-# Keep strings and inline comments in the scan: Groovy interpolates strings
-# and code can follow a block comment on the same line.
+# Nextflow renders external templates regardless of their extension.
+# Use the real schema for the small planted trees as well as the checkout.
 wiring() {
     (
-        cd "$1"
+        cd "$1" || exit 1
         find . \( -path ./.git -o -path ./.nextflow -o -path ./work -o -path ./rust/target \) -prune -o \
-            \( -name '*.nf' -o -name '*.groovy' -o -name '*.config' \) \
-            ! -path "./$gate" -type f -exec awk '
-                function reject() {
-                    print FILENAME ":" FNR ": samplesheet access outside the intake gate"
-                    bad = 1
-                }
-                /^[[:space:]]*\/\// { next }
-                FILENAME ~ /[.]config$/ && /^[[:space:]]*params[[:space:]]*[{][[:space:]]*$/ { next }
-                {
-                    if (/splitCsv|samplesheetToList|fromSamplesheet|intake_sheet/) reject()
-                    if (/workflows\/intake|from .*\/intake[^a-zA-Z_]/ &&
-                        !(FILENAME == "./main.nf" && /^include [{] INTAKE; intake_rows [}] from /)) reject()
-                    exports = $0
-                    gsub(/INTAKE[.]out[.](checked|fastq|proof|versions)([^a-zA-Z_0-9]|$)/, " ", exports)
-                    if (exports ~ /INTAKE[.]out/) reject()
-                    line = $0
-                    while (match(line, /(^|[^a-zA-Z_0-9])params([^a-zA-Z_0-9]|$)/)) {
-                        line = substr(line, RSTART + RLENGTH - 1)
-                        if (line ~ /^[.]keySet[(][)]/) continue
-                        if (line !~ /^[.][a-zA-Z_][a-zA-Z_0-9]*/ ||
-                            line ~ /^[.]input([^a-zA-Z_0-9]|$)/ ||
-                            line ~ /^[.][a-zA-Z_0-9]+[[:space:]]*[(]/ ||
-                            line ~ /^[.](get|getAt|property|properties|values|entrySet)([^a-zA-Z_0-9]|$)/) {
-                            reject()
-                            break
-                        }
-                    }
-                }
-                END { exit bad }
-            ' {} +
+            \( -name '*.nf' -o -name '*.groovy' -o -name '*.config' -o -name templates -o -path '*/templates/*' \) \
+            \( -type f -o -type l \) -exec perl "$repo/tests/intake_wiring.pl" "$repo/nextflow_schema.json" {} +
     )
 }
 
@@ -127,6 +96,57 @@ plant modules/local/new_analysis/main.nf 'def raw = params.getAt("input")'
 plant workflows/analysis.nf 'def p = params'
 plant lib/RawSheet.groovy 'static pathOf() { file(params?.input) }'
 plant subworkflows/analysis.nf 'def raw = INTAKE.out.unchecked'
+
+max_time_check=$(grep -F 'workflow.commandLine' "$repo/main.nf")
+analysis=modules/local/new_analysis/main.nf
+plant "$analysis" "def raw = params.find { it.key == 'input' }?.value"
+plant "$analysis" "params.each { k, v -> if (k == 'input') sheet = v }"
+plant "$analysis" 'def raw = params.with { input }'
+plant "$analysis" "def raw = params.findResult { k, v -> k == 'in' + 'put' ? v : null }"
+plant "$analysis" 'def raw = params.unknown_field'
+plant "$analysis" 'def raw = params.outdir { input }'
+plant "$analysis" $'def raw = params.outdir\n    { input }'
+plant "$analysis" 'def raw = params.keySet().collect { it }'
+plant "$analysis" 'def raw = params.benchmark_bam'
+# shellcheck disable=SC2016  # Dynamic Nextflow member.
+plant "$analysis" 'def raw = params."$key"'
+plant "$analysis" $'def raw = params\n    .input'
+plant "$analysis" 'def raw = params["in" + "put"]'
+plant "$analysis" 'def raw = getParams().get(key)'
+plant "$analysis" 'def raw = binding.getVariable("par" + "ams")[key]'
+plant "$analysis" 'def raw = nextflow.Global.session.config[key]'
+plant "$analysis" 'def renamed = this'
+plant "$analysis" 'def raw = params.reference /* split */ (key)'
+plant conf/alias.config $'params.with {\n    raw = it[key]\n}'
+plant conf/alias.config 'params.sheet_copy = params.input'
+plant nextflow.config $'params {\n    sheet_copy = input\n}'
+plant templates/x.sh "cat \${params.input}"
+plant modules/local/new_analysis/templates/nested/script "cat \${params.input}"
+plant templates/hidden "// \${params.input}"
+plant "$analysis" "template '../unchecked.sh'"
+plant main.nf "def raw = workflow.commandLine.tokenize(' ').with { it[it.indexOf('--input') + 1] }"
+plant main.nf 'def renamed = workflow'
+plant main.nf 'def raw = workflow["command" + "Line"]'
+plant main.nf 'def raw = run_info["command" + "Line"]'
+plant main.nf $'def raw = workflow\n    .commandLine'
+# shellcheck disable=SC2016
+plant main.nf 'def raw = workflow."$key"'
+plant main.nf "$max_time_check def raw = workflow.commandLine"
+plant main.nf "${max_time_check/workflow.commandLine/(raw = workflow.commandLine)}"
+plant main.nf "$max_time_check"$'\n'"$max_time_check"
+plant "$analysis" "$max_time_check"
+plant main.nf 'def renamed = INTAKE.out'
+plant main.nf $'def raw = INTAKE\n    .out.unchecked'
+
+# Also accept ordinary schema fields and the exact main-only check in
+# isolation. A guard that rejects every new module would pass the plants.
+mkdir -p "$work/plant/templates"
+printf '%s\n' "$max_time_check" > "$work/plant/main.nf"
+printf '%s\n' 'def ref = params.reference' "template 'job'" > "$work/plant/$analysis"
+# shellcheck disable=SC2016
+printf '%s\n' 'cat ${params.reference}' > "$work/plant/templates/job"
+wiring "$work/plant"
+echo 'ok: declared fields, template and max_time check accepted'
 
 # A conversion changes both hashes and the role, but keeps the source
 # column. Even identical bytes from a different row, column or processing
