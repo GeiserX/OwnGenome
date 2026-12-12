@@ -56,7 +56,7 @@ workflow {
         file('${A}'),
         file('${REPO}/assets/par_grch38.bed'), file('${REPO}/assets/sv_rule_regions.tsv'),
         file('${REPO}/bin/annotsv-deletions.tcl'))
-    ANNOTSV.out.status.subscribe { meta, f -> annotsv_status_lines(meta, f).each { line -> log.warn line } }
+    ANNOTSV.out.status.subscribe { meta, f -> annotsv_status_lines(f).each { line -> log.warn line } }
 }
 NF
 LOG="${CASE_TMP}/nextflow.log"
