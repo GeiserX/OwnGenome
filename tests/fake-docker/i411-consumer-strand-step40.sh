@@ -36,7 +36,7 @@ record_fixture_pair "${G}/S/vcf/S.vcf.gz" "${G}/S/vcf/S.g.vcf.gz"
 # old-sites.tsv.gz is the unit table as og wrote it before the format line;
 # unit-sites.tsv.gz is the same table with it.
 cp "${P}/old-sites.tsv.gz" "$SITES"
-if gzip -dc "$SITES" | grep -q '^## table_format:'; then fail "the planted old table has a format line"; fi
+if gzip -dc "$SITES" | grep '^## table_format:' > /dev/null; then fail "the planted old table has a format line"; fi
 [ "$(gzip -dc "${P}/unit-sites.tsv.gz" | grep -v '^## table_format: 2 ')" = "$(gzip -dc "$SITES")" ] \
   || fail "unit-sites.tsv.gz is not old-sites.tsv.gz with one format line"
 

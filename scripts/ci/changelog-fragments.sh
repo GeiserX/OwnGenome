@@ -172,7 +172,7 @@ check_base() {
     echo "OK: every commit since ${BASE} is from a bot (dependency update), so no fragment is needed"
     return 0
   fi
-  if g log --no-merges --format='%(trailers:key=Changelog,valueonly)' "${BASE}..HEAD" | grep -qix '[[:space:]]*none[[:space:]]*'; then
+  if g log --no-merges --format='%(trailers:key=Changelog,valueonly)' "${BASE}..HEAD" | grep -ix '[[:space:]]*none[[:space:]]*' > /dev/null; then
     echo "OK: a commit since ${BASE} says 'Changelog: none'"
     return 0
   fi
