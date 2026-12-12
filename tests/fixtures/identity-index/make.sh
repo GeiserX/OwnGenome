@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
 # Builds the identity-index fixtures into $1 (default: this folder), with
-# samtools, bcftools, bgzip and tabix 1.25 on PATH and python3. Made-up data:
+# samtools, bcftools, bgzip and tabix 1.25 on PATH. Made-up data:
 # a 2,000-base chr1, five sites, one sample S with 20 reads over each site.
 set -euo pipefail
-out=${1:-$(cd "$(dirname "$0")" && pwd)}; mkdir -p "$out"; cd "$out"
-# A 2,000-base chr1 from a fixed pattern.
-python3 - <<'PY'
-import random
-r = random.Random(7)
-seq = ''.join(r.choice('ACGT') for _ in range(2000))
-with open('ref.fa','w') as f:
-    f.write('>chr1\n')
-    for i in range(0, len(seq), 60):
-        f.write(seq[i:i+60] + '\n')
-open('seq.txt','w').write(seq)
-PY
+# Use the checked-in synthetic reference so each rebuild uses the same
+# bases, including when writing the derived files to a fresh directory.
+here=$(cd "$(dirname "$0")" && pwd)
+out=${1:-$here}
+mkdir -p "$out"
+cd "$out"
+if [ ! ref.fa -ef "$here/ref.fa" ]; then cp "$here/ref.fa" ref.fa; fi
 samtools faidx ref.fa
-seq=$(cat seq.txt)
+seq=$(awk 'NR > 1 { printf "%s", $0 }' ref.fa)
+[ "${#seq}" = 2000 ] || { echo "unexpected synthetic reference length" >&2; exit 1; }
 ref() { printf '%s' "${seq:$(($1-1)):1}"; }
 alt() { case $1 in A) echo G;; C) echo T;; G) echo A;; T) echo C;; esac; }
 {
@@ -36,10 +32,11 @@ bcftools index -c -f s.vcf.gz -o s.vcf.gz.csi
 {
   printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:2000\n@RG\tID:rg\tSM:S\n'
   n=0
+  quality=$(printf '%100s' '' | tr ' ' I)
   for p in 200 600 1000 1400 1800; do
-    for k in $(seq 1 20); do
+    for ((k=1; k<=20; k++)); do
       s=$((p-50+k)); n=$((n+1))
-      printf 'r%s\t0\tchr1\t%s\t60\t100M\t*\t0\t0\t%s\t%s\tRG:Z:rg\n' $n $s "${seq:$((s-1)):100}" "$(printf 'I%.0s' $(seq 1 100))"
+      printf 'r%s\t0\tchr1\t%s\t60\t100M\t*\t0\t0\t%s\t%s\tRG:Z:rg\n' $n $s "${seq:$((s-1)):100}" "$quality"
     done
   done
 } > a.sam
@@ -48,4 +45,4 @@ samtools index -b s.bam s.bam.bai
 samtools index -c s.bam s.bam.csi
 samtools view -C -T ref.fa -o s.cram s.bam
 samtools index s.cram s.cram.crai
-rm -f seq.txt a.sam v.vcf
+rm -f a.sam v.vcf
