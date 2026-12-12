@@ -236,12 +236,13 @@ fi
 # hit from such a record (one length of a poly-T tract) must not read as het.
 # -c w warns REF_MISMATCH for a record whose REF is not the reference's and
 # keeps it as written; such a record matches no ClinVar allele, so the
-# summary counts them.
+# summary counts them. --no-version keeps command lines out of the header:
+# the input can be a private copy in a random folder (prepare_variant_inputs).
 PASS_VCF="${OUTPUT_DIR}/${SAMPLE}_pass.vcf.gz"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}_norm.log"
 if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bash -o pipefail -c "set -e; bcftools view -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
-    | bcftools norm -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
+  bash -o pipefail -c "set -e; bcftools view --no-version -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
+    | bcftools norm --no-version -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
     bcftools index -f -t '$(cpath "$PASS_VCF")'" 2> "$NORM_LOG"; then
   cat "$NORM_LOG" >&2
   rm -f "$NORM_LOG"
