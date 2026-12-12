@@ -1,11 +1,12 @@
 name: Verify PR merge
-description: Check both parents of the checked-out merge against the pull request event.
+description: Check both parents of the checked-out merge against the PR event and the live target.
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
         EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
         # Depth-one checkouts cannot resolve HEAD^1 or HEAD^2. The same
@@ -23,5 +24,29 @@ runs:
         fi
         if [[ -n "$extra" ]]; then
           echo "stale merge ref: expected exactly two parents" >&2
+          exit 1
+        fi
+
+        # A reopened PR may have both a stale merge and a stale event base.
+        ref="refs/heads/$BASE_REF"
+        for attempt in 1 2 3; do
+          if result=$(timeout 30 git ls-remote --exit-code --refs origin "$ref" 2>/dev/null); then
+            break
+          else
+            rc=$?
+          fi
+          if [[ $rc == 2 || $attempt == 3 ]]; then
+            echo "stale merge: cannot verify live $ref" >&2
+            exit 1
+          fi
+          sleep "$attempt"
+        done
+        live=${result%%$'\t'*}
+        if [[ ! "$live" =~ ^[a-f0-9]{40}$ || "$result" != "$live"$'\t'"$ref" ]]; then
+          echo "stale merge: cannot verify live $ref" >&2
+          exit 1
+        fi
+        if [[ "$first" != "$live" ]]; then
+          echo "stale merge: HEAD^1=$first live $ref=$live" >&2
           exit 1
         fi

@@ -8,8 +8,9 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Required PR workflows. Every checkout runs the check immediately, except
 # the push-only Docs selector, non-PR jobs and the explicit fixture head.
-for workflow in container-test docs e2e freshness guard lint nextflow personal-data; do
-  file=.github/workflows/$workflow.yml
+for file in .github/workflows/*.yml; do
+  grep -q '^  pull_request:' "$file" || continue
+  workflow=$(basename "$file" .yml)
   # shellcheck disable=SC2016  # yq variables
   yq -r 'explode(.) | .jobs | to_entries[] | .key as $job | (.value.steps // []) as $steps |
     $steps | to_entries[] | select(.value.uses == "actions/checkout@*") |
@@ -19,7 +20,7 @@ for workflow in container-test docs e2e freshness guard lint nextflow personal-d
     [[ -n "$job" ]] || continue
     expected="github.event_name == 'pull_request'"
     case "$workflow/$job" in
-      docs/scope|freshness/report|e2e/prs-memory) continue ;;
+      docs/scope|freshness/report|e2e/prs-memory|demo-pictures/retake|publish-release/validate) continue ;;
       e2e/build-fixture)
         yq -e '.jobs.build-fixture.needs == "e2e-scope" and (.jobs.build-fixture.if | contains("github.event_name == '\''pull_request'\'' && needs.e2e-scope.result == '\''success'\''"))' "$file" >/dev/null
         continue ;;
@@ -52,6 +53,9 @@ reject() {
   test "$(wc -l < "$tmp/error")" -eq 1
   grep -Fxq "stale merge ref: $1" "$tmp/error"
 }
+export BASE_REF=target
+git remote add origin "$PWD"
+git update-ref refs/heads/target "$base"
 git update-ref HEAD "$(merge "$old" "$head")"
 reject "HEAD^1=$old expected base $base"
 git clone -q --depth 1 "file://$PWD" "$tmp/shallow"
@@ -68,4 +72,39 @@ git update-ref HEAD "$(git commit-tree "$tree" -p "$base" -p "$head" -m "parent 
 bash -e -o pipefail "$tmp/check"
 git clone -q --depth 1 "file://$PWD" "$tmp/fresh"
 (cd "$tmp/fresh" && bash -e -o pipefail "$tmp/check")
+# The payload can also be stale. Both event parents match, but main moved.
+next=$(git commit-tree "$tree" -p "$base" -m next)
+git update-ref refs/heads/target "$next"
+reject_live() {
+  if bash -e -o pipefail "$tmp/check" > "$tmp/error" 2>&1; then
+    echo "Unexpectedly accepted an unverified live base" >&2
+    exit 1
+  fi
+  test "$(wc -l < "$tmp/error")" -eq 1
+  grep -Fxq "stale merge: $1" "$tmp/error"
+}
+reject_live "HEAD^1=$base live refs/heads/target=$next"
+(cd "$tmp/fresh" && reject_live "HEAD^1=$base live refs/heads/target=$next")
+git update-ref refs/heads/target "$base"
+
+# Only intercept the network operation. A third attempt may recover.
+export REAL_GIT COUNT
+REAL_GIT=$(command -v git)
+COUNT=$tmp/count
+mkdir "$tmp/bin"
+cat > "$tmp/bin/git" <<'SH'
+#!/usr/bin/env bash
+if [[ $1 == ls-remote ]]; then
+  echo attempt >> "$COUNT"
+  if [[ $(wc -l < "$COUNT") -le $FAILURES ]]; then exit 128; fi
+fi
+exec "$REAL_GIT" "$@"
+SH
+chmod +x "$tmp/bin/git"
+export PATH="$tmp/bin:$PATH"
+FAILURES=3 reject_live 'cannot verify live refs/heads/target'
+test "$(wc -l < "$COUNT")" -eq 3
+: > "$COUNT"
+FAILURES=2 bash -e -o pipefail "$tmp/check"
+test "$(wc -l < "$COUNT")" -eq 3
 echo 'PR merge checks passed.'
