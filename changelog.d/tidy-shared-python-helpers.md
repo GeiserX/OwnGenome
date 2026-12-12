@@ -1,0 +1,1 @@
+- Internal: the Rust crates share one copy of each small Python-compatible helper (quoting a string as Python's `repr` does, base64, `basename`, path join, `normpath`, `max`/`min` over floats, truthiness) from `pycompat` instead of keeping their own copies. Output is unchanged.

@@ -6,6 +6,7 @@
 //! escaping (Python's `html.escape`), `html.unescape` of the report's
 //! links, `os.path.normpath` and a query string's values.
 
+pub use pycompat::path::normpath;
 use pycompat::text::html_escape;
 use std::fs;
 use std::path::Path;
@@ -218,45 +219,6 @@ pub fn unescape(text: &str) -> String {
     out
 }
 
-/// `posixpath.normpath`: `.` and empty parts dropped, `..` taken against
-/// the part before it (kept at the start of a relative path), `.` for
-/// nothing left.
-pub fn normpath(path: &str) -> String {
-    if path.is_empty() {
-        return ".".into();
-    }
-    let lead = if path.starts_with("//") && !path.starts_with("///") {
-        "//"
-    } else if path.starts_with('/') {
-        "/"
-    } else {
-        ""
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for p in path.split('/') {
-        match p {
-            "" | "." => {}
-            ".." => {
-                if !lead.is_empty() && parts.is_empty() {
-                    continue;
-                }
-                if parts.last().is_some_and(|l| *l != "..") {
-                    parts.pop();
-                } else {
-                    parts.push("..");
-                }
-            }
-            _ => parts.push(p),
-        }
-    }
-    let joined = format!("{lead}{}", parts.join("/"));
-    if joined.is_empty() {
-        ".".into()
-    } else {
-        joined
-    }
-}
-
 /// The first value of `key` in a query string, as `urllib.parse.parse_qs`
 /// reads it (`+` is a space, `%XX` a byte, an empty value left out).
 pub fn query_value(query: &str, key: &str) -> Option<String> {
@@ -289,24 +251,6 @@ mod tests {
         assert!(valid_asset("live.css") && valid_asset("plugins/ops.js"));
         assert!(!valid_asset("../x") && !valid_asset("plugins/") && !valid_asset(".x"));
         assert!(!valid_asset("a/b.js") && !valid_asset("plugins/plugins/a.js"));
-    }
-
-    #[test]
-    fn normpath_as_python() {
-        for (a, b) in [
-            ("a/./b", "a/b"),
-            ("a/../b", "b"),
-            ("../a", "../a"),
-            ("a/../../b", "../b"),
-            ("/../a", "/a"),
-            ("", "."),
-            ("a/..", "."),
-            ("cpsr/", "cpsr"),
-            ("//a", "//a"),
-            ("///a", "/a"),
-        ] {
-            assert_eq!(normpath(a), b, "{a}");
-        }
     }
 
     #[test]
