@@ -42,6 +42,7 @@
 #     checked; with masking left out it is refused, in either order of
 #     the inputs, and never verified.
 #
+# Synthetic BAM and CRAM controls use samtools from PATH or SAMTOOLS_IMAGE.
 # somalier comes from $SOMALIER, else `somalier` on PATH, else
 # SOMALIER_IMAGE through docker; bgzip and tabix from beside $SOMALIER, PATH
 # or the same image. og comes from $OG, else bin/og. Without them the test
@@ -74,7 +75,7 @@ mkdir -p "$BIN"
 DOCKER=""
 if [ -n "${SOMALIER:-}" ]; then
   ln -s "$SOMALIER" "${BIN}/somalier"
-  for t in bgzip tabix; do
+  for t in bgzip tabix samtools; do
     if [ -x "$(dirname "$SOMALIER")/${t}" ]; then ln -s "$(dirname "$SOMALIER")/${t}" "${BIN}/${t}"; fi
   done
 elif ! command -v somalier > /dev/null 2>&1; then
@@ -201,6 +202,56 @@ gzip -dc "${WORK}/depth.vcf.gz" |
 (cd "$WORK" && tool bgzip -f markdepth.vcf && tool tabix -f -p vcf markdepth.vcf.gz)
 echo "$SENT" > "${WORK}/roster.txt"
 
+# Matching and discordant inputs for each unmasked format. Keep the
+# label, contig, positions and depth fixed. Change only the allele counts.
+alignment_tool() {
+  if command -v samtools >/dev/null; then
+    samtools "$@"
+  else
+    docker run --rm --user "$(id -u):$(id -g)" -v "${WORK}:${WORK}" -w "$PWD" \
+      "$SAMTOOLS_IMAGE" samtools "$@"
+  fi
+}
+if ! command -v samtools >/dev/null && ! command -v docker >/dev/null; then
+  skip "synthetic alignment controls need samtools or docker"
+fi
+dense_fixtures() (
+  cd "$WORK"
+  gzip -dc other.vcf.gz | awk 'BEGIN {OFS="\t"} {print}
+    /^#CHROM/ {print "chr1",1,".","A","<NON_REF>",".",".","END=99","GT:DP:MIN_DP","0/0:30:30"}' > other.g.vcf
+  tool bgzip -f other.g.vcf
+  tool tabix -f -p vcf other.g.vcf.gz
+  # Different bytes with the very same index, label, calls and file size.
+  cp s1.g.vcf.gz changed.g.vcf.gz
+  printf '\001' | dd of=changed.g.vcf.gz bs=1 seek=4 conv=notrunc 2>/dev/null
+  ! cmp -s changed.g.vcf.gz s1.g.vcf.gz || exit 1
+  cp s1.g.vcf.gz.tbi changed.g.vcf.gz.tbi
+  for mode in s1 other; do
+    awk -v sm="$SENT" -v mode="$mode" 'BEGIN {
+      OFS="\t"
+      print "@HD","VN:1.6","SO:coordinate"
+      print "@SQ","SN:chr1","LN:130000"
+      print "@RG","ID:1","SM:" sm
+      for (i=1; i<=1200; i++) {
+        alt = (i<=600 ? (i%10 ? 15 : 30) : 0)
+        if (mode=="other") alt = (i<=600 ? 30 : 15)
+        for (j=1; j<=30; j++)
+          print i "-" j,0,"chr1",100*i-5,60,"11M","*",0,0,"AAAAA" (j<=alt?"G":"A") "AAAAA","IIIIIIIIIII","RG:Z:1"
+      }
+    }' > reads.sam
+    alignment_tool view --no-PG -b -o "$mode.bam" reads.sam
+    alignment_tool index "$mode.bam"
+    alignment_tool view --no-PG -C --output-fmt-option no_ref=1 -o "$mode.cram" "$mode.bam"
+    alignment_tool index "$mode.cram"
+  done
+)
+dense_fixtures 2>/dev/null
+
+identity_env() {
+  IDENTITY_SITES="${WORK}/sites.vcf" IDENTITY_REF="${WORK}/ref.fa" IDENTITY_RUN=$1
+  export IDENTITY_SITES IDENTITY_REF IDENTITY_RUN
+}
+
 # row TAG ANCHOR: identity_row on ANCHOR's VCF then the gVCF, in a fresh
 # genome folder (the gVCF first with GVCF_FIRST=1). With NO_EXACT=1,
 # bypass the producer and pass a raw sketch directly to bind.
@@ -208,6 +259,7 @@ row() {
   local tag=$1 fixture=$2 c="${WORK}/${1}"
   local v=(vcf "${WORK}/${fixture}.vcf.gz" "${WORK}/${fixture}.vcf.gz.tbi")
   local gv=(gvcf "${WORK}/s1.g.vcf.gz" "${WORK}/s1.g.vcf.gz.tbi")
+  if [ -n "${DENSE:-}" ]; then gv=("$DENSE" "${WORK}/${DENSE_FILE:?}" ""); fi
   local inputs=("${v[@]}" "${gv[@]}")
   if [ -n "${GVCF_FIRST:-}" ]; then inputs=("${gv[@]}" "${v[@]}"); fi
   mkdir -p "$c"
@@ -216,15 +268,23 @@ row() {
     # shellcheck source=../scripts/lib/identity.sh
     . "${REPO}/scripts/lib/identity.sh"
     identity_og() {
-      if [ "$1 $2" = "identity extract" ] && [ "$4" = "${WORK}/${fixture}.vcf.gz" ]; then
+      if [ "$1 $2" = "identity extract" ] && [ -n "${DENSE:-}" ] && [ "$4" = "${gv[1]}" ]; then
+        case "${DENSE_TRIAL:?}" in
+          swapped) set -- "${@:1:3}" "${WORK}/s1.$ext" "${@:5}" ;;
+          query) set -- "${@:1:5}" "${WORK}/altered.vcf" "${@:7}" ;;
+          bytes) set -- "${@:1:3}" "${WORK}/changed.g.vcf.gz" "${@:5}" ;;
+          raw) NO_EXACT=1 ;;
+        esac
+      fi
+      if [ "$1 $2" = "identity extract" ] && [ -n "${NO_EXACT:-}" ] &&
+          { [ "$4" = "${WORK}/${fixture}.vcf.gz" ] || [ -n "${DENSE:-}" ]; }; then
         # Deliberately bypass the producer to exercise bind's raw guard.
-        if [ -n "${NO_EXACT:-}" ]; then
-          mkdir "$8" || return 1
-          tool somalier extract -d "$8" --sample-prefix "${10}" --sites "$6" -f "${12}" "$4" >/dev/null 2>&1 || return 1
-          mv "$8"/*.somalier "$8/result.somalier" || return 1
-          printf 'zeroed\t0\n'
-          return 0
-        fi
+        mkdir "$8" || return 1
+        tool somalier extract -d "$8" --sample-prefix "${10}" --sites "$6" -f "${12}" "$4" >/dev/null 2>&1 || return 1
+        mv "$8"/*.somalier "$8/result.somalier" || return 1
+        printf 'zeroed\t0\n'
+        return 0
+      elif [ "$1 $2" = "identity extract" ] && [ "$4" = "${WORK}/${fixture}.vcf.gz" ]; then
         # Plan and bind keep the original VCF and panel. Changing the
         # producer's only input must change the evidence bind checks.
         case "${MASK_SWAP:-}" in
@@ -241,8 +301,7 @@ row() {
       "$OG" "$@"
     }
     identity_somalier() { tool "$@"; }
-    IDENTITY_SITES="${WORK}/sites.vcf" IDENTITY_REF="${WORK}/ref.fa" IDENTITY_RUN="run-${tag}"
-    export IDENTITY_SITES IDENTITY_REF IDENTITY_RUN
+    identity_env "run-${tag}"
     identity_row "$SENT" "${c}/genome" "${c}/work" "${WORK}/roster.txt" "${c}/none" "${c}/status.tsv" \
       "${inputs[@]}"
   ) > "${c}/out" 2> "${c}/err" || { cat "${c}/err"; return 1; }
@@ -287,6 +346,36 @@ for c in exact multi; do
     fail "identity_row refused the control ${c}"
   fi
 done
+
+# Plant a saved VCF anchor from the split extractor. The record belongs
+# to other.vcf, but the counts came from exact.vcf under the same label.
+# A normal retry with just the gVCF used to verify at all 1,200 sites.
+saved_anchor_retry() (
+  cd "$WORK" || return 1
+  # shellcheck source=../scripts/lib/identity.sh
+  . "${REPO}/scripts/lib/identity.sh"
+  identity_somalier() { tool "$@"; }
+  identity_env seed
+  local saved="$WORK/saved" prior="$WORK/saved/genome/.owngenome-identity" next="$WORK/retry"
+  mkdir -p "$saved/counts" "$next" || return 1
+  identity_row "$SENT" "$saved/genome" "$saved/work" "$WORK/roster.txt" "$saved/none" "$saved/status.tsv" \
+    vcf "$WORK/other.vcf.gz" "$WORK/other.vcf.gz.tbi" >"$saved/out" 2>"$saved/err" || return 1
+  tool somalier extract -d "$saved/counts" --sample-prefix og.exact-0123456789abcdef0123456789abcdef- \
+    --sites "$IDENTITY_SITES" -f "$IDENTITY_REF" "$WORK/exact.vcf.gz" >/dev/null 2>&1 || return 1
+  cp "$saved/counts/"*.somalier "$prior/"*/*.somalier || return 1
+  identity_env retry
+  if identity_row "$SENT" "$next/genome" "$next/work" "$WORK/roster.txt" "$prior" "$next/status.tsv" \
+      gvcf "$WORK/s1.g.vcf.gz" "$WORK/s1.g.vcf.gz.tbi" >"$next/out" 2>"$next/err"; then
+    echo "saved anchor retry: n=$(n_of retry) status=$(status_of retry)"
+    return 1
+  fi
+  [ "$(n_of retry)" = 1200 ] && [ ! -e "$next/status.tsv" ] && grep -q 'lacks extraction evidence' "$next/err"
+)
+if saved_anchor_retry; then
+  pass "saved split extractor anchor refused on retry at 1200, no status"
+else
+  fail "saved split extractor anchor was not safely refused"
+fi
 
 # The label that starts with the old mark. Made exact: 600 sites, not
 # checked, as the depth case.
@@ -361,11 +450,56 @@ for evidence in sketch pairs; do
   if GVCF_FIRST=1 MASK_SWAP=input PAIRS_ONLY=$only row "$tag" other >/dev/null ||
       [ -e "${WORK}/$tag/status.tsv" ] || [ "$(n_of "$tag")" != 1200 ] ||
       ! grep -q 'ERROR: samplesheet row 1, column vcf: the somalier .* was made for another check' "${WORK}/$tag/err"; then
-    fail "swapped extract ($evidence) did not reach bind and refuse"
+    fail "wrong VCF input ($evidence) did not reach bind and refuse"
   else
-    pass "swapped extract ($evidence) refused at bind at 1200, no status"
+    pass "wrong VCF input ($evidence) refused at bind at 1200, no status"
   fi
 done
+# One changed query allele at a site called hom-ref in both inputs.
+sed 's/^chr1[[:space:]]120000[[:space:]].[[:space:]]A[[:space:]]G/chr1	120000	.	A	T/' "${WORK}/sites.vcf" > "${WORK}/altered.vcf"
+# Plan and bind the discordant file, extracting the matching file only.
+# Require a real table, a typed refusal at bind and no published status.
+# Raw bypass also checks that an old token alone cannot mark a sketch.
+for kind in gvcf bam cram; do
+  case "$kind" in
+    gvcf) ext=g.vcf.gz ;;
+    *) ext=$kind ;;
+  esac
+  for evidence in sketch pairs; do
+    only=""
+    [ "$evidence" = sketch ] || only=1
+    for trial in matched discordant swapped raw query bytes; do
+      if [ "$trial" = bytes ] && [ "$kind" != gvcf ]; then continue; fi
+      tag="$kind-$evidence-$trial"
+      file="s1.$ext"
+      case "$trial" in discordant|swapped) file="other.$ext" ;; esac
+      rc=0
+      DENSE="$kind" DENSE_FILE="$file" DENSE_TRIAL="$trial" PAIRS_ONLY="$only" row "$tag" exact >/dev/null || rc=$?
+      where="${WORK}/$tag"
+      if [ ! -s "$where/work/pairs-1.pairs.tsv" ] || [ "$(n_of "$tag")" != 1200 ]; then
+        fail "$tag did not compare 1200 sites"
+      elif [ "$trial" = matched ]; then
+        if [ "$rc" = 0 ] && [ "$(status_of "$tag")" = verified ]; then
+          pass "$tag verified at 1200"
+        else
+          fail "$tag did not verify"
+        fi
+      elif [ "$rc" = 0 ]; then
+        fail "$tag accepted at 1200 status=$(status_of "$tag")"
+      else
+        reason="the somalier .* was made for another check"
+        [ "$trial" != discordant ] || reason=".*not the same person"
+        if [ ! -e "$where/status.tsv" ] &&
+            grep -q "^ERROR: samplesheet row 1, column $kind: $reason" "$where/err"; then
+          pass "$tag refused at bind at 1200, no status"
+        else
+          fail "$tag missing expected refusal"
+        fi
+      fi
+    done
+  done
+done
+
 # An existing raw sketch cannot be supplied for marking or reused by
 # pointing extraction at a populated directory.
 prefix=og-0123456789abcdef0123456789abcdef-

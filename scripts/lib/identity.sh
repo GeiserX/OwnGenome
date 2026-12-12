@@ -16,14 +16,12 @@
 #     anchor og names, by the method og names for the pair: plain (relate
 #     as it is, never --unknown, so a VCF that lists only its variant calls
 #     is compared at the sites both inputs called) or none (a chip VCF:
-#     nothing to run). The sketch is made
-#     under plan's token: --sample-prefix og-<first 32 hex of it>- puts the
-#     token into the name the sketch stores, and relate writes that name
-#     into each pairs table. For a VCF without reference blocks og identity
-#     extract keeps the sketch to the VCF's exact panel calls
-#     (somalier reads a symbolic record spanning a site, a <DEL>, as a
-#     hom-ref call there) and renames it from og-<token>- to
-#     og.exact-<mask digest>-; bind refuses a VCF's sketch without that head.
+#     nothing to run). The extractor combines the plan prefix with
+#     a fingerprint of the input, index, reference and ordered site query.
+#     It marks the stored name og.bound- for gVCF, BAM and CRAM, or
+#     og.mask2- after masking a variants-only VCF to its exact calls.
+#     relate copies the names into each pairs table. bind checks the
+#     completed name even when given only a table.
 #     Messages name the row by its samplesheet position (ROSTER) and
 #     IDENTITY_COLUMN, the column, never by the sample's name. og identity
 #     bind gets the token plan printed,
@@ -94,8 +92,9 @@
 #     1.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
-# runs `og ARGS`, identity_somalier CMD... runs relate. og needs somalier on PATH. Paths
-# are the ones those tools see. No line here prints a sketch, a genotype,
+# runs `og ARGS`. identity_somalier CMD... runs relate only. Extraction
+# always uses somalier on og's PATH, even if relate runs in another image.
+# Paths are the ones those tools see. No line here prints a sketch, a genotype,
 # the record's path, a sample's name or a label: a message names the
 # samplesheet row and column (identity_where), with counts and relatedness
 # from og.
@@ -203,13 +202,8 @@ identity_check() {
   extra+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
   prefix=$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "prefix" { print $2 }')
   if grep -Fxq $'action\tsketch' <<<"$plan" && [ -n "${IDENTITY_SITES:-}" ]; then
-    # The name inside the sketch starts with plan's token, so bind can tell
-    # a sketch, or a pairs table, made under another plan; the anchor keeps
-    # it. somalier takes SOMALIER_SAMPLE_NAME for a BAM or CRAM only: a
-    # VCF's or gVCF's sketch is named after its sample column, whatever the
-    # variable says. So each extract writes to a folder of its own,
-    # --sample-prefix puts the token in the name inside, and the one sketch
-    # written there is the input's.
+    # Somalier can name a file after a VCF sample column. Give each
+    # extraction a private folder and use only the fixed result name.
     name="og-identity-${role}-$$-${RANDOM}"
     dir="${work}/${name}"
     # The extractor owns the raw sketch. Only its completed result can
