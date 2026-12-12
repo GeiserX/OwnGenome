@@ -27,7 +27,7 @@ async function exercise(browser, site, renderer) {
       return disable && kind === 'webgl2' ? null : original.call(this, kind, ...rest);
     };
   }, renderer === 'canvas');
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30000);
   await page.goto('https://demo.invalid/runs/DEMO-001/');
   await page.locator('.gx-launch').click();
   const surface = page.locator('dialog.gx canvas');

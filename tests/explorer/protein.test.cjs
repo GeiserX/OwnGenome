@@ -32,11 +32,14 @@ test('require exact protein, reference residue and finite complete coordinates',
 test('the tube follows the reference coordinates and stays finite on straight traces', () => {
   const mesh = geometry(ref.points, 1);
   const perJoin = 12 * 6 * 7;
-  assert.equal(mesh.length, (3 + 12) * perJoin);
+  assert.equal(mesh.length, (3 * 4 + 12) * perJoin);
   assert.ok(Math.abs(Math.hypot(...mesh.slice(0,3)) - .68) < 1e-5);
+  // Each original C-alpha remains at the centre of its ring.
+  const ring = mesh.slice(4 * perJoin);
+  assert.ok(Math.abs(Math.hypot(ring[0]-3.8,ring[1],ring[2]) - .68) < 1e-5);
   const gap = geometry([...ref.points.slice(0,3), [30,0,0,98]], 1);
-  assert.equal(gap.length, mesh.length - perJoin);
-  const sphere = mesh.slice(3 * perJoin);
+  assert.equal(gap.length, mesh.length - 4 * perJoin);
+  const sphere = mesh.slice(3 * 4 * perJoin);
   assert.ok(Math.abs(Math.hypot(sphere[0]-3.8,sphere[1],sphere[2]) - 1.85) < 1e-5);
   assert.ok(mesh.every(Number.isFinite));
 });

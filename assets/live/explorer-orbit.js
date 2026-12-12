@@ -84,14 +84,25 @@
     const radius = 2 + Math.max(...ref.points.map(p =>
       Math.hypot(p[0]-centre[0],p[1]-centre[1],p[2]-centre[2])));
     let yaw = -.4, pitch = .24, zoom = 1, focus = false, drag, frame = 0;
+    // Fit the actual projection, including long, thin chains that would
+    // occupy very little of a landscape viewport inside a bounding sphere.
+    function fit(w,h) {
+      const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(pitch), v = Math.sin(pitch);
+      let width = 0, height = 0;
+      for (const point of ref.points) {
+        const x = point[0]-centre[0], y = point[1]-centre[1], z = point[2]-centre[2];
+        width = Math.max(width, Math.abs(c*x+s*z));
+        height = Math.max(height, Math.abs(u*y-v*(c*z-s*x)));
+      }
+      return Math.min(w/(width+2),h/(height+2));
+    }
     function draw() {
       frame = 0;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.round(canvas.clientWidth*dpr), h = Math.round(canvas.clientHeight*dpr);
       if (!w || !h) return;
       if (canvas.width !== w || canvas.height !== h) { canvas.width=w; canvas.height=h; }
-      const span = focus ? Math.min(radius, 14) : radius;
-      const size = Math.min(w,h)*.91*zoom/span;
+      const size = .92*zoom*(focus ? Math.min(w,h)/Math.min(radius,14) : fit(w,h));
       gl.viewport(0,0,w,h);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.uniform1i(cutaway, focus ? 1 : 0);

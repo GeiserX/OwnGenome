@@ -38,12 +38,18 @@
   // Tube through measured C-alpha positions. Transport the ring frame along
   // the chain. No interpolation across missing residues or chain breaks.
   function geometry(points, at) {
-    const sides = 12, data = [];
+    // Interpolate only the display curve. Distances and the marker use
+    // original coordinates. Keep the longest supported mesh below 16 MiB.
+    const sides = 12, steps = points.length > 1300 ? 2 : 4;
+    const data = new Float32Array(((points.length - 1) * steps + sides) * sides * 6 * 7);
+    let cursor = 0;
+    function vertex(v) { data.set(v, cursor); cursor += 7; }
     let ring, up = [0, 1, 0];
     function join(a, b) {
       for (let j = 0; j < sides; j++) {
         const k = (j+1) % sides;
-        data.push(...a[j], ...a[k], ...b[j], ...a[k], ...b[k], ...b[j]);
+        vertex(a[j]); vertex(a[k]); vertex(b[j]);
+        vertex(a[k]); vertex(b[k]); vertex(b[j]);
       }
     }
     function circle(p, axis, side, r, z, value) {
@@ -53,15 +59,36 @@
         return [p[0]+n[0]*r, p[1]+n[1]*r, p[2]+n[2]*r+z, ...n, value];
       });
     }
-    for (let i = 0; i < points.length; i++) {
-      const p = points[i], next = points[i+1] || p, prev = points[i-1] || p;
-      const tangent = unit(sub(next,prev)) || [1,0,0];
+    function section(p, tangent) {
       const side = unit(cross(tangent, up)) ||
         unit(cross(tangent, Math.abs(tangent[0]) < .8 ? [1,0,0] : [0,0,1]));
       up = unit(cross(side,tangent));
       const current = circle(p,up,side,.68,0,p[3]);
-      if (ring && Math.hypot(...sub(p,prev)) <= 4.5) join(ring,current);
+      if (ring) join(ring,current);
       ring = current;
+    }
+    function linked(a,b) { return a && b && Math.hypot(...sub(a,b)) <= 4.5; }
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i], b = points[i+1];
+      const prev = linked(points[i-1],a) ? points[i-1] : a;
+      if (prev === a) ring = null;
+      const next = linked(a,b) ? b : a;
+      section(a, unit(sub(next,prev)) || [1,0,0]);
+      if (next === a) continue;
+      const end = linked(b,points[i+2]) ? points[i+2] : b;
+      // Cubic Hermite segment with Catmull-Rom tangents at each C-alpha.
+      for (let j = 1; j < steps; j++) {
+        const t = j / steps;
+        const p = [], v = [];
+        for (let k = 0; k < 3; k++) {
+          const m = (b[k]-prev[k])*.5, n = (end[k]-a[k])*.5;
+          const c = 3*(b[k]-a[k])-2*m-n, d = 2*(a[k]-b[k])+m+n;
+          p.push(a[k]+t*(m+t*(c+t*d)));
+          v.push(m+t*(2*c+3*t*d));
+        }
+        p.push(t < .5 ? a[3] : b[3]);
+        section(p, unit(v) || [1,0,0]);
+      }
     }
     // A gold sphere centred at the reference C-alpha, not a predicted side chain.
     for (let i = 0; i <= sides; i++) {
@@ -71,7 +98,7 @@
       if (i) join(ring,current);
       ring = current;
     }
-    return new Float32Array(data);
+    return data.subarray(0,cursor);
   }
 
   if (typeof module !== 'undefined') {
