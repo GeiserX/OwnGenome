@@ -28,7 +28,7 @@ echo "Consensus records (CHROM POS END SVTYPE, then SUPP and SUPP_VEC when the h
 # The positions first, from fields every consensus VCF has, so a VCF without
 # SUPP still lists its records; SUPP and SUPP_VEC are pasted on when declared.
 bcf query -f '%CHROM\t%POS\t%INFO/END\t%INFO/SVTYPE\n' "$VCF" 2>/dev/null > "${CASE_TMP}/pos.tsv"
-if bcf view -h "$VCF" 2>/dev/null | grep -q '^##INFO=<ID=SUPP_VEC,'; then
+if bcf view -h "$VCF" 2>/dev/null | grep '^##INFO=<ID=SUPP_VEC,' > /dev/null; then
   bcf query -f '%INFO/SUPP\t%INFO/SUPP_VEC\n' "$VCF" 2>/dev/null > "${CASE_TMP}/supp.tsv"
 else
   awk '{print ".\t."}' "${CASE_TMP}/pos.tsv" > "${CASE_TMP}/supp.tsv"

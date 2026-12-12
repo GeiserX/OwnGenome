@@ -1,0 +1,1 @@
+- Make chip format and mitochondrial coordinate detection reliable when reading AncestryDNA and OwnGenome exports.

@@ -97,7 +97,8 @@ jvm_heap_check() {
     esac
     [ "$v" -le "$ceil" ] || jvm_bad "JVM_HEAP heap ${h} over the ${ceil} MiB rule for --memory ${mem} image=${image}"
   done <<<"$heaps"
-  printf '%s\n' "${run_args[@]}" | grep -qF -- '-XX:+ExitOnOutOfMemoryError'     || jvm_bad "JVM_HEAP no -XX:+ExitOnOutOfMemoryError for --memory ${mem} image=${image}"
+  printf '%s\n' "${run_args[@]}" | grep -F -- '-XX:+ExitOnOutOfMemoryError' > /dev/null ||
+    jvm_bad "JVM_HEAP no -XX:+ExitOnOutOfMemoryError for --memory ${mem} image=${image}"
 }
 
 # takes_value OPTION: true for a `docker run` option that takes a value.

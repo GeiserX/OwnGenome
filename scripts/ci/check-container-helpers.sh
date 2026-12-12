@@ -259,7 +259,7 @@ case $mode in
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
       stop=-q   # stop reading once the binary is out
-      if tar --version 2>/dev/null | grep -q GNU; then stop=--occurrence=1; fi
+      if tar --version 2>/dev/null | grep GNU > /dev/null; then stop=--occurrence=1; fi
       # The exit status is not used: tar stops early, so curl ends on a
       # broken pipe. The checksum below is what proves the right binary
       # arrived. --retry covers a transient network error; curl never

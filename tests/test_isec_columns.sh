@@ -150,15 +150,15 @@ run_step06 "$GD" > "${GD}/step06.log" 2>&1 || fail "step 06 exited non-zero on a
 run_reports "$GD"
 ROWS=$(html_rows "$GD")
 echo "HTML ClinVar rows:"; printf '%s\n' "${ROWS:-<none>}" | sed 's/^/    /'
-if printf '%s' "$ROWS" | grep -q '\.|\.'; then
+if printf '%s' "$ROWS" | grep '\.|\.' > /dev/null; then
   fail "HTML ClinVar table shows '.|.' instead of gene and significance"
 fi
-if printf '%s' "$ROWS" | grep -q '<td>GENEA</td><td>Pathogenic</td>'; then
+if printf '%s' "$ROWS" | grep '<td>GENEA</td><td>Pathogenic</td>' > /dev/null; then
   pass "HTML row for chr1:10 shows GENEA / Pathogenic"
 else
   fail "HTML row for chr1:10 does not show GENEA / Pathogenic"
 fi
-if printf '%s' "$ROWS" | grep -q '<td>GENEB</td><td>Likely pathogenic</td>'; then
+if printf '%s' "$ROWS" | grep '<td>GENEB</td><td>Likely pathogenic</td>' > /dev/null; then
   pass "pathogenic allele inside a multiallelic record (GT 1/2) is reported"
 else
   fail "pathogenic allele inside a multiallelic record (GT 1/2) is missing"
@@ -307,7 +307,7 @@ else
   fail "HTML badge is not a single 0: $(grep -A1 'ClinVar matches' "${GD}/S1/S1_report.html" 2>/dev/null | tr '\n' ' ')"
 fi
 if grep -q 'Pathogenic/Likely Pathogenic hits: 0$' "${GD}/S1/S1_report.txt" 2>/dev/null \
-   && ! grep -A1 'Pathogenic/Likely Pathogenic hits' "${GD}/S1/S1_report.txt" | grep -qx '0'; then
+   && ! grep -A1 'Pathogenic/Likely Pathogenic hits' "${GD}/S1/S1_report.txt" | grep -x '0' > /dev/null; then
   pass "text report shows a single 0"
 else
   fail "text report hit count is not a single 0: $(grep -A1 'Pathogenic/Likely Pathogenic hits' "${GD}/S1/S1_report.txt" 2>/dev/null | tr '\n' '|')"
