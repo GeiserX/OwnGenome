@@ -183,6 +183,8 @@ test('compare recursively with an exact roster and independent per-case bytes', 
   run(false, 'compare', tsv, candidate, base);
   const empty = readFileSync(original);
   for (const invalid of [
+    JSON.stringify({case:'case-7',outputs:[{path:'0'.repeat(64),change:'created',kind:'file',sha256:'1'.repeat(64),
+      audit:{family:'other',rule:'zip-clock',pathHash:'0'.repeat(64),digest:'2'.repeat(64),area:'other',rows:null}}]})+'\n',
     '{"case":"case-7","case":"case-7","outputs":[]}\n',
     '{"case":"case-7","outputs":[],"mtime":0}\n',
     '{"case":"case-7","outputs":[{"path":"private-path"}]}\n',
