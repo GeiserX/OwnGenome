@@ -839,6 +839,16 @@ helpers_of() {  # helpers_of VAR: helper binaries the scripts call in VAR's imag
 }
 
 RES_VAR=() RES_ROW=() RES_RESULT=() RES_TIME=()
+# Outside Actions the smoke script owns pull retries. When the retry
+# shim is first on PATH it already handles transient registry failures.
+pull_smoke_image() {
+  if [[ -n ${OG_DOCKER_RETRY_BIN:-} && $(command -v docker) == "$OG_DOCKER_RETRY_BIN" ]]; then
+    docker pull -q "$1"
+  else
+    retry docker pull -q "$1"
+  fi
+}
+
 run_row() {  # run_row INDEX K
   local i=$1 k=$2 var=${R_VAR[$1]} opts=${R_OPTS[$1]} needs=${R_NEEDS[$1]} img start rc result
   local name="${var}-${k}" log o ok=true missing hb
@@ -892,7 +902,7 @@ run_row() {  # run_row INDEX K
     elif ! $ok; then
       echo "ERROR: an input of this row could not be prepared"
       rc=98
-    elif ! docker pull -q "$img"; then
+    elif ! pull_smoke_image "$img"; then
       echo "ERROR: cannot pull ${img}"
       rc=99
     else

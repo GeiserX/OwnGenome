@@ -13,3 +13,4 @@ runs:
           "${GITHUB_WORKSPACE:?}/versions.env" > "$dir/images"
         test -s "$dir/images"
         echo "$dir" >> "${GITHUB_PATH:?}"
+        echo "OG_DOCKER_RETRY_BIN=$dir/docker" >> "${GITHUB_ENV:?}"

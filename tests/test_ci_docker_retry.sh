@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export RUNNER_TEMP=$tmp GITHUB_PATH=$tmp/path GITHUB_WORKSPACE=$repo
 export GITHUB_ACTION_PATH=$repo/.github/actions/retry-docker
-export LOG=$tmp/log
+export LOG=$tmp/log GITHUB_ENV=$tmp/env
 mkdir "$tmp/bin"
 cat > "$tmp/bin/docker" <<'SH'
 #!/usr/bin/env bash
@@ -101,4 +101,38 @@ check 0 run run -e "$img" local-fixture "$builder"
 check 17 pull pull local-fixture
 # A test's own docker earlier on PATH must still win.
 PATH="$tmp/bin:$PATH" check 0 run run "$img"
+# Exercise the real row driver with one input-free command. The standalone
+# path uses the smoke retry helper. Actions must spend only its own budget.
+root=$tmp/standalone
+mkdir -p "$root/scripts/ci" "$root/tests/smoke" "$root/tests/fixtures"
+cp "$repo/scripts/ci/image-smoke.sh" "$root/scripts/ci/"
+cp "$repo/tests/smoke/retry.sh" "$root/tests/smoke/"
+cp "$repo/versions.env" "$root/"
+printf 'fixture\n' > "$root/tests/fixtures/VERSION"
+: > "$root/tests/fixtures/mirrors.tsv"
+printf 'SAMTOOLS_IMAGE\t-\t-\ttrue\ttrue\n' > "$root/tests/smoke/commands.tsv"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 127' > "$root/scripts/ci/check-container-helpers.sh"
+chmod +x "$root/scripts/ci/check-container-helpers.sh"
+smoke_row() {
+  local want=$1 pulls=$2 runs=$3 rc=0
+  : > "$LOG"
+  SMOKE_WORK="$tmp/work" RETRY_TRIES=3 RETRY_WAIT=0 MISS=0 GITHUB_STEP_SUMMARY=/dev/null \
+    bash "$root/scripts/ci/image-smoke.sh" SAMTOOLS_IMAGE </dev/null > "$tmp/row" 2>&1 || rc=$?
+  if [[ $rc != "$want" || $(grep -c '^pull$' "$LOG") != "$pulls" || $(grep -c '^run$' "$LOG") != "$runs" ]]; then
+    echo "Unexpected smoke exit $rc or Docker call counts" >&2
+    cat "$LOG" >&2
+    exit 1
+  fi
+}
+FAILURE='503 Service Unavailable'
+PATH="$tmp/bin:$PATH" FAILS=1 smoke_row 0 2 1
+PATH="$tmp/bin:$PATH" FAILS=9 smoke_row 1 3 0
+PATH="$tmp/bin:$PATH" FAILS=0 STATUS=125 smoke_row 1 1 1
+export OG_DOCKER_RETRY_BIN
+OG_DOCKER_RETRY_BIN=$(sed -n 's/^OG_DOCKER_RETRY_BIN=//p' "$GITHUB_ENV")
+[[ $OG_DOCKER_RETRY_BIN == "$dir/docker" ]]
+PATH="$tmp/bin:$PATH" FAILS=1 smoke_row 0 2 1
+FAILS=1 smoke_row 0 2 1
+FAILS=9 smoke_row 1 4 0
+FAILURE='manifest unknown' FAILS=9 smoke_row 1 1 0
 echo "Docker retry checks passed."
