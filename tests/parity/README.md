@@ -68,3 +68,11 @@ The `cn-engine` goldens come from the per-gene tools at
 605645249e6762c52a84ac58a28968f269b16536. The E2E case checks HBA regions and
 tables, the RhD rows, and the LPA table and interval against those results.
 Its reads are public HG002 reference data at full depth and one eighth depth.
+
+## Shared chart expectations
+
+The clinical cases that produce the same chart JSON as `cb-full` use relative
+symbolic links to its golden. Check out the links as symlinks. Each case still
+runs on its own summary and compares its own named output, exit code and
+streams. If a case needs a different chart, remove its link before copying in
+the new golden. Writing through the link would change every case in the group.
