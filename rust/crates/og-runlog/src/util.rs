@@ -3,6 +3,7 @@
 
 use indexmap::IndexMap;
 use pycompat::json::Value;
+pub use pycompat::num::{py_max, py_min};
 use std::path::{Component, Path, PathBuf};
 
 /// `os.path.normpath`: `.` and `a/..` removed lexically, no file system.
@@ -90,22 +91,6 @@ pub fn py_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Python's `max` over floats: the first of the largest.
-pub fn py_max(xs: impl IntoIterator<Item = f64>) -> Option<f64> {
-    xs.into_iter().fold(None, |m, x| match m {
-        Some(b) if x.partial_cmp(&b) != Some(std::cmp::Ordering::Greater) => Some(b),
-        _ => Some(x),
-    })
-}
-
-/// Python's `min` over floats: the first of the smallest.
-pub fn py_min(xs: impl IntoIterator<Item = f64>) -> Option<f64> {
-    xs.into_iter().fold(None, |m, x| match m {
-        Some(b) if x.partial_cmp(&b) != Some(std::cmp::Ordering::Less) => Some(b),
-        _ => Some(x),
-    })
-}
-
 /// The text of a file read as Python's `open(path).read()` reads it:
 /// strict UTF-8, line endings turned into `\n`.
 pub fn read_text(path: &Path) -> std::io::Result<String> {
@@ -140,10 +125,5 @@ mod tests {
         assert!(py_eq(&Value::Bool(true), &Value::Int(1)));
         assert!(!py_eq(&Value::Str("1".into()), &Value::Int(1)));
         assert!(!py_eq(&Value::Null, &Value::Int(0)));
-        assert_eq!(py_max([0.0, -0.0]).map(f64::to_bits), Some(0f64.to_bits()));
-        assert_eq!(
-            py_max([-0.0, 0.0]).map(f64::to_bits),
-            Some((-0f64).to_bits())
-        );
     }
 }

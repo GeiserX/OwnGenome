@@ -123,17 +123,21 @@ prepare_variant_inputs() {
     # match. Pin the source files until this step has finished reading.
     vcf_raw="$work/raw/vcf"
     gvcf_raw="$work/raw/gvcf"
-    mkdir -p "$vcf_raw" "$gvcf_raw" || return
+    mkdir -p "$vcf_raw" "$gvcf_raw" "$work/supplied/vcf" "$work/supplied/gvcf" || return
     stage_variant_input "$vcf" "$vcf_raw/${vcf##*/}" || return
-    stage_variant_input "$vcf_index" "$vcf_raw/${vcf_index##*/}" || return
+    stage_variant_input "$vcf_index" "$work/supplied/vcf/${vcf_index##*/}" || return
     stage_variant_input "$gvcf" "$gvcf_raw/${gvcf##*/}" || return
-    stage_variant_input "$gvcf_index" "$gvcf_raw/${gvcf_index##*/}" || return
+    stage_variant_input "$gvcf_index" "$work/supplied/gvcf/${gvcf_index##*/}" || return
     CHECKED_VCF="$vcf_raw/${vcf##*/}"
     CHECKED_GVCF="$gvcf_raw/${gvcf##*/}"
     vcf_c="$dir_c/raw/vcf/${vcf##*/}"
     gvcf_c="$dir_c/raw/gvcf/${gvcf##*/}"
+    # The pair record binds the supplied indexes, even if they were already
+    # stale when recorded. Only fresh indexes belong beside the staged data.
+    run_in "${scratch_mount[@]}" "$BCFTOOLS_IMAGE" bcftools index "--$vcf_index_kind" "$vcf_c" || return
+    run_in "${scratch_mount[@]}" "$BCFTOOLS_IMAGE" bcftools index "--${gvcf_index##*.}" "$gvcf_c" || return
     "${checker[@]}" check-pair "$ref_index_c" "$(cpath "$proof")" \
-      "$vcf_c" "$dir_c/raw/vcf/${vcf_index##*/}" "$gvcf_c" "$dir_c/raw/gvcf/${gvcf_index##*/}" || return
+      "$vcf_c" "$dir_c/supplied/vcf/${vcf_index##*/}" "$gvcf_c" "$dir_c/supplied/gvcf/${gvcf_index##*/}" || return
     "${checker[@]}" normalize "$gvcf_c" "$ref_index_c" gVCF "$dir_c/normalized/gvcf/${gvcf##*/}" "${gvcf_index##*.}" || return
     if [ -f "$work/normalized/gvcf/${gvcf##*/}" ]; then CHECKED_GVCF="$work/normalized/gvcf/${gvcf##*/}"; fi
   fi

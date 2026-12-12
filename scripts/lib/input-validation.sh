@@ -62,7 +62,8 @@ contig_map() {
           error(id " length " length_bp " differs from reference " key " length " reference[key] " (wrong build or reference)")
         lengths[id] = length_bp
       } else if (schema != "") {
-        error(id " lacks the declared contig length needed to validate the companion pair")
+        hint = (key in reference) ? "declare ##contig=<ID=" id ",length=" reference[key] "> in its header" : "check the contig name and reference build"
+        error(id " lacks the declared contig length needed to validate the companion pair. Recreate the " kind " with the matching reference and " hint)
       }
       next
     }

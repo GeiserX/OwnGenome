@@ -40,6 +40,7 @@
 //! rounded, so the rows match the Python this replaced to the last digit.
 
 use og_io::{Lines, Utf8};
+use pycompat::path::basename;
 use pycompat::{fmt, json::Value, num, stats, text, value};
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -697,11 +698,6 @@ pub fn af_estimate(path: &str) -> Result<Result<Af, String>, ReadError> {
 
 fn fmt3(v: f64) -> String {
     fmt::fixed(v, 3)
-}
-
-/// `os.path.basename`.
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The mosaic rows for one sample, in [`KEYS`] order, from its table's
