@@ -58,28 +58,9 @@ CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 C="/genome/${SAMPLE}/clinical"
 mkdir -p "$OUTDIR"
 
-# Input: a derived file is used only when it is newer than what it was built
-# from, so a re-run of step 13 is never hidden behind an older _vep.vcf.gz or
-# an older step 30 output. An empty file (an interrupted write) never counts.
-VEP_SRC=""
-if [ -s "$VEP_VCF" ] && { [ ! -s "$VEP_VCF_GZ" ] || [ "$VEP_VCF" -nt "$VEP_VCF_GZ" ]; }; then
-  VEP_SRC="$VEP_VCF"
-elif [ -s "$VEP_VCF_GZ" ]; then
-  VEP_SRC="$VEP_VCF_GZ"
-fi
-INPUT=""
-if [ -s "$ANNOTATED_VCF" ] && { [ -z "$VEP_SRC" ] || [ "$ANNOTATED_VCF" -nt "$VEP_SRC" ]; }; then
-  INPUT="$ANNOTATED_VCF"
-elif [ -n "$VEP_SRC" ]; then
-  INPUT="$VEP_SRC"
-  if [ -f "$ANNOTATED_VCF" ]; then
-    echo "NOTICE: ${ANNOTATED_VCF} is older than ${VEP_SRC}; ignoring it. Run step 30 again for the score tiers."
-  fi
-else
-  echo "ERROR: No annotated VCF found. Run step 13 (VEP) first."
-  echo "  Expected: ${ANNOTATED_VCF} or ${VEP_VCF_GZ} or ${VEP_VCF}"
-  exit 1
-fi
+# shellcheck source=lib/clinical-input.sh
+. "$(dirname "$0")/lib/clinical-input.sh"
+select_clinical_input tiers
 
 echo "============================================"
 echo "  Step 23: Clinical Variant Filter"

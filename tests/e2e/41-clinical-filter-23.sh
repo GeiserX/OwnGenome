@@ -2,7 +2,7 @@
 # Step 23 reads CSQ from step 30's output and keeps the impactful variants.
 . "$(dirname "$0")/lib.sh"
 
-run_step 23-clinical-filter.sh "$SAMPLE"
+OG_CLINICAL_INPUT=annotated run_step 23-clinical-filter.sh "$SAMPLE"
 check_step_exit 23-clinical-filter.sh
 
 check "the step found CSQ annotations" lacks 'No CSQ' "$(cat "$STEP_LOG")"

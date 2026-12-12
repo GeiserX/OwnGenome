@@ -39,9 +39,9 @@ awk 'BEGIN {OFS = "\t"; print "gene", "gene_id", "transcript", "canonical", "man
      {n++; print $1, "ENSGX" n, "ENST9" n, "false", "false", "0.99", "0.00", "0.10"
             print $1, "ENSGX" n, "ENST1" n, "true", "true", sprintf("0.%02d", n), "0.95", sprintf("2.%02d", n)}' \
   "${CASE_TMP}/genes.txt" > "$CONSTRAINT"
-run_step 23-clinical-filter.sh "$SAMPLE"
+OG_CLINICAL_INPUT=annotated run_step 23-clinical-filter.sh "$SAMPLE"
 check_step_exit 23-clinical-filter.sh
-run_step 31-slivar.sh "$SAMPLE"
+OG_CLINICAL_INPUT=annotated run_step 31-slivar.sh "$SAMPLE"
 check_step_exit 31-slivar.sh
 col() {  # col FILE GENE_COLUMN VALUE_COLUMN: "gene<TAB>value" per row
   awk -F'\t' -v g="$2" -v v="$3" 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} (g in c) && (v in c) {print $c[g] "\t" $c[v]}' "$1" 2>/dev/null | LC_ALL=C sort -u
@@ -102,7 +102,7 @@ grep -v '^##' "${GENOME_DIR}/FREQEG/vep/FREQEG_vep.vcf"
 
 positions() { bcf query -f '%POS\n' "$1" 2>/dev/null | paste -sd, -; }
 for S in FREQMAX FREQEG; do
-  run_step 23-clinical-filter.sh "$S"
+  OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$S"
   check_step_exit 23-clinical-filter.sh
   check "${S} step 23: says which frequency it filtered on" has 'Population frequency: (MAX_AF|gnomADe_AF and gnomADg_AF)' "$(cat "$STEP_LOG")"
   MOD=$(positions "${S}/clinical/${S}_rare_moderate.vcf.gz")
@@ -118,7 +118,7 @@ for S in FREQMAX FREQEG; do
     "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["GENE"] == "." {n++} END {print n + 0}' \
         "${GENOME_DIR}/${S}/clinical/${S}_clinical_summary.tsv" 2>/dev/null)" 0
 
-  run_step 31-slivar.sh "$S"
+  OG_CLINICAL_INPUT=vep run_step 31-slivar.sh "$S"
   check_step_exit 31-slivar.sh
   PRI=$(positions "${S}/slivar/${S}_prioritized.vcf.gz")
   echo "${S} step 31: prioritized ${PRI:-none}"
@@ -147,7 +147,7 @@ RECORDS
 } > "${GENOME_DIR}/${S}/vep/${S}_annotated.vcf"
 bcf view -Oz -o "${S}/vep/${S}_annotated.vcf.gz" "${S}/vep/${S}_annotated.vcf"
 rm -f "${GENOME_DIR}/${S}/vep/${S}_annotated.vcf"
-run_step 31-slivar.sh "$S"
+OG_CLINICAL_INPUT=annotated run_step 31-slivar.sh "$S"
 check_step_exit 31-slivar.sh
 DEL=$(positions "${S}/slivar/${S}_rare_moderate_del.vcf.gz")
 echo "${S} step 31: rare MODERATE with a predictor hit ${DEL:-none}"
