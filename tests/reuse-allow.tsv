@@ -49,3 +49,6 @@ scripts/generate-report.sh	main	contract-read:24	outputs+=(-o "$destination/${SA
 scripts/generate-report.sh	main	contract-read:24	if [ ! -f "$stage/${SAMPLE}_report.txt" ]; then	checks that this render wrote the text file into its empty staging folder
 scripts/run-all.sh	main	contract-read:24	html=$(publication_status "$report" "${S}/${SAMPLE}_report.html")	reports the available files after publication without reusing a result
 scripts/run-all.sh	main	contract-read:24	text=$(publication_status "$text_report" "${S}/${SAMPLE}_report.txt")	reports the available files after publication without reusing a result
+scripts/04b-gridss.sh	gridss_prepare_dictionary	index-guard	if [ ! -f "$REF_FASTA" ] || [ ! -f "${REF_FASTA}.fai" ]; then	checks setup wrote the reference and index before preparing the dictionary, both still required by cache_need
+scripts/04b-gridss.sh	write_high	index-guard	if ! wrote_vcf "$filtered" || [ ! -f "${filtered}.tbi" ]; then	checks that this filter and index run wrote both files in its new empty directory
+scripts/04b-gridss.sh	gridss_mode	mtime-read	stat -L -c '%a' "$1" 2>/dev/null || stat -L -f '%OLp' "$1" 2>/dev/null	reads only permission bits to copy and verify the FASTA mode on a new dictionary before any cache decision

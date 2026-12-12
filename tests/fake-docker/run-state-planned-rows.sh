@@ -42,9 +42,17 @@ rows() { grep -c $'^step\t'"$1"$'\t' "$2" || true; }
 rs() { jq -r --arg k "$2" 'if $k == "run" then .run.state else ([.steps[] | select(.step == $k)] | last | .state) end' "$1"; }
 
 # --- 1 and 2: a clean run with a script step ----------------------------------------------
-# GRIDSS fails on the fake docker, so run-all.sh exits 1; the case reads the rows, not the exit code.
-run_rc clean env PATH="$NFPATH" GRIDSS=true "${SCRIPTS}/run-all.sh" sample1 male
+# A fresh reference has only the GATK dictionary when run-all starts.
+ref="${G}/reference/GRCh38_no_alt_analysis_set.fasta"
+printf '>chr1\nACGT\n' > "$ref"
+printf 'chr1\t4\t6\t4\t5\n' > "${ref}.fai"
+printf '@SQ\tSN:chr1\tLN:4\n' > "${ref%.*}.dict"
+for ext in amb ann bwt pac sa; do : > "${ref}.${ext}"; done
+printf 'chr1\t0\t1\n' > "${G}/reference/ENCFF356LFX.bed"
+run_rc clean env PATH="$NFPATH" GRIDSS=true GRIDSS_MIN_MEM_GB=8 "${SCRIPTS}/run-all.sh" sample1 male
 [ "$RC" -le 1 ] || fail "clean exited ${RC}, expected 0 or 1"
+cmp "${ref%.*}.dict" "${ref}.dict" || fail "the runner did not prepare the GRIDSS dictionary"
+[ -s "$S/sv_gridss/sample1_gridss.vcf.gz.ogkey" ] || fail "the runner did not publish the GRIDSS receipt"
 [ -s "$DURING" ] || fail "the wrapper did not see the status file"
 for s in 06 07 16 04 04b; do
   grep -q $'^step\t'"${s}"$'\tplanned$' "$DURING" || fail "no 'planned' row for step ${s} while the pipeline ran: $(cat "$DURING")"
@@ -63,7 +71,7 @@ n=$(grep -c $'\tplanned$' "$DURING"); [ "$want" -gt 10 ] && [ "$n" -eq "$want" ]
 if grep -q $'\tplanned$' "$ST"; then fail "a planned row is left after the run: $(cat "$ST")"; fi
 for s in 06 07 16 04 04b; do [ "$(rows "$s" "$ST")" -eq 1 ] || fail "step ${s} has $(rows "$s" "$ST") rows after the run, want 1: $(cat "$ST")"; done
 grep -q $'^step\t07\tok$' "$ST" || fail "step 07 is not ok: $(cat "$ST")"
-grep -qE $'^step\t04b\t(ok|failed)$' "$ST" || fail "step 04b has no result: $(cat "$ST")"
+grep -q $'^step\t04b\tok$' "$ST" || fail "step 04b did not finish: $(cat "$ST")"
 grep -qE $'^meta\tfinished_utc\t[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} UTC$' "$ST" || fail "no finished_utc row: $(cat "$ST")"
 [ "$(tail -n 1 "$ST" | cut -f2)" = finished_utc ] || fail "finished_utc is not the last row: $(cat "$ST")"
 "${REPO_ROOT}/bin/og" run state --sample sample1 --sample-dir "$S" --out "${CASE_WORK}/after.json" > /dev/null

@@ -18,9 +18,10 @@
 #     INFO/RAS>0), and its index, and says its calls are left out of the SV
 #     consensus (step 22 does not convert them). A second run finds the raw
 #     VCF, skips GRIDSS and writes the high-confidence file again from it.
-#     A reference without its dictionary stops it before GRIDSS (exit 1):
-#     GRIDSS would write the dictionary beside the reference while it runs,
-#     an input of the run, and the seal would refuse its VCF.
+#     Low memory leaves the reference, sample and cache untouched. A real
+#     run needs the setup dictionary and prepares the second name with the
+#     FASTA's permissions before taking the token. A read-only directory
+#     with no second dictionary stops it before GRIDSS (exit 1).
 #   Delly (19): gets -x with the exclude map setup.sh installs; without it,
 #     runs as before and warns.
 #   Sniffles2 (04c): stops with exit 1, before Sniffles2, when the first
@@ -71,6 +72,11 @@ case "$args" in
     fi
     printf '##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${h}.vcf" ;;
   *" gridss "*|*"gridss.sh "*|*"/gridss "*)
+    # Like GRIDSS 2.13.2, create the appended dictionary if absent,
+    # even when the dictionary with the FASTA extension removed exists.
+    ref=$(host_path "$(sed -n 's/.* -r \([^ ]*\) .*/\1/p' <<<"$args")")
+    if [ ! -e "${ref}.dict" ]; then cp "${ref%.*}.dict" "${ref}.dict"; fi
+    if [ "${FAKE_GRIDSS_EDIT:-}" = yes ]; then printf '@CO\tchanged\n' >> "${ref}.dict"; fi
     w=$(sed -n 's/.* --workingdir \([^ ]*\) .*/\1/p' <<<"$args")
     # What GRIDSS finds to resume from, as it starts.
     if [ -n "$w" ]; then
@@ -133,6 +139,9 @@ output_has tiddit-no-vcf 'By default, TIDDIT removes the workspace'
 output_has tiddit-no-vcf 'TIDDIT_KEEP_WORK=true to keep it and its full log'
 
 # --- GRIDSS ---------------------------------------------------------------------------
+# A tiny FASTA keeps repeated content checks cheap.
+printf '>chr1\nACGT\n' > "$REF"
+printf 'chr1\t4\t6\t4\t5\n' > "${REF}.fai"
 DICT="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"
 rm -f "$DICT"
 : > "$FAKE_DOCKER_LOG"
@@ -141,14 +150,48 @@ output_has gridss-no-dict 'Reference dictionary not found: .*GRCh38_no_alt_analy
 if awk '/^run / && /gridss/ { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG"; then
   fail "GRIDSS was started on a reference without its dictionary"
 fi
-printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n' > "$DICT"
+printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:4\tM5:f1f8f4bf413b16ad135722aa4591043e\n' > "$DICT"
 : > "$FAKE_DOCKER_LOG"
-run_expect 0 gridss-low-mem "${SCRIPTS}/04b-gridss.sh" sample1
-output_has gridss-low-mem 'SKIPPED: Docker has [0-9]+ GB of memory; GRIDSS needs 32 GB'
-if awk '/^run / && /gridss/ { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG"; then
-  fail "GRIDSS was started although Docker has less memory than it needs"
+# Compare names, modes, sizes, modification and change times. Include the
+# directories so that creating and then removing a staging folder counts.
+gridss_tree() {
+  (cd "$GENOME_DIR" && find . -printf '%p %m %s %T@ %C@\n' | sort)
+}
+gridss_low_memory() {
+  gridss_tree > "${CASE_WORK}/before"
+  run_expect 0 "$1" "${SCRIPTS}/04b-gridss.sh" "$2"
+  output_has "$1" 'SKIPPED: Docker has [0-9]+ GB of memory; GRIDSS needs 32 GB'
+  gridss_tree | cmp -s "${CASE_WORK}/before" - || fail "$1 modified the reference, sample or cache"
+  if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "$1 started a container"; fi
+}
+# No sample folder at all, then a sample with inputs but no output or cache.
+[ ! -e "${GENOME_DIR}/sample1/sv_gridss" ] || fail "unexpected GRIDSS outputs before skip"
+gridss_low_memory gridss-no-sample absent
+gridss_low_memory gridss-low-mem sample1
+
+# Root can create files in a directory without write bits.
+if [ "$(id -u)" -ne 0 ]; then
+  trap 'chmod u+w "${REF%/*}"' EXIT
+  chmod a-w "${REF%/*}"
+  GRIDSS_MIN_MEM_GB=8 run_rc gridss-readonly "${SCRIPTS}/04b-gridss.sh" sample1
+  chmod u+w "${REF%/*}"
+  trap - EXIT
+  expect_rc gridss-readonly 1
+  output_has gridss-readonly 'GRIDSS dictionary.*writable reference directory'
+  if grep -Fq "$GENOME_DIR" "${CASE_WORK}/gridss-readonly.out"; then fail "reference error exposed a host path"; fi
+  [ ! -e "${REF}.dict" ] || fail "read-only failure left a dictionary"
+  if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "read-only failure started a container"; fi
 fi
-GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss "${SCRIPTS}/04b-gridss.sh" sample1
+
+# First real call on a GATK-only reference. The setup dictionary and the
+# restrictive umask both differ from the FASTA's group-readable mode.
+chmod 600 "$DICT"
+chmod 640 "$REF"
+cp "$DICT" "${CASE_WORK}/gatk.dict"
+(umask 077; GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss "${SCRIPTS}/04b-gridss.sh" sample1)
+[ "$(stat -c %a "${REF}.dict")" = 640 ] || fail "GRIDSS dictionary did not copy FASTA mode 640"
+cmp "$DICT" "${CASE_WORK}/gatk.dict" || fail "GRIDSS replaced the GATK dictionary"
+cmp "$DICT" "${REF}.dict" || fail "the GRIDSS dictionary was not prepared"
 docker_log_has '^run image=[^ ]*gridss.* --workingdir /genome/sample1/sv_gridss/work ' "GRIDSS ran without --workingdir sv_gridss/work"
 docker_log_has "^run image=[^ ]*gridss.* -t ${THREADS:-8} " "GRIDSS did not get THREADS"
 [ ! -e "${GENOME_DIR}/sample1/sv_gridss/work" ] || fail "step 04b kept sv_gridss/work after GRIDSS wrote its VCF"
@@ -162,15 +205,57 @@ G=/genome/sample1/sv_gridss
   || fail "step 04b did not filter with GRIDSS's high-confidence rule: $(sed -n 1p "${CASE_WORK}/bcftools-include" 2>/dev/null)"
 [ "$(sed -n 2p "${CASE_WORK}/bcftools-include" 2>/dev/null)" = "${G}/sample1_gridss.vcf.gz" ] \
   || fail "step 04b did not filter GRIDSS's raw VCF"
-docker_log_has "^run image=[^ ]*bcftools[^ ]* :: .* bcftools view -i .* -o ${G//./\\.}/sample1_gridss\\.high\\.vcf\\.gz " \
+docker_log_has "^run image=[^ ]*bcftools[^ ]* :: .* bcftools view -i .* -o ${G//./\\.}/\\.gridss-high\\.[[:alnum:]]+/sample1_gridss\\.high\\.vcf\\.gz " \
   "step 04b did not write sv_gridss/sample1_gridss.high.vcf.gz with BCFTOOLS_IMAGE"
-docker_log_has "^run image=[^ ]*bcftools.* bcftools index -f -t ${G//./\\.}/sample1_gridss\\.high\\.vcf\\.gz" \
+docker_log_has "^run image=[^ ]*bcftools.* bcftools index -f -t ${G//./\\.}/\\.gridss-high\\.[[:alnum:]]+/sample1_gridss\\.high\\.vcf\\.gz" \
   "step 04b did not index the high-confidence VCF"
 H="${GENOME_DIR}/sample1/sv_gridss/sample1_gridss"
 [ -f "${H}.vcf.gz" ] && [ -f "${H}.high.vcf.gz" ] && [ -f "${H}.high.vcf.gz.tbi" ] \
   || fail "step 04b did not leave the raw VCF, the high-confidence VCF and its index"
 output_has gridss 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
-# A second run finds the raw VCF: it skips GRIDSS and writes the high-confidence
+[ -s "${H}.vcf.gz.ogkey" ] || fail "fresh GRIDSS call has no receipt"
+: > "$FAKE_DOCKER_LOG"
+# Even a verified hit must not rewrite the filtered pair on a memory skip.
+gridss_low_memory gridss-low-mem-hit sample1
+# A more restrictive FASTA must not gain owner write permission. Restoring
+# a missing copy with identical bytes must still give a verified hit.
+rm -f "${REF}.dict"
+chmod 400 "$REF"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-hit "${SCRIPTS}/04b-gridss.sh" sample1
+output_has gridss-hit 'Verified:'
+if grep -q '^run image=[^ ]*gridss' "$FAKE_DOCKER_LOG"; then fail "GRIDSS ran on a verified hit"; fi
+
+[ "$(stat -c %a "${REF}.dict")" = 400 ] || fail "GRIDSS dictionary did not copy FASTA mode 400"
+chmod 600 "${REF}.dict"
+chmod 640 "$REF"
+
+# Different producer metadata is valid, but changed bytes invalidate the hit.
+printf '@CO\tlocal dictionary\n' >> "${REF}.dict"
+cp "${REF}.dict" "${CASE_WORK}/local.dict"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-local "${SCRIPTS}/04b-gridss.sh" sample1
+docker_log_has '^run image=[^ ]*gridss' "a changed dictionary did not invalidate GRIDSS"
+[ "$(stat -c %a "${REF}.dict")" = 600 ] || fail "GRIDSS changed an existing dictionary's permissions"
+cmp "${CASE_WORK}/local.dict" "${REF}.dict" || fail "GRIDSS replaced the local dictionary"
+: > "$FAKE_DOCKER_LOG"
+printf '@SQ\tSN:chr1\tLN:1\n' > "${REF}.dict"
+GRIDSS_MIN_MEM_GB=8 run_expect 1 gridss-mismatch "${SCRIPTS}/04b-gridss.sh" sample1
+output_has gridss-mismatch 'Reference dictionaries disagree'
+grep -q 'LN:1$' "${REF}.dict" || fail "a mismatched dictionary was overwritten"
+sed 's/M5:f/M5:a/' "$DICT" > "${REF}.dict"
+GRIDSS_MIN_MEM_GB=8 run_expect 1 gridss-md5 "${SCRIPTS}/04b-gridss.sh" sample1
+output_has gridss-md5 'Reference dictionaries disagree'
+: > "${REF}.dict"
+GRIDSS_MIN_MEM_GB=8 run_expect 1 gridss-empty "${SCRIPTS}/04b-gridss.sh" sample1
+[ ! -s "${REF}.dict" ] || fail "an empty dictionary was overwritten"
+if grep -q '^run image=[^ ]*gridss' "$FAKE_DOCKER_LOG"; then fail "GRIDSS ran with a bad dictionary"; fi
+cp "$DICT" "${REF}.dict"
+rm -f "${H}.vcf.gz" "${H}.vcf.gz.ogkey"
+FAKE_GRIDSS_EDIT=yes GRIDSS_MIN_MEM_GB=8 run_expect 2 gridss-edit "${SCRIPTS}/04b-gridss.sh" sample1
+output_has gridss-edit 'an input changed while the step ran'
+[ ! -e "${H}.vcf.gz" ] && [ ! -e "${H}.vcf.gz.ogkey" ] || fail "GRIDSS sealed a dictionary change"
+cp "$DICT" "${REF}.dict"
+
+# A legacy run finds the raw VCF: it skips GRIDSS and writes the high-confidence
 # file again from that VCF. The raw VCF is a finished one, ending with the BGZF
 # end-of-file block as htslib writes it, with no receipt (a VCF from before
 # receipts), so the step adopts it as done and writes its receipt.
