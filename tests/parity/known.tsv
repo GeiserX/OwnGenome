@@ -867,3 +867,4 @@ report-render	s-sv-stale	s-sv-stale.html	the coeliac block also counts DQA1*05, 
 report-render	s-sv-stale	s-sv-stale.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	s-sv-mixed	s-sv-mixed.html	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	s-sv-mixed	s-sv-mixed.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
+report-render	m-release-empty	m-release-empty.txt	the text report shows unknown for an empty git_commit in the run manifest, matching the HTML report
