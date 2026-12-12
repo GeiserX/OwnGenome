@@ -1,5 +1,6 @@
 """Artifact-only fingerprints of the seven known fixture outputs. Never print rows."""
 import gzip
+import json
 import hashlib
 import hmac
 import os
@@ -17,12 +18,12 @@ CLINICAL = {
 }
 TARGETS = {'reports-and-pgx-correctness-clinical': CLINICAL,
            'bash-step-09-str': {'c48132e7f80289f0bd37b19ea7f3d5e89e41d975deb72dfca3d46aaf52a66a51'}}
-HEADER = 'chrom\tpos\tref\talt\tid\tqual\tfilter\tinfo\tformat\tcalls\tformat_calls\trow\n'
+HEADER = 'chrom\tpos\tref\talt\tid\tqual\tfilter\tinfo\tformat\tcalls\tformat_calls\trow\tinfo_sorted\tinfo_fields\n'
 def require(ok):
     if not ok:
         raise ValueError('unexpected fixture structure')
 
-def encode(raw, key):
+def encode(raw, key, detail=False):
     if raw.startswith(b'\x1f\x8b'):
         raw = gzip.decompress(raw)
     require(b'\n#CHROM\t' in raw)
@@ -42,8 +43,18 @@ def encode(raw, key):
         require(re.fullmatch(rb'[ACGTN]{1,4096}', f[3]))
         require(re.fullmatch(rb'(?:[ACGTN]{1,4096}|\*|\.|<STR[0-9]+>|<NON_REF>)(?:,(?:[ACGTN]{1,4096}|\*|<STR[0-9]+>|<NON_REF>))*', f[4]))
         fields = [f[2], *f[5:8], *[b'\t'.join(f[a:b]) for a,b in [(8,9),(9,None),(8,None)]], row]
+        # Diagnostic only. Keep the original row and the ordered INFO hash.
+        # Stable sorting retains duplicate-key order, flags and empty fields.
+        parts = sorted(f[7].split(b';'), key=lambda item: item.partition(b'=')[0])
+        info = []
+        if detail:
+            for item in parts:
+                k = item.partition(b'=')[0]
+                require(k in (b'.', b'') or re.fullmatch(rb'[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}', k))
+                info.append([k.decode('ascii'), tag(9,item)])
         report.append('\t'.join([f[i].decode('ascii') for i in [0,1,3,4]] +
-                                [tag(i,v) for i,v in enumerate(fields)])+'\n')
+                                [tag(i,v) for i,v in enumerate(fields)] +
+                                [tag(8,b';'.join(parts)),json.dumps(info,separators=(',',':'))])+'\n')
     return ''.join(report), hashlib.sha256(stream).hexdigest()
 
 def collect(work, target, dest, secret):
@@ -61,7 +72,7 @@ def collect(work, target, dest, secret):
             if ident not in TARGETS[target]:
                 continue
             require(path==path.resolve() and path.is_file() and ident not in seen)
-            text,digest=encode(path.read_bytes(),key)
+            text,digest=encode(path.read_bytes(),key,target=="bash-step-09-str")
             with (dest/(ident+'.tsv')).open('x') as out:
                 out.write(text)
             with (dest/(ident+'.sha256')).open('x') as out:
