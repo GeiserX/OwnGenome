@@ -666,7 +666,7 @@ fn find_data() -> Option<PathBuf> {
 /// what `pypgx print-data` prints, a cell pandas reads as missing printed
 /// empty.
 fn read_results(path: &Path) -> Result<Vec<(String, String)>, String> {
-    let mut zip = og_setup::zip::Archive::open(path).map_err(|e| e.to_string())?;
+    let mut zip = og_io::zip::Archive::open(path).map_err(|e| e.to_string())?;
     let parent = zip
         .entries()
         .first()
@@ -1210,7 +1210,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 let _ = writeln!(
                     err,
                     "og pgx pypgx-summary: error: argument --gq-floor: invalid int value: {}",
-                    og_filters::py_repr(v)
+                    crate::consumer::py_repr(v)
                 );
                 return 2;
             }

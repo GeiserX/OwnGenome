@@ -60,11 +60,7 @@ impl std::error::Error for StepsError {}
 /// holds `assets/steps.tsv` (`bin/.og/og-linux-*` and
 /// `rust/target/*/og` both sit inside a checkout).
 pub fn default_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .map(|d| d.join("assets").join("steps.tsv"))
-        .find(|p| p.is_file())
+    og_io::assets::beside_exe("steps.tsv").map(|a| a.join("steps.tsv"))
 }
 
 /// Reads the catalogue, in file order. Lines starting with `#` and blank

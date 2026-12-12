@@ -11,6 +11,7 @@ og-clinvar.workspace = true
 og-vcf.workspace = true
 pycompat.workspace = true
 og-io.workspace = true
+og-steps.workspace = true
 
 [lints]
 workspace = true
