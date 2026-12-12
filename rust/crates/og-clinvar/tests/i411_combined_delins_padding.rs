@@ -350,6 +350,31 @@ fn a_third_call_on_the_copy_inside_the_span_drops_the_pair() {
     assert!(out.is_empty(), "{out:?}");
 }
 
+/// A missing allele cannot establish that the insertion is in trans.
+/// Exercise an insertion seen before, between and after the pair's parts.
+#[test]
+fn a_partial_third_call_cannot_prove_the_pair_is_intact() {
+    for (case, insertion, keep) in [
+        ("unphased", "1/.:100", false),
+        ("unphased-reversed", "./1:100", false),
+        ("phased", "1|.:100", false),
+        ("phased-reversed", ".|1:100", false),
+        ("heterozygous", "0/1:100", false),
+        ("trans", "1|0:100", true),
+    ] {
+        for at in 0..=2 {
+            let mut calls = vec![call(SNV, "GT:PS", "0|1:100"), call(DEL, "GT:PS", "0|1:100")];
+            calls.insert(at, call((16, "A", "AT"), "GT:PS", insertion));
+            let out = combined(case, &calls);
+            assert_eq!(
+                out.iter().any(|r| allele(r) == ["t", "16", "AC", "G"]),
+                keep,
+                "{case} at {at}"
+            );
+        }
+    }
+}
+
 /// A pair whose span ends at the last base of the sequence (31 bases): A>T
 /// and AG>A at 30 are AG>T. `prepare` asks the fill for the base before the
 /// span and the span only, as no base follows it: asking one past the end
