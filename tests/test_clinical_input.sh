@@ -47,8 +47,17 @@ for reader in "$work/"*.sh; do
   cmp "$plain" "$GENOME_DIR/output"
   for condition in empty missing; do
     if [[ $condition == empty ]]; then : > "$annotated"; else rm -f "$annotated"; fi
+    summary=$GENOME_DIR/synthetic/slivar/synthetic_slivar_summary.tsv
+    if [[ $reader == */31-slivar.sh ]]; then
+      mkdir -p "$(dirname "$summary")"
+      printf 'stale\n' > "$summary"
+    fi
     if OG_CLINICAL_INPUT=annotated bash "$reader" synthetic > "$work/run.log" 2>&1; then exit 1; fi
     grep -Fq 'required annotated input' "$work/run.log"
+    if [[ $reader == */31-slivar.sh && -e $summary ]]; then
+      echo "FAIL: slivar left a stale summary after $condition input" >&2
+      exit 1
+    fi
   done
 done
 echo "Both readers kept their declared input and rejected missing and empty inputs."

@@ -42,6 +42,10 @@ VEP_VCF="${SAMPLE_DIR}/vep/${SAMPLE}_vep.vcf"
 # Optional gene constraint data
 CONSTRAINT_TSV="${GENOME_DIR}/annotations/gnomad_v4.1_constraint.tsv"
 
+mkdir -p "$OUTDIR"
+# The report reads the summary; a failed run must not leave an older one behind.
+rm -f "${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
+
 # shellcheck source=lib/clinical-input.sh
 . "$(dirname "$0")/lib/clinical-input.sh"
 select_clinical_input filters
@@ -58,10 +62,6 @@ echo "  vcfanno annotations: $([ "$HAS_VCFANNO" -eq 1 ] && echo 'yes (full filte
 echo "  Output: ${OUTDIR}/"
 echo "============================================"
 echo ""
-
-mkdir -p "$OUTDIR"
-# The report reads the summary; a failed run must not leave an older one behind.
-rm -f "${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
 
 # ── Step 1: Ensure VCF is bgzipped and indexed ────────────────────────
 echo "[1/5] Preparing input VCF..."
