@@ -21,19 +21,15 @@ main.nf	workflow	exists	} else if (tasks_file.exists()) {
 main.nf	workflow	store-dir	.collectFile(name: 'software_versions.yml', storeDir: "${params.outdir}/pipeline_info", sort: true)
 modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then SEL=-R OVERLAP=--regions-overlap; fi
 modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then region_flag=-R; fi
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	nt	if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ]; then
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	readlink-f	SRC=\$(readlink -f ${clinvar})
 modules/local/exomiser/main.nf	EXOMISER	readlink-f	JAVA_OPTS="${xmx}" EXOMISER_DATA_DIRECTORY="\$(readlink -f ${exomiser_data})" \\
 modules/local/glnexus/main.nf	GLNEXUS	readlink-f	def links = [ids, gl].transpose().collect { p -> "ln -s \"\$(readlink -f ${p[1]})\" gvcf/${p[0]}.g.vcf.gz" }.join('\n ')
 modules/local/html_report/main.nf	report_layout	index-link	ln -s "\$(readlink -f "input/\$gvcf_index")" "\$S/vcf/${id}.g.vcf.gz.${gvcf_suffix}"
-modules/local/input_validation/main.nf	GVCF_PRECHECK	index-link	ln -s "\$PWD/${gvcf_index}" "checked/${gvcf.name.tokenize('/').last()}.${index_type}"
 modules/local/manta/main.nf	MANTA	readlink-f	LIBEXEC="\$(dirname "\$(readlink -f "\$(command -v configManta.py)")")/../libexec"
 modules/local/mei/main.nf	MEI	readlink-f	ln -s \$(readlink -f ${fasta}) mei_ref.fa
 modules/local/mito_haplogroup/main.nf	MITO_EXTRACT_CHRM	readlink-f	{ echo ">chrM"; dd if="\$(readlink -f ${reference})" bs=1 skip="\$OFF" count="\$((LEN + (LEN + LB - 1) / LB * (LW - LB)))" status=none; } > chrM_ref.fa
 modules/local/prs/main.nf	PRS	readlink-f	--scorefile "\$(readlink -f pgs)/*.txt.gz" \\
 modules/local/prs/main.nf	PRS	readlink-f	VCF=\$(readlink -f target/*)
 modules/local/prs/main.nf	PRS	readlink-f	def ancestry = panel ? '--run_ancestry "$(readlink -f -- ancestry-panel.tar.zst)"' : ''
-modules/local/vcf_precheck/main.nf	VCF_PRECHECK	index-link	ln -s "\$PWD/${vcf_index}" "checked/${vcf.name}.${index_type}"
 modules/local/vntyper/main.nf	VNTYPER	index-link	ln -s "\$W/${bai}" in/${bai}
 modules/local/y_haplogroup/main.nf	Y_HAPLOGROUP	readlink-f	Yleaf -bam ${bam} -o yleaf -rg hg38 --ref-fasta "\$(readlink -f ${reference})" -tree yfull \\
 rust/crates/og-bam/src/cdna.rs	check	index-open	let reader = bam::IndexedReader::from_path(bam).map_err(|e| format!("{bam}: {e}"))?;
@@ -157,8 +153,6 @@ scripts/05-annotsv.sh	main	index-guard	if [ -f "$FILTERED" ] && [ -f "${FILTERED
 scripts/05-annotsv.sh	main	nt	if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && ! [ "$MANTA_VCF" -nt "$FILTERED" ]; then
 scripts/06-clinvar-screen.sh	main	index-guard	if [ ! -f "$BAM" ] || [ ! -f "${BAM}.bai" ]; then
 scripts/06-clinvar-screen.sh	main	index-guard	if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
-scripts/06-clinvar-screen.sh	norm_stale	index-guard	norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ]; }
-scripts/06-clinvar-screen.sh	norm_stale	nt	norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ]; }
 scripts/07-pharmacogenomics.sh	main	contract-read:02	BAM_C="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 scripts/07-pharmacogenomics.sh	main	contract-read:02	echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be a named allele, not Reference."
 scripts/07-pharmacogenomics.sh	main	contract-read:02	if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
