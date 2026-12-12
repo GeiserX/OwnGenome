@@ -7,8 +7,8 @@ name: Rust
 # (docs/rust.md):
 #
 #   images   on a pull request that touches the Rust code, the shim or the
-#            images: builds og with scripts/setup.sh --og, cold and then
-#            cached (both times go to the summary), and runs it by bare name
+#            images: times cold and cached builds of both Linux targets with
+#            scripts/setup.sh --og, then runs og by bare name
 #            in OG_IMAGE, PYTHON_IMAGE, BCFTOOLS_IMAGE, MANTA_IMAGE and
 #            PARASCOPY_IMAGE on every platform each one publishes (arm64 under
 #            QEMU). A second run with a planted wrong-arch binary must fail. The
@@ -50,10 +50,12 @@ jobs:
   images:
     if: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    # The job takes 21-24 min on GitHub-hosted runners (batch tips b3, b4 and b5,
-    # 2026-12-10). One slow runner on q01 (2026-12-11) needed 28 min for the four
-    # og builds alone and hit the old 30 min cap, which failed the whole tip.
     timeout-minutes: 45
+    # Batch tips already build both macOS targets in Guard. Dependency
+    # updates can land independently, so retain their full build here.
+    env:
+      OG_ARCHES: 'x86_64 aarch64'
+      OG_DARWIN_ARCHES: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) && 'arm64 x86_64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -66,7 +68,7 @@ jobs:
           scripts/setup.sh --og; t2=$(date +%s)
           rust/og.sh check --required
           {
-            echo "| build | seconds |"
+            echo "| Linux build (amd64 and arm64) | seconds |"
             echo "|---|---|"
             echo "| cold (empty cargo cache, image pulled) | $((t1 - t0)) |"
             echo "| cached (one crate changed) | $((t2 - t1)) |"

@@ -1,0 +1,1 @@
+- A CHIP call with fewer than 5 reads with the change, or a depth under 20x, stays counted but its note now says its support is weak: such calls are more often sequencing artifacts (Vlasschaert et al. 2023), and a targeted deep test can confirm it. docs/49-chip.md tells this artifact risk apart from the sampling risk of the read-support limit.

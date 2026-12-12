@@ -281,7 +281,7 @@ report_problems() {
   jq '.sections.cnvpytor = {"title": "Copy number (CNVpytor)", "step": "18", "state": "ok", "source": null,
       "file_date": null, "note": null,
       "data": {"total": 0, "deletions": 0, "duplications": 0, "significant": 0}}' "${d}/collected.json" > "${d}/summary.json"
-  "$OG_BIN" report render --summary "${d}/summary.json" -o "${d}/report.txt" > /dev/null 2>&1 \
+  "$OG_BIN" report render --summary "${d}/summary.json" --detached -o "${d}/report.txt" > /dev/null 2>&1 \
     || { echo "og report render failed"; return; }
   # The block's rows as GENE<TAB>TEXT.
   sed -n '/^## PGx copy number$/,/^$/p' "${d}/report.txt" | sed -n 's/^  \([^ ]*\)  *\(.*\)$/\1\t\2/p' > "${d}/block.tsv"

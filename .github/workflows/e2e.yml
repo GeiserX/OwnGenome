@@ -448,7 +448,7 @@ jobs:
             exit 1
           fi
           { echo "### E2E scope"; echo; echo '```'; cat "${RUNNER_TEMP}/why.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          all=$(scripts/ci/e2e-shards.sh plan 1 | wc -l)
+          all=$(scripts/ci/e2e-shards.sh plan 1 | awk -F'\t' '$3 != "feed"' | wc -l)
           if [ ! -s "${RUNNER_TEMP}/selected.txt" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
           elif [ "$TIP" = true ]; then
@@ -526,9 +526,12 @@ jobs:
 
       # The base job plus E2E_SHARDS shard jobs, or for picked cases as many
       # as they need (e2e-shards.sh count); a traced run puts every other case
-      # in one shard, in name order, as one serial run would. The two parity
-      # checks below read the outputs of two cases each, so each pair that
-      # runs must share a shard.
+      # in one shard, in name order, as one serial run would. A plan row with
+      # a third column "feed" is a feeder copy of a case whose canonical copy
+      # runs in another shard (e2e-shards.sh plan): only the canonical rows
+      # count as the cases of the run. The two parity checks below read the
+      # outputs of two cases each, so the shard of the second case's
+      # canonical copy must run the first case too.
       - name: Split the cases
         id: plan
         env:
@@ -548,33 +551,31 @@ jobs:
           fi
           [ "$TRACE" = true ] && n=1
           scripts/ci/e2e-shards.sh plan "$n" > "${RUNNER_TEMP}/plan.tsv"
-          { scripts/ci/e2e-shards.sh base; cut -f2 "${RUNNER_TEMP}/plan.tsv"; } > "${RUNNER_TEMP}/all.txt"
+          { scripts/ci/e2e-shards.sh base; awk -F'\t' '$3 != "feed" {print $2}' "${RUNNER_TEMP}/plan.tsv"; } > "${RUNNER_TEMP}/all.txt"
           scripts/ci/e2e-shards.sh cover "${RUNNER_TEMP}/all.txt"
-          TAB=$'\t'
           for pair in "nextflow-from-fastq-1-bash nextflow-from-fastq-2-nextflow" \
                       "nextflow-hardening-1-manta nextflow-hardening-2-nf"; do
             read -r a b <<< "$pair"
-            grep -q "${TAB}${b}\$" "${RUNNER_TEMP}/plan.tsv" || continue
-            sa=$(awk -F'\t' -v c="$a" '$2 == c {print $1}' "${RUNNER_TEMP}/plan.tsv")
-            sb=$(awk -F'\t' -v c="$b" '$2 == c {print $1}' "${RUNNER_TEMP}/plan.tsv")
-            if [ -z "$sa" ] || [ "$sa" != "$sb" ]; then
-              echo "::error::${a} (shard ${sa:-none}) and ${b} (shard ${sb:-none}) must share a shard: the parity check reads both. Give ${b} the need ${a} in scripts/ci/e2e-case-times.tsv."
+            sb=$(awk -F'\t' -v c="$b" '$2 == c && $3 != "feed" {print $1}' "${RUNNER_TEMP}/plan.tsv")
+            [ -n "$sb" ] || continue
+            if ! awk -F'\t' -v c="$a" -v s="$sb" '$1 == s && $2 == c {f = 1} END {exit !f}' "${RUNNER_TEMP}/plan.tsv"; then
+              echo "::error::${a} does not run in shard ${sb}, where ${b} runs: the parity check reads both. Give ${b} the need ${a} in scripts/ci/e2e-case-times.tsv."
               exit 1
             fi
           done
           jobs=$(seq 1 "$n" | jq -R . | jq -sc .)
           { echo "jobs=${jobs}"; echo "shards=${n}"; echo "trace=${TRACE}"; } >> "$GITHUB_OUTPUT"
           {
-            echo "### E2E split: base and ${n} shards, $(wc -l < "${RUNNER_TEMP}/plan.tsv") shard cases"
+            echo "### E2E split: base and ${n} shards, $(awk -F'\t' '$3 != "feed"' "${RUNNER_TEMP}/plan.tsv" | wc -l) shard cases, $(awk -F'\t' '$3 == "feed"' "${RUNNER_TEMP}/plan.tsv" | wc -l) feeder copies"
             echo
             if [ -n "${E2E_SECONDS:-}" ]; then echo "Seconds this run gives in place of the table's: ${E2E_SECONDS}"; echo; fi
-            echo "| Job | Cases | Measured minutes |"
-            echo "|---|---|---|"
+            echo "| Job | Cases | Feeder copies | Measured minutes |"
+            echo "|---|---|---|---|"
             awk -F'\t' 'FILENAME == ARGV[1] { t[$1] = $2; next }
                         FILENAME == ARGV[2] { n["base"]++; s["base"] += t[$1]; next }
-                        { n[$1]++; s[$1] += t[$2] }
-                        END { printf "| base | %d | %.0f |\n", n["base"], s["base"] / 60
-                              for (k = 1; k in n; k++) printf "| shard %d | %d | %.0f |\n", k, n[k], s[k] / 60 }' \
+                        { if ($3 == "feed") f[$1]++; else n[$1]++; s[$1] += t[$2] }
+                        END { printf "| base | %d | 0 | %.0f |\n", n["base"], s["base"] / 60
+                              for (k = 1; k in s; k++) printf "| shard %d | %d | %d | %.0f |\n", k, n[k], f[k], s[k] / 60 }' \
               <(scripts/ci/e2e-shards.sh seconds) <(scripts/ci/e2e-shards.sh base) "${RUNNER_TEMP}/plan.tsv"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -872,7 +873,8 @@ jobs:
           echo "Image cache: $(wc -l < "$loaded") images loaded in ${SECONDS} s; exact key hit per group 0-3: ${HITS}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # This leg's cases, from the same split as the plan job (same commit,
-      # same table), and whether one of the parity checks reads them.
+      # same table), feeder copies included, and whether one of the parity
+      # checks reads them: only where the case's canonical copy runs.
       - name: This leg's cases
         id: cases-list
         env:
@@ -884,15 +886,22 @@ jobs:
             tr ' ' '\n' <<< "$SELECT" > "${RUNNER_TEMP}/select.txt"
             export E2E_SELECT="${RUNNER_TEMP}/select.txt"
           fi
-          list="${RUNNER_TEMP}/cases.txt"
+          list="${RUNNER_TEMP}/cases.txt" feed="${RUNNER_TEMP}/feed.txt"
+          : > "$feed"
           if [ "$JOB" = base ]; then scripts/ci/e2e-shards.sh base > "$list"
-          else scripts/ci/e2e-shards.sh plan "$SHARDS" | awk -F'\t' -v k="$JOB" '$1 == k {print $2}' > "$list"; fi
+          else
+            scripts/ci/e2e-shards.sh plan "$SHARDS" > "${RUNNER_TEMP}/plan.tsv"
+            awk -F'\t' -v k="$JOB" '$1 == k {print $2}' "${RUNNER_TEMP}/plan.tsv" > "$list"
+            awk -F'\t' -v k="$JOB" '$1 == k && $3 == "feed" {print $2}' "${RUNNER_TEMP}/plan.tsv" > "$feed"
+          fi
           [ -s "$list" ] || { echo "::error::The split gave job ${JOB} no case."; exit 1; }
           echo "$(wc -l < "$list") cases: $(paste -sd' ' "$list")"
-          grep -qx nextflow-from-fastq-2-nextflow "$list" && echo "parity_fastq=true" >> "$GITHUB_OUTPUT"
-          grep -qx nextflow-hardening-2-nf "$list" && echo "parity_hardening=true" >> "$GITHUB_OUTPUT"
+          [ -s "$feed" ] && echo "Feeder copies (their canonical copy runs in another shard): $(paste -sd' ' "$feed")"
+          canon=$(grep -vxF -f "$feed" "$list" || true)
+          grep -qx nextflow-from-fastq-2-nextflow <<< "$canon" && echo "parity_fastq=true" >> "$GITHUB_OUTPUT"
+          grep -qx nextflow-hardening-2-nf <<< "$canon" && echo "parity_hardening=true" >> "$GITHUB_OUTPUT"
           scripts/ci/e2e-run.sh --data-entries "$list" | sed 's/^/data_/; s/$/=true/' >> "$GITHUB_OUTPUT"
-          echo "list=${list}" >> "$GITHUB_OUTPUT"
+          { echo "list=${list}"; echo "feed=${feed}"; } >> "$GITHUB_OUTPUT"
 
       # Before og and the base outputs, so the pulls overlap the wait for
       # them. The base leg's cases would pull the same images first thing.
@@ -1078,6 +1087,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           E2E_CASES: ${{ steps.cases-list.outputs.list }}
+          E2E_FEED: ${{ steps.cases-list.outputs.feed }}
           E2E_JOB: ${{ matrix.job == 'base' && 'base' || format('shard {0}', matrix.job) }}
           E2E_TRACE: ${{ needs.e2e-plan.outputs.trace }}
           # The free disk a leg needs before its first case (e2e-run.sh).
@@ -1467,7 +1477,7 @@ jobs:
               unzip -o -q "${dir}/${name}.zip" -d "${dir}/${name}"
             done
           expected="${RUNNER_TEMP}/expected.txt"
-          { scripts/ci/e2e-shards.sh base; scripts/ci/e2e-shards.sh plan "${SHARDS:-1}" | cut -f2; } > "$expected"
+          { scripts/ci/e2e-shards.sh base; scripts/ci/e2e-shards.sh plan "${SHARDS:-1}" | awk -F'\t' '$3 != "feed" {print $2}'; } > "$expected"
           shopt -s nullglob
           results=("$dir"/*/results.tsv)
           tag=$(tr -d '[:space:]' < tests/fixtures/VERSION)

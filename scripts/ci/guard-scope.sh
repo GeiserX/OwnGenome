@@ -10,7 +10,8 @@
 #
 #   code   reads the paths a pull request changed, one per line, and prints
 #          true or false. It prints false only when every path is a page of
-#          the docs: any file under docs/, or a .md file at the top,
+#          the docs: any file under docs/, a .md file at the top, or a
+#          changelog fragment directly under changelog.d/,
 #          and none of them is a page the jobs below read (`reads`). Any other
 #          path, or no path at all, prints true. The reason goes to stderr.
 #   jobs   prints the Guard jobs that skip when `code` says false: every job
@@ -52,19 +53,23 @@ YML=${GUARD_YML:-${REPO}/.github/workflows/guard.yml}
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 
-# A page of the docs: any file under docs/, or Markdown at the top of the
-# repository.
-is_doc() { [[ $1 == docs/* || ( $1 == *.md && $1 != */* ) ]]; }
+# User-facing docs changes normally include a changelog fragment. Only
+# ordinary fragment names count, never nested paths or the instructions.
+is_doc() {
+  [[ $1 == docs/* || ( $1 == *.md && $1 != */* ) ||
+    ( $1 =~ ^changelog[.]d/[A-Za-z0-9_][A-Za-z0-9._-]*[.]md$ && $1 != changelog.d/README.md ) ]]
+}
 
-tracked() { git -C "$REPO" ls-files "$@"; }
+tracked() { git -C "$REPO" ls-files "$@" || die "cannot list tracked files"; }
 
 # having TEXT GLOB: the tracked files of GLOB that contain TEXT;
 # having_line LINE GLOB: those with LINE as a whole line.
 grep_tracked() {
-  local files
-  mapfile -t files < <(tracked "${@: -1}")
-  [ "${#files[@]}" -gt 0 ] || return 0
-  (cd "$REPO" && grep -l "${@:1:$#-1}" "${files[@]}") || [ $? -eq 1 ]
+  local files paths
+  paths=$(tracked "${@: -1}") || die "cannot list test files"
+  [ -n "$paths" ] || return 0
+  mapfile -t files <<< "$paths"
+  grep_files -l "${@:1:$#-1}" "${files[@]}" || die "cannot scan test files"
 }
 having() { grep_tracked -F -- "$1" "$2"; }
 having_line() { grep_tracked -xF -- "$1" "$2"; }
@@ -73,6 +78,7 @@ having_line() { grep_tracked -xF -- "$1" "$2"; }
 sources() {
   # fake-docker (og-musl runs two of its cases too)
   echo scripts/ci/run-fake-docker-suite.sh
+  tracked scripts/ci/fake-docker
   tracked tests/fake-docker
   # helper-binaries
   echo scripts/ci/check-container-helpers.sh
@@ -103,16 +109,19 @@ DOCS_DIR='[$}/]docs/?([]"'"'"') ]|$)|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-fil
 grep_files() { (cd "$REPO" && grep "$@") || [ $? -eq 1 ]; }
 
 reads() {
-  local files pages f dir
-  mapfile -t files < <(sources | sort -u)
-  [ "${#files[@]}" -gt 0 ] || die "no test files found for the skipped jobs"
+  local files paths pages f dir
+  # A failed listing must not look like a shorter list of readers.
+  paths=$(sources | sort -u) || die "cannot list sources for the skipped jobs"
+  [ -n "$paths" ] || die "no test files found for the skipped jobs"
+  mapfile -t files <<< "$paths"
   for f in "${files[@]}"; do [ -f "${REPO}/${f}" ] || die "${f}, a test file of a skipped job, is missing: fix sources in $0"; done
-  pages=$(tracked | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u)
-  # A file that names the docs directory itself may read any page.
-  dir=$(grep_files -lIE "$DOCS_DIR" -- "${files[@]}")
+  # No skipped job needs fragments. Treat even a mention of changelog.d
+  # as a directory walk, covering generated names and deleted fragments.
+  dir=$(grep_files -lIE "${DOCS_DIR}|changelog[.]d" -- "${files[@]}") || die "cannot scan docs readers"
   if [ -n "$dir" ]; then
-    echo "these test files name the docs directory, so every page counts as read:" >&2
+    echo "these test files name a docs directory, so every page counts as read:" >&2
     echo "$dir" >&2
+    pages=$(tracked | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u)
     # "*" stands for every page, also one this pull request deletes or
     # renames, which the checkout no longer lists.
     { echo '*'; printf '%s\n' "$pages"; } | sed '/^$/d'
@@ -136,25 +145,29 @@ jobs() {
 }
 
 code() {
-  local path n=0 pages
-  pages=$(reads)
+  local path pages
+  local -a changed=()
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    n=$((n + 1))
     if ! is_doc "$path"; then
       echo "${path} is not a docs page: every Guard job runs" >&2
       echo true; return 0
     fi
+    changed+=("$path")
+  done
+  if [ "${#changed[@]}" -eq 0 ]; then
+    echo "no changed path: every Guard job runs" >&2
+    echo true; return 0
+  fi
+  # Only a candidate for a skip needs the full source scan.
+  pages=$(reads)
+  for path in "${changed[@]}"; do
     if grep -qxF -- '*' <<< "$pages" || grep -qxF -- "$path" <<< "$pages"; then
       echo "${path} is read by a test of a job that would skip: every Guard job runs" >&2
       echo true; return 0
     fi
   done
-  if [ "$n" -eq 0 ]; then
-    echo "no changed path: every Guard job runs" >&2
-    echo true; return 0
-  fi
-  echo "only docs pages changed (${n}), and no skipped job reads them: $(jobs | paste -sd' ' -) skip" >&2
+  echo "only docs pages changed (${#changed[@]}), and no skipped job reads them: $(jobs | paste -sd' ' -) skip" >&2
   echo false
 }
 
