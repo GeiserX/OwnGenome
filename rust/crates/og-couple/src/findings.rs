@@ -800,7 +800,13 @@ pub fn repeats(
         };
         let (so, sp, fl, ir) = (per("SO"), per("ADSP"), per("ADFL"), per("ADIR"));
         let pooled = n == 2 && (0..2).all(|i| in_repeat_allele(so[i], sp[i], fl[i], ir[i]));
-        if let Some(finding) = fxn(cn, ci.copied(), r[6], least, unit, pooled) {
+        let gt = fmt
+            .iter()
+            .position(|k| *k == "GT")
+            .and_then(|i| vals.get(i))
+            .copied()
+            .unwrap_or("");
+        if let Some(finding) = fxn(cn, ci.copied(), r[6], least, unit, pooled, gt) {
             out.push(finding);
         }
         Ok(())
@@ -820,7 +826,7 @@ pub fn repeats(
 /// that crosses it, a FILTER other than PASS or `.`, an unread estimate or
 /// no usable interval makes the finding unresolved (`low`), not expanded,
 /// also when no estimate reaches 66. FXN is autosomal, so a negative also
-/// needs two estimates: a call with one copy read is unresolved. An allele
+/// needs two called genotypes with usable estimates. An allele
 /// whose interval lies at 66 or more on a passing call stays expanded beside
 /// an unresolved one (`repeat_expanded`); the finding stays `low`, so no
 /// transmission is modelled. A call whose two copies were both sized from
@@ -834,6 +840,7 @@ fn fxn(
     least: i64,
     unit: &str,
     pooled: bool,
+    gt: &str,
 ) -> Option<Finding> {
     let band = |n: i64| {
         if n >= least {
@@ -858,9 +865,15 @@ fn fxn(
     let mut expanded = 0u8;
     let mut supported = 0u8;
     let mut candidate = intervals.iter().flatten().any(|&(_, hi)| hi >= least);
+    let mut calls = og_summary::collect::group_c::repeat_calls(gt, estimates.len());
     let mut unresolved = !usable || estimates.len() != 2 || pooled;
     let mut alleles = Vec::new();
     for (i, estimate) in estimates.iter().enumerate() {
+        if !calls.next().unwrap_or(false) {
+            unresolved = true;
+            alleles.push("genotype not called, repeat estimate unresolved".to_owned());
+            continue;
+        }
         let reported_interval = intervals.get(i).copied().flatten();
         let Some(n) = estimate.parse::<i64>().ok().filter(|&n| n >= 0) else {
             unresolved = true;

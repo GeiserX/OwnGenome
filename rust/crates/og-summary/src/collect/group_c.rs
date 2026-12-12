@@ -17,7 +17,7 @@ mod cn;
 mod hla;
 pub use hla::saved_t1k_rows_conflict;
 mod repeats;
-pub use repeats::in_repeat_allele;
+pub use repeats::{in_repeat_allele, repeat_calls};
 pub mod roh;
 mod sv;
 mod tables;

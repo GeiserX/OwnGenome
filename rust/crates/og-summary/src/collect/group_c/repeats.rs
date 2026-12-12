@@ -610,10 +610,12 @@ struct Locus {
     locus: String,
 }
 
-/// A missing or partial GT cannot supply a trustworthy REPCN.
-fn called_genotype(gt: &str, ploidy: usize) -> bool {
-    let mut alleles = gt.split(['/', '|']);
-    alleles.clone().count() == ploidy && alleles.all(|a| a.parse::<u32>().is_ok())
+/// Align GT calls to repeat estimates by copy. A mismatched field cannot
+/// identify which estimate belongs to a called allele.
+pub fn repeat_calls(gt: &str, ploidy: usize) -> impl Iterator<Item = bool> + '_ {
+    let alleles = gt.split(['/', '|']);
+    let aligned = alleles.clone().count() == ploidy;
+    alleles.map(move |a| aligned && a.parse::<u32>().is_ok())
 }
 
 /// One repeat tract's two point estimates and their intervals.
@@ -802,7 +804,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         };
         let repcn = field("REPCN");
         let counts: Vec<&str> = repcn.split('/').collect();
-        let called = called_genotype(field("GT"), counts.len())
+        let called = repeat_calls(field("GT"), counts.len()).all(|called| called)
             && counts.iter().all(|n| str_int(n).is_some_and(|v| v >= 0));
         let counts = if called { counts } else { Vec::new() };
         let n = counts.len().max(1);

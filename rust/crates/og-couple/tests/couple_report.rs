@@ -2013,3 +2013,43 @@ fn genes_rebuilds_the_list() {
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
 }
+
+#[test]
+fn fxn_requires_a_called_genotype_for_each_supported_copy() {
+    let t = Dir::new("fxn-genotype");
+    let f = Fixture::new();
+    let a = eh_call("FXN", "PASS", "12/80", "12-12/78-82")
+        .replace("chrX", "chr9")
+        .replace("1/1:", "0/1:");
+    for (label, gt, expected) in [
+        ("called", "0/1", "shared"),
+        ("missing", "./.", "unresolved"),
+        ("partial", "0/.", "unresolved"),
+        ("phased", "0|.", "unresolved"),
+        ("supported", "./1", "shared"),
+        ("wrong-ploidy", "1", "unresolved"),
+    ] {
+        let b = a.replace("0/1:", &format!("{gt}:"));
+        let (rows, report, _) = fxn_screen(&f, &t, label, &a, Some(&b));
+        assert_eq!(cell(&rows, "FXN", "result"), expected, "{label}");
+        if label != "called" {
+            assert_eq!(cell(&rows, "FXN", "genotype_model"), ".");
+            assert!(cell(&rows, "FXN", "findings_b").contains("genotype not called"));
+            assert!(report.contains(if expected == "shared" {
+                "1 expanded, 1 unresolved"
+            } else {
+                "0 expanded, 1 unresolved"
+            }));
+        }
+    }
+    let short = eh_call("FXN", ".", "12/20", "12-12/19-21");
+    for (label, b) in [
+        ("short-partial", short.replace("1/1:", "0/.:")),
+        ("absent", short.replace("GT:", "").replace("1/1:", "")),
+    ] {
+        let (rows, _, _) = fxn_screen(&f, &t, label, &a, Some(&b));
+        assert_eq!(cell(&rows, "FXN", "result"), "unresolved");
+    }
+    let (rows, _, _) = fxn_screen(&f, &t, "short-called", &a, Some(&short));
+    assert_eq!(cell(&rows, "FXN", "result"), "one_partner");
+}

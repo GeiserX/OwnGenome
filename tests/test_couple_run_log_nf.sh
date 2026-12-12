@@ -80,13 +80,17 @@ MODULE="${REPO}/modules/local/couple/main.nf"
 WANT="Couple carrier screen: 1 gene where the other partner was not fully assessed and 1 gene with unresolved findings, not counted as a change"
 
 run gaps "$MODULE" "$GAP" "$UNRESOLVED" "$PLAIN"
-if grep -F "WARN" "$LOG" | grep -qF "$WANT"; then ok "1: the run log warns with both counts"; else bad "1: no warning in the run log"; fi
+if grep -F "WARN" "$LOG" | grep -F "$WANT" >/dev/null; then ok "1: the run log warns with both counts"; else bad "1: no warning in the run log"; fi
 # The test's own command line names the table file; the warnings must not.
-if grep -F "WARN" "$LOG" | grep -qF "DEMO-SENTINEL"; then
+if grep -F "WARN" "$LOG" | grep -F "DEMO-SENTINEL" >/dev/null; then
   bad "1: a run-log warning names a sample"
 else
   ok "1: no sample ID in the run-log warnings"
 fi
+
+# The same unresolved row can also have an assessment gap.
+run combined "$MODULE" "${GAP/one_partner/unresolved}"
+if grep -F "WARN" "$LOG" | grep -F "$WANT" >/dev/null; then ok "combined row warns with both counts"; else bad "combined row lost a warning"; fi
 
 run plain "$MODULE" "$PLAIN"
 if grep -qF "Couple carrier screen:" "$LOG"; then bad "2: a warning for a fully assessed couple"; else ok "2: control has no warning"; fi

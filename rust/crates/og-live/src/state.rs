@@ -440,11 +440,25 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             // with a partner not fully assessed or an unresolved finding is
             // said first, before "Partner: ...".
             with_note(&sec::couple::lines(&d)?, COUPLE_NOTE).map(|h| {
-                let n = |k: &str| match get(data, k) {
-                    Some(Value::Array(rows)) => rows.len(),
-                    _ => 0,
+                let rows = |k: &str| match get(data, k) {
+                    Some(Value::Array(rows)) => rows.as_slice(),
+                    _ => &[],
                 };
-                couple_warning(n("one_partner_not_assessed"), n("unresolved")) + &h
+                let unresolved = rows("unresolved");
+                // A coverage gap and an unresolved result can occur on the same
+                // row. Count both warnings without changing the one-partner total.
+                let gaps = rows("one_partner_not_assessed").len()
+                    + unresolved
+                        .iter()
+                        .filter(|row| {
+                            get_str(row, "risk").is_some_and(|risk| {
+                                risk.ends_with(
+                                    og_summary::collect::group_c::ONE_PARTNER_NOT_ASSESSED,
+                                )
+                            })
+                        })
+                        .count();
+                couple_warning(gaps, unresolved.len()) + &h
             }),
             flag("shared")
                 || flag("x_linked")

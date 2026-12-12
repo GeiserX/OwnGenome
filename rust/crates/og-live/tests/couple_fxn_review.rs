@@ -276,3 +276,33 @@ fn the_activity_wire_says_a_partner_gap_or_an_unresolved_gene_first() {
         "{heads:?}"
     );
 }
+
+#[test]
+fn the_activity_wire_counts_a_gap_on_an_unresolved_row_too() {
+    let mut headlines = Vec::new();
+    for (label, tail, other) in [
+        (
+            "combined",
+            "; the other partner not fully assessed",
+            "FXN was not fully assessed for B",
+        ),
+        ("assessed", "", ""),
+    ] {
+        let row = format!(
+            "{HEADER}FXN\t.\tACMG\tCondition-specific review\tunresolved\tcondition-specific review{tail}\tA\ta-unresolved\tB\t.\tThe FXN call of A is unresolved. {other}\t.\n"
+        );
+        let h = couple_headline(label, &row);
+        assert!(h.contains("only one partner carries a change: 0"));
+        headlines.push(h);
+    }
+    let Some(lines) = wire(&headlines) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Review: 1 gene where the other partner was not fully assessed and 1 gene with unresolved findings, not counted as a change.",
+            "Review: 1 gene with unresolved findings, not counted as a change.",
+        ]
+    );
+}
