@@ -155,35 +155,26 @@ done
 # Under pipefail a quiet grep can turn an early match into a failed
 # pipeline. Allow only these exact checks on a first line, a one-line
 # stub, 64 short diagnostics and a small header written inline.
-cat > "$WORK/bounded" <<'BOUNDED'
-scripts/ci/changelog-fragments.sh:    if ! sed '/[^[:space:]]/,$!d' "${ROOT}/${f}" | head -n 1 | grep -q '^- '; then
-tests/fake-docker/bash-step-clinvar-refresh.sh:  gzip -cd "${C}/${f}" 2>/dev/null | grep -q '^##fileformat=VCF' || fail "${f} was not rebuilt"
-tests/test_glnexus_budget.sh:elif ! printf '%s\n' "$out" | grep -q 'differ'; then
-tests/test_vcf_pair_doc_claims.sh:    && ! bcftools view -h "${D}/sample1.g.vcf.gz" | grep -q provider123; then
-BOUNDED
+# bounded: scripts/ci/changelog-fragments.sh:    if ! sed '/[^[:space:]]/,$!d' "${ROOT}/${f}" | head -n 1 | grep -q '^- '; then
+# bounded: tests/fake-docker/bash-step-clinvar-refresh.sh:  gzip -cd "${C}/${f}" 2>/dev/null | grep -q '^##fileformat=VCF' || fail "${f} was not rebuilt"
+# bounded: tests/test_glnexus_budget.sh:elif ! printf '%s\n' "$out" | grep -q 'differ'; then
+# bounded: tests/test_vcf_pair_doc_claims.sh:    && ! bcftools view -h "${D}/sample1.g.vcf.gz" | grep -q provider123; then
+sed -n 's/^# bounded: //p' "$0" > "$WORK/bounded"
 
-# Ignore quoted examples, comments and logical OR. Join continued pipes
-# before looking for a quiet flag, alone or grouped with other options.
 quiet_pipes() {
+  # Join split pipes and skip comments before matching grouped grep flags.
   awk '
     NR == FNR { bounded[$0] = 1; next }
-    (FILENAME ":" $0) in bounded { next }
-    FNR == 1 { prefix = end = "" }
-    end != "" { if ($0 == end) end = ""; next }
-    match($0, /<<[[:space:]]*\047[[:alnum:]_]+\047[[:space:]]*$/) {
-      end = substr($0, RSTART)
-      gsub(/[^[:alnum:]_]/, "", end)
-    }
+    FNR == 1 { prefix = "" }
+    (FILENAME ":" $0) in bounded { prefix = ""; next }
+    /^[[:space:]]*#/ { next }
     {
-      gsub(/\047[^\047]*\047|"([^"\\]|\\.)*"|\\./, "Q")
-      sub(/(^|[[:space:]])#.*/, "")
-      gsub(/[|][|]/, " ")
       if (sub(/\\$/, "") || /[|][[:space:]]*$/) { prefix = prefix $0; next }
-      print FILENAME ":" FNR ":" prefix $0
+      print FILENAME ":" prefix $0
       prefix = ""
     }
-  ' "$WORK/bounded" "$@" > "$WORK/commands" || return 1
-  grep -E '[|][[:space:]]*grep[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*-[[:alpha:]]*q' "$WORK/commands" || [ $? -eq 1 ]
+  ' "$WORK/bounded" "$@" > "$WORK/unbounded" || return 1
+  grep -E '(^|[^|])[|][[:space:]]*grep[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*(-[[:alpha:]]*q|--quiet|--silent)' "$WORK/unbounded" || [ $? -eq 1 ]
 }
 found=$(cd "$REPO" && quiet_pipes \
   scripts/ci/{changed-images,changelog-fragments,image-smoke,mirror,release-notes}.sh scripts/ci/fake-docker/docker \
