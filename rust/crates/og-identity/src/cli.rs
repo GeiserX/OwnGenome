@@ -261,12 +261,8 @@ fn verdict_word(v: &Verdict) -> &'static str {
     }
 }
 
-/// The request's parts that outlive the borrow: the `--header` text, if
-/// given, and the roster text. The plan checks the header against the
-/// bytes ([`crate::header::of`]).
-fn request_parts(
-    a: &Args,
-) -> Result<(Option<String>, Option<String>), Result<IdentityError, Refusal>> {
+/// Load the roster first so even early I/O failures have a location.
+fn request_roster(a: &Args) -> Result<Option<String>, Result<IdentityError, Refusal>> {
     let need = |o: bool, reason: &'static str| {
         if o {
             Ok(())
@@ -278,15 +274,11 @@ fn request_parts(
     need(a.sample.is_some(), "--sample is required")?;
     need(a.role.is_some(), "--role is required")?;
     need(a.input.is_some(), "--input is required")?;
-    let header = match &a.header {
-        Some(h) => Some(read_text(h, "cannot read the header given with --header").map_err(Ok)?),
-        None => None,
-    };
-    let roster = match &a.roster {
-        Some(r) => Some(read_text(r, "cannot read the roster").map_err(Ok)?),
-        None => None,
-    };
-    Ok((header, roster))
+    a.roster
+        .as_deref()
+        .map(|r| read_text(r, "cannot read the roster"))
+        .transpose()
+        .map_err(Ok)
 }
 
 fn run(
@@ -436,9 +428,20 @@ fn run(
         return run_cohort(args, out);
     }
     let a = parse(verb, args).map_err(Err)?;
-    let (header_text, roster) = request_parts(&a)?;
+    let roster = request_roster(&a)?;
+    let at = crate::At::new(
+        roster.as_deref(),
+        a.sample.as_deref().expect("checked"),
+        a.column.or(a.role),
+    );
+    let header_text = a
+        .header
+        .as_deref()
+        .map(|h| read_text(h, "cannot read the header given with --header"))
+        .transpose()
+        .map_err(|e| Ok(e.placed(&at)))?;
     let run_id = a.run.clone().unwrap_or_default();
-    let panel = active_panel(&a)?;
+    let panel = active_panel(&a).map_err(|e| e.map(|failure| failure.placed(&at)))?;
     let req = Request {
         genome_dir: a.genome_dir.as_deref().expect("checked"),
         sample: a.sample.as_deref().expect("checked"),
@@ -487,7 +490,7 @@ fn run(
                     ))
                 })?,
                 sketch: a.sketch.clone(),
-                pairs: tables(&a.pairs).map_err(Ok)?,
+                pairs: tables(&a.pairs).map_err(|e| Ok(e.placed(&at)))?,
             };
             let o = bind::bind(&req, &ev).map_err(|e| Ok(e.placed(&req.at())))?;
             for n in &o.notices {
@@ -604,7 +607,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return 2;
     };
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args.len() == 1 && matches!(verb, "--help" | "-h") {
         let _ = write!(out, "{USAGE}");
         return 0;
     }
@@ -621,8 +624,22 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             | "evidence"
             | "format"
     ) {
-        let _ = writeln!(err, "{USAGE}og identity: error: unknown verb '{verb}'");
+        let _ = writeln!(
+            err,
+            "{USAGE}og identity: error: {}",
+            Refusal::new("unknown verb").argument(1)
+        );
         return 2;
+    }
+    // A flag value may itself be a help word. Only a standalone help
+    // option immediately after a command requests usage.
+    let options = match &args[1..] {
+        [mode, rest @ ..] if verb == "cohort" && matches!(mode.as_str(), "plan" | "decide") => rest,
+        rest => rest,
+    };
+    if matches!(options, [flag] if matches!(flag.as_str(), "--help" | "-h")) {
+        let _ = write!(out, "{USAGE}");
+        return 0;
     }
     match run(verb, &args[1..], out) {
         Ok(()) => 0,

@@ -159,7 +159,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -248,7 +248,11 @@ pub fn panel_digest(path: &Path) -> Result<String, IdentityError> {
 /// files with one [`panel_digest`] can still read other genotypes. The
 /// evidence fingerprint holds this, never the layout.
 pub fn query_digest(path: &Path) -> Result<String, IdentityError> {
-    Ok(digest_sites("og-identity-query-v1", &sites(path, false)?))
+    Ok(ordered_query(&sites_in_order(path)?))
+}
+
+pub(crate) fn ordered_query(sites: &[(String, u64, String, String)]) -> String {
+    digest_sites("og-identity-query-v1", sites)
 }
 
 /// The record folder of `sample`.

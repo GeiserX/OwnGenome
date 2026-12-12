@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # og-leg: OG_REQUIRED
-# scripts/lib/identity.sh and the IDENTITY_BIND module tie each input of a
+# scripts/lib/identity.sh ties each input of a
 # row to its sample (docs/design/sample-identity.md), with og identity and
 # a fake somalier on PATH. The fake reads the person from a `##test_person`
 # header line: extract writes it into the sketch, after the header somalier
@@ -887,6 +887,38 @@ if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv"
 else
   fail "IDENTITY_BIND's block: rc=${RC}: ${OUT} $(cat "${T2}/M.identity.tsv" 2>&1)"
 fi
+
+# A help word in a value must not turn a swapped input into a successful
+# usage request. The second row supplies a VCF labelled for the first.
+vcf "${WORK}/transposed.vcf" OTHER P
+for sample in -h --help; do
+  SITES="" row "$sample" "$(printf 'OTHER\n%s' "$sample")" -- vcf "${WORK}/transposed.vcf" ""
+  if [ "$RC" -ne 0 ] && [ ! -e "${TASK}/status.tsv" ] && grep -q 'sample of samplesheet row 1' <<<"$OUT"; then
+    pass "a help-like value cannot bypass the transposed-row refusal"
+  else
+    fail "transposed input under a help-like value"
+  fi
+done
+
+# Bad successful replies must never become a status or appear in a log.
+for mode in plan bind; do
+  for payload in 'usage: QZBAD' $'label\tQZBAD\nverdict\tdeclared\nkind\tvcf' $'status\tverified'; do
+    task=$(mktemp -d "${WORK}/reply.XXXXXX")
+    if (
+      . "${REPO}/scripts/lib/identity.sh"
+      identity_og() {
+        if [ "$2" = "$mode" ]; then printf '%s\n' "$payload"; else og "$@"; fi
+      }
+      IDENTITY_SITES=""
+      identity_row OTHER "$task" "$task/work" "" "$task/none" "$task/status" vcf "${WORK}/transposed.vcf" ""
+    ) > "$task/out" 2>&1 || [ -e "$task/status" ] || grep -q QZBAD "$task/out" ||
+        ! grep -q "invalid identity $mode reply" "$task/out"; then
+      fail "invalid $mode reply was not refused privately"
+    else
+      pass "invalid $mode reply refused before status"
+    fi
+  done
+done
 
 # --- IDENTITY_COHORT's script: block ------------------------------------------------
 # Rendered the same way, over the records of rows CA and CB (two people) as

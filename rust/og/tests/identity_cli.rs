@@ -83,8 +83,18 @@ fn prefix_of(token: &str) -> String {
 }
 
 /// The prefix once og identity exact-sketch has made a VCF's sketch exact.
-fn exact_prefix_of(token: &str) -> String {
-    format!("og.exact-{}-", &token[..32])
+fn exact_prefix_of(token: &str, args: &[&str]) -> String {
+    let path = |flag| {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| Path::new(pair[1]))
+    };
+    let input = og_identity::record::file_sha256(path("--input").unwrap()).unwrap();
+    let query = path("--extract-sites")
+        .or_else(|| path("--sites"))
+        .map(|f| og_identity::record::query_digest(f).unwrap())
+        .unwrap_or_default();
+    og_identity::exact::marked_prefix(&prefix_of(token), &input, &query)
 }
 
 /// A sketch in somalier 0.3.7's layout: a version byte, the stored name's
@@ -140,7 +150,7 @@ fn plan_bind(common: &[&str], sketch: &Path, extra: &[&str]) -> (i32, String, St
     let (rest, token) = token_of(&out);
     // A VCF's sketch is the one og identity exact-sketch marked.
     let head = if rest.contains("kind\tvcf\n") || rest.contains("kind\tchip\n") {
-        exact_prefix_of(&token)
+        exact_prefix_of(&token, common)
     } else {
         prefix_of(&token)
     };
@@ -178,7 +188,10 @@ fn help_and_usage_errors() {
     assert!(out.starts_with("usage: og identity plan"), "{out}");
     let (code, _, err) = og(&["identity", "nope"]);
     assert_eq!(code, 2);
-    assert!(err.contains("unknown verb 'nope'"), "{err}");
+    assert!(
+        err.contains("argument 1: unknown verb") && !err.contains("nope"),
+        "{err}"
+    );
     let (code, _, err) = og(&["identity", "plan", "--sample", "S"]);
     assert_eq!(code, 2);
     assert!(err.contains("--genome-dir is required"), "{err}");
@@ -415,7 +428,16 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("was not made exact"), "{err}");
     assert!(!gd.join(".owngenome-identity").join("S").exists());
-    write_sketch(&sketch, &format!("{}x", exact_prefix_of(&token)));
+    write_sketch(
+        &sketch,
+        &format!(
+            "{}x",
+            exact_prefix_of(
+                &token,
+                &["--input", vcf.to_str().unwrap(), "--sites", &sites]
+            )
+        ),
+    );
     // bind needs the plan's token.
     let mut args = common("bind");
     args.extend(["--sketch".into(), sketch.to_str().unwrap().into()]);
@@ -1441,7 +1463,7 @@ fn a_sites_copy_whose_renamed_contigs_move_a_site_is_another_panel() {
         token.as_str(),
     ];
     let sketch = g.join("m.somalier");
-    write_sketch(&sketch, &format!("{}m", exact_prefix_of(&token)));
+    write_sketch(&sketch, &format!("{}m", exact_prefix_of(&token, &args)));
     args.extend(["--sketch", sketch.to_str().unwrap()]);
     let (code, _, err) = og(&args);
     assert_eq!(code, 1, "{err}");
@@ -1466,4 +1488,50 @@ fn a_sites_copy_whose_renamed_contigs_move_a_site_is_another_panel() {
     };
     assert_ne!(cohort(&sites), cohort(&mixed));
     let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn help_values_and_early_errors_are_bounded() {
+    let g = tmp("early-errors");
+    let roster = g.join("rows");
+    fs::write(&roster, "A\nZZSENT\n").unwrap();
+    let bad = g.join("ZZSENT");
+    let missing = bad.to_str().unwrap();
+    for flag in ["-h", "--help"] {
+        let (code, out, _) = og(&["identity", "format", "--input", flag, "--role", "bam"]);
+        assert_ne!(code, 0);
+        assert!(out.is_empty());
+    }
+    for (verb, extra) in [
+        ("plan", vec!["--sites", missing]),
+        ("plan", vec!["--no-sites", "--header", missing]),
+        (
+            "bind",
+            vec!["--no-sites", "--token", "x", "--pairs", "A=ZZSENT"],
+        ),
+    ] {
+        let mut args = vec![
+            "identity",
+            verb,
+            "--genome-dir",
+            g.to_str().unwrap(),
+            "--sample",
+            "ZZSENT",
+            "--roster",
+            roster.to_str().unwrap(),
+            "--input",
+            missing,
+            "--role",
+            "vcf",
+        ];
+        args.extend(extra);
+        let (code, out, err) = og(&args);
+        assert_eq!(code, 1);
+        assert!(
+            out.is_empty()
+                && !err.contains("ZZSENT")
+                && err.contains("samplesheet row 2, column vcf"),
+            "{err}"
+        );
+    }
 }

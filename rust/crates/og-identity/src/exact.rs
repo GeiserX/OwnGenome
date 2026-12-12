@@ -29,10 +29,13 @@
 //! table whose input name lacks it, so a comparison made on the raw
 //! sketch never decides anything.
 
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::path::Path;
+use std::rc::Rc;
 
 use crate::record;
 use crate::{IdentityError, Refusal};
@@ -42,15 +45,16 @@ use crate::{IdentityError, Refusal};
 pub const RAW: &str = "og-";
 
 /// The head [`exact_sketch`] puts in place of [`RAW`]: a sketch kept to the
-/// VCF's exact calls stores `og.exact-<token>-...`. The two heads differ at
+/// VCF's exact calls stores `og.exact-<mask digest>-...`. The two heads differ at
 /// their third byte, so neither form can be the other.
 pub const MARKED: &str = "og.exact-";
 
-/// The marked form of a sketch prefix `og-<token>-`.
-pub fn marked_prefix(prefix: &str) -> Option<String> {
-    prefix
-        .strip_prefix(RAW)
-        .map(|token| format!("{MARKED}{token}"))
+/// Bind the raw plan to what the mask actually read. The stored name has
+/// a one-byte length, so keep the same 128-bit prefix budget as the plan.
+pub fn marked_prefix(prefix: &str, content: &str, query: &str) -> String {
+    let digest =
+        record::sha256_hex(format!("og-mask-v1\n{prefix}\n{content}\n{query}\n").as_bytes());
+    format!("{MARKED}{}-", &digest[..32])
 }
 
 /// The contig names somalier counts as X and as Y (`common.nim`
@@ -180,15 +184,35 @@ fn gt_called(format: Option<&str>, sample: Option<&str>) -> bool {
             .all(|a| !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit()))
 }
 
+// Hash the same stream that feeds the decoder, including gzip headers
+// and padding. Reopening the path could hash a different file.
+struct MaskInput {
+    file: fs::File,
+    hash: Rc<RefCell<Sha256>>,
+}
+
+impl Read for MaskInput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.hash.borrow_mut().update(&buf[..n]);
+        Ok(n)
+    }
+}
+
 /// The records of `vcf` that start at panel sites, by locus, in file
 /// order.
 fn records_at(
     vcf: &Path,
     loci: &BTreeSet<Locus>,
+    hash: Rc<RefCell<Sha256>>,
 ) -> Result<BTreeMap<Locus, Vec<Rec>>, IdentityError> {
     let fail =
         |e: std::io::Error| IdentityError::Failed(Refusal::new("cannot read the VCF").cause(&e));
-    let r = og_io::open(vcf).map_err(fail)?;
+    let r = og_io::reader(MaskInput {
+        file: fs::File::open(vcf).map_err(fail)?,
+        hash,
+    })
+    .map_err(fail)?;
     let mut out: BTreeMap<Locus, Vec<Rec>> = BTreeMap::new();
     for line in r.lines() {
         let line = line.map_err(fail)?;
@@ -234,17 +258,13 @@ pub fn exact_sketch(
     let bytes = fs::read(sketch)
         .map_err(|e| IdentityError::Failed(Refusal::new("cannot read the sketch").cause(&e)))?;
     let mut s = read(&bytes)?;
-    let marked = marked_prefix(prefix).ok_or_else(|| bad("the prefix is not a plan's"))?;
-    // A sketch made exact already keeps its name; a raw one takes the
-    // marked head.
-    if let Some(rest) = s.name.strip_prefix(prefix) {
-        s.name = format!("{marked}{rest}");
-    } else if !s.name.starts_with(&marked) {
-        return Err(bad("the sketch was made under another plan"));
+    if !prefix.starts_with(RAW) {
+        return Err(bad("the prefix is not a plan's"));
     }
     // The sketch's order: somalier's sorted sites, the autosomes first,
     // then X, then Y.
     let all = record::sites_in_order(sites)?;
+    let query = record::ordered_query(&all);
     let (mut auto, mut x, mut y) = (Vec::new(), Vec::new(), Vec::new());
     for site in all {
         if X.contains(&site.0.as_str()) {
@@ -260,7 +280,15 @@ pub fn exact_sketch(
     }
     let ordered: Vec<_> = auto.into_iter().chain(x).chain(y).collect();
     let loci: BTreeSet<Locus> = ordered.iter().map(|(c, p, _, _)| (c.clone(), *p)).collect();
-    let found = records_at(vcf, &loci)?;
+    let hash = Rc::new(RefCell::new(Sha256::new()));
+    let found = records_at(vcf, &loci, hash.clone())?;
+    let content = record::hex(&hash.take().finalize());
+    let marked = marked_prefix(prefix, &content, &query);
+    if let Some(rest) = s.name.strip_prefix(prefix) {
+        s.name = format!("{marked}{rest}");
+    } else if !s.name.starts_with(&marked) {
+        return Err(bad("the sketch was made under another plan or mask"));
+    }
     let mut zeroed = 0;
     for ((chrom, pos, a, b), count) in ordered.iter().zip(s.counts.iter_mut()) {
         let exact = found
@@ -327,7 +355,12 @@ mod tests {
         let n = exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap();
         assert_eq!(n, 3);
         let s = read(&fs::read(&k).unwrap()).unwrap();
-        assert_eq!(s.name, "og.exact-p-S");
+        let marked = marked_prefix(
+            "og-p-",
+            &record::file_sha256(&d.join("in.vcf")).unwrap(),
+            &record::query_digest(&d.join("sites.vcf")).unwrap(),
+        );
+        assert_eq!(s.name, format!("{marked}S"));
         assert_eq!(
             s.counts,
             [[10, 10, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
@@ -338,17 +371,17 @@ mod tests {
             exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap(),
             0
         );
-        assert_eq!(read(&fs::read(&k).unwrap()).unwrap().name, "og.exact-p-S");
+        assert_eq!(read(&fs::read(&k).unwrap()).unwrap().name, s.name);
         // A VCF whose sample is named like a mark: its raw sketch still
         // has the raw head, and making it exact still moves only the head.
         for label in ["exact-S", "og.exact-p-S", "og-p-S"] {
             let raw = format!("og-p-{label}");
-            assert!(!raw.starts_with(&marked_prefix("og-p-").unwrap()), "{raw}");
+            assert!(!raw.starts_with(&marked), "{raw}");
             fs::write(&k, sketch_bytes(&raw, [3, 1, 0], &counts)).unwrap();
             exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap();
             assert_eq!(
                 read(&fs::read(&k).unwrap()).unwrap().name,
-                format!("og.exact-p-{label}")
+                format!("{marked}{label}")
             );
         }
         // Another plan's sketch, or another layout, is refused.

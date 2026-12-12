@@ -23,7 +23,7 @@
 #     exact-sketch then keeps the sketch to the VCF's exact panel calls
 #     (somalier reads a symbolic record spanning a site, a <DEL>, as a
 #     hom-ref call there) and renames it from og-<token>- to
-#     og.exact-<token>-; bind refuses a VCF's sketch without that head.
+#     og.exact-<mask digest>-; bind refuses a VCF's sketch without that head.
 #     Messages name the row by its samplesheet position (ROSTER) and
 #     IDENTITY_COLUMN, the column, never by the sample's name. og identity
 #     bind gets the token plan printed,
@@ -143,9 +143,31 @@ identity_sites_for() {
   fi
 }
 
+# Accept the complete TSV protocol only. Never forward unparsed output
+# (even successful usage text) to a task log or a status file.
+identity_reply() {
+  awk -F '\t' -v mode="$1" '
+    NR == 1 && NF == 2 && $1 == "label" { next }
+    NR == 2 && NF == 2 && $1 == "verdict" && $2 ~ /^(unlabelled|declared|known-alias|new-alias|shared-label)$/ { next }
+    NR == 3 && NF == 2 && $1 == "kind" && $2 ~ /^(dense|vcf|chip)$/ { next }
+    mode == "plan" {
+      if (NR == 4 && NF == 2 && $1 == "action" && $2 ~ /^(none|sketch)$/) next
+      if (NR > 4 && !token && NF == 4 && $1 == "compare" && length($2) && length($3) && $4 ~ /^(none|plain)$/) next
+      if (NR > 4 && !token && NF == 2 && $1 == "token" && length($2) == 64 && $2 ~ /^[0-9a-f]+$/) { token = $2; next }
+      if (NR > 5 && token && !done && NF == 2 && $1 == "prefix" && $2 == ("og-" substr(token,1,32) "-")) { done = 1; next }
+    }
+    mode == "bind" && NF == 2 {
+      if (NR == 4 && $1 == "status" && $2 ~ /^(verified|single_source|not_checked|inconclusive_override)$/) next
+      if (NR == 5 && $1 == "note" && length($2)) { done = 1; next }
+    }
+    { bad = 1; exit }
+    END { exit (bad || !done) }
+  ' || { echo "ERROR: ${2}: invalid identity ${1} reply" >&2; return 1; }
+}
+
 identity_check() {
   local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
-  local plan prefix name key with path method n=0 log dir sketch f count=0 sites seen where column row
+  local plan prefix name key with path method n=0 reply dir sketch f count=0 sites seen where column row
   local -a common extra
   # The samplesheet column the input came from (IDENTITY_COLUMN, set by
   # identity_row), else the role: every message names the row and column.
@@ -158,7 +180,11 @@ identity_check() {
   # The role the bytes show, checked before anything reads the input as
   # the role it claims.
   seen=$(identity_og identity format --role "$role" ${row:+--row "$row"} --column "$column" --input "$input") || return 1
-  seen=$(printf '%s\n' "$seen" | awk -F'\t' '$1 == "format" { print $2 }')
+  if [ "$seen" != $'format\t'"$role" ]; then
+    echo "ERROR: ${where}: invalid identity format reply" >&2
+    return 1
+  fi
+  seen=$role
   [ -z "${IDENTITY_REF:-}" ] || common+=(--reference "$IDENTITY_REF")
   [ -z "$roster" ] || common+=(--roster "$roster")
   [ -z "$header" ] || common+=(--header "$header")
@@ -173,9 +199,10 @@ identity_check() {
   [ -z "${IDENTITY_ATTEMPT:-}" ] || common+=(--attempt "$IDENTITY_ATTEMPT")
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then common+=(--allow-unverified); fi
   plan=$(identity_og identity plan "${common[@]}") || return 1
+  identity_reply plan "$where" <<<"$plan" || return 1
   extra+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
   prefix=$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "prefix" { print $2 }')
-  if printf '%s\n' "$plan" | grep -qx 'action	sketch' && [ -n "${IDENTITY_SITES:-}" ]; then
+  if grep -Fxq $'action\tsketch' <<<"$plan" && [ -n "${IDENTITY_SITES:-}" ]; then
     # The name inside the sketch starts with plan's token, so bind can tell
     # a sketch, or a pairs table, made under another plan; the anchor keeps
     # it. somalier takes SOMALIER_SAMPLE_NAME for a BAM or CRAM only: a
@@ -184,11 +211,10 @@ identity_check() {
     # --sample-prefix puts the token in the name inside, and the one sketch
     # written there is the input's.
     name="og-identity-${role}-$$-${RANDOM}"
-    log="${work}/${name}.log"
     dir="${work}/${name}"
     mkdir -p "$dir"
     if ! identity_somalier env SOMALIER_SAMPLE_NAME="$role" somalier extract -d "$dir" --sample-prefix "$prefix" \
-        --sites "$sites" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
+        --sites "$sites" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > /dev/null 2>&1; then
       echo "ERROR: ${where}: somalier extract failed on the file; its genotypes could not be read" >&2
       return 1
     fi
@@ -216,14 +242,16 @@ identity_check() {
       # --sites on every call: only the sites file says which sites store
       # REF as the B allele. Never --unknown: an absent call is not hom-ref.
       if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/pairs-${n}." \
-          "$sketch" "$path" >> "$log" 2>&1; then
+          "$sketch" "$path" > /dev/null 2>&1; then
         echo "ERROR: ${where}: somalier relate failed; the file could not be compared with the first input it is checked against" >&2
         return 1
       fi
       extra+=(--pairs "${with}=${work}/pairs-${n}.pairs.tsv")
     done <<<"$plan"
   fi
-  identity_og identity bind "${common[@]}" ${extra[@]+"${extra[@]}"}
+  reply=$(identity_og identity bind "${common[@]}" ${extra[@]+"${extra[@]}"}) || return 1
+  identity_reply bind "$where" <<<"$reply" || return 1
+  printf '%s\n' "$reply"
 }
 
 identity_row() {
@@ -281,7 +309,7 @@ identity_row() {
     printf '%s\n' "$out" | awk -F'\t' '$1 != "status" && $1 != "note" && $1 != "label"' >&2
     status=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "status" { print $2 }')
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
-    if printf '%s\n' "$out" | grep -qx $'verdict\tshared-label'; then shared=yes; fi
+    if grep -Fxq $'verdict\tshared-label' <<<"$out"; then shared=yes; fi
   done
   # Into the status file only, never the log. The row and the columns let
   # a reader of the file name the place of a problem it finds in it,
@@ -290,8 +318,8 @@ identity_row() {
   printf 'key\tvalue\nsample\t%s\n' "$sample" > "$status_file"
   if [ -n "$row" ]; then printf 'row\t%s\n' "$row" >> "$status_file"; fi
   printf 'columns\t%s\n' "$columns" >> "$status_file"
-  printf 'identity\t%s\ninputs\t%s\nnote\t%s\n' "${status:-not_checked}" "$count" \
-    "${note:-NOT CHECKED: no input was bound}" >> "$status_file"
+  printf 'identity\t%s\ninputs\t%s\nnote\t%s\n' "$status" "$count" \
+    "$note" >> "$status_file"
   # A label another sample holds, not settled against it: the row is paired
   # with that sample even with one input, so a not_checked status is warned
   # apart from a lone source's.
@@ -299,13 +327,11 @@ identity_row() {
 }
 
 identity_cohort() {
-  local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 log plan rows
+  local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 plan rows
   local -a pairs policy
   pairs=()
-  log="${work}/cohort.log"
   mkdir -p "$work"
   chmod 700 "$work"
-  : > "$log"
   if [ -n "${IDENTITY_SITES:-}" ]; then policy=(--sites "$IDENTITY_SITES"); else policy=(--no-sites); fi
   plan=$(identity_og identity cohort plan --genome-dir "$genome" --roster "$roster" "${policy[@]}") || return 1
   pairs+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
@@ -316,7 +342,7 @@ identity_cohort() {
     # One call per pair, with --sites and never --unknown: as in
     # identity_check.
     if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/cohort-${n}." \
-        "$ska" "$skb" >> "$log" 2>&1; then
+        "$ska" "$skb" > /dev/null 2>&1; then
       # The rows by their position in the roster (the samplesheet's order):
       # the log never names a sample.
       rows=$(identity_og identity roster "$roster" |
