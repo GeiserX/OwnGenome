@@ -1,0 +1,1 @@
+- The CADD table in the ClinVar results chapter now reads the PHRED score as a genome-wide rank for review, not as benign or pathogenic classes, and gives ClinGen's missense-only PP3/BP4 intervals with their scope.

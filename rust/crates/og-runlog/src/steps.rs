@@ -147,7 +147,7 @@ pub fn process_steps(steps: &[Step]) -> IndexMap<&str, &str> {
 /// `stopped`: twice the longest step's usual hours, never under 6 h. A run
 /// goes quiet while one long task runs, so less would call a healthy run
 /// stopped.
-pub fn stale_after(steps: &[Step]) -> f64 {
+pub(crate) fn stale_after(steps: &[Step]) -> f64 {
     const FLOOR: f64 = 6.0 * 3600.0;
     crate::util::py_max(
         std::iter::once(FLOOR).chain(

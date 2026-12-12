@@ -7,7 +7,8 @@ use crate::list::{CarrierList, GeneIndex};
 use og_io::Utf8;
 use og_pedigree::{Die, Par};
 use og_steps::sv::{
-    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts, sample_call_holds,
+    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, contig_lengths, delly_par, depth_contradicts,
+    sample_call_holds,
 };
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
 use std::cell::Cell;
@@ -646,6 +647,10 @@ pub fn delly(
 ) -> Result<(Vec<Finding>, DellySkips), Die> {
     let mut out = Vec::new();
     let mut skip = DellySkips::default();
+    // Contig lengths from the header: a call near a chromosome end or with
+    // reference gaps in its windows needs read-bearing length correction
+    // (`Rdcn::from_format_corrected`).
+    let contigs = std::cell::RefCell::new(std::collections::HashMap::<String, i64>::new());
     let over_exon = |chrom: &str, pos: i64, end: i64| {
         index
             .overlapping(chrom, pos + 1, end)
@@ -688,7 +693,14 @@ pub fn delly(
             SvKind::Del,
             chrom,
             size,
-            Rdcn::from_format(&fmt, &vals),
+            Rdcn::from_format_corrected(
+                &fmt,
+                &vals,
+                chrom,
+                pos,
+                end,
+                contigs.borrow().get(chrom).copied(),
+            ),
             sv_sex(sex),
             depth_in_par,
         ) {
@@ -726,7 +738,13 @@ pub fn delly(
         }
         Ok(())
     };
-    sample_vcf(path, sample, false, |_| {}, record)?;
+    sample_vcf(
+        path,
+        sample,
+        false,
+        |h| contigs.borrow_mut().extend(contig_lengths([h])),
+        record,
+    )?;
     Ok((out, skip))
 }
 

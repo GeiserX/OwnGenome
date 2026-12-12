@@ -152,10 +152,12 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 
 | Scenario | Meaning | Action |
 |---|---|---|
-| Heterozygous + autosomal recessive | Healthy carrier | Note for family planning only |
+| Heterozygous + autosomal recessive | Usually a healthy carrier; this screen can miss a second variant (a deletion, a variant not in ClinVar) | Matters for a partner and a pregnancy; with symptoms of the condition, ask for clinical testing of the whole gene |
 | Homozygous + autosomal recessive | Possibly affected — requires clinical confirmation | Investigate — confirm with clinical evaluation and ClinVar review status |
 | Any genotype + autosomal dominant | Possibly affected — requires clinical confirmation | Investigate — check penetrance, ClinVar review status, and phenotype |
-| Compound het (two variants, same gene) | Potentially affected (recessive) | Check if variants are on different alleles (phasing) |
+| Two heterozygous variants in the same gene (phase unknown) | On different copies (in trans): evidence for the recessive condition, which needs clinical confirmation. On the same copy (in cis): one copy is affected, but the screen can miss a variant on the other copy, so this does not prove carrier-only status | Establish the phase: [step 31](31-slivar.md) phases some close pairs; for other pairs ask a clinician or genetic counsellor about phase testing (testing the parents, or long-read sequencing) |
+| Hemizygous (male) + X-linked | Possibly affected — one X, so one copy can cause the condition | Investigate — confirm with clinical evaluation |
+| Heterozygous (female) + X-linked | Can have signs for some conditions (for example GLA, OTC, DMD); each child has a 50% chance to inherit it | Review with a clinician; matters for a pregnancy |
 
 ## Limitations
 
@@ -164,7 +166,7 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 - A hit is only as good as the reads behind it. A flagged hit from the cDNA read check, a hit at a known lab-construct site, or a locus of the cDNA scan may come from contaminating DNA, not from your genome; check its reads before reading anything into it.
 - The always-report list holds six sites. A "ref" there is a reference call at that one position, not a clean result for the gene.
 - The screen sees only small variants in the VCF. Copy-number losses and gene deletions (for example SMN1 in spinal muscular atrophy) are invisible to it.
-- A common allele with a P/LP record is often low-penetrance or misclassified. That holds for a heterozygous hit in a dominant gene as much as for a homozygous one, so read every hit with its gnomAD frequency, and look a hit up by hand when its frequency is unknown. The report's hit-count badge is never green for this reason.
+- A common allele with a P/LP record can be a recessive allele (carriers are common and healthy; a person with two disease-causing alleles can develop the condition, as for CFTR p.Phe508del), a low-penetrance allele, or misclassified. A high frequency argues against a high-penetrance dominant disease. A recessive allele can be far more common, but not without limit: a frequency above the highest one the condition can explain (its maximum credible allele frequency, from its prevalence and inheritance) argues against it too. So read every hit with its gnomAD frequency, its review status and the condition's inheritance, and look a hit up by hand when its frequency is unknown. The report's hit-count badge is never green for this reason.
 - The call floor reads only GQ and DP. A call above it can still be wrong (in a repeat, a segmental duplication or a region of no-calls), and a call below it can be right; the mark says to look at the reads.
 - Results are **research-grade**, not clinical diagnoses. Do not make medical decisions based solely on this output.
 

@@ -13,6 +13,10 @@
 # It also checks that scripts/owngenome-live.sh hash-password exits non-zero, with no
 # success line, when it cannot write the hash file; the control is the old
 # one-line `a && b && c` form, under which set -e let the script go on.
+# And that scripts/owngenome-live.sh never starts a site with no login when
+# the password file is there but empty or a broken link: og refuses it and no
+# site starts (the old [ -s ] check started one). A missing file still starts
+# the loopback site with no login.
 #
 # LIVE_POST_FROM=FILE takes the function from another file. The site is og
 # built for this machine (scripts/setup.sh --og), through bin/og or OG; without
@@ -164,3 +168,32 @@ else
     && fail "control: the && chain also failed (exit ${rc}), so the check cannot tell them apart"
   echo "Control: the old && chain exits ${rc} with a success line; the check catches it."
 fi
+
+# owngenome-live.sh: a password file that is there but empty or a broken link is refused, and no site starts
+wrap_live() {  # PASSWORD_FILE: start the wrapper in the background on free ports; its pid in PID, output in WORK/wrap.out
+  GENOME_DIR="${WORK}/genome" OG="$SERVE" OWNGENOME_LIVE_STATE_DIR="${WORK}/wrap-state" OWNGENOME_LIVE_PASSWORD_FILE="$1" \
+    OWNGENOME_LIVE_PORT=0 OWNGENOME_LIVE_INGEST_PORT=0 OWNGENOME_LIVE_VIEWER=off \
+    "${REPO}/scripts/owngenome-live.sh" --quiet > "${WORK}/wrap.out" 2>&1 &
+  PID=$!
+}
+started() { grep -q '^og live serve: browser http://127\.0\.0\.1:[0-9]*/ ' "${WORK}/wrap.out"; }
+wait_start() { for _ in $(seq 100); do started && return 0; kill -0 "$PID" 2>/dev/null || return 0; sleep 0.1; done; }
+: > "${WORK}/empty-password"
+ln -s "${WORK}/no-such-password" "${WORK}/dangling-password"
+for pwf in "${WORK}/empty-password" "${WORK}/dangling-password"; do
+  wrap_live "$pwf"
+  wait_start
+  if started || kill -0 "$PID" 2>/dev/null; then
+    fail "owngenome-live.sh with password file $(basename "$pwf") started a site with no login: $(cat "${WORK}/wrap.out")"
+  fi
+  rc=0; wait "$PID" || rc=$?; PID=""
+  { [ "$rc" -ne 0 ] && grep -q 'ERROR: password hash' "${WORK}/wrap.out"; } \
+    || fail "owngenome-live.sh with password file $(basename "$pwf"): exit ${rc}, $(cat "${WORK}/wrap.out")"
+done
+echo "PASS: owngenome-live.sh refuses an empty or dangling password file and starts no site"
+# Control: with no password file the loopback site with no login starts, as documented
+wrap_live "${WORK}/no-such-password"
+wait_start
+started || fail "owngenome-live.sh with no password file did not start the loopback site: $(cat "${WORK}/wrap.out")"
+kill "$PID"; wait "$PID" 2>/dev/null || true; PID=""
+echo "Control: with no password file the loopback site starts, so the check above sees a start."

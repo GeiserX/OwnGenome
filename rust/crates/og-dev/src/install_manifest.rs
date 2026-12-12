@@ -133,6 +133,7 @@
 
 use flate2::bufread::GzDecoder;
 use flate2::read::MultiGzDecoder;
+use og_setup::install::keep::sha256_of;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -319,12 +320,6 @@ fn hex(h: Sha256) -> String {
         })
 }
 
-pub(crate) fn sha_of(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    hex(h)
-}
-
 /// A full install is hundreds of GB: keep each file out of the page cache
 /// once read, so a manifest taken on a busy machine does not push its
 /// work into swap.
@@ -373,7 +368,7 @@ fn digest_file(
     if len <= SMALL {
         let buf = read_capped(&f, len).map_err(&e)?;
         read = buf.len() as u64;
-        sha = sha_of(&buf);
+        sha = sha256_of(&buf);
         if locityper_log {
             if let Ok(log) = std::str::from_utf8(&buf) {
                 digests.push(("locityper-log", locityper_log_digest(log)));
@@ -970,7 +965,7 @@ fn numeric_digest(buf: &[u8]) -> Option<String> {
         }
         out.push('\n');
     }
-    any.then(|| sha_of(out.as_bytes()))
+    any.then(|| sha256_of(out.as_bytes()))
 }
 
 /// The `index` digest of a .tbi or .csi: its header and names, or
@@ -1876,7 +1871,7 @@ fn locityper_log_digest(log: &str) -> String {
             .expect("a valid Locityper startup or duration line")
     });
     let log = PREFIX.replace_all(log, "[<time>$1");
-    sha_of(MESSAGE_TIME.replace_all(&log, "${1}<time>").as_bytes())
+    sha256_of(MESSAGE_TIME.replace_all(&log, "${1}<time>").as_bytes())
 }
 
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
@@ -2355,12 +2350,12 @@ mod tests {
         if bytes.starts_with(&[0x1f, 0x8b]) {
             let mut plain = Vec::new();
             MultiGzDecoder::new(bytes).read_to_end(&mut plain).unwrap();
-            d.push(("gzip", format!("gzip:{}", sha_of(&plain))));
+            d.push(("gzip", format!("gzip:{}", sha256_of(&plain))));
             d.push(("vcf", format!("gzip:{}", vcf_digest(&plain[..]).unwrap())));
         } else {
             d.push(("vcf", format!("plain:{}", vcf_digest(bytes).unwrap())));
         }
-        (sha_of(bytes), d)
+        (sha256_of(bytes), d)
     }
 
     #[test]
@@ -2404,7 +2399,7 @@ mod tests {
         bad.extend_from_slice(b"not gzip at all");
         let mut r = Once(&bad, 0);
         let (sha, _, n) = stream_digests(&mut r, &bad[..64]).unwrap();
-        assert_eq!(sha, sha_of(&bad));
+        assert_eq!(sha, sha256_of(&bad));
         assert_eq!(n, bad.len() as u64);
         assert_eq!(r.1, bad.len());
     }

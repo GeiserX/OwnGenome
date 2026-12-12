@@ -499,3 +499,27 @@ fn one_owner_per_locus() {
         "control: owner '.' is refused"
     );
 }
+
+/// CFH's 3' end and its copy in CFHR1: a count of 3 fits the common
+/// CFHR3-CFHR1 deletion and also a CFH::CFHR1 hybrid gene, an allele for
+/// atypical haemolytic uraemic syndrome (Venables 2006, PMID 17076561). The
+/// reading must not name the deletion alone.
+#[test]
+fn the_cfh_reading_names_the_hybrid_the_same_count_fits() {
+    let rows = table_rows(&fix().catalog);
+    let cfh = rows
+        .iter()
+        .find(|r| r["model"] == "CFH.gz")
+        .expect("a row for CFH.gz");
+    let reading = &cfh["reading"];
+    assert!(!reading.contains("3 or 2 is the common"), "{reading}");
+    for want in [
+        "CFHR3-CFHR1 deletion",
+        "CFH::CFHR1 hybrid",
+        "cannot tell",
+        "MLPA",
+    ] {
+        assert!(reading.contains(want), "{want}: {reading}");
+    }
+    assert!(cfh["source"].contains("PMID 17076561"), "{}", cfh["source"]);
+}

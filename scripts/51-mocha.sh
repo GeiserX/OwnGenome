@@ -19,7 +19,9 @@
 #         cnps.bed (the panel's common germline CNVs) is MoChA's --cnp list
 #         MOCHA_PHASED_VCF=<file inside GENOME_DIR>: a VCF already phased (GT
 #         with '|'), read instead of the sample's; no Beagle run, no panel
-#         needed (without the folder's cnps.bed MoChA runs with no --cnp list)
+#         needed (without the folder's cnps.bed MoChA runs with no --cnp list).
+#         A VCF with several samples (a trio phased together) must have one
+#         named <sample_name>: only that column is read.
 # Output: mosaic/<sample>_mocha.tsv          one row per MoChA call, reported or not and why
 #         mosaic/<sample>_mocha_summary.tsv  status, depth, heterozygous sites, the floor
 #         mosaic/<sample>_mocha_calls_raw.tsv, _mocha_stats.tsv  MoChA's own tables
@@ -68,21 +70,37 @@ mkdir -p "${W}/phase"
 rm -f "${P}_mocha.tsv" "${P}_mocha_summary.tsv" "${P}_mocha_calls_raw.tsv" "${P}_mocha_stats.tsv" "${P}_mocha_sites.tsv"
 V=$(cpath "$VCF") WC=$(cpath "$W") D=$(cpath "$DATA") O=$(cpath "$P")
 
+# A VCF with several samples: MoChA, the sites table and og mocha report must
+# all read this sample's column, not the first one. A single-sample VCF is
+# read as it is, whatever its column is named.
+NAMES=$(run_in --cpus 1 --memory 1g "$MOCHA_IMAGE" bcftools query -l "$V")
+NSAMPLES=$(grep -c . <<< "$NAMES" || true)
+SEL=""
+if [ "$NSAMPLES" -gt 1 ]; then
+  if ! grep -qxF -- "$SAMPLE" <<< "$NAMES"; then
+    echo "ERROR: ${VCF} has ${NSAMPLES} samples ($(head -n 5 <<< "$NAMES" | paste -sd, -)$([ "$NSAMPLES" -gt 5 ] && echo ', ...')) and none is named ${SAMPLE}. Give a VCF with ${SAMPLE}'s column, or keep only that column (bcftools view -s)." >&2
+    exit 1
+  fi
+  SEL=$SAMPLE
+  echo "The VCF has ${NSAMPLES} samples: reading ${SAMPLE}'s column only"
+fi
+
 # 1. The biallelic PASS SNVs of chr1 to chr22 with GT and AD; a genotype under
 # 10 reads or GQ 20 set missing (MoChA's README); INFO/GC from the reference
 # (mochatools). phase_in.vcf.gz holds the genotypes Beagle phases.
 echo "[1/4] Biallelic SNVs of chr1 to chr22, GC content (bcftools +mochatools)..."
 AUTO=$(printf 'chr%s,' $(seq 1 22)); AUTO=${AUTO%,}
-# shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
+# shellcheck disable=SC2016  # $1 to $5 belong to the inner bash
 run_in --cpus 2 --memory 4g "$MOCHA_IMAGE" bash -euo pipefail -c '
-    bcftools view --no-version -f PASS,. -m2 -M2 -v snps -t "$4" -Ou "$1" \
+    sel=(); [ -z "$5" ] || sel=(-s "$5")
+    bcftools view --no-version "${sel[@]}" -f PASS,. -m2 -M2 -v snps -t "$4" -Ou "$1" \
       | bcftools filter --no-version -e "FMT/DP<10 | FMT/GQ<20" --set-GT . -Ou \
       | bcftools annotate --no-version -x ID,QUAL,FILTER,INFO,^FMT/GT,^FMT/AD -Ou \
       | bcftools +mochatools --no-version -Ob -o "$2/prep.bcf" - -- -t GC -f "$3"
     bcftools index -f "$2/prep.bcf"
     bcftools view --no-version -e "GT=\"mis\"" -Oz -o "$2/phase_in.vcf.gz" "$2/prep.bcf"
     bcftools index -f -t "$2/phase_in.vcf.gz"
-    bcftools index -s "$2/prep.bcf" | cut -f1 > "$2/chroms.txt"' _ "$V" "$WC" "$REF_FASTA_C" "$AUTO"
+    bcftools index -s "$2/prep.bcf" | cut -f1 > "$2/chroms.txt"' _ "$V" "$WC" "$REF_FASTA_C" "$AUTO" "$SEL"
 CHROMS=$(tr '\n' ' ' < "${W}/chroms.txt")
 [ -n "${CHROMS// /}" ] || { echo "ERROR: no biallelic PASS SNV on chr1 to chr22 in ${VCF}" >&2; exit 1; }
 

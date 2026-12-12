@@ -348,7 +348,7 @@ fn accuracy_provenance(
         verify_pin("tandem_repeats_sha256", "TANDEM_REPEATS_SHA256")?;
     }
     let bytes = fs::read(summary).map_err(|e| format!("{summary}: {e}"))?;
-    let digest = crate::install_manifest::sha_of(&bytes);
+    let digest = og_setup::install::keep::sha256_of(&bytes);
     if field("summary_sha256")? != digest {
         return Err(error("summary_sha256 does not match the scored output"));
     }

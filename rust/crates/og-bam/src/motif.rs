@@ -262,11 +262,14 @@ fn mate(bam: &mut Bam, r: &Record) -> Result<Option<Record>, String> {
     if r.mtid() < 0 || r.mpos() < 0 {
         return Ok(None);
     }
+    // The mate's own position stays out of the message: it can lie outside
+    // the locus the command asked for.
+    let at = |e: crate::Error| format!("mate lookup: {e}");
     for m in bam
         .fetch_tid(r.mtid(), r.mpos(), r.mpos() + 1)
-        .map_err(|e| e.to_string())?
+        .map_err(at)?
     {
-        let m = m.map_err(|e| e.to_string())?;
+        let m = m.map_err(at)?;
         if m.flags() & want != 0 && m.qname() == r.qname() && usable(&m) {
             return Ok(Some(m));
         }
@@ -420,7 +423,7 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
         let names: Vec<&str> = path.iter().map(|p| p.0.as_str()).collect();
         let both = if spec.recessive {
             format!(
-                " ({} needs a pathogenic expansion on both copies)",
+                " ({} needs pathogenic changes on both copies: two expansions, or one expansion and a pathogenic sequence variant on the other copy)",
                 spec.disease
             )
         } else {
@@ -455,7 +458,7 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
     if cls == "benign" && !unresolved.is_empty() {
         let inheritance = if spec.recessive {
             format!(
-                "{} needs a pathogenic expansion on both copies; these reads do not resolve either copy",
+                "{} needs pathogenic changes on both copies (two expansions, or one expansion and a pathogenic sequence variant on the other copy); these reads do not resolve either copy",
                 spec.disease
             )
         } else {
@@ -862,7 +865,8 @@ mod tests {
         assert_eq!(
             v[5],
             "AAGGG in 13 of 16 repeat reads (81%): confirm with repeat-primed PCR \
-             (CANVAS needs a pathogenic expansion on both copies)"
+             (CANVAS needs pathogenic changes on both copies: two expansions, or one expansion \
+             and a pathogenic sequence variant on the other copy)"
         );
         assert_eq!(
             verdict(&c(&[("AAAAG", 6), ("AAAGG", 4)]), 12, &s)[4],

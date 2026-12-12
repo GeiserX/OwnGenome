@@ -1,0 +1,1 @@
+- og live serve no longer stops when reading a sample's summary panics on the request thread: it logs that the summary was not read and keeps serving, and some or all of that sample's results may be missing from the page.

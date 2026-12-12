@@ -1,0 +1,1 @@
+- Stop script-executing Rust tests across `og-setup`, `og-dev`, `og-recheck`, and `og-live` from failing with `ETXTBSY` ("Text file busy") on Linux by writing test scripts through a short-lived child process in `og_io::write_executable_script`.

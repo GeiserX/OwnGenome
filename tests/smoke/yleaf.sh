@@ -4,7 +4,7 @@
 # SAMTOOLS_IMAGE at the marker positions of the data folder setup.sh
 # --yleaf-data installs, and run Yleaf's own command line on it (-rp); the
 # e2e case sv-mito-telomere-steps-3-y-haplogroup runs that on the fixture's
-# chrY slice. This row fetches that archive (tag v<version>), checks its
+# chrY slice. This row reads that archive (tag v<version>), checks its
 # sha256 (YLEAF_DATA_SHA256), and checks what the steps rely on: the marker
 # table and the tree in the archive are the ones this Yleaf predicts with,
 # and this Yleaf still has the options, the pileup file and the samtools
@@ -12,10 +12,11 @@
 set -eu
 v=$YLEAF_DATA_VERSION
 t=$(mktemp -d)
-# codeload is where github.com/archive/refs/tags/v<version>.tar.gz (setup.sh's
-# URL) redirects; the image's busybox wget stops on github.com's long response
-# headers. The sha256 below shows the bytes are the ones setup.sh checks.
-wget -q -T 120 -O "$t/a.tgz" "https://codeload.github.com/genid/Yleaf/tar.gz/refs/tags/v${v}"
+# The archive of github.com/genid/Yleaf/archive/refs/tags/v<version>.tar.gz
+# (setup.sh's URL), as image-smoke.sh put it in /in/mirror from the fixture
+# release (tests/fixtures/mirrors.tsv, the fetch/ row of YLEAF_DATA_SHA256).
+# The sha256 below shows the bytes are the ones setup.sh checks.
+cp "/in/mirror/fetch/sha256-${YLEAF_DATA_SHA256}" "$t/a.tgz"
 got=$(sha256sum "$t/a.tgz" | cut -d' ' -f1)
 echo "archive sha256 ${got}, versions.env ${YLEAF_DATA_SHA256}"
 if [ "$got" = "$YLEAF_DATA_SHA256" ]; then echo ok > /out/sha_ok.txt; else echo "got $got" > /out/sha_ok.txt; fi

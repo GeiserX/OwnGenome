@@ -22,6 +22,8 @@
 #            matches its checksums (the e2e workflow saves only such an entry).
 #   --data-fill NAME  fills entry NAME in E2E_DATA_CACHE as a case's run does,
 #            within E2E_DATA_BUDGET, and exits (124 when the budget ran out).
+#   --data-entries LIST  prints each data entry the cases of file LIST read
+#            (case names without .sh, one per line), once, and exits.
 #
 # Env: E2E_WORK  work area (default ${RUNNER_TEMP:-/tmp}/e2e-work), about 25 GB
 #      GH_TOKEN  token for `gh release download` (the job's GITHUB_TOKEN)
@@ -47,10 +49,17 @@
 #                kept between runs" below); E2E_DATA_KEEP=true keeps it whole
 #      E2E_DATA_MIRROR  a folder URL holding copies of the pinned downloads,
 #                tried before their sources
+#      E2E_FETCH_ORDER  mirror-first (default) or live-first (the scheduled
+#                runs): whether a pinned download is tried at its mirror or
+#                at its source first, for E2E_DATA_MIRROR and for the files
+#                of tests/fixtures/mirrors.tsv (scripts/ci/mirror.sh)
+#      E2E_MIRROR_CACHE  where mirror.sh keeps those files while a case
+#                that reads them is still to run (default E2E_WORK/mirror)
 #      E2E_DATA_BUDGET  the most seconds one data cache fill may take
 #                (default 2400); a fill still running then fails its case
-#      E2E_MIRROR_BUDGET  the most seconds one file may take on the mirror
-#                before its source is tried (default 900, or half of
+#      E2E_MIRROR_BUDGET  the most seconds one file may take at its first
+#                place (the mirror, or its source with live-first) before
+#                the second is tried (default 900, or half of
 #                E2E_DATA_BUDGET when that is less)
 #
 # Every run writes $E2E_WORK/report/results.tsv ("CASE RESULT SECONDS JOB",
@@ -101,26 +110,31 @@ export PATH="${REPO}/tests/e2e/bin:${PATH}"
 # a registry 5xx on that request ends the step: in run 37980248545 Docker Hub
 # answered 500 for hap.py and the GIAB case failed; the rerun passed. So the
 # images are pulled before the cases, and a pull that fails with a registry
-# 5xx is tried again, up to PULL_TRIES tries in all. Any other error (a wrong
-# tag, a rate limit) fails at once. The tools' own `docker run` is never retried.
+# 5xx is tried again, up to PULL_TRIES tries in all. So is a pull cut by the
+# network (a client timeout, a reset or closed connection): on 2026-12-08 about
+# 2% of HTTPS requests from our own runners got no answer after the TLS
+# handshake, and one such quay.io request failed a whole E2E leg. Any other
+# error (a wrong tag, a rate limit) fails at once. The tools' own `docker run`
+# is never retried.
 PULL_TRIES=${PULL_TRIES:-4}
 PULL_WAIT=${PULL_WAIT:-20}   # seconds before the second try; doubles after each
 REGISTRY_5XX='(HTTP status|status code):? 5[0-9][0-9]|50[0-4] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)'
+NETWORK_CUT='Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset|(: |unexpected )EOF'
 # pull_image IMAGE: docker pull with the retry above.
 pull_image() {
   local image=$1 try=1 wait=$PULL_WAIT out
   while :; do
     if out=$(docker pull -q "$image" 2>&1); then echo "pulled ${image}"; return 0; fi
     echo "$out" >&2
-    if ! grep -qE "$REGISTRY_5XX" <<< "$out"; then
-      echo "ERROR: pulling ${image} failed, and not with a registry 5xx: not tried again." >&2
+    if ! grep -qE "${REGISTRY_5XX}|${NETWORK_CUT}" <<< "$out"; then
+      echo "ERROR: pulling ${image} failed, and not with a registry 5xx or a cut connection: not tried again." >&2
       return 1
     fi
     if [ "$try" -ge "$PULL_TRIES" ]; then
-      echo "ERROR: pulling ${image}: a registry 5xx on each of ${try} tries." >&2
+      echo "ERROR: pulling ${image}: a registry 5xx or a cut connection on each of ${try} tries." >&2
       return 1
     fi
-    echo "Registry 5xx pulling ${image} (try ${try} of ${PULL_TRIES}); trying again in ${wait}s." >&2
+    echo "Registry 5xx or cut connection pulling ${image} (try ${try} of ${PULL_TRIES}); trying again in ${wait}s." >&2
     sleep "$wait"
     try=$((try + 1)) wait=$((wait * 2))
   done
@@ -184,7 +198,8 @@ fi
 # --- Data cache keys and checks -------------------------------------------------
 # The e2e workflow asks here for the Actions cache key of the entries hla,
 # pgs and catalogs (`--data-key NAME`) and whether an entry is whole before it saves it
-# (`--data-check NAME`), so the key and the check are written once. The other
+# (`--data-check NAME`), so the key and the check are written once, and which
+# entries a leg's cases read (`--data-entries LIST`). The other
 # entries (mocha, archaic) are keyed in e2e.yml on their versions.env pins.
 DATA_CACHE=${E2E_DATA_CACHE:-}
 HLA_CASE="${REPO}/tests/e2e/bash-step-08-hla.sh"
@@ -271,6 +286,7 @@ data_ok() {
       local list dir name url
       list=$(catalog_files) || return 1
       while read -r dir name url pin; do
+        [ -z "${E2E_CATALOG_ONLY:-}" ] || [ "$dir" = "$E2E_CATALOG_ONLY" ] || continue
         [ -s "${d}/${dir}/${name}" ] && [ "$(sha256sum "${d}/${dir}/${name}" | cut -d' ' -f1)" = "$pin" ] || return 1
       done <<< "$list" ;;
     *) return 1 ;;
@@ -322,19 +338,37 @@ within() {
   rm -f "$over"
   return "$rc"
 }
-# mfetch URL DEST KIND SUM: fetch from the mirror, then from URL. Called
+# mfetch URL DEST KIND SUM: fetch from the mirror, then from URL (from URL,
+# then the mirror, with E2E_FETCH_ORDER=live-first). Called
 # inside data_fetch, after it sources scripts/lib/common.sh for fetch. The
-# mirror try gets E2E_MIRROR_BUDGET seconds (default 900, or half of
-# E2E_DATA_BUDGET when that is less), so a mirror that trickles leaves the
-# source its turn within the fill's budget.
+# first place gets E2E_MIRROR_BUDGET seconds (default 900, or half of
+# E2E_DATA_BUDGET when that is less), so one that trickles leaves the
+# second its turn within the fill's budget.
 mfetch() {
   local secs=${E2E_MIRROR_BUDGET:-} rc=0
-  if [ -n "${E2E_DATA_MIRROR:-}" ]; then
-    if [ -z "$secs" ]; then
-      secs=$(( ${E2E_DATA_BUDGET:-2400} / 2 ))
-      [ "$secs" -le 900 ] || secs=900
-      [ "$secs" -ge 1 ] || secs=1
+  if [ -n "${E2E_DATA_MIRROR:-}" ] && [ -z "$secs" ]; then
+    secs=$(( ${E2E_DATA_BUDGET:-2400} / 2 ))
+    [ "$secs" -le 900 ] || secs=900
+    [ "$secs" -ge 1 ] || secs=1
+  fi
+  # The scheduled runs (E2E_FETCH_ORDER=live-first) download from the source
+  # first, as a user does, and take the mirror only when that fails. The
+  # source then gets the first place's time, so a source that trickles still
+  # leaves the mirror its turn within the fill's budget.
+  if [ "${E2E_FETCH_ORDER:-mirror-first}" = live-first ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
+    within "$secs" fetch "$@" || rc=$?
+    [ "$rc" -eq 0 ] && { echo "Data cache: ${1##*/} from its source"; return 0; }
+    if [ "$rc" -eq 124 ]; then
+      echo "::warning::Data cache: ${1##*/}: the download from its source took more than ${secs} s; trying the mirror ${E2E_DATA_MIRROR}"
+    else
+      echo "::warning::Data cache: ${1##*/}: the download from its source failed; trying the mirror ${E2E_DATA_MIRROR}"
     fi
+    # fetch resumes DEST.part: bytes the source left there are not the mirror's.
+    rm -f "${2}.part"
+    fetch "${E2E_DATA_MIRROR%/}/${1##*/}" "$2" "$3" "$4"
+    return
+  fi
+  if [ -n "${E2E_DATA_MIRROR:-}" ]; then
     FETCH_TRIES=1 within "$secs" fetch "${E2E_DATA_MIRROR%/}/${1##*/}" "$2" "$3" "$4" 2> /dev/null || rc=$?
     if [ "$rc" -eq 0 ]; then
       echo "Data cache: ${1##*/} from the mirror"
@@ -345,6 +379,7 @@ mfetch() {
     else
       echo "Data cache: ${1##*/} not on the mirror; downloading it from its source"
     fi
+    rm -f "${2}.part"
   fi
   fetch "$@"
 }
@@ -428,6 +463,8 @@ data_fetch() (
     catalogs)
       list=$(catalog_files) || exit 1
       while read -r dir name url sum; do
+        # E2E_CATALOG_ONLY: one builder's folder (a case that reads no other).
+        [ -z "${E2E_CATALOG_ONLY:-}" ] || [ "$dir" = "$E2E_CATALOG_ONLY" ] || continue
         f="${d}/${dir}/${name}"
         [ -s "$f" ] && [ "$(_digest sha256 "$f")" = "$sum" ] && continue
         rm -f "$f"
@@ -453,10 +490,51 @@ data_fill() {
   fi
   return "$rc"
 }
+# data_name CASE: the E2E_DATA_CACHE entry CASE reads, and where setup.sh
+# wants it ("-": the case reads the entry itself), then "offline" when the
+# case runs with the network blocked once its files are in place.
+#   bash-step-08-hla: hla.dat of two IPD-IMGT/HLA releases (raw.githubusercontent.com,
+#     which served it under 1 KB/s at times) and GENCODE's genes and exons
+#     (ftp.ebi.ac.uk), at the paths data_file names, so install_data_file
+#     finds them and downloads nothing.
+#   prs-scores-and-run-options-1: the four real PGS Catalog score files
+#     (ftp.ebi.ac.uk); the case copies them from E2E_DATA_CACHE/pgs.
+#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof,
+#     i411-callability-exons-2-catalog: the pinned downloads of their builders (CATALOGS above); each case
+#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>. The last one reads the entry
+#     too: without a row here it found the entry dropped after callability-1-catalog and downloaded
+#     GENCODE from EBI itself (curl exit 7 on 2026-12-03, run 47085155358). It reads only the
+#     callability folder, so its fourth field fills that folder alone: a slow download of
+#     another builder cannot stop it.
+data_name() {
+  # shellcheck source=../../versions.env
+  # shellcheck disable=SC2031  # GENOME_DIR is the case's own; data_fetch changes it only in its subshell
+  case "$1" in
+    mocha-1.sh) echo "mocha ${GENOME_DIR}/downloads/mocha-$(. "${REPO}/versions.env" && echo "$MOCHA_PANEL_VERSION")" ;;
+    archaic-ancestry-1.sh) echo "archaic ${GENOME_DIR}/downloads/archaic-$(. "${REPO}/versions.env" && echo "$ARCHAIC_DATA_VERSION")" ;;
+    bash-step-08-hla.sh) echo "hla ${GENOME_DIR} offline" ;;
+    prs-scores-and-run-options-1-strand-sex.sh) echo "pgs -" ;;
+    callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
+    i411-callability-exons-2-catalog.sh) echo "catalogs - - callability" ;;
+  esac
+}
+# data_entries LIST: each entry data_name gives the cases of file LIST (case
+# names without .sh, one per line), once, in the order of the list. The e2e
+# workflow restores and saves those entries, so the case to entry map above
+# is written once.
+data_entries() {
+  local c n
+  while IFS= read -r c || [ -n "$c" ]; do
+    [ -n "$c" ] || continue
+    read -r n _ <<< "$(data_name "${c}.sh")"
+    [ -z "$n" ] || echo "$n"
+  done < "$1" | awk '!seen[$0]++'
+}
 case "${1:-}" in
   --data-key) data_key "${2:?--data-key NAME}"; exit ;;
   --data-check) data_ok "${2:?--data-check NAME}"; exit ;;
   --data-fill) data_fill "${2:?--data-fill NAME}"; exit ;;
+  --data-entries) data_entries "${2:?--data-entries LIST}"; exit ;;
 esac
 
 # pull_all: pull every image of case_images that is not here yet, but the
@@ -572,6 +650,12 @@ case "$img" in
   flaky500)
     [ "$n" -ge 2 ] && exit 0
     echo 'Error response from daemon: Head "https://registry-1.docker.io/v2/library/flaky500/manifests/latest": received unexpected HTTP status: 500 Internal Server Error' >&2 ;;
+  timeout1)
+    [ "$n" -ge 2 ] && exit 0
+    echo 'Error response from daemon: Get "https://quay.io/v2/": net/http: request canceled (Client.Timeout exceeded while awaiting headers)' >&2 ;;
+  eof1)
+    [ "$n" -ge 2 ] && exit 0
+    echo 'Error response from daemon: Head "https://registry-1.docker.io/v2/library/eof1/manifests/latest": EOF' >&2 ;;
   down503)
     echo 'Error response from daemon: Head "https://registry-1.docker.io/v2/library/down503/manifests/latest": received unexpected HTTP status: 503 Service Unavailable' >&2 ;;
   notag)
@@ -600,6 +684,8 @@ FAKE
     fi
   }
   expect "a registry 500 on the first pull is tried again and passes" pass 2 flaky500
+  expect "a client timeout on the first pull is tried again and passes" pass 2 timeout1
+  expect "a cut connection (EOF) on the first pull is tried again and passes" pass 2 eof1
   expect "a registry 503 on every pull gives up after ${PULL_TRIES} tries" fail "$PULL_TRIES" down503
   expect "a missing tag fails at once" fail 1 notag
   expect "a rate limit (429) fails at once" fail 1 ratelimit
@@ -694,7 +780,9 @@ until fixture_complete; do
   if gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1; then
     # Inside the condition, so a failed download (assets still uploading, a
     # network error) waits for the next try instead of ending the run.
-    if gh release download "$TAG" -R "$GH_REPO" -D "$FIXTURE_DIR" --clobber && fixture_complete; then
+    # The files SHA256SUMS lists only: the release also holds the mirror
+    # copies (mirror-*, about 4.9 GB) that scripts/ci/mirror.sh fetches.
+    if "${REPO}/scripts/ci/fixture-download.sh" "$TAG" "$FIXTURE_DIR" && fixture_complete; then
       break
     fi
     echo "Release ${TAG} could not be downloaded, is incomplete or its checksums do not match."
@@ -778,28 +866,6 @@ df --output=avail -k "$E2E_WORK" | tail -1 > "$LOW_FILE"
 LOW_PID=$!
 trap 'kill "$LOW_PID" 2> /dev/null || true' EXIT
 
-# data_name CASE: the E2E_DATA_CACHE entry CASE reads, and where setup.sh
-# wants it ("-": the case reads the entry itself), then "offline" when the
-# case runs with the network blocked once its files are in place.
-#   bash-step-08-hla: hla.dat of two IPD-IMGT/HLA releases (raw.githubusercontent.com,
-#     which served it under 1 KB/s at times) and GENCODE's genes and exons
-#     (ftp.ebi.ac.uk), at the paths data_file names, so install_data_file
-#     finds them and downloads nothing.
-#   prs-scores-and-run-options-1: the four real PGS Catalog score files
-#     (ftp.ebi.ac.uk); the case copies them from E2E_DATA_CACHE/pgs.
-#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof: the pinned downloads of their builders (CATALOGS above); each case
-#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>.
-data_name() {
-  # shellcheck source=../../versions.env
-  # shellcheck disable=SC2031  # GENOME_DIR is the case's own; data_fetch changes it only in its subshell
-  case "$1" in
-    mocha-1.sh) echo "mocha ${GENOME_DIR}/downloads/mocha-$(. "${REPO}/versions.env" && echo "$MOCHA_PANEL_VERSION")" ;;
-    archaic-ancestry-1.sh) echo "archaic ${GENOME_DIR}/downloads/archaic-$(. "${REPO}/versions.env" && echo "$ARCHAIC_DATA_VERSION")" ;;
-    bash-step-08-hla.sh) echo "hla ${GENOME_DIR} offline" ;;
-    prs-scores-and-run-options-1-strand-sex.sh) echo "pgs -" ;;
-    callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
-  esac
-}
 # Every HTTP(S) request of a process run under it goes to a closed port.
 OFFLINE=(env http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
          HTTPS_PROXY=http://127.0.0.1:9 no_proxy= NO_PROXY= FETCH_TRIES=1 FETCH_WAIT=0)
@@ -815,10 +881,10 @@ offline_blocked() {
 # counts as failed. Sets CASE_ENV to OFFLINE when the case's entry says "offline"
 # and every file is in place, after a control shows the block holds.
 data_seed() {
-  local n dest flag f t placed=true
+  local n dest flag only f t placed=true
   CASE_ENV=() CASE_CONTROL_FAILED=false CASE_DATA_FAILED=false
   [ -n "$DATA_CACHE" ] || return 0
-  read -r n dest flag <<< "$(data_name "$1")"
+  read -r n dest flag only <<< "$(data_name "$1")"
   [ -n "$n" ] || return 0
   if [ -n "$(find "${DATA_CACHE}/${n}" -type f ! -name '*.part' 2> /dev/null | head -n 1)" ]; then
     echo "Data cache: ${n} restored from the Actions cache"
@@ -826,7 +892,7 @@ data_seed() {
     echo "Data cache: ${n} not in the Actions cache; downloading it"
   fi
   local rc=0
-  data_fill "$n" || rc=$?
+  E2E_CATALOG_ONLY=${only:-} data_fill "$n" || rc=$?
   if [ "$rc" -eq 124 ]; then
     echo "::error::Data cache: filling ${n} took more than E2E_DATA_BUDGET=${E2E_DATA_BUDGET:-2400} s; ${1%.sh} does not run and counts as failed"
     CASE_DATA_FAILED=true
@@ -850,6 +916,7 @@ data_seed() {
   # connect to <host> port 443 via 127.0.0.1" (the 26.04 runners, 2026-11-05).
   # (A variable, not a pipe: under pipefail curl's own failure would fail it.)
   local out
+  # download-retry: none; a probe that must fail at the closed port
   out=$("${OFFLINE[@]}" curl -fsS --max-time 20 -o /dev/null https://raw.githubusercontent.com/ 2>&1 || true)
   if ! offline_blocked "$out"; then
     echo "$out"
@@ -923,16 +990,35 @@ if [ -n "$CASE_LIST" ]; then
   unknown=$(grep -vxF -f <(printf '%s\n' "${CASES[@]%.sh}") "$CASE_LIST" || true)
   [ -z "$unknown" ] || { echo "ERROR: E2E_CASES lists names that are no case: ${unknown//$'\n'/ }" >&2; exit 1; }
 fi
-names=() results=() times=()
-failed=0
+# The cases this run runs, in order (the mirror folder keeps a file only
+# while a later one of them reads it).
+RUN=()
 for c in "${CASES[@]}"; do
-  name="${c%.sh}"
   if [ -n "$CASE_LIST" ]; then
-    grep -qxF "$name" "$CASE_LIST" || continue
+    grep -qxF "${c%.sh}" "$CASE_LIST" || continue
   else
     # shellcheck disable=SC2053  # PATTERN is a glob on purpose
     [[ "$c" == $PATTERN ]] || continue
   fi
+  RUN+=("${c%.sh}")
+done
+# Downloads tests/fixtures/mirrors.tsv lists: scripts/ci/mirror.sh puts each
+# in place before a case that reads it, from the fixture release first, or
+# from its source first on a scheduled run (E2E_FETCH_ORDER).
+MIRROR_OWNED=false
+if [ -z "${E2E_MIRROR_CACHE:-}" ]; then E2E_MIRROR_CACHE="${E2E_WORK}/mirror" MIRROR_OWNED=true; fi
+# The fetch/ rows: og setup takes a pinned download from there (a copy named
+# KIND-CHECKSUM that passes its check) before it asks the URL, whatever
+# GENOME_DIR the case gives the installer.
+OG_FETCH_CACHE="${E2E_MIRROR_CACHE}/fetch"
+export E2E_MIRROR_CACHE OG_FETCH_CACHE
+names=() results=() times=()
+failed=0
+ri=0
+for c in "${CASES[@]}"; do
+  name="${c%.sh}"
+  [ "$ri" -lt "${#RUN[@]}" ] && [ "${RUN[$ri]}" = "$name" ] || continue
+  ri=$((ri + 1))
   log="${LOG_DIR}/${name}.log"
   # A case may raise its own limit with a line "# case-timeout: SECONDS"
   # (never below CASE_TIMEOUT).
@@ -942,9 +1028,14 @@ for c in "${CASES[@]}"; do
   tstart=$(date +%s.%N)
   echo "::group::${name}"
   data_seed "$c"
+  MIRROR_FAILED=false
+  bash "${REPO}/scripts/ci/mirror.sh" seed "$name" || MIRROR_FAILED=true
   if $CASE_DATA_FAILED; then
     echo "${name}: not run: its data fill ran past E2E_DATA_BUDGET" | tee "$log"
     rc=-2
+  elif $MIRROR_FAILED; then
+    echo "${name}: not run: a download tests/fixtures/mirrors.tsv lists matched its sha256 neither in the fixture release nor at its source" | tee "$log"
+    rc=-4
   else
     set +e
     timeout -k 30 "$ctimeout" "${CASE_ENV[@]}" bash "${REPO}/tests/e2e/${c}" 2>&1 | tee "$log"
@@ -952,6 +1043,7 @@ for c in "${CASES[@]}"; do
     set -e
   fi
   data_drop "$c"
+  bash "${REPO}/scripts/ci/mirror.sh" drop "$name" "${RUN[@]:$ri}" || true
   # A lazy image goes when its case ends, so a leg holds one at a time; a
   # later case that runs it pulls it again (DeepVariant's and PharmCAT's images
   # took 15 GB together in the base leg of run 41960912641).
@@ -969,6 +1061,7 @@ for c in "${CASES[@]}"; do
     -1)  result="FAIL (network-block control)"; failed=$((failed + 1)) ;;
     -3)  result="FAIL (no check ran)"; failed=$((failed + 1)) ;;
     -2)  result="FAIL (data fill over ${E2E_DATA_BUDGET:-2400}s)"; failed=$((failed + 1)) ;;
+    -4)  result="FAIL (mirror fetch)"; failed=$((failed + 1)) ;;
     124) result="FAIL (timeout ${ctimeout}s)"; failed=$((failed + 1)) ;;
     *)   result="FAIL (exit ${rc})"; failed=$((failed + 1)) ;;
   esac
@@ -978,6 +1071,10 @@ for c in "${CASES[@]}"; do
   [ "$TRACE" = true ] && trace_case "$name" "$tstart" "$secs"
   echo "${name}: ${result}"
 done
+# What the mirror folder still holds is no case's output: it must not go
+# into the base archive. Only the folder this run made: a caller's own
+# E2E_MIRROR_CACHE is the caller's to keep, wherever it points.
+if $MIRROR_OWNED; then rm -rf "${E2E_MIRROR_CACHE:?}"; fi
 if [ "${#names[@]}" -eq 0 ]; then
   echo "ERROR: no case matches '${PATTERN}'${CASE_LIST:+ or is listed in ${CASE_LIST}}" >&2
   exit 1

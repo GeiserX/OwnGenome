@@ -1,0 +1,1 @@
+- The vendor guide and the README now link to Dante Labs through its affiliate programme, with a disclosure, and the README gains a Support this project section with the project's other affiliate and sponsor links. A purchase through these links funds the project at no extra cost to the buyer.
