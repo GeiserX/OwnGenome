@@ -25,6 +25,7 @@ OwnGenome's own tools, ported from `bin/*.py` one at a time into one static bina
 | `crates/og-render` | `og report render`, `og report index`, `og report charts`: the reports from summary.json (render: both reports, every section, called by steps 24, HTML_REPORT and `generate-report.sh`; charts and index: ported, and the steps get the charts from `og report render --charts-json`) |
 | `crates/og-live` | `og live serve`, `og live results`, `og live family`, `og live demo`, `og view serve`: the live site, all ported (`og live serve` with its login, ingest port and results) |
 | `crates/og-couple` | `og couple screen`, `og couple genes`: step 39's couple screen and its carrier list |
+| `crates/og-identity` | `og identity plan`, `bind`, `compare`: ties each input to its sample, by its label and somalier's genotypes, and keeps the private record (`docs/design/sample-identity.md`) |
 | `crates/og-admix` | what the fine-ancestry engines share: the panel's haplotypes, the genetic map, `model/ref.geno`, a seeded RNG and the admixed-genome simulator of `og ancestry-fine simulate`; our own painting and projection |
 | `og` | the binary: `og <tool> [args]`, `og version`, `og --tree-hash` |
 | `og.sh` | build or download `bin/.og/og-linux-{x86_64,aarch64}`, and check they match this `rust/` |

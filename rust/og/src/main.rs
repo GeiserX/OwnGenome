@@ -97,6 +97,8 @@ Pipeline helpers (the steps run these):
   og live demo [args]
   og couple screen [args]
   og couple genes [args]
+  og identity plan|bind|cohort|compare [args]
+                       tie an input to its sample: its label, then somalier's genotypes (docs/design/sample-identity.md)
   og facts --sample S --sample-dir DIR --reference FASTA [--assets DIR] [--out FILE]
   og roh summary --sample SAMPLE --roh ROH [--out OUT]
   og roh af-file --panel PANEL --group GROUP --out OUT
@@ -221,6 +223,10 @@ const OWN_HELP: &[&str] = &[
 /// as `--help`, which every one of them reads), names no tool with a line
 /// (an unknown tool keeps its refusal), or holds no help word before `--`.
 fn help(raw: &mut [String]) -> Option<ExitCode> {
+    // Only the identity parser knows which words are sample or path values.
+    if raw.first().is_some_and(|tool| tool == "identity") {
+        return None;
+    }
     let end = raw.iter().position(|a| a == "--").unwrap_or(raw.len());
     let args: Vec<&str> = raw[..end].iter().map(String::as_str).collect();
     if !args.iter().any(|a| *a == "-h" || *a == "--help") {
@@ -636,6 +642,7 @@ fn main() -> ExitCode {
         },
         "facts" => io(og_facts::cli, rest),
         "mcp" => og_mcp::run(rest, tree_hash()),
+        "identity" => io(og_identity::cli::cli, rest),
         "couple" => match rest.first().map(String::as_str) {
             Some("screen") => io(og_couple::screen::cli, &rest[1..]),
             Some("genes") => io(og_couple::genes::cli, &rest[1..]),
