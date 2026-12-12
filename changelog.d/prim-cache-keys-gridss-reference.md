@@ -1,0 +1,1 @@
+- GRIDSS now prepares its second dictionary filename before checking the reference, so a first run can publish its calls. Conflicting sequence dictionaries stop the step before calling.
