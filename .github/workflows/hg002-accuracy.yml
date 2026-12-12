@@ -38,23 +38,38 @@ jobs:
           docker_root=$(docker info --format '{{.DockerRootDir}}')
           echo 'Disk before cleanup'
           sudo df -h "$RUNNER_TEMP" "$docker_root"
-          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL &
-          tools=$!
+          # 16.27 decimal GB observed, plus 25% headroom, rounded up to KiB.
+          # Check both filesystems before spending minutes removing toolchains.
+          enough_space() {
+            local path available_kib required_kib=19860840
+            for path in "$RUNNER_TEMP" "$docker_root"; do
+              available_kib=$(sudo df -Pk "$path" | awk 'NR == 2 {print $4}') || return 1
+              if [[ ! "$available_kib" =~ ^[0-9]+$ ]] || (( available_kib < required_kib )); then
+                echo "HG002 Accuracy needs $required_kib KiB (20.34 GB) free on $path. Found ${available_kib:-unknown} KiB."
+                return 1
+              fi
+            done
+          }
+          if enough_space; then
+            echo 'Both filesystems meet the benchmark minimum. Skipping cleanup.'
+            exit 0
+          fi
+          # Remove disjoint tool trees concurrently with Docker pruning.
+          # Wait for every removal even if one of the cleanups fails.
+          tools=()
+          for path in /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf -- "$path" &
+            tools+=("$!")
+          done
           rc=0
           docker image prune --all --force || rc=$?
-          wait "$tools" || rc=$?
+          for pid in "${tools[@]}"; do
+            wait "$pid" || rc=$?
+          done
           if (( rc != 0 )); then exit "$rc"; fi
           echo 'Disk after cleanup'
           sudo df -h "$RUNNER_TEMP" "$docker_root"
-          # 16.27 decimal GB observed, plus 25% headroom, rounded up to KiB.
-          required_kib=19860840
-          for path in "$RUNNER_TEMP" "$docker_root"; do
-            available_kib=$(sudo df -Pk "$path" | awk 'NR == 2 {print $4}')
-            if [[ ! "$available_kib" =~ ^[0-9]+$ ]] || (( available_kib < required_kib )); then
-              echo "ERROR: HG002 Accuracy needs at least $required_kib KiB (20.34 GB) free on $path after cleanup. Found ${available_kib:-unknown} KiB." >&2
-              exit 1
-            fi
-          done
+          enough_space || { echo "ERROR: Insufficient or unknown free space after cleanup."; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +77,8 @@ jobs:
           # Only release dispatches verify tag ancestry.
           fetch-depth: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       - name: Verify the accuracy floors and release dispatch source
         shell: bash
@@ -96,6 +113,9 @@ jobs:
         timeout-minutes: 319
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Keep hosted timing comparisons interpretable across runner models.
+          LC_ALL=C lscpu | awk '/^(Model name|CPU\(s\)):/' || echo 'CPU details unavailable'
+          echo "Available CPUs: $(nproc)"
           report="$RUNNER_TEMP/hg002-accuracy"
           if ! scripts/ci/hg002-runner-resources.sh "$report" \
             scripts/ci/hg002-release-evidence.sh measure "$RUNNER_TEMP/hg002-work" "$report/baseline" \

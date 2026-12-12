@@ -4,7 +4,8 @@
 # case runs twice, never runs or fails. Each check here is run against a
 # planted fault first: a duplicate and a missing case in a split, a stale or
 # malformed table row, a result missing, failed or reported twice, a trace that
-# saw nothing, a split that gains less than the floor, a feeder copy in the
+# saw nothing, results with no passing row for a median,
+# a split that gains less than the floor, a feeder copy in the
 # shard of its canonical copy, a feeder result counted as a run. Then the real
 # table must split the real cases with one canonical row each.
 set -euo pipefail
@@ -122,16 +123,16 @@ sane() {
       if (NF == 2) { if (++canon[$2] > 1) print $2 " has more than one canonical row" } else fed[$2] = 1 }
     END { for (c in fed) if (!(c in canon)) print c " has a feeder copy but no canonical row" }' "$1"
 }
-E2E_SHARD_FLOOR=500 chain plan 2 > "${WORK}/chain-plan.tsv"
+E2E_SHARD_FLOOR=450 chain plan 2 > "${WORK}/chain-plan.tsv"
 want="1${TAB}k1 1${TAB}k2 1${TAB}ka 2${TAB}k1${TAB}feed 2${TAB}k2${TAB}feed 2${TAB}kb 2${TAB}m1"
 if [ "$(paste -sd' ' "${WORK}/chain-plan.tsv")" = "$want" ]; then
-  ok "a split that gains 800 seconds over a 500-second floor runs k1 and k2 in both shards, canonical with ka (the first sink), feeders with kb"
+  ok "a split that gains 800 seconds over a 450-second floor runs k1 and k2 in both shards, canonical with ka (the first sink), feeders with kb"
 else bad "split plan 2 gave: $(paste -sd' ' "${WORK}/chain-plan.tsv")"; fi
 if out=$(sane "${WORK}/chain-plan.tsv") && [ -z "$out" ]; then ok "the split plan has one canonical row per case and no copy twice in a shard"
 else bad "the split plan is not sane: ${out}"; fi
 { chain base; canon "${WORK}/chain-plan.tsv"; } > "${WORK}/chain-all.txt"
-if E2E_SHARD_FLOOR=500 chain cover "${WORK}/chain-all.txt" > /dev/null; then ok "cover passes the canonical rows of the split plan"
-else bad "cover rejected the canonical rows: $(E2E_SHARD_FLOOR=500 chain cover "${WORK}/chain-all.txt" || true)"; fi
+if E2E_SHARD_FLOOR=450 chain cover "${WORK}/chain-all.txt" > /dev/null; then ok "cover passes the canonical rows of the split plan"
+else bad "cover rejected the canonical rows: $(E2E_SHARD_FLOOR=450 chain cover "${WORK}/chain-all.txt" || true)"; fi
 { chain base; cut -f2 "${WORK}/chain-plan.tsv"; } > "${WORK}/chain-every.txt"
 if out=$(chain cover "${WORK}/chain-every.txt"); then bad "cover passed a list that counts the feeder copies as runs"
 elif grep -q 'more than once: k1 k2' <<< "$out"; then ok "feeder rows counted as cases would be caught by cover: ${out}"
@@ -139,19 +140,32 @@ else bad "cover did not name the feeder copies: ${out}"; fi
 want="1${TAB}k1 1${TAB}k2 1${TAB}ka 1${TAB}kb 2${TAB}m1"
 if [ "$(E2E_SHARD_FLOOR=900 chain plan 2 | paste -sd' ' -)" = "$want" ]; then ok "no split when it gains less than the floor (800 < 900 seconds)"
 else bad "plan 2 at a 900-second floor gave: $(E2E_SHARD_FLOOR=900 chain plan 2 | paste -sd' ' -)"; fi
-if [ "$(E2E_SHARD_FLOOR=500 chain plan 1 | paste -sd' ' -)" = "1${TAB}k1 1${TAB}k2 1${TAB}ka 1${TAB}kb 1${TAB}m1" ]; then
+if [ "$(E2E_SHARD_FLOOR=450 chain plan 1 | paste -sd' ' -)" = "1${TAB}k1 1${TAB}k2 1${TAB}ka 1${TAB}kb 1${TAB}m1" ]; then
   ok "plan 1 runs each case once: both sides in one shard need no feeder"
-else bad "plan 1 with a split gave: $(E2E_SHARD_FLOOR=500 chain plan 1 | paste -sd' ' -)"; fi
-if [ "$(E2E_SHARD_FLOOR=500 chain count 6)" = 2 ] && [ "$(E2E_SHARD_FLOOR=900 chain count 6)" = 1 ]; then
+else bad "plan 1 with a split gave: $(E2E_SHARD_FLOOR=450 chain plan 1 | paste -sd' ' -)"; fi
+if [ "$(E2E_SHARD_FLOOR=450 chain count 6)" = 2 ] && [ "$(E2E_SHARD_FLOOR=900 chain count 6)" = 1 ]; then
   ok "count weighs the split units: 3600 seconds over a 1700-second side is two shards, unsplit one"
-else bad "count gave $(E2E_SHARD_FLOOR=500 chain count 6) at a 500-second floor, $(E2E_SHARD_FLOOR=900 chain count 6) at 900"; fi
+else bad "count gave $(E2E_SHARD_FLOOR=450 chain count 6) at a 450-second floor, $(E2E_SHARD_FLOOR=900 chain count 6) at 900"; fi
+
+# Planning, listing cases and checking results must agree on which groups split.
+check_floor() {
+  local floor
+  if floor=$(yq -er "$2" "${REPO}/.github/workflows/e2e.yml") &&
+     [ "$floor" = "\${{ needs.e2e-scope.outputs.core == 'true' && '450' || '900' }}" ]; then
+    ok "$1 uses the 450-second core floor and 900 seconds otherwise"
+  else bad "$1 has a missing or incorrect E2E_SHARD_FLOOR: $floor"; fi
+}
+check_floor plan '.jobs.e2e-plan.steps[] | select(.id == "plan") | .env.E2E_SHARD_FLOOR'
+check_floor cases-list '.jobs.e2e-base.steps[] | select(.id == "cases-list") | .env.E2E_SHARD_FLOOR'
+check_floor "Every case passed once" '.jobs.e2e.steps[] | select(.name == "Every case passed once") | .env.E2E_SHARD_FLOOR'
+
 # With m1 at 2400 seconds the split qualifies, but its two sides then share
 # a shard beside m1: the busiest shard is 2500 seconds either way, so plan 2
 # keeps the group whole.
 want="1${TAB}k1 1${TAB}k2 1${TAB}ka 1${TAB}kb 2${TAB}m1"
-if [ "$(E2E_SECONDS='m1=2400' E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)" = "$want" ]; then
+if [ "$(E2E_SECONDS='m1=2400' E2E_SHARD_FLOOR=450 chain plan 2 | paste -sd' ' -)" = "$want" ]; then
   ok "no split when it does not make the busiest shard shorter"
-else bad "plan 2 with m1 at 2400 seconds gave: $(E2E_SECONDS='m1=2400' E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)"; fi
+else bad "plan 2 with m1 at 2400 seconds gave: $(E2E_SECONDS='m1=2400' E2E_SHARD_FLOOR=450 chain plan 2 | paste -sd' ' -)"; fi
 # A tie between levels must not pick one with fewer units than count asked
 # for: k1 k2 (500 each) before ka and kb (1100 each) beside m1 (3200). count 6
 # says three shards; whole, the group and m1 fill two and the third gets no
@@ -183,9 +197,9 @@ if [ "$n" = 5 ] && [ "$got" = "1 2 3 4 5" ] && out=$(sane "${WORK}/zero-plan.tsv
 else bad "count 6 gave ${n} and plan ${n} filled shards '${got}' ${out:-}"; fi
 printf '%s\n' k1 k2 ka kb > "${WORK}/chain-select.txt"
 want="1${TAB}k1 1${TAB}k2 1${TAB}ka 2${TAB}k1${TAB}feed 2${TAB}k2${TAB}feed 2${TAB}kb"
-if [ "$(E2E_SELECT="${WORK}/chain-select.txt" E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)" = "$want" ]; then
+if [ "$(E2E_SELECT="${WORK}/chain-select.txt" E2E_SHARD_FLOOR=450 chain plan 2 | paste -sd' ' -)" = "$want" ]; then
   ok "plan with E2E_SELECT splits the picked group and leaves m1 out"
-else bad "plan with E2E_SELECT and a split gave: $(E2E_SELECT="${WORK}/chain-select.txt" E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)"; fi
+else bad "plan with E2E_SELECT and a split gave: $(E2E_SELECT="${WORK}/chain-select.txt" E2E_SHARD_FLOOR=450 chain plan 2 | paste -sd' ' -)"; fi
 printf '%s\n' k1 k2 ka > "${WORK}/chain-select-one.txt"
 if [ "$(E2E_SELECT="${WORK}/chain-select-one.txt" E2E_SHARD_FLOOR=1 chain plan 2 | paste -sd' ' -)" = "1${TAB}k1 1${TAB}k2 1${TAB}ka" ]; then
   ok "a chain with one sink is never split"
@@ -333,6 +347,26 @@ else ok "a trace that saw no read is refused"; fi
 printf '%s\n' "c1${TAB}5${TAB}setup${TAB}7" "c2${TAB}5${TAB}setup${TAB}3" > "${WORK}/setup-only.tsv"
 if "$S" times "${WORK}/setup-only.tsv" > /dev/null 2>&1; then bad "times accepted a trace whose reads were all of layout files"
 else ok "a trace with reads of layout files only is refused"; fi
+
+# --- medians: the median passing time of each case over several runs ---------
+# c1 passed in 10, 30 and 20 s: 20. c2 in 11 and 14: the mean of the middle
+# two, 12.5, rounds to 13. e1's failed 999 s does not count: 7. c3 only
+# failed and d1 never ran: both keep their table time.
+{ res c1 pass 10 "shard 1"; res c2 pass 11 "shard 1"; res e1 "FAIL (exit 1)" 999 "shard 2"; } > "${WORK}/m-run1.tsv"
+{ res c1 pass 30 "shard 2"; res c2 pass 14 "shard 2"; res e1 pass 7 "shard 1"; res c3 "FAIL (exit 1)" 5 "shard 2"; } > "${WORK}/m-run2.tsv"
+res c1 pass 20 "shard 1" > "${WORK}/m-run3.tsv"
+if "$S" medians "${WORK}"/m-run*.tsv > "${WORK}/m-new.tsv"; then
+  if grep -qx "c1${TAB}shard${TAB}20${TAB}-" "${WORK}/m-new.tsv" && grep -qx "c2${TAB}shard${TAB}13${TAB}c1" "${WORK}/m-new.tsv" \
+     && grep -qx "e1${TAB}shard${TAB}7${TAB}-" "${WORK}/m-new.tsv" && grep -qx "c3${TAB}shard${TAB}100${TAB}c2" "${WORK}/m-new.tsv" \
+     && grep -qx "d1${TAB}shard${TAB}150${TAB}-" "${WORK}/m-new.tsv" && grep -qx "01-base${TAB}base${TAB}10${TAB}-" "${WORK}/m-new.tsv" \
+     && grep -qx '# a comment' "${WORK}/m-new.tsv" \
+     && E2E_TIMES="${WORK}/m-new.tsv" "$S" plan 3 > /dev/null; then
+    ok "medians takes each case's median passing time, keeps stages, needs and the header, and its table splits"
+  else bad "medians gave: $(cat "${WORK}/m-new.tsv")"; fi
+else bad "medians failed on good results"; fi
+res c1 "FAIL (exit 1)" 10 "shard 1" > "${WORK}/m-fail.tsv"
+if "$S" medians "${WORK}/m-fail.tsv" > /dev/null 2>&1; then bad "medians accepted results with no passing row"
+else ok "results with no passing row are refused"; fi
 
 # --- the real table splits the real cases once each --------------------------
 unset E2E_CASE_DIR E2E_TIMES

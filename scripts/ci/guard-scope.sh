@@ -7,6 +7,7 @@
 #        scripts/ci/guard-scope.sh reads
 #        scripts/ci/guard-scope.sh sources
 #        scripts/ci/guard-scope.sh helpers < CHANGED
+#        scripts/ci/guard-scope.sh rust-images < CHANGED
 #
 #   code   reads the paths a pull request changed, one per line, and prints
 #          true or false. It prints false only when every path is a page of
@@ -86,11 +87,17 @@ sources() {
   # chrome: the og-browser crate and its test targets in tests/browser (with
   # the gate script one of them includes), og-live's targets that call
   # chrome_or_skip
+  echo scripts/ci/og-browser-shard.sh
   echo scripts/ci/og-live-test-targets.sh
   tracked rust/crates/og-browser
   tracked tests/browser
   echo tests/demo/gate-property.js
   having chrome_or_skip 'rust/crates/og-live/tests/*.rs'
+  # og-musl also checks the task images on matching batch tips.
+  tracked .github/actions/retry-docker
+  echo .github/actions/rust-images/action.yml
+  echo tests/rust/og-in-images.sh
+  echo rust/crates/og-bam/tests/samtools_fetch.sh
   # og-musl: the og-leg tests and the summary schema
   having_line '# og-leg: OG_REQUIRED' 'tests/test_*.sh'
   tracked tests/schema
@@ -178,10 +185,21 @@ code() {
 # the og binary that runs it, and the workflow itself.
 HELPER_INPUTS=('scripts/*' 'modules/*' 'workflows/*' main.nf 'bin/*' 'conf/*' versions.env
   'rust/crates/og-dev/*' 'rust/og/*' rust/Cargo.toml rust/Cargo.lock
-  .github/workflows/guard.yml)
+  .github/workflows/guard.yml '.github/actions/retry-docker/*')
 
-helpers() {
-  local path g n=0
+# Match the same inputs for batch tips and standalone Rust runs. The paths
+# list contains only literal paths and directory prefixes ending in /**.
+rust_images() {
+  local paths
+  local -a inputs
+  paths=$(yq -er '.on.pull_request.paths[]' "$REPO/.github/workflows/rust.yml")
+  mapfile -t inputs <<< "$paths"
+  matches_inputs rust-images .github/workflows/guard.yml scripts/ci/guard-scope.sh "${inputs[@]}"
+}
+
+matches_inputs() {
+  local job=$1 path g n=0
+  shift
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     n=$((n + 1))
@@ -189,22 +207,22 @@ helpers() {
     # ("scripts/prob\303\251.sh"), so no glob below would match it. Its
     # real name is not known here: it counts as an input.
     if [[ $path == \"* ]]; then
-      echo "${path} is a name git quoted: helper-binaries runs" >&2
+      echo "${path} is a name git quoted: $job runs" >&2
       echo true; return 0
     fi
-    for g in "${HELPER_INPUTS[@]}"; do
+    for g in "$@"; do
       # shellcheck disable=SC2053  # $g is a glob on purpose
       if [[ $path == $g ]]; then
-        echo "${path} is an input of helper-binaries: it runs" >&2
+        echo "${path} is an input of $job: it runs" >&2
         echo true; return 0
       fi
     done
   done
   if [ "$n" -eq 0 ]; then
-    echo "no changed path: helper-binaries runs" >&2
+    echo "no changed path: $job runs" >&2
     echo true; return 0
   fi
-  echo "no input of helper-binaries changed (${n} paths): it may skip" >&2
+  echo "no input of $job changed (${n} paths): it may skip" >&2
   echo false
 }
 
@@ -213,6 +231,7 @@ case "${1:-}" in
   jobs) jobs ;;
   reads) reads ;;
   sources) sources | sort -u ;;
-  helpers) helpers ;;
-  *) die "usage: $0 code|jobs|reads|sources|helpers" ;;
+  helpers) matches_inputs helper-binaries "${HELPER_INPUTS[@]}" ;;
+  rust-images) rust_images ;;
+  *) die "usage: $0 code|jobs|reads|sources|helpers|rust-images" ;;
 esac

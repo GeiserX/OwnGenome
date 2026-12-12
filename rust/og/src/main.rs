@@ -135,6 +135,7 @@ Pipeline helpers (the steps run these):
 
 This og:
   og version
+  og --version
   og --tree-hash
 
 Developer and CI tools: og dev --help lists them.
@@ -225,15 +226,9 @@ fn help(raw: &mut [String]) -> Option<ExitCode> {
     if !args.iter().any(|a| *a == "-h" || *a == "--help") {
         return None;
     }
-    // A root option with its own usage line (`og --tree-hash`) is a tool here.
-    let words: Vec<&str> = args
-        .iter()
-        .copied()
-        .enumerate()
-        .take_while(|(i, a)| !a.starts_with('-') || (*i == 0 && *a == "--tree-hash"))
-        .map(|(_, a)| a)
-        .collect();
-    let (tool, verb) = (*words.first()?, words.get(1).copied());
+    // A root option with its own usage line (e.g. --version) is a tool too.
+    let (&tool, rest) = args.split_first()?;
+    let verb = rest.first().copied().filter(|v| !v.starts_with('-'));
     let own = OWN_HELP.iter().any(|e| match e.split_once(' ') {
         None => *e == tool,
         Some((t, vs)) => t == tool && verb.is_some_and(|v| vs.split('|').any(|x| x == v)),

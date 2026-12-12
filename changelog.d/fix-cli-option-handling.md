@@ -1,0 +1,1 @@
+- `og --help` now lists `og --version`. Both `og --version -h` and `og --version --help` print usage on stdout and exit successfully, just like `og version` with either help flag.
