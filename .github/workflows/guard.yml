@@ -211,6 +211,51 @@ jobs:
           check "$M"
           echo "OK: MITO_HAPLOGROUP runs haplogrep3 in its task directory"
 
+  # Every reuse of earlier work goes through og cache (og dev reuse check,
+  # docs/design/cache-keys.md): no step may skip on a file's presence or
+  # time, trust an index beside its data, or read another step's output
+  # without a receipt, apart from tests/reuse-baseline.tsv, which only
+  # shrinks. The self-test plants each case the design note lists first. On
+  # a pull request it also compares with the base: a baseline that grew
+  # fails, and so does a step whose command changed with no raised
+  # CACHE_RECIPE (a "Cache-Recipe: same <step> (<reason>)" commit trailer
+  # lets a change that cannot alter the output pass), so an upgrade reruns
+  # only the steps whose output can change. It needs the history, so the
+  # checkout fetches all of it.
+  reuse:
+    needs: og
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: og-unit-tests
+          path: ${{ runner.temp }}/og
+
+      - name: og for the check (OG)
+        run: |
+          chmod 755 "$RUNNER_TEMP/og/og"
+          echo "OG=${RUNNER_TEMP}/og/og" >> "$GITHUB_ENV"
+
+      - name: Self-test (each case the design note lists, planted in a copy of its file, must be caught)
+        run: '"$OG" dev reuse check --self-test'
+
+      - name: Every reuse goes through og cache; on a pull request the baseline only shrinks and a changed step raises CACHE_RECIPE
+        if: ${{ !cancelled() }}   # runs even when the self-test failed, so each result shows
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE" ]; then
+            "$OG" dev reuse check --base "$BASE"
+          else
+            "$OG" dev reuse check
+          fi
+
   fake-docker:
     needs: [guard-scope, og]
     if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.og.result == 'success' }}
@@ -1255,7 +1300,7 @@ jobs:
   # when it said helpers=false, helper-binaries may be skipped.
   ci-ok:
     if: always()
-    needs: [guard-scope, images, fake-docker, helper-binaries, og, unit-tests, rust, chrome, og-musl, parity]
+    needs: [guard-scope, images, reuse, fake-docker, helper-binaries, og, unit-tests, rust, chrome, og-musl, parity]
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
