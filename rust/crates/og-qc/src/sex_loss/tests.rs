@@ -764,3 +764,45 @@ fn imprecise_stretches_that_read_no_shift_do_not_make_a_whole_x_loss() {
         Extent::Whole
     ));
 }
+
+#[test]
+fn disjoint_depth_shifts_can_each_overlap_the_pooled_range() {
+    let mut bed = String::new();
+    let mut stretch = |chrom: &str, start: u64, depth: f64| {
+        for s in (start..start + 100_000).step_by(500) {
+            writeln!(bed, "{chrom}\t{s}\t{}\t{depth}", s + 500).unwrap();
+        }
+    };
+    // Ten blocks per stretch. The autosomal median is 30 with a little drift.
+    for i in 0..20 {
+        stretch(
+            "chr1",
+            1_000_000 + i * 200_000,
+            if i % 2 == 0 { 29.7 } else { 30.3 },
+        );
+    }
+    stretch("chrX", 20_000_000, 27.3);
+    stretch("chrX", 73_200_000, 25.5);
+    stretch("chrX", 130_000_000, 23.7);
+    let dir = Dir::new("disjoint");
+    let path = dir.put("depth.bed", &bed);
+    let (pooled, bins) = depth_estimate_bins(&path, Sex::Female).unwrap().unwrap();
+    let ranges = bins.map(Option::unwrap);
+    assert!(
+        ranges
+            .iter()
+            .all(|&(_, lo, hi)| lo > FLOOR && lo <= pooled.high && hi >= pooled.low)
+    );
+    assert!(ranges.windows(2).all(|pair| pair[0].2 < pair[1].1));
+    let result = run(&table("female", "female"), Some(&path), None);
+    assert_eq!(result.get("mosaic_call"), "extent_unresolved");
+    assert_eq!(result.get("mosaic_loss_depth"), "0.300");
+    for shift in [
+        "Xp 18%",
+        "proximal Xq 30%",
+        "distal Xq 42%",
+        "if it were a loss of a whole X",
+    ] {
+        assert!(result.get("mosaic_reason").contains(shift));
+    }
+}
