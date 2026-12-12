@@ -235,8 +235,9 @@ jobs:
         if: steps.need.outputs.build == 'true'
         run: sudo apt-get update -q && sudo apt-get install -y -q tabix
 
+      # A pull request's head can predate the local retry action.
       - uses: ./.github/actions/retry-docker
-        if: steps.need.outputs.build == 'true'
+        if: steps.need.outputs.build == 'true' && hashFiles('.github/actions/retry-docker/action.yml') != ''
 
       - name: Build the fixture
         if: steps.need.outputs.build == 'true'
