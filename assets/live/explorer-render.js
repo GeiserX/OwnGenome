@@ -70,6 +70,7 @@
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       gl.deleteProgram(program);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
       return null;
     }
     gl.useProgram(program);
@@ -136,6 +137,7 @@
       renderer = flat(surface.getContext('2d'));
       surface.dataset.renderer = 'canvas';
     }
+    const events = new AbortController();
     const gl = surface.getContext('webgl2', { depth: false, antialias: true });
     if (gl) renderer = gpu(gl);
     if (!renderer) fallback();
@@ -145,7 +147,7 @@
         renderer.dispose();
         fallback();
         schedule();
-      }, { once: true });
+      }, { once: true, signal: events.signal });
     }
     const n = model.chroms.length, max = Math.max(...model.chroms.map(c => c.len));
     const base = window.PGPExplorerData.bands(model).flatMap(b =>
@@ -208,9 +210,11 @@
         schedule();
       },
       dispose() {
+        events.abort();
         observer.disconnect();
         cancelAnimationFrame(frame);
         renderer.dispose();
+        if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
       }
     };
   };

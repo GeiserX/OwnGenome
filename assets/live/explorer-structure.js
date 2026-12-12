@@ -96,7 +96,8 @@
     }
     function display(ref, change, match) {
       const pane = el('div', { 'class':'gx-model-view' });
-      const canvas = el('canvas', {tabindex:'0', role:'img', 'aria-label':'Reference C-alpha backbone. Drag or use arrow keys to rotate. Plus and minus zoom. End centres the selected site and Home resets.'});
+      const place = change.from + (change.at+1);
+      const canvas = el('canvas', {tabindex:'0', role:'application'});
       const controls = el('div', { 'class':'gx-orbit' });
       const view = el('span', {role:'status', 'class':'gx-projection'});
       add(pane,canvas,view,controls);
@@ -105,10 +106,15 @@
       function fallback() {
         orbit?.dispose();
         orbit = null;
-        pane.replaceChildren(el('p', {}, '3D requires WebGL2. The local confidence and spatial distances are listed here.'));
+        const inside = pane.contains(document.activeElement);
+        const message = el('p', {tabindex:'-1', role:'status'}, '3D requires WebGL2. The local confidence and spatial distances are listed here.');
+        pane.replaceChildren(message);
+        if (inside) message.focus();
       }
       orbit = window.PGPOrbit(canvas,ref,change.at,fallback, focused => {
         view.textContent = focused ? 'Cutaway · foreground clipped 2 Å in front of the site' : 'Whole chain';
+        canvas.setAttribute('aria-label', ref.protein + ', ' + place + ' marked. ' + view.textContent +
+          '. Drag or use arrow keys to rotate. Plus and minus zoom. End centres the site and Home resets.');
       });
       if (orbit) {
         for (const [key,label] of [['site','Focus site'],['all','Whole chain'],['left','Rotate left'],
@@ -116,16 +122,15 @@
           add(controls,button(label, () => orbit.act(key)));
         }
       } else fallback();
-      const place = change.from + (change.at+1);
       const confidence = match.confidence;
       const neighbours = el('ol', { 'class':'gx-neighbours' });
       for (const n of match.neighbours) {
-        add(neighbours,el('li',{},ref.sequence[n.at]+(n.at+1) + ' · ' + n.distance.toFixed(2) + ' Å'));
+        add(neighbours,el('li',{},ref.sequence[n.at]+(n.at+1) + ' · ' + n.distance.toFixed(2) + ' Å · pLDDT ' + ref.points[n.at][3].toFixed(2)));
       }
       add(info, el('h3',{}, change.to ? place + ' → ' + change.to : 'Reference · ' + place),
         el('p', { 'class':'gx-confidence' }, 'Local confidence at ' + place + ' · pLDDT ' + confidence.toFixed(2) + ' / 100'),
         el('p',{}, 'Gold marks the reference residue. This model cannot predict the effect of a substitution.'),
-        confidence < 70 ? el('p',{ 'class':'gx-warning' },'Low confidence here. The shape and distances around this site may be unreliable.') : null,
+        confidence < 70 || match.neighbours.some(n => ref.points[n.at][3] < 70) ? el('p',{ 'class':'gx-warning' },'Low confidence at this site or a nearby residue. The shape and distances around this site may be unreliable.') : null,
         el('p', { 'class':'gx-scale' }, 'pLDDT · blue ≥90 · teal 70–89 · sand 50–69 · violet <50'),
         el('h4',{}, 'C-alpha neighbours within 8 Å'),
         el('p',{}, 'Distances are between backbone atoms. Proximity alone does not establish a chemical contact or a functional site.'),

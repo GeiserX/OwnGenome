@@ -57,7 +57,11 @@
       gl.deleteShader(shader);
     }
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { gl.deleteProgram(program); return null; }
+    function release() {
+      gl.deleteProgram(program);
+      if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { release(); return null; }
     gl.useProgram(program);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(.035,.075,.116,1);
@@ -143,7 +147,7 @@
       cancelAnimationFrame(frame);
       resize.disconnect();
       gl.deleteBuffer(buffer);
-      gl.deleteProgram(program);
+      release();
     } };
   };
 }());

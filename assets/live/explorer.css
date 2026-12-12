@@ -156,7 +156,10 @@ dialog.gx {
   position: absolute;
   top: 10px;
   left: 10px;
-  right: 10px;
+  max-width: calc(100% - 20px);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgb(7 18 29 / 92%);
   color: #c9ddeb;
   font: 12px/1.4 var(--mono);
   pointer-events: none;
@@ -177,7 +180,7 @@ dialog.gx {
 .gx-model-notes h3 { margin: 0; font: 28px var(--serif); }
 .gx-model-notes h4 { margin: 18px 0 0; font: 21px var(--serif); }
 .gx-confidence { color: var(--mint); }
-.gx-neighbours { columns: 2; padding: 0; list-style: none; font: 13px/1.8 var(--mono); }
+.gx-neighbours { columns: 250px; padding: 0; list-style: none; font: 13px/1.8 var(--mono); }
 .gx-scale { color: var(--muted); }
 @media (max-width: 900px) {
   .gx-model { display: block; }

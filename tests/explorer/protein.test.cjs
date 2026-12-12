@@ -31,6 +31,12 @@ test('require exact protein, reference residue and finite complete coordinates',
 });
 test('the tube follows the reference coordinates and stays finite on straight traces', () => {
   const mesh = geometry(ref.points, 1);
-  assert.ok(mesh.length > 100);
+  const perJoin = 12 * 6 * 7;
+  assert.equal(mesh.length, (3 + 12) * perJoin);
+  assert.ok(Math.abs(Math.hypot(...mesh.slice(0,3)) - .68) < 1e-5);
+  const gap = geometry([...ref.points.slice(0,3), [30,0,0,98]], 1);
+  assert.equal(gap.length, mesh.length - perJoin);
+  const sphere = mesh.slice(3 * perJoin);
+  assert.ok(Math.abs(Math.hypot(sphere[0]-3.8,sphere[1],sphere[2]) - 1.85) < 1e-5);
   assert.ok(mesh.every(Number.isFinite));
 });

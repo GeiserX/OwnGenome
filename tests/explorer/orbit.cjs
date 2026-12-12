@@ -36,8 +36,11 @@ module.exports = async function orbit(page, renderer) {
   await page.locator('.gx-confidence').waitFor();
   assert.match(await page.locator('.gx-confidence').textContent(), /86\.25/);
   assert.equal(requests,1);
+  assert.match(await page.locator('.gx-neighbours li').first().textContent(), /pLDDT 86\.25/);
   if (renderer === 'webgl2') {
     const canvas = page.locator('.gx-structure canvas');
+    assert.equal(await canvas.getAttribute('role'),'application');
+    assert.match(await canvas.getAttribute('aria-label'), /ENSP00000000001.*A10/);
     await canvas.focus();
     const before = await canvas.screenshot();
     await canvas.press('ArrowRight');
@@ -46,6 +49,9 @@ module.exports = async function orbit(page, renderer) {
     await canvas.press('End');
     await page.getByText(/Cutaway/).waitFor();
     assert.notDeepEqual(after, await canvas.screenshot());
+    await canvas.evaluate(c => c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+    await page.getByText(/3D requires WebGL2/).waitFor();
+    assert.equal(await page.evaluate(()=>document.activeElement.matches('.gx-model-view p')),true);
   } else {
     assert.equal(await page.locator('.gx-structure canvas').count(),0);
     assert.ok(await page.locator('.gx-neighbours li').count());
