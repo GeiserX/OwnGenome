@@ -18,6 +18,7 @@ transfer() {
 list() {
   local key=$1
   case $key in
+    Replay) printf '%s\n' bash-step-09-str reports-and-pgx-correctness-clinical ;;
     Serial) awk -F'\t' '$3=="base"{print $2}' "$TABLE" | sort ;;
     Ref[1-6]) awk -F'\t' -v i="${key#Ref}" '$3==i {print $2}' "$TABLE" | sort ;;
     *) awk -F'\t' -v k="$key" '$1==k {print $2}' "$TABLE" ;;
@@ -156,6 +157,37 @@ case $1 in
       B) consume B3 A2; phase B4 ;;
       *) exit 1 ;;
     esac ;;
+  replay)
+    [[ $JOB == C && $GITHUB_RUN_ATTEMPT == 2 && $E2E_WORK == /mnt/e2e-work ]]
+    # The previous C results are sealed. Isolate each replay by restoring
+    # mutable output directories, retaining the same installed references.
+    mkdir "$RUNNER_TEMP/site-hashes"
+    umask 077
+    head -c 32 /dev/urandom > "$RUNNER_TEMP/site-key"
+    root="$E2E_WORK/genome"
+    source_dir="$HOLD/replay-source"
+    mkdir "$source_dir"
+    move_results() {
+      local d
+      while IFS= read -r -d '' d; do
+        sudo mv -- "$d" "$1/"
+      done < <(find "$root" -mindepth 1 -maxdepth 1 ! -name tools ! -name reference ! -name annotations -print0)
+    }
+    move_results "$source_dir"
+    for order in newer older; do
+      mkdir "$RUNNER_TEMP/site-hashes/$order"
+      sudo cp -a --reflink=auto "$source_dir/." "$root/"
+      export REPLAY_ORDER=$order
+      phase Replay '' '' false
+      scratch="$HOLD/replay-$order"
+      mkdir "$scratch"
+      move_results "$scratch"
+      sudo rm -rf -- "$scratch"
+    done
+    sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/site-hashes"
+    rm -f "$RUNNER_TEMP/site-key"
+    sudo cp -a --reflink=auto "$source_dir/." "$root/"
+    echo "Captured two sets of seven fixture fingerprints" ;;
   finish)
     if ! rebuild; then
       case $JOB in

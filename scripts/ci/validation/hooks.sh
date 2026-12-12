@@ -16,6 +16,21 @@ hidden() {
 }
 
 case_before() {
+  if [[ $PHASE == Replay && $1 == reports-and-pgx-correctness-clinical ]]; then
+    local plain="$GENOME_DIR/$SAMPLE/vep/${SAMPLE}_vep.vcf"
+    local derived="$GENOME_DIR/$SAMPLE/vep/${SAMPLE}_annotated.vcf.gz"
+    [[ -s $plain && -s $derived ]] || return 1
+    local epoch
+    epoch=$(stat -c %Y "$derived")
+    if [[ $REPLAY_ORDER == newer ]]; then
+      sudo touch -d "@$((epoch + 60))" "$plain"
+      [[ $plain -nt $derived ]] || return 1
+    else
+      [[ $REPLAY_ORDER == older ]] || return 1
+      sudo touch -d "@$((epoch - 60))" "$plain"
+      [[ $derived -nt $plain ]] || return 1
+    fi
+  fi
   : > "$RUNNER_TEMP/case.stderr"
   if [[ $PHASE == B* ]]; then
     local hla="$GENOME_DIR/$SAMPLE/hla_t1k" nf="$GENOME_DIR/nf-results"
@@ -37,6 +52,9 @@ case_after() {
   fi
   if [[ $PROBE == true ]]; then
     sudo node "$V/inventory.mjs" after "$E2E_WORK" "$REPO" "$OUT" "$1"
+  fi
+  if [[ $PHASE == Replay ]]; then
+    sudo python3 "$V/sites.py" "$E2E_WORK" "$1" "$RUNNER_TEMP/site-hashes/$REPLAY_ORDER" "$RUNNER_TEMP/site-key"
   fi
   echo "Passed $1 in $3 s" >&3
   if [[ $PHASE == B* ]]; then

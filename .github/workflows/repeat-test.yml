@@ -306,3 +306,14 @@ jobs:
           path: ${{ runner.temp }}/evidence/
           if-no-files-found: error
           retention-days: 2
+      - name: Replay two cases with reversed input ages
+        if: inputs.prove_rerun && github.run_attempt == 2
+        run: bash scripts/ci/validation/stage.sh replay > /dev/null 2>&1
+      - name: Save public fixture site keys and private-key digests only
+        if: inputs.prove_rerun && github.run_attempt == 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-site-hashes
+          path: ${{ runner.temp }}/site-hashes/
+          if-no-files-found: error
+          retention-days: 1
