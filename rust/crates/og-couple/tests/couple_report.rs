@@ -487,6 +487,88 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
 }
 
 #[test]
+fn a_hit_listed_under_two_genes_is_held_beside_a_partner_finding() {
+    // MSH6 and FBXO11 overlap on chr2; GENEINFO lists a variant there under
+    // both and ClinVar does not say which gene its classification is for.
+    let f = Fixture::new();
+    let t = Dir::new("multigene");
+    let ped = t.put("pedigree.tsv", PED);
+    let both = |condition: &str| {
+        format!(
+            "{HEAD}chr2\t47800000\t872795\tC\tT\t.\tPASS\tGENEINFO=MSH6:2956|FBXO11:80204;\
+             CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};CLNDN={condition}\tGT:GQ:DP\t0/1:60:30\n"
+        )
+    };
+    let b = t.put(
+        "B.vcf",
+        &format!(
+            "{HEAD}{}{}",
+            f.hit("MSH6", "0/1", -40_000),
+            f.hit("FBXO11", "0/1", 40_000)
+        ),
+    );
+    let screen = |name: &str, a: &str| {
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={a}"), format!("B={b}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    let note = |gene: &str| {
+        format!(
+            "Set aside for A, not a carrier finding on its own: chr2:47800000 C>T het in {gene}: \
+             ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for."
+        )
+    };
+    // A cancer-panel term is neither gene's list condition: no finding of
+    // A in either gene, so no shared risk with B, and both genes named.
+    let a = t.put(
+        "A_panel.vcf",
+        &both("Hereditary_cancer-predisposing_syndrome"),
+    );
+    let (r, md) = screen("panel", &a);
+    for gene in ["MSH6", "FBXO11"] {
+        assert_eq!(cell(&r, gene, "findings_a"), ".", "{gene}: {r:?}");
+        assert_ne!(cell(&r, gene, "findings_b"), ".", "control, {gene}: {r:?}");
+        assert!(md.contains(&note(gene)), "{gene}: {md}");
+    }
+    assert!(!shared_head(&md).contains("MSH6"), "{md}");
+    // ClinVar names MSH6's recessive condition: the hit is MSH6's, a shared
+    // finding with B, and still held for FBXO11.
+    let a = t.put(
+        "A_cmmrd.vcf",
+        &both("Constitutional_mismatch_repair_deficiency_syndrome"),
+    );
+    let (r, md) = screen("cmmrd", &a);
+    assert!(
+        cell(&r, "MSH6", "findings_a").contains("chr2:47800000 C>T"),
+        "{r:?}"
+    );
+    assert!(!md.contains(&note("MSH6")), "{md}");
+    assert_eq!(cell(&r, "FBXO11", "findings_a"), ".", "{r:?}");
+    assert!(md.contains(&note("FBXO11")), "{md}");
+}
+
+#[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();
     let t = Dir::new("smn");

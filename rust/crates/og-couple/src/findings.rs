@@ -3,13 +3,14 @@
 //! SMN1 copy number and CYP21A2 table.
 
 use crate::files::{each_line, info_get, int, is_digits, sample_vcf};
-use crate::list::{CarrierList, GeneIndex};
+use crate::list::{CarrierList, GeneIndex, Inheritance};
 use og_io::Utf8;
 use og_pedigree::{Die, Par};
 use og_steps::sv::{
     DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts, sample_call_holds,
 };
-use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
+use og_summary::collect::carrier::matches_condition;
+use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values, names_dominant_condition};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -373,6 +374,26 @@ pub fn clinvar(
                     out.findings.push(f);
                 }
                 continue;
+            }
+            // GENEINFO can list genes that only overlap the one ClinVar
+            // classified the variant in (FBXO11 variants also carry MSH6).
+            // Such a hit is a finding of this gene only when a condition
+            // ClinVar names is the list's condition for it, as in the
+            // carrier rows of the reports; else it is set aside with the
+            // genes and the reason, and no risk is drawn from it.
+            if let Some(note) = h.gene_note() {
+                let conditions = h.conditions.as_deref().unwrap_or_default();
+                let dominant = gene.inheritance == Inheritance::Ar
+                    && conditions.iter().any(|c| names_dominant_condition(&c.name));
+                if dominant
+                    || !conditions
+                        .iter()
+                        .any(|c| matches_condition(g, &gene.condition, &c.name))
+                {
+                    out.aside
+                        .push(format!("{variant} {} in {g}: {note}", z.word()));
+                    continue;
+                }
             }
             let ident = match r[2] {
                 "." | "" => String::new(),

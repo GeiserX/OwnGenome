@@ -11,7 +11,11 @@
 //! support, copy number and read-backed phase.
 
 //! A ClinVar hit is mapped to its gene's rule through GENEINFO, which names
-//! the gene, not the disease. So each ClinVar row keeps the condition
+//! the gene or genes the variant falls in, not the disease, and not which
+//! of several overlapping genes ClinVar classified it for. A hit listed
+//! under two or more genes is set aside for review under each, unless a
+//! condition ClinVar names is the disease ACMG lists that gene for. Each
+//! ClinVar row also keeps the condition
 //! ClinVar names for the allele (step 06 copies `CLNDN` and `CLNDISDB`) and
 //! the disease ACMG lists the gene for (`phenotype`). When every condition
 //! named is another disease (a RET variant asserted for Hirschsprung
@@ -1057,6 +1061,19 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 let review = phenotype
                     .filter(|_| g == "RYR1")
                     .and_then(|p| p.ryr1_aggregate_review(conditions));
+                // GENEINFO can list genes that only overlap the one ClinVar
+                // classified the variant in (FBXO11 variants also carry
+                // MSH6). Such a hit counts for this gene only when its
+                // condition is this gene's ACMG disease; a placeholder or a
+                // panel term sets it aside, as an open rule condition that
+                // every report shows. A condition that names another
+                // disease already does, with its own reason.
+                let gene_note = row.gene_note().filter(|_| {
+                    !phenotype.is_some_and(|p| {
+                        conditions.iter().any(|c| p.matches(c)) || p.other_disease(g, conditions)
+                    })
+                });
+                let review = review.or(gene_note);
                 if let Some(reason) = &review {
                     f.insert("rule_condition".into(), Value::Str(reason.clone()));
                 }
