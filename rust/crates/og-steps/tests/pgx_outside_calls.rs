@@ -1032,6 +1032,7 @@ TPMT,*8,N/A,Uncertain Function,N/A,N/A,6-18130762-C-T,N/A,FALSE
 /// a synthetic indexed VCF holding the `*3C`, `*8`, `*3B` and `*5` sites at
 /// these `GT:PS` values (`-` leaves a site out of the VCF). `None`: no VCF.
 fn tpmt_phenotype(
+    alleles: &str,
     tmp: &Scratch,
     diplotype: &str,
     phenotype: &str,
@@ -1045,7 +1046,7 @@ fn tpmt_phenotype(
          TPMT,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n",
     )
     .unwrap();
-    fs::write(data.join("allele-table.csv"), TPMT_ALLELES).unwrap();
+    fs::write(data.join("allele-table.csv"), alleles).unwrap();
     let mut text = "##fileformat=VCFv4.2\n\
          ##contig=<ID=chr6,length=170805979>\n\
          ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
@@ -1102,6 +1103,53 @@ fn tpmt_phenotype(
         .collect();
     assert_eq!(row[1], diplotype);
     row[2].clone()
+}
+
+#[test]
+fn tpmt_reference_requires_defining_sites() {
+    let tmp = Scratch::new("tpmt-no-sites");
+    let reference_only = TPMT_ALLELES.lines().take(2).collect::<Vec<_>>().join("\n");
+    assert_eq!(
+        tpmt_phenotype(
+            &reference_only,
+            &tmp,
+            "*1/*1",
+            "Indeterminate",
+            Some(["./."; 4])
+        ),
+        "Indeterminate (*1 not verified: a defining site has no passing reference call)"
+    );
+}
+
+#[test]
+fn tpmt_incomplete_diplotype_cannot_keep_an_archive_phenotype() {
+    let tmp = Scratch::new("tpmt-incomplete");
+    assert_eq!(
+        tpmt_phenotype(
+            TPMT_ALLELES,
+            &tmp,
+            "*1",
+            "Normal Metabolizer",
+            Some(["./."; 4])
+        ),
+        "Indeterminate (thiopurine diplotype evidence)"
+    );
+}
+
+#[test]
+fn tpmt_nonreference_alleles_need_a_defining_alt() {
+    let tmp = Scratch::new("tpmt-no-core");
+    let missing_core = TPMT_ALLELES.replace("6-18147910-A-G", "N/A");
+    assert_eq!(
+        tpmt_phenotype(
+            &missing_core,
+            &tmp,
+            "*5/*5",
+            "Indeterminate",
+            Some(["0/0"; 4])
+        ),
+        "Indeterminate (thiopurine diplotype evidence)"
+    );
 }
 
 #[test]
@@ -1223,14 +1271,14 @@ fn tpmt_phenotypes_come_from_the_cpic_snapshot_not_pypgx_labels() {
     ] {
         let tmp = Scratch::new(&format!("tpmt-{name}"));
         assert_eq!(
-            tpmt_phenotype(&tmp, diplotype, pypgx, Some(gts)),
+            tpmt_phenotype(TPMT_ALLELES, &tmp, diplotype, pypgx, Some(gts)),
             want,
             "{name}"
         );
     }
     let tmp = Scratch::new("tpmt-no-vcf");
     assert_eq!(
-        tpmt_phenotype(&tmp, "*1/*1", "Normal Metabolizer", None),
+        tpmt_phenotype(TPMT_ALLELES, &tmp, "*1/*1", "Normal Metabolizer", None),
         reference,
         "no VCF"
     );

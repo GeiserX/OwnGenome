@@ -347,8 +347,13 @@ fn thiopurine_other_sites(
         return Ok(OtherSites::Unassessed);
     };
     let explained: Vec<String> = first.into_iter().chain(second).collect();
+    let sites = t.gene_core_variants(gene);
+    // A table with only the reference allele provides no sites to verify.
+    if sites.is_empty() {
+        return Ok(OtherSites::Unassessed);
+    }
     let mut out = OtherSites::Reference;
-    for site in t.gene_core_variants(gene) {
+    for site in sites {
         if explained.contains(&site) {
             continue;
         }
@@ -411,6 +416,10 @@ fn thiopurine_phenotype(
     let (Some(first), Some(second)) = (defining(a), defining(b)) else {
         return Ok(Some(THIOPURINE_UNVERIFIED));
     };
+    // Only the reference allele can have an empty definition.
+    if first.is_empty() != (a == "*1") || second.is_empty() != (b == "*1") {
+        return Ok(Some(THIOPURINE_UNVERIFIED));
+    }
     match others {
         OtherSites::Alt => return Ok(Some(THIOPURINE_UNVERIFIED)),
         OtherSites::Unassessed if a == "*1" || b == "*1" => {
@@ -1192,9 +1201,15 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 Ok(cells) => {
                     let col = |k: &str| cells.iter().find(|(h, _)| h == k).map(|(_, v)| v.clone());
                     diplotype = col("Genotype").filter(|v| !v.is_empty()).unwrap_or_else(na);
-                    phenotype = col("Phenotype")
-                        .filter(|v| !v.is_empty())
-                        .unwrap_or_else(na);
+                    // Never fall back to the archive label, even when the
+                    // genotype is incomplete and there is no diplotype to look up.
+                    if matches!(gene, "TPMT" | "NUDT15") {
+                        phenotype = THIOPURINE_UNVERIFIED.to_owned();
+                    } else {
+                        phenotype = col("Phenotype")
+                            .filter(|v| !v.is_empty())
+                            .unwrap_or_else(na);
+                    }
                     if no_rule.contains(gene) {
                         phenotype = "no pypgx phenotype rule".to_owned();
                     } else if LEGACY_PYPGX_GENES.contains(&gene) && phenotype != na() {
