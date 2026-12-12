@@ -8,6 +8,7 @@ export const limit = 24 * 1024 * 1024;
 
 export function familyOf(name) {
   const leaf = name.split('/').pop();
+  if (leaf.endsWith('.g.vcf.gz.pair.tsv')) return 'pair';
   if (/\.vcf(?:\.(?:gz|bgz))?$/i.test(leaf)) return 'vcf';
   if (/\.sam$/i.test(leaf)) return 'sam';
   if (/\.bam$/i.test(leaf)) return 'bam';
@@ -30,9 +31,10 @@ export function canonicalName(name) {
 }
 
 // Ordinary single-disk zip archives. Mask just the four DOS clock bytes
-// in each matched local and central header. Do not rewrite data, names,
+// in each matched local and central header and the exact temporary root
+// described below. Do not rewrite data, member basenames,
 // CRCs, extra fields, compression settings, comments or member order.
-function zipClock(bytes) {
+function zipClock(bytes, details) {
   const end = bytes.length - 22;
   if (end < 0 || bytes.readUInt32LE(end) !== 0x06054b50 ||
       bytes.readUInt16LE(end+20) || bytes.readUInt32LE(end+4)) return bytes;
@@ -42,6 +44,7 @@ function zipClock(bytes) {
       count !== bytes.readUInt16LE(end+8)) return bytes;
   const out = Buffer.from(bytes);
   let expected = 0;
+  const entries=[];
   for (let i = 0; i < count; i++) {
     if (pos+46 > end || out.readUInt32LE(pos) !== 0x02014b50) return bytes;
     const local = out.readUInt32LE(pos+42);
@@ -50,13 +53,28 @@ function zipClock(bytes) {
         !out.subarray(local+4,local+30).equals(out.subarray(pos+6,pos+32))) return bytes;
     const name = out.readUInt16LE(pos+28);
     const extra = out.readUInt16LE(pos+30);
+    const first=out.subarray(local+30,local+30+name);
+    if (!first.equals(out.subarray(pos+46,pos+46+name))) return bytes;
+    entries.push({local:local+30,central:pos+46,name:first.toString('latin1')});
     expected = local+30+name+extra+out.readUInt32LE(local+18);
     if (expected > bytes.readUInt32LE(end+16)) return bytes;
     out.fill(0,local+10,local+14);
     out.fill(0,pos+12,pos+16);
     pos += 46+name+extra+out.readUInt16LE(pos+32);
   }
-  return pos === end && expected === bytes.readUInt32LE(end+16) ? out : bytes;
+  if (pos!==end || expected!==bytes.readUInt32LE(end+16)) return bytes;
+  // The two-member archives use a Python temporary directory as their
+  // shared internal root. Preserve the exact filenames and compressed bytes.
+  if (entries.length===2 && entries.some(e=>/^tmp[a-z0-9_]{8}\/metadata\.txt$/.test(e.name)) &&
+      entries.some(e=>/^tmp[a-z0-9_]{8}\/data\.(tsv|vcf)$/.test(e.name)) &&
+      entries[0].name.slice(0,11)===entries[1].name.slice(0,11)) {
+    for (const e of entries) {
+      out.fill(0,e.local+3,e.local+11);
+      out.fill(0,e.central+3,e.central+11);
+    }
+    details.scratch=true;
+  }
+  return out;
 }
 
 // A single standard gzip member or a stream of BGZF members. Keep every
@@ -88,6 +106,12 @@ function textBytes(raw, family) {
   const lines = text.split('\n');
   if (lines.length > 250000 || /<(?:timestamp|date|id|command|version|metadata|uuid|hash)>/.test(text)) return raw;
   if (family==='html') return raw;
+  if (family==='pair') {
+    // scripts/03-deepvariant.sh passes this exact UTC invocation ID to record-pair.
+    if (lines.length!==9 || lines[8]!=='' || !/^step03-\d{8}T\d{6}Z-[1-9]\d*$/.test(lines[2])) return raw;
+    lines[2]='step03-<id>';
+    return Buffer.from(lines.join('\n'));
+  }
   if (family==='json') JSON.parse(text);
   if (family==='vcf') {
     if (!/^##fileformat=VCFv4\.\d$/.test(lines[0])) return raw;
@@ -115,8 +139,9 @@ export function semantic(raw, family) {
   try {
     let normalized, rule;
     if (family === 'zip') {
-      normalized = zipClock(raw);
-      rule = 'zip-clock';
+      const details={};
+      normalized = zipClock(raw, details);
+      rule = details.scratch ? 'zip-scratch-clock' : 'zip-clock';
     } else if (family === 'pyc' && raw.length > 16 && raw.readUInt16LE(2) === 0x0a0d &&
                raw.readUInt32LE(4) === 0 && raw.readUInt16LE(0) >= 3390 && raw.readUInt16LE(0) < 3700) {
       // CPython timestamp-based bytecode only, retain source size and code.
@@ -130,7 +155,7 @@ export function semantic(raw, family) {
       const data=textBytes(body,'vcf');
       if (data.equals(body)) return strict;
       return { digest:sha(Buffer.concat([Buffer.from(JSON.stringify(headers)+'\n'),data])), rule:'vcf-header' };
-    } else if (['vcf','sam','json','html','tsv','text','log'].includes(family)) {
+    } else if (['vcf','sam','json','pair','tsv','text','log'].includes(family)) {
       normalized = textBytes(raw, family);
       rule = family+'-metadata';
     } else return strict;

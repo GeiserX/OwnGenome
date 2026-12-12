@@ -74,3 +74,36 @@ test('reject ambiguous format, payload and placeholder collisions', () => {
   assert.equal(literal.rule,'exact');
   assert.notEqual(clock.rule,'exact');
 });
+
+test('keep ZIP member basenames and data while masking only the matching temporary root', () => {
+  const fixture=(prefix, text)=>execFileSync('python3',['-c',[
+    'import zipfile, sys, io',
+    'buf=io.BytesIO()',
+    'with zipfile.ZipFile(buf,"w") as z:',
+    '  z.writestr(sys.argv[1]+"/data.tsv",sys.argv[2])',
+    '  z.writestr(sys.argv[1]+"/metadata.txt","note")',
+    'sys.stdout.buffer.write(buf.getvalue())'
+  ].join('\n'), prefix, text]);
+  const x=semantic(fixture('tmp0123abcd','qc=4'),'zip');
+  assert.equal(x.rule,'zip-scratch-clock');
+  assert.deepEqual(x,semantic(fixture('tmp6789efgh','qc=4'),'zip'));
+  assert.notDeepEqual(x,semantic(fixture('tmp6789efgh','qc=3'),'zip'));
+  assert.notDeepEqual(x,semantic(fixture('leg6789efgh','qc=4'),'zip'));
+});
+
+test('a change beside a generated invocation id remains visible', () => {
+  const pair=(id,tail)=>semantic(Buffer.from(['a','b',id,'d','e','f','g',tail,''].join('\n')),'pair');
+  const a=pair('step03-20261111T060708Z-123','7');
+  assert.equal(a.rule,'pair-metadata');
+  assert.deepEqual(a,pair('step03-20261212T010203Z-12345','7'));
+  assert.notDeepEqual(a,pair('step03-20261212T010203Z-12345','8'));
+  assert.notDeepEqual(a,pair('other-20261212T010203Z-12345','7'));
+});
+
+test('contig field order cannot mask altered lengths or names', () => {
+  const format=(attrs)=>semantic(Buffer.from('##fileformat=VCFv4.2\n##fileDate=20250102\n##contig=<'+attrs+'>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'),'vcf');
+  const a=format('ID=1,length=12,assembly=X');
+  assert.deepEqual(a,format('ID=1,assembly=X,length=12'));
+  assert.notDeepEqual(a,format('ID=1,assembly=X,length=13'));
+  assert.notDeepEqual(a,format('ID=2,assembly=X,length=12'));
+});

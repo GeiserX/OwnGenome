@@ -26,14 +26,19 @@ export function normalizeText(line, family) {
   switch (family) {
     case 'vcf':
       if (!line.startsWith('##')) return line;
+      // VCF 4.5 §1.4 permits field reordering within structured lines.
+      // Match only the three distinct contig attributes seen in the paired
+      // artifacts. Preserve each value verbatim and keep the contig sequence.
+      const contig=line.match(/^##contig=<(ID=[^,\s<>]+),(assembly=[^,\s<>]+),(length=\d+)>$/);
+      if (contig) return '##contig=<'+contig[1]+','+contig[3]+','+contig[2]+'>';
       // Only single-field headers. fileDate also accepts compact YYYYMMDD.
       if (line.startsWith('##fileDate=') &&
           isDate(line.slice('##fileDate='.length).replace(/^(\d{4})(\d\d)(\d\d)$/, '$1-$2-$3'))) {
         return '##fileDate=<date>';
       }
       return line
-        .replace(/^(##bcftools_(?:view|norm|call|mpileup)Command=)[^\t]+$/, '$1<command>')
-        .replace(/^(##bcftools_(?:view|norm|call|mpileup)Version=)\d+\.\d+(?:\.\d+)?(?:\+htslib-\d+\.\d+(?:\.\d+)?)?$/, '$1<version>');
+        .replace(/^(##bcftools_(?:view|norm|call|mpileup|concat|convert|split-vep)Command=)[^\t]+$/, '$1<command>')
+        .replace(/^(##bcftools_(?:view|norm|call|mpileup|concat|convert|split-vep)Version=)\d+\.\d+(?:\.\d+)?(?:\+htslib-\d+\.\d+(?:\.\d+)?)?$/, '$1<version>');
     case 'sam':
       // Only CL and VN in a program header with an ID and tagged fields throughout.
       if (!/^@PG(?:\t[A-Za-z][A-Za-z0-9]:[^\t]+)+$/.test(line) || !line.includes('\tID:')) return line;

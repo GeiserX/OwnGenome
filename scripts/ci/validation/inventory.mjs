@@ -211,11 +211,12 @@ function manifest(file, id) {
       check(audit && Object.keys(audit).join() === 'family,rule,pathHash,digest,area,rows');
       check(['other','scratch','install','results'].includes(audit.area));
       check(audit.rows === null || (['vcf','tsv'].includes(audit.family) && digest.test(audit.rows)));
-      check(/^(?:vcf|sam|bam|pyc|zip|json|html|tsv|text|log|other)$/.test(audit.family));
+      check(/^(?:vcf|sam|bam|pyc|zip|json|html|pair|tsv|text|log|other)$/.test(audit.family));
       check(audit.rule === 'exact' ||
         (audit.family === 'vcf' && audit.rule === 'vcf-header') ||
+        (audit.family === 'zip' && audit.rule === 'zip-scratch-clock') ||
         (['zip','pyc'].includes(audit.family) && audit.rule === audit.family+'-clock') ||
-        (['vcf','sam','json','tsv','text','log'].includes(audit.family) && audit.rule === audit.family+'-metadata'));
+        (['vcf','sam','json','pair','tsv','text','log'].includes(audit.family) && audit.rule === audit.family+'-metadata'));
       check(kind === 'file' || audit.family === 'other');
       check(digest.test(audit.digest) && digest.test(audit.pathHash));
       if (audit.rule === 'exact') check(audit.digest === sha256);
