@@ -81,6 +81,7 @@ Pipeline helpers (the steps run these):
   og clinvar join-adjacent|hits|deep-intronic|conflicting-subset|conflicting-hits|ref-check [args]
   og str motif [args]
   og str catalog [args]
+  og str scale-check [args]
   og cdna check [args]
   og cdna scan [args]
   og comphet phase [args]
@@ -234,7 +235,7 @@ const OWN_HELP: &[&str] = &[
     "vcf csq-rank|index",
     "table constraint-join",
     "sv svlen-fix|inv-filter|add-callers|postfilter",
-    "str catalog",
+    "str catalog|scale",
     "qc sex-loss",
     "report render",
     "report publish",
@@ -609,7 +610,8 @@ fn main() -> ExitCode {
             #[cfg(not(feature = "bam"))]
             Some("motif") => no_bam("str motif"),
             Some("catalog") => ExitCode::from(og_setup::strchive::cli(&rest[1..])),
-            _ => usage_error("og str takes motif or catalog"),
+            Some("scale") => io(og_vcf::str_scale::cli, &rest[1..]),
+            _ => usage_error("og str takes motif, catalog or scale"),
         },
         "prs" => match rest.first().map(String::as_str) {
             Some("format") => ExitCode::from(og_steps::prs::cli(&rest[1..])),

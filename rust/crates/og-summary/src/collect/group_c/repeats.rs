@@ -38,6 +38,7 @@ const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG rep
 const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
+const BUNDLED_SIZING_CITATION: &str = "https://github.com/Clinical-Genomics/stranger/blob/v0.10.2/stranger/resources/variant_catalog_grch38.json";
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
 const UGT1A1_SOURCE: &str = "Gammal et al. 2016, PMID 26417955";
@@ -317,6 +318,59 @@ fn weak_links(cat: &[Value]) -> IndexMap<String, &'static str> {
         }
     }
     out
+}
+
+/// A per-record hold or a sizing signature without a verified grading scale.
+struct Held {
+    entry: Option<&'static og_vcf::str_scale::Mismatch>,
+    /// The VCF does not record which thresholds graded it.
+    unrecorded: bool,
+}
+
+fn held(
+    locus: &str,
+    ru: Option<&str>,
+    reference: Option<&str>,
+    flagged: bool,
+    verified: bool,
+) -> Option<Held> {
+    let entry = og_vcf::str_scale::mismatch(locus, ru, reference);
+    let incompatible = locus == "PABPN1" && (ru != Some("GCN") || reference != Some("10"));
+    (flagged || incompatible || (!verified && entry.is_some())).then_some(Held {
+        entry,
+        unrecorded: !flagged,
+    })
+}
+
+/// Why a held grade is not given, and whether a count could lie above the
+/// normal maximum on the thresholds' scale: a count plus the units the
+/// sizing span leaves out (PABPN1's GCA and last GCG codons). Never a
+/// conversion of the count, since the interruptions of an allele vary.
+fn held_reading(h: &Held, counts: &[i128], normal_max: Option<i128>) -> (String, bool) {
+    let Some(e) = h.entry else {
+        return (
+            "The repeat unit and span could not be verified against the grading thresholds. No grade is given. scripts/setup.sh --strchive-data installs a catalog that sizes and grades with one definition.".to_owned(),
+            false,
+        );
+    };
+    let left_out = (i128::from(e.graded_reference) - i128::from(e.reference)).max(0);
+    let above = normal_max.is_some_and(|max| counts.iter().any(|n| n + left_out > max));
+    let (unit, reference, graded_unit, graded_reference) =
+        (e.unit, e.reference, e.graded_unit, e.graded_reference);
+    let mut why = if h.unrecorded {
+        format!(
+            "Sized in {unit} units ({reference} on the reference), as ExpansionHunter's bundled catalog sizes it. Stranger's bundled thresholds count {graded_unit} units ({graded_reference} on the reference), and this VCF does not record which thresholds graded it, so the count and the thresholds may be on different scales. Run step 9b again to record them."
+        )
+    } else {
+        format!(
+            "Sized in {unit} units ({reference} on the reference) as in ExpansionHunter's bundled catalog. Stranger's bundled thresholds count {graded_unit} units ({graded_reference} on the reference). The grading scale could not be verified for this count."
+        )
+    };
+    if above {
+        why.push_str(" On the thresholds' scale this count could be above the usual range. Confirm the repeat size with a clinical test.");
+    }
+    why.push_str(" scripts/setup.sh --strchive-data installs a catalog that sizes and grades with one definition.");
+    (why, above)
 }
 
 /// Clinical interpretation of measured counts where a Stranger size bin is
@@ -954,12 +1008,25 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 })
                 .collect::<Vec<Sizing>>()
         };
-        let sizing = sized_against(if rep == "LRP12" {
+        // A grade on another scale than its count: no status, and no
+        // threshold of that scale sizes or is shown beside the count.
+        let hold = stp.and_then(|_| {
+            held(
+                &rep,
+                get("RU"),
+                get("REF"),
+                info.contains_key(og_vcf::str_scale::FLAG),
+                info.contains_key(og_vcf::str_scale::VERIFIED),
+            )
+        });
+        let sizing = sized_against(if hold.is_some() {
+            None
+        } else if rep == "LRP12" {
             Some(LRP12_REVIEW_MIN)
         } else {
             path_min
         });
-        let raw_status: Vec<&str> = if st.is_some() {
+        let raw_status: Vec<&str> = if st.is_some() && hold.is_none() {
             info.get("STR_STATUS")
                 .copied()
                 .unwrap_or("")
@@ -982,8 +1049,22 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .set("locus", s(&rep))
             .set("repeat_count", s(if called { repcn } else { "." }))
             .set("status", s(&status.join(",")))
-            .set("normal_max", s(&dots("STR_NORMAL_MAX")))
-            .set("pathologic_min", s(&dots("STR_PATHOLOGIC_MIN")))
+            .set(
+                "normal_max",
+                s(&if hold.is_some() {
+                    String::new()
+                } else {
+                    dots("STR_NORMAL_MAX")
+                }),
+            )
+            .set(
+                "pathologic_min",
+                s(&if hold.is_some() {
+                    String::new()
+                } else {
+                    dots("STR_PATHOLOGIC_MIN")
+                }),
+            )
             .set("support", s(field("SO")))
             .set("adsp", s(field("ADSP")))
             .set("ci", s(field("REPCI")))
@@ -1063,6 +1144,15 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         }
         let taf1_reference =
             matches!(rep.as_str(), "TAF1" | "XDP_TAF1") || get("SourceId") == Some("XDP_TAF1");
+        let mismatch = hold.as_ref().map(|h| {
+            let called: Vec<i128> = counts.iter().filter_map(|n| str_int(n)).collect();
+            held_reading(h, &called, str_int(&dots("STR_NORMAL_MAX")))
+        });
+        let (ungradable, possibly_above) = match &mismatch {
+            Some((why, true)) => (None, Some(why.as_str())),
+            Some((why, false)) => (Some(why.as_str()), None),
+            None => (None, None),
+        };
         let withheld = taf1_reference.then_some(TAF1_REFERENCE_NOTE).or_else(|| {
             get("SourceId")
                 .filter(|_| get("Source") == Some("STRchive"))
@@ -1073,6 +1163,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                             || why.starts_with("STRchive describes a risk association")
                     })
                 })
+                .or(ungradable)
         });
         if taf1_reference {
             item.put("clinical_status", s("not_graded"));
@@ -1085,9 +1176,21 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 if !taf1_reference {
                     item.put("clinical_status", s("not_graded"));
                     item.put("clinical_note", s(why));
-                    item.put("clinical_citation", s("https://strchive.org/"));
+                    item.put(
+                        "clinical_citation",
+                        s(if ungradable == Some(why) {
+                            BUNDLED_SIZING_CITATION
+                        } else {
+                            "https://strchive.org/"
+                        }),
+                    );
                 }
                 clinical_status = Some("not_graded");
+            } else if let Some(why) = possibly_above {
+                item.put("clinical_status", s("uncertain"));
+                item.put("clinical_note", s(why));
+                item.put("clinical_citation", s(BUNDLED_SIZING_CITATION));
+                clinical_status = Some("uncertain");
             } else if matches!(
                 rep.as_str(),
                 "ATXN1"
