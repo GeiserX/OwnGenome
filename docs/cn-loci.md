@@ -102,6 +102,8 @@ The couple screen (step 39) reads the table with `og couple screen --cn-interval
 
 To change a row, change its rule or hand row in `rust/crates/og-dev/src/build/cn_intervals.rs`, or a pinned download in `scripts/ci/build-cn-intervals.sh`, rebuild og (`scripts/setup.sh --og`) and run `scripts/ci/build-cn-intervals.sh`; `--check` fails when the catalog is not what the downloads give.
 
+When a ClinGen row changes name or span, recheck its match against the ClinGen curation list using at least 95% reciprocal overlap or a curation name that lists the row's breakpoints. Update `assets/clingen_region_dosage.tsv` if the match changes or the locus is renamed. Remove the entry if neither criterion still holds. The reports look up scores by locus name, so the catalog test cannot detect a change of span alone.
+
 ## One owner per locus
 
 A gene gets a row only when no pinned caller already counts it. The pinned Parascopy data (version 1.7) models 167 genes, among them AMY1C, C4A, CFH, CFHR4, FCGR3A, CHRNA7, APOBEC3A and GYPA. Parascopy owns those, so the engine never gets a row for them. A model covers its main region and the paralog copies it counts with it: C4A's model also covers C4B. `assets/parascopy_models_v1.7.txt` lists every one of those regions, and `rust/crates/og-cn/tests/genome_cn.rs` fails when a row's targets or controls overlap one. Naming the model in `cross_check` does not lift that. Planted rows on AMY1C and on C4B show the check catching them.
