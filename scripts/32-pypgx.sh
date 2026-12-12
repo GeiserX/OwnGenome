@@ -145,6 +145,12 @@ rm -f "${OUTPUT_DIR}/depth_of_coverage.zip" "${OUTPUT_DIR}/control_statistics.zi
 GQ_FLOOR=${PYPGX_GQ_FLOOR:-20}
 [[ "$GQ_FLOOR" =~ ^[0-9]+$ ]] || { echo "ERROR: PYPGX_GQ_FLOOR must be a whole number, got '${GQ_FLOOR}'" >&2; exit 1; }
 
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
+prepare_region_vcf "$VCF" "$OUTPUT_DIR"
+VCF=$CHECKED_VCF
+
 # CYP2D6 depth check: mosdepth over CYP2D6 and its flanks, all reads and
 # MAPQ >= 1, judged by og pgx cyp2d6-check (the regions come from
 # og pgx cyp2d6-bed). Beside the verdict, og pgx cyp2d6-measure counts the
@@ -243,7 +249,7 @@ run_in --cpus 4 --memory 8g \
     VCF_GENES="'"${VCF_GENES}"'"
     OUTBASE="/genome/${SAMPLE}/pypgx"
     BAM="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
-    VCF="/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+    VCF=$1
     DOC="${OUTBASE}/depth_of_coverage.zip"
     CTRL="${OUTBASE}/control_statistics.zip"
     FAILED=""
@@ -313,7 +319,7 @@ run_in --cpus 4 --memory 8g \
     fi
     # Exit non-zero if ALL genes failed
     [ "$SUCCEEDED" -gt 0 ] || exit 1
-  '
+  ' _ "$(cpath "$VCF")"
 
 echo ""
 echo "Extracting results and building summary..."

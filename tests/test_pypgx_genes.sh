@@ -149,7 +149,7 @@ elif [ "$1" = /pgp-bin/og ] && [ "$2" = cn ] && [ "$3" = check-bam ]; then
 elif [ "$1" = bash ] && [ "$2" = -c ]; then
   # The fake CLI has no installed package. The image smoke exercises the writer.
   cmd=${3//\/genome\//${GENOME_DIR}/}
-  PATH="${PYPGX_BIN}:$PATH" bash -c "${cmd/. \/pypgx-writer.sh/:}"
+  PATH="${PYPGX_BIN}:$PATH" bash -c "${cmd/. \/pypgx-writer.sh/:}" _ "$(host "$5")"
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = pypgx-summary ]; then
   printf '%s\n' "$*" >> "$SUMMARY_LOG"
   while [ $# -gt 0 ]; do [ "$1" = --out ] && printf 'Gene\n' > "$(host "$2")"; shift; done
@@ -215,6 +215,22 @@ done
 WANT_BAM=$(rows "$CAT" | awk -F'\t' '$2 == "bam" {print $1}' | paste -sd ' ' -)
 WANT_VCF=$(rows "$CAT" | awk -F'\t' '$2 == "vcf" {print $1}' | paste -sd ' ' -)
 run32 "$CAT" alt shipped
+# Both caller modes and the summary must see the very same private VCF.
+private=$(awk '{for (i=1; i<NF; i++) if ($i=="--vcf") print $(i+1)}' "$WORK/shipped.summary")
+if [[ "$private" != /genome/"$S"/pypgx/.input-check.*/"$S".vcf.gz ]]; then
+  bad "summary did not get the private VCF"
+elif awk -v want="${G}${private#/genome}" '
+    $1 == "run-ngs-pipeline" {
+      seen = 0
+      for (i=1; i<NF; i++) if ($i == "--variants" && $(i+1) == want) seen++
+      if (seen != 1) exit 1
+      calls++
+    }
+    END {if (!calls) exit 1}' "$WORK/shipped.pypgx"; then
+  ok "every gene and the summary read the same private VCF"
+else
+  bad "a PyPGx call did not use the private VCF"
+fi
 expect "shipped table, ALT header: BAM-mode calls" "$(bam_calls shipped)" "$WANT_BAM"
 expect "shipped table, ALT header: VCF-only calls" "$(vcf_calls shipped)" "$WANT_VCF"
 expect "shipped table: 13 BAM-mode calls" "$(wc -w <<<"$(bam_calls shipped)" | tr -d ' ')" 13
