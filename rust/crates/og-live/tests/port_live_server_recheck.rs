@@ -130,14 +130,30 @@ fn a_check_older_than_the_runs_manifest_is_left_out() {
     );
 }
 
-/// The ClinVar lock block of a script: from `CVLOCK=` through its closing
-/// `fi`.
-fn lock_block(path: &Path) -> String {
-    let text = fs::read_to_string(path).unwrap();
-    let re = regex::Regex::new(r"(?ms)^CVLOCK=.*?\n  fi\nfi\n").unwrap();
+/// The shared ClinVar read lock: the `clinvar_read_lock` function of
+/// scripts/lib/common.sh, from its first line through its closing `}`.
+fn lock_function() -> String {
+    let text = fs::read_to_string(repo().join("scripts/lib/common.sh")).unwrap();
+    let re = regex::Regex::new(r"(?ms)^clinvar_read_lock\(\) \{\n.*?^\}\n").unwrap();
     re.find(&text)
         .map(|m| m.as_str().to_owned())
         .unwrap_or_default()
+}
+
+/// The ClinVar lock block of a script: the shared function plus the script's
+/// own top-level call of it (a call inside `$(...)` or a pipeline would let
+/// fd 7 close at once, so only a line that starts with the call counts).
+fn lock_block(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap();
+    let call = regex::Regex::new(r"(?m)^clinvar_read_lock \S+\n").unwrap();
+    let Some(call) = call.find(&text) else {
+        return String::new();
+    };
+    let f = lock_function();
+    if f.is_empty() {
+        return String::new();
+    }
+    format!("{f}{}", call.as_str())
 }
 
 /// `block`, run in bash while another process holds the lock exclusive: it
@@ -203,7 +219,7 @@ fn the_clinvar_lock_block_waits_for_a_refresh_then_goes_on() {
         println!("[SKIP] flock is not installed: the ClinVar lock block is not run here");
         return;
     }
-    let flock_line = regex::Regex::new(r"(?m)^    flock -s -n 7 .*$").unwrap();
+    let flock_line = regex::Regex::new(r"(?m)^ +flock -s -n 7 .*$").unwrap();
     for (i, script) in ["scripts/run-all.sh", "scripts/06-clinvar-screen.sh"]
         .iter()
         .enumerate()
@@ -212,7 +228,7 @@ fn the_clinvar_lock_block_waits_for_a_refresh_then_goes_on() {
         assert!(!block.is_empty(), "no ClinVar lock block in {script}");
         let (ok, detail) = lock_waits(&block, &format!("cvlock-{i}"));
         assert!(ok, "{script}: {detail}");
-        let planted = flock_line.replace(&block, "    :").into_owned();
+        let planted = flock_line.replace(&block, "      :").into_owned();
         assert_ne!(planted, block, "the control's line is not in {script}");
         let (still, _) = lock_waits(&planted, &format!("cvlock-planted-{i}"));
         assert!(

@@ -1160,40 +1160,10 @@ pub fn megane_kmers(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 
 // --- --locityper-data ---------------------------------------------------------------
 
-/// awk's number of a string: its leading numeric part ("12ab" is 12), 0
-/// when it has none.
+/// awk's number of a string (`keep::awk_number`), after blanks, tabs and
+/// newlines only: what this installer's own parser skipped.
 pub fn awk_num(s: &str) -> f64 {
-    let t = s.trim_start_matches([' ', '\t', '\n']);
-    let b = t.as_bytes();
-    let mut i = 0;
-    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
-        i += 1;
-    }
-    let digits_from = |mut j: usize| {
-        while j < b.len() && b[j].is_ascii_digit() {
-            j += 1;
-        }
-        j
-    };
-    let int_end = digits_from(i);
-    let mut end = int_end;
-    if end < b.len() && b[end] == b'.' {
-        end = digits_from(end + 1);
-    }
-    if end == i || (end == i + 1 && b.get(i) == Some(&b'.')) {
-        return 0.0;
-    }
-    if end < b.len() && (b[end] == b'e' || b[end] == b'E') {
-        let mut k = end + 1;
-        if k < b.len() && (b[k] == b'+' || b[k] == b'-') {
-            k += 1;
-        }
-        let k2 = digits_from(k);
-        if k2 > k {
-            end = k2;
-        }
-    }
-    t[..end].parse().unwrap_or(0.0)
+    keep::awk_number_after(b" \t\n", s.as_bytes())
 }
 
 /// The records of TEXT as awk reads them: split at '\n', a last line with
@@ -1817,16 +1787,6 @@ mod tests {
         assert_eq!(strip_ext("/g/ref.fasta"), "/g/ref");
         assert_eq!(strip_dir("/g/reference/x", "/g"), "reference/x");
         assert_eq!(strip_dir("/other/x", "/g"), "/other/x");
-    }
-
-    #[test]
-    fn awk_reads_the_leading_number() {
-        assert_eq!(awk_num("248956422"), 248_956_422.0);
-        assert_eq!(awk_num("12ab"), 12.0);
-        assert_eq!(awk_num("ab"), 0.0);
-        assert_eq!(awk_num(""), 0.0);
-        assert_eq!(awk_num("1e3x"), 1000.0);
-        assert_eq!(awk_num("."), 0.0);
     }
 
     #[test]
