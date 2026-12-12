@@ -1,0 +1,163 @@
+// The explorer lives for one opening of the report's gated snapshot.
+// It never fetches results separately or retains an earlier selection.
+(function () {
+  'use strict';
+  const U = window.PGPUI, D = window.PGPExplorerData;
+  const { add, el } = U;
+  const node = (tag, name, text) => el(tag, { 'class': 'gx-' + name }, text);
+  function button(name, text, action) {
+    const b = node('button', name, text);
+    b.type = 'button';
+    b.addEventListener('click', action);
+    return b;
+  }
+  function save(records, build) {
+    const items = records.map(({ finding: f, row }) => ({
+      title: f.title, gene: f.gene, level: f.level_words, place: D.locus(row),
+      hgvs: row?.hgvs, zygosity: row?.zyg, detail: f.detail,
+      explanation: f.text, evidence: f.evidence, caveat: f.caveat, steps: f.steps
+    }));
+    const file = new Blob([JSON.stringify({ build, findings: items }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
+    const a = el('a', { href: url, download: 'visible-findings.json' });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  window.PGPExplorer = function (model, visible, report, navigate, onClose) {
+    const byId = new Map(visible.map(r => [r.id, r]));
+    const records = report.findings.map(f => ({ finding: f, row: byId.get(f.id) }));
+    const build = model.doc.build;
+    const dialog = el('dialog', { 'class': 'gx', 'aria-labelledby': 'gx-title' });
+    const title = el('h2', { id: 'gx-title' }, 'Genome explorer');
+    const close = button('close', 'Close  ×', () => dialog.close());
+    const header = add(node('div', 'header'), title, node('span', 'build', build), close);
+    const layout = node('div', 'layout'), left = node('div', 'overview');
+    const plotBox = node('div', 'plot'), chroms = node('div', 'chromosomes');
+    const summary = node('span', 'summary', 'Choose a chromosome to zoom in');
+    const caption = add(node('div', 'caption'), node('span', 'key', '●  Mapped findings'), summary);
+    const lane = node('div', 'lane');
+    const stage = add(node('div', 'stage'), plotBox, chroms);
+    add(lane, stage);
+    const detail = node('section', 'detail');
+    detail.setAttribute('aria-label', 'Selected finding');
+    const search = el('input', { type: 'search', autocomplete: 'off', spellcheck: 'false',
+      placeholder: 'Gene, rsID, HGVS or keyword', 'aria-label': 'Search visible report findings' });
+    const filter = el('select', { 'aria-label': 'Filter by report level' });
+    add(filter, el('option', { value: '' }, 'All report levels'));
+    const levels = new Map(records.map(({ finding: f }) => [f.level, f.level_words || U.LEVEL_WORDS[f.level]]));
+    levels.forEach((words, level) => add(filter, el('option', { value: level }, words)));
+    const count = el('span', { role: 'status' });
+    const rows = node('div', 'rows');
+    const exportButton = button('save', 'Export JSON', () => save(filtered, build));
+    exportButton.title = 'Download these findings and caveats to a private location';
+    const tours = node('nav', 'tours');
+    tours.setAttribute('aria-label', 'Guided report sections');
+    for (const [id, label] of [['ancestry-fine', 'Ancestry'], ['traits-panel', 'Traits'], ['cpic', 'Medicines']]) {
+      if (report.sections.includes(id)) {
+        const link = el('a', { href: '#s/' + id }, label + ' ↗');
+        link.addEventListener('click', () => dialog.close());
+        add(tours, link);
+      }
+    }
+    add(left, caption, lane, node('p', 'hint', 'Lengths share one scale. Purple marks centromeres. Choose a dot to see its evidence.'),
+      add(node('div', 'tools'), search, filter), add(node('div', 'count'), count, exportButton), rows, tours);
+    add(layout, left, detail);
+    add(dialog, header, layout);
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    const plot = window.PGPExplorerPlot(plotBox, model);
+    let filtered = [], selected = -1, disposed = false;
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      plot.dispose();
+      dialog.remove();
+      onClose();
+    }
+    dialog.addEventListener('close', dispose, { once: true });
+    // Keep the underlying map's global shortcuts out of a modal.
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    function go(target) {
+      dialog.close();
+      navigate(target);
+    }
+    model.chroms.forEach((c, index) => {
+      const b = button('chrom', c.n.replace(/^chr/, ''), event => {
+        const hit = event.detail > 0 && plot.hit(c.n, event.clientY);
+        if (!hit) { go({ index }); return; }
+        pick(filtered.findIndex(record => record.row === hit));
+        rows.children[selected].scrollIntoView({ block: 'nearest' });
+      });
+      const label = c.n + ' · ' + (c.len / 1e6).toFixed(1) + ' Mb';
+      b.setAttribute('aria-label', 'Open ' + label);
+      function highlight(active) {
+        summary.textContent = active ? label : 'Choose a chromosome to zoom in';
+        plot.highlight(active ? index : -1);
+      }
+      for (const event of ['pointerenter', 'focus']) b.addEventListener(event, () => highlight(true));
+      for (const event of ['pointerleave', 'blur']) b.addEventListener(event, () => highlight(false));
+      add(chroms, b);
+    });
+    function pick(i) {
+      const record = filtered[i];
+      if (selected >= 0) rows.children[selected]?.setAttribute('aria-pressed', 'false');
+      selected = record ? i : -1;
+      detail.replaceChildren();
+      detail.scrollTop = 0;
+      plot.update(filtered.map(r => r.row).filter(Boolean), record?.row);
+      if (!record) {
+        add(detail, node('p', 'hint', 'No visible findings match. The map still opens each chromosome.'));
+        return;
+      }
+      rows.children[i].setAttribute('aria-pressed', 'true');
+      const { finding: f, row } = record;
+      const next = button('step', 'Next →', () => move(1));
+      const prev = button('step', '← Previous', () => move(-1));
+      next.disabled = prev.disabled = filtered.length < 2;
+      add(detail, add(node('div', 'pager'), prev, node('span', 'counter', (i+1) + ' / ' + filtered.length), next),
+        U.findingLevel(f.level, f.level_words), node('h3', 'title', f.title),
+        node('p', 'lead', f.text));
+      const facts = [['Gene', f.gene], [row && !f.viewer ? 'Gene span' : 'Location', D.locus(row)], ['Variant', row?.hgvs],
+        ['Zygosity', ({het: 'Heterozygous', hom: 'Homozygous', hemi: 'Hemizygous'})[row?.zyg]], ['Detail', f.detail]].filter(pair => pair[1]);
+      add(detail, U.facts(facts));
+      if (row) add(detail, button('zoom', 'Inspect on map  →', () => go({ id: row.id })));
+      add(detail, node('h4', 'sub', 'Evidence'), U.facts(f.evidence),
+        el('a', { href: 'finding/' + encodeURIComponent(f.id) + '/' }, 'Open finding and sources ↗'));
+      for (const text of f.caveat || []) add(detail, node('p', 'warning', text));
+      if (f.plan?.length) {
+        add(detail, node('h4', 'sub', 'Discussion plan'));
+        const steps = el('ol');
+        f.plan.forEach(text => add(steps, el('li', {}, text)));
+        add(detail, steps);
+      }
+      add(detail, node('p', 'hint', 'Research result. Confirm any finding with a certified laboratory before acting on it.'));
+    }
+    function move(delta) {
+      pick((selected + delta + filtered.length) % filtered.length);
+      rows.children[selected].scrollIntoView({ block: 'nearest' });
+      detail.querySelector(delta > 0 ? '.gx-step:last-child' : '.gx-step').focus({ preventScroll: true });
+    }
+    function update() {
+      filtered = records.filter(r => (!filter.value || r.finding.level === filter.value) && D.matches(r, search.value));
+      count.textContent = filtered.length + ' of ' + records.length + ' visible findings';
+      exportButton.disabled = !filtered.length;
+      rows.replaceChildren();
+      filtered.forEach(({ finding: f, row }, i) => {
+        const b = button('row', '', () => {
+          pick(i);
+          if (window.matchMedia('(max-width: 900px)').matches) detail.scrollIntoView({ block: 'start' });
+        });
+        b.setAttribute('aria-pressed', 'false');
+        add(b, node('span', 'gene', f.gene || '—'), node('span', 'name', f.title),
+          node('span', 'pos', D.locus(row) || 'Unplaced'));
+        add(rows, b);
+      });
+      pick(0);
+    }
+    search.addEventListener('input', update);
+    filter.addEventListener('change', update);
+    update();
+    return function () { dialog.close(); dispose(); };
+  };
+}());

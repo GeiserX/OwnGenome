@@ -1,0 +1,1 @@
+- Open the genome explorer from the live map to review findings alongside their evidence, jump to a chromosome or gene, and export filtered results locally.

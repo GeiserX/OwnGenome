@@ -794,7 +794,10 @@
   function drawLead() {
     var slot = document.getElementById('lead-slot');
     slot.textContent = '';
-    if (!results || !(results.chapters || []).length) { return; }
+    if (!results || !(results.chapters || []).length) {
+      if (genomeMap) { genomeMap.dismiss(); }
+      return;
+    }
     var row = el('div', { 'class': 'row' });
     var main = el('div', {});
     var p = el('p', { 'class': 'lede dropcap', id: 'lead' });
@@ -848,7 +851,12 @@
       if (!genomeMap) {
         var mapUrl = replay ? 'map.json' : 'map.json?snapshot=' + encodeURIComponent(resultsKey);
         genomeMap = window.PGPMap.create({ url: mapUrl, veil: mapVeil, now: mapNow, known: mapKnown, stepDone: stepDone, open: function (id) { setShown(id, true); },
-          close: function (id) { setShown(id, false); }, fallback: mapFallback });
+          close: function (id) { setShown(id, false); }, fallback: mapFallback,
+          report: function () {
+            return { findings: findingsNow(), sections: cards().filter(function (c) {
+              return gate(c) === 'show';
+            }).map(function (c) { return c.id; }) };
+          } });
       }
       add(slot, genomeMap.node);
       genomeMap.refresh(resultsKey);
@@ -1155,6 +1163,7 @@
         render();
         route();
       }).catch(function (error) {
+        if (genomeMap) { genomeMap.dismiss(); }
         unloaded = true;
         results = null;
         drawSections();

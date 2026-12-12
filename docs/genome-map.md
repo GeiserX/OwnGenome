@@ -2,6 +2,16 @@
 
 The genome map is Figure 1 of each person's page on the live site (`docs/live-site.md`). It draws one person's genome from the whole set of chromosomes down to the exons of one gene, with the findings, the runs of homozygosity and the genes in place. It runs in the browser from one file the server builds for the run, and it needs no outside service: gene names and gene models come from the GENCODE files setup installs.
 
+## Review findings in the genome explorer
+
+On a person’s page choose **Open genome explorer**. Each column is one chromosome, with the short arm at the top. All columns use the same scale. The bands come from the reference genome. A gold dot marks a visible report finding. A gene span locates the gene as a whole and does not identify a changed base. Dots can overlap. Use the list below the chromosomes to reach each finding separately.
+
+Choose a dot or a list entry to read its explanation, evidence, limitations and discussion plan. **Previous** and **Next** step through your filtered list. Select a report level for a guided review, or search the visible findings by gene, rsID, change or text. The search covers the report fields, which may omit an identifier. For other genes and genomic coordinates, use the map's search box. Choose a chromosome number or **Inspect on map** to move to the detailed tracks. Escape closes the explorer.
+
+**Export JSON** saves the filtered findings and their caveats to your device. The file contains personal genetic information. Keep it in a private location. A missing entry does not establish that a variant is absent.
+
+The picture uses WebGL2 when available and falls back to Canvas. The list, keyboard controls and report links work in both modes.
+
 ## What the map shows
 
 The map has five levels. The level follows how many bases one screen pixel covers, so each level shows the same detail at any window size; the reads level is any view under 50 kb.
