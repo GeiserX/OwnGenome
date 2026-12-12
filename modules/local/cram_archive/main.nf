@@ -154,7 +154,7 @@ process CRAM_TO_BAM {
         echo "ERROR: the restored BAM content differs from the CRAM" >&2
         exit 1
     fi
-    og-intake-receipt write ${row} cram "\$bam" "\$bam.bai" bam.receipt
+    og-intake-receipt write ${row} bam:cram "\$bam" "\$bam.bai" bam.receipt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -166,7 +166,7 @@ process CRAM_TO_BAM {
     """
     og-intake-receipt check ${row} cram in.cram in.cram.crai in.receipt
     touch "\${OG_SAMPLE}_from_cram.bam" "\${OG_SAMPLE}_from_cram.bam.bai"
-    og-intake-receipt write ${row} cram "\${OG_SAMPLE}_from_cram.bam" "\${OG_SAMPLE}_from_cram.bam.bai" bam.receipt
+    og-intake-receipt write ${row} bam:cram "\${OG_SAMPLE}_from_cram.bam" "\${OG_SAMPLE}_from_cram.bam.bai" bam.receipt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

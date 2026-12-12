@@ -256,36 +256,36 @@ workflow {
     // Fail-fast: stop when enabled tools lack required databases
 
     def db_requirements = [
-        ['vep',              'vep_cache',         '--vep_cache'],
-        ['cpsr',             'pcgr_data',         '--pcgr_data'],
-        ['cpsr',             'vep_cache_cpsr',    '--vep_cache_cpsr'],
-        ['expansion_hunter', 'expansion_catalog', '--expansion_catalog'],
-        ['hla_typing',       'hla_dat',           '--hla_dat'],
-        ['hla_typing',       'hla_genes',         '--hla_genes'],
-        ['clinvar',          'clinvar',           '--clinvar'],
-        ['clinvar',          'clinvar_index',     '--clinvar_index'],
-        ['pypgx',            'pypgx_bundle',      '--pypgx_bundle'],
-        ['annotsv',          'annotsv_annotations', '--annotsv_annotations'],
-        ['cnvpytor',         'cnvpytor_resources', '--cnvpytor_resources'],
-        ['sample_qc',        'somalier_sites',     '--somalier_sites'],
-        ['sample_qc',        'verifybamid2_panel', '--verifybamid2_panel'],
-        ['cyrius',           'cyrius_install',     '--cyrius_install'],
-        ['parascopy',        'parascopy_data',     '--parascopy_data'],
-        ['y_haplogroup',     'yleaf_data',         '--yleaf_data'],
-        ['ancestry_fine',    'ancestry_fine_panel', '--ancestry_fine_panel'],
-        ['consumer_export',  'consumer_sites',     '--consumer_sites'],
-        ['archaic',          'archaic_data',       '--archaic_data'],
-        ['ancient',          'ancient_panel',      '--ancient_panel'],
-        ['viral',            'viral_ref',          '--viral_ref'],
-        ['exomiser',         'exomiser_data',      '--exomiser_data'],
-        ['chip',             'chip_gff',           '--chip_gff'],
-        ['mei',              'megane_kmers',       '--megane_kmers'],
-        ['mocha',            'mocha_data',         '--mocha_data'],
-        ['locityper',        'locityper_data',     '--locityper_data'],
+        ['vep',              params.vep_cache,         '--vep_cache'],
+        ['cpsr',             params.pcgr_data,         '--pcgr_data'],
+        ['cpsr',             params.vep_cache_cpsr,    '--vep_cache_cpsr'],
+        ['expansion_hunter', params.expansion_catalog, '--expansion_catalog'],
+        ['hla_typing',       params.hla_dat,           '--hla_dat'],
+        ['hla_typing',       params.hla_genes,         '--hla_genes'],
+        ['clinvar',          params.clinvar,           '--clinvar'],
+        ['clinvar',          params.clinvar_index,     '--clinvar_index'],
+        ['pypgx',            params.pypgx_bundle,      '--pypgx_bundle'],
+        ['annotsv',          params.annotsv_annotations, '--annotsv_annotations'],
+        ['cnvpytor',         params.cnvpytor_resources, '--cnvpytor_resources'],
+        ['sample_qc',        params.somalier_sites,     '--somalier_sites'],
+        ['sample_qc',        params.verifybamid2_panel, '--verifybamid2_panel'],
+        ['cyrius',           params.cyrius_install,     '--cyrius_install'],
+        ['parascopy',        params.parascopy_data,     '--parascopy_data'],
+        ['y_haplogroup',     params.yleaf_data,         '--yleaf_data'],
+        ['ancestry_fine',    params.ancestry_fine_panel, '--ancestry_fine_panel'],
+        ['consumer_export',  params.consumer_sites,     '--consumer_sites'],
+        ['archaic',          params.archaic_data,       '--archaic_data'],
+        ['ancient',          params.ancient_panel,      '--ancient_panel'],
+        ['viral',            params.viral_ref,          '--viral_ref'],
+        ['exomiser',         params.exomiser_data,      '--exomiser_data'],
+        ['chip',             params.chip_gff,           '--chip_gff'],
+        ['mei',              params.megane_kmers,       '--megane_kmers'],
+        ['mocha',            params.mocha_data,         '--mocha_data'],
+        ['locityper',        params.locityper_data,     '--locityper_data'],
     ]
 
-    db_requirements.each { tool, param_name, flag ->
-        if (tools_list.contains(tool) && !params[param_name]) {
+    db_requirements.each { tool, configured, flag ->
+        if (tools_list.contains(tool) && !configured) {
             error "Tool '${tool}' is enabled in --tools but ${flag} is not set. " +
                   "Either provide ${flag} or remove '${tool}' from --tools."
         }
@@ -716,6 +716,7 @@ workflow {
     // WORKFLOW 0: UPSTREAM — FASTQ to BAM, sex check, BAM to VCF and gVCF
     // ═══════════════════════════════════════════════════════════════════
     UPSTREAM(
+        row_number,
         ch_fastq,
         ch_bam_call,
         ch_bam_given,
@@ -727,12 +728,12 @@ workflow {
     // Every sample's VCF: the one given, or the one DeepVariant called; and
     // its gVCF, when the samplesheet gives one or DeepVariant wrote one
     // (GVCF_PRECHECK ran before the binding, in Sample identity above.)
-    // A VCF called here gets its receipt from CALLED_RECEIPT, so
-    // VCF_PRECHECK checks every VCF it reads against one.
-    CALLED_RECEIPT(UPSTREAM.out.vcf.map { meta, vcf, idx -> [meta, row_number[meta.id], vcf, idx] })
+    // DEEPVARIANT wrote the receipt beside its output pair. Check the
+    // staged bytes and expected row again before forwarding its receipt.
+    CALLED_RECEIPT(UPSTREAM.out.vcf.map { meta, vcf, idx, rc -> [meta, row_number[meta.id], vcf, idx, rc] })
     ch_vcf_called = UPSTREAM.out.vcf
-        .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
-        .join(CALLED_RECEIPT.out.receipt.map { meta, rc -> [meta.id, rc] })
+        .map { meta, vcf, idx, rc -> [meta.id, meta, vcf, idx] }
+        .join(CALLED_RECEIPT.out.receipt.map { meta, rc -> [meta.id, rc] }, failOnMismatch: true, failOnDuplicate: true)
         .map { id, meta, vcf, idx, rc -> [meta, vcf, idx, rc] }
     ch_vcf_input = ch_vcf_given.mix(ch_gvcf_row_vcf, ch_vcf_called)
     ch_gvcf = ch_gvcf_given_checked.mix(UPSTREAM.out.gvcf)

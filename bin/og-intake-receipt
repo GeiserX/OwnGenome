@@ -22,6 +22,7 @@ case "$row" in ''|0*|*[!0-9]*) echo 'ERROR: invalid intake row' >&2; exit 1 ;; e
 case "$column" in
     bam|cram|vcf|gvcf) role=$column ;;
     called) role=vcf ;;
+    bam:cram) column=cram role=bam ;;
     *) echo 'ERROR: invalid intake column' >&2; exit 1 ;;
 esac
 if [ "$cmd" = check ] && [ ! -s "$receipt" ]; then
@@ -31,8 +32,10 @@ fi
 # A failed hash must never compare equal to an empty field. Compare the
 # complete receipt, including the expected row and role. Never print a
 # field from a receipt that came from elsewhere.
-f=$(digest "$file")
-x=$(digest "$index")
+if ! f=$(digest "$file" 2>/dev/null) || ! x=$(digest "$index" 2>/dev/null); then
+    echo "ERROR: samplesheet row ${row}, column ${column}: cannot hash the staged file and index." >&2
+    exit 1
+fi
 expected() {
     printf 'receipt\tog-intake-1\nrow\t%s\ncolumn\t%s\nrole\t%s\nfile\t%s\nindex\t%s\n' \
         "$row" "$column" "$role" "$f" "$x"

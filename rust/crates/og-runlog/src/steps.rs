@@ -168,6 +168,22 @@ mod tests {
     }
 
     #[test]
+    fn catalogue_keeps_empty_trailing_fields() {
+        // Git treats the TSV's final delimiter as whitespace. Check the
+        // actual schema here, including the optional reads field.
+        for (i, line) in std::fs::read_to_string(repo_steps())
+            .unwrap()
+            .lines()
+            .enumerate()
+        {
+            if !line.starts_with('#') && !line.is_empty() {
+                assert_eq!(line.split('\t').count(), 11, "line {}", i + 1);
+                assert!(!line.ends_with(' '), "line {}", i + 1);
+            }
+        }
+    }
+
+    #[test]
     fn reads_the_catalogue() {
         let steps = read_steps(&repo_steps()).unwrap();
         assert!(steps.len() > 50);
@@ -178,6 +194,7 @@ mod tests {
                 "MINIMAP2_INDEX",
                 "ALIGN_MINIMAP2",
                 "CRAM_TO_BAM",
+                "INTAKE_FORMAT",
                 "ALIGNMENT_PRECHECK",
             ]
         );
@@ -186,7 +203,16 @@ mod tests {
         assert_eq!(s02.hours_from, "measured");
         let owners = process_steps(&steps);
         assert_eq!(owners["ALIGNMENT_PRECHECK"], "02");
-        assert_eq!(owners["GVCF_PRECHECK"], "03");
+        assert_eq!(owners["INTAKE_FORMAT"], "02");
+        for process in [
+            "GVCF_PRECHECK",
+            "CALLED_RECEIPT",
+            "IDENTITY_ROSTER",
+            "IDENTITY_BIND",
+            "IDENTITY_COHORT",
+        ] {
+            assert_eq!(owners[process], "03");
+        }
         // PRS is listed by steps 25 and 26: the first owns it.
         assert_eq!(owners["PRS"], "25");
         // DeepVariant's 13.5 h makes it 27 h.

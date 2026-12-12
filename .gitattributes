@@ -9,3 +9,6 @@
 
 # SVG images
 *.svg binary
+
+# Empty reads cells require a final tab. og-runlog tests enforce the 11 fields.
+assets/steps.tsv whitespace=-blank-at-eol

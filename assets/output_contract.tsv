@@ -23,6 +23,7 @@
 #              top-level keys; comma-separated, - for none. More columns may come; none of these may go.
 kind	name	step	process	legs	format	stability	e2e	required
 file	.owngenome-identity/{sample}	03	IDENTITY_COHORT	nextflow	dir	experimental	-	-
+file	called.receipt	03	DEEPVARIANT	nextflow	tsv	internal	-	-
 file	cohort.tsv	03	IDENTITY_COHORT	nextflow	tsv	internal	-	-
 file	multiqc/multiqc_report.html	28	MULTIQC_COHORT	nextflow	html	stable	-	-
 file	multiqc/multiqc_report_data	28	MULTIQC_COHORT	nextflow	dir	stable	-	-

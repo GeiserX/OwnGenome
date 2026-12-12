@@ -56,13 +56,14 @@ process INTAKE_FORMAT {
 }
 
 process CALLED_RECEIPT {
-    // The receipt of a VCF this run called (DEEPVARIANT, from a FASTQ, BAM
-    // or CRAM row), so VCF_PRECHECK checks every VCF it reads the same way.
+    // Verify the receipt written alongside the caller's outputs. Never
+    // mint a receipt for an arbitrary pair routed into this process.
     tag "row ${row}"
     label 'process_single'
 
     input:
-    tuple val(meta), val(row), path(vcf, stageAs: 'in.vcf.gz'), path(vcf_index, stageAs: 'in.vcf.gz.idx')
+    tuple val(meta), val(row), path(vcf, stageAs: 'in.vcf.gz'), path(vcf_index, stageAs: 'in.vcf.gz.idx'),
+          path(receipt, stageAs: 'caller.receipt')
 
     output:
     tuple val(meta), path('in.receipt'), emit: receipt
@@ -70,7 +71,8 @@ process CALLED_RECEIPT {
 
     script:
     """
-    og-intake-receipt write "${row}" called in.vcf.gz in.vcf.gz.idx in.receipt
+    og-intake-receipt check "${row}" called in.vcf.gz in.vcf.gz.idx caller.receipt
+    cp caller.receipt in.receipt
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
@@ -79,7 +81,8 @@ process CALLED_RECEIPT {
 
     stub:
     """
-    og-intake-receipt write "${row}" called in.vcf.gz in.vcf.gz.idx in.receipt
+    og-intake-receipt check "${row}" called in.vcf.gz in.vcf.gz.idx caller.receipt
+    cp caller.receipt in.receipt
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}

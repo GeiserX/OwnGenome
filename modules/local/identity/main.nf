@@ -274,14 +274,19 @@ def identity_owner_dir(dir) {
 }
 
 // IDENTITY_BIND's script lines: each staged input checked against its
-// intake receipt (a BAM CRAM_TO_BAM wrote carries the CRAM's role), then
+// intake receipt (a converted BAM keeps the CRAM column and its new BAM role), then
 // linked under the extensions htslib reads.
 def identity_links(row, List roles, List kinds) {
     def lines = []
+    // Reject an extra or missing companion, even if all the expected
+    // receipts happen to match. Count the neutral staged paths only.
+    ['in*/in', 'ix*/in.idx', 'rc*/in.receipt'].each { pattern ->
+        lines << "set -- ${pattern}"
+        lines << "[ \$# -eq ${roles.size()} ] || { echo 'ERROR: samplesheet row ${row}: wrong number of intake files, indexes or receipts' >&2; exit 1; }"
+    }
     roles.eachWithIndex { role, i ->
         def n = i + 1
-        def expect = role == 'bam:cram' ? 'cram' : role
-        lines << "og-intake-receipt check ${row} ${expect} in${n}/in ix${n}/in.idx rc${n}/in.receipt"
+        lines << "og-intake-receipt check ${row} ${role} in${n}/in ix${n}/in.idx rc${n}/in.receipt"
         lines << "ln -s in${n}/in n${n}.${kinds[i][0]}"
         lines << "ln -s ix${n}/in.idx n${n}.${kinds[i][0]}.${kinds[i][1]}"
     }
