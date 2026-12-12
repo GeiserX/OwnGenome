@@ -1275,6 +1275,47 @@ mod tests {
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
     }
 
+    /// A grade step 9b held (og str scale): the live table and the gauge
+    /// show no threshold of the other scale, the reading gives the reason and
+    /// the card asks for attention. The same row graded on one scale keeps
+    /// its thresholds (control).
+    #[test]
+    fn a_held_repeat_grade_shows_no_threshold_on_the_live_card_or_gauge() {
+        const NOTE: &str = "Sized in GCG units (6 on the reference) by ExpansionHunter's bundled catalog, but the thresholds count GCN units (10 on the reference). The count and the thresholds are on different scales. On the thresholds' scale this count could be above the usual range. Confirm the repeat size with a clinical test.";
+        let held = parse(
+            r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+                "loci": [{"locus": "PABPN1", "repeat_count": "6/9", "status": "", "normal_max": "", "pathologic_min": "", "ci": "6-6/9-9", "sizing": "sized", "allele_sizing": "sized/sized", "zone": "", "clinical_status": "uncertain", "clinical_note": "Sized in GCG units (6 on the reference) by ExpansionHunter's bundled catalog, but the thresholds count GCN units (10 on the reference). The count and the thresholds are on different scales. On the thresholds' scale this count could be above the usual range. Confirm the repeat size with a clinical test.", "clinical_citation": "https://github.com/Clinical-Genomics/stranger/blob/v0.10.2/stranger/resources/variant_catalog_grch38.json"}], "unsized": [], "intermediate": []}}"#,
+        );
+        let graded = parse(
+            r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+                "loci": [{"locus": "PABPN1", "repeat_count": "6/9", "status": "normal", "normal_max": "10", "pathologic_min": "11", "ci": "6-6/9-9", "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""}], "unsized": [], "intermediate": []}}"#,
+        );
+        let thresholds = |summary: &Summary| {
+            let shown = card("expansions", summary).unwrap();
+            let table = shown.table.clone().unwrap();
+            let Value::Array(rows) = val(&table, "rows") else {
+                panic!("{table:?}")
+            };
+            let row: Vec<String> = list(&rows[0]).iter().map(text).collect();
+            let widget = shown.extra.get("widget").unwrap();
+            let gauge = &list(val(widget, "loci"))[0];
+            (
+                shown.attention,
+                row,
+                text(val(gauge, "normal_max")),
+                text(val(gauge, "pathologic_min")),
+            )
+        };
+        let (attention, row, max, min) = thresholds(&held);
+        assert!(attention);
+        assert!(row[2].contains(NOTE), "{row:?}");
+        assert!(!row[3].contains("10") && !row[4].contains("11"), "{row:?}");
+        assert!(max.is_empty() && min.is_empty(), "gauge: {max} {min}");
+        let (_, row, max, min) = thresholds(&graded);
+        assert_eq!((row[3].as_str(), row[4].as_str()), ("10", "11"), "{row:?}");
+        assert_eq!((max.as_str(), min.as_str()), ("10", "11"));
+    }
+
     #[test]
     fn a_shared_repeat_interval_supports_each_sized_allele() {
         let count = 400;

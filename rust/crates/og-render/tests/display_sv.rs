@@ -784,3 +784,33 @@ fn legacy_withholding_takes_precedence_over_a_saved_clinical_grade() {
         );
     }
 }
+
+/// A grade step 9b held (og str scale): PABPN1 sized in GCG units against
+/// thresholds that count GCN. Both reports give the reason and show no
+/// threshold of the other scale; the same row graded on one scale shows its
+/// normal maximum (control).
+#[test]
+fn a_held_repeat_grade_shows_its_reason_and_no_threshold() {
+    const NOTE: &str = "Sized in GCG units (6 on the reference) by ExpansionHunter's bundled catalog, but the thresholds count GCN units (10 on the reference). The count and the thresholds are on different scales. On the thresholds' scale this count could be above the usual range. Confirm the repeat size with a clinical test.";
+    let (txt, page) = reports(&repeat_loci(&[
+        r#"{"locus": "PABPN1", "repeat_count": "6/9", "status": "", "normal_max": "", "pathologic_min": "", "ci": "6-6/9-9", "sizing": "sized", "allele_sizing": "sized/sized", "zone": "", "clinical_status": "uncertain", "clinical_note": "Sized in GCG units (6 on the reference) by ExpansionHunter's bundled catalog, but the thresholds count GCN units (10 on the reference). The count and the thresholds are on different scales. On the thresholds' scale this count could be above the usual range. Confirm the repeat size with a clinical test.", "clinical_citation": "https://github.com/Clinical-Genomics/stranger/blob/v0.10.2/stranger/resources/variant_catalog_grch38.json"}"#,
+    ]));
+    let card = frame(&page, "expansions");
+    let line = txt
+        .lines()
+        .find(|l| l.trim_start().starts_with("PABPN1"))
+        .unwrap_or_default();
+    assert!(txt.contains(NOTE), "{txt}");
+    assert!(card.contains(&*e(NOTE)), "{card}");
+    assert!(!line.contains("normal max"), "{line}");
+    assert!(!card.contains("normal max"), "{card}");
+    // Control: the row graded on one scale shows its threshold.
+    let (txt, page) = reports(&repeat_loci(&[
+        r#"{"locus": "PABPN1", "repeat_count": "6/9", "status": "normal", "normal_max": "10", "pathologic_min": "11", "ci": "6-6/9-9", "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""}"#,
+    ]));
+    assert!(txt.contains("normal max 10"), "{txt}");
+    assert!(
+        frame(&page, "expansions").contains("normal max 10"),
+        "{page}"
+    );
+}

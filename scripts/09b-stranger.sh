@@ -98,14 +98,29 @@ stranger_run() {
 }
 
 # Skip only a finished output: written through a temporary name, so an empty
-# or cut-short file from a failed run is never taken for one.
+# or cut-short file from a failed run is never taken for one. A kept VCF that
+# does not record which catalog sized and which graded its counts (written
+# before og str scale, or by a run that stopped before it) is graded again.
 STRANGER_RAN=""
-if have_output "$OUT_VCF"; then
+if have_output "$OUT_VCF" && grep -q '^##og_str_grading=' "$OUT_VCF"; then
   echo "Stranger output already exists: ${OUT_VCF}"
   echo "Delete to re-run: rm ${OUT_VCF}"
 else
+  if have_output "$OUT_VCF"; then
+    echo "Stranger output does not record its catalogs: grading again"
+  fi
   stranger_run
   STRANGER_RAN=1
+  # Record the catalog that sized the counts (step 09's copy, else
+  # ExpansionHunter's bundled one) and the one whose thresholds graded them.
+  # On the two bundled catalogs, og str scale holds the grade of the loci
+  # they size and grade in different units (PABPN1 in GCG against GCN).
+  SIZING=bundled
+  if [ -s "$EH_CAT" ]; then SIZING=catalog; fi
+  GRADING=bundled
+  if [ -n "$REPEATS" ]; then GRADING=catalog; fi
+  run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
+    /pgp-bin/og str scale --vcf "$(cpath "$OUT_VCF")" --sizing "$SIZING" --grading "$GRADING"
 fi
 
 # RFC1: Stranger's catalog sizes the degenerate AARRG unit and flags a low
@@ -167,6 +182,7 @@ echo "=== Stranger complete ==="
 echo "Annotated VCF: ${OUT_VCF}"
 echo ""
 echo "Each locus now has:"
-echo "  STR_STATUS: normal / pre_mutation / full_mutation"
+echo "  STR_STATUS: normal / pre_mutation / full_mutation, or STR_SCALE_MISMATCH"
+echo "  when the count and the thresholds are on different scales (grade held)"
 echo "  Disease name, OMIM number, inheritance mode, and repeat size ranges"
 echo "  See docs/09b-stranger.md for interpretation guidance."

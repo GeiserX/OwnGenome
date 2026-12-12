@@ -6,7 +6,9 @@
     full_mutation), disease name, OMIM number, and repeat-size thresholds from
     the catalog ExpansionHunter ran on when it carries Stranger's thresholds
     (NormalMax: the STRchive catalog og str catalog writes), else
-    Stranger's bundled GRCh38 catalog.
+    Stranger's bundled GRCh38 catalog. og str scale then records both
+    catalogs in the header and, when both are the bundled ones, holds the
+    grade of the loci they size and grade in different units.
 
     STRANGER_RFC1, after it, counts the repeat motif of the reads at RFC1
     (og str motif) when Stranger flags RFC1, from the sample's BAM, and
@@ -54,6 +56,16 @@ process STRANGER {
         exit 1
     fi
     stranger --repeats-file "\$CATALOG" ${vcf} > ${prefix}_eh_stranger.vcf
+    # Record the catalog that sized the counts and the one that graded them;
+    # on the two bundled catalogs og str scale holds the grade of the loci
+    # they size and grade in different units (step 9b does the same).
+    SIZING=bundled
+    GRADING=bundled
+    if [ -n "${cat}" ]; then
+        SIZING=catalog
+        if [ "\$CATALOG" = "${cat}" ]; then GRADING=catalog; fi
+    fi
+    og str scale --vcf ${prefix}_eh_stranger.vcf --sizing "\$SIZING" --grading "\$GRADING"
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

@@ -18,7 +18,9 @@
 #   5. STRANGER and STRANGER_RFC1 in Nextflow, given the same catalog, write
 #      step 9b's records (INFO keys sorted: Stranger orders the catalog's
 #      keys through a Python set, so their order changes from run to run)
-#      and its two motif tables byte for byte.
+#      and its two motif tables byte for byte, and record the same two
+#      catalogs in the header (og str scale: sized and graded with the
+#      catalog, so no grade is held).
 #   Control: step 9b on the same made-up sample with STRANGER_REPEATS=bundled
 #      writes no STRchive source and no table of the other motif loci.
 # What this cannot show: reads of a real carrier at any of the 82 loci; the
@@ -186,6 +188,10 @@ NF
   check_ge "step 9b graded records to compare" "$(records "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf" | grep -c 'STR_STATUS=')" 2
   check "STRANGER grades as step 9b, the same records" \
     cmp -s <(records "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf") <(records "${NF_DIR}/${P}_eh_stranger.vcf")
+  check "STRANGER records the catalogs as step 9b does" \
+    cmp -s <(grep '^##og_str_' "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf") <(grep '^##og_str_' "${NF_DIR}/${P}_eh_stranger.vcf")
+  check "and records that the catalog sized the counts" has '^##og_str_sizing=catalog$' "$(cat "${NF_DIR}/${P}_eh_stranger.vcf")"
+  check "and graded them" has '^##og_str_grading=catalog$' "$(cat "${NF_DIR}/${P}_eh_stranger.vcf")"
   check "STRANGER_RFC1 writes step 9b's RFC1 table, byte for byte" cmp -s "$R_TAB" "${NF_DIR}/${P}_rfc1_motif.tsv"
   check "and its table of the other motif loci" cmp -s "$O_TAB" "${NF_DIR}/${P}_str_motifs.tsv"
 else

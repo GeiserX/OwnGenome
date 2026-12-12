@@ -31,6 +31,11 @@
 #      without the STRchive file (the call of before this change), byte for
 #      byte, and leaves no catalog copy, so step 9b grades with Stranger's
 #      bundled GRCh38 catalog.
+#   5. og str scale (run for real by the hook) records in the Stranger VCF
+#      which catalog sized the counts and which graded them. Only when both
+#      are the bundled ones (after EH_CATALOG=bundled) does it hold the
+#      PABPN1 grade (GCG count, GCN thresholds) as STR_SCALE_MISMATCH. A kept
+#      VCF that records no catalogs is graded again; one that does is kept.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -108,6 +113,17 @@ case " $* " in
       esac
     done
     cd "$STR_DIR" && exec "${REPO_ROOT}/bin/og" str catalog "${args[@]}" ;;
+  *" /pgp-bin/og str scale "*)
+    # og, with the container paths mapped to the host.
+    shift 3   # /pgp-bin/og str scale
+    args=()
+    for a in "$@"; do
+      case "$a" in
+        /*) args+=("$(host_path "$a")") ;;
+        *) args+=("$a") ;;
+      esac
+    done
+    exec "${REPO_ROOT}/bin/og" str scale "${args[@]}" ;;
   *" /pgp-bin/og str motif "*" --flagged "*)
     # --out is relative to the container's -w, which only this call's log
     # line (the last one) shows: the hook gets no docker options.
@@ -116,9 +132,11 @@ case " $* " in
     for a in "$@"; do [ "$prev" = --out ] && out=$(host_path "${wd}/${a}"); prev=$a; done
     printf 'locus\tverdict\nSAMD12\tpathogenic_motif\n' > "$out" ;;
   *" stranger "*)
-    # One FAME record Stranger flags, so step 9b counts its motif.
+    # One FAME record Stranger flags, so step 9b counts its motif, and
+    # PABPN1 as the bundled catalogs size it (GCG, 6 on the reference).
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
-    printf 'chr8\t118366913\tSAMD12\tA\t<STR40>\t.\tPASS\tEND=118366918;VARID=SAMD12;REPID=SAMD12;STR_STATUS=pre_mutation\tGT\t0/1\n' ;;
+    printf 'chr8\t118366913\tSAMD12\tA\t<STR40>\t.\tPASS\tEND=118366918;VARID=SAMD12;REPID=SAMD12;STR_STATUS=pre_mutation\tGT\t0/1\n'
+    printf 'chr14\t23321472\tPABPN1\tG\t<STR9>\t.\tPASS\tEND=23321490;REF=6;RL=18;RU=GCG;VARID=PABPN1;REPID=PABPN1;STR_STATUS=normal\tGT:REPCN\t0/1:6/9\n' ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
 esac
 HOOK
@@ -180,11 +198,21 @@ docker_log_has "-v [^ ]*/bin:/pgp-bin:ro -w /genome/sample1/expansion_hunter ${P
   "step 9b did not count the motif of the flagged FAME locus with og, from expansion_hunter/, with the catalog"
 if grep -q 'rfc1_motif\.py' "$FAKE_DOCKER_LOG"; then fail "step 9b still calls bin/rfc1_motif.py"; fi
 grep -q $'^SAMD12\tpathogenic_motif' "${EH_DIR}/sample1_str_motifs.tsv" 2>/dev/null || fail "step 9b wrote no sample1_str_motifs.tsv"
+SVCF="${EH_DIR}/sample1_eh_stranger.vcf"
+pabpn1() { grep 'VARID=PABPN1;' "$SVCF"; }
+grep -qx '##og_str_sizing=catalog' "$SVCF" && grep -qx '##og_str_grading=catalog' "$SVCF" \
+  || fail "step 9b did not record that the STRchive catalog sized and graded the counts"
+case "$(pabpn1)" in *STR_SCALE_MISMATCH*|*STR_STATUS_UNSCALED*) fail "step 9b held a grade sized and graded on one catalog: $(pabpn1)" ;; esac
+docker_log_has "${OG_IMAGE//./\\.} /pgp-bin/og str scale --vcf /genome/sample1/expansion_hunter/sample1_eh_stranger\\.vcf --sizing catalog --grading catalog" \
+  "step 9b did not run og str scale in OG_IMAGE on its Stranger VCF"
 rm -f "${EH_DIR}/sample1_eh_stranger.vcf"
 : > "$FAKE_DOCKER_LOG"
 STRANGER_REPEATS=bundled run_expect 0 stranger-bundled "${SCRIPTS}/09b-stranger.sh" sample1
 docker_log_has 'variant_catalog_grch38\.json' "STRANGER_REPEATS=bundled did not pass Stranger's GRCh38 catalog"
 [ ! -e "${EH_DIR}/sample1_str_motifs.tsv" ] || fail "with Stranger's bundled catalog step 9b kept the STRchive motif table"
+grep -qx '##og_str_sizing=catalog' "$SVCF" && grep -qx '##og_str_grading=bundled' "$SVCF" \
+  || fail "with STRANGER_REPEATS=bundled step 9b did not record the STRchive sizing and the bundled grading"
+case "$(pabpn1)" in *STR_SCALE_MISMATCH*) fail "step 9b held a grade whose count the STRchive catalog sized: $(pabpn1)" ;; esac
 
 # --- 4. EH_CATALOG=bundled: the call of before ---------------------------------------------------
 mv "$DIR" "${DIR}.away"
@@ -210,6 +238,27 @@ rm -f "${EH_DIR}/sample1_eh_stranger.vcf"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 stranger-after-bundled "${SCRIPTS}/09b-stranger.sh" sample1
 docker_log_has 'variant_catalog_grch38\.json' "after EH_CATALOG=bundled step 9b did not grade with Stranger's GRCh38 catalog"
+
+# --- 5. both bundled: the PABPN1 grade is held; an unrecorded kept VCF is graded again ------------
+output_has stranger-after-bundled "STR_SCALE_MISMATCH"
+grep -qx '##og_str_sizing=bundled' "$SVCF" && grep -qx '##og_str_grading=bundled' "$SVCF" \
+  || fail "after EH_CATALOG=bundled step 9b did not record the two bundled catalogs"
+case "$(pabpn1)" in
+  *STR_STATUS_UNSCALED=normal*STR_SCALE_MISMATCH*|*STR_SCALE_MISMATCH*STR_STATUS_UNSCALED=normal*) ;;
+  *) fail "step 9b did not hold the PABPN1 grade sized in GCG against GCN thresholds: $(pabpn1)" ;;
+esac
+case "$(pabpn1)" in *";STR_STATUS="*) fail "step 9b kept a PABPN1 grade on two scales: $(pabpn1)" ;; esac
+grep -q 'VARID=SAMD12;.*STR_STATUS=pre_mutation' "$SVCF" || fail "og str scale changed a grade on one scale (SAMD12)"
+grep -v '^##og_str_' "$SVCF" | sed 's/;STR_SCALE_MISMATCH//; s/STR_STATUS_UNSCALED=/STR_STATUS=/' > "${SVCF}.old" && mv "${SVCF}.old" "$SVCF"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 stranger-unrecorded "${SCRIPTS}/09b-stranger.sh" sample1
+output_has stranger-unrecorded "Stranger output does not record its catalogs: grading again"
+docker_log_has 'stranger --repeats-file' "step 9b kept a Stranger VCF that records no catalogs"
+grep -qx '##og_str_grading=bundled' "$SVCF" || fail "the graded-again VCF records no catalogs"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 stranger-kept "${SCRIPTS}/09b-stranger.sh" sample1
+output_has stranger-kept "Stranger output already exists"
+if grep -q 'stranger --repeats-file' "$FAKE_DOCKER_LOG"; then fail "step 9b graded again a VCF that records its catalogs"; fi
 
 # The setup stamp is a handoff between the two installers. Both choices
 # must write identical bytes on independent installs from the pinned inputs.

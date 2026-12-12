@@ -900,14 +900,61 @@ fn a_count_sized_in_other_units_than_its_thresholds_never_reads_normal() {
     let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
     assert_eq!(text(at(locus, &["clinical_status"])), "review");
 
-    let d = Dir::new("repeat-unit-sidecar");
+    // A VCF step 9b recorded and held (og str scale): the hold stands even
+    // beside a catalog copy with thresholds left from another run, and the
+    // thresholds of the other scale are not shown beside the count.
+    let header = |sizing: &str, grading: &str| {
+        format!(
+            "##fileformat=VCFv4.1\n##og_str_sizing={sizing}\n##og_str_grading={grading}\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        )
+    };
+    let d = Dir::new("repeat-unit-recorded-held");
     d.put(
         "S/expansion_hunter/S_eh_stranger.vcf",
-        record("ATN1", "CAG", 19, 40, "pre_mutation"),
+        header("bundled", "bundled")
+            + &record("PABPN1", "GCG", 6, 9, "normal")
+                .replace("STR_STATUS=normal", "STR_STATUS_UNSCALED=normal")
+                .replace(
+                    "STR_PATHOLOGIC_MIN=11",
+                    "STR_PATHOLOGIC_MIN=11;STR_SCALE_MISMATCH",
+                ),
     );
     d.put(
         "S/expansion_hunter/S_eh_catalog.json",
-        r#"[{"LocusId": "ATN1", "LocusStructure": "(CAG)*", "NormalMax": 35, "PathologicMin": 48}]"#,
+        r#"[{"LocusId": "PABPN1", "LocusStructure": "(GCN)*", "NormalMax": 10, "PathologicMin": 11}]"#,
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let locus = at(card, &["loci", "0"]);
+    assert_eq!(text(at(locus, &["clinical_status"])), "uncertain");
+    let note = text(at(locus, &["clinical_note"]));
+    assert!(
+        note.contains("GCG units") && !note.contains("does not record"),
+        "{note}"
+    );
+    for k in ["status", "normal_max", "pathologic_min"] {
+        assert_eq!(text(at(locus, &[k])), "", "{k}");
+    }
+    // The legacy VCF (no record) says so, and its thresholds are not shown
+    // either.
+    let d = Dir::new("repeat-unit-unrecorded");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        record("PABPN1", "GCG", 6, 9, "normal"),
+    );
+    let v = summary(&d, None);
+    let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+    assert!(
+        text(at(locus, &["clinical_note"])).contains("does not record which thresholds graded it")
+    );
+    assert_eq!(text(at(locus, &["normal_max"])), "");
+    assert_eq!(text(at(locus, &["status"])), "");
+
+    // A VCF recorded as sized and graded with one catalog: the grade stands.
+    let d = Dir::new("repeat-unit-recorded-catalog");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        header("catalog", "catalog") + &record("ATN1", "CAG", 19, 40, "pre_mutation"),
     );
     let v = summary(&d, None);
     let card = at(&v, &["sections", "expansions", "data"]);
@@ -916,5 +963,6 @@ fn a_count_sized_in_other_units_than_its_thresholds_never_reads_normal() {
     };
     assert!(!locus.contains_key("not_graded"));
     assert!(!locus.contains_key("clinical_status"));
+    assert_eq!(text(at(card, &["loci", "0", "normal_max"])), "10");
     assert_eq!(text(at(card, &["flagged", "0", "locus"])), "ATN1");
 }

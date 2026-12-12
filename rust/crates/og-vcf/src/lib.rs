@@ -28,6 +28,7 @@ mod header;
 pub mod rank;
 mod record;
 pub mod shift;
+pub mod str_scale;
 
 pub use csq::{CsqLayout, csq_field};
 pub use gt::Gt;

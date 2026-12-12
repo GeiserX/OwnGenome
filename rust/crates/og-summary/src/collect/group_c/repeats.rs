@@ -33,20 +33,6 @@ const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
-/// Loci that ExpansionHunter v5.0.0's bundled GRCh38 catalog sizes over another
-/// repeat unit or span than Stranger 0.10.2's bundled GRCh38 catalog, whose
-/// thresholds grade them when step 9 ran on the bundled catalog: (locus, unit
-/// and reference count in ExpansionHunter's VCF, unit and reference count the
-/// thresholds assume). Loci whose units differ only by rotation over the same
-/// span count alike and are not listed.
-const BUNDLED_SIZING_MISMATCH: &[(&str, &str, &str, &str, u32)] = &[
-    ("AFF2", "GCC", "20", "CCG", 15),
-    ("ATN1", "CAG", "19", "CAG", 15),
-    ("ATXN1", "TGC", "30", "CTG", 29),
-    ("ATXN3", "GCT", "11", "CTG", 10),
-    ("PABPN1", "GCG", "6", "GCN", 10),
-    ("TBP", "GCA", "37", "GCA", 36),
-];
 const BUNDLED_SIZING_CITATION: &str = "https://github.com/Clinical-Genomics/stranger/blob/v0.10.2/stranger/resources/variant_catalog_grch38.json";
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
@@ -287,40 +273,100 @@ fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
     out
 }
 
-/// True when the catalog step 09 ran on carries Stranger's thresholds
-/// (NormalMax), so step 9b graded with that same catalog. Without it, Stranger
-/// graded with its bundled GRCh38 catalog.
-fn graded_with_sizing_catalog(c: &Ctx<'_>) -> bool {
-    c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s()))
-        .and_then(|p| std::fs::read_to_string(&p.path).ok())
-        .is_some_and(|t| t.contains("\"NormalMax\""))
+/// What step 9b recorded in the Stranger VCF's header (`og str scale`):
+/// `Some(true)` when the bundled catalogs both sized and graded the counts,
+/// `Some(false)` for any other pair, `None` when it records neither (a VCF
+/// written before it did). The record travels with the calls, so a catalog
+/// file beside them never stands in for it.
+fn recorded_scale(path: &str) -> Result<Option<bool>, String> {
+    use og_vcf::str_scale::{GRADING, SIZING};
+    use std::io::BufRead;
+    let fail = |e: std::io::Error| {
+        format!(
+            "{}: {}",
+            super::util::base(path),
+            crate::collect::sections::gzip_message(&e)
+        )
+    };
+    let mut r = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(fail)?;
+    let (mut sizing, mut grading) = (None, None);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        if r.read_until(b'\n', &mut buf).map_err(fail)? == 0 || !buf.starts_with(b"##") {
+            break;
+        }
+        let line = String::from_utf8_lossy(&buf);
+        let line = line.trim_end();
+        if let Some(v) = line.strip_prefix(SIZING) {
+            sizing = Some(v == "bundled");
+        } else if let Some(v) = line.strip_prefix(GRADING) {
+            grading = Some(v == "bundled");
+        }
+    }
+    Ok(sizing.zip(grading).map(|(a, b)| a && b))
 }
 
-/// Why a record sized by ExpansionHunter's bundled catalog cannot be graded
-/// with the thresholds of Stranger's bundled catalog, and whether a count could
-/// lie above the normal maximum on the thresholds' scale: a count plus the
-/// units the sizing span leaves out (PABPN1's GCA and last GCG codons). Never
-/// a conversion of the count, since the interruptions of an allele vary.
-fn bundled_sizing_mismatch(
+/// A grade held because the count and the thresholds are on different
+/// scales: the record step 9b flagged ([`og_vcf::str_scale::FLAG`]), or, in a
+/// VCF that does not record its catalogs, a record sized by
+/// ExpansionHunter's bundled catalog at a listed locus.
+struct Held {
+    entry: Option<&'static og_vcf::str_scale::Mismatch>,
+    /// The VCF does not record which thresholds graded it.
+    unrecorded: bool,
+}
+
+fn held(
+    recorded: Option<bool>,
     locus: &str,
     ru: Option<&str>,
     reference: Option<&str>,
-    counts: &[i128],
-    normal_max: Option<i128>,
-) -> Option<(String, bool)> {
-    let &(_, unit, count, graded_unit, graded_count) = BUNDLED_SIZING_MISMATCH
-        .iter()
-        .find(|(l, u, n, _, _)| *l == locus && ru == Some(*u) && reference == Some(*n))?;
-    let left_out = (i128::from(graded_count) - str_int(count)?).max(0);
+    flagged: bool,
+) -> Option<Held> {
+    let entry = og_vcf::str_scale::mismatch(locus, ru, reference);
+    match recorded {
+        Some(true) if flagged => Some(Held {
+            entry,
+            unrecorded: false,
+        }),
+        Some(_) => None,
+        None => entry.map(|e| Held {
+            entry: Some(e),
+            unrecorded: true,
+        }),
+    }
+}
+
+/// Why a held grade is not given, and whether a count could lie above the
+/// normal maximum on the thresholds' scale: a count plus the units the
+/// sizing span leaves out (PABPN1's GCA and last GCG codons). Never a
+/// conversion of the count, since the interruptions of an allele vary.
+fn held_reading(h: &Held, counts: &[i128], normal_max: Option<i128>) -> (String, bool) {
+    let Some(e) = h.entry else {
+        return (
+            "Step 9b held this grade: the count and the thresholds are on different scales. scripts/setup.sh --strchive-data installs a catalog that sizes and grades with one definition.".to_owned(),
+            false,
+        );
+    };
+    let left_out = (i128::from(e.graded_reference) - i128::from(e.reference)).max(0);
     let above = normal_max.is_some_and(|max| counts.iter().any(|n| n + left_out > max));
-    let mut why = format!(
-        "Sized in {unit} units ({count} on the reference) by ExpansionHunter's bundled catalog, but the thresholds count {graded_unit} units ({graded_count} on the reference). The count and the thresholds are on different scales."
-    );
+    let (unit, reference, graded_unit, graded_reference) =
+        (e.unit, e.reference, e.graded_unit, e.graded_reference);
+    let mut why = if h.unrecorded {
+        format!(
+            "Sized in {unit} units ({reference} on the reference), as ExpansionHunter's bundled catalog sizes it. Stranger's bundled thresholds count {graded_unit} units ({graded_reference} on the reference), and this VCF does not record which thresholds graded it, so the count and the thresholds may be on different scales. Run step 9b again to record them."
+        )
+    } else {
+        format!(
+            "Sized in {unit} units ({reference} on the reference) by ExpansionHunter's bundled catalog, but the thresholds count {graded_unit} units ({graded_reference} on the reference). The count and the thresholds are on different scales."
+        )
+    };
     if above {
         why.push_str(" On the thresholds' scale this count could be above the usual range. Confirm the repeat size with a clinical test.");
     }
     why.push_str(" scripts/setup.sh --strchive-data installs a catalog that sizes and grades with one definition.");
-    Some((why, above))
+    (why, above)
 }
 
 /// Clinical interpretation of measured counts where a Stranger size bin is
@@ -802,7 +848,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     } else {
         IndexMap::new()
     };
-    let bundled_grading = st.is_some() && !graded_with_sizing_catalog(c);
+    let recorded = match stp {
+        Some(path) => recorded_scale(path)?,
+        None => None,
+    };
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
@@ -872,12 +921,25 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 })
                 .collect::<Vec<Sizing>>()
         };
-        let sizing = sized_against(if rep == "LRP12" {
+        // A grade on another scale than its count: no status, and no
+        // threshold of that scale sizes or is shown beside the count.
+        let hold = stp.and_then(|_| {
+            held(
+                recorded,
+                &rep,
+                get("RU"),
+                get("REF"),
+                info.contains_key(og_vcf::str_scale::FLAG),
+            )
+        });
+        let sizing = sized_against(if hold.is_some() {
+            None
+        } else if rep == "LRP12" {
             Some(LRP12_REVIEW_MIN)
         } else {
             path_min
         });
-        let raw_status: Vec<&str> = if st.is_some() {
+        let raw_status: Vec<&str> = if st.is_some() && hold.is_none() {
             info.get("STR_STATUS")
                 .copied()
                 .unwrap_or("")
@@ -900,8 +962,22 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .set("locus", s(&rep))
             .set("repeat_count", s(if called { repcn } else { "." }))
             .set("status", s(&status.join(",")))
-            .set("normal_max", s(&dots("STR_NORMAL_MAX")))
-            .set("pathologic_min", s(&dots("STR_PATHOLOGIC_MIN")))
+            .set(
+                "normal_max",
+                s(&if hold.is_some() {
+                    String::new()
+                } else {
+                    dots("STR_NORMAL_MAX")
+                }),
+            )
+            .set(
+                "pathologic_min",
+                s(&if hold.is_some() {
+                    String::new()
+                } else {
+                    dots("STR_PATHOLOGIC_MIN")
+                }),
+            )
             .set("support", s(field("SO")))
             .set("adsp", s(field("ADSP")))
             .set("ci", s(field("REPCI")))
@@ -981,18 +1057,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         }
         let taf1_reference =
             matches!(rep.as_str(), "TAF1" | "XDP_TAF1") || get("SourceId") == Some("XDP_TAF1");
-        let mismatch = bundled_grading
-            .then(|| {
-                let called: Vec<i128> = counts.iter().filter_map(|n| str_int(n)).collect();
-                bundled_sizing_mismatch(
-                    &rep,
-                    get("RU"),
-                    get("REF"),
-                    &called,
-                    str_int(&dots("STR_NORMAL_MAX")),
-                )
-            })
-            .flatten();
+        let mismatch = hold.as_ref().map(|h| {
+            let called: Vec<i128> = counts.iter().filter_map(|n| str_int(n)).collect();
+            held_reading(h, &called, str_int(&dots("STR_NORMAL_MAX")))
+        });
         let (ungradable, possibly_above) = match &mismatch {
             Some((why, true)) => (None, Some(why.as_str())),
             Some((why, false)) => (Some(why.as_str()), None),
