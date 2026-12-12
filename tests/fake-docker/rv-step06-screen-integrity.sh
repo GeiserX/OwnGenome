@@ -191,7 +191,7 @@ fi
 # name|regex of the first stage's arguments
 for stage in \
   "clinvar-view|^view -T .*/clinvar/clinvar_pathogenic_chr\.vcf\.gz$" \
-  "sample-view|^view -f .*/sample1\.vcf\.gz$" \
+  "sample-view|^view --no-version -f .*/sample1\.vcf\.gz$" \
   "hits-annotate|^annotate "; do
   name=${stage%%|*}
   rm -rf "${GENOME_DIR}/sample1/clinvar" "$NORM" "${NORM}.tbi"
