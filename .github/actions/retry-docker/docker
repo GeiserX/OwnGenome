@@ -10,23 +10,29 @@ registry='(HTTP status|status code|unexpected status[^:]*):? 50[0234]|50[0234] (
 network='Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|context deadline exceeded|connection (reset|timed out)|(: |unexpected )EOF'
 
 retry_pull() (
-  local delay rc tmp
+  local delay rc tmp quiet=false
+  # Some callers compare combined stdout and stderr to an exact version.
+  # Only a terminal pull failure belongs in a run/create result.
+  if [[ ${args[0]} == run || ${args[0]} == create ]]; then quiet=true; fi
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   for delay in 5 10 20 0; do
     if "$real" "$@" </dev/null >"$tmp/out" 2>"$tmp/err"; then
-      cat "$tmp/err" >&2
+      "$quiet" || cat "$tmp/err" >&2
       cat "$tmp/out"
       exit 0
     else
       rc=$?
     fi
-    cat "$tmp/err" >&2
     if [[ $delay == 0 ]] || ! grep -Eiq "$registry|$network" "$tmp/err"; then
+      cat "$tmp/err" >&2
       cat "$tmp/out"
       exit "$rc"
     fi
-    echo "Transient Docker pull failure. Retrying in ${delay}s." >&2
+    if ! "$quiet"; then
+      cat "$tmp/err" >&2
+      echo "Transient Docker pull failure. Retrying in ${delay}s." >&2
+    fi
     sleep "$delay"
   done
 )
