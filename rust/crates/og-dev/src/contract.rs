@@ -555,6 +555,37 @@ pub fn bash_writes(
     Ok(if hit { first.clone() } else { None })
 }
 
+/// One file row still owns a path and its legs. When several processes
+/// can publish it, each must own a different mode of the same run.
+/// Runtime tests check the actual writers against these declarations.
+fn publishers(row: &Row) -> Result<Vec<&str>, String> {
+    if !row.process.contains([',', '@']) {
+        return Ok(vec![&row.process]);
+    }
+    let mut by_mode = BTreeMap::new();
+    let mut names = HashSet::new();
+    for entry in row.process.split(',') {
+        let Some((name, mode)) = entry.split_once('@') else {
+            return Err(format!("publisher {entry} needs an exclusive mode"));
+        };
+        if name.is_empty()
+            || mode.is_empty()
+            || !mode.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+        {
+            return Err(format!("invalid publisher or mode {entry}"));
+        }
+        if let Some(other) = by_mode.insert(mode, name) {
+            return Err(format!(
+                "publishers {other} and {name} overlap in mode {mode}"
+            ));
+        }
+        if !names.insert(name) {
+            return Err(format!("publisher {name} listed twice"));
+        }
+    }
+    Ok(by_mode.into_values().collect())
+}
+
 fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
     let schema_text = read_text(repo, "nextflow_schema.json")?;
     let schema = json::loads(&schema_text)
@@ -641,12 +672,20 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
     if procs.is_empty() {
         problems.push("found no processes under modules/local".to_owned());
     }
-    let file_rows: Vec<&Row> = rows
+    let mut file_rows = Vec::new();
+    for r in rows
         .iter()
         .filter(|r| r.kind == Kind::File && r.process != "-")
-        .collect();
-    for r in &file_rows {
-        let Some(p) = procs.get(&r.process) else {
+    {
+        match publishers(r) {
+            Ok(names) => file_rows.extend(names.into_iter().map(|name| (r, name))),
+            Err(reason) => {
+                problems.push(format!("{} (contract line {}): {reason}", r.name, r.line))
+            }
+        }
+    }
+    for &(r, process) in &file_rows {
+        let Some(p) = procs.get(process) else {
             let what = if r.stability == Stability::Stable {
                 "BREAKING: "
             } else {
@@ -654,7 +693,7 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
             };
             problems.push(format!(
                 "{what}{} (contract line {}): process {} is not in modules/local",
-                r.name, r.line, r.process
+                r.name, r.line, process
             ));
             continue;
         };
@@ -680,7 +719,7 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
             };
             problems.push(format!(
                 "{what} {} (contract line {}) is not what {} publishes ({}): renamed, moved or no longer written",
-                r.name, r.line, r.process, p.file
+                r.name, r.line, process, p.file
             ));
         }
     }
@@ -703,8 +742,8 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
         }
         let rows_p: Vec<String> = file_rows
             .iter()
-            .filter(|r| &r.process == name)
-            .map(|r| concrete(&r.name))
+            .filter(|(_, process)| *process == name)
+            .map(|(r, _)| concrete(&r.name))
             .collect();
         for g in &p.outputs {
             let c = concrete(g);
