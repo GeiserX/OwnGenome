@@ -144,3 +144,46 @@ dialog.gx {
 @media (prefers-reduced-motion: reduce) {
   .gx .gx-chrom { transition: none; }
 }
+
+.gx [hidden] { display: none; }
+.gx .gx-protein { color: var(--mint); border-color: #467375; background: #163339; margin-left: auto; }
+.gx-protein:not([hidden]) + .gx-close { margin-left: 0; }
+.gx-structure { padding: 20px 24px; }
+.gx-structure input { font-family: var(--mono); }
+.gx-model { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 18px; }
+.gx-model-view { min-width: 0; position: relative; }
+.gx-projection {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  color: #c9ddeb;
+  font: 12px/1.4 var(--mono);
+  pointer-events: none;
+}
+.gx-model-view canvas {
+  display: block;
+  width: 100%;
+  height: clamp(275px, 52dvh, 700px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  touch-action: none;
+  cursor: grab;
+}
+.gx-model-view canvas:active { cursor: grabbing; }
+.gx-orbit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.gx-orbit button:first-child { color: #ffcf8d; border-color: #b47e3f; }
+.gx-model-notes { max-height: 62dvh; overflow: auto; padding: 0 12px; }
+.gx-model-notes h3 { margin: 0; font: 28px var(--serif); }
+.gx-model-notes h4 { margin: 18px 0 0; font: 21px var(--serif); }
+.gx-confidence { color: var(--mint); }
+.gx-neighbours { columns: 2; padding: 0; list-style: none; font: 13px/1.8 var(--mono); }
+.gx-scale { color: var(--muted); }
+@media (max-width: 900px) {
+  .gx-model { display: block; }
+  .gx-structure { padding: 14px; }
+  .gx-model-notes { max-height: none; margin-top: 18px; padding: 0; }
+  .gx-header { gap: 6px; }
+  .gx-header button { padding: 9px; }
+  .gx-header .gx-build { display: none; }
+}

@@ -1,0 +1,1 @@
+- Inspect a reference protein in 3D in Genome explorer. Rotate the backbone, cut away the foreground at a substitution and check local confidence and distances. The demo includes a public AlphaFold example.

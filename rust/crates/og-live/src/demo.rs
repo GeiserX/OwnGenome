@@ -770,6 +770,8 @@ impl Demo<'_> {
         let assets = &self.live.cfg.assets;
         let dst = out.join("assets");
         copy_tree(assets, &dst)?;
+        let protein = self.live.cfg.repo_assets.join("demo-protein.json");
+        io_at(&protein, fs::copy(&protein, dst.join("demo-protein.json")))?;
         for template in pages::PAGES {
             let path = dst.join(template);
             io_at(&path, fs::remove_file(&path))?;

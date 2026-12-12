@@ -65,6 +65,8 @@
       add(node('div', 'tools'), search, filter), add(node('div', 'count'), count, exportButton), rows, tours);
     add(layout, left, detail);
     add(dialog, header, layout);
+    const structure = window.PGPStructure(dialog, layout);
+    header.insertBefore(structure.launch, close);
     document.body.appendChild(dialog);
     dialog.showModal();
     const plot = window.PGPExplorerPlot(plotBox, model);
@@ -72,6 +74,7 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      structure.dispose();
       plot.dispose();
       dialog.remove();
       onClose();
@@ -128,6 +131,7 @@
         ['Zygosity', ({het: 'Heterozygous', hom: 'Homozygous', hemi: 'Hemizygous'})[row?.zyg]], ['Detail', f.detail]].filter(pair => pair[1]);
       add(detail, U.facts(facts));
       if (row) add(detail, button('zoom', 'Inspect on map  →', () => go({ id: row.id })));
+      structure.offer(record, detail);
       add(detail, node('h4', 'sub', 'Evidence'), U.facts(f.evidence),
         el('a', { href: 'finding/' + encodeURIComponent(f.id) + '/' }, 'Open finding and sources ↗'));
       for (const text of f.caveat || []) add(detail, node('p', 'warning', text));
