@@ -1107,6 +1107,7 @@ mod tests {
         let mut context = super::super::phase::Context::production(&input.assets);
         let deletions = DeletionInputs {
             annotsv: Ok(None),
+            annotsv_unclassified: None,
             step35: Ok(None),
         };
         read_structural_evidence(

@@ -162,17 +162,20 @@ def annotsv_status_lines(status_file) {
         return []
     }
     def v = [rows[0].split('\t').toList(), rows[1].split('\t').toList()].transpose().collectEntries { it }
-    def n = { k -> (v[k] ?: '0').toInteger() }
+    def total = (v.input_svs ?: '0').toInteger()
+    def annotated = (v.annotated_svs ?: '0').toInteger()
+    def classified = (v.classified_svs ?: '0').toInteger()
+    def unannotated = (v.unannotated_svs ?: '0').toInteger()
     if (v.status == 'unavailable') {
-        def why = n('annotated_svs') > 0 ? ": it annotated ${n('annotated_svs')} but gave none a class" : ''
-        return ["AnnotSV produced no classification of ${n('input_svs')} SVs of a sample${why}. " +
+        def why = annotated > 0 ? ": it annotated ${annotated} but gave none a class" : ''
+        return ["AnnotSV produced no classification of ${total} SVs of a sample${why}. " +
                 "The report shows the class 4-5 screen as unavailable, not as 0 SVs."]
     }
-    if (v.status == 'classified' && n('classified_svs') < n('input_svs')) {
-        def none = n('input_svs') - n('classified_svs')
-        return ["AnnotSV gave a class to ${n('classified_svs')} of ${n('input_svs')} SVs of a sample; " +
-                "the other ${none} have no class (${n('annotated_svs') - n('classified_svs')} annotated without a class, " +
-                "${n('unannotated_svs')} unannotated) and are not in the class 4-5 count."]
+    if (v.status == 'classified' && classified < total) {
+        def none = total - classified
+        return ["AnnotSV gave a class to ${classified} of ${total} SVs of a sample; " +
+                "the other ${none} have no class (${annotated - classified} annotated without a class, " +
+                "${unannotated} unannotated) and are not in the class 4-5 count."]
     }
     return []
 }

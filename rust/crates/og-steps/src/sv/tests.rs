@@ -1029,6 +1029,7 @@ fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
         let out = d.join("checked.tsv").to_string_lossy().into_owned();
         postfilter::run(&postfilter::Opts {
             class45: c45,
+            status: None,
             genes: None,
             rules: None,
             consensus: None,
