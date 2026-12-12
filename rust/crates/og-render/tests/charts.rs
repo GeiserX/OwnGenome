@@ -311,6 +311,35 @@ fn note_literals(src: &str) -> Vec<String> {
 // --- the checks ---------------------------------------------------------------------------
 
 #[test]
+fn a_called_neighbour_qualifies_both_chart_tooltips() {
+    let mut s = fixture();
+    let note = "A nearby call may change this classification.";
+    set(
+        &mut s,
+        &["sections", "clinvar", "data", "hits", "0", "neighbour"],
+        &format!(r#""{note}""#),
+    );
+    let file = loads(&charts_file(&s)).unwrap();
+    let Value::Object(doc) = file else { panic!() };
+    let Value::Array(charts) = &doc["charts"] else {
+        panic!()
+    };
+    for id in ["clinvar-stars", "genome"] {
+        let c = chart(&s, id);
+        assert_eq!(c.svg.matches(note).count(), 1, "{id}");
+        let row = charts
+            .iter()
+            .find_map(|item| match item {
+                Value::Object(o) if o["id"] == Value::Str(id.to_owned()) => Some(o),
+                _ => None,
+            })
+            .unwrap();
+        let marks = dumps(&row["marks"], &Dump::default()).unwrap();
+        assert_eq!(marks.matches(note).count(), 1, "{id}");
+    }
+}
+
+#[test]
 fn clinvar_bars_count_the_stars_in_yellow_and_grey() {
     let s = fixture();
     let cv = chart(&s, "clinvar-stars");
