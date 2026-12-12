@@ -273,44 +273,7 @@ fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
     out
 }
 
-/// What step 9b recorded in the Stranger VCF's header (`og str scale`):
-/// `Some(true)` when the bundled catalogs both sized and graded the counts,
-/// `Some(false)` for any other pair, `None` when it records neither (a VCF
-/// written before it did). The record travels with the calls, so a catalog
-/// file beside them never stands in for it.
-fn recorded_scale(path: &str) -> Result<Option<bool>, String> {
-    use og_vcf::str_scale::{GRADING, SIZING};
-    use std::io::BufRead;
-    let fail = |e: std::io::Error| {
-        format!(
-            "{}: {}",
-            super::util::base(path),
-            crate::collect::sections::gzip_message(&e)
-        )
-    };
-    let mut r = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(fail)?;
-    let (mut sizing, mut grading) = (None, None);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        if r.read_until(b'\n', &mut buf).map_err(fail)? == 0 || !buf.starts_with(b"##") {
-            break;
-        }
-        let line = String::from_utf8_lossy(&buf);
-        let line = line.trim_end();
-        if let Some(v) = line.strip_prefix(SIZING) {
-            sizing = Some(v == "bundled");
-        } else if let Some(v) = line.strip_prefix(GRADING) {
-            grading = Some(v == "bundled");
-        }
-    }
-    Ok(sizing.zip(grading).map(|(a, b)| a && b))
-}
-
-/// A grade held because the count and the thresholds are on different
-/// scales: the record step 9b flagged ([`og_vcf::str_scale::FLAG`]), or, in a
-/// VCF that does not record its catalogs, a record sized by
-/// ExpansionHunter's bundled catalog at a listed locus.
+/// A per-record hold or a sizing signature without a verified grading scale.
 struct Held {
     entry: Option<&'static og_vcf::str_scale::Mismatch>,
     /// The VCF does not record which thresholds graded it.
@@ -318,24 +281,18 @@ struct Held {
 }
 
 fn held(
-    recorded: Option<bool>,
     locus: &str,
     ru: Option<&str>,
     reference: Option<&str>,
     flagged: bool,
+    verified: bool,
 ) -> Option<Held> {
     let entry = og_vcf::str_scale::mismatch(locus, ru, reference);
-    match recorded {
-        Some(true) if flagged => Some(Held {
-            entry,
-            unrecorded: false,
-        }),
-        Some(_) => None,
-        None => entry.map(|e| Held {
-            entry: Some(e),
-            unrecorded: true,
-        }),
-    }
+    let incompatible = locus == "PABPN1" && (ru != Some("GCN") || reference != Some("10"));
+    (flagged || incompatible || (!verified && entry.is_some())).then_some(Held {
+        entry,
+        unrecorded: !flagged,
+    })
 }
 
 /// Why a held grade is not given, and whether a count could lie above the
@@ -345,7 +302,7 @@ fn held(
 fn held_reading(h: &Held, counts: &[i128], normal_max: Option<i128>) -> (String, bool) {
     let Some(e) = h.entry else {
         return (
-            "Step 9b held this grade: the count and the thresholds are on different scales. scripts/setup.sh --strchive-data installs a catalog that sizes and grades with one definition.".to_owned(),
+            "The repeat unit and span could not be verified against the grading thresholds. No grade is given. scripts/setup.sh --strchive-data installs a catalog that sizes and grades with one definition.".to_owned(),
             false,
         );
     };
@@ -359,7 +316,7 @@ fn held_reading(h: &Held, counts: &[i128], normal_max: Option<i128>) -> (String,
         )
     } else {
         format!(
-            "Sized in {unit} units ({reference} on the reference) by ExpansionHunter's bundled catalog, but the thresholds count {graded_unit} units ({graded_reference} on the reference). The count and the thresholds are on different scales."
+            "Sized in {unit} units ({reference} on the reference) as in ExpansionHunter's bundled catalog. Stranger's bundled thresholds count {graded_unit} units ({graded_reference} on the reference). The grading scale could not be verified for this count."
         )
     };
     if above {
@@ -848,10 +805,6 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     } else {
         IndexMap::new()
     };
-    let recorded = match stp {
-        Some(path) => recorded_scale(path)?,
-        None => None,
-    };
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
@@ -925,11 +878,11 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         // threshold of that scale sizes or is shown beside the count.
         let hold = stp.and_then(|_| {
             held(
-                recorded,
                 &rep,
                 get("RU"),
                 get("REF"),
                 info.contains_key(og_vcf::str_scale::FLAG),
+                info.contains_key(og_vcf::str_scale::VERIFIED),
             )
         });
         let sizing = sized_against(if hold.is_some() {

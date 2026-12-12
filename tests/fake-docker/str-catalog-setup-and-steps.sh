@@ -32,8 +32,7 @@
 #      byte, and leaves no catalog copy, so step 9b grades with Stranger's
 #      bundled GRCh38 catalog.
 #   5. og str scale (run for real by the hook) records in the Stranger VCF
-#      which catalog sized the counts and which graded them. Only when both
-#      are the bundled ones (after EH_CATALOG=bundled) does it hold the
+#      which catalog sized the counts and which graded them. It holds the
 #      PABPN1 grade (GCG count, GCN thresholds) as STR_SCALE_MISMATCH. A kept
 #      VCF that records no catalogs is graded again; one that does is kept.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -133,10 +132,14 @@ case " $* " in
     printf 'locus\tverdict\nSAMD12\tpathogenic_motif\n' > "$out" ;;
   *" stranger "*)
     # One FAME record Stranger flags, so step 9b counts its motif, and
-    # PABPN1 as the bundled catalogs size it (GCG, 6 on the reference).
+    # PABPN1 as sized by STRchive or by the bundled catalog.
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
     printf 'chr8\t118366913\tSAMD12\tA\t<STR40>\t.\tPASS\tEND=118366918;VARID=SAMD12;REPID=SAMD12;STR_STATUS=pre_mutation\tGT\t0/1\n'
-    printf 'chr14\t23321472\tPABPN1\tG\t<STR9>\t.\tPASS\tEND=23321490;REF=6;RL=18;RU=GCG;VARID=PABPN1;REPID=PABPN1;STR_STATUS=normal\tGT:REPCN\t0/1:6/9\n' ;;
+    if compgen -G "$GENOME_DIR/*/expansion_hunter/*_eh_catalog.json" >/dev/null; then
+      printf 'chr14\t23321472\tPABPN1\tG\t<STR9>\t.\tPASS\tEND=23321503;REF=10;RL=31;RU=GCN;VARID=PABPN1;REPID=PABPN1;STR_STATUS=normal\tGT:REPCN\t0/1:10/9\n'
+    else
+      printf 'chr14\t23321472\tPABPN1\tG\t<STR9>\t.\tPASS\tEND=23321490;REF=6;RL=18;RU=GCG;VARID=PABPN1;REPID=PABPN1;STR_STATUS=normal\tGT:REPCN\t0/1:6/9\n'
+    fi ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
 esac
 HOOK
@@ -203,7 +206,7 @@ pabpn1() { grep 'VARID=PABPN1;' "$SVCF"; }
 grep -qx '##og_str_sizing=catalog' "$SVCF" && grep -qx '##og_str_grading=catalog' "$SVCF" \
   || fail "step 9b did not record that the STRchive catalog sized and graded the counts"
 case "$(pabpn1)" in *STR_SCALE_MISMATCH*|*STR_STATUS_UNSCALED*) fail "step 9b held a grade sized and graded on one catalog: $(pabpn1)" ;; esac
-docker_log_has "${OG_IMAGE//./\\.} /pgp-bin/og str scale --vcf /genome/sample1/expansion_hunter/sample1_eh_stranger\\.vcf --sizing catalog --grading catalog" \
+docker_log_has "${OG_IMAGE//./\\.} /pgp-bin/og str scale --vcf /genome/sample1/expansion_hunter/sample1_eh_stranger\\.vcf\\.raw --sizing catalog --grading catalog" \
   "step 9b did not run og str scale in OG_IMAGE on its Stranger VCF"
 rm -f "${EH_DIR}/sample1_eh_stranger.vcf"
 : > "$FAKE_DOCKER_LOG"
@@ -212,7 +215,7 @@ docker_log_has 'variant_catalog_grch38\.json' "STRANGER_REPEATS=bundled did not 
 [ ! -e "${EH_DIR}/sample1_str_motifs.tsv" ] || fail "with Stranger's bundled catalog step 9b kept the STRchive motif table"
 grep -qx '##og_str_sizing=catalog' "$SVCF" && grep -qx '##og_str_grading=bundled' "$SVCF" \
   || fail "with STRANGER_REPEATS=bundled step 9b did not record the STRchive sizing and the bundled grading"
-case "$(pabpn1)" in *STR_SCALE_MISMATCH*) fail "step 9b held a grade whose count the STRchive catalog sized: $(pabpn1)" ;; esac
+grep -q "VARID=PABPN1;.*STR_SCALE_MISMATCH" "$SVCF" || fail "the two catalogs specify different PABPN1 spans"
 
 # --- 4. EH_CATALOG=bundled: the call of before ---------------------------------------------------
 mv "$DIR" "${DIR}.away"

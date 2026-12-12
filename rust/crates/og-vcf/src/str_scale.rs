@@ -3,15 +3,11 @@
 //!
 //! ExpansionHunter's bundled GRCh38 catalog sizes six loci over another repeat
 //! unit or span than the thresholds of Stranger's bundled GRCh38 catalog
-//! count ([`MISMATCH`]). When step 09 ran on the bundled catalog and step 9b
-//! graded with Stranger's bundled thresholds, Stranger's `STR_STATUS` for
-//! those records compares a count with thresholds on another scale: a typical
-//! OPMD allele of PABPN1, (GCG)9(GCA)3GCG, reads 9 GCG against a normal
-//! maximum of 10 GCN. This command writes both catalogs into the header
-//! ([`SIZING`], [`GRADING`]) and, on that pair, moves such a record's
-//! `STR_STATUS` to [`HELD`] and adds the flag [`FLAG`], so no reader of the
-//! VCF takes the grade as made. The summary reads the same header and flag.
+//! count. The catalog labels describe the source, never compatibility.
+//! Check each affected VCF record against the actual grading definition and
+//! any supplied sizing definition before allowing a grade.
 
+use pycompat::json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
@@ -85,8 +81,112 @@ pub fn mismatch(
     })
 }
 
+/// The record matched its grading definition, even if it resembles one of
+/// the bundled sizing records (e.g. TBP).
+pub const VERIFIED: &str = "STR_SCALE_VERIFIED";
+
+#[derive(Debug, PartialEq)]
+struct Definition<'a> {
+    region: &'a str,
+    unit: &'a str,
+}
+
+fn definition<'a>(catalog: &'a [Value], locus: &str, grading: bool) -> Option<Definition<'a>> {
+    let mut entries = catalog.iter().filter_map(|row| {
+        let Value::Object(m) = row else { return None };
+        matches!(m.get("LocusId"), Some(Value::Str(id)) if id == locus).then_some(m)
+    });
+    let m = entries.next()?;
+    if entries.next().is_some() || (grading && !matches!(m.get("NormalMax"), Some(Value::Int(_)))) {
+        return None;
+    }
+    let (Value::Str(region), Value::Str(structure)) =
+        (m.get("ReferenceRegion")?, m.get("LocusStructure")?)
+    else {
+        return None;
+    };
+    Some(Definition {
+        region: region.trim_start_matches("chr"),
+        unit: structure.strip_prefix('(')?.strip_suffix(")*")?,
+    })
+}
+
+// Stranger 0.10.2 GRCh38. Bash runs the bundled annotator in a separate
+// image, so its package resources are not mounted in the scaling task.
+fn bundled(entry: &Mismatch) -> Definition<'static> {
+    let region = match entry.locus {
+        "AFF2" => "X:148500638-148500683",
+        "ATN1" => "12:6936728-6936773",
+        "ATXN1" => "6:16327635-16327722",
+        "ATXN3" => "14:92071010-92071040",
+        "PABPN1" => "14:23321472-23321502",
+        "TBP" => "6:170561907-170562015",
+        _ => unreachable!(),
+    };
+    Definition {
+        region,
+        unit: entry.graded_unit,
+    }
+}
+
+struct Catalogs {
+    sizing: Option<Vec<Value>>,
+    grading: Option<Vec<Value>>,
+}
+
+impl Catalogs {
+    fn matches<'a>(
+        &self,
+        entry: &Mismatch,
+        chrom: &str,
+        get: impl Fn(&str) -> Option<&'a str>,
+    ) -> bool {
+        let grade = match &self.grading {
+            Some(rows) => {
+                let Some(def) = definition(rows, entry.locus, true) else {
+                    return false;
+                };
+                def
+            }
+            None => bundled(entry),
+        };
+        if let Some(rows) = &self.sizing
+            && definition(rows, entry.locus, false).as_ref() != Some(&grade)
+        {
+            return false;
+        }
+        // EH records the actual tract in END and RL. A catalog beside an
+        // unrelated VCF cannot certify the sizing, even with identical file names.
+        let number = |key| get(key).and_then(|x| x.parse::<u32>().ok());
+        let (Some(end), Some(len), Some(reference)) = (number("END"), number("RL"), number("REF"))
+        else {
+            return false;
+        };
+        let Some(start) = end.checked_sub(len) else {
+            return false;
+        };
+        grade.region == format!("{}:{start}-{end}", chrom.trim_start_matches("chr"))
+            && get("RU") == Some(grade.unit)
+            && grade.unit.len() == 3 && reference == len / 3
+            // OwnGenome's clinical bands always count the whole GCN tract.
+            && (entry.locus != "PABPN1" || (grade.unit == "GCN" && reference == 10 && start == 23321472 && matches!(end, 23321502 | 23321503)))
+    }
+}
+
+fn load(path: Option<String>) -> Result<Option<Vec<Value>>, String> {
+    path.map(|p| {
+        let text = std::fs::read_to_string(p).map_err(|_| "cannot read catalog")?;
+        // A custom TSV without tract definitions cannot verify these loci.
+        Ok(match pycompat::json::loads(&text) {
+            Ok(Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        })
+    })
+    .transpose()
+}
+
 const USAGE: &str =
-    "usage: og str scale --vcf FILE --sizing bundled|catalog --grading bundled|catalog [--out FILE]
+    "usage: og str scale --vcf FILE --sizing bundled|catalog --grading bundled|catalog [--sizing-file JSON] [--grading-file JSON] [--out FILE]
 ";
 
 fn which(v: &str, key: &str) -> Result<&'static str, String> {
@@ -104,7 +204,7 @@ fn which(v: &str, key: &str) -> Result<&'static str, String> {
 fn hold(info: &str) -> String {
     let mut items: Vec<String> = info
         .split(';')
-        .filter(|i| !i.is_empty() && *i != ".")
+        .filter(|i| *i != VERIFIED && !i.is_empty() && *i != ".")
         .map(|i| match i.strip_prefix("STR_STATUS=") {
             Some(v) => format!("{HELD}={v}"),
             None => i.to_owned(),
@@ -116,15 +216,14 @@ fn hold(info: &str) -> String {
     items.join(";")
 }
 
-/// Copies `input` to `out` with the two header lines and, when both catalogs
-/// are the bundled ones, each listed record held. Returns the number held.
-pub fn scale(
+/// Check the record, independently of the two source labels.
+fn scale(
     input: impl BufRead,
     out: &mut impl Write,
     sizing: &str,
     grading: &str,
+    catalogs: &Catalogs,
 ) -> Result<usize, String> {
-    let both_bundled = sizing == "bundled" && grading == "bundled";
     let (mut held, mut header_done) = (0, false);
     for line in input.lines() {
         let line = line.map_err(|e| format!("cannot read the VCF: {e}"))?;
@@ -132,7 +231,8 @@ pub fn scale(
             writeln!(out, "{l}").map_err(|e| format!("cannot write: {e}"))
         };
         if let Some(rest) = line.strip_prefix('#') {
-            if line.starts_with(SIZING)
+            if line.starts_with(&format!("##INFO=<ID={VERIFIED},"))
+                || line.starts_with(SIZING)
                 || line.starts_with(GRADING)
                 || line.starts_with(&format!("##INFO=<ID={FLAG},"))
                 || line.starts_with(&format!("##INFO=<ID={HELD},"))
@@ -154,6 +254,12 @@ pub fn scale(
                         "##INFO=<ID={HELD},Number=.,Type=String,Description=\"Stranger's STR_STATUS from thresholds on another scale than the count, held\">"
                     ),
                 )?;
+                w(
+                    out,
+                    &format!(
+                        "##INFO=<ID={VERIFIED},Number=0,Type=Flag,Description=\"The sizing and grading repeat definitions agree\">"
+                    ),
+                )?;
                 header_done = true;
             }
             w(out, &line)?;
@@ -163,27 +269,35 @@ pub fn scale(
             return Err("the VCF has no #CHROM header line".to_owned());
         }
         let mut cols: Vec<&str> = line.split('\t').collect();
-        let listed = both_bundled && cols.len() > 7 && {
-            let info: Vec<(&str, &str)> = cols[7]
-                .split(';')
-                .map(|kv| kv.split_once('=').unwrap_or((kv, "")))
-                .collect();
-            let get = |k: &str| {
-                info.iter()
-                    .find(|(key, v)| *key == k && !v.is_empty())
-                    .map(|(_, v)| *v)
-            };
-            let locus = get("VARID").or_else(|| get("REPID")).unwrap_or_default();
-            mismatch(locus, get("RU"), get("REF")).is_some()
-        };
-        if listed {
-            let info = hold(cols[7]);
-            cols[7] = &info;
-            w(out, &cols.join("\t"))?;
-            held += 1;
-        } else {
-            w(out, &line)?;
+        if cols.len() < 8 {
+            return Err("incomplete VCF record".to_owned());
         }
+        let info = cols[7];
+        let get = |k: &str| {
+            info.split(';')
+                .filter_map(|kv| kv.split_once('='))
+                .find(|(key, v)| *key == k && !v.is_empty())
+                .map(|(_, v)| v)
+        };
+        let Some(entry) = MISMATCH
+            .iter()
+            .find(|x| get("VARID") == Some(x.locus) || get("REPID") == Some(x.locus))
+        else {
+            w(out, &line)?;
+            continue;
+        };
+        let checked;
+        if info.split(';').any(|i| i == FLAG) || !catalogs.matches(entry, cols[0], get) {
+            checked = hold(info);
+            held += 1;
+        } else if info.split(';').any(|i| i == VERIFIED) {
+            w(out, &line)?;
+            continue;
+        } else {
+            checked = format!("{info};{VERIFIED}");
+        }
+        cols[7] = &checked;
+        w(out, &cols.join("\t"))?;
     }
     if !header_done {
         return Err("the VCF has no #CHROM header line".to_owned());
@@ -200,6 +314,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         2
     };
     let (mut vcf, mut dest, mut sizing, mut grading) = (None, None, None, None);
+    let (mut sizing_file, mut grading_file) = (None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
@@ -210,7 +325,16 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             Some((k, v)) if k.starts_with("--") => (k, Some(v.to_owned())),
             _ => (a.as_str(), None),
         };
-        if !["--vcf", "--out", "--sizing", "--grading"].contains(&key) {
+        if ![
+            "--vcf",
+            "--out",
+            "--sizing-file",
+            "--grading-file",
+            "--sizing",
+            "--grading",
+        ]
+        .contains(&key)
+        {
             return usage(&format!("unrecognized arguments: {a}"));
         }
         let Some(v) = inline.or_else(|| it.next().cloned()) else {
@@ -218,6 +342,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         };
         match key {
             "--vcf" => vcf = Some(v),
+            "--sizing-file" => sizing_file = Some(v),
+            "--grading-file" => grading_file = Some(v),
             "--out" => dest = Some(v),
             "--sizing" => match which(&v, key) {
                 Ok(x) => sizing = Some(x),
@@ -231,6 +357,14 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
     let (Some(vcf), Some(sizing), Some(grading)) = (vcf, sizing, grading) else {
         return usage("the following arguments are required: --vcf, --sizing, --grading");
+    };
+    let (Ok(sizing_rows), Ok(grading_rows)) = (load(sizing_file), load(grading_file)) else {
+        let _ = writeln!(err, "og str scale: cannot read catalog");
+        return 1;
+    };
+    let catalogs = Catalogs {
+        sizing: sizing_rows.or_else(|| (sizing == "catalog").then(Vec::new)),
+        grading: grading_rows.or_else(|| (grading == "catalog").then(Vec::new)),
     };
     let dest = dest.unwrap_or_else(|| vcf.clone());
     let input = match std::fs::File::open(Path::new(&vcf)) {
@@ -247,7 +381,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         }
     };
-    let held = match scale(input, &mut file, sizing, grading) {
+    let held = match scale(input, &mut file, sizing, grading, &catalogs) {
         Ok(n) => n,
         Err(m) => {
             let _ = writeln!(err, "og str scale: --vcf: {m}");
@@ -276,7 +410,17 @@ mod tests {
 
     fn run(vcf: &str, sizing: &str, grading: &str) -> (String, usize) {
         let mut out = Vec::new();
-        let n = scale(vcf.as_bytes(), &mut out, sizing, grading).unwrap();
+        let n = scale(
+            vcf.as_bytes(),
+            &mut out,
+            sizing,
+            grading,
+            &Catalogs {
+                sizing: None,
+                grading: None,
+            },
+        )
+        .unwrap();
         (String::from_utf8(out).unwrap(), n)
     }
 
@@ -306,16 +450,16 @@ mod tests {
     }
 
     #[test]
-    fn a_catalog_on_either_side_holds_nothing() {
+    fn source_labels_never_override_the_tract() {
         for (sizing, grading) in [
             ("catalog", "catalog"),
             ("bundled", "catalog"),
             ("catalog", "bundled"),
         ] {
             let (out, n) = run(VCF, sizing, grading);
-            assert_eq!(n, 0, "{sizing} {grading}");
+            assert_eq!(n, 1, "{sizing} {grading}");
             assert!(
-                out.contains("STR_STATUS=normal;STR_NORMAL_MAX=10\t"),
+                out.contains("STR_STATUS_UNSCALED=normal;STR_NORMAL_MAX=10;STR_SCALE_MISMATCH"),
                 "{out}"
             );
             assert!(
@@ -324,7 +468,10 @@ mod tests {
             );
         }
         // Another unit or reference count at PABPN1 is not the bundled sizing.
-        let gcn = VCF.replace("REF=6;RL=18;RU=GCG", "REF=10;RL=30;RU=GCN");
+        let gcn = VCF.replace(
+            "23321490;REF=6;RL=18;RU=GCG",
+            "23321502;REF=10;RL=30;RU=GCN",
+        );
         assert_eq!(run(&gcn, "bundled", "bundled").1, 0);
     }
 
@@ -332,7 +479,19 @@ mod tests {
     fn a_vcf_without_a_header_is_refused() {
         let body = VCF.lines().skip(2).collect::<Vec<_>>().join("\n");
         let mut out = Vec::new();
-        assert!(scale(body.as_bytes(), &mut out, "bundled", "bundled").is_err());
+        assert!(
+            scale(
+                body.as_bytes(),
+                &mut out,
+                "bundled",
+                "bundled",
+                &Catalogs {
+                    sizing: None,
+                    grading: None
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]

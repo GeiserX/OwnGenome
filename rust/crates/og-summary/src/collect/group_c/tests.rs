@@ -264,7 +264,7 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
             let d = Dir::new("repeat-policy");
             d.put(
                 "S/expansion_hunter/S_eh_stranger.vcf",
-                format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={gene};STR_STATUS={raw};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathologic}\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
+                format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={gene};RU=GCN;REF=10;STR_STATUS={raw};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathologic}\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
             );
             let v = summary(&d, None);
             let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
@@ -950,11 +950,26 @@ fn a_count_sized_in_other_units_than_its_thresholds_never_reads_normal() {
     assert_eq!(text(at(locus, &["normal_max"])), "");
     assert_eq!(text(at(locus, &["status"])), "");
 
-    // A VCF recorded as sized and graded with one catalog: the grade stands.
+    // File-source labels alone did not establish a common scale.
+    for grading in ["catalog", "bundled"] {
+        let d = Dir::new("repeat-unit-extracted");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            header("catalog", grading) + &record("PABPN1", "GCG", 6, 9, "normal"),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        assert_eq!(text(at(locus, &["clinical_status"])), "uncertain");
+        assert_eq!(text(at(locus, &["normal_max"])), "");
+    }
+
+    // A VCF with a verified per-locus match: the grade stands.
     let d = Dir::new("repeat-unit-recorded-catalog");
     d.put(
         "S/expansion_hunter/S_eh_stranger.vcf",
-        header("catalog", "catalog") + &record("ATN1", "CAG", 19, 40, "pre_mutation"),
+        header("catalog", "catalog")
+            + &record("ATN1", "CAG", 19, 40, "pre_mutation")
+                .replace("RU=CAG", "RU=CAG;STR_SCALE_VERIFIED"),
     );
     let v = summary(&d, None);
     let card = at(&v, &["sections", "expansions", "data"]);

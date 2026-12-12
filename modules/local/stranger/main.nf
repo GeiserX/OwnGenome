@@ -7,7 +7,7 @@
     the catalog ExpansionHunter ran on when it carries Stranger's thresholds
     (NormalMax: the STRchive catalog og str catalog writes), else
     Stranger's bundled GRCh38 catalog. og str scale then records both
-    catalogs in the header and, when both are the bundled ones, holds the
+    catalogs in the header and checks each affected record before releasing the
     grade of the loci they size and grade in different units.
 
     STRANGER_RFC1, after it, counts the repeat motif of the reads at RFC1
@@ -56,16 +56,16 @@ process STRANGER {
         exit 1
     fi
     stranger --repeats-file "\$CATALOG" ${vcf} > ${prefix}_eh_stranger.vcf
-    # Record the catalog that sized the counts and the one that graded them;
-    # on the two bundled catalogs og str scale holds the grade of the loci
-    # they size and grade in different units (step 9b does the same).
+    # The extracted EH bundle is a file too. Check the definitions themselves.
     SIZING=bundled
     GRADING=bundled
+    set --
     if [ -n "${cat}" ]; then
         SIZING=catalog
+        set -- --sizing-file "${cat}"
         if [ "\$CATALOG" = "${cat}" ]; then GRADING=catalog; fi
     fi
-    og str scale --vcf ${prefix}_eh_stranger.vcf --sizing "\$SIZING" --grading "\$GRADING"
+    og str scale --vcf ${prefix}_eh_stranger.vcf --sizing "\$SIZING" --grading "\$GRADING" "\$@" --grading-file "\$CATALOG"
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

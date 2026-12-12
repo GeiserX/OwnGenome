@@ -74,7 +74,7 @@ stranger_run() {
     else
       echo "Repeat catalog: ${REPEATS} (custom)"
     fi
-    atomic_out "$OUT_VCF" run_in \
+    atomic_out "$OUT_VCF.raw" run_in \
       --cpus 1 --memory 1g \
       "${STRANGER_IMAGE}" \
       stranger \
@@ -86,7 +86,7 @@ stranger_run() {
     # the prefix the stranger command is installed in. Exactly one match, or
     # the step stops.
     # shellcheck disable=SC2016  # the dollar signs are for the container's sh
-    atomic_out "$OUT_VCF" run_in \
+    atomic_out "$OUT_VCF.raw" run_in \
       --cpus 1 --memory 1g \
       "${STRANGER_IMAGE}" \
       sh -c 'bin=$(command -v stranger) &&
@@ -109,18 +109,24 @@ else
   if have_output "$OUT_VCF"; then
     echo "Stranger output does not record its catalogs: grading again"
   fi
+  # Publish only after the record-level scale check succeeds.
+  trap 'rm -f "$OUT_VCF.raw"' EXIT
   stranger_run
   STRANGER_RAN=1
-  # Record the catalog that sized the counts (step 09's copy, else
-  # ExpansionHunter's bundled one) and the one whose thresholds graded them.
-  # On the two bundled catalogs, og str scale holds the grade of the loci
-  # they size and grade in different units (PABPN1 in GCG against GCN).
+  SCALE_ARGS=()
   SIZING=bundled
-  if [ -s "$EH_CAT" ]; then SIZING=catalog; fi
+  if [ -s "$EH_CAT" ]; then
+    SIZING=catalog
+    SCALE_ARGS+=(--sizing-file "$(cpath "$EH_CAT")")
+  fi
   GRADING=bundled
-  if [ -n "$REPEATS" ]; then GRADING=catalog; fi
+  if [ -n "$REPEATS" ]; then
+    GRADING=catalog
+    SCALE_ARGS+=(--grading-file "$REPEATS_C")
+  fi
   run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
-    /pgp-bin/og str scale --vcf "$(cpath "$OUT_VCF")" --sizing "$SIZING" --grading "$GRADING"
+    /pgp-bin/og str scale --vcf "$(cpath "$OUT_VCF.raw")" --sizing "$SIZING" --grading "$GRADING" \
+    "${SCALE_ARGS[@]}" --out "$(cpath "$OUT_VCF")"
 fi
 
 # RFC1: Stranger's catalog sizes the degenerate AARRG unit and flags a low
