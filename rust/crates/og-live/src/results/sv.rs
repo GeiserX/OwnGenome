@@ -567,19 +567,59 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .abs() as i128;
             let length = pycompat::fmt::int_grouped(length);
             let summary_genes = if genes.is_empty() { "no gene" } else { &genes };
-            Ok(Some(Finding::new(if text(class) == "5" && !depth_only { Level::Act } else { Level::Review },
-                "structural-variants", &["sv", &text_or_null(sv)], format!("Large {kind} over {summary_genes}"),
-                format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short reads can misplace large changes: confirm it.", text(class)))
-                .gene(gene)
-                .genes(&all)
-                .detail(text_or(sv, ""))
-                .event(EventKey::from_parts(str_val(val(x, "type")), str_val(sv)))
-                .evidence("Class", class).evidence("Callers", &s(&annotsv_support(summary, &D::new(x, "AnnotSV row"))?))
-                .evidence("Genotype", &genotype)
-                .evidence("Benign records", &benign_records(x)?)
-                .evidence_fields(x, &[("Same-size benign record at 1% or more", "clinical_common")])
-                .evidence("Benign-set AF", &frequency(x)?)
-                .viewer(text_or(sv, "").replace(' ', ""))))
+            // AnnotSV's class reads the gene content, not whether the call is
+            // real: with one caller, or callers not known, the change itself
+            // is unconfirmed, so the finding is a possible one to review.
+            let support = annotsv_support(summary, &D::new(x, "AnnotSV row"))?;
+            let confirmed = num(get(x, "support")).is_some_and(|n| n >= 2.0);
+            let (title, said) = if confirmed {
+                (
+                    format!("Large {kind} over {summary_genes}"),
+                    format!(
+                        "A {kind} of {length} bases that AnnotSV ranks class {}. Short reads can misplace large changes: confirm it.",
+                        text(class)
+                    ),
+                )
+            } else {
+                (
+                    format!("Possible large {kind} over {summary_genes}"),
+                    format!(
+                        "A possible {kind} of {length} bases that AnnotSV ranks class {}. Caller support: {support}. The class describes the genes it would affect, not whether the change is real: it needs confirmation with another test before anything is decided on it.",
+                        text(class)
+                    ),
+                )
+            };
+            let class_five = text(class) == "5" && !depth_only;
+            let mut finding = Finding::new(
+                if class_five && confirmed {
+                    Level::Act
+                } else {
+                    Level::Review
+                },
+                "structural-variants",
+                &["sv", &text_or_null(sv)],
+                title,
+                said,
+            )
+            .gene(gene)
+            .genes(&all)
+            .detail(text_or(sv, ""))
+            .event(EventKey::from_parts(str_val(val(x, "type")), str_val(sv)))
+            .evidence("Class", class)
+            .evidence("Callers", &s(&support))
+            .evidence("Genotype", &genotype)
+            .evidence("Benign records", &benign_records(x)?)
+            .evidence_fields(
+                x,
+                &[("Same-size benign record at 1% or more", "clinical_common")],
+            )
+            .evidence("Benign-set AF", &frequency(x)?)
+            .viewer(text_or(sv, "").replace(' ', ""));
+            // Review tier is about how sure the call is. The genes a class 5
+            // change would hit stay as private as an act result: closed until
+            // the reader opens act results.
+            finding.close_with_act = class_five;
+            Ok(Some(finding))
         });
     }
     let expansions = data(summary, "expansions");
@@ -1084,7 +1124,8 @@ mod tests {
                 {"type": "DEL", "sv": "chr1:1000-5000", "acmg_class": "5",
                  "genes": ["G1"], "caller": "cnvpytor", "support": 1, "gt": "./."},
                 {"type": "DEL", "sv": "chr1:6000-10000", "acmg_class": "5",
-                 "genes": ["G1"], "caller": "cnvpytor", "support": 1, "gt": "0/1"}]}}"#,
+                 "genes": ["G1"], "caller": "cnvpytor", "support": 2,
+                 "support_callers": ["cnvpytor", "manta"], "gt": "0/1"}]}}"#,
         );
         let found = findings_of(&summary);
         assert_eq!(found[0].level, Level::Review);
@@ -1094,6 +1135,45 @@ mod tests {
                 .any(|e| e.contains("unresolved (read-depth evidence)"))
         );
         assert_eq!(found[1].level, Level::Act);
+    }
+
+    #[test]
+    fn a_class_five_sv_without_two_callers_is_a_possible_change_to_confirm() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": 3, "consensus": true, "rows": [
+                {"type": "DEL", "sv": "chr1:1000-5000", "acmg_class": "5", "length": -4000,
+                 "genes": ["G1"], "caller": "manta", "support": null, "gt": "0/1"},
+                {"type": "DEL", "sv": "chr1:6000-10000", "acmg_class": "5", "length": -4000,
+                 "genes": ["G1"], "caller": "manta", "support": 1, "gt": "0/1"},
+                {"type": "DEL", "sv": "chr1:20000-24000", "acmg_class": "5", "length": -4000,
+                 "genes": ["G1"], "caller": "manta", "support": 2,
+                 "support_callers": ["manta", "delly"], "gt": "0/1"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        for (f, support) in found[..2]
+            .iter()
+            .zip(["not known", "single caller (manta)"])
+        {
+            assert_eq!(f.level, Level::Review, "{support}");
+            assert!(
+                f.title.starts_with("Possible large DEL over G1"),
+                "{}",
+                f.title
+            );
+            assert!(
+                f.text.contains(&format!("Caller support: {support}")),
+                "{}",
+                f.text
+            );
+            assert!(f.text.contains("needs confirmation"), "{}", f.text);
+            assert!(f.closes_with_act(), "{support}: stays closed with act");
+        }
+        assert_eq!(found[2].level, Level::Act);
+        assert!(
+            found[2].title.starts_with("Large DEL over G1"),
+            "{}",
+            found[2].title
+        );
     }
 
     /// A legacy row (no per-record evidence, no "no frequency data" marker)
