@@ -109,39 +109,20 @@ pub fn locus(v: &str) -> Option<(usize, u64, u64, Option<u64>)> {
     }
 }
 
-/// The map's copy word of a finding: its zygosity, with `-caller` when its
-/// genotype carries a caveat (a structural variant's caller call from short
-/// reads), so the map says the copy count is unconfirmed, as the results
-/// body does. A caller's call with every allele the alt reads by the copies
-/// the person carries over the SV's span (`og_io::copies`, as both reports
-/// read it): `hemi-caller` on a man's X or Y outside the PARs, `hom-caller`
-/// where there are two, and `caller` (copy number unresolved) where that
-/// does not follow: a span across a PAR boundary, or an unknown sex.
+/// Use the reports' span and genotype rule for SVs. Keep the unconfirmed
+/// caller label even when no single copy count follows from the call.
 pub fn copy_word(f: &Finding, sex: Sex) -> &'static str {
-    let word = zygosity(f.genotype.as_deref());
+    use og_io::SvGenotype::*;
     if !f.genotype_caveat {
-        return word;
+        return zygosity(f.genotype.as_deref());
     }
-    let haploid_alt = f
-        .genotype
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|g| !g.is_empty() && !g.contains(['/', '|']) && !matches!(g, "0" | "."));
-    let copies = || f.viewer.as_deref().and_then(|v| sv_copies(v, sex));
-    match word {
-        "het" => "het-caller",
-        "hemi" => "hemi-caller",
-        "hom" => match copies() {
-            Some(1) => "hemi-caller",
-            Some(_) => "hom-caller",
-            None => "caller",
-        },
-        // one allele called: the only copy on a man's X or Y, else unresolved
-        "unknown" if haploid_alt => match copies() {
-            Some(1) => "hemi-caller",
-            _ => "caller",
-        },
-        _ => word,
+    let copies = f.viewer.as_deref().and_then(|v| sv_copies(v, sex));
+    match og_io::sv_genotype(f.genotype.as_deref().unwrap_or_default(), copies) {
+        Heterozygous => "het-caller",
+        Hemizygous => "hemi-caller",
+        Homozygous => "hom-caller",
+        NotCalled | NoAlt => "unknown",
+        Single | Partial | DifferentAlts | Unresolved => "caller",
     }
 }
 
@@ -391,10 +372,20 @@ mod tests {
             word("chrX:100000000-100003000", "1/1", Sex::Unknown),
             "caller"
         );
-        // an autosome and a heterozygous call keep their words
+        // Diploid words need two copies over the entire span.
         assert_eq!(word("chr1:1000-5000", "1/1", Sex::Male), "hom-caller");
+        for gt in ["0/1", "1|0", "0/2", "1/2", "2|1"] {
+            assert_eq!(word("chrX:100000000-100003000", gt, Sex::Male), "caller");
+            assert_eq!(word("chrX:155700000-155703000", gt, Sex::Male), "caller");
+            assert_eq!(word("chrX:100000000-100003000", gt, Sex::Unknown), "caller");
+        }
         assert_eq!(
-            word("chrX:100000000-100003000", "0/1", Sex::Male),
+            word("chrX:100000000-100003000", "0/1", Sex::Female),
+            "het-caller"
+        );
+        assert_eq!(word("chrX:1000000-1005000", "0/1", Sex::Male), "het-caller");
+        assert_eq!(
+            word("chrX:155701382-155703000", "1|0", Sex::Male),
             "het-caller"
         );
     }

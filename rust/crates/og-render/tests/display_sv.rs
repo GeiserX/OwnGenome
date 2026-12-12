@@ -393,6 +393,43 @@ fn a_haploid_sv_call_is_hemizygous_only_for_a_man_outside_the_pars() {
 fn an_sv_genotype_reads_by_the_copies_over_its_whole_span() {
     let unresolved = "alt allele called, copy number unresolved (1/1)";
     for (sex, sv, gt, word) in [
+        (
+            "male",
+            "chrX:50000000-50010000",
+            "0/1",
+            "alt allele called, copy number unresolved (0/1)",
+        ),
+        (
+            "male",
+            "chrX:50000000-50010000",
+            "1/2",
+            "alt allele called, copy number unresolved (1/2)",
+        ),
+        (
+            "male",
+            "chrX:155700000-155703000",
+            "1|0",
+            "alt allele called, copy number unresolved (1|0)",
+        ),
+        (
+            "unknown",
+            "chrX:50000000-50010000",
+            "0/2",
+            "alt allele called, copy number unresolved (0/2)",
+        ),
+        ("male", "chrX:1000000-1005000", "0/1", "heterozygous (0/1)"),
+        (
+            "male",
+            "chrX:155701382-155703000",
+            "1|0",
+            "heterozygous (1|0)",
+        ),
+        (
+            "female",
+            "chrX:50000000-50010000",
+            "1/2",
+            "two different alt alleles (1/2)",
+        ),
         ("male", "chrX:155700000-155703000", "1/1", unresolved),
         (
             "male",

@@ -413,6 +413,40 @@ pub fn copies(chrom: &[u8], lo: u64, hi: u64, male: Option<bool>) -> Option<u8> 
     }
 }
 
+/// What a structural variant caller's GT supports over the affected span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvGenotype {
+    NotCalled,
+    NoAlt,
+    Single,
+    Partial,
+    Hemizygous,
+    Homozygous,
+    Heterozygous,
+    DifferentAlts,
+    Unresolved,
+}
+
+/// Diploid callers can repeat the only allele on a one-copy span. Two
+/// distinct alleles there are conflicting evidence, even when both are ALT.
+pub fn sv_genotype(gt: &str, copies: Option<u8>) -> SvGenotype {
+    use SvGenotype::*;
+    let alleles: Vec<_> = gt.trim().split(['/', '|']).collect();
+    let alt = |a: &str| a.parse::<u32>().is_ok_and(|n| n > 0);
+    match alleles.as_slice() {
+        _ if alleles.iter().all(|a| matches!(*a, "." | "")) => NotCalled,
+        _ if !alleles.iter().any(|a| alt(a)) => NoAlt,
+        [_] if copies == Some(1) => Hemizygous,
+        [_] => Single,
+        [a, b] if a == b && copies == Some(1) => Hemizygous,
+        [a, b] if a == b && copies == Some(2) => Homozygous,
+        [a, b] if copies == Some(2) && alt(a) && alt(b) => DifferentAlts,
+        ["0", _] | [_, "0"] if copies == Some(2) => Heterozygous,
+        [".", _] | [_, "."] if copies == Some(2) => Partial,
+        _ => Unresolved,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

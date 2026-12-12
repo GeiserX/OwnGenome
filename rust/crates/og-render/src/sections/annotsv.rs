@@ -209,39 +209,23 @@ fn any_genotype(rows: &[D<'_>]) -> bool {
     rows.iter().any(|x| x.has("gt"))
 }
 
-/// A row's genotype in words, with the caller's GT: "not called" for none
-/// or `./.`; "hemizygous" only for a declared man's call whose whole span
-/// lies on X or Y outside the PARs (`assets/par_grch38.bed`), haploid or
-/// with both alleles the alt. A haploid call anywhere else (a woman's X, a
-/// PAR, no declared sex) is "one allele called". Where the copies of the
-/// span do not follow (it crosses a PAR boundary, it cannot be read, or the
-/// sex is not declared off the PARs), a call with both alleles the alt
-/// leaves the copy number unresolved instead of reading as homozygous.
+/// Show the raw caller GT beside the interpretation its span supports.
 pub fn genotype_text(x: &D<'_>, male: Option<bool>) -> Result<String, Malformed> {
+    use og_io::SvGenotype::*;
     let Some(gt) = x.opt("gt")? else {
         return Ok("not called".to_owned());
     };
     let gt = gt.text()?;
-    let alleles: Vec<&str> = gt.split(['/', '|']).collect();
-    if alleles.iter().all(|a| *a == ".") {
-        return Ok("not called".to_owned());
-    }
-    let copies = sv_copies(&x.s("sv")?, male);
-    let one_copy = copies == Some(1);
-    let alt = |a: &str| a != "0" && a != ".";
-    let word = match alleles.as_slice() {
-        [a] if alt(a) && one_copy => "hemizygous",
-        [a] if alt(a) => "one allele called",
-        [a, b] if alt(a) && alt(b) && one_copy => "hemizygous",
-        [a, b] if alt(a) && alt(b) && copies.is_none() => {
-            "alt allele called, copy number unresolved"
-        }
-        [a, b] if alt(a) && a == b => "homozygous",
-        [a, b] if alt(a) && alt(b) => "two different alt alleles",
-        [a, b] if (alt(a) && *b == "0") || (*a == "0" && alt(b)) => "heterozygous",
-        [a, b] if alt(a) || alt(b) => "one alt allele, the other not called",
-        _ if alleles.iter().any(|a| alt(a)) => "alt allele called",
-        _ => "no alt allele called",
+    let word = match og_io::sv_genotype(&gt, sv_copies(&x.s("sv")?, male)) {
+        NotCalled => return Ok("not called".to_owned()),
+        NoAlt => "no alt allele called",
+        Single => "one allele called",
+        Partial => "one alt allele, the other not called",
+        Hemizygous => "hemizygous",
+        Homozygous => "homozygous",
+        Heterozygous => "heterozygous",
+        DifferentAlts => "two different alt alleles",
+        Unresolved => "alt allele called, copy number unresolved",
     };
     Ok(format!("{word} ({gt})"))
 }
