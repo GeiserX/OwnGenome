@@ -280,7 +280,7 @@ fn each_class_4_5_sv_shows_its_genotype() {
         ],
         &[moved],
     );
-    let (txt, _) = reports(&s);
+    let (txt, page) = reports(&s);
     for want in [
         "    DEL  chr1:1000-5000  class 4  genotype: heterozygous (0/1)  G1  support:",
         "    DEL  chr2:1000-5000  class 4  genotype: homozygous (1/1)  G1  support:",
@@ -293,6 +293,18 @@ fn each_class_4_5_sv_shows_its_genotype() {
     ] {
         assert!(txt.contains(want), "the text report lacks {want:?}:\n{txt}");
     }
+    let card = frame(&page, "structural-variants");
+    assert_eq!(card.matches("<th>Genotype</th>").count(), 2, "{card}");
+    for want in [
+        "<td>heterozygous (0/1)</td>",
+        "<td>homozygous (1/1)</td>",
+        "<td>hemizygous (1)</td>",
+        "<td>not called</td>",
+        &*e(GENOTYPE_NOTE),
+    ] {
+        assert!(card.contains(want), "the card lacks {want:?}:\n{card}");
+    }
+
     // For a man, a diploid call on X outside the PARs is one copy; inside
     // PAR1 it stays homozygous, and a haploid call on an autosome is not
     // hemizygous.

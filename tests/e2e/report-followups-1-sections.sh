@@ -109,7 +109,8 @@ check_eq "step 05's rule moved MOVED to class 3 in the full set" \
 RULES_HTML='<h3>Genotype rules \(several sites read together\)</h3>'
 RULES_ROW='<td>G/G, G/G, C/C</td><td>PAV/PAV \(no phase needed\)</td>'
 MOVED_HTML="<h3>Moved to class 3 by step 05's rules</h3>"
-MOVED_ROW='<td>DEL 20:20000000-20450000</td><td>4</td><td>3</td><td>FIXM1</td><td>ig_tr_locus</td>'
+# the cell after the class is the genotype
+MOVED_ROW='<td>DEL 20:20000000-20450000</td><td>4</td><td>3</td><td>[^<]*</td><td>FIXM1</td><td>ig_tr_locus</td>'
 NG_ROW='<td>MUC1</td><td>20/25</td><td>not graded</td>'
 MOTIF='SAMD12 motif count: pathogenic_motif'
 # html_checks LABEL FILE WANT: WANT 1 means each section is there, 0 that none is
