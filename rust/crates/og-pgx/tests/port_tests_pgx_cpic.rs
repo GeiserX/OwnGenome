@@ -1457,6 +1457,11 @@ fn og_child() {
 
 /// `og pgx ARGV` in a child copy of this test binary: (exit code, stdout).
 fn og_out(argv: &[&str]) -> (i32, String) {
+    let (code, out, _) = og_output(argv);
+    (code, out)
+}
+
+fn og_output(argv: &[&str]) -> (i32, String, String) {
     let child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -1468,14 +1473,15 @@ fn og_out(argv: &[&str]) -> (i32, String) {
         .env(CHILD, argv.join("\u{1f}"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let done = child.wait_with_output().unwrap();
     let code = done.status.code().unwrap_or(-1);
     let out = String::from_utf8_lossy(&done.stdout);
+    let err = String::from_utf8_lossy(&done.stderr);
     match out.split_once(MARK) {
-        Some((_, rest)) => (code, rest.to_owned()),
+        Some((_, rest)) => (code, rest.to_owned(), err.to_string()),
         None => panic!("the child never reached the verb: {out}"),
     }
 }
@@ -2586,6 +2592,42 @@ fn unreadable_input_vcf_marks_every_call_of_unknown_source() {
     ];
     for (name, opts) in &cases {
         let r = run_report(&work, name, &data, opts);
+        let dir = work.0.join(name);
+        let input = dir.join("input.vcf");
+        let vcf = opts
+            .vcf_path
+            .as_deref()
+            .unwrap_or_else(|| input.to_str().unwrap());
+        let (code, _, err) = og_output(&[
+            "cpic-report",
+            "--sample",
+            name,
+            "--report",
+            dir.join("report.json").to_str().unwrap(),
+            "--outdir",
+            dir.to_str().unwrap(),
+            "--vcf",
+            vcf,
+        ]);
+        assert_eq!(code, 0);
+        assert!(!err.contains(vcf));
+        assert!(
+            !err.contains(
+                std::path::Path::new(vcf)
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            )
+        );
+        let warning = if opts.vcf.is_some() {
+            "WARNING: --vcf ends before its #CHROM line"
+        } else {
+            "WARNING: could not read the header of --vcf"
+        };
+        assert!(err.contains(&format!(
+            "{warning}; every call is marked as of unknown source"
+        )));
         assert_eq!(r.rc, 0, "{name}: {}", r.rec);
         assert!(
             r.rec.lines().any(|l| l.starts_with(

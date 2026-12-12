@@ -585,15 +585,13 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         Some(Ok(Some(true))) => CallSource::Array,
         Some(Ok(None)) => {
             eprintln!(
-                "WARNING: {} ends before its #CHROM line; every call is marked as of unknown source",
-                a.vcf.as_deref().unwrap_or_default()
+                "WARNING: --vcf ends before its #CHROM line; every call is marked as of unknown source"
             );
             CallSource::Unknown
         }
-        Some(Err(e)) => {
+        Some(Err(_)) => {
             eprintln!(
-                "WARNING: could not read the header of {} ({e}); every call is marked as of unknown source",
-                a.vcf.as_deref().unwrap_or_default()
+                "WARNING: could not read the header of --vcf; every call is marked as of unknown source"
             );
             CallSource::Unknown
         }

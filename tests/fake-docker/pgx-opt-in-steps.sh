@@ -72,6 +72,9 @@ case "$args" in
       exit 1
     fi
     put "${@: -1}${@: -2:1}.tsv" 'Sample\tGenotype\tFilter\nsample1\tNone\tNot_assigned_to_haplotypes\n' ;;
+  *"/pharmcat/pharmcat.jar "*"-reporterHtml"*)
+    # Each invocation produces a fresh report, including the outside-call controls.
+    put "$(opt -o)$(opt -bf).report.html" '<html><body>\n<h1>DPYD</h1>\n</body></html>\n' ;;
   *"/pgp-bin/og pgx html-warning "*)
     # The real marker, on the host's copies of the VCF and the HTML report.
     exec "${OG:-${REPO_ROOT}/bin/og}" pgx html-warning --vcf "$(host_path "$(opt --vcf)")" \
@@ -170,7 +173,6 @@ HTML="${G}/sample1/vcf/sample1.report.html"
 VCF_HEAD='#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
 for src in OwnGenome-chip-to-vcf DeepVariant; do
   printf "##fileformat=VCFv4.2\n##source=%s\n${VCF_HEAD}" "$src" > "$V"
-  printf '<html><body>\n<h1>DPYD</h1>\n</body></html>\n' > "$HTML"
   : > "$FAKE_DOCKER_LOG"
   run_expect 0 "pharmcat-html-${src}" "${SCRIPTS}/07-pharmacogenomics.sh" sample1
   grep -q -- '/pgp-bin/og pgx html-warning --vcf /data/sample1\.vcf\.gz --html /data/sample1\.report\.html' \
