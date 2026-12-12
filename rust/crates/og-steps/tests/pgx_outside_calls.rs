@@ -416,7 +416,7 @@ fn summary_want() -> Vec<Vec<String>> {
         &[
             "NUDT15",
             "*1/*99",
-            "N/A",
+            "Indeterminate (diplotype not in the CPIC thiopurine table)",
             "N/A",
             "VCF",
             "called",
@@ -1027,6 +1027,274 @@ fn nudt15_star3_star5_phase_is_read_from_the_pinned_definitions() {
     }
 }
 
+/// The TPMT rows of pypgx 0.26.0's `allele-table.csv` that the TPMT tests
+/// use: `*3A` is the `*3B` and `*3C` variants together.
+const TPMT_ALLELES: &str =
+    "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV
+TPMT,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE
+TPMT,*3A,N/A,No Function,N/A,N/A,\"6-18130687-T-C,6-18138997-C-T\",N/A,FALSE
+TPMT,*3B,N/A,No Function,N/A,N/A,6-18138997-C-T,N/A,FALSE
+TPMT,*3C,N/A,No Function,N/A,N/A,6-18130687-T-C,N/A,FALSE
+TPMT,*5,N/A,Uncertain Function,N/A,N/A,6-18147910-A-G,N/A,FALSE
+TPMT,*8,N/A,Uncertain Function,N/A,N/A,6-18130762-C-T,N/A,FALSE
+";
+
+/// Step 32's TPMT phenotype for pypgx's `diplotype` and `phenotype`, with
+/// a synthetic indexed VCF holding the `*3C`, `*8`, `*3B` and `*5` sites at
+/// these `GT:PS` values (`-` leaves a site out of the VCF). `None`: no VCF.
+fn tpmt_phenotype(
+    alleles: &str,
+    tmp: &Scratch,
+    diplotype: &str,
+    phenotype: &str,
+    gts: Option<[&str; 4]>,
+) -> String {
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("gene-table.csv"),
+        "Gene,Target,Control,Paralog,Variants,SV,PhenotypeMethod\n\
+         TPMT,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n",
+    )
+    .unwrap();
+    fs::write(data.join("allele-table.csv"), alleles).unwrap();
+    let mut text = "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr6,length=170805979>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+         ##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"p\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        .to_owned();
+    for ((pos, r, alt), gt) in [
+        ("18130687", "T", "C"),
+        ("18130762", "C", "T"),
+        ("18138997", "C", "T"),
+        ("18147910", "A", "G"),
+    ]
+    .into_iter()
+    .zip(gts.unwrap_or(["-"; 4]))
+    {
+        if gt != "-" {
+            text.push_str(&format!(
+                "chr6\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:20,20:100\n"
+            ));
+        }
+    }
+    let vcf = tmp.0.join("tpmt.vcf.gz");
+    if gts.is_some() {
+        write_indexed_vcf(&vcf, &text);
+    }
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join("TPMT/results.zip"),
+        diplotype,
+        phenotype,
+        "Normal",
+    );
+    let out = tmp.path("tpmt.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec!["TPMT".to_owned()],
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    let row: Vec<String> = fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(row[1], diplotype);
+    row[2].clone()
+}
+
+#[test]
+fn tpmt_reference_requires_defining_sites() {
+    let tmp = Scratch::new("tpmt-no-sites");
+    let reference_only = TPMT_ALLELES.lines().take(2).collect::<Vec<_>>().join("\n");
+    assert_eq!(
+        tpmt_phenotype(
+            &reference_only,
+            &tmp,
+            "*1/*1",
+            "Indeterminate",
+            Some(["./."; 4])
+        ),
+        "Indeterminate (*1 not verified: a defining site has no passing reference call)"
+    );
+}
+
+#[test]
+fn tpmt_incomplete_diplotype_cannot_keep_an_archive_phenotype() {
+    let tmp = Scratch::new("tpmt-incomplete");
+    assert_eq!(
+        tpmt_phenotype(
+            TPMT_ALLELES,
+            &tmp,
+            "*1",
+            "Normal Metabolizer",
+            Some(["./."; 4])
+        ),
+        "Indeterminate (thiopurine diplotype evidence)"
+    );
+}
+
+#[test]
+fn tpmt_nonreference_alleles_need_a_defining_alt() {
+    let tmp = Scratch::new("tpmt-no-core");
+    let missing_core = TPMT_ALLELES.replace("6-18147910-A-G", "N/A");
+    assert_eq!(
+        tpmt_phenotype(
+            &missing_core,
+            &tmp,
+            "*5/*5",
+            "Indeterminate",
+            Some(["0/0"; 4])
+        ),
+        "Indeterminate (thiopurine diplotype evidence)"
+    );
+}
+
+#[test]
+fn tpmt_phenotypes_come_from_the_cpic_snapshot_not_pypgx_labels() {
+    let unverified = "Indeterminate (thiopurine diplotype evidence)";
+    let unlisted = "Indeterminate (diplotype not in the CPIC thiopurine table)";
+    let reference =
+        "Indeterminate (*1 not verified: a defining site has no passing reference call)";
+    // GTs at the *3C, *8, *3B and *5 sites.
+    for (name, diplotype, pypgx, gts, want) in [
+        (
+            "star1-star5",
+            "*1/*5",
+            "Indeterminate",
+            ["0/0", "0/0", "0/0", "0/1"],
+            "Intermediate Metabolizer",
+        ),
+        (
+            "star1-star8",
+            "*1/*8",
+            "Indeterminate",
+            ["0/0", "0/1", "0/0", "0/0"],
+            "Normal Metabolizer",
+        ),
+        (
+            "star3c-star5",
+            "*3C/*5",
+            "Possible Intermediate Metabolizer",
+            ["1|0", "0|0", "0|0", "0|1"],
+            "Poor Metabolizer",
+        ),
+        (
+            "star3a-star5",
+            "*3A/*5",
+            "Possible Intermediate Metabolizer",
+            ["1|0", "0|0", "1|0", "0|1"],
+            "Poor Metabolizer",
+        ),
+        (
+            "star3a-star5-unphased",
+            "*3A/*5",
+            "Possible Intermediate Metabolizer",
+            ["0/1", "0/0", "0/1", "0/1"],
+            unverified,
+        ),
+        (
+            "star1-star3a-cis",
+            "*1/*3A",
+            "Intermediate Metabolizer",
+            ["1|0", "0|0", "1|0", "0|0"],
+            "Intermediate Metabolizer",
+        ),
+        (
+            "star1-star3a-unphased",
+            "*1/*3A",
+            "Intermediate Metabolizer",
+            ["0/1", "0/0", "0/1", "0/0"],
+            unverified,
+        ),
+        (
+            "star1-star5-homozygous",
+            "*1/*5",
+            "Indeterminate",
+            ["0/0", "0/0", "0/0", "1/1"],
+            unverified,
+        ),
+        (
+            "unlisted",
+            "*1/*5x2",
+            "Intermediate Metabolizer",
+            ["0/0", "0/0", "0/0", "0/1"],
+            unlisted,
+        ),
+        (
+            "star1-star1",
+            "*1/*1",
+            "Normal Metabolizer",
+            ["0/0", "0/0", "0/0", "0/0"],
+            "Normal Metabolizer",
+        ),
+        // *1 has no defining ALT: a copy is wild type only where every
+        // other defining site has a passing reference call.
+        (
+            "star1-star1-no-called",
+            "*1/*1",
+            "Indeterminate",
+            ["./.", "./.", "./.", "./."],
+            reference,
+        ),
+        (
+            "star1-star1-site-missing",
+            "*1/*1",
+            "Normal Metabolizer",
+            ["0/0", "0/0", "-", "0/0"],
+            reference,
+        ),
+        (
+            "star1-star8-site-missing",
+            "*1/*8",
+            "Normal Metabolizer",
+            ["0/0", "0/1", "0/0", "-"],
+            reference,
+        ),
+        // A defining ALT the diplotype does not explain holds any diplotype.
+        (
+            "star1-star1-extra-alt",
+            "*1/*1",
+            "Normal Metabolizer",
+            ["0/0", "0/0", "0/0", "0/1"],
+            unverified,
+        ),
+        (
+            "star3c-star5-extra-alt",
+            "*3C/*5",
+            "Possible Intermediate Metabolizer",
+            ["1|0", "0/1", "0|0", "0|1"],
+            unverified,
+        ),
+    ] {
+        let tmp = Scratch::new(&format!("tpmt-{name}"));
+        assert_eq!(
+            tpmt_phenotype(TPMT_ALLELES, &tmp, diplotype, pypgx, Some(gts)),
+            want,
+            "{name}"
+        );
+    }
+    let tmp = Scratch::new("tpmt-no-vcf");
+    assert_eq!(
+        tpmt_phenotype(TPMT_ALLELES, &tmp, "*1/*1", "Normal Metabolizer", None),
+        reference,
+        "no VCF"
+    );
+}
+
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
 const MARK: &str = "\u{1e}og-child\u{1e}";
 
@@ -1257,5 +1525,90 @@ fn case15_both_files_or_neither() {
         (code, Path::new(&calls).exists(), left.len()),
         (1, false, 0),
         "15 the consensus cannot be written: exit 1, and no outside-call file"
+    );
+}
+
+/// Step 32's table rows (header left out) for VCF genes whose pypgx
+/// results give `(gene, genotype, phenotype)`, with the archived allele and
+/// gene tables and a VCF with no records.
+fn step32_rows(tmp: &Scratch, calls: &[(&str, &str, &str)]) -> Vec<Vec<String>> {
+    let vcf = tmp.0.join("empty.vcf.gz");
+    write_indexed_vcf(
+        &vcf,
+        "##fileformat=VCFv4.2\n##contig=<ID=chr13,length=114364328>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    );
+    let outbase = tmp.0.join("out");
+    for (gene, genotype, phenotype) in calls {
+        results_zip(
+            &outbase.join(format!("{gene}/results.zip")),
+            genotype,
+            phenotype,
+            "Normal",
+        );
+    }
+    let out = tmp.path("step32.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: calls.iter().map(|c| c.0.to_owned()).collect(),
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        gq_floor: 20,
+        pypgx_data: Some(fixtures().join("summary").display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').map(str::to_owned).collect())
+        .collect()
+}
+
+#[test]
+fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
+    let tmp = Scratch::new("step32-legacy");
+    let rows = step32_rows(
+        &tmp,
+        &[
+            ("CYP2B6", "*6/*35", "Poor Metabolizer"),
+            ("SLCO1B1", "*5/*41", "Possible Decreased Function"),
+            ("CYP2C9", "*1/*3", "Intermediate Metabolizer"),
+            ("NUDT15", "*1/*2", "Intermediate Metabolizer"),
+        ],
+    );
+    let phenotype = |gene: &str| {
+        let row = rows
+            .iter()
+            .find(|r| r[0] == gene)
+            .unwrap_or_else(|| panic!("{gene}: {rows:?}"));
+        (row[1].clone(), row[2].clone())
+    };
+    // CPIC's current tables give CYP2B6 *6/*35 Indeterminate and SLCO1B1
+    // *5/*41 Poor Function: pypgx's label is marked where step 32 writes it.
+    assert_eq!(
+        phenotype("CYP2B6"),
+        (
+            "*6/*35".to_owned(),
+            "Poor Metabolizer (legacy pypgx 0.26.0 label)".to_owned()
+        )
+    );
+    assert_eq!(
+        phenotype("SLCO1B1").1,
+        "Possible Decreased Function (legacy pypgx 0.26.0 label)"
+    );
+    // Another gene keeps pypgx's label as it is.
+    assert_eq!(phenotype("CYP2C9").1, "Intermediate Metabolizer");
+    // NUDT15 *2 is retired: no phenotype from the snapshot's legacy rows.
+    assert_eq!(
+        phenotype("NUDT15"),
+        (
+            "*1/*2".to_owned(),
+            "Indeterminate (NUDT15 *2 is a retired allele name; CPIC gives it no current phenotype)"
+                .to_owned()
+        )
     );
 }

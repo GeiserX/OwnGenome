@@ -289,45 +289,177 @@ impl Observation {
     }
 }
 
-/// CPIC's current labels apply to these exact diplotypes once the source
-/// caller and the genotype evidence support their copy count and phase.
+/// Genes whose pypgx 0.26.0 phenotype rests on allele functions CPIC has
+/// since changed (CYP2B6 `*22`, `*24`, `*35`, `*37`; SLCO1B1 `*39`, `*41`,
+/// `*45`). Step 32 marks their label in its table; og-pgx's comparison and
+/// step 27's warning read the same mark (its `LEGACY_PYPGX_LABEL`).
+pub const LEGACY_PYPGX_GENES: [&str; 2] = ["CYP2B6", "SLCO1B1"];
+/// The mark on such a label.
+pub const LEGACY_PYPGX_LABEL: &str = "legacy pypgx 0.26.0 label";
+/// The NUDT15 phenotype of a diplotype with `*2`: CPIC retired the allele
+/// before its 2025 thiopurine update was published (corrected Table 1,
+/// doi:10.1002/cpt.70298), though its API still lists the old rows.
+const NUDT15_STAR2_RETIRED: &str =
+    "Indeterminate (NUDT15 *2 is a retired allele name; CPIC gives it no current phenotype)";
+/// The TPMT or NUDT15 phenotype when the genotype evidence does not
+/// support the caller's diplotype.
+const THIOPURINE_UNVERIFIED: &str = "Indeterminate (thiopurine diplotype evidence)";
+/// The TPMT or NUDT15 phenotype of a diplotype CPIC's table does not list.
+const THIOPURINE_UNLISTED: &str = "Indeterminate (diplotype not in the CPIC thiopurine table)";
+/// The TPMT or NUDT15 phenotype of a diplotype with `*1` when a defining
+/// site of the gene has no passing reference call.
+const THIOPURINE_REFERENCE: &str =
+    "Indeterminate (*1 not verified: a defining site has no passing reference call)";
+
+/// What the VCF says at the gene's defining sites that the diplotype's own
+/// alleles do not use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OtherSites {
+    /// Every one has a passing, complete reference call at the GQ floor.
+    Reference,
+    /// One has no such call: missing from the VCF, no-called, failed, low
+    /// GQ, or no VCF or allele table at all.
+    Unassessed,
+    /// One is called with its defining ALT.
+    Alt,
+}
+
+/// The gene's defining sites outside the alleles of `diplotype`, looked up
+/// in the VCF. pypgx imputes a site the VCF lacks, so `*1` there is a
+/// default, not a call (CPIC thiopurine guideline, testing caveats).
+fn thiopurine_other_sites(
+    gene: &str,
+    diplotype: &str,
+    tables: Option<&Tables>,
+    vcf: Option<&mut Vcf>,
+    floor: i64,
+) -> io::Result<OtherSites> {
+    let (Some(t), Some(v)) = (tables, vcf) else {
+        return Ok(OtherSites::Unassessed);
+    };
+    let Some((a, b)) = diplotype.split_once('/') else {
+        return Ok(OtherSites::Unassessed);
+    };
+    let (Some(first), Some(second)) = (
+        t.core_variants(gene, strip(a)),
+        t.core_variants(gene, strip(b)),
+    ) else {
+        return Ok(OtherSites::Unassessed);
+    };
+    let explained: Vec<String> = first.into_iter().chain(second).collect();
+    let sites = t.gene_core_variants(gene);
+    // A table with only the reference allele provides no sites to verify.
+    if sites.is_empty() {
+        return Ok(OtherSites::Unassessed);
+    }
+    let mut out = OtherSites::Reference;
+    for site in sites {
+        if explained.contains(&site) {
+            continue;
+        }
+        match v.reference_call(&site, &explained, floor)? {
+            OtherSites::Alt => return Ok(OtherSites::Alt),
+            OtherSites::Unassessed => out = OtherSites::Unassessed,
+            OtherSites::Reference => {}
+        }
+    }
+    Ok(out)
+}
+
+/// CPIC's current phenotype of a TPMT or NUDT15 diplotype, from the dated
+/// snapshot in `thiopurine-cpic.tsv`. pypgx 0.26.0's own label rests on
+/// allele functions CPIC changed in 2025 and 2026, so it is never kept for
+/// a diplotype: one the snapshot does not list, one the genotype evidence
+/// does not support, or a NUDT15 one with the retired `*2`, is
+/// Indeterminate. `None` only for a result with no diplotype.
+///
+/// `defining` gives an allele's defining variants (none for `*1`), and
+/// `support` what the VCF holds at one of them. A variant both alleles
+/// carry must be homozygous. Each other one must be on one copy, and when
+/// there are two or more, the passing phase must put each allele's own
+/// variants together on one copy and the other allele's on the other copy.
+/// `others` is what the VCF says at the gene's other defining sites: a
+/// called ALT there holds any diplotype, and a diplotype with `*1` needs a
+/// passing reference call at every one of them.
 fn thiopurine_phenotype(
     gene: &str,
     diplotype: &str,
+    mut defining: impl FnMut(&str) -> Option<Vec<String>>,
     mut support: impl FnMut(&str) -> Result<Option<AltSupport>, Error>,
+    others: OtherSites,
 ) -> Result<Option<&'static str>, Error> {
     const PHENOTYPES: &str = include_str!("../data/thiopurine-cpic.tsv");
     let Some((a, b)) = diplotype.split_once('/') else {
         return Ok(None);
     };
-    let mut alleles = [strip(a), strip(b)];
-    alleles.sort_unstable();
-    let Some(phenotype) = PHENOTYPES.lines().find_map(|line| {
-        let mut fields = line.split('\t');
-        let (g, a, b, phenotype) = (
-            fields.next()?,
-            fields.next()?,
-            fields.next()?,
-            fields.next()?,
-        );
-        (g == gene && [a, b] == alleles).then_some(phenotype)
-    }) else {
-        return Ok(None);
+    let (a, b) = (strip(a), strip(b));
+    // The snapshot keeps the API's `*2` rows; a retired name is not read.
+    if gene == "NUDT15" && (a == "*2" || b == "*2") {
+        return Ok(Some(NUDT15_STAR2_RETIRED));
+    }
+    let Some(phenotype) = PHENOTYPES
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .find_map(|line| {
+            let mut fields = line.split('\t');
+            let (g, x, y, phenotype) = (
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+            );
+            (g == gene && ((x, y) == (a, b) || (x, y) == (b, a))).then_some(phenotype)
+        })
+    else {
+        return Ok(Some(THIOPURINE_UNLISTED));
     };
-    let first = support(alleles[0])?;
-    let supported = if alleles[0] == alleles[1] {
-        first == Some(AltSupport::Homozygous)
-    } else {
-        let second = support(alleles[1])?;
-        matches!((first, second), (
-            Some(AltSupport::Phased {phase_set: p, first: a}),
-            Some(AltSupport::Phased {phase_set: q, first: b}),
-        ) if p == q && a != b)
+    let (Some(first), Some(second)) = (defining(a), defining(b)) else {
+        return Ok(Some(THIOPURINE_UNVERIFIED));
+    };
+    // Only the reference allele can have an empty definition.
+    if first.is_empty() != (a == "*1") || second.is_empty() != (b == "*1") {
+        return Ok(Some(THIOPURINE_UNVERIFIED));
+    }
+    match others {
+        OtherSites::Alt => return Ok(Some(THIOPURINE_UNVERIFIED)),
+        OtherSites::Unassessed if a == "*1" || b == "*1" => {
+            return Ok(Some(THIOPURINE_REFERENCE));
+        }
+        _ => {}
+    }
+    for v in first.iter().filter(|v| second.contains(v)) {
+        if support(v)? != Some(AltSupport::Homozygous) {
+            return Ok(Some(THIOPURINE_UNVERIFIED));
+        }
+    }
+    // Each one-copy variant, with the copy it must share with the others:
+    // `Some((phase set, on the first allele's copy))`, `None` unphased.
+    let own = |of: &[String], other: &[String], is_first: bool| {
+        of.iter()
+            .filter(|v| !other.contains(v))
+            .map(|v| (v.clone(), is_first))
+            .collect::<Vec<_>>()
+    };
+    let mut copies = Vec::new();
+    for (v, is_first) in own(&first, &second, true)
+        .into_iter()
+        .chain(own(&second, &first, false))
+    {
+        copies.push(match support(&v)? {
+            Some(AltSupport::Heterozygous) => None,
+            Some(AltSupport::Phased { phase_set, first }) => Some((phase_set, first == is_first)),
+            _ => return Ok(Some(THIOPURINE_UNVERIFIED)),
+        });
+    }
+    let supported = match copies.as_slice() {
+        [] | [_] => true,
+        [Some(c), rest @ ..] => rest.iter().all(|r| *r == Some(*c)),
+        _ => false,
     };
     Ok(Some(if supported {
         phenotype
     } else {
-        "Indeterminate (thiopurine diplotype evidence)"
+        THIOPURINE_UNVERIFIED
     }))
 }
 
@@ -597,6 +729,20 @@ impl Tables {
         vs.dedup();
         Some(vs)
     }
+
+    /// Every GRCh38 core variant of the gene's alleles, sorted, once each.
+    pub fn gene_core_variants(&self, gene: &str) -> Vec<String> {
+        let mut vs: Vec<String> = self
+            .alleles
+            .iter()
+            .filter(|(g, _, _)| g == gene)
+            .filter_map(|(_, _, core)| core.as_deref())
+            .flat_map(|c| c.split(',').map(str::to_owned))
+            .collect();
+        vs.sort_by_key(|v| sort_key(v));
+        vs.dedup();
+        vs
+    }
 }
 
 /// fuc's `sort_variants` order: chromosome (1 to 22, X, Y, M), position,
@@ -764,6 +910,79 @@ impl Vcf {
             .map(|mut rows| rows.pop().map(|row| row.site))
     }
 
+    /// What the records at defining variant `v` say: `Alt` when a sample
+    /// GT names its ALT, `Reference` when a passing record has a complete
+    /// GT at the GQ floor whose alleles are REF or ALTs in `explained` (the
+    /// diplotype's own variants), `Unassessed` otherwise.
+    fn reference_call(
+        &mut self,
+        v: &str,
+        explained: &[String],
+        floor: i64,
+    ) -> io::Result<OtherSites> {
+        let p: Vec<&str> = v.splitn(4, '-').collect();
+        let [chrom, pos, r, a] = p.as_slice() else {
+            return Ok(OtherSites::Unassessed);
+        };
+        let bare = chrom.replacen("chr", "", 1);
+        let with = format!("chr{bare}");
+        let c = if self.contigs.contains(&with) {
+            with
+        } else if self.contigs.contains(&bare) {
+            bare
+        } else {
+            return Ok(OtherSites::Unassessed);
+        };
+        let Ok(at) = pos.parse::<u64>() else {
+            return Ok(OtherSites::Unassessed);
+        };
+        let mut out = OtherSites::Unassessed;
+        for line in self.reader.query(&c, at.saturating_sub(1), at) {
+            let line = line?;
+            let line = String::from_utf8_lossy(&line);
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 10 || f[1].parse::<u64>().ok() != Some(at) {
+                continue;
+            }
+            // A record at the site reads the same reference base.
+            if f[3].as_bytes().first().map(u8::to_ascii_uppercase)
+                != r.as_bytes().first().map(u8::to_ascii_uppercase)
+            {
+                continue;
+            }
+            let alts: Vec<&str> = f[4].split(',').collect();
+            let format_index = |key: &str| f[8].split(':').position(|k| k == key);
+            let sample = |key: &str| f[9].split(':').nth(format_index(key)?);
+            let gt = sample("GT").unwrap_or("");
+            let alleles: Vec<Option<usize>> = gt
+                .split(['/', '|'])
+                .map(|x| x.parse::<usize>().ok())
+                .collect();
+            let names_alt =
+                |i: usize| i > 0 && f[3] == *r && alts.get(i - 1).is_some_and(|x| x == a);
+            if alleles.iter().flatten().any(|&i| names_alt(i)) {
+                return Ok(OtherSites::Alt);
+            }
+            let passing = f[6] == "PASS"
+                && sample("FT").is_none_or(|ft| matches!(ft, "" | "." | "PASS"))
+                && sample("GQ")
+                    .and_then(|g| pycompat::num::parse_float(g).ok())
+                    .is_some_and(|g| g.is_finite() && g.trunc() as i64 >= floor);
+            let reference = alleles.len() == 2
+                && alleles.iter().all(|x| match x {
+                    Some(0) => true,
+                    Some(i) => alts.get(i - 1).is_some_and(|x| {
+                        explained.contains(&format!("{chrom}-{pos}-{}-{x}", f[3]))
+                    }),
+                    None => false,
+                });
+            if passing && reference {
+                out = OtherSites::Reference;
+            }
+        }
+        Ok(out)
+    }
+
     /// A clinical marker lookup checks single-sample records. CYP2C19
     /// reads every record with the requested REF and ALT at a split site.
     fn observations(
@@ -896,14 +1115,14 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         Some(Err(e)) => {
             let _ = writeln!(
                 err,
-                "WARNING: could not read pypgx gene table ({e}); phenotypes left as pypgx wrote them and the defining variants are not looked up"
+                "WARNING: could not read pypgx gene table ({e}); phenotypes left as pypgx wrote them, except TPMT and NUDT15 calls, which need the allele table and read Indeterminate, and the defining variants are not looked up"
             );
             None
         }
         None => {
             let _ = writeln!(
                 err,
-                "WARNING: no pypgx tables beside the pypgx on PATH (give --pypgx-data); phenotypes left as pypgx wrote them and the defining variants are not looked up"
+                "WARNING: no pypgx tables beside the pypgx on PATH (give --pypgx-data); phenotypes left as pypgx wrote them, except TPMT and NUDT15 calls, which need the allele table and read Indeterminate, and the defining variants are not looked up"
             );
             None
         }
@@ -982,11 +1201,19 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 Ok(cells) => {
                     let col = |k: &str| cells.iter().find(|(h, _)| h == k).map(|(_, v)| v.clone());
                     diplotype = col("Genotype").filter(|v| !v.is_empty()).unwrap_or_else(na);
-                    phenotype = col("Phenotype")
-                        .filter(|v| !v.is_empty())
-                        .unwrap_or_else(na);
+                    // Never fall back to the archive label, even when the
+                    // genotype is incomplete and there is no diplotype to look up.
+                    if matches!(gene, "TPMT" | "NUDT15") {
+                        phenotype = THIOPURINE_UNVERIFIED.to_owned();
+                    } else {
+                        phenotype = col("Phenotype")
+                            .filter(|v| !v.is_empty())
+                            .unwrap_or_else(na);
+                    }
                     if no_rule.contains(gene) {
                         phenotype = "no pypgx phenotype rule".to_owned();
+                    } else if LEGACY_PYPGX_GENES.contains(&gene) && phenotype != na() {
+                        phenotype = format!("{phenotype} ({LEGACY_PYPGX_LABEL})");
                     }
                     // Copy number is called from read depth: meaningful only for
                     // the BAM-based genes, pypgx's own value, never a guess.
@@ -1017,21 +1244,27 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 e
             }
         };
+        let others = if matches!(gene, "TPMT" | "NUDT15") {
+            thiopurine_other_sites(gene, &diplotype, tables.as_ref(), vcf.as_mut(), a.gq_floor)
+                .map_err(|e| Error::io(&e, &a.vcf))?
+        } else {
+            OtherSites::Unassessed
+        };
         if matches!(gene, "TPMT" | "NUDT15")
-            && let Some(p) = thiopurine_phenotype(gene, &diplotype, |allele| {
-                let (Some(t), Some(v)) = (&tables, &mut vcf) else {
-                    return Ok(None);
-                };
-                let Some(defining) = t.core_variants(gene, allele) else {
-                    return Ok(None);
-                };
-                let [variant] = defining.as_slice() else {
-                    return Ok(None);
-                };
-                v.observations(variant, true, ObservationSearch::UniqueAllele)
-                    .map(|mut rows| rows.pop().and_then(|row| row.support(a.gq_floor)))
-                    .map_err(|e| Error::io(&e, &a.vcf))
-            })?
+            && let Some(p) = thiopurine_phenotype(
+                gene,
+                &diplotype,
+                |allele| tables.as_ref()?.core_variants(gene, allele),
+                |variant| {
+                    let Some(v) = &mut vcf else {
+                        return Ok(None);
+                    };
+                    v.observations(variant, true, ObservationSearch::UniqueAllele)
+                        .map(|mut rows| rows.pop().and_then(|row| row.support(a.gq_floor)))
+                        .map_err(|e| Error::io(&e, &a.vcf))
+                },
+                others,
+            )?
         {
             phenotype = p.to_owned();
         }
@@ -1305,14 +1538,94 @@ mod tests {
         }
     }
 
+    /// Allele definitions for the thiopurine tests: `*1` has no defining
+    /// variant, and every other allele one, named after it.
+    fn one_site(allele: &str) -> Option<Vec<String>> {
+        Some(if allele == "*1" {
+            Vec::new()
+        } else {
+            vec![allele.to_owned()]
+        })
+    }
+
+    #[test]
+    fn thiopurine_snapshot_is_dated_and_lists_cpic_phenotypes() {
+        const PHENOTYPES: &str = include_str!("../data/thiopurine-cpic.tsv");
+        let first = PHENOTYPES.lines().next().unwrap();
+        let date = first.split("retrieved ").nth(1).unwrap_or("");
+        assert!(
+            date.len() >= 10
+                && date[..10]
+                    .bytes()
+                    .enumerate()
+                    .all(|(i, c)| if i == 4 || i == 7 {
+                        c == b'-'
+                    } else {
+                        c.is_ascii_digit()
+                    }),
+            "the snapshot names the day it was retrieved: {first}"
+        );
+        assert!(PHENOTYPES.contains("https://api.cpicpgx.org/v1/diplotype"));
+        let rows: Vec<Vec<&str>> = PHENOTYPES
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split('\t').collect())
+            .collect();
+        assert!(rows.iter().all(|r| r.len() == 4), "four columns");
+        for gene in ["TPMT", "NUDT15"] {
+            assert!(rows.contains(&vec![gene, "*1", "*1", "Normal Metabolizer"]));
+        }
+        assert!(rows.contains(&vec!["TPMT", "*3A", "*5", "Poor Metabolizer"]));
+        assert!(rows.contains(&vec!["NUDT15", "*3", "*6", "Poor Metabolizer"]));
+        assert!(rows.contains(&vec!["TPMT", "*1", "*8", "Normal Metabolizer"]));
+    }
+
+    #[test]
+    fn a_nudt15_diplotype_with_the_retired_star2_has_no_phenotype() {
+        // Every defining variant supported, every other site reference: the
+        // snapshot's legacy rows would give *1/*2 Intermediate and *2/*3
+        // Poor Metabolizer, but *2 is a retired name.
+        let call = |diplotype| {
+            thiopurine_phenotype(
+                "NUDT15",
+                diplotype,
+                one_site,
+                |_| Ok(alt_observation("1/1", None, Some(40)).support(20)),
+                OtherSites::Reference,
+            )
+            .unwrap()
+        };
+        for diplotype in ["*1/*2", "*2/*3", "*2/*2"] {
+            assert_eq!(call(diplotype), Some(NUDT15_STAR2_RETIRED), "{diplotype}");
+        }
+        // Control: the same evidence on a current name keeps CPIC's phenotype.
+        assert_eq!(call("*3/*3"), Some("Poor Metabolizer"));
+        // TPMT has no retired *2: its row is read as before.
+        assert_ne!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*2/*2",
+                one_site,
+                |_| Ok(alt_observation("1/1", None, Some(40)).support(20)),
+                OtherSites::Reference,
+            )
+            .unwrap(),
+            Some(NUDT15_STAR2_RETIRED)
+        );
+    }
+
     #[test]
     fn thiopurine_phenotypes_require_complete_diplotype_evidence() {
         let phased = |gt, ps| alt_observation(gt, ps, Some(40)).support(20);
         let unresolved = Some("Indeterminate (thiopurine diplotype evidence)");
         let tpmt = |gt, gq| {
-            thiopurine_phenotype("TPMT", "*8/*8", |_| {
-                Ok(alt_observation(gt, None, gq).support(20))
-            })
+            thiopurine_phenotype(
+                "TPMT",
+                "*8/*8",
+                one_site,
+                |_| Ok(alt_observation(gt, None, gq).support(20)),
+                OtherSites::Reference,
+            )
             .unwrap()
         };
         assert_eq!(tpmt("1/1", Some(40)), Some("Intermediate Metabolizer"));
@@ -1321,13 +1634,19 @@ mod tests {
         assert_eq!(tpmt("1/1", None), unresolved);
         assert_eq!(tpmt("1/1", Some(19)), unresolved);
         let nudt15 = |other| {
-            thiopurine_phenotype("NUDT15", "*5/*3", |a| {
-                Ok(if a == "*3" {
-                    phased("0|1", Some(PhaseSet::Explicit(100)))
-                } else {
-                    other
-                })
-            })
+            thiopurine_phenotype(
+                "NUDT15",
+                "*5/*3",
+                one_site,
+                |a| {
+                    Ok(if a == "*3" {
+                        phased("0|1", Some(PhaseSet::Explicit(100)))
+                    } else {
+                        other
+                    })
+                },
+                OtherSites::Reference,
+            )
             .unwrap()
         };
         assert_eq!(
@@ -1348,12 +1667,167 @@ mod tests {
         );
         assert_eq!(nudt15(phased("1|0", None)), unresolved);
         assert_eq!(
-            thiopurine_phenotype("NUDT15", "*3/*5x2", |_| unreachable!()).unwrap(),
-            None
+            thiopurine_phenotype(
+                "NUDT15",
+                "*3/*5x2",
+                one_site,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
+            Some(THIOPURINE_UNLISTED)
         );
         assert_eq!(
-            thiopurine_phenotype("TPMT", "*1/*8", |_| unreachable!()).unwrap(),
+            thiopurine_phenotype(
+                "NUDT15",
+                "Indeterminate",
+                one_site,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
             None
+        );
+        let one_copy = |gt| move |_: &str| Ok(alt_observation(gt, None, Some(40)).support(20));
+        // CPIC's current labels, not pypgx 0.26.0's Indeterminate.
+        assert_eq!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*8",
+                one_site,
+                one_copy("0/1"),
+                OtherSites::Reference
+            )
+            .unwrap(),
+            Some("Normal Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*5",
+                one_site,
+                one_copy("0/1"),
+                OtherSites::Reference
+            )
+            .unwrap(),
+            Some("Intermediate Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*5",
+                one_site,
+                one_copy("1/1"),
+                OtherSites::Reference
+            )
+            .unwrap(),
+            unresolved
+        );
+        assert_eq!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*1",
+                one_site,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
+            Some("Normal Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*5",
+                |_| None,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
+            unresolved
+        );
+        // *1 needs a passing reference call at the gene's other defining
+        // sites; a called ALT there holds any diplotype.
+        let reference = Some(THIOPURINE_REFERENCE);
+        for others in [OtherSites::Unassessed, OtherSites::Alt] {
+            let want = if others == OtherSites::Alt {
+                unresolved
+            } else {
+                reference
+            };
+            assert_eq!(
+                thiopurine_phenotype("TPMT", "*1/*1", one_site, |_| unreachable!(), others)
+                    .unwrap(),
+                want
+            );
+            assert_eq!(
+                thiopurine_phenotype("TPMT", "*1/*8", one_site, one_copy("0/1"), others).unwrap(),
+                want
+            );
+        }
+        // Without *1 both copies rest on called ALTs.
+        assert_eq!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*8/*8",
+                one_site,
+                one_copy("1/1"),
+                OtherSites::Unassessed
+            )
+            .unwrap(),
+            Some("Intermediate Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype("TPMT", "*8/*8", one_site, one_copy("1/1"), OtherSites::Alt)
+                .unwrap(),
+            unresolved
+        );
+    }
+
+    #[test]
+    fn thiopurine_alleles_of_several_variants_need_them_on_one_copy() {
+        // *3A is the *3B and *3C variants together on one copy.
+        let star3a = |a: &str| {
+            Some(match a {
+                "*1" => Vec::new(),
+                "*3A" => vec!["3B".to_owned(), "3C".to_owned()],
+                "*3B" => vec!["3B".to_owned()],
+                other => vec![other.to_owned()],
+            })
+        };
+        let ps = Some(PhaseSet::Explicit(100));
+        let at = |gts: [(&'static str, &'static str); 3]| {
+            move |v: &str| {
+                let gt = gts.iter().find(|(k, _)| *k == v).map_or("0/0", |(_, g)| g);
+                Ok(alt_observation(gt, ps, Some(40)).support(20))
+            }
+        };
+        let tpmt = |d, gts| {
+            thiopurine_phenotype("TPMT", d, star3a, at(gts), OtherSites::Reference).unwrap()
+        };
+        let unresolved = Some(THIOPURINE_UNVERIFIED);
+        let cis = [("3B", "1|0"), ("3C", "1|0"), ("*5", "0|0")];
+        let trans = [("3B", "1|0"), ("3C", "0|1"), ("*5", "0|0")];
+        let unphased = [("3B", "0/1"), ("3C", "0/1"), ("*5", "0/0")];
+        assert_eq!(tpmt("*1/*3A", cis), Some("Intermediate Metabolizer"));
+        // Unphased, the same two variants may be *3B/*3C, a Poor Metabolizer.
+        assert_eq!(tpmt("*1/*3A", unphased), unresolved);
+        assert_eq!(tpmt("*1/*3A", trans), unresolved);
+        assert_eq!(
+            tpmt("*3A/*5", [("3B", "1|0"), ("3C", "1|0"), ("*5", "0|1")]),
+            Some("Poor Metabolizer")
+        );
+        assert_eq!(
+            tpmt("*3A/*5", [("3B", "1|0"), ("3C", "0|1"), ("*5", "0|1")]),
+            unresolved
+        );
+        // The shared *3B variant on both copies, *3C on one: no phase needed.
+        assert_eq!(
+            tpmt("*3A/*3B", [("3B", "1/1"), ("3C", "0/1"), ("*5", "0/0")]),
+            Some("Poor Metabolizer")
+        );
+        assert_eq!(
+            tpmt("*3A/*3B", [("3B", "0/1"), ("3C", "0/1"), ("*5", "0/0")]),
+            unresolved
         );
     }
 
@@ -1383,13 +1857,19 @@ mod tests {
         assert_eq!(multi("2|2", same), None);
         assert_eq!(multi("2|0", same), None);
         let nudt15 = |star3: &str| {
-            thiopurine_phenotype("NUDT15", "*3/*5", |a| {
-                Ok(if a == "*3" {
-                    multi(star3, same)
-                } else {
-                    alt_observation("1|0", same, Some(40)).support(20)
-                })
-            })
+            thiopurine_phenotype(
+                "NUDT15",
+                "*3/*5",
+                one_site,
+                |a| {
+                    Ok(if a == "*3" {
+                        multi(star3, same)
+                    } else {
+                        alt_observation("1|0", same, Some(40)).support(20)
+                    })
+                },
+                OtherSites::Reference,
+            )
             .unwrap()
         };
         assert_eq!(nudt15("2|1"), Some("Poor Metabolizer"));
@@ -1704,18 +2184,28 @@ mod tests {
                 "Indeterminate (thiopurine diplotype evidence)",
             ),
         ] {
-            let phenotype = thiopurine_phenotype("NUDT15", "*3/*5", |allele| {
-                let marker = if allele == "*3" {
-                    "13-48037766-A-G"
-                } else {
-                    second
-                };
-                Ok(vcf
-                    .observations(marker, true, ObservationSearch::UniqueAllele)
-                    .unwrap()
-                    .pop()
-                    .and_then(|row| row.support(20)))
-            })
+            let phenotype = thiopurine_phenotype(
+                "NUDT15",
+                "*3/*5",
+                |allele| {
+                    Some(vec![
+                        if allele == "*3" {
+                            "13-48037766-A-G"
+                        } else {
+                            second
+                        }
+                        .to_owned(),
+                    ])
+                },
+                |marker| {
+                    Ok(vcf
+                        .observations(marker, true, ObservationSearch::UniqueAllele)
+                        .unwrap()
+                        .pop()
+                        .and_then(|row| row.support(20)))
+                },
+                OtherSites::Reference,
+            )
             .unwrap();
             assert_eq!(phenotype, Some(expected), "{second}");
         }
