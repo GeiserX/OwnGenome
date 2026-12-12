@@ -15,6 +15,7 @@
 //! `PGP_JOIN_SEQ` as `bcftools +fill-from-fasta` does it, and `finish`.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use og_clinvar::hits;
 use og_clinvar::join::{self, Mode, WINDOW};
@@ -38,10 +39,17 @@ struct Ref(PathBuf);
 
 impl Ref {
     fn new(tag: &str) -> Ref {
-        let dir =
-            std::env::temp_dir().join(format!("og-clinvar-i411-pad-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("og-clinvar-i411-pad-{}-{tag}-{id}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            match std::fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create fixture directory: {}", e.kind()),
+            }
+        };
         std::fs::write(dir.join("ref.fa"), format!(">t\n{SEQ}\n")).unwrap();
         std::fs::write(
             dir.join("ref.fa.fai"),
@@ -56,6 +64,15 @@ impl Drop for Ref {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn references_with_the_same_tag_are_independent() {
+    let first = Ref::new("shared");
+    let second = Ref::new("shared");
+    drop(first);
+    assert!(second.0.join("ref.fa").is_file());
+    assert!(second.0.join("ref.fa.fai").is_file());
 }
 
 /// One call: POS, REF, ALT and the sample's FORMAT and value.
