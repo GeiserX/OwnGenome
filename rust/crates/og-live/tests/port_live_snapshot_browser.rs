@@ -256,14 +256,17 @@ fn fresh_snapshot_reloads_when_a_restarted_server_has_different_content() {
             .text()
             .contains(NEW)
     );
+    // A restart can interrupt the first poll. Allow two five-second polls
+    // plus time for the browser to reload and render the new finding.
     assert!(
-        wait(
-            &mut b,
+        b.wait(
             &format!(
                 "Number(sessionStorage.r8Navigations) === 2 && {}",
                 ready_with(NEW)
-            )
-        ),
+            ),
+            Duration::from_secs(12)
+        )
+        .is_some(),
         "the open document did not reload to the restarted server's finding"
     );
 }
