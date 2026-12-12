@@ -1,0 +1,2 @@
+- A failed write or damaged ZIP member now leaves the previous file intact. Setup also refuses to replace read-only files during extraction.
+- Numeric table reads avoid temporary allocations for ordinary numbers. Run summaries recognize zero exit codes written as decimals or padded strings, and text reports show an unknown pipeline commit consistently with HTML.

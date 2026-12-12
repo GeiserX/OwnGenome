@@ -160,7 +160,7 @@ jobs:
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           git diff --name-only --no-renames "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
-          if grep -qxE 'versions\.env|assets/data-sources\.tsv|scripts/setup\.sh|scripts/validate-setup\.sh|scripts/lib/common\.sh|rust/crates/og-setup/.*|rust/og/src/main\.rs|\.github/workflows/container-test\.yml' "${RUNNER_TEMP}/changed.txt"; then
+          if grep -qxE 'versions\.env|assets/data-sources\.tsv|scripts/setup\.sh|scripts/validate-setup\.sh|scripts/lib/common\.sh|rust/crates/og-setup/.*|rust/og/src/main\.rs|\.github/actions/retry-docker/.*|\.github/workflows/container-test\.yml' "${RUNNER_TEMP}/changed.txt"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Nothing the pinned-image check exercises changed: pinned-images is skipped."
@@ -194,18 +194,23 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      # The account runs 20 jobs at once. A change that picks every image
-      # starts about 66 rows: they held the runners for up to two hours while
-      # the E2E run of the same commit waited 54 minutes for runners (runs
-      # 44721158887 and 44720913761 on the geiresx fork). At 8 at a time
-      # every row still runs, only later.
-      max-parallel: 8
+      # The account runs 40 jobs at once (GitHub Pro since 2026-12-09), shared
+      # with the CashPilot repositories. A change that picks every image
+      # starts about 66 rows: on 20 runners at 8 at a time they held the
+      # runners for up to two hours while the E2E run of the same commit
+      # waited 54 minutes (runs 44721158887 and 44720913761 on the geiresx
+      # fork). At 16 at a time the smoke stage takes half as long and leaves
+      # 24 runners to the E2E legs and the other repositories; every row
+      # still runs.
+      max-parallel: 16
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.images) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       # Images go to /var/lib/docker on /; the work area goes to whichever of
       # / and /mnt has more room, so the two do not compete for one disk.
@@ -281,6 +286,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       # Each leg sets the image store itself, so the runner's default does
       # not decide what is tested, and proves the daemon took it.
@@ -360,7 +367,8 @@ jobs:
           untagged() { if [ "$STORE" = classic ]; then warned "$1"; else noted "$1"; fi; }
           # pull_only N: setup.sh --pull-only, whose summary must say it added N pinned tags.
           pull_only() {
-            "${copy}/scripts/setup.sh" --pull-only > "${RUNNER_TEMP}/setup.log" 2>&1 || { cat "${RUNNER_TEMP}/setup.log"; exit 1; }
+            # The CI wrapper already retries transient pulls.
+            FETCH_TRIES=1 "${copy}/scripts/setup.sh" --pull-only > "${RUNNER_TEMP}/setup.log" 2>&1 || { cat "${RUNNER_TEMP}/setup.log"; exit 1; }
             cat "${RUNNER_TEMP}/setup.log"
             if ! grep -qE "^\[OK\] Docker images: .*, $1 pgp-pinned tag\(s\) added\.$" "${RUNNER_TEMP}/setup.log"; then
               echo "::error::setup.sh --pull-only should report $1 pgp-pinned tag(s) added"; exit 1

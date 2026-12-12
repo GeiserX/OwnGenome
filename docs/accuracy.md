@@ -165,7 +165,7 @@ that change benchmark paths run the accuracy dry run once they carry the
 `hg002-accuracy` label.
 
 Use `publish-release.yml` for releases. The legacy `release.yml` workflow
-is disabled, and release tags are protected against updates and deletions.
+was removed, and release tags are protected against updates and deletions.
 
 ## Published comparisons
 

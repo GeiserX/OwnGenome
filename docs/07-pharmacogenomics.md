@@ -4,7 +4,7 @@
 Pharmacogenomic analysis — determines how you metabolize drugs based on your DNA using PharmCAT, a widely used research tool developed by CPIC/PharmGKB. Note: PharmCAT is a research tool, not a clinically validated diagnostic. Results should be confirmed by a certified laboratory before making prescribing decisions.
 
 ## Why
-Identifies which drugs work well, which need dose adjustments, and which to avoid entirely. Covers 23 pharmacogenes affecting hundreds of medications.
+Identifies which drugs work well, which need dose adjustments, and which to avoid entirely. Covers the 23 pharmacogenes PharmCAT 3.4.0 reports, affecting hundreds of medications: 19 matched from the VCF, and CYP2D6, HLA-A, HLA-B and MT-RNR1 only from other steps' calls.
 
 ## Tool
 - **PharmCAT** v3.4.0 (Pharmacogenomics Clinical Annotation Tool, CPIC/PharmGKB)
@@ -129,7 +129,7 @@ docker run --rm \
 | CYP2C19 | SSRIs, PPIs, clopidogrel | One \*17 with one normal allele = rapid metabolizer → citalopram and escitalopram clear faster |
 | CYP2D6 | 25% of all drugs, opioids, tamoxifen | Not called from a VCF; an outside call from step 36 when pypgx and Cyrius agree |
 | UGT1A1 | Irinotecan, bilirubin clearance | Two \*28 alleles are associated with Gilbert's syndrome |
-| DPYD | 5-FU, capecitabine (chemo) | Poor = lethal toxicity |
+| DPYD | 5-FU, capecitabine (chemo) | Poor: risk of severe or fatal toxicity, CPIC usually advises avoiding the drug; intermediate: raised risk, reduced starting dose (CPIC, by activity score) |
 | NAT2 | Isoniazid, hydralazine | Slow acetylator = increased toxicity |
 
 ## Limitations

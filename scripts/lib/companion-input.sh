@@ -22,6 +22,38 @@ variant_input_index() {
   return 1
 }
 
+# Select a companion gVCF only when it meets the prerequisites required by
+# prepare_variant_inputs: COMPANION_GVCF != none, gVCF file present, index
+# (.tbi or .csi) present, and non-empty .pair.tsv provenance present.
+# Sets SELECTED_GVCF, SELECTED_GVCF_INDEX, and SELECTED_GVCF_PAIR on success.
+# Pass "warn" as the second argument to log why a present gVCF was ignored.
+select_companion_gvcf() {
+  local gvcf=${1:-} warn=${2:-} index proof
+  SELECTED_GVCF=
+  SELECTED_GVCF_INDEX=
+  SELECTED_GVCF_PAIR=
+  if [ "${COMPANION_GVCF:-}" = none ] || [ -z "$gvcf" ] || [ ! -f "$gvcf" ]; then
+    return 1
+  fi
+  proof="${gvcf}.pair.tsv"
+  if ! index=$(variant_input_index "$gvcf"); then
+    if [ "$warn" = warn ]; then
+      printf 'WARNING: ignoring companion %s because its index is missing. Step 03 writes the gVCF and its index.\n' "$gvcf" >&2
+    fi
+    return 1
+  fi
+  if [ ! -s "$proof" ]; then
+    if [ "$warn" = warn ]; then
+      printf 'WARNING: ignoring companion %s because it has no pair provenance. Rerun step 03 or record a verified pair (docs/nextflow.md).\n' "$gvcf" >&2
+    fi
+    return 1
+  fi
+  SELECTED_GVCF=$gvcf
+  SELECTED_GVCF_INDEX=$index
+  SELECTED_GVCF_PAIR=$proof
+  return 0
+}
+
 stage_variant_input() {
   local source=$1 destination=$2
   if [ -e "$destination" ] || [ -L "$destination" ]; then
@@ -76,39 +108,34 @@ prepare_variant_inputs() {
   local -a checker=(run_in "${scratch_mount[@]}" "${ref_mount[@]+"${ref_mount[@]}"}"
                     -v "${PGP_ROOT}/scripts/lib/input-validation.sh:$validator:ro"
                     "$BCFTOOLS_IMAGE" bash "$validator")
-  if [ "${COMPANION_GVCF:-}" != none ] && [ -n "$gvcf" ] && [ -f "$gvcf" ]; then
-    proof="${gvcf}.pair.tsv"
-    if ! gvcf_index=$(variant_input_index "$gvcf"); then
-      printf 'WARNING: ignoring companion %s because its index is missing. Step 03 writes the gVCF and its index.\n' "$gvcf" >&2
-    elif [ ! -s "$proof" ]; then
-      printf 'WARNING: ignoring companion %s because it has no pair provenance. Rerun step 03 or record a verified pair (docs/nextflow.md).\n' "$gvcf" >&2
-    else
-      if [ -z "$vcf_index" ]; then
-        printf 'ERROR: companion validation requires the index for %s.\n' "$vcf" >&2
-        return 1
-      fi
-      if [ -z "$ref_index_c" ]; then
-        printf 'ERROR: reference index not found: %s\n' "$ref_index" >&2
-        return 1
-      fi
-      # Stage each pair in a private directory, even when the input names
-      # match. Pin the source files until this step has finished reading.
-      vcf_raw="$work/raw/vcf"
-      gvcf_raw="$work/raw/gvcf"
-      mkdir -p "$vcf_raw" "$gvcf_raw" || return
-      stage_variant_input "$vcf" "$vcf_raw/${vcf##*/}" || return
-      stage_variant_input "$vcf_index" "$vcf_raw/${vcf_index##*/}" || return
-      stage_variant_input "$gvcf" "$gvcf_raw/${gvcf##*/}" || return
-      stage_variant_input "$gvcf_index" "$gvcf_raw/${gvcf_index##*/}" || return
-      CHECKED_VCF="$vcf_raw/${vcf##*/}"
-      CHECKED_GVCF="$gvcf_raw/${gvcf##*/}"
-      vcf_c="$dir_c/raw/vcf/${vcf##*/}"
-      gvcf_c="$dir_c/raw/gvcf/${gvcf##*/}"
-      "${checker[@]}" check-pair "$ref_index_c" "$(cpath "$proof")" \
-        "$vcf_c" "$dir_c/raw/vcf/${vcf_index##*/}" "$gvcf_c" "$dir_c/raw/gvcf/${gvcf_index##*/}" || return
-      "${checker[@]}" normalize "$gvcf_c" "$ref_index_c" gVCF "$dir_c/normalized/gvcf/${gvcf##*/}" "${gvcf_index##*.}" || return
-      if [ -f "$work/normalized/gvcf/${gvcf##*/}" ]; then CHECKED_GVCF="$work/normalized/gvcf/${gvcf##*/}"; fi
+  if select_companion_gvcf "$gvcf" warn; then
+    gvcf_index=$SELECTED_GVCF_INDEX
+    proof=$SELECTED_GVCF_PAIR
+    if [ -z "$vcf_index" ]; then
+      printf 'ERROR: companion validation requires the index for %s.\n' "$vcf" >&2
+      return 1
     fi
+    if [ -z "$ref_index_c" ]; then
+      printf 'ERROR: reference index not found: %s\n' "$ref_index" >&2
+      return 1
+    fi
+    # Stage each pair in a private directory, even when the input names
+    # match. Pin the source files until this step has finished reading.
+    vcf_raw="$work/raw/vcf"
+    gvcf_raw="$work/raw/gvcf"
+    mkdir -p "$vcf_raw" "$gvcf_raw" || return
+    stage_variant_input "$vcf" "$vcf_raw/${vcf##*/}" || return
+    stage_variant_input "$vcf_index" "$vcf_raw/${vcf_index##*/}" || return
+    stage_variant_input "$gvcf" "$gvcf_raw/${gvcf##*/}" || return
+    stage_variant_input "$gvcf_index" "$gvcf_raw/${gvcf_index##*/}" || return
+    CHECKED_VCF="$vcf_raw/${vcf##*/}"
+    CHECKED_GVCF="$gvcf_raw/${gvcf##*/}"
+    vcf_c="$dir_c/raw/vcf/${vcf##*/}"
+    gvcf_c="$dir_c/raw/gvcf/${gvcf##*/}"
+    "${checker[@]}" check-pair "$ref_index_c" "$(cpath "$proof")" \
+      "$vcf_c" "$dir_c/raw/vcf/${vcf_index##*/}" "$gvcf_c" "$dir_c/raw/gvcf/${gvcf_index##*/}" || return
+    "${checker[@]}" normalize "$gvcf_c" "$ref_index_c" gVCF "$dir_c/normalized/gvcf/${gvcf##*/}" "${gvcf_index##*.}" || return
+    if [ -f "$work/normalized/gvcf/${gvcf##*/}" ]; then CHECKED_GVCF="$work/normalized/gvcf/${gvcf##*/}"; fi
   fi
   if [ "$mode" = required ] && [ -z "$CHECKED_GVCF" ]; then
     printf 'ERROR: a validated companion gVCF and index are required for %s. Step 03 writes the gVCF and its index, or record a verified pair (docs/nextflow.md).\n' "$vcf" >&2

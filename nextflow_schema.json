@@ -54,7 +54,7 @@
                 "minimap2_index": {
                     "type": "string",
                     "format": "file-path",
-                    "description": "minimap2 index built with -x sr. Default: <reference base>.sr.mmi beside the FASTA, the file scripts/02-alignment.sh builds; when neither exists the run builds one.",
+                    "description": "minimap2 index built with -x sr. Default: <reference base>.sr.mmi beside the FASTA, the file scripts/02-alignment.sh builds; when neither exists the run builds one. The run stops when only one of it and --reference has _maskedGRC in its name.",
                     "fa_icon": "fas fa-database"
                 },
                 "intervals": {

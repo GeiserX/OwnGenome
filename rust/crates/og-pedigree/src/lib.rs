@@ -853,12 +853,25 @@ impl Par {
         self.0.is_empty()
     }
 
+    /// Whether the file names at least one region on `chrom`.
+    pub fn lists(&self, chrom: &str) -> bool {
+        self.0.get(chrom).is_some_and(|v| !v.is_empty())
+    }
+
     /// Whether the 1-based `pos` on `chrom` is in a region (BED: 0-based
     /// start, end exclusive).
     pub fn contains(&self, chrom: &str, pos: i64) -> bool {
         self.0
             .get(chrom)
             .is_some_and(|v| v.iter().any(|&(s, e)| s < pos && pos <= e))
+    }
+
+    /// Whether the 1-based, inclusive interval `start..=end` on `chrom`
+    /// overlaps at least one base of a region.
+    pub fn overlaps(&self, chrom: &str, start: i64, end: i64) -> bool {
+        self.0
+            .get(chrom)
+            .is_some_and(|v| v.iter().any(|&(s, e)| s < end && start <= e))
     }
 }
 

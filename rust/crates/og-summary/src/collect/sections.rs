@@ -3,7 +3,8 @@
 //! counts. Each returns the file it read and its typed data, `None` when
 //! the step wrote nothing, or the note of an unreadable section.
 
-use super::model::{Manifest, RUN_ALL_STEPS, RunStatus, Section, State, is_stale, opt_str};
+use super::group_c::util::os_note;
+use super::model::{Manifest, RUN_ALL_STEPS, RunStatus, Section, State, is_stale, obj, opt_s};
 pub use crate::callability::OwnerStatus;
 use crate::callability::{CALLABLE_SHARE, CallableBases};
 use crate::{basename, float, int, text_lines};
@@ -62,10 +63,6 @@ impl Data {
     }
 }
 
-fn obj(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
-    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-}
-
 fn opt_float(x: Option<f64>) -> Value {
     x.map_or(Value::Null, Value::Float)
 }
@@ -99,20 +96,6 @@ pub fn read_tsv(path: &str) -> Result<Vec<DictRow>, String> {
         .map_err(|e| py_error(e.exception(), &e.to_string()))
 }
 
-/// An `OSError` from opening a file, as `type(e).__name__: e`.
-fn os_note(e: &str) -> String {
-    let kind = if e.contains("No such file") {
-        "FileNotFoundError"
-    } else if e.contains("Permission denied") {
-        "PermissionError"
-    } else if e.contains("Is a directory") {
-        "IsADirectoryError"
-    } else {
-        "OSError"
-    };
-    py_error(kind, e)
-}
-
 /// The key and value rows of a step's `key\tvalue` table: a row with an
 /// empty key is left out, a later key replaces an earlier one in its place.
 /// The value is `None` when the row has no value cell, `""` when the table
@@ -135,7 +118,7 @@ fn key_values(rows: &[DictRow]) -> IndexMap<String, Option<String>> {
 
 fn kv_json(rows: &IndexMap<String, Option<String>>) -> IndexMap<String, Value> {
     rows.iter()
-        .map(|(k, v)| (k.clone(), opt_str(v.as_deref())))
+        .map(|(k, v)| (k.clone(), opt_s(v.as_deref())))
         .collect()
 }
 
@@ -283,6 +266,9 @@ pub enum Reading {
     /// table): the gene is not read.
     ExonNotRead(f64),
     NotOnReference,
+    /// An exome, judged on coding exons: the exon table has none of this
+    /// gene, so its capture cannot be judged.
+    NotAssessedExome,
 }
 
 impl Reading {
@@ -292,13 +278,14 @@ impl Reading {
             Reading::NotRead(_) => "not read",
             Reading::ExonNotRead(_) => "exon not read",
             Reading::NotOnReference => "not on this reference",
+            Reading::NotAssessedExome => "not assessed on an exome",
         }
     }
 
     fn share(&self) -> Value {
         match self {
             Reading::Read(s) | Reading::NotRead(s) | Reading::ExonNotRead(s) => Value::Float(*s),
-            Reading::NotOnReference => Value::Null,
+            Reading::NotOnReference | Reading::NotAssessedExome => Value::Null,
         }
     }
 }
@@ -317,7 +304,7 @@ pub struct Gene {
     pub hgnc_id: String,
     pub reasons: Vec<String>,
     pub owner: Option<String>,
-    /// The owner's step and whether it ran, for an owner [`owner_step`] knows.
+    /// The owner's step and whether it ran, for an owner `owner_step` knows.
     pub owner_run: Option<OwnerRun>,
     pub reading: Reading,
     /// Its worst coding exon, when step 16b measured exons and one was
@@ -399,6 +386,9 @@ pub struct Callability {
     /// The coding exons of catalog genes step 16b's exon table measured;
     /// `None` when there was no exon table (a folder from before it).
     pub exons_checked: Option<usize>,
+    /// An exome with the exon table: each gene judged on its coding exons,
+    /// not on its body, whose introns a capture leaves out.
+    pub on_exons: bool,
 }
 
 /// The data rows of a mosdepth thresholds table of one depth: the depth,
@@ -455,16 +445,21 @@ struct MeasuredExon {
     counts: CallableBases,
 }
 
+/// Each gene's coding exons as one: their bases and callable bases.
+type ExonSums = HashMap<String, CallableBases>;
+
 /// Read the exon table against the catalog. Keep each gene's least
-/// callable unread exon, using its exon number to break exact ties.
+/// callable unread exon, using its exon number to break exact ties, and
+/// each gene's coding exons summed.
 fn worst_unread_exons(
     catalog: &[CatalogRow],
     table: &str,
-) -> Result<(HashMap<String, MeasuredExon>, usize), String> {
+) -> Result<(HashMap<String, MeasuredExon>, usize, ExonSums), String> {
     let name = basename(table);
     let (_, rows) = thresholds(table)?;
     let genes: std::collections::HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
     let mut worst: HashMap<String, MeasuredExon> = HashMap::new();
+    let mut sums: ExonSums = HashMap::new();
     let mut checked = 0;
     for (_, region, counts) in rows {
         let Some((gene, number)) = region
@@ -477,6 +472,9 @@ fn worst_unread_exons(
             continue;
         }
         checked += 1;
+        sums.entry(gene.to_owned())
+            .and_modify(|c| *c = c.add(counts))
+            .or_insert(counts);
         if counts.is_read() {
             continue;
         }
@@ -496,7 +494,7 @@ fn worst_unread_exons(
             );
         }
     }
-    Ok((worst, checked))
+    Ok((worst, checked, sums))
 }
 
 /// One row of `assets/callability_genes.tsv`.
@@ -570,13 +568,18 @@ impl Callability {
     /// the catalog's genes: chrom, start, end, gene, bases at the depth)
     /// read against the catalog.
     pub fn read(catalog: &[CatalogRow], table: &str) -> Result<Callability, String> {
-        Self::read_with_index(catalog, table, &super::scan::FolderIndex::default())
+        Self::read_with_index(catalog, table, &super::scan::FolderIndex::default(), false)
     }
 
+    /// With `exome` (the run is one, [`Coverage::read`]) and step 16b's
+    /// exon table beside the gene table, each gene is judged on its coding
+    /// exons: a capture reads exons, not introns, so on the gene body almost
+    /// every gene would fall short.
     pub(super) fn read_with_index(
         catalog: &[CatalogRow],
         table: &str,
         index: &super::scan::FolderIndex,
+        exome: bool,
     ) -> Result<Callability, String> {
         let name = basename(table);
         let (min_depth, rows) = thresholds(table)?;
@@ -612,13 +615,14 @@ impl Callability {
                 std::path::Path::new(table).with_file_name(format!("{s}_callability_exons.bed.gz"));
             index.is_file(&p).then(|| p.to_string_lossy().into_owned())
         });
-        let (worst, exons_checked) = match &exon_table {
+        let (worst, exons_checked, sums) = match &exon_table {
             Some(p) => {
-                let (w, n) = worst_unread_exons(catalog, p)?;
-                (w, Some(n))
+                let (w, n, sums) = worst_unread_exons(catalog, p)?;
+                (w, Some(n), sums)
             }
-            None => (HashMap::new(), None),
+            None => (HashMap::new(), None, HashMap::new()),
         };
+        let on_exons = exome && exon_table.is_some();
         let mut genes = Vec::with_capacity(catalog.len());
         for r in catalog {
             let (reading, worst_exon) = if r.start == "." || !contigs.contains(r.chrom.as_str()) {
@@ -636,7 +640,13 @@ impl Callability {
                     exon: w.exon.clone(),
                     share: w.counts.summary_share(),
                 });
-                let reading = if !read {
+                let reading = if on_exons {
+                    match sums.get(r.gene.as_str()) {
+                        None => Reading::NotAssessedExome,
+                        Some(c) if worst_exon.is_none() => Reading::Read(c.summary_share()),
+                        Some(c) => Reading::NotRead(c.summary_share()),
+                    }
+                } else if !read {
                     Reading::NotRead(share)
                 } else if worst_exon.is_some() {
                     Reading::ExonNotRead(share)
@@ -667,6 +677,7 @@ impl Callability {
             min_depth,
             genes,
             exons_checked,
+            on_exons,
         })
     }
 
@@ -680,15 +691,15 @@ impl Callability {
                     })
                     .map(|g| {
                         let who = if owned {
-                            ("owner", opt_str(g.owner.as_deref()))
+                            ("owner", opt_s(g.owner.as_deref()))
                         } else {
                             ("hgnc_id", Value::Str(g.hgnc_id.clone()))
                         };
                         let mut m = vec![("gene", Value::Str(g.gene.clone())), who];
                         if owned {
                             let run = g.owner_run.as_ref();
-                            m.push(("owner_step", opt_str(run.map(|r| r.step))));
-                            m.push(("owner_status", opt_str(run.map(|r| r.status.word()))));
+                            m.push(("owner_step", opt_s(run.map(|r| r.step))));
+                            m.push(("owner_status", opt_s(run.map(|r| r.status.word()))));
                         }
                         if !owned {
                             m.push((
@@ -741,6 +752,9 @@ impl Callability {
         // Only when step 16b measured exons, so a folder from before keeps its summary.
         if let Some(n) = self.exons_checked {
             m.push(("exons_checked", Value::Int(n as i128)));
+        }
+        if self.on_exons {
+            m.push(("on_exons", Value::Bool(true)));
         }
         obj(m)
     }
@@ -890,7 +904,7 @@ impl SexCheck {
             ("inferred_sex", Value::Str(self.inferred_sex.into())),
             ("cn_chrX", Value::Str(self.cn_chrx.clone())),
             ("cn_chrY", Value::Str(self.cn_chry.clone())),
-            ("karyotype", opt_str(self.karyotype)),
+            ("karyotype", opt_s(self.karyotype)),
         ])
     }
 }
@@ -936,7 +950,7 @@ impl SampleQc {
 
     fn to_json(&self) -> Value {
         let mut m = kv_json(&self.rows);
-        m.insert("karyotype".into(), opt_str(self.karyotype));
+        m.insert("karyotype".into(), opt_s(self.karyotype));
         Value::Object(m)
     }
 }
@@ -1166,7 +1180,7 @@ fn chars(b: &[u8]) -> usize {
 /// fault; otherwise the reader's own words.
 pub(crate) fn gzip_message(e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::UnexpectedEof {
-        "Compressed file ended before the end-of-stream marker was reached".to_owned()
+        super::text::GZ_EOF.to_owned()
     } else {
         e.to_string()
     }

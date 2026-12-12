@@ -276,7 +276,7 @@ static HELD: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The check on parsed pins; prints one line per tool.
-pub fn coupled(pins: &[Pin], out: &mut dyn Write) -> bool {
+fn coupled(pins: &[Pin], out: &mut dyn Write) -> bool {
     let Some(image) = versions_env::get(pins, "MINIMAP2_SAMTOOLS_IMAGE") else {
         let _ = writeln!(
             out,

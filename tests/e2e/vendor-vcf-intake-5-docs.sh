@@ -16,13 +16,15 @@ bash_blocks() {
 }
 
 # --- A vendor-style file ----------------------------------------------------------
-# Ensembl names, a ##GVCFBlock line, two reference blocks, and four header lines
-# that carry the sample id the way different tools write it.
+# Ensembl names, a ##GVCFBlock line, two reference blocks, a called symbolic
+# deletion that also carries END, and four header lines that carry the sample
+# id the way different tools write it.
 V="${G}/vendor"
 mkdir -p "$V"
 {
   bcf view -h "${SAMPLE}/vcf/${SAMPLE}.vcf.gz" | grep '^##' | grep -v '^##INFO=<ID=END,'
   echo '##INFO=<ID=END,Number=1,Type=Integer,Description="End position of the reference block">'
+  echo '##ALT=<ID=DEL,Description="Deletion">'
   echo '##GVCFBlock0-20=minGQ=0(inclusive),maxGQ=20(exclusive)'
   echo "##bcftoolsCommand=mpileup -f ref.fa ${SAMPLE}_vendor.bam"
   echo "##commandline=\"caller --sample ${SAMPLE} --out ${SAMPLE}.genome.vcf\""
@@ -32,6 +34,7 @@ mkdir -p "$V"
   bcf view -H "${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
   printf 'chr20\t10000001\t.\tN\t<*>\t0\t.\tEND=10000050\tGT\t0/0\n'
   printf 'chr10\t94700001\t.\tN\t<NON_REF>\t.\t.\tEND=94700100\tGT\t0/0\n'
+  printf 'chr20\t10000101\t.\tN\t<DEL>,<*>\t50\tPASS\tEND=10000200\tGT\t0/1\n'
 } > "${V}/unsorted.vcf"
 in_genome "$BCFTOOLS_IMAGE" sh -c "set -e
   bcftools sort -Ou vendor/unsorted.vcf | bcftools annotate --no-version --rename-chrs intake/to_ensembl.txt \
@@ -63,9 +66,12 @@ OUT="${V}/sample1.vcf.gz"
 check "the page wrote sample1.vcf.gz and its index" test -s "$OUT" -a -s "${OUT}.tbi"
 check "every contig holding records is chr-named" \
   lacks '^[^c]' "$(bcf index -s vendor/sample1.vcf.gz | cut -f1)"
-check_eq "no reference block left" "$(vcf_count -i 'INFO/END!="."' vendor/sample1.vcf.gz)" 0
-check_eq "same records as the fixture VCF" \
-  "$(bcf query -f '%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t[%GT]\n' vendor/sample1.vcf.gz | md5sum)" \
+check_eq "no reference block left" \
+  "$(vcf_count -i 'INFO/END!="." && N_ALT<=1 && (ALT="<*>" || ALT="<NON_REF>" || ALT=".")' vendor/sample1.vcf.gz)" 0
+check_eq "the called deletion with an END is kept, trimmed" \
+  "$(bcf query -i 'ALT="<DEL>"' -f '%CHROM:%POS %ALT %INFO/END [%GT]\n' vendor/sample1.vcf.gz)" "chr20:10000101 <DEL> 10000200 0/1"
+check_eq "otherwise the same records as the fixture VCF" \
+  "$(bcf query -e 'ALT="<DEL>"' -f '%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t[%GT]\n' vendor/sample1.vcf.gz | md5sum)" \
   "$(bcf query -f '%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t[%GT]\n' "${SAMPLE}/vcf/${SAMPLE}.vcf.gz" | md5sum)"
 check_eq "the sample column is the label" "$(bcf query -l vendor/sample1.vcf.gz)" sample1
 HDR=$(gzip -dc "$OUT" | grep '^#')

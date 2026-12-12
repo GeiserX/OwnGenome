@@ -92,7 +92,7 @@ Each chapter of the report has its own page in this guide. The links below keep 
     - [Ancient Populations (Step 44, opt-in)](results/ancestry-and-lineage.md#ancient-populations-step-44-opt-in){ #ancient-populations-step-44-opt-in }
     - [Polygenic Risk Scores (Step 25)](results/ancestry-and-lineage.md#polygenic-risk-scores-step-25){ #polygenic-risk-scores-step-25 }
 - [Telomeres and Somatic Variants](results/traits-and-somatic.md)
-    - [Telomere Length (Step 10)](results/traits-and-somatic.md#telomere-length-step-10){ #telomere-length-step-10 }: [What It Means](results/traits-and-somatic.md#what-it-means){ #what-it-means }, [How to Interpret](results/traits-and-somatic.md#how-to-interpret){ #how-to-interpret }, [Limitations](results/traits-and-somatic.md#limitations){ #limitations }
+    - [Relative Telomere Content (Step 10)](results/traits-and-somatic.md#relative-telomere-content-step-10){ #telomere-length-step-10 }: [What It Means](results/traits-and-somatic.md#what-it-means){ #what-it-means }, [How to Interpret](results/traits-and-somatic.md#how-to-interpret){ #how-to-interpret }, [Limitations](results/traits-and-somatic.md#limitations){ #limitations }
     - [Somatic Variants (Step 29) [EXPERIMENTAL]](results/traits-and-somatic.md#somatic-variants-step-29-experimental){ #somatic-variants-step-29-experimental }
 - [Data Quality and Reports](results/quality.md)
     - [Reads, Alignment, Variant Calling and Coverage (Steps 1b, 2, 3, 16, 16b)](results/quality.md#reads-alignment-variant-calling-and-coverage-steps-1b-2-3-16-16b){ #reads-alignment-variant-calling-and-coverage-steps-1b-2-3-16-16b }
@@ -103,10 +103,10 @@ Each chapter of the report has its own page in this guide. The links below keep 
 ## What to Do Next
 
 1. **Share your PharmCAT report** with your prescribing physician or pharmacist
-2. **Review ClinVar pathogenic hits** — check if any are in dominant genes or if you're homozygous for recessive genes
+2. **Review ClinVar pathogenic hits** — check if any are in dominant genes, on the X chromosome or in the mitochondrial DNA, or if you carry two copies of a recessive gene's variants ([which hits need follow-up](results/clinvar.md#clinvar-screen-step-6))
 3. **Read the CPSR HTML report** (when step 17 ran) — it's designed for clinical interpretation and will highlight anything that needs attention
 4. **If you find something concerning:** Don't panic. Discuss with a genetic counselor. Many "pathogenic" variants have incomplete penetrance (not everyone with the variant gets the disease)
-5. **For carrier status findings:** Relevant mainly for family planning. If both partners carry the same recessive condition, each child has a 25% chance of being affected
+5. **For carrier status findings:** Relevant mainly for family planning. If both partners carry a pathogenic variant for the same recessive condition, each child has a 25% chance of inheriting both; whether that causes disease depends on the variants and the condition
 
 ---
 
@@ -182,7 +182,7 @@ SLCO1B1    *x/*y               <phenotype>             Statins
 
 The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer (Normal or Decreased Function for transporters such as SLCO1B1).
 
-Typically 18-21 of PharmCAT's 23 genes will have confident calls. CYP2D6 may be "Inconclusive" from short-read WGS (known limitation).
+PharmCAT 3.4.0 reports 23 genes. It matches 19 of them from the VCF. CYP2D6, HLA-A, HLA-B and MT-RNR1 it takes only as calls from other steps: step 36 for HLA-A, HLA-B and CYP2D6, step 20's chrM calls for MT-RNR1. A gene without a call reads "Not called" or "No Result", which is not a normal result. A default run gives PharmCAT no CYP2D6 call: step 36 passes one only when pypgx and the opt-in Cyrius (step 21) give the same diplotype and the depth at CYP2D6 passes its check.
 
 ### ExpansionHunter (Step 9)
 
@@ -225,7 +225,7 @@ NOTE: Centromeric ROH (chr1:125-143MB, chr9:42-60MB, chr18:15-20MB) are technica
 
 No line under the heading means no segment of 5 Mb or more: no evidence of related parents. If there are some, add them up and compare the total with the table in [step 11](11-roh-analysis.md#total-roh-and-parental-relationship).
 
-### Telomere Length (Step 10) { #telomere-length-step-10_1 }
+### Relative Telomere Content (Step 10) { #telomere-length-step-10_1 }
 
 ```
 tel_content: <value>
@@ -248,7 +248,7 @@ Found something interesting? These free tools help you dig deeper:
 ### Database Lookups
 
 - **[ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/)** — Search by rsID, gene name, or genomic position. Check the review status (stars) and submission history.
-- **[gnomAD](https://gnomad.broadinstitute.org/)** — Search any variant to see its population frequency across 800,000+ individuals (v4). If common in gnomAD, almost certainly benign.
+- **[gnomAD](https://gnomad.broadinstitute.org/)** — Search any variant to see its population frequency across 800,000+ individuals (v4). A variant common in gnomAD is usually benign, but some disease alleles are common, mostly recessive or low-penetrance ones: see [gnomAD Frequency](results/clinvar.md#gnomad-frequency-your-best-sanity-check).
 - **[OMIM](https://www.omim.org/)** — The definitive catalog of genetic disorders. Search by gene name to understand what conditions it causes and the inheritance pattern.
 - **[GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1116/)** — Expert-written disease descriptions for genetic conditions. The single best resource for understanding a specific genetic disease.
 

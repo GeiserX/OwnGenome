@@ -11,15 +11,15 @@ use std::path::Path;
 /// Processes that run once per run with a tag that is not a sample id (the
 /// reference basename, the score set): never a sample's task, even when
 /// the tag equals the id.
-pub const SHARED_PROCESSES: [&str; 2] = ["MINIMAP2_INDEX", "PRS_PREPARE"];
+pub(crate) const SHARED_PROCESSES: [&str; 2] = ["MINIMAP2_INDEX", "PRS_PREPARE"];
 
 /// A task status that means it ended well.
-pub fn done_ok(s: &str) -> bool {
+pub(crate) fn done_ok(s: &str) -> bool {
     matches!(s, "COMPLETED" | "CACHED")
 }
 
 /// A task status that means it ended badly.
-pub fn done_bad(s: &str) -> bool {
+pub(crate) fn done_bad(s: &str) -> bool {
     matches!(s, "FAILED" | "ABORTED")
 }
 
@@ -113,6 +113,15 @@ fn text(v: Option<&Value>) -> String {
     v.map_or_else(|| "None".to_owned(), |v| py_str(v).unwrap_or_default())
 }
 
+fn zero_exit(exit: Option<&Value>) -> bool {
+    match exit {
+        Some(Value::Int(0)) => true,
+        Some(Value::Float(x)) => *x == 0.0,
+        Some(Value::Str(s)) => pycompat::text::strip(s, None) == "0",
+        _ => false,
+    }
+}
+
 /// The weblog `process_*` messages of the sample's tasks, in file order.
 /// A message's status is the event (`process_submitted`, `process_started`)
 /// or its trace's status; a `process_completed` with no final status is
@@ -159,7 +168,7 @@ pub fn event_tasks(events: &[Value], sample: &str) -> Vec<Task> {
             ),
         };
         if kind == "process_completed" && !done_ok(&st) && !done_bad(&st) {
-            st = if text(field(tr, "exit")) == "0" {
+            st = if zero_exit(field(tr, "exit")) {
                 "COMPLETED"
             } else {
                 "FAILED"
@@ -221,7 +230,7 @@ fn merge_observations(old: &Task, mut new: Task) -> Task {
 
 /// Reconcile trace and weblog observations of the same execution, then
 /// take the latest attempt of each task. Task IDs can be reused.
-pub fn latest_tasks(trace: Vec<Task>, events: Vec<Task>) -> Vec<Task> {
+pub(crate) fn latest_tasks(trace: Vec<Task>, events: Vec<Task>) -> Vec<Task> {
     let mut by_id: IndexMap<(String, String), Vec<Task>> = IndexMap::new();
     for t in trace.into_iter().chain(events) {
         let versions = by_id.entry((t.name.clone(), t.id.clone())).or_default();
@@ -304,6 +313,24 @@ mod tests {
         run.start = Some(1.0);
         let t = latest_tasks(vec![run], vec![task("1", "P (s)", "COMPLETED")]);
         assert_eq!((t[0].status.as_str(), t[0].start), ("COMPLETED", Some(1.0)));
+    }
+
+    #[test]
+    fn completed_events_use_zero_exit_only_without_a_final_status() {
+        for (fields, expected) in [
+            (r#""exit":0.0"#, "COMPLETED"),
+            (r#""exit":" 0 ""#, "COMPLETED"),
+            (r#""exit":1"#, "FAILED"),
+            (r#""exit":false"#, "FAILED"),
+            (r#""exit":null"#, "FAILED"),
+            (r#""status":"FAILED","exit":0"#, "FAILED"),
+        ] {
+            let event = loads(&format!(
+                r#"{{"event":"process_completed","trace":{{"name":"W:A (s)",{fields}}}}}"#
+            ))
+            .unwrap();
+            assert_eq!(event_tasks(&[event], "s")[0].status, expected, "{fields}");
+        }
     }
 
     #[test]

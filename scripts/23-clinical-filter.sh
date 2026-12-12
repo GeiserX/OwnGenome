@@ -121,7 +121,10 @@ has_field() { grep -qx -- "$1" <<< "$VEP_FIELDS"; }
 for f in IMPACT SYMBOL Consequence; do
   has_field "$f" || { echo "ERROR: the CSQ annotation has no ${f} field." >&2; exit 1; }
 done
-VCF_HEADER=$(run_in "${BCFTOOLS_IMAGE}" bcftools view -h "$CONTAINER_INPUT" 2>/dev/null || true)
+# A header that cannot be read stops the step: read as empty it would turn
+# every score filter off without a word.
+VCF_HEADER=$(run_in "${BCFTOOLS_IMAGE}" bcftools view -h "$CONTAINER_INPUT") ||
+  { echo "ERROR: cannot read the header of ${INPUT}" >&2; exit 1; }
 has_info() { grep -q "^##INFO=<ID=$1," <<< "$VCF_HEADER"; }
 
 # Frequency: MAX_AF, or the gnomAD exome and genome fields VEP was asked for.
@@ -352,11 +355,15 @@ if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
   [ "$HAS_SPLICEAI_INDEL" -eq 1 ] && SPLICEAI_PREFILTER="${SPLICEAI_PREFILTER:+${SPLICEAI_PREFILTER} || }INFO/SpliceAI_indel!=\".\""
   echo "[7] Extracting rare cryptic splice variants (SpliceAI delta >= 0.2)..."
   # A SpliceAI value is ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL,
-  # one per gene joined by ','. Every gene's four delta scores are tested.
+  # one per gene (and per allele of a multi-ALT score record) joined by ','.
+  # Every gene's four delta scores are tested, of the entries whose ALLELE is
+  # the record's ALT: a score of another allele at the site does not count.
   run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -o pipefail -c "bcftools view -i '${SPLICEAI_PREFILTER}' ${RARE} | \
       awk -F'\t' 'BEGIN{OFS=\"\t\"} /^#/{print;next} {
         hit=0
+        nalt=split(\$5, alts, \",\"); delete alt
+        for(k=1;k<=nalt;k++) alt[alts[k]]=1
         n=split(\$8, kv, \";\")
         for(i=1;i<=n;i++){
           if(kv[i] !~ /^SpliceAI(_indel)?=/) continue
@@ -364,6 +371,7 @@ if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
           na=split(v, genes, \",\")
           for(a=1;a<=na;a++){
             split(genes[a], sp, \"|\")
+            if(sp[1]!=\"\" && sp[1]!=\".\" && !(sp[1] in alt)) continue
             for(j=3;j<=6;j++) if(sp[j]!=\"\" && sp[j]!=\".\" && sp[j]+0>=0.2) hit=1
           }
         }
@@ -390,11 +398,12 @@ if [ "$HAS_REVEL" -eq 1 ] || [ "$HAS_ALPHAMISSENSE" -eq 1 ]; then
     MISSENSE_FILTER="${MISSENSE_FILTER:+${MISSENSE_FILTER} || }INFO/AM_pathogenicity>=0.564"
     MISSENSE_LABEL="${MISSENSE_LABEL:+${MISSENSE_LABEL} or }AlphaMissense >= 0.564 (its likely_pathogenic class boundary, not an ACMG evidence level)"
   fi
-  echo "[8] Extracting rare deleterious missense variants: ${MISSENSE_LABEL}..."
-  run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
-    bash -c "bcftools view -i '${MISSENSE_FILTER}' ${RARE} \
-      -Oz -o ${C}/${SAMPLE}_missense_deleterious.vcf.gz && \
-    bcftools index -f -t ${C}/${SAMPLE}_missense_deleterious.vcf.gz"
+  echo "[8] Extracting rare deleterious missense variants: ${MISSENSE_LABEL}, missense on the ranked transcript..."
+  # REVEL and AlphaMissense score an amino acid change in one transcript, and
+  # step 30 keeps the highest over all of them. The tier needs the ranked
+  # transcript to be missense too, so a score is never read as the effect of
+  # a transcript where the change is synonymous or intronic.
+  tier "${SAMPLE}_missense_deleterious.vcf.gz" "INFO/PGP_CSQ~\"missense_variant\" && (${MISSENSE_FILTER})"
   MISSENSE_COUNT=$(count "${SAMPLE}_missense_deleterious.vcf.gz")
   echo "  Found: ${MISSENSE_COUNT} deleterious missense variants"
   MERGE_FILES="${MERGE_FILES} ${C}/${SAMPLE}_missense_deleterious.vcf.gz"
@@ -430,8 +439,10 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bcftools +split-vep "${C}/${SAMPLE}_clinical.vcf.gz" -s worst \
     -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\t%INFO/PGP_IMPACT\t%INFO/PGP_GENE\t%INFO/PGP_CSQ\t${COL_FREQ}\t${COL_CADD}\t${COL_REVEL}\t${COL_AM}\t%INFO/PGP_TX\t%IMPACT\t%Consequence\t%INFO/PGP_FREQ[\t${COL_GQ}\t${COL_DP}\t${COL_AD}]\t%INFO/PGP_CALL\t%INFO/PGP_CALL_WHY\n" \
   >> "${SUMMARY}.tmp"
-# An empty SYMBOL (an intergenic worst consequence) is written as '.'.
-awk -F'\t' 'BEGIN {OFS = "\t"} NR > 1 && $7 == "" {$7 = "."} {print}' "${SUMMARY}.tmp" > "${SUMMARY}.tmp2"
+# An empty SYMBOL (an intergenic worst consequence) is written as '.'. AM_CLASS
+# is '.' unless the ranked consequence is missense: step 30's AlphaMissense
+# class may belong to another transcript, where the change is missense.
+awk -F'\t' 'BEGIN {OFS = "\t"} NR > 1 && $7 == "" {$7 = "."} NR > 1 && $8 !~ /missense_variant/ {$12 = "."} {print}' "${SUMMARY}.tmp" > "${SUMMARY}.tmp2"
 mv "${SUMMARY}.tmp2" "${SUMMARY}.tmp"
 
 # gnomAD gene constraint columns (og table constraint-join exits non-zero when

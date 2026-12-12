@@ -15,21 +15,35 @@
 #           setup looks for before it downloads; it finds this one and
 #           makes no request), work/REL is E2E_WORK/REL, case/REL stays in
 #           the mirror folder and the case reads it from
-#           $E2E_MIRROR_CACHE/case/REL
+#           $E2E_MIRROR_CACHE/case/REL, smoke/REL the same for a row of
+#           tests/smoke/commands.tsv (scripts/ci/image-smoke.sh mounts the
+#           folder at /in/mirror), fetch/KIND-HEX (sha256-HEX, or md5-HEX
+#           for a download pinned by md5) stays there too: it is the copy of
+#           a pinned download that og setup takes from OG_FETCH_CACHE
+#           (e2e-run.sh points it at the fetch/ folder, so every installer a
+#           case runs finds it, whatever GENOME_DIR the case gives it) and
+#           pinned_get of tests/e2e/lib.sh takes for a case's own download.
+#           A sha256-HEX name is the row's sha256
 #   sha256  of the whole file; both copies are checked against it
 #   bytes   its size
 #   source  the URL users download it from, or vntyper:NAME for a member of
-#           VNtyper's test archive (tests/smoke/vntyper_testdata.sh NAME)
+#           VNtyper's test archive (tests/smoke/vntyper_testdata.sh NAME), or
+#           build:NAME for a file nobody downloads as such: the recipe
+#           tests/fixtures/mirror-build/NAME.sh OUT makes it, the same bytes
+#           on every run. Only publish runs a recipe: seed takes a build:
+#           file from the fixture release alone, in either order
 #   assets  the release asset that holds it, or several joined by "+",
 #           whose bytes in that order make the file (GitHub refuses an asset
 #           of 2 GiB or more); each name starts with "mirror-" and the first
 #           12 hex digits of sha256, then "-": a new pin is a new asset name,
 #           so the release never serves the bytes of an old pin under it
-#   cases   the cases of tests/e2e/ that read it, comma-separated
+#   cases   the cases of tests/e2e/ that read it, comma-separated, or
+#           smoke:VAR for the rows of VAR in tests/smoke/commands.tsv
 #
 # check  refuses a malformed list (run on every pull request by e2e-scope
 #        and tests/test_mirror.sh).
-# seed   before CASE runs: every file whose row names CASE is put in place.
+# seed   before CASE runs (CASE is a case, or smoke:VAR before the smoke
+#        rows of VAR): every file whose row names CASE is put in place.
 #        Each file is first fetched into the mirror folder, E2E_MIRROR_CACHE
 #        (default E2E_WORK/mirror), and hard-linked from there. The order
 #        comes from E2E_FETCH_ORDER:
@@ -57,10 +71,17 @@
 #        downloaded from its source, checked, split when the row names
 #        several assets, and uploaded with gh. An asset counts as there only
 #        once its upload finished (state "uploaded"). A source that cannot be
-#        reached, or an upload that fails, is a ::warning:: (the cases then
-#        use the source, and the next run tries again); a file that does not
-#        match its sha256 is ::error:: and exit 1 (the pin or the source
-#        changed: read why). Two runs may publish at once (each pull request
+#        reached, or an upload that fails, is a ::warning:: for rows with a
+#        source fallback (the cases then use the source, and the next run tries
+#        again); a build: row has no fallback at seed time, so publish rechecks
+#        missing build: assets at the end (accepting one a concurrent run
+#        uploaded) and exits 1 with ::error:: if any remain missing. A file
+#        that does not match its sha256 is ::error:: and exit 1 (the pin or the
+#        source changed: read why). Every asset is required: one still missing
+#        from TAG when publish ends (a source that was down, an upload that
+#        failed, MIRROR_PUBLISH_BUDGET run out) is ::error:: and exit 1, after
+#        the other rows had their turn, so a new row cannot land before its
+#        copy is in the release. Two runs may publish at once (each pull request
 #        has its own build-fixture group): the asset names carry the pin, so
 #        both upload the same bytes, an upload never replaces an asset that
 #        finished, and one that lost the race finds the asset there and
@@ -94,6 +115,8 @@ ORDER=${E2E_FETCH_ORDER:-mirror-first}
 GH_REPO=${GITHUB_REPOSITORY:-GeiserX/OwnGenome}
 MAX_ASSET=$((2 * 1024 * 1024 * 1024 - 1))
 VNTYPER=${MIRROR_VNTYPER:-${REPO}/tests/smoke/vntyper_testdata.sh}
+BUILD_DIR=${MIRROR_BUILD_DIR:-${REPO}/tests/fixtures/mirror-build}
+SMOKE_TABLE=${MIRROR_SMOKE_TABLE:-${REPO}/tests/smoke/commands.tsv}
 
 die() { echo "ERROR: mirror.sh: $*" >&2; exit 1; }
 
@@ -122,8 +145,14 @@ check() {
     err() { echo "ERROR: ${LIST} row ${n} (${path:-?}): $*" >&2; bad=1; }
     [ "$(awk -F'\t' '{print NF}' <<< "$line")" -eq 6 ] && [ -z "$rest" ] && [ -n "$cases" ] \
       || { err "needs exactly 6 tab-separated fields, none empty"; continue; }
-    [[ "$path" =~ ^(genome|work|case)/[A-Za-z0-9._/-]+$ ]] && [[ "$path" != *..* ]] && [[ "$path" != */ ]] \
-      || err "path must be genome/, work/ or case/ followed by a relative file path with no '..'"
+    [[ "$path" =~ ^(genome|work|case|smoke)/[A-Za-z0-9._/-]+$ ]] && [[ "$path" != *..* ]] && [[ "$path" != */ ]] \
+      || [[ "$path" =~ ^fetch/(sha256-[0-9a-f]{64}|md5-[0-9a-f]{32})$ ]] \
+      || err "path must be genome/, work/, case/ or smoke/ followed by a relative file path with no '..', or fetch/sha256-HEX or fetch/md5-HEX"
+    # og setup and pinned_get look the copy up by its checksum: the name
+    # must be the row's own sha256, or nothing would ever read it.
+    if [[ "$path" == fetch/sha256-* ]] && [ "${path#fetch/sha256-}" != "$sha" ]; then
+      err "a fetch/sha256-HEX path must name the row's sha256 (${sha})"
+    fi
     # One file, one spelling: a/./b or a//b would pass the duplicate check
     # below as a second path and overwrite the first one's cache file.
     [[ "/${path}/" != *//* && "/${path}/" != */./* ]] || err "path must have no empty or '.' part"
@@ -131,8 +160,10 @@ check() {
     [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || err "bytes must be a positive whole number"
     if [[ "$source" =~ ^vntyper:(positive|negative)\.bam$ ]]; then
       [ "$(vntyper_sha "${source#vntyper:}")" = "$sha" ] || err "sha256 differs from the one tests/smoke/vntyper_testdata.sh pins for ${source#vntyper:}"
+    elif [[ "$source" =~ ^build:([a-z0-9][a-z0-9-]*)$ ]]; then
+      [ -f "${BUILD_DIR}/${BASH_REMATCH[1]}.sh" ] || err "no recipe ${BUILD_DIR#"${REPO}"/}/${BASH_REMATCH[1]}.sh for ${source}"
     elif ! [[ "$source" =~ ^https://[^[:space:]]+$ ]]; then
-      err "source must be an https URL or vntyper:positive.bam / vntyper:negative.bam"
+      err "source must be an https URL, vntyper:positive.bam / vntyper:negative.bam or build:NAME"
     fi
     parts=0
     [[ "$assets" =~ ^[^+]+(\+[^+]+)*$ ]] || err "assets must be names joined by single '+', with none empty"
@@ -160,6 +191,13 @@ check() {
     [[ "$cases" =~ ^[^,]+(,[^,]+)*$ ]] || err "cases must be names joined by single ',', with none empty"
     IFS=, read -r -a clist <<< "$cases"
     for c in "${clist[@]}"; do
+      if [[ "$c" == smoke:* ]]; then
+        # A smoke row reads it: VAR must have a row in commands.tsv.
+        if ! [[ "${c#smoke:}" =~ ^[A-Z0-9_]+_IMAGE$ ]] || ! awk -F'\t' -v v="${c#smoke:}" '$1 == v { f = 1 } END { exit !f }' "$SMOKE_TABLE"; then
+          err "'${c}' names no *_IMAGE variable with a row in ${SMOKE_TABLE#"${REPO}"/}"
+        fi
+        continue
+      fi
       # The cases the runner runs: tests/e2e/*.sh but lib.sh (e2e-run.sh).
       [[ "$c" != */* ]] && [ "$c" != lib ] && [ -f "${REPO}/tests/e2e/${c}.sh" ] \
         || err "case '${c}' is not a case of tests/e2e/ (lib.sh is the cases' library, never run)"
@@ -182,6 +220,7 @@ get() {
       [ $((UNTIL - now)) -ge "$max" ] || max=$((UNTIL - now))
     fi
     rc=0
+    # download-retry: this loop tries TRIES times and resumes
     curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time "$max" -C - -o "$out" "$url" 2> "${out}.err" || rc=$?
     [ "$rc" -eq 0 ] && { rm -f "${out}.err"; return 0; }
     # 403, 404, 410: the file is not there, and asking again will not change
@@ -251,6 +290,18 @@ from_source() {
     done
     rm -f "${d}.err"
     mv "${d}/${source#vntyper:}" "$out" && rm -rf "$d"
+  elif [[ "$source" == build:* ]]; then
+    # One try: the recipe's own reads retry; publish rechecks whether a
+    # concurrent run uploaded the asset and fails if it remains missing.
+    local recipe="${BUILD_DIR}/${source#build:}.sh" bcmd left
+    bcmd=(bash "$recipe" "$out")
+    if [ -n "$UNTIL" ]; then
+      left=$(( UNTIL - $(date +%s) ))
+      [ "$left" -gt 0 ] || { WHY="${source}: not tried: the time for this download ran out"; return 1; }
+      bcmd=(timeout -k 10 "$left" "${bcmd[@]}")
+    fi
+    "${bcmd[@]}" > /dev/null 2> "${out}.err" || { WHY="${recipe#"${REPO}"/} failed: $(tail -n 5 "${out}.err" | tr '\n' ' ')"; rm -f "$out" "${out}.err"; return 1; }
+    rm -f "${out}.err"
   else
     get "$source" "$out" || { rm -f "$out"; WHY="${source} could not be downloaded"; return 1; }
   fi
@@ -271,6 +322,11 @@ fill() {
     live-first) first=source second=mirror ;;
     *) echo "::error::mirror.sh: E2E_FETCH_ORDER must be mirror-first or live-first, not '${ORDER}'"; return 1 ;;
   esac
+  # A build: file has no download users make; its one place is the release.
+  # An asset named in MIRROR_RELEASE_ONLY_ASSETS (read directly from
+  # SMOKE_MIRROR over https) must also come from the release alone.
+  [[ "$source" == build:* ]] && first=mirror second=none
+  case " ${MIRROR_RELEASE_ONLY_ASSETS:-} " in *" ${assets} "*) first=mirror second=none ;; esac
   WHY=""
   rc=0
   # The first place gets at most half the time left, so the second keeps
@@ -286,6 +342,15 @@ fill() {
     return 0
   fi
   why1=$WHY WHY=""
+  if [ "$second" = none ]; then
+    rm -f "${f}.part"
+    if [[ "$source" == build:* ]]; then
+      echo "::error::Mirror: ${path}: the fixture release has no copy that matches sha256 ${sha} (${why1}). ${source} is made only by publish (build-fixture), never here."
+    else
+      echo "::error::Mirror: ${path}: the fixture release has no copy that matches sha256 ${sha} (${why1})."
+    fi
+    return 1
+  fi
   rc=0
   UNTIL=$DEADLINE
   # The first place's partial file is not the second's to resume.
@@ -315,7 +380,7 @@ place() {
   case "$path" in
     genome/*) dest="${GENOME_DIR:?GENOME_DIR is not set}/${path#genome/}" ;;
     work/*) dest="${E2E_WORK:?E2E_WORK is not set}/${path#work/}" ;;
-    case/*) [ -s "${CACHE}/${path}" ] || { echo "::error::Mirror: ${path}: not in the mirror folder ${CACHE}"; return 1; }; return 0 ;;
+    case/*|smoke/*|fetch/*) [ -s "${CACHE}/${path}" ] || { echo "::error::Mirror: ${path}: not in the mirror folder ${CACHE}"; return 1; }; return 0 ;;
   esac
   { mkdir -p "${dest%/*}" && rm -f "$dest" && { ln "${CACHE}/${path}" "$dest" 2> /dev/null || cp "${CACHE}/${path}" "$dest"; }; } \
     || { echo "::error::Mirror: ${path}: could not be placed at ${dest}"; return 1; }
@@ -374,6 +439,7 @@ drop_stale() {
 
 publish() {
   local tag=$1 have path sha bytes source assets cases a bad=0 n parts size up clash d
+  local -a pending=()
   have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
   if [ -n "$PUBLISH_BUDGET" ]; then
     [[ "$PUBLISH_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "MIRROR_PUBLISH_BUDGET must be a positive whole number of seconds, not '${PUBLISH_BUDGET}'"
@@ -387,7 +453,8 @@ publish() {
     IFS=+ read -r -a alist <<< "$assets"
     if all_in "$have" "${alist[@]}"; then echo "Mirror: ${assets} already in ${tag}"; continue; fi
     if [ -n "$DEADLINE" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; then
-      echo "::warning::Mirror: ${path}: not tried: MIRROR_PUBLISH_BUDGET=${PUBLISH_BUDGET} s ran out; ${assets} stays missing from ${tag} until a later run"
+      echo "::warning::Mirror: ${path}: not tried: MIRROR_PUBLISH_BUDGET=${PUBLISH_BUDGET} s ran out"
+      pending+=("$path")
       continue
     fi
     WHY=""
@@ -396,7 +463,8 @@ publish() {
         echo "::error::Mirror: ${path}: ${WHY}. Read what changed upstream before moving the pin in ${LIST#"${REPO}"/}."
         bad=1
       else
-        echo "::warning::Mirror: ${path}: ${WHY}; ${assets} stays missing from ${tag} until a later run (the cases download it from its source meanwhile)"
+        echo "::warning::Mirror: ${path}: ${WHY}"
+        pending+=("$path")
       fi
       continue
     fi
@@ -444,11 +512,29 @@ publish() {
     elif have=$(uploaded "$tag") && all_in "$have" "${alist[@]}"; then
       echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
     else
-      echo "::warning::Mirror: ${path}: uploading ${up[*]} to ${tag} failed; the cases download it from its source until a later run uploads it"
+      echo "::warning::Mirror: ${path}: uploading ${up[*]} to ${tag} failed"
+      pending+=("$path")
     fi
     rm -f "${work:?}/file"
     for a in "${alist[@]}"; do rm -f "${work:?}/${a}"; done
   done < <(rows)
+  # The rows left missing, read again: another run may have uploaded them.
+  if [ "${#pending[@]}" -gt 0 ]; then
+    have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
+    while IFS=$'\t' read -r path sha bytes source assets cases; do
+      printf '%s\n' "${pending[@]}" | grep -qxF "$path" || continue
+      IFS=+ read -r -a alist <<< "$assets"
+      if all_in "$have" "${alist[@]}"; then
+        echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
+      elif [[ "$source" == build:* ]]; then
+        echo "::error::Mirror: ${path}: ${assets} is still missing from ${tag}; ${source} has no fallback at seed time"
+        bad=1
+      else
+        echo "::error::Mirror: ${path}: ${assets} is still missing from ${tag}; every listed asset is required (run publish again once ${source} answers)"
+        bad=1
+      fi
+    done < <(rows)
+  fi
   return "$bad"
 }
 
