@@ -24,8 +24,8 @@ name: Container Test
 #                 prints the platforms each image ships. A self-test first
 #                 proves a moved tag passes and a missing digest fails.
 #                 Skipped when plan picked no image.
-#   smoke         one job per picked image: free disk, prepare the inputs its
-#                 rows need, pull it, run the picked rows, check the outputs.
+#   smoke         up to ten jobs balanced by image runtime. Each runs its
+#                 images in turn and reports failures after the last image.
 #   pinned-images runs setup.sh --pull-only on the images versions.env pins
 #                 by digest and checks that none is left dangling (no tag), so
 #                 `docker image prune` keeps them, and that validate-setup.sh
@@ -83,6 +83,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       images: ${{ steps.pick.outputs.images }}
+      groups: ${{ steps.pick.outputs.groups }}
       full: ${{ steps.pick.outputs.full }}
       pinned: ${{ steps.pinned.outputs.run }}
     steps:
@@ -103,6 +104,13 @@ jobs:
 
       - name: A row that reads another image names it with also=, and the canary rows exist
         run: scripts/ci/changed-images.sh --check
+
+      - name: Check that the groups cover every image exactly once
+        shell: bash
+        run: |
+          scripts/ci/changed-images.sh --all |
+            jq -Rn '[inputs | {var: ., rows: ""}]' |
+            jq -e -f tests/smoke/groups.jq > /dev/null
 
       - name: Pick the images
         id: pick
@@ -137,12 +145,16 @@ jobs:
               full=true
               list=$(scripts/ci/changed-images.sh --all) ;;
           esac
-          # One matrix leg per image: {"var": VAR, "rows": ""} runs every row
+          # One selection per image: {"var": VAR, "rows": ""} runs every row
           # of VAR, {"var": VAR, "rows": "1,3"} only those rows.
           # A jq failure stops the step: an empty list here would skip every image.
           json=$(set -o pipefail; { grep . <<< "$list" || true; } | jq -R 'split(" ") | {var: .[0], rows: (.[1] // "")}' | jq -cs .)
-          echo "images=${json}" >> "$GITHUB_OUTPUT"
-          echo "full=${full}" >> "$GITHUB_OUTPUT"
+          groups=$(jq -ce -f tests/smoke/groups.jq <<< "$json")
+          {
+            echo "groups=${groups}"
+            echo "images=${json}"
+            echo "full=${full}"
+          } >> "$GITHUB_OUTPUT"
           {
             echo "### Images to run (full rows: ${full})"
             echo
@@ -191,24 +203,15 @@ jobs:
   smoke:
     needs: plan
     if: needs.plan.outputs.images != '[]'
-    name: smoke (${{ matrix.var }}${{ matrix.rows != '' && format(' rows {0}', matrix.rows) || '' }})
+    name: smoke (group ${{ matrix.group }})
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    # The longest rows (GRIDSS, AnnotSV with its data download) take about an
-    # hour; ROW_TIMEOUT stops a single row first.
+    # Run 48823669794 predicts about 72 minutes for the longest group.
+    # Leave room for the full-only download and retries.
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      # The account runs 40 jobs at once (GitHub Pro since 2026-12-09), shared
-      # with the CashPilot repositories. A change that picks every image
-      # starts about 66 rows: on 20 runners at 8 at a time they held the
-      # runners for up to two hours while the E2E run of the same commit
-      # waited 54 minutes (runs 44721158887 and 44720913761 on the geiresx
-      # fork). At 16 at a time the smoke stage takes half as long and leaves
-      # 24 runners to the E2E legs and the other repositories; every row
-      # still runs.
-      max-parallel: 16
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.images) }}
+        include: ${{ fromJSON(needs.plan.outputs.groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -232,40 +235,66 @@ jobs:
           fi
           echo "SMOKE_WORK=${work}" >> "$GITHUB_ENV"
 
-      # Both rows run og inside the tested image.
-      - name: Build og as scripts/setup.sh --og does
-        if: matrix.var == 'OG_IMAGE' || matrix.var == 'LOCITYPER_IMAGE'
-        env:
-          OG_ARCHES: x86_64
-          OG_DARWIN_ARCHES: ''
-        run: |
-          scripts/setup.sh --og
-          rust/og.sh check --required
-
-      - name: Run ${{ matrix.var }} on the fixture
+      - name: Run each image on the fixture
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VAR: ${{ matrix.var }}
-          ROWS: ${{ matrix.rows }}
+          IMAGES: ${{ toJSON(matrix.images) }}
           FULL: ${{ needs.plan.outputs.full }}
         run: |
           flag=()
           [ "$FULL" = "true" ] && flag=(--full)
-          if [ -n "$ROWS" ]; then
-            # Only the picked rows: the others of this image become comments
-            # in a copy of the table, so each row keeps its line number.
-            export SMOKE_TABLE="${RUNNER_TEMP}/commands.tsv"
-            scripts/ci/changed-images.sh --table "$VAR" "$ROWS" > "$SMOKE_TABLE"
-            echo "Rows ${ROWS} of ${VAR} (the image's rows counted from 1 in tests/smoke/commands.tsv)."
+          smoke_root=$SMOKE_WORK
+          run_image() (
+            export SMOKE_WORK="$work"
+            if [ "$var" = OG_IMAGE ] || [ "$var" = LOCITYPER_IMAGE ]; then
+              export OG_ARCHES=x86_64 OG_DARWIN_ARCHES=''
+              scripts/setup.sh --og || exit 1
+              rust/og.sh check --required || exit 1
+            fi
+            if [ -n "$rows" ]; then
+              # Keep the original line numbers in the filtered table.
+              export SMOKE_TABLE="${RUNNER_TEMP}/commands.tsv"
+              scripts/ci/changed-images.sh --table "$var" "$rows" > "$SMOKE_TABLE" || exit 1
+            fi
+            scripts/ci/image-smoke.sh "${flag[@]}" "$var"
+          )
+
+          jq -er '.[] | [.var, .rows] | @tsv' <<< "$IMAGES" > "$RUNNER_TEMP/images.tsv"
+          failed=()
+          while IFS=$'\t' read -r var rows; do
+            echo "Running $var (rows ${rows:-all})"
+            work="$smoke_root/$var"
+            if ! run_image < /dev/null; then
+              echo "::error::$var failed (rows ${rows:-all})"
+              failed+=("$var")
+            fi
+            # Keep only logs. image-smoke uses --rm and removes the tested
+            # image. Reclaim leftover containers and helper images only on
+            # a dedicated GitHub VM, never on a shared daemon.
+            if ! sudo rm -rf -- "$work/fixture" "$work/in" "$work/rows"; then
+              failed+=("$var-cleanup")
+            fi
+            if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+              if ! docker ps -aq | xargs -r docker rm -f; then
+                failed+=("$var-container-cleanup")
+              fi
+              if ! docker image prune -af > /dev/null; then
+                failed+=("$var-docker-cleanup")
+              fi
+            fi
+          done < "$RUNNER_TEMP/images.tsv"
+          if (( ${#failed[@]} )); then
+            echo "::error::Failed: ${failed[*]}"
+            exit 1
           fi
-          scripts/ci/image-smoke.sh "${flag[@]}" "$VAR"
 
       - name: Upload row logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: image-smoke-logs-${{ matrix.var }}
-          path: ${{ env.SMOKE_WORK }}/logs/
+          name: image-smoke-logs-group-${{ matrix.group }}
+          path: ${{ env.SMOKE_WORK }}/*/logs/
           if-no-files-found: ignore
 
   # On the classic image store an image pulled by digest alone has no tag:
