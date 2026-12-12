@@ -164,8 +164,7 @@ pub fn prs(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         ),
     )?;
     std::fs::create_dir_all(ctx.path("ancestry")).map_err(|e| e.to_string())?;
-    let panel =
-        versions_env(&ctx.repo, "PGSC_PANEL").unwrap_or_else(|_| "pgsc_1000G_v1".to_owned());
+    let panel = versions_env(&ctx.repo, "PGSC_PANEL")?;
     let results = work.join("results");
     let ancestry = ctx.path(&format!("ancestry/{sample}_ancestry.tsv"));
     let out = ctx.path(&format!("prs/{sample}_prs_summary.tsv"));
@@ -661,4 +660,34 @@ pub fn ancient(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         "--out-svg",
         arg(&svg),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `versions.env` without `PGSC_PANEL` stops step 25's demo files
+    /// with the variable's name, as the other pins of the demo do, instead
+    /// of writing a panel name nothing pins.
+    #[test]
+    fn prs_stops_when_versions_env_has_no_pgsc_panel() {
+        let s = Scratch::new("pgsc-panel").unwrap();
+        put(
+            &s.join("repo/assets/pgs_scores.tsv"),
+            "pgs_id\ttrait_reported\tapplies_to\nPGS000001\tA trait\tboth\n",
+        )
+        .unwrap();
+        put(&s.join("repo/versions.env"), "OTHER=\"x\"\n").unwrap();
+        let ctx = Ctx {
+            repo: s.join("repo"),
+            og: s.join("no-og-here"),
+            genome_dir: s.join("genomes"),
+            dir: s.join("genomes/DEMO-001"),
+            sample: "DEMO-001".to_owned(),
+            male: true,
+            records: 0,
+        };
+        let e = prs(&ctx, &mut Rng::new("1")).expect_err("no panel pinned");
+        assert!(e.contains("PGSC_PANEL is not in versions.env"), "{e}");
+    }
 }
