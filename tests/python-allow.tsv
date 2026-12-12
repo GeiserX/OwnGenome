@@ -68,5 +68,6 @@ tests/smoke/eklipse.sh	1
 tests/smoke/hipstr.sh	1
 tests/smoke/pgsc-pyyaml.sh	1
 tests/smoke/pharmcat.sh	1
+tests/smoke/pypgx.sh	1
 tests/test_owngenome_view.sh	3
 tests/test_prs_memory.sh	3
