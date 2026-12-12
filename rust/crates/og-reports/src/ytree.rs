@@ -912,12 +912,25 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
         );
     }
     line.push('\n');
+    // A placement is a Y haplogroup: the reports' one-line note goes with it
+    // wherever this line is printed (step 37 and the Nextflow task).
+    if term.is_some() {
+        line.push_str(Y_HAPLOGROUP_NOTE);
+        line.push('\n');
+    }
     Ok(line)
 }
 
 fn id_or_empty(n: &Node) -> &str {
     n.id.as_deref().unwrap_or_default()
 }
+
+/// Printed under a Y haplogroup wherever one is shown: on the current tree
+/// placement here, in step 37's output, and in both reports and the live
+/// page, which take it from here (og-render notes.rs).
+pub const Y_HAPLOGROUP_NOTE: &str = "The Y haplogroup follows one line only, the direct paternal line (your father, his \
+    father and so on back): one line among the many ancestors you descend from. It does not \
+    give your ethnicity or your overall ancestry.";
 
 const POSITIONS: Spec = Spec {
     prog: "og y tree-positions",
@@ -1122,6 +1135,26 @@ mod tests {
         );
     }
 
+    /// A placement is a Y haplogroup, so its line carries the reports'
+    /// one-line note; a sample with no derived call gets no haplogroup and
+    /// no note.
+    #[test]
+    fn a_placement_carries_the_one_line_note_and_a_no_call_does_not() {
+        let d = Dir::new("ytree-note");
+        folder(&d);
+        let dir = d.root().display().to_string();
+        let p = pile(&d, &[(3000100, "T")]);
+        let line = place(&dir, &p, "S", &d.path("o"), 10).unwrap();
+        assert_eq!(hg(&d), "A");
+        let lines: Vec<&str> = line.lines().collect();
+        assert!(lines[0].contains(" (level "), "{line}");
+        assert_eq!(lines.get(1), Some(&Y_HAPLOGROUP_NOTE), "{line}");
+        let p = pile(&d, &[(3000100, "C")]);
+        let line = place(&dir, &p, "S", &d.path("o"), 10).unwrap();
+        assert!(line.contains("no branch has a derived call"), "{line}");
+        assert!(!line.contains(Y_HAPLOGROUP_NOTE), "{line}");
+    }
+
     #[test]
     fn pileup_contigs() {
         let d = Dir::new("ytree-contigs");
@@ -1134,7 +1167,10 @@ mod tests {
         let line = place(&dir, &p, "S", &d.path("o"), 10).unwrap();
         assert_eq!(hg(&d), "A", "the chr1 line does not overwrite the chrY one");
         assert!(
-            line.ends_with("[1 pileup line on another contig than chrY, ignored]\n"),
+            line.lines()
+                .next()
+                .unwrap()
+                .ends_with("[1 pileup line on another contig than chrY, ignored]"),
             "{line}"
         );
         let p = d.put(

@@ -109,6 +109,10 @@ process MITO_HAPLOGROUP {
         --input "${chrm_vcf}" \\
         --output "${meta.id}_haplogroup.txt" \\
         --extend-report
+    # The called haplogroup and the reports' note under it, or "not called"
+    # and no note, as step 12 prints them (bin/haplogrep3-call): never the
+    # table's other columns.
+    if [ -f "${meta.id}_haplogroup.txt" ]; then awk -f "\$(command -v haplogrep3-call)" "${meta.id}_haplogroup.txt"; fi
     REPORTED=\$( { haplogrep3 --version 2>&1 || true; } | awk '!v && match(\$0, /[0-9]+\\.[0-9]+(\\.[0-9]+)*/) { v = substr(\$0, RSTART, RLENGTH) } END { print (v != "" ? v : "unknown") }')
 
     cat <<-END_VERSIONS > versions.yml

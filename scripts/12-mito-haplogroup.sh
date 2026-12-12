@@ -102,8 +102,9 @@ echo "=== Haplogrep3 complete ==="
 echo "Results: ${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt (from ${SOURCE} calls)"
 if [ -f "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt" ]; then
   echo ""
-  echo "Haplogroup:"
-  head -5 "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt"
+  # The called haplogroup and the report's note under it, or "not called"
+  # and no note (bin/haplogrep3-call, as the Nextflow task prints them).
+  awk -f "${PGP_ROOT}/bin/haplogrep3-call" "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt"
 fi
 if [ -s "$CHECK" ]; then
   # Columns by header name; haplocheck quotes its values.

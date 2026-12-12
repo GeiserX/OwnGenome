@@ -19,6 +19,8 @@ pycompat.workspace = true
 og-io.workspace = true
 og-lookup.workspace = true
 og-summary.workspace = true
+# The Y haplogroup note: og y tree-place prints it, the reports take it from there.
+og-reports.workspace = true
 indexmap.workspace = true
 
 [dev-dependencies]
@@ -27,7 +29,6 @@ og-dev.workspace = true
 # The ancestry chapter's tests (tests/ancestry_*.rs) run each step's own
 # verb, then collect and render its result, as the run does.
 og-ancestry.workspace = true
-og-reports.workspace = true
 flate2.workspace = true
 
 [lints]

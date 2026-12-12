@@ -443,6 +443,10 @@
       group = r.group;
     });
     add(s, U.table({ columns: ['', 'Gene or system'].concat(sb.members), rows: rows }, 14));
+    // The note a row carries (a haplogroup follows one line of ancestry only), once each, under the table.
+    var notes = [];
+    sb.rows.forEach(function (r) { if (r.note && notes.indexOf(r.note) < 0) { notes.push(r.note); } });
+    notes.forEach(function (n) { add(s, el('p', { 'class': 'caveat-lead' }, n)); });
     if (old) {
       add(s, el('p', { 'class': 'dim', 'data-stale': String(old) }, 'Marked' + STALE + ': the member’s result file is from an ' +
         'earlier run, and the latest run did not write it again; that member’s page says why.'));
