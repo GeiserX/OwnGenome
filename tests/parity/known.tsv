@@ -799,3 +799,4 @@ clinvar-join-adjacent	build-synthetic	stdout	records written lowest POS first: a
 clinvar-join-adjacent	finish	stdout	finish writes its records lowest POS first: this fixture lists the candidate at 137 after three at 303, so the 137 record now comes first (same records)
 clinvar-join-adjacent	build-synthetic	stdout	sci29-delins: a pair whose REF spans overlap is dropped when a third call that can be on the same copy changes its span; 13 combined records and 18 candidates of the synthetic fixture go
 clinvar-join-adjacent	prepare-synthetic	stdout	sci29-delins: a pair whose REF spans overlap is dropped when a third call that can be on the same copy changes its span; 13 combined records and 18 candidates of the synthetic fixture go
+clinvar-join-adjacent	prepare-synthetic	stdout	An intervening partial ALT at 164008 may change the same copy as the overlapping pair at 164005 and 164009. Drop that candidate. The built records are unchanged.
