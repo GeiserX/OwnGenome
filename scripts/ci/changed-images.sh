@@ -151,7 +151,7 @@ changed() {
   # file there that reads it.
   local -a reads=() support=()
   while IFS= read -r f; do
-    case "$f" in tests/smoke/commands.tsv|tests/smoke/README.md) continue ;; tests/smoke/*) reads+=("$f") ;; esac
+    case "$f" in tests/smoke/commands.tsv|tests/smoke/README.md) continue ;; tests/smoke/*|scripts/lib/pypgx-writer.sh) reads+=("$f") ;; esac
   done <<< "$files"
   mapfile -t support < <(cd "$root" && find tests/smoke -type f ! -name commands.tsv ! -name README.md | sort)
   mentions() {  # mentions FILE_OR_TEXT_SOURCE TARGET: the text names TARGET's file
@@ -298,7 +298,7 @@ self_test() {
     printf 'FASTP_IMAGE\t-\t-\ttrue\ttrue\nSOMALIER_IMAGE\t-\t-\ttrue\ttrue\nPYTHON_IMAGE\t-\t-\ttrue\ttrue\n'
     printf 'OG_IMAGE\t-\t-\ttrue\ttrue\nOG_IMAGE\t-\t-\tfalse\ttrue\n'
   } > "${tmp}/tests/smoke/commands.tsv"
-  printf 'sh /smoke/b_data.sh\n' > "${tmp}/tests/smoke/b.sh"
+  printf 'sh /smoke/b_data.sh\n. /pypgx-writer.sh\n' > "${tmp}/tests/smoke/b.sh"
   printf 'true\n' > "${tmp}/tests/smoke/b_data.sh"
   printf 'tool --prefix /smoke/c_panel\n' > "${tmp}/tests/smoke/c.sh"
   printf 'x\n' > "${tmp}/tests/smoke/c_panel.bed"
@@ -348,6 +348,9 @@ self_test() {
   expect "a batch tip with no change to the image test picks nothing" "" TIP=true
   echo more >> "${tmp}/tests/smoke/README.md"
   expect "the README of tests/smoke is no change to the test" "" TIP=true
+  reset
+  mkdir -p "${tmp}/scripts/lib" && touch "${tmp}/scripts/lib/pypgx-writer.sh"
+  expect "a writer-only change selects the row that sources the helper" "B_IMAGE 2"
   reset
   echo more >> "${tmp}/tests/smoke/b_data.sh"
   expect "a file read through another file picks the row that reads that one" "B_IMAGE 2 | FASTP_IMAGE | SOMALIER_IMAGE | PYTHON_IMAGE | OG_IMAGE 1"
