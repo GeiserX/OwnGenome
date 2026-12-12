@@ -2918,11 +2918,9 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
             let sections = full_sections().replacen(r#""not_read_owned":[]"#, &owned, 1);
             let (bundle, _) = run(&format!("owner-{tag}-{positive}"), &sections);
             let row = coverage(&bundle, "TESTGENE")[0];
-            let state = if positive || tag == "ran" {
-                "partial"
-            } else {
-                "not_assessed"
-            };
+            // No PGx fact of TESTGENE names PyPGx: a caller that ran with
+            // no result in the file adds no evidence of its own.
+            let state = if positive { "partial" } else { "not_assessed" };
             if st(row, &["state"]) != state || !st(row, &["note"]).contains(expected_note) {
                 failures.push(format!(
                     "{tag}, {share}: expected {state} and {expected_note}, got {row:?}"
@@ -2931,6 +2929,158 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_copy_number_caller_that_ran_is_not_read_as_a_finding() {
+    // og facts reads no step 35 copy number: the row says so, and its
+    // reason is the paralog the catalogue names, not depth.
+    let mut failures = Vec::new();
+    for (gene, owner) in [
+        ("SMN1", "parascopy"),
+        ("GBA1", "parascopy"),
+        ("STRC", "parascopy"),
+        ("HBA1", "cn_loci:HBA"),
+        ("CYP21A2", "cn_loci:CYP21A2"),
+    ] {
+        for (status, said) in [
+            ("ran", "ran, but its result is not part of this file"),
+            (
+                "from an earlier run",
+                "has a result from an earlier run, which is not part of this file",
+            ),
+        ] {
+            let owned = format!(
+                r#""not_read_owned":[{{"gene":"{gene}","owner":"{owner}","owner_step":"35","owner_status":"{status}","share":0.0,"status":"not read"}}]"#
+            );
+            let sections = full_sections().replacen(r#""not_read_owned":[]"#, &owned, 1);
+            let (bundle, _) = run(&format!("copy-number-{gene}-{}", status.len()), &sections);
+            let rows = coverage(&bundle, gene);
+            if rows.is_empty() {
+                failures.push(format!("{gene}, {status}: no coverage row"));
+            }
+            for row in rows {
+                let note = st(row, &["note"]);
+                if st(row, &["reason"]) != "paralog"
+                    || st(row, &["state"]) != "not_assessed"
+                    || !note.contains(&format!("the dedicated caller ({owner}, step 35) {said}"))
+                    || !note.contains("read the HTML report or ask for a clinical test")
+                {
+                    failures.push(format!("{gene}, {status}: {row:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The coverage rows of `genes`, each owned by `owner` and unread (no
+/// callable base), with its caller run this time.
+fn owned_rows(name: &str, sections: &str, genes: &[(&str, &str, &str)]) -> Built {
+    let owned: Vec<String> = genes
+        .iter()
+        .map(|(gene, owner, step)| {
+            format!(
+                r#"{{"gene":"{gene}","owner":"{owner}","owner_step":"{step}","owner_status":"ran","share":0.0,"status":"not read"}}"#
+            )
+        })
+        .collect();
+    let sections = sections.replacen(
+        r#""not_read_owned":[]"#,
+        &format!(r#""not_read_owned":[{}]"#, owned.join(",")),
+        1,
+    );
+    run(name, &sections).0
+}
+
+#[test]
+fn a_caller_result_counts_as_exported_only_when_its_locus_fact_is_in_the_file() {
+    const AWAY: &str = "ran, but its result is not part of this file";
+    let genes = [
+        ("CYP2D6", "pypgx", "32"),
+        ("GSTM1", "pypgx", "32"),
+        ("LPA", "cn_loci:LPA_KIV2", "35"),
+    ];
+    let mut failures = Vec::new();
+    let check = |b: &Built, gene: &str, here: bool, failures: &mut Vec<String>| {
+        for row in coverage(b, gene) {
+            let note = st(row, &["note"]);
+            if note.contains(AWAY) == here || !note.contains("ran") {
+                failures.push(format!("{gene}, exported {here}: {row:?}"));
+            }
+        }
+    };
+    // A PyPGx-only run: its probable CYP2D6 call is a PGx fact naming
+    // PyPGx, and the KIV-2 count is in the LPA fact. PyPGx's GSTM1 call
+    // has no fact.
+    let b = owned_rows("export-pypgx-only", &full_sections(), &genes);
+    assert_eq!(
+        get(fact(&b, "pgx", "CYP2D6")[0], &["evidence", "tools"]),
+        Some(&Value::Array(vec![Value::Str("pypgx".into())])),
+        "control: CYP2D6 rests on PyPGx alone"
+    );
+    check(&b, "CYP2D6", true, &mut failures);
+    check(&b, "LPA", true, &mut failures);
+    check(&b, "GSTM1", false, &mut failures);
+    for row in coverage(&b, "GSTM1") {
+        if st(row, &["state"]) != "not_assessed" || st(row, &["reason"]) != "paralog" {
+            failures.push(format!("GSTM1 with no callable base: {row:?}"));
+        }
+    }
+    // The same run with the CYP2D6 call held (its depth check failed) and
+    // no KIV-2 count: neither result is in the file.
+    let held = full_sections()
+        .replacen(
+            r#""depth_check":{"status":"ok"}"#,
+            r#""depth_check":{"status":"low"}"#,
+            1,
+        )
+        .replacen(r#""kiv2_copies":"37.0""#, r#""kiv2_copies":".""#, 1);
+    let b = owned_rows("export-held", &held, &genes);
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty(), "control: CYP2D6 held");
+    check(&b, "CYP2D6", false, &mut failures);
+    check(&b, "LPA", false, &mut failures);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn an_owned_row_without_the_catalogue_reads_paralog_not_depth() {
+    // An assets folder without callability_genes.tsv: the summary gives an
+    // owned row no reasons, and none can come from the catalogue.
+    let assets = std::env::temp_dir().join(format!("og-facts-{}-no-catalogue", std::process::id()));
+    let _ = std::fs::remove_dir_all(&assets);
+    std::fs::create_dir_all(assets.join("ownhealth")).unwrap();
+    for f in [
+        "acmg_sf.tsv",
+        "carrier_genes.tsv",
+        "genotype_rules.tsv",
+        "traits.tsv",
+        "ownhealth/cpic_genes.tsv",
+        "ownhealth/sensitive_genes.tsv",
+        "ownhealth/grch38_refget.tsv",
+    ] {
+        std::fs::copy(repo().join("assets").join(f), assets.join(f)).unwrap();
+    }
+    let p = Panels::load(&assets).expect("an assets folder without the catalogue loads");
+    assert!(p.callability_reasons.is_empty());
+    let sections = full_sections().replacen(
+        r#""not_read_owned":[]"#,
+        r#""not_read_owned":[{"gene":"SMN1","owner":"parascopy","owner_step":"35","owner_status":"ran","share":0.0,"status":"not read"}]"#,
+        1,
+    );
+    let dir = folder("no-catalogue", &sections);
+    let b = build(SAMPLE, &dir, &p, &mut genome()).expect("builds");
+    let _ = std::fs::remove_dir_all(&assets);
+    let rows = coverage(&b, "SMN1");
+    assert!(!rows.is_empty());
+    for row in rows {
+        assert_eq!(st(row, &["reason"]), "paralog", "{row:?}");
+        assert_eq!(st(row, &["state"]), "not_assessed", "{row:?}");
+        assert!(
+            st(row, &["note"]).contains("ran, but its result is not part of this file"),
+            "{row:?}"
+        );
+    }
 }
 
 #[test]
