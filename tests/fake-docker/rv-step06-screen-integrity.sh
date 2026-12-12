@@ -31,8 +31,11 @@ C="${GENOME_DIR}/clinvar"
 NORM="${C}/clinvar_pathogenic_chr.norm.vcf.gz"
 seed_reference "$GENOME_DIR"
 seed_clinvar "$GENOME_DIR"
-seed_sample "$GENOME_DIR" sample1
-seed_sample "$GENOME_DIR" sample2
+# The fake indexer copies the write ID from each VCF, including both staged inputs.
+for sample in sample1 sample2; do
+  seed_sample "$GENOME_DIR" "$sample"
+  printf '##write=%s\n' "$sample" > "$GENOME_DIR/$sample/vcf/$sample.vcf.gz"
+done
 
 TOOLS="${CASE_WORK}/tools"
 mkdir -p "$TOOLS"
