@@ -43,7 +43,7 @@ pip install --require-hashes --no-deps --only-binary :all: --target <dir> -r scr
 ./scripts/21-cyrius.sh your_name
 ```
 
-With `run-all.sh`, a default run plans it when the install matches this version (`21 Cyrius CYP2D6 runs`, with the line `planned because setup.sh --cyrius installed it`); without the install it is skipped with `not installed: setup.sh --cyrius (non-commercial licence)`, and with an install for another image or lock file with `data not installed: ... for this version`. A `TOOLS` list without `cyrius` leaves it out even when installed. With Nextflow: `--tools ...,cyrius --cyrius_install ${GENOME_DIR}/tools/cyrius-1.1.1`.
+With `run-all.sh`, a default run plans it when the install matches this version (`21 Cyrius CYP2D6 runs`, with the line `planned because setup.sh --cyrius installed it`); without the install it is skipped with `not installed: setup.sh --cyrius (non-commercial licence)`, and with an install for another image or lock file with `data not installed: ... for this version`. A `TOOLS` list without `cyrius` leaves it out even when installed. Explicitly selecting `cyrius` sends the BAM to the platform check. Long reads get a no-call even without an install. For short reads, use `--tools ...,cyrius --cyrius_install ${GENOME_DIR}/tools/cyrius-1.1.1`.
 
 ## What the Script Does Internally
 

@@ -45,7 +45,7 @@ The pypgx-bundle repository has no licence file at tag `0.26.0`, and its README 
 - BAM from alignment (step 2): `${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam` (+ `.bai` index)
 - VCF from variant calling (step 3): `${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz` (+ `.tbi` index)
 
-The BAM must be aligned to a reference without ALT or HLA contigs. The step reads its header first (`og cn check-bam`): a BAM with such contigs stops it with a `REFUSED` line and exit 1. When that check cannot run (the header cannot be read, or the check itself fails), the step stops with an `ERROR` line and exit 2, so an unchecked BAM never reaches pypgx.
+For short-read depth calls the BAM must be aligned to a reference without ALT or HLA contigs. After checking the sequencing platform the step checks its contigs (`og cn check-bam`): a BAM with such contigs stops it with a `REFUSED` line and exit 1. When that check cannot run (the header cannot be read, or the check itself fails), the step stops with an `ERROR` line and exit 2, so unchecked depth never reaches pypgx. The platform check itself always requires a readable BAM header.
 
 The copy-number models of the `bam` genes read short-read depth. Before any short-read work, the step reads the BAM's read groups with `og pgx cyp2d6-check --bam`. When one says `PL:PACBIO` or `PL:ONT`, the CYP2D6 depth check (below) has the status `unsupported_platform` and its depth figures read `not measured`. The ALT contig checks and the depth measurement do not run, no gene is called from depth, and each `bam` gene reads `not callable on long reads by this path` in the summary. The `vcf` genes are called from the VCF as usual, and step 36 passes no CYP2D6 call to PharmCAT.
 

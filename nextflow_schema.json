@@ -353,7 +353,7 @@
                 "cyrius_install": {
                     "type": "string",
                     "format": "directory-path",
-                    "description": "The Cyrius install `scripts/setup.sh --cyrius` makes (tools/cyrius-<version>), hash-locked by scripts/cyrius-constraints.txt. Required with cyrius. Cyrius is under the PolyForm Strict licence 1.0.0: non-commercial use only.",
+                    "description": "The Cyrius install `scripts/setup.sh --cyrius` makes (tools/cyrius-<version>), hash-locked by scripts/cyrius-constraints.txt. Required with cyrius for short reads. Cyrius is under the PolyForm Strict licence 1.0.0: non-commercial use only.",
                     "fa_icon": "fas fa-folder"
                 },
                 "parascopy_data": {
