@@ -47,6 +47,14 @@ case "${*:2}" in
     for a in "$@"; do
       if [[ "$a" == /* ]] && h=$(host_path "$a"); then mapped+=("$h"); else mapped+=("$a"); fi
     done
+    # Simulate an incomplete render that exits successfully.
+    if [ -f "$CASE_WORK/drop-text" ] && [ "$2 $3" = "report render" ]; then
+      "${mapped[@]}"
+      for path in "${mapped[@]}"; do
+        if [[ "$path" == */sample1_report.txt ]]; then rm "$path"; fi
+      done
+      exit 0
+    fi
     exec "${mapped[@]}" ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
@@ -87,6 +95,7 @@ rewrite() {
 
 # 1. only assets/caveats.tsv, its time kept
 fresh caveats
+[ ! -e "$S/sample1_report.txt" ] || fail "fresh step 24 created an unsolicited text report"
 rewrite "$CAV" "$(cat "$CAV")"$'\nfake-docker\tone more row\n'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 caveats "${SCRIPTS}/generate-report.sh" sample1
@@ -148,7 +157,36 @@ fresh standalone
 printf 'legacy-page\n' > "$html"
 run_expect 0 standalone-same "${SCRIPTS}/generate-report.sh" sample1
 grep -q 'GENEA' "$html" || fail "standalone report retained an unproven HTML page"
+# Now run step 24 last. Even an agreeing summary cannot vouch for an
+# old text export, and a removed result must disappear from all three.
+text="$S/sample1_report.txt"
+grep -q 'GENEA' "$text" || fail "missing text fixture before standalone step 24"
+mv "$HITS" "$CASE_WORK/hits.step24"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 standalone-step24 "${SCRIPTS}/24-html-report.sh" sample1
+for file in "$S/summary.json" "$html" "$text"; do
+  [ -s "$file" ] || fail "step 24 did not refresh ${file##*/}"
+  if grep -q 'GENEA' "$file"; then fail "standalone step 24 kept a removed hit in ${file##*/}"; fi
+done
+[ "$(grep -c '/pgp-bin/og report render ' "$FAKE_DOCKER_LOG")" -eq 1 ] || fail "step 24 collected twice"
+printf 'legacy text\n' > "$text"
+run_expect 0 standalone-repeat "${SCRIPTS}/24-html-report.sh" sample1
+if grep -q 'legacy text' "$text"; then fail "step 24 trusted unproven text on repeat"; fi
+mv "$CASE_WORK/hits.step24" "$HITS"
+run_expect 0 standalone-restored "${SCRIPTS}/24-html-report.sh" sample1
+for file in "$S/summary.json" "$html" "$text"; do
+  grep -q 'GENEA' "$file" || fail "step 24 missed a restored hit in ${file##*/}"
+done
+# Missing requested text must fail before replacing any part of the set.
+remember_pair
+cp "$text" "$CASE_WORK/original.txt"
 mv "$HITS" "$CASE_WORK/hits.standalone"
+touch "$CASE_WORK/drop-text"
+run_expect 1 standalone-incomplete "${SCRIPTS}/24-html-report.sh" sample1
+rm "$CASE_WORK/drop-text"
+output_has standalone-incomplete 'the renderer did not write the requested report'
+same_pair
+cmp -s "$text" "$CASE_WORK/original.txt" || fail "incomplete render replaced the text report"
 run_expect 0 standalone-changed "${SCRIPTS}/generate-report.sh" sample1
 [ -s "$html" ] || fail "standalone report did not regenerate HTML"
 if grep -q 'GENEA' "$html"; then fail "standalone report kept a removed hit in HTML"; fi
@@ -161,6 +199,7 @@ SNAP="${S}/logs/run_snapshot.json"
 has_html() { grep -Eq '(^|[^\\])"html": ?"' "$SNAP"; }
 "${REPO_ROOT}/bin/og" report publish start "$S" fake-docker-run || fail "could not start a run snapshot"
 fresh published
+[ ! -e "$text" ] || fail "snapshot step 24 left the previous text report in place"
 remember_pair
 has_html || fail "step 24 did not publish its HTML report"
 run_expect 0 published "${SCRIPTS}/generate-report.sh" sample1

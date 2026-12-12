@@ -1,6 +1,6 @@
-//! Step 24 publishes the HTML report with its summary; the text report
-//! (generate-report.sh) collects the summary again and publishes it without
-//! HTML. The published set stays coherent:
+//! Standalone renders refresh the other report when it exists. A new
+//! summary must never keep an old report, even on partial publication.
+//! In a run, the text step collects again after the HTML step:
 //!
 //! 1. A text report whose summary says what step 24's said (only
 //!    `generated_utc` moved) keeps step 24's summary and HTML published,
@@ -146,6 +146,77 @@ fn a_legacy_summary_and_index_do_not_prove_which_html_was_rendered() {
     assert_eq!(standalone(&dir, &both), 0);
     assert_eq!(fs::read_to_string(&html).unwrap(), "new page");
     start(&dir, "later").unwrap();
-    assert_ne!(standalone(&dir, &both), 0);
+    assert_ne!(standalone(&dir, &old), 0);
+    assert!(!report(&dir, "r1", &old).unwrap());
+    assert_eq!(fs::read_to_string(&html).unwrap(), "new page");
+    assert_eq!(
+        fs::read_to_string(dir.join("summary.json")).unwrap(),
+        current
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("sample1_report.txt")).unwrap(),
+        "text from both\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_html_only_stage_cannot_leave_text_from_another_collection() {
+    let root = scratch("html-only");
+    let dir = root.join("sample1");
+    let text = dir.join("sample1_report.txt");
+    let old = stage(&root, "old", &summary("before", "hit"), None);
+    let page = stage(&root, "page", &summary("after", "none"), Some("new page"));
+    fs::remove_file(page.join("sample1_report.txt")).unwrap();
+
+    // A concurrent text publisher finishes after the HTML render began.
+    assert_eq!(standalone(&dir, &old), 0);
+    assert!(text.is_file());
+    assert_eq!(standalone(&dir, &page), 0);
+    assert!(!text.exists(), "old text survived standalone publication");
+    assert_eq!(
+        fs::read_to_string(dir.join("sample1_report.html")).unwrap(),
+        "new page"
+    );
+
+    start(&dir, "r1").unwrap();
+    assert!(report(&dir, "r1", &old).unwrap());
+    assert!(text.is_file());
+    assert!(report(&dir, "r1", &page).unwrap());
+    assert!(!text.exists(), "old text survived snapshot publication");
+    assert_eq!(published(&dir, "html"), Some(Value::Str("new page".into())));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_failed_export_cannot_pair_old_reports_with_a_new_summary() {
+    let root = scratch("failed");
+    let dir = root.join("sample1");
+    let old = stage(&root, "old", &summary("before", "hit"), Some("old page"));
+    let new = stage(&root, "new", &summary("after", "none"), Some("new page"));
+    start(&dir, "r1").unwrap();
+    assert!(report(&dir, "r1", &old).unwrap());
+    let snapshot = fs::read(dir.join(og_summary::publication::SNAPSHOT)).unwrap();
+    // Force an export error after the summary but before either report.
+    let search = dir.join("sample1_search_index.json");
+    fs::remove_file(&search).unwrap();
+    fs::create_dir(&search).unwrap();
+    assert!(report(&dir, "r1", &new).is_err());
+    assert_eq!(
+        fs::read(dir.join("summary.json")).unwrap(),
+        fs::read(new.join("summary.json")).unwrap()
+    );
+    assert_eq!(
+        fs::read(dir.join(og_summary::publication::SNAPSHOT)).unwrap(),
+        snapshot
+    );
+    assert!(!dir.join("sample1_report.html").exists());
+    assert!(!dir.join("sample1_report.txt").exists());
+    fs::remove_dir(&search).unwrap();
+    assert!(report(&dir, "r1", &new).unwrap());
+    assert_eq!(
+        fs::read_to_string(dir.join("sample1_report.txt")).unwrap(),
+        "text from new\n"
+    );
     fs::remove_dir_all(root).unwrap();
 }
