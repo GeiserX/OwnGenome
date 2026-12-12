@@ -1,10 +1,10 @@
 // Run with node tests/live/search_focus.js. The dropdown in live.css needs
 // :focus-within, so replacing a focused suggestion must keep focus in the search.
 'use strict';
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert = require('assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 
 class Element {
   constructor(tag) {
