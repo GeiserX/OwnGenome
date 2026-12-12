@@ -1309,8 +1309,6 @@ fn single_site(diplotype: &str) -> String {
     }
 }
 
-/// The drug-relevant HLA alleles, subject to the run's outside-call
-/// decision and the second caller when it ran.
 /// Each outside call (step 36) in `calls` that the current step 36 table or
 /// the saved summary does not support, with why.
 fn outside_calls_held(
@@ -1361,41 +1359,198 @@ fn outside_calls_held(
                 && cyp
                     .and_then(|c| text(c, &["consensus", "result"]))
                     .is_some_and(|r| c.labels.iter().any(|l| same_diplotype(l, r)));
-            (!agreed).then_some(
-                "is not the agreed, passed-on call the saved summary holds. Regenerate the summary",
+            (!agreed).then(||
+                "is not the agreed, passed-on call the saved summary holds. Regenerate the summary".to_owned(),
             )
         } else if let Some(hla) = hla {
-            let locus = list(hla, &["loci"])
-                .iter()
-                .find(|l| text(l, &["gene"]) == Some(c.gene.as_str()));
             if text(hla, &["step36_sha256"]).is_some_and(|saved| saved != digest) {
                 Some(
-                    "comes from a step 36 run other than the one the saved HLA summary read. Regenerate the summary",
+                    "comes from a step 36 run other than the one the saved HLA summary read. Regenerate the summary".to_owned(),
                 )
             } else if og_summary::collect::group_c::saved_t1k_rows_conflict(
                 list(hla, &["loci"]),
                 &c.gene,
             ) {
-                Some("rests on saved T1K rows that conflict")
-            } else if locus.and_then(|l| get(l, &["withheld_from_pharmcat"]))
-                == Some(&Value::Bool(true))
-            {
-                Some("rests on a T1K result the saved summary withheld from PharmCAT")
-            } else if locus.and_then(|l| get(l, &["low_confidence"])) == Some(&Value::Bool(true)) {
-                Some("rests on a low-confidence T1K result")
+                Some("rests on saved T1K rows that conflict".to_owned())
             } else {
-                None
+                let step36 = rows.iter().find(|row| row.gene == c.gene);
+                hla_support(
+                    hla,
+                    &c.gene,
+                    step36,
+                    true,
+                    text(hla, &["step36_sha256"]) == Some(digest.as_str()),
+                    None,
+                )
+                .err()
+                .map(|reason| format!("is unresolved because {reason}"))
             }
         } else {
-            Some("has no saved HLA summary to check it against. Regenerate the summary")
+            Some("has no saved HLA summary to check it against. Regenerate the summary".to_owned())
         };
         if let Some(why) = why {
-            held.insert(c.gene.clone(), why.to_owned());
+            held.insert(c.gene.clone(), why);
         }
     }
     held
 }
 
+struct HlaSupport {
+    alleles: Vec<Value>,
+    corroborated: bool,
+    lone_positive: bool,
+}
+
+/// An observed marker can establish presence with one allele. Absence and
+/// combined drug guidance both require a supported pair.
+fn hla_support(
+    hla: &Value,
+    gene: &str,
+    step36: Option<&og_pgx::tables::ConsensusRow>,
+    has_consensus: bool,
+    same_consensus: bool,
+    positive: Option<&str>,
+) -> Result<HlaSupport, String> {
+    let loci = list(hla, &["loci"]);
+    let optitype = get(hla, &["optitype"]);
+    let allele = positive.unwrap_or_default();
+    let locus = loci.iter().find(|l| text(l, &["gene"]) == Some(gene));
+    let alleles: Vec<Value> = locus
+        .map(|l| list(l, &["alleles"]).to_vec())
+        .unwrap_or_default();
+    let comparison = optitype.and_then(|o| {
+        list(o, &["genes"])
+            .iter()
+            .find(|row| text(row, &["gene"]) == Some(gene))
+    });
+    let agrees = comparison.and_then(|row| text(row, &["agree"])) == Some("yes");
+    // Legacy agreement rows could duplicate one OptiType call.
+    // The current producer explicitly records two OptiType copies.
+    let agreement =
+        step36.filter(|row| row.passed && row.reason.starts_with("T1K and OptiType (step 08)"));
+    let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
+    let suffix_agrees = positive.is_some()
+        && same_consensus
+        && comparison.and_then(|row| text(row, &["agree"])) == Some("no")
+        && comparison
+            .and_then(|row| text(row, &["optitype"]))
+            .is_some_and(|other| {
+                agreement.is_some_and(|row| same_diplotype(other, &row.result))
+                    && og_steps::pgx_rules::hla_marker_suffix_agreement(
+                        gene,
+                        &alleles
+                            .iter()
+                            .filter_map(|v| text(v, &[]))
+                            .collect::<Vec<_>>(),
+                        other,
+                        risk,
+                    )
+            });
+    let corroborated = (agrees || suffix_agrees)
+        && agreement.is_some_and(|row| {
+            alleles.len() != 1
+                || row
+                    .reason
+                    .split("; ")
+                    .any(|note| note == "OptiType called two copies of T1K's one reported allele")
+        });
+    if alleles.len() == 1 && corroborated {
+        let optitype_pair = comparison.and_then(|row| text(row, &["optitype"]));
+        let matches_both = text(&alleles[0], &[]).is_some_and(|called| {
+            optitype_pair.is_some_and(|pair| {
+                og_steps::pgx_rules::hla_consensus_matches_t1k(gene, &[called, called], pair)
+            })
+        });
+        if !same_consensus
+            || !matches_both
+            || optitype_pair != step36.map(|row| row.result.as_str())
+        {
+            return Err(
+                "step 36 cannot corroborate the saved HLA typing; regenerate the summary"
+                    .to_owned(),
+            );
+        }
+    }
+    let complete = alleles.len() == 2 || (alleles.len() == 1 && corroborated);
+    let unresolved = step36.is_none_or(|row| {
+        !row.passed
+            && row.result == "indeterminate"
+            && row.reason == "T1K reports one allele: homozygous or a missing second copy"
+    });
+    // A matching legacy T1K-only call preserves the observed marker,
+    // with no evidence about the second copy.
+    let legacy_positive = optitype.is_none()
+        && matches!(alleles.as_slice(), [Value::Str(called)] if called.split(',').all(|name| {
+            let name = name.trim();
+            let name = name.strip_prefix("HLA-").unwrap_or(name);
+            !name.ends_with(['N', 'Q'])
+                && (name == allele
+                    || name.strip_prefix(allele).is_some_and(|tail| tail.starts_with(':')))
+        }))
+        && step36.is_some_and(|row| {
+            row.passed
+                && row.reason == "T1K (step 08): one allele, read as homozygous"
+                && row.result.split_once('/') == Some((risk, risk))
+        });
+    // Presence needs one observed copy. An unresolved second copy
+    // still prevents a complete diplotype and any inference of absence.
+    let lone_positive = positive.is_some()
+        && alleles.len() == 1
+        && number(locus.and_then(|l| list(l, &["quality"]).first())).is_some_and(|q| q > 0.0)
+        && (optitype.is_none() || agrees)
+        && (unresolved || legacy_positive);
+    let gap = if let Some(row) = step36.filter(|row| !row.passed && !lone_positive) {
+        Some(format!("step 36 withheld the gene ({})", row.reason))
+    } else if has_consensus && step36.is_none() && !lone_positive {
+        Some("step 36 has no decision for this gene".to_owned())
+    } else if alleles.len() == 2
+        && step36.is_some_and(|row| {
+            row.passed
+                && !og_steps::pgx_rules::hla_consensus_matches_t1k(
+                    gene,
+                    &alleles
+                        .iter()
+                        .filter_map(|v| text(v, &[]))
+                        .collect::<Vec<_>>(),
+                    &row.result,
+                )
+        })
+    {
+        Some("step 36 disagrees with the saved T1K alleles. Regenerate the summary".to_owned())
+    } else if optitype.is_some() && !agrees && !suffix_agrees {
+        Some(match comparison.and_then(|row| text(row, &["agree"])) {
+            Some("no") => "T1K and OptiType disagree".to_owned(),
+            _ => "OptiType did not corroborate the T1K call".to_owned(),
+        })
+    } else if locus.and_then(|l| get(l, &["withheld_from_pharmcat"])) == Some(&Value::Bool(true)) {
+        Some("T1K's result was withheld from PharmCAT".to_owned())
+    } else if locus.and_then(|l| get(l, &["low_confidence"])) == Some(&Value::Bool(true)) {
+        Some("T1K's result is low confidence".to_owned())
+    } else if alleles.len() == 1 && agrees && agreement.is_some() && !corroborated {
+        Some(
+            "step 36 lacks proof of two OptiType calls. Rerun step 36 and regenerate the summary"
+                .to_owned(),
+        )
+    } else if !complete && !lone_positive {
+        Some("T1K did not resolve two alleles".to_owned())
+    } else {
+        None
+    };
+    if let Some(mut why) = gap {
+        if positive.is_some() {
+            why.push_str("; T1K observed this marker, with the result unresolved");
+        }
+        return Err(why);
+    }
+    Ok(HlaSupport {
+        alleles,
+        corroborated,
+        lone_positive,
+    })
+}
+
+/// The drug-relevant HLA alleles, subject to the run's outside-call
+/// decision and the second caller when it ran.
 fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
     let Some(hla) = section(summary, "hla") else {
         return;
@@ -1433,7 +1588,6 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
     let same_consensus = consensus
         .as_ref()
         .is_some_and(|(_, digest)| saved_digest == Some(digest.as_str()));
-    let optitype = get(hla, &["optitype"]);
     for a in list(hla, &["derived", "alleles"]) {
         if text(a, &["kind"]) != Some("drug") {
             continue;
@@ -1462,133 +1616,29 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             );
             continue;
         }
-        let locus = loci
-            .iter()
-            .find(|l| text(l, &["gene"]) == Some(gene.as_str()));
-        let alleles: Vec<Value> = locus
-            .map(|l| list(l, &["alleles"]).to_vec())
-            .unwrap_or_default();
         let step36 = consensus
             .as_ref()
             .and_then(|(rows, _)| rows.iter().find(|row| row.gene == gene));
-        let comparison = optitype.and_then(|o| {
-            list(o, &["genes"])
-                .iter()
-                .find(|row| text(row, &["gene"]) == Some(gene.as_str()))
-        });
-        let agrees = comparison.and_then(|row| text(row, &["agree"])) == Some("yes");
         let passed = step36.is_some_and(|row| row.passed);
-        // Legacy agreement rows could duplicate one OptiType call.
-        // The current producer explicitly records two OptiType copies.
-        let agreement =
-            step36.filter(|row| row.passed && row.reason.starts_with("T1K and OptiType (step 08)"));
         let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
-        let suffix_agrees = state == "present"
-            && same_consensus
-            && comparison.and_then(|row| text(row, &["agree"])) == Some("no")
-            && comparison
-                .and_then(|row| text(row, &["optitype"]))
-                .is_some_and(|other| {
-                    agreement.is_some_and(|row| same_diplotype(other, &row.result))
-                        && og_steps::pgx_rules::hla_marker_suffix_agreement(
-                            &gene,
-                            &alleles
-                                .iter()
-                                .filter_map(|v| text(v, &[]))
-                                .collect::<Vec<_>>(),
-                            other,
-                            risk,
-                        )
-                });
-        let corroborated = (agrees || suffix_agrees)
-            && agreement.is_some_and(|row| {
-                alleles.len() != 1
-                    || row.reason.split("; ").any(|note| {
-                        note == "OptiType called two copies of T1K's one reported allele"
-                    })
-            });
-        if alleles.len() == 1 && corroborated {
-            let optitype_pair = comparison.and_then(|row| text(row, &["optitype"]));
-            if !same_consensus || optitype_pair != step36.map(|row| row.result.as_str()) {
-                ctx.leave_out(
-                    &gene,
-                    &marker,
-                    "step 36 cannot corroborate the saved HLA typing; regenerate the summary",
-                );
+        let HlaSupport {
+            alleles,
+            corroborated,
+            lone_positive,
+        } = match hla_support(
+            hla,
+            &gene,
+            step36,
+            consensus.is_some(),
+            same_consensus,
+            (state == "present").then_some(allele),
+        ) {
+            Ok(support) => support,
+            Err(why) => {
+                ctx.leave_out(&gene, &marker, &why);
                 continue;
             }
-        }
-        let complete = alleles.len() == 2 || (alleles.len() == 1 && corroborated);
-        let unresolved = step36.is_none_or(|row| {
-            !row.passed
-                && row.result == "indeterminate"
-                && row.reason == "T1K reports one allele: homozygous or a missing second copy"
-        });
-        // A matching legacy T1K-only call preserves the observed marker,
-        // with no evidence about the second copy.
-        let legacy_positive = optitype.is_none()
-            && matches!(alleles.as_slice(), [Value::Str(called)] if called.split(',').all(|name| {
-                let name = name.trim();
-                let name = name.strip_prefix("HLA-").unwrap_or(name);
-                !name.ends_with(['N', 'Q'])
-                    && (name == allele
-                        || name.strip_prefix(allele).is_some_and(|tail| tail.starts_with(':')))
-            }))
-            && step36.is_some_and(|row| {
-                row.passed
-                    && row.reason == "T1K (step 08): one allele, read as homozygous"
-                    && row.result.split_once('/') == Some((risk, risk))
-            });
-        // Presence needs one observed copy. An unresolved second copy
-        // still prevents a complete diplotype and any inference of absence.
-        let lone_positive = state == "present"
-            && alleles.len() == 1
-            && number(locus.and_then(|l| list(l, &["quality"]).first())).is_some_and(|q| q > 0.0)
-            && (optitype.is_none() || agrees)
-            && (unresolved || legacy_positive);
-        let gap = if let Some(row) = step36.filter(|row| !row.passed && !lone_positive) {
-            Some(format!("step 36 withheld the gene ({})", row.reason))
-        } else if consensus.is_some() && step36.is_none() && !lone_positive {
-            Some("step 36 has no decision for this gene".to_owned())
-        } else if alleles.len() == 2
-            && step36.is_some_and(|row| {
-                row.passed
-                    && !og_steps::pgx_rules::hla_consensus_matches_t1k(
-                        &gene,
-                        &alleles
-                            .iter()
-                            .filter_map(|v| text(v, &[]))
-                            .collect::<Vec<_>>(),
-                        &row.result,
-                    )
-            })
-        {
-            Some("step 36 disagrees with the saved T1K alleles. Regenerate the summary".to_owned())
-        } else if optitype.is_some() && !agrees && !suffix_agrees {
-            Some(match comparison.and_then(|row| text(row, &["agree"])) {
-                Some("no") => "T1K and OptiType disagree".to_owned(),
-                _ => "OptiType did not corroborate the T1K call".to_owned(),
-            })
-        } else if locus.and_then(|l| get(l, &["withheld_from_pharmcat"]))
-            == Some(&Value::Bool(true))
-        {
-            Some("T1K's result was withheld from PharmCAT".to_owned())
-        } else if locus.and_then(|l| get(l, &["low_confidence"])) == Some(&Value::Bool(true)) {
-            Some("T1K's result is low confidence".to_owned())
-        } else if alleles.len() == 1 && agrees && agreement.is_some() && !corroborated {
-            Some("step 36 lacks proof of two OptiType calls. Rerun step 36 and regenerate the summary".to_owned())
-        } else if !complete && !lone_positive {
-            Some("T1K did not resolve two alleles".to_owned())
-        } else {
-            None
         };
-        if let Some(mut why) = gap {
-            if state == "present" {
-                why.push_str("; T1K observed this marker, with the result unresolved");
-            }
-            ctx.leave_out(&gene, &marker, &why);
-            continue;
-        }
         let state = if alleles.len() == 1 && corroborated {
             let diplotype = step36.and_then(|row| row.result.split_once('/'));
             match diplotype {

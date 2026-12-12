@@ -3341,13 +3341,23 @@ fn a_combined_recommendation_is_left_out_while_the_other_genes_outside_call_is_s
     );
 }
 
-/// The export of a CYP2C9 *1/*1 sample whose PharmCAT report gives a
-/// phenytoin recommendation for CYP2C9 and HLA-B together, in one
-/// annotation, with HLA-B *07:02/*58:01 an outside call from step 36. The
-/// saved HLA summary read the step 36 table `saved`; `live` is the table now.
-fn phenytoin_export(name: &str, saved: &str, live: &str) -> Built {
+const HLA_PAIR: &str = r#""HLA-B*07:02:01","HLA-B*58:01:01""#;
+
+/// The joint CYP2C9 and HLA-B recommendation. The HLA summary read
+/// `saved`, while `live` is the current step 36 table.
+fn phenytoin_export(
+    name: &str,
+    saved: &str,
+    live: &str,
+    alleles: &str,
+    comparison: Option<&str>,
+) -> Built {
     let table = |row: &str| format!("Gene\tResult\tOutside_call\tReason\tEvidence\n{row}\n");
+    let comparison = comparison.map_or(String::new(), |agree| {
+        format!(r#""optitype":{{"genes":[{{"gene":"HLA-B","agree":"{agree}","optitype":"*07:02/*58:01"}}]}},"#)
+    });
     let sections = full_sections()
+        .replace(HLA_PAIR, alleles)
         .replace(
             r#"{"gene":"CYP2C19","diplotype":"*38/*38""#,
             r#"{"gene":"CYP2C9","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"},{"gene":"CYP2C19","diplotype":"*38/*38""#,
@@ -3359,7 +3369,7 @@ fn phenytoin_export(name: &str, saved: &str, live: &str) -> Built {
         .replace(
             r#""data":{"loci":["#,
             &format!(
-                r#""data":{{"step36_sha256":"{}","loci":["#,
+                r#""data":{{"step36_sha256":"{}",{comparison}"loci":["#,
                 sha256_hex(table(saved).as_bytes())
             ),
         );
@@ -3391,7 +3401,7 @@ fn a_combined_recommendation_is_left_out_while_the_saved_hla_summary_read_anothe
     // Step 36 passes the same pair on, but from another run than the one
     // the saved HLA summary read: the primary HLA fact would be left out,
     // so the co-gene must not stand behind CYP2C9's recommendation either.
-    let b = phenytoin_export("phenytoin-other-run", before, now);
+    let b = phenytoin_export("phenytoin-other-run", before, now, HLA_PAIR, None);
     let c9 = fact(&b, "pgx", "CYP2C9")[0];
     assert!(get(c9, &["drug_guidance"]).is_none(), "{c9:?}");
     assert!(
@@ -3400,7 +3410,7 @@ fn a_combined_recommendation_is_left_out_while_the_saved_hla_summary_read_anothe
         "{c9:?}"
     );
     // The control: the saved summary read the table step 36 holds now.
-    let b = phenytoin_export("phenytoin-same-run", now, now);
+    let b = phenytoin_export("phenytoin-same-run", now, now, HLA_PAIR, None);
     let c9 = fact(&b, "pgx", "CYP2C9")[0];
     let rows = arr(c9, "drug_guidance");
     assert_eq!(rows.len(), 1, "{c9:?}");
@@ -3408,4 +3418,35 @@ fn a_combined_recommendation_is_left_out_while_the_saved_hla_summary_read_anothe
         st(&rows[0], &["recommendation"]),
         "Synthetic joint recommendation for CYP2C9 normal and HLA-B*15:02 negative."
     );
+}
+
+#[test]
+fn combined_guidance_needs_a_complete_matching_hla_diplotype() {
+    let now = "HLA-B\t*07:02/*58:01\tyes\tT1K (step 08)\tT1K";
+    for (case, alleles, reason) in [
+        (
+            "single",
+            r#""HLA-B*07:02:01""#,
+            "T1K did not resolve two alleles",
+        ),
+        ("empty", "", "T1K did not resolve two alleles"),
+        (
+            "mismatch",
+            r#""HLA-B*07:02:01","HLA-B*15:02:01""#,
+            "step 36 disagrees with the saved T1K alleles",
+        ),
+    ] {
+        let b = phenytoin_export(case, now, now, alleles, None);
+        let c9 = fact(&b, "pgx", "CYP2C9")[0];
+        assert!(get(c9, &["drug_guidance"]).is_none());
+        assert!(arr(c9, "limitations").iter().any(|note| matches!(note,
+            Value::Str(n) if n.contains("phenytoin is for a combined genotype and also depends on HLA-B") && n.contains(reason))));
+    }
+    let b = phenytoin_export("disagreement", now, now, HLA_PAIR, Some("no"));
+    let c9 = fact(&b, "pgx", "CYP2C9")[0];
+    assert!(get(c9, &["drug_guidance"]).is_none());
+    assert!(arr(c9, "limitations").iter().any(|note| matches!(note,
+        Value::Str(n) if n.contains("T1K and OptiType disagree"))));
+    let b = phenytoin_export("pair", now, now, HLA_PAIR, None);
+    assert_eq!(arr(fact(&b, "pgx", "CYP2C9")[0], "drug_guidance").len(), 1);
 }
