@@ -1,0 +1,1 @@
+- Bash and Nextflow now refuse identity evidence extracted from a different gVCF, BAM or CRAM, even if its label matches. The check also applies when only the Somalier pairs table is supplied. Older unmarked anchors need to be sketched again.

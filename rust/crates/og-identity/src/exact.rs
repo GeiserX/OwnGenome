@@ -1,4 +1,5 @@
-//! A variants-only VCF's sketch counts its exact panel calls only.
+//! Every sketch carries the plan and the fingerprint of the files used
+//! for extraction. A variants-only VCF counts its exact panel calls only.
 //!
 //! somalier 0.3.7 reads a VCF at each panel site through `get_variant`
 //! (`somalier.nim`): it queries `CHROM:POS+1-POS+2`, takes the first record
@@ -39,24 +40,52 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-use crate::record;
 use crate::{IdentityError, Refusal};
+use crate::{evidence, record};
 
 /// The fixed head of the name `somalier extract --sample-prefix` gives a
 /// sketch: the prefix is `og-<token>-` ([`crate::bind::Plan::sketch_prefix`]).
 pub const RAW: &str = "og-";
 
 /// The head the mask puts in place of [`RAW`]: a sketch kept to the
-/// VCF's exact calls stores `og.exact-<mask digest>-...`. The two heads differ at
+/// VCF's exact calls stores `og.exact-<extraction digest>-...`. The two heads differ at
 /// their third byte, so neither form can be the other.
 pub const MARKED: &str = "og.exact-";
 
-/// Bind the raw plan to what the mask actually read. The stored name has
-/// a one-byte length, so keep the same 128-bit prefix budget as the plan.
-pub fn marked_prefix(prefix: &str, content: &str, query: &str) -> String {
+/// Unmasked counts also need a completed name distinct from a raw plan.
+pub const BOUND: &str = "og.bound-";
+
+/// The plan prefix alone says nothing about which file the caller gave
+/// extract. Include the fingerprint computed independently by each side.
+/// Somalier stores the name length in one byte. Keep 128 digest bits.
+pub fn marked_prefix(prefix: &str, fingerprint: &str, masked: bool) -> String {
+    let head = if masked { MARKED } else { BOUND };
     let digest =
-        record::sha256_hex(format!("og-mask-v2\n{prefix}\n{content}\n{query}\n").as_bytes());
-    format!("{MARKED}{}-", &digest[..32])
+        record::sha256_hex(format!("og-extract-v1\n{head}\n{prefix}\n{fingerprint}\n").as_bytes());
+    format!("{head}{}-", &digest[..32])
+}
+
+fn valid_digest(t: &str) -> bool {
+    t.len() == 32
+        && t.bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+/// An older unmasked anchor could have been made from any input under
+/// the requested plan. When that input is absent, a new decision key
+/// alone cannot refresh it. Never compare against such a sketch.
+pub(crate) fn anchor_id(path: &Path) -> Result<String, IdentityError> {
+    let id = record::sketch_id(path)?;
+    let digest = id
+        .strip_prefix(BOUND)
+        .or_else(|| id.strip_prefix(MARKED))
+        .and_then(|name| name.split_once('-'));
+    if !digest.is_some_and(|(hash, _)| valid_digest(hash)) {
+        return Err(bad(
+            "the first input's sketch lacks extraction evidence. Give the first input again so it can be sketched again.",
+        ));
+    }
+    Ok(id)
 }
 
 /// The contig names somalier counts as X and as Y (`common.nim`
@@ -260,18 +289,12 @@ pub(crate) fn extract(
     dir: &Path,
 ) -> Result<usize, IdentityError> {
     let token = prefix.strip_prefix(RAW).and_then(|p| p.strip_suffix('-'));
-    if !token.is_some_and(|t| {
-        t.len() == 32
-            && t.bytes()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-    }) {
+    if !token.is_some_and(valid_digest) {
         return Err(bad("the prefix is not a plan's"));
     }
     // Parse the same ordered query that we give Somalier. This also
     // diagnoses malformed panels before the external tool runs.
-    let panel = (role == Role::Vcf)
-        .then(|| record::sites_in_order(sites))
-        .transpose()?;
+    let panel = record::sites_in_order(sites)?;
     // Never search an existing directory, including on retry. Keep the
     // tool's sample-derived filename private and discard both tool streams.
     let mut builder = fs::DirBuilder::new();
@@ -319,11 +342,14 @@ pub(crate) fn extract(
             }
         }
         let sketch = raw.ok_or_else(invalid)?;
-        let zeroed = if let Some(all) = panel {
-            mask(input, all, &sketch, prefix)?
-        } else {
-            0
-        };
+        let zeroed = finish(
+            input,
+            panel,
+            &sketch,
+            prefix,
+            Some(reference),
+            role == Role::Vcf,
+        )?;
         fs::rename(sketch, dir.join("result.somalier"))
             .map_err(|_| bad("cannot stage the sketch"))?;
         Ok(zeroed)
@@ -334,23 +360,23 @@ pub(crate) fn extract(
     result
 }
 
-/// Zeroes each site of `sketch` (made by `somalier extract` from `vcf` with
-/// the ordered panel `all`) at which the record somalier reads is not an
-/// exact call (`exact_call`), and marks its stored name after
-/// `prefix`. Returns how many sites held counts and were zeroed. A sketch
-/// marked already is made again the same way.
-fn mask(
-    vcf: &Path,
+/// Validate the raw result, mask only variants-only VCFs, and bind the
+/// stored name to the files and ordered query used for this extraction.
+fn finish(
+    input: &Path,
     all: Vec<(String, u64, String, String)>,
     sketch: &Path,
     prefix: &str,
+    reference: Option<&Path>,
+    masked: bool,
 ) -> Result<usize, IdentityError> {
     let bytes = fs::read(sketch)
         .map_err(|e| IdentityError::Failed(Refusal::new("cannot read the sketch").cause(&e)))?;
     let mut s = read(&bytes)?;
-    if !prefix.starts_with(RAW) {
-        return Err(bad("the prefix is not a plan's"));
-    }
+    let rest = s
+        .name
+        .strip_prefix(prefix)
+        .ok_or_else(|| bad("the sketch was made under another plan"))?;
     // The sketch's order: somalier's sorted sites, the autosomes first,
     // then X, then Y.
     let query = record::ordered_query(&all);
@@ -367,19 +393,32 @@ fn mask(
     if [auto.len(), x.len(), y.len()] != s.lens.map(usize::from) {
         return Err(bad("it holds another number of sites than the sites file"));
     }
-    let ordered: Vec<_> = auto.into_iter().chain(x).chain(y).collect();
+    let (zeroed, content) = if masked {
+        let ordered: Vec<_> = auto.into_iter().chain(x).chain(y).collect();
+        mask(input, &ordered, &mut s.counts)?
+    } else {
+        (0, record::file_sha256(input)?)
+    };
+    let fingerprint = evidence::fingerprint(input, &content, reference, Some(&query))?;
+    let marked = marked_prefix(prefix, &fingerprint, masked);
+    s.name = format!("{marked}{rest}");
+    og_io::write_atomic(sketch, &write(&s)?)
+        .map_err(|e| IdentityError::Failed(Refusal::new("cannot write the sketch").cause(&e)))?;
+    Ok(zeroed)
+}
+
+/// Return the digest of the very stream that supplied the VCF records.
+fn mask(
+    vcf: &Path,
+    ordered: &[(String, u64, String, String)],
+    counts: &mut [[u32; 3]],
+) -> Result<(usize, String), IdentityError> {
     let loci: BTreeSet<Locus> = ordered.iter().map(|(c, p, _, _)| (c.clone(), *p)).collect();
     let hash = Rc::new(RefCell::new(Sha256::new()));
     let found = records_at(vcf, &loci, hash.clone())?;
     let content = record::hex(&hash.take().finalize());
-    let marked = marked_prefix(prefix, &content, &query);
-    if let Some(rest) = s.name.strip_prefix(prefix) {
-        s.name = format!("{marked}{rest}");
-    } else if !s.name.starts_with(&marked) {
-        return Err(bad("the sketch was made under another plan or mask"));
-    }
     let mut zeroed = 0;
-    for ((chrom, pos, a, b), count) in ordered.iter().zip(s.counts.iter_mut()) {
+    for ((chrom, pos, a, b), count) in ordered.iter().zip(counts.iter_mut()) {
         let exact = found
             .get(&(chrom.clone(), *pos))
             .is_some_and(|recs| exact_call(recs, a, b));
@@ -388,9 +427,7 @@ fn mask(
             zeroed += 1;
         }
     }
-    og_io::write_atomic(sketch, &write(&s)?)
-        .map_err(|e| IdentityError::Failed(Refusal::new("cannot write the sketch").cause(&e)))?;
-    Ok(zeroed)
+    Ok((zeroed, content))
 }
 
 #[cfg(test)]
@@ -413,6 +450,39 @@ mod tests {
             counts: counts.to_vec(),
         })
         .unwrap()
+    }
+
+    #[test]
+    fn unmasked_counts_are_preserved_only_under_the_raw_plan() {
+        let d = tmp("bound");
+        let input = d.join("input");
+        let sketch = d.join("raw");
+        let panel = || vec![("1".into(), 1, "A".into(), "G".into())];
+        fs::write(&input, "first").unwrap();
+        let raw = sketch_bytes("og-p-S", [1, 0, 0], &[[7, 9, 1]]);
+        for invalid in [&raw[..5], &raw[..raw.len() - 1]] {
+            fs::write(&sketch, invalid).unwrap();
+            assert!(finish(&input, panel(), &sketch, "og-p-", None, false).is_err());
+        }
+        fs::write(&sketch, &raw).unwrap();
+        assert!(anchor_id(&sketch).is_err());
+        assert!(finish(&input, panel(), &sketch, "og-q-", None, false).is_err());
+        assert!(finish(&input, vec![], &sketch, "og-p-", None, false).is_err());
+        assert_eq!(
+            finish(&input, panel(), &sketch, "og-p-", None, false).unwrap(),
+            0
+        );
+        let first = anchor_id(&sketch).unwrap();
+        assert!(first.starts_with(BOUND));
+        assert_eq!(
+            read(&fs::read(&sketch).unwrap()).unwrap().counts,
+            [[7, 9, 1]]
+        );
+        fs::write(&input, "other").unwrap();
+        fs::write(&sketch, raw).unwrap();
+        finish(&input, panel(), &sketch, "og-p-", None, false).unwrap();
+        assert_ne!(first, anchor_id(&sketch).unwrap());
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
@@ -442,13 +512,19 @@ mod tests {
         let k = d.join("s.somalier");
         let counts = [[10, 10, 0], [20, 0, 0], [0, 20, 0], [10, 10, 0]];
         fs::write(&k, sketch_bytes("og-p-S", [3, 1, 0], &counts)).unwrap();
-        let n = mask(&d.join("in.vcf"), panel(), &k, "og-p-").unwrap();
+        let n = finish(&d.join("in.vcf"), panel(), &k, "og-p-", None, true).unwrap();
         assert_eq!(n, 3);
         let s = read(&fs::read(&k).unwrap()).unwrap();
         let marked = marked_prefix(
             "og-p-",
-            &record::file_sha256(&d.join("in.vcf")).unwrap(),
-            &record::query_digest(&d.join("sites.vcf")).unwrap(),
+            &evidence::fingerprint(
+                &d.join("in.vcf"),
+                &record::file_sha256(&d.join("in.vcf")).unwrap(),
+                None,
+                Some(&record::query_digest(&d.join("sites.vcf")).unwrap()),
+            )
+            .unwrap(),
+            true,
         );
         assert_eq!(s.name, format!("{marked}S"));
         assert_eq!(
@@ -456,8 +532,8 @@ mod tests {
             [[10, 10, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
             "chr1:200 (the deletion), chr2:50 (REF and ALT swapped) and chrX:10 (another allele) are zeroed"
         );
-        // Again: the same bytes, one mark.
-        assert_eq!(mask(&d.join("in.vcf"), panel(), &k, "og-p-").unwrap(), 0);
+        // A completed sketch cannot be supplied as a raw result.
+        assert!(finish(&d.join("in.vcf"), panel(), &k, "og-p-", None, true).is_err());
         assert_eq!(read(&fs::read(&k).unwrap()).unwrap().name, s.name);
         // A VCF whose sample is named like a mark: its raw sketch still
         // has the raw head, and making it exact still moves only the head.
@@ -465,16 +541,16 @@ mod tests {
             let raw = format!("og-p-{label}");
             assert!(!raw.starts_with(&marked), "{raw}");
             fs::write(&k, sketch_bytes(&raw, [3, 1, 0], &counts)).unwrap();
-            mask(&d.join("in.vcf"), panel(), &k, "og-p-").unwrap();
+            finish(&d.join("in.vcf"), panel(), &k, "og-p-", None, true).unwrap();
             assert_eq!(
                 read(&fs::read(&k).unwrap()).unwrap().name,
                 format!("{marked}{label}")
             );
         }
         // Another plan's sketch, or another layout, is refused.
-        assert!(mask(&d.join("in.vcf"), panel(), &k, "og-q-").is_err());
+        assert!(finish(&d.join("in.vcf"), panel(), &k, "og-q-", None, true).is_err());
         fs::write(&k, sketch_bytes("og-p-S", [4, 0, 0], &counts)).unwrap();
-        assert!(mask(&d.join("in.vcf"), panel(), &k, "og-p-").is_err());
+        assert!(finish(&d.join("in.vcf"), panel(), &k, "og-p-", None, true).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

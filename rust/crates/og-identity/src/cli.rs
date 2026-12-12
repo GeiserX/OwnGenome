@@ -9,7 +9,7 @@
 //!   relate` without `--unknown`, or `none`: run nothing, as for an anchor
 //!   sketched on another sites panel), then `token<TAB>T` and
 //!   `prefix<TAB>og-<first 32 hex of T>-`: the `--prefix` for
-//!   `og identity extract`, so the sketch's stored name carries the token.
+//!   `og identity extract`, which binds the token to the extraction fingerprint.
 //!   Its stdout is for `scripts/lib/identity.sh`, which never prints it.
 //! - `--reference FASTA` names the reference `somalier extract` reads: the
 //!   token covers it, its `.fai`, and each index htslib finds beside the
@@ -170,6 +170,8 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, Refusal> {
     while i < args.len() {
         let flag = args[i].as_str();
         let at = i + 1;
+        // Extract has exactly one source for each file. Never let a
+        // repeated flag silently replace a previously supplied input.
         if !takes(verb, flag) || (verb == "extract" && !seen.insert(flag)) {
             return Err(Refusal::new("unrecognized argument").argument(at));
         }

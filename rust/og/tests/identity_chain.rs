@@ -97,8 +97,14 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
         // og identity extract gives a VCF's sketch.
         let prefix = og_identity::exact::marked_prefix(
             &format!("og-{}-", &token[..32]),
-            &og_identity::record::file_sha256(&vcf).unwrap(),
-            &og_identity::record::query_digest(&sites).unwrap(),
+            &og_identity::evidence::fingerprint(
+                &vcf,
+                &og_identity::record::file_sha256(&vcf).unwrap(),
+                None,
+                Some(&og_identity::record::query_digest(&sites).unwrap()),
+            )
+            .unwrap(),
+            true,
         );
         let id = format!("{prefix}{s}");
         let mut bytes = vec![2u8, id.len() as u8];
