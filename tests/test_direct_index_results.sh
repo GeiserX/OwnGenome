@@ -51,8 +51,8 @@ done
 if [[ "$call_pair" == yes ]]; then
   if [[ ${args[0]} == "$OG" && ${args[2]:-} == pypgx-summary ]]; then exec "${args[@]}"; fi
   if [[ ${args[0]} == bash && ${args[1]} == -c ]]; then
-    if [[ -n ${PYPGX_TEST_PYTHON:-} ]]; then
-      export PATH="${PYPGX_TEST_PYTHON%/*}:$PATH"
+    if [[ -n ${PYPGX_TEST_BIN:-} ]]; then
+      export PATH="${PYPGX_TEST_BIN}:$PATH"
       args[2]=${args[2]//\/pypgx-writer.sh/$ROOT\/scripts\/lib\/pypgx-writer.sh}
       exec "${args[@]}"
     fi
@@ -83,24 +83,20 @@ git -C "$bundle" -c core.hooksPath=/dev/null -c user.name=test -c user.email=tes
 git -C "$bundle" tag "$PYPGX_BUNDLE_VERSION"
 grep '^CYP2C19[[:space:]]' "$ROOT/assets/pgx_genes.tsv" > "$PGX_GENES"
 # First exercise the import of an unphased record without a panel.
-cat > "$GENOME_DIR/read.py" <<'PYTHON'
-import sys
-import pypgx
-vf = pypgx.import_variants("CYP2C19", sys.argv[1], assembly="GRCh38").data.df
-for row in vf.itertuples():
-    print(int(row.POS), row.REF, row.ALT)
-PYTHON
 cat >standin/pypgx <<'STUB'
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 [[ $1 == run-ngs-pipeline && $2 == CYP2C19 && $4 == --variants ]]
 mkdir -p "$3"
-if [ -n "${PYPGX_TEST_PYTHON:-}" ]; then
-  "$PYPGX_TEST_PYTHON" "$GENOME_DIR/read.py" "$5"
+archive="$3/imported.zip"
+args=(import-variants "$2" "$5" "$archive" --assembly GRCh38)
+if [ -n "${PYPGX_TEST_BIN:-}" ]; then
+  "$PYPGX_TEST_BIN/pypgx" "${args[@]}"
 else
-  docker run --rm --network none -v "$GENOME_DIR:$GENOME_DIR:ro" -e MPLCONFIGDIR=/tmp/mpl \
-    --entrypoint python "$PYPGX_IMAGE" "$GENOME_DIR/read.py" "$5"
-fi > "$GENOME_DIR/loaded"
+  docker run --rm --network none -u "$(id -u):$(id -g)" -e MPLCONFIGDIR=/tmp/mpl \
+    -v "$GENOME_DIR:$GENOME_DIR:ro" -v "$3:$3" --entrypoint pypgx "$PYPGX_IMAGE" "${args[@]}"
+fi
+unzip -p "$archive" '*/data.vcf' | awk -F'\t' '!/^#/ {print $2, $4, $5}' > "$GENOME_DIR/loaded"
 STUB
 chmod +x standin/pypgx
 awk 'BEGIN{print ">chr1";for(j=1;j<=10;j++)print "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}' > "$REF_FASTA"
