@@ -459,10 +459,48 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         }
         let is_sf = |g: &str| !hide && sf.contains(&(at.as_str(), g));
         let is_primary = |g: &str| primary.contains(&(at.as_str(), g));
+        // GENEINFO names every gene the variant falls in, not the one ClinVar
+        // classified it for. A hit listed under several genes is a fact of a
+        // gene only when step 23 reports it there or the carrier list
+        // matched that gene's condition; else every listed gene keeps it as
+        // a call left out, with the reason.
+        let unresolved = get(h, &["gene_resolved"]) == Some(&Value::Bool(false));
+        let attributed = |g: &str| {
+            is_sf(g)
+                || is_primary(g)
+                || carrier_by_gene
+                    .get(g)
+                    .and_then(|rows| rows.get(at.as_str()))
+                    .is_some_and(|row| get(row, &["gene_note"]).is_none())
+        };
+        if unresolved && !genes.iter().any(|g| attributed(g)) {
+            let listed: Vec<&str> = list(h, &["genes"])
+                .iter()
+                .filter_map(|g| match g {
+                    Value::Str(g) => Some(g.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let why = format!(
+                "ClinVar lists this variant under {} and does not say which gene the classification is for",
+                og_summary::collect::clinvar::and_list(&listed)
+            );
+            for g in listed
+                .iter()
+                .filter(|g| gene_ok(g) && !g.starts_with("LOC"))
+            {
+                ctx.leave_out(g, &format!("{sig} {g} {at}"), &why);
+            }
+            continue;
+        }
         let gene = genes
             .iter()
             .find(|g| is_sf(g) || is_primary(g))
-            .or_else(|| genes.iter().find(|g| ctx.panels.carrier_gene(g).is_some()))
+            .or_else(|| {
+                genes.iter().find(|g| {
+                    (!unresolved || attributed(g)) && ctx.panels.carrier_gene(g).is_some()
+                })
+            })
             .or(genes.first())
             .copied()
             .unwrap_or_default()

@@ -348,6 +348,33 @@ impl Hit {
         )
     }
 
+    /// The GENEINFO symbols of the hit, in ClinVar's order.
+    pub fn genes(&self) -> Vec<&str> {
+        self.gene
+            .split(',')
+            .filter(|g| !g.is_empty() && *g != ".")
+            .collect()
+    }
+
+    /// GENEINFO names every gene the variant falls in, not the gene ClinVar
+    /// classified it for. False with two or more named genes (NCBI's `LOC`
+    /// placeholder loci left aside): the hit does not say which one the
+    /// classification is for.
+    pub fn gene_resolved(&self) -> bool {
+        self.genes()
+            .iter()
+            .filter(|g| !g.starts_with("LOC"))
+            .count()
+            <= 1
+    }
+
+    /// Why a gene rule cannot be applied to this hit as it stands: ClinVar
+    /// lists it under several genes and does not say which one its
+    /// classification is for. `None` for a hit with one named gene.
+    pub fn gene_note(&self) -> Option<String> {
+        (!self.gene_resolved()).then(|| unresolved_gene_note(&self.genes()))
+    }
+
     /// `chrom:pos ref>alt`.
     pub fn variant(&self) -> String {
         format!(
@@ -368,6 +395,15 @@ impl Hit {
         put(&mut m, "alt", Value::Str(self.alt.clone()));
         put(&mut m, "genotype", Value::Str(self.genotype.clone()));
         put(&mut m, "gene", Value::Str(self.gene.clone()));
+        let genes = self.genes();
+        if genes.len() > 1 {
+            put(
+                &mut m,
+                "genes",
+                Value::Array(genes.iter().map(|g| Value::Str((*g).to_owned())).collect()),
+            );
+            put(&mut m, "gene_resolved", Value::Bool(self.gene_resolved()));
+        }
         put(
             &mut m,
             "significance",
@@ -414,6 +450,24 @@ impl Hit {
             put(&mut m, "cdna", c.clone());
         }
         Value::Object(m)
+    }
+}
+
+/// Why a hit ClinVar lists under `genes` (two or more) counts for none of
+/// them as it stands; every report and the charts give this one text.
+pub fn unresolved_gene_note(genes: &[&str]) -> String {
+    format!(
+        "ClinVar lists this variant under {} and does not say which gene the classification is for",
+        and_list(genes)
+    )
+}
+
+/// `A`, `A and B`, `A, B and C`.
+pub fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
     }
 }
 
