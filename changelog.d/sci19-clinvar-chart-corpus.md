@@ -1,0 +1,1 @@
+- The clinical report tests share identical chart expectations and check escaping even when all secondary findings are under review.
