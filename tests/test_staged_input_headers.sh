@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Step 06 reads an indexed VCF without a companion gVCF from a private copy
-# in a random folder (.input-check.XXXXXX). No file the step leaves in its
-# output folder may name that folder, and the hits VCF must be the same from
-# one run to the next, apart from the date bcftools adds to a command line.
+# Steps 06 and 14 read an indexed VCF without a companion gVCF from a private
+# copy in a random folder (.input-check.XXXXXX). No file a step leaves in its
+# output folder may name that folder, and its VCFs must be the same from one
+# run to the next, apart from the date bcftools adds to a command line. Step
+# 14's per-chromosome VCFs must carry no bcftools command line at all.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export ROOT OG="${OG:-$ROOT/bin/og}"
@@ -118,4 +119,47 @@ else
   failed=1
 fi
 if [ "$leaked" -eq 0 ]; then echo "PASS 06 no output names the private staging folder"; fi
+
+leaked=0 commands=0
+out="$GENOME_DIR/X/imputation"
+for run in 1 2; do
+  rm -rf "$out"
+  bash "$ROOT/scripts/14-imputation-prep.sh" X > "14-$run.log" 2>&1 || { cat "14-$run.log" >&2; exit 1; }
+  vcfs=0
+  while IFS= read -r f; do
+    case "$f" in *.vcf.gz) ;; *) continue ;; esac
+    vcfs=$((vcfs + 1))
+    found=$(leaks "$f")
+    if [ -n "$found" ]; then
+      echo "FAIL 14 run $run: ${f#"$out"/} names the private staging folder:" >&2
+      printf '%s\n' "$found" >&2
+      failed=1 leaked=1
+    fi
+    found=$(gzip -dc "$f" | grep -E '^##bcftools_[A-Za-z0-9_+-]*Command=' || true)
+    if [ -n "$found" ]; then
+      echo "FAIL 14 run $run: ${f#"$out"/} records a bcftools command line:" >&2
+      printf '%s\n' "$found" >&2
+      failed=1 commands=1
+    fi
+  done < <(find "$out" -type f | LC_ALL=C sort)
+  # One VCF per chromosome with a record: chr1 and chr2.
+  if [ "$vcfs" -ne 2 ]; then
+    echo "FAIL 14 run $run: expected 2 VCFs in mis_ready, found $vcfs" >&2
+    failed=1
+  fi
+  for c in chr1 chr2; do
+    gzip -dc "$out/mis_ready/X_$c.vcf.gz" > "mis-$run-$c.vcf" || failed=1
+  done
+done
+for c in chr1 chr2; do
+  if cmp -s <(undate "mis-1-$c.vcf") <(undate "mis-2-$c.vcf"); then
+    echo "PASS 14 X_$c.vcf.gz is the same in both runs, apart from command dates"
+  else
+    echo "FAIL 14 X_$c.vcf.gz differs between runs:" >&2
+    diff <(undate "mis-1-$c.vcf") <(undate "mis-2-$c.vcf") >&2 || true
+    failed=1
+  fi
+done
+if [ "$leaked" -eq 0 ]; then echo "PASS 14 no output names the private staging folder"; fi
+if [ "$commands" -eq 0 ]; then echo "PASS 14 no mis_ready VCF records a bcftools command line"; fi
 exit "$failed"
