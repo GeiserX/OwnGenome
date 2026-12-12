@@ -111,9 +111,9 @@ ibd_segments() {
       for c in $(bcftools index -s "$2/family.vcf.gz" | cut -f1); do
         case "$c" in chr[1-9]|chr1[0-9]|chr2[0-2]) ;; *) continue ;; esac
         [ -s "$1/panel/$c.vcf.gz" ] && [ -s "$1/maps/$c.map" ] || continue
-        bcftools isec -n=2 -w1 -r "$c" "$2/family.vcf.gz" "$1/panel/$c.vcf.gz" \
-          | bcftools annotate -x ID,INFO,^FORMAT/GT -Ou \
-          | bcftools +setGT -Oz -o "$3/$c.in.vcf.gz" -- -t . -n . > /dev/null
+        bcftools isec --no-version -n=2 -w1 -r "$c" "$2/family.vcf.gz" "$1/panel/$c.vcf.gz" \
+          | bcftools annotate --no-version -x ID,INFO,^FORMAT/GT -Ou \
+          | bcftools +setGT --no-version -Oz -o "$3/$c.in.vcf.gz" -- -t . -n . > /dev/null
         n=$(bcftools view -H "$3/$c.in.vcf.gz" | wc -l)
         if [ "$n" -ge 100 ]; then echo "$c" >> "$3/chroms.txt"; else rm -f "$3/$c.in.vcf.gz"; fi
         echo "$c: $n of the panel SNVs in the joint call"
@@ -279,7 +279,7 @@ run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" "$GLNEXUS_IMAGE"
     --mem-gbytes "$((GLNEXUS_MEM / 4 > 1 ? GLNEXUS_MEM / 4 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
 rm -rf "${OUT}/glnexus_db"
 mv -f "${OUT}/family.bcf.tmp" "${OUT}/family.bcf"
-run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"
+run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view --no-version -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"
 run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools index -f -t "${OUT_C}/family.vcf.gz"
 rm -f "${OUT}/family.bcf"
 have_output "${OUT}/family.vcf.gz" || { echo "ERROR: no ${OUT}/family.vcf.gz" >&2; exit 1; }

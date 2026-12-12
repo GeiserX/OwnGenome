@@ -26,7 +26,7 @@ docker_log_has '^run .* bcftools index --tbi .*/raw/vcf/sample1[.]vcf[.]gz ' \
 docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/raw/vcf/sample1.vcf.gz .*\.fai VCF .+ tbi ' \
   "step 14 did not validate the VCF against the reference index with tabix output"
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"
-docker_log_has '^run .*bcftools view -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
+docker_log_has '^run .*bcftools view --no-version -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
 
 missing_sites="${GENOME_DIR}/missing-panel-sites.tsv"
 : > "$FAKE_DOCKER_LOG"
