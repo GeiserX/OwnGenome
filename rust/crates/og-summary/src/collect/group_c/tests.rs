@@ -341,6 +341,7 @@ fn a_weak_strchive_link_makes_a_full_mutation_uncertain() {
         {"LocusId": "EP400", "NormalMax": 39, "PathologicMin": 71, "Evidence": ["Provisional"], "Source": "STRchive", "SourceId": "SCA_EP400"},
         {"LocusId": "HTT", "NormalMax": 26, "PathologicMin": 36, "Source": "STRchive", "SourceId": "HD_HTT"}
     ]"#;
+    // Synthetic repeat counts generated below, listed in ALLOW in scripts/ci/check-personal-data.sh.
     let row = |locus: &str, source: &str, n: u32, status: &str, normal: u32, path: u32| {
         format!(
             "chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={locus};STR_STATUS={status};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={path};Source=STRchive;SourceId={source}\tGT:REPCN:REPCI:SO:ADSP\t0/1:12/{n}:12-12/{n}-{n}:SPANNING/SPANNING:8/8\n"
