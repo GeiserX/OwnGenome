@@ -2,7 +2,7 @@ name: Nextflow
 
 # Runs on every pull request with no workflow-level path filter, so a
 # required check never waits on a run that was not started. A pull request
-# that only touches docs passes after the first step instead.
+# that only touches docs passes after the scope check.
 on:
   push:
     branches: [main]
@@ -32,27 +32,35 @@ jobs:
       fail-fast: false
       matrix:
         line: [pinned, '26.10']
+    # Decide before checkout so the required 26.10 job can report success
+    # on ordinary pull requests without fetching either revision. Keep the
+    # batch tip expression identical across workflows (tests/test_ci_keys.sh).
+    env:
+      RUN_LINE: ${{ github.event_name != 'pull_request' || matrix.line == 'pinned' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RUN_LINE != 'false'
+        with:
+          # A PR merge commit normally has the event base as its first parent.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # The 26.10 line runs in full on main pushes, the monthly schedule,
       # manual runs and batch tips. On any other pull request it skips its
       # steps and reports green: in 29 days no head had 26.10 red with the
       # pinned line green, so the pinned line covers the pull request. The
       # job stays in the matrix, so the required check name never changes.
-      - name: Skip when the pull request only changes docs
+      - name: Check the Nextflow line and changed paths
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
-          LINE: ${{ matrix.line }}
-          # The tip key: a same-repo pull request from a batch tip branch.
-          # tests/test_ci_keys.sh checks that every copy is identical.
-          TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
         run: |
           run=true
-          if [ "$EVENT" = pull_request ]; then
-            git fetch --no-tags --depth=1 origin "$BASE"
+          if [ "$RUN_LINE" = false ]; then
+            run=false
+            echo "The pinned line covers this pull request."
+          elif [ "$EVENT" = pull_request ]; then
+            git cat-file -e "${BASE}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE"
             # --no-renames: a file moved into docs/ also lists the path it left.
             changed=$(git diff --no-renames --name-only "$BASE" HEAD)
             printf 'changed files:\n%s\n' "$changed"
@@ -67,17 +75,16 @@ jobs:
               [ "$run" = true ] || echo "Only docs changed: nothing here can affect the pipeline."
             fi
           fi
-          if [ "$run" = true ] && [ "$EVENT" = pull_request ] && [ "$LINE" != pinned ] && [ "$TIP" != true ]; then
-            run=false
-            echo "Not a batch tip: the ${LINE} line runs on batch tips, main pushes and the monthly run; the pinned line covers this pull request."
-          fi
           echo "run=${run}" >> "$GITHUB_OUTPUT"
           [ "$run" = true ] || echo "Skipping the Nextflow steps."
 
-      # The stub runs pull every image of the pipeline: the pinned leg ran
-      # out of disk on 2026-11-04.
+      # Only the pinned leg pulls Docker images. It ran out of disk on
+      # 2026-11-04. The 26.10 stubs run without a container engine.
       - uses: ./.github/actions/free-disk
-        if: steps.scope.outputs.run == 'true'
+        if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
+
+      - uses: ./.github/actions/retry-docker
+        if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
 
       - name: Resolve the Nextflow version
         if: steps.scope.outputs.run == 'true'

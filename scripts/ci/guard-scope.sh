@@ -7,10 +7,12 @@
 #        scripts/ci/guard-scope.sh reads
 #        scripts/ci/guard-scope.sh sources
 #        scripts/ci/guard-scope.sh helpers < CHANGED
+#        scripts/ci/guard-scope.sh rust-images < CHANGED
 #
 #   code   reads the paths a pull request changed, one per line, and prints
 #          true or false. It prints false only when every path is a page of
-#          the docs: any file under docs/, or a .md file at the top,
+#          the docs: any file under docs/, a .md file at the top, or a
+#          changelog fragment directly under changelog.d/,
 #          and none of them is a page the jobs below read (`reads`). Any other
 #          path, or no path at all, prints true. The reason goes to stderr.
 #   jobs   prints the Guard jobs that skip when `code` says false: every job
@@ -52,19 +54,23 @@ YML=${GUARD_YML:-${REPO}/.github/workflows/guard.yml}
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 
-# A page of the docs: any file under docs/, or Markdown at the top of the
-# repository.
-is_doc() { [[ $1 == docs/* || ( $1 == *.md && $1 != */* ) ]]; }
+# User-facing docs changes normally include a changelog fragment. Only
+# ordinary fragment names count, never nested paths or the instructions.
+is_doc() {
+  [[ $1 == docs/* || ( $1 == *.md && $1 != */* ) ||
+    ( $1 =~ ^changelog[.]d/[A-Za-z0-9_][A-Za-z0-9._-]*[.]md$ && $1 != changelog.d/README.md ) ]]
+}
 
-tracked() { git -C "$REPO" ls-files "$@"; }
+tracked() { git -C "$REPO" ls-files "$@" || die "cannot list tracked files"; }
 
 # having TEXT GLOB: the tracked files of GLOB that contain TEXT;
 # having_line LINE GLOB: those with LINE as a whole line.
 grep_tracked() {
-  local files
-  mapfile -t files < <(tracked "${@: -1}")
-  [ "${#files[@]}" -gt 0 ] || return 0
-  (cd "$REPO" && grep -l "${@:1:$#-1}" "${files[@]}") || [ $? -eq 1 ]
+  local files paths
+  paths=$(tracked "${@: -1}") || die "cannot list test files"
+  [ -n "$paths" ] || return 0
+  mapfile -t files <<< "$paths"
+  grep_files -l "${@:1:$#-1}" "${files[@]}" || die "cannot scan test files"
 }
 having() { grep_tracked -F -- "$1" "$2"; }
 having_line() { grep_tracked -xF -- "$1" "$2"; }
@@ -73,6 +79,7 @@ having_line() { grep_tracked -xF -- "$1" "$2"; }
 sources() {
   # fake-docker (og-musl runs two of its cases too)
   echo scripts/ci/run-fake-docker-suite.sh
+  tracked scripts/ci/fake-docker
   tracked tests/fake-docker
   # helper-binaries
   echo scripts/ci/check-container-helpers.sh
@@ -80,11 +87,17 @@ sources() {
   # chrome: the og-browser crate and its test targets in tests/browser (with
   # the gate script one of them includes), og-live's targets that call
   # chrome_or_skip
+  echo scripts/ci/og-browser-shard.sh
   echo scripts/ci/og-live-test-targets.sh
   tracked rust/crates/og-browser
   tracked tests/browser
   echo tests/demo/gate-property.js
   having chrome_or_skip 'rust/crates/og-live/tests/*.rs'
+  # og-musl also checks the task images on matching batch tips.
+  tracked .github/actions/retry-docker
+  echo .github/actions/rust-images/action.yml
+  echo tests/rust/og-in-images.sh
+  echo rust/crates/og-bam/tests/samtools_fetch.sh
   # og-musl: the og-leg tests and the summary schema
   having_line '# og-leg: OG_REQUIRED' 'tests/test_*.sh'
   tracked tests/schema
@@ -103,16 +116,19 @@ DOCS_DIR='[$}/]docs/?([]"'"'"') ]|$)|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-fil
 grep_files() { (cd "$REPO" && grep "$@") || [ $? -eq 1 ]; }
 
 reads() {
-  local files pages f dir
-  mapfile -t files < <(sources | sort -u)
-  [ "${#files[@]}" -gt 0 ] || die "no test files found for the skipped jobs"
+  local files paths pages f dir
+  # A failed listing must not look like a shorter list of readers.
+  paths=$(sources | sort -u) || die "cannot list sources for the skipped jobs"
+  [ -n "$paths" ] || die "no test files found for the skipped jobs"
+  mapfile -t files <<< "$paths"
   for f in "${files[@]}"; do [ -f "${REPO}/${f}" ] || die "${f}, a test file of a skipped job, is missing: fix sources in $0"; done
-  pages=$(tracked | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u)
-  # A file that names the docs directory itself may read any page.
-  dir=$(grep_files -lIE "$DOCS_DIR" -- "${files[@]}")
+  # No skipped job needs fragments. Treat even a mention of changelog.d
+  # as a directory walk, covering generated names and deleted fragments.
+  dir=$(grep_files -lIE "${DOCS_DIR}|changelog[.]d" -- "${files[@]}") || die "cannot scan docs readers"
   if [ -n "$dir" ]; then
-    echo "these test files name the docs directory, so every page counts as read:" >&2
+    echo "these test files name a docs directory, so every page counts as read:" >&2
     echo "$dir" >&2
+    pages=$(tracked | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u)
     # "*" stands for every page, also one this pull request deletes or
     # renames, which the checkout no longer lists.
     { echo '*'; printf '%s\n' "$pages"; } | sed '/^$/d'
@@ -136,25 +152,29 @@ jobs() {
 }
 
 code() {
-  local path n=0 pages
-  pages=$(reads)
+  local path pages
+  local -a changed=()
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    n=$((n + 1))
     if ! is_doc "$path"; then
       echo "${path} is not a docs page: every Guard job runs" >&2
       echo true; return 0
     fi
+    changed+=("$path")
+  done
+  if [ "${#changed[@]}" -eq 0 ]; then
+    echo "no changed path: every Guard job runs" >&2
+    echo true; return 0
+  fi
+  # Only a candidate for a skip needs the full source scan.
+  pages=$(reads)
+  for path in "${changed[@]}"; do
     if grep -qxF -- '*' <<< "$pages" || grep -qxF -- "$path" <<< "$pages"; then
       echo "${path} is read by a test of a job that would skip: every Guard job runs" >&2
       echo true; return 0
     fi
   done
-  if [ "$n" -eq 0 ]; then
-    echo "no changed path: every Guard job runs" >&2
-    echo true; return 0
-  fi
-  echo "only docs pages changed (${n}), and no skipped job reads them: $(jobs | paste -sd' ' -) skip" >&2
+  echo "only docs pages changed (${#changed[@]}), and no skipped job reads them: $(jobs | paste -sd' ' -) skip" >&2
   echo false
 }
 
@@ -165,10 +185,21 @@ code() {
 # the og binary that runs it, and the workflow itself.
 HELPER_INPUTS=('scripts/*' 'modules/*' 'workflows/*' main.nf 'bin/*' 'conf/*' versions.env
   'rust/crates/og-dev/*' 'rust/og/*' rust/Cargo.toml rust/Cargo.lock
-  .github/workflows/guard.yml)
+  .github/workflows/guard.yml '.github/actions/retry-docker/*')
 
-helpers() {
-  local path g n=0
+# Match the same inputs for batch tips and standalone Rust runs. The paths
+# list contains only literal paths and directory prefixes ending in /**.
+rust_images() {
+  local paths
+  local -a inputs
+  paths=$(yq -er '.on.pull_request.paths[]' "$REPO/.github/workflows/rust.yml")
+  mapfile -t inputs <<< "$paths"
+  matches_inputs rust-images .github/workflows/guard.yml scripts/ci/guard-scope.sh "${inputs[@]}"
+}
+
+matches_inputs() {
+  local job=$1 path g n=0
+  shift
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     n=$((n + 1))
@@ -176,22 +207,22 @@ helpers() {
     # ("scripts/prob\303\251.sh"), so no glob below would match it. Its
     # real name is not known here: it counts as an input.
     if [[ $path == \"* ]]; then
-      echo "${path} is a name git quoted: helper-binaries runs" >&2
+      echo "${path} is a name git quoted: $job runs" >&2
       echo true; return 0
     fi
-    for g in "${HELPER_INPUTS[@]}"; do
+    for g in "$@"; do
       # shellcheck disable=SC2053  # $g is a glob on purpose
       if [[ $path == $g ]]; then
-        echo "${path} is an input of helper-binaries: it runs" >&2
+        echo "${path} is an input of $job: it runs" >&2
         echo true; return 0
       fi
     done
   done
   if [ "$n" -eq 0 ]; then
-    echo "no changed path: helper-binaries runs" >&2
+    echo "no changed path: $job runs" >&2
     echo true; return 0
   fi
-  echo "no input of helper-binaries changed (${n} paths): it may skip" >&2
+  echo "no input of $job changed (${n} paths): it may skip" >&2
   echo false
 }
 
@@ -200,6 +231,7 @@ case "${1:-}" in
   jobs) jobs ;;
   reads) reads ;;
   sources) sources | sort -u ;;
-  helpers) helpers ;;
-  *) die "usage: $0 code|jobs|reads|sources|helpers" ;;
+  helpers) matches_inputs helper-binaries "${HELPER_INPUTS[@]}" ;;
+  rust-images) rust_images ;;
+  *) die "usage: $0 code|jobs|reads|sources|helpers|rust-images" ;;
 esac

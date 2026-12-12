@@ -953,6 +953,49 @@ fn daughter_x_from_both_parents() {
     );
 }
 
+/// First cousins (expected relatedness 0.125) measured as unrelated: not a
+/// stop (third-degree relatedness varies widely), but a warning, never "as
+/// declared".
+#[test]
+fn cousins_measured_unrelated_warn() {
+    let ped = "sample\tsex\tfather\tmother\tpartner\n\
+               c1\tfemale\tp1\t.\t.\n\
+               c2\tmale\tp2\t.\t.\n\
+               p1\tmale\tg\tgm\t.\n\
+               p2\tmale\tg\tgm\t.\n";
+    let d = Tmp::new("cousins");
+    let (rc0, out0) = prepare(&d, ped, &["c1", "c2"], &[]);
+    assert!(rc0 == 0, "the pedigree is valid: {out0}");
+    for (rel, want) in [("0.00", "warn"), ("0.13", "ok")] {
+        let pf = pairs_file(&d.j("pairs.tsv"), &[("c1", "c2", rel, 300, 5000)]);
+        let out_tsv = d.j("rel.tsv");
+        let (rc, out) = run(&[
+            "check",
+            "--members",
+            &d.j("out/members.tsv"),
+            "--pairs",
+            &pf,
+            "--out",
+            &out_tsv,
+        ]);
+        let rows = tsv(&out_tsv);
+        assert!(rc == 0, "cousins at {rel}: no stop (exit {rc}): {out}");
+        assert_eq!(
+            rows.iter()
+                .map(|r| (get(r, "expected_relatedness"), get(r, "verdict")))
+                .collect::<Vec<_>>(),
+            [("0.125", want)],
+            "cousins at {rel}: {rows:?}"
+        );
+        if want == "warn" {
+            assert!(
+                get(&rows[0], "reason").contains("more distant than the pedigree says"),
+                "the reason says it: {rows:?}"
+            );
+        }
+    }
+}
+
 fn two() -> String {
     format!("{REPO}/tests/fixtures/families/two_families.tsv")
 }
