@@ -46,10 +46,14 @@ if [ -f "$MUTECT2" ]; then
     _ "$(cpath "$MUTECT2")" "$(cpath "$CHRM")"
 elif [ -f "$VCF" ]; then
   SOURCE=DeepVariant
+  # shellcheck source=lib/companion-input.sh
+  . "$(dirname "$0")/lib/companion-input.sh"
+  trap cleanup_input_validation EXIT
+  prepare_region_vcf "$VCF" "$OUTPUT_DIR"
   echo "Input: chrM of the step 03 VCF (${VCF}); run scripts/20-mtoolbox.sh first for Mutect2's chrM calls and the contamination check"
   run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
     'bcftools view -r chrM "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
-    _ "$(cpath "$VCF")" "$(cpath "$CHRM")"
+    _ "$(cpath "$CHECKED_VCF")" "$(cpath "$CHRM")"
 else
   echo "ERROR: no chrM calls: neither ${MUTECT2} (step 20) nor ${VCF} (step 03)" >&2
   exit 1
