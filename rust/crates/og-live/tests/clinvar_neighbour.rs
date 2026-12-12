@@ -79,3 +79,49 @@ fn the_live_clinvar_finding_names_a_called_neighbour() {
         "{f:?}"
     );
 }
+
+fn carrier_doc(merged: bool) -> Value {
+    let other = if merged {
+        r#","clinvar":{"state":"ok","data":{"count":1,"hits":[{"gene":"SYNTH2","chrom":"chr22","pos":30000210,"ref":"C","alt":"T","genotype":"het","significance":"Pathogenic","stars":1}]}}"#
+    } else {
+        ""
+    };
+    let summary = format!(
+        r#"{{"sections":{{"carrier":{{"state":"ok","data":{{"carriers":[{{
+        "gene":"SYNTH2","variant":"chr22:30000210 C>T","genotype":"het",
+        "condition":"Synthetic","inheritance":"AR","significance":"Pathogenic","stars":1,
+        "neighbour":"{NEIGHBOUR}"}}]}}}}{other}}}}}"#
+    );
+    build("S", &loads(&summary).unwrap(), None).unwrap()
+}
+
+#[test]
+fn carrier_table_keeps_the_neighbour_with_and_without_clinvar() {
+    for merged in [false, true] {
+        let doc = carrier_doc(merged);
+        let card = list(field(&doc, "chapters"))
+            .iter()
+            .flat_map(|chapter| list(field(chapter, "sections")))
+            .find(|c| text(field(c, "id")) == "carrier-list")
+            .unwrap();
+        let row = &list(field(field(card, "table"), "rows"))[0];
+        assert_eq!(text(&list(row)[3]), "Pathogenic");
+        assert!(text(list(row).last().unwrap()).contains(NEIGHBOUR));
+    }
+}
+
+#[test]
+fn carrier_finding_keeps_the_neighbour_even_after_merging() {
+    for merged in [false, true] {
+        let doc = carrier_doc(merged);
+        let found = list(field(&doc, "findings"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            evidence(&found[0])
+                .iter()
+                .filter(|(k, v)| k == "Nearby call" && v == NEIGHBOUR)
+                .count(),
+            1
+        );
+    }
+}
