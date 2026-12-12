@@ -310,6 +310,25 @@ fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
 }
 
 #[test]
+fn motif_evidence_without_a_size_grade_is_not_a_stranger_flag() {
+    let d = Dir::new("motif-only");
+    d.put("S/expansion_hunter/S_eh_catalog.json",
+        r#"[{"LocusId":"RAI1","NoThresholds":"no benign maximum","MotifOnly":true,"Evidence":["Limited"]}]"#);
+    d.put("S/expansion_hunter/S_eh_stranger.vcf",
+        "chr17\t17808359\t.\tA\t<STR40>\t.\tPASS\tREPID=RAI1;VARID=RAI1\tGT:REPCN:REPCI:SO:ADSP\t0/1:20/40:20-20/40-40:SPANNING/SPANNING:8/8\n");
+    d.put(
+        "S/expansion_hunter/S_str_motifs.tsv",
+        "locus\tverdict\tnote\nRAI1\tpathogenic_motif\tTTTCA in five reads\n",
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let locus = at(card, &["loci", "0"]);
+    assert_eq!(text(at(locus, &["not_graded"])), "no benign maximum");
+    assert_eq!(text(at(locus, &["motif", "verdict"])), "pathogenic_motif");
+    assert_eq!(at(card, &["flagged"]), &Value::Array(vec![]));
+}
+
+#[test]
 fn a_weak_strchive_link_makes_a_full_mutation_uncertain() {
     // og str catalog keeps the thresholds of a Limited or Provisional link
     // and names the tier; a Definitive locus carries no Evidence field.

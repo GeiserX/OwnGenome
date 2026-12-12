@@ -794,6 +794,16 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         Vec::new()
     };
     let ungraded = not_graded(&cat);
+    let motif_only: std::collections::HashSet<&str> = cat
+        .iter()
+        .filter_map(|entry| {
+            let Value::Object(m) = entry else { return None };
+            match (m.get("LocusId"), m.get("MotifOnly")) {
+                (Some(Value::Str(id)), Some(Value::Bool(true))) => Some(id.as_str()),
+                _ => None,
+            }
+        })
+        .collect();
     let weak = weak_links(&cat);
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
@@ -1073,9 +1083,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 }),
             );
         }
+        // A motif-only row is read evidence, never a Stranger flag.
         if rep != "RFC1"
-            && abnormal
             && let Some(m) = motifs.get(&rep)
+            && (abnormal || (status.is_empty() && motif_only.contains(rep.as_str())))
         {
             item.put("motif", m.clone());
         }

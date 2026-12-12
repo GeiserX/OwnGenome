@@ -10,7 +10,7 @@
 
     STRANGER_RFC1, after it, counts the repeat motif of the reads at RFC1
     (og str motif) when Stranger flags RFC1, from the sample's BAM, and
-    of every other flagged locus whose motifs the catalog names.
+    of other flagged or MotifOnly loci whose motifs the catalog names.
 
     Equivalent to: scripts/09b-stranger.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -82,7 +82,7 @@ process STRANGER {
     and writes <id>_rfc1_motif.tsv; without the flag it
     writes nothing, as step 9b. With a catalog that names motifs (STRchive)
     the count takes RFC1's motifs and repeats from it, and every other
-    flagged locus it names motifs for (the FAME loci, SCA31, SCA37) goes
+    flagged or MotifOnly locus it names motifs for goes
     into <id>_str_motifs.tsv. og reads the BAM itself (no pysam); the task
     stays in PYPGX_IMAGE, where the Python count it replaced ran.
 
