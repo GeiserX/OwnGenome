@@ -107,6 +107,10 @@ retry() {
   sleep "$left"
 }
 
+# A controlled marker carries the producer's check ID. Workflow job names
+# are presentation text and can have arbitrary matrix suffixes.
+prefix="split-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-bind-$job-"
+check_id=
 while (( SECONDS < wait_seconds )); do
   if [[ $1 == fetch ]]; then
     if ! api 30 "$run/artifacts?name=$name&per_page=100" > "$tmp/list"; then
@@ -136,11 +140,26 @@ while (( SECONDS < wait_seconds )); do
     [[ $state == missing ]] || die "$state"
   fi
 
+  if [[ -z $check_id ]]; then
+    if ! api 30 "$run/artifacts?per_page=100" --paginate --slurp > "$tmp/markers"; then
+      retry 'producer marker listing unavailable'; continue
+    fi
+    check_id=$(jq -er --arg prefix "$prefix" --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
+      [.[].artifacts[] | select(.name | startswith($prefix))] |
+      if length == 0 then "absent"
+      elif length != 1 then error("ambiguous")
+      else .[0] |
+        if .expired != false or (.workflow_run.id | tostring) != $run or .workflow_run.head_sha != $sha
+        then error("invalid") else .name | ltrimstr($prefix) end end' "$tmp/markers" 2>/dev/null) ||
+      die 'invalid or duplicate producer marker'
+    if [[ $check_id == absent ]]; then check_id=; retry 'producer marker missing'; continue; fi
+    [[ $check_id =~ ^[1-9][0-9]*$ ]] || die 'invalid producer check ID'
+  fi
   if ! api 30 "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate --slurp > "$tmp/jobs"; then
     retry 'producer status unavailable'; continue
   fi
-  state=$(jq -er --arg job "$job" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg sha "$GITHUB_SHA" '
-    [.[].jobs[] | select(.name == $job)] |
+  state=$(jq -er --arg check "$check_id" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg sha "$GITHUB_SHA" '
+    [.[].jobs[] | select(.check_run_url == ("https://api.github.com/repos/" + env.GITHUB_REPOSITORY + "/check-runs/" + $check))] |
     if length == 0 then "producer not scheduled"
     elif length != 1 then "duplicate producer"
     else .[0] |

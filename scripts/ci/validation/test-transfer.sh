@@ -11,7 +11,7 @@ export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_REPOSITORY=or
 export GITHUB_RUN_ID=41 GITHUB_RUN_ATTEMPT=2 GITHUB_SHA=0123456789012345678901234567890123456789
 export GITHUB_TOKEN=offline-only GH_TOKEN=unrelated TRANSFER_WAIT_SECONDS=10 TRANSFER_POLL_SECONDS=1
 export scenario=ok
-job='private producer [1]'
+job=A
 mkdir "$scratch/source"
 printf 'private bytes\0\377' > "$scratch/source/payload.tar.zst"
 cat > "$scratch/gh" <<'FAKE'
@@ -24,7 +24,23 @@ echo 'offline-only private bytes private producer' >&2
 base=repos/org/repo/actions
 run=$base/runs/41
 name=split-41-2-pack
+label="private producer [1]" leg=A producer=705
+case $scenario in
+  base_matrix) label="Base (Base)"; leg=Base; producer=150462408964 ;;
+  serial_matrix) label="Serial (Serial)"; leg=Serial; producer=150462409000 ;;
+  renamed) label="unrelated display name" ;;
+esac
 case "$4" in
+  "$run/artifacts?per_page=100")
+    [[ $5 == --paginate && $6 == --slurp ]] || exit 2
+    prefix="split-41-2-bind-$leg-"
+    case $scenario in
+      wrong_marker) prefix="split-41-1-bind-$leg-" ;;
+      bad_marker) producer=invalid ;;
+    esac
+    marker="{\"name\":\"$prefix$producer\",\"expired\":false,\"workflow_run\":{\"id\":41,\"head_sha\":\"$GITHUB_SHA\"}}"
+    if [[ $scenario == duplicate_marker ]]; then marker="$marker,$marker"; fi
+    echo "[{\"artifacts\":[$marker]}]" ;;
   "$run/artifacts?name=$name&per_page=100")
     if [[ $scenario == late && ! -e listed ]]; then touch listed; exit 1; fi
     case $scenario in
@@ -56,7 +72,8 @@ case "$4" in
       failed) result='"failure"' ;;
       cancelled|skipped|timed_out|neutral) result="\"$scenario\"" ;;
     esac
-    row="{\"name\":\"private producer [1]\",\"run_id\":41,\"run_attempt\":$attempt,\"head_sha\":\"$sha\",\"status\":\"$status\",\"conclusion\":$result}"
+    if [[ $scenario == different_check ]]; then producer=999; label=A; fi
+    row="{\"name\":\"$label\",\"check_run_url\":\"https://api.github.com/repos/org/repo/check-runs/$producer\",\"run_id\":41,\"run_attempt\":$attempt,\"head_sha\":\"$sha\",\"status\":\"$status\",\"conclusion\":$result}"
     if [[ $scenario == twice ]]; then row="$row,$row"; fi
     echo "[{\"jobs\":[{\"name\":\"private producer [10]\"}]},{\"jobs\":[$row]}]" ;;
   *) exit 2 ;;
@@ -107,6 +124,11 @@ GITHUB_TOKEN='' check 'GITHUB_TOKEN' finish "$job"
 scenario=late check ok fetch pack "$job" "$scratch/received"
 cmp -s "$scratch/source/payload.tar.zst" "$scratch/received/payload.tar.zst" || fail
 scenario=scheduled check ok finish "$job"
+scenario=base_matrix check ok finish Base
+scenario=serial_matrix check ok finish Serial
+scenario=renamed check ok finish "$job"
+scenario=bad_marker check 'invalid producer check ID' finish "$job"
+scenario=duplicate_marker check 'duplicate producer marker' finish "$job"
 # An upload is usable before the final step of its producer fails.
 scenario=queued check ok fetch pack "$job" "$scratch/early"
 for outcome in failed cancelled skipped timed_out neutral; do
@@ -134,6 +156,8 @@ printf 'invalid' > "$scratch/artifact.zip"
 reject 'corrupt archive'
 export TRANSFER_WAIT_SECONDS=2 TRANSFER_POLL_SECONDS=5
 scenario=missing reject 'artifact unavailable after producer success'
+scenario=wrong_marker check 'producer marker missing' finish "$job"
+scenario=different_check check 'producer not scheduled' finish "$job"
 scenario=queued check 'producer pending' finish "$job"
 start=$SECONDS
 scenario=hung check 'timeout' finish "$job"

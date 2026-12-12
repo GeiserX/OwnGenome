@@ -29,6 +29,29 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - &identify
+        name: Bind producer to this attempt
+        id: identify
+        env:
+          CHECK_ID: ${{ job.check_run_id }}
+        run: |
+          [[ $CHECK_ID =~ ^[1-9][0-9]*$ ]]
+          leg=${JOB:-$GITHUB_JOB}
+          case "$leg" in
+            og|Base|Serial|A)
+              echo "marker=split-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-bind-$leg-$CHECK_ID" >> "$GITHUB_OUTPUT"
+              echo "$CHECK_ID" > "$RUNNER_TEMP/check-id"
+              ;;
+          esac
+      - &register
+        name: Publish producer identity
+        if: steps.identify.outputs.marker != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.identify.outputs.marker }}
+          path: ${{ runner.temp }}/check-id
+          if-no-files-found: error
+          retention-days: 1
       - name: Build and seal the binary for this attempt
         run: |
           scripts/setup.sh --og
@@ -60,6 +83,8 @@ jobs:
         run: |
           if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then test "${PRIOR:-success}" = success; fi
           echo "JOB=$LEG" >> "$GITHUB_ENV"
+      - *identify
+      - *register
       - name: Runner CPU
         run: |
           cpu="$(lscpu | awk -F': *' '/^Model name/ && !n++ {print $2}'), $(nproc) CPUs"
