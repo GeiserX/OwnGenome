@@ -152,6 +152,46 @@ for j in light similar; do
   if [ "$rc" -eq 1 ]; then ok "$j lacks guard-scope"; else bad "expected no guard-scope dependency for $j, got status $rc"; fi
 done
 
+# Under pipefail a quiet grep can turn an early match into a failed
+# pipeline. Allow only these exact checks on a first line, a one-line
+# stub, 64 short diagnostics and a small header written inline.
+cat > "$WORK/bounded" <<'BOUNDED'
+scripts/ci/changelog-fragments.sh:    if ! sed '/[^[:space:]]/,$!d' "${ROOT}/${f}" | head -n 1 | grep -q '^- '; then
+tests/fake-docker/bash-step-clinvar-refresh.sh:  gzip -cd "${C}/${f}" 2>/dev/null | grep -q '^##fileformat=VCF' || fail "${f} was not rebuilt"
+tests/test_glnexus_budget.sh:elif ! printf '%s\n' "$out" | grep -q 'differ'; then
+tests/test_vcf_pair_doc_claims.sh:    && ! bcftools view -h "${D}/sample1.g.vcf.gz" | grep -q provider123; then
+BOUNDED
+
+# Ignore quoted examples, comments and logical OR. Join continued pipes
+# before looking for a quiet flag, alone or grouped with other options.
+quiet_pipes() {
+  awk '
+    NR == FNR { bounded[$0] = 1; next }
+    (FILENAME ":" $0) in bounded { next }
+    FNR == 1 { prefix = end = "" }
+    end != "" { if ($0 == end) end = ""; next }
+    match($0, /<<[[:space:]]*\047[[:alnum:]_]+\047[[:space:]]*$/) {
+      end = substr($0, RSTART)
+      gsub(/[^[:alnum:]_]/, "", end)
+    }
+    {
+      gsub(/\047[^\047]*\047|"([^"\\]|\\.)*"|\\./, "Q")
+      sub(/(^|[[:space:]])#.*/, "")
+      gsub(/[|][|]/, " ")
+      if (sub(/\\$/, "") || /[|][[:space:]]*$/) { prefix = prefix $0; next }
+      print FILENAME ":" FNR ":" prefix $0
+      prefix = ""
+    }
+  ' "$WORK/bounded" "$@" > "$WORK/commands" || return 1
+  grep -E '[|][[:space:]]*grep[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*-[[:alpha:]]*q' "$WORK/commands" || [ $? -eq 1 ]
+}
+found=$(cd "$REPO" && quiet_pipes \
+  scripts/ci/{changed-images,changelog-fragments,image-smoke,mirror,release-notes}.sh scripts/ci/fake-docker/docker \
+  tests/e2e/{sv-mito-telomere-steps-1-sv-merge,vcf-precheck-ref-spotcheck-1,vendor-vcf-intake-3-nf-stops}.sh \
+  tests/fake-docker/{bash-step-clinvar-refresh,i411-consumer-strand-setup,i411-consumer-strand-step40,pgx-opt-in-steps,run-all-families}.sh \
+  tests/test_{ancestry_fine_gvcf_gate,chip_pgx_doc_claims,e2e_scope,glnexus_budget,guard_scope,vcf_pair_doc_claims}.sh)
+if [ -z "$found" ]; then ok "no new pipes into quiet grep"; else bad "drain these pipes with grep > /dev/null"; echo "$found"; fi
+
 # The real guard.yml: the five jobs, each needing guard-scope, and ci-ok.
 want='chrome fake-docker helper-binaries og-musl parity'
 got=$("$S" jobs | paste -sd' ' -)
