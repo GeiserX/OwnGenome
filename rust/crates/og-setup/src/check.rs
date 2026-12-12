@@ -30,7 +30,7 @@ use crate::components;
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
-use crate::install::keep::{dirname, exists, is_file};
+use crate::install::keep::{cat, dirname, exists, is_file, newer};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use pycompat::path::basename as basename_any;
 use std::cell::RefCell;
@@ -43,6 +43,11 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The age in days past which a ClinVar copy is stale: NCBI publishes
+/// ClinVar monthly, so an older copy misses the last release. `og fresh`
+/// reads the same limit.
+pub const CLINVAR_MAX_AGE_DAYS: i64 = 35;
 
 /// The paths of the component table no check reads, each with the reason:
 /// (component key, installed template, why). Every other installed path of
@@ -350,10 +355,6 @@ fn mtime_path(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
 }
 
-fn mtime(p: &str) -> Option<SystemTime> {
-    mtime_path(Path::new(p))
-}
-
 fn older_path(a: &Path, b: &Path) -> bool {
     match (mtime_path(a), mtime_path(b)) {
         (Some(x), Some(y)) => x < y,
@@ -367,15 +368,6 @@ pub fn older(a: &str, b: &str) -> bool {
     older_path(Path::new(a), Path::new(b))
 }
 
-/// `[ A -nt B ]`: A is newer than B, or A exists and B does not.
-pub fn newer(a: &str, b: &str) -> bool {
-    match (mtime(a), mtime(b)) {
-        (Some(x), Some(y)) => x > y,
-        (Some(_), None) => true,
-        _ => false,
-    }
-}
-
 /// The lines of TEXT as awk and grep read them: a last line without its
 /// newline counts, the empty string after a final newline does not.
 pub fn lines(text: &str) -> Vec<&str> {
@@ -384,18 +376,6 @@ pub fn lines(text: &str) -> Vec<&str> {
     }
     let t = text.strip_suffix('\n').unwrap_or(text);
     t.split('\n').collect()
-}
-
-/// `$(cat FILE 2>/dev/null)`: the content without its trailing newlines,
-/// "" when it cannot be read.
-fn cat(p: &str) -> String {
-    std::fs::read(p)
-        .map(|b| {
-            String::from_utf8_lossy(&b)
-                .trim_end_matches('\n')
-                .to_owned()
-        })
-        .unwrap_or_default()
 }
 
 fn read_text(p: &str) -> String {
@@ -483,9 +463,10 @@ fn path_dev(dir: &str) -> Option<u64> {
     std::fs::metadata(&d).ok().map(|m| m.dev())
 }
 
-/// fastp_total_reads JSON of common.sh: summary.after_filtering.total_reads,
-/// the first "after_filtering" object of the report with every blank
-/// removed; `None` when the report has none.
+/// summary.after_filtering.total_reads of the fastp report at JSON (the
+/// reads fastp wrote, R1 plus R2 records): the first "after_filtering"
+/// object of the report with every blank removed, since the summary block
+/// comes first; `None` when the report has none.
 pub fn fastp_total_reads(json: &str) -> Option<String> {
     let b = std::fs::read(json).ok()?;
     let t: String = String::from_utf8_lossy(&b)
@@ -572,9 +553,9 @@ pub fn read_count_check(
     (1, msg.join("\n"))
 }
 
-/// vcf_header_samples of common.sh: the columns after FORMAT of every
-/// #CHROM line, one per line, as `$(...)` keeps them (trailing newlines
-/// dropped).
+/// The sample names of a VCF header: the columns after FORMAT of every
+/// #CHROM line, one per line, with no trailing newline. Empty for a
+/// sites-only VCF.
 pub fn vcf_header_samples(header: &str) -> String {
     let mut v: Vec<&str> = Vec::new();
     for l in lines(header) {
@@ -1699,14 +1680,6 @@ impl Check {
     }
 }
 
-/// `nf_last_work_dir LOG`: the work directory the last
-/// "nextflow.Session - Work-dir: PATH [fs]" line of LOG names, "" when none.
-pub fn nf_last_work_dir(log: &str) -> String {
-    nf_last_work_dir_os(Path::new(log))
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// Raw-byte Nextflow work-dir extraction (no lossy UTF-8 replacement).
 fn nf_last_work_dir_os(log: &Path) -> Option<PathBuf> {
     let bytes = std::fs::read(log).ok()?;
@@ -2253,7 +2226,9 @@ impl Check {
             let stamp = format!(
                 "{annotsv_dir}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.installed"
             );
-            if cat(&stamp) == format!("gnomAD-SV {sv} sha256 {}", self.v("GNOMAD_SV_SHA256")?) {
+            if cat(Path::new(&stamp))
+                == format!("gnomAD-SV {sv} sha256 {}", self.v("GNOMAD_SV_SHA256")?)
+            {
                 r.pass(&format!(
                     "AnnotSV benign set (step 5): gnomAD-SV {sv} common SVs added"
                 ));
@@ -2263,7 +2238,7 @@ impl Check {
             }
             let mane = self.v("MANE_RELEASE")?;
             if s(&mane_tx)
-                && cat(&mane_release)
+                && cat(Path::new(&mane_release))
                     == format!("MANE {mane} sha256 {}", self.v("MANE_SUMMARY_SHA256")?)
             {
                 let n = std::fs::read(&mane_tx)
@@ -2289,7 +2264,7 @@ impl Check {
         let cv = self.v("CYRIUS_VERSION")?;
         let lock = sha256(&self.root.join("scripts/cyrius-constraints.txt"));
         let py = self.v(Self::image_var("cyrius", "PYTHON_IMAGE"))?;
-        if cat(&cyrius) == format!("python={py} lock={lock}") {
+        if cat(Path::new(&cyrius)) == format!("python={py} lock={lock}") {
             r.pass(&format!(
                 "Cyrius {cv} (opt-in step {}): installed",
                 Self::steps("cyrius")
@@ -2530,7 +2505,7 @@ impl Check {
             let conf_tbi = format!("{conf}.tbi");
             if is_file(&conf)
                 && is_file(&conf_tbi)
-                && !(is_file(&clinvar) && newer(&clinvar, &conf))
+                && !(is_file(&clinvar) && newer(Path::new(&clinvar), Path::new(&conf)))
             {
                 r.pass("ClinVar conflicting subset: present");
             } else if is_file(&path) {
@@ -2543,7 +2518,7 @@ impl Check {
             }
         }
 
-        // NCBI publishes ClinVar monthly; a copy over 35 days old misses the last release.
+        // A copy over CLINVAR_MAX_AGE_DAYS days old misses the last release.
         if is_file(&format!("{g}/clinvar/clinvar.vcf.gz")) {
             let rel_file = format!("{g}/clinvar/RELEASE");
             let release = std::fs::read(&rel_file)
@@ -2554,9 +2529,9 @@ impl Check {
                 .unwrap_or_default();
             if is_date(&release) {
                 match days_since(&release) {
-                    Some(age) if age > 35 => {
+                    Some(age) if age > CLINVAR_MAX_AGE_DAYS => {
                         r.warn(&format!(
-                            "ClinVar release {release} is {age} days old (over 35)."
+                            "ClinVar release {release} is {age} days old (over {CLINVAR_MAX_AGE_DAYS})."
                         ));
                         r.say(&format!("       Replace it with the current release: ./scripts/setup.sh --refresh clinvar {g}"));
                     }

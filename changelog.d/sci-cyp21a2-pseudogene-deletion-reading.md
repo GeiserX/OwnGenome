@@ -1,0 +1,1 @@
+- CYP21A2's `pseudogene_deletion` reading now says the pattern is most often a CYP21A1P deletion, but that an attenuated CYP21A1P/CYP21A2 chimera (junction before In2G, a mild CAH carrier allele) reads the same, and that a clinical test tells them apart.

@@ -16,7 +16,6 @@ scripts/20-mtoolbox.sh	SC2028	echo " bcftools query -f '%POS\t%REF\t%ALT\t[%AF]\
 scripts/22-survivor-merge.sh	SC2005	echo "$(cpath "${IN_DIR}/${name}.vcf")" >> "${IN_DIR}/sv_files.txt"
 scripts/22-survivor-merge.sh	SC2016	'bcftools sort "$1" -Oz -o "$2.tmp" && mv "$2.tmp" "$2" && bcftools index -f -t "$2"' \
 scripts/22-survivor-merge.sh	SC2016	'bcftools sort "$1" -Oz -o "$2.tmp" && mv "$2.tmp" "$2" && bcftools index -f -t "$2"' \
-scripts/29-mutect2-somatic.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%AF]\n' -i 'FILTER=\"PASS\"' \\"
 scripts/30-vcfanno.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/AM_pathogenicity\t%INFO/AM_class\n' -i 'INFO/AM_class=\"likely_pathogenic\"' ${OUTPUT_FILE} | head"
 scripts/30-vcfanno.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/SpliceAI\n' -i 'INFO/SpliceAI!=\".\"' ${OUTPUT_FILE} | head"
 scripts/32-pypgx.sh	SC2016	VCF_GENES="'"${VCF_GENES}"'"
@@ -138,7 +137,6 @@ tests/e2e/mito-extended-1-deletions.sh	SC2329	retry() { local i; for i in 1 2 3 
 tests/e2e/mocha-1.sh	SC2329	between() { awk -v x="${1:-}" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x ~ /^[0-9.]+$/ && x + 0 >= lo && x + 0 <= hi)}'; }
 tests/e2e/mocha-1.sh	SC2329	cnp_format() { awk -F'\t' 'NF != 4 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $3 <= $2 || $4 !~ /^(CNV|DEL|DUP)$/ {exit 1}' "$1"; }
 tests/e2e/mocha-1.sh	SC2329	cnp_logged() { grep -Eq '^Regions to genotype: .*cnps\.bed$' "$1" 2>/dev/null; }
-tests/e2e/mocha-1.sh	SC2329	define_at() { curl -fsSL "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" | sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p'; }
 tests/e2e/mocha-1.sh	SC2329	differs() { [ -n "$1" ] && [ "$1" != "$2" ]; }
 tests/e2e/mocha-1.sh	SC2329	not() { ! "$@"; }
 tests/e2e/mocha-1.sh	SC2329	not_same() { ! cmp -s "$1" "$2"; }

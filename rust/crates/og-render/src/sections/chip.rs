@@ -4,7 +4,8 @@
 use pycompat::json::Value;
 
 use crate::model::{
-    Card, HtmlPart, Inline, Line, Malformed, Section, State, Summary, get, need, num, py, truthy,
+    Card, HtmlPart, Inline, Line, Malformed, Section, State, Summary, get, list, need, num, py,
+    truthy,
 };
 use crate::notes::CHIP_NOTE;
 use crate::{html, text};
@@ -12,11 +13,7 @@ use crate::{html, text};
 const PATH: &str = "sections.chip.data";
 
 fn calls<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
-    match d.get("calls")? {
-        None => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Malformed(format!("{PATH}.calls is not a list"))),
-    }
+    list(d.get("calls")?, &format!("{PATH}.calls"))
 }
 
 /// `f"{x:.0f}"` of a number of the summary.
@@ -28,10 +25,6 @@ fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
 
 /// The detection limit sentence: the VAF found 8 times in 10 at this depth,
 /// or that no gene has the depth to find a clone.
-pub fn limit_line(d: &Section<'_>) -> Result<String, Malformed> {
-    read_support_line(d, !assessable_shares(d)?.is_empty())
-}
-
 fn read_support_line(d: &Section<'_>, shares_present: bool) -> Result<String, Malformed> {
     match d.get("median_limit")?.filter(|v| !matches!(v, Value::Null)) {
         Some(l) => {

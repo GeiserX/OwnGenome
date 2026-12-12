@@ -1,0 +1,1 @@
+- Internal: `run-all.sh` keeps every step that reads the BAM in one list, so steps 46, 47, 50, 52 and 53 no longer repeat their own "no BAM" test. The plan it prints and the run status rows are unchanged; a test now checks that these opt-in steps are skipped with "no BAM" on a VCF-only run.

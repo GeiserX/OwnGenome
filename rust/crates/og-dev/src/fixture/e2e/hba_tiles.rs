@@ -86,7 +86,7 @@ pub fn run(args: &[String]) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture::e2e::PyRandom;
+    use crate::fixture::PyRandom;
     use crate::fixture::e2e::tests::fnv;
 
     /// 2000 random bases with a 300-base repeat, then its reverse complement.

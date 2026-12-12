@@ -1,0 +1,1 @@
+- Internal: the STR catalog end-to-end test now checks that its bundled-catalog control still grades records, and the eKLIPse image smoke test fails when eKLIPse itself fails.

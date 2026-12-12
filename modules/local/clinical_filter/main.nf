@@ -148,7 +148,8 @@ process CLINICAL_FILTER {
         MERGE_FILES="\${MERGE_FILES} ${meta.id}_cadd_high.vcf.gz"
     fi
 
-    # --- Filter 5: SpliceAI cryptic splice, rare; every gene of a ','-joined value ---
+    # --- Filter 5: SpliceAI cryptic splice, rare; every gene of a ','-joined value,
+    #     only the entries for the record's own ALT (ALLELE) ---
     SPLICEAI_PREFILTER=""
     has_info SpliceAI && SPLICEAI_PREFILTER='INFO/SpliceAI!="."'
     has_info SpliceAI_indel && SPLICEAI_PREFILTER="\${SPLICEAI_PREFILTER:+\${SPLICEAI_PREFILTER} || }INFO/SpliceAI_indel!=\\".\\""
@@ -156,6 +157,8 @@ process CLINICAL_FILTER {
         bcftools view -i "\${SPLICEAI_PREFILTER}" rare_pass.vcf.gz | \\
             awk -F'\\t' 'BEGIN{OFS="\\t"} /^#/{print;next} {
                 hit=0
+                nalt=split(\$5, alts, ","); delete alt
+                for(k=1;k<=nalt;k++) alt[alts[k]]=1
                 n=split(\$8, kv, ";")
                 for(i=1;i<=n;i++){
                     if(kv[i] !~ /^SpliceAI(_indel)?=/) continue
@@ -163,6 +166,7 @@ process CLINICAL_FILTER {
                     na=split(v, genes, ",")
                     for(a=1;a<=na;a++){
                         split(genes[a], sp, "|")
+                        if(sp[1]!="" && sp[1]!="." && !(sp[1] in alt)) continue
                         for(j=3;j<=6;j++) if(sp[j]!="" && sp[j]!="." && sp[j]+0>=0.2) hit=1
                     }
                 }
@@ -177,8 +181,10 @@ process CLINICAL_FILTER {
     MISSENSE_FILTER=""
     has_info REVEL && MISSENSE_FILTER="INFO/REVEL>=0.644"
     has_info AM_pathogenicity && MISSENSE_FILTER="\${MISSENSE_FILTER:+\${MISSENSE_FILTER} || }INFO/AM_pathogenicity>=0.564"
+    # The ranked transcript must be missense too: step 30 keeps the highest
+    # score over all transcripts, as scripts/23.
     if [ -n "\${MISSENSE_FILTER}" ]; then
-        bcftools view -i "\${MISSENSE_FILTER}" rare_pass.vcf.gz -Oz -o ${meta.id}_missense_deleterious.vcf.gz
+        bcftools view -i "INFO/PGP_CSQ~\\"missense_variant\\" && (\${MISSENSE_FILTER})" rare_pass.vcf.gz -Oz -o ${meta.id}_missense_deleterious.vcf.gz
         bcftools index -t ${meta.id}_missense_deleterious.vcf.gz
         MERGE_FILES="\${MERGE_FILES} ${meta.id}_missense_deleterious.vcf.gz"
     fi
@@ -202,7 +208,7 @@ process CLINICAL_FILTER {
         printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n'
         bcftools +split-vep ${meta.id}_clinical.vcf.gz -s worst \\
             -f "%CHROM\\t%POS\\t%REF\\t%ALT[\\t%GT]\\t%INFO/PGP_IMPACT\\t%INFO/PGP_GENE\\t%INFO/PGP_CSQ\\t\${COL_FREQ}\\t\${COL_CADD}\\t\${COL_REVEL}\\t\${COL_AM}\\t%INFO/PGP_TX\\t%IMPACT\\t%Consequence\\t%INFO/PGP_FREQ[\\t\${COL_GQ}\\t\${COL_DP}\\t\${COL_AD}]\\t%INFO/PGP_CALL\\t%INFO/PGP_CALL_WHY\\n" \\
-            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$7 == "" {\$7 = "."} {print}'
+            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$7 == "" {\$7 = "."} \$8 !~ /missense_variant/ {\$12 = "."} {print}'
     } > ${meta.id}_clinical_summary.tsv
 
     # Clean up intermediate tier files

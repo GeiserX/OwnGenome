@@ -1,0 +1,1 @@
+- Internal: the `og pgx` router now names `outside-calls`, `hla-concordance` and `pypgx-summary` in one arm each, so a new verb can no longer fall through to the PyPGx parser by accident. Behaviour is unchanged.

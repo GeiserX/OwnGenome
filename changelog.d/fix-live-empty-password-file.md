@@ -1,0 +1,1 @@
+- `scripts/owngenome-live.sh` no longer starts the site with no login when the password file exists but is empty, unreadable or a broken link: it hands the file to `og live serve`, which refuses it and exits. Only a missing password file still starts the loopback site with no login, as `docs/live-site.md` describes.

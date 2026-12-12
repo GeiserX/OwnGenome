@@ -4,7 +4,7 @@
 Pharmacogenomic analysis — determines how you metabolize drugs based on your DNA using PharmCAT, a widely used research tool developed by CPIC/PharmGKB. Note: PharmCAT is a research tool, not a clinically validated diagnostic. Results should be confirmed by a certified laboratory before making prescribing decisions.
 
 ## Why
-Identifies which drugs work well, which need dose adjustments, and which to avoid entirely. Covers 23 pharmacogenes affecting hundreds of medications.
+Identifies which drugs work well, which need dose adjustments, and which to avoid entirely. Covers the 23 pharmacogenes PharmCAT 3.4.0 reports, affecting hundreds of medications: 19 matched from the VCF, and CYP2D6, HLA-A, HLA-B and MT-RNR1 only from other steps' calls.
 
 ## Tool
 - **PharmCAT** v3.4.0 (Pharmacogenomics Clinical Annotation Tool, CPIC/PharmGKB)

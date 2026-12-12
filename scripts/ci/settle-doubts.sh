@@ -17,7 +17,6 @@ W_ARG=${1:?Usage: $0 <work_dir>}
 mkdir -p "$W_ARG"
 W="$(cd "$W_ARG" && pwd)"
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
-GH_REPO=${GITHUB_REPOSITORY:-GeiserX/OwnGenome}
 TAG=$(tr -d '[:space:]' < "${REPO}/tests/fixtures/VERSION")
 SLICE=chr20:10000000-10500000
 
@@ -43,7 +42,8 @@ last_lines() { tail -n "$2" "$1" 2>/dev/null | tr -s '\n' ' '; }
 in_g() { local image=$1; shift; docker run --rm -i -v "${G}:/genome" -w /genome "$image" "$@"; }
 
 # --- Setup: fixture, chr20+chrM reference, reads ------------------------------
-gh release download "$TAG" -R "$GH_REPO" -D "$FX" --clobber
+# The fixture files only, not the mirror copies the release also holds.
+"${REPO}/scripts/ci/fixture-download.sh" "$TAG" "$FX"
 (cd "$FX" && sha256sum -c --quiet SHA256SUMS)
 mkdir -p "${G}/reference" "${G}/${SAMPLE}/fastq"
 in_fx() { docker run --rm -i -v "${FX}:/f" -v "${G}:/genome" -w /f "$SAMTOOLS_IMAGE" "$@"; }

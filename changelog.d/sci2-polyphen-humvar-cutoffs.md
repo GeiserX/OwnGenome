@@ -1,0 +1,1 @@
+- The ClinVar results guide now gives the PolyPhen-2 bands VEP uses (HumVar: benign <= 0.446, possibly damaging up to 0.908, probably damaging above 0.908) and tells you to read the label VEP prints beside the score. It used to give 0.15 and 0.85, so a score of 0.25 read as possibly damaging and 0.87 as probably damaging, one band higher than VEP's own label.
