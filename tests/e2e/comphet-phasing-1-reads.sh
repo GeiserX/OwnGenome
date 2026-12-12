@@ -39,7 +39,7 @@ make_sample() {
 
 # --- step 31 on CHPH -----------------------------------------------------------
 make_sample CHPH
-run_step 31-slivar.sh CHPH
+OG_CLINICAL_INPUT=vep run_step 31-slivar.sh CHPH
 check_step_exit 31-slivar.sh
 LOG=$(cat "$STEP_LOG")
 P="${GENOME_DIR}/CHPH/slivar/CHPH_compound_het_pairs.tsv"
@@ -60,7 +60,7 @@ check_eq "step 31: each variant's PHASE" \
 
 # --- control: the deletion on the other copy -----------------------------------
 make_sample CHPS --swap
-run_step 31-slivar.sh CHPS
+OG_CLINICAL_INPUT=vep run_step 31-slivar.sh CHPS
 check_step_exit 31-slivar.sh
 check_eq "control CHPS: GENEC with the deletion on the other copy reads trans" \
   "$(pair "${GENOME_DIR}/CHPS/slivar/CHPS_compound_het_pairs.tsv" GENEC)" "trans 0 22"
