@@ -156,10 +156,11 @@ done
 # Under pipefail a quiet grep can turn an early match into a failed
 # pipeline. Allow only these exact checks on a first line, a one-line
 # stub, 64 short diagnostics and a small header written inline.
-# bounded: scripts/ci/changelog-fragments.sh:    if ! sed '/[^[:space:]]/,$!d' "${ROOT}/${f}" | head -n 1 | grep -q '^- '; then
-# bounded: tests/fake-docker/bash-step-clinvar-refresh.sh:  gzip -cd "${C}/${f}" 2>/dev/null | grep -q '^##fileformat=VCF' || fail "${f} was not rebuilt"
-# bounded: tests/test_glnexus_budget.sh:elif ! printf '%s\n' "$out" | grep -q 'differ'; then
-# bounded: tests/test_vcf_pair_doc_claims.sh:    && ! bcftools view -h "${D}/sample1.g.vcf.gz" | grep -q provider123; then
+# Use ": " so a path followed by a shell keyword cannot look like an image tag.
+# bounded: scripts/ci/changelog-fragments.sh:     if ! sed '/[^[:space:]]/,$!d' "${ROOT}/${f}" | head -n 1 | grep -q '^- '; then
+# bounded: tests/fake-docker/bash-step-clinvar-refresh.sh:   gzip -cd "${C}/${f}" 2>/dev/null | grep -q '^##fileformat=VCF' || fail "${f} was not rebuilt"
+# bounded: tests/test_glnexus_budget.sh: elif ! printf '%s\n' "$out" | grep -q 'differ'; then
+# bounded: tests/test_vcf_pair_doc_claims.sh:     && ! bcftools view -h "${D}/sample1.g.vcf.gz" | grep -q provider123; then
 sed -n 's/^# bounded: //p' "$0" > "$WORK/bounded"
 
 quiet_pipes() {
@@ -167,7 +168,7 @@ quiet_pipes() {
   awk '
     NR == FNR { bounded[$0] = 1; next }
     FNR == 1 { prefix = "" }
-    (FILENAME ":" $0) in bounded { prefix = ""; next }
+    (FILENAME ": " $0) in bounded { prefix = ""; next }
     /^[[:space:]]*(#|$)/ { next }
     {
       sub(/[|][[:space:]]*#.*/, "|")
