@@ -314,6 +314,7 @@ fn motif_evidence_without_a_size_grade_is_not_a_stranger_flag() {
     let d = Dir::new("motif-only");
     d.put("S/expansion_hunter/S_eh_catalog.json",
         r#"[{"LocusId":"RAI1","NoThresholds":"no benign maximum","MotifOnly":true,"Evidence":["Limited"]}]"#);
+    // Synthetic motif-only repeat counts, listed in ALLOW in scripts/ci/check-personal-data.sh.
     d.put("S/expansion_hunter/S_eh_stranger.vcf",
         "chr17\t17808359\t.\tA\t<STR40>\t.\tPASS\tREPID=RAI1;VARID=RAI1\tGT:REPCN:REPCI:SO:ADSP\t0/1:20/40:20-20/40-40:SPANNING/SPANNING:8/8\n");
     d.put(
