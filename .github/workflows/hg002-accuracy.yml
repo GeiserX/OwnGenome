@@ -77,6 +77,8 @@ jobs:
           # Only release dispatches verify tag ancestry.
           fetch-depth: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
 
