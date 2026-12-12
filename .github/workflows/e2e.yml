@@ -903,6 +903,7 @@ jobs:
         id: cases-list
         env:
           SHARDS: ${{ needs.e2e-plan.outputs.shards }}
+          E2E_SHARD_FLOOR: ${{ needs.e2e-scope.outputs.core == 'true' && '450' || '900' }}
           SELECT: ${{ needs.e2e-plan.outputs.select }}
         run: |
           set -o pipefail
@@ -1481,6 +1482,7 @@ jobs:
           BASE: ${{ needs.e2e-base.result }}
           LEGS: ${{ needs.e2e-shards.result }}
           SHARDS: ${{ needs.e2e-plan.outputs.shards }}
+          E2E_SHARD_FLOOR: ${{ needs.e2e-scope.outputs.core == 'true' && '450' || '900' }}
           TRACE: ${{ needs.e2e-plan.outputs.trace }}
           SELECT: ${{ needs.e2e-scope.outputs.select }}
         run: |
