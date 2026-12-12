@@ -471,7 +471,6 @@ fn a_hit_shows_its_highest_continental_group_af_beside_the_pooled_one() {
     assert!(!text.contains("highest group AF"), "{text}");
 }
 
-
 /// Step 06's neighbour note on the synthetic hit chr22:30000210 C>T
 /// (SYNTH2) with a called C>G one base away in the same gene; the same
 /// hit and neighbour as the og-clinvar, og-facts and og-live regressions.

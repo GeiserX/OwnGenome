@@ -801,6 +801,7 @@ mod trans_id_tests {
             &left,
             &right,
             [Some(long_a.as_str()), Some(long_b.as_str())],
+            [None, None],
             true,
         )
         .expect("trans_fact should produce a combined fact");
