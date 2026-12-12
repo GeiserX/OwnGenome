@@ -47,10 +47,10 @@ use crate::{evidence, record};
 /// sketch: the prefix is `og-<token>-` ([`crate::bind::Plan::sketch_prefix`]).
 pub const RAW: &str = "og-";
 
-/// The head the mask puts in place of [`RAW`]: a sketch kept to the
-/// VCF's exact calls stores `og.exact-<extraction digest>-...`. The two heads differ at
-/// their third byte, so neither form can be the other.
-pub const MARKED: &str = "og.exact-";
+/// Only the combined extractor can issue this mark. Older `og.exact-`
+/// sketches could have been extracted and masked from different files.
+/// Keep the same length because Somalier stores it in one byte.
+pub const MARKED: &str = "og.mask2-";
 
 /// Unmasked counts also need a completed name distinct from a raw plan.
 pub const BOUND: &str = "og.bound-";
@@ -71,7 +71,7 @@ fn valid_digest(t: &str) -> bool {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
-/// An older unmasked anchor could have been made from any input under
+/// An older anchor could have been made from another input under
 /// the requested plan. When that input is absent, a new decision key
 /// alone cannot refresh it. Never compare against such a sketch.
 pub(crate) fn anchor_id(path: &Path) -> Result<String, IdentityError> {
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(read(&fs::read(&k).unwrap()).unwrap().name, s.name);
         // A VCF whose sample is named like a mark: its raw sketch still
         // has the raw head, and making it exact still moves only the head.
-        for label in ["exact-S", "og.exact-p-S", "og-p-S"] {
+        for label in ["exact-S", "og.exact-p-S", "og.mask2-p-S", "og-p-S"] {
             let raw = format!("og-p-{label}");
             assert!(!raw.starts_with(&marked), "{raw}");
             fs::write(&k, sketch_bytes(&raw, [3, 1, 0], &counts)).unwrap();

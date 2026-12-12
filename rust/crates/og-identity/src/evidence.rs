@@ -311,7 +311,7 @@ pub fn key(
 ) -> String {
     record::sha256_hex(
         format!(
-            "og-identity-key-v4\ninput\t{input}\nkind\t{}\nanchor\t{}\npanel\t{}\nmethod\t{method}\n",
+            "og-identity-key-v5\ninput\t{input}\nkind\t{}\nanchor\t{}\npanel\t{}\nmethod\t{method}\n",
             kind.as_str(),
             anchor.unwrap_or("-"),
             panel.unwrap_or("-"),

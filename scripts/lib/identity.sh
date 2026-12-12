@@ -19,7 +19,7 @@
 #     nothing to run). The extractor combines the plan prefix with
 #     a fingerprint of the input, index, reference and ordered site query.
 #     It marks the stored name og.bound- for gVCF, BAM and CRAM, or
-#     og.exact- after masking a variants-only VCF to its exact calls.
+#     og.mask2- after masking a variants-only VCF to its exact calls.
 #     relate copies the names into each pairs table. bind checks the
 #     completed name even when given only a table.
 #     Messages name the row by its samplesheet position (ROSTER) and

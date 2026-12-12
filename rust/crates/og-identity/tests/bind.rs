@@ -1962,6 +1962,27 @@ fn a_raw_anchor_cannot_verify_a_later_input_even_with_a_fresh_table() {
 }
 
 #[test]
+fn a_saved_split_extractor_anchor_cannot_verify_a_later_input() {
+    let (g, f, h, p, mut e) = second_input("split-anchor");
+    let r = req(&g, "S", Role::Vcf, &f, &h);
+    // The saved name looks complete and the fresh table names that exact
+    // sketch. The old mark cannot prove which file supplied its counts.
+    let path = p.compare[0].sketch.as_ref().unwrap();
+    fs::write(
+        path,
+        sketch_bytes("og.exact-0123456789abcdef0123456789abcdef-input"),
+    )
+    .unwrap();
+    made_under(&bind::plan(&r).unwrap(), &mut e);
+    for sketch in [e.sketch.clone(), None] {
+        e.sketch = sketch;
+        let err = bind::bind(&r, &e).unwrap_err();
+        assert!(err.to_string().contains("lacks extraction evidence"));
+        assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
+    }
+}
+
+#[test]
 fn a_sketch_made_under_another_plan_is_refused() {
     let (g, f, h, _, e) = second_input("stale-sketch");
     let r = req(&g, "S", Role::Vcf, &f, &h);

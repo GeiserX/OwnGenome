@@ -247,6 +247,11 @@ dense_fixtures() (
 )
 dense_fixtures 2>/dev/null
 
+identity_env() {
+  IDENTITY_SITES="${WORK}/sites.vcf" IDENTITY_REF="${WORK}/ref.fa" IDENTITY_RUN=$1
+  export IDENTITY_SITES IDENTITY_REF IDENTITY_RUN
+}
+
 # row TAG ANCHOR: identity_row on ANCHOR's VCF then the gVCF, in a fresh
 # genome folder (the gVCF first with GVCF_FIRST=1). With NO_EXACT=1,
 # bypass the producer and pass a raw sketch directly to bind.
@@ -296,8 +301,7 @@ row() {
       "$OG" "$@"
     }
     identity_somalier() { tool "$@"; }
-    IDENTITY_SITES="${WORK}/sites.vcf" IDENTITY_REF="${WORK}/ref.fa" IDENTITY_RUN="run-${tag}"
-    export IDENTITY_SITES IDENTITY_REF IDENTITY_RUN
+    identity_env "run-${tag}"
     identity_row "$SENT" "${c}/genome" "${c}/work" "${WORK}/roster.txt" "${c}/none" "${c}/status.tsv" \
       "${inputs[@]}"
   ) > "${c}/out" 2> "${c}/err" || { cat "${c}/err"; return 1; }
@@ -342,6 +346,36 @@ for c in exact multi; do
     fail "identity_row refused the control ${c}"
   fi
 done
+
+# Plant a saved VCF anchor from the split extractor. The record belongs
+# to other.vcf, but the counts came from exact.vcf under the same label.
+# A normal retry with just the gVCF used to verify at all 1,200 sites.
+saved_anchor_retry() (
+  cd "$WORK" || return 1
+  # shellcheck source=../scripts/lib/identity.sh
+  . "${REPO}/scripts/lib/identity.sh"
+  identity_somalier() { tool "$@"; }
+  identity_env seed
+  local saved="$WORK/saved" prior="$WORK/saved/genome/.owngenome-identity" next="$WORK/retry"
+  mkdir -p "$saved/counts" "$next" || return 1
+  identity_row "$SENT" "$saved/genome" "$saved/work" "$WORK/roster.txt" "$saved/none" "$saved/status.tsv" \
+    vcf "$WORK/other.vcf.gz" "$WORK/other.vcf.gz.tbi" >"$saved/out" 2>"$saved/err" || return 1
+  tool somalier extract -d "$saved/counts" --sample-prefix og.exact-0123456789abcdef0123456789abcdef- \
+    --sites "$IDENTITY_SITES" -f "$IDENTITY_REF" "$WORK/exact.vcf.gz" >/dev/null 2>&1 || return 1
+  cp "$saved/counts/"*.somalier "$prior/"*/*.somalier || return 1
+  identity_env retry
+  if identity_row "$SENT" "$next/genome" "$next/work" "$WORK/roster.txt" "$prior" "$next/status.tsv" \
+      gvcf "$WORK/s1.g.vcf.gz" "$WORK/s1.g.vcf.gz.tbi" >"$next/out" 2>"$next/err"; then
+    echo "saved anchor retry: n=$(n_of retry) status=$(status_of retry)"
+    return 1
+  fi
+  [ "$(n_of retry)" = 1200 ] && [ ! -e "$next/status.tsv" ] && grep -q 'lacks extraction evidence' "$next/err"
+)
+if saved_anchor_retry; then
+  pass "saved split extractor anchor refused on retry at 1200, no status"
+else
+  fail "saved split extractor anchor was not safely refused"
+fi
 
 # The label that starts with the old mark. Made exact: 600 sites, not
 # checked, as the depth case.
