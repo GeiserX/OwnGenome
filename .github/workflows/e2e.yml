@@ -137,7 +137,7 @@ jobs:
     if: >-
       !cancelled() &&
       ((github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
-       github.event_name == 'pull_request' ||
+       (github.event_name == 'pull_request' && needs.e2e-scope.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Scheduled and dispatched runs can overlap, but fixture uploads are serialized.
@@ -346,6 +346,8 @@ jobs:
         with:
           fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && '0' || '1' }}
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - name: Every case has a paths row
         run: scripts/ci/e2e-scope.sh check
@@ -544,6 +546,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # Seconds, no network: a planted registry 500 must be tried again, and a
       # missing tag or a rate limit must not.
@@ -630,6 +634,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
 
@@ -687,6 +693,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # A shard holds a runner for one to two hours, and a commit whose fast
       # check already failed cannot land as it is. So a shard asks first and
@@ -1477,6 +1485,8 @@ jobs:
         if: steps.scope.outputs.skip != 'true'
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request' && steps.scope.outputs.skip != 'true'
 
       - name: Every case passed once
         if: steps.scope.outputs.skip != 'true'
@@ -1664,6 +1674,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # On a scheduled run or a pull request this job only runs when its own
       # script changed: since the newest earlier green scheduled run

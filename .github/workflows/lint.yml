@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # scripts/ passes clean at warning level. This step also holds the
       # ShellCheck version that Renovate bumps; the steps below use it too.
@@ -193,6 +195,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # The tarball must match its line in the release's checksums file;
       # a missing line fails too.
@@ -221,6 +225,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # The tarball must match its line in the release's sha256sums.txt;
       # a missing line fails too.
@@ -265,6 +271,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - name: Install gitleaks
         working-directory: ${{ runner.temp }}
@@ -289,6 +297,8 @@ jobs:
         with:
           # Only PR and manual runs compare changelog fragments with a base.
           fetch-depth: ${{ github.event_name == 'push' && '1' || '0' }}
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # A user-facing change brings its changelog entry as a file in
       # changelog.d/, never as an edit to CHANGELOG.md, so open pull requests
@@ -350,6 +360,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - name: Install the toolchain rust/rust-toolchain.toml pins
         working-directory: rust
