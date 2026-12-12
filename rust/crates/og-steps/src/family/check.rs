@@ -78,6 +78,17 @@ fn verdict(
             format!("declared {declared}, somalier measures {got}: closer than the pedigree says"),
         );
     }
+    // A third-degree pair varies a lot around 0.125, so a lower bin is a
+    // warning, never a stop; it is still no "as declared".
+    if got != want {
+        return (
+            "warn",
+            format!(
+                "declared {declared} ({want}), but somalier measures {got}: more distant than the \
+                 pedigree says"
+            ),
+        );
+    }
     ("ok", format!("{got}, as declared"))
 }
 

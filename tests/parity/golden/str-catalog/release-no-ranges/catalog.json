@@ -86,6 +86,9 @@
   "VariantType": "Repeat",
   "NormalMax": 7,
   "PathologicMin": 200,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "NME",
   "InheritanceMode": "AR",
   "Source": "STRchive",
@@ -242,6 +245,9 @@
   ],
   "NormalMax": 0,
   "PathologicMin": 1000,
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr3:183712222-183712226",
   "Disease": "FAME4",
   "InheritanceMode": "AD",
@@ -342,6 +348,9 @@
   ],
   "NormalMax": 1,
   "PathologicMin": 60,
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr4:159342611-159342618",
   "Disease": "FAME7",
   "InheritanceMode": "AD",
@@ -405,6 +414,9 @@
   "VariantType": "Repeat",
   "NormalMax": 50,
   "PathologicMin": 194,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "OPDM",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -418,6 +430,9 @@
   "VariantType": "Repeat",
   "NormalMax": 60,
   "PathologicMin": 83,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "OPDM",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -481,6 +496,9 @@
   "VariantType": "Repeat",
   "NormalMax": 18,
   "PathologicMin": 22,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "HFG-III",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -494,6 +512,9 @@
   "VariantType": "Repeat",
   "NormalMax": 12,
   "PathologicMin": 18,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "HFG-II",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -507,6 +528,9 @@
   "VariantType": "Repeat",
   "NormalMax": 14,
   "PathologicMin": 22,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "HFG-I",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -520,6 +544,9 @@
   "VariantType": "Repeat",
   "NormalMax": 22,
   "PathologicMin": 450,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "FRA7A",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -721,6 +748,9 @@
   "VariantType": "Repeat",
   "NormalMax": 39,
   "PathologicMin": 71,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "SCA",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -920,6 +950,9 @@
   ],
   "NormalMax": 8,
   "PathologicMin": 1100,
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr16:24613488-24613532",
   "Disease": "FAME6",
   "InheritanceMode": "AD",
@@ -1009,6 +1042,9 @@
   ],
   "NormalMax": 2,
   "PathologicMin": 9,
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr17:17808448-17808460",
   "Disease": "FAME8",
   "InheritanceMode": "AD",
@@ -1192,6 +1228,9 @@
   "VariantType": "Repeat",
   "NormalMax": 15,
   "PathologicMin": 25,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "TOF",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -1205,6 +1244,9 @@
   "VariantType": "Repeat",
   "NormalMax": 48,
   "PathologicMin": 745,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "EPM, DEE",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -1231,6 +1273,9 @@
   "VariantType": "Repeat",
   "NormalMax": 23,
   "PathologicMin": 482,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "FRAXG",
   "InheritanceMode": "XR",
   "Source": "STRchive",
@@ -1322,6 +1367,9 @@
   "VariantType": "Repeat",
   "NormalMax": 10,
   "PathologicMin": 12,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "VACTERLX",
   "InheritanceMode": "XR",
   "Source": "STRchive",
@@ -1335,6 +1383,9 @@
   "VariantType": "Repeat",
   "NormalMax": 15,
   "PathologicMin": 22,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "XLID, PHPX",
   "InheritanceMode": "XR",
   "Source": "STRchive",

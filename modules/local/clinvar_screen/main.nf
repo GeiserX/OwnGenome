@@ -145,6 +145,16 @@ process CLINVAR_SCREEN {
         CLINVAR_NORM=clinvar_norm.vcf.gz
     fi
 
+    # Step 1b: the ClinVar file must be on this run's build, reused copy or not.
+    # A GRCh37 file renamed to chr names passes the contig check above, then
+    # misses true hits and matches alleles at unrelated loci. og clinvar
+    # ref-check refuses it when its ##reference= line names GRCh37 or hg19, or
+    # when bcftools norm -c w finds a REF the reference lacks in more than 1 in
+    # 100 of its records.
+    bcftools norm -c w -f ${reference} -Ou -o /dev/null "\${CLINVAR_NORM}" 2> clinvar_refcheck.log \\
+        || { cat clinvar_refcheck.log >&2; exit 1; }
+    og clinvar ref-check --log clinvar_refcheck.log --label ${clinvar} "\${CLINVAR_NORM}"
+
     # Step 2: PASS records, or '.,PASS' when the caller never writes PASS
     HAS_PASS=\$( (bcftools view -H -f PASS ${vcf} || true) | head -n 1 | wc -l)
     if [ "\${HAS_PASS}" -gt 0 ]; then
@@ -237,8 +247,11 @@ process CLINVAR_SCREEN {
     # reads them, so the hits stay exactly what they were.
     if [ "${has_conflicting}" = yes ]; then
         conf_cols="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNSIGCONF,INFO/CLNREVSTAT\$(bcftools view -h clinvar_conflicting_plp.vcf.gz | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
+        # The subset must be on this run's build too (Step 1b).
         bcftools view -T clinvar_targets.tsv -Ou clinvar_conflicting_plp.vcf.gz \\
-            | bcftools norm --no-version -m -any -c w -f ${reference} -Oz -o conflicting_norm.vcf.gz -
+            | bcftools norm --no-version -m -any -c w -f ${reference} -Oz -o conflicting_norm.vcf.gz - 2> conflicting_norm.log \\
+            || { cat conflicting_norm.log >&2; exit 1; }
+        og clinvar ref-check --log conflicting_norm.log --label clinvar_conflicting_plp.vcf.gz conflicting_norm.vcf.gz
         bcftools index -t conflicting_norm.vcf.gz
         bcftools isec --no-version -n=2 -w1 -Oz -o conflicting_shared.vcf.gz candidates.vcf.gz conflicting_norm.vcf.gz
         bcftools index -t conflicting_shared.vcf.gz
