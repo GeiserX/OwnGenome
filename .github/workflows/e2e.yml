@@ -235,6 +235,9 @@ jobs:
         if: steps.need.outputs.build == 'true'
         run: sudo apt-get update -q && sudo apt-get install -y -q tabix
 
+      - uses: ./.github/actions/retry-docker
+        if: steps.need.outputs.build == 'true'
+
       - name: Build the fixture
         if: steps.need.outputs.build == 'true'
         run: scripts/ci/build-fixture.sh "${RUNNER_TEMP}/fixture"
@@ -601,6 +604,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       - name: Build og as scripts/setup.sh --og does
         run: |
@@ -1675,6 +1680,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       - name: Add swap
         if: matrix.swap_gb != 0
