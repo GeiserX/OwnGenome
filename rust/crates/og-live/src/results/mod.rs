@@ -1033,7 +1033,7 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
             for item in &other.evidence {
                 if let Some((k, v)) = evidence_label_value(item) {
                     match k {
-                        "Second hit in the gene" => {
+                        "Second hit in the gene" | "Nearby call" => {
                             push_evidence_unique(&mut winner.evidence, k, v)
                         }
                         "Call" => push_evidence_unique(&mut winner.evidence, "Carrier call", v),

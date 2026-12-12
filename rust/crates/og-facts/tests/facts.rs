@@ -3219,3 +3219,54 @@ fn a_called_neighbour_lowers_the_clinvar_fact_to_medium_and_says_why() {
         "{basis}"
     );
 }
+
+#[test]
+fn a_trans_pair_keeps_each_called_neighbour() {
+    let sites = [117_300_000, 117_300_400];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr7:{pos} {reference}>{alternate}")
+    });
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"CFTR","variant":"{key}","genotype":"het",
+        "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    for mask in 0..4 {
+        let hits = sites.iter().enumerate().map(|(i,&pos)| {
+            let mut h = hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None);
+            if mask & (1 << i) != 0 {
+                h = h.replacen('{', &format!(r#"{{"neighbour":"nearby call at locus {i}, single-record classification may not apply","#), 1);
+            }
+            h
+        }).collect::<Vec<_>>().join(",");
+        let (b, _) = run(
+            &format!("pair-neighbour-{mask}"),
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let calls = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(arr(calls[0], "variants").len(), 2);
+        let Some(Value::Str(basis)) = get(calls[0], &["confidence", "basis"]) else {
+            panic!()
+        };
+        assert!(basis.contains("supports the phase"));
+        for i in 0..2 {
+            assert_eq!(
+                basis.contains(&format!(
+                    "nearby call at locus {i}, single-record classification may not apply"
+                )),
+                mask & (1 << i) != 0
+            );
+        }
+    }
+}

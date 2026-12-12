@@ -237,6 +237,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
+                        let neighbour = str_val(val(c, "neighbour"));
+                        if !neighbour.is_empty() {
+                            result = if result == "." {
+                                neighbour.to_owned()
+                            } else {
+                                format!("{result} ({neighbour})")
+                            };
+                        }
                         cells.push(result);
                         Ok(cells)
                     })
@@ -820,6 +828,15 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                 }
             };
+            let neighbour = val(c, "neighbour");
+            let (level, lede) = if str_val(neighbour).is_empty() {
+                (level, lede)
+            } else {
+                (
+                    Level::Review,
+                    format!("{lede} A nearby call may change how this variant is interpreted."),
+                )
+            };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
                 .evidence("Genotype", &s(&gt));
@@ -861,6 +878,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .evidence("Call", &call)
                     .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
+                    .evidence("Nearby call", neighbour)
                     .evidence("Supporting variants", &witness),
             ))
         });

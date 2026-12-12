@@ -80,8 +80,25 @@ done
 PGX_NF="${REPO_ROOT}/workflows/pgx.nf"
 awk '/^    take:/ { f = 1; next } /^    main:/ { f = 0 } f && NF && $1 !~ /^\/\// { last = $1 } END { exit last != "ch_genes_gtf" }' "$PGX_NF" \
   || fail "PGX's last take is not ch_genes_gtf"
-awk '/CLINVAR_SCREEN\(/,/^        \)/' "$PGX_NF" | grep -qE '^ *ch_genes_gtf$' \
+awk '/CLINVAR_SCREEN\(/,/^        \)/' "$PGX_NF" | grep -E '^ *ch_genes_gtf$' >/dev/null \
   || fail "PGX does not hand ch_genes_gtf to CLINVAR_SCREEN"
-awk '/^    PGX\(/,/^    \)/' "${REPO_ROOT}/main.nf" | grep -vE '^ *(PGX\(|\))' | tail -1 | grep -qE '^ *ch_hla_genes$' \
+awk '/^    PGX\(/,/^    \)/' "${REPO_ROOT}/main.nf" | grep -vE '^ *(PGX\(|\))' | tail -1 | grep -E '^ *ch_hla_genes$' >/dev/null \
   || fail "main.nf does not hand ch_hla_genes to PGX last"
 echo "both mirrors hand the tag pass the split PASS calls and GENCODE's gene lines: PASS"
+
+# The launcher must select GENCODE even without HLA or archaic analysis.
+# shellcheck source=../../scripts/lib/common.sh
+hla=$(. "${REPO_ROOT}/scripts/lib/common.sh"; data_file hla_dat || true)
+mkdir -p "$(dirname "$hla")"
+echo fixture > "$hla"
+use_output_hook
+export SKIP_VALIDATION=true
+for tools in clinvar clinvar,hla_typing; do
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 0 launch env TOOLS="$tools" "${SCRIPTS}/run-all.sh" sample1 male
+  awk -v gene="$GENOME_DIR/reference/gencode.v${GC}.basic.genes.gtf" '
+    /^nextflow ::/ && /--clinvar / {
+      for (i=1; i<NF; ++i) if ($i=="--hla_genes") {count++; if ($(i+1)==gene) good++}
+    }
+    END {exit !(count==1 && good==1)}' "$FAKE_DOCKER_LOG" || fail "expected one installed gene annotation for $tools"
+done
