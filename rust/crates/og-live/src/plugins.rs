@@ -712,6 +712,16 @@ fn viewer_send(req: &mut Req<'_>, code: u16, ctype: &str, body: &[u8]) -> io::Re
 fn viewer_file(req: &mut Req<'_>, ctype: &str, src: &Path) -> io::Result<()> {
     let mut f = File::open(src)?;
     let size = f.metadata()?.len();
+    viewer_part(req, ctype, &mut f, size)
+}
+
+/// [`viewer_file`] of the `size` bytes `f` reads.
+fn viewer_part(
+    req: &mut Req<'_>,
+    ctype: &str,
+    f: &mut (impl Read + Seek),
+    size: u64,
+) -> io::Result<()> {
     let rng = viewer::parse_range(req.header("range"), size);
     if rng == viewer::Range::Bad {
         return viewer_head(
@@ -757,9 +767,13 @@ fn viewer_file(req: &mut Req<'_>, ctype: &str, src: &Path) -> io::Result<()> {
 
 /// `(config, files)` of one run's viewer: the run folder's reads, VCF and SV
 /// VCF that lie inside the run and the root, each track with its index
-/// there too. Files 0 and 1 are the reference and its `.fai`, from any
-/// folder.
-fn run_config(live: &Live, run: &str, d: &Path) -> Result<(Value, Vec<Option<PathBuf>>), String> {
+/// there too (a VCF's index is built from it, [`viewer::private_tbi`]).
+/// Files 0 and 1 are the reference and its `.fai`, from any folder.
+fn run_config(
+    live: &Live,
+    run: &str,
+    d: &Path,
+) -> Result<(Value, Vec<Option<viewer::Served>>), String> {
     let top = realpath(d);
     let root = live.root.clone();
     let ok = |p: &Path| {
@@ -781,11 +795,11 @@ fn run_config(live: &Live, run: &str, d: &Path) -> Result<(Value, Vec<Option<Pat
         keep(sfiles.sv_vcf).as_deref(),
         None,
     )?;
-    let mut files: Vec<Option<PathBuf>> = cfg
+    let mut files: Vec<Option<viewer::Served>> = cfg
         .files
         .iter()
         .enumerate()
-        .map(|(n, f)| (n < 2 || ok(f)).then(|| f.clone()))
+        .map(|(n, f)| (n < 2 || ok(f.path())).then(|| f.clone()))
         .collect();
     let mut json = cfg.json;
     let nums = |t: &Value| -> Vec<usize> {
@@ -897,10 +911,20 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
         && !fname.is_empty()
         && let Ok(n) = n.parse::<usize>()
         && let Some(Some(f)) = files.get(n)
-        && f.file_name().map(|x| x.to_string_lossy().into_owned()) == Some(unquote(fname))
+        && f.name() == unquote(fname)
     {
-        let f = f.clone();
-        return viewer_file(req, "application/octet-stream", &f);
+        return match f {
+            viewer::Served::File(p) => viewer_file(req, "application/octet-stream", p),
+            viewer::Served::PrivateTbi(vcf) => match viewer::private_tbi(vcf) {
+                Ok(tbi) => viewer_part(
+                    req,
+                    "application/octet-stream",
+                    &mut io::Cursor::new(&tbi[..]),
+                    tbi.len() as u64,
+                ),
+                Err(_) => req.deny(404, None),
+            },
+        };
     }
     req.deny(404, None)
 }

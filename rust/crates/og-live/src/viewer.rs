@@ -8,7 +8,8 @@
 //!   /config.json      the reference, the tracks and the start locus (build_config)
 //!   /data/<n>/<name>  the n-th file of the config, its name percent-encoded in
 //!                     the URL: the reference FASTA and its .fai, the BAM or CRAM
-//!                     and its index, the VCF and the SV VCF and their .tbi
+//!                     and its index, the VCF and the SV VCF and the .tbi this
+//!                     server builds for each ([`private_tbi`])
 //! ```
 //!
 //! `scripts/owngenome-view.sh` finds the sample's files and runs it. The
@@ -33,13 +34,15 @@ use crate::state::{obj, s};
 use pycompat::json::{self, Dump, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::num::NonZero;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The only address the viewer listens on.
 pub const BIND: &str = "127.0.0.1";
@@ -250,12 +253,113 @@ pub fn unquote(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A file the viewer may send: one on disk, or the `.tbi` it builds in
+/// memory from the VCF at that path ([`private_tbi`]). A `.tbi` or `.csi`
+/// beside a VCF is never sent: it may be stale, or another file's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Served {
+    File(PathBuf),
+    PrivateTbi(PathBuf),
+}
+
+impl Served {
+    /// The file on disk: the file itself, or the VCF of a private index.
+    pub fn path(&self) -> &Path {
+        match self {
+            Served::File(p) | Served::PrivateTbi(p) => p,
+        }
+    }
+
+    /// The name its URL ends with. A private index is `<VCF name>.tbi`:
+    /// igv.js picks the index format by that ending.
+    pub fn name(&self) -> String {
+        match self {
+            Served::File(p) => file_name(p),
+            Served::PrivateTbi(p) => file_name(p) + ".tbi",
+        }
+    }
+}
+
+/// What makes an open file the same, unchanged file: device, inode, size,
+/// mtime and ctime. A write in place moves ctime even when the writer puts
+/// the mtime back, and no user can set ctime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Key([i64; 7]);
+
+fn key(m: &fs::Metadata) -> Key {
+    Key([
+        m.dev() as i64,
+        m.ino() as i64,
+        m.size() as i64,
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+    ])
+}
+
+/// A built index, or why none could be built.
+pub type Built = Result<Arc<Vec<u8>>, String>;
+
+/// The last builds, newest first, at most [`CACHED`]: (VCF, key, result).
+static BUILDS: Mutex<Vec<(PathBuf, Key, Built)>> = Mutex::new(Vec::new());
+/// Held while an index is built, so only one build runs at a time.
+static BUILDING: Mutex<()> = Mutex::new(());
+const CACHED: usize = 8;
+
+/// The `.tbi` of the BGZF VCF at `vcf`, as BGZF, built in memory by og-io
+/// from the bytes of the file there now, or why it cannot be built (not
+/// BGZF, unsorted, a position past 2^29). A result is kept while the file
+/// keeps its [`Key`]. A file changed less than 2 s ago is built again on
+/// each call: a filesystem with a coarse clock could miss a second write of
+/// the same size within its tick.
+pub fn private_tbi(vcf: &Path) -> Built {
+    let f = File::open(vcf).map_err(|e| format!("cannot open {}: {e}", vcf.display()))?;
+    let stat = |f: &File| f.metadata().map(|m| key(&m)).map_err(|e| e.to_string());
+    let k = stat(&f)?;
+    let kept = || {
+        let builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
+        builds
+            .iter()
+            .find(|(p, bk, _)| p == vcf && *bk == k)
+            .map(|b| b.2.clone())
+    };
+    if let Some(b) = kept() {
+        return b;
+    }
+    let _one = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(b) = kept() {
+        return b;
+    }
+    let built = og_io::tabix_write::build(BufReader::new(&f))
+        .and_then(|idx| {
+            let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN)?;
+            idx.write_to(&mut w)?;
+            w.finish()
+        })
+        .map(Arc::new)
+        .map_err(|e| format!("{}: {e}", vcf.display()));
+    if stat(&f)? != k {
+        return Err(format!("{} changed while it was read", vcf.display()));
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    if now - k.0[5] >= 2 {
+        let mut builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
+        builds.retain(|(p, _, _)| p != vcf);
+        builds.insert(0, (vcf.to_owned(), k, built.clone()));
+        builds.truncate(CACHED);
+    }
+    built
+}
+
 /// What the viewer shows: the igv.js options (`config.json`) and the files
 /// the server may send, `data/<index>/<name>` each.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub json: Value,
-    pub files: Vec<PathBuf>,
+    pub files: Vec<Served>,
     pub locus: String,
     pub sample: String,
 }
@@ -279,8 +383,8 @@ fn file_name(path: &Path) -> String {
 
 /// The config for `sample`: the reference (`fasta`, with its `.fai`
 /// beside it), the reads (with their index, required), the VCF and the SV
-/// VCF (read in pieces with a `.tbi` or `.csi`, whole without), and the
-/// start locus ([`check_locus`]).
+/// VCF (read in pieces through the index [`private_tbi`] builds, whole when
+/// none can be built), and the start locus ([`check_locus`]).
 pub fn build_config(
     sample: &str,
     fasta: &Path,
@@ -289,15 +393,14 @@ pub fn build_config(
     sv_vcf: Option<&Path>,
     locus: Option<&str>,
 ) -> Result<Config, String> {
-    let mut files: Vec<PathBuf> = Vec::new();
-    let mut url = |path: &Path| {
-        files.push(std::path::absolute(path).unwrap_or_else(|_| path.to_owned()));
-        Value::Str(format!(
-            "data/{}/{}",
-            files.len() - 1,
-            quote(&file_name(path))
-        ))
+    let mut files: Vec<Served> = Vec::new();
+    let mut url = |f: Served| {
+        let name = f.name();
+        files.push(f);
+        Value::Str(format!("data/{}/{}", files.len() - 1, quote(&name)))
     };
+    let file =
+        |path: &Path| Served::File(std::path::absolute(path).unwrap_or_else(|_| path.to_owned()));
     let fai = plus(fasta, ".fai");
     if !fasta.is_file() || !fai.is_file() {
         return Err(format!(
@@ -310,8 +413,8 @@ pub fn build_config(
     let reference = obj(vec![
         ("id", s("reference")),
         ("name", s(&file_name(fasta))),
-        ("fastaURL", url(fasta)),
-        ("indexURL", url(&fai)),
+        ("fastaURL", url(file(fasta))),
+        ("indexURL", url(file(&fai))),
     ]);
     let mut tracks = Vec::new();
     if let Some(reads) = reads {
@@ -336,21 +439,23 @@ pub fn build_config(
             ("name", Value::Str(format!("{sample} reads"))),
             ("type", s("alignment")),
             ("format", s(if cram { "cram" } else { "bam" })),
-            ("url", url(reads)),
-            ("indexURL", url(&idx)),
+            ("url", url(file(reads))),
+            ("indexURL", url(file(&idx))),
         ]));
     }
     for (path, name) in [(vcf, "small variants"), (sv_vcf, "structural variants")] {
         let Some(path) = path else { continue };
+        let vcf = file(path);
+        let at = vcf.path().to_owned();
         let mut t = vec![
             ("name", Value::Str(format!("{sample} {name}"))),
             ("type", s("variant")),
             ("format", s("vcf")),
-            ("url", url(path)),
+            ("url", url(vcf)),
         ];
-        match index_of(&[plus(path, ".tbi"), plus(path, ".csi")]) {
-            Some(idx) => t.push(("indexURL", url(&idx))),
-            None => t.push(("indexed", Value::Bool(false))),
+        match private_tbi(&at) {
+            Ok(_) => t.push(("indexURL", url(Served::PrivateTbi(at)))),
+            Err(_) => t.push(("indexed", Value::Bool(false))),
         }
         tracks.push(obj(t));
     }
@@ -417,6 +522,8 @@ pub fn parse_range(header: Option<&str>, size: u64) -> Range {
 enum Source {
     Bytes(Vec<u8>),
     File(PathBuf),
+    /// The `.tbi` [`private_tbi`] builds for this VCF.
+    PrivateTbi(PathBuf),
 }
 
 /// One logged request: `"GET / HTTP/1.1" 200 -`, as Python's
@@ -458,9 +565,13 @@ fn routes(cfg: &Config, assets: &Path, igv_js: &Path) -> HashMap<String, (&'stat
         ),
     );
     for (i, f) in cfg.files.iter().enumerate() {
+        let src = match f {
+            Served::File(p) => Source::File(p.clone()),
+            Served::PrivateTbi(p) => Source::PrivateTbi(p.clone()),
+        };
         r.insert(
-            format!("/data/{i}/{}", file_name(f)),
-            ("application/octet-stream", Source::File(f.clone())),
+            format!("/data/{i}/{}", f.name()),
+            ("application/octet-stream", src),
         );
     }
     r
@@ -563,6 +674,18 @@ pub fn send_file(
 ) -> io::Result<u16> {
     let mut f = File::open(src)?;
     let size = f.metadata()?.len();
+    send_part(out, is_head, ctype, &mut f, size, range)
+}
+
+/// [`send_file`] of the `size` bytes `f` reads.
+fn send_part(
+    out: &mut dyn Write,
+    is_head: bool,
+    ctype: &str,
+    f: &mut (impl Read + Seek),
+    size: u64,
+    range: Option<&str>,
+) -> io::Result<u16> {
     let rng = parse_range(range, size);
     if rng == Range::Bad {
         head(
@@ -676,6 +799,17 @@ fn answer(shared: &Shared, stream: &mut TcpStream) -> io::Result<()> {
                     other => other,
                 }
             }
+            Some((ctype, Source::PrivateTbi(vcf))) => match private_tbi(vcf) {
+                Ok(tbi) => send_part(
+                    stream,
+                    is_head,
+                    ctype,
+                    &mut Cursor::new(&tbi[..]),
+                    tbi.len() as u64,
+                    req.header("range"),
+                ),
+                Err(_) => fail(stream, is_head, 404, "no index can be built for this VCF"),
+            },
         }
     };
     if let (Some(log), Ok(code)) = (&shared.log, &code) {
