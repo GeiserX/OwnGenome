@@ -2,7 +2,7 @@
 # Step 31 prioritises the VEP-annotated variants and runs the compound-het search.
 . "$(dirname "$0")/lib.sh"
 
-run_step 31-slivar.sh "$SAMPLE"
+OG_CLINICAL_INPUT=annotated run_step 31-slivar.sh "$SAMPLE"
 check_step_exit 31-slivar.sh
 
 OUT=$(cat "$STEP_LOG")

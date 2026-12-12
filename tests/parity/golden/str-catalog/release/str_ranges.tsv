@@ -6,19 +6,19 @@ ABCD3	OPDM5_ABCD3	44			118
 NOTCH2NLC	NIID_NOTCH2NLC	37	38	65	66	
 MUC1	ADTKD_MUC1					the reference repeat is 3734 bases, longer than 300: short reads cannot size it
 NAXE	NME_NAXE	7			200	
-STARD7	FAME2_STARD7	0			274	
+STARD7	FAME2_STARD7					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
 AFF3	FRA2A_AFF3	20			300	
 HOXD13	SPD1_HOXD13	15			22	
 GLS	GDPAG_GLS	38			680	
 ATXN7	SCA7_ATXN7	27	28	35	37	
 CNBP	DM2_CNBP	26	27	74	75	
 FOXL2	BPES_FOXL2	14			15	
-YEATS2	FAME4_YEATS2	0			1000	
+YEATS2	FAME4_YEATS2					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
 HTT	HD_HTT	26	27	35	36	
 RFC1	CANVAS_RFC1	11	11	200	400	
 PHOX2B	CCHS_PHOX2B	20	21	25	26	
-RAPGEF2	FAME7_RAPGEF2	1			60	
-MARCHF6	FAME3_MARCHF6	1			650	
+RAPGEF2	FAME7_RAPGEF2					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
+MARCHF6	FAME3_MARCHF6					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
 PPP2R2B	SCA12_PPP2R2B	32	40	49	51	
 FAM193B	OPDM_FAM193B	50	158	158	194	
 TBC1D7	OPDM_TBC1D7	60			83	
@@ -30,7 +30,7 @@ HFG_HOXA13-II	HFG_HOXA13-II	12			18
 HFG_HOXA13-I	HFG_HOXA13-I	14			22	
 ZNF713	FRA7A_ZNF713	22	42	85	450	
 LRP12	OPDM1_LRP12	45			85	
-SAMD12	FAME1_SAMD12	1			105	
+SAMD12	FAME1_SAMD12					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
 C9ORF72	FTDALS1_C9orf72	23	24	30	31	
 FXN	FRDA_FXN	33	34	55	56	
 PRDM12	HSAN-VIII_PRDM12	14			18	
@@ -52,12 +52,12 @@ GOLGA8A	aFTLD-U_GOLGA8A					STRchive describes a risk association without a Mend
 MIR7-2	CHNG3_MIR7-2					pathogenic from 3 units, below the benign maximum 4: a contraction, which Stranger does not grade
 POLG	CPEO_POLG					STRchive gives no pathogenic size
 XYLT1	DBQD2_XYLT1	20			72	
-TNRC6A	FAME6_TNRC6A	8			1100	
-BEAN1	SCA31_BEAN1	14			110	
+TNRC6A	FAME6_TNRC6A					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
+BEAN1	SCA31_BEAN1					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
 THAP11	SCA51_THAP11	38			45	
 ZFHX3	SCA4_ZFHX3	26	27	45	46	
 JPH3	HDL2_JPH3	28	29	39	40	
-RAI1	FAME8_RAI1	2			9	
+RAI1	FAME8_RAI1					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
 EIF4A3	RCPS_EIF4A3	12	13	13	14	
 TYMS	CPUM_TYMS					the reference repeat is 741 bases, longer than 300: short reads cannot size it
 TCF4	FECD3_TCF4	39	40	50	51	

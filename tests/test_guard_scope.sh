@@ -128,23 +128,33 @@ on:
 jobs:
   guard-scope:
     runs-on: ubuntu-latest
+  light:
+    runs-on: ubuntu-latest
   heavy:
     needs: guard-scope
     if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
-  light:
-    runs-on: ubuntu-latest
+    steps:
 EOF
+# A match at the start of a block larger than a pipe must still succeed.
+awk 'BEGIN { for (i = 0; i < 8192; i++) print "      - run: echo padding for a long job" }' >> "${WORK}/guard.yml"
 got=$(GUARD_YML="${WORK}/guard.yml" "$S" jobs)
 if [ "$got" = heavy ]; then ok "jobs lists the job whose if: reads the scope"; else bad "jobs printed '${got}', want heavy"; fi
+
+# block JOB: the lines of JOB in guard.yml, comments left out.
+block() { awk -v j="  $1:" '$0 == j { p = 1; next } p && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { p = 0 } p && !/^[[:space:]]*#/' "$YML"; }
+# Read the whole block. grep -q can give awk SIGPIPE under pipefail.
+needs_scope() { block "$1" | grep -E '^    needs: (guard-scope|\[([a-z-]+, )*guard-scope[],])' > /dev/null; }
+if YML="${WORK}/guard.yml" needs_scope heavy; then ok "a long job needs guard-scope"; else bad "missed guard-scope in a long job"; fi
+rc=0
+YML="${WORK}/guard.yml" needs_scope light || rc=$?
+if [ "$rc" -eq 1 ]; then ok "a job without guard-scope is rejected"; else bad "expected no dependency for light, got status $rc"; fi
 
 # The real guard.yml: the five jobs, each needing guard-scope, and ci-ok.
 want='chrome fake-docker helper-binaries og-musl parity'
 got=$("$S" jobs | paste -sd' ' -)
 if [ "$got" = "$want" ]; then ok "the jobs that skip on a docs-only change: ${got}"; else bad "jobs: '${got}', want '${want}'"; fi
-# block JOB: the lines of JOB in guard.yml, comments left out.
-block() { awk -v j="  $1:" '$0 == j { p = 1; next } p && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { p = 0 } p && !/^[[:space:]]*#/' "$YML"; }
 for j in $("$S" jobs) ci-ok; do
-  if block "$j" | grep -qE '^    needs: (guard-scope|\[([a-z-]+, )*guard-scope[],])'; then ok "${j} needs guard-scope"; else bad "${j} does not need guard-scope"; fi
+  if needs_scope "$j"; then ok "${j} needs guard-scope"; else bad "${j} does not need guard-scope"; fi
 done
 
 # Every script or test file a skipped job's steps name is a file guard-scope

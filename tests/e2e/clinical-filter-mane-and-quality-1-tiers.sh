@@ -79,7 +79,7 @@ cell() {
 }
 
 # --- step 23 -------------------------------------------------------------------
-run_step 23-clinical-filter.sh "$S"
+OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$S"
 check_step_exit 23-clinical-filter.sh
 LOG23=$(cat "$STEP_LOG")
 C="${S}/clinical/${S}"
@@ -104,13 +104,13 @@ check "step 23: the log counts the weak calls" has 'Weak genotype calls \(CALL_C
 check "step 23: the clinical VCF names the floor it used" \
   has '^##PGP_CALL_FLOOR=GQ=30,DP=10,HET_AB=0.2-0.8,HOM_AB=0.8$' "$(bcf view -h "${C}_clinical.vcf.gz" 2>/dev/null)"
 
-CLINICAL_MIN_GQ=0 run_step 23-clinical-filter.sh "$S"
+CLINICAL_MIN_GQ=0 OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$S"
 check_step_exit 23-clinical-filter.sh
 check_eq "step 23 with CLINICAL_MIN_GQ=0: 2000 is no longer weak" "$(cell "$SUM" 2000 CALL_CHECK)" ok
 check_eq "step 23 with CLINICAL_MIN_GQ=0: 2500 is still weak on its alt reads" "$(cell "$SUM" 2500 CALL_WHY)" AB0.29
 
 # --- step 31 -------------------------------------------------------------------
-run_step 31-slivar.sh "$S"
+OG_CLINICAL_INPUT=vep run_step 31-slivar.sh "$S"
 check_step_exit 31-slivar.sh
 LOG31=$(cat "$STEP_LOG")
 L="${S}/slivar/${S}"
@@ -154,7 +154,7 @@ amcsq() {  # amcsq ALT POS CONSEQUENCE IMPACT CANONICAL MANE
   printf 'chr20\t7100\t.\tC\tT\t50\tPASS\tCSQ=%s;AM_pathogenicity=0.9;AM_class=likely_pathogenic\tGT\t0/1\n' \
     "$(amcsq T 7100 missense_variant MODERATE YES NM_0010.1)"
 } > "${GENOME_DIR}/${A}/vep/${A}_vep.vcf"
-run_step 23-clinical-filter.sh "$A"
+OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$A"
 check_step_exit 23-clinical-filter.sh
 CA="${A}/clinical/${A}"
 SUMA="${GENOME_DIR}/${CA}_clinical_summary.tsv"

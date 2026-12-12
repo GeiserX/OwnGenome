@@ -42,30 +42,15 @@ VEP_VCF="${SAMPLE_DIR}/vep/${SAMPLE}_vep.vcf"
 # Optional gene constraint data
 CONSTRAINT_TSV="${GENOME_DIR}/annotations/gnomad_v4.1_constraint.tsv"
 
-# A derived file is used only when it is newer than what it was built from,
-# so a re-run of step 13 is never hidden behind an older _vep.vcf.gz or an
-# older step 30 output. An empty file (an interrupted write) never counts.
-VEP_SRC=""
-if [ -s "$VEP_VCF" ] && { [ ! -s "$VEP_VCF_GZ" ] || [ "$VEP_VCF" -nt "$VEP_VCF_GZ" ]; }; then
-  VEP_SRC="$VEP_VCF"
-elif [ -s "$VEP_VCF_GZ" ]; then
-  VEP_SRC="$VEP_VCF_GZ"
-fi
-INPUT=""
+mkdir -p "$OUTDIR"
+# The report reads the summary; a failed run must not leave an older one behind.
+rm -f "${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
+
+# shellcheck source=lib/clinical-input.sh
+. "$(dirname "$0")/lib/clinical-input.sh"
+select_clinical_input filters
 HAS_VCFANNO=0
-if [ -s "$ANNOTATED_VCF" ] && { [ -z "$VEP_SRC" ] || [ "$ANNOTATED_VCF" -nt "$VEP_SRC" ]; }; then
-  INPUT="$ANNOTATED_VCF"
-  HAS_VCFANNO=1
-elif [ -n "$VEP_SRC" ]; then
-  INPUT="$VEP_SRC"
-  if [ -f "$ANNOTATED_VCF" ]; then
-    echo "NOTICE: ${ANNOTATED_VCF} is older than ${VEP_SRC}; ignoring it. Run step 30 again for the score filters."
-  fi
-else
-  echo "ERROR: No annotated VCF found. Run step 13 (VEP) first."
-  echo "  Expected: ${ANNOTATED_VCF} or ${VEP_VCF_GZ} or ${VEP_VCF}"
-  exit 1
-fi
+if [ "$INPUT" = "$ANNOTATED_VCF" ]; then HAS_VCFANNO=1; fi
 
 CONTAINER_INPUT="/genome/${SAMPLE}/vep/$(basename "$INPUT")"
 
@@ -77,10 +62,6 @@ echo "  vcfanno annotations: $([ "$HAS_VCFANNO" -eq 1 ] && echo 'yes (full filte
 echo "  Output: ${OUTDIR}/"
 echo "============================================"
 echo ""
-
-mkdir -p "$OUTDIR"
-# The report reads the summary; a failed run must not leave an older one behind.
-rm -f "${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
 
 # ── Step 1: Ensure VCF is bgzipped and indexed ────────────────────────
 echo "[1/5] Preparing input VCF..."

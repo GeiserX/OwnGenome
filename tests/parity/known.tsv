@@ -270,12 +270,21 @@ pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx ref
 pgx-refblock-fill	min-gq-51	stderr	report the alternate below the GQ floor
 pgx-refblock-fill	no-final-newline	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	same-start	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
-str-catalog	release	catalog.json	a locus STRchive rates only Limited or Provisional keeps its thresholds and gains an Evidence field
-str-catalog	release-extra	catalog.json	a locus STRchive rates only Limited or Provisional keeps its thresholds and gains an Evidence field
-str-catalog	release-no-ranges	catalog.json	a locus STRchive rates only Limited or Provisional keeps its thresholds and gains an Evidence field
-str-catalog	mix	str_ranges.tsv	the ranges header names og str catalog
-str-catalog	release-extra	str_ranges.tsv	the ranges header names og str catalog
-str-catalog	release	str_ranges.tsv	the ranges header names og str catalog
+str-catalog	release	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier
+str-catalog	release	stdout	the count includes only loci with both thresholds
+str-catalog	release	str_ranges.tsv	the header names og str catalog and missing benign maxima have an explanation
+str-catalog	release-extra	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier
+str-catalog	release-extra	stdout	the count includes only loci with both thresholds
+str-catalog	release-extra	str_ranges.tsv	the header names og str catalog and missing benign maxima have an explanation
+str-catalog	release-no-ranges	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier
+str-catalog	release-no-ranges	stdout	the count includes only loci with both thresholds
+str-catalog	mix	catalog.json	missing benign maxima leave loci ungraded
+str-catalog	mix	stdout	the count includes only loci with both thresholds
+str-catalog	mix	str_ranges.tsv	the header names og str catalog and missing benign maxima have an explanation
+str-catalog	normal-high	catalog.json	a reference count above the pathogenic minimum leaves the locus ungraded instead of aborting conversion
+str-catalog	normal-high	stdout	a reference count above the pathogenic minimum leaves the locus ungraded instead of aborting conversion
+str-catalog	normal-high	exit	a reference count above the pathogenic minimum leaves the locus ungraded instead of aborting conversion
+str-catalog	normal-high	stderr	a reference count above the pathogenic minimum leaves the locus ungraded instead of aborting conversion
 sv-svlen-fix	bad-pos	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	crlf	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	declared	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
@@ -799,6 +808,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-genome-ok	m-genome-ok.txt	The APOE genotype line gives its odds ratios with the rule note (whose studies, not a lifetime risk), as the HTML report does.
+report-render	m-genome-stale	m-genome-stale.txt	The APOE genotype line gives its odds ratios with the rule note (whose studies, not a lifetime risk), as the HTML report does.
 summary-collect	c-full	full.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
 summary-collect	c-float-nan	float-nan.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
 summary-collect	c-float-inf	float-inf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown

@@ -9,12 +9,8 @@
 #      = records out, the STRchive source on every graded locus, and no
 #      status on the loci the catalog leaves ungraded.
 #   4. Made-up reads, in a sample of their own: RFC1 AAGGG reads and SAMD12
-#      (FAME1) TTTCA reads, with an ExpansionHunter VCF that sizes both
-#      above the catalog's normal maximum. Step 9b flags both with the real
-#      Stranger, the RFC1 count reads the catalog's RFC1 (pathogenic_motif,
-#      the shares of og dev fixture rfc1 pathogenic) and the SAMD12 count
-#      pathogenic_motif; the same with TTTTA reads at SAMD12 gives
-#      benign_motif.
+#      (FAME1) TTTCA reads. Only RFC1 is graded. The SAMD12 motif
+#      count still distinguishes TTTCA from TTTTA without a size flag.
 #   5. STRANGER and STRANGER_RFC1 in Nextflow, given the same catalog, write
 #      step 9b's records (INFO keys sorted: Stranger orders the catalog's
 #      keys through a Python set, so their order changes from run to run)
@@ -129,7 +125,7 @@ run_step 09b-stranger.sh "$P"
 check_step_exit 09b-stranger.sh
 check_eq "RFC1 at 100 and 150 AAGGG units: Stranger flags it with the catalog (normal to 11, pathogenic from 400)" \
   "$(status "$P" RFC1)" pre_mutation
-check_eq "SAMD12 at 40 TGAAA units: flagged (normal to the reference's 1, pathogenic from 105)" "$(status "$P" SAMD12)" pre_mutation
+check_eq "SAMD12 has no size grade without a benign maximum" "$(status "$P" SAMD12)" ""
 R_TAB="${GENOME_DIR}/${P}/expansion_hunter/${P}_rfc1_motif.tsv"
 O_TAB="${GENOME_DIR}/${P}/expansion_hunter/${P}_str_motifs.tsv"
 check_eq "RFC1 through the catalog: pathogenic_motif" "$(col "$R_TAB" RFC1 verdict)" pathogenic_motif
@@ -139,7 +135,7 @@ check_eq "SAMD12: TTTCA reads are pathogenic_motif" "$(col "$O_TAB" SAMD12 verdi
 check_eq "SAMD12: five repeat reads, the six reference reads not counted" "$(col "$O_TAB" SAMD12 repeat_reads)" 5
 check_eq "SAMD12: the motif is named as STRchive writes it (TGAAA, the TTTCA of the other strand)" \
   "$(col "$O_TAB" SAMD12 dominant_motif)" TGAAA
-check_eq "the other table holds the flagged motif loci but RFC1" "$(awk 'NR > 1 {print $1}' "$O_TAB" 2>/dev/null | paste -sd, -)" SAMD12
+check_eq "the other table holds the SAMD12 motif evidence" "$(awk 'NR > 1 {print $1}' "$O_TAB" 2>/dev/null | paste -sd, -)" SAMD12
 
 B="${SAMPLE}strcbenign"
 make_sample "$B" TTTTA
@@ -183,7 +179,7 @@ NF
         $8 = kv[1]; for (i = 2; i <= n; i++) $8 = $8 ";" kv[i]
         print }' "$1"
   }
-  check_ge "step 9b graded records to compare" "$(records "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf" | grep -c 'STR_STATUS=')" 2
+  check_eq "only RFC1 has a size grade" "$(records "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf" | grep -c 'STR_STATUS=')" 1
   check "STRANGER grades as step 9b, the same records" \
     cmp -s <(records "${GENOME_DIR}/${P}/expansion_hunter/${P}_eh_stranger.vcf") <(records "${NF_DIR}/${P}_eh_stranger.vcf")
   check "STRANGER_RFC1 writes step 9b's RFC1 table, byte for byte" cmp -s "$R_TAB" "${NF_DIR}/${P}_rfc1_motif.tsv"
