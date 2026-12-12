@@ -792,8 +792,8 @@ const ORACLE: [(&str, u64); 6] = [
     ("no-hit", 0x97e4_dae4_149c_3c39),
     ("no-panel", 0xd855_b5d4_785b_2c3a),
     ("no-sites", 0xa570_9eae_3ca9_1850),
-    ("sv-mca", 0x003a_8f9c_2441_ba65),
-    ("edge", 0xca4a_fec8_1f14_13d8),
+    ("sv-mca", 0x4a22_3b7d_6d67_7e15),
+    ("edge", 0x20ac_72bf_3c91_fe94),
 ];
 
 #[test]
@@ -901,4 +901,61 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     );
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
+}
+
+#[test]
+fn a_called_sv_genotype_in_the_genome_tooltip_carries_its_caveat() {
+    use og_render::sections::annotsv::{SV_CALLER_CALL, SV_GENOTYPE_NOTE};
+    let s = with_sv_mca(
+        r#"[{"sv": "chr7:117480000-117530000", "type": "DEL", "gt": "0/1", "length": "50000", "acmg_class": "5", "genes": ["CFTR"]},
+            {"sv": "chr17:7660000-7690000", "type": "DUP", "gt": "./.", "length": "30000", "acmg_class": "4", "genes": ["TP53"]},
+            {"sv": "chr2:1000000-1100000", "type": "DEL", "length": "100000", "acmg_class": "4", "genes": []}]"#,
+        "[]",
+    );
+    let gm = chart(&s, "genome");
+    let sv = |locus: &str| {
+        gm.marks
+            .iter()
+            .find(|m| m.locus.as_deref() == Some(locus))
+            .unwrap_or_else(|| panic!("no mark at {locus}"))
+    };
+    let called = sv("chr7:117480000-117530000");
+    assert!(called.detail.contains("genotype 0/1"), "{}", called.detail);
+    // The native SVG hover title (the mark's label and detail) says the
+    // called genotype is the caller's call; the no-call title does not.
+    let titles: Vec<&str> = gm
+        .svg
+        .split("<title>")
+        .skip(1)
+        .filter_map(|t| t.split("</title>").next())
+        .collect();
+    let title = |gt: &str| {
+        titles
+            .iter()
+            .find(|t| t.contains(&format!("genotype {gt}")))
+            .unwrap_or_else(|| panic!("no SVG title with genotype {gt}: {titles:?}"))
+    };
+    let caller = og_render::escape::e(&format!("genotype 0/1 ({SV_CALLER_CALL})")).into_owned();
+    assert!(title("0/1").contains(&caller), "{}", title("0/1"));
+    assert!(!title("./.").contains("caller"), "{}", title("./."));
+    assert!(
+        called
+            .caveat
+            .as_deref()
+            .is_some_and(|c| c.contains(SV_GENOTYPE_NOTE)),
+        "{:?}",
+        called.caveat
+    );
+    // controls: no call (./.) and no genotype at all carry only the SV caveat
+    for locus in ["chr17:7660000-7690000", "chr2:1000000-1100000"] {
+        let m = sv(locus);
+        assert!(
+            m.caveat
+                .as_deref()
+                .is_some_and(|c| !c.contains(SV_GENOTYPE_NOTE)
+                    && c.contains("A class 4 or 5 SV made by one caller")),
+            "{locus}: {:?}",
+            m.caveat
+        );
+    }
 }

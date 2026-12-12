@@ -67,6 +67,9 @@ pub struct Finding {
     pub hgvs: Option<String>,
     /// The evidence row `Genotype`, when there is one.
     pub genotype: Option<String>,
+    /// Whether the finding carries a `Genotype caveat` evidence row: its
+    /// genotype is a caller's call to confirm (a structural variant's).
+    pub genotype_caveat: bool,
     pub steps: Vec<String>,
 }
 
@@ -133,6 +136,7 @@ fn finding(v: &Value) -> Option<Finding> {
         title: text(f.get("title")).unwrap_or_default(),
         hgvs: evidence(f, "Variant"),
         genotype: evidence(f, "Genotype"),
+        genotype_caveat: evidence(f, "Genotype caveat").is_some_and(|c| !c.trim().is_empty()),
         steps,
     })
 }

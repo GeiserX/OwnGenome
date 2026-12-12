@@ -385,11 +385,96 @@ pub fn one_copy(chrom: &[u8], pos: u64) -> bool {
     !par.iter().any(|&(a, b)| (a..=b).contains(&pos))
 }
 
+/// How many copies of the bases `lo` to `hi` (1-based, inclusive) a person
+/// carries: 2 off chrX and chrY, and inside one pseudoautosomal region; 1
+/// on a man's chrX or chrY with no base in one. `None` when that does not
+/// follow: a span that crosses a PAR boundary, an empty span, a sex
+/// chromosome of a person of unknown sex outside the PARs, or a woman's
+/// chrY.
+pub fn copies(chrom: &[u8], lo: u64, hi: u64, male: Option<bool>) -> Option<u8> {
+    let par = match chrom.strip_prefix(b"chr").unwrap_or(chrom) {
+        b"X" => &PAR_X,
+        b"Y" => &PAR_Y,
+        _ => return Some(2),
+    };
+    if lo == 0 || hi < lo {
+        return None;
+    }
+    if par.iter().any(|&(a, b)| a <= lo && hi <= b) {
+        return Some(2);
+    }
+    if par.iter().any(|&(a, b)| a <= hi && lo <= b) {
+        return None;
+    }
+    match (male, chrom.ends_with(b"X")) {
+        (Some(true), _) => Some(1),
+        (Some(false), true) => Some(2),
+        _ => None,
+    }
+}
+
+/// What a structural variant caller's GT supports over the affected span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvGenotype {
+    NotCalled,
+    NoAlt,
+    Single,
+    Partial,
+    Hemizygous,
+    Homozygous,
+    Heterozygous,
+    DifferentAlts,
+    Unresolved,
+}
+
+/// Diploid callers can repeat the only allele on a one-copy span. Two
+/// distinct alleles there are conflicting evidence, even when both are ALT.
+pub fn sv_genotype(gt: &str, copies: Option<u8>) -> SvGenotype {
+    use SvGenotype::*;
+    let alleles: Vec<_> = gt.trim().split(['/', '|']).collect();
+    let alt = |a: &str| a.parse::<u32>().is_ok_and(|n| n > 0);
+    match alleles.as_slice() {
+        _ if alleles.iter().all(|a| matches!(*a, "." | "")) => NotCalled,
+        _ if !alleles.iter().any(|a| alt(a)) => NoAlt,
+        [_] if copies == Some(1) => Hemizygous,
+        [_] => Single,
+        [a, b] if a == b && copies == Some(1) => Hemizygous,
+        [a, b] if a == b && copies == Some(2) => Homozygous,
+        [a, b] if copies == Some(2) && alt(a) && alt(b) => DifferentAlts,
+        ["0", _] | [_, "0"] if copies == Some(2) => Heterozygous,
+        [".", _] | [_, "."] if copies == Some(2) => Partial,
+        _ => Unresolved,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::GzEncoder;
+
+    #[test]
+    fn copies_of_a_span() {
+        let man = Some(true);
+        assert_eq!(copies(b"chr1", 5, 9, man), Some(2));
+        assert_eq!(copies(b"chrX", 100_000_000, 100_001_000, man), Some(1));
+        assert_eq!(
+            copies(b"chrX", 100_000_000, 100_001_000, Some(false)),
+            Some(2)
+        );
+        assert_eq!(copies(b"chrX", 100_000_000, 100_001_000, None), None);
+        assert_eq!(copies(b"chrY", 20_000_000, 20_001_000, Some(false)), None);
+        // inside PAR2, across its first base, and ending just before it
+        assert_eq!(copies(b"chrX", 155_701_383, 155_702_000, man), Some(2));
+        assert_eq!(copies(b"chrX", 155_700_001, 155_703_000, man), None);
+        assert_eq!(copies(b"chrX", 155_700_001, 155_701_382, man), Some(1));
+        // PAR1's last base, then the first base past it
+        assert_eq!(copies(b"chrX", 2_781_000, 2_781_479, None), Some(2));
+        assert_eq!(copies(b"chrX", 2_781_479, 2_781_479, man), Some(2));
+        assert_eq!(copies(b"chrX", 2_781_480, 2_790_000, man), Some(1));
+        assert_eq!(copies(b"chrX", 9, 3, man), None);
+        assert_eq!(copies(b"chrX", 0, 3, man), None);
+    }
 
     fn lines(bytes: &[u8], utf8: Utf8) -> Vec<String> {
         let mut l = Lines::new(io::Cursor::new(bytes.to_vec()), utf8);
