@@ -1,0 +1,187 @@
+# Batch tips run core cases, including every base case and all required producers.
+# Full runs include both tiers. The case itself may have additional run conditions.
+01-fixture	core	Check fixture integrity and slice coverage before trusting downstream calls.
+10-validate-setup	core	Require setup validation to reach its summary even on the reduced CI install.
+20-align-02	core	Align fixture reads and check read groups needed by both callers.
+21-deepvariant-03	core	Require the right sample and planted SNV in the primary DeepVariant output.
+22-gatk-haplotypecaller-03a	core	Check that GATK takes sample identity from the alignment read group.
+30-clinvar-screen-06	core	Require the planted pathogenic hit and gene in the primary ClinVar screen.
+31-pharmcat-07	core	Require a readable PharmCAT report with an actual gene call for CPIC.
+32-roh-11	core	Check that the base ROH run emits per-site states for this sample.
+33-mito-haplogroup-12	core	Check that chrM calls yield a haplogroup for downstream reporting.
+34-indexcov-16	core	Require an indexcov sample row without trusting sex inference on short slices.
+35-mosdepth-16b	core	Compare measured depth with the fixture target to catch lost coverage.
+36-mito-variants-20	core	Require mitochondrial calls from the shared alignment for downstream checks.
+37-cyrius-21	core	Verify the pinned offline Cyrius install produces CYP2D6 output for depth checks.
+38-pypgx-32	core	Require a CYP2D6 result from the pinned PyPGx bundle used by later checks.
+39-cpic-27	core	Require CPIC gene rows so an empty PharmCAT parse cannot pass.
+40-vcfanno-30	core	Verify indexing and score transfer into INFO before clinical filtering.
+41-clinical-filter-23	core	Require impactful CSQ records to survive the primary clinical filter.
+42-slivar-31	core	Exercise Slivar prioritization and compound heterozygote search on the base calls.
+50-html-report-24	core	Verify the HTML report preserves the planted hit, gene and significance.
+51-text-report	core	Require the same ClinVar gene in the text summary for report consumers.
+60-nextflow	core	Exercise real Nextflow modules on the shared VCF and BAM and check task failures.
+90-report-assets	core	List external HTML assets to flag potential network requests when reports open.
+acmg-sf-rules-1-reports	core	Catch missing secondary finding rules and carrier lists even when reports render.
+align-read-count-gate-1	core	Reject read loss from truncated pairs before a partial alignment can be used.
+alignment-markdup-gvcf-sex-1-align	core	Check duplicate marking and prevent interrupted writers from leaving a usable BAM.
+alignment-markdup-gvcf-sex-2-ploidy	core	Check sex chromosome ploidy inside and outside PARs to catch invalid genotypes.
+alignment-markdup-gvcf-sex-3-homref	core	Verify reference blocks yield real calls in scoring, PharmCAT and imputation.
+alignment-markdup-gvcf-sex-4-bwamem2	scheduled	Exercise alternate BWA-MEM2 indexing and alignment on a separate mini reference.
+ancestry-fine-grained-1	scheduled	Reserve ancestry painting for full runs because it needs extra panel regions.
+ancient-similarity-1	scheduled	Check optional ancient similarity against synthetic populations and live AADR metadata.
+annotsv-delly-depth-1-chain	scheduled	Check Delly depth contradictions in the specialized AnnotSV input chain.
+annotsv-report-section-1-chain	scheduled	Trace high-class AnnotSV events through both reports in the extended SV suite.
+annotsv-sv-inputs-1-manta	core	Reject whole inversions lacking support at both junctions with a small control.
+archaic-ancestry-1	scheduled	Defer the chromosome-wide IBDmix run and archaic panel build due to their cost.
+bash-step-08-hla	core	Check T1K alleles and require a separate index for each HLA database release.
+bash-step-09-str	core	Produce annotated STR calls needed to verify the stable output contract.
+bash-step-10-telomere	scheduled	Exercise the optional TelomereHunter image and band data on a separate BAM.
+bash-step-11-roh	core	Check PASS filtering and ROH summaries cheaply against the existing Nextflow run.
+bash-step-14-imputation	core	Reject stale chromosome files when rebuilding PASS-only imputation inputs.
+bash-step-19-delly	scheduled	Check Delly exclusion intervals in the full structural caller suite.
+bash-step-20-numt	scheduled	Repeat mitochondrial calling at forced depths to exercise the specialized NuMT filter.
+bash-step-bash42	scheduled	Test empty optional argument lists under legacy Bash in the compatibility suite.
+bloodtype-1	scheduled	Validate blood group markers and RH evidence with extra reads outside the fixture.
+bumps-drop-in-baseline	scheduled	Compare historical tool outputs after the extra NuMT run required by the baseline.
+callability-1-catalog	scheduled	Rebuild the gene catalog from pinned sources during full data refresh checks.
+callability-2-genes	core	Ensure ambiguous reads cannot make an uncallable gene appear covered.
+chip-clonal-1	scheduled	Run optional clonal screening with extra annotation and off-fixture exon reads.
+chip-mt-1-roundtrip	scheduled	Round-trip mitochondrial coordinates through the optional consumer chip format.
+ci-e2e-2-locityper	scheduled	Build a Locityper database and genotype the fixture for optional caller coverage.
+clinical-filter-mane-and-quality-1-tiers	core	Use planted records to catch wrong transcript, genotype or frequency tiers.
+clinical-filter-mane-and-quality-2-vep-norm	core	Check normalization before VEP with real bcftools and a lightweight VEP stand-in.
+clinical-filter-mane-and-quality-3-modules	core	Exercise Nextflow filters on the planted tiers that the base run skips without VEP.
+clinvar-clip-check-1	core	Check spliced read evidence at ClinVar hits and supply the CPSR quality control.
+clinvar-combined-allele-1	core	Verify split records resolve to the combined ClinVar allele on both paths.
+clinvar-conflicting-1	core	Keep disputed classifications out of pathogenic hit counts and secondary findings.
+clinvar-cpsr-quality-1	core	Check call quality floors, frequency annotations and CPSR read evidence.
+clinvar-tier-allele-match	core	Prevent a different allele at a hit position from inheriting the ClinVar tier.
+cn-engine-1-parity	scheduled	Replay frozen RhD, LPA and HBA results at two depths with extra locus downloads.
+cn-guard-1-mapq0	core	Require the mapping quality guard to suppress unreliable CYP21A2 results.
+cn-intervals-1-catalog	scheduled	Rebuild interval definitions from external catalogs with the other pinned data checks.
+cn-intervals-2-hg002	scheduled	Check four copy number intervals on additional reads in the extended locus suite.
+cn-report-1-tables	scheduled	Exercise specialized copy number tables across reports and partner screening.
+comphet-phasing-1-reads	core	Check read-backed phase and missing evidence before accepting compound pairs.
+construct-scan-1-both	scheduled	Extend targeted cDNA checks to a genome-wide scan and deep intronic list.
+consumer-export-1	scheduled	Round-trip consumer exports through liftover in the optional format suite.
+containers-software-versions	core	Match completed Nextflow tasks to pinned image tags for release provenance.
+couple-carrier-1	scheduled	Exercise partner carrier matching with a synthetic second sample in the couple suite.
+couple-common-sv-1	scheduled	Check benign deletion exclusions on synthetic partners in the full couple workflow.
+cpic-phenoconversion-1-medications	core	Check medication effects stay separate from genotype and missing input stops the step.
+cyp21a2-short-reads-1-hg002	scheduled	Test CYP21A2 copy states on additional reads beyond the core mapping guard.
+exomiser-1	scheduled	Run optional Exomiser ranking on its separate worked exome and phenotype data.
+expansions-and-rfc1-1-motif	scheduled	Compare pathogenic and benign RFC1 motifs in the extended repeat suite.
+families-file-1	core	Reject ambiguous family selection and keep each pedigree in its own output folder.
+family-joint-1	core	Stop a swapped pedigree before phasing on both paths using real trio calls.
+fixitfelix-chr21-1	scheduled	Measure masked reference effects on three genes with a separate chr21 benchmark.
+followups-ci-3-sv-rule-regions	scheduled	Rebuild SV rule regions from four upstream files with the full catalog checks.
+followups-clinvar-traits-1-rules-html	scheduled	Check APOL1 and SERPINA1 orientation and HTML rows beyond the core trait tests.
+followups-cn-1-couple-report	scheduled	Test interval and CNVpytor tables in the extended partner and report workflows.
+followups-nf-1-nf-wiring	scheduled	Exercise extra Nextflow table wiring and incomplete optional Locityper installs.
+genome-lookup-1	scheduled	Verify the optional rsID lookup interface against already checked base calls.
+genotype-rule-rows-1-str-extra	scheduled	Test opt-in repeat catalog additions and removal during extended setup coverage.
+genotype-rules-1-phase	scheduled	Exercise trait phasing and online allele checks in the full rules suite.
+genotype-rules-2-g2	scheduled	Verify the APOL1 G2 reader against live dbSNP as a locus-specific extension.
+genotype-rules-2-lpa-null	scheduled	Validate the LPA null marker with external allele records and additional reads.
+genotype-rules-2-smn1-marker	scheduled	Validate the SMN1 marker against dbSNP and real reads in the locus suite.
+gvcf-pass-gate	core	Exclude failed gVCF records from panel scores using the actual filter commands.
+haplogroup-explore-1-files	scheduled	Check haplogroup export formats and branch links for external exploration tools.
+hba-short-read-accuracy-1-nf-report	scheduled	Test Nextflow rendering of HBA alongside SMN in the extended copy number reports.
+hla-second-caller-1-bash	core	Withhold discordant HLA calls from PharmCAT when the second caller is enabled.
+hla-second-caller-2-nextflow	scheduled	Repeat the OptiType comparison in Nextflow after the core Bash concordance test.
+i411-callability-exons-1-mosdepth	core	Catch unread coding exons that a whole-gene depth summary would hide.
+i411-callability-exons-2-catalog	scheduled	Rebuild exon boundaries alongside the gene catalog from pinned annotation data.
+i411-callability-overlap-1-mates	scheduled	Isolate overlapping mate counts on an additional synthetic gene coverage run.
+i411-chrm-shifted-ref-1-step20	core	Verify shifted chrM calls survive remapping because a failed second pass only warns.
+i411-chrm-shifted-ref-2-nextflow	scheduled	Repeat shifted mitochondrial calling under the Nextflow Docker profile.
+i411-nf-vcfanno-ops-1-score-tiers	core	Verify all six score tracks select only high-scoring hits through the module filter.
+i411-sf-mechanism-1-acmg-lof	scheduled	Check ACMG mechanism fields against archived source tables in the full rebuild.
+ibd-segments-1	scheduled	Infer shared segments across a whole trio chromosome with extra phasing data.
+input-validation-synthetic	core	Reject mismatched samples, stale companion provenance and incompatible references.
+live-server-1-weblog	core	Check live progress without exposing ingest tokens in logs or input paths in events.
+lpa-1	scheduled	Exercise optional LPA repeat estimates with extra reads beyond frozen depth checks.
+mei-1	scheduled	Reserve MEGAnE insertion detection for full runs due to chr20 realignment and indexing.
+mito-extended-1-deletions	scheduled	Extend base chrM calls to eKLIPse deletions and copy number on both paths.
+mocha-1	scheduled	Test the optional MoChA image and its chromosome panel in full runs.
+mosaic-loy-lox-1	scheduled	Check mosaic X and Y loss estimates in the extended sex chromosome analysis.
+nextflow-from-fastq-1-bash	scheduled	Repeat alignment and calling under a second sample for full FASTQ parity.
+nextflow-from-fastq-2-nextflow	scheduled	Rebuild the FASTQ pipeline in Nextflow for the paired full-run comparison.
+nextflow-from-fastq-3-sexcheck	core	Require indexcov disagreement to stop Nextflow before BAM analysis starts.
+nextflow-hardening-1-manta	scheduled	Convert Manta breakends and supply the full Nextflow structural parity run.
+nextflow-hardening-2-nf	scheduled	Repeat multiple callers under Docker for SV consensus and Y haplogroup parity.
+nextflow-report-parity-1-sections	scheduled	Recheck extra report sections across engines after phase and cDNA fixtures run.
+nf-exome-1-stub	scheduled	Exercise exome-specific module options in the alternate WES stub matrix.
+nf-wiring-1-report-tables	scheduled	Stage the extended report table set and repeat CPSR read checks in Nextflow.
+nf-wiring-2-sv-str-tools	scheduled	Run real Manta, duphold, repeat and CNVpytor modules in the heavy tool suite.
+output-contract-1-hg002	core	Enforce stable filenames and fields on both engines with broken output controls.
+paralog-catalog-1-gba	scheduled	Add a GBA model to test optional Parascopy catalog expansion on extra reads.
+paralog-checks-and-doc-fixes-1-hba	scheduled	Check a planted HBA deletion in the locus suite beyond the frozen HBA comparison.
+paralog-rows-1	scheduled	Run every Parascopy model and report table with additional reads in full CI.
+paralogs-paraphase-1	scheduled	Test optional Paraphase on HiFi reads and its refusal of short-read input.
+paralogs-report-section-1-nf-report-tables	scheduled	Repeat cDNA, CYP2D6 depth and phase table rendering in Nextflow HTML.
+pgx-1-depth-check	core	Check CYP2D6 depth evidence supports the base PyPGx and Cyrius calls.
+pgx-2-outside-calls	scheduled	Compare HLA outside calls through CPIC after the full FASTQ parity chain.
+pgx-4-parascopy	scheduled	Exercise optional Parascopy SMN copy calls with a separate model install.
+pgx-5-kir	scheduled	Run a second T1K pass against the optional KIR database and check sparse reads.
+pgx-6-gvcf-column	scheduled	Verify supplied gVCF reuse in Nextflow against the full FASTQ run it depends on.
+pgx-inhibitor-rows-1-contraindication	core	Distinguish contraindication warnings from carrier notes and missing evidence.
+pgx-parse-fixes-1-labels	scheduled	Compare PGx phenotype labels after the full Nextflow PyPGx rerun.
+pharmcat-indel-refblocks-1	core	Require complete reference block coverage for multi-base PharmCAT calls.
+pharmcat-mito-input-and-log-1-mtrnr1	core	Withhold weak MT-RNR1 calls and require coverage before reporting reference.
+platelet-antigens-1	scheduled	Extend blood group coverage to platelet and neutrophil markers on planted genotypes.
+prs-1-agreement	scheduled	Compare pgsc_calc with PLINK and a known sum beyond the core hom-ref score.
+prs-2-ancestry	scheduled	Project score percentiles with the extra ancestry panel in the full scoring suite.
+prs-3-panel-measure	scheduled	Keep the 1000 Genomes resource benchmark for explicit branch dispatches only.
+prs-runopts-and-trace-1	scheduled	Check nested scoring flags and trace retention using the FASTQ parity sample.
+prs-scores-and-run-options-1-strand-sex	scheduled	Exercise ambiguous strands and sex-specific scoring with extra catalog downloads.
+prs-scores-and-run-options-2-panel-chrx	scheduled	Check chrX score retention after the full ancestry panel intersection.
+pypgx-cyp2d6-section-1-summary	scheduled	Compare CYP2D6 summary rows and depth status after the extended module rerun.
+qc-1-sample-qc	core	Check identity uncertainty, contamination warnings and sex mismatch stop rules.
+qc-2-nextflow-sample-qc	scheduled	Check duplicate identities and cohort reports in the costly two-row Nextflow QC run.
+qc-3-cram	scheduled	Extend checksum safety tests to archive locking, truncation and full CRAM input runs.
+qc-3-cram-checksum	core	Block BAM deletion or restore on missing checksums and subtle read corruption.
+reference-noalt	core	Detect ALT contigs or incompatible alignments before trusting mapping depth.
+report-followups-1-sections	scheduled	Extend report rendering to genotype rules, SV exclusions and repeat motif tables.
+report-sections-mito-roh-telomere-cnv-1-mito	scheduled	Check mitochondrial annotation pins and extra ROH and telomere report details.
+reports-and-pgx-correctness-clinical	core	Enforce gene names, rarity and splice evidence across clinical selection tiers.
+reports-and-pgx-correctness-pgx	core	Require drug warnings for missing CYP2D6 results and reject empty gene parses.
+reports-and-pgx-correctness-reports	core	Verify report and manifest contents and require task evidence for cache reuse.
+reports-and-pgx-correctness-revel	scheduled	Repeat REVEL header checks on fixture missense sites after the six-track controls.
+roh-af-dflt-1-planted	scheduled	Exercise optional frequency panel effects on an extended planted ROH tract.
+run-all-launcher	scheduled	Replay the launcher from FASTQ through resume and compare with both parity legs.
+run-all-launcher-guards	core	Stop stalled tasks, block reports after driver failure and limit cleanup to owned workers.
+run-all-sample-qc-and-stale-index-1-index-times	scheduled	Verify published index timestamps after the full launcher sequence they require.
+rust-c2b-traits	core	Check APOE ordering and reject invalid trait inputs with small synthetic controls.
+rust-z2e-readers	core	Reject truncated PharmCAT evidence and ambiguous retry trace paths.
+screen-cpsr-sf-switch-1-stub	core	Preserve secondary finding opt-outs on resume and invalidate affected cached tasks.
+screen-pgs-academic-optin-1-stub	core	Keep academic-only scores disabled by default and reject malformed opt-ins.
+setup-gencode-exons-and-nextflow-clip-check-1	scheduled	Repeat the planted ClinVar splice check in the Nextflow module with GENCODE setup.
+short-sample-id-stub	core	Preserve short sample IDs and distinguish ignored failures from fatal HLA errors.
+single-source-lib-ownership	core	Guard sample ownership and require actionable failure on root-owned outputs.
+str-catalog-1-strchive	scheduled	Rebuild the STRchive catalog and exercise additional repeat motifs on full runs.
+str-extra-repeats-1-readings	scheduled	Size extra CFTR and UGT1A1 repeats and verify their optional report rows.
+sv-merge-consensus-check	core	Reject discordant events that clustering alone would promote to SV consensus.
+sv-merge-votes	core	Exclude reference and filtered genotypes from structural caller vote counts.
+sv-mito-telomere-steps-1-sv-merge	core	Check boundary and length controls so nearby distinct deletions stay separate.
+sv-mito-telomere-steps-2-mito	scheduled	Compare haplogroups and contamination reporting after the extended NuMT rerun.
+sv-mito-telomere-steps-3-y-haplogroup	scheduled	Check sex-dependent Yleaf execution on alternate copies of the fixture.
+sv-mito-telomere-steps-4-clinvar-tier	scheduled	Repeat current versus cached ClinVar precedence already covered by allele matching.
+sv-mito-telomere-steps-5-giab	core	Check DeepVariant SNP precision and recall against both offline GIAB truth sets.
+sv-mito-telomere-steps-6-scatter	scheduled	Compare scattered and serial alternate callers in the full execution matrix.
+t3-run-fixes-1-memory-retry	scheduled	Exercise memory escalation and retry caps with stand-ins for two optional tools.
+t3-run-fixes-2-1-prs-kill-ends	scheduled	Test nested PRS termination after the separate pgsc_calc agreement run.
+t3-run-fixes-2-2-shared-outdir-stub	core	Prevent sequential samples from overwriting one another's QC reports and tables.
+t3-run-fixes-2-root-tasks-owner	core	Require root-run tasks to return their work directories to the caller.
+traits-panel-1	scheduled	Verify trait references online and compare the complete panel across engines.
+vcf-precheck-ref-spotcheck-1	core	Refuse wrong-build VCFs even when contig lengths are absent from the header.
+vendor-vcf-intake-1-bash	core	Check carried ClinVar alleles and prepare vendor inputs for intake safety tests.
+vendor-vcf-intake-2-nf-report	core	Verify BAM-free report values and provide the control for vendor input rejection.
+vendor-vcf-intake-3-nf-stops	core	Stop mixed samples, wrong builds and invalid input types before analysis begins.
+vendor-vcf-intake-4-nf-header-clinvar	scheduled	Repeat vendor header handling in Nextflow with an extra ClinVar contig.
+vendor-vcf-intake-5-docs	core	Ensure documented sharing commands remove sample identifiers while preserving calls.
+viral-reads-1	scheduled	Test optional viral screening with planted reads and decoys against extra references.
+vntyper-1	scheduled	Exercise optional VNtyper controls and missing coverage on separate example BAMs.
+y-private-report-1-private-and-tree	scheduled	Check Y variants absent from public trees after the full Y haplogroup parity run.
+y-str-1	scheduled	Compare HipSTR repeat counts using extra reads over the optional Y panel.
+y-tree-current-1-placement	scheduled	Verify current YFull placement against the extended Yleaf run and pinned tree.
