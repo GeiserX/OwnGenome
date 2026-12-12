@@ -42,7 +42,7 @@ step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	
 18	CNVpytor	cnvpytor	yes	CNVPYTOR,CNVPYTOR_VCF	cnvpytor	02	0.33	measured	0.2333	
 19	Delly	delly	yes	DELLY,DELLY_BCF2VCF	delly	02	3.32	measured	0.35	
 20	Mito variants (Mutect2)	mito_variants	yes	MITO_VARIANTS,MITO_VARIANTS_ANNOTATE,MITO_DELETIONS	mito	02	0.03	measured	0.0166	clinvar_file_date@self
-21	Cyrius CYP2D6	cyrius	yes	CYRIUS	cyrius	02	0.25	estimate		
+21	Cyrius CYP2D6	cyrius	yes	CYRIUS_CHECK,CYRIUS	cyrius	02	0.25	estimate		CYRIUS_VERSION
 22	SV consensus merge	survivor_merge	yes	SURVIVOR_PREP,SURVIVOR_MERGE,SURVIVOR_SORT	sv_consensus	04,19,18	0.01	measured	0.0005	
 23	Clinical filter	clinical_filter	yes	CLINICAL_FILTER	clinical	13	0.11	measured	0.0416	
 24	HTML report	html_report	no	HTML_REPORT			0.05	estimate		
@@ -54,7 +54,7 @@ step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	
 29	Somatic (Mutect2)		yes			02	6	estimate		
 30	vcfanno	vcfanno	yes	VCFANNO,VCFANNO_INDEX		13	0.3	estimate		
 31	slivar	slivar	yes	SLIVAR_PRIORITIZE,SLIVAR,COMPHET_PHASE	slivar	13	0.17	measured	0.0666	
-32	pypgx	pypgx	yes	PYPGX,CYP2D6_DEPTH	pypgx	02,03	0.17	measured	0.093	PYPGX_BUNDLE_VERSION
+32	pypgx	pypgx	yes	PYPGX,CYP2D6_PLATFORM,CYP2D6_DEPTH	pypgx	02,03	0.17	measured	0.093	PYPGX_BUNDLE_VERSION
 33	Sample identity and QC	sample_qc	yes	SOMALIER,SOMALIER_RELATE,SOMALIER_RELATE_COHORT,VERIFYBAMID2,SAMPLE_QC	sample_qc,mosaic_sex_loss	02				
 34	CRAM archive	cram_archive	no	CRAM_ARCHIVE		02				
 35	Parascopy SMN1/SMN2	parascopy	yes	PARASCOPY	parascopy	02				

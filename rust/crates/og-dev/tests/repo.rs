@@ -287,6 +287,62 @@ fn set_default(d: &Path, name: &str, value: &str) {
 }
 
 #[test]
+fn every_shared_output_has_distinct_modes_and_real_publishers() {
+    let tmp = Tmp::new("producers");
+    let name = "{sample}/cyrius/{sample}_cyp2d6.tsv";
+    for (processes, want) in [
+        // Both processes would publish the same sample's call in the same run.
+        (
+            "CYRIUS@short-ready,CYRIUS_CHECK@short-ready,CYP2D6_PLATFORM@long",
+            "CYRIUS and CYRIUS_CHECK overlap in mode short-ready",
+        ),
+        (
+            "CYRIUS,CYRIUS_CHECK,CYP2D6_PLATFORM",
+            "needs an exclusive mode",
+        ),
+        (
+            "CYRIUS@short-ready,CYP2D6_PLATFORM@long",
+            "CYRIUS_CHECK (modules/local/cyrius/main.nf) writes",
+        ),
+        (
+            "CYRIUS@short-ready,ROH@short-missing,CYP2D6_PLATFORM@long",
+            "is not what ROH publishes",
+        ),
+        (
+            "CYRIUS@short-ready,REMOVED@short-missing,CYP2D6_PLATFORM@long",
+            "process REMOVED is not in modules/local",
+        ),
+        (
+            "CYRIUS@short-ready,CYRIUS@short-missing,CYP2D6_PLATFORM@long",
+            "publisher CYRIUS listed twice",
+        ),
+    ] {
+        let c = contract_copy(&tmp, name, |cells| cells[3] = processes.to_owned());
+        let (rc, out) = contract(&["--static", "--repo", &s(&repo()), "--contract", &s(&c)]);
+        assert!(rc == 1 && out.contains(want), "{processes}: {out}");
+    }
+}
+
+#[test]
+fn a_second_nextflow_row_cannot_claim_the_same_leg() {
+    let tmp = Tmp::new("legs");
+    let name = "{sample}/cyrius/{sample}_cyp2d6_depth_check.tsv";
+    let c = contract_edit(&tmp, "overlap", |rows| {
+        let row = row_mut(rows, "file", name);
+        row[3] = "CYRIUS".to_owned();
+        let mut other = row.clone();
+        other[3] = "CYP2D6_PLATFORM".to_owned();
+        other[4] = "nextflow".to_owned();
+        rows.push(other);
+    });
+    let (rc, out) = contract(&["--static", "--repo", &s(&repo()), "--contract", &s(&c)]);
+    assert!(
+        rc == 1 && out.contains("overlapping Nextflow rows"),
+        "{out}"
+    );
+}
+
+#[test]
 fn contract_controls_are_refused() {
     type Change = fn(&mut Vec<String>);
     let cases: [(&str, &str, Change, &str); 3] = [

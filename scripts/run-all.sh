@@ -389,13 +389,13 @@ exome_drops() {
   fi
   [[ " ${EXOME_TOOLS} " == *" $1 "* ]]
 }
-plan() {  # plan "STEP Label" TOOL [REASON]: 0 when TOOL runs
+plan() {  # plan "STEP Label" TOOL [REASON] [ACTION]: 0 when TOOL runs
   local r=${3:-} t=${TOOLS:-}; KNOWN+=" $2"
   [[ -n "$NOBAM" || " 16 16b 10 20 21 04 19 15 22 08 09 09b 18 05 28 32 33 35 35b 37 45 46 47 49 50 52 53 " != *" ${1%% *} "* ]] || r="no BAM"
   [ -z "$t" ] || [[ ",${t// /}," == *",$2,"* ]] || r=${r:-not in TOOLS}
   # An exome does not run the step whatever else it lacks (main.nf drops it before it checks the data).
   if exome_drops "$2" && { [ -z "$t" ] || [[ ",${t// /}," == *",$2,"* ]]; }; then r="not run: exome"; fi
-  if [ -z "$r" ]; then SEL+=("$2") RUNS+=("${1%% *}") TOOL_OF[${1%% *}]=$2; printf '  %-28s runs\n' "$1"; return 0; fi
+  if [ -z "$r" ]; then SEL+=("$2") RUNS+=("${1%% *}") TOOL_OF[${1%% *}]=$2; printf '  %-28s %s\n' "$1" "${4:-runs}"; return 0; fi
   printf '  %-28s skipped    (%s)\n' "$1" "$r"; printf 'step\t%s\tskipped (%s)\n' "${1%% *}" "$r" >> "$STATUS"
   evmiss "$1" "$2" "$r"; return 1
 }
@@ -522,12 +522,24 @@ SQ="${G}/reference/somalier/sites.hg38.vcf.gz" VB="${G}/reference/verifybamid2" 
 plan "33 Sample identity and QC" sample_qc "$(need "$SQ" "${VB}/${VP}.UD" "${VB}/${VP}.mu" "${VB}/${VP}.bed")" \
   && NF+=(--somalier_sites "$SQ" --verifybamid2_panel "$VB")
 CY="${G}/tools/cyrius-${CYRIUS_VERSION}" PS="${G}/reference/parascopy-${PARASCOPY_DATA_VERSION}"
-CYSTAMP="python=${PYTHON_IMAGE} lock=$(_digest sha256 "${SCRIPT_DIR}/cyrius-constraints.txt")"
+# shellcheck source=lib/cyrius.sh
+. "${SCRIPT_DIR}/lib/cyrius.sh"
 # Step 21 runs when setup.sh --cyrius installed this version (whoever ran it accepted Cyrius's non-commercial licence).
-CYOK=$([ "$(cat "${CY}/INSTALLED" 2>/dev/null)" != "$CYSTAMP" ] || echo yes)
-plan "21 Cyrius CYP2D6" cyrius "$([ -n "$CYOK" ] || if [ -e "${CY}/INSTALLED" ] || [[ ",${T// /}," == *",cyrius,"* ]]; then
-  echo "data not installed: ${CY#"$G"/} for this version (setup.sh --cyrius)"; else echo "not installed: setup.sh --cyrius (non-commercial licence)"; fi)" \
-  && NF+=(--cyrius_install "$CY") && { [ -n "$T" ] || echo "    (planned because setup.sh --cyrius installed it; TOOLS without cyrius leaves it out)"; }
+CYOK=""
+if cyrius_installed "${CY}/INSTALLED" "$PYTHON_IMAGE" "$(_digest sha256 "${SCRIPT_DIR}/cyrius-constraints.txt")"; then CYOK=yes; fi
+# Explicit selection goes to the workflow even without an installation.
+# Only a short-read row needs the install. Default selection stays opt-in.
+if [[ ",${T// /}," == *",cyrius,"* ]]; then
+  if [ -n "$CYOK" ]; then
+    plan "21 Cyrius CYP2D6" cyrius && NF+=(--cyrius_install "$CY")
+  elif plan "21 Cyrius CYP2D6" cyrius "" "platform check only"; then
+    echo "    (Cyrius on short reads will record not_installed. Run scripts/setup.sh --cyrius.)"
+  fi
+else
+  plan "21 Cyrius CYP2D6" cyrius "$([ -n "$CYOK" ] || if [ -e "${CY}/INSTALLED" ]; then
+    echo "data not installed: ${CY#"$G"/} for this version (setup.sh --cyrius)"; else echo "not installed: setup.sh --cyrius (non-commercial licence)"; fi)" \
+    && NF+=(--cyrius_install "$CY") && echo "    (planned because setup.sh --cyrius installed it; TOOLS without cyrius leaves it out)"
+fi
 plan "35 Parascopy SMN1/SMN2" parascopy "$(optin parascopy || need "${PS}/homology_table/GRCh38.bed.gz")" && NF+=(--parascopy_data "$PS") \
   && NF+=(--parascopy_population "${PARASCOPY_POPULATION:-EUR}")
 # Step 35b reads PacBio HiFi reads only. og paraphase check-bam, which PARAPHASE_CHECK runs too, says whether every

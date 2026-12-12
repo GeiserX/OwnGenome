@@ -292,7 +292,6 @@ workflow {
         ['cnvpytor',         'cnvpytor_resources', '--cnvpytor_resources'],
         ['sample_qc',        'somalier_sites',     '--somalier_sites'],
         ['sample_qc',        'verifybamid2_panel', '--verifybamid2_panel'],
-        ['cyrius',           'cyrius_install',     '--cyrius_install'],
         ['parascopy',        'parascopy_data',     '--parascopy_data'],
         ['y_haplogroup',     'yleaf_data',         '--yleaf_data'],
         ['ancestry_fine',    'ancestry_fine_panel', '--ancestry_fine_panel'],
@@ -922,10 +921,9 @@ workflow {
     ch_somalier_sites     = Channel.value(params.somalier_sites     ? file(params.somalier_sites, checkIfExists: true)     : [])
     ch_verifybamid2_panel = Channel.value(params.verifybamid2_panel ? file(params.verifybamid2_panel, checkIfExists: true) : [])
 
-    // Opt-in steps: Cyrius's install (setup.sh --cyrius), IPD-KIR's kir.dat
+    // Opt-in steps: IPD-KIR's kir.dat
     // (--kir), Parascopy's homology table and models, and its background
     // windows for a BAM that covers part of the genome
-    ch_cyrius_install = Channel.value(params.cyrius_install ? file(params.cyrius_install, checkIfExists: true) : [])
     ch_kir_dat        = Channel.value(params.kir_dat ? file(params.kir_dat, checkIfExists: true) : [])
     ch_parascopy_data = Channel.value(params.parascopy_data ? file(params.parascopy_data, checkIfExists: true) : [])
     ch_parascopy_bed  = Channel.value(params.parascopy_depth_bed ? file(params.parascopy_depth_bed, checkIfExists: true) : [])
@@ -1022,7 +1020,6 @@ workflow {
         ch_pypgx_bundle,
         ch_gvcf,
         BAM_ANALYSIS.out.hla_alleles,
-        ch_cyrius_install,
         ch_gencode_exons,
         BAM_ANALYSIS.out.mito_vcf,
         BAM_ANALYSIS.out.hla_optitype,

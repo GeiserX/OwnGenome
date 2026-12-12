@@ -19,7 +19,12 @@
     resting on one below the GQ floor (task.ext.gq_floor, default 20) marked
     'low-confidence: check the reads', and a gene the table marks
     callable_without_alt=no (GSTT1) 'not callable on this reference' on a BAM
-    without its ALT contig.
+    without its ALT contig. On a long-read BAM (read groups PL:PACBIO or
+    PL:ONT) the check says unsupported_platform: no gene is called from depth,
+    because pypgx's copy-number model reads short-read depth, and the summary
+    marks every bam gene 'not callable on long reads by this path'. The
+    platform is read first, so the ALT contig checks and the depth
+    measurement do not run then; the vcf genes are called as usual.
 
     Equivalent to: scripts/32-pypgx.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -67,25 +72,37 @@ process PYPGX {
     def alt_needs = pgx_rows.findAll { r -> r[1] == 'bam' && r[2] == 'no' }.collect { r -> "${r[0]}:${r[3]}" }.join(' ')
     def gq_floor = task.ext.gq_floor != null ? task.ext.gq_floor : 20
     """
-    # A BAM with ALT or HLA contigs is refused, as scripts/32-pypgx.sh does
-    # (og cn check-bam): its depth splits between a gene and its
-    # ALT copy, and a depth-based count reads that as a deletion. The contig
-    # names come from the BAM's header (og bam contigs).
-    og bam contigs ${bam} > bam_contigs.txt
-    og cn check-bam --header bam_contigs.txt
+    # The BAM's platform first, as scripts/32-pypgx.sh does: og writes the
+    # check here only for long reads (PL:PACBIO or PL:ONT). No gene is then
+    # called from depth, so the ALT contig checks and the depth measurement
+    # below do not run; the vcf genes are called as usual.
+    og pgx cyp2d6-check --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
+    DEPTH_STATUS=""
+    if [ -e ${meta.id}_cyp2d6_depth_check.tsv ]; then
+        DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
+    fi
     OUTBASE="${meta.id}_pypgx_results"
     mkdir -p "\$OUTBASE"
 
-    # CYP2D6 depth check (CYP2D6_DEPTH measured it), with the MAPQ >= 20 and
-    # gene-body shares counted here from the BAM, as scripts/32-pypgx.sh does
-    MEASURE=""
-    if og pgx cyp2d6-measure --bam ${bam} --out cyp2d6_mapq_shares.tsv && [ -s cyp2d6_mapq_shares.tsv ]; then
-        MEASURE="--measure cyp2d6_mapq_shares.tsv"
-    else
-        echo "WARNING: the MAPQ >= 20 and gene-body depth at CYP2D6 was not measured; the check says 'not measured'"
+    if [ "\$DEPTH_STATUS" != unsupported_platform ]; then
+        # A BAM with ALT or HLA contigs is refused, as scripts/32-pypgx.sh does
+        # (og cn check-bam): its depth splits between a gene and its
+        # ALT copy, and a depth-based count reads that as a deletion. The contig
+        # names come from the BAM's header (og bam contigs).
+        og bam contigs ${bam} > bam_contigs.txt
+        og cn check-bam --header bam_contigs.txt
+
+        # CYP2D6 depth check (CYP2D6_DEPTH measured it), with the MAPQ >= 20 and
+        # gene-body shares counted here from the BAM, as scripts/32-pypgx.sh does
+        MEASURE=""
+        if og pgx cyp2d6-measure --bam ${bam} --out cyp2d6_mapq_shares.tsv && [ -s cyp2d6_mapq_shares.tsv ]; then
+            MEASURE="--measure cyp2d6_mapq_shares.tsv"
+        else
+            echo "WARNING: the MAPQ >= 20 and gene-body depth at CYP2D6 was not measured; the check says 'not measured'"
+        fi
+        og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} \$MEASURE --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
+        DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
     fi
-    og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} \$MEASURE --out ${meta.id}_cyp2d6_depth_check.tsv
-    DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
 
     # pypgx reads its bundle from ~/pypgx-bundle. HOME is the task directory,
     # so nothing is written inside the image (a read-only Singularity image
@@ -109,7 +126,7 @@ process PYPGX {
     # case: the summary says it is not callable on this reference, as
     # scripts/32-pypgx.sh does.
     NOT_CALLABLE=""
-    for NEED in ${alt_needs}; do
+    [ "\$DEPTH_STATUS" = unsupported_platform ] || for NEED in ${alt_needs}; do
       G=\${NEED%%:*} C=\${NEED#*:}
       if ! grep -qxF -e "\$C" bam_contigs.txt; then
         echo "NOTICE: the BAM has no \$C contig (reference without ALT contigs); \$G is not callable on this reference and is skipped"
@@ -117,6 +134,16 @@ process PYPGX {
         NOT_CALLABLE="\$NOT_CALLABLE --not-callable \$G"
       fi
     done
+
+    # Long reads (the platform check above): no gene is called from depth,
+    # as scripts/32-pypgx.sh does; the VCF genes are.
+    LONG_READ=""
+    if [ "\$DEPTH_STATUS" = unsupported_platform ]; then
+        awk -F'\\t' '\$1 == "message" {print "NOTICE: " \$2}' ${meta.id}_cyp2d6_depth_check.tsv
+        echo "NOTICE: the bam genes are not called on long reads: \${BAM_GENES}"
+        BAM_GENES=""
+        LONG_READ="--long-read"
+    fi
 
     # Phase 1: Prepare depth of coverage for SV genes
     echo "--- Preparing depth of coverage for SV genes: \${BAM_GENES} ---"
@@ -174,11 +201,11 @@ process PYPGX {
 
     # Consolidate results into the summary TSV, as scripts/32-pypgx.sh does
     og pgx pypgx-summary --outbase "\$OUTBASE" --bam-genes "${bam_genes}" --vcf-genes "${vcf_genes}" \\
-        --vcf ${vcf} --gq-floor ${gq_floor} \$NOT_CALLABLE --out ${meta.id}_pypgx_summary.tsv
+        --vcf ${vcf} --gq-floor ${gq_floor} \$NOT_CALLABLE \$LONG_READ --out ${meta.id}_pypgx_summary.tsv
 
     # A CYP2D6 call from multi-mapped depth is not a call: the row says so
     # (the call stays in CYP2D6/results.zip), as scripts/32-pypgx.sh does.
-    if [ "\$DEPTH_STATUS" != ok ]; then
+    if [ "\$DEPTH_STATUS" != ok ] && [ "\$DEPTH_STATUS" != unsupported_platform ]; then
         awk -F'\\t' -v OFS='\\t' '\$1 == "CYP2D6" {\$2 = "Indeterminate"; \$3 = "Indeterminate (CYP2D6 depth check)"; \$4 = "N/A (CYP2D6 depth check)"; \$6 = "no call (CYP2D6 depth check)"} {print}' \\
             ${meta.id}_pypgx_summary.tsv > summary.tmp
         mv summary.tmp ${meta.id}_pypgx_summary.tsv
@@ -194,7 +221,11 @@ process PYPGX {
     """
     mkdir -p ${meta.id}_pypgx_results
     printf 'Gene\\tDiplotype\\tPhenotype\\tCNV_call\\tSource\\tStatus\\tDefining_variants\\tMin_GQ\\tWeakest_variant\\tDefining_filter\\tQuality\\n' > ${meta.id}_pypgx_summary.tsv
-    printf 'metric\\tvalue\\nstatus\\tok\\nmessage\\tstub\\n' > ${meta.id}_cyp2d6_depth_check.tsv
+    if [ "${depth_q0 ? 'yes' : 'no'}" = no ]; then
+        og pgx cyp2d6-check --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
+    else
+        printf 'metric\\tvalue\\nstatus\\tok\\nmessage\\tstub\\n' > ${meta.id}_cyp2d6_depth_check.tsv
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
