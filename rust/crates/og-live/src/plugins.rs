@@ -772,13 +772,22 @@ fn run_config(live: &Live, run: &str, d: &Path) -> Result<(Value, Vec<Option<Pat
     };
     let sfiles = viewer::sample_files(d, run);
     let keep = |p: Option<PathBuf>| p.filter(|p| ok(p));
+    // A VCF's index and marker are checked against the root before the
+    // marker check opens them: one that resolves out of it drops the VCF.
+    let keep_vcf = |p: Option<PathBuf>| {
+        keep(p).filter(|p| {
+            og_io::owned_index::sidecars(p)
+                .iter()
+                .all(|side| fs::symlink_metadata(side).is_err() || ok(side))
+        })
+    };
     let fasta = live.cfg.viewer_fasta.clone().unwrap_or_default();
     let cfg = viewer::build_config(
         run,
         &fasta,
         keep(sfiles.reads).as_deref(),
-        keep(sfiles.vcf).as_deref(),
-        keep(sfiles.sv_vcf).as_deref(),
+        keep_vcf(sfiles.vcf).as_deref(),
+        keep_vcf(sfiles.sv_vcf).as_deref(),
         None,
     )?;
     let mut files: Vec<Option<PathBuf>> = cfg
@@ -914,6 +923,65 @@ mod tests {
         assert!(valid_finding_id("clinvar-brca1-1") && valid_finding_id("0"));
         assert!(!valid_finding_id("") && !valid_finding_id("-a") && !valid_finding_id("A"));
         assert!(!valid_finding_id(&"a".repeat(81)) && valid_finding_id(&"a".repeat(80)));
+    }
+
+    /// A VCF whose index or marker resolves out of the root gets no track,
+    /// whatever the marker says. The marker here is a copy out of the root
+    /// that vouches for the index in it: read first, it would keep the track.
+    #[test]
+    fn a_vcf_with_a_sidecar_out_of_the_root_gets_no_track() {
+        use std::io::Write;
+        let base = std::env::temp_dir().join(format!("og-live-sidecar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, out) = (base.join("gd"), base.join("out"));
+        let d = root.join("S");
+        std::fs::create_dir_all(d.join("vcf")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let fasta = root.join("ref.fa");
+        std::fs::write(&fasta, ">chr1\nACGT\n").unwrap();
+        std::fs::write(root.join("ref.fa.fai"), "chr1\t4\t6\t4\t5\n").unwrap();
+        let vcf = d.join("vcf/S.vcf.gz");
+        let mut w = og_io::bgzf::Writer::new(
+            std::fs::File::create(&vcf).unwrap(),
+            std::num::NonZero::<usize>::MIN,
+        )
+        .unwrap();
+        w.write_all(
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+              chr1\t2\t.\tC\tT\t60\tPASS\t.\tGT\t0/1\n",
+        )
+        .unwrap();
+        w.finish().unwrap();
+        og_io::owned_index::own(&vcf).unwrap();
+        let mut cfg = crate::server::Config::new(&root);
+        cfg.viewer_fasta = Some(fasta);
+        let access = crate::server::AccessLog::new(&base.join("a.log"), 0.0).unwrap();
+        let live = Live::new(cfg, Vec::new(), access);
+        let tracks = || {
+            let (json, _) = run_config(&live, "S", &d).unwrap();
+            match get(&json, "tracks") {
+                Some(Value::Array(t)) => t.clone(),
+                other => panic!("tracks: {other:?}"),
+            }
+        };
+        let t = tracks();
+        assert_eq!(t.len(), 1);
+        assert!(get(&t[0], "indexURL").is_some(), "{t:?}");
+        for side in og_io::owned_index::sidecars(&vcf) {
+            let away = out.join(side.file_name().unwrap());
+            std::fs::rename(&side, &away).unwrap();
+            std::os::unix::fs::symlink(&away, &side).unwrap();
+            assert_eq!(
+                tracks(),
+                Vec::<Value>::new(),
+                "{} out of the root",
+                side.display()
+            );
+            std::fs::remove_file(&side).unwrap();
+            std::fs::rename(&away, &side).unwrap();
+        }
+        assert_eq!(tracks().len(), 1);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

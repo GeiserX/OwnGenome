@@ -910,7 +910,16 @@ mod tests {
         assert_eq!(meta.len(), 7);
         // BGZF with a tabix index that finds the records.
         assert_eq!(&std::fs::read(&out).unwrap()[..4], &[0x1f, 0x8b, 8, 4]);
-        let mut r = og_io::tabix::Reader::open(&out).unwrap();
+        let mut written = Vec::new();
+        og_io::open(format!("{}.tbi", out.display()))
+            .unwrap()
+            .read_to_end(&mut written)
+            .unwrap();
+        let built = og_io::tabix_write::build(std::fs::File::open(&out).unwrap())
+            .unwrap()
+            .into_bytes();
+        assert_eq!(written, built, "the .tbi beside it indexes these bytes");
+        let mut r = og_io::owned_index::open_or_build(&out).unwrap();
         let hits: Vec<Vec<u8>> = r.query("chrM", 0, 100).collect::<io::Result<_>>().unwrap();
         assert_eq!(hits.len(), 2, "m.3 and m.73");
     }
