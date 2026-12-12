@@ -43,7 +43,7 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-HARNESS_RE='^(tests/smoke/|scripts/ci/image-smoke\.sh$|scripts/ci/changed-images\.sh$|\.github/workflows/container-test\.yml$)'
+HARNESS_RE='^(tests/smoke/|scripts/ci/image-smoke\.sh$|scripts/ci/changed-images\.sh$|\.github/actions/retry-docker/|\.github/workflows/container-test\.yml$)'
 
 # The canary: four cheap rows (1 to 6 minutes each in the monthly run) that
 # together go through the runner's paths, so a change to the runner is proved

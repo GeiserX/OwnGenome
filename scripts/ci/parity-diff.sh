@@ -149,7 +149,7 @@ compare() {
   local a=$1 b=$2 s=$3 item rc=0 bad result detail reason known tmp f side dir
   known=$(printf '%s\n%s\n' "$KNOWN" "${PARITY_KNOWN:-}" | grep -v '^[[:space:]]*$' || true)
   tmp=$(mktemp -d)
-  echo "### Parity: bash scripts against the Nextflow pipeline (${s})"
+  echo "### Parity: bash scripts against the Nextflow pipeline"
   echo
   echo "| Item | Result | Detail |"
   echo "|---|---|---|"
@@ -158,7 +158,7 @@ compare() {
     for side in bash nf; do
       dir=$a; [ "$side" = nf ] && dir=$b
       for f in $(path "$side" "$item" "$s"); do
-        [ -s "${dir}/${f}" ] || bad="${bad} ${side}:${f}"
+        [ -s "${dir}/${f}" ] || bad="${bad} ${side}"
       done
     done
     reason=$(awk -F'\t' -v i="$item" '$1 == i {print $2; exit}' <<<"$known")
@@ -167,14 +167,14 @@ compare() {
     elif [ "$item" = variants ]; then
       read -r oa ob sh mm < <(variants "$a" "$b" "$s" 2>"${tmp}/err" || true) || true
       if ! [[ "${oa:-}${ob:-}${sh:-}${mm:-}" =~ ^[0-9]+$ ]]; then
-        result=ERROR detail="bcftools isec failed: $(head -c 200 "${tmp}/err" | tr '\n' ' ')"
+        result=ERROR detail="bcftools isec failed"
       else
         detail="bash only ${oa}, Nextflow only ${ob}, shared ${sh}, shared with another FILTER or GT ${mm}"
         if [ "$oa" -eq 0 ] && [ "$ob" -eq 0 ] && [ "$mm" -eq 0 ] && [ "$sh" -gt 0 ]; then result=equal; else result=differs; fi
       fi
     else
-      canon "$item" "$a" bash "$s" > "${tmp}/a" 2>"${tmp}/err" || { result=ERROR; detail=$(head -c 200 "${tmp}/err" | tr '\n' ' '); }
-      canon "$item" "$b" nf "$s" > "${tmp}/b" 2>>"${tmp}/err" || { result=ERROR; detail=$(head -c 200 "${tmp}/err" | tr '\n' ' '); }
+      canon "$item" "$a" bash "$s" > "${tmp}/a" 2>"${tmp}/err" || { result=ERROR; detail="comparison tool failed"; }
+      canon "$item" "$b" nf "$s" > "${tmp}/b" 2>>"${tmp}/err" || { result=ERROR; detail="comparison tool failed"; }
       if [ "${result:-}" != ERROR ]; then
         if cmp -s "${tmp}/a" "${tmp}/b"; then
           result=equal
@@ -182,7 +182,6 @@ compare() {
         else
           result=differs
           detail="bash $(grep -c . "${tmp}/a" || true) lines, Nextflow $(grep -c . "${tmp}/b" || true); $(diff "${tmp}/a" "${tmp}/b" | grep -c '^[<>]' || true) lines differ"
-          diff "${tmp}/a" "${tmp}/b" | head -n 20 | sed "s/^/  ${item}: /" >&2 || true
         fi
       fi
     fi
@@ -297,7 +296,13 @@ self_test() {
     [clinvar]="a ClinVar hit added" [roh]="a ROH segment added" [pharmcat]="PharmCAT's genes emptied"
     [prs]="a PRS sum changed" [sv_merged]="an SV consensus record dropped" [y_haplogroup]="the Y haplogroup changed"
   )
-  for item in $ITEMS; do
+  # The control above compares the full set. Each mutation changes only
+  # one item. Limit both fresh and compare to it, so a text-only change
+  # does not also copy the alignment and restart the comparison tools.
+  local selected=$ITEMS
+  local ITEMS
+  for item in $selected; do
+    ITEMS=$item
     fresh; plant "$item"
     if [ "$item" = variants ]; then
       expect "${what[$item]}" '^\| variants \| FAIL: differs \| bash only 1, '
@@ -313,7 +318,7 @@ self_test() {
     fi
   done
   # The list of known differences, and a missing file, on the last item.
-  local k=${ITEMS##* }
+  local k=$ITEMS
   fresh; plant "$k"
   expect "the same difference, listed as known" "^\\| ${k} \\| differs \\(known: planted\\)" "${k}"$'\tplanted' pass
   fresh

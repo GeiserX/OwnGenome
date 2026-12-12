@@ -137,7 +137,7 @@ check "the Nextflow report prints each gene's agreement, both calls, and the KIR
 jq 'del(.sections.hla.data.optitype, .sections.hla.data.kir)' "${R}/summary.json" > "${CASE_TMP}/ctl.summary.json"
 check "the control summary has no OptiType or KIR block" \
   jq -e '.sections.hla.data | type == "object" and (has("optitype") or has("kir") | not)' "${CASE_TMP}/ctl.summary.json"
-"${REPO}/bin/og" report render --summary "${CASE_TMP}/ctl.summary.json" -o "${CASE_TMP}/ctl.html" >/dev/null
+"${REPO}/bin/og" report render --summary "${CASE_TMP}/ctl.summary.json" --detached -o "${CASE_TMP}/ctl.html" >/dev/null
 check "control: the check above rejects that report" not_nf_report_has "${CASE_TMP}/ctl.html"
 rm -rf "${NF_OUT:?}" "${WORK:?}"
 

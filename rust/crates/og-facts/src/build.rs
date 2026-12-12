@@ -2092,7 +2092,8 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
 }
 
 /// The callability catalogue's verdict on a gene short reads did not read.
-fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
+/// `on_exons`: an exome, whose genes step 16b judged on their coding exons.
+fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: bool) -> Value {
     let share = number(get(e, &["share"]));
     let reasons: Vec<&str> = list(e, &["reasons"])
         .iter()
@@ -2109,14 +2110,12 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
         "not_assessed"
     };
     let Some(share) = share else {
-        return cov(
-            id,
-            panel,
-            state,
-            Some("other"),
-            None,
-            Some("not on the reference this run used".to_owned()),
-        );
+        let note = if text(e, &["status"]) == Some("not assessed on an exome") {
+            "not assessed on an exome: step 16b's exon table has no coding exon of this gene"
+        } else {
+            "not on the reference this run used"
+        };
+        return cov(id, panel, state, Some("other"), None, Some(note.to_owned()));
     };
     let reason = if reasons
         .iter()
@@ -2129,8 +2128,13 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
         "low_depth"
     };
     let percent = format_percent(share, min_share);
+    let part = if on_exons {
+        "the gene's coding exons"
+    } else {
+        "the gene"
+    };
     let mut note =
-        format!("{percent}% of the gene had 10 or more reads of mapping quality 20 or more");
+        format!("{percent}% of {part} had 10 or more reads of mapping quality 20 or more");
     if !reasons.is_empty() {
         note.push_str(&format!(" ({})", reasons.join(", ")));
     }
@@ -2155,6 +2159,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let min_share = call
         .and_then(|c| number(get(c, &["min_share"])))
         .unwrap_or(CALLABLE_SHARE);
+    let on_exons = call.is_some_and(|c| matches!(get(c, &["on_exons"]), Some(Value::Bool(true))));
     let clinvar = section(summary, "clinvar").is_some();
     let cpic = section(summary, "cpic");
     let hla = section(summary, "hla");
@@ -2196,7 +2201,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             );
         }
         match (unread.get(gene), &unproven) {
-            (Some(e), _) => callability_row(gene, panel, e, min_share),
+            (Some(e), _) => callability_row(gene, panel, e, min_share, on_exons),
             (None, Some((reason, note))) => cov(
                 gene,
                 panel,
@@ -2303,7 +2308,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         } else {
             unread
                 .get(gene)
-                .map(|e| callability_row(gene, "cpic", e, min_share))
+                .map(|e| callability_row(gene, "cpic", e, min_share, on_exons))
         };
         let rest = rest.filter(|r| text(r, &["state"]) != Some("assessed"));
         let mut row = row;
@@ -2358,7 +2363,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     }
     for (gene, e) in &unread {
         if seen.insert(gene.clone()) {
-            rows.push(callability_row(gene, "callability", e, min_share));
+            rows.push(callability_row(gene, "callability", e, min_share, on_exons));
         }
     }
     // A gene with a PGx or HLA call that no panel names (CYP3A4 has DPWG

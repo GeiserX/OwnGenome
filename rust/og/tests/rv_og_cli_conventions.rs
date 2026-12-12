@@ -186,6 +186,24 @@ fn the_help_fallback_names_the_verb_and_an_unknown_tool_is_still_refused() {
 }
 
 #[test]
+fn version_help_accepts_both_spellings_before_the_option_terminator() {
+    let here = scratch("version");
+    for command in ["version", "--version"] {
+        for flag in ["-h", "--help"] {
+            let out = og_in(&here, &[command, flag]);
+            assert_eq!(out.code, Some(0), "og {command} {flag}");
+            assert_eq!(out.stdout, format!("usage: og {command}\n"));
+            assert!(out.stderr.is_empty());
+        }
+        let out = og_in(&here, &[command, "--", "--help"]);
+        assert_eq!(out.code, Some(2));
+        assert!(out.stdout.is_empty());
+        assert!(out.stderr.contains("unrecognized arguments: -- --help"));
+    }
+    let _ = std::fs::remove_dir_all(&here);
+}
+
+#[test]
 fn og_help_starts_with_how_to_run_a_genome() {
     let here = scratch("root");
     let root = og_in(&here, &["--help"]).stdout;

@@ -16,7 +16,8 @@
 //! locus of several as `VariantId` `LocusId`, Stranger's `NormalMax` and
 //! `PathologicMin` (or `NoThresholds` with the reason: a reference repeat
 //! longer than [`SHORT_READ_LIMIT`] bases, no pathogenic size, or a
-//! contraction), the disease fields Stranger copies, and for a locus where
+//! contraction), STRchive's `Evidence` when it is only Limited or
+//! Provisional, the disease fields Stranger copies, and for a locus where
 //! the motif decides, the motifs `og str motif` counts. At RFC1, AAAGG is
 //! kept benign at the sizes short reads see (Cortese et al. 2019, PMID
 //! 30926972), though STRchive lists it pathogenic. `--extra` appends
@@ -24,7 +25,8 @@
 //! size ranges as a table. `docs/09-str-expansions.md` has the rest.
 //!
 //! The catalog matches the archived `bin/strchive_convert.py` output
-//! (`tests/parity`, tool `str-catalog`). The ranges header names
+//! (`tests/parity`, tool `str-catalog`), but for the `Evidence` field of
+//! a graded weak link. The ranges header names
 //! `og str catalog`. Every input error exits 2 with
 //! `ERROR: ...` and writes nothing, where some (a `null` coordinate, a
 //! locus structure without a repeat, a value of the wrong type) were a
@@ -39,6 +41,11 @@ use std::io::Write;
 
 /// Bases: twice a 150-base read.
 pub const SHORT_READ_LIMIT: i128 = 300;
+/// STRchive's evidence tiers below Moderate. A locus rated only these keeps
+/// its thresholds and gains an `Evidence` field.
+fn weak_evidence(tier: &str) -> bool {
+    matches!(tier, "Limited" | "Provisional")
+}
 /// A motif read in the reads is a short tandem repeat unit, not a VNTR's.
 const MIN_PERIOD: usize = 2;
 const MAX_PERIOD: usize = 6;
@@ -606,6 +613,11 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
                 }
                 entry.insert("NormalMax".to_owned(), normal);
                 entry.insert("PathologicMin".to_owned(), pmin.clone());
+                // A weak disease link keeps its thresholds, and its tier, so
+                // the summary can say a count in range is not a diagnosis.
+                if !evidence.is_empty() && evidence.iter().all(|e| weak_evidence(e)) {
+                    entry.insert("Evidence".to_owned(), strs(&evidence));
+                }
             }
         } else {
             entry.insert(

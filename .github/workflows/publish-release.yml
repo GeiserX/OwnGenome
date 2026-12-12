@@ -85,6 +85,10 @@ jobs:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
+      # A prior release tag can predate this local action.
+      - uses: ./.github/actions/retry-docker
+        if: hashFiles('.github/actions/retry-docker/action.yml') != ''
+
       - name: Exercise the release checks
         run: bash tests/test_release.sh
 

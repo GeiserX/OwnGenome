@@ -2,13 +2,19 @@
 //! written beside them (summary.json, the search index, the charts).
 //!
 //! ```text
-//! og report render (--summary IN.json | --sample S --sample-dir DIR [--json OUT.json]
+//! og report render (--summary IN.json (--sample-dir DIR | --detached)
+//!                   | --sample S --sample-dir DIR [--json OUT.json]
 //!                   [--declared-sex SEX] [--assets DIR] [--run-id ID])
 //!                  [-o REPORT.txt] [-o REPORT.html]
 //!                  [--search-index INDEX.json] [--charts-json CHARTS.json]
 //! ```
 //!
-//! With `--summary` it renders that summary. Without it, it collects the
+//! With `--summary` it renders that summary, and the caller says what the
+//! summary is: `--sample-dir DIR` for a summary of the sample in DIR, which
+//! must still match DIR's secondary-findings setting (exit 3 when it does
+//! not, so the caller collects again), or `--detached` for a saved export or
+//! fixture, rendered as it is. og never guesses the sample from where the
+//! summary sits; with neither it exits 2. Without `--summary` it collects the
 //! summary of the sample folder first (`og summary collect`) and keeps it in
 //! `--json` (default `DIR/summary.json`). `-o` writes the text report for a
 //! `.txt` name and the HTML report for `.html`; it repeats. The HTML report
@@ -34,13 +40,18 @@ use crate::chapters::{Failed, WriterFn, guarded, writer};
 use crate::model::{Summary, py};
 use crate::{charts, html, index, text};
 
-const USAGE: &str = "usage: og report render (--summary IN.json | --sample SAMPLE --sample-dir SAMPLE_DIR \
+const USAGE: &str = "usage: og report render (--summary IN.json (--sample-dir SAMPLE_DIR | --detached) | --sample SAMPLE --sample-dir SAMPLE_DIR \
 [--json OUT.json] [--declared-sex SEX] [--assets ASSETS] [--run-id ID]) [-o REPORT.txt] [-o REPORT.html] \
 [--search-index INDEX.json] [--charts-json CHARTS.json]";
+
+const NEEDS_SAMPLE_OR_DETACHED: &str = "og report render --summary needs one of: --sample-dir DIR \
+(the summary belongs to the sample in DIR; og checks it still matches that sample's secondary-findings setting) \
+or --detached (a saved export or fixture, rendered as it is with no sample check)";
 
 #[derive(Debug, Default)]
 struct Args {
     summary: Option<String>,
+    detached: bool,
     sample: Option<String>,
     sample_dir: Option<String>,
     json: Option<String>,
@@ -72,6 +83,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         };
         match name {
             "--summary" => a.summary = Some(value()?),
+            "--detached" if inline.is_none() => a.detached = true,
+            "--detached" => return Err("argument --detached: takes no value".to_owned()),
             "--sample" => a.sample = Some(value()?),
             "--sample-dir" => a.sample_dir = Some(value()?),
             "--json" => a.json = Some(value()?),
@@ -88,6 +101,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
         if !(o.ends_with(".txt") || o.ends_with(".html")) {
             return Err(format!("-o {o}: the name must end in .txt or .html"));
         }
+    }
+    if a.summary.is_some() {
+        match (a.sample_dir.is_some(), a.detached) {
+            (true, true) => return Err("give --sample-dir or --detached, not both".to_owned()),
+            (false, false) => return Err(NEEDS_SAMPLE_OR_DETACHED.to_owned()),
+            _ => {}
+        }
+    } else if a.detached {
+        return Err("--detached goes with --summary".to_owned());
     }
     if a.summary.is_none() && (a.sample.is_none() || a.sample_dir.is_none()) {
         return Err("give --summary, or --sample and --sample-dir".to_owned());
@@ -228,6 +250,20 @@ fn render(
         let _ = writeln!(err, "og report render: {why}");
         1
     };
+    // A mistyped or empty --sample-dir would read as a sample with the
+    // default setting, so a summary is never checked against it. The test is
+    // og summary collect's: a folder whose entries can be listed.
+    if a.summary.is_some()
+        && let Some(dir) = a.sample_dir.as_deref()
+        && !(std::fs::metadata(dir).is_ok_and(|m| m.is_dir()) && std::fs::read_dir(dir).is_ok())
+    {
+        let _ = writeln!(
+            err,
+            "og report render: --sample-dir '{dir}' is not a readable folder; give the sample's \
+             folder, or --detached for a saved export"
+        );
+        return 2;
+    }
     let (path, body) = match &a.summary {
         Some(p) => (
             p.clone(),
@@ -256,7 +292,23 @@ fn render(
         Ok(s) => s,
         Err(why) => return fail(err, format!("{path}: {why}")),
     };
-    if let Err(why) = apply_visibility(&path, a.sample_dir.as_deref(), s.root_mut()) {
+    if a.summary.is_some() {
+        // A summary of the sample in --sample-dir must match its setting;
+        // a detached one is rendered as its own record.
+        if let Some(dir) = a.sample_dir.as_deref() {
+            match setting_differs(&path, std::path::Path::new(dir), s.root()) {
+                Ok(None) => {}
+                Ok(Some(why)) => {
+                    let _ = writeln!(err, "og report render: {why}");
+                    return 3;
+                }
+                Err(why) => return fail(err, why),
+            }
+            if og_summary::secondary_findings::filtered(s.root()) {
+                og_summary::collect::group_c::prune_saved_annotsv(s.root_mut());
+            }
+        }
+    } else if let Err(why) = apply_visibility(&path, a.sample_dir.as_deref(), s.root_mut()) {
         return fail(err, why);
     }
     let mut failed: Vec<Failed> = Vec::new();
@@ -367,6 +419,29 @@ fn render(
     }
     let _ = writeln!(out, "{}", state_counts(&s));
     0
+}
+
+/// A saved summary rendered for its sample folder (`--sample-dir`) must have
+/// been collected under the folder's secondary-findings setting, in both directions. The setting is read by
+/// the reader og summary collect uses, here, so a symlink or a recorded
+/// command reads as it would to a collect in this place. Exit 3 tells the
+/// caller (generate-report.sh) to collect again.
+fn setting_differs(
+    path: &str,
+    sample_dir: &std::path::Path,
+    data: &Value,
+) -> Result<Option<String>, String> {
+    use og_summary::secondary_findings::{enabled, filtered};
+    let on = enabled(sample_dir)
+        .map_err(|e| format!("cannot read the secondary-findings preference: {e}"))?;
+    Ok((on == filtered(data)).then(|| {
+        format!(
+            "{path} was collected with secondary findings {}, but the sample now {} them. \
+             Collect the summary again.",
+            if on { "withheld" } else { "shown" },
+            if on { "shows" } else { "withholds" },
+        )
+    }))
 }
 
 /// A saved summary associated with a sample must agree with its opt-out

@@ -66,6 +66,28 @@ fn a_gene_whose_body_passed_names_the_exon_that_did_not() {
 }
 
 #[test]
+fn an_exome_says_its_genes_were_judged_on_coding_exons() {
+    let none = r#"{"gene": "GENEE", "hgnc_id": "HGNC:5", "reasons": ["paralog"],
+        "share": null, "status": "not assessed on an exome"}"#;
+    for report in reports(&callability(
+        none,
+        "",
+        r#", "exons_checked": 812, "on_exons": true"#,
+    )) {
+        assert!(
+            report.contains("GENEE (not assessed on an exome)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("of their coding-exon bases had 10"),
+            "{report}"
+        );
+        assert!(report.contains("This is an exome"), "{report}");
+        assert!(!report.contains("introns included"), "{report}");
+    }
+}
+
+#[test]
 fn without_an_exon_table_the_caveat_says_no_exon_was_checked() {
     for report in reports(&callability(NEAR, "", "")) {
         assert!(report.contains("introns included"), "{report}");

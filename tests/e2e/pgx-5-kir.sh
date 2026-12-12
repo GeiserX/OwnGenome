@@ -29,7 +29,7 @@ run_step 24-html-report.sh "$SAMPLE"
 check_step_exit 24-html-report.sh
 HTML="${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html"
 TXT="${CASE_TMP}/${SAMPLE}_report.txt"
-"${REPO}/bin/og" report render --summary "${GENOME_DIR}/${SAMPLE}/summary.json" -o "$TXT" >/dev/null
+"${REPO}/bin/og" report render --summary "${GENOME_DIR}/${SAMPLE}/summary.json" --sample-dir "${GENOME_DIR}/${SAMPLE}" -o "$TXT" >/dev/null
 sed -n '/KIR genes/,/^$/p' "$TXT"
 # kir_shown TXT HTML: each typed gene, or the reason none was typed, and the caveat, in both reports.
 kir_shown() {
@@ -54,7 +54,7 @@ check "both reports show the KIR result and say no step interprets it" kir_shown
 jq 'del(.sections.hla.data.kir)' "${GENOME_DIR}/${SAMPLE}/summary.json" > "${CASE_TMP}/ctl.summary.json"
 check "the control summary has no KIR block" \
   jq -e '.sections.hla.data | type == "object" and (has("kir") | not)' "${CASE_TMP}/ctl.summary.json"
-"${REPO}/bin/og" report render --summary "${CASE_TMP}/ctl.summary.json" -o "${CASE_TMP}/ctl.txt" -o "${CASE_TMP}/ctl.html" >/dev/null
+"${REPO}/bin/og" report render --summary "${CASE_TMP}/ctl.summary.json" --detached -o "${CASE_TMP}/ctl.txt" -o "${CASE_TMP}/ctl.html" >/dev/null
 check "control: without the KIR block the check above rejects both reports" \
   not_kir_shown "${CASE_TMP}/ctl.txt" "${CASE_TMP}/ctl.html"
 echo "- KIR on the fixture: $(grep -c $'^KIR' "${K}/${SAMPLE}_kir_genotype.tsv" 2>/dev/null || echo 0) gene rows typed" >> "$E2E_NOTES"

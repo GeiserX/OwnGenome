@@ -1180,175 +1180,175 @@ couple-genes	bad-header	fixture:couple-catalog,couple-screen/g.gtf,couple-screen
 # report-render: og report render against bin/render_report.py on the summaries of tests/parity/gen/report-corpus.sh,
 # the frame and the sections ported so far (the generator's oracle.sh keeps those parts of the Python's reports).
 # The six text-only cases are summaries whose PRS scores the Python's HTML report cannot render.
-report-render	full	gen:report-corpus.sh	--summary full.json -o full.txt -o full.html	full.txt,full.html	bytes	report render
-report-render	nf	gen:report-corpus.sh	--summary nf.json -o nf.txt -o nf.html	nf.txt,nf.html	bytes	report render
-report-render	hidden	gen:report-corpus.sh	--summary hidden.json -o hidden.txt -o hidden.html	hidden.txt,hidden.html	bytes	report render
-report-render	stale	gen:report-corpus.sh	--summary stale.json -o stale.txt -o stale.html	stale.txt,stale.html	bytes	report render
-report-render	failed	gen:report-corpus.sh	--summary failed.json -o failed.txt -o failed.html	failed.txt,failed.html	bytes	report render
-report-render	failed-nodate	gen:report-corpus.sh	--summary failed-nodate.json -o failed-nodate.txt -o failed-nodate.html	failed-nodate.txt,failed-nodate.html	bytes	report render
-report-render	failed-emptydate	gen:report-corpus.sh	--summary failed-emptydate.json -o failed-emptydate.txt -o failed-emptydate.html	failed-emptydate.txt,failed-emptydate.html	bytes	report render
-report-render	bad-a	gen:report-corpus.sh	--summary bad-a.json -o bad-a.txt -o bad-a.html	bad-a.txt,bad-a.html	bytes	report render
-report-render	bad-b	gen:report-corpus.sh	--summary bad-b.json -o bad-b.txt -o bad-b.html	bad-b.txt,bad-b.html	bytes	report render
-report-render	bad-c	gen:report-corpus.sh	--summary bad-c.json -o bad-c.txt -o bad-c.html	bad-c.txt,bad-c.html	bytes	report render
-report-render	bad-d	gen:report-corpus.sh	--summary bad-d.json -o bad-d.txt -o bad-d.html	bad-d.txt,bad-d.html	bytes	report render
-report-render	bad-e	gen:report-corpus.sh	--summary bad-e.json -o bad-e.txt -o bad-e.html	bad-e.txt,bad-e.html	bytes	report render
-report-render	badgz	gen:report-corpus.sh	--summary badgz.json -o badgz.txt -o badgz.html	badgz.txt,badgz.html	bytes	report render
-report-render	kary-1	gen:report-corpus.sh	--summary kary-1.json -o kary-1.txt -o kary-1.html	kary-1.txt,kary-1.html	bytes	report render
-report-render	kary-2	gen:report-corpus.sh	--summary kary-2.json -o kary-2.txt -o kary-2.html	kary-2.txt,kary-2.html	bytes	report render
-report-render	kary-3	gen:report-corpus.sh	--summary kary-3.json -o kary-3.txt -o kary-3.html	kary-3.txt,kary-3.html	bytes	report render
-report-render	kary-4	gen:report-corpus.sh	--summary kary-4.json -o kary-4.txt -o kary-4.html	kary-4.txt,kary-4.html	bytes	report render
-report-render	kary-5	gen:report-corpus.sh	--summary kary-5.json -o kary-5.txt -o kary-5.html	kary-5.txt,kary-5.html	bytes	report render
-report-render	kary-6	gen:report-corpus.sh	--summary kary-6.json -o kary-6.txt -o kary-6.html	kary-6.txt,kary-6.html	bytes	report render
-report-render	kary-7	gen:report-corpus.sh	--summary kary-7.json -o kary-7.txt -o kary-7.html	kary-7.txt,kary-7.html	bytes	report render
-report-render	kary-8	gen:report-corpus.sh	--summary kary-8.json -o kary-8.txt -o kary-8.html	kary-8.txt,kary-8.html	bytes	report render
-report-render	kary-9	gen:report-corpus.sh	--summary kary-9.json -o kary-9.txt -o kary-9.html	kary-9.txt,kary-9.html	bytes	report render
-report-render	kary-10	gen:report-corpus.sh	--summary kary-10.json -o kary-10.txt -o kary-10.html	kary-10.txt,kary-10.html	bytes	report render
-report-render	crlf	gen:report-corpus.sh	--summary crlf.json -o crlf.txt -o crlf.html	crlf.txt,crlf.html	bytes	report render
-report-render	declared-status	gen:report-corpus.sh	--summary declared-status.json -o declared-status.txt -o declared-status.html	declared-status.txt,declared-status.html	bytes	report render
-report-render	declared-manifest	gen:report-corpus.sh	--summary declared-manifest.json -o declared-manifest.txt -o declared-manifest.html	declared-manifest.txt,declared-manifest.html	bytes	report render
-report-render	declared-qc	gen:report-corpus.sh	--summary declared-qc.json -o declared-qc.txt -o declared-qc.html	declared-qc.txt,declared-qc.html	bytes	report render
-report-render	links	gen:report-corpus.sh	--summary links.json -o links.txt -o links.html	links.txt,links.html	bytes	report render
-report-render	notgz	gen:report-corpus.sh	--summary notgz.json -o notgz.txt -o notgz.html	notgz.txt,notgz.html	bytes	report render
-report-render	empty	gen:report-corpus.sh	--summary empty.json -o empty.txt -o empty.html	empty.txt,empty.html	bytes	report render
-report-render	declared-arg	gen:report-corpus.sh	--summary declared-arg.json -o declared-arg.txt -o declared-arg.html	declared-arg.txt,declared-arg.html	bytes	report render
-report-render	no-assets	gen:report-corpus.sh	--summary no-assets.json -o no-assets.txt -o no-assets.html	no-assets.txt,no-assets.html	bytes	report render
-report-render	c-full	gen:report-corpus.sh	--summary c-full.json -o c-full.txt	c-full.txt	bytes	report render
-report-render	c-float-nan	gen:report-corpus.sh	--summary c-float-nan.json -o c-float-nan.txt	c-float-nan.txt	bytes	report render
-report-render	c-float-inf	gen:report-corpus.sh	--summary c-float-inf.json -o c-float-inf.txt	c-float-inf.txt	bytes	report render
-report-render	c-float--inf	gen:report-corpus.sh	--summary c-float--inf.json -o c-float--inf.txt	c-float--inf.txt	bytes	report render
-report-render	c-nf	gen:report-corpus.sh	--summary c-nf.json -o c-nf.txt -o c-nf.html	c-nf.txt,c-nf.html	bytes	report render
-report-render	c-bad1	gen:report-corpus.sh	--summary c-bad1.json -o c-bad1.txt -o c-bad1.html	c-bad1.txt,c-bad1.html	bytes	report render
-report-render	c-bad2	gen:report-corpus.sh	--summary c-bad2.json -o c-bad2.txt -o c-bad2.html	c-bad2.txt,c-bad2.html	bytes	report render
-report-render	c-g2-left	gen:report-corpus.sh	--summary c-g2-left.json -o c-g2-left.txt -o c-g2-left.html	c-g2-left.txt,c-g2-left.html	bytes	report render
-report-render	c-g2-shifted	gen:report-corpus.sh	--summary c-g2-shifted.json -o c-g2-shifted.txt -o c-g2-shifted.html	c-g2-shifted.txt,c-g2-shifted.html	bytes	report render
-report-render	c-g2-two	gen:report-corpus.sh	--summary c-g2-two.json -o c-g2-two.txt -o c-g2-two.html	c-g2-two.txt,c-g2-two.html	bytes	report render
-report-render	c-g2-gvcf	gen:report-corpus.sh	--summary c-g2-gvcf.json -o c-g2-gvcf.txt -o c-g2-gvcf.html	c-g2-gvcf.txt,c-g2-gvcf.html	bytes	report render
-report-render	c-g2-none	gen:report-corpus.sh	--summary c-g2-none.json -o c-g2-none.txt -o c-g2-none.html	c-g2-none.txt,c-g2-none.html	bytes	report render
-report-render	c-g2-other	gen:report-corpus.sh	--summary c-g2-other.json -o c-g2-other.txt -o c-g2-other.html	c-g2-other.txt,c-g2-other.html	bytes	report render
-report-render	c-g2-nocall	gen:report-corpus.sh	--summary c-g2-nocall.json -o c-g2-nocall.txt -o c-g2-nocall.html	c-g2-nocall.txt,c-g2-nocall.html	bytes	report render
-report-render	c-g2-novcf	gen:report-corpus.sh	--summary c-g2-novcf.json -o c-g2-novcf.txt -o c-g2-novcf.html	c-g2-novcf.txt,c-g2-novcf.html	bytes	report render
-report-render	cb-full	gen:report-corpus.sh	--summary cb-full.json -o cb-full.txt -o cb-full.html	cb-full.txt,cb-full.html	bytes	report render
-report-render	cb-quoted-smn	gen:report-corpus.sh	--summary cb-quoted-smn.json -o cb-quoted-smn.txt -o cb-quoted-smn.html	cb-quoted-smn.txt,cb-quoted-smn.html	bytes	report render
-report-render	cb-quoted-interval	gen:report-corpus.sh	--summary cb-quoted-interval.json -o cb-quoted-interval.txt -o cb-quoted-interval.html	cb-quoted-interval.txt,cb-quoted-interval.html	bytes	report render
-report-render	cb-quoted-dosage	gen:report-corpus.sh	--summary cb-quoted-dosage.json -o cb-quoted-dosage.txt -o cb-quoted-dosage.html	cb-quoted-dosage.txt,cb-quoted-dosage.html	bytes	report render
-report-render	cb-unicode-contig	gen:report-corpus.sh	--summary cb-unicode-contig.json -o cb-unicode-contig.txt -o cb-unicode-contig.html	cb-unicode-contig.txt,cb-unicode-contig.html	bytes	report render
-report-render	cb-nf	gen:report-corpus.sh	--summary cb-nf.json -o cb-nf.txt -o cb-nf.html	cb-nf.txt,cb-nf.html	bytes	report render
-report-render	cb-probable	gen:report-corpus.sh	--summary cb-probable.json -o cb-probable.txt -o cb-probable.html	cb-probable.txt,cb-probable.html	bytes	report render
-report-render	cb-failed	gen:report-corpus.sh	--summary cb-failed.json -o cb-failed.txt -o cb-failed.html	cb-failed.txt,cb-failed.html	bytes	report render
-report-render	cb-bad	gen:report-corpus.sh	--summary cb-bad.json -o cb-bad.txt -o cb-bad.html	cb-bad.txt,cb-bad.html	bytes	report render
-report-render	cb-nfbad	gen:report-corpus.sh	--summary cb-nfbad.json -o cb-nfbad.txt -o cb-nfbad.html	cb-nfbad.txt,cb-nfbad.html	bytes	report render
-report-render	cb-notbi	gen:report-corpus.sh	--summary cb-notbi.json -o cb-notbi.txt -o cb-notbi.html	cb-notbi.txt,cb-notbi.html	bytes	report render
-report-render	cb-notgz	gen:report-corpus.sh	--summary cb-notgz.json -o cb-notgz.txt -o cb-notgz.html	cb-notgz.txt,cb-notgz.html	bytes	report render
-report-render	cb-empty	gen:report-corpus.sh	--summary cb-empty.json -o cb-empty.txt -o cb-empty.html	cb-empty.txt,cb-empty.html	bytes	report render
-report-render	cb-no-assets	gen:report-corpus.sh	--summary cb-no-assets.json -o cb-no-assets.txt -o cb-no-assets.html	cb-no-assets.txt,cb-no-assets.html	bytes	report render
-report-render	all	gen:report-corpus.sh	--summary all.json -o all.txt	all.txt	bytes	report render
-report-render	all-nf	gen:report-corpus.sh	--summary all-nf.json -o all-nf.txt -o all-nf.html	all-nf.txt,all-nf.html	bytes	report render
-report-render	all-bad	gen:report-corpus.sh	--summary all-bad.json -o all-bad.txt -o all-bad.html	all-bad.txt,all-bad.html	bytes	report render
-report-render	all-failed	gen:report-corpus.sh	--summary all-failed.json -o all-failed.txt -o all-failed.html	all-failed.txt,all-failed.html	bytes	report render
-report-render	all-empty	gen:report-corpus.sh	--summary all-empty.json -o all-empty.txt -o all-empty.html	all-empty.txt,all-empty.html	bytes	report render
-report-render	all-history	gen:report-corpus.sh	--summary all-history.json -o all-history.txt	all-history.txt	bytes	report render
-report-render	all-history-bad	gen:report-corpus.sh	--summary all-history-bad.json -o all-history-bad.txt -o all-history-bad.html	all-history-bad.txt,all-history-bad.html	bytes	report render
-report-render	all-inf	gen:report-corpus.sh	--summary all-inf.json -o all-inf.txt -o all-inf.html	all-inf.txt,all-inf.html	bytes	report render
-report-render	all-default-out	gen:report-corpus.sh	--summary all-default-out.json -o all-default-out.txt -o all-default-out.html	all-default-out.txt,all-default-out.html	bytes	report render
-report-render	m-counts-float	gen:report-corpus.sh	--summary m-counts-float.json -o m-counts-float.txt -o m-counts-float.html	m-counts-float.txt,m-counts-float.html	bytes	report render
-report-render	m-counts	gen:report-corpus.sh	--summary m-counts.json -o m-counts.txt -o m-counts.html	m-counts.txt,m-counts.html	bytes	report render
-report-render	m-limits	gen:report-corpus.sh	--summary m-limits.json -o m-limits.txt -o m-limits.html	m-limits.txt,m-limits.html	bytes	report render
-report-render	m-no-manifest	gen:report-corpus.sh	--summary m-no-manifest.json -o m-no-manifest.txt -o m-no-manifest.html	m-no-manifest.txt,m-no-manifest.html	bytes	report render
-report-render	m-qc-failed	gen:report-corpus.sh	--summary m-qc-failed.json -o m-qc-failed.txt -o m-qc-failed.html	m-qc-failed.txt,m-qc-failed.html	bytes	report render
-report-render	m-qc-missing	gen:report-corpus.sh	--summary m-qc-missing.json -o m-qc-missing.txt -o m-qc-missing.html	m-qc-missing.txt,m-qc-missing.html	bytes	report render
-report-render	m-qc-mixed	gen:report-corpus.sh	--summary m-qc-mixed.json -o m-qc-mixed.txt -o m-qc-mixed.html	m-qc-mixed.txt,m-qc-mixed.html	bytes	report render
-report-render	m-qc-ok	gen:report-corpus.sh	--summary m-qc-ok.json -o m-qc-ok.txt -o m-qc-ok.html	m-qc-ok.txt,m-qc-ok.html	bytes	report render
-report-render	m-qc-stale	gen:report-corpus.sh	--summary m-qc-stale.json -o m-qc-stale.txt -o m-qc-stale.html	m-qc-stale.txt,m-qc-stale.html	bytes	report render
-report-render	m-qc-unreadable	gen:report-corpus.sh	--summary m-qc-unreadable.json -o m-qc-unreadable.txt -o m-qc-unreadable.html	m-qc-unreadable.txt,m-qc-unreadable.html	bytes	report render
-report-render	m-recheck-newer	gen:report-corpus.sh	--summary m-recheck-newer.json -o m-recheck-newer.txt -o m-recheck-newer.html	m-recheck-newer.txt,m-recheck-newer.html	bytes	report render
-report-render	m-recheck-none	gen:report-corpus.sh	--summary m-recheck-none.json -o m-recheck-none.txt -o m-recheck-none.html	m-recheck-none.txt,m-recheck-none.html	bytes	report render
-report-render	m-release-empty	gen:report-corpus.sh	--summary m-release-empty.json -o m-release-empty.txt -o m-release-empty.html	m-release-empty.txt,m-release-empty.html	bytes	report render
-report-render	m-release	gen:report-corpus.sh	--summary m-release.json -o m-release.txt -o m-release.html	m-release.txt,m-release.html	bytes	report render
-report-render	m-sample-escape	gen:report-corpus.sh	--summary m-sample-escape.json -o m-sample-escape.txt -o m-sample-escape.html	m-sample-escape.txt,m-sample-escape.html	bytes	report render
-report-render	m-sample-unicode	gen:report-corpus.sh	--summary m-sample-unicode.json -o m-sample-unicode.txt -o m-sample-unicode.html	m-sample-unicode.txt,m-sample-unicode.html	bytes	report render
-report-render	m-sex-agree	gen:report-corpus.sh	--summary m-sex-agree.json -o m-sex-agree.txt -o m-sex-agree.html	m-sex-agree.txt,m-sex-agree.html	bytes	report render
-report-render	m-sex	gen:report-corpus.sh	--summary m-sex.json -o m-sex.txt -o m-sex.html	m-sex.txt,m-sex.html	bytes	report render
-report-render	m-since-all	gen:report-corpus.sh	--summary m-since-all.json -o m-since-all.txt -o m-since-all.html	m-since-all.txt,m-since-all.html	bytes	report render
-report-render	m-since-empty	gen:report-corpus.sh	--summary m-since-empty.json -o m-since-empty.txt -o m-since-empty.html	m-since-empty.txt,m-since-empty.html	bytes	report render
-report-render	m-since-qc	gen:report-corpus.sh	--summary m-since-qc.json -o m-since-qc.txt -o m-since-qc.html	m-since-qc.txt,m-since-qc.html	bytes	report render
-report-render	m-since-text	gen:report-corpus.sh	--summary m-since-text.json -o m-since-text.txt -o m-since-text.html	m-since-text.txt,m-since-text.html	bytes	report render
-report-render	m-started	gen:report-corpus.sh	--summary m-started.json -o m-started.txt -o m-started.html	m-started.txt,m-started.html	bytes	report render
-report-render	m-variants-failed	gen:report-corpus.sh	--summary m-variants-failed.json -o m-variants-failed.txt -o m-variants-failed.html	m-variants-failed.txt,m-variants-failed.html	bytes	report render
-report-render	m-variants-missing	gen:report-corpus.sh	--summary m-variants-missing.json -o m-variants-missing.txt -o m-variants-missing.html	m-variants-missing.txt,m-variants-missing.html	bytes	report render
-report-render	m-variants-ok	gen:report-corpus.sh	--summary m-variants-ok.json -o m-variants-ok.txt -o m-variants-ok.html	m-variants-ok.txt,m-variants-ok.html	bytes	report render
-report-render	m-variants-stale	gen:report-corpus.sh	--summary m-variants-stale.json -o m-variants-stale.txt -o m-variants-stale.html	m-variants-stale.txt,m-variants-stale.html	bytes	report render
-report-render	m-variants-unreadable	gen:report-corpus.sh	--summary m-variants-unreadable.json -o m-variants-unreadable.txt -o m-variants-unreadable.html	m-variants-unreadable.txt,m-variants-unreadable.html	bytes	report render
-report-render	m-pgx-ok	gen:report-corpus.sh	--summary m-pgx-ok.json -o m-pgx-ok.txt -o m-pgx-ok.html	m-pgx-ok.txt,m-pgx-ok.html	bytes	report render
-report-render	m-pgx-stale	gen:report-corpus.sh	--summary m-pgx-stale.json -o m-pgx-stale.txt -o m-pgx-stale.html	m-pgx-stale.txt,m-pgx-stale.html	bytes	report render
-report-render	m-pgx-states	gen:report-corpus.sh	--summary m-pgx-states.json -o m-pgx-states.txt -o m-pgx-states.html	m-pgx-states.txt,m-pgx-states.html	bytes	report render
-report-render	m-pgx-calls	gen:report-corpus.sh	--summary m-pgx-calls.json -o m-pgx-calls.txt -o m-pgx-calls.html	m-pgx-calls.txt,m-pgx-calls.html	bytes	report render
-report-render	m-hla-ok	gen:report-corpus.sh	--summary m-hla-ok.json -o m-hla-ok.txt -o m-hla-ok.html	m-hla-ok.txt,m-hla-ok.html	bytes	report render
-report-render	m-hla-none	gen:report-corpus.sh	--summary m-hla-none.json -o m-hla-none.txt -o m-hla-none.html	m-hla-none.txt,m-hla-none.html	bytes	report render
-report-render	m-hla-failed	gen:report-corpus.sh	--summary m-hla-failed.json -o m-hla-failed.txt -o m-hla-failed.html	m-hla-failed.txt,m-hla-failed.html	bytes	report render
-report-render	m-mito-ok	gen:report-corpus.sh	--summary m-mito-ok.json -o m-mito-ok.txt -o m-mito-ok.html	m-mito-ok.txt,m-mito-ok.html	bytes	report render
-report-render	m-mito-notes	gen:report-corpus.sh	--summary m-mito-notes.json -o m-mito-notes.txt -o m-mito-notes.html	m-mito-notes.txt,m-mito-notes.html	bytes	report render
-report-render	m-mito-copies	gen:report-corpus.sh	--summary m-mito-copies.json -o m-mito-copies.txt -o m-mito-copies.html	m-mito-copies.txt,m-mito-copies.html	bytes	report render
-report-render	m-mito-failed	gen:report-corpus.sh	--summary m-mito-failed.json -o m-mito-failed.txt -o m-mito-failed.html	m-mito-failed.txt,m-mito-failed.html	bytes	report render
+report-render	full	gen:report-corpus.sh	--summary full.json --detached -o full.txt -o full.html	full.txt,full.html	bytes	report render
+report-render	nf	gen:report-corpus.sh	--summary nf.json --detached -o nf.txt -o nf.html	nf.txt,nf.html	bytes	report render
+report-render	hidden	gen:report-corpus.sh	--summary hidden.json --detached -o hidden.txt -o hidden.html	hidden.txt,hidden.html	bytes	report render
+report-render	stale	gen:report-corpus.sh	--summary stale.json --detached -o stale.txt -o stale.html	stale.txt,stale.html	bytes	report render
+report-render	failed	gen:report-corpus.sh	--summary failed.json --detached -o failed.txt -o failed.html	failed.txt,failed.html	bytes	report render
+report-render	failed-nodate	gen:report-corpus.sh	--summary failed-nodate.json --detached -o failed-nodate.txt -o failed-nodate.html	failed-nodate.txt,failed-nodate.html	bytes	report render
+report-render	failed-emptydate	gen:report-corpus.sh	--summary failed-emptydate.json --detached -o failed-emptydate.txt -o failed-emptydate.html	failed-emptydate.txt,failed-emptydate.html	bytes	report render
+report-render	bad-a	gen:report-corpus.sh	--summary bad-a.json --detached -o bad-a.txt -o bad-a.html	bad-a.txt,bad-a.html	bytes	report render
+report-render	bad-b	gen:report-corpus.sh	--summary bad-b.json --detached -o bad-b.txt -o bad-b.html	bad-b.txt,bad-b.html	bytes	report render
+report-render	bad-c	gen:report-corpus.sh	--summary bad-c.json --detached -o bad-c.txt -o bad-c.html	bad-c.txt,bad-c.html	bytes	report render
+report-render	bad-d	gen:report-corpus.sh	--summary bad-d.json --detached -o bad-d.txt -o bad-d.html	bad-d.txt,bad-d.html	bytes	report render
+report-render	bad-e	gen:report-corpus.sh	--summary bad-e.json --detached -o bad-e.txt -o bad-e.html	bad-e.txt,bad-e.html	bytes	report render
+report-render	badgz	gen:report-corpus.sh	--summary badgz.json --detached -o badgz.txt -o badgz.html	badgz.txt,badgz.html	bytes	report render
+report-render	kary-1	gen:report-corpus.sh	--summary kary-1.json --detached -o kary-1.txt -o kary-1.html	kary-1.txt,kary-1.html	bytes	report render
+report-render	kary-2	gen:report-corpus.sh	--summary kary-2.json --detached -o kary-2.txt -o kary-2.html	kary-2.txt,kary-2.html	bytes	report render
+report-render	kary-3	gen:report-corpus.sh	--summary kary-3.json --detached -o kary-3.txt -o kary-3.html	kary-3.txt,kary-3.html	bytes	report render
+report-render	kary-4	gen:report-corpus.sh	--summary kary-4.json --detached -o kary-4.txt -o kary-4.html	kary-4.txt,kary-4.html	bytes	report render
+report-render	kary-5	gen:report-corpus.sh	--summary kary-5.json --detached -o kary-5.txt -o kary-5.html	kary-5.txt,kary-5.html	bytes	report render
+report-render	kary-6	gen:report-corpus.sh	--summary kary-6.json --detached -o kary-6.txt -o kary-6.html	kary-6.txt,kary-6.html	bytes	report render
+report-render	kary-7	gen:report-corpus.sh	--summary kary-7.json --detached -o kary-7.txt -o kary-7.html	kary-7.txt,kary-7.html	bytes	report render
+report-render	kary-8	gen:report-corpus.sh	--summary kary-8.json --detached -o kary-8.txt -o kary-8.html	kary-8.txt,kary-8.html	bytes	report render
+report-render	kary-9	gen:report-corpus.sh	--summary kary-9.json --detached -o kary-9.txt -o kary-9.html	kary-9.txt,kary-9.html	bytes	report render
+report-render	kary-10	gen:report-corpus.sh	--summary kary-10.json --detached -o kary-10.txt -o kary-10.html	kary-10.txt,kary-10.html	bytes	report render
+report-render	crlf	gen:report-corpus.sh	--summary crlf.json --detached -o crlf.txt -o crlf.html	crlf.txt,crlf.html	bytes	report render
+report-render	declared-status	gen:report-corpus.sh	--summary declared-status.json --detached -o declared-status.txt -o declared-status.html	declared-status.txt,declared-status.html	bytes	report render
+report-render	declared-manifest	gen:report-corpus.sh	--summary declared-manifest.json --detached -o declared-manifest.txt -o declared-manifest.html	declared-manifest.txt,declared-manifest.html	bytes	report render
+report-render	declared-qc	gen:report-corpus.sh	--summary declared-qc.json --detached -o declared-qc.txt -o declared-qc.html	declared-qc.txt,declared-qc.html	bytes	report render
+report-render	links	gen:report-corpus.sh	--summary links.json --detached -o links.txt -o links.html	links.txt,links.html	bytes	report render
+report-render	notgz	gen:report-corpus.sh	--summary notgz.json --detached -o notgz.txt -o notgz.html	notgz.txt,notgz.html	bytes	report render
+report-render	empty	gen:report-corpus.sh	--summary empty.json --detached -o empty.txt -o empty.html	empty.txt,empty.html	bytes	report render
+report-render	declared-arg	gen:report-corpus.sh	--summary declared-arg.json --detached -o declared-arg.txt -o declared-arg.html	declared-arg.txt,declared-arg.html	bytes	report render
+report-render	no-assets	gen:report-corpus.sh	--summary no-assets.json --detached -o no-assets.txt -o no-assets.html	no-assets.txt,no-assets.html	bytes	report render
+report-render	c-full	gen:report-corpus.sh	--summary c-full.json --detached -o c-full.txt	c-full.txt	bytes	report render
+report-render	c-float-nan	gen:report-corpus.sh	--summary c-float-nan.json --detached -o c-float-nan.txt	c-float-nan.txt	bytes	report render
+report-render	c-float-inf	gen:report-corpus.sh	--summary c-float-inf.json --detached -o c-float-inf.txt	c-float-inf.txt	bytes	report render
+report-render	c-float--inf	gen:report-corpus.sh	--summary c-float--inf.json --detached -o c-float--inf.txt	c-float--inf.txt	bytes	report render
+report-render	c-nf	gen:report-corpus.sh	--summary c-nf.json --detached -o c-nf.txt -o c-nf.html	c-nf.txt,c-nf.html	bytes	report render
+report-render	c-bad1	gen:report-corpus.sh	--summary c-bad1.json --detached -o c-bad1.txt -o c-bad1.html	c-bad1.txt,c-bad1.html	bytes	report render
+report-render	c-bad2	gen:report-corpus.sh	--summary c-bad2.json --detached -o c-bad2.txt -o c-bad2.html	c-bad2.txt,c-bad2.html	bytes	report render
+report-render	c-g2-left	gen:report-corpus.sh	--summary c-g2-left.json --detached -o c-g2-left.txt -o c-g2-left.html	c-g2-left.txt,c-g2-left.html	bytes	report render
+report-render	c-g2-shifted	gen:report-corpus.sh	--summary c-g2-shifted.json --detached -o c-g2-shifted.txt -o c-g2-shifted.html	c-g2-shifted.txt,c-g2-shifted.html	bytes	report render
+report-render	c-g2-two	gen:report-corpus.sh	--summary c-g2-two.json --detached -o c-g2-two.txt -o c-g2-two.html	c-g2-two.txt,c-g2-two.html	bytes	report render
+report-render	c-g2-gvcf	gen:report-corpus.sh	--summary c-g2-gvcf.json --detached -o c-g2-gvcf.txt -o c-g2-gvcf.html	c-g2-gvcf.txt,c-g2-gvcf.html	bytes	report render
+report-render	c-g2-none	gen:report-corpus.sh	--summary c-g2-none.json --detached -o c-g2-none.txt -o c-g2-none.html	c-g2-none.txt,c-g2-none.html	bytes	report render
+report-render	c-g2-other	gen:report-corpus.sh	--summary c-g2-other.json --detached -o c-g2-other.txt -o c-g2-other.html	c-g2-other.txt,c-g2-other.html	bytes	report render
+report-render	c-g2-nocall	gen:report-corpus.sh	--summary c-g2-nocall.json --detached -o c-g2-nocall.txt -o c-g2-nocall.html	c-g2-nocall.txt,c-g2-nocall.html	bytes	report render
+report-render	c-g2-novcf	gen:report-corpus.sh	--summary c-g2-novcf.json --detached -o c-g2-novcf.txt -o c-g2-novcf.html	c-g2-novcf.txt,c-g2-novcf.html	bytes	report render
+report-render	cb-full	gen:report-corpus.sh	--summary cb-full.json --detached -o cb-full.txt -o cb-full.html	cb-full.txt,cb-full.html	bytes	report render
+report-render	cb-quoted-smn	gen:report-corpus.sh	--summary cb-quoted-smn.json --detached -o cb-quoted-smn.txt -o cb-quoted-smn.html	cb-quoted-smn.txt,cb-quoted-smn.html	bytes	report render
+report-render	cb-quoted-interval	gen:report-corpus.sh	--summary cb-quoted-interval.json --detached -o cb-quoted-interval.txt -o cb-quoted-interval.html	cb-quoted-interval.txt,cb-quoted-interval.html	bytes	report render
+report-render	cb-quoted-dosage	gen:report-corpus.sh	--summary cb-quoted-dosage.json --detached -o cb-quoted-dosage.txt -o cb-quoted-dosage.html	cb-quoted-dosage.txt,cb-quoted-dosage.html	bytes	report render
+report-render	cb-unicode-contig	gen:report-corpus.sh	--summary cb-unicode-contig.json --detached -o cb-unicode-contig.txt -o cb-unicode-contig.html	cb-unicode-contig.txt,cb-unicode-contig.html	bytes	report render
+report-render	cb-nf	gen:report-corpus.sh	--summary cb-nf.json --detached -o cb-nf.txt -o cb-nf.html	cb-nf.txt,cb-nf.html	bytes	report render
+report-render	cb-probable	gen:report-corpus.sh	--summary cb-probable.json --detached -o cb-probable.txt -o cb-probable.html	cb-probable.txt,cb-probable.html	bytes	report render
+report-render	cb-failed	gen:report-corpus.sh	--summary cb-failed.json --detached -o cb-failed.txt -o cb-failed.html	cb-failed.txt,cb-failed.html	bytes	report render
+report-render	cb-bad	gen:report-corpus.sh	--summary cb-bad.json --detached -o cb-bad.txt -o cb-bad.html	cb-bad.txt,cb-bad.html	bytes	report render
+report-render	cb-nfbad	gen:report-corpus.sh	--summary cb-nfbad.json --detached -o cb-nfbad.txt -o cb-nfbad.html	cb-nfbad.txt,cb-nfbad.html	bytes	report render
+report-render	cb-notbi	gen:report-corpus.sh	--summary cb-notbi.json --detached -o cb-notbi.txt -o cb-notbi.html	cb-notbi.txt,cb-notbi.html	bytes	report render
+report-render	cb-notgz	gen:report-corpus.sh	--summary cb-notgz.json --detached -o cb-notgz.txt -o cb-notgz.html	cb-notgz.txt,cb-notgz.html	bytes	report render
+report-render	cb-empty	gen:report-corpus.sh	--summary cb-empty.json --detached -o cb-empty.txt -o cb-empty.html	cb-empty.txt,cb-empty.html	bytes	report render
+report-render	cb-no-assets	gen:report-corpus.sh	--summary cb-no-assets.json --detached -o cb-no-assets.txt -o cb-no-assets.html	cb-no-assets.txt,cb-no-assets.html	bytes	report render
+report-render	all	gen:report-corpus.sh	--summary all.json --detached -o all.txt	all.txt	bytes	report render
+report-render	all-nf	gen:report-corpus.sh	--summary all-nf.json --detached -o all-nf.txt -o all-nf.html	all-nf.txt,all-nf.html	bytes	report render
+report-render	all-bad	gen:report-corpus.sh	--summary all-bad.json --detached -o all-bad.txt -o all-bad.html	all-bad.txt,all-bad.html	bytes	report render
+report-render	all-failed	gen:report-corpus.sh	--summary all-failed.json --detached -o all-failed.txt -o all-failed.html	all-failed.txt,all-failed.html	bytes	report render
+report-render	all-empty	gen:report-corpus.sh	--summary all-empty.json --detached -o all-empty.txt -o all-empty.html	all-empty.txt,all-empty.html	bytes	report render
+report-render	all-history	gen:report-corpus.sh	--summary all-history.json --detached -o all-history.txt	all-history.txt	bytes	report render
+report-render	all-history-bad	gen:report-corpus.sh	--summary all-history-bad.json --detached -o all-history-bad.txt -o all-history-bad.html	all-history-bad.txt,all-history-bad.html	bytes	report render
+report-render	all-inf	gen:report-corpus.sh	--summary all-inf.json --detached -o all-inf.txt -o all-inf.html	all-inf.txt,all-inf.html	bytes	report render
+report-render	all-default-out	gen:report-corpus.sh	--summary all-default-out.json --detached -o all-default-out.txt -o all-default-out.html	all-default-out.txt,all-default-out.html	bytes	report render
+report-render	m-counts-float	gen:report-corpus.sh	--summary m-counts-float.json --detached -o m-counts-float.txt -o m-counts-float.html	m-counts-float.txt,m-counts-float.html	bytes	report render
+report-render	m-counts	gen:report-corpus.sh	--summary m-counts.json --detached -o m-counts.txt -o m-counts.html	m-counts.txt,m-counts.html	bytes	report render
+report-render	m-limits	gen:report-corpus.sh	--summary m-limits.json --detached -o m-limits.txt -o m-limits.html	m-limits.txt,m-limits.html	bytes	report render
+report-render	m-no-manifest	gen:report-corpus.sh	--summary m-no-manifest.json --detached -o m-no-manifest.txt -o m-no-manifest.html	m-no-manifest.txt,m-no-manifest.html	bytes	report render
+report-render	m-qc-failed	gen:report-corpus.sh	--summary m-qc-failed.json --detached -o m-qc-failed.txt -o m-qc-failed.html	m-qc-failed.txt,m-qc-failed.html	bytes	report render
+report-render	m-qc-missing	gen:report-corpus.sh	--summary m-qc-missing.json --detached -o m-qc-missing.txt -o m-qc-missing.html	m-qc-missing.txt,m-qc-missing.html	bytes	report render
+report-render	m-qc-mixed	gen:report-corpus.sh	--summary m-qc-mixed.json --detached -o m-qc-mixed.txt -o m-qc-mixed.html	m-qc-mixed.txt,m-qc-mixed.html	bytes	report render
+report-render	m-qc-ok	gen:report-corpus.sh	--summary m-qc-ok.json --detached -o m-qc-ok.txt -o m-qc-ok.html	m-qc-ok.txt,m-qc-ok.html	bytes	report render
+report-render	m-qc-stale	gen:report-corpus.sh	--summary m-qc-stale.json --detached -o m-qc-stale.txt -o m-qc-stale.html	m-qc-stale.txt,m-qc-stale.html	bytes	report render
+report-render	m-qc-unreadable	gen:report-corpus.sh	--summary m-qc-unreadable.json --detached -o m-qc-unreadable.txt -o m-qc-unreadable.html	m-qc-unreadable.txt,m-qc-unreadable.html	bytes	report render
+report-render	m-recheck-newer	gen:report-corpus.sh	--summary m-recheck-newer.json --detached -o m-recheck-newer.txt -o m-recheck-newer.html	m-recheck-newer.txt,m-recheck-newer.html	bytes	report render
+report-render	m-recheck-none	gen:report-corpus.sh	--summary m-recheck-none.json --detached -o m-recheck-none.txt -o m-recheck-none.html	m-recheck-none.txt,m-recheck-none.html	bytes	report render
+report-render	m-release-empty	gen:report-corpus.sh	--summary m-release-empty.json --detached -o m-release-empty.txt -o m-release-empty.html	m-release-empty.txt,m-release-empty.html	bytes	report render
+report-render	m-release	gen:report-corpus.sh	--summary m-release.json --detached -o m-release.txt -o m-release.html	m-release.txt,m-release.html	bytes	report render
+report-render	m-sample-escape	gen:report-corpus.sh	--summary m-sample-escape.json --detached -o m-sample-escape.txt -o m-sample-escape.html	m-sample-escape.txt,m-sample-escape.html	bytes	report render
+report-render	m-sample-unicode	gen:report-corpus.sh	--summary m-sample-unicode.json --detached -o m-sample-unicode.txt -o m-sample-unicode.html	m-sample-unicode.txt,m-sample-unicode.html	bytes	report render
+report-render	m-sex-agree	gen:report-corpus.sh	--summary m-sex-agree.json --detached -o m-sex-agree.txt -o m-sex-agree.html	m-sex-agree.txt,m-sex-agree.html	bytes	report render
+report-render	m-sex	gen:report-corpus.sh	--summary m-sex.json --detached -o m-sex.txt -o m-sex.html	m-sex.txt,m-sex.html	bytes	report render
+report-render	m-since-all	gen:report-corpus.sh	--summary m-since-all.json --detached -o m-since-all.txt -o m-since-all.html	m-since-all.txt,m-since-all.html	bytes	report render
+report-render	m-since-empty	gen:report-corpus.sh	--summary m-since-empty.json --detached -o m-since-empty.txt -o m-since-empty.html	m-since-empty.txt,m-since-empty.html	bytes	report render
+report-render	m-since-qc	gen:report-corpus.sh	--summary m-since-qc.json --detached -o m-since-qc.txt -o m-since-qc.html	m-since-qc.txt,m-since-qc.html	bytes	report render
+report-render	m-since-text	gen:report-corpus.sh	--summary m-since-text.json --detached -o m-since-text.txt -o m-since-text.html	m-since-text.txt,m-since-text.html	bytes	report render
+report-render	m-started	gen:report-corpus.sh	--summary m-started.json --detached -o m-started.txt -o m-started.html	m-started.txt,m-started.html	bytes	report render
+report-render	m-variants-failed	gen:report-corpus.sh	--summary m-variants-failed.json --detached -o m-variants-failed.txt -o m-variants-failed.html	m-variants-failed.txt,m-variants-failed.html	bytes	report render
+report-render	m-variants-missing	gen:report-corpus.sh	--summary m-variants-missing.json --detached -o m-variants-missing.txt -o m-variants-missing.html	m-variants-missing.txt,m-variants-missing.html	bytes	report render
+report-render	m-variants-ok	gen:report-corpus.sh	--summary m-variants-ok.json --detached -o m-variants-ok.txt -o m-variants-ok.html	m-variants-ok.txt,m-variants-ok.html	bytes	report render
+report-render	m-variants-stale	gen:report-corpus.sh	--summary m-variants-stale.json --detached -o m-variants-stale.txt -o m-variants-stale.html	m-variants-stale.txt,m-variants-stale.html	bytes	report render
+report-render	m-variants-unreadable	gen:report-corpus.sh	--summary m-variants-unreadable.json --detached -o m-variants-unreadable.txt -o m-variants-unreadable.html	m-variants-unreadable.txt,m-variants-unreadable.html	bytes	report render
+report-render	m-pgx-ok	gen:report-corpus.sh	--summary m-pgx-ok.json --detached -o m-pgx-ok.txt -o m-pgx-ok.html	m-pgx-ok.txt,m-pgx-ok.html	bytes	report render
+report-render	m-pgx-stale	gen:report-corpus.sh	--summary m-pgx-stale.json --detached -o m-pgx-stale.txt -o m-pgx-stale.html	m-pgx-stale.txt,m-pgx-stale.html	bytes	report render
+report-render	m-pgx-states	gen:report-corpus.sh	--summary m-pgx-states.json --detached -o m-pgx-states.txt -o m-pgx-states.html	m-pgx-states.txt,m-pgx-states.html	bytes	report render
+report-render	m-pgx-calls	gen:report-corpus.sh	--summary m-pgx-calls.json --detached -o m-pgx-calls.txt -o m-pgx-calls.html	m-pgx-calls.txt,m-pgx-calls.html	bytes	report render
+report-render	m-hla-ok	gen:report-corpus.sh	--summary m-hla-ok.json --detached -o m-hla-ok.txt -o m-hla-ok.html	m-hla-ok.txt,m-hla-ok.html	bytes	report render
+report-render	m-hla-none	gen:report-corpus.sh	--summary m-hla-none.json --detached -o m-hla-none.txt -o m-hla-none.html	m-hla-none.txt,m-hla-none.html	bytes	report render
+report-render	m-hla-failed	gen:report-corpus.sh	--summary m-hla-failed.json --detached -o m-hla-failed.txt -o m-hla-failed.html	m-hla-failed.txt,m-hla-failed.html	bytes	report render
+report-render	m-mito-ok	gen:report-corpus.sh	--summary m-mito-ok.json --detached -o m-mito-ok.txt -o m-mito-ok.html	m-mito-ok.txt,m-mito-ok.html	bytes	report render
+report-render	m-mito-notes	gen:report-corpus.sh	--summary m-mito-notes.json --detached -o m-mito-notes.txt -o m-mito-notes.html	m-mito-notes.txt,m-mito-notes.html	bytes	report render
+report-render	m-mito-copies	gen:report-corpus.sh	--summary m-mito-copies.json --detached -o m-mito-copies.txt -o m-mito-copies.html	m-mito-copies.txt,m-mito-copies.html	bytes	report render
+report-render	m-mito-failed	gen:report-corpus.sh	--summary m-mito-failed.json --detached -o m-mito-failed.txt -o m-mito-failed.html	m-mito-failed.txt,m-mito-failed.html	bytes	report render
 # report-render, port-report-optin: the opt-in step sections in each state and down each branch of their lines.
-report-render	m-optin-ok	gen:report-corpus.sh	--summary m-optin-ok.json -o m-optin-ok.txt -o m-optin-ok.html	m-optin-ok.txt,m-optin-ok.html	bytes	report render
-report-render	m-optin-stale	gen:report-corpus.sh	--summary m-optin-stale.json -o m-optin-stale.txt -o m-optin-stale.html	m-optin-stale.txt,m-optin-stale.html	bytes	report render
-report-render	m-optin-failed	gen:report-corpus.sh	--summary m-optin-failed.json -o m-optin-failed.txt -o m-optin-failed.html	m-optin-failed.txt,m-optin-failed.html	bytes	report render
-report-render	m-optin-unreadable	gen:report-corpus.sh	--summary m-optin-unreadable.json -o m-optin-unreadable.txt -o m-optin-unreadable.html	m-optin-unreadable.txt,m-optin-unreadable.html	bytes	report render
-report-render	m-optin-odd	gen:report-corpus.sh	--summary m-optin-odd.json -o m-optin-odd.txt -o m-optin-odd.html	m-optin-odd.txt,m-optin-odd.html	bytes	report render
-report-render	m-optin-since	gen:report-corpus.sh	--summary m-optin-since.json -o m-optin-since.txt -o m-optin-since.html	m-optin-since.txt,m-optin-since.html	bytes	report render
-report-render	m-optin-empty	gen:report-corpus.sh	--summary m-optin-empty.json -o m-optin-empty.txt -o m-optin-empty.html	m-optin-empty.txt,m-optin-empty.html	bytes	report render
-report-render	m-optin-partial	gen:report-corpus.sh	--summary m-optin-partial.json -o m-optin-partial.txt -o m-optin-partial.html	m-optin-partial.txt,m-optin-partial.html	bytes	report render
-report-render	m-optin-viral-na	gen:report-corpus.sh	--summary m-optin-viral-na.json -o m-optin-viral-na.txt -o m-optin-viral-na.html	m-optin-viral-na.txt,m-optin-viral-na.html	bytes	report render
-report-render	m-couple	gen:report-corpus.sh	--summary m-couple.json -o m-couple.txt -o m-couple.html	m-couple.txt,m-couple.html	bytes	report render
-report-render	m-couple-empty	gen:report-corpus.sh	--summary m-couple-empty.json -o m-couple-empty.txt -o m-couple-empty.html	m-couple-empty.txt,m-couple-empty.html	bytes	report render
-report-render	m-clinical-stale	gen:report-corpus.sh	--summary m-clinical-stale.json -o m-clinical-stale.txt -o m-clinical-stale.html	m-clinical-stale.txt,m-clinical-stale.html	bytes	report render
-report-render	m-clinical-failed	gen:report-corpus.sh	--summary m-clinical-failed.json -o m-clinical-failed.txt -o m-clinical-failed.html	m-clinical-failed.txt,m-clinical-failed.html	bytes	report render
-report-render	m-clinical-unreadable	gen:report-corpus.sh	--summary m-clinical-unreadable.json -o m-clinical-unreadable.txt -o m-clinical-unreadable.html	m-clinical-unreadable.txt,m-clinical-unreadable.html	bytes	report render
-report-render	m-clinvar-many	gen:report-corpus.sh	--summary m-clinvar-many.json -o m-clinvar-many.txt -o m-clinvar-many.html	m-clinvar-many.txt,m-clinvar-many.html	bytes	report render
-report-render	m-clinvar-none	gen:report-corpus.sh	--summary m-clinvar-none.json -o m-clinvar-none.txt -o m-clinvar-none.html	m-clinvar-none.txt,m-clinvar-none.html	bytes	report render
-report-render	m-clinvar-freq-note	gen:report-corpus.sh	--summary m-clinvar-freq-note.json -o m-clinvar-freq-note.txt -o m-clinvar-freq-note.html	m-clinvar-freq-note.txt,m-clinvar-freq-note.html	bytes	report render
-report-render	m-cpsr-noown	gen:report-corpus.sh	--summary m-cpsr-noown.json -o m-cpsr-noown.txt -o m-cpsr-noown.html	m-cpsr-noown.txt,m-cpsr-noown.html	bytes	report render
-report-render	m-cpsr-none	gen:report-corpus.sh	--summary m-cpsr-none.json -o m-cpsr-none.txt -o m-cpsr-none.html	m-cpsr-none.txt,m-cpsr-none.html	bytes	report render
-report-render	m-slivar-phase	gen:report-corpus.sh	--summary m-slivar-phase.json -o m-slivar-phase.txt -o m-slivar-phase.html	m-slivar-phase.txt,m-slivar-phase.html	bytes	report render
-report-render	m-slivar-unphased	gen:report-corpus.sh	--summary m-slivar-unphased.json -o m-slivar-unphased.txt -o m-slivar-unphased.html	m-slivar-unphased.txt,m-slivar-unphased.html	bytes	report render
-report-render	m-sf-notes	gen:report-corpus.sh	--summary m-sf-notes.json -o m-sf-notes.txt -o m-sf-notes.html	m-sf-notes.txt,m-sf-notes.html	bytes	report render
-report-render	m-clinical-escape	gen:report-corpus.sh	--summary m-clinical-escape.json -o m-clinical-escape.txt -o m-clinical-escape.html	m-clinical-escape.txt,m-clinical-escape.html	bytes	report render
-report-render	m-since-clinical	gen:report-corpus.sh	--summary m-since-clinical.json -o m-since-clinical.txt -o m-since-clinical.html	m-since-clinical.txt,m-since-clinical.html	bytes	report render
+report-render	m-optin-ok	gen:report-corpus.sh	--summary m-optin-ok.json --detached -o m-optin-ok.txt -o m-optin-ok.html	m-optin-ok.txt,m-optin-ok.html	bytes	report render
+report-render	m-optin-stale	gen:report-corpus.sh	--summary m-optin-stale.json --detached -o m-optin-stale.txt -o m-optin-stale.html	m-optin-stale.txt,m-optin-stale.html	bytes	report render
+report-render	m-optin-failed	gen:report-corpus.sh	--summary m-optin-failed.json --detached -o m-optin-failed.txt -o m-optin-failed.html	m-optin-failed.txt,m-optin-failed.html	bytes	report render
+report-render	m-optin-unreadable	gen:report-corpus.sh	--summary m-optin-unreadable.json --detached -o m-optin-unreadable.txt -o m-optin-unreadable.html	m-optin-unreadable.txt,m-optin-unreadable.html	bytes	report render
+report-render	m-optin-odd	gen:report-corpus.sh	--summary m-optin-odd.json --detached -o m-optin-odd.txt -o m-optin-odd.html	m-optin-odd.txt,m-optin-odd.html	bytes	report render
+report-render	m-optin-since	gen:report-corpus.sh	--summary m-optin-since.json --detached -o m-optin-since.txt -o m-optin-since.html	m-optin-since.txt,m-optin-since.html	bytes	report render
+report-render	m-optin-empty	gen:report-corpus.sh	--summary m-optin-empty.json --detached -o m-optin-empty.txt -o m-optin-empty.html	m-optin-empty.txt,m-optin-empty.html	bytes	report render
+report-render	m-optin-partial	gen:report-corpus.sh	--summary m-optin-partial.json --detached -o m-optin-partial.txt -o m-optin-partial.html	m-optin-partial.txt,m-optin-partial.html	bytes	report render
+report-render	m-optin-viral-na	gen:report-corpus.sh	--summary m-optin-viral-na.json --detached -o m-optin-viral-na.txt -o m-optin-viral-na.html	m-optin-viral-na.txt,m-optin-viral-na.html	bytes	report render
+report-render	m-couple	gen:report-corpus.sh	--summary m-couple.json --detached -o m-couple.txt -o m-couple.html	m-couple.txt,m-couple.html	bytes	report render
+report-render	m-couple-empty	gen:report-corpus.sh	--summary m-couple-empty.json --detached -o m-couple-empty.txt -o m-couple-empty.html	m-couple-empty.txt,m-couple-empty.html	bytes	report render
+report-render	m-clinical-stale	gen:report-corpus.sh	--summary m-clinical-stale.json --detached -o m-clinical-stale.txt -o m-clinical-stale.html	m-clinical-stale.txt,m-clinical-stale.html	bytes	report render
+report-render	m-clinical-failed	gen:report-corpus.sh	--summary m-clinical-failed.json --detached -o m-clinical-failed.txt -o m-clinical-failed.html	m-clinical-failed.txt,m-clinical-failed.html	bytes	report render
+report-render	m-clinical-unreadable	gen:report-corpus.sh	--summary m-clinical-unreadable.json --detached -o m-clinical-unreadable.txt -o m-clinical-unreadable.html	m-clinical-unreadable.txt,m-clinical-unreadable.html	bytes	report render
+report-render	m-clinvar-many	gen:report-corpus.sh	--summary m-clinvar-many.json --detached -o m-clinvar-many.txt -o m-clinvar-many.html	m-clinvar-many.txt,m-clinvar-many.html	bytes	report render
+report-render	m-clinvar-none	gen:report-corpus.sh	--summary m-clinvar-none.json --detached -o m-clinvar-none.txt -o m-clinvar-none.html	m-clinvar-none.txt,m-clinvar-none.html	bytes	report render
+report-render	m-clinvar-freq-note	gen:report-corpus.sh	--summary m-clinvar-freq-note.json --detached -o m-clinvar-freq-note.txt -o m-clinvar-freq-note.html	m-clinvar-freq-note.txt,m-clinvar-freq-note.html	bytes	report render
+report-render	m-cpsr-noown	gen:report-corpus.sh	--summary m-cpsr-noown.json --detached -o m-cpsr-noown.txt -o m-cpsr-noown.html	m-cpsr-noown.txt,m-cpsr-noown.html	bytes	report render
+report-render	m-cpsr-none	gen:report-corpus.sh	--summary m-cpsr-none.json --detached -o m-cpsr-none.txt -o m-cpsr-none.html	m-cpsr-none.txt,m-cpsr-none.html	bytes	report render
+report-render	m-slivar-phase	gen:report-corpus.sh	--summary m-slivar-phase.json --detached -o m-slivar-phase.txt -o m-slivar-phase.html	m-slivar-phase.txt,m-slivar-phase.html	bytes	report render
+report-render	m-slivar-unphased	gen:report-corpus.sh	--summary m-slivar-unphased.json --detached -o m-slivar-unphased.txt -o m-slivar-unphased.html	m-slivar-unphased.txt,m-slivar-unphased.html	bytes	report render
+report-render	m-sf-notes	gen:report-corpus.sh	--summary m-sf-notes.json --detached -o m-sf-notes.txt -o m-sf-notes.html	m-sf-notes.txt,m-sf-notes.html	bytes	report render
+report-render	m-clinical-escape	gen:report-corpus.sh	--summary m-clinical-escape.json --detached -o m-clinical-escape.txt -o m-clinical-escape.html	m-clinical-escape.txt,m-clinical-escape.html	bytes	report render
+report-render	m-since-clinical	gen:report-corpus.sh	--summary m-since-clinical.json --detached -o m-since-clinical.txt -o m-since-clinical.html	m-since-clinical.txt,m-since-clinical.html	bytes	report render
 # report-render, the ancestry chapter and the PRS card: the a-* summaries of gen/report-corpus.sh. a-numbers is text-only:
 # the Python's HTML report cannot render a number where the summary writes text.
-report-render	a-full	gen:report-corpus.sh	--summary a-full.json -o a-full.txt -o a-full.html	a-full.txt,a-full.html	bytes	report render
-report-render	a-stale	gen:report-corpus.sh	--summary a-stale.json -o a-stale.txt -o a-stale.html	a-stale.txt,a-stale.html	bytes	report render
-report-render	a-failed	gen:report-corpus.sh	--summary a-failed.json -o a-failed.txt -o a-failed.html	a-failed.txt,a-failed.html	bytes	report render
-report-render	a-unreadable	gen:report-corpus.sh	--summary a-unreadable.json -o a-unreadable.txt -o a-unreadable.html	a-unreadable.txt,a-unreadable.html	bytes	report render
-report-render	a-missing	gen:report-corpus.sh	--summary a-missing.json -o a-missing.txt -o a-missing.html	a-missing.txt,a-missing.html	bytes	report render
-report-render	a-partial	gen:report-corpus.sh	--summary a-partial.json -o a-partial.txt -o a-partial.html	a-partial.txt,a-partial.html	bytes	report render
-report-render	a-escape	gen:report-corpus.sh	--summary a-escape.json -o a-escape.txt -o a-escape.html	a-escape.txt,a-escape.html	bytes	report render
-report-render	a-painting	gen:report-corpus.sh	--summary a-painting.json -o a-painting.txt -o a-painting.html	a-painting.txt,a-painting.html	bytes	report render
-report-render	a-no-painting	gen:report-corpus.sh	--summary a-no-painting.json -o a-no-painting.txt -o a-no-painting.html	a-no-painting.txt,a-no-painting.html	bytes	report render
-report-render	a-prs-raw	gen:report-corpus.sh	--summary a-prs-raw.json -o a-prs-raw.txt -o a-prs-raw.html	a-prs-raw.txt,a-prs-raw.html	bytes	report render
-report-render	a-prs-sex	gen:report-corpus.sh	--summary a-prs-sex.json -o a-prs-sex.txt -o a-prs-sex.html	a-prs-sex.txt,a-prs-sex.html	bytes	report render
-report-render	a-y-calls	gen:report-corpus.sh	--summary a-y-calls.json -o a-y-calls.txt -o a-y-calls.html	a-y-calls.txt,a-y-calls.html	bytes	report render
-report-render	a-since	gen:report-corpus.sh	--summary a-since.json -o a-since.txt -o a-since.html	a-since.txt,a-since.html	bytes	report render
-report-render	a-numbers	gen:report-corpus.sh	--summary a-numbers.json -o a-numbers.txt	a-numbers.txt	bytes	report render
+report-render	a-full	gen:report-corpus.sh	--summary a-full.json --detached -o a-full.txt -o a-full.html	a-full.txt,a-full.html	bytes	report render
+report-render	a-stale	gen:report-corpus.sh	--summary a-stale.json --detached -o a-stale.txt -o a-stale.html	a-stale.txt,a-stale.html	bytes	report render
+report-render	a-failed	gen:report-corpus.sh	--summary a-failed.json --detached -o a-failed.txt -o a-failed.html	a-failed.txt,a-failed.html	bytes	report render
+report-render	a-unreadable	gen:report-corpus.sh	--summary a-unreadable.json --detached -o a-unreadable.txt -o a-unreadable.html	a-unreadable.txt,a-unreadable.html	bytes	report render
+report-render	a-missing	gen:report-corpus.sh	--summary a-missing.json --detached -o a-missing.txt -o a-missing.html	a-missing.txt,a-missing.html	bytes	report render
+report-render	a-partial	gen:report-corpus.sh	--summary a-partial.json --detached -o a-partial.txt -o a-partial.html	a-partial.txt,a-partial.html	bytes	report render
+report-render	a-escape	gen:report-corpus.sh	--summary a-escape.json --detached -o a-escape.txt -o a-escape.html	a-escape.txt,a-escape.html	bytes	report render
+report-render	a-painting	gen:report-corpus.sh	--summary a-painting.json --detached -o a-painting.txt -o a-painting.html	a-painting.txt,a-painting.html	bytes	report render
+report-render	a-no-painting	gen:report-corpus.sh	--summary a-no-painting.json --detached -o a-no-painting.txt -o a-no-painting.html	a-no-painting.txt,a-no-painting.html	bytes	report render
+report-render	a-prs-raw	gen:report-corpus.sh	--summary a-prs-raw.json --detached -o a-prs-raw.txt -o a-prs-raw.html	a-prs-raw.txt,a-prs-raw.html	bytes	report render
+report-render	a-prs-sex	gen:report-corpus.sh	--summary a-prs-sex.json --detached -o a-prs-sex.txt -o a-prs-sex.html	a-prs-sex.txt,a-prs-sex.html	bytes	report render
+report-render	a-y-calls	gen:report-corpus.sh	--summary a-y-calls.json --detached -o a-y-calls.txt -o a-y-calls.html	a-y-calls.txt,a-y-calls.html	bytes	report render
+report-render	a-since	gen:report-corpus.sh	--summary a-since.json --detached -o a-since.txt -o a-since.html	a-since.txt,a-since.html	bytes	report render
+report-render	a-numbers	gen:report-corpus.sh	--summary a-numbers.json --detached -o a-numbers.txt	a-numbers.txt	bytes	report render
 # report-render, the structural-variant, mosaic sex-loss and raw-data export sections: the s-* summaries of gen/report-corpus.sh.
-report-render	s-sexloss-detected	gen:report-corpus.sh	--summary s-sexloss-detected.json -o s-sexloss-detected.txt -o s-sexloss-detected.html	s-sexloss-detected.txt,s-sexloss-detected.html	bytes	report render
-report-render	s-sexloss-chrx	gen:report-corpus.sh	--summary s-sexloss-chrx.json -o s-sexloss-chrx.txt -o s-sexloss-chrx.html	s-sexloss-chrx.txt,s-sexloss-chrx.html	bytes	report render
-report-render	s-sexloss-odd	gen:report-corpus.sh	--summary s-sexloss-odd.json -o s-sexloss-odd.txt -o s-sexloss-odd.html	s-sexloss-odd.txt,s-sexloss-odd.html	bytes	report render
-report-render	s-sexloss-not-estimated	gen:report-corpus.sh	--summary s-sexloss-not-estimated.json -o s-sexloss-not-estimated.txt -o s-sexloss-not-estimated.html	s-sexloss-not-estimated.txt,s-sexloss-not-estimated.html	bytes	report render
-report-render	s-sexloss-gain-stale	gen:report-corpus.sh	--summary s-sexloss-gain-stale.json -o s-sexloss-gain-stale.txt -o s-sexloss-gain-stale.html	s-sexloss-gain-stale.txt,s-sexloss-gain-stale.html	bytes	report render
-report-render	s-sexloss-failed	gen:report-corpus.sh	--summary s-sexloss-failed.json -o s-sexloss-failed.txt -o s-sexloss-failed.html	s-sexloss-failed.txt,s-sexloss-failed.html	bytes	report render
-report-render	s-consumer-reasons	gen:report-corpus.sh	--summary s-consumer-reasons.json -o s-consumer-reasons.txt -o s-consumer-reasons.html	s-consumer-reasons.txt,s-consumer-reasons.html	bytes	report render
-report-render	s-consumer-stale	gen:report-corpus.sh	--summary s-consumer-stale.json -o s-consumer-stale.txt -o s-consumer-stale.html	s-consumer-stale.txt,s-consumer-stale.html	bytes	report render
-report-render	s-sv-stale	gen:report-corpus.sh	--summary s-sv-stale.json -o s-sv-stale.txt -o s-sv-stale.html	s-sv-stale.txt,s-sv-stale.html	bytes	report render
-report-render	s-sv-mixed	gen:report-corpus.sh	--summary s-sv-mixed.json -o s-sv-mixed.txt -o s-sv-mixed.html	s-sv-mixed.txt,s-sv-mixed.html	bytes	report render
+report-render	s-sexloss-detected	gen:report-corpus.sh	--summary s-sexloss-detected.json --detached -o s-sexloss-detected.txt -o s-sexloss-detected.html	s-sexloss-detected.txt,s-sexloss-detected.html	bytes	report render
+report-render	s-sexloss-chrx	gen:report-corpus.sh	--summary s-sexloss-chrx.json --detached -o s-sexloss-chrx.txt -o s-sexloss-chrx.html	s-sexloss-chrx.txt,s-sexloss-chrx.html	bytes	report render
+report-render	s-sexloss-odd	gen:report-corpus.sh	--summary s-sexloss-odd.json --detached -o s-sexloss-odd.txt -o s-sexloss-odd.html	s-sexloss-odd.txt,s-sexloss-odd.html	bytes	report render
+report-render	s-sexloss-not-estimated	gen:report-corpus.sh	--summary s-sexloss-not-estimated.json --detached -o s-sexloss-not-estimated.txt -o s-sexloss-not-estimated.html	s-sexloss-not-estimated.txt,s-sexloss-not-estimated.html	bytes	report render
+report-render	s-sexloss-gain-stale	gen:report-corpus.sh	--summary s-sexloss-gain-stale.json --detached -o s-sexloss-gain-stale.txt -o s-sexloss-gain-stale.html	s-sexloss-gain-stale.txt,s-sexloss-gain-stale.html	bytes	report render
+report-render	s-sexloss-failed	gen:report-corpus.sh	--summary s-sexloss-failed.json --detached -o s-sexloss-failed.txt -o s-sexloss-failed.html	s-sexloss-failed.txt,s-sexloss-failed.html	bytes	report render
+report-render	s-consumer-reasons	gen:report-corpus.sh	--summary s-consumer-reasons.json --detached -o s-consumer-reasons.txt -o s-consumer-reasons.html	s-consumer-reasons.txt,s-consumer-reasons.html	bytes	report render
+report-render	s-consumer-stale	gen:report-corpus.sh	--summary s-consumer-stale.json --detached -o s-consumer-stale.txt -o s-consumer-stale.html	s-consumer-stale.txt,s-consumer-stale.html	bytes	report render
+report-render	s-sv-stale	gen:report-corpus.sh	--summary s-sv-stale.json --detached -o s-sv-stale.txt -o s-sv-stale.html	s-sv-stale.txt,s-sv-stale.html	bytes	report render
+report-render	s-sv-mixed	gen:report-corpus.sh	--summary s-sv-mixed.json --detached -o s-sv-mixed.txt -o s-sv-mixed.html	s-sv-mixed.txt,s-sv-mixed.html	bytes	report render
 # report-render, the traits, copy-number and repeat sections: every branch of each in each state (m-genome-*).
-report-render	m-genome-ok	gen:report-corpus.sh	--summary m-genome-ok.json -o m-genome-ok.txt -o m-genome-ok.html	m-genome-ok.txt,m-genome-ok.html	bytes	report render
-report-render	m-genome-stale	gen:report-corpus.sh	--summary m-genome-stale.json -o m-genome-stale.txt -o m-genome-stale.html	m-genome-stale.txt,m-genome-stale.html	bytes	report render
-report-render	m-genome-failed	gen:report-corpus.sh	--summary m-genome-failed.json -o m-genome-failed.txt -o m-genome-failed.html	m-genome-failed.txt,m-genome-failed.html	bytes	report render
-report-render	m-genome-other	gen:report-corpus.sh	--summary m-genome-other.json -o m-genome-other.txt -o m-genome-other.html	m-genome-other.txt,m-genome-other.html	bytes	report render
-report-render	m-genome-stranger	gen:report-corpus.sh	--summary m-genome-stranger.json -o m-genome-stranger.txt -o m-genome-stranger.html	m-genome-stranger.txt,m-genome-stranger.html	bytes	report render
-report-render	m-genome-outdated	gen:report-corpus.sh	--summary m-genome-outdated.json -o m-genome-outdated.txt -o m-genome-outdated.html	m-genome-outdated.txt,m-genome-outdated.html	bytes	report render
-report-render	m-genome-no-stranger	gen:report-corpus.sh	--summary m-genome-no-stranger.json -o m-genome-no-stranger.txt -o m-genome-no-stranger.html	m-genome-no-stranger.txt,m-genome-no-stranger.html	bytes	report render
+report-render	m-genome-ok	gen:report-corpus.sh	--summary m-genome-ok.json --detached -o m-genome-ok.txt -o m-genome-ok.html	m-genome-ok.txt,m-genome-ok.html	bytes	report render
+report-render	m-genome-stale	gen:report-corpus.sh	--summary m-genome-stale.json --detached -o m-genome-stale.txt -o m-genome-stale.html	m-genome-stale.txt,m-genome-stale.html	bytes	report render
+report-render	m-genome-failed	gen:report-corpus.sh	--summary m-genome-failed.json --detached -o m-genome-failed.txt -o m-genome-failed.html	m-genome-failed.txt,m-genome-failed.html	bytes	report render
+report-render	m-genome-other	gen:report-corpus.sh	--summary m-genome-other.json --detached -o m-genome-other.txt -o m-genome-other.html	m-genome-other.txt,m-genome-other.html	bytes	report render
+report-render	m-genome-stranger	gen:report-corpus.sh	--summary m-genome-stranger.json --detached -o m-genome-stranger.txt -o m-genome-stranger.html	m-genome-stranger.txt,m-genome-stranger.html	bytes	report render
+report-render	m-genome-outdated	gen:report-corpus.sh	--summary m-genome-outdated.json --detached -o m-genome-outdated.txt -o m-genome-outdated.html	m-genome-outdated.txt,m-genome-outdated.html	bytes	report render
+report-render	m-genome-no-stranger	gen:report-corpus.sh	--summary m-genome-no-stranger.json --detached -o m-genome-no-stranger.txt -o m-genome-no-stranger.html	m-genome-no-stranger.txt,m-genome-no-stranger.html	bytes	report render
 # report-charts: the five chart specs of every report-render summary, as render_report.py --charts-json wrote them at the oracle commit.
 report-charts	full	gen:report-corpus.sh	--summary full.json --charts-json full_charts.json	full_charts.json	json	report charts
 report-charts	nf	gen:report-corpus.sh	--summary nf.json --charts-json nf_charts.json	nf_charts.json	json	report charts
