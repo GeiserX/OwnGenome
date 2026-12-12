@@ -1018,6 +1018,59 @@ fn cohort_settles_two_rows_that_share_a_placeholder() {
             && err.contains("the file is the same person as samplesheet row 1"),
         "{err}"
     );
+    // Too few sites both VCFs called: kept as not checked, with or without
+    // the override, never refused; both samples' status files, the copies
+    // the reports read, say so.
+    let status = g.join("status");
+    fs::create_dir_all(&status).unwrap();
+    for allow in [false, true] {
+        for s in ["A", "B"] {
+            fs::write(
+                status.join(format!("{s}.identity.tsv")),
+                format!(
+                    "key\tvalue\nsample\t{s}\nidentity\tsingle_source\ninputs\t1\nnote\tone input\n"
+                ),
+            )
+            .unwrap();
+        }
+        fs::write(
+            &pairs,
+            named(
+                &format!(
+                    "{PAIRS}a\tb\t0.99\t0\t295\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t300\t0\t0\t-1\n"
+                ),
+                &id_a,
+                &id_b,
+            ),
+        )
+        .unwrap();
+        let mut args = base.to_vec();
+        args[2] = "decide";
+        let p = format!("A:B={}", pairs.display());
+        let st = status.to_str().unwrap();
+        args.extend(["--pairs", &p, "--token", &token, "--status-dir", st]);
+        if allow {
+            args.push("--allow-unverified");
+        }
+        let (code, out, err) = og(&args);
+        assert_eq!(
+            (code, out.as_str()),
+            (
+                0,
+                "status\t1\tnot_checked\nstatus\t2\tnot_checked\npairs\t1\n"
+            ),
+            "{err}"
+        );
+        assert!(
+            err.contains("they share 300 of the 1,000 a check needs"),
+            "{err}"
+        );
+        for s in ["A", "B"] {
+            let text = fs::read_to_string(status.join(format!("{s}.identity.tsv"))).unwrap();
+            assert!(text.contains("identity\tnot_checked\n"), "{text}");
+            assert!(text.contains("note\tNOT CHECKED: "), "{text}");
+        }
+    }
     // B's anchor sketched again after the plan: its table may be of the old
     // sketch, so nothing is settled.
     let kept = fs::read_dir(gd.join(".owngenome-identity").join("B"))

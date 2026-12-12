@@ -41,12 +41,38 @@
 #     reads as another status's;
 #   - the record folder is the owner's only, and no output line names a
 #     sketch or the record folder;
+#   - a row is bound without the records this run's other rows published,
+#     and identity_cohort then keeps a placeholder two people's rows share
+#     and refuses one person under two rows; without a sites file it
+#     compares nothing and keeps the shared label with a WARNING; a VCF
+#     pair on too few sites is kept as not_checked, the override or not,
+#     and a gVCF pair on too few sites is refused unless the override is on;
 #   - another reference put in place between somalier and the binding is
 #     refused, as the token covers the reference;
 #   - each sites file gets its own copy without chr in a shared work folder,
 #     and og refuses a copy made from another panel than the run's;
 #   - identity_row takes each input as three words, so an input or an index
 #     whose name holds '=' is bound whole;
+#   - IDENTITY_BIND's and IDENTITY_COHORT's script: blocks, rendered as
+#     Nextflow would, run the same and write the status, the record and the
+#     cohort's verdict, IDENTITY_BIND's on inputs staged under fixed
+#     names and checked against their intake receipts;
+#   - INTAKE_FORMAT's script: block refuses a BAM in the CRAM column and a
+#     VCF in the gVCF column, naming the row and column, before any other
+#     task reads the file, and passes each file in its own column;
+#   - only IDENTITY_COHORT publishes, so a refused run publishes nothing, and
+#     it overwrites what an earlier attempt published;
+#   - a gVCF row is bound on the files GVCF_PRECHECK emits;
+#   - a retry with each row's file reheadered pairs the rows on no old
+#     label, while the unchanged retry is paired again; a retry that omits
+#     a role pairs the rows on the inputs it staged;
+#   - one genome under two rows is refused even when the rows share no
+#     label, and identical twins are kept under the override;
+#   - a cohort retry on another panel relates nothing, and its refusal names
+#     the rows whose first input to give again, on stderr, which Nextflow's
+#     task error report shows (.command.err); two one-input rows
+#     whose shared label was not checked both carry a cohort row, which the
+#     run log warns on.
 #
 # Needs og built for this machine (scripts/setup.sh --og, or OG=path/to/og).
 # Without og the test is skipped with a note; with OG_REQUIRED set, the skip
@@ -126,6 +152,7 @@ case "$1" in
     shift
     # og never asks for --unknown: an absent call is not hom-ref.
     [ "$1" != --unknown ] || { echo "fake somalier: relate --unknown: $*" >&2; exit 2; }
+    [ -z "${FAIL_RELATE:-}" ] || { echo "fake somalier: relate failed" >&2; exit 3; }
     # relate needs the sites file, which says which sites store REF as B.
     [ "$1" = --sites ] && [ -e "$2" ] || { echo "fake somalier: relate without --sites: $*" >&2; exit 2; }
     shift 2
@@ -148,7 +175,10 @@ chmod +x "${WORK}/bin/somalier"
 export PATH="${WORK}/bin:${PATH}"
 export RELATE_LOG="${WORK}/relate.log"
 : > "$RELATE_LOG"
-printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\n' > "${WORK}/sites.vcf.gz"
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\nchr1\t2\t.\tC\tT\t.\t.\t.\n' > "${WORK}/sites.vcf.gz"
+# One site moved: another panel. (The same sites reordered are the same
+# panel: somalier sorts them.)
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\nchr1\t3\t.\tC\tT\t.\t.\t.\n' > "${WORK}/sites-moved.vcf.gz"
 : > "${WORK}/ref.fa"
 
 # vcf FILE LABEL PERSON: a one-sample VCF named LABEL, of PERSON.
@@ -272,6 +302,15 @@ if [ "$RC" -ne 0 ] && grep -q "samplesheet row 1, column bam: the file has read 
   pass "a BAM whose read groups name two samples is refused, and nothing is recorded"
 else
   fail "two-sample BAM: rc=${RC}: ${OUT}"
+fi
+# A CRAM row's BAM (CRAM_TO_BAM's) is bound as a BAM, as bam:cram: the
+# message names the column the row filled, cram, never bam.
+row S2 "S2" -- bam:cram "${WORK}/two.bam" ""; note
+if [ "$RC" -ne 0 ] && grep -q "samplesheet row 1, column cram: the file has read groups for 2 samples" <<<"$OUT" &&
+   ! grep -q "column bam" <<<"$OUT" && ! grep -q HG00 <<<"$OUT"; then
+  pass "a CRAM row's BAM is refused under column cram"
+else
+  fail "a CRAM row's BAM: rc=${RC}: ${OUT}"
 fi
 
 # --- transposed rows -----------------------------------------------------------
@@ -426,6 +465,296 @@ else
   fail "no sites file, roster collision: rc=${RC}: ${OUT}"
 fi
 
+# --- rows of one run: their own records only, then the cohort -----------------------
+# bind_alone NAME SAMPLE LABEL PERSON: SAMPLE's VCF bound in a genome folder
+# of its own, as a Nextflow task binds a row; sets OUT and RC.
+bind_alone() {
+  local d="${WORK}/alone-$1"
+  mkdir -p "$d"
+  "${KIND:-vcf}" "${d}/in.vcf" "$3" "$4"
+  set +e
+  OUT=$(cd "$d" && IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} IDENTITY_REF="${WORK}/ref.fa" \
+    bash -c '. "$1"; shift; identity_row "$@"' _ "${REPO}/scripts/lib/identity.sh" \
+    "$2" "${d}/genome" "${d}/work" "${ROSTER:-${WORK}/cohort-roster.txt}" "${PRIOR:-${d}/no-prior}" "${d}/status.tsv" \
+    "${KIND:-vcf}" "${d}/in.vcf" "" 2>&1)
+  RC=$?
+  set -e
+}
+printf 'CA\nCB\n' > "${WORK}/cohort-roster.txt"
+bind_alone a CA kit1 PCA
+# CB's task sees a run folder that already holds CA's record of this run:
+# it is left out, so CB's binding does not depend on which row finished first.
+PRIOR="${WORK}/alone-a/genome/.owngenome-identity" bind_alone b CB kit1 PCB; note
+if [ "$RC" -eq 0 ] && grep -q "NOTICE: samplesheet row 2, column vcf: the file's label is new; it is kept as an alias of the row's sample" <<<"$OUT" &&
+   ! grep -q "also a label of" <<<"$OUT" && [ ! -e "${WORK}/alone-b/genome/.owngenome-identity/CA" ]; then
+  pass "a row is bound without the records of the run's other rows"
+else
+  fail "row with the run's other records in the prior folder: rc=${RC}: ${OUT}"
+fi
+# The roster is read as og reads it: a header row, more columns and CRLF
+# line ends still name CA, so CA's record of this run is left out.
+printf 'sample\tvcf\r\nCA\ta.vcf\r\nCB\tb.vcf\r\n' > "${WORK}/cohort-roster-crlf.txt"
+ROSTER="${WORK}/cohort-roster-crlf.txt" PRIOR="${WORK}/alone-a/genome/.owngenome-identity" bind_alone b2 CB kit1 PCB; note
+if [ "$RC" -eq 0 ] && ! grep -q "also a label of 'CA'" <<<"$OUT" && [ ! -e "${WORK}/alone-b2/genome/.owngenome-identity/CA" ]; then
+  pass "a roster with a header, more columns and CRLF line ends leaves the run's other rows out"
+else
+  fail "row with a CRLF, multi-column roster: rc=${RC}: ${OUT}"
+fi
+# cohort NAME: identity_cohort over the records of rows CA_ROW (a by
+# default) and NAME; sets OUT, RC. With STATUS set, CA's and CB's status files
+# go to that folder first and identity_cohort gets it.
+cohort() {
+  local c="${WORK}/cohort-$1" ca=${CA_ROW:-a}
+  rm -rf "$c"
+  mkdir -p "${c}/genome/.owngenome-identity"
+  cp -R "${WORK}/alone-${ca}/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" \
+    "${c}/genome/.owngenome-identity/"
+  if [ -n "${STATUS:-}" ]; then
+    rm -rf "$STATUS"; mkdir -p "$STATUS"
+    cp "${WORK}/alone-${ca}/status.tsv" "${STATUS}/CA.identity.tsv"
+    cp "${WORK}/alone-$1/status.tsv" "${STATUS}/CB.identity.tsv"
+  fi
+  : > "$RELATE_LOG"
+  set +e
+  OUT=$(IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} bash -c '. "$1"; shift; identity_cohort "$@"' _ \
+    "${REPO}/scripts/lib/identity.sh" "${c}/genome" "${c}/work" "${WORK}/cohort-roster.txt" ${STATUS:+"$STATUS"} 2>&1)
+  RC=$?
+  set -e
+}
+cohort b; note
+if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" && [ "$(cat "$RELATE_LOG")" = 'relate plain' ] &&
+   grep -q "NOTICE: samplesheet rows 1 and 2 share a label; the genotypes show two people" <<<"$OUT"; then
+  pass "the cohort keeps a placeholder two people's rows share, relating their VCFs once, as they are"
+else
+  fail "cohort, two people: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+# A relate call that fails stops the cohort, naming the two rows by their
+# samplesheet position, never by their sample names.
+FAIL_RELATE=1 cohort b; note
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet rows 1 and 2: somalier relate failed" <<<"$OUT" &&
+   ! grep -q "'C[AB]'" <<<"$OUT"; then
+  pass "a failed relate in the cohort names the rows by position, not their samples"
+else
+  fail "cohort, failed relate: rc=${RC}: ${OUT}"
+fi
+# A retry with each row's file reheadered to its own name: the newer file
+# replaces the row's anchor, so no current input carries kit1 and the rows
+# share no label. Their anchors are still related, to find one person under
+# two rows, and show two people: nothing to say. The unchanged retry is
+# paired again.
+PRIOR="${WORK}/alone-a/genome/.owngenome-identity" bind_alone ra CA CA PCA; note
+ra_rc=$RC
+PRIOR="${WORK}/alone-b/genome/.owngenome-identity" bind_alone rb CB CB PCB; note
+CA_ROW=ra cohort rb; note
+if [ "$ra_rc" -eq 0 ] && [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" &&
+   [ "$(cat "$RELATE_LOG")" = 'relate plain' ] && ! grep -q "share a label" <<<"$OUT"; then
+  pass "a retry with each row's file reheadered pairs the rows on no old label"
+else
+  fail "cohort after a reheadered retry: rc=${ra_rc}/${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+PRIOR="${WORK}/alone-a/genome/.owngenome-identity" bind_alone ua CA kit1 PCA; note
+PRIOR="${WORK}/alone-b/genome/.owngenome-identity" bind_alone ub CB kit1 PCB; note
+CA_ROW=ua cohort ub; note
+if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" &&
+   grep -q "NOTICE: samplesheet rows 1 and 2 share a label; the genotypes show two people" <<<"$OUT"; then
+  pass "the unchanged retry is paired again on the label both rows still carry"
+else
+  fail "cohort after an unchanged retry: rc=${RC}: ${OUT}"
+fi
+bind_alone c CB kit1 PCA
+cohort c; note
+if [ "$RC" -ne 0 ] && grep -q "ERROR: samplesheet row 2: the file is the same person as samplesheet row 1" <<<"$OUT"; then
+  pass "the cohort refuses one person under two rows that share a placeholder"
+else
+  fail "cohort, one person: rc=${RC}: ${OUT}"
+fi
+SITES="" cohort c; note
+if [ "$RC" -eq 0 ] && [ ! -s "$RELATE_LOG" ] && grep -qx $'pairs\t1' <<<"$OUT" &&
+   grep -q "WARNING: samplesheet rows 1 and 2 share a label, and were not checked against each other: the run has no somalier sites file" <<<"$OUT" &&
+   grep -q 'setup.sh --sample-qc-data' <<<"$OUT"; then
+  pass "without a sites file the cohort compares nothing and keeps the shared label as not checked"
+else
+  fail "cohort without sites: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+# A variants-only pair on too few sites both called: kept as not checked,
+# with both samples' status files marked, and the override changes nothing.
+bind_alone d CB kit1 THIN
+for allow in "" accept; do
+  OG_IDENTITY_UNVERIFIED=$allow STATUS="${WORK}/cohort-status" cohort d; note
+  marked=0
+  for s in CA CB; do
+    grep -qx $'identity\tnot_checked' "${WORK}/cohort-status/${s}.identity.tsv" &&
+      grep -q $'^note\tNOT CHECKED: ' "${WORK}/cohort-status/${s}.identity.tsv" && marked=$((marked + 1))
+  done
+  if [ "$RC" -eq 0 ] && [ "$marked" -eq 2 ] && grep -qx $'status\t2\tnot_checked' <<<"$OUT" &&
+     grep -q "WARNING: samplesheet rows 1 and 2 share a label, and were not checked against each other: a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share 412 of the 1,000 a check needs" <<<"$OUT"; then
+    pass "a thin variants-only pair is kept as not checked, and both status files say so (override '${allow}')"
+  else
+    fail "cohort, thin VCF pair (override '${allow}'): rc=${RC}, marked ${marked}: ${OUT}"
+  fi
+done
+# A pair of gVCFs on too few sites: refused, or kept under the override with
+# both samples' status files marked, as their own row's override is.
+KIND=gvcf bind_alone ga CA kit1 PCA
+KIND=gvcf bind_alone gd CB kit1 THIN
+CA_ROW=ga STATUS="${WORK}/cohort-status" cohort gd; note
+if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT" &&
+   grep -qx $'identity\tsingle_source' "${WORK}/cohort-status/CA.identity.tsv"; then
+  pass "the cohort refuses a shared label the genotypes cannot settle"
+else
+  fail "cohort, thin gVCF pair: rc=${RC}: ${OUT}"
+fi
+CA_ROW=ga OG_IDENTITY_UNVERIFIED=accept STATUS="${WORK}/cohort-status" cohort gd; note
+marked=0
+for s in CA CB; do
+  grep -qx $'identity\tinconclusive_override' "${WORK}/cohort-status/${s}.identity.tsv" &&
+    grep -q $'^note\tINCONCLUSIVE, accepted under the override: ' "${WORK}/cohort-status/${s}.identity.tsv" &&
+    grep -qx $'sample\t'"$s" "${WORK}/cohort-status/${s}.identity.tsv" && marked=$((marked + 1))
+done
+if [ "$RC" -eq 0 ] && [ "$marked" -eq 2 ] && grep -qx $'status\t1\tinconclusive_override' <<<"$OUT" && grep -qx $'status\t2\tinconclusive_override' <<<"$OUT" &&
+   grep -qx $'pairs\t1' <<<"$OUT"; then
+  pass "a shared label kept under the override marks both samples' status files"
+else
+  fail "cohort override: rc=${RC}, marked ${marked}: ${OUT} $(cat "${WORK}/cohort-status/"*.tsv 2>&1)"
+fi
+# A second run gives the same rows' files, already bound, with one site of
+# the panel moved: both anchors were sketched on the first panel, and relate
+# would read their counts as the new one's sites. Nothing is related; the
+# pair cannot be settled, and the refusal names both rows. The same panel
+# again settles it.
+SITES="${WORK}/sites-moved.vcf.gz" cohort b; note
+if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] && grep -q "another somalier sites file" <<<"$OUT" &&
+   grep -qF "give the first inputs of samplesheet row 2 and samplesheet row 1 again on their rows" <<<"$OUT"; then
+  pass "a cohort retry on another panel does not relate the anchors sketched on the first, and names both rows"
+else
+  fail "cohort, another panel: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+cohort b; note
+if [ "$RC" -eq 0 ] && grep -q "the genotypes show two people" <<<"$OUT"; then
+  pass "the same panel again settles the pair"
+else
+  fail "cohort, same panel again: rc=${RC}: ${OUT}"
+fi
+# Two rows of one input each, sharing a placeholder, in a run without the
+# sites file: each row alone is not checked, as a lone source bound without
+# sites is; the cohort keeps their label unchecked, and both status files
+# say so in a cohort row, which the run log warns on (main.nf).
+SITES="" bind_alone na CA kit1 PCA
+SITES="" bind_alone nb CB kit1 PCB
+SITES="" CA_ROW=na STATUS="${WORK}/cohort-status-ns" cohort nb; note
+lone=0
+for s in CA CB; do
+  f="${WORK}/cohort-status-ns/${s}.identity.tsv"
+  grep -qx $'identity\tnot_checked' "$f" && grep -qx $'inputs\t1' "$f" && grep -qx $'cohort\tnot_checked' "$f" &&
+    lone=$((lone + 1))
+done
+if [ "$RC" -eq 0 ] && [ "$lone" -eq 2 ] && grep -qx $'status\t1\tnot_checked' <<<"$OUT" &&
+   grep -qx $'status\t2\tnot_checked' <<<"$OUT"; then
+  pass "two one-input rows whose shared label was not checked both carry the cohort row"
+else
+  fail "one-input rows without sites: rc=${RC}, ${lone} marked: ${OUT} $(cat "${WORK}/cohort-status-ns/"*.tsv 2>&1)"
+fi
+# The run log's rule: a not_checked row is warned when it has more than one
+# input, a cohort row or a shared row; a lone source is not. The warning
+# names the row by its samplesheet position, never by its sample name.
+warned=$(awk '/ch_identity_status.combine\(IDENTITY_ROSTER.out.roster\).subscribe/ { s = 1 } s { print } s && /log.warn/ { exit }' "${REPO}/main.nf")
+warn_line=$(grep 'log.warn' <<<"$warned")
+# shellcheck disable=SC2016  # the ${...} are Groovy's, matched as text
+if grep -q "def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort || kv.shared\$" <<<"$warned" &&
+   grep -q "kv.identity == 'not_checked' && paired" <<<"$warned" &&
+   grep -q 'def where = row > 0 ? "Samplesheet row ${row}"' <<<"$warned" &&
+   grep -q '"${where}: input identity ${kv.note}"' <<<"$warn_line" && ! grep -q '{id}' <<<"$warn_line"; then
+  pass "the run log warns for a not_checked row paired by the cohort or by an earlier run's label, naming its row, not its sample"
+else
+  fail "main.nf's warning rule: ${warned}"
+fi
+
+# bind_inputs NAME SAMPLE ROSTER ROLE FILE INDEX...: identity_row in its own
+# folder, as bind_alone, over any inputs; PRIOR as for bind_alone.
+bind_inputs() {
+  local d="${WORK}/alone-$1" sample=$2 roster=$3
+  shift 3
+  mkdir -p "$d"
+  set +e
+  OUT=$(cd "$d" && IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} IDENTITY_REF="${WORK}/ref.fa" \
+    bash -c '. "$1"; shift; identity_row "$@"' _ "${REPO}/scripts/lib/identity.sh" \
+    "$sample" "${d}/genome" "${d}/work" "$roster" "${PRIOR:-${d}/no-prior}" "${d}/status.tsv" "$@" 2>&1)
+  RC=$?
+  set -e
+}
+# cohort_of ROSTER NAME_A A NAME_B B: identity_cohort over sample A's record
+# from bind_inputs NAME_A and B's from NAME_B; sets OUT, RC.
+cohort_of() {
+  local c="${WORK}/cohort-$2-$4"
+  rm -rf "$c"
+  mkdir -p "${c}/genome/.owngenome-identity"
+  cp -R "${WORK}/alone-$2/genome/.owngenome-identity/$3" "${WORK}/alone-$4/genome/.owngenome-identity/$5" \
+    "${c}/genome/.owngenome-identity/"
+  : > "$RELATE_LOG"
+  set +e
+  OUT=$(IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} bash -c '. "$1"; shift; identity_cohort "$@"' _ \
+    "${REPO}/scripts/lib/identity.sh" "${c}/genome" "${c}/work" "$1" 2>&1)
+  RC=$?
+  set -e
+}
+# person_bam FILE SM PERSON: a BAM whose read group names SM, of PERSON.
+person_bam() {
+  bam "${1}.plain" "$2"
+  { gzip -dc "${1}.plain"; printf '##test_person=%s\n' "$3"; } | gzip -c > "$1"
+}
+
+# rv41: both rows once bound a VCF labelled OLDKIT beside their own BAM; a
+# retry stages only the BAMs. The rows pair on the inputs the retry staged:
+# no OLDKIT pair, and their anchors show two people.
+printf 'OA\nOB\n' > "${WORK}/omit-roster.txt"
+for s in OA OB; do
+  person_bam "${WORK}/${s}.bam" "$s" "P${s}"
+  vcf "${WORK}/${s}-old.vcf" OLDKIT "P${s}"
+done
+bind_inputs oa OA "${WORK}/omit-roster.txt" bam "${WORK}/OA.bam" "" vcf "${WORK}/OA-old.vcf" ""
+bind_inputs ob OB "${WORK}/omit-roster.txt" bam "${WORK}/OB.bam" "" vcf "${WORK}/OB-old.vcf" ""
+cohort_of "${WORK}/omit-roster.txt" oa OA ob OB; note
+first=$OUT
+PRIOR="${WORK}/alone-oa/genome/.owngenome-identity" bind_inputs ra OA "${WORK}/omit-roster.txt" bam "${WORK}/OA.bam" ""
+ra_rc=$RC
+PRIOR="${WORK}/alone-ob/genome/.owngenome-identity" bind_inputs rb OB "${WORK}/omit-roster.txt" bam "${WORK}/OB.bam" ""
+cohort_of "${WORK}/omit-roster.txt" ra OA rb OB; note
+if grep -q "samplesheet rows 1 and 2 share a label" <<<"$first" && [ "$ra_rc" -eq 0 ] && [ "$RC" -eq 0 ] &&
+   ! grep -q "share a label" <<<"$OUT" && grep -qx $'pairs\t1' <<<"$OUT"; then
+  pass "a cohort retry that omits a role pairs the rows on the inputs it staged"
+else
+  fail "cohort, omitted-role retry: rc=${ra_rc}/${RC}: first ${first}; retry ${OUT}"
+fi
+
+# rvg76 E4b: run 1 binds EA's file labelled EB (EA alone in the roster, so
+# EB is an alias). Run 2 lists EA and EB: EA gives its own BAM, EB gives
+# EA's person's VCF under EB's own name. One genome under two rows: refused,
+# whatever labels the rows share.
+printf 'EA\n' > "${WORK}/e4b-run1.txt"
+printf 'EA\nEB\n' > "${WORK}/e4b-run2.txt"
+vcf "${WORK}/ea-run1.vcf" EB PEA
+bind_inputs e1 EA "${WORK}/e4b-run1.txt" vcf "${WORK}/ea-run1.vcf" ""
+person_bam "${WORK}/EA.bam" EA PEA
+vcf "${WORK}/eb.vcf" EB PEA
+PRIOR="${WORK}/alone-e1/genome/.owngenome-identity" bind_inputs e2a EA "${WORK}/e4b-run2.txt" bam "${WORK}/EA.bam" ""
+ea_rc=$RC
+PRIOR="${WORK}/alone-e1/genome/.owngenome-identity" bind_inputs e2b EB "${WORK}/e4b-run2.txt" vcf "${WORK}/eb.vcf" ""
+eb_rc=$RC
+cohort_of "${WORK}/e4b-run2.txt" e2a EA e2b EB; note
+if [ "$ea_rc" -eq 0 ] && [ "$eb_rc" -eq 0 ] && [ "$RC" -ne 0 ] &&
+   grep -q "ERROR: samplesheet rows 1 and 2: their inputs are one person's genotypes" <<<"$OUT"; then
+  pass "one genome under two rows is refused even when the rows share no current label"
+else
+  fail "cohort, one genome under two rows: rc=${ea_rc}/${eb_rc}/${RC}: ${OUT}"
+fi
+OG_IDENTITY_UNVERIFIED=accept cohort_of "${WORK}/e4b-run2.txt" e2a EA e2b EB; note
+if [ "$RC" -eq 0 ] && grep -q "WARNING: samplesheet rows 1 and 2: their inputs are one person's genotypes" <<<"$OUT" &&
+   grep -qx $'status\t1\tinconclusive_override' <<<"$OUT"; then
+  pass "identical twins under two rows are kept under the override, and both show it"
+else
+  fail "cohort, twins under the override: rc=${RC}: ${OUT}"
+fi
+
 # --- an anchor bound without the sites file, then a run with it ------------------
 # No pairing is let through without a comparison. The anchor's input given
 # again (here after the other input) is bound first and sketched, and the
@@ -508,6 +837,57 @@ else
   fail "a name with '=': rc=${RC}: ${OUT}"
 fi
 
+# --- IDENTITY_BIND's script: block --------------------------------------------------
+# Rendered with the values Nextflow would give it; the Groovy links and
+# specs are what identity_links and identity_specs build for one VCF. The
+# task stages the input, its index and its intake receipt under fixed names
+# (in1/in, ix1/in.idx, rc1/in.receipt), checks the receipt, and links them
+# as n1.vcf.gz and n1.vcf.gz.tbi: no file name reaches the script.
+awk '
+  /^process IDENTITY_BIND / { p = 1 }
+  p && /^    script:/ { s = 1; next }
+  s && /^    """/ { if (++q == 2) exit; next }
+  s && q == 1 { print }' "${REPO}/modules/local/identity/main.nf" > "${WORK}/block.groovy"
+sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -e "s|\${reference}|ref.fa|g" \
+    -e "s|\${workflow.runName}|test_run|g" -e "s|\${allow}||g" -e "s|\${assay}|wgs|g" -e "s|\${meta.id}|M|g" -e "s|\${roster}|roster.txt|g" \
+    -e "s|\${links}|og-intake-receipt check 1 vcf in1/in ix1/in.idx rc1/in.receipt; ln -s in1/in n1.vcf.gz; ln -s ix1/in.idx n1.vcf.gz.tbi|g" \
+    -e "s|\${specs}|vcf n1.vcf.gz n1.vcf.gz.tbi|g" -e "s|\${task.process}|IDENTITY_BIND|g" \
+    -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
+    -e 's|\\\\|\\|g' -e 's|\\\$|$|g' "${WORK}/block.groovy" > "${WORK}/block.sh"
+if grep -n "[$]{" "${WORK}/block.sh"; then
+  fail "IDENTITY_BIND's block has a Groovy value this test does not render"
+fi
+# The command Nextflow prints when the task fails is this block: the sample
+# reaches it as OG_SAMPLE, in the task's environment, never in the text.
+if grep -n 'meta\.id\|meta\.sample' "${WORK}/block.groovy"; then
+  fail "IDENTITY_BIND's command names the sample: it must read OG_SAMPLE"
+else
+  pass "IDENTITY_BIND's command does not hold the sample's name"
+fi
+T2=$(mktemp -d "${WORK}/nf.XXXXXX")
+mkdir -p "${T2}/in1" "${T2}/ix1" "${T2}/rc1" "${T2}/prior"
+vcf "${T2}/m.vcf" KITM PM
+gzip -c "${T2}/m.vcf" > "${T2}/in1/in"
+: > "${T2}/ix1/in.idx"
+"${REPO}/bin/og-intake-receipt" write 1 vcf "${T2}/in1/in" "${T2}/ix1/in.idx" "${T2}/rc1/in.receipt"
+cp "${REPO}/scripts/lib/identity.sh" "${T2}/identity.sh"
+: > "${T2}/sites.vcf.gz"; : > "${T2}/ref.fa"; printf 'M\n' > "${T2}/roster.txt"
+set +e
+OUT=$(cd "$T2" && OG_SAMPLE=M PATH="${PATH}:${REPO}/bin" bash -euo pipefail "${WORK}/block.sh" 2>&1)
+RC=$?
+set -e
+note
+if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv" &&
+   grep -q $'^note\tone input: ' "${T2}/M.identity.tsv" &&
+   [ -f "${T2}/rec/M/binding.json" ] && owner_only "${T2}/rec/M" &&
+   [ -L "${T2}/n1.vcf.gz.tbi" ] && grep -q '"n1.vcf.gz"' "${T2}/rec/M/binding.json" &&
+   grep -q 'somalier: test' "${T2}/versions.yml" &&
+   ! grep -q 'KITM' "${T2}/M.identity.tsv"; then
+  pass "IDENTITY_BIND's block binds the row, writes the status without a label, and keeps the record private"
+else
+  fail "IDENTITY_BIND's block: rc=${RC}: ${OUT} $(cat "${T2}/M.identity.tsv" 2>&1)"
+fi
+
 # A help word in a value must not turn a swapped input into a successful
 # usage request. The second row supplies a VCF labelled for the first.
 vcf "${WORK}/transposed.vcf" OTHER P
@@ -539,6 +919,183 @@ for mode in plan bind; do
     fi
   done
 done
+
+# --- IDENTITY_COHORT's script: block ------------------------------------------------
+# Rendered the same way, over the records of rows CA and CB (two people) as
+# Nextflow stages them: one folder per sample under records/.
+awk '
+  /^process IDENTITY_COHORT / { p = 1 }
+  p && /^    script:/ { s = 1; next }
+  s && /^    """/ { if (++q == 2) exit; next }
+  s && q == 1 { print }' "${REPO}/modules/local/identity/main.nf" > "${WORK}/cohort.groovy"
+sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -e "s|\${allow}||g" \
+    -e "s|\${roster}|roster.txt|g" -e "s|\${task.process}|IDENTITY_COHORT|g" \
+    -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
+    -e 's|\\\\|\\|g' -e 's|\\\$|$|g' "${WORK}/cohort.groovy" > "${WORK}/cohort.sh"
+if grep -n "[$]{" "${WORK}/cohort.sh" | grep -v '[$]{\(r\|og_tree\)}'; then
+  fail "IDENTITY_COHORT's block has a Groovy value this test does not render"
+fi
+# cohort_block B ALLOW [SITES]: run the rendered block over rows a (or
+# CA_ROW) and B, with their status files staged under bound/ as links, as
+# Nextflow stages them, and the block's stderr in .command.err, as Nextflow
+# keeps it; sets T3, OUT (stdout, then stderr) and RC.
+cohort_block() {
+  T3=$(mktemp -d "${WORK}/nf.XXXXXX")
+  mkdir -p "${T3}/records" "${T3}/bound" "${T3}/bound-src"
+  cp -R "${WORK}/alone-${CA_ROW:-a}/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" "${T3}/records/"
+  cp "${WORK}/alone-${CA_ROW:-a}/status.tsv" "${T3}/bound-src/CA.identity.tsv"
+  cp "${WORK}/alone-$1/status.tsv" "${T3}/bound-src/CB.identity.tsv"
+  ln -s ../bound-src/CA.identity.tsv "${T3}/bound/CA.identity.tsv"
+  ln -s ../bound-src/CB.identity.tsv "${T3}/bound/CB.identity.tsv"
+  cp "${REPO}/scripts/lib/identity.sh" "${T3}/identity.sh"
+  cp "${3:-${WORK}/sites.vcf.gz}" "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
+  sed -e "s|OG_IDENTITY_UNVERIFIED=''|OG_IDENTITY_UNVERIFIED='$2'|" "${WORK}/cohort.sh" > "${T3}/cohort.sh"
+  set +e
+  OUT=$(cd "$T3" && bash -euo pipefail ./cohort.sh 2> .command.err)
+  RC=$?
+  OUT="${OUT}$(cat "${T3}/.command.err")"
+  set -e
+}
+cohort_block b ""; note
+if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' "${T3}/cohort.tsv" && grep -q 'somalier: test' "${T3}/versions.yml" &&
+   grep -q "the genotypes show two people" <<<"$OUT" &&
+   cmp -s "${T3}/status/CA.identity.tsv" "${T3}/bound-src/CA.identity.tsv" &&
+   cmp -s "${T3}/status/CB.identity.tsv" "${T3}/bound-src/CB.identity.tsv" && [ ! -L "${T3}/status/CA.identity.tsv" ] &&
+   [ -d "${T3}/keep/CA" ] && [ ! -L "${T3}/keep/CA" ] && [ -d "${T3}/keep/CB" ] && [ ! -L "${T3}/keep/CB" ]; then
+  pass "IDENTITY_COHORT's block settles the rows' shared label and passes their status files and records on"
+else
+  fail "IDENTITY_COHORT's block: rc=${RC}: ${OUT} $(cat "${T3}/cohort.tsv" 2>&1)"
+fi
+CA_ROW=ga cohort_block gd accept; note
+if [ "$RC" -eq 0 ] && grep -qx $'status\t2\tinconclusive_override' "${T3}/cohort.tsv" &&
+   grep -qx $'identity\tinconclusive_override' "${T3}/status/CA.identity.tsv" &&
+   grep -qx $'identity\tinconclusive_override' "${T3}/status/CB.identity.tsv" &&
+   grep -qx $'identity\tsingle_source' "${T3}/bound-src/CB.identity.tsv"; then
+  pass "IDENTITY_COHORT's block marks a pair kept under the override in its copies, not IDENTITY_BIND's files"
+else
+  fail "IDENTITY_COHORT's block under the override: rc=${RC}: ${OUT} $(cat "${T3}/status/"*.tsv 2>&1)"
+fi
+# A refusal reaches Nextflow's task error report whole: Nextflow prints a
+# failed task's stderr (.command.err) under "Command error". On another
+# panel the block fails, and its stderr holds og's refusal naming both rows.
+cohort_block b "" "${WORK}/sites-moved.vcf.gz"; note
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet row 2: the file cannot be compared with samplesheet row 1, which carries the same label" "${T3}/.command.err" &&
+   grep -qF "give the first inputs of samplesheet row 2 and samplesheet row 1 again on their rows so they are sketched with this one" "${T3}/.command.err" &&
+   ! grep -qE "CA|CB|kit1" "${T3}/.command.err"; then
+  pass "IDENTITY_COHORT's refusal, naming the rows to give again, is in the task's stderr"
+else
+  fail "IDENTITY_COHORT's block on another panel: rc=${RC}: $(cat "${T3}/.command.err" 2>&1)"
+fi
+
+# --- who publishes ---------------------------------------------------------------
+# Nextflow copies a task's outputs to publishDir only when the task succeeds.
+# So the records and status files must be published by IDENTITY_COHORT
+# alone, which fails when it refuses the run's rows: a refused run then
+# leaves no anchor in the output folder for a retry to reuse.
+publishers=$(awk '/^process / { p = $2 } /^ *publishDir / { print p }' "${REPO}/modules/local/identity/main.nf" | sort -u | tr '\n' ' ')
+if [ "$publishers" = "IDENTITY_COHORT " ]; then
+  pass "only IDENTITY_COHORT publishes, so a refused run publishes no record or status"
+else
+  fail "the identity processes that publish are: ${publishers:-none}; only IDENTITY_COHORT may"
+fi
+# A resumed run republishes: each publishDir overwrites, or an earlier
+# attempt's status or record would stay in the output folder.
+dirs=$(grep -c '^ *publishDir ' "${REPO}/modules/local/identity/main.nf")
+overwrite=$(grep -c '^ *publishDir .*overwrite: true' "${REPO}/modules/local/identity/main.nf")
+if [ "$dirs" -ge 2 ] && [ "$overwrite" -eq "$dirs" ]; then
+  pass "every identity publishDir overwrites what an earlier attempt published"
+else
+  fail "${overwrite} of ${dirs} identity publishDir lines set overwrite: true"
+fi
+# --- a gVCF row is bound on GVCF_PRECHECK's checked files ------------------------
+# The analysis reads GVCF_PRECHECK's emitted gVCF and the VCF copies it
+# checked; the binding must read the same files, never the samplesheet's
+# paths again (main.nf). The stub run in nextflow.yml checks the staged links.
+rows=$(awk '/ch_gvcf_rows = / { s = 1 } s { print } s && /^        }$/ { exit }' "${REPO}/main.nf")
+if grep -q 'GVCF_PRECHECK.out.vcf' <<<"$rows" && grep -q 'GVCF_PRECHECK.out.gvcf' <<<"$rows" &&
+   ! grep -qE 'row\.(g?vcf|g?vcf_index)' <<<"$rows"; then
+  pass "a gVCF row is bound on the files GVCF_PRECHECK emits"
+else
+  fail "ch_gvcf_rows in main.nf: ${rows}"
+fi
+
+# --- INTAKE_FORMAT's script: block: the column's role against the bytes ----------
+# The intake gate (main.nf): every BAM, CRAM, VCF and gVCF a row gives goes
+# through INTAKE_FORMAT once, before any other task reads it. Rendered as
+# Nextflow would: a file in the wrong column (a BAM as a CRAM, a VCF as a
+# gVCF) stops the task, naming the row and column, and no role comes out
+# for a later step to route on. The right column passes, with the role og
+# read, and a receipt (bin/og-intake-receipt) of that role and the file's
+# sha256, which every later intake task checks; a refusal writes none. The
+# file is staged as in.data, so the script names no file. No validator is
+# staged for the block: INTAKE_FORMAT calls none, so a misplaced VCF stops
+# before any validator reads it.
+awk '
+  /^process INTAKE_FORMAT / { p = 1 }
+  p && /^    script:/ { s = 1; next }
+  s && /^    """/ { if (++q == 2) exit; next }
+  s && q == 1 { print }' "${REPO}/modules/local/input_validation/main.nf" > "${WORK}/intake.groovy"
+# intake COLUMN FILE: the rendered block on FILE given in COLUMN of row 1;
+# sets OUT, RC and ROLE.
+intake() {
+  local column=$1 file=$2 t
+  t=$(mktemp -d "${WORK}/if.XXXXXX")
+  cp "$file" "${t}/in.data"
+  : > "${t}/in.index"
+  sed -e "s|\${column}|${column}|g" -e "s|\${row}|1|g" \
+      -e "s|\${task.process}|INTAKE_FORMAT|g" -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
+      -e 's|\\\$|$|g' "${WORK}/intake.groovy" > "${t}/block.sh"
+  if grep -n "[$]{" "${t}/block.sh" || grep -q 'validator' "${t}/block.sh"; then
+    fail "INTAKE_FORMAT's block has a Groovy value this test does not render, or calls a validator"
+  fi
+  set +e
+  OUT=$(cd "$t" && PATH="${PATH}:${REPO}/bin" bash -euo pipefail -c 'source ./block.sh; printf "ROLE=%s\n" "$ROLE"' 2>&1)
+  RC=$?
+  set -e
+  ROLE=$(sed -n 's/^ROLE=//p' <<<"$OUT")
+  RECEIPT="${t}/in.receipt"
+}
+intake cram "${WORK}/s1p.bam"; note
+if [ "$RC" -ne 0 ] && [ -z "$ROLE" ] && [ ! -e "$RECEIPT" ] &&
+   grep -q "^ERROR: samplesheet row 1, column cram: the file was given as a CRAM, but its bytes are a BAM" <<<"$OUT"; then
+  pass "INTAKE_FORMAT refuses a BAM in the CRAM column, naming the row and column, before CRAM_TO_BAM reads it"
+else
+  fail "INTAKE_FORMAT, a BAM as a CRAM: rc=${RC}: ${OUT}"
+fi
+intake gvcf "${WORK}/s1.vcf"; note
+if [ "$RC" -ne 0 ] && [ -z "$ROLE" ] && [ ! -e "$RECEIPT" ] &&
+   grep -q "^ERROR: samplesheet row 1, column gvcf: the file was given as a gVCF, but its bytes are a VCF" <<<"$OUT"; then
+  pass "INTAKE_FORMAT refuses a VCF in the companion gVCF column before GVCF_PRECHECK's validator reads it"
+else
+  fail "INTAKE_FORMAT, a VCF as a gVCF: rc=${RC}: ${OUT}"
+fi
+intake cram "${REPO}/tests/fixtures/identity-index/s.cram"; note
+if [ "$RC" -eq 0 ] && [ "$ROLE" = cram ] && grep -q "^role[[:space:]]cram$" "$RECEIPT" &&
+   (cd "$(dirname "$RECEIPT")" && "${REPO}/bin/og-intake-receipt" check 1 cram in.data in.index in.receipt); then
+  pass "INTAKE_FORMAT passes an authentic CRAM in the CRAM column, as a CRAM"
+else
+  fail "INTAKE_FORMAT, an authentic CRAM: rc=${RC}: ${OUT}"
+fi
+intake bam "${WORK}/s1p.bam"; note
+if [ "$RC" -eq 0 ] && [ "$ROLE" = bam ] && grep -q "^role[[:space:]]bam$" "$RECEIPT"; then
+  pass "INTAKE_FORMAT passes a BAM in the BAM column, as a BAM"
+else
+  fail "INTAKE_FORMAT, a BAM: rc=${RC}: ${OUT}"
+fi
+intake vcf "${WORK}/s1.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$ROLE" = vcf ]; then
+  pass "INTAKE_FORMAT passes a VCF in the VCF column, as a VCF"
+else
+  fail "INTAKE_FORMAT, a VCF: rc=${RC}: ${OUT}"
+fi
+# The prechecks after the gate read no column and make no format check of
+# their own: the role is INTAKE_FORMAT's.
+if ! grep -q 'og identity format' <(awk '/^process (ALIGNMENT|GVCF)_PRECHECK / { p = 1 } /^process INTAKE_FORMAT / { p = 0 } p' \
+     "${REPO}/modules/local/input_validation/main.nf"); then
+  pass "only INTAKE_FORMAT checks a file's format against its column"
+else
+  fail "a precheck after the gate runs og identity format itself"
+fi
 
 # --- the sentinel: no line and no log names the sample or its label -------------
 # Every refusal and notice of og identity and identity.sh that a row can

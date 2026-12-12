@@ -183,7 +183,6 @@ tests/e2e/run-all-launcher.sh	SC2329	all_cached() { [ "$(status_count "$1" CACHE
 tests/e2e/run-all-launcher.sh	SC2329	not_all_cached() { ! all_cached "$1"; }
 tests/e2e/short-sample-id-stub.sh	SC2329	tasks_file_has() { awk -F'\t' -v p="$1" -v s="$2" '$1 ~ ("(^|:)" p "$") && $2 == s {f = 1} END {exit !f}' "${DIR}/failed_tasks.tsv" 2>/dev/null; }
 tests/e2e/vcf-precheck-ref-spotcheck-1.sh	SC2329	only_precheck() {
-tests/e2e/vendor-vcf-intake-3-nf-stops.sh	SC2329	only_precheck() {
 tests/e2e/viral-reads-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/viral-reads-1.sh	SC2329	between() { awk -v x="$1" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x != "" && x + 0 >= lo && x + 0 <= hi)}'; }
 tests/e2e/vntyper-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \

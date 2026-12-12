@@ -3174,3 +3174,29 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn qc_identity_carries_the_input_identity_status() {
+    let (b, dir) = run("identity-none", &full_sections());
+    assert!(get(&b.doc, &["qc"]).is_none(), "no status, no qc block");
+    let _ = std::fs::remove_dir_all(&dir);
+    // Each status reaches the facts as its own code: not checked and the
+    // override never read as verified.
+    for status in [
+        "verified",
+        "single_source",
+        "not_checked",
+        "inconclusive_override",
+    ] {
+        let dir = folder(&format!("identity-{status}"), &full_sections());
+        let p = dir.join("summary.json");
+        let text = std::fs::read_to_string(&p).unwrap().replace(
+            r#""run":{"declared_sex":"female"}"#,
+            &format!(r#""run":{{"declared_sex":"female","input_identity":"{status}"}}"#),
+        );
+        std::fs::write(&p, text).unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+        assert_eq!(st(&b.doc, &["qc", "identity"]), status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

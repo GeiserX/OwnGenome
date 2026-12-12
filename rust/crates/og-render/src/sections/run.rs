@@ -3,6 +3,8 @@
 //! pipeline commit from `run_manifest.tsv`, the database releases, and the
 //! last database re-check.
 
+pub use og_identity::bind::Status as InputIdentity;
+use og_identity::bind::Status;
 use pycompat::json::Value;
 
 use crate::escape::e;
@@ -70,6 +72,31 @@ fn started(s: &Summary) -> Result<Option<&Value>, Malformed> {
     Ok(Some(s.need2("run", "started_utc")?).filter(|v| truthy(v)))
 }
 
+/// The status `og identity` gave the sample's inputs
+/// (`run.input_identity`, docs/design/sample-identity.md) and the words the
+/// reports and og-live show for it, from `og_identity::bind::Status`: each
+/// status has its own head word, so "verified", "NOT CHECKED" and
+/// "INCONCLUSIVE, accepted under the override" never read alike. None for a
+/// run that did not bind them.
+pub fn input_identity(s: &Summary) -> Result<Option<(Status, &'static str)>, Malformed> {
+    let Some(run) = s.get("run") else {
+        return Ok(None);
+    };
+    let Some(v) = get(run, "input_identity", "summary.run")?.filter(|v| truthy(v)) else {
+        return Ok(None);
+    };
+    let v = py(v)?;
+    match Status::parse(&v) {
+        Some(st) => Ok(Some((st, st.words()))),
+        None => Err(Malformed(format!("summary.run.input_identity is '{v}'"))),
+    }
+}
+
+/// The heads' line for [`input_identity`].
+fn identity_line(s: &Summary) -> Result<Option<String>, Malformed> {
+    Ok(input_identity(s)?.map(|(_, words)| format!("Input identity: {words}")))
+}
+
 /// Steps the summary records as selected with no result, with their notes.
 fn selected_lines(s: &Summary) -> Vec<String> {
     let Some(Value::Array(keys)) = s.get("selected_no_result") else {
@@ -107,6 +134,9 @@ pub fn text_head(s: &Summary) -> Result<Vec<String>, Malformed> {
     ];
     if let Some(t) = started(s)? {
         w.push(format!("  Latest run-all.sh run: {}", py(t)?));
+    }
+    if let Some(line) = identity_line(s)? {
+        w.push(format!("  {line}"));
     }
     if let Some(line) = recheck(s)? {
         w.push(format!("  {line}"));
@@ -183,6 +213,9 @@ pub fn html_header(s: &Summary) -> Result<Vec<String>, Malformed> {
         second,
         "  </div>".to_owned(),
     ];
+    if let Some(line) = identity_line(s)? {
+        out.push(format!("  <div class=\"meta\">{}</div>", e(&line)));
+    }
     if let Some(line) = recheck(s)? {
         out.push(format!("  <div class=\"meta\">{}</div>", e(&line)));
     }

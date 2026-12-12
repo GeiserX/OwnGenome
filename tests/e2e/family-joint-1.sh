@@ -24,11 +24,18 @@
 #   - parity: step 38 and the pipeline write the same relationships,
 #     inheritance table, segments, DNA Painter CSV, de novo list and joint
 #     and phased records;
+#   - the sample identity check of each row (its VCF against its gVCF, with
+#     the HG001 sites below) says verified: at those sites GIAB's benchmark
+#     calls give HG002, HG003 and HG004 834, 850 and 793 heterozygous
+#     genotypes, over the 500 the check needs;
 #   - a single-sample run of HG002 without --pedigree publishes the same
 #     files, with the same content, as the trio run publishes for HG002 (same
-#     commit, same tools), after dropping the lines that hold a date or a
-#     command line: --pedigree adds the family folder and changes nothing
-#     else. A planted difference shows that the comparison sees one.
+#     commit, same tools, the same sites file), after dropping the lines that
+#     hold a date or a command line: --pedigree adds the family folder and
+#     changes nothing else. A planted difference shows that the comparison
+#     sees one;
+#   - HG003's VCF and the sites are left in identity-trio/ for case
+#     sample-identity-1-trio.
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
@@ -234,6 +241,10 @@ nf_family() {
 
 nf_family clean "${F}/pedigree.tsv"
 check_eq "pipeline, the trio: exit" "$RC" 0
+for s in HG002 HG003 HG004; do
+  check_eq "${s}: the identity check ties the row's VCF to its gVCF" \
+    "$(awk -F'\t' '$1 == "identity" {print $2}' "${OUT}/${s}/qc/${s}.identity.tsv" 2>/dev/null)" verified
+done
 TRIO_OUT=$OUT
 NF="${OUT}/family"
 check "Nextflow records the WGS preset in the joint VCF" \
@@ -327,7 +338,7 @@ mkdir -p "$SINGLE"
 { echo 'sample,vcf,vcf_index,gvcf,gvcf_index,sex'; samplesheet_row HG002; } > "${SINGLE}/samplesheet.csv"
 ( cd "$SINGLE" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false -work-dir "${F}/nfwork" \
     --input "${SINGLE}/samplesheet.csv" --reference "${F}/reference/${REF_NAME}.fasta" "${NF_TOOLS[@]}" \
-    --outdir "${SINGLE}/out" --max_cpus 4 --max_memory 14.GB ) > "${SINGLE}/run.log" 2>&1
+    --somalier_sites "$SITES" --outdir "${SINGLE}/out" --max_cpus 4 --max_memory 14.GB ) > "${SINGLE}/run.log" 2>&1
 check_eq "one sample, no --pedigree: exit" "$?" 0
 grep -vE 'Pulling|Waiting|Verifying|Download complete|Pull complete|Already exists' "${SINGLE}/run.log" | tail -n 5
 # HG002's folder only: a file at the top of --outdir may sum up every sample.
@@ -349,5 +360,12 @@ norm "${CASE_TMP}/single-planted" | grep '^\./HG002/' > "${CASE_TMP}/single-plan
 check "the comparison sees a planted difference (a line added to ${F1})" \
   bash -c '! diff -q "$1" <(awk "NR == FNR {keep[\$1]; next} \$1 in keep" "$1" "$2") > /dev/null' \
   _ "${CASE_TMP}/single-planted.txt" "${CASE_TMP}/trio-files.txt"
+# For case sample-identity-1-trio: HG003's VCF and the sites, before the
+# trio's folder goes.
+in_e2e rm -rf /w/identity-trio
+mkdir -p "${E2E_WORK}/identity-trio"
+cp "${F}/HG003/vcf/HG003.vcf.gz" "${F}/HG003/vcf/HG003.vcf.gz.tbi" "$SITES" "${E2E_WORK}/identity-trio/"
+check "HG003's VCF and the sites are kept for case sample-identity-1-trio" \
+  test -s "${E2E_WORK}/identity-trio/HG003.vcf.gz" -a -s "${E2E_WORK}/identity-trio/$(basename "$SITES")"
 in_e2e rm -rf /w/genome-family
 finish

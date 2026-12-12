@@ -1769,3 +1769,69 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+#[test]
+fn both_heads_show_the_input_identity_status() {
+    let sample = Sample::new("report-identity", "S");
+    put_bash(&sample);
+    with_reports(&sample, |txt, html| {
+        assert!(!txt.contains("Input identity") && !html.contains("Input identity"));
+    });
+    let mut heads = Vec::new();
+    for (status, words) in [
+        (
+            "verified",
+            "Input identity: verified: somalier's genotypes show the sample's inputs are one person",
+        ),
+        (
+            "single_source",
+            "Input identity: one input: its label was read and its genotypes kept",
+        ),
+        (
+            "not_checked",
+            "Input identity: NOT CHECKED: the genotypes were not compared, or too few sites were to tell",
+        ),
+        (
+            "inconclusive_override",
+            "Input identity: INCONCLUSIVE, accepted under the override: the genotype check could not tie the inputs to one person",
+        ),
+    ] {
+        sample.put(
+            "qc/S.identity.tsv",
+            format!("key\tvalue\nsample\tS\nidentity\t{status}\ninputs\t2\n"),
+        );
+        let value = sample.collect();
+        let Value::Object(root) = &value else {
+            panic!("not an object")
+        };
+        let Some(Value::Object(run)) = root.get("run") else {
+            panic!("no run")
+        };
+        assert_eq!(run.get("input_identity"), Some(&Value::Str(status.into())));
+        render_value(&sample, &value, |txt, html| {
+            has(txt, &[&format!("  {words}")]);
+            // Up to any apostrophe, which the HTML escapes.
+            let lead = words.split('\'').next().unwrap();
+            has(html, &[&format!("<div class=\"meta\">{lead}")]);
+            // Only the verified status says verified, in either head.
+            if status != "verified" {
+                assert!(!txt.contains("Input identity: verified"), "{status}");
+                assert!(!html.contains("Input identity: verified"), "{status}");
+            }
+            let line = |doc: &str| {
+                doc.lines()
+                    .find(|l| l.contains("Input identity: "))
+                    .map(|l| l.trim().to_owned())
+                    .unwrap_or_default()
+            };
+            heads.push((status, line(txt), line(html)));
+        });
+    }
+    // Four statuses, four different lines in each head.
+    for (i, (a, ta, ha)) in heads.iter().enumerate() {
+        for (b, tb, hb) in &heads[i + 1..] {
+            assert_ne!(ta, tb, "text: {a} / {b}");
+            assert_ne!(ha, hb, "html: {a} / {b}");
+        }
+    }
+}

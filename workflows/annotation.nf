@@ -94,7 +94,8 @@ workflow ANNOTATION {
     ch_enriched_vcf = Channel.empty()
     if (tools.contains('vcfanno')) {
         def score_params = ['cadd_snv', 'cadd_indel', 'spliceai_snv', 'spliceai_indel', 'revel', 'alphamissense']
-        if (!score_params.any { params[it] }) {
+        if (![params.cadd_snv, params.cadd_indel, params.spliceai_snv, params.spliceai_indel,
+              params.revel, params.alphamissense].any()) {
             log.warn "vcfanno skipped: no score file is set (--${score_params.join(', --')})."
         } else {
             VCFANNO(

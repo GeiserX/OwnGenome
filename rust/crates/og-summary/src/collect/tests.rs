@@ -583,3 +583,98 @@ fn run_all_steps_are_the_recorded_rows_of_steps_tsv() {
     got.sort_unstable();
     assert_eq!(got, want);
 }
+
+#[test]
+fn the_input_identity_status_comes_from_the_samples_own_file_only() {
+    let d = Dir::new("input-identity");
+    let dir = d.0.join("SAMPLE_Q7");
+    std::fs::create_dir_all(&dir).unwrap();
+    let status = || input_identity(&dir, &scan::FolderIndex::walk(&dir), "SAMPLE_Q7");
+    let file = "SAMPLE_Q7/qc/SAMPLE_Q7.identity.tsv";
+    // No IDENTITY_BIND: no status.
+    assert_eq!(status(), Ok(None));
+    d.put(
+        file,
+        "key\tvalue\nsample\tSAMPLE_Q7\nidentity\tinconclusive_override\ninputs\t2\n",
+    );
+    assert_eq!(status(), Ok(Some("inconclusive_override".to_owned())));
+    for code in ["verified", "single_source", "not_checked"] {
+        d.put(
+            file,
+            format!("key\tvalue\nsample\tSAMPLE_Q7\nidentity\t{code}\ninputs\t2\n"),
+        );
+        assert_eq!(status(), Ok(Some(code.to_owned())));
+    }
+    // Each refusal says which file by its place in the folder: never a
+    // sample's name, the status read, or a path.
+    let refused = |want: &str| {
+        let e = status().unwrap_err().to_string();
+        assert!(e.contains(want), "{e}");
+        assert!(e.contains("qc/<sample>.identity.tsv"), "{e}");
+        for leak in [
+            "SAMPLE_Q7",
+            "OTHER_Z9",
+            "maybe",
+            "checked",
+            "input-identity",
+            "/",
+        ] {
+            assert!(
+                !e.replace("qc/<sample>.identity.tsv", "").contains(leak),
+                "the refusal holds {leak}: {e}"
+            );
+        }
+    };
+    // Another sample's status file is refused, never shown as this one's.
+    d.put(file, "key\tvalue\nsample\tOTHER_Z9\nidentity\tverified\n");
+    refused("names another sample");
+    d.put(file, "key\tvalue\nsample\tSAMPLE_Q7\nidentity\tmaybe\n");
+    refused("an identity status this summary does not know");
+    // A code of an older draft is unknown too, never read as verified.
+    d.put(file, "key\tvalue\nsample\tSAMPLE_Q7\nidentity\tchecked\n");
+    refused("an identity status this summary does not know");
+    // A file that records its row and columns is placed by them; one
+    // written before it recorded them gets no place, never a name.
+    d.put(
+        file,
+        "key\tvalue\nsample\tOTHER_Z9\nrow\t3\ncolumns\tbam vcf\nidentity\tverified\n",
+    );
+    refused("names another sample");
+    assert!(
+        status().unwrap_err().to_string().starts_with(
+            "samplesheet row 3, columns bam and vcf: the sample's input identity status"
+        ),
+        "{}",
+        status().unwrap_err()
+    );
+    // A file that cannot be read (a truncated gzip stream) is refused with
+    // the kind of the I/O error only, never the path the error came from.
+    let gz = {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(
+            &mut e,
+            b"key\tvalue\nsample\tSAMPLE_Q7\nidentity\tverified\n",
+        )
+        .unwrap();
+        let mut b = e.finish().unwrap();
+        b.truncate(b.len() - 6);
+        b
+    };
+    std::fs::write(d.0.join(file), &gz).unwrap();
+    refused("cannot read the sample's input identity status");
+    // A present but unusable status is never silently treated as absent.
+    std::fs::remove_file(d.0.join(file)).unwrap();
+    std::fs::create_dir(d.0.join(file)).unwrap();
+    refused("cannot read the sample's input identity status");
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir(d.0.join(file)).unwrap();
+        std::os::unix::fs::symlink("SAMPLE_Q7.missing", d.0.join(file)).unwrap();
+        refused("cannot read the sample's input identity status");
+        let index = scan::FolderIndex::walk_within(&dir).unwrap();
+        let e = input_identity(&dir, &index, "SAMPLE_Q7")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("cannot read") && !e.contains("SAMPLE_Q7"));
+    }
+}

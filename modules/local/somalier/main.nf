@@ -6,7 +6,9 @@
     (--somalier_sites). It names the sample by its samplesheet id
     (SOMALIER_SAMPLE_NAME), not the BAM's @RG SM tag: two rows whose BAMs
     share an SM stay two samples, and a BAM with no read group works.
-    <id>.somalier_id holds the name.
+    <id>.somalier_id holds the name. The sketch stays in the work folder
+    (docs/design/sample-identity.md); older runs published it to
+    <id>/qc/somalier, and main.nf moves those into .owngenome-identity.
 
     SOMALIER_RELATE runs somalier relate on each sample on its own: the sex
     somalier infers from heterozygosity at chrX sites and chrY depth. Its
@@ -43,8 +45,8 @@ process SOMALIER {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/qc/somalier" }, mode: params.publish_dir_mode,
-        pattern: "*.somalier"
+    // The sketch is a genotype fingerprint: it is not published. IDENTITY_BIND
+    // keeps each sample's anchor sketch in <outdir>/.owngenome-identity.
 
     input:
     tuple val(meta), path(bam), path(bai)

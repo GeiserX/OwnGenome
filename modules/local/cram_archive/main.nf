@@ -100,16 +100,20 @@ process CRAM_ARCHIVE {
 }
 
 process CRAM_TO_BAM {
-    tag "$meta.id"
+    // An intake task: the CRAM is staged under a fixed name and checked
+    // against its intake receipt first, the sample comes from the
+    // environment, and the BAM leaves with a receipt of its own.
+    tag "row ${row}"
     label 'process_medium'
 
     input:
-    tuple val(meta), path(cram), path(crai)
+    tuple val(meta), val(row), env('OG_SAMPLE'), path(cram, stageAs: 'in.cram'), path(crai, stageAs: 'in.cram.crai'),
+          path(receipt, stageAs: 'in.receipt')
     path(reference)
     path(reference_fai)
 
     output:
-    tuple val(meta), path("${meta.id}_from_cram.bam"), path("${meta.id}_from_cram.bam.bai"), emit: bam
+    tuple val(meta), path("${meta.id}_from_cram.bam"), path("${meta.id}_from_cram.bam.bai"), path('bam.receipt'), emit: bam
     path "versions.yml",                                                                    emit: versions
 
     when:
@@ -117,21 +121,23 @@ process CRAM_TO_BAM {
 
     script:
     """
+    og-intake-receipt check ${row} cram in.cram in.cram.crai in.receipt
+    bam="\${OG_SAMPLE}_from_cram.bam"
     # A CRAM whose last writer stored MD and NM (CRAM_ARCHIVE, step 34) decodes
     # with generation off, so a tag the BAM lacked stays missing. Any other
     # CRAM (an older step 34, sarek) holds only the MD/NM that differ from the
     # reference and decodes with the samtools default, which regenerates them.
     decode=""
-    if samtools view -H --no-PG ${cram} | awk '/^@PG/ { last = \$0 } END { exit !(last ~ /store_md=1/ && last ~ /store_nm=1/) }'; then
+    if samtools view -H --no-PG in.cram | awk '/^@PG/ { last = \$0 } END { exit !(last ~ /store_md=1/ && last ~ /store_nm=1/) }'; then
         decode="--input-fmt-option decode_md=0"
     fi
-    samtools view -@ ${task.cpus} -b --reference ${reference} \$decode -o ${meta.id}_from_cram.bam ${cram}
-    samtools index -@ ${task.cpus} ${meta.id}_from_cram.bam
-    samtools quickcheck -v ${meta.id}_from_cram.bam
-    samtools flagstat -@ ${task.cpus} --input-fmt-option reference=${reference} ${cram} > cram.flagstat
-    samtools flagstat -@ ${task.cpus} ${meta.id}_from_cram.bam > bam.flagstat
+    samtools view -@ ${task.cpus} -b --reference ${reference} \$decode -o "\$bam" in.cram
+    samtools index -@ ${task.cpus} "\$bam"
+    samtools quickcheck -v "\$bam"
+    samtools flagstat -@ ${task.cpus} --input-fmt-option reference=${reference} in.cram > cram.flagstat
+    samtools flagstat -@ ${task.cpus} "\$bam" > bam.flagstat
     if ! diff cram.flagstat bam.flagstat >&2; then
-        echo "ERROR: the BAM written from ${cram} does not hold the same reads (flagstat above: < CRAM, > BAM)" >&2
+        echo "ERROR: the BAM written from the CRAM does not hold the same reads (flagstat above: < CRAM, > BAM)" >&2
         exit 1
     fi
 
@@ -142,12 +148,13 @@ process CRAM_TO_BAM {
     checksum_rows() {
         samtools checksum -@ ${task.cpus} -PCMc -b 0xfff -f0 -F0 -z all,cigarx -t '*' "\$@" | tail -n +2 | LC_ALL=C sort
     }
-    checksum_rows --input-fmt-option reference=${reference} \$decode ${cram} > cram.checksum
-    checksum_rows ${meta.id}_from_cram.bam > bam.checksum
+    checksum_rows --input-fmt-option reference=${reference} \$decode in.cram > cram.checksum
+    checksum_rows "\$bam" > bam.checksum
     if [ ! -s cram.checksum ] || [ ! -s bam.checksum ] || ! diff cram.checksum bam.checksum >&2; then
-        echo "ERROR: the restored BAM content differs from ${cram}" >&2
+        echo "ERROR: the restored BAM content differs from the CRAM" >&2
         exit 1
     fi
+    og-intake-receipt write ${row} bam:cram "\$bam" "\$bam.bai" bam.receipt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -157,7 +164,9 @@ process CRAM_TO_BAM {
 
     stub:
     """
-    touch ${meta.id}_from_cram.bam ${meta.id}_from_cram.bam.bai
+    og-intake-receipt check ${row} cram in.cram in.cram.crai in.receipt
+    touch "\${OG_SAMPLE}_from_cram.bam" "\${OG_SAMPLE}_from_cram.bam.bai"
+    og-intake-receipt write ${row} bam:cram "\${OG_SAMPLE}_from_cram.bam" "\${OG_SAMPLE}_from_cram.bam.bai" bam.receipt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

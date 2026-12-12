@@ -2,7 +2,11 @@
 # Shared input checks for Nextflow tasks and the standalone Bash steps.
 set -euo pipefail
 
-fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+# Where the input comes from, for every message: a Nextflow task sets
+# OG_INPUT_AT to its samplesheet row and column. A message names that,
+# never a sample, a label or a path.
+at=${OG_INPUT_AT:-the input}
+fail() { printf 'ERROR: %s: %s\n' "$at" "$*" >&2; exit 1; }
 
 # Alias only primary chromosomes. Leave non-primary names as supplied.
 canonical_contig_awk='
@@ -34,7 +38,7 @@ contig_map() {
       fi
     fi
   fi
-  awk -F '\t' -v file="$input" -v kind="$kind" -v schema="$schema" "$canonical_contig_awk"'
+  awk -F '\t' -v file="$at" -v kind="$kind" -v schema="$schema" "$canonical_contig_awk"'
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
       bad = 1
@@ -114,7 +118,7 @@ normalize_variant() {
         }' |
       bcftools view --no-version -Oz -o "$output"
     bcftools index "--$index_type" "$output"
-    printf 'Normalized chromosome aliases in %s\n' "$input" >&2
+    printf '%s: normalized the chromosome aliases\n' "$at" >&2
   fi
 }
 
@@ -122,7 +126,7 @@ one_sample() {
   local input=$1 sample
   sample=$(bcftools query -l "$input") || return
   if [[ -z "$sample" || "$sample" == *$'\n'* ]]; then
-    fail "$input must hold exactly one sample to use a companion gVCF"
+    fail "each file must hold exactly one sample to use a companion gVCF"
   fi
   printf '%s\n' "$sample"
 }
@@ -141,7 +145,7 @@ compatible_pair() {
   local vcf=$1 gvcf=$2 fai=$3 vcf_sample gvcf_sample vcf_caller gvcf_caller
   vcf_sample=$(one_sample "$vcf")
   gvcf_sample=$(one_sample "$gvcf")
-  [ "$vcf_sample" = "$gvcf_sample" ] || fail "VCF and companion gVCF sample names differ: '$vcf_sample' and '$gvcf_sample'"
+  [ "$vcf_sample" = "$gvcf_sample" ] || fail "VCF and companion gVCF sample names differ"
   vcf_caller=$(caller_from_header "$vcf")
   gvcf_caller=$(caller_from_header "$gvcf")
   if [ -n "$vcf_caller" ] && [ -n "$gvcf_caller" ] && [ "$vcf_caller" != "$gvcf_caller" ]; then
@@ -185,13 +189,13 @@ pair_record() {
 verify_pair_record() {
   local record=$1 caller run evidence
   shift
-  [ -s "$record" ] || fail "missing companion provenance: $record (see docs/nextflow.md)"
+  [ -s "$record" ] || fail "missing companion provenance (see docs/nextflow.md)"
   caller=$(sed -n '2p' "$record")
   run=$(sed -n '3p' "$record")
   evidence=$(sed -n '4p' "$record")
   pair_record "$caller" "$run" "$evidence" "$@" > "$work/expected"
   if ! cmp -s "$record" "$work/expected"; then
-    fail "companion provenance does not bind these exact VCF, gVCF and index files: $record"
+    fail "companion provenance does not bind these exact VCF, gVCF and index files"
   fi
 }
 
@@ -207,7 +211,7 @@ check_alignment() {
   else
     : > "$work/dict"
   fi
-  awk -F '\t' -v file="$input" '
+  awk -F '\t' -v file="$at" '
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
       bad = 1

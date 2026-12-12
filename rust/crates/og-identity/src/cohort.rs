@@ -16,6 +16,9 @@
 //! on another panel, makes the pair inconclusive: refused, naming the row
 //! whose first input to give again, or kept under the override.
 //! [`token`] ties `decide` to the records `plan` read.
+//! Both samples of a pair kept under the override, or kept unchecked, get
+//! that caveat as their status ([`mark`]), as a row's own would: the
+//! cohort's verdict is final before any status file is published.
 //! Rows pair on the labels their current inputs carry, never on an alias a
 //! replaced file once carried, and each pairs table must name the two
 //! anchors' sketches. A message names the two rows by their samplesheet
@@ -166,12 +169,61 @@ pub fn token(pairs: &[Pair], active: Option<&str>) -> String {
 }
 
 /// A pair the cohort keeps: the notice for the log, and whether it was
-/// kept with a caveat both samples' status must show.
+/// kept with a caveat both samples' status must show. Only [`decide`]
+/// builds one, from the pair's status [`pair_status`] gave: its fields are
+/// private to this module.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
-    pub notice: String,
+    notice: String,
     /// `inconclusive_override` or `not_checked` for both samples, if so.
-    pub caveat: Option<Status>,
+    caveat: Option<Status>,
+}
+
+impl Kept {
+    /// The caveat both samples' status must show, if any.
+    pub fn caveat(&self) -> Option<Status> {
+        self.caveat
+    }
+}
+
+/// The caveat a sample's status file takes from the cohort: the strongest
+/// one [`decide`] kept for a pair of the sample. Only [`marks`] builds one,
+/// from what [`decide`] kept, so a status file is written from a pair's
+/// status and nothing else.
+///
+/// ```compile_fail,E0451
+/// use og_identity::bind::Status;
+/// use og_identity::cohort::Mark;
+/// let forged = Mark { status: Status::Verified };
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mark {
+    status: Status,
+}
+
+impl Mark {
+    /// The caveat's status code.
+    pub fn status(self) -> Status {
+        self.status
+    }
+}
+
+/// The caveat each sample of a kept pair takes: `inconclusive_override`
+/// over `not_checked` when its pairs gave both.
+pub fn marks<'a>(kept: impl IntoIterator<Item = (&'a Pair, &'a Kept)>) -> BTreeMap<String, Mark> {
+    let mut out: BTreeMap<String, Mark> = BTreeMap::new();
+    for (p, k) in kept {
+        let Some(status) = k.caveat else {
+            continue;
+        };
+        for s in [&p.a, &p.b] {
+            let m = out.entry(s.clone()).or_insert(Mark { status });
+            if rank(status) > rank(m.status) {
+                m.status = status;
+            }
+        }
+    }
+    out
 }
 
 impl std::ops::Deref for Kept {
@@ -340,6 +392,89 @@ fn decide_one(
     }
 }
 
+/// The caveat a cohort verdict carries over a sample's own status: the
+/// override over not checked over the rest.
+fn rank(s: Status) -> u8 {
+    match s {
+        Status::InconclusiveOverride => 2,
+        Status::NotChecked => 1,
+        Status::Verified | Status::SingleSource => 0,
+    }
+}
+
+/// Marks a sample's status file (`<sample>.identity.tsv`, as identity_row
+/// writes it) with `caveat` (`inconclusive_override` or `not_checked`)
+/// unless it already shows that or a stronger one: its `identity` and
+/// `note` rows become the caveat's code and words, every other row is kept.
+/// It always gets a `cohort` row with the strongest caveat the cohort gave
+/// it, even when its own status already shows it: a sample of one input
+/// whose shared label was kept unchecked is paired, not a lone source, and
+/// the run log warns for it. Called for both samples of each pair the
+/// cohort kept with a caveat, so a report never shows them as one input or
+/// verified, even when the row's own inputs were verified. Returns the
+/// status the file shows.
+pub fn mark(path: &Path, caveat: Mark) -> Result<Status, IdentityError> {
+    let caveat = caveat.status;
+    // A status file is named after its sample: no message names its path.
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| IdentityError::Failed(Refusal::new("cannot read a status file").cause(&e)))?;
+    let current = text
+        .lines()
+        .find_map(|l| l.strip_prefix("identity\t"))
+        .ok_or_else(|| {
+            IdentityError::Failed(Refusal::new("a status file has no identity row to mark"))
+        })?;
+    let current = Status::parse(current).ok_or_else(|| {
+        IdentityError::Failed(Refusal::new(
+            "a status file shows an unknown identity status",
+        ))
+    })?;
+    let cohort = text
+        .lines()
+        .find_map(|l| l.strip_prefix("cohort\t"))
+        .and_then(Status::parse)
+        .filter(|c| rank(*c) >= rank(caveat))
+        .unwrap_or(caveat);
+    let shown = if rank(current) >= rank(caveat) {
+        current
+    } else {
+        caveat
+    };
+    let (mut note, mut row) = (false, false);
+    let mut out = String::new();
+    for line in text.lines() {
+        match line.split_once('\t') {
+            Some(("identity", _)) => out.push_str(&format!("identity\t{}\n", shown.as_str())),
+            Some(("note", _)) if shown != current => {
+                note = true;
+                out.push_str(&format!("note\t{}\n", shown.words()));
+            }
+            Some(("note", _)) => {
+                note = true;
+                out.push_str(line);
+                out.push('\n');
+            }
+            Some(("cohort", _)) => {
+                row = true;
+                out.push_str(&format!("cohort\t{}\n", cohort.as_str()));
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    if !note {
+        out.push_str(&format!("note\t{}\n", shown.words()));
+    }
+    if !row {
+        out.push_str(&format!("cohort\t{}\n", cohort.as_str()));
+    }
+    og_io::write_atomic(path, out.as_bytes())
+        .map_err(|e| IdentityError::Failed(Refusal::new("cannot write a status file").cause(&e)))?;
+    Ok(shown)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +530,115 @@ mod tests {
     /// The run's sites panel in these tests.
     const P: Option<&str> = Some("p");
     const NONE: &BTreeMap<String, String> = &BTreeMap::new();
+
+    #[test]
+    fn a_pair_kept_with_a_caveat_marks_each_status_file() {
+        let g = tmp("mark");
+        let f = g.join("A.identity.tsv");
+        let file = |st: Status| {
+            format!(
+                "key\tvalue\nsample\tA\nidentity\t{}\ninputs\t2\nnote\t{}\n",
+                st.as_str(),
+                st.words()
+            )
+        };
+        let marked =
+            |st: Status, cohort: Status| format!("{}cohort\t{}\n", file(st), cohort.as_str());
+        // A row verified on its own inputs still shows the cohort's caveat.
+        for own in [Status::Verified, Status::SingleSource] {
+            std::fs::write(&f, file(own)).unwrap();
+            assert_eq!(
+                mark(
+                    &f,
+                    Mark {
+                        status: Status::NotChecked
+                    }
+                )
+                .unwrap(),
+                Status::NotChecked
+            );
+            assert_eq!(
+                std::fs::read_to_string(&f).unwrap(),
+                marked(Status::NotChecked, Status::NotChecked)
+            );
+            let st = Status::InconclusiveOverride;
+            assert_eq!(mark(&f, Mark { status: st }).unwrap(), st);
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), marked(st, st));
+        }
+        // The stronger caveat stays, in both rows.
+        assert_eq!(
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .unwrap(),
+            Status::InconclusiveOverride
+        );
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            marked(Status::InconclusiveOverride, Status::InconclusiveOverride)
+        );
+        // A row of one input bound without sites is not checked on its own;
+        // its label kept unchecked with another row still adds the cohort
+        // row, so the run warns for it, its own words kept.
+        let lone =
+            "key\tvalue\nsample\tA\nidentity\tnot_checked\ninputs\t1\nnote\tNOT CHECKED: own\n";
+        std::fs::write(&f, lone).unwrap();
+        assert_eq!(
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .unwrap(),
+            Status::NotChecked
+        );
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            format!("{lone}cohort\tnot_checked\n")
+        );
+        // A row that shows the override on its own, kept unchecked by the
+        // cohort: its status stays, the cohort row says what the cohort did.
+        let own = file(Status::InconclusiveOverride);
+        std::fs::write(&f, &own).unwrap();
+        assert_eq!(
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .unwrap(),
+            Status::InconclusiveOverride
+        );
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            format!("{own}cohort\tnot_checked\n")
+        );
+        std::fs::write(&f, "key\tvalue\nsample\tA\n").unwrap();
+        assert!(
+            mark(
+                &f,
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            mark(
+                &g.join("missing.identity.tsv"),
+                Mark {
+                    status: Status::NotChecked
+                }
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&g);
+    }
 
     #[test]
     fn rows_sharing_a_placeholder_are_settled_by_their_anchors() {

@@ -112,15 +112,12 @@ scripts/ci/hg002-accuracy.sh reference "$data"
 ref="$data/reference/GRCh38_no_alt_analysis_set.fasta"
 printf '%s  %s\n' "$HG002_REFERENCE_SHA256" "$ref" >> "$manifest"
 
-sample="$work/hg002.samples.csv"
-printf 'sample,bam,bam_index,sex\nHG002,%s,%s,male\n' \
-    "$input/$bam" "$input/$bam.bai" > "$sample"
 (
     cd "$work"
     nextflow -C "$root/nextflow.config" -log "$evidence/nextflow.log" \
         run "$root/scripts/ci/hg002-chr20.nf" -profile docker \
         -w "$work/tasks" -with-trace "$evidence/nextflow-trace.tsv" \
-        --input "$sample" --reference "$ref" --intervals chr20 \
+        --benchmark_bam "$input/$bam" --reference "$ref" --intervals chr20 \
         --max_cpus 4 --max_memory 12.GB --max_time 5.h --outdir "$evidence/calls"
 )
 

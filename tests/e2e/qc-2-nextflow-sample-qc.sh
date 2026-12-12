@@ -11,9 +11,12 @@
 #   - declared male with --sex_check warn (for INDEXCOV's reading): the run
 #     ends, and the report, rendered by og report render, shows somalier's
 #     sex, FREEMIX and the ROH and haplogroup cards, with the numbers of the
-#     summary it was rendered from. The same BAM is given a second time under
-#     another id (BAMs with the same @RG SM): somalier keeps the two rows
-#     apart and SAMPLE_QC names each one as the other's same person. pypgx
+#     summary it was rendered from. The same BAM and VCF are given a second
+#     time under another id, reheadered to a vendor label (kit_dup), as a
+#     second kit of one person comes: somalier keeps the two rows apart and
+#     SAMPLE_QC names each one as the other's same person. (Under HG002's own
+#     label the second row would name the first row's sample, which the
+#     identity check refuses as swapped rows.) pypgx
 #     runs too (the bundle case nextflow-hardening-2-nf cloned), with
 #     PharmCAT and the CPIC lookup, and the report fills the pypgx section,
 #     the PharmCAT vs pypgx comparison (CPIC_LOOKUP's table) and the indexcov
@@ -22,6 +25,11 @@
 #     go to the shared somalier/ folder and each row keeps its own in its
 #     qc/somalier; MultiQC writes each sample's report in its folder and one
 #     across both in multiqc/.
+#   - the sample identity check (IDENTITY_BIND) runs with the same sites:
+#     the slices hold fewer than 1,000 of them, and the VCF lists only its
+#     variant calls, so the VCF is not checked against the BAM. Every run
+#     here passes --allow_unverified_identity, which changes nothing for such
+#     a VCF: the status file and the report say not checked.
 # The Nextflow report receives every output the bash report reads: the report
 # of case nextflow-from-fastq-2-nextflow, whose run had telomere_hunter,
 # mito_variants and hla_typing, fills the Telomere content (relative), Mitochondrial
@@ -37,21 +45,42 @@ XS="${G}/reference/somalier/sites_slice_chrX.vcf"
 PANEL_DIR="${G}/reference/verifybamid2_fixture"
 check "case qc-1 wrote the sites with the slice's chrX calls" test -s "$XS"
 
+# The second row's files: the sample's BAM and VCF reheadered to kit_dup, in
+# a folder of this case's own, removed however the case ends.
+DUPF="qc2-dup"
+in_genome "$BCFTOOLS_IMAGE" rm -rf "$DUPF"
+trap 'in_genome "$BCFTOOLS_IMAGE" rm -rf "$DUPF"' EXIT
+mkdir -p "${G}/${DUPF}"
+sam view -H "${SAMPLE}/aligned/${SAMPLE}_sorted.bam" \
+  | awk -F'\t' -v OFS='\t' -v s="SM:${SAMPLE}" '/^@RG/ { for (i = 2; i <= NF; i++) if ($i == s) $i = "SM:kit_dup" } { print }' \
+  > "${G}/${DUPF}/header.sam"
+echo kit_dup > "${G}/${DUPF}/name.txt"
+in_genome "$SAMTOOLS_IMAGE" sh -c "set -e
+  samtools reheader ${DUPF}/header.sam ${SAMPLE}/aligned/${SAMPLE}_sorted.bam > ${DUPF}/dup_sorted.bam
+  samtools index ${DUPF}/dup_sorted.bam"
+bcf reheader -s "${DUPF}/name.txt" -o "${DUPF}/dup.vcf.gz" "${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+bcf index -f -t "${DUPF}/dup.vcf.gz"
+check_eq "the second row's BAM names kit_dup" \
+  "$(sam view -H "${DUPF}/dup_sorted.bam" 2>/dev/null | awk -F'\t' '/^@RG/ { for (i = 2; i <= NF; i++) if ($i ~ /^SM:/) print substr($i, 4) }' | sort -u)" kit_dup
+check_eq "the second row's VCF names kit_dup" "$(bcf query -l "${DUPF}/dup.vcf.gz" 2>/dev/null)" kit_dup
+
 # nf_run NAME SEX [ARGS...]: one run on a VCF+BAM row declaring SEX, plus the
-# same files under the id DUP_ID when it is set, with the tools in EXTRA_TOOLS
-# added. Sets RC, LOG, OUT and TRACE.
+# reheadered copies under the id DUP_ID when it is set, with the tools in
+# EXTRA_TOOLS added. Sets RC, LOG, OUT and TRACE.
 nf_run() {
-  local name=$1 sex=$2 dir="${CASE_TMP}/$1" id
+  local name=$1 sex=$2 dir="${CASE_TMP}/$1"
   shift 2
   rm -rf "$dir"
   mkdir -p "$dir"
-  echo 'sample,vcf,vcf_index,bam,bam_index,sex' > "${dir}/samplesheet.csv"
-  for id in "$SAMPLE" ${DUP_ID:+"$DUP_ID"}; do
-    printf '%s,%s,%s,%s,%s,%s\n' "$id" \
+  {
+    echo 'sample,vcf,vcf_index,bam,bam_index,sex'
+    printf '%s,%s,%s,%s,%s,%s\n' "$SAMPLE" \
       "${G}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" "${G}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi" \
-      "${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" \
-      "$sex" >> "${dir}/samplesheet.csv"
-  done
+      "${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "$sex"
+    [ -z "${DUP_ID:-}" ] || printf '%s,%s,%s,%s,%s,%s\n' "$DUP_ID" \
+      "${G}/${DUPF}/dup.vcf.gz" "${G}/${DUPF}/dup.vcf.gz.tbi" \
+      "${G}/${DUPF}/dup_sorted.bam" "${G}/${DUPF}/dup_sorted.bam.bai" "$sex"
+  } > "${dir}/samplesheet.csv"
   OUT="${dir}/out"
   echo "+ nextflow run main.nf (${name}, declared ${sex}) $*"
   ( cd "$dir" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false \
@@ -59,7 +88,7 @@ nf_run() {
       --input "${dir}/samplesheet.csv" \
       --reference "${G}/reference/GRCh38_no_alt_analysis_set.fasta" \
       --tools "sample_qc,roh,mito_haplogroup,mosdepth,html_report${EXTRA_TOOLS:+,${EXTRA_TOOLS}}" \
-      --somalier_sites "$XS" --verifybamid2_panel "$PANEL_DIR" \
+      --somalier_sites "$XS" --verifybamid2_panel "$PANEL_DIR" --allow_unverified_identity \
       --outdir "$OUT" --max_cpus 4 --max_memory 14.GB "$@" ) > "${dir}/run.log" 2>&1
   RC=$?
   LOG="${dir}/run.log"
@@ -148,6 +177,22 @@ check_eq "somalier's table: the samplesheet's male as the pedigree's sex, both r
 HTML="${R}/${SAMPLE}_report.html"
 JSON="${R}/summary.json"
 check "the report exists" test -s "$HTML"
+# The identity check: the slices hold fewer than 1,000 sites both inputs
+# called, and the VCF lists only its variant calls, so both rows are not
+# checked, under the override too, and every surface says so, never
+# "verified".
+for id in "$SAMPLE" "$D"; do
+  check_eq "${id}: the identity status file says not checked" \
+    "$(tv "${OUT}/${id}/qc/${id}.identity.tsv" identity)" not_checked
+  check "${id}: and its note says not checked" \
+    has '^NOT CHECKED: ' "$(tv "${OUT}/${id}/qc/${id}.identity.tsv" note)"
+done
+check_eq "the summary carries not checked" "$(jq -r '.run.input_identity // empty' "$JSON" 2>/dev/null)" not_checked
+check "the report head says not checked" \
+  has 'Input identity: NOT CHECKED' "$(cat "$HTML" 2>/dev/null)"
+check "the report never calls the inputs verified" lacks 'Input identity: verified' "$(cat "$HTML" 2>/dev/null)"
+check "the record folder is the owner's only" \
+  test "$(stat -c %a "${OUT}/.owngenome-identity" 2>/dev/null)" = 700
 check "summary.json validates against the schema" \
   "${REPO}/bin/og" dev schema "${REPO}/tests/schema/summary.schema.json" "$JSON"
 FREEMIX=$(jq -r '.sections.sample_qc.data.freemix // empty' "$JSON" 2>/dev/null)

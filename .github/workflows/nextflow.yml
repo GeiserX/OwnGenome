@@ -130,6 +130,11 @@ jobs:
           fi
           echo "OK: nextflow lint found no error"
 
+      - name: Check intake receipts and failed-task reports
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
+        run: bash scripts/ci/intake-runtime.sh
+
       # Renders every Java process at 1 to 64 GB and checks its -Xmx is the
       # heap scripts/lib/jvm-heap.sh allows, and that 512 MB is refused. The
       # Guard unit-test job has no nextflow and runs only the static parts.
@@ -335,6 +340,33 @@ jobs:
             echo "FAIL: the control names the same steps, so this comparison cannot fail"; bad=1
           fi
           exit "$bad"
+
+      # IDENTITY_BIND binds a gVCF row on the files GVCF_PRECHECK emitted
+      # (its checked gVCF, and the VCF copies it checked), the ones the
+      # analysis reads, never on the samplesheet's paths. The stub sheet's
+      # stub_sample row has a gVCF; its stub_cram row has a VCF and no gVCF,
+      # bound from the sheet: the control that the links are read.
+      - name: IDENTITY_BIND binds a gVCF row on GVCF_PRECHECK's files
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          work="${RUNNER_TEMP}/all-tools-work"
+          # IDENTITY_BIND's tag is the row, never the sample: find each row's number in the sheet.
+          row() { awk -F, -v s="$1" 'NR > 1 && $1 == s { print NR - 1 }' assets/test_samplesheet.csv; }
+          task() { grep -rlE --include=.command.run "^### name: [\"']([^\"']*:)?IDENTITY_BIND \(row $1\)[\"']\$" "$work" | head -1 | xargs -r dirname; }
+          links() { for l in "$1"/in*/*; do [ -L "$l" ] && readlink "$l"; done; }
+          gvcf_row=$(task "$(row stub_sample)") vcf_row=$(task "$(row stub_cram)")
+          [ -n "$gvcf_row" ] && [ -n "$vcf_row" ] || { echo "FAIL: no IDENTITY_BIND task for stub_sample or stub_cram"; exit 1; }
+          echo "stub_sample:"; links "$gvcf_row"; echo "stub_cram:"; links "$vcf_row"
+          links "$gvcf_row" | grep -q '/checked/sample\.g\.vcf\.gz$' || { echo "FAIL: the gVCF bound is not GVCF_PRECHECK's checked file"; exit 1; }
+          links "$gvcf_row" | grep -q '/variants/sample\.vcf\.gz$' || { echo "FAIL: the VCF bound is not GVCF_PRECHECK's copy"; exit 1; }
+          if links "$gvcf_row" | grep -q '/assets/stub/sample\.g\?\.\?vcf\.gz$'; then echo "FAIL: a gVCF row's file is bound from the samplesheet"; exit 1; fi
+          links "$vcf_row" | grep -q '/assets/stub/sample\.vcf\.gz$' || { echo "FAIL: the control: stub_cram's VCF link was not read"; exit 1; }
+          # A CRAM row's BAM is bound as bam:cram, so a message names column cram;
+          # the stub status file lists the roles a row was bound with.
+          roles() { awk -F'\t' '$1 == "roles" { print $2 }' "${RUNNER_TEMP}/all-tools/$1/qc/$1.identity.tsv"; }
+          echo "stub_cram roles: $(roles stub_cram); stub_bam roles: $(roles stub_bam)"
+          [ "$(roles stub_cram)" = 'bam:cram vcf' ] || { echo "FAIL: stub_cram's BAM is not bound as bam:cram"; exit 1; }
+          [ "$(roles stub_bam)" = 'bam' ] || { echo "FAIL: the control: stub_bam's BAM is not bound as bam"; exit 1; }
 
       # The stub samplesheet has four samples with alignments (one aligned
       # from FASTQ, one given as CRAM): the T1K index is built once for all of
