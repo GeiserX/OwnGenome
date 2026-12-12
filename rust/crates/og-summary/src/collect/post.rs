@@ -5,7 +5,7 @@
 //!
 //! - the repeat readings with the traits and CPIC states, Locityper's
 //!   primary calls with HLA, pypgx and Cyrius, and CNVpytor's chrY filter
-//!   with the declared sex ([`super::post_c`]);
+//!   with the declared sex (`super::post_c`);
 //! - the `cyp2d6` block over CPIC, pypgx and Cyrius;
 //! - `not_run`: the steps whose section has no file, and
 //!   `selected_no_result`: the ones of those the run selected

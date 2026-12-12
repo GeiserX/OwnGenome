@@ -6,6 +6,7 @@
 #        scripts/ci/guard-scope.sh jobs
 #        scripts/ci/guard-scope.sh reads
 #        scripts/ci/guard-scope.sh sources
+#        scripts/ci/guard-scope.sh helpers < CHANGED
 #
 #   code   reads the paths a pull request changed, one per line, and prints
 #          true or false. It prints false only when every path is a page of
@@ -21,6 +22,10 @@
 #          (any page, including a deleted one) and then every tracked page.
 #   sources  prints those test files: the files the skipped jobs run
 #          besides og and the pipeline scripts.
+#   helpers  reads the paths a pull request changed and prints true when
+#          one of them is an input of the helper-binaries job (HELPER_INPUTS
+#          below), or when no path is given; false otherwise. ci-ok accepts a
+#          skip of helper-binaries only when this said false.
 #
 # Why the other jobs stay: a docs page is an input of Guard's rust job (the
 # cargo tests of og dev and og-live read docs/parameters.md, docs/alerts.md
@@ -72,9 +77,13 @@ sources() {
   # helper-binaries
   echo scripts/ci/check-container-helpers.sh
   echo scripts/ci/check-exec-bits.sh
-  # chrome: the og-browser crate, og-live's targets that call chrome_or_skip
+  # chrome: the og-browser crate and its test targets in tests/browser (with
+  # the gate script one of them includes), og-live's targets that call
+  # chrome_or_skip
   echo scripts/ci/og-live-test-targets.sh
   tracked rust/crates/og-browser
+  tracked tests/browser
+  echo tests/demo/gate-property.js
   having chrome_or_skip 'rust/crates/og-live/tests/*.rs'
   # og-musl: the og-leg tests and the summary schema
   having_line '# og-leg: OG_REQUIRED' 'tests/test_*.sh'
@@ -149,10 +158,48 @@ code() {
   echo false
 }
 
+# The inputs of the helper-binaries job: the scripts and modules whose
+# container calls it reads (check-container-helpers.sh), the image and
+# selector files, the bin/ helpers and the pipeline files that call them by
+# name (check-exec-bits.sh reads main.nf and workflows/ too), og dev helpers and
+# the og binary that runs it, and the workflow itself.
+HELPER_INPUTS=('scripts/*' 'modules/*' 'workflows/*' main.nf 'bin/*' 'conf/*' versions.env
+  'rust/crates/og-dev/*' 'rust/og/*' rust/Cargo.toml rust/Cargo.lock
+  .github/workflows/guard.yml)
+
+helpers() {
+  local path g n=0
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    n=$((n + 1))
+    # git diff --name-only quotes a path with bytes outside printable ASCII
+    # ("scripts/prob\303\251.sh"), so no glob below would match it. Its
+    # real name is not known here: it counts as an input.
+    if [[ $path == \"* ]]; then
+      echo "${path} is a name git quoted: helper-binaries runs" >&2
+      echo true; return 0
+    fi
+    for g in "${HELPER_INPUTS[@]}"; do
+      # shellcheck disable=SC2053  # $g is a glob on purpose
+      if [[ $path == $g ]]; then
+        echo "${path} is an input of helper-binaries: it runs" >&2
+        echo true; return 0
+      fi
+    done
+  done
+  if [ "$n" -eq 0 ]; then
+    echo "no changed path: helper-binaries runs" >&2
+    echo true; return 0
+  fi
+  echo "no input of helper-binaries changed (${n} paths): it may skip" >&2
+  echo false
+}
+
 case "${1:-}" in
   code) code ;;
   jobs) jobs ;;
   reads) reads ;;
   sources) sources | sort -u ;;
-  *) die "usage: $0 code|jobs|reads|sources" ;;
+  helpers) helpers ;;
+  *) die "usage: $0 code|jobs|reads|sources|helpers" ;;
 esac

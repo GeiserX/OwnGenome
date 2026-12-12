@@ -30,7 +30,6 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -80,15 +79,15 @@ fn og_child() {
 fn og_wrapper(bindir: &Path) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let p = bindir.join("og");
-    fs::write(
+    og_io::write_executable_script(
         &p,
-        format!(
+        &format!(
             "#!/usr/bin/env bash\no=$(mktemp); rc=0\n{CHILD}=\"$(IFS=$'\\037'; echo \"$*\")\" OG_TEST_YMASK_OUT=\"$o\" \\\n  '{}' og_child --exact -q --test-threads=1 > /dev/null || rc=$?\ncat \"$o\"; rm -f \"$o\"; exit \"$rc\"\n",
             exe.display()
         ),
+        0o755,
     )
     .unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
     p
 }
 
@@ -267,8 +266,7 @@ fn setup_keeps_the_checked_chry_mask() {
     }
     og_wrapper(&w.bindir);
     let curl = w.bindir.join("curl");
-    fs::write(&curl, FAKE_CURL).unwrap();
-    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+    og_io::write_executable_script(&curl, FAKE_CURL, 0o755).unwrap();
     let yt = data.join("ytree");
     let mask = yt.join("callable_mask_chrY.fasta.gz");
     let version = yt.join("version.txt");

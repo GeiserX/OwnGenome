@@ -2,7 +2,8 @@
 //!
 //! The file is read twice and never held. The first pass reads the header
 //! (`#key=value` lines, wherever they are; the last of a key wins), the
-//! column line, whether any row is dominant or recessive, and, with a
+//! column line, whether any row is non-additive (dominant, recessive,
+//! interaction, haplotype, diplotype or conditional), and, with a
 //! reference, the strand check. The second pass writes the rows and hands
 //! their alleles to [`Alleles`]. So a refusal comes before anything is
 //! written, as it did when the whole file was read first.
@@ -23,7 +24,20 @@ const REQUIRED: [&str; 4] = ["hm_chr", "hm_pos", "effect_allele", "effect_weight
 /// Columns that make a score non-additive.
 const NON_ADDITIVE: [&str; 3] = ["dosage_0_weight", "dosage_1_weight", "dosage_2_weight"];
 /// Columns whose `True` makes a row non-additive, checked in this order.
-const MODELS: [&str; 2] = ["is_dominant", "is_recessive"];
+/// The first two are dominant and recessive models. The other three are
+/// interaction, haplotype and diplotype terms: the catalog gives them no
+/// single position, so a position filter would drop them and the rest
+/// would be scored as a different model under the same id.
+const MODELS: [&str; 5] = [
+    "is_dominant",
+    "is_recessive",
+    "is_interaction",
+    "is_haplotype",
+    "is_diplotype",
+];
+/// The column that makes a row count only under a condition, such as
+/// "Included if there are no interactions involving this HLA haplotype".
+const CONDITION: &str = "inclusion_criteria";
 
 /// What happens to a score's strand-ambiguous rows (A/T and C/G pairs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +155,8 @@ struct Columns {
     weight: Option<usize>,
     other: Option<usize>,
     inferred: Option<usize>,
-    models: [Option<usize>; 2],
+    models: [Option<usize>; 5],
+    condition: Option<usize>,
 }
 
 impl Columns {
@@ -156,7 +171,8 @@ impl Columns {
             weight: at("effect_weight"),
             other: at("other_allele"),
             inferred: at("hm_inferOtherAllele"),
-            models: [at(MODELS[0]), at(MODELS[1])],
+            models: MODELS.map(at),
+            condition: at(CONDITION),
             names,
         }
     }
@@ -304,7 +320,9 @@ fn lines(path: &Path) -> Result<Lines<Box<dyn std::io::BufRead>>, String> {
 struct Scan {
     header: HashMap<String, String>,
     cols: Option<Columns>,
-    models_true: [bool; 2],
+    models_true: [bool; 5],
+    /// A row has a non-empty `inclusion_criteria`.
+    conditional: bool,
     strand: Strand,
     /// A reference read error, reported after the header checks.
     strand_error: Option<String>,
@@ -315,7 +333,8 @@ fn scan(path: &Path, keep_x: bool, mut fasta: Option<&mut Indexed>) -> Result<Sc
     let mut s = Scan {
         header: HashMap::new(),
         cols: None,
-        models_true: [false; 2],
+        models_true: [false; 5],
+        conditional: false,
         strand: Strand::default(),
         strand_error: None,
     };
@@ -345,15 +364,19 @@ fn scan(path: &Path, keep_x: bool, mut fasta: Option<&mut Indexed>) -> Result<Sc
             .models
             .iter()
             .zip(&s.models_true)
-            .any(|(m, t)| m.is_some() && !t);
+            .any(|(m, t)| m.is_some() && !t)
+            || (c.condition.is_some() && !s.conditional);
         if !want_models && fasta.is_none() {
             continue;
         }
         let row = Row::new(text, std::mem::take(&mut buf));
         for (i, m) in c.models.iter().enumerate() {
-            if m.is_some() && row.get(*m) == "True" {
+            if m.is_some() && row.get(*m).eq_ignore_ascii_case("true") {
                 s.models_true[i] = true;
             }
+        }
+        if !row.get(c.condition).is_empty() {
+            s.conditional = true;
         }
         if let Some(f) = fasta.as_deref_mut()
             && s.strand_error.is_none()
@@ -403,21 +426,35 @@ pub fn format(
             "{name} has dosage weights (a non-additive score); only additive scores are supported"
         ));
     }
-    if let Some(i) = s.models_true.iter().position(|&t| t) {
-        return Err(format!(
-            "{name} has {}=True rows (a non-additive score); only additive scores are supported",
-            MODELS[i]
-        ));
-    }
-    if let Some(e) = s.strand_error.take() {
-        return Err(e);
-    }
     let pid = s
         .header
         .get("pgs_id")
         .filter(|p| !p.is_empty())
         .cloned()
         .unwrap_or_else(|| pgs_id_of(path));
+    match s.models_true.iter().position(|&t| t) {
+        Some(i @ 0..=1) => {
+            return Err(format!(
+                "{name} has {}=True rows (a non-additive score); only additive scores are supported",
+                MODELS[i]
+            ));
+        }
+        Some(i) => {
+            return Err(format!(
+                "{name} ({pid}) has {}=True rows: interaction, haplotype or diplotype terms this pipeline cannot score, and scoring only the other rows would be a different model under the same id; only additive scores are supported",
+                MODELS[i]
+            ));
+        }
+        None => {}
+    }
+    if s.conditional {
+        return Err(format!(
+            "{name} ({pid}) has rows with an {CONDITION} (terms that count only under a condition), which this pipeline cannot apply; only additive scores are supported"
+        ));
+    }
+    if let Some(e) = s.strand_error.take() {
+        return Err(e);
+    }
     if (opts.refused)(&pid) {
         return Err(format!(
             "{name} is {pid} by its #pgs_id line, a score free for academic research use only; --academic scores it"

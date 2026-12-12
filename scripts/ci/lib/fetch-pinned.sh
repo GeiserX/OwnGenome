@@ -41,6 +41,7 @@ fetch_pinned() {
   mkdir -p "$dir" || return 1
   part=$(mktemp "${file}.part.XXXXXX") || return 1
   echo "Downloading ${url}" >&2
+  # download-retry: this loop tries seven times, for at most 5 minutes
   while ! code=$(curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
       -w '%{http_code}' -o "$part" "$url"); do
     case $code in

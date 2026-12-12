@@ -9,15 +9,27 @@ on:
         description: 'Tag to release (e.g. v0.3.0)'
         required: true
         type: string
-  # A dry run: a pull request that changes this file or rust/ builds the og
-  # binaries, THIRD-PARTY-LICENSES.txt and their SHA256SUMS as an artifact;
-  # nothing is released.
+  # A dry run: a batch tip or a dependency update that changes this file or
+  # rust/ builds the og binaries, THIRD-PARTY-LICENSES.txt and their
+  # SHA256SUMS as an artifact; nothing is released (og-binaries' if: below).
   pull_request:
     branches: [main]
     paths: ['.github/workflows/publish-release.yml', '.github/workflows/hg002-accuracy.yml', 'scripts/ci/**', 'tests/test_release*.sh', 'rust/**']
 
 permissions:
   contents: read
+
+# Every job here stays on GitHub-hosted runners, never OG_LINUX_RUNNER: the
+# release binaries are built and attested on GitHub's throwaway machines, so
+# the build provenance names a runner nobody else controls.
+# A new push to a pull request cancels that pull request's older run.
+# Every other run has a group of its own (its run id), so it never waits
+# behind another and is never dropped from the queue: a group keeps one
+# waiting run, and cancel-in-progress false does not keep the others.
+# Each of those runs is evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   resolve:
@@ -59,8 +71,12 @@ jobs:
   # THIRD-PARTY-LICENSES.txt (the notices of every crate and C library they
   # link) and SHA256SUMS over all five.
   # A checkout of the tag downloads them instead of building (rust/og.sh).
+  # On a pull request only for a batch tip or a dependency update (the tip
+  # key and the dependency key, scripts/ci/check-ci-keys.sh); any other pull
+  # request lands only through a batch tip, which runs this.
   og-binaries:
     needs: resolve
+    if: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -129,7 +145,9 @@ jobs:
             echo "ERROR: $TAG ($SHA) is not a commit on main" >&2
             exit 1
           fi
-          checks=$(scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY" | jq -cs .)
+          # E2E comes from a dispatch at this commit on main or on the tag,
+          # not from a main push (docs/accuracy.md#hosted-release-benchmark).
+          checks=$(scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY" "$TAG" | jq -cs .)
           printf 'checks=%s\nattempt=%s\n' "$checks" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: The tag matches manifest.version, and the notes exist
@@ -294,26 +312,47 @@ jobs:
                 and (.id | positive_integer) and (.attempt | positive_integer)))
             | .[] | [.workflow, .id, .attempt] | @tsv
           ' <<< "$APPROVED_CHECKS")
-          while IFS=$'\t' read -r workflow id attempt; do
-            runs "$workflow" 'branch=main&event=push' |
-              jq -c --arg sha "$SHA" '
-                map(select(.event == "push" and .head_branch == "main" and .head_sha == $sha))
-                | max_by(.id)
-              ' | ensure_current "$workflow" "$id" "$attempt"
-          done <<< "$rows"
-
-          runs hg002-accuracy.yml 'event=workflow_dispatch' |
-            jq -c --arg sha "$SHA" --arg tag "$TAG" '
-              ".github/workflows/hg002-accuracy.yml" as $path
-              | map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
+          # The newest dispatch of a workflow at SHA on main or on the tag,
+          # the rule of check-release.sh select_dispatch_run. For e2e.yml only
+          # full untraced dispatches count: check-release.sh
+          # E2E_DISPATCH_TITLE, the same text.
+          newest_dispatch() {
+            local title=""
+            [ "$1" != e2e.yml ] || title='E2E dispatch job=e2e trace=false'
+            runs "$1" 'event=workflow_dispatch' |
+              jq -c --arg sha "$SHA" --arg tag "$TAG" --arg path ".github/workflows/$1" --arg title "$title" '
+                map(select(.head_sha == $sha and .event == "workflow_dispatch"
+                  and ($title == "" or .display_title == $title) and (
                   (.head_branch == "main" and (.path == $path or .path == ($path + "@main")
                     or .path == ($path + "@refs/heads/main")))
                   or (.head_branch == $tag and (.path == $path or .path == ($path + "@" + $tag)))
                   or ((.head_branch == $tag or .head_branch == ("refs/tags/" + $tag) or .head_branch == null)
                     and .path == ($path + "@refs/tags/" + $tag))
                 )))
-              | max_by(.run_number)
-            ' | ensure_current hg002-accuracy.yml "$ACCURACY_RUN" "$ACCURACY_ATTEMPT"
+                | max_by(.run_number)
+              '
+          }
+
+          seen=""
+          while IFS=$'\t' read -r workflow id attempt; do
+            seen+=" $workflow"
+            if [ "$workflow" = e2e.yml ]; then
+              # E2E runs on no main push: its evidence is a dispatch.
+              newest_dispatch e2e.yml | ensure_current "$workflow" "$id" "$attempt"
+              continue
+            fi
+            runs "$workflow" 'branch=main&event=push' |
+              jq -c --arg sha "$SHA" '
+                map(select(.event == "push" and .head_branch == "main" and .head_sha == $sha))
+                | max_by(.id)
+              ' | ensure_current "$workflow" "$id" "$attempt"
+          done <<< "$rows"
+          if [[ "$seen " != *" e2e.yml "* ]]; then
+            echo "::error::The approved checks hold no E2E run. Re-run all Release jobs."
+            exit 1
+          fi
+
+          newest_dispatch hg002-accuracy.yml | ensure_current hg002-accuracy.yml "$ACCURACY_RUN" "$ACCURACY_ATTEMPT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4

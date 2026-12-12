@@ -64,7 +64,7 @@ impl Res {
                 f.push(format!("\"{k}\": {v}"));
             }
         }
-        f.push("\"options\": 120, \"dist_type\": \"edit\"".into());
+        f.push("\"options\": 120".into());
         if pad {
             f.push(format!("\"pad\": \"{}\"", "x".repeat(4000)));
         }

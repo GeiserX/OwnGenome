@@ -1,0 +1,1 @@
+- Internal: the Guard check that runs the evidence offset test in release mode now fails when that test did not run. Before, a renamed or deleted test matched no name and the step passed with 0 tests.

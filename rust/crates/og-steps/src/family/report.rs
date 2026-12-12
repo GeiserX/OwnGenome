@@ -12,7 +12,7 @@
 //! second thread. Each child's inheritance file is compressed on a thread
 //! of its own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -74,6 +74,26 @@ fn is_primary(c: &[u8]) -> bool {
 
 type Genes = std::rc::Rc<Vec<String>>;
 type CandKey = (Vec<u8>, i64, Vec<u8>, Vec<u8>);
+
+/// The key of one allele in its minimal form: the bases REF and ALT share
+/// at the end, then at the start, trimmed (one base left on each), POS
+/// moved past the trimmed start. GLnexus writes all the alleles of a site
+/// against one REF, so an SNV beside a deletion reads `AT>CT` in the joint
+/// call and `A>C` in the sample's own VCF; both key as `A>C`.
+fn minimal_key(chrom: &[u8], pos: i64, r: &[u8], a: &[u8]) -> CandKey {
+    let (mut r, mut a) = (r, a);
+    while r.len() > 1 && a.len() > 1 && r[r.len() - 1].eq_ignore_ascii_case(&a[a.len() - 1]) {
+        r = &r[..r.len() - 1];
+        a = &a[..a.len() - 1];
+    }
+    let mut pos = pos;
+    while r.len() > 1 && a.len() > 1 && r[0].eq_ignore_ascii_case(&a[0]) {
+        r = &r[1..];
+        a = &a[1..];
+        pos += 1;
+    }
+    (chrom.to_vec(), pos, r.to_vec(), a.to_vec())
+}
 
 /// `{(chrom, pos, ref, alt): genes}` of a candidate VCF: VEP's CSQ SYMBOL,
 /// else snpEff's ANN gene, else INFO/GENE.
@@ -147,10 +167,21 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
             let pos = vcf::pos(c[1], path, number)?;
             let genes = Genes::new(genes);
             for alt in c[4].split(|&b| b == b',') {
-                out.insert(
-                    (c[0].to_vec(), pos, c[3].to_vec(), alt.to_vec()),
-                    genes.clone(),
-                );
+                match out.entry(minimal_key(c[0], pos, c[3], alt)) {
+                    Entry::Vacant(e) => {
+                        e.insert(genes.clone());
+                    }
+                    Entry::Occupied(mut e) => {
+                        if genes.iter().any(|g| !e.get().contains(g)) {
+                            let existing = std::rc::Rc::make_mut(e.get_mut());
+                            for g in genes.iter() {
+                                if !existing.contains(g) {
+                                    existing.push(g.clone());
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -524,8 +555,9 @@ impl Pass<'_> {
         {
             for &ai in cset.iter().filter(|&&a| a != 0) {
                 let alt = allele(cols, ai, path, line)?;
-                let Some(genes) = table.get(&(chrom.to_vec(), pos, cols[3].to_vec(), alt.to_vec()))
-                else {
+                // The joint REF may be padded for another allele of the site.
+                let key = minimal_key(chrom, pos, cols[3], alt);
+                let Some(genes) = table.get(&key) else {
                     continue;
                 };
                 let first = if cols[3] == alt {
@@ -545,7 +577,13 @@ impl Pass<'_> {
                 };
                 ch.cands.push((
                     genes.clone(),
-                    format!("{}:{pos}:{}>{}", text(chrom), text(cols[3]), text(alt)),
+                    format!(
+                        "{}:{}:{}>{}",
+                        text(chrom),
+                        key.1,
+                        text(&key.2),
+                        text(&key.3)
+                    ),
                     origin,
                     line,
                 ));

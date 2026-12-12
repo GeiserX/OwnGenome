@@ -6,7 +6,7 @@
 //!
 //! | plugin  | state.json | routes | run files | report |
 //! |---------|------------|--------|-----------|--------|
-//! | charts  | [`crate::charts`] | | `*_charts.json` | |
+//! | charts  | [`crate::search`] | | `*_charts.json` | |
 //! | family  | [`crate::family`] | `/family/<family>/<file>`, `/runs/<family>/family.json` | | |
 //! | map     | | [`crate::map`] | | |
 //! | ops     | [`crate::ops`] | `/metrics` | | |
@@ -75,22 +75,11 @@ pub fn valid_finding_id(id: &str) -> bool {
 
 // --- state.json ---------------------------------------------------------------------------
 
-/// `plugins` of `state.json`: each plugin's part, in the order of the
-/// plugins' names.
-pub fn state_hooks(
-    live: &Live,
-    _run: &Run,
-    d: &Path,
-    st: &State<'_>,
-    _v: &Value,
-    events: &[Value],
-) -> Value {
-    state_hooks_with(live, d, || ops_hook(live, d, st, events))
-}
-
 /// The plugin keys written to run state, in order of plugin name.
 pub const STATE_HOOK_NAMES: [&str; 5] = ["charts", "family", "ops", "recheck", "search"];
 
+/// `plugins` of `state.json`: each plugin's part, in the order of the
+/// plugins' names; `ops` makes the ops part.
 pub(crate) fn state_hooks_with(live: &Live, d: &Path, ops: impl FnOnce() -> Value) -> Value {
     let show_secondary = crate::state::secondary_findings_enabled(d);
     let sidecar =
@@ -123,7 +112,7 @@ pub fn ops_hook(live: &Live, d: &Path, st: &State<'_>, events: &[Value]) -> Valu
     ops::hook(Some(d), st, events, &live.cfg.ops, &ctx).to_json()
 }
 
-fn folder_name(d: &Path) -> String {
+pub(crate) fn folder_name(d: &Path) -> String {
     d.components()
         .next_back()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -493,9 +482,9 @@ fn metrics(req: &mut Req<'_>) -> io::Result<()> {
             },
         ) {
             ops::OpsState::Ok(o) => cards.push((name, o)),
-            ops::OpsState::Error(_) => {
+            ops::OpsState::Error(e) => {
                 errors += 1;
-                eprintln!("og live serve: {name}: run health not read");
+                eprintln!("og live serve: {name}: run health not read: {e}");
             }
         }
     }
@@ -609,8 +598,8 @@ fn results(req: &mut Req<'_>, name: &str) -> io::Result<()> {
     let (st, events) = live.base_state(&run);
     let v = live.base_json(&st, events.len());
     let summary = live.summary_with_error(name, &d, &st);
-    let out = run_results(live, &run, summary, get(&v, "steps")).unwrap_or_else(|_| {
-        eprintln!("og live serve: results of {} not built", run.name);
+    let out = run_results(live, &run, summary, get(&v, "steps")).unwrap_or_else(|e| {
+        eprintln!("og live serve: results of {} not built: {e}", run.name);
         note(
             &run.name,
             "The results could not be read; the report and the Progress tab still work.",

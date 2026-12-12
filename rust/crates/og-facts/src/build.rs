@@ -212,6 +212,37 @@ impl Ctx<'_> {
 }
 
 /// The schema's `inheritance` for a table's value, when it has one.
+/// CYP21A2 Q318X (c.955C>T) as step 35's GRCh38 copy-number catalog defines
+/// it, the site og couple sets aside too. Q318X often sits on a chromosome
+/// with a duplicated CYP21A2 copy beside a working one, and short reads
+/// cannot place it on a copy.
+fn cyp21a2_q318x(chrom: &str, pos: u64, r: &str, a: &str) -> bool {
+    static SITE: std::sync::LazyLock<(String, og_cn::catalog::PsvSite)> =
+        std::sync::LazyLock::new(|| {
+            let row = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../bin/cn_loci.tsv"
+            ))
+            .lines()
+            .find(|row| row.starts_with("CYP21A2\t"))
+            .expect("the bundled copy-number catalog contains CYP21A2");
+            let locus = og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
+                .expect("the bundled CYP21A2 catalog row is valid");
+            let site = locus
+                .psv
+                .into_iter()
+                .find(|site| site.name == "PSV_Q318X")
+                .expect("CYP21A2 defines the Q318X PSV");
+            (locus.chrom, site)
+        });
+    let (site_chrom, site) = &*SITE;
+    let plain = |c: &str| c.strip_prefix("chr").unwrap_or(c).to_owned();
+    plain(chrom) == plain(site_chrom)
+        && i64::try_from(pos).ok() == Some(site.gene_pos + 1)
+        && r.as_bytes().eq_ignore_ascii_case(&site.gene)
+        && a.as_bytes().eq_ignore_ascii_case(&site.pseudo)
+}
+
 fn inheritance(t: &str) -> Option<&'static str> {
     match t {
         "AD" => Some("AD"),
@@ -279,7 +310,8 @@ fn clinvar_review_stars(stars: i128) -> String {
 }
 
 /// Combine two distinct, export-checked variants from a saved trans witness.
-fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
+/// `notes` are the construct-site notes of the two hits, kept in the basis.
+fn trans_fact(gene: &str, left: &Value, right: &Value, notes: [Option<&str>; 2]) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
     if text(&variants[0], &["vrs_id"]) == text(&variants[1], &["vrs_id"]) {
         return None;
@@ -321,18 +353,18 @@ fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
         )),
     );
     put(&mut combined, "evidence", evidence);
+    let mut basis =
+        "The carrier assessment supports the phase. Confirm the research result clinically."
+            .to_owned();
+    for (index, note) in notes.into_iter().enumerate() {
+        if let Some(note) = note {
+            basis = format!("{basis} Variant {} is at {note}.", index + 1);
+        }
+    }
     put(
         &mut combined,
         "confidence",
-        obj([
-            ("level", s("medium")),
-            (
-                "basis",
-                s(
-                    "The carrier assessment supports the phase. Confirm the research result clinically.",
-                ),
-            ),
-        ]),
+        obj([("level", s("medium")), ("basis", s(&clean_text(&basis)))]),
     );
     Some(combined)
 }
@@ -429,7 +461,13 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 .insert(variant, row);
         }
     }
-    let mut trans_facts = BTreeMap::<&str, (BTreeMap<String, Value>, BTreeSet<[&str; 2]>)>::new();
+    let mut trans_facts = BTreeMap::<
+        &str,
+        (
+            BTreeMap<String, (Value, Option<String>)>,
+            BTreeSet<[&str; 2]>,
+        ),
+    >::new();
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     for h in list(data, &["hits"]) {
@@ -473,6 +511,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 &locus,
                 &format!("{sig} {at}"),
                 &format!("no HGNC gene symbol ({gene:?})"),
+            );
+            continue;
+        }
+        if genes.contains(&"CYP21A2") && cyp21a2_q318x(chrom, pos, r, a) {
+            ctx.leave_out(
+                "CYP21A2",
+                &format!("{sig} CYP21A2 {at} (Q318X)"),
+                "carrier status requires CYP21A2 copy assignment: Q318X often sits on a chromosome with a duplicated, working CYP21A2 copy, and short reads cannot place it on one copy",
             );
             continue;
         }
@@ -535,7 +581,15 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
         let ar_het =
             in_panel && zygosity == "het" && carrier.is_some_and(|c| c.inheritance == "AR");
+        // Step 06's cDNA read check: a flag says the reads may come from
+        // spliced cDNA or a lab construct, not the person's germline, so the
+        // call is low confidence and never a carrier or phase-pair fact. A
+        // known construct site alone is only a note: a real carrier is
+        // possible there.
+        let cdna_flagged = text(h, &["cdna", "check"]) == Some("flagged");
+        let construct = text(h, &["cdna", "construct"]).filter(|c| !c.is_empty());
         let carrier_het = ar_het
+            && !cdna_flagged
             && !matches!(condition, CarrierCondition::Other)
             && assessment.is_none()
             && carrier_row.is_none_or(|(_, row)| text(row, &["genotype"]) == Some("het"))
@@ -578,7 +632,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
         let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
-        let (conf, basis) = match (dp, gq) {
+        let (mut conf, mut basis) = match (dp, gq) {
             _ if genotype_unclear => (
                 "medium",
                 format!(
@@ -601,6 +655,20 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        if cdna_flagged {
+            conf = "low";
+            basis = format!(
+                "{basis}; the cDNA read check flagged it: {}",
+                text(h, &["cdna", "note"])
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("possible cDNA/transgene contamination: check the reads")
+            );
+        }
+        let construct_note =
+            construct.map(|c| format!("a known lab-construct site ({c}): check the reads"));
+        if let Some(note) = &construct_note {
+            basis = format!("{basis}; {note}");
+        }
         let mut genotype = obj([
             ("call_state", s("alt")),
             (
@@ -686,6 +754,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 " The carrier assessment could not resolve which copies carry the variants.",
             );
         }
+        if cdna_flagged {
+            summary_text.push_str(" The cDNA read check flagged it: the reads may come from contaminating DNA, not from this genome. Check the reads before reading anything into it.");
+        }
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
         }
@@ -736,7 +807,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(
             &mut fact,
             "confidence",
-            obj([("level", s(conf)), ("basis", s(&basis))]),
+            obj([("level", s(conf)), ("basis", s(&clean_text(&basis)))]),
         );
         let sens = match &group {
             Some(g) => obj([
@@ -757,6 +828,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
         if matches!(category, "monogenic_pathogenic" | "acmg_sf")
             && ar_het
+            && !cdna_flagged
             && !matches!(condition, CarrierCondition::Other)
             && let Some((assessed_gene, _)) = carrier_row
             && let Some((phase::TWO, witness)) = assessment
@@ -765,7 +837,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             let mut keys = [*a, *b];
             keys.sort_unstable();
             let (by_allele, witnesses) = trans_facts.entry(assessed_gene).or_default();
-            by_allele.insert(at, fact);
+            by_allele.insert(at, (fact, construct_note));
             witnesses.insert(keys);
         } else {
             ctx.push(fact);
@@ -776,7 +848,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         let mut candidates = Vec::new();
         let mut endpoints = Vec::new();
         for [a, b] in witnesses {
-            let (Some(left), Some(right)) = (by_allele.get(a), by_allele.get(b)) else {
+            let (Some((left, left_note)), Some((right, right_note))) =
+                (by_allele.get(a), by_allele.get(b))
+            else {
                 continue;
             };
             let [Some(left_id), Some(right_id)] = [left, right].map(|fact| text(fact, &["id"]))
@@ -791,7 +865,12 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             let mut key = [left_vrs, right_vrs];
             key.sort_unstable();
             if seen.insert(key)
-                && let Some(combined) = trans_fact(gene, left, right)
+                && let Some(combined) = trans_fact(
+                    gene,
+                    left,
+                    right,
+                    [left_note, right_note].map(Option::as_deref),
+                )
             {
                 candidates.push(combined);
                 endpoints.push([left_id, right_id]);
@@ -828,7 +907,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 }
             }
         }
-        for fact in by_allele.into_values() {
+        for (fact, _) in by_allele.into_values() {
             if !paired.contains(text(&fact, &["id"]).unwrap_or_default()) {
                 ctx.push(fact);
             }
@@ -850,7 +929,7 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| json::loads(&t).ok());
-    let (calls, guidance) = match &report {
+    let (calls, mut guidance) = match &report {
         Some(r) => (
             match og_pgx::report::parse_genes(r) {
                 og_pgx::report::Parsed::Ok(c) => c,
@@ -860,6 +939,21 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         ),
         None => (Vec::new(), Default::default()),
     };
+    // An outside call step 27 did not confirm (its row says not called)
+    // also withdraws the guidance PharmCAT chose with it for another gene.
+    let withdrawn: std::collections::BTreeSet<String> = calls
+        .iter()
+        .filter(|c| {
+            c.outside
+                && c.called
+                && list(cpic, &["genes"]).iter().any(|r| {
+                    text(r, &["gene"]) == Some(c.gene.as_str())
+                        && text(r, &["status"]) == Some("not called")
+                })
+        })
+        .map(|c| c.gene.clone())
+        .collect();
+    og_pgx::guidance::withdraw_dependent(&mut guidance, &withdrawn);
     let pharmcat = section(summary, "pharmcat")
         .and_then(|d| text(d, &["version"]))
         .unwrap_or("unknown version")

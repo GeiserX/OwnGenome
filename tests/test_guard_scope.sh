@@ -38,10 +38,10 @@ expect_code() {  # expect_code WANT WHAT REPO PATHS...
 # A small checkout: two pages, a top README, a skipped job's test file that
 # names one page, and the files guard-scope expects to find.
 T="${WORK}/repo"
-mkdir -p "$T"/{docs/results,tests/fake-docker,tests/schema,tests/parity/inputs,scripts/ci,rust/crates/og-browser/src,rust/crates/og-live/tests,rust/og/src}
+mkdir -p "$T"/{docs/results,tests/fake-docker,tests/schema,tests/parity/inputs,tests/demo,scripts/ci,rust/crates/og-browser/src,rust/crates/og-live/tests,rust/og/src}
 for f in scripts/ci/run-fake-docker-suite.sh scripts/ci/check-container-helpers.sh scripts/ci/check-exec-bits.sh \
   scripts/ci/og-live-test-targets.sh scripts/ci/oracle-diff.sh tests/test_fixitfelix.sh tests/parity/cases.tsv \
-  tests/parity/inputs/a.tsv tests/schema/s.json rust/crates/og-browser/src/lib.rs rust/og/src/main.rs; do
+  tests/parity/inputs/a.tsv tests/schema/s.json tests/demo/gate-property.js rust/crates/og-browser/src/lib.rs rust/og/src/main.rs; do
   echo x > "${T}/${f}"
 done
 echo '# a page' > "${T}/docs/a.md"
@@ -143,6 +143,22 @@ for j in $("$S" jobs); do
   done < <(block "$j" | grep -oE '(\.\./)?(scripts|tests)/[A-Za-z0-9._/*-]+' | sort -u)
 done
 
+# The chrome job runs og-browser's test targets. Those whose source sits
+# outside the crate (tests/browser), and the files they include, must be
+# files guard-scope reads too.
+CRATE=rust/crates/og-browser
+while IFS= read -r p; do
+  if grep -qxF -- "$p" <<< "$sources"; then ok "chrome: ${p} is a file guard-scope reads"; else bad "chrome builds ${p}, which guard-scope.sh sources does not list"; fi
+done < <(
+  sed -n 's|^path = "\(\.\./\.\./\.\./[^"]*\)"$|\1|p' "${REPO}/${CRATE}/Cargo.toml" | while IFS= read -r t; do
+    t=$(realpath -m --relative-to="$REPO" "${REPO}/${CRATE}/${t}")
+    echo "$t"
+    sed -nE 's#.*include_(str|bytes)!\("([^"]*)"\).*#\2#p' "${REPO}/${t}" | while IFS= read -r i; do
+      realpath -m --relative-to="$REPO" "${REPO}/$(dirname "$t")/${i}"
+    done
+  done
+)
+
 # No pipeline script, helper or module builds a path into docs/: they only
 # print doc paths in messages. A planted reader must be caught.
 DOCS_PATH='[$}]/docs\b|[$][A-Za-z_]+/docs\b|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-files|ls)[^|;]* docs/?( |$)'
@@ -159,6 +175,52 @@ if [ -z "$found" ]; then ok "no pipeline file builds a path into docs/ (${#pipel
 expect_code true  'real checkout, control: a Rust change' "$REPO" rust/og/src/main.rs
 expect_code false 'real checkout: docs/index.md and CHANGELOG.md' "$REPO" docs/index.md CHANGELOG.md
 expect_code true  'real checkout: docs/getting-started.md (a fake-docker case reads it)' "$REPO" docs/getting-started.md
+
+# helpers: helper-binaries may skip only when none of its inputs changed.
+# A wrong "false" would let a change to a container call merge unchecked, so
+# each kind of input is planted, and an empty answer must run it.
+expect_helpers() {  # expect_helpers WANT WHAT PATHS...
+  local want=$1 what=$2 got
+  shift 2
+  got=$(if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; fi | "$S" helpers 2> /dev/null)
+  if [ "$got" = "$want" ]; then ok "helpers: ${what}"; else bad "helpers: ${what}: got '${got}', want '${want}'"; fi
+}
+expect_helpers false 'only og-summary changed' rust/crates/og-summary/src/lib.rs
+expect_helpers false 'only docs and tests changed' docs/index.md tests/test_og_check.sh
+expect_helpers true  'a step script' rust/crates/og-summary/src/lib.rs scripts/03-deepvariant.sh
+expect_helpers true  'the shared library' scripts/lib/common.sh
+expect_helpers true  'a module' modules/local/delly/main.nf
+expect_helpers true  'the pipeline entry' main.nf
+expect_helpers true  'a subworkflow' workflows/germline.nf
+expect_helpers true  'a bin/ helper' bin/og
+expect_helpers true  'the container selectors' conf/containers.config
+expect_helpers true  'versions.env' versions.env
+expect_helpers true  'og dev helpers' rust/crates/og-dev/src/helpers.rs
+expect_helpers true  'the og binary' rust/og/src/main.rs
+expect_helpers true  'the lockfile' rust/Cargo.lock
+expect_helpers true  'the workflow' .github/workflows/guard.yml
+expect_helpers true  'the check script' scripts/ci/check-container-helpers.sh
+# A name outside printable ASCII, as Guard's own git diff --name-only
+# prints it: quoted, so it starts with '"' and matches no glob.
+q="${WORK}/quoted"
+git init -q "$q" && git -C "$q" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+mkdir -p "$q/scripts" && printf 'x\n' > "$q/scripts/prob$(printf '\303\251').sh"
+git -C "$q" add -A && git -C "$q" -c user.name=t -c user.email=t@t commit -q -m change
+quoted=$(git -C "$q" diff --name-only --no-renames HEAD~1...HEAD)
+if [[ $quoted == \"scripts/* ]]; then
+  expect_helpers true 'a script whose name git quotes' "$quoted"
+else
+  bad "helpers: git did not quote the planted name: '${quoted}'"
+fi
+expect_helpers true  'no changed path'
+# ci-ok accepts the helper-binaries skip only through the helpers output.
+# shellcheck disable=SC2016  # a literal ${{ }} expression, never expanded here
+if grep -qF "may_skip='[\"helper-binaries\"]'" "$YML" && grep -qF 'HELPERS: ${{ needs.guard-scope.outputs.helpers }}' "$YML" \
+   && grep -qF "needs.guard-scope.outputs.helpers != 'false'" "$YML"; then
+  ok "ci-ok and helper-binaries read the helpers output"
+else
+  bad "guard.yml no longer wires the helpers output into helper-binaries' if: and ci-ok's may_skip"
+fi
 
 if [ "$FAILS" -gt 0 ]; then echo "${FAILS} check(s) failed"; exit 1; fi
 echo "All guard-scope checks passed."

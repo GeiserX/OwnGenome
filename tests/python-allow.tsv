@@ -36,6 +36,7 @@ rust/og/tests/port_scaffold.rs	1
 scripts/07-pharmacogenomics.sh	1
 scripts/20-mtoolbox.sh	1
 scripts/21-cyrius.sh	4
+scripts/ci/changed-images.sh	17
 scripts/ci/check-images.sh	4
 scripts/ci/gen-containers-config.sh	11
 scripts/ci/image-smoke.sh	4

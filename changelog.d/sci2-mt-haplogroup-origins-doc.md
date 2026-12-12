@@ -1,0 +1,1 @@
+- Correct the mitochondrial haplogroup table of the ancestry results guide: H and U began in the Near East and spread into Europe later, V began in the southwestern European Ice Age refuge, and K is a branch of U (U8b), not a separate lineage.

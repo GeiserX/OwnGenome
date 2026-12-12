@@ -25,10 +25,13 @@ name: Freshness
 # without an active dated exception for that exact URL and 5xx code, or a PGS ID's
 # label names another trait. The issue is written first, so it says why.
 #
-# Pull requests that touch scripts/, docs/, the source table or the PGS table get the
-# parts that fail fast: the download URLs the change adds, the PGS labels when
-# assets/pgs_scores.tsv or scripts/25-prs.sh changes, and a dry run of the
-# report when its own code or versions.env changes. The
+# Pull requests get the parts that fail fast, each only when its inputs change
+# (scripts/ci/freshness-scope.sh decides): the download URLs the change adds,
+# when an added line holds a URL or versions.env or a listed table or script
+# changes; the PGS labels when assets/pgs_scores.tsv or scripts/25-prs.sh
+# changes; and a dry run of the report when its own code, versions.env or a
+# PGx table changes. The self-tests run when the checker crates or the files
+# they check change. The
 # whole-tree link check runs monthly, so a link that dies upstream shows in the
 # issue instead of failing an unrelated pull request. For the same reason the
 # pull-request dry run passes --unreachable-warns: an upstream that does not
@@ -86,20 +89,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Every pull request starts this workflow, so main can require its checks.
-  # This job says whether a pull request touches scripts/, docs/,
-  # versions.env, assets/data-sources.tsv, assets/pgs_scores.tsv, the curated PGx tables,
-  # the Rust crates that implement these checks, or this file;
-  # when it does not, self-tests and pull-request are skipped, which GitHub
-  # counts as passed.
-  # Outside a pull request the answer is always run=true. A failed or missing
-  # answer runs the checks anyway (the test is != 'false'), so a broken scope
-  # job can never skip them.
+  # Every pull request starts this workflow, so main can require its checks
+  # (self-tests and pull-request). A workflow-level paths: filter would leave
+  # them pending forever, so this job decides instead, and a job skipped by
+  # its if: counts as passed. scripts/ci/freshness-scope.sh says what a pull
+  # request needs:
+  #   sources  the self-tests' inputs changed: the og-dev, og-fresh and
+  #            og-setup crates, rust/Cargo.lock, versions.env, the source,
+  #            PGS and PGx tables, scripts/25-prs.sh,
+  #            scripts/ci/check-pgs-labels.sh, this file or the scope script;
+  #   links    an added line holds "://", or a listed file changed (a line
+  #            that only uses ${VAR} is no trigger: URLs built from
+  #            versions.env pins change only when versions.env changes);
+  #   pull_request  links, or the PGS label or report dry run inputs changed;
+  #   build    sources or pull_request: self-tests builds og.
+  # tests/test_freshness_scope.sh plants each case.
+  # Outside a pull request every answer is true. A failed or missing answer
+  # runs the checks anyway (the tests are != 'false'), so a broken scope job
+  # can never skip them.
   freshness-scope:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.scope.outputs.run }}
+      sources: ${{ steps.scope.outputs.sources }}
+      links: ${{ steps.scope.outputs.links }}
+      pull_request: ${{ steps.scope.outputs.pull_request }}
+      build: ${{ steps.scope.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -114,29 +129,24 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         # Three dots: what the branch changed since it left main, as a paths
-        # filter sees it, whatever main did meanwhile.
+        # filter sees it, whatever main did meanwhile. The answer is written
+        # only when the script succeeded, never in part.
         run: |
           set -euo pipefail
-          if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git diff --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
-          cat "${RUNNER_TEMP}/changed.txt"
-          if grep -E '^(scripts|docs|rust/crates/og-(dev|fresh|setup))/|^(versions\.env|assets/(data-sources|pgs_scores)\.tsv|assets/pgx_(contraindications|inhibitors|genes)\.tsv|\.github/workflows/freshness\.yml|rust/Cargo\.lock)$' "${RUNNER_TEMP}/changed.txt" >/dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            rc=$?
-            if [ "$rc" -ne 1 ]; then
-              echo "ERROR: could not match Freshness scope (grep exited $rc)" >&2
-              exit "$rc"
-            fi
-            echo "Nothing the freshness checks read changed: they are skipped."
-            echo "run=false" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" != "pull_request" ]; then
+            printf '%s=true\n' sources links pull_request build >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          scope=$(FRESHNESS_HEAD="$HEAD_SHA" scripts/ci/freshness-scope.sh "$BASE")
+          printf '%s\n' "$scope" | tee -a "$GITHUB_OUTPUT"
 
   # Each check proves it can fail before its answer is trusted.
+  # It builds og whenever pull-request needs it, and runs the self-tests only
+  # when their inputs changed.
   self-tests:
     needs: freshness-scope
-    if: ${{ !cancelled() && needs.freshness-scope.outputs.run != 'false' }}
-    runs-on: ubuntu-latest
+    if: ${{ !cancelled() && needs.freshness-scope.outputs.build != 'false' }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -163,16 +173,22 @@ jobs:
           cargo build --release --locked -p og --no-default-features
 
       - name: og dev freshness self-test (a bogus image, a missing tag and a bogus URL must exit non-zero; a planted PGx table row whose CPIC level moved must show as drift)
+        if: needs.freshness-scope.outputs.sources != 'false'
         run: |
           set -euo pipefail
           rust/target/release/og dev freshness --self-test
 
+      # Offline: github.com and the unreachable address are served by local
+      # stubs (rust/crates/og-dev/src/links/smoke.rs), so an outage there
+      # cannot fail it.
       - name: og dev links self-test (a 404, no answer, unreadable pins and an empty tree must fail)
+        if: needs.freshness-scope.outputs.sources != 'false'
         run: |
           set -euo pipefail
           rust/target/release/og dev links --self-test
 
       - name: check-pgs-labels.sh self-test (a wrong label, an empty answer, no answer and an effect of true must fail)
+        if: needs.freshness-scope.outputs.sources != 'false'
         env:
           OG: ${{ github.workspace }}/rust/target/release/og
         run: |
@@ -187,10 +203,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Runs when the pull request adds a URL or changes what the label check or
+  # the report dry run reads (freshness-scope's pull_request); otherwise it
+  # is skipped, which counts as passed.
   pull-request:
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || inputs.pr_base != '') && needs.self-tests.result == 'success' }}
-    needs: self-tests
-    runs-on: ubuntu-latest
+    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && needs.freshness-scope.outputs.pull_request != 'false') || inputs.pr_base != '') && needs.self-tests.result == 'success' }}
+    needs: [freshness-scope, self-tests]
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,37 +221,22 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASES: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # On a pull request the scope is read against the branch head, not the
+        # merge commit, so a main that moved on does not widen it. Every base
+        # is checked and every base is passed, whatever whitespace splits them.
         run: |
           set -euo pipefail
-          if [ "$EVENT" != pull_request ]; then
-            for b in $BASES; do
+          bases=()
+          for b in $BASES; do
+            if [ "$EVENT" != pull_request ]; then
               [[ "$b" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: pr_base takes full commit shas (the value is not echoed)"; exit 1; }
               git merge-base --is-ancestor "$b" HEAD || { echo "ERROR: ${b} is not an ancestor of ${GITHUB_SHA}"; exit 1; }
-            done
-          fi
-          for b in $BASES; do
-            if ! git diff --name-only "$b" HEAD; then
-              echo "ERROR: could not list changed files since $b" >&2
-              exit 1
             fi
-          done | awk '!seen[$0]++' > "${RUNNER_TEMP}/changed.txt"
-          cat "${RUNNER_TEMP}/changed.txt"
-          has() {
-            local rc
-            if grep -xE "$1" "${RUNNER_TEMP}/changed.txt" >/dev/null; then
-              echo true
-            else
-              rc=$?
-              if [ "$rc" -ne 1 ]; then
-                echo "ERROR: could not match Freshness PR inputs (grep exited $rc)" >&2
-                return "$rc"
-              fi
-              echo false
-            fi
-          }
-          prs=$(has 'scripts/25-prs\.sh|assets/pgs_scores\.tsv|scripts/ci/check-pgs-labels\.sh|\.github/workflows/freshness\.yml')
-          report=$(has 'rust/crates/og-fresh/.*|versions\.env|assets/pgx_(contraindications|inhibitors|genes)\.tsv|\.github/workflows/freshness\.yml')
-          printf 'prs=%s\nreport=%s\n' "$prs" "$report" >> "$GITHUB_OUTPUT"
+            bases+=("$b")
+          done
+          scope=$(FRESHNESS_HEAD="$HEAD_SHA" scripts/ci/freshness-scope.sh "${bases[@]}")
+          printf '%s\n' "$scope" | tee -a "$GITHUB_OUTPUT"
 
       # The report and the link and label checks use og without the BAM
       # reader: the one self-tests built and checked, at the same path, so
@@ -249,6 +253,7 @@ jobs:
           rust/target/release/og version
 
       - name: Every download URL this pull request adds answers
+        if: steps.changed.outputs.links == 'true'
         env:
           BASES: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
         run: |
@@ -289,7 +294,7 @@ jobs:
   # from self-tests so a failed control cannot hide the scheduled report.
   report:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -400,7 +405,7 @@ jobs:
   # it runs even when an upstream outage fails the checks.
   keepalive:
     if: github.event_name != 'pull_request' && inputs.pr_base == ''
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       contents: read

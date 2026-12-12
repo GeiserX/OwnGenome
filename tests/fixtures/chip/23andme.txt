@@ -3,6 +3,7 @@
 # Made-up positions and genotypes on a made-up reference, in the layout
 # of a 23andMe export (tests/test_chip_to_vcf.sh).
 #
+# We are using reference human assembly build 37 (also known as Annotation Release 104).
 # rsid	chromosome	position	genotype
 rs9000001	1	101	AG
 rs9000002	1	202	CC

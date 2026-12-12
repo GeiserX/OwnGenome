@@ -1,0 +1,1 @@
+- Step 53 no longer grades HLA and KIR Locityper calls pass or fail when the weighted distance is Locityper's newer edit distance (`dist_type` `edit`). The authors' cut of 30 was set on the older minimizer distance, so these calls now read "uncalibrated" and the reason says what the rule alone would give.

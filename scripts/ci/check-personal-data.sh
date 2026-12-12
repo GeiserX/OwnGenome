@@ -155,11 +155,13 @@ tests/parity/golden/report-render/*/*.txt     ATXN1    30/37
 rust/crates/og-live/src/results/sv.rs          FMR1 has 9/400 repeats.
 rust/crates/og-live/src/results/sv.rs          "locus": "TBP", "repeat_count": "20/44"
 rust/crates/og-render/tests/display_sv.rs     rs3798220: C/C
+rust/crates/og-render/tests/display_sv.rs     (["HTT", "17/20"], ["FMR1", "29/31"])
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:{smaller}/{larger}:{smaller}-{smaller}/{interval}:SPANNING/INREPEAT:8/0:0/0:0/20
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:4/{n}:4-4/{ci}:SPANNING/{support}:8/{spanning}:0/0:0/{in_repeat}
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t0/1:21/{n}:21-21/{ci}:SPANNING/SPANNING:8/8
+rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t1/2:30/37:30-30/37-37:SPANNING/SPANNING:9/7
 tests/smoke/commands.tsv                      HTT at 19/45 repeats
 tests/smoke/commands.tsv                      ATXN3 at 22/24 repeats
 rust/crates/og-facts/tests/facts.rs           "rs2231142 G/G"

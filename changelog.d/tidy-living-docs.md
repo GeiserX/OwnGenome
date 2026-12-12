@@ -1,0 +1,1 @@
+- Update living docs, crate tables, architecture tree, broken links, and `.gitignore` for current v1.0 layout.
