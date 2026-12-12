@@ -60,6 +60,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/retry-docker
+
       # The CPIC picture is drawn in DejaVu Sans Mono on Linux. The runner's
       # Google Chrome takes the pictures.
       - name: Font

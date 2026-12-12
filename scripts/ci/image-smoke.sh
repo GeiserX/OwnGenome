@@ -838,16 +838,17 @@ helpers_of() {  # helpers_of VAR: helper binaries the scripts call in VAR's imag
   awk -v v="$1" '{ n = split($1, a, "|"); for (i = 1; i <= n; i++) if (a[i] == v) { print $2; break } }' <<< "$HELPER_TABLE" | sort -u | tr '\n' ' '
 }
 
-pull() {
-  local t
-  for t in 1 2 3; do
-    docker pull -q "$1" && return 0
-    sleep 15
-  done
-  return 1
+RES_VAR=() RES_ROW=() RES_RESULT=() RES_TIME=()
+# Outside Actions the smoke script owns pull retries. When the retry
+# shim is first on PATH it already handles transient registry failures.
+pull_smoke_image() {
+  if [[ -n ${OG_DOCKER_RETRY_BIN:-} && $(command -v docker) == "$OG_DOCKER_RETRY_BIN" ]]; then
+    docker pull -q "$1"
+  else
+    retry docker pull -q "$1"
+  fi
 }
 
-RES_VAR=() RES_ROW=() RES_RESULT=() RES_TIME=()
 run_row() {  # run_row INDEX K
   local i=$1 k=$2 var=${R_VAR[$1]} opts=${R_OPTS[$1]} needs=${R_NEEDS[$1]} img start rc result
   local name="${var}-${k}" log o ok=true missing hb
@@ -859,6 +860,7 @@ run_row() {  # run_row INDEX K
   start=$(date +%s)
   local -a args=(run --rm --env-file "$ENV_FILE" -e HOME=/tmp -e "SMOKE_MIRROR=${SMOKE_MIRROR}" -v "${IN}:/in:ro" -v "${SMOKE_DIR}:/smoke:ro"
                  -v "${ROW_DIR}:/out" -w /out --entrypoint sh)
+  if [ "$var" = PYPGX_IMAGE ]; then args+=(-v "${REPO}/scripts/lib/pypgx-writer.sh:/pypgx-writer.sh:ro"); fi
   if [ "$var" = OG_IMAGE ]; then args+=(-v "${REPO}/bin:/pgp-bin:ro"); fi
   # An image may set a non-root USER, so root is asked for, not assumed.
   if has_opt "$opts" root; then args+=(--user 0:0); else args+=(--user "$ME"); fi
@@ -901,7 +903,7 @@ run_row() {  # run_row INDEX K
     elif ! $ok; then
       echo "ERROR: an input of this row could not be prepared"
       rc=98
-    elif ! pull "$img"; then
+    elif ! pull_smoke_image "$img"; then
       echo "ERROR: cannot pull ${img}"
       rc=99
     else
