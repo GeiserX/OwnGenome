@@ -23,12 +23,14 @@ plain=$dir/synthetic_vep.vcf
 compressed=$plain.gz
 annotated=$dir/synthetic_annotated.vcf.gz
 printf 'plain\n' > "$plain"
-printf 'compressed\n' > "$compressed"
-touch -t 202302010000 "$compressed"
+printf 'compressed\n' | gzip -c > "$work/compressed.saved"
+touch -t 202302010000 "$work/compressed.saved"
 for reader in "$work/"*.sh; do
   printf 'derived\n' > "$annotated"
   touch -t 202303010000 "$annotated"
   for stamp in 202304010000 202301010000; do
+    # Both readers remove the gzip before compressing a selected plain file.
+    cp -p "$work/compressed.saved" "$compressed"
     touch -t "$stamp" "$plain"
     rm -f "$GENOME_DIR/choice" "$GENOME_DIR/output"
     OG_CLINICAL_INPUT=annotated bash "$reader" synthetic > "$work/run.log" 2>&1
@@ -37,14 +39,44 @@ for reader in "$work/"*.sh; do
       exit 1
     }
     cmp "$annotated" "$GENOME_DIR/output"
+    OG_CLINICAL_INPUT=vep bash "$reader" synthetic > "$work/run.log" 2>&1
+    cmp "$plain" "$GENOME_DIR/output"
   done
-  OG_CLINICAL_INPUT=vep bash "$reader" synthetic > "$work/run.log" 2>&1
-  cmp "$plain" "$GENOME_DIR/output"
   OG_CLINICAL_INPUT=auto bash "$reader" synthetic > "$work/run.log" 2>&1
   cmp "$annotated" "$GENOME_DIR/output"
   touch -t 202304010000 "$plain"
   OG_CLINICAL_INPUT=auto bash "$reader" synthetic > "$work/run.log" 2>&1
   cmp "$plain" "$GENOME_DIR/output"
+  # An explicit VEP source never selects the competing annotation.
+  (
+    mv "$plain" "$work/plain.saved"
+    trap 'mv "$work/plain.saved" "$plain"; rm -f "$compressed"' EXIT
+    cp "$work/compressed.saved" "$compressed"
+    for stamp in 202301010000 202304010000; do
+      touch -t "$stamp" "$compressed"
+      rm -f "$GENOME_DIR/choice" "$GENOME_DIR/output"
+      OG_CLINICAL_INPUT=vep bash "$reader" synthetic > "$work/run.log" 2>&1 || {
+        cat "$work/run.log" >&2
+        exit 1
+      }
+      [[ $(cat "$GENOME_DIR/choice") == "$compressed" ]]
+      cmp "$compressed" "$GENOME_DIR/output"
+    done
+    for condition in empty-plain empty-gzip missing; do
+      case "$condition" in
+        empty-plain) : > "$plain" ;;
+        empty-gzip) rm -f "$plain"; : > "$compressed" ;;
+        missing) rm -f "$compressed" ;;
+      esac
+      rm -f "$GENOME_DIR/choice"
+      if OG_CLINICAL_INPUT=vep bash "$reader" synthetic > "$work/run.log" 2>&1; then
+        echo "FAIL: $(basename "$reader") accepted $condition VEP input" >&2
+        exit 1
+      fi
+      [[ ! -e $GENOME_DIR/choice ]]
+      grep -Fq 'required vep input' "$work/run.log"
+    done
+  )
   for condition in empty missing; do
     if [[ $condition == empty ]]; then : > "$annotated"; else rm -f "$annotated"; fi
     summary=$GENOME_DIR/synthetic/slivar/synthetic_slivar_summary.tsv

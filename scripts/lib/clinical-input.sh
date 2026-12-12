@@ -6,7 +6,13 @@ select_clinical_input() {
   local scores=$1 vep_src=''
   case "${OG_CLINICAL_INPUT:-auto}" in
     annotated) INPUT=$ANNOTATED_VCF ;;
-    vep) INPUT=$VEP_VCF ;;
+    vep)
+      # Explicit fixtures take precedence regardless of timestamps. Step 13
+      # leaves only gzip. An empty plain file is still an input error.
+      INPUT=$VEP_VCF
+      if [[ ! -e $VEP_VCF && ! -L $VEP_VCF ]]; then
+        INPUT=$VEP_VCF_GZ
+      fi ;;
     auto)
       if [[ -s $VEP_VCF && ( ! -s $VEP_VCF_GZ || $VEP_VCF -nt $VEP_VCF_GZ ) ]]; then
         vep_src=$VEP_VCF

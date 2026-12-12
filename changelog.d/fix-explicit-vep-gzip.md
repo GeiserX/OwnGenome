@@ -1,0 +1,1 @@
+- Steps 23 and 31 accept the compressed VEP file from step 13 when explicitly selecting VEP and no plain file exists.
