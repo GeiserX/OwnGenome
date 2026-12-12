@@ -814,8 +814,8 @@ pub fn af_estimate_bins(path: &str) -> Result<Result<(Af, [BinRange; 3]), String
 #[derive(Debug)]
 enum Extent {
     /// Every stretch has the data to read, each reads a shift of its own (its
-    /// 95% range lies above zero), and none of their 95% ranges lies wholly
-    /// outside the pooled `[low, high]`: a loss of one X.
+    /// 95% range lies above zero), and their 95% ranges and the pooled
+    /// `[low, high]` share a common value: a loss of one X.
     Whole,
     /// One stretch reads a shift whose low end is above [`FLOOR`] and
     /// another one whose high end is below it: a change in part of chrX.
@@ -848,16 +848,15 @@ fn extent(bins: &[BinRange; 3], low: f64, high: f64) -> Extent {
             .collect::<Vec<_>>()
             .join(", ")
     };
+    // Overlap with a wide pooled range alone can hide mutually incompatible shifts.
+    let common_low = read.iter().fold(low, |left, &(_, lo, _)| left.max(lo));
+    let common_high = read.iter().fold(high, |right, &(_, _, hi)| right.min(hi));
     if shifted && flat {
         Extent::Part(each())
     } else if read.len() == X_BINS.len()
-        && read
-            .iter()
-            .all(|&(_, lo, hi)| lo > 0.0 && hi >= low && lo <= high)
+        && read.iter().all(|&(_, lo, _)| lo > 0.0)
+        && common_low <= common_high
     {
-        // A stretch whose range reaches zero shows no shift of its own: a
-        // wide range overlaps the pooled one without showing the change runs
-        // there.
         Extent::Whole
     } else {
         Extent::Unresolved(each())
