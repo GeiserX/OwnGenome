@@ -6,7 +6,17 @@ This page says how to move an install to a newer release. It has the steps for e
 
 1. Note the release you run now, so you can go back to it: `git -C /path/to/OwnGenome describe --tags`.
 2. Read the section below for each major release you skip.
-3. Check out the new release:
+3. Before changing the checkout, decide whether to keep eligible results made with shipped assets. If the old checkout is still intact and you know it supplied those results, use an `og` binary that supports `prepare-upgrade` from a separate installation or the incoming release. Stop all runs and run this once per data folder with its usual `OG_DOWNLOADS` setting.
+
+    ```bash
+    cd /path/to/OwnGenome
+    export GENOME_DIR=/path/to/your/data
+    PGP_ROOT="$PWD" /path/to/new/og cache prepare-upgrade
+    ```
+
+    This command relies on you identifying the original checkout. If it has already changed, its origin is uncertain, or the command is unavailable, skip preparation. Affected steps will recompute. Never prepare from the replacement checkout or delete an existing upgrade record to retry.
+
+    Then check out the new release:
 
     ```bash
     cd /path/to/OwnGenome
@@ -26,7 +36,7 @@ To go back, check out the release from step 1. A major release can need more tha
 Steps that use `og cache` can keep older results as **legacy** when the old skip check passes and the upgrade record supports reuse. This does not verify how those results were made.
 
 - **Custom resources.** A file or folder outside `GENOME_DIR` and `OG_DOWNLOADS` has no upgrade record unless it ships with OwnGenome. Even if you left it unchanged, the step must run once to replace an old result. If a later step needs an unverified prerequisite, rerun its producer first. The new receipt lets subsequent runs reuse matching work.
-- **Shipped assets.** The first cache action that observes inputs records content digests for the checkout's `assets/` folder, each subfolder and each file. Changing one before a step first uses it prevents that step from keeping an old result. An identical copy still matches. If the checkout cannot be found or the tree contains an unreadable entry or a symbolic link, the upgrade cannot prove the full listing. Steps using those assets must run again.
+- **Shipped assets.** Only a complete pre-checkout record can support legacy reuse. Preparation hashes each file and folder under `assets/` alongside the genome and downloads stamps. A changed file or folder requires a fresh run. An identical copy can still match. A missing, unreadable or linked tree provides no evidence. An ordinary first cache action records only metadata for the stamped roots. Neither a later preparation nor an old first-use asset digest can fill in missing evidence. Older legacy receipts and their legacy descendants need a fresh run because they lack the new evidence policy. Verified receipts remain eligible for reuse.
 - **Files in the genome and downloads folders.** The upgrade records file metadata first. Replacing a file, even with an identical copy, can force a rerun before its first digest is recorded. For a folder this applies to each member until the folder has its own digest. Once that digest exists, identical content matches.
 
 ## Upgrading to 1.0

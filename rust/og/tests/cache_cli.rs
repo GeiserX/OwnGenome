@@ -55,17 +55,18 @@ fn chmod_r(p: &Path, writable: bool) -> std::io::Result<()> {
 }
 
 /// og cache ARGS with GENOME_DIR and the cache folder set: (exit, stdout,
-/// stderr). A seal with no `--token` gets the one a hit right before it
-/// prints, as a step with nothing to run between them.
+/// stderr). Simulate a step that takes its token right before sealing.
 fn og(genome: &Path, cache: Option<&Path>, args: &[&str]) -> (i32, String, String) {
     if args.first() == Some(&"seal") && !args.contains(&"--token") {
         let mut hit: Vec<&str> = args.iter().copied().filter(|a| *a != "--adopted").collect();
-        hit[0] = "hit";
+        hit[0] = "token";
+        if !args.contains(&"--adopted") {
+            hit.extend(["--stage", STAGE]);
+        }
         let (rc, token, err) = og_raw(genome, cache, &hit);
         if rc == 2 {
             return (rc, token, err);
         }
-        // The key is the first line; a legacy hit adds a second.
         let token = token.lines().next().unwrap_or("").to_owned();
         let mut a = args.to_vec();
         a.insert(1, &token);
@@ -511,11 +512,18 @@ fn a_seal_with_the_token_of_other_inputs_exits_2_and_writes_nothing() {
     assert_eq!(rc, 1);
     let token = token.trim().to_owned();
     assert_eq!(token.len(), 64, "hit prints the key: {token}");
+    let mut prepare = a;
+    prepare[0] = "token";
+    prepare.extend(["--stage", STAGE]);
+    let (rc, staged, err) = og_raw(&g, Some(&cache), &prepare);
+    assert_eq!(rc, 0, "{err}");
+    assert!(staged.starts_with(&token));
+    let token = staged.trim();
     // The input is replaced while the tool runs.
     fs::write(g.join("S1/reads.txt"), "TTTT\n").unwrap();
     let s = step(&g, "seal", "a", "1");
     let mut s: Vec<&str> = s.iter().map(String::as_str).collect();
-    s.insert(1, &token);
+    s.insert(1, token);
     s.insert(1, "--token");
     stage_outputs(&s);
     s.extend(["--stage", STAGE]);
@@ -554,7 +562,13 @@ fn a_staged_seal_withdraws_an_optional_output_the_run_did_not_write() {
     let hit: Vec<&str> = hit.iter().map(String::as_str).collect();
     let (rc, token, _) = og_raw(&g, Some(&cache), &hit);
     assert_eq!(rc, 1);
-    let token = token.lines().next().unwrap().to_owned();
+    let mut prepare = hit;
+    prepare[0] = "token";
+    prepare.extend(["--stage", STAGE]);
+    let (rc, staged, err) = og_raw(&g, Some(&cache), &prepare);
+    assert_eq!(rc, 0, "{err}");
+    assert!(staged.starts_with(token.trim()));
+    let token = staged.trim().to_owned();
     let mut seal = args("b");
     seal.extend(["--token".into(), token, "--stage".into(), STAGE.into()]);
     let seal: Vec<&str> = seal.iter().map(String::as_str).collect();
@@ -846,12 +860,16 @@ fn a_token_needs_no_output_and_sees_a_missing_required_input_absent() {
     );
 }
 
-/// A synthetic checkout and an unrelated first token. The resource under
-/// test is deliberately absent from this token's declarations.
+/// Prepare a synthetic old checkout before an unrelated first token.
 fn upgrade(root: &Path) {
     let g = root.join("genome");
     fs::create_dir_all(&g).unwrap();
     fs::write(g.join("SENTINEL.out"), b"old").unwrap();
+    fs::create_dir_all(root.join("assets")).unwrap();
+    assert_eq!(
+        cache_in(root, &["prepare-upgrade"]),
+        (0, String::new(), String::new())
+    );
     let o = cache_in(root, &["token", "--step", "00", "--recipe", "1"]);
     assert_eq!(o.0, 0, "{}", o.2);
     assert!(g.join(".owngenome-upgrade/.stamps").is_file());
@@ -998,5 +1016,76 @@ fn identical_shipped_replacements_can_be_adopted_on_first_use() {
             (0, String::new(), String::new())
         );
         assert!(root.join("genome/SENTINEL.out.ogkey").exists());
+    }
+}
+
+#[test]
+fn checkout_before_the_first_token_cannot_supply_legacy_evidence() {
+    for kind in ["file", "folder", "removed", "unchanged"] {
+        let d = scratch("release");
+        let root = &d.0;
+        let dir = root.join("assets/tables");
+        let file = dir.join("SENTINEL.tsv");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&file, b"old").unwrap();
+        let genome = root.join("genome");
+        fs::create_dir(&genome).unwrap();
+        let out = genome.join("SENTINEL.out");
+        fs::write(&out, b"old result").unwrap();
+        match kind {
+            "removed" => fs::remove_file(&file).unwrap(),
+            "unchanged" => (),
+            _ => fs::write(&file, b"new").unwrap(),
+        }
+        // Even a first, unrelated action must not establish a new baseline.
+        let args = ["token", "--step", "00", "--recipe", "1"];
+        assert_eq!(cache_in(root, &args).0, 0);
+        let resource = if kind == "folder" { &dir } else { &file };
+        let (rc, stdout, stderr) = try_old_output(root, resource);
+        assert_eq!(rc, 1, "{kind} without a pre-checkout record");
+        assert!(stdout.is_empty());
+        assert_eq!(
+            stderr,
+            "og cache: not adopted: a resource has no complete pre-upgrade record of the shipped assets. Run the step again.\n"
+        );
+        assert_eq!(fs::read(out).unwrap(), b"old result");
+        assert!(!genome.join("SENTINEL.out.ogkey").exists());
+    }
+}
+
+#[test]
+fn preparation_cannot_backfill_an_unknown_or_version_two_baseline() {
+    for v2 in [false, true] {
+        let d = scratch("unknown-origin");
+        let root = &d.0;
+        let table = root.join("assets/table");
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::write(&table, b"new checkout").unwrap();
+        let g = root.join("genome");
+        let stamps = g.join(".owngenome-upgrade/.stamps");
+        if v2 {
+            upgrade(root);
+            // Same checksummed body, but this version might have hashed
+            // replacement bytes at first use.
+            let text = fs::read_to_string(&stamps).unwrap();
+            fs::write(&stamps, text.replacen("og-stamps-3", "og-stamps-2", 1)).unwrap();
+        } else {
+            fs::create_dir(&g).unwrap();
+            fs::write(g.join("SENTINEL.out"), b"old").unwrap();
+            assert_eq!(
+                cache_in(root, &["token", "--step", "00", "--recipe", "1"]).0,
+                0
+            );
+        }
+        let before = fs::read(&stamps).unwrap();
+        let (rc, _, err) = cache_in(root, &["prepare-upgrade"]);
+        assert_eq!(rc, 2);
+        assert_eq!(
+            err,
+            "ERROR: no complete pre-upgrade asset record is available. Steps using shipped assets must run again.\n"
+        );
+        assert_eq!(fs::read(stamps).unwrap(), before);
+        assert_eq!(try_old_output(root, &table).0, 1);
+        assert!(!g.join("SENTINEL.out.ogkey").exists());
     }
 }

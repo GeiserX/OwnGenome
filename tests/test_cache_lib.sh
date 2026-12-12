@@ -94,6 +94,14 @@ esac
 [ "$READS" = "${GENOME_DIR}/S1/reads.txt" ] || echo "READS is not its file: ${READS}" >&2
 [ -n "${WRITE_NOTHING:-}" ] || { cat "${GENOME_DIR}/S1/reads.txt"; date +%s.%N; } > "$OUT"
 [ -z "${REPLACE_DURING:-}" ] || printf '%s\n' "$REPLACE_DURING" > "${GENOME_DIR}/S1/reads.txt"
+if [ -n "${SWAP_STAGE:-}" ]; then
+  mv "$(dirname "$OUT")" "$SWAP_STAGE"
+  mkdir "$(dirname "$OUT")"
+  if [ "${MARKER_MODE:-}" = copied ]; then
+    cp "$SWAP_STAGE/.owngenome-stage-id" "$(dirname "$OUT")/.owngenome-stage-id"
+  fi
+  printf 'leftover\n' > "$OUT"
+fi
 cache_seal
 [ -z "${REPLACE_AFTER_SEAL:-}" ] || printf '%s\n' "$REPLACE_AFTER_SEAL" > "${GENOME_DIR}/S1/reads.txt"
 cache_unchanged
@@ -295,6 +303,25 @@ else
   fail "a run that writes no output: exit ${rc}, out $([ -e "${G}/S1/out.txt" ] && echo kept || echo gone): ${msg}"
 fi
 expect "the run after it" RUN GENOME_DIR="$G" RECIPE=7
+
+# Swapping the folder after the tool writes must leave the previous
+# publication and its receipt intact, including through the real CLI.
+cp "${G}/S1/out.txt" "${WORK}/before"
+cp "${G}/S1/out.txt.ogkey" "${WORK}/before.ogkey"
+# A copied marker reaches the directory proof comparison. A missing one
+# is refused earlier, before that comparison can run.
+for mode in missing copied; do
+  rc=0
+  msg=$(GENOME_DIR="$G" RECIPE=8 MARKER_MODE="$mode" SWAP_STAGE="${WORK}/saved-$mode" bash "$STEP" 2>&1) || rc=$?
+  if [ "$rc" -eq 2 ] && [ -f "${WORK}/saved-$mode/out.txt" ] \
+    && grep -Fxq 'ERROR: a fresh seal needs staging prepared by the token. Run the step again.' <<< "$msg" \
+    && cmp -s "${WORK}/before" "${G}/S1/out.txt" && cmp -s "${WORK}/before.ogkey" "${G}/S1/out.txt.ogkey"; then
+    pass "substituted staging ($mode marker) preserves the previous output and receipt"
+  else
+    fail "a substituted stage ($mode marker) was accepted or disturbed the previous publication"
+  fi
+done
+expect "the previous publication still hits" SKIP GENOME_DIR="$G" RECIPE=7
 
 # A step that sets no CACHE_RECIPE cannot declare a run.
 rc=0

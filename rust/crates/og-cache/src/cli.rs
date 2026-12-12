@@ -10,6 +10,7 @@ pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
          [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH... [--out-opt ROLE=PATH]...
          [--stage NAME]
+       og cache prepare-upgrade
        og cache recipe --recipe N [--image REF]... [--og]
        og cache digest FILE...
        og cache id FILE...
@@ -17,7 +18,7 @@ pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted
        og cache verify --unchanged
 hit: exit 0 when every output is the one these inputs make, 1 when the step must run; either way it
      prints the token of the inputs as they are now (each file, each index beside it and each declared
-     absence, with its bytes and its receipt), for seal's --token, and on a hit of legacy outputs
+     absence, with its bytes and its receipt), and on a hit of legacy outputs
      (adopted, or made from a legacy input) a second line, legacy.
 token: print hit's token alone, exit 0; a step takes it before it reads anything. It needs no --out: a run
      may only bind what a later part of the step reads. --presence adds one
@@ -25,17 +26,21 @@ token: print hit's token alone, exit 0; a step takes it before it reads anything
      the token saw them, plus an extra \"empty ROLE\" line for each zero-byte file.
      A required input that is absent is printed absent by token; hit and seal refuse it (exit 2).
      --out-opt: an output the run may leave unwritten; a hit needs it there exactly when the seal recorded it.
-seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
+     --stage NAME creates new staging folders and includes their identity in the token. Use it
+     before running a tool, with the same outputs and NAME as seal. Leave it off for adoption.
+seal: record the outputs; --token is the token printed before the tool ran, and seal refuses when an
      input's bytes or receipt changed since. --stage NAME (required unless --adopted): the tool wrote each
      output into the folder NAME beside its path; seal publishes each one there by a rename, withdraws an
      output the run did not write with its receipt, and removes the folders (exit 2 when a --out is
      missing, after withdrawing every output). --adopted only when no output has a receipt yet (exit 1
      when one has). It reads the outputs in place. Custom resources outside GENOME_DIR and OG_DOWNLOADS
-     lack upgrade evidence, so old outputs need a fresh run. Shipped assets are hashed at upgrade.
+     lack upgrade evidence, so old outputs need a fresh run. Only prepare-upgrade can record shipped assets.
      --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
      it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
      legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
      a second --continues is an error.
+prepare-upgrade: before replacing the release, record GENOME_DIR and OG_DOWNLOADS stamps and the
+     assets under PGP_ROOT (the old checkout). Never run this against a replacement checkout.
 recipe: print the recipe hash of a step, for a reader's --producer.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
@@ -130,8 +135,8 @@ fn build(args: &[String]) -> Result<Built, String> {
             "--recipe" => recipe = Some(v),
             "--token" => token = Some(v),
             "--stage" => {
-                if v.is_empty() || v.contains('/') || v == "." || v == ".." {
-                    return Err(format!("--stage wants a folder name: {v:?}"));
+                if !crate::stage::valid(&v) {
+                    return Err("--stage wants a folder name".into());
                 }
                 stage = Some(v);
             }
@@ -290,6 +295,30 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 0;
     }
     match verb {
+        Some("prepare-upgrade") => {
+            let path = |key| {
+                std::env::var_os(key)
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::PathBuf::from)
+            };
+            let (Some(genome), Some(root)) = (path("GENOME_DIR"), path("PGP_ROOT")) else {
+                return usage_error(err, "prepare-upgrade needs GENOME_DIR and the old PGP_ROOT");
+            };
+            if !rest.is_empty() {
+                return usage_error(err, "prepare-upgrade takes no arguments");
+            }
+            match crate::upgrade::prepare_upgrade(
+                &genome,
+                path("OG_DOWNLOADS").as_deref(),
+                &root.join("assets"),
+            ) {
+                Ok(()) => 0,
+                Err(e) => {
+                    let _ = writeln!(err, "{e}");
+                    2
+                }
+            }
+        }
         Some("recipe") => match recipe(rest) {
             Ok(h) => {
                 if writeln!(out, "{h}").is_err() {
@@ -317,8 +346,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             if verb != Some("seal") && (adopted || token.is_some()) {
                 return usage_error(err, "--adopted and --token are for seal");
             }
-            if verb != Some("seal") && stage {
-                return usage_error(err, "--stage is for seal");
+            if verb == Some("hit") && stage {
+                return usage_error(err, "--stage is for seal and token");
             }
             if presence && verb != Some("token") {
                 return usage_error(err, "--presence is for token");
@@ -363,10 +392,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 }
             } else {
                 let Some(token) = token else {
-                    return usage_error(
-                        err,
-                        "seal needs --token, the key hit printed before the tool ran",
-                    );
+                    return usage_error(err, "seal needs --token, taken before the tool ran");
                 };
                 if !adopted && !stage {
                     return usage_error(
