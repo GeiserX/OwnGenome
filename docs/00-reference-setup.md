@@ -557,3 +557,19 @@ for DB_PAIR in \
 done
 echo "Done."
 ```
+
+## Optional protein structures for the genome explorer
+
+Install the reference once for all runs. The importer uses the complete human [AlphaFold DB v6 archive](https://ftp.ebi.ac.uk/pub/databases/alphafold/v6/UP000005640_9606_HUMAN_v6.tar) and the [Ensembl 116 GRCh38 peptide FASTA](https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/pep/Homo_sapiens.GRCh38.pep.all.fa.gz). Use the peptide release that matches step 13. Both downloads are independent of the people and genes being studied. The live server never contacts either provider.
+
+From a scratch directory containing the two downloads, extract the PDB files and prepare a fresh cache. The command reads individual compressed PDB files directly. Use a fresh destination and install it only after the command succeeds.
+
+```sh
+mkdir models
+tar -xf UP000005640_9606_HUMAN_v6.tar -C models
+og map proteome --models models --peptides Homo_sapiens.GRCh38.pep.all.fa.gz --out proteome
+```
+
+Place the resulting directory at `GENOME_DIR/reference/proteome` or mount it read-only at that path. Each file contains a versioned Ensembl protein ID, the matching UniProt accession, sequence, C-alpha coordinates in ångströms and per-residue pLDDT confidence. The importer skips fragmented models, incomplete residue numbering and sequences that match multiple accessions. A cache miss leaves the finding available without a structure.
+
+The coordinates are derived from [AlphaFold DB](https://alphafold.ebi.ac.uk/download), by Google DeepMind and EMBL-EBI, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). OwnGenome keeps only C-alpha atoms, associates each trace with identical Ensembl peptides and converts the trace to JSON. See [Varadi et al.](https://doi.org/10.1093/nar/gkad1011) and [Jumper et al.](https://doi.org/10.1038/s41586-021-03819-2). The model is a prediction for the reference sequence. It cannot show what a substitution does to the protein or establish clinical significance.

@@ -49,6 +49,7 @@ Run a genome (docs/getting-started.md):
 Pipeline helpers (the steps run these):
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
   og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names)
+  og map proteome --models DIR --peptides FASTA --out DIR
   og map svg [args]
   og setup install [FLAG] <genome_dir>
                        install OwnGenome's reference data and tools

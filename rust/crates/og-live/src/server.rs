@@ -557,6 +557,9 @@ pub fn handle(req: &mut Req<'_>) -> io::Result<()> {
         }
         return auth::refuse(req);
     }
+    if req.method == "POST" && path == "/map/protein" {
+        return crate::map::protein(req);
+    }
     if plugins::route(req, &path)? {
         return Ok(());
     }

@@ -15,7 +15,7 @@
 //!    line, any other exit 500 with none of og's bytes;
 //! 6. a family's run and an unknown run are 404 and og is not run;
 //! 7. one access-log row `map` per request, naming only the run or
-//!    `genes`; there is no POST route.
+//!    `genes`; these GET routes do not take POST.
 
 #[path = "port_live_server_util.rs"]
 mod util;
@@ -444,4 +444,42 @@ fn the_map_only_uses_results_from_the_requested_snapshot() {
         panic!("invalid snapshot");
     };
     assert_eq!(sent.get("results"), want.get("results"));
+}
+
+#[test]
+fn protein_trace_uses_only_the_bulk_cache_and_keeps_the_identifier_out_of_logs() {
+    let m = Map::new("protein");
+    let id = "ENSP00000000001.2";
+    let dir = m.w.root().join("reference/proteome");
+    fs::create_dir_all(&dir).unwrap();
+    let srv = start(m.config(true));
+    let query = |protein: &str| {
+        raw(
+            srv.port(),
+            &format!(
+                "POST /map/protein HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+                protein.len()
+            ),
+            protein.as_bytes(),
+        )
+    };
+    assert_eq!(query(id).status, 404);
+    let file = dir.join(format!("{id}.json"));
+    fs::write(&file, r#"{"v":1,"protein":"ENSP00000000001.2"}"#).unwrap();
+    let response = query(id);
+    assert_eq!(response.status, 200);
+    assert!(response.text().contains(id));
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+    assert_eq!(query("ENSP00000000001").status, 404);
+    assert_eq!(query("ENSP00000000001./").status, 404);
+    assert_eq!(get(srv.port(), "/map/protein").status, 404);
+    #[cfg(unix)]
+    {
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(m.w.root().join(RUN).join("summary.json"), &file).unwrap();
+        assert_eq!(query(id).status, 404);
+    }
+    let log = fs::read_to_string(m.w.state().join("access.log")).unwrap();
+    assert!(!log.contains(id));
+    assert!(m.calls().is_empty());
 }

@@ -13,6 +13,7 @@ pub mod findings;
 pub mod genes;
 pub mod layers;
 pub mod predicate;
+pub mod proteome;
 pub mod reference;
 pub mod stamp;
 pub mod svg;
