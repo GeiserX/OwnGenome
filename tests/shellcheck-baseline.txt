@@ -7,7 +7,6 @@
 # blanks squeezed, separated by tabs. The text stands in for the line
 # number, so a line keeps matching when lines above it move.
 scripts/12-mito-haplogroup.sh	SC2016	'bcftools view -f PASS "$1" | bcftools norm -m-any -Oz -o "$2" && bcftools index -f -t "$2"' \
-scripts/12-mito-haplogroup.sh	SC2016	'bcftools view -r chrM "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
 scripts/12-mito-haplogroup.sh	SC2016	'{ echo ">chrM"; dd if="$1" bs=1 skip="$2" count="$3" status=none; } > "$4.ref.fa"
 scripts/12-mito-haplogroup.sh	SC2017	_ "$REF_FASTA_C" "$MOFF" "$((MLEN + (MLEN + MLB - 1) / MLB * (MLW - MLB)))" "$(cpath "$FASTA")" "$KEEP" \
 scripts/14-imputation-prep.sh	SC2016	bash -euo pipefail -c '
