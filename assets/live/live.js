@@ -445,5 +445,8 @@
   function startPage() {
     if (root.getAttribute('data-mode') === 'replay') { replay(); } else { live(); }
   }
-  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startPage); } else { startPage(); }
+  // Deferred scripts run while the document is interactive. Wait for person.js and
+  // the other plugins to register so show() awaits them even on a fast snapshot.
+  if (document.readyState === 'complete') { startPage(); }
+  else { document.addEventListener('DOMContentLoaded', startPage, { once: true }); }
 }());
