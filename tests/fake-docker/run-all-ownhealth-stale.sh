@@ -10,7 +10,7 @@
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
-export GENOME_DIR="${CASE_WORK}/genome"
+export GENOME_DIR="${CASE_WORK}/private-root"
 G=$GENOME_DIR
 seed_reference "$G"
 seed_clinvar "$G"
@@ -25,7 +25,25 @@ case "${*:2}" in
   "cat /usr/local/share/ExpansionHunter/variant_catalog/grch38/variant_catalog.json") echo '[{"LocusId": "HTT"}]' ;;
   "/pgp-bin/og report render"*)
     [ ! -e "${GENOME_DIR}/sample1/facts/sample1_genome_facts.json" ] || touch "${CASE_WORK}/facts-seen-at-24"
-    [ ! -e "${CASE_WORK}/fail-24" ] || { touch "${CASE_WORK}/render-failed"; exit 1; } ;;
+    case "${*:2}" in
+      *_report.html*) [ ! -e "${CASE_WORK}/fail-24" ] || { touch "${CASE_WORK}/render-failed"; exit 1; } ;;
+      *_report.txt)
+        [ ! -e "${CASE_WORK}/fail-text" ] || exit 1
+        if [ -e "${CASE_WORK}/change-search" ]; then
+          # A changed search index makes the publisher withdraw step 24's HTML.
+          "${CASE_WORK}/hook-outputs" "$@" || exit 1
+          . "${CASE_WORK}/host-path.sh"
+          text=$(host_path "${!#}") || exit 1
+          echo '{"changed":true}' > "${text%_report.txt}_search_index.json"
+          exit
+        fi ;;
+    esac ;;
+  "/pgp-bin/og facts"*)
+    [ ! -e "${CASE_WORK}/fail-facts" ] || exit 1
+    if [ -e "${CASE_WORK}/write-facts" ]; then
+      mkdir -p "${GENOME_DIR}/sample1/facts"
+      echo '{}' > "${GENOME_DIR}/sample1/facts/sample1_genome_facts.json"
+    fi ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK
@@ -35,9 +53,20 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
 FACTS="${G}/sample1/facts/sample1_genome_facts.json"
 stale() { mkdir -p "${G}/sample1/facts"; echo '{"format":"an earlier run"}' > "$FACTS"; }
 
+# Check the report progress and completion messages, including failed steps.
+publication() {
+  local messages
+  messages=$(sed -n '/^\[24-html-report\]/,$p' "${CASE_WORK}/$1.out")
+  [[ "$messages" != *sample1* && "$messages" != *private-root* ]] || fail "$1: identifying publication output"
+  output_has "$1" '^\[24-html-report\] running$'
+  output_has "$1" '^\[generate-report\] running$'
+  output_has "$1" "^Done: HTML report $2, text report $3, OwnHealth file $4$"
+}
+
 stale; touch "${CASE_WORK}/fail-24"
 run_expect 1 report-failed "${SCRIPTS}/run-all.sh" sample1 male
 [ -e "${CASE_WORK}/render-failed" ] || fail "step 24 failed before its render, not at the planted failure"
+publication report-failed failed available skipped
 output_has report-failed '^\[ownhealth-facts\] skipped: 24-html-report.sh failed'
 [ ! -e "$FACTS" ] || fail "step 24 failed and the earlier run's OwnHealth file is still there"
 [ ! -e "${CASE_WORK}/facts-seen-at-24" ] || fail "the earlier run's OwnHealth file was still there when step 24 ran"
@@ -47,5 +76,22 @@ stale; rm -f "${CASE_WORK}/fail-24"
 run_expect 0 report-ok "${SCRIPTS}/run-all.sh" sample1 male
 grep -q '/pgp-bin/og facts --sample sample1 ' "$FAKE_DOCKER_LOG" || fail "og facts did not run after step 24 worked"
 [ ! -e "$FACTS" ] || fail "og facts wrote nothing and the earlier run's OwnHealth file is still there"
-output_has report-ok 'the OwnHealth file [^ ]*/sample1/facts/sample1_genome_facts\.json'
+publication report-ok available available unavailable
+
+touch "${CASE_WORK}/write-facts"
+run_expect 0 all-written "${SCRIPTS}/run-all.sh" sample1 male
+[ -s "$FACTS" ] || fail "the successful writer left no OwnHealth file"
+publication all-written available available available
+
+# An old text report on disk must not mask a failed render.
+touch "${CASE_WORK}/fail-text"
+run_expect 1 text-failed "${SCRIPTS}/run-all.sh" sample1 male
+publication text-failed available failed available
+
+rm -f "${CASE_WORK}/fail-text"
+touch "${CASE_WORK}/change-search" "${CASE_WORK}/fail-facts"
+run_expect 1 withdrawn "${SCRIPTS}/run-all.sh" sample1 male
+[ ! -e "${G}/sample1/sample1_report.html" ] || fail "changed search data left stale HTML"
+[ ! -e "$FACTS" ] || fail "failed export left stale facts"
+publication withdrawn unavailable available failed
 echo "run-all.sh removes an earlier run's OwnHealth file before the pipeline starts, and writes none when step 24 fails."

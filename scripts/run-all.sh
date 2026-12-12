@@ -910,17 +910,36 @@ family_steps() {
 }
 publish_progress
 # The OwnHealth file reads summary.json, so it is written only after step 24 wrote a fresh one.
-report=failed facts=skipped
+report=failed text_report=failed facts=skipped
 for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh; do
   [ "$sc" != ownhealth-facts.sh ] || [ "$report" = ok ] || { echo "[ownhealth-facts] skipped: 24-html-report.sh failed, so summary.json may be an earlier run's; an earlier run's OwnHealth file was removed"; continue; }
   [ "$sc" != 24-html-report.sh ] || family_steps
   [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
-  r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
-  case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
+  r=ok; echo "[${sc%.sh}] running"
+  bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
+  case $sc in
+    24-html-report.sh | generate-report.sh)
+      sed -n "s/^Summary collect: \([0-9.]* s\)$/[${sc%.sh}] Summary collect: \1/p" "${LOG_DIR}/${sc%.sh}.log" ;;
+  esac
+  case $sc in
+    24-html-report.sh) report=$r ;;
+    generate-report.sh) text_report=$r ;;
+    ownhealth-facts.sh) facts=$r ;;
+  esac
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$r" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
 done
 [ "$rc" -eq 0 ] || exit "$rc"
-[ "$facts" = ok ] && oh=", the OwnHealth file ${S}/facts/${SAMPLE}_genome_facts.json" || oh="; the OwnHealth file was not written (${facts})"
-echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
+# A failed step can leave an older file. A later collect can withdraw HTML
+# even after step 24 succeeds. Check both the step and its final export.
+publication_status() {
+  case $1 in
+    failed|skipped) echo "$1" ;;
+    ok) if [ -f "$2" ]; then echo available; else echo unavailable; fi ;;
+  esac
+}
+html=$(publication_status "$report" "${S}/${SAMPLE}_report.html")
+text=$(publication_status "$text_report" "${S}/${SAMPLE}_report.txt")
+oh=$(publication_status "$facts" "${S}/facts/${SAMPLE}_genome_facts.json")
+echo "Done: HTML report ${html}, text report ${text}, OwnHealth file ${oh}"
 exit "$failed"
