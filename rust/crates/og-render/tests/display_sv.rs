@@ -814,3 +814,17 @@ fn a_locus_short_reads_cannot_detect_is_not_shown_as_normal() {
         "{card}"
     );
 }
+
+#[test]
+fn repeat_note_points_to_marked_short_read_limits() {
+    let (txt, page) = reports(&repeat_loci(&[
+        r#"{"locus":"ATXN7","sizing":"sized","repeat_count":"12/12","status":"normal,normal","short_read_limit":"Detection limited here."}"#,
+    ]));
+    for surface in [txt.as_str(), frame(&page, "expansions")] {
+        assert!(
+            surface.contains("At some loci STRchive says short reads cannot detect an expansion")
+        );
+        assert!(surface.contains("not reliably tested by short reads"));
+        assert!(surface.contains("Detection limited here."));
+    }
+}
