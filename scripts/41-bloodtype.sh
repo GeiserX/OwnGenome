@@ -48,20 +48,27 @@ echo "=== Blood groups (predicted from the genome): ${SAMPLE} ==="
 for f in "$VCF" "$REF_FASTA" "${REF_FASTA}.fai"; do
   [ -f "$f" ] || { echo "ERROR: File not found: ${f}" >&2; exit 1; }
 done
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
+mkdir -p "$OUTDIR"
+INDEXED=no
 if [ -z "${2:-}" ] && [ -f "$GVCF" ] && [ ! -f "${VCF}.tbi" ] && [ ! -f "${VCF}.csi" ]; then
   # The companion's pair check needs the VCF's index. Without one, the VCF
   # is read from the start below, as it is without a companion.
   echo "NOTICE: ${VCF} has no index, so the companion ${GVCF} is not used."
 elif [ -z "${2:-}" ] && [ -f "$GVCF" ]; then
-  # shellcheck source=lib/companion-input.sh
-  . "$(dirname "$0")/lib/companion-input.sh"
-  trap cleanup_input_validation EXIT
   prepare_variant_inputs "$VCF" "$GVCF"
   VCF=$CHECKED_VCF
+  INDEXED=yes
   if [ -n "$CHECKED_GVCF" ]; then COMPANION=$(cpath "$CHECKED_GVCF"); fi
+elif variant_input_index "$VCF" >/dev/null; then
+  # This includes an explicit VCF or gVCF override. Never pair an override.
+  prepare_region_vcf "$VCF" "$OUTDIR"
+  VCF=$CHECKED_VCF
+  INDEXED=yes
 fi
 echo "VCF: ${VCF}"
-mkdir -p "$OUTDIR"
 rm -f "$TABLE" "$EVIDENCE" "$DEPTH" "$NORM" "${NORM}.tbi" "${OUTDIR}/targets.bed" "${OUTDIR}/contigs.txt" "${OUTDIR}/rhd.bed"
 O=$(cpath "$OUTDIR")
 ARGS=()
@@ -102,32 +109,25 @@ echo "[2/3] The VCF's records around the marker sites, left-aligned (bcftools no
 # whose REF differs from the reference as it is (og then reads it as a no
 # call). Records on a contig the reference lacks (a VCF named 1, 2, ... against
 # a chr-named reference) cannot be aligned and go through unchanged. The VCF is
-# read through its index when the one htslib loads (.csi before .tbi) is
-# current, else once from the start. Read that way, a VCF with no ##contig line
+# read through a private index or once from the start when unindexed.
+# Read that way, a VCF with no ##contig line
 # for a window's contig first gets one, because bcftools writes no record on an
 # undeclared contig: the new header, then the records as text, so a VCF in plain
 # gzip (not bgzip) works too. Through an index, htslib takes the names from the
 # index. bcftools writes no BCF record that uses a FILTER, INFO or FORMAT tag
 # the header does not declare (a hand-made VCF may lack even the GT line), so
 # the picked records go out as text and get a line for each such tag first.
-# The BLOODTYPE process runs the same commands before og.
+# Nextflow supplies the BLOODTYPE process with indexes rebuilt during intake.
 # shellcheck disable=SC2016  # the program's $ belong to the inner bash and awk
 NORM_PROG='
-  MARKERS=$1 VCF=$2 REF=$3 W=$4 OUT=$5 DECLARE=$9 COMPANION=${10}
+  MARKERS=$1 VCF=$2 REF=$3 W=$4 OUT=$5 DECLARE=$9 COMPANION=${10} INDEXED=${11}
   grep -v "^#" "$MARKERS" | tail -n +2 \
     | awk -F "\t" -v OFS="\t" "$6" | sort -k1,1 -k2,2n | awk -F "\t" -v OFS="\t" "$7" > "$W/bt_windows.bed"
   cut -f1 "$REF.fai" > "$W/bt_ref_contigs.txt"
   awk -F "\t" "NR == FNR {c[\$1] = 1; next} \$1 in c" "$W/bt_ref_contigs.txt" "$W/bt_windows.bed" > "$W/bt_on_ref.bed"
   awk -F "\t" "NR == FNR {c[\$1] = 1; next} !(\$1 in c)" "$W/bt_ref_contigs.txt" "$W/bt_windows.bed" > "$W/bt_off_ref.bed"
   if [ -n "$COMPANION" ]; then
-    region_flag=-T
-    for x in csi tbi; do
-      if [ -f "$VCF.$x" ]; then
-        if [ ! "$VCF" -nt "$VCF.$x" ]; then region_flag=-R; fi
-        break
-      fi
-    done
-    bcftools query -u "$region_flag" "$W/bt_windows.bed" -f "[%GT\n]" "$VCF" > "$W/bt_primary_gt.txt"
+    bcftools query -u -R "$W/bt_windows.bed" -f "[%GT\n]" "$VCF" > "$W/bt_primary_gt.txt"
     if awk -F "[|]" -v phased=0 "/^[0-9]+[|][0-9]+\$/ && \$1 != \$2 {phased = 1} END {exit !phased}" "$W/bt_primary_gt.txt"; then
       echo "Using the primary VCF to preserve phased blood-group genotypes."
     else
@@ -137,14 +137,12 @@ NORM_PROG='
     rm -f "$W/bt_primary_gt.txt"
   fi
   SEL=-T OVERLAP=--targets-overlap HDR=$VCF
-  for x in csi tbi; do
-    if [ -f "$VCF.$x" ]; then
-      if [ ! "$VCF" -nt "$VCF.$x" ]; then SEL=-R OVERLAP=--regions-overlap; fi
-      break
-    fi
-  done
-  if [ "$SEL" = -R ]; then echo "  The VCF is read through its index."
-  else echo "  The VCF is read once from the start (no index, or one older than the VCF)."; fi
+  if [ "$INDEXED" = yes ]; then
+    SEL=-R OVERLAP=--regions-overlap
+    echo "  The VCF is read through its index (rebuilt from the staged data)."
+  else
+    echo "  The VCF is read once from the start (no index)."
+  fi
   if [ "$SEL" = -T ]; then
     bcftools head "$VCF" > "$W/bt_header.vcf"
     cut -f1 "$W/bt_windows.bed" | awk "$8" "$W/bt_header.vcf" - > "$W/bt_contigs.txt"
@@ -189,7 +187,7 @@ DECLARE_AWK='function need(k, t) {if (!(k in d)) {d[k] = 1; a[++na] = "##" k t "
   END {for (i = 1; i <= nh; i++) print h[i]; for (i = 1; i <= na; i++) print a[i]; if (c != "") print c; for (i = 1; i <= nr; i++) print r[i]}'
 run_in -v "${PGP_ROOT}/assets:/pgp-assets:ro" --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c "$NORM_PROG" \
   _ /pgp-assets/bloodtype_markers.tsv "$(cpath "$VCF")" "$REF_FASTA_C" "$O" "$(cpath "$NORM")" "$WINDOWS_AWK" "$MERGE_AWK" \
-  "$CONTIG_AWK" "$DECLARE_AWK" "$COMPANION"
+  "$CONTIG_AWK" "$DECLARE_AWK" "$COMPANION" "$INDEXED"
 [ -s "$NORM" ] || { echo "ERROR: no left-aligned VCF written (${NORM})" >&2; exit 1; }
 echo "[3/3] Blood group rules (og bloodtype report)..."
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" --cpus 1 --memory 2g "$OG_IMAGE" \
