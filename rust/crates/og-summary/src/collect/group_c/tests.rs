@@ -714,11 +714,11 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_a_larger_expansion_cannot_be_
                 "{locus} with catalog {catalog:?}"
             );
             assert!(!note.contains(unproven), "{note}");
+            if *locus == "C9ORF72" {
+                assert!(!note.contains("premutation") && !note.contains("full mutation"));
+            }
             let flagged = at(data, &["flagged", &i.to_string()]);
-            assert_eq!(
-                text(at(flagged, &["clinical_note"])).contains(limit),
-                capped
-            );
+            assert_eq!(text(at(flagged, &["clinical_note"])), note);
         }
     }
 
@@ -765,6 +765,9 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_a_larger_expansion_cannot_be_
                 "{locus} with catalog {catalog:?}"
             );
             assert!(!note.contains(unproven), "{note}");
+            if *locus == "C9ORF72" {
+                assert!(!note.contains("premutation") && !note.contains("full mutation"));
+            }
         }
     }
 

@@ -288,7 +288,7 @@ const RARE_REPEAT_LOCI: [&str; 2] = ["FMR1", "C9ORF72"];
 // The pipeline measures no fragment length, so it cannot tell whether an
 // estimate sits at the cap: the note says what cannot be excluded, never
 // that the estimate is a lower bound.
-const FRAGMENT_LIMIT_NOTE: &str = "The repeat catalog step 09 used has no off-target regions for this locus, so ExpansionHunter cannot size an expansion longer than the sequencing fragment. No read spanned this allele, so a larger expansion cannot be excluded: a full mutation can read as premutation or intermediate. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test.";
+const FRAGMENT_LIMIT_NOTE: &str = "The repeat catalog step 09 used has no off-target regions for this locus, so ExpansionHunter cannot size an expansion longer than the sequencing fragment. No read spanned this allele, so a larger expansion cannot be excluded. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test.";
 const FRAGMENT_LIMIT_CITATION: &str =
     "https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/04_VariantCatalogFiles.md";
 

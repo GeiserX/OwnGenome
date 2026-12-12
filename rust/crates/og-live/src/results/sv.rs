@@ -1581,7 +1581,9 @@ mod tests {
     fn a_live_unspanned_fmr1_allele_on_a_plain_catalog_says_a_larger_expansion_cannot_be_excluded()
     {
         const FMR1: &str = "chrX\t147912049\t.\tC\t<STR30>,<STR150>\t.\tPASS\tREPID=FMR1{status}\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/150:30-30/140-160:SPANNING/INREPEAT:12/0:4/0:0/30\n";
-        const CATALOG: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "{kind}"{regions}}]"#;
+        const C9: &str = "chr9\t27573484\t.\tC\t<STR6>,<STR55>\t.\tPASS\tREPID=C9ORF72{status}\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:6/55:6-6/50-60:SPANNING/INREPEAT:12/0:4/0:0/30\n";
+        const CATALOG: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "{kind}"{regions}},
+            {"LocusId": "C9ORF72", "LocusStructure": "(CCCCGG)*", "ReferenceRegion": "chr9:27573484-27573546", "VariantType": "{kind}"{regions}}]"#;
         const NOTE: &str = "a larger expansion cannot be excluded";
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         for stranger in [true, false] {
@@ -1608,7 +1610,13 @@ mod tests {
                 } else {
                     ("S_eh.vcf", "")
                 };
-                std::fs::write(eh.join(name), FMR1.replace("{status}", status)).unwrap();
+                let c9_status = if stranger {
+                    ";STR_STATUS=normal,full_mutation"
+                } else {
+                    ""
+                };
+                let calls = FMR1.replace("{status}", status) + &C9.replace("{status}", c9_status);
+                std::fs::write(eh.join(name), calls).unwrap();
                 std::fs::write(
                     eh.join("S_eh_catalog.json"),
                     CATALOG
@@ -1644,6 +1652,11 @@ mod tests {
                     "stranger {stranger}, {kind}: {interpretation}"
                 );
                 assert!(!interpretation.contains("lower bound"), "{interpretation}");
+                let c9 = list(&rows[1]);
+                assert_eq!(text(&c9[0]), "C9ORF72");
+                let note = text(&c9[2]);
+                assert_eq!(note.contains(NOTE), noted);
+                assert!(!note.contains("a full mutation can read as premutation"));
             }
         }
     }

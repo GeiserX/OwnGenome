@@ -14,6 +14,7 @@ use og_render::{html, text};
 use pycompat::json::{Dump, dumps};
 
 const FMR1: &str = "chrX\t147912049\t.\tC\t<STR30>,<STR150>\t.\tPASS\tREPID=FMR1{status}\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/150:30-30/140-160:SPANNING/INREPEAT:12/0:4/0:0/30\n";
+const C9: &str = "chr9\t27573484\t.\tC\t<STR6>,<STR55>\t.\tPASS\tREPID=C9ORF72{status}\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:6/55:6-6/50-60:SPANNING/INREPEAT:12/0:4/0:0/30\n";
 const PLAIN: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "Repeat"}]"#;
 const RARE: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "RareRepeat", "OfftargetRegions": ["chr1:1-100"]}]"#;
 const NOTE: &str = "a larger expansion cannot be excluded";
@@ -56,16 +57,18 @@ impl Drop for Tmp {
 
 /// Both reports of sample S, from the step 09 VCF (Stranger's copy when
 /// `stranger`) and the catalog copy step 09 left beside it.
-fn reports(stranger: bool, catalog: &str) -> (String, String) {
+fn reports(stranger: bool, catalog: &str, calls: &str) -> (String, String) {
     let d = Tmp::new(if stranger { "stranger" } else { "eh-only" });
-    let (name, status) = if stranger {
+    let (name, status) = if stranger && calls == C9 {
+        ("S_eh_stranger.vcf", ";STR_STATUS=normal,full_mutation")
+    } else if stranger {
         ("S_eh_stranger.vcf", ";STR_STATUS=normal,pre_mutation")
     } else {
         ("S_eh.vcf", "")
     };
     d.put(
         &format!("expansion_hunter/{name}"),
-        &FMR1.replace("{status}", status),
+        &calls.replace("{status}", status),
     );
     d.put("expansion_hunter/S_eh_catalog.json", catalog);
     let input = og_summary::collect::Input {
@@ -102,7 +105,7 @@ fn flat(s: &str) -> String {
 #[test]
 fn an_unspanned_fmr1_allele_on_a_plain_catalog_says_a_larger_expansion_cannot_be_excluded() {
     for stranger in [true, false] {
-        let (txt, page) = reports(stranger, PLAIN);
+        let (txt, page) = reports(stranger, PLAIN, FMR1);
         let card = frame(&page, "expansions");
         assert_eq!(
             txt.contains("Stranger (step 9b) did not run"),
@@ -116,8 +119,20 @@ fn an_unspanned_fmr1_allele_on_a_plain_catalog_says_a_larger_expansion_cannot_be
         }
 
         // The catalog from setup has FMR1 as a RareRepeat: no note.
-        let (txt, page) = reports(stranger, RARE);
+        let (txt, page) = reports(stranger, RARE, FMR1);
         assert!(!flat(&txt).contains(NOTE), "stranger {stranger}: {txt}");
         assert!(!page.contains(NOTE), "stranger {stranger}");
+    }
+}
+
+#[test]
+fn c9orf72_fragment_warning_avoids_fmr1_categories_in_both_reports() {
+    let catalog = r#"[{"LocusId":"C9ORF72","LocusStructure":"(CCCCGG)*","ReferenceRegion":"chr9:27573484-27573546","VariantType":"Repeat"}]"#;
+    for stranger in [false, true] {
+        let (txt, page) = reports(stranger, catalog, C9);
+        for report in [flat(&txt), flat(frame(&page, "expansions"))] {
+            assert!(report.contains(NOTE));
+            assert!(!report.contains("a full mutation can read as premutation"));
+        }
     }
 }
