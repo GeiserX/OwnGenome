@@ -34,6 +34,11 @@
 //! `--self-test` plants each listed case of the design note in a copy of its
 //! file and must catch it.
 //!
+//! `assets/cache_recipes.tsv` lists each step whose `CACHE_RECIPE` is above
+//! 1, as the step scripts set it; a reader takes another step's output as
+//! current only at that number. The check fails when the table differs from
+//! the scripts, and `--write-baseline` writes it too.
+//!
 //! A keyed step declares its inputs and outputs in `assets/cache_inputs.tsv`
 //! (one row per role, by run), never with an inline `cache_in` or
 //! `cache_res`; `cache_step` takes the run's token from them before the
@@ -58,6 +63,7 @@ const USAGE: &str =
 
 pub const BASELINE: &str = "tests/reuse-baseline.tsv";
 pub const ALLOW: &str = "tests/reuse-allow.tsv";
+pub const RECIPES: &str = "assets/cache_recipes.tsv";
 const CONTRACT: &str = "assets/output_contract.tsv";
 
 /// (file, function, pattern, site text) → how many lines have that text.
@@ -927,6 +933,78 @@ fn baseline_text(found: &Counts, allow: &Counts) -> String {
     s
 }
 
+/// Each step whose script sets a `CACHE_RECIPE` above 1 → that number. A step
+/// not listed is at 1, as a file without a receipt counts.
+pub fn recipes(root: &Path) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for rel in files(root) {
+        let (Some(step), Ok(text)) = (script_step(&rel), fs::read_to_string(root.join(&rel)))
+        else {
+            continue;
+        };
+        if let Some(n) = recipe_of(&text).filter(|n| *n > 1) {
+            out.insert(step, n);
+        }
+    }
+    out
+}
+
+fn recipes_text(rows: &BTreeMap<String, u64>) -> String {
+    let mut s = String::from(
+        "# assets/cache_recipes.tsv: the CACHE_RECIPE of each step whose number is above 1\n\
+         # (docs/design/cache-keys.md). A step not listed is at 1, as a file without a receipt\n\
+         # counts. og dev reuse check derives it from the step scripts and fails when it\n\
+         # differs; rewrite it with og dev reuse check --write-baseline.\n\
+         step\tcache_recipe\n",
+    );
+    for (step, n) in rows {
+        s.push_str(&format!("{step}\t{n}\n"));
+    }
+    s
+}
+
+/// The rows of `assets/cache_recipes.tsv` (none when it is absent).
+fn read_recipes(root: &Path) -> Result<BTreeMap<String, u64>, String> {
+    let Ok(text) = fs::read_to_string(root.join(RECIPES)) else {
+        return Ok(BTreeMap::new());
+    };
+    let mut out = BTreeMap::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.starts_with('#') || line == "step\tcache_recipe" || line.is_empty() {
+            continue;
+        }
+        let row = line
+            .split_once('\t')
+            .and_then(|(s, v)| v.parse::<u64>().ok().map(|v| (s.to_owned(), v)));
+        let Some((step, v)) = row else {
+            return Err(format!("{RECIPES} line {}: want STEP<TAB>NUMBER", n + 1));
+        };
+        out.insert(step, v);
+    }
+    Ok(out)
+}
+
+/// Each difference between `assets/cache_recipes.tsv` and the scripts.
+fn recipe_table_problems(root: &Path) -> Vec<String> {
+    let want = recipes(root);
+    let have = match read_recipes(root) {
+        Ok(h) => h,
+        Err(e) => return vec![e],
+    };
+    let mut out = Vec::new();
+    for step in want.keys().chain(have.keys()).collect::<BTreeSet<_>>() {
+        let (w, h) = (want.get(step), have.get(step));
+        if w != h {
+            out.push(format!(
+                "{RECIPES}: step {step} is at {} in its script but {} in the table; rewrite it with og dev reuse check --write-baseline.",
+                w.map_or("1 (no CACHE_RECIPE above 1)".to_owned(), u64::to_string),
+                h.map_or("absent".to_owned(), u64::to_string),
+            ));
+        }
+    }
+    out
+}
+
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
@@ -1389,13 +1467,21 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     };
     if write_baseline {
-        return match fs::write(root.join(BASELINE), baseline_text(&found, &allow)) {
-            Ok(()) => 0,
-            Err(e) => {
-                let _ = writeln!(err, "og dev reuse: {BASELINE}: {e}");
-                1
+        for (rel, text) in [
+            (BASELINE, baseline_text(&found, &allow)),
+            (RECIPES, recipes_text(&recipes(&root))),
+        ] {
+            let path = root.join(rel);
+            let wrote = path
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(&path, text));
+            if let Err(e) = wrote {
+                let _ = writeln!(err, "og dev reuse: {rel}: {e}");
+                return 1;
             }
-        };
+        }
+        return 0;
     }
     let baseline = match read_file_table(&root.join(BASELINE), false) {
         Ok(b) => b,
@@ -1408,6 +1494,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = writeln!(out, "WARN: {w}");
     }
     let mut problems = compare(&found, &baseline, &allow, None);
+    problems.extend(recipe_table_problems(&root));
     problems.extend(inputs::table_problems(
         &root,
         &Table::load(&root, ""),

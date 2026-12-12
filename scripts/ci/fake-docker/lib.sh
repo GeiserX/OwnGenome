@@ -302,6 +302,46 @@ HOOK
   export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-outputs"
 }
 
+# use_token_hook: write ${CASE_WORK}/og-token-hook, an og that runs the real
+# one (bin/og) and then, right after a token a step takes (`og cache token
+# --presence`, as cache_step and cache_continue run it) of the step
+# TOKEN_HOOK_STEP whose arguments hold TOKEN_HOOK_MATCH, counts down the
+# number in the file TOKEN_HOOK_AT: at the token that brings it to 0 it
+# removes the file and runs TOKEN_HOOK_DO (bash). So a case changes a file
+# right after the token a step decides from, and no line of the step can
+# stand in for that moment. Run the step with OG="${CASE_WORK}/og-token-hook";
+# a TOKEN_HOOK_AT file still there afterwards means the hook never ran.
+use_token_hook() {
+  cat > "${CASE_WORK}/og-token-hook" <<'WRAP'
+#!/usr/bin/env bash
+# Some steps check for a hit between choosing their arguments and
+# launching the tool. For those tests, restore the input only during
+# that check and repeat the change before returning to the step. This
+# lets us check the actual tool arguments and the independent seal.
+during_hit=no
+if [ "${1:-} ${2:-}" = "cache hit" ] && [ -n "${TOKEN_HOOK_UNDO:-}" ] && [ ! -e "${TOKEN_HOOK_AT:?}" ]; then
+  eval "$TOKEN_HOOK_UNDO" || exit 1
+  during_hit=yes
+fi
+rc=0
+"${REPO_ROOT:?}/bin/og" "$@" || rc=$?
+if [ "$during_hit" = yes ]; then eval "${TOKEN_HOOK_DO:?}" || exit 1; fi
+if [ "${1:-} ${2:-}" = "cache token" ] && [[ " $* " == *" --presence "* ]] && [[ " $* " == *" --step ${TOKEN_HOOK_STEP:?} "* ]] \
+  && [[ " $* " == *"${TOKEN_HOOK_MATCH:-}"* ]] && [ -f "${TOKEN_HOOK_AT:?}" ]; then
+  n=$(cat "$TOKEN_HOOK_AT")
+  n=$((${n:-1} - 1))
+  if [ "$n" -le 0 ]; then
+    rm -f "$TOKEN_HOOK_AT"
+    eval "${TOKEN_HOOK_DO:?}"
+  else
+    echo "$n" > "$TOKEN_HOOK_AT"
+  fi
+fi
+exit "$rc"
+WRAP
+  chmod +x "${CASE_WORK}/og-token-hook"
+}
+
 # output_has NAME REGEX / output_lacks NAME REGEX: check a run_expect output.
 output_has() {
   grep -qE -- "$2" "${CASE_WORK}/$1.out" || fail "$1 output has no line matching: $2"

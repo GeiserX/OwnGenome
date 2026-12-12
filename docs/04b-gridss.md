@@ -61,6 +61,8 @@ GRIDSS requires a **classic BWA index** (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`) 
 
 `setup.sh --everything` builds this index too. Expect about an hour, 5 GB of disk space, and 5.4 GB of RAM for the build.
 
+The reference also needs its sequence dictionary (`GRCh38_no_alt_analysis_set.dict`), which setup writes. Without it the step stops before GRIDSS starts and prints the command that makes it. GRIDSS would otherwise write the dictionary beside the reference during its run, and the step reads the reference with its dictionary as one input: a file that appears there while the step runs makes the step refuse the result.
+
 ## Output
 
 

@@ -91,9 +91,9 @@ About a second, measured in three 30-40x WGS runs ([runtime](hardware-requiremen
   | `not_resolved` | fewer than 3 reads carry a run | the motif is not resolved |
   | `not_checked` | no BAM | confirm the flag with repeat-primed PCR |
 
-  A rerun of the script keeps an existing table unless it is `not_checked`, so a BAM added later gets counted.
+  A rerun of the script keeps the table while the annotated VCF, the BAM and the catalog are the ones it was made from, by content ([Cache keys](design/cache-keys.md)). A `not_checked` table is redone once a BAM is there, and a table from before the upgrade is made again once.
 
-  A benign majority cannot rule out a pathogenic expansion while pathogenic or unknown motif reads remain. For example, 17 AAAAG reads and 3 AAGGG reads give `uncertain_motif`. The note names AAGGG and its 15% share. One or two pathogenic reads among at least three total reads also keep the result uncertain. The 3-read and 20% floors still apply to `pathogenic_motif`. Neither verdict resolves the two alleles or establishes CANVAS. Even at 25% pathogenic reads, confirm the possible expansion with repeat-primed PCR. Benign and pathogenic motifs can come from one interrupted allele, so their shares do not establish a carrier state. An existing completed table is kept on rerun: remove it to recount with this rule.
+  A benign majority cannot rule out a pathogenic expansion while pathogenic or unknown motif reads remain. For example, 17 AAAAG reads and 3 AAGGG reads give `uncertain_motif`. The note names AAGGG and its 15% share. One or two pathogenic reads among at least three total reads also keep the result uncertain. The 3-read and 20% floors still apply to `pathogenic_motif`. Neither verdict resolves the two alleles or establishes CANVAS. Even at 25% pathogenic reads, confirm the possible expansion with repeat-primed PCR. Benign and pathogenic motifs can come from one interrupted allele, so their shares do not establish a carrier state.
 
   In the Nextflow pipeline, `STRANGER_RFC1` runs the same count after `STRANGER`, in the same image, on the BAM of the samplesheet row (or the one the pipeline aligned), and writes `<sample>/expansion_hunter/<sample>_rfc1_motif.tsv` only when Stranger flags RFC1. `HTML_REPORT` gets the table, so the Nextflow report shows the same verdict as step 24's.
 
