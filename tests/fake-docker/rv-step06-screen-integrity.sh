@@ -190,7 +190,7 @@ fi
 # --- A failed first stage of each nested pipeline fails the step ---------------------
 # name|regex of the first stage's arguments
 for stage in \
-  "clinvar-view|^view -T .*/clinvar/clinvar_pathogenic_chr\.vcf\.gz$" \
+  "clinvar-view|^view --no-version -T .*/clinvar/clinvar_pathogenic_chr\.vcf\.gz$" \
   "sample-view|^view --no-version -f .*/sample1\.vcf\.gz$" \
   "hits-annotate|^annotate "; do
   name=${stage%%|*}

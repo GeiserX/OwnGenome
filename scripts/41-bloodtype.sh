@@ -152,13 +152,13 @@ NORM_PROG='
     fi
   fi
   pick() {
-    if [ ! -s "$1" ]; then bcftools view -h -Ov "$HDR"
-    elif [ "$HDR" != "$VCF" ]; then { cat "$HDR"; gzip -cdf "$VCF" | awk "!/^#/"; } | bcftools view -T "$1" --targets-overlap record -Ov -
-    else bcftools view "$SEL" "$1" "$OVERLAP" record -Ov "$VCF"; fi | awk -F "\t" "$DECLARE"
+    if [ ! -s "$1" ]; then bcftools view --no-version -h -Ov "$HDR"
+    elif [ "$HDR" != "$VCF" ]; then { cat "$HDR"; gzip -cdf "$VCF" | awk "!/^#/"; } | bcftools view --no-version -T "$1" --targets-overlap record -Ov -
+    else bcftools view --no-version "$SEL" "$1" "$OVERLAP" record -Ov "$VCF"; fi | awk -F "\t" "$DECLARE"
   }
-  pick "$W/bt_on_ref.bed" | bcftools norm -c w -f "$REF" -Ob -o "$W/bt_on_ref.bcf"
-  pick "$W/bt_off_ref.bed" | bcftools view -Ob -o "$W/bt_off_ref.bcf"
-  bcftools concat -Ou "$W/bt_on_ref.bcf" "$W/bt_off_ref.bcf" | bcftools sort -T "$W/bt_sort" -Oz -o "$OUT"
+  pick "$W/bt_on_ref.bed" | bcftools norm --no-version -c w -f "$REF" -Ob -o "$W/bt_on_ref.bcf"
+  pick "$W/bt_off_ref.bed" | bcftools view --no-version -Ob -o "$W/bt_off_ref.bcf"
+  bcftools concat --no-version -Ou "$W/bt_on_ref.bcf" "$W/bt_off_ref.bcf" | bcftools sort -T "$W/bt_sort" -Oz -o "$OUT"
   bcftools index -f -t "$OUT"
   rm -f "$W/bt_windows.bed" "$W/bt_ref_contigs.txt" "$W/bt_on_ref.bed" "$W/bt_off_ref.bed" "$W/bt_on_ref.bcf" "$W/bt_off_ref.bcf" \
     "$W/bt_header.vcf" "$W/bt_contigs.txt" "$W/bt_header2.vcf"'

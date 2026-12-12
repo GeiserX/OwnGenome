@@ -8,8 +8,8 @@ reference=$1 sites=$2 gvcf=$3
 # bcftools 1.24 changes POS and REF during expansion and keeps FORMAT.
 # Use the PGx reference-call GQ floor (20) and the ClinVar depth floor (10).
 # Check before trimming symbolic ALT so this floor only gates reference blocks.
-bcftools convert --gvcf2vcf -f "$reference" -R "$sites" -Ou "$gvcf" \
-  | bcftools view -f PASS,. -T "$sites" -Ov \
+bcftools convert --no-version --gvcf2vcf -f "$reference" -R "$sites" -Ou "$gvcf" \
+  | bcftools view --no-version -f PASS,. -T "$sites" -Ov \
   | awk -F '\t' '
     /^#CHROM/ && NF != 10 {
       print "ERROR: gVCF site extraction requires exactly one sample" > "/dev/stderr"
@@ -33,4 +33,4 @@ bcftools convert --gvcf2vcf -f "$reference" -R "$sites" -Ou "$gvcf" \
       }
       print
     }' \
-  | bcftools view --trim-alt-alleles -Ov
+  | bcftools view --no-version --trim-alt-alleles -Ov
