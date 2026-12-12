@@ -24,7 +24,6 @@
 //! linear pass's calls that start at the positions it covers are kept in its
 //! place (unless the rotated pass has its own call at that position).
 
-use og_io::AtomicFile;
 use std::fs::File;
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::num::NonZero;
@@ -171,10 +170,7 @@ fn read_contig(fasta: &Path, e: &Fai) -> Result<Vec<u8>, String> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut f = AtomicFile::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    f.write_all(bytes)
-        .and_then(|()| f.commit())
-        .map_err(|e| format!("{}: {e}", path.display()))
+    og_io::write_atomic(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `path` with `suffix` added to its name.

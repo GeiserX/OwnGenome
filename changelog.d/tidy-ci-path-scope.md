@@ -1,0 +1,1 @@
+- Internal: CI now counts a moved file at both its old and new path when it decides whether the pinned-image and Freshness checks must run, and Guard treats the og-browser test files in tests/browser as part of the Chrome job, so a docs-only pull request cannot skip a check whose inputs it touched.

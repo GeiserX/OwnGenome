@@ -37,7 +37,12 @@ extract_annotations "${2:-$ROOT/modules/local/vcfanno/main.nf}" > "$TMP/nextflow
 diff -u "$TMP/bash.toml" "$TMP/nextflow.toml"
 echo "Step 30 and Nextflow configure the same vcfanno tracks and operations."
 
-# Genuine headerless rows are still accepted with a positional-match notice.
+# A headerless table is refused: vcfanno would match its rows by position
+# only and give a variant another allele's score.
 printf 'chr1\t303\tA\tG\t0.9\n' | gzip -c > "$TMP/headerless.tsv.gz"
-"$ROOT/bin/check_revel_header.sh" "$TMP/headerless.tsv.gz" > "$TMP/notice"
+if "$ROOT/bin/check_revel_header.sh" "$TMP/headerless.tsv.gz" 2> "$TMP/notice"; then
+  echo "FAIL: a headerless REVEL table was accepted" >&2
+  exit 1
+fi
 grep -q 'has no .*header line' "$TMP/notice"
+grep -q 'Rebuild the table' "$TMP/notice"

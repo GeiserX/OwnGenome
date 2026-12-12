@@ -63,6 +63,8 @@ workflow BAM_ANALYSIS {
 
     main:
     ch_versions = Channel.empty()
+    // --tools less what an exome leaves out (workflows/exome.nf)
+    def tools = selected_tools()
 
     // Initialise output channels with empty defaults
     ch_hla_alleles      = Channel.empty()
@@ -105,7 +107,7 @@ workflow BAM_ANALYSIS {
     // T1K_BUILD reads only value channels, so it runs once and its index
     // serves every sample's HLA_TYPING task.
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('hla_typing')) {
+    if (tools.contains('hla_typing')) {
         T1K_BUILD(ch_hla_dat, ch_hla_genes)
         HLA_TYPING(ch_bam, T1K_BUILD.out.seq_fa, T1K_BUILD.out.coord_fa)
         ch_hla_alleles = HLA_TYPING.out.hla_alleles
@@ -141,7 +143,7 @@ workflow BAM_ANALYSIS {
     // MODULE 2: ExpansionHunter (STR expansions)
     // Gates on: params.tools contains 'expansion_hunter'
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('expansion_hunter')) {
+    if (tools.contains('expansion_hunter')) {
         EXPANSION_HUNTER(
             ch_bam,
             ch_reference,
@@ -164,7 +166,7 @@ workflow BAM_ANALYSIS {
     // STRANGER_RFC1 counts the motif of the reads at RFC1 from the sample's
     // BAM when Stranger flags RFC1 (step 9b); it writes nothing otherwise.
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('stranger')) {
+    if (tools.contains('stranger')) {
         STRANGER(ch_expansion_vcf, ch_expansion_catalog)
         STRANGER_RFC1(
             STRANGER.out.vcf.map { meta, vcf -> [meta.id, meta, vcf] }
@@ -183,7 +185,7 @@ workflow BAM_ANALYSIS {
     // Gates on: params.tools contains 'telomere_hunter', and a whole genome:
     // an exome captures no telomeric repeats (workflows/exome.nf)
     //
-    if (selected_tools().contains('telomere_hunter')) {
+    if (tools.contains('telomere_hunter')) {
         // The BAM is GRCh38: without --cytoband the module gets the GRCh38
         // bands the repository ships, never TelomereHunter's own fallback.
         ch_bands = ch_cytoband.map { f -> f instanceof List ? file("${projectDir}/assets/reference/cytoBand.hg38.txt", checkIfExists: true) : f }
@@ -198,7 +200,7 @@ workflow BAM_ANALYSIS {
     // exome's statistics over its capture regions (--capture_bed)
     // Gates on: params.tools contains 'mosdepth'
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('mosdepth')) {
+    if (tools.contains('mosdepth')) {
         MOSDEPTH(ch_bam, Channel.value(["callability_genes.tsv", "callability_exons.tsv"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }),
                  Channel.value(params.capture_bed ? file(params.capture_bed, checkIfExists: true) : []))
         ch_callability    = MOSDEPTH.out.callability
@@ -222,9 +224,9 @@ workflow BAM_ANALYSIS {
     // depth, 0 or close to it, so it marks little or nothing, as step 20
     // does on step 16b's output for an exome.
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('mito_variants')) {
+    if (tools.contains('mito_variants')) {
         def mito_exome     = params.model_type == 'WES'
-        def mito_has_depth = params.tools.split(',').collect{it.trim()}.contains('mosdepth')
+        def mito_has_depth = tools.contains('mosdepth')
         if (mito_exome) {
             log.warn "mito_variants: not run: exome: the mtDNA copy number and the large deletions (MITO_DELETIONS). " +
                 "The copy number weighs chrM's reads against the autosomes', which an exome reads only inside its " +
@@ -265,7 +267,7 @@ workflow BAM_ANALYSIS {
     // --parascopy_data with it), and a whole genome: its background depth
     // lies across GRCh38, where an exome has none (workflows/exome.nf)
     //
-    if (selected_tools().contains('parascopy')) {
+    if (tools.contains('parascopy')) {
         PARASCOPY(ch_bam, ch_reference, ch_reference_fai, ch_parascopy_data, ch_parascopy_bed)
         ch_cn_intervals    = PARASCOPY.out.intervals
         ch_cn_dosage       = PARASCOPY.out.dosage
@@ -288,7 +290,7 @@ workflow BAM_ANALYSIS {
     // processes are report-only (nextflow.config), so another BAM fails the
     // check and the run goes on.
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('paraphase')) {
+    if (tools.contains('paraphase')) {
         PARAPHASE_CHECK(ch_bam)
         ch_paraphase_bam = ch_bam.join(PARAPHASE_CHECK.out.ok).map { meta, bam, bai, _ok -> [meta, bam, bai] }
         PARAPHASE(ch_paraphase_bam, ch_reference, ch_reference_fai)
@@ -310,7 +312,7 @@ workflow BAM_ANALYSIS {
     // gets mosdepth's windows and the VCF, when they exist, for the mosaic
     // loss of chrY or chrX (an exome: the VCF only).
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('sample_qc')) {
+    if (tools.contains('sample_qc')) {
         SOMALIER(ch_bam, ch_reference, ch_reference_fai, ch_somalier_sites)
         // Each sample's samplesheet sex as somalier's pedigree (-9 where it
         // gives none), so somalier's own table shows the declared sex too.
@@ -414,7 +416,7 @@ workflow BAM_ANALYSIS {
     // checked against the reads before any BAM reaches this workflow (a
     // mismatch stops the run unless --sex_check warn).
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('y_haplogroup')) {
+    if (tools.contains('y_haplogroup')) {
         ch_y_bam = ch_bam.filter { meta, bam, bai ->
             if (meta.sex == 'male') {
                 return true
@@ -443,7 +445,7 @@ workflow BAM_ANALYSIS {
     // MODULE 9: Y-STR repeat counts (HipSTR), opt-in: 'y_str' in --tools
     // Male samples only, on the sex INDEXCOV has checked, as for MODULE 8.
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('y_str')) {
+    if (tools.contains('y_str')) {
         ch_ystr_bam = ch_bam.filter { meta, bam, bai ->
             if (meta.sex == 'male') {
                 return true

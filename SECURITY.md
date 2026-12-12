@@ -28,7 +28,7 @@ Only the latest version receives security updates. Please always use the most re
 
 1. **Never commit secrets** — use environment variables
 2. **Validate all input** — especially sample names, paths, and user-provided files
-3. **Keep dependencies updated** — Dependabot updates the GitHub Actions and the docs' Python requirements only. The Docker images pinned in `versions.env` are not updated automatically: bump them by hand and rerun the tests
+3. **Keep dependencies updated** — Dependabot updates GitHub Actions and the docs' Python requirements. Renovate proposes PRs for pinned Docker images in `versions.env`, Nextflow, and CI tools (some pins are held on purpose; see [docs/updating.md](docs/updating.md)). Renovate does not bump `OG_BUILDER`, the image that builds `og`: update it and `rust/rust-toolchain.toml` together, by hand ([docs/rust.md](docs/rust.md))
 4. **Prefer reproducible pins** for Docker images, databases, and tool versions
 
 ## Contact

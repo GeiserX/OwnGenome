@@ -7,8 +7,7 @@ BUNDLE="${GENOME_DIR}/reference/pypgx-bundle"
 PYPGX_VERSION="${PYPGX_IMAGE##*:}"
 PYPGX_VERSION="${PYPGX_VERSION%%--*}"
 if [ ! -d "$BUNDLE" ]; then
-  clone_shallow_with_retry "$PYPGX_VERSION" https://github.com/sbslee/pypgx-bundle.git "$BUNDLE" \
-    || { fail "the pypgx bundle clone"; finish; }
+  pypgx_bundle "$PYPGX_VERSION" "$BUNDLE" || { fail "the pypgx bundle download"; finish; }
 fi
 
 run_step 32-pypgx.sh "$SAMPLE"

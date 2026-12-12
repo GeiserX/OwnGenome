@@ -1,0 +1,62 @@
+match	class	why
+setup:--yleaf-data	mirrored	Yleaf's tag archive, YFull's tree, Yleaf's two SNP tables and the chrY mask: fetch/ rows, which og setup takes from OG_FETCH_CACHE
+setup:--strchive-data	mirrored	STRchive's two release files: fetch/ rows
+setup:--masked-reference	mirrored	GIAB's GRC exclusions BED: a fetch/ row
+setup:--viral-data	mirrored	the NCBI E-utilities FASTA of the pinned accessions: a fetch/ row
+setup:--chip-data	mirrored	Ensembl 116's GFF3: a fetch/ row
+setup:--sample-qc-data	mirrored	somalier's sites and VerifyBamID2's three panel files: fetch/ rows (their pins are constants of og-setup, which this check cannot read: somalier's row counts for nothing here and VerifyBamID2's count by URL, so a moved constant with no new fetch/ row stays green and og setup downloads that file from GitHub, still held to its sha256)
+setup:--mocha-data	mirrored	the panel manifest (a fetch/ row) and the genetic map (a fetch/ row); the chr20 panel is in the data cache too
+setup:--parascopy-data	mirrored	Parascopy's two Zenodo archives: genome/ rows at the downloads path setup reads
+setup:--archaic	mirrored	the chr22 VCFs, masks, md5 lists, chain, strict mask and segmental duplications: genome/ rows; the 1000 Genomes sites VCF is in the data cache
+setup:--ancient-panel	text	installs from the case's own synthetic panel and chain (ANCIENT_SOURCE_DIR, ANCIENT_CHAIN); downloads nothing
+setup:--exomiser-data	text	expected output: the message that names the command
+setup:--ancestry-fine-panel	range	the sample metadata and the genetic map are fetch/ rows; the gnomAD HGDP+1KG BCFs (19 GB) are read over HTTP ranges, the case's regions only
+setup:--locityper-data	range	the panel's .tbi is a fetch/ row; the HPRC VCF is read over HTTP ranges, the case's loci only
+setup:--ancestry-panel	data-cache	the synthetic HAPNEST panel: e2e-data-1 and the Actions cache (setup_ancestry_panel of tests/e2e/lib.sh); the 7.4 GB 1000 Genomes panel only in prs-3-panel-measure, which measures EBI on purpose
+setup:--kir-data	unmirrored	og setup reads kir.dat's md5 from IPD-KIR's md5checksum.txt before it downloads, so a copy keyed by checksum needs that list first; pinning KIR_DB_RELEASE's md5 in versions.env would let a fetch/ row cover it
+setup:--cyrius	live	pip installs Cyrius from PyPI, hash-locked by scripts/cyrius-constraints.txt: a package index, like the image registries, not a data file
+setup:--megane-kmers	text	builds the k-mer set from the case's own reference; downloads nothing
+setup:--og	text	builds og from this checkout in OG_BUILDER; downloads no data
+setup:--pull-only	live	pulls the images versions.env pins: the registries, which the image cache covers, not a data download
+setup:--refresh	text	expected output: the message that names the command
+https://conda.anaconda.org/bioconda/noarch/eklipse-1.8-hdfd78af_6.conda	mirrored	Bioconda's eKLIPse 1.8 build, pinned by sha256
+https://dataverse.harvard.edu/api/access/datafile/	mirrored	the AADR files: case/aadr rows; the URL is the fallback for a new pin
+https://ftp-trace.ncbi.nlm.nih.gov/giab/ftp/release/AshkenazimTrio/HG002_NA24385_son/v5.0q/HG002_GRCh38_v5.0q_stvar	mirrored	GIAB v5.0q's SV truth VCF and benchmark BED, pinned by sha256
+https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/references/GRCh38	range	samtools faidx reads chr21 of GIAB's stock and masked GRCh38 FASTAs (0.9 GB each) over HTTP ranges
+https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data/	range	a few regions of GIAB's 48x HiFi BAM, over HTTP ranges
+https://ftp-trace.ncbi.nlm.nih.gov.invalid/	text	a negative test: a host that cannot resolve
+https://giab-v421.blocked.invalid/	text	a negative test: a host that cannot resolve
+https://ftp.ebi.ac.uk/pub/databases/spot/pgs/resources	live	prs-3-panel-measure measures what EBI's 7.4 GB panel costs a runner; it runs only on a dispatch (panel_measure_on)
+https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/PGS000018/	live	prs-3-panel-measure's score, part of that dispatch-only measurement
+https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores	data-cache	the four PGS Catalog score files: the pgs entry of the data cache, tried at E2E_DATA_MIRROR first
+https://ftp.ncbi.nih.gov/snp/archive/	range	dbSNP's 30 GB VCF: tabix reads one record's region over HTTP ranges
+https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz	live	ClinVar's weekly release: the file changes every week, so no pin can hold it; the case checks the builder against today's file
+https://g-879a9f.f5dc97.75bc.dn.glob.us/data/exomiser-test-data.zip	mirrored	Exomiser's test release: a work/ row in two parts
+https://giab.s3.amazonaws.com/data/	range	a few regions of GIAB's 60x and 300x BAMs, over HTTP ranges (with their .bai)
+https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG002_NA24385_son/CMRG_v1.00/	mirrored	CMRG v1.00's VCF and BED, pinned by sha256
+https://giab.s3.amazonaws.com/release/NA12878_HG001/NISTv4.2.1/GRCh38/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz	mirrored	HG001's v4.2.1 benchmark VCF and its index, pinned by sha256
+https://giab.s3.amazonaws.com/release	range	the four confident-region BEDs are fetch/ rows; the four benchmark VCFs are read over HTTP ranges, chr20 only
+https://github.com/${GH_REPO	text	the fixture release itself
+https://github.com/GeiserX/OwnGenome/releases/download/e2e-data-1	text	our own data release (E2E_DATA_MIRROR)
+https://github.com/dooguypapua/eKLIPse/archive/	text	expected output: the recipe's URL, compared, never fetched
+https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz	mirrored	UCSC's hg19ToHg38 chain, pinned by sha256
+https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes	mirrored	UCSC's chr7 and chr15, pinned by sha256
+https://quay.io/v2/	text	a planted registry error in e2e-run.sh's self-test
+https://registry-1.docker.io/	text	planted registry errors in e2e-run.sh's self-test
+https://www.docker.com/increase-rate-limit	text	a planted registry error in e2e-run.sh's self-test
+https://raw.githubusercontent.com/	live	the offline probe: a case that runs with the network blocked checks that this request fails
+https://raw.githubusercontent.com/PacificBiosciences/paraphase/v	mirrored	Paraphase 4.1.0's config.yaml and genome_region.bed, pinned by sha256
+https://raw.githubusercontent.com/exomiser/Exomiser/15.1.0/	mirrored	the three Pfeiffer files of Exomiser 15.1.0, pinned by sha256
+https://raw.githubusercontent.com/freeseek/mocha/	mirrored	mocha.c at MOCHA_COMMIT and at the control commit, pinned by sha256
+https://storage.googleapis.com/deepvariant/	range	a few regions of DeepVariant's 35x HG002 BAM, over HTTP ranges
+https://storage.googleapis.com/gcp-public-data--broad-references/	range	samtools faidx reads 3.5 kb over ABO from the Broad's GRCh38 FASTA, over HTTP ranges
+https://storage.googleapis.com/gcp-public-data--gnomad/	range	gnomAD's HGDP+1KG BCFs: a region over HTTP ranges (the BCFTOOLS_HTTPS_IMAGE row's job is reading over https)
+https://www.lbgi.fr/~geoffroy/Annotations/	unmirrored	AnnotSV's 5.3 GB annotations, read only by the ANNOTSV_IMAGE row, which runs monthly and on dispatch (full); three assets of under 2 GiB would hold it, but publish, which now fails while any asset is missing, would have to fetch 5.3 GB from a slow server within its budget
+https://github.com/sbslee/pypgx-bundle/archive/refs/tags/	mirrored	PyPGx's bundle, GitHub's archive of tag PYPGX_BUNDLE_VERSION, pinned by sha256 (pypgx_bundle of tests/e2e/lib.sh)
+https://x.test/	text	a planted mirrors.tsv in image-smoke.sh's self-test
+https://discover\.familytreedna\.com/	text	expected output: a link the report prints
+https://www\.yfull\.com/	text	expected output: links the report prints
+https://zenodo.org/records/15019940	mirrored	Parascopy's two archives: smoke/parascopy rows
+https://zenodo.org/records/19181821/	range	the VNTYPER_IMAGE row tests vntyper_testdata.sh, which reads two members of Zenodo's archive over HTTP ranges; the e2e case vntyper-1 takes the mirrored copies
+http://127.0.0.1	text	local servers the cases start, and a closed port
+http://127\.0\.0\.1	text	local servers the cases start, as a pattern

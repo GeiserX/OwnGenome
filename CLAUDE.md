@@ -1,18 +1,39 @@
 # CLAUDE.md — OwnGenome
 
 ## Overview
-Whole genome sequencing (WGS) analysis pipeline for consumer hardware. Takes raw FASTQ/BAM/VCF data and runs the numbered steps 1 to 37 (with 1b, 9b and 16b, plus alternative aligners and callers) locally in Docker containers: variant calling, pharmacogenomics, structural variants, cancer predisposition, polygenic risk scores, ancestry, mitochondrial and Y haplogroups, telomere length, and more. The step list and what a default run covers live in `docs/pipeline-overview.md`. Designed for non-bioinformaticians analyzing their own genome data.
+Whole genome sequencing (WGS) analysis pipeline for consumer hardware. Takes raw FASTQ/BAM/VCF data and runs numbered steps 1 to 53 (with lettered variants; a default run covers 37) locally in Docker containers: variant calling, pharmacogenomics, structural variants, cancer predisposition, polygenic risk scores, ancestry, mitochondrial and Y haplogroups, telomere length, and more. The full step list and what a default run covers live in `docs/pipeline-overview.md`. Designed for non-bioinformaticians analyzing their own genome data.
 
 ## Tech Stack
-- Bash (pipeline scripts, `set -euo pipefail`)
-- Docker (all bioinformatics tools containerized)
+- Nextflow (DSL2 pipeline in `main.nf`, `workflows/`, and `modules/local/`)
+- Bash (single-step scripts, `set -euo pipefail`)
+- Docker (all bioinformatics tools containerized, pinned in `versions.env`)
 - Rust: all of OwnGenome's own tools are one static binary, `og` (`rust/`, run through the `bin/og` shim; `scripts/setup.sh --og` builds it; `docs/rust.md`). Bash and Nextflow are the glue; no owned Python is left (`og dev python-gate`)
 - Key tools: DeepVariant, minimap2, BWA-MEM2, VEP, PharmCAT, GATK, FreeBayes, Strelka2, TIDDIT, Manta, SURVIVOR, PCGR/CPSR, pgsc_calc, haplogrep3, Yleaf
 
 ## Development
 
 ```bash
-# Validate setup
+# Build bin/og (four binaries in bin/.og/) and verify the source hash stamp
+./scripts/setup.sh --og && rust/og.sh check --required
+
+# Rust format, lint, and tests (as Guard runs them)
+(cd rust && cargo fmt --all --check)
+(cd rust && cargo clippy --workspace --all-targets --all-features --locked -- -D warnings)
+(cd rust && cargo test --workspace --locked --no-fail-fast --exclude og-browser --exclude og-live)
+
+# Shell unit tests (Guard unit-tests job runs every tests/test_*.sh)
+(status=0; for t in tests/test_*.sh; do bash "$t" || status=1; done; exit "$status")
+
+# Lint: CI checks every tracked *.sh and every tracked file with a sh or
+# bash shebang (bin/og, scripts/ci/fake-docker/*, tests/e2e/bin/docker...);
+# a finding not in tests/shellcheck-baseline.txt fails. This command covers
+# the *.sh files only and also prints the findings the baseline lists.
+git ls-files -z '*.sh' | xargs -0 shellcheck
+
+# Changelog fragments (add changelog.d/<branch>.md with one `- ` bullet; never edit CHANGELOG.md)
+bash scripts/ci/changelog-fragments.sh lint
+
+# Validate setup (or bin/og setup check)
 ./scripts/validate-setup.sh
 
 # Run all steps: starts the Nextflow pipeline (needs Java 17+ and Nextflow, NEXTFLOW_VERSION in versions.env)
@@ -20,12 +41,6 @@ GENOME_DIR=/path/to/data ./scripts/run-all.sh sample_name male
 
 # Run individual step
 GENOME_DIR=/path/to/data ./scripts/03-deepvariant.sh sample_name
-
-# Lint: CI checks every tracked *.sh and every tracked file with a sh or
-# bash shebang (bin/og, scripts/ci/fake-docker/*, tests/e2e/bin/docker...);
-# a finding not in tests/shellcheck-baseline.txt fails. This command covers
-# the *.sh files only and also prints the findings the baseline lists.
-git ls-files -z '*.sh' | xargs -0 shellcheck
 ```
 
 Requirements: 16+ cores recommended, 500 GB disk per sample, Docker, bash 4.4+; Java 17+ and Nextflow for `run-all.sh`. Runs on Linux, macOS, WSL2.
@@ -43,47 +58,40 @@ After modifying any script, verify:
 ```
 owngenome/
   README.md                    # Pipeline overview, quick start
-  docs/
-    00-reference-setup.md      # One-time reference data downloads
-    01-ora-to-fastq.md         # Step docs (one per pipeline step)
-    ...
-    hardware-requirements.md   # Disk, RAM, CPU, runtime breakdown
-    vendor-guide.md            # Data formats from each WGS vendor
-    chip-data-guide.md         # Using 23andMe/MyHeritage/AncestryDNA chip data
-    interpreting-results.md    # Plain-language guide for non-experts
-    multi-sample.md            # Comparing two or more samples
-    glossary.md                # Genomics terms
-    quick-test.md              # Verify setup with public test data
-    troubleshooting.md         # Comprehensive troubleshooting
-    lessons-learned.md         # Every failure and fix (KEEP UPDATED)
-  scripts/
-    01-ora-to-fastq.sh         # Step scripts (one per pipeline step)
-    ...
-    27-cpic-lookup.sh
-    chip-to-vcf.sh             # Chip data converter
-    02a-alignment-bwamem2.sh   # Alternative aligner
-    03a-gatk-haplotypecaller.sh # Alternative caller
-    03b-freebayes.sh           # Alternative caller
-    03c-strelka2-germline.sh   # Alternative caller
-    04a-tiddit.sh              # Alternative SV caller
-    benchmark-variants.sh      # Concordance benchmarking
-    run-all.sh                 # Launcher: samplesheet + nextflow run main.nf -resume, then the reports
-    validate-setup.sh          # Pre-flight check
-    generate-report.sh         # Summary report
-  scripts/lib/common.sh        # Sourced by every script: versions.env, run_in, fetch, validate_sample
+  main.nf                      # Nextflow DSL2 pipeline entry point
+  nextflow.config              # Pipeline params, profiles, error strategy
+  nextflow_schema.json         # Parameter schema (checked against docs/parameters.md)
   versions.env                 # Every image tag and coupled data version, one line each
+  zensical.toml                # Docs site config and navigation
+  rust/                        # Rust workspace for the static `og` binary (see docs/rust.md)
+  bin/                         # `og` shim (runs bin/.og/og-*), helper scripts, lookup tables
+  assets/                      # Curated tables, data-sources.tsv, output_contract.tsv, live UI assets
+  changelog.d/                 # Per-PR changelog fragments (joined at release)
+  conf/                        # Nextflow configs (base, containers, everything, test, test_all, test_full)
+  modules/local/               # Nextflow processes (one folder per tool)
+  workflows/                   # 9 Nextflow subworkflows
+  overrides/                   # Zensical theme overrides
+  tests/                       # Shell unit tests (test_*.sh), parity goldens, fixtures, e2e, smoke
+  docs/                        # Step docs (00-..53-), results chapters (results/), guides, lessons-learned.md
+  scripts/                     # Step scripts (01-..53-, lettered variants), run-all.sh, setup.sh, lib/common.sh, ci/
   .github/workflows/
-    lint.yml                   # ShellCheck, actionlint, gitleaks, doc links
+    lint.yml                   # ShellCheck, actionlint, promtool, gitleaks, markdown-links, data-sources
     personal-data.yml          # Personal-data scan of every tracked text file
-    guard.yml                  # image variables, image tags (check-images.sh), coupled versions, fake-docker suite, helper binaries, unit tests, Rust; ci-ok sums them up
-    rust.yml                   # og in the task images on amd64 and arm64 (pycompat replays the committed CPython answers in Guard)
-    container-test.yml         # Runs each changed image on the fixture (tests/smoke/commands.tsv); container-ok sums it up
+    guard.yml                  # image variables, image tags (check-images.sh), coupled versions, mito workdir, fake-docker suite, helper binaries, og, unit tests, Rust, Chrome, og-musl, parity; ci-ok sums them up
+    rust.yml                   # og in the five task images on amd64 and arm64 (QEMU), fetch smoke
+    container-test.yml         # Runs each changed image on the fixture (tests/smoke/commands.tsv); container-ok
     e2e.yml                    # Real tools on a small fixture
-    nextflow.yml               # Nextflow config, lint, schema and stub runs on the pinned release and the newest 26.10.x
+    nextflow.yml               # Nextflow config, lint, schema and stub runs on pinned and 26.10.x
     renovate-dry-run.yml       # Renovate lookups without an app, and their checks
     freshness.yml              # Monthly issue of pins that fell behind upstream
-    docs.yml                   # Zensical build + site check
-    release.yml, stale.yml     # Releases, stale issues
+    docs.yml                   # Zensical strict build and deploy
+    publish-release.yml        # Release validation, og binaries, and publication
+    hg002-accuracy.yml         # Hosted chr20 HG002 accuracy benchmark
+    alt-depth-ab.yml           # ALT-contig vs no-ALT CYP2D6 depth A/B check
+    demo-pictures.yml          # Regenerates live/report screenshots for docs
+    public-evidence.yml        # Public benchmark workflows (archaic, ancient, Y, LPA)
+    repeat-test.yml            # Repeated test runner for flake checks
+    stale.yml                  # Stale issue management
 ```
 
 ### Data Flow
@@ -96,7 +104,8 @@ User's FASTQ/BAM/VCF
   ├─ BAM-dependent steps: 4, 8, 9, 10, 15, 16, 18, 19, 20, 21, 35, 37 (37 reads step 16's sex)
   ├─ Step 12: step 20's Mutect2 chrM calls, else the VCF's chrM records
   ├─ Post-VCF-analysis: 22 (SV merge), 23 (clinical filter), 24 (report), 27 (CPIC)
-  └─ Both: 5 (needs Manta VCF from step 4)
+  ├─ Both: 5 (needs Manta VCF from step 4)
+  └─ Steps 38 to 53: opt-in, except 42 (traits panel, runs by default) and 43 (archaic ancestry: run-all.sh runs it once setup.sh --archaic installed its table; a direct Nextflow run needs archaic in --tools and --archaic_data; both need a gVCF); see docs/pipeline-overview.md
 ```
 
 ## Key Rules
@@ -125,7 +134,7 @@ User's FASTQ/BAM/VCF
 - Each pipeline step has a matching doc in `docs/XX-name.md` and script in `scripts/XX-name.sh`
 - Docs must include: What it does, Why, Tool name, Docker image, Command, Output, Runtime estimate, Notes
 - The category table in `docs/pipeline-overview.md` and the `nav` of `zensical.toml` must stay in sync with actual docs and scripts
-- All Docker images must include the exact tag (not floating)
+- Step docs name the image by its `versions.env` variable (e.g. `PCGR_IMAGE`) and link `docs/versions.md`; never write an image tag in a doc (`scripts/ci/check-images.sh` fails it)
 
 ### Lessons Learned
 - **ALWAYS update `docs/lessons-learned.md`** when encountering a new failure, workaround, or non-obvious behavior
@@ -172,7 +181,7 @@ Change its line in `versions.env`, plus the coupled data variable its comment na
 ### Chip Data Conversion
 - **NEVER use plink 1.9 for single-sample chip-to-VCF.** A single-sample import writes monomorphic sites with the second allele missing. For single-sample data, ALL homozygous positions are monomorphic. `--ref-from-fa` does not fill in a missing allele. Result: all hom-ALT genotypes silently become hom-REF.
 - **Use `bcftools convert --tsv2vcf -f <reference.fa>`** instead.
-- **chip-to-vcf.sh checks the genome build, never trusts the vendor.** It stops when a header line names a build other than 37 and not 37 too, or when more than 10% of at least 200 heterozygous calls miss the GRCh37 reference base (positions from another build).
+- **chip-to-vcf.sh checks the genome build, never trusts the vendor.** It stops when a header line names a build other than 37 and not 37 too, or when more than 10% of at least 200 heterozygous calls miss the GRCh37 reference base (positions from another build). A file with fewer heterozygous calls is checked on its homozygous calls, and when those cannot settle it either, it goes on only under a build 37 header or `CHIP_BUILD=GRCh37`.
 - **MyHeritage CSV needs pre-conversion** to TSV format.
 - **hg19 VCF needs chr prefix** before liftover — use `bcftools annotate --rename-chrs`.
 - **PharmCAT on chip data**: Misses CYP2C19 (25 positions), VKORC1 (1 position), miscalls CYP3A5.

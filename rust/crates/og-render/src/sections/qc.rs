@@ -12,6 +12,7 @@ use crate::model::{
 };
 use crate::notes::{COVERAGE_NOTE, KARYOTYPE_NOTE, stale_note};
 use crate::sections::coverage::mean_depth;
+use crate::sections::pgx::{or_none, or_text};
 use crate::text;
 
 /// The four summary keys of the section, in the order their notes show.
@@ -73,18 +74,6 @@ pub fn identity_uncertainty(q: &Section<'_>) -> Result<Option<String>, Malformed
 /// Whether VerifyBamID2's estimate relies on uncertain evidence.
 pub fn contamination_is_uncertain(q: &Section<'_>) -> Result<bool, Malformed> {
     Ok(is_str(q.get("contamination_confidence")?, "uncertain"))
-}
-
-fn or_none(v: Option<&Value>) -> Result<String, Malformed> {
-    v.map_or(Ok("None".to_owned()), py)
-}
-
-/// `v or default`, as text.
-fn or_text(v: Option<&Value>, default: &str) -> Result<String, Malformed> {
-    match v.filter(|v| truthy(v)) {
-        Some(v) => py(v),
-        None => Ok(default.to_owned()),
-    }
 }
 
 /// Step 02's two counts as one line, in both reports.

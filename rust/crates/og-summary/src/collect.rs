@@ -19,7 +19,7 @@
 //! step assessed, the last database re-check and what changed since the
 //! previous run. That is the whole summary.json.
 //!
-//! How it reads a folder: one walk of the folder ([`scan::FolderIndex`])
+//! How it reads a folder: one walk of the folder (`scan::FolderIndex`)
 //! instead of a `glob` per candidate path; each input read once (the
 //! step 33 table feeds two sections); the sample VCF, the one big input,
 //! read on its own thread with BGZF inflated on many cores while the other
@@ -30,7 +30,7 @@ pub mod acmg;
 pub mod acmg_card;
 pub mod assets;
 pub mod carrier;
-pub mod clinical;
+pub(crate) mod clinical;
 pub mod clinvar;
 pub mod cpsr;
 pub mod group_b;
@@ -39,10 +39,10 @@ pub mod model;
 pub mod pgx;
 pub mod phase;
 pub mod post;
-pub mod scan;
+pub(crate) mod scan;
 pub mod sections;
 pub mod text;
-pub mod time;
+pub(crate) mod time;
 pub mod two_hits;
 
 use crate::args::{self, Kind, Opt};

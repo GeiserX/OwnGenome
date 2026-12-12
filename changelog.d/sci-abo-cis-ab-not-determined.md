@@ -1,0 +1,1 @@
+- ABO is now "not determined" when c.796C>A and c.803G>C disagree. That pattern marks cis-AB and B(A) alleles, which can make A and B on one allele; the rule used to report B (or A) with low confidence, so a cis-AB/O person could see "B" as their group. The note names the two dosages and cis-AB.

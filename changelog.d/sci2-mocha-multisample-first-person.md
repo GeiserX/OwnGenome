@@ -1,0 +1,1 @@
+- MoChA (step 51): a `MOCHA_PHASED_VCF` with several samples, such as a trio phased together, is now read for the declared sample only. The heterozygous and phased site counts that decide whether a sample is assessed, and its cell-fraction floor, came from the first sample column, whoever it was. A multi-sample VCF without the sample stops the step.

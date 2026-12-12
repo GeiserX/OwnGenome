@@ -353,6 +353,64 @@ fn clinvar_hits_are_carrier_acmg_sf_or_monogenic() {
     );
 }
 
+/// Step 06's cDNA read check flags a hit whose reads may come from spliced
+/// cDNA or a lab construct. Such a hit is low confidence, says why, and is
+/// never a carrier fact. A known construct site alone is only a note.
+#[test]
+fn a_hit_the_cdna_check_flags_is_low_and_never_a_carrier_fact() {
+    let clean = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let with_cdna = |cdna: &str| {
+        let h = clean.replacen(
+            "\"clinvar_condition\"",
+            &format!("\"cdna\":{cdna},\"clinvar_condition\""),
+            1,
+        );
+        full_sections().replacen(&clean, &h, 1)
+    };
+    let at = |b: &Built| -> Value {
+        facts(b)
+            .iter()
+            .find(|f| {
+                st(f, &["gene"]) == "CFTR"
+                    && get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(117_300_000))
+            })
+            .cloned()
+            .expect("the CFTR het fact")
+    };
+
+    let flagged = with_cdna(
+        r#"{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads","construct":null}"#,
+    );
+    let (b, _) = run("cdna-flagged", &flagged);
+    let f = at(&b);
+    assert_eq!(
+        st(&f, &["category"]),
+        "monogenic_pathogenic",
+        "never a carrier fact"
+    );
+    assert!(fact(&b, "carrier", "CFTR").is_empty());
+    assert_eq!(st(&f, &["confidence", "level"]), "low");
+    assert!(
+        st(&f, &["confidence", "basis"])
+            .contains("the cDNA read check flagged it: possible cDNA/transgene contamination"),
+        "{}",
+        st(&f, &["confidence", "basis"])
+    );
+    assert!(st(&f, &["summary"]).contains("The cDNA read check flagged it"));
+
+    // A clear check at a known construct site stays a carrier, with a note.
+    let construct = with_cdna(r#"{"check":"clear","note":"","construct":"CFTR test site"}"#);
+    let (b, _) = run("cdna-construct", &construct);
+    let f = at(&b);
+    assert_eq!(st(&f, &["category"]), "carrier");
+    assert_eq!(st(&f, &["confidence", "level"]), "high");
+    assert!(
+        st(&f, &["confidence", "basis"]).contains("a known lab-construct site (CFTR test site)"),
+        "{}",
+        st(&f, &["confidence", "basis"])
+    );
+}
+
 #[test]
 fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     let het = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
@@ -1519,6 +1577,66 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
     }
 }
 
+/// A clear cDNA check at a known construct site still adds its note when the
+/// hit joins a supported phase pair: the combined finding keeps the note of
+/// each hit, its medium confidence and its phase explanation.
+#[test]
+fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
+    let sites = [5_227_100, 5_227_104];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr11:{pos} {reference}>{alternate}")
+    });
+    let hits = sites
+        .into_iter()
+        .zip(["HBB test site", ""])
+        .map(|(pos, construct)| {
+            let cdna = if construct.is_empty() {
+                r#"{"check":"clear","note":"","construct":null}"#.to_owned()
+            } else {
+                format!(r#"{{"check":"clear","note":"","construct":"{construct}"}}"#)
+            };
+            hit("chr11", pos, "HBB", "het", "Pathogenic", 2, None).replacen(
+                "\"clinvar_condition\"",
+                &format!("\"cdna\":{cdna},\"clinvar_condition\""),
+                1,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"HBB","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let (b, _) = run(
+        "trans-construct",
+        &format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+        ),
+    );
+    let facts = fact(&b, "monogenic_pathogenic", "HBB");
+    assert_eq!(facts.len(), 1, "{facts:?}");
+    assert_eq!(arr(facts[0], "variants").len(), 2);
+    assert_eq!(st(facts[0], &["confidence", "level"]), "medium");
+    let basis = st(facts[0], &["confidence", "basis"]);
+    assert!(
+        basis.contains("The carrier assessment supports the phase."),
+        "{basis}"
+    );
+    assert!(
+        basis.contains("a known lab-construct site (HBB test site)"),
+        "{basis}"
+    );
+}
+
 #[test]
 fn proven_gjb2_trans_keeps_equivalent_dfnb1a_names() {
     let sites = [20_189_400, 20_189_404];
@@ -2349,6 +2467,45 @@ fn a_left_out_hit_makes_a_not_assessed_gene_partial() {
     assert!(note.contains("4.2") && note.contains("left out"), "{note}");
 }
 
+/// CYP21A2 Q318X (c.955C>T, chr6:32040421 C>T) often sits on a chromosome
+/// with a duplicated, working CYP21A2 copy, and short reads cannot place it
+/// on one copy. The export leaves it out with the reason and marks the gene
+/// partial, as og couple sets it aside; another CYP21A2 hit is unchanged.
+#[test]
+fn cyp21a2_q318x_is_left_out_until_copy_assignment() {
+    let pos = 32_040_421;
+    let q318x = format!(
+        r#"{{"stars":2,"chrom":"chr6","pos":{pos},"ref":"C","alt":"T","genotype":"het","gene":"CYP21A2",
+        "significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false,"rsids":["rs7755898"],
+        "clinvar_condition":"Congenital adrenal hyperplasia due to 21-hydroxylase deficiency"}}"#
+    );
+    let other = hit("chr6", 32_040_001, "CYP21A2", "het", "Pathogenic", 2, None);
+    let sections =
+        full_sections().replacen("\"hits\":[", &format!("\"hits\":[{q318x},{other},"), 1);
+    let dir = folder("cyp21a2-q318x", &sections);
+    let mut g = genome();
+    g.0.insert(("chr6".to_owned(), pos - 1), b'C');
+    let b = build(SAMPLE, &dir, &panels(), &mut g).expect("builds");
+    let at_q318x =
+        |f: &&Value| get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(pos.into()));
+    let cyp: Vec<&Value> = facts(&b)
+        .iter()
+        .filter(|f| st(f, &["gene"]) == "CYP21A2")
+        .collect();
+    assert!(!cyp.iter().any(at_q318x), "Q318X is never a fact: {cyp:?}");
+    assert_eq!(cyp.len(), 1, "the other CYP21A2 hit stays: {cyp:?}");
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("32040421") && w.contains("CYP21A2 copy assignment")),
+        "{:?}",
+        b.warnings
+    );
+    let row = coverage(&b, "CYP21A2")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(st(row, &["note"]).contains("copy assignment"), "{row:?}");
+}
+
 #[test]
 fn a_sample_name_longer_than_ownhealth_holds_is_refused() {
     let long = "S".repeat(65);
@@ -3173,4 +3330,62 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-A")[0], &["state"]), "not_assessed");
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
+}
+
+#[test]
+fn an_unconfirmed_outside_call_withdraws_joint_guidance_from_the_other_gene() {
+    // The report's phenytoin recommendation names CYP2C9 and its outside
+    // HLA-B call together. When step 27 did not confirm that HLA-B call, the
+    // CYP2C9 fact must not carry it. (DPWG's phenytoin row names CYP2C9
+    // alone and may stay.)
+    let cyp2c9 = r#"{"gene":"CYP2C9","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"},"#;
+    let with = |hla_b: &str| {
+        full_sections()
+            .replace(
+                r#"{"gene":"CYP3A4","#,
+                &format!(r#"{cyp2c9}{{"gene":"CYP3A4","#),
+            )
+            .replace(
+                r#"{"gene":"HLA-B","diplotype":"*57:01/*58:01","phenotype":"HLA-B*58:01 positive","status":"non-normal"}"#,
+                hla_b,
+            )
+    };
+    // CPIC's phenytoin rows reach the fact as guidance, or as the note that
+    // they conflict without population labels; either way they are there.
+    let drugs = |b: &Built| -> Vec<String> {
+        let f = fact(b, "pgx", "CYP2C9")[0];
+        arr(f, "drug_guidance")
+            .iter()
+            .filter(|g| st(g, &["source"]) == "CPIC")
+            .map(|g| st(g, &["drug"]).to_owned())
+            .chain(arr(f, "limitations").iter().filter_map(|l| match l {
+                Value::Str(t) if t.starts_with("CPIC guidance for phenytoin") => {
+                    Some("phenytoin".to_owned())
+                }
+                _ => None,
+            }))
+            .collect()
+    };
+    let (ok, _) = run(
+        "joint-confirmed",
+        &with(
+            r#"{"gene":"HLA-B","diplotype":"*15:02/*57:01","phenotype":"HLA-B*15:02 positive","status":"non-normal"}"#,
+        ),
+    );
+    assert!(
+        drugs(&ok).iter().any(|d| d == "phenytoin"),
+        "control: a confirmed HLA-B keeps the joint guidance: {:?}",
+        drugs(&ok)
+    );
+    let (stale, _) = run(
+        "joint-stale",
+        &with(
+            r#"{"gene":"HLA-B","diplotype":"*15:02/*57:01","phenotype":"outside call not confirmed by step 36","status":"not called"}"#,
+        ),
+    );
+    assert!(
+        !drugs(&stale).iter().any(|d| d == "phenytoin"),
+        "a stale HLA-B withdraws phenytoin from CYP2C9: {:?}",
+        drugs(&stale)
+    );
 }
