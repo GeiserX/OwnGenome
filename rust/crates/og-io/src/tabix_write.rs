@@ -332,7 +332,11 @@ fn svlen_on_ref(alt: &[u8]) -> bool {
 /// The end is the largest of: `INFO/END` when after POS, the REF length,
 /// the largest `|SVLEN|` of a `<DEL>`, `<DUP>`, `<INV>` or `<CNV>` ALT, and
 /// the largest sample `LEN` when an ALT is `<*>` or `<NON_REF>`.
-fn parse<'a>(line: &'a [u8], sv: &mut Vec<bool>) -> Option<(&'a [u8], i64, i64, bool)> {
+fn parse<'a>(
+    line: &'a [u8],
+    sv: &mut Vec<bool>,
+    decimal: bool,
+) -> Option<(&'a [u8], i64, i64, bool)> {
     let (mut name, mut beg, mut end, mut clamped) = (None, -1i64, -1i64, false);
     let (mut reflen, mut svlen, mut fmtlen) = (0i64, 0i64, 0i64);
     // Per allele, REF first: an ALT whose SVLEN counts. The buffer is the
@@ -345,7 +349,7 @@ fn parse<'a>(line: &'a [u8], sv: &mut Vec<bool>) -> Option<(&'a [u8], i64, i64, 
         match i + 1 {
             1 => name = Some(field),
             2 => {
-                beg = strtoll(field, true)?.saturating_sub(1);
+                beg = strtoll(field, !decimal)?.saturating_sub(1);
                 if beg < 0 {
                     beg = 0;
                     clamped = true;
@@ -881,14 +885,21 @@ impl Index {
 
 /// Reads the BGZF VCF `input` and builds its index.
 pub fn build(input: impl Read) -> io::Result<Index> {
-    build_as(input, VCF_CONF)
+    build_as(input, VCF_CONF, false)
+}
+
+/// [`build`], with POS read in base 10, as every VCF reader reads it
+/// ([`crate::tabix`] among them): `0133257521` is 133257521, never octal.
+/// For an index og reads through itself ([`crate::owned_index`]).
+pub fn build_decimal(input: impl Read) -> io::Result<Index> {
+    build_as(input, VCF_CONF, true)
 }
 
 /// Reads the BGZF tab-separated `input`, one base per line (sequence in
 /// column 1, 1-based position in column 2), and builds the index
 /// `tabix -s1 -b2 -e2` writes for it.
 pub fn build_positions(input: impl Read) -> io::Result<Index> {
-    build_as(input, POSITIONS_CONF)
+    build_as(input, POSITIONS_CONF, false)
 }
 
 /// A line's sequence name and 0-based `[beg, end)` under `-s1 -b2 -e2`, by
@@ -903,8 +914,9 @@ fn parse_position(line: &[u8]) -> Option<(&[u8], i64, i64, bool)> {
     Some((name, beg.max(0), pos.max(1), beg < 0))
 }
 
-/// [`build`] with the tabix header `conf`, which also picks the parser.
-fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
+/// [`build`] with the tabix header `conf`, which also picks the parser,
+/// and a VCF POS read in base 10 when `decimal`.
+fn build_as(input: impl Read, conf: [i32; 6], decimal: bool) -> io::Result<Index> {
     let mut lines = Lines::new(input);
     let mut line = Vec::new();
     let mut sv = Vec::new();
@@ -920,7 +932,7 @@ fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
         }
         let b = builder.get_or_insert_with(|| Builder::new(header_end, conf));
         let parsed = if conf == VCF_CONF {
-            parse(&line, &mut sv)
+            parse(&line, &mut sv, decimal)
         } else {
             parse_position(&line)
         };
@@ -942,16 +954,18 @@ fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
     })
 }
 
-const USAGE: &str = "usage: og vcf index [-f] VCF.gz\n";
+const USAGE: &str = "usage: og vcf index [-f] [--own] VCF.gz\n";
 
 /// `og vcf index [-f] VCF.gz`: writes `VCF.gz.tbi`. Exit 0 done, 1 an
-/// error (nothing written), 2 usage.
+/// error (nothing written), 2 usage. With `--own` it writes over any
+/// `VCF.gz.tbi` and adds the marker that lets og read through it
+/// ([`crate::owned_index::own`]).
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut usage = |msg: &str| {
         let _ = writeln!(err, "{USAGE}og vcf index: error: {msg}");
         2
     };
-    let (mut force, mut vcf) = (false, None);
+    let (mut force, mut owned, mut vcf) = (false, false, None);
     for a in args {
         match a.as_str() {
             "-h" | "--help" => {
@@ -959,6 +973,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 return 0;
             }
             "-f" | "--force" => force = true,
+            "--own" => owned = true,
             s if s.starts_with('-') => return usage(&format!("unrecognized arguments: {s}")),
             s if vcf.is_none() => vcf = Some(PathBuf::from(s)),
             s => return usage(&format!("unrecognized arguments: {s}")),
@@ -967,6 +982,15 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(vcf) = vcf else {
         return usage("the following arguments are required: VCF.gz");
     };
+    if owned {
+        return match crate::owned_index::own(&vcf) {
+            Ok(()) => 0,
+            Err(e) => {
+                let _ = writeln!(err, "og vcf index: {}: {e}", vcf.display());
+                1
+            }
+        };
+    }
     let mut tbi = vcf.clone().into_os_string();
     tbi.push(".tbi");
     let tbi = PathBuf::from(tbi);
@@ -1140,7 +1164,7 @@ mod tests {
             .filter(|l| !l.is_empty() && l[0] != b'#')
             .map(|l| {
                 let (s, b, e) = crate::tabix::interval(&conf, l).unwrap();
-                let (_, ib, ie, _) = parse(l, &mut Vec::new()).unwrap();
+                let (_, ib, ie, _) = parse(l, &mut Vec::new(), false).unwrap();
                 assert!(ib as u64 == b && ie as u64 >= e, "{l:?}");
                 (l.to_vec(), s.to_vec(), b as i64, e as i64)
             })
@@ -1260,7 +1284,7 @@ mod tests {
     #[test]
     fn intervals_follow_tbx_parse1() {
         let p = |l: &str| {
-            parse(l.as_bytes(), &mut Vec::new()).map(|(s, b, e, c)| (s.to_vec(), b, e, c))
+            parse(l.as_bytes(), &mut Vec::new(), false).map(|(s, b, e, c)| (s.to_vec(), b, e, c))
         };
         let c = b"c".to_vec();
         assert_eq!(

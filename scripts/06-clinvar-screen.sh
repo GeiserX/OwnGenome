@@ -184,8 +184,8 @@ if norm_stale; then
     rm -f "${CLINVAR_NORM}.part.vcf.gz" "${CLINVAR_NORM}.part.vcf.gz.tbi"
     # The normalised copy is shared by every sample, so clinvar/ is writable here.
     run_in --rw "$(dirname "$CLINVAR_NORM")" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
-        | bcftools norm -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "${CLINVAR_NORM}.part.vcf.gz")' -"
+      bash -o pipefail -c "set -e; bcftools view --no-version -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
+        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "${CLINVAR_NORM}.part.vcf.gz")' -"
     bcftools_run --rw "$(dirname "$CLINVAR_NORM")" bcftools index -t "$(cpath "${CLINVAR_NORM}.part.vcf.gz")"
     rm -f "$CLINVAR_NORM"
     mv "${CLINVAR_NORM}.part.vcf.gz.tbi" "${CLINVAR_NORM}.tbi"
@@ -205,7 +205,7 @@ fi
 REFCHECK_LOG="${OUTPUT_DIR}/${SAMPLE}_clinvar_refcheck.log"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -o pipefail -c "set -e
-    bcftools norm -c w -f '$(cpath "$REF")' -Ou -o /dev/null '$(cpath "$CLINVAR_NORM")' 2> '$(cpath "$REFCHECK_LOG")' \\
+    bcftools norm --no-version -c w -f '$(cpath "$REF")' -Ou -o /dev/null '$(cpath "$CLINVAR_NORM")' 2> '$(cpath "$REFCHECK_LOG")' \\
       || { cat '$(cpath "$REFCHECK_LOG")' >&2; exit 1; }
     /pgp-bin/og clinvar ref-check --log '$(cpath "$REFCHECK_LOG")' --label '${CLINVAR}' '$(cpath "$CLINVAR_NORM")'"
 rm -f "$REFCHECK_LOG"
@@ -236,12 +236,13 @@ fi
 # hit from such a record (one length of a poly-T tract) must not read as het.
 # -c w warns REF_MISMATCH for a record whose REF is not the reference's and
 # keeps it as written; such a record matches no ClinVar allele, so the
-# summary counts them.
+# summary counts them. --no-version keeps command lines out of the header:
+# the input can be a private copy in a random folder (prepare_variant_inputs).
 PASS_VCF="${OUTPUT_DIR}/${SAMPLE}_pass.vcf.gz"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}_norm.log"
 if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bash -o pipefail -c "set -e; bcftools view -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
-    | bcftools norm -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
+  bash -o pipefail -c "set -e; bcftools view --no-version -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
+    | bcftools norm --no-version -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
     bcftools index -f -t '$(cpath "$PASS_VCF")'" 2> "$NORM_LOG"; then
   cat "$NORM_LOG" >&2
   rm -f "$NORM_LOG"
@@ -271,7 +272,7 @@ JOINED="${OUTPUT_DIR}/${SAMPLE}_joined.vcf.gz"
 CANDIDATES="${OUTPUT_DIR}/${SAMPLE}_candidates.vcf.gz"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -o pipefail -c "set -e
-    bcftools view '$(cpath "$PASS_VCF")' \
+    bcftools view --no-version '$(cpath "$PASS_VCF")' \
       | /pgp-bin/og clinvar join-adjacent --mode build --fasta '$(cpath "$REF")' \
       | bcftools norm --no-version -c w -d exact -f '$(cpath "$REF")' -Oz -o '$(cpath "$JOINED")' -
     bcftools index -f -t '$(cpath "$JOINED")'
@@ -296,7 +297,7 @@ echo "Combined alleles of neighbouring records: $(bcftools_run bcftools index -n
 # later step needs to know which one ClinVar asserted for this allele. Every
 # ClinVar release defines both; a hand-built ClinVar file without them (bcftools
 # annotate stops on a tag the file does not define) gives hits without them.
-CLINVAR_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT$(bcftools_run bcftools view -h "$(cpath "$CLINVAR_NORM")" \
+CLINVAR_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT$(bcftools_run bcftools view --no-version -h "$(cpath "$CLINVAR_NORM")" \
   | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
 case "$CLINVAR_COLS" in
   *CLNDN*CLNDISDB) ;;
@@ -338,7 +339,7 @@ mv "${HITS_TSV}.part" "$HITS_TSV"
 # the same contigs), written to their own table by og clinvar conflicting-hits.
 # Nothing above reads them, so the hits stay exactly what they were.
 if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
-  CONF_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNSIGCONF,INFO/CLNREVSTAT$(bcftools_run bcftools view -h "$(cpath "$CONFLICTING")" \
+  CONF_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNSIGCONF,INFO/CLNREVSTAT$(bcftools_run bcftools view --no-version -h "$(cpath "$CONFLICTING")" \
     | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
   CONF_NORM="${OUTPUT_DIR}/${SAMPLE}_conflicting_norm.vcf.gz"
   CONF_SHARED="${OUTPUT_DIR}/${SAMPLE}_conflicting_shared.vcf.gz"
@@ -346,7 +347,7 @@ if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
   # The subset must be on this run's build too (Step 1b).
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bash -o pipefail -c "set -e
-      bcftools view -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CONFLICTING")' \\
+      bcftools view --no-version -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CONFLICTING")' \\
         | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$CONF_NORM")' - 2> '$(cpath "$CONF_LOG")' \\
         || { cat '$(cpath "$CONF_LOG")' >&2; exit 1; }
       /pgp-bin/og clinvar ref-check --log '$(cpath "$CONF_LOG")' --label '${CONFLICTING}' '$(cpath "$CONF_NORM")'
@@ -374,7 +375,7 @@ rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_T
 # with '.' for a GQ or DP the file's header does not define.
 query_format() {
   local h gq=. dp=.
-  h=$(bcftools_run bcftools view -h "$(cpath "$1")")
+  h=$(bcftools_run bcftools view --no-version -h "$(cpath "$1")")
   grep -q '^##FORMAT=<ID=GQ,' <<< "$h" && gq='[%GQ]'
   grep -q '^##FORMAT=<ID=DP,' <<< "$h" && dp='[%DP]'
   printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\n' "$gq" "$dp"

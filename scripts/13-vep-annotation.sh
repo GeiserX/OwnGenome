@@ -145,9 +145,11 @@ run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
 # for C), so the view after it keeps records with an observed ALT index.
 # A partial genotype such as 1/. keeps its known ALT and its missing copy.
 awk -v OFS='\t' '{print $1, 1, 2147483647}' "${REF_FASTA}.fai" > "$REF_TARGETS"
+# The contigs come from the records themselves: an index beside the VCF may
+# not list every contig the file holds, and only og reads an index it built.
 OFF_REF=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-    bcftools index -s "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz" \
-  | awk -F'\t' 'NR == FNR {ref[$1] = 1; next} $3 > 0 && !($1 in ref) {n++} END {print n + 0}' "${REF_FASTA}.fai" -)
+    bcftools query -f '%CHROM\n' "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz" \
+  | awk -F'\t' 'NR == FNR {ref[$1] = 1; next} !($1 in ref) && !seen[$1]++ {n++} END {print n + 0}' "${REF_FASTA}.fai" -)
 if [ "${OFF_REF:-0}" -gt 0 ]; then
   echo "NOTICE: ${OFF_REF} contig(s) of ${VCF} are not in ${REF_FASTA}; their records are not annotated."
 fi
