@@ -53,16 +53,14 @@
     const exportButton = button('save', 'Export JSON', () => save(filtered, build));
     exportButton.title = 'Download these findings and caveats to a private location';
     const tours = node('nav', 'tours');
-    tours.setAttribute('aria-label', 'Guided report sections');
-    for (const [id, label] of [['ancestry-fine', 'Ancestry'], ['traits-panel', 'Traits'], ['cpic', 'Medicines']]) {
-      if (report.sections.includes(id)) {
-        const link = el('a', { href: '#s/' + id }, label + ' ↗');
-        link.addEventListener('click', () => dialog.close());
-        add(tours, link);
-      }
-    }
-    add(left, caption, lane, node('p', 'hint', 'Lengths share one scale. Purple marks centromeres. Choose a dot to see its evidence.'),
-      add(node('div', 'tools'), search, filter), add(node('div', 'count'), count, exportButton), rows, tours);
+    const guide = window.PGPExplorerTours.guide(tours,dialog,records,report,level => {
+      search.value = '';
+      filter.value = level;
+      update();
+      if (window.matchMedia('(max-width: 900px)').matches) detail.scrollIntoView({ block: 'start' });
+    });
+    add(left, tours, guide.lesson, caption, lane, node('p', 'hint', 'Lengths share one scale. Purple marks centromeres. Choose a dot to see its evidence.'),
+      add(node('div', 'tools'), search, filter), add(node('div', 'count'), count, exportButton), rows);
     add(layout, left, detail);
     add(dialog, header, layout);
     const structure = window.PGPStructure(dialog, layout);
@@ -134,6 +132,7 @@
       structure.offer(record, detail);
       add(detail, node('h4', 'sub', 'Evidence'), U.facts(f.evidence),
         el('a', { href: 'finding/' + encodeURIComponent(f.id) + '/' }, 'Open finding and sources ↗'));
+      window.PGPExplorerTours.evidence(detail,f,report.cpic);
       for (const text of f.caveat || []) add(detail, node('p', 'warning', text));
       if (f.plan?.length) {
         add(detail, node('h4', 'sub', 'Discussion plan'));
@@ -149,6 +148,7 @@
       detail.querySelector(delta > 0 ? '.gx-step:last-child' : '.gx-step').focus({ preventScroll: true });
     }
     function update() {
+      guide.update(filter.value);
       filtered = records.filter(r => (!filter.value || r.finding.level === filter.value) && D.matches(r, search.value));
       count.textContent = filtered.length + ' of ' + records.length + ' visible findings';
       exportButton.disabled = !filtered.length;

@@ -190,3 +190,14 @@ dialog.gx {
   .gx-header button { padding: 9px; }
   .gx-header .gx-build { display: none; }
 }
+
+.gx-guide { gap: 6px; margin: 0 0 14px; }
+.gx-guide button { padding: 7px 10px; font-size: 13px; }
+.gx-guide button[aria-pressed=true] { color: #bceee7; background: #163339; border-color: #68b4b1; }
+.gx-guide a { margin-left: 6px; }
+.gx-lesson { margin: 0 0 12px; color: #cde4ea; max-width: 72ch; }
+.gx-lesson:empty { margin: 0; }
+.gx-prescriber { font-size: 14px; border-top: 1px solid var(--line); margin-top: 18px; padding: 14px 0; }
+.gx-drugs summary { cursor: pointer; color: var(--mint); padding: 6px 0; }
+.gx-drugs .table-wrap { max-height: 280px; overflow: auto; }
+.gx-drugs .rows :is(th,td) { color: #deebf2; background: #131e28; border-color: var(--line); }

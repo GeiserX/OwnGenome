@@ -853,9 +853,9 @@
         genomeMap = window.PGPMap.create({ url: mapUrl, veil: mapVeil, now: mapNow, known: mapKnown, stepDone: stepDone, open: function (id) { setShown(id, true); },
           close: function (id) { setShown(id, false); }, fallback: mapFallback,
           report: function () {
-            return { findings: findingsNow(), sections: cards().filter(function (c) {
-              return gate(c) === 'show';
-            }).map(function (c) { return c.id; }) };
+            var visible = cards().filter(function (c) { return gate(c) === 'show'; });
+            return { findings: findingsNow(), sections: visible.map(function (c) { return c.id; }),
+              cpic: visible.find(function (c) { return c.id === 'cpic'; }) };
           } });
       }
       add(slot, genomeMap.node);

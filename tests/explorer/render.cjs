@@ -50,6 +50,7 @@ async function exercise(browser, site, renderer) {
   });
   assert.ok(pixels > 10000, renderer + ' did not paint the chromosomes');
   await require('./orbit.cjs')(page,renderer);
+  await require('./tours.cjs')(page);
   const search = page.getByRole('searchbox', { name: 'Search visible report findings' });
   await search.fill('___empty___');
   assert.equal(await page.locator('.gx-rows button').count(), 0);
