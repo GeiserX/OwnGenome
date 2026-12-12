@@ -173,7 +173,7 @@ cmp -s "${DIR}/catalog.json" "${EH_DIR}/sample1_eh_catalog.json" || fail "step 0
 printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${EH_DIR}/sample1_eh.vcf"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 stranger-strchive "${SCRIPTS}/09b-stranger.sh" sample1
-output_has stranger-strchive "Repeat catalog: the one step 09 ran on, .*sample1_eh_catalog\.json \(STRchive-${STRCHIVE_VERSION//./\\.}\)"
+output_has stranger-strchive "Repeat catalog: the one step 09 ran on, GRCh38 \(STRchive-${STRCHIVE_VERSION//./\\.}\)"
 docker_log_has "stranger --repeats-file /genome/sample1/expansion_hunter/sample1_eh_catalog\\.json " \
   "step 9b did not grade with the catalog step 09 ran on"
 docker_log_has "-v [^ ]*/bin:/pgp-bin:ro -w /genome/sample1/expansion_hunter ${PYPGX_IMAGE//./[.]} /pgp-bin/og str motif .*--catalog /genome/sample1/expansion_hunter/sample1_eh_catalog\\.json --flagged --out sample1_str_motifs\\.tsv\\.part " \

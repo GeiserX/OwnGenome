@@ -259,11 +259,13 @@ FASTQ_RECORDS_AWK='END { if (NR % 4) { printf "%.0f lines, not a multiple of 4: 
 # (stat -L): its size and time are those of the file it points to, so a
 # replaced target changes the stamp. A file that cannot be read fails the
 # stamp (the pipes run under pipefail) instead of hashing an empty stream.
+# It never tests whether a file is there: a step knows that from its token,
+# and a file that is not there fails the stat.
 input_stamp() {
   local f sm head tail
   for f in "$@"; do
-    [ -f "$f" ] || { echo "ERROR: input_stamp: no file ${f}" >&2; return 1; }
-    sm=$(stat -L -c '%s %Y' "$f" 2>/dev/null || stat -L -f '%z %m' "$f") || return 1
+    sm=$(stat -L -c '%s %Y' "$f" 2>/dev/null || stat -L -f '%z %m' "$f" 2>/dev/null) \
+      || { echo "ERROR: input_stamp: no file ${f}" >&2; return 1; }
     head=$(set -o pipefail; head -c 1048576 "$f" | _digest sha256 -) && [ -n "$head" ] \
       && tail=$(set -o pipefail; tail -c 1048576 "$f" | _digest sha256 -) && [ -n "$tail" ] \
       || { echo "ERROR: input_stamp: could not checksum ${f}" >&2; return 1; }

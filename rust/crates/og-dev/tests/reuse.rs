@@ -19,7 +19,10 @@
 //!    CACHE_RECIPE fails; a require after the read, in another function, in
 //!    a message, in a here-document or a quote, or one that does not stop
 //!    covers nothing; a new bypass in an old site's place is a new site.
-//! 7. A keyed step that reads a known input its rows in the inputs table do
+//! 7. `assets/cache_recipes.tsv` follows the step scripts: a step raised
+//!    above 1 must be listed at its number, `--write-baseline` writes it,
+//!    and a row left behind when the step goes back to 1 fails.
+//! 8. A keyed step that reads a known input its rows in the inputs table do
 //!    not declare fails, and so does an inline declaration; a declared read,
 //!    a presence test and a message pass.
 
@@ -463,6 +466,37 @@ fn a_cache_require_covers_its_own_path_only() {
 }
 
 #[test]
+fn the_recipe_table_follows_the_scripts() {
+    let g = Git::new("recipes");
+    g.write("scripts/x.sh", "if [ a -nt b ]; then :; fi\n");
+    let root = g.0.to_str().unwrap();
+    // Every step at 1: no table needed.
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 0, "{out}");
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=1", "CACHE_RECIPE=2");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("step 29 is at 2 in its script but absent in the table"),
+        "{out}"
+    );
+    let (rc, out) = check(&["check", "--root", root, "--write-baseline"]);
+    assert_eq!(rc, 0, "{out}");
+    let table = fs::read_to_string(g.0.join("assets/cache_recipes.tsv")).unwrap();
+    assert!(table.ends_with("step\tcache_recipe\n29\t2\n"), "{table}");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 0, "{out}");
+    // Back to 1 with the row left: the table no longer says what the step is.
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=2", "CACHE_RECIPE=1");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("step 29 is at 1 (no CACHE_RECIPE above 1) in its script but 2 in the table"),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_message_line_that_also_runs_a_command_needs_a_raise() {
     let g = Git::new("compound");
     let base = g.run(&["rev-parse", "HEAD"]);
@@ -660,7 +694,7 @@ fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
     fs::create_dir_all(root.join("assets")).unwrap();
     fs::write(
         root.join(reuse::TABLE),
-        "step\trun\tkind\trole\tpath\n29\tmain\tin\talignment\t$BAM\n29\tmain\tres\treference\t$REF_FASTA\n29\tmain\tout\tvcf\t$OUT\n29\tlater\tres\tclinvar\t$CLINVAR\n28\tmain\tin\talignment\t$BAM\n06\tmain\tres\tclinvar\t$CLINVAR\n06\tmain\tres\tpanel\t$PON_USED\n",
+        "step\trun\tkind\trole\tpath\n29\tmain\tin\talignment\t$BAM\n29\tmain\tres\treference\t$REF_FASTA\n29\tmain\tout\tvcf\t$OUT\n29\tmain\tout-opt\tstats\t$STATS\n29\tlater\tres\tclinvar\t$CLINVAR\n28\tmain\tin\talignment\t$BAM\n06\tmain\tres\tclinvar\t$CLINVAR\n06\tmain\tres\tpanel\t$PON_USED\n",
     )
     .unwrap();
     let contract = reuse::contract_paths(&root);

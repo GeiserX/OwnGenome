@@ -88,7 +88,7 @@ output_has strelka 'Total variants called: 4242$'
 
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-again "${SCRIPTS}/03c-strelka2-germline.sh" sample1
-output_has strelka-again 'Strelka2 already done for sample1'
+output_has strelka-again 'Strelka2 already done: '
 if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "step 03c ran a container again over a finished result"; fi
 
 # An interrupted run (the workflow, no results) is resumed, not configured again.
@@ -119,7 +119,9 @@ replace_bam placeholdER
 run_expect 0 strelka-new-bam-unfinished "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_lacks strelka-new-bam-unfinished 'Found an unfinished Strelka2 run'
 docker_log_has 'configureStrelkaGermlineWorkflow\.py --bam ' "step 03c resumed a run of the BAM before"
-# A finished run with no record of its BAM (an older version of this step).
+# A finished run with no receipt and no record of its BAM (an older version of
+# this step).
+find "$SD" -name '*.ogkey' -delete
 rm -f "${SD}/sample1.run"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-no-record "${SCRIPTS}/03c-strelka2-germline.sh" sample1
@@ -149,7 +151,7 @@ octopus_runs() { grep -c '^run image=[^ ]*octopus.* octopus -R ' "$FAKE_DOCKER_L
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 octopus "${SCRIPTS}/03d-octopus.sh" sample1
 [ "$(octopus_runs)" -eq 1 ] || fail "step 03d did not run Octopus once"
-grep -q '^INTERVALS= bam=.* reference=.* image=' "${OD}/sample1.run" 2>/dev/null || fail "step 03d wrote no run record beside its VCF"
+grep -q '"step": *"03d"' "${OD}/sample1.vcf.gz.ogkey" 2>/dev/null || fail "step 03d wrote no receipt beside its VCF"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 octopus-again "${SCRIPTS}/03d-octopus.sh" sample1
 output_has octopus-again 'Octopus output already exists'
@@ -172,16 +174,16 @@ replace_bam placeholdeR
 INTERVALS=chr22 run_expect 0 octopus-new-bam "${SCRIPTS}/03d-octopus.sh" sample1
 [ "$(octopus_runs)" -eq 1 ] || fail "step 03d reused a VCF called from a BAM replaced under the same size and time"
 # An index Octopus did not write is made with bcftools.
-rm -f "${OD}/sample1.run"
+rm -f "${OD}/sample1.vcf.gz.ogkey"
 : > "$FAKE_DOCKER_LOG"
 FAKE_OCTOPUS_NO_TBI=1 run_expect 0 octopus-indexes "${SCRIPTS}/03d-octopus.sh" sample1
-docker_log_has '^run image=[^ ]*bcftools.* bcftools index -f -t /genome/sample1/vcf_octopus/sample1\.vcf\.gz' "step 03d did not index a VCF Octopus left unindexed"
+docker_log_has '^run image=[^ ]*bcftools.* bcftools index -f -t /genome/sample1/vcf_octopus/\.owngenome-stage-03d-call-[0-9]+/sample1\.vcf\.gz' "step 03d did not index a VCF Octopus left unindexed"
 test -s "${OD}/sample1.vcf.gz.tbi" || fail "step 03d ended without the index"
-# A run that writes no VCF fails, and leaves no record.
+# A run that writes no VCF fails, and leaves no receipt.
 rm -rf "$OD"
 FAKE_OCTOPUS_NO_VCF=1 run_expect 1 octopus-no-vcf "${SCRIPTS}/03d-octopus.sh" sample1
-output_has octopus-no-vcf 'ERROR: Octopus finished without a complete .*/vcf_octopus/sample1\.vcf\.gz and its \.tbi'
-[ ! -e "${OD}/sample1.run" ] || fail "step 03d wrote a run record without a VCF"
+output_has octopus-no-vcf 'ERROR: Octopus finished without a complete .*/vcf_octopus/\.owngenome-stage-03d-call-[0-9]+/sample1\.vcf\.gz and its \.tbi'
+[ ! -e "${OD}/sample1.vcf.gz.ogkey" ] || fail "step 03d wrote a receipt without a VCF"
 
 # --- step 18 ----------------------------------------------------------------------------
 CD="${GENOME_DIR}/reference/cnvpytor"

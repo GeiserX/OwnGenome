@@ -90,60 +90,15 @@ rust/crates/og-summary/src/collect/pgx.rs	read_with_index	mtime-order	if stamp.m
 rust/crates/og-summary/src/collect/phase.rs	verified_sites	index-open	og_io::tabix::Reader::with_index(path, format!("{path}.tbi")).map_err(|e| e.to_string())?;
 rust/crates/og-summary/src/collect/two_hits.rs	read_step35	mtime-order	tables.sort_by(|a, b| pycompat::mtime::py_cmp(&a.1, &b.1));
 rust/crates/og-summary/src/mito.rs	clinvar_alleles	index-open	let mut reader = tabix::Reader::open(path).map_err(|e| format!("{}: {e}", basename(path)))?;
-scripts/01b-fastp-qc.sh	main	input-stamp	input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
-scripts/01b-fastp-qc.sh	main	presence-skip	if [ -s "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz" ] && [ -s "${OUTPUT_DIR}/${SAMPLE}_R2.fastq.gz" ] \
 scripts/02-alignment.sh	main	index-guard	[ -s "${TMP_BAM}.bai" ] || { echo "ERROR: samtools markdup wrote no index" >&2; exit 1; }
 scripts/02-alignment.sh	main	index-guard	if [ -f "${GENOME_DIR}/reference/GRCh38.mmi" ]; then
 scripts/02a-alignment-bwamem2.sh	main	index-guard	[ -s "${TMP_BAM}.bai" ] || { echo "ERROR: samtools markdup wrote no index" >&2; exit 1; }
 scripts/03-deepvariant.sh	main	index-guard	if ! have_output "$f" || [ ! -s "${f}.tbi" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	rm -f "$RUN_FILE"
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03b-freebayes.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03b-freebayes.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03b-freebayes.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/03b-freebayes.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03b-freebayes.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03b-freebayes.sh	main	run-file	rm -f "$RUN_FILE"
-scripts/03b-freebayes.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03b-freebayes.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03b-freebayes.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03c-strelka2-germline.sh	main	index-guard	if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
-scripts/03c-strelka2-germline.sh	main	index-guard	if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
-scripts/03c-strelka2-germline.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03c-strelka2-germline.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/03c-strelka2-germline.sh	main	run-file	if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-scripts/03c-strelka2-germline.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03c-strelka2-germline.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03c-strelka2-germline.sh	main	run-key	if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-scripts/03c-strelka2-germline.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03d-octopus.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
 scripts/03d-octopus.sh	main	index-guard	[ -s "${u%.bed}.vcf.gz.tbi" ] || run_in --cpus 1 --memory 1g "$BCFTOOLS_IMAGE" \
 scripts/03d-octopus.sh	main	index-guard	if have_output "$OUT" && [ ! -s "${OUT}.tbi" ]; then
-scripts/03d-octopus.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03d-octopus.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/03d-octopus.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03d-octopus.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03d-octopus.sh	main	run-file	rm -f "$RUN_FILE" "${OUT}.tbi"
-scripts/03d-octopus.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03d-octopus.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03d-octopus.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 scripts/03e-clair3.sh	main	index-guard	if [ -f "${CLAIR3_VCF}.tbi" ]; then
 scripts/04-manta.sh	main	index-guard	if ! have_output "$DIPLOID" || [ ! -s "${DIPLOID}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ ! -f "$DIPLOID" ] || [ ! -f "${DIPLOID}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ ! -f "${RAW}.tbi" ] && [ ! -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ ! -f "${RAW}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ -f "$RAW" ] || { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; }; then
-scripts/04-manta.sh	main	presence-skip	if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; then
 scripts/04a-tiddit.sh	publish_tiddit	index-guard	if [ ! -s "${WORK}/${VCF}" ] || [ ! -f "${WORK}/${VCF}.tbi" ]; then
-scripts/04b-gridss.sh	main	have-output-skip	if have_output "$RAW"; then
 scripts/04c-sniffles2.sh	main	index-guard	if [ ! -f "${OUTPUT_DIR}/${SAMPLE}_sv.vcf.gz.tbi" ]; then
 scripts/05-annotsv.sh	main	contract-read:04	MANTA_VCF="${SAMPLE_DIR}/manta/results/variants/diploidSV.vcf.gz"
 scripts/05-annotsv.sh	main	contract-read:18	CNVPYTOR_VCF="${SAMPLE_DIR}/cnvpytor/${SAMPLE}_cnvs.vcf.gz"
@@ -166,10 +121,6 @@ scripts/07-pharmacogenomics.sh	main	contract-read:36	[ ! -s "$OUTSIDE" ] || MERG
 scripts/07-pharmacogenomics.sh	main	index-guard	if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
 scripts/08-hla-typing.sh	main	contract-read:36	"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
 scripts/08-hla-typing.sh	main	contract-read:36	rm -f "${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv" \
-scripts/09b-stranger.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
-scripts/09b-stranger.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
-scripts/09b-stranger.sh	main	nt	elif [ -n "$STRANGER_RAN" ] || [ ! -e "$OTHER_TSV" ] || [ "$OUT_VCF" -nt "$OTHER_TSV" ] \
-scripts/09b-stranger.sh	main	nt	elif [ -z "$STRANGER_RAN" ] && [ -s "$MOTIF_TSV" ] && [ "$MOTIF_TSV" -nt "$OUT_VCF" ] \
 scripts/11-roh-analysis.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/11-roh-analysis.sh	main	contract-read:25	ANCESTRY="${GENOME_DIR}/${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv"
 scripts/11-roh-analysis.sh	main	index-guard	if "$ROH_LOCKED" && [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
@@ -181,8 +132,6 @@ scripts/14-imputation-prep.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}
 scripts/15-duphold.sh	main	contract-read:02	-b "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" \
 scripts/15-duphold.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/15-duphold.sh	main	contract-read:04	MANTA_VCF="${SAMPLE_DIR}/manta/results/variants/diploidSV.vcf.gz"
-scripts/16b-mosdepth.sh	main	have-output-gate	if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; }; then
-scripts/16b-mosdepth.sh	main	index-guard	if [ ! -f "${BAM}.bai" ]; then
 scripts/17-cpsr.sh	main	index-guard	if [ ! -f "$BAM" ] || [ ! -f "${BAM}.bai" ]; then
 scripts/18-cnvpytor.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/18-cnvpytor.sh	main	contract-read:02	cnvpytor_run cnvpytor -root "$PYTOR" -rd "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" -chrom "${CANONICAL_CHROMS[@]}" -j 4
@@ -229,33 +178,6 @@ scripts/27-cpic-lookup.sh	main	nt	if [[ -f "$VCF" && "$VCF" -nt "$PHARMCAT_JSON"
 scripts/27-cpic-lookup.sh	main	nt	if [[ -z "$PHARMCAT_JSON" || "$FILE" -nt "$PHARMCAT_JSON" ]]; then
 scripts/28-multiqc.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/28-multiqc.sh	main	contract-read:02	samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
-scripts/29-mutect2-somatic.sh	call_unit	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/29-mutect2-somatic.sh	call_unit	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/29-mutect2-somatic.sh	has_vcf	index-guard	has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
-scripts/29-mutect2-somatic.sh	main	have-output-skip	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/29-mutect2-somatic.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/29-mutect2-somatic.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
-scripts/29-mutect2-somatic.sh	main	run-file	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/29-mutect2-somatic.sh	main	run-file	rm -f "$RUN_FILE"
-scripts/29-mutect2-somatic.sh	main	run-key	RUN_KEY="${RUN_DESC}${PILEUP_SCOPE}
-scripts/29-mutect2-somatic.sh	main	run-key	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/30-vcfanno.sh	_spliceai_file	index-guard	[ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
-scripts/30-vcfanno.sh	main	contract-read:13	CURRENT_VCF="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-scripts/30-vcfanno.sh	main	contract-read:13	bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \
-scripts/30-vcfanno.sh	main	contract-read:13	bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-scripts/30-vcfanno.sh	main	contract-read:13	mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-scripts/30-vcfanno.sh	main	index-guard	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$ALPHAMISSENSE" ] && [ -f "${ALPHAMISSENSE}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$CADD_INDEL" ] && [ -f "${CADD_INDEL}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$CADD_SNV" ] && [ -f "${CADD_SNV}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$REVEL" ] && [ -f "${REVEL}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_INDEL" ] && [ -f "${SPLICEAI_INDEL}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_SNV" ] && [ -f "${SPLICEAI_SNV}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
-scripts/30-vcfanno.sh	main	nt	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
-scripts/30-vcfanno.sh	main	nt	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
-scripts/30-vcfanno.sh	main	nt	if [ -s "$VEP_VCF_GZ" ] && { [ ! -f "$VEP_VCF_PLAIN" ] || [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }; then
-scripts/30-vcfanno.sh	main	presence-skip	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
 scripts/31-slivar.sh	main	contract-read:13	-o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp && \
 scripts/31-slivar.sh	main	contract-read:13	CONTAINER_INPUT="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 scripts/31-slivar.sh	main	contract-read:13	VEP_VCF_GZ="${SAMPLE_DIR}/vep/${SAMPLE}_vep.vcf.gz"
@@ -337,10 +259,8 @@ scripts/generate-report.sh	main	contract-read:24	--charts-json "$destination/${S
 scripts/generate-report.sh	main	contract-read:24	-o "$destination/${SAMPLE}_report.txt"
 scripts/generate-report.sh	main	contract-read:24	REPORT="${SAMPLE_DIR}/${SAMPLE}_report.txt"
 scripts/generate-report.sh	main	contract-read:24	from+=(--search-index "$destination/${SAMPLE}_search_index.json"
-scripts/lib/common.sh	input_stamp	input-stamp	[ -f "$f" ] || { echo "ERROR: input_stamp: no file ${f}" >&2; return 1; }
 scripts/lib/common.sh	input_stamp	input-stamp	input_stamp() {
 scripts/lib/common.sh	input_stamp	input-stamp	|| { echo "ERROR: input_stamp: could not checksum ${f}" >&2; return 1; }
-scripts/lib/common.sh	input_stamp	mtime-read	sm=$(stat -L -c '%s %Y' "$f" 2>/dev/null || stat -L -f '%z %m' "$f") || return 1
 scripts/lib/common.sh	trimmed_reads_current	input-stamp	now=$(input_stamp "${d}/fastq/${s}_R1.fastq.gz" "${d}/fastq/${s}_R2.fastq.gz") || return 1
 scripts/lib/common.sh	trimmed_reads_usable	presence-skip	[ -f "${d}/fastq/${s}_R1.fastq.gz" ] && [ -f "${d}/fastq/${s}_R2.fastq.gz" ] || return 0
 scripts/owngenome-live.sh	main	index-guard	elif [ ! -f "${REF_FASTA}.fai" ]; then

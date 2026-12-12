@@ -30,6 +30,11 @@ SAMPLE=${1:?Usage: $0 <sample_name> [VCF_OR_GVCF]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# A fix changed what this step writes before receipts existed, so its
+# CACHE_RECIPE starts at 2: a reader takes an output of it from before
+# receipts as older code's (docs/design/cache-keys.md, "Recorded instances").
+# shellcheck disable=SC2034  # listed in assets/cache_recipes.tsv (og dev reuse check)
+CACHE_RECIPE=2
 validate_sample "$SAMPLE"
 require_image OG_IMAGE SAMTOOLS_IMAGE BCFTOOLS_IMAGE
 

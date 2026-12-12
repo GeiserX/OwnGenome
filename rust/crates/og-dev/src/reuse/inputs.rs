@@ -2,7 +2,7 @@
 //! reuse check` (docs/design/cache-keys.md, "Operating assumptions", rule 2).
 //!
 //! `assets/cache_inputs.tsv` declares each keyed step's runs: for each run,
-//! the inputs (`in`, `in-opt`, `res`, `res-opt`) and outputs (`out`), each a
+//! the inputs (`in`, `in-opt`, `res`, `res-opt`) and outputs (`out`, `out-opt`), each a
 //! role and a path from one variable of the step (`$BAM`, `${OUT}.tbi`).
 //! `cache_step STEP RUN` (scripts/lib/cache.sh) declares them all and takes
 //! the run's token at once, before the step's own code reads anything, so
@@ -29,7 +29,7 @@ use std::sync::LazyLock;
 pub const TABLE: &str = "assets/cache_inputs.tsv";
 
 /// The kinds a row may have.
-const KINDS: [&str; 5] = ["in", "in-opt", "res", "res-opt", "out"];
+const KINDS: [&str; 6] = ["in", "in-opt", "res", "res-opt", "out", "out-opt"];
 
 /// The resource variables of scripts/lib/common.sh: a read of them, or of a
 /// variable made from them (`REF_DICT`, `REF_FASTA_C`), is a read of an
@@ -125,7 +125,7 @@ impl Table {
     fn known(&self) -> BTreeSet<String> {
         self.rows
             .iter()
-            .filter(|r| r.kind != "out")
+            .filter(|r| !matches!(r.kind.as_str(), "out" | "out-opt"))
             .map(|r| r.var.clone())
             .chain(RESOURCES.iter().map(|s| (*s).to_owned()))
             .collect()
