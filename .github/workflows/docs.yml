@@ -6,7 +6,7 @@ name: Docs
 # so the source is "GitHub Actions" and there is no gh-pages branch. Until
 # then the deploy job fails, which is the test that the switch happened.
 #
-# Every pull request runs the strict site build and link checks. Every
+# Every pull request into main runs the strict site build and link checks. Every
 # main push has a strict check too. Only pushes that change build inputs
 # rebuild and deploy the site.
 #
@@ -16,7 +16,11 @@ on:
   push:
     branches:
       - main
+  # Only pull requests into main. A review-only pull request based on a
+  # batch tip's branch (the lander's CodeRabbit pre-review) must not build
+  # the site and og --release on the self-hosted runner.
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 # Keep Pages builds and deploys serialized. A push outside the docs scope

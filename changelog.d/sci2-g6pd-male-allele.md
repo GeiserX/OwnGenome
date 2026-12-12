@@ -1,0 +1,1 @@
+- The PharmCAT and pypgx comparison no longer counts a male G6PD call as a conflict when both tools name the same allele: pypgx's `MALE` marks the one X, not a second allele.
