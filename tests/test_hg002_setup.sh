@@ -27,7 +27,12 @@ sudo() {
     'rm -rf -- /opt/ghc'|'rm -rf -- /opt/hostedtoolcache/CodeQL') cleanup "${4##*/}" ;;
     'df -h /work /docker') return 0 ;;
     'df -Pk /work'|'df -Pk /docker')
-      printf 'Filesystem\nroot 0 0 %s\n' "$([[ $3 == "$fail" ]] && echo 19860839 || echo 19860840)" ;;
+      free=19860840
+      if [[ $fail == "$3" || ( ! -e $dir/prune && $fail != ample && $3 == /docker ) ]]; then
+        free=19860839
+      fi
+      if [[ $fail == malformed && $3 == /work ]]; then free=unknown; fi
+      printf 'Filesystem\nroot 0 0 %s\n' "$free" ;;
     *) return 9 ;;
   esac
 }
@@ -47,13 +52,20 @@ check() {
   dir=$(mktemp -d "$tmp/case.XXXXXXXX")
   PATH="$tmp/bin" RUNNER_TEMP=/work dir="$dir" fail="$1" \
     "$BASH" --noprofile --norc -eo pipefail "$tmp/step.sh" > "$dir/log" 2>&1 || rc=$?
+  if [[ $1 == ample ]]; then
+    [[ ! -e $dir/prune && ! -e $dir/android ]] || { echo "Unnecessary cleanup"; exit 1; }
+  else
+    [[ -e $dir/prune ]] || { echo "Skipped required cleanup"; exit 1; }
+  fi
   if [[ $rc != "$2" ]]; then
     cat "$dir/log" >&2
     echo "FAIL: $1 returned $rc, expected $2" >&2
     exit 1
   fi
 }
+check ample 0
 check success 0
+check malformed 1
 for task in dotnet android ghc CodeQL prune; do check "$task" 7; done
 check /work 1
 check /docker 1
