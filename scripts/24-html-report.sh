@@ -4,8 +4,8 @@
 #
 # og report render reads every step's output once into ${SAMPLE}/summary.json
 # (og summary collect) and renders the HTML report from it. generate-report.sh
-# renders the text report from the same summary when nothing has changed
-# since, so the two reports show the same values. A result from an earlier
+# collects again for the text report; the two show the same values when
+# nothing changed between them. A result from an earlier
 # run whose step was skipped or failed in the latest run-all.sh run is marked
 # stale with its date. A section og cannot write says so in its place, and
 # the rest of the report is still written. No internet connection is needed
@@ -45,14 +45,13 @@ if [ ! -f "${SAMPLE_DIR}/run_manifest.tsv" ]; then
 fi
 
 echo "Reading pipeline outputs and writing the report..."
-destination="/genome/$SAMPLE"
-stage=
-if [ -n "$run_id" ] && [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
-  stage=$(mktemp -d "$SAMPLE_DIR/logs/.report.XXXXXXXX")
-  trap 'rm -rf "$stage"' EXIT
-  destination="/genome/$SAMPLE/logs/${stage##*/}"
-else
-  rm -f "$OUTPUT" "$SAMPLE_DIR/${SAMPLE}_search_index.json" "$SAMPLE_DIR/${SAMPLE}_charts.json"
+mkdir -p "$SAMPLE_DIR/logs"
+stage=$(mktemp -d "$SAMPLE_DIR/logs/.report.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+destination="/genome/$SAMPLE/logs/${stage##*/}"
+publish=(standalone "$SAMPLE_DIR" "$stage")
+if [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
+  publish=(report "$SAMPLE_DIR" "$run_id" "$stage")
 fi
 # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
@@ -60,16 +59,18 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "
   /pgp-bin/og report render \
     "${provenance[@]}" \
     --assets /pgp-assets \
-    --sample "$SAMPLE" \
+    --time-collect --sample "$SAMPLE" \
     --sample-dir "/genome/${SAMPLE}" \
     --json "${destination}/summary.json" \
     -o "${destination}/${SAMPLE}_report.html" \
     --search-index "${destination}/${SAMPLE}_search_index.json" \
     --charts-json "${destination}/${SAMPLE}_charts.json"
 
-if [ -n "${stage:-}" ]; then
-  bash "$PGP_ROOT/scripts/publish-run.sh" report "$SAMPLE_DIR" "$run_id" "$stage"
+if [ ! -f "$stage/${SAMPLE}_report.html" ]; then
+  echo "ERROR: the renderer did not write the requested report" >&2
+  exit 1
 fi
+bash "$PGP_ROOT/scripts/publish-run.sh" "${publish[@]}"
 
 if [ ! -f "$OUTPUT" ]; then
   echo "ERROR: the report was not written: ${OUTPUT}" >&2

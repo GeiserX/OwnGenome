@@ -27,3 +27,8 @@ rust/crates/og-map/src/genes.rs	abandoned	modified	.and_then(|m| m.modified())	a
 rust/crates/og-runlog/src/state.rs	read	mtime-order	&& pycompat::mtime::mtime(&pt_path)? < st	a liveness decision: a process-status file older than this launch's start belongs to an earlier launch and is not shown as this one's progress; it feeds no result
 modules/local/cnvpytor/main.nf	CNVPYTOR	mtime-read	OWNER=\$(stat -c %u:%g .)	the owner of the task folder, so the outputs are given back to the caller; reads no time and decides no reuse
 modules/local/mito_variants/main.nf	MITO_VARIANTS	mtime-read	OWNER=\$(stat -c %u:%g .)	the owner of the task folder, so the outputs are given back to the caller; reads no time and decides no reuse
+scripts/generate-report.sh	main	contract-read:24	elif [ -f "$SAMPLE_DIR/${SAMPLE}_report.html" ]; then	an existing page selects HTML as a second format to regenerate from the fresh collection
+scripts/generate-report.sh	main	contract-read:24	outputs+=(-o "$destination/${SAMPLE}_report.html")	requests a new HTML file in the empty staging folder alongside the text render
+scripts/generate-report.sh	main	contract-read:24	if [ ! -f "$stage/${SAMPLE}_report.txt" ]; then	checks that this render wrote the text file into its empty staging folder
+scripts/run-all.sh	main	contract-read:24	html=$(publication_status "$report" "${S}/${SAMPLE}_report.html")	reports the available files after publication without reusing a result
+scripts/run-all.sh	main	contract-read:24	text=$(publication_status "$text_report" "${S}/${SAMPLE}_report.txt")	reports the available files after publication without reusing a result

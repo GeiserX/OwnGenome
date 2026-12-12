@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! og report render (--summary IN.json | --sample S --sample-dir DIR [--json OUT.json]
-//!                   [--declared-sex SEX] [--assets DIR] [--run-id ID])
+//!                   [--declared-sex SEX] [--assets DIR] [--run-id ID] [--time-collect])
 //!                  [-o REPORT.txt] [-o REPORT.html]
 //!                  [--search-index INDEX.json] [--charts-json CHARTS.json]
 //! ```
@@ -35,7 +35,7 @@ use crate::model::{Summary, py};
 use crate::{charts, html, index, text};
 
 const USAGE: &str = "usage: og report render (--summary IN.json | --sample SAMPLE --sample-dir SAMPLE_DIR \
-[--json OUT.json] [--declared-sex SEX] [--assets ASSETS] [--run-id ID]) [-o REPORT.txt] [-o REPORT.html] \
+[--json OUT.json] [--declared-sex SEX] [--assets ASSETS] [--run-id ID] [--time-collect]) [-o REPORT.txt] [-o REPORT.html] \
 [--search-index INDEX.json] [--charts-json CHARTS.json]";
 
 #[derive(Debug, Default)]
@@ -46,6 +46,7 @@ struct Args {
     json: Option<String>,
     declared_sex: Option<String>,
     run_id: Option<String>,
+    time_collect: bool,
     assets: Option<String>,
     out: Vec<String>,
     search_index: Option<String>,
@@ -76,6 +77,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--sample-dir" => a.sample_dir = Some(value()?),
             "--json" => a.json = Some(value()?),
             "--declared-sex" => a.declared_sex = Some(value()?),
+            "--time-collect" if inline.is_none() => a.time_collect = true,
             "--run-id" => a.run_id = Some(value()?),
             "--assets" => a.assets = Some(value()?),
             "-o" | "--out" => a.out.push(value()?),
@@ -152,7 +154,15 @@ fn collect(a: &Args, dest: &str, err: &mut dyn Write) -> Result<String, String> 
     if let Some(run_id) = &a.run_id {
         argv.extend(["--run-id".to_owned(), run_id.clone()]);
     }
+    let start = std::time::Instant::now();
     let rc = og_summary::collect::cli(&argv, &mut std::io::sink(), &mut &mut *err);
+    if a.time_collect {
+        let _ = writeln!(
+            err,
+            "Summary collect: {:.3} s",
+            start.elapsed().as_secs_f64()
+        );
+    }
     if rc != 0 {
         return Err(format!(
             "ERROR: og summary collect wrote no summary of {sample} (exit {rc})"

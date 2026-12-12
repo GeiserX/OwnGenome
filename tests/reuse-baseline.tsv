@@ -343,14 +343,6 @@ scripts/generate-report.sh	main	contract-read:24	--charts-json "$destination/${S
 scripts/generate-report.sh	main	contract-read:24	-o "$destination/${SAMPLE}_report.txt"
 scripts/generate-report.sh	main	contract-read:24	REPORT="${SAMPLE_DIR}/${SAMPLE}_report.txt"
 scripts/generate-report.sh	main	contract-read:24	from+=(--search-index "$destination/${SAMPLE}_search_index.json"
-scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_charts.json" ! -name "${SAMPLE}_delta.txt" ! -name "${SAMPLE}_delta.html" \
-scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_report.html" ! -name "${SAMPLE}_report.txt" ! -name "${SAMPLE}_search_index.json" \
-scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_report.html" ! -name "${SAMPLE}_report.txt" ! -name "${SAMPLE}_search_index.json" \
-scripts/generate-report.sh	summary_current	contract-read:24	! -name "${SAMPLE}_report.html" ! -name "${SAMPLE}_report.txt" ! -name "${SAMPLE}_search_index.json" \
-scripts/generate-report.sh	summary_current	newer	-o ! -type d -newer summary.json \
-scripts/generate-report.sh	summary_current	newer	-o -type d ! -path . ! -path ./logs -newer summary.json -print -quit \
-scripts/generate-report.sh	summary_current	newer	newer=$(find "${PGP_ROOT}/bin" "${PGP_ROOT}/bin/.og" "${PGP_ROOT}/assets" -maxdepth 0 -newer "$s" -print -quit 2> /dev/null) \
-scripts/generate-report.sh	summary_current	newer	newer=$(find "${PGP_ROOT}/bin" "${PGP_ROOT}/bin/.og" "${PGP_ROOT}/assets" -maxdepth 1 ! -type d -newer "$s" -print -quit 2> /dev/null) \
 scripts/lib/common.sh	input_stamp	input-stamp	[ -f "$f" ] || { echo "ERROR: input_stamp: no file ${f}" >&2; return 1; }
 scripts/lib/common.sh	input_stamp	input-stamp	input_stamp() {
 scripts/lib/common.sh	input_stamp	input-stamp	|| { echo "ERROR: input_stamp: could not checksum ${f}" >&2; return 1; }
@@ -372,8 +364,6 @@ scripts/run-all.sh	family_steps	contract-read:06	for f in "$G"/*/clinvar/*_clinv
 scripts/run-all.sh	family_steps	index-guard	for f in "$G"/*/vcf/*.g.vcf.gz; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/vcf/${m}.g.vcf.gz" ] || [ ! -f "${f}.tbi" ] || [ ! -s "${f}.pair.tsv" ] || HG+=("$m"); done
 scripts/run-all.sh	family_steps	marker	IBD=no; [ "$AF" = none ] || { [ -s "${AF}/panel/DONE" ] && [ -d "${AF}/maps" ] && IBD=yes; } || true
 scripts/run-all.sh	main	contract-read:03	B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
-scripts/run-all.sh	main	contract-read:24	echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
-scripts/run-all.sh	main	contract-read:24	echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
 scripts/run-all.sh	main	index-guard	&& for r in chip_germline_resource:af-only-gnomad chip_pon:1000g_pon chip_common_sites:small_exac_common_3; do f="${G}/somatic/${r#*:}.hg38.vcf.gz"; [ ! -e "${f}.tbi" ] || arg "--${r%%:*}" "$f"; done
 scripts/run-all.sh	main	index-guard	MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -s "$MC" ] && [ -s "${MC}.tbi" ]; then NF+=(--mito_clinvar "$MC"); fi; arg --gnomad_mito "${G}/gnomad_mito/${GNOMAD_MITO_URL##*/}"
 scripts/run-all.sh	main	index-guard	if [ -s "$RAF" ] && [ -s "${RAF}.tbi" ]; then

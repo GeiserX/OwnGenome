@@ -900,5 +900,7 @@ fn both_report_paths_write_the_charts_beside_the_report() {
             .contains("${meta.id}_charts.json")
     );
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
-    assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
+    assert!(sh.contains(r#"publish=(standalone "$SAMPLE_DIR" "$stage")"#));
+    assert!(sh.contains(r#"publish=(report "$SAMPLE_DIR" "$run_id" "$stage")"#));
+    assert!(sh.contains(r#"bash "$PGP_ROOT/scripts/publish-run.sh" "${publish[@]}""#));
 }
