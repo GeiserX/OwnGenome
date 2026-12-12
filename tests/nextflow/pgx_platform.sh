@@ -13,6 +13,35 @@ for pl in PACBIO ILLUMINA ONT; do
     printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr22\tLN:50818468\n@RG\tID:1\tPL:%s\n' "$pl" | samtools view -b -o "$pl.bam"
     samtools index "$pl.bam"
 done
+# A final file alone cannot reveal two tasks publishing to the same path.
+# Inspect each task directory before Nextflow's published copies hide a race.
+echo "trace.fields = 'name,process,workdir'" >writers.config
+check_writers() {
+    local run=$1 sample=$2 mode=$3 suffix expected actual process dir
+    for suffix in cyp2d6.tsv cyp2d6_depth_check.tsv; do
+        expected=$(awk -F'\t' -v path="{sample}/cyrius/{sample}_$suffix" -v mode="$mode" '
+            $1=="file" && $2==path {
+                n=split($4,writers,",")
+                for(i=1;i<=n;i++){
+                    split(writers[i],item,"@")
+                    if(item[2]==mode)print item[1]
+                }
+            }' "$root/assets/output_contract.tsv")
+        actual=$(
+            while IFS=$'\t' read -r _ process dir; do
+                process=${process##*:}
+                case "$process" in
+                    CYRIUS|CYP2D6_PLATFORM|CYRIUS_CHECK)
+                        if [[ -f "$dir/${sample}_$suffix" ]]; then echo "$process"; fi ;;
+                esac
+            done <"$run/trace.tsv"
+        )
+        if [[ "$actual" != "$expected" ]]; then
+            echo "FAIL $mode $suffix expected '${expected:-none}', saw '${actual:-none}'" >&2
+            return 1
+        fi
+    done
+}
 run_workflow() {
     local run=$1 platforms=$2
     shift 2
@@ -23,13 +52,14 @@ run_workflow() {
         for platform in $platforms; do
             printf '%s,%s,%s,%s,%s,female\n' "$platform" "$d/$platform.bam" "$d/$platform.bam.bai" "$d/in.vcf.gz" "$d/in.vcf.gz.tbi" >>input.csv
         done
-        nextflow run "$root/main.nf" -profile test -stub -ansi-log false -with-trace trace.tsv \
+        nextflow run "$root/main.nf" -profile test -stub -ansi-log false -c "$d/writers.config" -with-trace trace.tsv \
             --input "$PWD/input.csv" --outdir "$PWD/out" --tools cyrius,pypgx,pharmcat \
             --pypgx_bundle "$d/bundle" "$@" >run.log 2>&1
     )
 }
 run_workflow long 'PACBIO ONT' || { echo 'FAIL long reads require an installation'; exit 1; }
 for pl in PACBIO ONT; do
+    check_writers long "$pl" long
     dir=long/out/$pl
     grep -q 'not_run_long_reads' "$dir/cyrius/${pl}_cyp2d6.tsv"
     grep -q 'unsupported_platform' "$dir/cyrius/${pl}_cyp2d6_depth_check.tsv"
@@ -43,6 +73,8 @@ if grep -q ':CYRIUS_CHECK' long/trace.tsv; then exit 1; fi
 if grep -Eq ':(CYP2D6_DEPTH|CYRIUS) ' long/trace.tsv; then exit 1; fi
 echo 'PASS long reads without install'
 run_workflow missing 'ILLUMINA PACBIO' || { echo 'FAIL missing install stopped the workflow'; exit 1; }
+check_writers missing ILLUMINA short-missing
+check_writers missing PACBIO long
 short=missing/out/ILLUMINA
 grep -q $'\tNone\tnot_installed$' "$short/cyrius/ILLUMINA_cyp2d6.tsv"
 grep -q 'not_run_long_reads' missing/out/PACBIO/cyrius/PACBIO_cyp2d6.tsv
@@ -64,6 +96,8 @@ for process in CYP2D6_DEPTH CYRIUS; do
     grep -q ":${process} (ILLUMINA)" mixed/trace.tsv
     if grep -q ":${process} (PACBIO)" mixed/trace.tsv; then exit 1; fi
 done
+check_writers mixed ILLUMINA short-ready
+check_writers mixed PACBIO long
 grep -q 'PASS' mixed/out/ILLUMINA/cyrius/ILLUMINA_cyp2d6.tsv
 grep -q 'not_run_long_reads' mixed/out/PACBIO/cyrius/PACBIO_cyp2d6.tsv
 echo 'PASS mixed workflow routing'
