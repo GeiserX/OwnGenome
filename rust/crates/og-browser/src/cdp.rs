@@ -146,14 +146,14 @@ impl Browser {
                 None,
                 CALL_TIMEOUT,
             )?;
-            let target = field(&t, "targetId");
+            let target = into_field(t, "targetId");
             let a = b.send(
                 "Target.attachToTarget",
                 obj([("targetId", target), ("flatten", Value::Bool(true))]),
                 None,
                 CALL_TIMEOUT,
             )?;
-            b.session = match field(&a, "sessionId") {
+            b.session = match into_field(a, "sessionId") {
                 Value::Str(id) => id,
                 v => return Err(format!("Target.attachToTarget: no sessionId in {v:?}")),
             };
@@ -210,42 +210,43 @@ impl Browser {
                     return Err(format!("{method}: Chrome closed the pipe"));
                 }
             };
-            if field(&m, "id") != Value::Int(id) {
+            if field(&m, "id") != &Value::Int(id) {
                 self.note(&m);
                 continue;
             }
-            if let Value::Object(e) = field(&m, "error") {
-                return Err(format!(
-                    "{method}: {}",
-                    field(&Value::Object(e), "message").as_text()
-                ));
+            let error = field(&m, "error");
+            if matches!(error, Value::Object(_)) {
+                return Err(format!("{method}: {}", field(error, "message").as_text()));
             }
-            return Ok(field(&m, "result"));
+            return Ok(into_field(m, "result"));
         }
     }
 
     /// Keep an event that reports a page error: an uncaught exception, a
     /// `console.error` call, or a message from Chrome that could not be read.
     fn note(&mut self, m: &Value) {
+        let Value::Str(method) = field(m, "method") else {
+            return;
+        };
         let p = field(m, "params");
-        match field(m, "method").as_text().as_str() {
+        match method.as_str() {
             UNREADABLE => self.errors.push(format!(
                 "unreadable DevTools message: {}",
-                field(&p, "text").as_text()
+                field(p, "text").as_text()
             )),
             "Runtime.exceptionThrown" => {
-                let d = field(&p, "exceptionDetails");
-                let desc = field(&field(&d, "exception"), "description").as_text();
+                let d = field(p, "exceptionDetails");
+                let desc = field(field(d, "exception"), "description").as_text();
                 self.errors.push(if desc.is_empty() {
-                    field(&d, "text").as_text()
+                    field(d, "text").as_text()
                 } else {
                     desc
                 });
             }
-            "Runtime.consoleAPICalled" if field(&p, "type") == s("error") => {
-                let args = match field(&p, "args") {
+            "Runtime.consoleAPICalled" if field(p, "type") == &s("error") => {
+                let args: &[Value] = match field(p, "args") {
                     Value::Array(a) => a,
-                    _ => Vec::new(),
+                    _ => &[],
                 };
                 let words: Vec<String> = args
                     .iter()
@@ -292,16 +293,16 @@ impl Browser {
             Some(&session),
             timeout,
         )?;
-        if let Value::Object(d) = field(&r, "exceptionDetails") {
-            let d = Value::Object(d);
-            let desc = field(&field(&d, "exception"), "description").as_text();
+        let d = field(&r, "exceptionDetails");
+        if matches!(d, Value::Object(_)) {
+            let desc = field(field(d, "exception"), "description").as_text();
             return Err(if desc.is_empty() {
-                field(&d, "text").as_text()
+                field(d, "text").as_text()
             } else {
                 desc
             });
         }
-        let res = field(&r, "result");
+        let res = into_field(r, "result");
         if let Value::Str(u) = field(&res, "unserializableValue") {
             return match u.as_str() {
                 "Infinity" => Ok(Value::Float(f64::INFINITY)),
@@ -311,7 +312,7 @@ impl Browser {
                 other => Err(format!("{expr}: the value {other} has no JSON form")),
             };
         }
-        Ok(field(&res, "value"))
+        Ok(into_field(res, "value"))
     }
 
     /// Evaluate `expr` every 0.2 s until its value is truthy, and return
@@ -385,9 +386,18 @@ fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
 }
 
 /// `v[key]`, `Null` when `v` is not an object or has no such key.
-fn field(v: &Value, key: &str) -> Value {
+fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
     match v {
-        Value::Object(m) => m.get(key).cloned().unwrap_or(Value::Null),
+        Value::Object(m) => m.get(key).unwrap_or(&Value::Null),
+        _ => &Value::Null,
+    }
+}
+
+/// Move a result out of its discarded DevTools envelope. Page captures
+/// and predicate tables can be large, with several nested result objects.
+fn into_field(v: Value, key: &str) -> Value {
+    match v {
+        Value::Object(mut m) => m.swap_remove(key).unwrap_or(Value::Null),
         _ => Value::Null,
     }
 }

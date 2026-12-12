@@ -1,0 +1,1 @@
+- Clarify the short-read limit in the repeat expansion guide. Fifty CAG units fill a 150 bp read, so a repeat must be shorter for a read to span it with flanking sequence on both sides. Explain how the report presents a lower bound and how expansion detection differs from sizing.
