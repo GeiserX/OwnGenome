@@ -54,6 +54,19 @@ async function exercise(browser, site, renderer) {
   assert.equal(await page.locator('.gx-rows button').count(), 0);
   assert.equal(await page.locator('.gx-save').isDisabled(), true);
   await search.fill('');
+  const secondName = await page.locator('.gx-name').nth(1).textContent();
+  const total = await page.locator('.gx-row').count();
+  await page.locator('.gx-step').last().click();
+  assert.equal(await page.locator('.gx-detail .gx-step').last().evaluate(b =>
+    b.getAttribute('aria-describedby')?.split(' ').map(id => document.getElementById(id)?.textContent).join(' ') || ''), '2 / ' + total + ' ' + secondName);
+  await page.locator('.gx-tools select').selectOption('medicine');
+  assert.match(await page.locator('.gx-pos').first().textContent(), /^Gene span/);
+  const download = page.waitForEvent('download');
+  await page.locator('.gx-save').click();
+  const file = JSON.parse(await require('node:fs/promises').readFile(await (await download).path(), 'utf8'));
+  assert.equal(file.findings[0].placement, 'gene span');
+  assert.ok(file.findings[0].plan.length);
+  assert.ok(file.findings.every(f => f.level === file.findings[0].level));
   await page.locator('.gx-rows button').first().focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
@@ -67,7 +80,7 @@ async function exercise(browser, site, renderer) {
 
 (async () => {
   assert.ok(process.argv[2], 'pass the synthetic demo directory');
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
   try {
     for (const renderer of ['webgl2', 'canvas']) await exercise(browser, path.resolve(process.argv[2]), renderer);
   } finally { await browser.close(); }

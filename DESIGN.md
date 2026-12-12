@@ -12,7 +12,7 @@ A person should be able to follow a finding from plain language to the evidence 
 
 ## Rendering and data flow
 
-Use WebGL2 for batched, depth-tested geometry, with ordinary HTML controls and a readable fallback. It works on more devices than [WebGPU](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API). Use requestAnimationFrame only while moving or dirty. Keep text and precise tracks in the existing map. A focused backbone renderer keeps the reference cache and code smaller than a general [Mol*](https://molstar.org/) installation. No runtime CDN or new framework.
+Use WebGL2 for batched chromosome bands and depth-tested protein geometry, with ordinary HTML controls and a readable fallback. It works on more devices than [WebGPU](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API). Use requestAnimationFrame only while moving or dirty. Keep text and precise tracks in the existing map. A focused backbone renderer keeps the reference cache and code smaller than a general [Mol*](https://molstar.org/) installation. No runtime CDN or new framework.
 
 The authenticated person page supplies visible results and the map's already filtered rows. Refresh invalidates selection, search and export together. Genomic intervals stay zero-based, half-open internally. Show one-based inclusive positions. Reuse the snapshot-bound map and chromosome gene files. Keep whole-genome VCFs out of the browser. Limit detail to the current interval, discard superseded responses and never trust adjacent index files. Search text stays in memory. Load reference geometry only from a local installation built from a [bulk human proteome release](https://alphafold.ebi.ac.uk/download), with its attribution and version. No gene-specific external lookup.
 

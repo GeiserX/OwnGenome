@@ -32,6 +32,7 @@ dialog.gx {
 }
 .gx::backdrop { background: rgb(2 6 10 / 83%); }
 .gx :focus-visible { outline: 3px solid #ffda96; outline-offset: -3px; }
+.gx .gx-zoom:focus-visible { outline-offset: 3px; }
 .gx button:disabled { opacity: .55; cursor: default; }
 .gx a { color: var(--mint); }
 .gx-header, .gx-caption, .gx-tools, .gx-count, .gx-pager, .gx-tours {

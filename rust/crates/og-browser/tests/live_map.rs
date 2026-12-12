@@ -4326,6 +4326,15 @@ fn explorer_opens_filters_and_returns_to_the_map() {
     let Some(mut d) = Demo::new("explorer") else {
         return;
     };
+    if std::env::var_os("OG_EXPLORER_CHECKS").is_some() {
+        let status = Command::new("node")
+            .arg(repo_root().join("tests/explorer/render.cjs"))
+            .arg(&d.site)
+            .env("CHROME", og_browser::find_chrome().expect("demo browser"))
+            .status()
+            .expect("start the explorer pixel checks");
+        assert!(status.success(), "explorer pixel checks failed");
+    }
     d.map_page(S, "#genome");
     assert!(d.wait("!!document.querySelector('.gx-launch:enabled')", 5));
     d.ev("document.querySelector('.gx-launch').click()");

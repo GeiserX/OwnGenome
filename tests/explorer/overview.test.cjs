@@ -32,10 +32,16 @@ test('bands preserve length, gaps and centromeres', () => {
 test('five million sorted calls, 1000 random 2 kb windows, bounded lookup cost', () => {
   const positions = new Uint32Array(5000000);
   for (let i=0; i<positions.length; i++) positions[i] = i*40;
+  let reads = 0;
+  const tracked = new Proxy(positions, { get(target, key) {
+    if (key !== 'length') reads++;
+    return target[key];
+  }});
   const start = performance.now();
   for (let i=0; i<1000; i++) {
     const first = (i * 37337) % 4999950;
-    assert.deepEqual(region(positions, first*40, first*40+2000), [first, first+50]);
+    assert.deepEqual(region(tracked, first*40, first*40+2000), [first, first+50]);
   }
-  assert.ok(performance.now() - start < 250, 'viewport searches exceeded 250 ms');
+  assert.ok(reads <= 46000, 'each window needs at most two binary searches');
+  assert.ok(performance.now() - start < 1000, 'viewport searches exceeded one second');
 });

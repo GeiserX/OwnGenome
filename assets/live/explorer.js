@@ -14,8 +14,9 @@
   function save(records, build) {
     const items = records.map(({ finding: f, row }) => ({
       title: f.title, gene: f.gene, level: f.level_words, place: D.locus(row),
-      hgvs: row?.hgvs, zygosity: row?.zyg, detail: f.detail,
-      explanation: f.text, evidence: f.evidence, caveat: f.caveat, steps: f.steps
+      placement: !row ? 'unplaced' : f.viewer ? 'reported locus' : 'gene span',
+      variant: row?.hgvs, zygosity: row?.zyg, detail: f.detail,
+      explanation: f.text, evidence: f.evidence, caveat: f.caveat, plan: f.plan, pipelineSteps: f.steps
     }));
     const file = new Blob([JSON.stringify({ build, findings: items }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(file);
@@ -115,8 +116,13 @@
       const next = button('step', 'Next →', () => move(1));
       const prev = button('step', '← Previous', () => move(-1));
       next.disabled = prev.disabled = filtered.length < 2;
-      add(detail, add(node('div', 'pager'), prev, node('span', 'counter', (i+1) + ' / ' + filtered.length), next),
-        U.findingLevel(f.level, f.level_words), node('h3', 'title', f.title),
+      const counter = node('span', 'counter', (i+1) + ' / ' + filtered.length);
+      counter.id = 'gx-counter';
+      const heading = node('h3', 'title', f.title);
+      heading.id = 'gx-finding';
+      for (const step of [prev, next]) step.setAttribute('aria-describedby', 'gx-counter gx-finding');
+      add(detail, add(node('div', 'pager'), prev, counter, next),
+        U.findingLevel(f.level, f.level_words), heading,
         node('p', 'lead', f.text));
       const facts = [['Gene', f.gene], [row && !f.viewer ? 'Gene span' : 'Location', D.locus(row)], ['Variant', row?.hgvs],
         ['Zygosity', ({het: 'Heterozygous', hom: 'Homozygous', hemi: 'Hemizygous'})[row?.zyg]], ['Detail', f.detail]].filter(pair => pair[1]);
@@ -150,7 +156,7 @@
         });
         b.setAttribute('aria-pressed', 'false');
         add(b, node('span', 'gene', f.gene || '—'), node('span', 'name', f.title),
-          node('span', 'pos', D.locus(row) || 'Unplaced'));
+          node('span', 'pos', row ? (f.viewer ? '' : 'Gene span · ') + D.locus(row) : 'Unplaced'));
         add(rows, b);
       });
       pick(0);

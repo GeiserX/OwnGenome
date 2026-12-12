@@ -27,6 +27,13 @@ while IFS= read -r target; do
 done <<< "$targets"
 [ "${#args[@]}" -gt 0 ] || { echo "ERROR: empty og-browser shard $shard" >&2; exit 1; }
 
+if [ "$shard" = demo ]; then
+  # Reuse the demo and Chrome that live_map already starts. Playwright is
+  # test-only. Its browser download and package lifecycle scripts stay off.
+  node --test ../tests/explorer/*.test.cjs
+  npm ci --prefix ../tests/explorer --ignore-scripts --no-audit --no-fund --prefer-offline
+  export OG_EXPLORER_CHECKS=1
+fi
 if [ "$shard" = rest ]; then
   args+=(--lib)
   cargo test --locked --no-fail-fast -p og-browser --doc

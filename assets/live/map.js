@@ -211,7 +211,13 @@
     launch.disabled = true;
     if (opts.report && window.PGPExplorer && window.HTMLDialogElement) { head.insertBefore(launch, crumb); }
     function dismiss() {
-      if (dismissExplorer) { dismissExplorer(); dismissExplorer = null; }
+      if (!dismissExplorer) { return; }
+      dismissExplorer();
+      dismissExplorer = null;
+      if (fig.isConnected) {
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      }
     }
     function explorerKey() {
       var report = opts.report();
