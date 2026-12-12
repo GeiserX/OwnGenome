@@ -98,7 +98,7 @@ changed() {
     image_vars "${root}/versions.env"
     return 0
   fi
-  grep -E "$HARNESS_RE" <<< "$files" | grep -qvx 'tests/smoke/README\.md' && harness=true
+  grep -E "$HARNESS_RE" <<< "$files" | grep -vx 'tests/smoke/README\.md' > /dev/null && harness=true
   if $harness && $tip; then
     echo "the image test itself changed, on a batch tip: every image" >&2
     image_vars "${root}/versions.env"
