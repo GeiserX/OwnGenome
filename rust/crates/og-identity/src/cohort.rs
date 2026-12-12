@@ -425,7 +425,9 @@ pub fn mark(path: &Path, caveat: Mark) -> Result<Status, IdentityError> {
             IdentityError::Failed(Refusal::new("a status file has no identity row to mark"))
         })?;
     let current = Status::parse(current).ok_or_else(|| {
-        IdentityError::Failed(Refusal::new("a status file shows an unknown identity status"))
+        IdentityError::Failed(Refusal::new(
+            "a status file shows an unknown identity status",
+        ))
     })?;
     let cohort = text
         .lines()

@@ -200,7 +200,8 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
     let input_identity =
-        super::input_identity(Path::new(&input.sample_dir), &folder.index, &input.sample)?;
+        super::input_identity(Path::new(&input.sample_dir), &folder.index, &input.sample)
+            .map_err(|e| e.to_string())?;
     let summary = Summary {
         sample: input.sample.clone(),
         generated_utc: time::utc_minute(now).unwrap_or_default(),

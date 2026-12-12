@@ -2,25 +2,30 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     INTAKE — the intake gate, the one place the samplesheet is read
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    docs/design/sample-identity.md. Only this file reads --input
-    (tests/test_intake_gate.sh holds it). It gives the rest of the pipeline
-    two things:
+    docs/design/sample-identity.md. Only this file reads --input. It
+    gives the rest of the pipeline two things:
 
     - intake_rows(): the checked samplesheet's facts, one per row, with no
       path in them: the sample, its row number, its sex and the names of
       the columns the row fills. main.nf decides on these at launch.
     - INTAKE: each BAM, CRAM, VCF and gVCF a row gives, through
-      INTAKE_FORMAT once, as [meta, row, column, role, file, index]. og
-      identity format checks the column's role against the file's bytes
-      and stops the run on a mismatch, naming the row and column. Every
-      step after the gate gets the role INTAKE_FORMAT read, never the
-      column, so a VCF in the gvcf column stops here, before GVCF_PRECHECK
-      reads or normalizes it. FASTQ files make no format claim og can
-      check: the aligners read them. A row's call-pair provenance is a
-      table GVCF_PRECHECK checks against the pair.
+      INTAKE_FORMAT once, as [meta, row, column, role, [file, index],
+      receipt]. og identity format checks the column's role against the
+      file's bytes and stops the run on a mismatch, naming the row and
+      column. Every step after the gate gets the role INTAKE_FORMAT read,
+      never the column, so a VCF in the gvcf column stops here, before
+      GVCF_PRECHECK reads or normalizes it. FASTQ files make no format
+      claim og can check: the aligners read them. A row's call-pair
+      provenance is a table GVCF_PRECHECK checks against the pair.
 
-    No row of the samplesheet leaves this file: a step outside it has no
-    path to read but the checked ones INTAKE emits.
+    The gate holds at run time, not by a scan of the code. INTAKE_FORMAT
+    writes a receipt for each file (bin/og-intake-receipt): the row, the
+    column, the role and the sha256 of the file and its index. Every later
+    intake task (VCF_PRECHECK, GVCF_PRECHECK, ALIGNMENT_PRECHECK,
+    CRAM_TO_BAM, IDENTITY_BIND) checks it before it reads the file, so a
+    file that reaches one by any other route stops the run. No function
+    here returns a row with its paths: intake_rows() returns facts, and
+    intake_check() only checks rows it is given.
 
     Columns: sample, then one starting point per row:
       fastq_1,fastq_2  reads: trimmed, aligned and called here
@@ -45,14 +50,10 @@ def intake_columns() {
             'gvcf', 'gvcf_index', 'gvcf_provenance']
 }
 
-// The samplesheet's rows, read and checked. A message names the row by
-// its place in the samplesheet (and its column), never by the sample's
-// name, a label or a path.
-def intake_sheet(List tools_list) {
-    if (!params.input) {
-        error "Please provide a samplesheet with --input <samplesheet.csv>"
-    }
-    def rows = file(params.input, checkIfExists: true).splitCsv(header: true, strip: true)
+// Checks the samplesheet's rows and returns their facts (intake_facts).
+// A message names the row by its place in the samplesheet (and its
+// column), never by the sample's name, a label or a path.
+def intake_check(List rows, List tools_list) {
     def prs_requires_gvcf = tools_list.contains('prs') && params.pgs_scoring &&
                             params.prs_keep_ambiguous.toString() == 'true'
     def seen = [:]
@@ -70,6 +71,12 @@ def intake_sheet(List tools_list) {
         // bin/cpsr_sample_id.)
         if (row.sample.startsWith('-')) {
             error "${at}: the sample name starts with '-', which tools read as an option. Start it with a letter or digit."
+        }
+        // The sample's records live in a folder named after it, and og
+        // skips dot folders: a name that starts with '.' would hide them
+        // from the next run.
+        if (row.sample.startsWith('.')) {
+            error "${at}: the sample name starts with '.', which would hide the sample's identity record from the next run. Start it with a letter or digit."
         }
         // Sample ids name the output directory and key every per-sample join
         if (seen.containsKey(row.sample)) {
@@ -128,7 +135,7 @@ def intake_sheet(List tools_list) {
                   "Add a 'sex' column (male or female) to the samplesheet, or remove 'expansion_hunter' from --tools."
         }
     }
-    return rows
+    return intake_facts(rows)
 }
 
 // A row's facts: no path, only what main.nf decides on.
@@ -142,7 +149,15 @@ def intake_facts(List rows) {
 
 // The checked samplesheet's facts, one per row, in its order.
 def intake_rows(List tools_list) {
-    return intake_facts(intake_sheet(tools_list))
+    if (!params.input) {
+        error "Please provide a samplesheet with --input <samplesheet.csv>"
+    }
+    return intake_check(file(params.input, checkIfExists: true).splitCsv(header: true, strip: true), tools_list)
+}
+
+// The meta map of a row: its sample and sex.
+def intake_meta(Map row) {
+    return [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null]
 }
 
 workflow INTAKE {
@@ -153,19 +168,20 @@ workflow INTAKE {
     main:
     // Read again here, so no row leaves this file. The facts must be the
     // ones main.nf decided on: a samplesheet changed in between stops the run.
-    def sheet = intake_sheet(tools_list)
-    if (intake_facts(sheet) != rows) {
+    def sheet = file(params.input, checkIfExists: true).splitCsv(header: true, strip: true)
+    if (intake_check(sheet, tools_list) != rows) {
         error "the samplesheet changed while the run was starting. Start the run again."
     }
-    def meta_of = { row -> [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null] }
     def index_of = [bam: 'bam_index', cram: 'crai', vcf: 'vcf_index', gvcf: 'gvcf_index']
     ch_intake = channel.fromList(sheet.withIndex().collectMany { row, i ->
         index_of.findAll { column, _index -> row[column] }.collect { column, index ->
-            [meta_of.call(row), i + 1, column, file(row[column], checkIfExists: true), file(row[index], checkIfExists: true)]
+            def f = file(row[column], checkIfExists: true)
+            def x = file(row[index], checkIfExists: true)
+            [intake_meta(row), i + 1, column, [f, x], f, x]
         }
     })
     ch_fastq = channel.fromList(sheet.findAll { row -> row.fastq_1 }.collect { row ->
-        [meta_of.call(row), file(row.fastq_1, checkIfExists: true), file(row.fastq_2, checkIfExists: true)]
+        [intake_meta(row), file(row.fastq_1, checkIfExists: true), file(row.fastq_2, checkIfExists: true)]
     })
     ch_proof = channel.fromList(sheet.withIndex().findAll { row, _i -> row.gvcf }.collect { row, i ->
         def proof = file(row.gvcf_provenance ?: "${row.gvcf}.pair.tsv")
@@ -178,7 +194,7 @@ workflow INTAKE {
     INTAKE_FORMAT(ch_intake)
 
     emit:
-    checked  = INTAKE_FORMAT.out.input   // [meta, row, column, role, file, index]
+    checked  = INTAKE_FORMAT.out.input   // [meta, row, column, role, [file, index], receipt]
     fastq    = ch_fastq                  // [meta, fastq_1, fastq_2]
     proof    = ch_proof                  // [sample, call-pair provenance]
     versions = INTAKE_FORMAT.out.versions

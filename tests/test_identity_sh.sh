@@ -55,7 +55,8 @@
 #     whose name holds '=' is bound whole;
 #   - IDENTITY_BIND's and IDENTITY_COHORT's script: blocks, rendered as
 #     Nextflow would, run the same and write the status, the record and the
-#     cohort's verdict, IDENTITY_BIND's on files named with '=';
+#     cohort's verdict, IDENTITY_BIND's on inputs staged under fixed
+#     names and checked against their intake receipts;
 #   - INTAKE_FORMAT's script: block refuses a BAM in the CRAM column and a
 #     VCF in the gVCF column, naming the row and column, before any other
 #     task reads the file, and passes each file in its own column;
@@ -837,9 +838,11 @@ else
 fi
 
 # --- IDENTITY_BIND's script: block --------------------------------------------------
-# Rendered with the values Nextflow would give it; the Groovy specs list is
-# what the module builds from roles and the folders inputs and indexes are
-# staged in, here for an input and an index whose names hold '='.
+# Rendered with the values Nextflow would give it; the Groovy links and
+# specs are what identity_links and identity_specs build for one VCF. The
+# task stages the input, its index and its intake receipt under fixed names
+# (in1/in, ix1/in.idx, rc1/in.receipt), checks the receipt, and links them
+# as n1.vcf.gz and n1.vcf.gz.tbi: no file name reaches the script.
 awk '
   /^process IDENTITY_BIND / { p = 1 }
   p && /^    script:/ { s = 1; next }
@@ -847,7 +850,8 @@ awk '
   s && q == 1 { print }' "${REPO}/modules/local/identity/main.nf" > "${WORK}/block.groovy"
 sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -e "s|\${reference}|ref.fa|g" \
     -e "s|\${workflow.runName}|test_run|g" -e "s|\${allow}||g" -e "s|\${assay}|wgs|g" -e "s|\${meta.id}|M|g" -e "s|\${roster}|roster.txt|g" \
-    -e "s|\${specs}|vcf in1/* ix1/*|g" -e "s|\${task.process}|IDENTITY_BIND|g" \
+    -e "s|\${links}|og-intake-receipt check 1 vcf in1/in ix1/in.idx rc1/in.receipt; ln -s in1/in n1.vcf.gz; ln -s ix1/in.idx n1.vcf.gz.tbi|g" \
+    -e "s|\${specs}|vcf n1.vcf.gz n1.vcf.gz.tbi|g" -e "s|\${task.process}|IDENTITY_BIND|g" \
     -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
     -e 's|\\\\|\\|g' -e 's|\\\$|$|g' "${WORK}/block.groovy" > "${WORK}/block.sh"
 if grep -n "[$]{" "${WORK}/block.sh"; then
@@ -861,21 +865,22 @@ else
   pass "IDENTITY_BIND's command does not hold the sample's name"
 fi
 T2=$(mktemp -d "${WORK}/nf.XXXXXX")
-mkdir -p "${T2}/in1" "${T2}/ix1" "${T2}/prior"
+mkdir -p "${T2}/in1" "${T2}/ix1" "${T2}/rc1" "${T2}/prior"
 vcf "${T2}/m.vcf" KITM PM
-gzip -c "${T2}/m.vcf" > "${T2}/in1/s=lab.vcf.gz"
-: > "${T2}/ix1/s=lab.vcf.gz.tbi"
+gzip -c "${T2}/m.vcf" > "${T2}/in1/in"
+: > "${T2}/ix1/in.idx"
+"${REPO}/bin/og-intake-receipt" write 1 vcf "${T2}/in1/in" "${T2}/ix1/in.idx" "${T2}/rc1/in.receipt"
 cp "${REPO}/scripts/lib/identity.sh" "${T2}/identity.sh"
 : > "${T2}/sites.vcf.gz"; : > "${T2}/ref.fa"; printf 'M\n' > "${T2}/roster.txt"
 set +e
-OUT=$(cd "$T2" && OG_SAMPLE=M bash -euo pipefail "${WORK}/block.sh" 2>&1)
+OUT=$(cd "$T2" && OG_SAMPLE=M PATH="${PATH}:${REPO}/bin" bash -euo pipefail "${WORK}/block.sh" 2>&1)
 RC=$?
 set -e
 note
 if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv" &&
    grep -q $'^note\tone input: ' "${T2}/M.identity.tsv" &&
    [ -f "${T2}/rec/M/binding.json" ] && owner_only "${T2}/rec/M" &&
-   [ -L "${T2}/in1/s=lab.vcf.gz.tbi" ] && grep -q 's=lab.vcf.gz"' "${T2}/rec/M/binding.json" &&
+   [ -L "${T2}/n1.vcf.gz.tbi" ] && grep -q '"n1.vcf.gz"' "${T2}/rec/M/binding.json" &&
    grep -q 'somalier: test' "${T2}/versions.yml" &&
    ! grep -q 'KITM' "${T2}/M.identity.tsv"; then
   pass "IDENTITY_BIND's block binds the row, writes the status without a label, and keeps the record private"
@@ -988,8 +993,11 @@ fi
 # Nextflow would: a file in the wrong column (a BAM as a CRAM, a VCF as a
 # gVCF) stops the task, naming the row and column, and no role comes out
 # for a later step to route on. The right column passes, with the role og
-# read. No validator is staged for the block: INTAKE_FORMAT calls none, so
-# a misplaced VCF stops before any validator reads it.
+# read, and a receipt (bin/og-intake-receipt) of that role and the file's
+# sha256, which every later intake task checks; a refusal writes none. The
+# file is staged as in.data, so the script names no file. No validator is
+# staged for the block: INTAKE_FORMAT calls none, so a misplaced VCF stops
+# before any validator reads it.
 awk '
   /^process INTAKE_FORMAT / { p = 1 }
   p && /^    script:/ { s = 1; next }
@@ -1000,44 +1008,44 @@ awk '
 intake() {
   local column=$1 file=$2 t
   t=$(mktemp -d "${WORK}/if.XXXXXX")
-  mkdir "${t}/intake"
-  cp "$file" "${t}/intake/QZSENT7.in"
-  sed -e "s|\${column}|${column}|g" -e "s|\${row}|1|g" -e "s|\${input}|intake/QZSENT7.in|g" \
+  cp "$file" "${t}/in.data"
+  : > "${t}/in.index"
+  sed -e "s|\${column}|${column}|g" -e "s|\${row}|1|g" \
       -e "s|\${task.process}|INTAKE_FORMAT|g" -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
       -e 's|\\\$|$|g' "${WORK}/intake.groovy" > "${t}/block.sh"
   if grep -n "[$]{" "${t}/block.sh" || grep -q 'validator' "${t}/block.sh"; then
     fail "INTAKE_FORMAT's block has a Groovy value this test does not render, or calls a validator"
   fi
   set +e
-  OUT=$(cd "$t" && bash -euo pipefail -c 'source ./block.sh; printf "ROLE=%s\n" "$ROLE"' 2>&1)
+  OUT=$(cd "$t" && PATH="${PATH}:${REPO}/bin" bash -euo pipefail -c 'source ./block.sh; printf "ROLE=%s\n" "$ROLE"' 2>&1)
   RC=$?
   set -e
   ROLE=$(sed -n 's/^ROLE=//p' <<<"$OUT")
+  RECEIPT="${t}/in.receipt"
 }
 intake cram "${WORK}/s1p.bam"; note
-if [ "$RC" -ne 0 ] && [ -z "$ROLE" ] &&
-   grep -q "^ERROR: samplesheet row 1, column cram: the file was given as a CRAM, but its bytes are a BAM" <<<"$OUT" &&
-   ! grep -q QZSENT7 <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && [ -z "$ROLE" ] && [ ! -e "$RECEIPT" ] &&
+   grep -q "^ERROR: samplesheet row 1, column cram: the file was given as a CRAM, but its bytes are a BAM" <<<"$OUT"; then
   pass "INTAKE_FORMAT refuses a BAM in the CRAM column, naming the row and column, before CRAM_TO_BAM reads it"
 else
   fail "INTAKE_FORMAT, a BAM as a CRAM: rc=${RC}: ${OUT}"
 fi
 intake gvcf "${WORK}/s1.vcf"; note
-if [ "$RC" -ne 0 ] && [ -z "$ROLE" ] &&
-   grep -q "^ERROR: samplesheet row 1, column gvcf: the file was given as a gVCF, but its bytes are a VCF" <<<"$OUT" &&
-   ! grep -q QZSENT7 <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && [ -z "$ROLE" ] && [ ! -e "$RECEIPT" ] &&
+   grep -q "^ERROR: samplesheet row 1, column gvcf: the file was given as a gVCF, but its bytes are a VCF" <<<"$OUT"; then
   pass "INTAKE_FORMAT refuses a VCF in the companion gVCF column before GVCF_PRECHECK's validator reads it"
 else
   fail "INTAKE_FORMAT, a VCF as a gVCF: rc=${RC}: ${OUT}"
 fi
 intake cram "${REPO}/tests/fixtures/identity-index/s.cram"; note
-if [ "$RC" -eq 0 ] && [ "$ROLE" = cram ]; then
+if [ "$RC" -eq 0 ] && [ "$ROLE" = cram ] && grep -q "^role[[:space:]]cram$" "$RECEIPT" &&
+   (cd "$(dirname "$RECEIPT")" && "${REPO}/bin/og-intake-receipt" check 1 cram in.data in.index in.receipt); then
   pass "INTAKE_FORMAT passes an authentic CRAM in the CRAM column, as a CRAM"
 else
   fail "INTAKE_FORMAT, an authentic CRAM: rc=${RC}: ${OUT}"
 fi
 intake bam "${WORK}/s1p.bam"; note
-if [ "$RC" -eq 0 ] && [ "$ROLE" = bam ]; then
+if [ "$RC" -eq 0 ] && [ "$ROLE" = bam ] && grep -q "^role[[:space:]]bam$" "$RECEIPT"; then
   pass "INTAKE_FORMAT passes a BAM in the BAM column, as a BAM"
 else
   fail "INTAKE_FORMAT, a BAM: rc=${RC}: ${OUT}"

@@ -60,7 +60,7 @@ process IDENTITY_ROSTER {
     label 'process_single'
 
     input:
-    val(ids)
+    env('OG_ROSTER')   // the samples, space-separated, so no name is in the script
 
     output:
     path "roster.txt",   emit: roster
@@ -70,9 +70,10 @@ process IDENTITY_ROSTER {
     task.ext.when == null || task.ext.when
 
     script:
-    def names = (ids instanceof List ? ids : [ids]).collect { "'${it}'" }.join(' ')
+    // Sample names hold only letters, digits, '.', '_' and '-' (intake),
+    // so the unquoted list splits into one name per word.
     """
-    printf '%s\\n' ${names} > roster.txt
+    printf '%s\\n' \$OG_ROSTER > roster.txt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -103,7 +104,10 @@ process IDENTITY_BIND {
     // command Nextflow prints when a task fails does not name it.
     // roles: bam, cram, vcf or gvcf, one per input, the anchor first;
     // bam:cram for the BAM CRAM_TO_BAM wrote, so a message names column cram.
-    tuple val(meta), val(row), env('OG_SAMPLE'), val(roles), path(inputs, stageAs: 'in?/*'), path(indexes, stageAs: 'ix?/*')
+    // kinds: per input, its extension and its index's (['vcf.gz', 'tbi']).
+    // Each input, index and intake receipt is staged under a fixed name.
+    tuple val(meta), val(row), env('OG_SAMPLE'), val(roles), val(kinds),
+          path(inputs, stageAs: 'in?/in'), path(indexes, stageAs: 'ix?/in.idx'), path(receipts, stageAs: 'rc?/in.receipt')
     path(roster)
     path(prior, stageAs: 'prior')   // the run's .owngenome-identity folder, or an empty one
     path(sites)                     // somalier's sites, or [] for label rules only
@@ -120,17 +124,17 @@ process IDENTITY_BIND {
     task.ext.when == null || task.ext.when
 
     script:
-    def il = inputs instanceof List ? inputs : [inputs]
-    def xl = indexes instanceof List ? indexes : [indexes]
-    // Each input as three words, role, file and index: the file and the
-    // index by the folder each is staged in (in1/*, ix1/*), so no file name
-    // is written into the script or parsed.
-    def staged = { p -> "${p}".tokenize('/')[0] + '/*' }
-    def specs = [roles, il, xl].transpose().collect { r, f, x -> "${r} ${staged.call(f)} ${staged.call(x)}" }.join(' ')
+    // Each input is checked against its intake receipt, then linked under
+    // the extensions htslib reads (n1.vcf.gz, n1.vcf.gz.tbi); identity_row
+    // gets role, file and index by those links. No file name is written
+    // into the script.
+    def links = identity_links(row, roles, kinds)
+    def specs = identity_specs(roles, kinds)
     def allow = params.allow_unverified_identity?.toString() == 'true' ? 'accept' : ''
     def sites_path = sites ? "${sites}" : ''
     def assay = params.model_type == 'WES' ? 'exome' : 'wgs'
     """
+    ${links}
     . ./${identity_lib}
     IDENTITY_SITES='${sites_path}' IDENTITY_REF='${reference}' IDENTITY_RUN='${workflow.runName}' \\
         IDENTITY_ASSAY='${assay}' OG_IDENTITY_UNVERIFIED='${allow}' \\
@@ -145,7 +149,9 @@ process IDENTITY_BIND {
 
     stub:
     // roles: the roles the row was bound with, for the stub run's checks.
+    def links = identity_links(row, roles, kinds)
     """
+    ${links}
     mkdir -p "rec/\$OG_SAMPLE"
     printf 'key\\tvalue\\nsample\\t%s\\nidentity\\tnot_checked\\ninputs\\t0\\nnote\\tNOT CHECKED: a stub run\\nroles\\t%s\\n' "\$OG_SAMPLE" '${roles.join(' ')}' > "\$OG_SAMPLE.identity.tsv"
     printf '"%s":\\n    somalier: %s\\n    owngenome: stub\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
@@ -229,16 +235,7 @@ process IDENTITY_COHORT {
 // sketches to <sample>/qc/somalier; they move into the sample's record
 // folder (docs/design/sample-identity.md, question 5).
 def identity_private(root, List samples, outdir) {
-    def owner = java.nio.file.attribute.PosixFilePermissions.fromString('rwx------')
-    def make = { dir ->
-        java.nio.file.Files.createDirectories(dir)
-        try {
-            java.nio.file.Files.setPosixFilePermissions(dir, owner)
-        } catch (UnsupportedOperationException ignored) {
-            // A file system with no POSIX modes: nothing to set.
-        }
-    }
-    make.call(root)
+    identity_owner_dir(root)
     def moved = 0
     def rows = 0
     samples.each { sample ->
@@ -251,8 +248,8 @@ def identity_private(root, List samples, outdir) {
             return
         }
         def keep = root.resolve("${sample}/qc-somalier")
-        make.call(root.resolve("${sample}"))
-        make.call(keep)
+        identity_owner_dir(root.resolve("${sample}"))
+        identity_owner_dir(keep)
         sketches.each { f ->
             java.nio.file.Files.move(f, keep.resolve(f.name), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
@@ -264,4 +261,48 @@ def identity_private(root, List samples, outdir) {
         log.info "Moved ${moved} somalier sketch file(s) of ${rows} sample(s) from <sample>/qc/somalier " +
                  "into the private .owngenome-identity folder"
     }
+}
+
+// A folder only its owner can read, made with its parents.
+def identity_owner_dir(dir) {
+    java.nio.file.Files.createDirectories(dir)
+    try {
+        java.nio.file.Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString('rwx------'))
+    } catch (UnsupportedOperationException ignored) {
+        // A file system with no POSIX modes: nothing to set.
+    }
+}
+
+// IDENTITY_BIND's script lines: each staged input checked against its
+// intake receipt (a BAM CRAM_TO_BAM wrote carries the CRAM's role), then
+// linked under the extensions htslib reads.
+def identity_links(row, List roles, List kinds) {
+    def lines = []
+    roles.eachWithIndex { role, i ->
+        def n = i + 1
+        def expect = role == 'bam:cram' ? 'cram' : role
+        lines << "og-intake-receipt check ${row} ${expect} in${n}/in ix${n}/in.idx rc${n}/in.receipt"
+        lines << "ln -s in${n}/in n${n}.${kinds[i][0]}"
+        lines << "ln -s ix${n}/in.idx n${n}.${kinds[i][0]}.${kinds[i][1]}"
+    }
+    return lines.join('\n    ')
+}
+
+// identity_row's input specs: role, file and index of each input, by the
+// links identity_links makes.
+def identity_specs(List roles, List kinds) {
+    def specs = []
+    roles.eachWithIndex { role, i ->
+        def n = i + 1
+        specs << "${role} n${n}.${kinds[i][0]} n${n}.${kinds[i][0]}.${kinds[i][1]}"
+    }
+    return specs.join(' ')
+}
+
+// An input's kind for identity_links: the extension it is linked under
+// and its index's ('bam' and 'bai', 'vcf.gz' and 'tbi' or 'csi').
+def identity_kind(String role, index) {
+    def ext = role.startsWith('bam') ? 'bam' : (role == 'cram' ? 'cram' : 'vcf.gz')
+    def ix = index.name.endsWith('.csi') ? 'csi' : (ext == 'bam' ? 'bai' : (ext == 'cram' ? 'crai' : 'tbi'))
+    return [ext, ix]
 }

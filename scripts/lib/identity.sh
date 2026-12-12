@@ -89,8 +89,8 @@
 #     inconclusive_override or not_checked, unless a file shows the
 #     stronger caveat already, adds a "cohort" row naming the caveat (so a
 #     sample of one input whose pairing was not checked is told apart from
-#     a lone source), and prints a "status<TAB>SAMPLE<TAB>CODE" line for
-#     each. Prints "pairs<TAB>N"; a refusal is og's ERROR line and return
+#     a lone source), and prints a "status<TAB>ROW<TAB>CODE" line for
+#     each (ROW: the sample's samplesheet row, its place in ROSTER). Prints "pairs<TAB>N"; a refusal is og's ERROR line and return
 #     1.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
@@ -228,7 +228,7 @@ identity_check() {
 
 identity_row() {
   local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0 dir other
-  local names="" anchor i row_at
+  local names="" anchor i row_at columns="" row=""
   local -a rows
   local IDENTITY_ATTEMPT IDENTITY_COLUMN
   IDENTITY_ATTEMPT="${IDENTITY_RUN:-run}-$(date +%s)-$$-${RANDOM}"
@@ -269,6 +269,7 @@ identity_row() {
     # ROLE:COLUMN: the samplesheet column the file came from, when it is
     # not the role's own (a CRAM row's BAM is bound as a BAM).
     case "$1" in *:*) IDENTITY_COLUMN=${1#*:} ;; *) IDENTITY_COLUMN=$role ;; esac
+    columns="${columns:+${columns} }${IDENTITY_COLUMN}"
     shift 3
     count=$((count + 1))
     # htslib finds an index beside its file under the name it expects.
@@ -282,8 +283,13 @@ identity_row() {
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
     if printf '%s\n' "$out" | grep -qx $'verdict\tshared-label'; then shared=yes; fi
   done
-  # Into the status file only, never the log.
+  # Into the status file only, never the log. The row and the columns let
+  # a reader of the file name the place of a problem it finds in it,
+  # never the sample.
+  if [ -n "$names" ]; then row=$(awk -v s="$sample" '$0 == s { print NR; exit }' <<<"$names"); fi
   printf 'key\tvalue\nsample\t%s\n' "$sample" > "$status_file"
+  if [ -n "$row" ]; then printf 'row\t%s\n' "$row" >> "$status_file"; fi
+  printf 'columns\t%s\n' "$columns" >> "$status_file"
   printf 'identity\t%s\ninputs\t%s\nnote\t%s\n' "${status:-not_checked}" "$count" \
     "${note:-NOT CHECKED: no input was bound}" >> "$status_file"
   # A label another sample holds, not settled against it: the row is paired

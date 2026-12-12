@@ -47,10 +47,12 @@ pub mod two_hits;
 
 use crate::args::{self, Kind, Opt};
 use model::{GROUP_A, Manifest, RunStatus, Section, Spec, Summary};
+use og_identity::Refusal;
+use og_identity::label::Role;
 use pycompat::json::{Dump, dumps};
 use scan::FolderIndex;
 use sections::{Callability, Coverage, Data, Mosaic, ReadCount, SampleQc, SexCheck, Variants};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 
 const USAGE: &str = "usage: og summary collect --sample SAMPLE --sample-dir SAMPLE_DIR [--out OUT]
@@ -543,20 +545,25 @@ fn with_mtime(path: &str, rel: String, data: Data) -> Read {
 /// published to `qc/<sample>.identity.tsv` (docs/design/sample-identity.md): `verified`,
 /// `single_source`, `not_checked` or `inconclusive_override`, the codes of
 /// og identity's `Status`. None when the run did not bind the sample's
-/// inputs. A file that names another sample, or a status
-/// this reader does not know, is an error: the summary is not written.
-/// The error says which file by its place in the sample's folder, never by
-/// a name or a path: the summary runs on one sample's folder, with no
-/// samplesheet row to name.
+/// inputs. A file that cannot be read, that names another sample, or that
+/// holds a status this reader does not know, is an error: the summary is
+/// not written. The error is og identity's bounded [`Refusal`]: the file by
+/// its place in the sample's folder, the samplesheet row and columns the
+/// file records (a file written before it recorded them gives none), a
+/// fixed reason and the kind of I/O error. It holds no field for a name or
+/// a path.
 pub fn input_identity(
     dir: &Path,
     index: &FolderIndex,
     sample: &str,
-) -> Result<Option<String>, String> {
-    const FILE: &str =
-        "the sample's input identity status (qc/<sample>.identity.tsv, written by IDENTITY_COHORT)";
+) -> Result<Option<String>, Refusal> {
     let p = dir.join(format!("qc/{sample}.identity.tsv"));
-    let Some(text) = read_optional(index, &p)? else {
+    let unreadable = || {
+        Refusal::new(
+            "cannot read the sample's input identity status (qc/<sample>.identity.tsv, written by IDENTITY_COHORT). Run the pipeline for the sample again.",
+        )
+    };
+    let Some(text) = read_status(index, &p).map_err(|e| unreadable().cause(&e))? else {
         return Ok(None);
     };
     let field = |key: &str| {
@@ -565,17 +572,51 @@ pub fn input_identity(
             .find(|(k, _)| *k == key)
             .map(|(_, v)| v.trim_end_matches('\r'))
     };
+    // The place the file records: its samplesheet row and columns.
+    let rows: Vec<usize> = field("row")
+        .and_then(|r| r.parse().ok())
+        .into_iter()
+        .collect();
+    let columns: Vec<Role> = field("columns")
+        .map(|c| c.split(' ').filter_map(Role::parse).collect())
+        .unwrap_or_default();
+    let placed = |r: Refusal| r.rows(&rows).columns(&columns);
     if field("sample") != Some(sample) {
-        return Err(format!(
-            "{FILE} names another sample, so it is not this sample's status. Run the pipeline for the sample again."
-        ));
+        return Err(placed(Refusal::new(
+            "the sample's input identity status (qc/<sample>.identity.tsv, written by IDENTITY_COHORT) names another sample, so it is not this sample's status. Run the pipeline for the sample again.",
+        )));
     }
     match field("identity").and_then(og_identity::bind::Status::parse) {
         Some(status) => Ok(Some(status.as_str().to_owned())),
-        None => Err(format!(
-            "{FILE} holds an identity status this summary does not know. Run the pipeline for the sample again."
-        )),
+        None => Err(placed(Refusal::new(
+            "the sample's input identity status (qc/<sample>.identity.tsv, written by IDENTITY_COHORT) holds an identity status this summary does not know. Run the pipeline for the sample again.",
+        ))),
     }
+}
+
+/// The text of the status file, as `read_text` reads it (gzip told by its
+/// magic bytes, invalid UTF-8 as U+FFFD): `None` when it is no file, the
+/// I/O error when it is one and cannot be read. The error is the bare
+/// `io::Error`, so no message here can carry the file's path.
+fn read_status(index: &FolderIndex, p: &Path) -> io::Result<Option<String>> {
+    if !index.allows_metadata(p)? {
+        return Ok(None);
+    }
+    // Path::is_file would silently turn an I/O error into a missing status.
+    match p.metadata() {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !scan::missing_or_refused(p)? => {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    }
+    let mut lines = og_io::Lines::new(og_io::open(p)?, og_io::Utf8::Replace);
+    let (mut out, mut line) = (String::new(), String::new());
+    while lines.read_line(&mut line)? {
+        out.push_str(&line);
+    }
+    Ok(Some(out))
 }
 
 /// The text of a file that may not be there: `None` when it is no file,

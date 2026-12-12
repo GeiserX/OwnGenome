@@ -33,9 +33,9 @@ include { SV           } from './workflows/sv'
 include { REPORTING    } from './workflows/reporting'
 include { FAMILY       } from './workflows/family'
 include { INTAKE; intake_rows } from './workflows/intake'
-include { ALIGNMENT_PRECHECK; GVCF_PRECHECK } from './modules/local/input_validation/main'
+include { ALIGNMENT_PRECHECK; GVCF_PRECHECK; CALLED_RECEIPT; intake_index_kind } from './modules/local/input_validation/main'
 include { VCF_PRECHECK } from './modules/local/vcf_precheck/main'
-include { IDENTITY_ROSTER; IDENTITY_BIND; IDENTITY_COHORT; identity_private } from './modules/local/identity/main'
+include { IDENTITY_ROSTER; IDENTITY_BIND; IDENTITY_COHORT; identity_private; identity_kind } from './modules/local/identity/main'
 include { CRAM_TO_BAM  } from './modules/local/cram_archive/main'
 include { CRAM_ARCHIVE } from './modules/local/cram_archive/main'
 include { TRAITS_SITES } from './modules/local/traits/main'
@@ -565,20 +565,22 @@ workflow {
         if ('vcf' in r.given) source = 'column vcf'
         [(r.sample): "samplesheet row ${r.row}, ${source}".toString()]
     }
-    ch_intake_checked = INTAKE.out.checked.branch { meta, row, column, role, f, index ->
+    // Each checked file goes on with its intake receipt, which every intake
+    // task below checks before it reads the file.
+    ch_intake_checked = INTAKE.out.checked.branch { meta, row, column, role, src, receipt ->
         alignment: role in ['bam', 'cram']
         vcf:       role == 'vcf'
         gvcf:      role == 'gvcf'
     }
     ch_vcf_given = ch_intake_checked.vcf
-        .filter { meta, row, column, role, vcf, idx -> !gvcf_ids.contains(meta.id) }
-        .map { meta, row, column, role, vcf, idx -> [meta, vcf, idx] }
+        .filter { meta, row, column, role, src, receipt -> !gvcf_ids.contains(meta.id) }
+        .map { meta, row, column, role, src, receipt -> [meta, src[0], src[1], receipt] }
     ch_gvcf_given = ch_intake_checked.vcf
-        .filter { meta, row, column, role, vcf, idx -> gvcf_ids.contains(meta.id) }
-        .map { meta, row, column, role, vcf, idx -> [meta.id, meta, vcf, idx] }
-        .join(ch_intake_checked.gvcf.map { meta, row, column, role, gvcf, idx -> [meta.id, gvcf, idx] })
+        .filter { meta, row, column, role, src, receipt -> gvcf_ids.contains(meta.id) }
+        .map { meta, row, column, role, src, receipt -> [meta.id, meta, src[0], src[1], receipt] }
+        .join(ch_intake_checked.gvcf.map { meta, row, column, role, src, receipt -> [meta.id, src[0], src[1], receipt] })
         .join(ch_gvcf_proof)
-        .map { id, meta, vcf, vcf_idx, gvcf, gvcf_idx, proof -> [meta, vcf, vcf_idx, gvcf, gvcf_idx, proof] }
+        .map { id, meta, vcf, vcf_idx, vcf_rc, gvcf, gvcf_idx, gvcf_rc, proof -> [meta, vcf, vcf_idx, vcf_rc, gvcf, gvcf_idx, gvcf_rc, proof] }
 
     // ─── Reference genome ───────────────────────────────────────────────
     ch_reference      = Channel.value(file(params.reference, checkIfExists: true))
@@ -599,18 +601,20 @@ workflow {
     // in the CRAM column stopped the run there, never reaching CRAM_TO_BAM,
     // whose samtools would read any format. The branch follows that role.
     ALIGNMENT_PRECHECK(
-        ch_intake_checked.alignment.map { meta, row, column, role, alignment, index ->
-            [meta, "samplesheet row ${row}, column ${column}".toString(), role, alignment, index]
+        ch_intake_checked.alignment.map { meta, row, column, role, src, receipt ->
+            [meta, row, role, src, src[0], src[1], receipt]
         },
         ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator)
-    ch_checked_alignment = ALIGNMENT_PRECHECK.out.alignment.branch { meta, role, alignment, index ->
+    ch_checked_alignment = ALIGNMENT_PRECHECK.out.alignment.branch { meta, role, src, receipt ->
         cram: role == 'cram'
         bam:  true
     }
-    CRAM_TO_BAM(ch_checked_alignment.cram.map { meta, role, cram, crai -> [meta, cram, crai] }, ch_reference, ch_reference_fai)
-    ch_supplied_bam = ch_checked_alignment.bam.map { meta, role, bam, bai -> [meta, bam, bai] }.mix(CRAM_TO_BAM.out.bam)
-    ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }
-    ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
+    CRAM_TO_BAM(ch_checked_alignment.cram.map { meta, role, src, receipt -> [meta, row_number[meta.id], meta.id, src[0], src[1], receipt] },
+        ch_reference, ch_reference_fai)
+    // [meta, bam, bai, receipt]: CRAM_TO_BAM's BAM carries a receipt of its own.
+    ch_supplied_bam = ch_checked_alignment.bam.map { meta, role, src, receipt -> [meta, src[0], src[1], receipt] }.mix(CRAM_TO_BAM.out.bam)
+    ch_bam_call = ch_supplied_bam.filter { meta, bam, bai, rc -> !alignment_vcf_ids.contains(meta.id) }.map { meta, bam, bai, rc -> [meta, bam, bai] }
+    ch_bam_given = ch_supplied_bam.filter { meta, bam, bai, rc -> alignment_vcf_ids.contains(meta.id) }.map { meta, bam, bai, rc -> [meta, bam, bai] }
 
     // ─── Sample identity ────────────────────────────────────────────────
     // docs/design/sample-identity.md. IDENTITY_BIND ties each input a row
@@ -637,32 +641,38 @@ workflow {
     }
     ch_identity_lib   = Channel.value(file("${projectDir}/scripts/lib/identity.sh", checkIfExists: true))
     ch_identity_sites = Channel.value(params.somalier_sites ? file(params.somalier_sites, checkIfExists: true) : [])
-    IDENTITY_ROSTER(Channel.value(sheet_facts.collect { r -> r.sample }))
+    IDENTITY_ROSTER(Channel.value(sheet_facts.collect { r -> r.sample }.join(' ')))
+    // GVCF_PRECHECK stages its files under fixed names; their own names
+    // reach it as values and through its environment.
     GVCF_PRECHECK(
-        ch_gvcf_given.map { meta, vcf, vcf_idx, gvcf, gvcf_idx, proof ->
-            [meta, "samplesheet row ${row_number[meta.id]}, columns vcf and gvcf".toString(), vcf, vcf_idx, gvcf, gvcf_idx, proof]
+        ch_gvcf_given.map { meta, vcf, vcf_idx, vcf_rc, gvcf, gvcf_idx, gvcf_rc, proof ->
+            [meta, row_number[meta.id],
+             [vcf.name, gvcf.name, intake_index_kind(vcf_idx), intake_index_kind(gvcf_idx)], vcf.name, gvcf.name,
+             vcf, vcf_idx, vcf_rc, gvcf, gvcf_idx, gvcf_rc, proof]
         },
         ch_reference_fai, ch_input_validator)
     ch_gvcf_rows = GVCF_PRECHECK.out.vcf
-        .map { meta, vcf, vcf_idx -> [meta.id, meta, vcf, vcf_idx] }
-        .join(GVCF_PRECHECK.out.gvcf.map { meta, gvcf, gvcf_idx -> [meta.id, gvcf, gvcf_idx] })
-        .flatMap { id, meta, vcf, vcf_idx, gvcf, gvcf_idx ->
-            [[meta, 1, 'vcf', vcf, vcf_idx], [meta, 2, 'gvcf', gvcf, gvcf_idx]]
+        .map { meta, vcf, vcf_idx, vcf_rc -> [meta.id, meta, vcf, vcf_idx, vcf_rc] }
+        .join(GVCF_PRECHECK.out.gvcf.map { meta, gvcf, gvcf_idx, gvcf_rc -> [meta.id, gvcf, gvcf_idx, gvcf_rc] })
+        .flatMap { id, meta, vcf, vcf_idx, vcf_rc, gvcf, gvcf_idx, gvcf_rc ->
+            [[meta, 1, 'vcf', vcf, vcf_idx, vcf_rc], [meta, 2, 'gvcf', gvcf, gvcf_idx, gvcf_rc]]
         }
     // A CRAM row's BAM is bound as a BAM and named as its column, cram.
+    // Each input goes with its intake receipt, which IDENTITY_BIND checks.
     ch_identity_rows = ch_supplied_bam
-        .map { meta, bam, bai -> [meta, 0, cram_ids.contains(meta.id) ? 'bam:cram' : 'bam', bam, bai] }
+        .map { meta, bam, bai, rc -> [meta, 0, cram_ids.contains(meta.id) ? 'bam:cram' : 'bam', bam, bai, rc] }
         .mix(
-            ch_vcf_given.map { meta, vcf, idx -> [meta, 1, 'vcf', vcf, idx] },
+            ch_vcf_given.map { meta, vcf, idx, rc -> [meta, 1, 'vcf', vcf, idx, rc] },
             ch_gvcf_rows
         )
-        .map { meta, order, role, f, index -> [groupKey(meta.id, identity_count[meta.id]), meta, order, role, f, index] }
+        .map { meta, order, role, f, index, rc -> [groupKey(meta.id, identity_count[meta.id]), meta, order, role, f, index, rc] }
         .groupTuple()
-        .map { id, metas, orders, roles, files, indexes ->
+        .map { id, metas, orders, roles, files, indexes, receipts ->
             // The alignment first: the first input of a new sample is its anchor.
             def at = (0..<orders.size()).toSorted { i -> orders[i] }
             [metas[0], row_number[metas[0].id], metas[0].id,
-             at.collect { i -> roles[i] }, at.collect { i -> files[i] }, at.collect { i -> indexes[i] }]
+             at.collect { i -> roles[i] }, at.collect { i -> identity_kind(roles[i], indexes[i]) },
+             at.collect { i -> files[i] }, at.collect { i -> indexes[i] }, at.collect { i -> receipts[i] }]
         }
     IDENTITY_BIND(ch_identity_rows, IDENTITY_ROSTER.out.roster,
         identity_root.exists() ? identity_root : [], ch_identity_sites,
@@ -698,9 +708,9 @@ workflow {
     }
     ch_bam_call   = ch_bam_call.combine(ch_identity_ok).map { meta, bam, bai, ok -> [meta, bam, bai] }
     ch_bam_given  = ch_bam_given.combine(ch_identity_ok).map { meta, bam, bai, ok -> [meta, bam, bai] }
-    ch_vcf_given  = ch_vcf_given.combine(ch_identity_ok).map { meta, vcf, idx, ok -> [meta, vcf, idx] }
-    ch_gvcf_row_vcf = GVCF_PRECHECK.out.vcf.combine(ch_identity_ok).map { meta, vcf, idx, ok -> [meta, vcf, idx] }
-    ch_gvcf_given_checked = GVCF_PRECHECK.out.gvcf.combine(ch_identity_ok).map { meta, gvcf, idx, ok -> [meta, gvcf, idx] }
+    ch_vcf_given  = ch_vcf_given.combine(ch_identity_ok).map { meta, vcf, idx, rc, ok -> [meta, vcf, idx, rc] }
+    ch_gvcf_row_vcf = GVCF_PRECHECK.out.vcf.combine(ch_identity_ok).map { meta, vcf, idx, rc, ok -> [meta, vcf, idx, rc] }
+    ch_gvcf_given_checked = GVCF_PRECHECK.out.gvcf.combine(ch_identity_ok).map { meta, gvcf, idx, rc, ok -> [meta, gvcf, idx] }
 
     // ═══════════════════════════════════════════════════════════════════
     // WORKFLOW 0: UPSTREAM — FASTQ to BAM, sex check, BAM to VCF and gVCF
@@ -717,7 +727,14 @@ workflow {
     // Every sample's VCF: the one given, or the one DeepVariant called; and
     // its gVCF, when the samplesheet gives one or DeepVariant wrote one
     // (GVCF_PRECHECK ran before the binding, in Sample identity above.)
-    ch_vcf_input = ch_vcf_given.mix(ch_gvcf_row_vcf, UPSTREAM.out.vcf)
+    // A VCF called here gets its receipt from CALLED_RECEIPT, so
+    // VCF_PRECHECK checks every VCF it reads against one.
+    CALLED_RECEIPT(UPSTREAM.out.vcf.map { meta, vcf, idx -> [meta, row_number[meta.id], vcf, idx] })
+    ch_vcf_called = UPSTREAM.out.vcf
+        .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
+        .join(CALLED_RECEIPT.out.receipt.map { meta, rc -> [meta.id, rc] })
+        .map { id, meta, vcf, idx, rc -> [meta, vcf, idx, rc] }
+    ch_vcf_input = ch_vcf_given.mix(ch_gvcf_row_vcf, ch_vcf_called)
     ch_gvcf = ch_gvcf_given_checked.mix(UPSTREAM.out.gvcf)
 
     // ─── Input check ────────────────────────────────────────────────────
@@ -725,7 +742,7 @@ workflow {
     // stop the run, with the fix in the message:
     //   - more than one sample column (a joint-called family VCF): the steps
     //     would mix people. VCF_PRECHECK itself stops on it, with the sample
-    //     count, the first names and the `bcftools view -s` command that keeps
+    //     count and the `bcftools view -s` command that keeps
     //     one sample;
     //   - contig aliases collide (for example, chr1 and 1): recognized
     //     aliases are otherwise normalized before downstream tools see them;
@@ -737,7 +754,12 @@ workflow {
     // A VCF with no PASS records can use a PASS working copy with
     // --allow_unfiltered. By default, an all-dot chip-to-vcf export gets a
     // PASS copy for clinical filter and slivar only.
-    VCF_PRECHECK(ch_vcf_input.map { meta, vcf, idx -> [meta, vcf_at[meta.id], vcf, idx] }, ch_reference, ch_reference_fai, ch_input_validator)
+    // VCF_PRECHECK stages the VCF under a fixed name: its own name and the
+    // sample reach it as values and through its environment.
+    VCF_PRECHECK(ch_vcf_input.map { meta, vcf, idx, rc ->
+            [meta, vcf_at[meta.id], row_number[meta.id], 'vcf' in sheet_facts[row_number[meta.id] - 1].given ? 'vcf' : 'called',
+             [vcf.name, intake_index_kind(idx)], meta.id, vcf.name, vcf, idx, rc]
+        }, ch_reference, ch_reference_fai, ch_input_validator)
 
     ch_vcf_checked = VCF_PRECHECK.out.prepared
         .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
@@ -1627,6 +1649,7 @@ workflow {
             VCF_PRECHECK.out.versions,
             GVCF_PRECHECK.out.versions,
             ALIGNMENT_PRECHECK.out.versions,
+            CALLED_RECEIPT.out.versions,
             INTAKE.out.versions,
             IDENTITY_ROSTER.out.versions,
             IDENTITY_BIND.out.versions,

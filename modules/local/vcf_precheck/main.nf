@@ -68,19 +68,26 @@
 */
 
 process VCF_PRECHECK {
+    // An intake task: the VCF is staged under a fixed name and checked
+    // against its receipt (INTAKE_FORMAT's, GVCF_PRECHECK's copy, or
+    // CALLED_RECEIPT's) before anything reads it. Its name and the sample
+    // reach the script only through the environment, so neither is in the
+    // script Nextflow prints when the task fails.
     tag "${at}"
     label 'process_single'
 
     input:
-    tuple val(meta), val(at), path(vcf), path(vcf_index)
+    tuple val(meta), val(at), val(row), val(source), val(names), env('OG_SAMPLE'), env('OG_VCF_NAME'),
+          path(vcf, stageAs: 'in.vcf.gz'), path(vcf_index, stageAs: 'in.vcf.gz.idx'), path(receipt, stageAs: 'in.receipt')
     path reference
     path reference_fai
     path validator
 
     output:
     tuple val(meta), env('FILTER_STATUS'), env('FILTER_COUNTS'), env('GVCF'), emit: status
-    tuple val(meta), path("checked/${vcf.name}"),
-                     path("checked/${vcf.name}.${vcf_index.name.tokenize('.').last()}"), emit: prepared
+    // names: the VCF's file name and its index type.
+    tuple val(meta), path("checked/${names[0]}"),
+                     path("checked/${names[0]}.${names[1]}"), emit: prepared
     tuple val(meta), path("${meta.id}.unfiltered_as_pass.vcf.gz"),
                      path("${meta.id}.unfiltered_as_pass.vcf.gz.tbi"), emit: relaxed, optional: true
     path "versions.yml",                                              emit: versions
@@ -90,22 +97,25 @@ process VCF_PRECHECK {
 
     script:
     def allow_unfiltered = params.allow_unfiltered?.toString() == 'true' ? 'true' : 'false'
-    def index_type = vcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
+    def index_type = names[1]
     """
+    og-intake-receipt check ${row} ${source} in.vcf.gz in.vcf.gz.idx in.receipt
+    # htslib and bcftools find an index beside its file, by name.
+    ln -s in.vcf.gz.idx in.vcf.gz.${index_type}
     export OG_INPUT_AT='${at}'
     mkdir checked
-    bash "${validator}" normalize "${vcf}" "${reference_fai}" VCF "checked/${vcf.name}" ${index_type}
-    if [ ! -e "checked/${vcf.name}" ]; then
-        ln -s "\$PWD/${vcf}" "checked/${vcf.name}"
-        ln -s "\$PWD/${vcf_index}" "checked/${vcf.name}.${index_type}"
+    bash "${validator}" normalize in.vcf.gz "${reference_fai}" VCF "checked/\$OG_VCF_NAME" ${index_type}
+    if [ ! -e "checked/\$OG_VCF_NAME" ]; then
+        ln -s "\$PWD/in.vcf.gz" "checked/\$OG_VCF_NAME"
+        ln -s "\$PWD/in.vcf.gz.idx" "checked/\$OG_VCF_NAME.${index_type}"
     fi
 
     # gVCF: by name (PharmCAT's own rule), by header, or by reference blocks
     GVCF=none
-    case "${vcf.name}" in
+    case "\$OG_VCF_NAME" in
         *.g.vcf*|*.genomic.vcf*) GVCF=name ;;
     esac
-    bcftools view -h "checked/${vcf.name}" > header.txt
+    bcftools view -h "checked/\$OG_VCF_NAME" > header.txt
 
     # One sample per row: the #CHROM columns after FORMAT are the samples
     awk -F'\\t' '/^#CHROM/ { for (i = 10; i <= NF; i++) print \$i }' header.txt > samples.txt
@@ -173,7 +183,7 @@ process VCF_PRECHECK {
     # spot VCF declares the reference's contigs, which bcftools norm needs to
     # write a record.
     if [ "\$(cat build_lengths.txt)" -eq 0 ]; then
-        bcftools head -h 0 -n 1000 "checked/${vcf.name}" \\
+        bcftools head -h 0 -n 1000 "checked/\$OG_VCF_NAME" \\
             | awk -F'\\t' 'NR == FNR { ref[\$1] = 1; next } (\$1 in ref)' ${reference_fai} - \\
             > spot_records.txt
         awk -F'\\t' 'NR == FNR { c = c "##contig=<ID=" \$1 ",length=" \$2 ">\\n"; next }
@@ -213,7 +223,7 @@ process VCF_PRECHECK {
     # One streaming pass: FILTER counts, reference blocks and FORMAT order.
     # Consume every record even on error, so pipefail returns exit 2 instead
     # of an upstream SIGPIPE. Keep only the first offending locus, not rows.
-    bcftools view -H "checked/${vcf.name}" \\
+    bcftools view -H "checked/\$OG_VCF_NAME" \\
         | awk -F'\\t' -v has_end="\${HAS_END}" -v at='${at}' '
             { if (\$7 == "PASS") p++; else if (\$7 == ".") d++; else o++ }
             has_end && \$8 ~ /(^|;)END=[0-9]+(;|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>" || \$5 == ".") { b++ }
@@ -253,10 +263,10 @@ process VCF_PRECHECK {
 
     if [ "\${FILTER_STATUS}" = "unfiltered" ] || [ "\${FILTER_STATUS}" = "array_review" ]; then
         echo "WARNING: ${at}: this VCF has no PASS record (\${FILTER_STATUS}), treating FILTER '.' as PASS in the working copy" >&2
-        bcftools view "checked/${vcf.name}" \\
+        bcftools view "checked/\$OG_VCF_NAME" \\
             | awk -F'\\t' -v OFS='\\t' '/^#/ { print; next } \$7 == "." { \$7 = "PASS" } { print }' \\
-            | bcftools view -Oz -o ${meta.id}.unfiltered_as_pass.vcf.gz
-        bcftools index -t ${meta.id}.unfiltered_as_pass.vcf.gz
+            | bcftools view -Oz -o "\$OG_SAMPLE.unfiltered_as_pass.vcf.gz"
+        bcftools index -t "\$OG_SAMPLE.unfiltered_as_pass.vcf.gz"
     fi
 
     cat <<-END_VERSIONS > versions.yml
@@ -270,8 +280,9 @@ process VCF_PRECHECK {
     FILTER_STATUS=pass
     FILTER_COUNTS="stub"
     GVCF=none
+    og-intake-receipt check ${row} ${source} in.vcf.gz in.vcf.gz.idx in.receipt
     mkdir checked
-    touch "checked/${vcf.name}" "checked/${vcf.name}.${vcf_index.name.tokenize('.').last()}"
+    touch "checked/\$OG_VCF_NAME" "checked/\$OG_VCF_NAME.${names[1]}"
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

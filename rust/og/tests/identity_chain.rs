@@ -93,9 +93,9 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
         assert_eq!(code, 0, "{err}");
         let token = token_of(&plan);
         // The sketch stores a name that starts with the plan's prefix, as
-        // `somalier extract --sample-prefix` writes it, marked as og
-        // identity exact-sketch marks a VCF's sketch.
-        let id = format!("og-{}-{}{s}", &token[..32], og_identity::exact::MARK);
+        // `somalier extract --sample-prefix` writes it, under the exact head
+        // og identity exact-sketch gives a VCF's sketch.
+        let id = format!("{}{}-{s}", og_identity::exact::MARKED, &token[..32]);
         let mut bytes = vec![2u8, id.len() as u8];
         bytes.extend_from_slice(id.as_bytes());
         fs::write(&sketch, bytes).unwrap();

@@ -1,0 +1,48 @@
+#!/bin/sh
+# Bind staged data and index bytes to a samplesheet row and column.
+# INTAKE_FORMAT writes only after og confirms the column's role. A
+# conversion writes a new receipt after checking its inputs. A called
+# VCF has its own source, distinct from a VCF supplied in the sheet.
+set -eu
+
+digest() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum=$(sha256sum < "$1") || return 1
+    else
+        sum=$(shasum -a 256 < "$1") || return 1
+    fi
+    sum=${sum%% *}
+    [ "${#sum}" = 64 ] || return 1
+    printf '%s' "$sum"
+}
+
+[ "$#" = 6 ] || { echo 'usage: og-intake-receipt write|check ROW COLUMN FILE INDEX RECEIPT' >&2; exit 2; }
+cmd=$1 row=$2 column=$3 file=$4 index=$5 receipt=$6
+case "$row" in ''|0*|*[!0-9]*) echo 'ERROR: invalid intake row' >&2; exit 1 ;; esac
+case "$column" in
+    bam|cram|vcf|gvcf) role=$column ;;
+    called) role=vcf ;;
+    *) echo 'ERROR: invalid intake column' >&2; exit 1 ;;
+esac
+if [ "$cmd" = check ] && [ ! -s "$receipt" ]; then
+    echo "ERROR: an input reached this step without the intake gate's receipt." >&2
+    exit 1
+fi
+# A failed hash must never compare equal to an empty field. Compare the
+# complete receipt, including the expected row and role. Never print a
+# field from a receipt that came from elsewhere.
+f=$(digest "$file")
+x=$(digest "$index")
+expected() {
+    printf 'receipt\tog-intake-1\nrow\t%s\ncolumn\t%s\nrole\t%s\nfile\t%s\nindex\t%s\n' \
+        "$row" "$column" "$role" "$f" "$x"
+}
+case "$cmd" in
+    write) expected > "$receipt" ;;
+    check)
+        if ! expected | cmp -s - "$receipt"; then
+            echo "ERROR: samplesheet row ${row}, column ${column}: the file this step got is not the one the intake gate checked (receipt or sha256 mismatch)." >&2
+            exit 1
+        fi ;;
+    *) echo 'ERROR: unknown intake receipt operation' >&2; exit 2 ;;
+esac

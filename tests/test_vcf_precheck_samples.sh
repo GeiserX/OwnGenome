@@ -19,7 +19,11 @@
 # Every message names the samplesheet row and column (`at`), never the
 # sample or the file: the row's sample is the sentinel QZSENT7, and the
 # last check finds it in no output. A planted message that names the sample
-# shows that check fails.
+# shows that check fails. The task stages the VCF as in.vcf.gz and gets the
+# sample and the file's name (input.vcf.gz) only through its environment
+# (OG_SAMPLE, OG_VCF_NAME): the rendered script holds neither. It checks
+# the intake receipt (bin/og-intake-receipt) before it reads the VCF: a
+# missing receipt, or one whose digest is another file's, stops it.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -61,8 +65,8 @@ awk '
     if (a && o) { rest = substr(rest, o + length(q) - 1); c = index(rest, q "\n    stub:") }
     if (!a || !o || !c) die("could not find the script: block of VCF_PRECHECK")
     body = substr(rest, 2, c - 2)
-    v["vcf"] = "input.vcf.gz"; v["vcf.name"] = "input.vcf.gz"; v["meta.id"] = "QZSENT7"
-    v["at"] = "samplesheet row 1, column vcf"
+    v["vcf"] = "input.vcf.gz"; v["vcf.name"] = "input.vcf.gz"; v["meta.id"] = "QZSENT7"; v["names[1]"] = "tbi"
+    v["row"] = "1"; v["source"] = "vcf"; v["at"] = "samplesheet row 1, column vcf"
     v["allow_unfiltered"] = "${TEST_ALLOW_UNFILTERED:-false}"; v["task.process"] = "VCF_PRECHECK"
     v["reference"] = "ref.fa"; v["reference_fai"] = "ref.fa.fai"
     v["validator"] = "validator.sh"; v["vcf_index"] = "input.vcf.gz.tbi"; v["index_type"] = "tbi"
@@ -110,7 +114,7 @@ case "$1 ${2:-}" in
     gzip -dc "$3" | grep -v '^#' ;;
   "view -h")
     gzip -dc "$3" | grep '^#' ;;
-  "view input.vcf.gz"|"view checked/input.vcf.gz")
+  "view in.vcf.gz"|"view checked/input.vcf.gz")
     gzip -dc "$2" ;;
   "view -Oz")
     [ "$3" = "-o" ] || exit 2
@@ -152,7 +156,7 @@ chmod +x "${WORK}/bin/bcftools"
 cat > "${WORK}/validator.sh" <<'FAKE'
 #!/usr/bin/env bash
 test "$#" -eq 6 &&
-  test "$*" = 'normalize input.vcf.gz ref.fa.fai VCF checked/input.vcf.gz tbi'
+  test "$*" = 'normalize in.vcf.gz ref.fa.fai VCF checked/input.vcf.gz tbi'
 FAKE
 
 # --- a small reference -------------------------------------------------------
@@ -177,24 +181,59 @@ awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
     base[100] = "T"; seq("chrM", 16569)
   }'
 
-# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED [SCRIPT]]: sets TASK_DIR, OUT
-# and RC, and adds OUT to ALL_OUT for the sentinel check.
+# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED [SCRIPT [RECEIPT]]]: sets
+# TASK_DIR, OUT and RC, and adds OUT to ALL_OUT for the sentinel check. The
+# VCF is staged as Nextflow stages it, under fixed names, with the intake
+# receipt of samplesheet row 1, column vcf; RECEIPT none stages no receipt,
+# other stages a receipt of another file.
 ALL_OUT="${WORK}/all.out"
 : > "$ALL_OUT"
 run_precheck() {
   TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
-  gzip -c "$1" > "${TASK_DIR}/input.vcf.gz"
-  : > "${TASK_DIR}/input.vcf.gz.tbi"
+  gzip -c "$1" > "${TASK_DIR}/in.vcf.gz"
+  : > "${TASK_DIR}/in.vcf.gz.idx"
+  case "${4:-}" in
+    none) ;;
+    other)
+      printf 'another file\n' > "${TASK_DIR}/other"
+      "${REPO}/bin/og-intake-receipt" write 1 vcf "${TASK_DIR}/other" "${TASK_DIR}/in.vcf.gz.idx" "${TASK_DIR}/in.receipt" ;;
+    *) "${REPO}/bin/og-intake-receipt" write 1 vcf "${TASK_DIR}/in.vcf.gz" "${TASK_DIR}/in.vcf.gz.idx" "${TASK_DIR}/in.receipt" ;;
+  esac
   ln -s "${WORK}/validator.sh" "${TASK_DIR}/validator.sh"
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
   set +e
-  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
+  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${REPO}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
+    OG_SAMPLE=QZSENT7 OG_VCF_NAME=input.vcf.gz \
     bash -euo pipefail -c 'source "$1"; printf "FILTER_STATUS=%s\n" "$FILTER_STATUS"' _ "${3:-${WORK}/precheck.sh}" 2>&1)
   RC=$?
   set -e
   printf '%s\n' "$OUT" >> "$ALL_OUT"
 }
+
+# The task's script names neither the sample nor the file: Nextflow prints
+# it whole when the task fails.
+if grep -qE 'QZSENT7|input\.vcf' "${WORK}/precheck.sh"; then
+  fail "VCF_PRECHECK's script names the sample or the file: $(grep -nE 'QZSENT7|input\.vcf' "${WORK}/precheck.sh" | head -3 | tr '\n' '|')"
+else
+  pass "VCF_PRECHECK's script names neither the sample nor the file"
+fi
+
+# The receipt: none, or another file's, stops the task before it reads the VCF.
+run_precheck "${FIX}/one_sample.vcf" false "${WORK}/precheck.sh" none
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: an input reached this step without the intake gate's receipt" <<<"$OUT" &&
+   [ ! -e "${TASK_DIR}/checked" ]; then
+  pass "VCF_PRECHECK refuses a VCF with no intake receipt, before it reads it"
+else
+  fail "VCF_PRECHECK without a receipt: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+run_precheck "${FIX}/one_sample.vcf" false "${WORK}/precheck.sh" other
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet row 1, column vcf: the file this step got is not the one the intake gate checked" <<<"$OUT" &&
+   [ ! -e "${TASK_DIR}/checked" ]; then
+  pass "VCF_PRECHECK refuses a VCF whose receipt holds another file's digest, before it reads it"
+else
+  fail "VCF_PRECHECK with another file's receipt: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
 
 run_precheck "${FIX}/two_samples.vcf"
 if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet row 1, column vcf: this VCF holds 2 samples\.\$" <<<"$OUT" \
@@ -507,6 +546,11 @@ if cmp -s "${WORK}/planted.nf" "${REPO}/modules/local/vcf_precheck/main.nf"; the
   fail "the red control planted nothing"
 else
   render "${WORK}/planted.nf" > "${WORK}/planted.sh"
+  if grep -qE 'QZSENT7|input\.vcf' "${WORK}/planted.sh"; then
+    pass "red control: the script check finds the planted sample name in the script"
+  else
+    fail "red control: the script check misses the planted sample name"
+  fi
   : > "$ALL_OUT"
   run_precheck "${FIX}/two_samples.vcf" false "${WORK}/planted.sh"
   if grep -q 'QZSENT7' "$ALL_OUT"; then
