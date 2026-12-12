@@ -22,7 +22,7 @@ hit: exit 0 when every output is the one these inputs make, 1 when the step must
 token: print hit's token alone, exit 0; a step takes it before it reads anything. It needs no --out: a run
      may only bind what a later part of the step reads. --presence adds one
      line per declared file and per index beside one (ROLE#LABEL), \"present ROLE\" or \"absent ROLE\", as
-     the token saw them: a step builds its arguments from these and never looks at the disk again.
+     the token saw them, plus an extra \"empty ROLE\" line for each zero-byte file.
      A required input that is absent is printed absent by token; hit and seal refuse it (exit 2).
      --out-opt: an output the run may leave unwritten; a hit needs it there exactly when the seal recorded it.
 seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
@@ -323,15 +323,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 return usage_error(err, "--presence is for token");
             }
             if verb == Some("token") {
-                return match act.token_presence() {
-                    Ok((t, seen)) => {
-                        let mut text = format!("{t}\n");
-                        if presence {
-                            for (role, there) in seen {
-                                let word = if there { "present" } else { "absent" };
-                                text.push_str(&format!("{word} {role}\n"));
-                            }
-                        }
+                return match act.token_listing(presence) {
+                    Ok(text) => {
                         if out.write_all(text.as_bytes()).is_err() {
                             return 2;
                         }

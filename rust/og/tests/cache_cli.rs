@@ -797,6 +797,11 @@ fn token_presence_prints_what_the_token_saw_of_each_declared_file() {
     ] {
         assert!(lines.contains(&want), "{want} not in {text}");
     }
+    fs::write(g.join("blacklist.bed"), "").unwrap();
+    let (_, empty, _) = og_raw(&g, Some(&cache), &args);
+    assert!(empty.lines().any(|l| l == "present res/blacklist"));
+    assert!(empty.lines().any(|l| l == "empty res/blacklist"));
+    assert!(!empty.lines().any(|l| l == "empty res/panel"));
     // What it saw is in the token: the blacklist appearing changes it.
     fs::write(g.join("blacklist.bed"), "chr1\t0\t10\n").unwrap();
     let (_, after, _) = og_raw(&g, Some(&cache), &args);

@@ -433,6 +433,7 @@ struct Resolved {
     /// What the token saw of each declared file (by its qualified role) and
     /// of each index beside one (`ROLE#LABEL`): there or not.
     presence: Vec<(String, bool)>,
+    empty: Vec<String>,
 }
 
 /// Where a lineage entry came from, for the message of a conflict: the
@@ -979,6 +980,14 @@ impl Action {
             .collect();
         lines.sort();
         let token = sha256_hex(lines.concat().as_bytes());
+        // Use the digest already observed for the token. A second stat
+        // could describe a replacement that the token never saw.
+        let empty_id = format!("sha256:{}", sha256_hex(b""));
+        let empty = facts
+            .iter()
+            .filter(|f| !decls[f.of].workspace && f.id.as_ref() == Some(&empty_id))
+            .map(|f| f.role.clone())
+            .collect();
         let presence = facts
             .iter()
             .filter(|f| !decls[f.of].workspace)
@@ -996,6 +1005,7 @@ impl Action {
             legacy,
             adopted,
             presence,
+            empty,
         })
     }
 
@@ -1100,6 +1110,22 @@ impl Action {
     pub fn token_presence(&self) -> Result<(String, Vec<(String, bool)>), Refused> {
         let r = self.resolve()?;
         Ok((r.token, r.presence))
+    }
+
+    /// The CLI also distinguishes an empty file from a missing one.
+    pub(crate) fn token_listing(&self, presence: bool) -> Result<String, Refused> {
+        let r = self.resolve()?;
+        let mut text = format!("{}\n", r.token);
+        if presence {
+            for (role, there) in r.presence {
+                let word = if there { "present" } else { "absent" };
+                text.push_str(&format!("{word} {role}\n"));
+            }
+            for role in r.empty {
+                text.push_str(&format!("empty {role}\n"));
+            }
+        }
+        Ok(text)
     }
 
     /// Whether every output on disk is the one these inputs make. A refusal
