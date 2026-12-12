@@ -145,6 +145,17 @@ prepare_variant_inputs() {
     printf 'ERROR: a validated companion gVCF and index are required for %s. Step 03 writes the gVCF and its index, or record a verified pair (docs/nextflow.md).\n' "$vcf" >&2
     return 1
   fi
+  # An unpaired VCF can have a valid but incomplete index. Derive both
+  # the contig list and region queries from these bytes. Keep any supplied
+  # CSI away from the private TBI, since readers disagree on precedence.
+  if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
+    vcf_raw="$work/raw/vcf"
+    mkdir -p "$vcf_raw" || return
+    CHECKED_VCF="$vcf_raw/${vcf##*/}"
+    stage_variant_input "$vcf" "$CHECKED_VCF" || return
+    vcf_c="$dir_c/raw/vcf/${vcf##*/}"
+    run_in "${scratch_mount[@]}" "$BCFTOOLS_IMAGE" bcftools index "--$vcf_index_kind" "$vcf_c" || return
+  fi
   if [ -z "$ref_index_c" ]; then
     # A standalone lookup needs chromosome names and lengths for intake.
     # Only an actual reference index can be used to check a companion.
