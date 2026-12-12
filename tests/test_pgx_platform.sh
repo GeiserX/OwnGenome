@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Synthetic BAMs exercise the PGX workflow and its real platform gate.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+export PATH="$d/bin:$PATH"
+mkdir -p "$d/bin" "$d/install" "$d/bundle"
+ln -s "${OG:-$root/bin/og}" "$d/bin/og"
+cd "$d"
+touch in.vcf.gz in.vcf.gz.tbi
+for pl in PACBIO ILLUMINA ONT; do
+    printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr22\tLN:50818468\n@RG\tID:1\tPL:%s\n' "$pl" | samtools view -b -o "$pl.bam"
+    samtools index "$pl.bam"
+done
+run_workflow() {
+    local run=$1 platforms=$2
+    shift 2
+    mkdir "$run"
+    (
+        cd "$run"
+        echo 'sample,bam,bam_index,vcf,vcf_index,sex' >input.csv
+        for platform in $platforms; do
+            printf '%s,%s,%s,%s,%s,female\n' "$platform" "$d/$platform.bam" "$d/$platform.bam.bai" "$d/in.vcf.gz" "$d/in.vcf.gz.tbi" >>input.csv
+        done
+        nextflow run "$root/main.nf" -profile test -stub -ansi-log false -with-trace trace.tsv \
+            --input "$PWD/input.csv" --outdir "$PWD/out" --tools cyrius,pypgx,pharmcat \
+            --pypgx_bundle "$d/bundle" "$@" >run.log 2>&1
+    )
+}
+run_workflow long 'PACBIO ONT' || { echo 'FAIL long reads require an installation'; exit 1; }
+for pl in PACBIO ONT; do
+    dir=long/out/$pl
+    grep -q 'not_run_long_reads' "$dir/cyrius/${pl}_cyp2d6.tsv"
+    grep -q 'unsupported_platform' "$dir/cyrius/${pl}_cyp2d6_depth_check.tsv"
+    grep -q 'unsupported_platform' "$dir/pypgx/${pl}_cyp2d6_depth_check.tsv"
+    grep -q 'CYP2D6.*long reads' "$dir/pgx_consensus/${pl}_pgx_consensus.tsv"
+    if grep -q CYP2D6 "$dir/pgx_consensus/${pl}_outside_calls.tsv"; then exit 1; fi
+done
+grep -q ':CYP2D6_PLATFORM' long/trace.tsv
+if grep -Eq ':(CYP2D6_DEPTH|CYRIUS) ' long/trace.tsv; then exit 1; fi
+echo 'PASS long reads without install'
+if run_workflow missing ILLUMINA; then echo 'FAIL missing install allowed'; exit 1; fi
+grep -q -- '--cyrius_install' missing/run.log
+echo 'PASS short reads require install'
+run_workflow mixed 'PACBIO ILLUMINA' --cyrius_install "$d/install"
+for process in CYP2D6_DEPTH CYRIUS; do
+    grep -q ":${process} (ILLUMINA)" mixed/trace.tsv
+    if grep -q ":${process} (PACBIO)" mixed/trace.tsv; then exit 1; fi
+done
+grep -q 'PASS' mixed/out/ILLUMINA/cyrius/ILLUMINA_cyp2d6.tsv
+grep -q 'not_run_long_reads' mixed/out/PACBIO/cyrius/PACBIO_cyp2d6.tsv
+echo 'PASS mixed workflow routing'
+
+# Exercise the non-stub PGX workflow. Only the external PyPGx executable
+# is replaced. Each VCF gene must reach it with variants and no depth.
+ln -s "$root/assets" assets
+ln -s "$root/scripts" scripts
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tX\n' | gzip -c >in.vcf.gz
+cat >bin/pypgx <<'SH'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == run-ngs-pipeline && $4 == --variants && " $* " != *" --depth-of-coverage "* ]] || exit 1
+mkdir -p "$3"
+touch "$3/vcf-only"
+SH
+chmod +x bin/pypgx
+cat >check.nf <<NF
+include { PGX } from '$root/workflows/pgx'
+workflow {
+    reads = channel.of(tuple([id:'X'],file('PACBIO.bam'),file('PACBIO.bam.bai')))
+    calls = channel.of(tuple([id:'X'],file('in.vcf.gz'),file('in.vcf.gz.tbi')))
+    PGX(calls, channel.empty(),file('ref.fa'),file('ref.fa.fai'),[],[],[[],[]],
+        reads, file('bundle'), channel.empty(),channel.empty(),
+        [],channel.empty(),channel.empty(),[],[],[])
+}
+NF
+cat >nextflow.config <<'NF'
+process.container = 'fixture:1'
+params.model_type = 'WGS'
+params.publish_dir_mode = 'copy'
+params.tools = 'cyrius,pypgx'
+params.cyrius_install = 'absent'
+params.outdir = 'real'
+NF
+touch ref.fa ref.fa.fai
+nextflow run check.nf >local.log 2>&1
+grep -q 'not_run_long_reads' real/X/cyrius/X_cyp2d6.tsv
+grep -q 'CYP2D6.*not callable on long reads by this path' real/X/pypgx/X_pypgx_summary.tsv
+while read -r gene mode; do
+    result="real/X/pypgx/X_pypgx_results/$gene/vcf-only"
+    if [[ $mode == vcf ]]; then test -f "$result"; else test ! -e "$result"; fi
+done < <(awk '$2=="vcf" || $2=="bam" {print $1,$2}' assets/pgx_genes.tsv)
+echo 'PASS only VCF genes reached PyPGx with a missing install path'

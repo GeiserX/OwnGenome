@@ -32,8 +32,7 @@ process CYRIUS {
     publishDir { "${params.outdir}/${meta.id}/cyrius" }, mode: params.publish_dir_mode
 
     input:
-    tuple val(meta), path(bam), path(bai), path(depth_q0), path(depth_q1)
-    path(cyrius_install)  // setup.sh --cyrius: GENOME_DIR/tools/cyrius-<version>
+    tuple val(meta), path(bam), path(bai), path(depth_q0), path(depth_q1), path(cyrius_install)  // setup.sh --cyrius: GENOME_DIR/tools/cyrius-<version>
     path(cyrius_lock)     // scripts/cyrius-constraints.txt, which the install must come from
 
     output:

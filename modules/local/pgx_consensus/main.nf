@@ -4,11 +4,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     CYP2D6_DEPTH runs mosdepth over CYP2D6 and two flanks, once for all reads
     and once for MAPQ >= 1, before pypgx or Cyrius calls copy number from
-    depth. It reads the BAM's read groups first (og pgx cyp2d6-check
-    --bam): on long reads (PL:PACBIO or PL:ONT) no caller reads depth, so
-    mosdepth does not run and the two files are empty; PYPGX and CYRIUS read
-    the platform first too and then never open them. Otherwise they judge
-    the two files with
+    depth. CYP2D6_PLATFORM first routes long reads away from both
+    CYP2D6_DEPTH and CYRIUS. Short-read callers judge the two files with
     og pgx cyp2d6-check, which also refuses regions other than its own,
     so the copy of them below cannot drift unnoticed.
 
@@ -23,6 +20,44 @@
     scripts/21-cyrius.sh, and scripts/36-pgx-consensus.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
+
+// Run the same header check in stub workflows that supply a real BAM.
+// The repository's empty stub inputs have no read groups to inspect.
+process CYP2D6_PLATFORM {
+    label 'process_single'
+    publishDir { "${params.outdir}/${meta.id}/cyrius" }, mode: params.publish_dir_mode, pattern: '*.tsv'
+
+    input:
+    tuple val(meta), path(bam, stageAs: 'input.bam')
+    val(run_cyrius)
+
+    output:
+    tuple val(meta), env('ROUTE'), emit: platform
+    tuple val(meta), path("${meta.id}_cyp2d6.tsv"), emit: no_call, optional: true
+    tuple val(meta), path("${meta.id}_cyp2d6_depth_check.tsv"), emit: depth_check, optional: true
+    path "versions.yml", emit: versions
+
+    script:
+    """
+    ROUTE=short
+    if [ "${workflow.stubRun}" != true ] || [ -s input.bam ]; then
+        og pgx cyp2d6-check --bam input.bam --out check.tsv
+        if [ -s check.tsv ]; then
+            grep -q '^status[[:space:]]unsupported_platform' check.tsv || exit 1
+            ROUTE=long
+            echo "NOTICE: CYP2D6 short-read callers skipped (unsupported_platform)"
+            if [ "${run_cyrius}" = true ]; then
+                mv check.tsv ${meta.id}_cyp2d6_depth_check.tsv
+                printf 'Sample\\tGenotype\\tFilter\\n%s\\tNone\\tnot_run_long_reads\\n' "${meta.id}" > ${meta.id}_cyp2d6.tsv
+            fi
+        fi
+    fi
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+}
 
 process CYP2D6_DEPTH {
     tag "$meta.id"
@@ -114,8 +149,12 @@ process PGX_CONSENSUS {
 
     stub:
     """
-    touch ${meta.id}_outside_calls.tsv
-    printf 'Gene\\tResult\\tOutside_call\\tReason\\tEvidence\\n' > ${meta.id}_pgx_consensus.tsv
+    if [ -n "${depth_check}" ] && grep -q unsupported_platform "${depth_check}"; then
+        og pgx outside-calls --depth-check ${depth_check} --calls ${meta.id}_outside_calls.tsv --consensus ${meta.id}_pgx_consensus.tsv
+    else
+        touch ${meta.id}_outside_calls.tsv
+        printf 'Gene\\tResult\\tOutside_call\\tReason\\tEvidence\\n' > ${meta.id}_pgx_consensus.tsv
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

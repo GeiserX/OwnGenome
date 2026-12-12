@@ -19,6 +19,7 @@ include { PHARMCAT_PREPROCESS } from '../modules/local/pharmcat/main'
 include { PHARMCAT            } from '../modules/local/pharmcat/main'
 include { CLINVAR_SCREEN      } from '../modules/local/clinvar_screen/main'
 include { CLINVAR_CDNA_CHECK  } from '../modules/local/clinvar_screen/main'
+include { CYP2D6_PLATFORM     } from '../modules/local/pgx_consensus/main'
 include { CYP2D6_DEPTH        } from '../modules/local/pgx_consensus/main'
 include { PGX_CONSENSUS       } from '../modules/local/pgx_consensus/main'
 include { PYPGX               } from '../modules/local/pypgx/main'
@@ -40,7 +41,6 @@ workflow PGX {
     ch_pypgx_bundle   // channel: val(path) — pypgx-bundle directory
     ch_gvcf           // channel: [meta, gvcf, gvcf_index] — DEEPVARIANT's, or the samplesheet's gvcf column
     ch_hla_alleles    // channel: [meta, <id>_hla_genotype.tsv] — HLA_TYPING's
-    ch_cyrius_install // channel: val(path) — setup.sh --cyrius install directory or []
     ch_gencode_exons  // channel: val(path) — GENCODE exons BED (--gencode_exons), or []
     ch_mito_vcf       // channel: [meta, chrM VCF] — MITO_VARIANTS' Mutect2 calls, for the samples it ran for
     ch_hla_optitype   // channel: [meta, <id>_optitype_result.tsv] — HLA_QC's (--hla_qc), the second HLA caller
@@ -111,11 +111,34 @@ workflow PGX {
     // pypgx: BAM-based CYP2D6/CYP2A6/GSTM1/GSTT1 + VCF-based for ~19 genes.
     // Cyrius (opt-in): the second CYP2D6 caller.
     //
-    ch_depth = Channel.empty()
+    ch_depth = channel.empty()
+    ch_pypgx_depth = channel.empty()
+    ch_short = channel.empty()
+    ch_no_call = channel.empty()
+    ch_unsupported = channel.empty()
     if (tools.contains('pypgx') || tools.contains('cyrius')) {
-        CYP2D6_DEPTH(ch_bam)
-        ch_depth    = CYP2D6_DEPTH.out.regions.map { meta, q0, q1 -> [meta.id, q0, q1] }
-        ch_versions = ch_versions.mix(CYP2D6_DEPTH.out.versions)
+        // Only short-read rows may resolve the install or request depth.
+        CYP2D6_PLATFORM(ch_bam.map { meta, bam, _bai -> tuple(meta, bam) }, tools.contains('cyrius'))
+        routes = CYP2D6_PLATFORM.out.platform.branch { _meta, route ->
+            supported: route == 'short'
+            unsupported: true
+        }
+        ch_short = ch_bam.map { meta, bam, bai -> [meta.id, meta, bam, bai] }
+            .join(routes.supported.map { meta, route -> [meta.id, route] })
+            .map { _id, meta, bam, bai, _route ->
+                if (tools.contains('cyrius') && !params.cyrius_install) {
+                    error 'Short-read Cyrius requires --cyrius_install (scripts/setup.sh --cyrius)'
+                }
+                def install = tools.contains('cyrius') ? file(params.cyrius_install, checkIfExists: true) : []
+                tuple(meta, bam, bai, install)
+            }
+        CYP2D6_DEPTH(ch_short.map { meta, bam, bai, _install -> tuple(meta, bam, bai) })
+        ch_depth = CYP2D6_DEPTH.out.regions.map { meta, q0, q1 -> [meta.id, q0, q1] }
+        // PyPGx keeps its VCF-only genes with no staged depth files.
+        ch_pypgx_depth = ch_depth.mix(routes.unsupported.map { meta, _route -> [meta.id, [], []] })
+        ch_no_call = CYP2D6_PLATFORM.out.no_call
+        ch_unsupported = CYP2D6_PLATFORM.out.depth_check
+        ch_versions = ch_versions.mix(CYP2D6_PLATFORM.out.versions, CYP2D6_DEPTH.out.versions)
     }
 
     ch_pypgx_results  = Channel.empty()
@@ -126,7 +149,7 @@ workflow PGX {
         ch_bam_vcf = ch_bam
             .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
             .join(ch_pgx_vcf.map { meta, vcf, idx -> [meta.id, vcf, idx] })
-            .join(ch_depth)
+            .join(ch_pypgx_depth)
             .map { id, meta, bam, bai, vcf, idx, q0, q1 -> tuple(meta, bam, bai, vcf, idx, q0, q1) }
 
         PYPGX(
@@ -144,18 +167,17 @@ workflow PGX {
     ch_cyrius_results = Channel.empty()
     if (tools.contains('cyrius')) {
         CYRIUS(
-            ch_bam.map { meta, bam, bai -> [meta.id, meta, bam, bai] }
+            ch_short.map { meta, bam, bai, install -> [meta.id, meta, bam, bai, install] }
                 .join(ch_depth)
-                .map { id, meta, bam, bai, q0, q1 -> tuple(meta, bam, bai, q0, q1) },
-            ch_cyrius_install,
+                .map { id, meta, bam, bai, install, q0, q1 -> tuple(meta, bam, bai, q0, q1, install) },
             Channel.value(file("${projectDir}/scripts/cyrius-constraints.txt", checkIfExists: true))
         )
-        ch_cyrius_results = CYRIUS.out.cyp2d6_results
+        ch_cyrius_results = CYRIUS.out.cyp2d6_results.mix(ch_no_call)
         ch_versions       = ch_versions.mix(CYRIUS.out.versions)
         // Prefer PyPGx when it produced a check for this sample.
         ch_depth_check = ch_depth_check
             .map { meta, check -> [meta.id, tuple(meta, check)] }
-            .join(CYRIUS.out.depth_check.map { meta, check -> [meta.id, tuple(meta, check)] }, remainder: true)
+            .join(CYRIUS.out.depth_check.mix(ch_unsupported).map { meta, check -> [meta.id, tuple(meta, check)] }, remainder: true)
             .map { id, pypgx_depth, cyrius_depth -> pypgx_depth ?: cyrius_depth }
     }
 

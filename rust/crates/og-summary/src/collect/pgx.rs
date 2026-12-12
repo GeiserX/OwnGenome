@@ -766,6 +766,9 @@ impl Cyp2d6 {
         let pg_ok = pg.is_some_and(is_call);
         let cy_ok = cy.is_some_and(|c| is_call(&c.genotype) && c.filter.as_deref() == Some("PASS"));
         let cy_txt = cy.map(|c| {
+            if c.filter.as_deref() == Some("not_run_long_reads") {
+                return "not called: unsupported platform (long reads)".to_owned();
+            }
             let mut t = c.genotype.clone();
             if is_call(&t) && !cy_ok {
                 let f = c

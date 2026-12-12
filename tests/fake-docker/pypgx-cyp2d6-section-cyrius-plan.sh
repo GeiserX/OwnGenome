@@ -27,6 +27,13 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
 CY="${G}/tools/cyrius-${CYRIUS_VERSION}"
 nf_args() { grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | tail -n 1; }
 
+# Explicit selection with no install must still reach the BAM platform gate.
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 explicit env SKIP_VALIDATION=true TOOLS=cyrius "${SCRIPTS}/run-all.sh" sample1 male
+args=$(nf_args)
+[[ " $args " == *" --tools cyrius "* ]] || fail "the launcher skipped the platform gate"
+[[ " $args " != *" --cyrius_install "* ]] || fail "the launcher passed a missing install"
+: > "$FAKE_DOCKER_LOG"
 run_expect 0 install "${SCRIPTS}/setup.sh" --cyrius "$G"
 [ -s "${CY}/INSTALLED" ] || fail "setup.sh --cyrius wrote no INSTALLED stamp"
 
@@ -35,8 +42,8 @@ run_expect 0 install "${SCRIPTS}/setup.sh" --cyrius "$G"
 run_expect 0 planned "${SCRIPTS}/run-all.sh" sample1 male
 output_has planned '^  21 Cyrius CYP2D6 +runs$'
 output_has planned 'planned because setup\.sh --cyrius installed it'
-nf_args | grep -qE -- "--tools [^ ]*,cyrius( |,)" || fail "--tools lacks cyrius: $(nf_args)"
-nf_args | grep -qF -- "--cyrius_install ${CY} " || fail "nextflow did not get --cyrius_install ${CY}: $(nf_args)"
+grep -qE -- "--tools [^ ]*,cyrius( |,)" <<<"$(nf_args)" || fail "--tools lacks cyrius: $(nf_args)"
+grep -qF -- "--cyrius_install ${CY} " <<<"$(nf_args)" || fail "nextflow did not get --cyrius_install ${CY}: $(nf_args)"
 grep -q $'^step\t21\t' "${G}/sample1/logs/run_status.tsv" || fail "run_status.tsv has no step 21 row"
 if grep -q $'^step\t21\tskipped' "${G}/sample1/logs/run_status.tsv"; then fail "step 21 recorded as skipped while installed"; fi
 
@@ -45,12 +52,12 @@ if grep -q $'^step\t21\tskipped' "${G}/sample1/logs/run_status.tsv"; then fail "
 run_expect 0 tools env TOOLS=pharmcat,cpic "${SCRIPTS}/run-all.sh" sample1 male
 output_has tools '^  21 Cyrius CYP2D6 +skipped +\(not in TOOLS\)$'
 output_lacks tools 'planned because'
-if nf_args | grep -qE -- '--tools [^ ]*cyrius|--cyrius_install'; then fail "TOOLS without cyrius still passed it: $(nf_args)"; fi
+if grep -qE -- '--tools [^ ]*cyrius|--cyrius_install' <<<"$(nf_args)"; then fail "TOOLS without cyrius still passed it: $(nf_args)"; fi
 
 # --- a stamp of another lock file: left out, with the reason --------------------------
 echo "python=${PYTHON_IMAGE} lock=0000" > "${CY}/INSTALLED"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 stale "${SCRIPTS}/run-all.sh" sample1 male
 output_has stale "^  21 Cyrius CYP2D6 +skipped +\\(data not installed: tools/cyrius-${CYRIUS_VERSION//./\\.} for this version \\(setup\\.sh --cyrius\\)\\)$"
-if nf_args | grep -qE -- '--tools [^ ]*cyrius|--cyrius_install'; then fail "a stale install still passed cyrius: $(nf_args)"; fi
+if grep -qE -- '--tools [^ ]*cyrius|--cyrius_install' <<<"$(nf_args)"; then fail "a stale install still passed cyrius: $(nf_args)"; fi
 echo "run-all.sh plans Cyrius when setup.sh --cyrius installed this version, and leaves it out otherwise."

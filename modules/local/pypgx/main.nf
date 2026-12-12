@@ -221,7 +221,11 @@ process PYPGX {
     """
     mkdir -p ${meta.id}_pypgx_results
     printf 'Gene\\tDiplotype\\tPhenotype\\tCNV_call\\tSource\\tStatus\\tDefining_variants\\tMin_GQ\\tWeakest_variant\\tDefining_filter\\tQuality\\n' > ${meta.id}_pypgx_summary.tsv
-    printf 'metric\\tvalue\\nstatus\\tok\\nmessage\\tstub\\n' > ${meta.id}_cyp2d6_depth_check.tsv
+    if [ "${depth_q0 ? 'yes' : 'no'}" = no ]; then
+        og pgx cyp2d6-check --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
+    else
+        printf 'metric\\tvalue\\nstatus\\tok\\nmessage\\tstub\\n' > ${meta.id}_cyp2d6_depth_check.tsv
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
