@@ -84,9 +84,12 @@ case_after() {
       # Capture before B hides the published tree. Incomplete coverage
       # blocks the comparison, while the remaining cases still run.
       mkdir -m 700 "$RUNNER_TEMP/task-map"
-      if sudo python3 -B "$V/task-map.py" "$E2E_WORK" "$RUNNER_TEMP/task-map"; then
+      if sudo python3 -B "$V/task-map.py" "$E2E_WORK" "$RUNNER_TEMP/task-map" 2> "$RUNNER_TEMP/map.stderr"; then
         echo complete > "$RUNNER_TEMP/task-map/status"
       else
+        # Only task-map's fixed codes may reach the public artifact.
+        awk '/^task-map failed: [a-z_]+$/ {print $3; found=1} END {if (!found) print "mapping_failed"}' \
+          "$RUNNER_TEMP/map.stderr" > "$RUNNER_TEMP/task-map/reason"
         echo inconclusive > "$RUNNER_TEMP/task-map/status"
       fi
     fi

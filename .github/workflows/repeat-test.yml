@@ -88,6 +88,7 @@ jobs:
       - name: Check workflow coverage and error filters
         run: |
           bash scripts/ci/validation/test-resources.sh
+          bash scripts/ci/validation/test-stage.sh
           bash scripts/ci/validation/test-diagnose.sh
           python3 -B scripts/ci/validation/test-sites.py
           python3 -B scripts/ci/validation/test-task-map.py
