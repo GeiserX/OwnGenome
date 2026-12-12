@@ -3857,6 +3857,8 @@ fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
         }),
         "{complete_limits:?}"
     );
+}
+
 #[test]
 fn an_exome_clinvar_screen_keeps_its_capture_limit_in_coverage_and_facts() {
     // An exome: mean depth 31.5x, callability ran and read BRCA1, and the
