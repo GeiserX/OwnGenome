@@ -75,6 +75,8 @@ The thresholds step 9b grades with on the STRchive v2.28.0 catalog, in repeat un
 
 Stranger's pre-mutation band is everything between the two thresholds; it is wider than a clinical intermediate range at some loci. At FMR1 it covers both the gray zone and the premutation below. At HTT, Stranger's full mutation starts at 36, but 36 to 39 is the reduced-penetrance range of GeneReviews: such a count can cause Huntington disease, but not in everyone who carries it. `og summary collect` marks a sized HTT count of 36 to 39 as reduced penetrance in `summary.json`, from `assets/str_penetrance_ranges.tsv`. Both step 24 and the Nextflow report read the same table ([how to read it](results/structural-and-repeats.md#how-to-read-expansionhunter-output)). `setup.sh` also writes `reference/strchive-<version>/str_ranges.tsv`, one row per locus with these two thresholds and STRchive's own intermediate range.
 
+At some loci STRchive's `detection` field says short reads cannot detect the expansion: with the v2.28.0 catalog, ATXN7 (SCA7), CSTB (EPM1), PHOX2B (CCHS), TCF4 (FECD3), FGF14 (SCA27B), DAB1 (SCA37), EIF4A3 (RCPS), GIPC1 (OPDM2), LRP12 (OPDM1) and PLIN4. `og str catalog` keeps that sentence (the catalog's `ShortReadLimit` and the `short_read_limit` column of `str_ranges.tsv`), and the reports show a count Stranger calls `normal` there as "not reliably tested by short reads", with the sentence. A normal-looking count at these loci does not rule out an expansion; a targeted clinical test can.
+
 ## FMR1 Clinical Zones
 
 FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-54 repeats) is often omitted but clinically relevant:

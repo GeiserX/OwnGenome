@@ -79,7 +79,7 @@ Pipeline helpers (the steps run these):
   og pgx outside-calls|hla-concordance|pypgx-summary [args]
   og paraphase check-bam|table [args]
   og clinvar join-adjacent|hits|deep-intronic|conflicting-subset|conflicting-hits [args]
-  og str motif|catalog [args]
+  og str motif|catalog|limits [args]
   og cdna check [args]
   og cdna scan [args]
   og comphet phase [args]
@@ -563,7 +563,8 @@ fn main() -> ExitCode {
             #[cfg(not(feature = "bam"))]
             Some("motif") => no_bam("str motif"),
             Some("catalog") => ExitCode::from(og_setup::strchive::cli(&rest[1..])),
-            _ => usage_error("og str takes motif or catalog"),
+            Some("limits") => ExitCode::from(og_setup::str_limits::cli(&rest[1..])),
+            _ => usage_error("og str takes motif, catalog or limits"),
         },
         "prs" => match rest.first().map(String::as_str) {
             Some("format") => ExitCode::from(og_steps::prs::cli(&rest[1..])),

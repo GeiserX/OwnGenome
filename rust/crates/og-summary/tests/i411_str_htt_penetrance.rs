@@ -643,3 +643,67 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_locus_short_reads_cannot_detect_carries_strchive_s_sentence() {
+    // STRchive v2.28.0 says short reads cannot detect the SCA7 expansion.
+    // A sized ATXN7 12/12 that Stranger reads as normal is then no negative
+    // result: the locus carries the catalog's sentence. HTT has none.
+    let limit = "Short-read WGS cannot accurately detect repeat expansions at this locus.";
+    let catalog = format!(
+        r#"[{{"LocusId":"ATXN7","NormalMax":27,"PathologicMin":37,"ShortReadLimit":"{limit}"}},
+            {{"LocusId":"HTT","NormalMax":26,"PathologicMin":36}}]"#
+    );
+    let records = format!(
+        "{}{}",
+        rec(
+            "ATXN7",
+            "SPANNING/SPANNING",
+            "12/12",
+            "12-12/12-12",
+            ["20/20", "0/0", "0/0"],
+            "normal"
+        ),
+        rec(
+            "HTT",
+            "SPANNING/SPANNING",
+            "17/19",
+            "17-17/19-19",
+            ["20/20", "0/0", "0/0"],
+            "normal"
+        )
+    );
+    let sec = section_with_catalog(
+        "short-read-limit",
+        &records,
+        Some(ASSETS),
+        None,
+        Some(&catalog),
+    );
+    let ls = named_loci(&sec);
+    let atxn7 = locus(&ls, "ATXN7");
+    assert_eq!(text(at(atxn7, &["status"])), "normal");
+    assert_eq!(text(at(atxn7, &["short_read_limit"])), limit);
+    assert_eq!(get(locus(&ls, "HTT"), "short_read_limit"), None);
+}
+
+#[test]
+fn a_vcf_detection_flag_survives_without_the_catalog() {
+    let row = rec(
+        "ATXN7",
+        "SPANNING/SPANNING",
+        "12/12",
+        "12-12/12-12",
+        ["20/20", "0/0", "0/0"],
+        "normal,normal",
+    );
+    for (label, flag, limited) in [
+        ("flag", ";STR_SHORT_READ_LIMIT", true),
+        ("unmarked", "", false),
+    ] {
+        let body = row.replace(";STR_NORMAL_MAX", &format!("{flag};STR_NORMAL_MAX"));
+        let ls = named_loci(&section(label, &body, Some(ASSETS), None));
+        let l = locus(&ls, "ATXN7");
+        assert_eq!(get(l, "short_read_limit").is_some(), limited);
+    }
+}

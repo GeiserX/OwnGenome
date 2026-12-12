@@ -253,7 +253,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 };
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
-                    "not graded" | "not sized" | "no call" => status.clone(),
+                    "not graded" | "not sized" | "no call" | repeats::NOT_TESTED => status.clone(),
                     _ => format!("\"{status}\""),
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
@@ -268,6 +268,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     None if benign_rfc1(l) => {
                         "Motif evidence does not support the RFC1 size flag".to_owned()
                     }
+                    None => shown,
+                };
+                // STRchive says short reads cannot detect the expansion here.
+                let limit = repeats::short_read_text(l)?;
+                let shown = match &limit {
+                    Some(limit) => format!("{shown}; {limit}"),
                     None => shown,
                 };
                 let count = if matches!(val(l, "repeat_count"), Value::Str(_)) {
@@ -289,7 +295,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 });
                 rows.push(r);
                 if !taf1 {
-                    gauge.push((l.clone(), status));
+                    gauge.push((l.clone(), status, limit));
                     penetrance.push(val(l, "penetrance").clone());
                 }
             }
@@ -683,17 +689,29 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 }
             };
+            let limit = repeats::short_read_text(l)?;
             Ok(Some(
                 Finding::new(
                     if act { Level::Act } else { Level::Review },
                     "expansions",
                     &["str", &text_or_null(locus)],
-                    title,
+                    if limit.is_some() {
+                        format!(
+                            "{title} ({})",
+                            og_summary::collect::group_c::SHORT_READ_WARNING
+                        )
+                    } else {
+                        title
+                    },
                     said,
                 )
                 .gene(locus)
                 .detail(format!("{name} {count} repeats"))
                 .evidence("Repeats", &s(&count))
+                .evidence(
+                    "Short-read detection",
+                    &limit.map_or(Value::Null, |note| s(&note)),
+                )
                 .evidence_fields(
                     l,
                     &[
@@ -1273,6 +1291,40 @@ mod tests {
         assert!(get(&list(val(widget, "loci"))[0], "penetrance").is_none());
         let found = findings_of(&summary);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    /// ATXN7 is a locus where STRchive says short reads cannot detect the
+    /// expansion: a normal call there reads as not tested, with STRchive's
+    /// sentence; HTT has no such limit and keeps its normal call.
+    #[test]
+    fn a_live_atxn7_normal_call_reads_as_not_reliably_tested() {
+        let repeat = |locus: &str, extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "{locus}", "repeat_count": "10/12", "status": "normal",
+                    "normal_max": "27", "pathologic_min": "36", "ci": "10-10/12-12",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let shown_of = |summary: &Summary| {
+            let table = card("expansions", summary).unwrap().table.unwrap();
+            let Value::Array(rows) = val(&table, "rows") else {
+                panic!("{table:?}")
+            };
+            text(&list(&rows[0])[2])
+        };
+        let atxn7 = repeat(
+            "ATXN7",
+            r#", "short_read_limit": "Short-read WGS cannot accurately detect repeat expansions at this locus""#,
+        );
+        assert_eq!(
+            shown_of(&atxn7),
+            "not reliably tested by short reads; short reads may miss an expansion at this \
+             locus (STRchive: Short-read WGS cannot accurately detect repeat expansions at \
+             this locus)"
+        );
+        assert_eq!(shown_of(&repeat("HTT", "")), "\"normal\"");
     }
 
     #[test]

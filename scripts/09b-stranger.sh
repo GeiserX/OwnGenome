@@ -108,6 +108,21 @@ else
   STRANGER_RAN=1
 fi
 
+# STRchive's short-read detection limit (catalog field ShortReadLimit, og str
+# catalog): Stranger copies no such field, so og str limits flags each record
+# of such a locus (INFO STR_SHORT_READ_LIMIT). A VCF reader then sees that
+# STR_STATUS normal there is not a negative result. It runs on a VCF kept from
+# an earlier run too, and changes nothing in one already flagged.
+if [ -s "$EH_CAT" ] && grep -q '"ShortReadLimit"' "$EH_CAT"; then
+  rm -f "${OUT_VCF}.part"
+  run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
+    /pgp-bin/og str limits --catalog "$(cpath "$EH_CAT")" --vcf "${SAMPLE}_eh_stranger.vcf" \
+    --out "${SAMPLE}_eh_stranger.vcf.part" \
+    || { rm -f "$OUT_VCF" "${OUT_VCF}.part"; echo "ERROR: og str limits failed; the Stranger VCF is removed so the next run redoes it" >&2; exit 1; }
+  if cmp -s "${OUT_VCF}.part" "$OUT_VCF"; then rm -f "${OUT_VCF}.part"; else mv "${OUT_VCF}.part" "$OUT_VCF"; fi
+  echo "Short-read detection limit: loci where STRchive says short reads cannot detect the expansion carry STR_SHORT_READ_LIMIT"
+fi
+
 # RFC1: Stranger's catalog sizes the degenerate AARRG unit and flags a low
 # count as full_mutation, so the flag says nothing until the motif is known.
 # When RFC1 is flagged, og str motif counts the pentamer motif of the
@@ -168,5 +183,6 @@ echo "Annotated VCF: ${OUT_VCF}"
 echo ""
 echo "Each locus now has:"
 echo "  STR_STATUS: normal / pre_mutation / full_mutation"
+echo "  STR_SHORT_READ_LIMIT (flag): STRchive says short reads cannot detect an expansion here, so normal is not a negative result"
 echo "  Disease name, OMIM number, inheritance mode, and repeat size ranges"
 echo "  See docs/09b-stranger.md for interpretation guidance."

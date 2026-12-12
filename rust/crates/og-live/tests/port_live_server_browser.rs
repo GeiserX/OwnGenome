@@ -237,11 +237,13 @@ fn repeat_gauges_flag_review_and_action_rows() {
     write(
         &run.join("summary.json"),
         r#"{"databases":{},"sections":{
-          "expansions":{"state":"ok","step":"09","data":{"records":4,"stranger":true,"intermediate":[],"unsized":[],"loci":[
+          "expansions":{"state":"ok","step":"09","data":{"records":6,"stranger":true,"intermediate":[],"unsized":[],"loci":[
             {"locus":"LOCUS1","sizing":"sized","repeat_count":"17/20","status":"normal,normal"},
             {"locus":"LOCUS2","sizing":"sized","repeat_count":"22","clinical_status":"normal","status":"normal"},
             {"locus":"LOCUS3","sizing":"sized","repeat_count":"30/55","clinical_status":"review","status":"normal,pre_mutation"},
-            {"locus":"LOCUS4","sizing":"sized","repeat_count":"10/55","clinical_status":"action","status":"normal,full_mutation"}
+            {"locus":"LOCUS4","sizing":"sized","repeat_count":"10/55","clinical_status":"action","status":"normal,full_mutation"},
+            {"locus":"ATXN7","sizing":"sized","repeat_count":"12/12","status":"normal,normal","short_read_limit":"Detection limited here."},
+            {"locus":"TCF4","sizing":"sized","repeat_count":"12/55","status":"normal,full_mutation","short_read_limit":"Detection limited here."}
           ]}}
         }}"#,
     );
@@ -266,7 +268,7 @@ fn repeat_gauges_flag_review_and_action_rows() {
     let rows = b.wait(
         r#"(() => {
           const rows = document.querySelectorAll('#card-expansions [data-widget="str"] .w-row');
-          if (rows.length !== 4) return false;
+          if (rows.length !== 6) return false;
           return Array.from(rows, row => [
             row.querySelector('.w-name').textContent,
             row.querySelector('.w-extra').textContent,
@@ -290,8 +292,16 @@ fn repeat_gauges_flag_review_and_action_rows() {
         "LOCUS1|normal,normal|false\n\
          LOCUS2|within the usual size range (Stranger: normal)|false\n\
          LOCUS3|clinical follow-up (Stranger: normal,pre_mutation)|true\n\
-         LOCUS4|expanded repeat for clinical confirmation (Stranger: normal,full_mutation)|true"
+         LOCUS4|expanded repeat for clinical confirmation (Stranger: normal,full_mutation)|true\n\
+         ATXN7|not reliably tested by short reads|true\n\
+         TCF4|normal,full_mutation|true"
     );
+    let warnings = text(b.eval(r#"Array.from(document.querySelectorAll('#card-expansions .w-str .w-row'), row => {
+        const limited = node => node.includes("short reads may miss an expansion at this locus") && node.includes("Detection limited here.");
+        const ticks = Array.from(row.querySelectorAll(".w-tick"));
+        return [limited(row.textContent),ticks.filter(t=>limited(t.title) && limited(t.getAttribute("aria-label"))).length].join("/");
+    }).join(",")"#).ok());
+    assert_eq!(warnings, "false/0,false/0,false/0,false/0,true/2,true/2");
     let errors = b.page_errors();
     assert!(errors.is_empty(), "{errors:?}");
 }

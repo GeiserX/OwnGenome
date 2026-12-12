@@ -25,6 +25,9 @@
 #      VCF; step 9b grades with that copy and counts the motif of the
 #      flagged FAME locus with it (og str motif, from expansion_hunter/ with
 #      a relative output);
+#      og str limits flags the normal ATXN7 call (STRchive's short-read
+#      limit), not SAMD12, also in a VCF kept from an earlier run, and a
+#      second run leaves a flagged VCF as it is;
 #      STRANGER_REPEATS=bundled goes back to
 #      Stranger's GRCh38 catalog.
 #   4. EH_CATALOG=bundled: the ExpansionHunter call is the one step 09 makes
@@ -69,11 +72,12 @@ flip() {
   n=$(wc -c < "$1" | tr -d ' ')
   h=$((n / 2))
   b=$(od -An -tu1 -j "$h" -N1 "$1" | tr -d ' ')
-  { head -c "$h" "$1"; printf "\\$(printf %03o $((b ^ 1)))"; tail -c $((n - h - 1)) "$1"; } > "$2"
+  { head -c "$h" "$1"; printf '%b' "\\$(printf %03o $((b ^ 1)))"; tail -c $((n - h - 1)) "$1"; } > "$2"
 }
 flip "${SERVED}/${EH_FILE}" "${BAD}/${EH_FILE}"
-[ "$(wc -c < "${BAD}/${EH_FILE}")" = "$(wc -c < "${SERVED}/${EH_FILE}")" ] && ! cmp -s "${SERVED}/${EH_FILE}" "${BAD}/${EH_FILE}" \
-  || fail "could not flip a byte of ${EH_FILE}"
+if [ "$(wc -c < "${BAD}/${EH_FILE}")" != "$(wc -c < "${SERVED}/${EH_FILE}")" ] || cmp -s "${SERVED}/${EH_FILE}" "${BAD}/${EH_FILE}"; then
+  fail "could not flip a byte of ${EH_FILE}"
+fi
 
 # The real og runs the conversion; a stand-in for each Linux build bin/.og
 # lacks satisfies setup.sh's og check, and goes when the case ends.
@@ -115,9 +119,26 @@ case " $* " in
     prev=""
     for a in "$@"; do [ "$prev" = --out ] && out=$(host_path "${wd}/${a}"); prev=$a; done
     printf 'locus\tverdict\nSAMD12\tpathogenic_motif\n' > "$out" ;;
+  *" /pgp-bin/og str limits "*)
+    # og, in the container's -w (the last log line), with the container
+    # paths mapped to the host.
+    wd=$(tail -n 1 "$FAKE_DOCKER_LOG" | sed -n 's/.* -w \([^ ]*\) .*/\1/p')
+    shift 3   # /pgp-bin/og str limits
+    args=()
+    for a in "$@"; do
+      case "$a" in
+        /*) args+=("$(host_path "$a")") ;;
+        --*) args+=("$a") ;;
+        *) args+=("$(host_path "${wd}/${a}")") ;;
+      esac
+    done
+    exec "${REPO_ROOT}/bin/og" str limits "${args[@]}" ;;
   *" stranger "*)
-    # One FAME record Stranger flags, so step 9b counts its motif.
+    # One FAME record Stranger flags, so step 9b counts its motif, and a
+    # normal ATXN7 call, a locus where STRchive says short reads cannot
+    # detect the expansion.
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
+    printf 'chr3\t63912684\tATXN7\tC\t<STR12>\t.\tPASS\tEND=63912714;VARID=ATXN7;REPID=ATXN7;STR_STATUS=normal,normal\tGT\t1/1\n'
     printf 'chr8\t118366913\tSAMD12\tA\t<STR40>\t.\tPASS\tEND=118366918;VARID=SAMD12;REPID=SAMD12;STR_STATUS=pre_mutation\tGT\t0/1\n' ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
 esac
@@ -180,6 +201,26 @@ docker_log_has "-v [^ ]*/bin:/pgp-bin:ro -w /genome/sample1/expansion_hunter ${P
   "step 9b did not count the motif of the flagged FAME locus with og, from expansion_hunter/, with the catalog"
 if grep -q 'rfc1_motif\.py' "$FAKE_DOCKER_LOG"; then fail "step 9b still calls bin/rfc1_motif.py"; fi
 grep -q $'^SAMD12\tpathogenic_motif' "${EH_DIR}/sample1_str_motifs.tsv" 2>/dev/null || fail "step 9b wrote no sample1_str_motifs.tsv"
+SV="${EH_DIR}/sample1_eh_stranger.vcf"
+grep -q '"ShortReadLimit"' "${EH_DIR}/sample1_eh_catalog.json" || fail "the STRchive catalog has no ShortReadLimit field, so this check would pass on nothing"
+docker_log_has "-w /genome/sample1/expansion_hunter ${PYPGX_IMAGE//./[.]} /pgp-bin/og str limits --catalog /genome/sample1/expansion_hunter/sample1_eh_catalog\\.json --vcf sample1_eh_stranger\\.vcf --out sample1_eh_stranger\\.vcf\\.part" \
+  "step 9b did not flag the short-read limit with og str limits"
+output_has stranger-strchive "Short-read detection limit: .*STR_SHORT_READ_LIMIT"
+grep -q '^##INFO=<ID=STR_SHORT_READ_LIMIT,Number=0,Type=Flag,' "$SV" || fail "the Stranger VCF does not declare STR_SHORT_READ_LIMIT"
+grep -qE $'^chr3\t63912684\tATXN7\t.*;STR_STATUS=normal,normal;STR_SHORT_READ_LIMIT\t' "$SV" \
+  || fail "the normal ATXN7 call in the Stranger VCF does not carry STR_SHORT_READ_LIMIT"
+grep -qE $'^chr8\t118366913\tSAMD12\t' "$SV" || fail "missing SAMD12 control"
+if grep -qE $'^chr8\t118366913\tSAMD12\t.*STR_SHORT_READ_LIMIT' "$SV"; then fail "SAMD12 has no short-read limit but carries the flag"; fi
+# A Stranger VCF kept from a run before the flag existed gets it on the next run.
+sed -e '/^##INFO=<ID=STR_SHORT_READ_LIMIT,/d' -e 's/;STR_SHORT_READ_LIMIT//' "$SV" > "${SV}.old" && mv "${SV}.old" "$SV"
+grep -q STR_SHORT_READ_LIMIT "$SV" && fail "could not take the flag out of the Stranger VCF"
+grep -q $'^chr3\t63912684\tATXN7\t' "$SV" || fail "taking the flag out lost the ATXN7 record"
+run_expect 0 stranger-kept "${SCRIPTS}/09b-stranger.sh" sample1
+output_has stranger-kept "Stranger output already exists"
+grep -qE $'^chr3\t63912684\tATXN7\t.*;STR_SHORT_READ_LIMIT\t' "$SV" || fail "a kept Stranger VCF did not get STR_SHORT_READ_LIMIT"
+cp "$SV" "${CASE_WORK}/flagged.vcf"
+run_expect 0 stranger-kept-again "${SCRIPTS}/09b-stranger.sh" sample1
+cmp -s "$SV" "${CASE_WORK}/flagged.vcf" || fail "a second run changed a flagged Stranger VCF"
 rm -f "${EH_DIR}/sample1_eh_stranger.vcf"
 : > "$FAKE_DOCKER_LOG"
 STRANGER_REPEATS=bundled run_expect 0 stranger-bundled "${SCRIPTS}/09b-stranger.sh" sample1

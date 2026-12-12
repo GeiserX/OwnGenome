@@ -17,6 +17,7 @@ mod cn;
 mod hla;
 pub use hla::saved_t1k_rows_conflict;
 mod repeats;
+pub use repeats::SHORT_READ_WARNING;
 pub mod roh;
 mod sv;
 mod tables;

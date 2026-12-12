@@ -42,6 +42,7 @@ pub mod megane_kmers;
 pub mod plan;
 pub mod prune;
 pub mod revel;
+pub mod str_limits;
 pub mod strchive;
 pub mod unzip;
 pub mod zip;

@@ -3,6 +3,7 @@
 //! grade, the readings of the repeats STRchive leaves out, and every locus
 //! with its count, status and notes, the key loci first.
 
+use og_summary::collect::group_c::SHORT_READ_WARNING;
 use pycompat::fmt::ljust;
 use pycompat::json::Value;
 
@@ -89,6 +90,10 @@ pub fn count(l: &Value) -> Result<String, Malformed> {
     Ok(out.join("/"))
 }
 
+fn all_normal(raw: &str) -> bool {
+    !raw.is_empty() && raw.split(',').all(|token| token == "normal")
+}
+
 /// The sizing outcome takes precedence over Stranger's status for a no-call.
 pub fn status(l: &Value) -> Result<String, Malformed> {
     if is_str(at(l, "sizing")?, "no_call") {
@@ -98,13 +103,30 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
     if st.is_none() && at(l, "not_graded")?.is_some_and(truthy) {
         return Ok("not graded".to_owned());
     }
-    if is_str(st, "normal")
-        && !is_str(at(l, "sizing")?, "sized")
-        && !is_str(at(l, "sizing")?, "unknown")
-    {
+    let normal = matches!(st, Some(Value::Str(value)) if all_normal(value));
+    if normal && !is_str(at(l, "sizing")?, "sized") && !is_str(at(l, "sizing")?, "unknown") {
         return Ok("not sized".to_owned());
     }
+    if normal && at(l, "short_read_limit")?.is_some_and(truthy) {
+        return Ok(NOT_TESTED.to_owned());
+    }
     st.map_or(Ok(String::new()), py)
+}
+
+/// A locus where STRchive says short reads cannot detect the expansion:
+/// Stranger's `normal` there is no negative result.
+pub const NOT_TESTED: &str = "not reliably tested by short reads";
+
+/// STRchive's sentence on what short reads cannot detect at this locus
+/// (`short_read_limit`, from the catalog's `ShortReadLimit`), when it has
+/// one.
+pub fn short_read_text(l: &Value) -> Result<Option<String>, Malformed> {
+    let limit = text_or_empty(l, "short_read_limit")?;
+    Ok(match limit.as_str() {
+        "" => None,
+        SHORT_READ_WARNING => Some(limit),
+        _ => Some(format!("{SHORT_READ_WARNING} (STRchive: {limit})")),
+    })
 }
 
 /// The TAF1 reference repeat is outside the insertion associated with XDP.
@@ -194,6 +216,12 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
         }
     };
     let raw = text_or_empty(l, "status")?;
+    if all_normal(&raw) && at(l, "short_read_limit")?.is_some_and(truthy) {
+        return Ok(match stored.as_str() {
+            "normal" => NOT_TESTED.to_owned(),
+            _ => format!("{clinical} ({NOT_TESTED})"),
+        });
+    }
     if raw.is_empty() {
         Ok(clinical.to_owned())
     } else {
@@ -314,6 +342,9 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
             "normal max"
         };
         out.push(format!("{source} {}", py(m)?));
+    }
+    if let Some(limit) = short_read_text(l)? {
+        out.push(limit);
     }
     if let Some(z) = at(l, "zone")?.filter(|v| truthy(v)) {
         let path = format!("{PATH}.loci[]");
@@ -484,6 +515,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                     reading_status(d, full)?
                 }
             ));
+            if let Some(limit) = short_read_text(full)? {
+                w.push(format!("      {limit}"));
+            }
             if !withheld_in_saved_summary(d, full)?
                 && let Some(note) = clinical_text(full)?
             {

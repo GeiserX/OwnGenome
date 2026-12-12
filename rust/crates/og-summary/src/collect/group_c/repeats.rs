@@ -247,6 +247,13 @@ fn motif_row(r: &pycompat::csv::DictRow) -> Value {
 /// `{locus: reason}` of the loci the catalog step 09 ran on gives no
 /// thresholds (its NoThresholds field), from the copy beside its VCF.
 fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
+    catalog_field(c, "NoThresholds")
+}
+
+/// `{locus: text}` of one field of the catalog step 09 ran on, from the
+/// copy beside its VCF: a locus without the field, or with it empty, is
+/// left out.
+fn catalog_field(c: &Ctx<'_>, field: &str) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
     let Some(p) = c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s())) else {
         return out;
@@ -259,7 +266,7 @@ fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
     };
     for e in cat {
         let Value::Object(m) = e else { continue };
-        let (Some(id), Some(why)) = (m.get("LocusId"), m.get("NoThresholds")) else {
+        let (Some(id), Some(why)) = (m.get("LocusId"), m.get(field)) else {
             continue;
         };
         if pycompat::value::truthy(id)
@@ -688,7 +695,11 @@ fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'s
     )
 }
 
+/// The VCF flag carries no catalog sentence.
+pub const SHORT_READ_WARNING: &str = "short reads may miss an expansion at this locus";
+
 const FLAGGED_FIELDS: &[&str] = &[
+    "short_read_limit",
     "locus",
     "repeat_count",
     "status",
@@ -751,6 +762,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     } else {
         IndexMap::new()
     };
+    // STRchive says short reads cannot detect the expansion at these loci,
+    // so a size there is no negative result (og str catalog).
+    let short_read_limits = catalog_field(c, "ShortReadLimit");
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
@@ -865,6 +879,14 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .set("zone", s(""))
             .set("zone_label", s(""))
             .set("zone_citation", s(""));
+        // A flag has no value, so the nonempty INFO value accessor would
+        // discard it. Prefer the catalog sentence whenever it is available.
+        if let Some(limit) = short_read_limits.get(&lid).map(String::as_str).or_else(|| {
+            info.contains_key("STR_SHORT_READ_LIMIT")
+                .then_some(SHORT_READ_WARNING)
+        }) {
+            item.put("short_read_limit", s(limit));
+        }
         let sized: Vec<i128> = counts
             .iter()
             .zip(&sizing)

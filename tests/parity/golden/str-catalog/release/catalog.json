@@ -34,6 +34,7 @@
   "Source": "STRchive",
   "SourceId": "SCA37_DAB1",
   "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read sequencing, exome sequencing, and RP-PCR do not accurately detect this repeat, but long-range PCR with targeted Sanger sequencing is commonly used for detection and characterization.",
   "BenignMotifs": [
    "AAAAT"
   ],
@@ -183,7 +184,8 @@
   "InheritanceMode": "AD",
   "Source": "STRchive",
   "SourceId": "SCA7_ATXN7",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read WGS cannot accurately detect repeat expansions at this locus."
  },
  {
   "LocusId": "CNBP",
@@ -323,7 +325,8 @@
   "InheritanceMode": "AD",
   "Source": "STRchive",
   "SourceId": "CCHS_PHOX2B",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read sequencing and exome sequencing are reportedly unable to accurately detect these expansions."
  },
  {
   "LocusId": "RAPGEF2",
@@ -537,7 +540,8 @@
   "InheritanceMode": "AD",
   "Source": "STRchive",
   "SourceId": "OPDM1_LRP12",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read sequencing has been reported to be unreliable at detecting large expansions."
  },
  {
   "LocusId": "SAMD12",
@@ -775,7 +779,8 @@
   "InheritanceMode": "AD",
   "Source": "STRchive",
   "SourceId": "SCA27B_FGF14",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read genome and exome sequencing are reported to be inaccurate in detecting these expansions."
  },
  {
   "LocusId": "PABPN1",
@@ -1033,7 +1038,8 @@
   "InheritanceMode": "AR",
   "Source": "STRchive",
   "SourceId": "RCPS_EIF4A3",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read sequencing and exome sequencing do not reliably detect this expansion."
  },
  {
   "LocusId": "TYMS",
@@ -1058,7 +1064,8 @@
   "InheritanceMode": "AD",
   "Source": "STRchive",
   "SourceId": "FECD3_TCF4",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read sequencing methods are reportedly unable to detect these expansions due to repeat size and GC richness."
  },
  {
   "LocusId": "PLIN4",
@@ -1070,7 +1077,8 @@
   "InheritanceMode": "AD",
   "Source": "STRchive",
   "SourceId": "MRUPAV_PLIN4",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read sequencing and exome sequencing are reported to not reliably detect this repeat."
  },
  {
   "LocusId": "CACNA1A",
@@ -1096,7 +1104,8 @@
   "InheritanceMode": "AD",
   "Source": "STRchive",
   "SourceId": "OPDM2_GIPC1",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read WGS or exome sequencing have been reported to be inaccurate in detecting these expansions."
  },
  {
   "LocusId": "COMP",
@@ -1183,7 +1192,8 @@
   "InheritanceMode": "AR",
   "Source": "STRchive",
   "SourceId": "EPM1_CSTB",
-  "SourceDisplay": "STRchive-pinned"
+  "SourceDisplay": "STRchive-pinned",
+  "ShortReadLimit": "Short-read sequencing cannot detect pathogenic expansions."
  },
  {
   "LocusId": "TBX1",
