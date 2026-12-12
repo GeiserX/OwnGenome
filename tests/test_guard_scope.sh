@@ -129,6 +129,8 @@ jobs:
     runs-on: ubuntu-latest
   light:
     runs-on: ubuntu-latest
+  similar:
+    needs: guard-scope-extra
   heavy:
     needs: guard-scope
     if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
@@ -142,11 +144,13 @@ if [ "$got" = heavy ]; then ok "jobs lists the job whose if: reads the scope"; e
 # block JOB: the lines of JOB in guard.yml, comments left out.
 block() { awk -v j="  $1:" '$0 == j { p = 1; next } p && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { p = 0 } p && !/^[[:space:]]*#/' "$YML"; }
 # Read the whole block. grep -q can give awk SIGPIPE under pipefail.
-needs_scope() { block "$1" | grep -E '^    needs: (guard-scope|\[([a-z-]+, )*guard-scope[],])' > /dev/null; }
+needs_scope() { block "$1" | grep -E '^    needs: (guard-scope([[:space:]]+#.*)?[[:space:]]*$|\[([a-z-]+, )*guard-scope[],])' > /dev/null; }
 if YML="${WORK}/guard.yml" needs_scope heavy; then ok "a long job needs guard-scope"; else bad "missed guard-scope in a long job"; fi
-rc=0
-YML="${WORK}/guard.yml" needs_scope light || rc=$?
-if [ "$rc" -eq 1 ]; then ok "a job without guard-scope is rejected"; else bad "expected no dependency for light, got status $rc"; fi
+for j in light similar; do
+  rc=0
+  YML="${WORK}/guard.yml" needs_scope "$j" || rc=$?
+  if [ "$rc" -eq 1 ]; then ok "$j lacks guard-scope"; else bad "expected no guard-scope dependency for $j, got status $rc"; fi
+done
 
 # The real guard.yml: the five jobs, each needing guard-scope, and ci-ok.
 want='chrome fake-docker helper-binaries og-musl parity'
