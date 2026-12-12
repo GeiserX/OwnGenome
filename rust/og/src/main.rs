@@ -203,7 +203,6 @@ const OWN_HELP: &[&str] = &[
     "report render",
     "report publish",
     "couple screen|genes",
-    "identity",
     "ancestry-fine panel-map|check-map|freqs|project|chroms|report|simulate",
     "archaic table|strict|genotypes|report",
     "vntyper report",
@@ -224,6 +223,10 @@ const OWN_HELP: &[&str] = &[
 /// as `--help`, which every one of them reads), names no tool with a line
 /// (an unknown tool keeps its refusal), or holds no help word before `--`.
 fn help(raw: &mut [String]) -> Option<ExitCode> {
+    // Only the identity parser knows which words are sample or path values.
+    if raw.first().is_some_and(|tool| tool == "identity") {
+        return None;
+    }
     let end = raw.iter().position(|a| a == "--").unwrap_or(raw.len());
     let args: Vec<&str> = raw[..end].iter().map(String::as_str).collect();
     if !args.iter().any(|a| *a == "-h" || *a == "--help") {

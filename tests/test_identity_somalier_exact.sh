@@ -208,6 +208,20 @@ row() {
         printf 'zeroed\t0\n'
         return 0
       fi
+      if [ "$1 $2" = "identity exact-sketch" ]; then
+        # Only the masking step gets different inputs. Plan, extraction
+        # and bind keep the original VCF and panel.
+        case "${MASK_SWAP:-}" in
+          input) set -- "$1" "$2" "$3" "${WORK}/exact.vcf.gz" "${@:5}" ;;
+          sites) set -- "${@:1:5}" "${WORK}/wrong.vcf" "${@:7}" ;;
+        esac
+      elif [ "$1 $2" = "identity bind" ] && [ -n "${PAIRS_ONLY:-}" ] && [[ " $* " == *" --pairs "* ]]; then
+        local -a args=()
+        while [ "$#" -gt 0 ]; do
+          if [ "$1" = --sketch ]; then shift 2; else args+=("$1"); shift; fi
+        done
+        set -- "${args[@]}"
+      fi
       "$OG" "$@"
     }
     identity_somalier() { tool "$@"; }
@@ -290,11 +304,34 @@ for order in vcf-first gvcf-first; do
   fi
 done
 
-# What the rows printed, and the logs somalier and og left in the task
-# folder: none names the sample or its label.
-if cat "${WORK}"/*/out "${WORK}"/*/err "${WORK}"/*/work/*.log 2>/dev/null |
-    grep -n "$SENT"; then
-  fail "a line or a log names the sample (the token ${SENT} above)"
+# A different VCF with the same sample, or the same number of sites
+# with different query contigs. The unbound mask used to verify depth
+# at 1200 instead of leaving it not_checked at 600.
+sed 's/^chr1/1/' "${WORK}/sites.vcf" > "${WORK}/wrong.vcf"
+for swap in input sites; do
+  for evidence in sketch pairs; do
+    tag="swap-$swap-$evidence"
+    only=""
+    [ "$evidence" = sketch ] || only=1
+    if GVCF_FIRST=1 MASK_SWAP=$swap PAIRS_ONLY=$only row "$tag" depth >/dev/null; then
+      fail "mask $swap ($evidence) accepted: n=$(n_of "$tag") status=$(status_of "$tag")"
+    elif [ -e "${WORK}/$tag/status.tsv" ] || ! grep -q 'ERROR: samplesheet row 1, column vcf' "${WORK}/$tag/err" ||
+        [ ! -s "${WORK}/$tag/work/pairs-1.pairs.tsv" ]; then
+      fail "mask $swap ($evidence) failed before the bind control"
+    else
+      pass "mask $swap ($evidence) refused at bind"
+    fi
+  done
+done
+# An actual failed extract, with a sentinel in its path and no index.
+cp "${WORK}/depth.vcf.gz" "${WORK}/${SENT}.vcf.gz"
+if row missing "$SENT" >/dev/null || ! grep -q 'somalier extract failed' "${WORK}/missing/err"; then
+  fail "missing-index extract did not fail"
+else
+  pass "missing-index extract failed privately"
+fi
+if find "$WORK" -type f \( -name out -o -name err -o -name '*.log' \) -exec grep -q "$SENT" {} \; -print | grep . > /dev/null; then
+  fail "a line or a log names the sample"
 else
   pass "no line and no somalier or og log names the sample or its label"
 fi

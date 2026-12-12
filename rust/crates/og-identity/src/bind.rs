@@ -192,6 +192,8 @@ pub struct Plan {
     pub verdict: Verdict,
     pub kind: Kind,
     pub stamp: Stamp,
+    /// Ordered extraction queries with exact contig spellings.
+    query: Option<String>,
     /// The input's evidence fingerprint ([`evidence::fingerprint`]).
     pub evidence: String,
     /// The key its own verdict is decided on: as the sample's anchor, or
@@ -227,9 +229,13 @@ impl Plan {
 
     /// What the name starts with once `og identity exact-sketch` has kept
     /// a variants-only VCF's sketch to its exact calls:
-    /// `og.exact-<first 32 hex of the token>-` ([`exact::MARKED`]).
+    /// `og.exact-<mask digest>-` ([`exact::MARKED`]).
     pub fn exact_prefix(&self) -> String {
-        format!("{}{}-", exact::MARKED, &self.token[..32])
+        exact::marked_prefix(
+            &self.sketch_prefix(),
+            &self.stamp.content_sha256,
+            self.query.as_deref().unwrap_or_default(),
+        )
     }
 }
 
@@ -673,6 +679,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
         verdict,
         kind,
         stamp,
+        query,
         evidence: ev,
         key,
         already,

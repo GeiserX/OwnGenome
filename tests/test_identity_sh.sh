@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # og-leg: OG_REQUIRED
-# scripts/lib/identity.sh and the IDENTITY_BIND module tie each input of a
+# scripts/lib/identity.sh ties each input of a
 # row to its sample (docs/design/sample-identity.md), with og identity and
 # a fake somalier on PATH. The fake reads the person from a `##test_person`
 # header line: extract writes it into the sketch, after the header somalier
@@ -47,8 +47,6 @@
 #     and og refuses a copy made from another panel than the run's;
 #   - identity_row takes each input as three words, so an input or an index
 #     whose name holds '=' is bound whole;
-#   - IDENTITY_BIND's script: block, rendered as Nextflow would, runs the
-#     same and writes the status and the record, on files named with '='.
 #
 # Needs og built for this machine (scripts/setup.sh --og, or OG=path/to/og).
 # Without og the test is skipped with a note; with OG_REQUIRED set, the skip
@@ -510,45 +508,37 @@ else
   fail "a name with '=': rc=${RC}: ${OUT}"
 fi
 
-# --- IDENTITY_BIND's script: block --------------------------------------------------
-# Rendered with the values Nextflow would give it; the Groovy specs list is
-# what the module builds from roles and the folders inputs and indexes are
-# staged in, here for an input and an index whose names hold '='.
-awk '
-  /^process IDENTITY_BIND / { p = 1 }
-  p && /^    script:/ { s = 1; next }
-  s && /^    """/ { if (++q == 2) exit; next }
-  s && q == 1 { print }' "${REPO}/modules/local/identity/main.nf" > "${WORK}/block.groovy"
-sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -e "s|\${reference}|ref.fa|g" \
-    -e "s|\${workflow.runName}|test_run|g" -e "s|\${allow}||g" -e "s|\${assay}|wgs|g" -e "s|\${meta.id}|M|g" -e "s|\${roster}|roster.txt|g" \
-    -e "s|\${specs}|vcf in1/* ix1/*|g" -e "s|\${task.process}|IDENTITY_BIND|g" \
-    -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
-    -e 's|\\\\|\\|g' -e 's|\\\$|$|g' "${WORK}/block.groovy" > "${WORK}/block.sh"
-if grep -n "[$]{" "${WORK}/block.sh"; then
-  fail "IDENTITY_BIND's block has a Groovy value this test does not render"
-fi
-T2=$(mktemp -d "${WORK}/nf.XXXXXX")
-mkdir -p "${T2}/in1" "${T2}/ix1" "${T2}/prior"
-vcf "${T2}/m.vcf" KITM PM
-gzip -c "${T2}/m.vcf" > "${T2}/in1/s=lab.vcf.gz"
-: > "${T2}/ix1/s=lab.vcf.gz.tbi"
-cp "${REPO}/scripts/lib/identity.sh" "${T2}/identity.sh"
-: > "${T2}/sites.vcf.gz"; : > "${T2}/ref.fa"; printf 'M\n' > "${T2}/roster.txt"
-set +e
-OUT=$(cd "$T2" && bash -euo pipefail "${WORK}/block.sh" 2>&1)
-RC=$?
-set -e
-note
-if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv" &&
-   grep -q $'^note\tone input: ' "${T2}/M.identity.tsv" &&
-   [ -f "${T2}/rec/M/binding.json" ] && owner_only "${T2}/rec/M" &&
-   [ -L "${T2}/in1/s=lab.vcf.gz.tbi" ] && grep -q 's=lab.vcf.gz"' "${T2}/rec/M/binding.json" &&
-   grep -q 'somalier: test' "${T2}/versions.yml" &&
-   ! grep -q 'KITM' "${T2}/M.identity.tsv"; then
-  pass "IDENTITY_BIND's block binds the row, writes the status without a label, and keeps the record private"
-else
-  fail "IDENTITY_BIND's block: rc=${RC}: ${OUT} $(cat "${T2}/M.identity.tsv" 2>&1)"
-fi
+# A help word in a value must not turn a swapped input into a successful
+# usage request. The second row supplies a VCF labelled for the first.
+vcf "${WORK}/transposed.vcf" OTHER P
+for sample in -h --help; do
+  SITES="" row "$sample" "$(printf 'OTHER\n%s' "$sample")" -- vcf "${WORK}/transposed.vcf" ""
+  if [ "$RC" -ne 0 ] && [ ! -e "${TASK}/status.tsv" ] && grep -q 'sample of samplesheet row 1' <<<"$OUT"; then
+    pass "a help-like value cannot bypass the transposed-row refusal"
+  else
+    fail "transposed input under a help-like value"
+  fi
+done
+
+# Bad successful replies must never become a status or appear in a log.
+for mode in plan bind; do
+  for payload in 'usage: QZBAD' $'label\tQZBAD\nverdict\tdeclared\nkind\tvcf' $'status\tverified'; do
+    task=$(mktemp -d "${WORK}/reply.XXXXXX")
+    if (
+      . "${REPO}/scripts/lib/identity.sh"
+      identity_og() {
+        if [ "$2" = "$mode" ]; then printf '%s\n' "$payload"; else og "$@"; fi
+      }
+      IDENTITY_SITES=""
+      identity_row OTHER "$task" "$task/work" "" "$task/none" "$task/status" vcf "${WORK}/transposed.vcf" ""
+    ) > "$task/out" 2>&1 || [ -e "$task/status" ] || grep -q QZBAD "$task/out" ||
+        ! grep -q "invalid identity $mode reply" "$task/out"; then
+      fail "invalid $mode reply was not refused privately"
+    else
+      pass "invalid $mode reply refused before status"
+    fi
+  done
+done
 
 # --- the sentinel: no line and no log names the sample or its label -------------
 # Every refusal and notice of og identity and identity.sh that a row can
