@@ -17,6 +17,7 @@ printf 'sample,vcf,vcf_index,bam,bam_index\n%s,%s,%s,%s,%s\n' "$SAMPLE" \
 # failed tasks are counted from the trace below instead.
 cat > "${CASE_TMP}/e2e.config" <<'NFCONF'
 process.errorStrategy = 'ignore'
+trace.fields = 'task_id,hash,native_id,name,status,exit,submit,duration,realtime,%cpu,peak_rss,peak_vmem,rchar,wchar,process,tag,attempt,cpus,memory,start,complete,workdir'
 NFCONF
 
 echo "+ nextflow run main.nf -profile docker"

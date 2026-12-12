@@ -90,6 +90,7 @@ jobs:
           bash scripts/ci/validation/test-resources.sh
           bash scripts/ci/validation/test-diagnose.sh
           python3 -B scripts/ci/validation/test-sites.py
+          python3 -B scripts/ci/validation/test-task-map.py
       - name: Runner CPU
         run: |
           cpu="$(lscpu | awk -F': *' '/^Model name/ && !n++ {print $2}'), $(nproc) CPUs"
@@ -369,6 +370,23 @@ jobs:
           path: ${{ runner.temp }}/evidence/
           if-no-files-found: error
           retention-days: 2
+      - name: Record task directory coverage
+        id: taskmap
+        if: always() && (matrix.leg == 'Serial' || matrix.leg == 'B')
+        run: |
+          status=inconclusive
+          if [[ -f "$RUNNER_TEMP/task-map/status" ]] && grep -Fxq complete "$RUNNER_TEMP/task-map/status"; then
+            status=complete
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Save sanitized Nextflow trace and work directory digests
+        if: always() && (matrix.leg == 'Serial' || matrix.leg == 'B')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-tasks-${{ matrix.leg }}-${{ steps.taskmap.outputs.status }}
+          path: ${{ runner.temp }}/task-map/
+          if-no-files-found: error
+          retention-days: 2
       - name: Save field fingerprints for the two previously unequal cases
         if: contains(fromJSON('["Ref5","Ref6","B","D"]'), matrix.leg)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -431,6 +449,12 @@ jobs:
           prefix="split-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-hash-"
           GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
             --jq '.artifacts[].name' > "$RUNNER_TEMP/available"
+          for arm in Serial B; do
+            grep -Fxq "split-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-tasks-$arm-complete" "$RUNNER_TEMP/available" || {
+              echo "::error::Inconclusive Nextflow task mapping in $arm"
+              exit 1
+            }
+          done
           for leg in Serial Ref{1..6} Base {A..F}; do
             if ! grep -Fxq "$prefix$leg" "$RUNNER_TEMP/available"; then
               echo "::error::No complete paired evidence in this attempt. A job-only retry cannot certify equivalence."

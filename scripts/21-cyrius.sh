@@ -103,7 +103,7 @@ run_in --cpus 4 --memory 8g -w /tmp \
   "${PYTHON_IMAGE}" \
   bash -euo pipefail -c '
     echo "$2" > /tmp/manifest.txt
-    PYTHONPATH="$1" python3 -m cyrius --manifest /tmp/manifest.txt --genome 38 --prefix "$3" --outDir "$4" --threads 4
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$1" python3 -m cyrius --manifest /tmp/manifest.txt --genome 38 --prefix "$3" --outDir "$4" --threads 4
   ' _ "$(cpath "$CYRIUS_DIR")" "$(cpath "$BAM")" "${SAMPLE}_cyp2d6" "$(cpath "$PARTIAL")/"
 
 echo ""

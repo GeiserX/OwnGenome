@@ -492,6 +492,7 @@ pub fn cyrius(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         "install",
         "--no-cache-dir",
         "--disable-pip-version-check",
+        "--no-compile",
         "-q",
         "--require-hashes",
         "--no-deps",

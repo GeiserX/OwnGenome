@@ -15,6 +15,33 @@ hidden() {
   [[ -d $1 && ! -e $2 && ! -L $2 ]] || return 1
 }
 
+# Base archives exclude installations. Recreate the same pinned archive
+# on the report runner, outside the case inventory and without uploading it.
+restore_bundle() (
+  # shellcheck source=/dev/null
+  source "$REPO/tests/e2e/lib.sh"
+  local bundle="$GENOME_DIR/reference/pypgx-bundle"
+  if [[ ! -d $bundle ]]; then
+    pypgx_bundle "$PYPGX_BUNDLE_VERSION" "$bundle"
+  fi
+  printf '%s\n' "$PYPGX_BUNDLE_VERSION" > "$HOLD/expected-bundle"
+)
+
+report_inputs() {
+  hidden "$HOLD/hla" "$GENOME_DIR/$SAMPLE/hla_t1k"
+  hidden "$HOLD/hla-db" "$GENOME_DIR/hla"
+  hidden "$HOLD/hla-index" "$GENOME_DIR/t1k_idx"
+  [[ -d $GENOME_DIR/reference/pypgx-bundle && -s $HOLD/expected-bundle ]]
+}
+
+check_provenance() {
+  awk -F'\t' -v want="$(cat "$HOLD/expected-bundle")" '
+    $1=="data" && $2=="pypgx_bundle" { bundle++; if ($3!=want) bad=1 }
+    $1=="data" && $2=="hla_database" { hla++; if ($3!="not installed (setup.sh installs it)") bad=1 }
+    END { exit (bad || hla!=1 || bundle!=1) }
+  ' "$GENOME_DIR/$SAMPLE/run_manifest.tsv"
+}
+
 case_before() {
   if [[ $PHASE == Replay && $1 == reports-and-pgx-correctness-clinical ]]; then
     local plain="$GENOME_DIR/$SAMPLE/vep/${SAMPLE}_vep.vcf"
@@ -35,8 +62,9 @@ case_before() {
   if [[ $PHASE == B* ]]; then
     local hla="$GENOME_DIR/$SAMPLE/hla_t1k" nf="$GENOME_DIR/nf-results"
     case "$1" in
-      50-*|51-*) hidden "$HOLD/hla" "$hla"; hidden "$HOLD/nf" "$nf" ;;
-      90-*) hidden "$HOLD/hla" "$hla"; [[ -d $nf ]] ;;
+      50-*) restore_bundle; report_inputs; hidden "$HOLD/nf" "$nf" ;;
+      51-*) report_inputs; hidden "$HOLD/nf" "$nf" ;;
+      90-*) report_inputs; [[ -d $nf ]] ;;
       output-contract-*) [[ -d $hla && -d $nf ]] ;;
     esac
   fi
@@ -52,6 +80,16 @@ case_after() {
   fi
   if [[ $PROBE == true ]]; then
     sudo node "$V/inventory.mjs" after "$E2E_WORK" "$REPO" "$OUT" "$1"
+    if [[ $1 == 60-nextflow ]]; then
+      # Capture before B hides the published tree. Incomplete coverage
+      # blocks the comparison, while the remaining cases still run.
+      mkdir -m 700 "$RUNNER_TEMP/task-map"
+      if sudo python3 -B "$V/task-map.py" "$E2E_WORK" "$RUNNER_TEMP/task-map"; then
+        echo complete > "$RUNNER_TEMP/task-map/status"
+      else
+        echo inconclusive > "$RUNNER_TEMP/task-map/status"
+      fi
+    fi
   fi
   if [[ $PHASE == Replay ]]; then
     sudo python3 "$V/sites.py" "$E2E_WORK" "$1" "$RUNNER_TEMP/site-hashes/$REPLAY_ORDER" "$RUNNER_TEMP/site-key"
@@ -68,10 +106,19 @@ case_after() {
   if [[ $PHASE == B* ]]; then
     local hla="$GENOME_DIR/$SAMPLE/hla_t1k" nf="$GENOME_DIR/nf-results"
     case "$1" in
-      bash-step-08-hla) move_product "$hla" "$HOLD/hla" ;;
+      bash-step-08-hla)
+        move_product "$hla" "$HOLD/hla"
+        move_product "$GENOME_DIR/hla" "$HOLD/hla-db"
+        move_product "$GENOME_DIR/t1k_idx" "$HOLD/hla-index" ;;
       60-nextflow) move_product "$nf" "$HOLD/nf" ;;
-      51-*) move_product "$HOLD/nf" "$nf" ;;
-      90-*) hidden "$HOLD/hla" "$hla"; move_product "$HOLD/hla" "$hla" ;;
+      50-*) check_provenance ;;
+      51-*) check_provenance; move_product "$HOLD/nf" "$nf" ;;
+      90-*)
+        report_inputs
+        move_product "$GENOME_DIR/reference/pypgx-bundle" "$HOLD/report-bundle"
+        move_product "$HOLD/hla-db" "$GENOME_DIR/hla"
+        move_product "$HOLD/hla-index" "$GENOME_DIR/t1k_idx"
+        move_product "$HOLD/hla" "$hla" ;;
     esac
   fi
 }

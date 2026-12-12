@@ -86,7 +86,18 @@ export V=$v REPO=$scratch OUT=$RUNNER_TEMP/hashes
 source "$v/hooks.sh"
 hla_dir="$GENOME_DIR/$SAMPLE/hla_t1k"
 nf_dir="$GENOME_DIR/nf-results"
-mkdir -p "$HOLD" "$hla_dir" "$nf_dir"
+mkdir -p "$HOLD" "$hla_dir" "$nf_dir" "$GENOME_DIR/hla" "$GENOME_DIR/t1k_idx" "$REPO/tests/e2e"
+export FIXTURE_DIR=$scratch/tests/fixtures E2E_NOTES=$scratch/notes.md
+cat > "$REPO/tests/e2e/lib.sh" <<'LIB'
+PYPGX_BUNDLE_VERSION=synthetic
+pypgx_bundle() {
+  [[ $1 == synthetic ]] || return 1
+  mkdir -p "$2"
+  touch "$2/installed"
+}
+LIB
+bundle=$GENOME_DIR/reference/pypgx-bundle
+touch "$GENOME_DIR/hla/database" "$GENOME_DIR/t1k_idx/index"
 touch "$hla_dir/original" "$nf_dir/original"
 exec 3>/dev/null
 case_after bash-step-08-hla pass 1
@@ -95,6 +106,19 @@ case_after 60-nextflow pass 1
 PHASE=B3
 [[ ! -e $hla_dir && ! -e $nf_dir ]]
 case_before 50-html-report-24
+[[ ! -e $GENOME_DIR/hla && ! -e $GENOME_DIR/t1k_idx && -f $bundle/installed ]] || {
+  echo 'Report sees a premature HLA install or lacks the pinned bundle' >&2
+  exit 1
+}
+for dir in hla t1k_idx; do
+  mkdir "$GENOME_DIR/$dir"
+  set +e
+  (set -e; case_before 51-text-report)
+  rc=$?
+  set -e
+  [[ $rc -ne 0 ]]
+  rmdir "$GENOME_DIR/$dir"
+done
 # A leaked HLA directory must fail before either report starts.
 mkdir "$hla_dir"
 set +e
@@ -104,10 +128,27 @@ set -e
 [[ $rc -ne 0 ]]
 if hidden "$HOLD/hla" "$hla_dir"; then exit 1; fi
 rmdir "$hla_dir"
+mv "$bundle" "$HOLD/test-bundle"
+set +e
+(set -e; case_before 51-text-report)
+rc=$?
+set -e
+[[ $rc -ne 0 ]]
+mv "$HOLD/test-bundle" "$bundle"
+manifest="$GENOME_DIR/$SAMPLE/run_manifest.tsv"
+printf 'data\tpypgx_bundle\tnot installed\ndata\thla_database\tnot installed (setup.sh installs it)\n' > "$manifest"
+set +e
+(set -e; case_after 50-html-report-24 pass 1)
+rc=$?
+set -e
+[[ $rc -ne 0 ]]
+printf 'data\tpypgx_bundle\tsynthetic\ndata\thla_database\tnot installed (setup.sh installs it)\n' > "$manifest"
+case_after 50-html-report-24 pass 1
 case_before 51-text-report
 case_after 51-text-report pass 1
 case_before 90-report-assets
 [[ -f $nf_dir/original && ! -e $hla_dir ]]
 case_after 90-report-assets pass 1
 [[ -f $hla_dir/original && -f $nf_dir/original ]]
+[[ -f $GENOME_DIR/hla/database && -f $GENOME_DIR/t1k_idx/index && ! -e $bundle ]]
 echo 'Report visibility and restoration checks passed.'
