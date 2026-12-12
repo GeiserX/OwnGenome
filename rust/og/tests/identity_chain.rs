@@ -94,7 +94,7 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
         let token = token_of(&plan);
         // The sketch stores a name that starts with the plan's prefix, as
         // `somalier extract --sample-prefix` writes it, under the exact head
-        // og identity exact-sketch gives a VCF's sketch.
+        // og identity extract gives a VCF's sketch.
         let prefix = og_identity::exact::marked_prefix(
             &format!("og-{}-", &token[..32]),
             &og_identity::record::file_sha256(&vcf).unwrap(),

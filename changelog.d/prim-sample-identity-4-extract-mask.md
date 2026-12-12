@@ -1,0 +1,1 @@
+- `og identity extract` now runs Somalier and masks a variants-only VCF using one input and one sites file. The separate `exact-sketch` command is removed. This prevents counts from a different VCF with the same label from being marked as the declared file's calls and incorrectly verifying a match. Bash and Nextflow use the same check.

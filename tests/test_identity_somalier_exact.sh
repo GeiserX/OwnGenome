@@ -9,7 +9,7 @@
 # or symbolic). When the header declares AD and that record gives none,
 # its DP becomes the reference depth: a PASS <DEL> spanning panel sites
 # makes each of them a hom-ref call the VCF never made. og identity
-# exact-sketch (scripts/lib/identity.sh runs it after somalier extract)
+# extract (scripts/lib/identity.sh calls it once per input)
 # keeps a VCF's sketch to its exact calls. This test runs identity_row with
 # the real somalier and og on made-up files:
 #
@@ -19,7 +19,7 @@
 #     reference blocks cover sites 601-1200. Both inputs called sites
 #     1-600 only: the pairs table must count 600 sites, under the 1,000 a
 #     check needs, and the row must be not checked, with the WARNING that
-#     says 600 of 1,000. Before exact-sketch, somalier counted 1,200 sites
+#     says 600 of 1,000. Before masking, somalier counted 1,200 sites
 #     and the row was verified.
 #   - three more anchors with exact calls at sites 1-600, and at sites
 #     601-1200 a record somalier would read as a call: rv61's depth
@@ -37,9 +37,9 @@
 #   - rv64 and rvg99: the depth case again, its VCF's sample column renamed
 #     to start with `exact-`, the mark the sketch name once carried after
 #     the plan's prefix. somalier names a VCF's sketch after that column,
-#     so the raw sketch carried the mark, and with exact-sketch left out the
+#     so the raw sketch carried the mark, and with masking left out the
 #     row was verified on 1,200 sites. Made exact, it counts 600 and is not
-#     checked; with exact-sketch left out it is refused, in either order of
+#     checked; with masking left out it is refused, in either order of
 #     the inputs, and never verified.
 #
 # somalier comes from $SOMALIER, else `somalier` on PATH, else
@@ -81,6 +81,14 @@ elif ! command -v somalier > /dev/null 2>&1; then
   command -v docker > /dev/null 2>&1 ||
     skip "somalier is not installed and docker is missing; set SOMALIER to the somalier 0.3.7 binary"
   DOCKER=yes
+  # The og subprocess also needs the pinned Somalier on PATH.
+  export WORK SOMALIER_IMAGE
+  cat > "${BIN}/somalier" <<'WRAPPER'
+#!/usr/bin/env bash
+exec docker run --rm --user "$(id -u):$(id -g)" -v "${WORK}:${WORK}" -w "$PWD" \
+  -e SOMALIER_SAMPLE_NAME "$SOMALIER_IMAGE" somalier "$@"
+WRAPPER
+  chmod +x "${BIN}/somalier"
 fi
 PATH="${BIN}:${PATH}"
 tool() {
@@ -183,6 +191,10 @@ vcf() {
 (cd "$WORK" && tool bgzip -f s1.g.vcf && tool tabix -f -p vcf s1.g.vcf.gz)
 
 for m in del depth filtered multisym exact multi; do vcf "$m" "$m"; done
+# Same label and exact sites, discordant counts.
+gzip -dc "${WORK}/exact.vcf.gz" |
+  awk 'BEGIN { FS = OFS = "\t" } !/^#/ { $NF = ($2 <= 60000 ? "1/1:0,30:30" : "0/1:15,15:30") } { print }' > "${WORK}/other.vcf"
+(cd "$WORK" && tool bgzip -f other.vcf && tool tabix -f -p vcf other.vcf.gz)
 # The depth case under a label that starts with the old mark.
 gzip -dc "${WORK}/depth.vcf.gz" |
   awk -v s="$SENT" 'BEGIN { FS = OFS = "\t" } /^#CHROM/ { $NF = "exact-" s } { print }' > "${WORK}/markdepth.vcf"
@@ -190,11 +202,11 @@ gzip -dc "${WORK}/depth.vcf.gz" |
 echo "$SENT" > "${WORK}/roster.txt"
 
 # row TAG ANCHOR: identity_row on ANCHOR's VCF then the gVCF, in a fresh
-# genome folder (the gVCF first with GVCF_FIRST=1). With NO_EXACT=1, og
-# identity exact-sketch is left out, as a step that skipped it would.
+# genome folder (the gVCF first with GVCF_FIRST=1). With NO_EXACT=1,
+# bypass the producer and pass a raw sketch directly to bind.
 row() {
-  local tag=$1 anchor=$2 c="${WORK}/${1}"
-  local v=(vcf "${WORK}/${anchor}.vcf.gz" "${WORK}/${anchor}.vcf.gz.tbi")
+  local tag=$1 fixture=$2 c="${WORK}/${1}"
+  local v=(vcf "${WORK}/${fixture}.vcf.gz" "${WORK}/${fixture}.vcf.gz.tbi")
   local gv=(gvcf "${WORK}/s1.g.vcf.gz" "${WORK}/s1.g.vcf.gz.tbi")
   local inputs=("${v[@]}" "${gv[@]}")
   if [ -n "${GVCF_FIRST:-}" ]; then inputs=("${gv[@]}" "${v[@]}"); fi
@@ -204,13 +216,17 @@ row() {
     # shellcheck source=../scripts/lib/identity.sh
     . "${REPO}/scripts/lib/identity.sh"
     identity_og() {
-      if [ -n "${NO_EXACT:-}" ] && [ "$1 $2" = "identity exact-sketch" ]; then
-        printf 'zeroed\t0\n'
-        return 0
-      fi
-      if [ "$1 $2" = "identity exact-sketch" ]; then
-        # Only the masking step gets different inputs. Plan, extraction
-        # and bind keep the original VCF and panel.
+      if [ "$1 $2" = "identity extract" ] && [ "$4" = "${WORK}/${fixture}.vcf.gz" ]; then
+        # Deliberately bypass the producer to exercise bind's raw guard.
+        if [ -n "${NO_EXACT:-}" ]; then
+          mkdir "$8" || return 1
+          tool somalier extract -d "$8" --sample-prefix "${10}" --sites "$6" -f "${12}" "$4" >/dev/null 2>&1 || return 1
+          mv "$8"/*.somalier "$8/result.somalier" || return 1
+          printf 'zeroed\t0\n'
+          return 0
+        fi
+        # Plan and bind keep the original VCF and panel. Changing the
+        # producer's only input must change the evidence bind checks.
         case "${MASK_SWAP:-}" in
           input) set -- "$1" "$2" "$3" "${WORK}/exact.vcf.gz" "${@:5}" ;;
           sites) set -- "${@:1:5}" "${WORK}/wrong.vcf" "${@:7}" ;;
@@ -286,20 +302,20 @@ if row markdepth markdepth; then
 else
   fail "identity_row refused the exact- label made exact"
 fi
-# exact-sketch left out: refused, the VCF bound first or second.
+# masking left out: refused, the VCF bound first or second.
 for order in vcf-first gvcf-first; do
   first=""
   [ "$order" = vcf-first ] || first=1
   tag="markraw-${order}"
   if GVCF_FIRST=$first NO_EXACT=1 row "$tag" markdepth > /dev/null; then
-    fail "exact- label without exact-sketch (${order}): bound as $(status_of "$tag")"
+    fail "exact- label without masking (${order}): bound as $(status_of "$tag")"
   else
     st=$( [ -f "${WORK}/${tag}/status.tsv" ] && status_of "$tag" || true)
-    echo "exact- label without exact-sketch (${order}): refused, status=${st:-none}"
+    echo "exact- label without masking (${order}): refused, status=${st:-none}"
     if [ "$st" != verified ] && grep -q "the sketch of the VCF was not made exact" "${WORK}/${tag}/err"; then
       pass "a raw sketch under a label that starts with exact- is refused (${order}), never verified"
     else
-      fail "exact- label without exact-sketch (${order}): status ${st:-none}: $(cat "${WORK}/${tag}/err")"
+      fail "exact- label without masking (${order}): status ${st:-none}: $(cat "${WORK}/${tag}/err")"
     fi
   fi
 done
@@ -315,7 +331,7 @@ for swap in input sites; do
     [ "$evidence" = sketch ] || only=1
     if GVCF_FIRST=1 MASK_SWAP=$swap PAIRS_ONLY=$only row "$tag" depth >/dev/null; then
       fail "mask $swap ($evidence) accepted: n=$(n_of "$tag") status=$(status_of "$tag")"
-    elif [ -e "${WORK}/$tag/status.tsv" ] || ! grep -q 'ERROR: samplesheet row 1, column vcf' "${WORK}/$tag/err" ||
+    elif [ -e "${WORK}/$tag/status.tsv" ] || ! grep -q 'ERROR: samplesheet row 1, column vcf: the somalier .* was made for another check' "${WORK}/$tag/err" ||
         [ ! -s "${WORK}/$tag/work/pairs-1.pairs.tsv" ]; then
       fail "mask $swap ($evidence) failed before the bind control"
     else
@@ -323,6 +339,53 @@ for swap in input sites; do
     fi
   done
 done
+for evidence in sketch pairs; do
+  only=""
+  [ "$evidence" = sketch ] || only=1
+  tag="positive-$evidence"
+  if GVCF_FIRST=1 PAIRS_ONLY=$only row "$tag" exact >/dev/null &&
+      [ "$(n_of "$tag")" = 1200 ] && [ "$(status_of "$tag")" = verified ]; then
+    pass "matched ($evidence) verified at 1200"
+  else
+    fail "matched ($evidence) control"
+  fi
+  tag="other-$evidence"
+  if GVCF_FIRST=1 PAIRS_ONLY=$only row "$tag" other >/dev/null ||
+      [ -e "${WORK}/$tag/status.tsv" ] || [ "$(n_of "$tag")" != 1200 ] ||
+      ! grep -q 'not the same person' "${WORK}/$tag/err"; then
+    fail "discordant ($evidence) control"
+  else
+    pass "discordant ($evidence) refused at 1200"
+  fi
+  tag="extract-$evidence"
+  if GVCF_FIRST=1 MASK_SWAP=input PAIRS_ONLY=$only row "$tag" other >/dev/null ||
+      [ -e "${WORK}/$tag/status.tsv" ] || [ "$(n_of "$tag")" != 1200 ] ||
+      ! grep -q 'ERROR: samplesheet row 1, column vcf: the somalier .* was made for another check' "${WORK}/$tag/err"; then
+    fail "swapped extract ($evidence) did not reach bind and refuse"
+  else
+    pass "swapped extract ($evidence) refused at bind at 1200, no status"
+  fi
+done
+# An existing raw sketch cannot be supplied for marking or reused by
+# pointing extraction at a populated directory.
+prefix=og-0123456789abcdef0123456789abcdef-
+mkdir "${WORK}/raw"
+tool somalier extract -d "${WORK}/raw" --sample-prefix "$prefix" --sites "${WORK}/sites.vcf" \
+  -f "${WORK}/ref.fa" "${WORK}/exact.vcf.gz" >/dev/null 2>&1
+raw=("${WORK}/raw/"*.somalier)
+args=(--input "${WORK}/other.vcf.gz" --sites "${WORK}/sites.vcf" --prefix "$prefix")
+if "$OG" identity exact-sketch "${args[@]}" --sketch "${raw[0]}" >"${WORK}/out" 2>"${WORK}/err" ||
+    ! grep -q 'unknown verb' "${WORK}/err"; then
+  fail "split producer still available"
+else
+  pass "split producer refused a real swapped sketch"
+fi
+if "$OG" identity extract "${args[@]}" --reference "${WORK}/ref.fa" --out-dir "${WORK}/raw" >"${WORK}/out" 2>"${WORK}/err" ||
+    ! grep -q 'fresh sketch folder' "${WORK}/err" || [ ! -s "${raw[0]}" ]; then
+  fail "existing raw sketch directory was reused or modified"
+else
+  pass "pre-existing sketch directory refused"
+fi
 # An actual failed extract, with a sentinel in its path and no index.
 cp "${WORK}/depth.vcf.gz" "${WORK}/${SENT}.vcf.gz"
 if row missing "$SENT" >/dev/null || ! grep -q 'somalier extract failed' "${WORK}/missing/err"; then

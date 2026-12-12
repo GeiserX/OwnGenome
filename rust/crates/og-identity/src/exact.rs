@@ -14,7 +14,7 @@
 //! call the file never made, and two such files share sites neither
 //! called.
 //!
-//! [`exact_sketch`] runs after `somalier extract` on every VCF without
+//! `og identity extract` runs Somalier and applies the mask on every VCF without
 //! reference blocks ([`crate::header::Format::Vcf`]). It keeps the counts
 //! of a panel site only when the record somalier reads there is an exact
 //! call (`exact_call`), zeroes every other site, and marks the name the
@@ -29,12 +29,14 @@
 //! table whose input name lacks it, so a comparison made on the raw
 //! sketch never decides anything.
 
+use crate::label::Role;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, Read};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use crate::record;
@@ -44,7 +46,7 @@ use crate::{IdentityError, Refusal};
 /// sketch: the prefix is `og-<token>-` ([`crate::bind::Plan::sketch_prefix`]).
 pub const RAW: &str = "og-";
 
-/// The head [`exact_sketch`] puts in place of [`RAW`]: a sketch kept to the
+/// The head the mask puts in place of [`RAW`]: a sketch kept to the
 /// VCF's exact calls stores `og.exact-<mask digest>-...`. The two heads differ at
 /// their third byte, so neither form can be the other.
 pub const MARKED: &str = "og.exact-";
@@ -53,7 +55,7 @@ pub const MARKED: &str = "og.exact-";
 /// a one-byte length, so keep the same 128-bit prefix budget as the plan.
 pub fn marked_prefix(prefix: &str, content: &str, query: &str) -> String {
     let digest =
-        record::sha256_hex(format!("og-mask-v1\n{prefix}\n{content}\n{query}\n").as_bytes());
+        record::sha256_hex(format!("og-mask-v2\n{prefix}\n{content}\n{query}\n").as_bytes());
     format!("{MARKED}{}-", &digest[..32])
 }
 
@@ -186,6 +188,8 @@ fn gt_called(format: Option<&str>, sample: Option<&str>) -> bool {
 
 // Hash the same stream that feeds the decoder, including gzip headers
 // and padding. Reopening the path could hash a different file.
+// Any trailing bytes the decoder skips give a different digest at bind
+// and therefore cause a refusal.
 struct MaskInput {
     file: fs::File,
     hash: Rc<RefCell<Sha256>>,
@@ -244,14 +248,100 @@ fn records_at(
     Ok(out)
 }
 
+/// The only producer of a marked sketch. A caller supplies one input and
+/// one panel, never a raw sketch or an independent source for the mask.
+/// The caller keeps staged files stable until bind checks the plan again.
+pub(crate) fn extract(
+    input: &Path,
+    sites: &Path,
+    reference: &Path,
+    prefix: &str,
+    role: Role,
+    dir: &Path,
+) -> Result<usize, IdentityError> {
+    let token = prefix.strip_prefix(RAW).and_then(|p| p.strip_suffix('-'));
+    if !token.is_some_and(|t| {
+        t.len() == 32
+            && t.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    }) {
+        return Err(bad("the prefix is not a plan's"));
+    }
+    // Parse the same ordered query that we give Somalier. This also
+    // diagnoses malformed panels before the external tool runs.
+    let panel = (role == Role::Vcf)
+        .then(|| record::sites_in_order(sites))
+        .transpose()?;
+    // Never search an existing directory, including on retry. Keep the
+    // tool's sample-derived filename private and discard both tool streams.
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
+        .map_err(|_| bad("cannot create a fresh sketch folder"))?;
+    let result = (|| {
+        let status = Command::new("somalier")
+            .env("SOMALIER_SAMPLE_NAME", role.as_str())
+            .arg("extract")
+            .arg("-d")
+            .arg(dir)
+            .arg("--sample-prefix")
+            .arg(prefix)
+            .arg("--sites")
+            .arg(sites)
+            .arg("-f")
+            .arg(reference)
+            .arg(input)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if !status.is_ok_and(|s| s.success()) {
+            return Err(bad("somalier extract failed on the file"));
+        }
+        let invalid = || bad("somalier extract must write one regular sketch");
+        let mut raw = None;
+        for entry in fs::read_dir(dir).map_err(|_| invalid())? {
+            let entry = entry.map_err(|_| invalid())?;
+            if entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "somalier")
+            {
+                if raw.is_some() || !entry.file_type().map_err(|_| invalid())?.is_file() {
+                    return Err(invalid());
+                }
+                raw = Some(entry.path());
+            }
+        }
+        let sketch = raw.ok_or_else(invalid)?;
+        let zeroed = if let Some(all) = panel {
+            mask(input, all, &sketch, prefix)?
+        } else {
+            0
+        };
+        fs::rename(sketch, dir.join("result.somalier"))
+            .map_err(|_| bad("cannot stage the sketch"))?;
+        Ok(zeroed)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(dir);
+    }
+    result
+}
+
 /// Zeroes each site of `sketch` (made by `somalier extract` from `vcf` with
-/// the sites file `sites`) at which the record somalier reads is not an
+/// the ordered panel `all`) at which the record somalier reads is not an
 /// exact call (`exact_call`), and marks its stored name after
 /// `prefix`. Returns how many sites held counts and were zeroed. A sketch
 /// marked already is made again the same way.
-pub fn exact_sketch(
+fn mask(
     vcf: &Path,
-    sites: &Path,
+    all: Vec<(String, u64, String, String)>,
     sketch: &Path,
     prefix: &str,
 ) -> Result<usize, IdentityError> {
@@ -263,7 +353,6 @@ pub fn exact_sketch(
     }
     // The sketch's order: somalier's sorted sites, the autosomes first,
     // then X, then Y.
-    let all = record::sites_in_order(sites)?;
     let query = record::ordered_query(&all);
     let (mut auto, mut x, mut y) = (Vec::new(), Vec::new(), Vec::new());
     for site in all {
@@ -349,10 +438,11 @@ mod tests {
              chrX\t10\t.\tC\tG\t50\tPASS\t.\tGT\t0/1\n",
         )
         .unwrap();
+        let panel = || record::sites_in_order(&d.join("sites.vcf")).unwrap();
         let k = d.join("s.somalier");
         let counts = [[10, 10, 0], [20, 0, 0], [0, 20, 0], [10, 10, 0]];
         fs::write(&k, sketch_bytes("og-p-S", [3, 1, 0], &counts)).unwrap();
-        let n = exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap();
+        let n = mask(&d.join("in.vcf"), panel(), &k, "og-p-").unwrap();
         assert_eq!(n, 3);
         let s = read(&fs::read(&k).unwrap()).unwrap();
         let marked = marked_prefix(
@@ -367,10 +457,7 @@ mod tests {
             "chr1:200 (the deletion), chr2:50 (REF and ALT swapped) and chrX:10 (another allele) are zeroed"
         );
         // Again: the same bytes, one mark.
-        assert_eq!(
-            exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap(),
-            0
-        );
+        assert_eq!(mask(&d.join("in.vcf"), panel(), &k, "og-p-").unwrap(), 0);
         assert_eq!(read(&fs::read(&k).unwrap()).unwrap().name, s.name);
         // A VCF whose sample is named like a mark: its raw sketch still
         // has the raw head, and making it exact still moves only the head.
@@ -378,16 +465,16 @@ mod tests {
             let raw = format!("og-p-{label}");
             assert!(!raw.starts_with(&marked), "{raw}");
             fs::write(&k, sketch_bytes(&raw, [3, 1, 0], &counts)).unwrap();
-            exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap();
+            mask(&d.join("in.vcf"), panel(), &k, "og-p-").unwrap();
             assert_eq!(
                 read(&fs::read(&k).unwrap()).unwrap().name,
                 format!("{marked}{label}")
             );
         }
         // Another plan's sketch, or another layout, is refused.
-        assert!(exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-q-").is_err());
+        assert!(mask(&d.join("in.vcf"), panel(), &k, "og-q-").is_err());
         fs::write(&k, sketch_bytes("og-p-S", [4, 0, 0], &counts)).unwrap();
-        assert!(exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").is_err());
+        assert!(mask(&d.join("in.vcf"), panel(), &k, "og-p-").is_err());
         let _ = fs::remove_dir_all(&d);
     }
 
