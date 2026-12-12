@@ -1,17 +1,12 @@
 # Disposable measurement ref only. Do not merge this file.
-name: Consumer C validation
+name: Paired core validation
 on:
   workflow_dispatch:
-    inputs:
-      prove_rerun:
-        description: Force an attempt-one failure to test GitHub retries
-        type: boolean
-        default: false
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: single-consumer-validation
+  group: paired-core-validation
   cancel-in-progress: false
 env:
   OG_ARCHES: x86_64
@@ -24,31 +19,77 @@ env:
   TRANSFER_POLL_SECONDS: '120'
   TRANSFER_WAIT_SECONDS: '3000'
 jobs:
-  consumer:
-    name: C
+  og:
+    name: og
+    if: github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - &identify
+        name: Bind producer to this attempt
+        id: identify
+        env:
+          CHECK_ID: ${{ job.check_run_id }}
+        run: |
+          [[ $CHECK_ID =~ ^[1-9][0-9]*$ ]]
+          leg=${JOB:-$GITHUB_JOB}
+          case "$leg" in
+            og|Base|Serial|A)
+              echo "marker=split-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-bind-$leg-$CHECK_ID" >> "$GITHUB_OUTPUT"
+              echo "$CHECK_ID" > "$RUNNER_TEMP/check-id"
+              ;;
+          esac
+      - &register
+        name: Publish producer identity
+        if: steps.identify.outputs.marker != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.identify.outputs.marker }}
+          path: ${{ runner.temp }}/check-id
+          if-no-files-found: error
+          retention-days: 1
+      - name: Build and seal the binary for this attempt
+        run: |
+          scripts/setup.sh --og
+          rust/og.sh check --required
+          mkdir -p "$RUNNER_TEMP/og"
+          tar --zstd -cf "$RUNNER_TEMP/og/payload.tar.zst" -C bin/.og og-linux-x86_64
+          bash scripts/ci/validation/transfer.sh seal og "$RUNNER_TEMP/og"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-og
+          path: ${{ runner.temp }}/og/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  base:
+    name: Base
     if: github.ref == 'refs/heads/ci/validate-core-layout'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
+      fail-fast: false
       matrix:
-        leg: [C]
-    env:
-      LOCAL_REBUILD: ${{ !inputs.prove_rerun }}
-      FAIL_ONCE: ${{ inputs.prove_rerun && github.run_attempt == 1 }}
-    steps:
-      - name: Prove failure propagation on the first attempt
-        if: env.FAIL_ONCE == 'true'
+        leg: [Base]
+    steps: &legs
+      - *checkout
+      - name: Require an available upstream stage
+        env:
+          LEG: ${{ matrix.leg }}
         run: |
-          echo "Intentional validation failure on attempt 1"
-          exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Verify resource coverage and failure redaction
+          if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then test "${PRIOR:-success}" = success; fi
+          echo "JOB=$LEG" >> "$GITHUB_ENV"
+      - *identify
+      - *register
+      - name: Check workflow coverage and error filters
         run: |
-          echo "JOB=C" >> "$GITHUB_ENV"
           bash scripts/ci/validation/test-resources.sh
           bash scripts/ci/validation/test-diagnose.sh
+          python3 -B scripts/ci/validation/test-sites.py
       - name: Runner CPU
         run: |
           cpu="$(lscpu | awk -F': *' '/^Model name/ && !n++ {print $2}'), $(nproc) CPUs"
@@ -285,10 +326,32 @@ jobs:
         env: &read
           GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/validation/stage.sh first
+      - name: Publish the shared producer or first delta
+        if: matrix.leg == 'Serial' || matrix.leg == 'Base' || matrix.leg == 'A'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.leg == 'A' && 'A1' || matrix.leg }}
+          path: ${{ runner.temp }}/${{ matrix.leg == 'A' && 'A1' || matrix.leg }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Second phase
         if: contains(fromJSON('["A","B","C","D","E","F"]'), matrix.leg)
         env: *read
         run: bash scripts/ci/validation/stage.sh second
+      - name: Publish the second delta
+        if: matrix.leg == 'A'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-A2
+          path: ${{ runner.temp }}/A2/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Finish consumers after both deltas
+        if: matrix.leg == 'A' || matrix.leg == 'B'
+        env: *read
+        run: bash scripts/ci/validation/stage.sh third
       - name: Require successful producer completion
         env: *read
         run: bash scripts/ci/validation/stage.sh finish
@@ -306,14 +369,80 @@ jobs:
           path: ${{ runner.temp }}/evidence/
           if-no-files-found: error
           retention-days: 2
-      - name: Replay two cases with reversed input ages
-        if: inputs.prove_rerun && github.run_attempt == 2
-        run: bash scripts/ci/validation/stage.sh replay > /dev/null 2>&1
-      - name: Save public fixture site keys and private-key digests only
-        if: inputs.prove_rerun && github.run_attempt == 2
+      - name: Save field fingerprints for the two previously unequal cases
+        if: contains(fromJSON('["Ref5","Ref6","B","D"]'), matrix.leg)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: split-${{ github.run_id }}-${{ github.run_attempt }}-site-hashes
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-sites-${{ matrix.leg }}
           path: ${{ runner.temp }}/site-hashes/
           if-no-files-found: error
           retention-days: 1
+  serial:
+    name: Serial
+    if: github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [Serial]
+    steps: *legs
+  split:
+    name: ${{ matrix.leg }}
+    needs: base
+    env:
+      PRIOR: ${{ needs.base.result }}
+    if: always() && !cancelled() && github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [A, B, C, D, E, F]
+    steps: *legs
+  reference:
+    name: ${{ matrix.leg }}
+    needs: serial
+    env:
+      PRIOR: ${{ needs.serial.result }}
+    if: always() && !cancelled() && github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [Ref1, Ref2, Ref3, Ref4, Ref5, Ref6]
+    steps: *legs
+  compare:
+    needs: [og, base, serial, split, reference]
+    if: always() && !cancelled() && github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Require all 84 cases and compare every captured byte
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STATUS: ${{ join(needs.*.result, ' ') }}
+          TRANSFER_WAIT_SECONDS: '180'
+        run: |
+          [[ $STATUS == 'success success success success success' ]]
+          v=scripts/ci/validation
+          prefix="split-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-hash-"
+          GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[].name' > "$RUNNER_TEMP/available"
+          for leg in Serial Ref{1..6} Base {A..F}; do
+            if ! grep -Fxq "$prefix$leg" "$RUNNER_TEMP/available"; then
+              echo "::error::No complete paired evidence in this attempt. A job-only retry cannot certify equivalence."
+              exit 1
+            fi
+          done
+          for leg in Serial Ref{1..6} Base {A..F}; do
+            target=candidate
+            case "$leg" in Serial|Ref*) target=baseline ;; esac
+            dir="$RUNNER_TEMP/$target/$leg"
+            bash "$v/transfer.sh" fetch "hash-$leg" "$leg" "$dir"
+            tar --zstd -xf "$dir/payload.tar.zst" -C "$dir"
+          done
+          node "$v/inventory.mjs" compare "$v/OwnGenome-48905092164-placement.tsv" \
+            "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/candidate"

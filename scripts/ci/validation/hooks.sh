@@ -56,6 +56,14 @@ case_after() {
   if [[ $PHASE == Replay ]]; then
     sudo python3 "$V/sites.py" "$E2E_WORK" "$1" "$RUNNER_TEMP/site-hashes/$REPLAY_ORDER" "$RUNNER_TEMP/site-key"
   fi
+  if [[ $PROBE == true && ( $1 == bash-step-09-str || $1 == reports-and-pgx-correctness-clinical ) ]]; then
+    mkdir "$RUNNER_TEMP/site-hashes"
+    python3 -c 'import hashlib,sys;sys.stdout.buffer.write(hashlib.sha256(sys.argv[1].encode()).digest())' \
+      "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$GITHUB_SHA" > "$RUNNER_TEMP/site-key"
+    sudo python3 "$V/sites.py" "$E2E_WORK" "$1" "$RUNNER_TEMP/site-hashes" "$RUNNER_TEMP/site-key"
+    sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/site-hashes"
+    rm -f "$RUNNER_TEMP/site-key"
+  fi
   echo "Passed $1 in $3 s" >&3
   if [[ $PHASE == B* ]]; then
     local hla="$GENOME_DIR/$SAMPLE/hla_t1k" nf="$GENOME_DIR/nf-results"
