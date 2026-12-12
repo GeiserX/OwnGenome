@@ -9,7 +9,7 @@ use super::scan::FolderIndex;
 use super::sections::Data;
 use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
-use og_steps::pgx_rules::{CYP2D6_GT_OK, is_call, same_diplotype};
+use og_steps::pgx_rules::{CYP2D6_GT_OK, CYRIUS_NOT_INSTALLED, is_call, same_diplotype};
 use og_steps::pypgx_summary::{LONG_READ, LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
@@ -768,6 +768,9 @@ impl Cyp2d6 {
         let cy_txt = cy.map(|c| {
             if c.filter.as_deref() == Some("not_run_long_reads") {
                 return "not called: unsupported platform (long reads)".to_owned();
+            }
+            if c.filter.as_deref() == Some("not_installed") {
+                return format!("not called: {CYRIUS_NOT_INSTALLED}");
             }
             let mut t = c.genotype.clone();
             if is_call(&t) && !cy_ok {

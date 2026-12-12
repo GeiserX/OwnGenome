@@ -30,6 +30,8 @@ nf_args() { grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | tail -n 1; }
 # Explicit selection with no install must still reach the BAM platform gate.
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 explicit env SKIP_VALIDATION=true TOOLS=cyrius "${SCRIPTS}/run-all.sh" sample1 male
+output_has explicit '^  21 Cyrius CYP2D6 +platform check only$'
+output_has explicit 'short reads.*not_installed.*setup.sh --cyrius'
 args=$(nf_args)
 [[ " $args " == *" --tools cyrius "* ]] || fail "the launcher skipped the platform gate"
 [[ " $args " != *" --cyrius_install "* ]] || fail "the launcher passed a missing install"
@@ -60,4 +62,10 @@ echo "python=${PYTHON_IMAGE} lock=0000" > "${CY}/INSTALLED"
 run_expect 0 stale "${SCRIPTS}/run-all.sh" sample1 male
 output_has stale "^  21 Cyrius CYP2D6 +skipped +\\(data not installed: tools/cyrius-${CYRIUS_VERSION//./\\.} for this version \\(setup\\.sh --cyrius\\)\\)$"
 if grep -qE -- '--tools [^ ]*cyrius|--cyrius_install' <<<"$(nf_args)"; then fail "a stale install still passed cyrius: $(nf_args)"; fi
-echo "run-all.sh plans Cyrius when setup.sh --cyrius installed this version, and leaves it out otherwise."
+# Explicit selection must keep the platform check even with a stale stamp.
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 explicit-stale env SKIP_VALIDATION=true TOOLS=cyrius "${SCRIPTS}/run-all.sh" sample1 male
+output_has explicit-stale 'short reads.*not_installed.*setup.sh --cyrius'
+args=$(nf_args)
+[[ " $args " == *" --tools cyrius "* && " $args " != *" --cyrius_install "* ]] || fail "stale install routed incorrectly"
+echo "PASS Cyrius selection with current, missing and stale installs"

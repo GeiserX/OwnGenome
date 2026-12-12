@@ -384,6 +384,13 @@ jobs:
           [ "$indexcov" -eq 1 ] || bad=1
           [ "$bad" -eq 0 ]
 
+      - name: Check Cyrius routing through Nextflow and the launcher
+        if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
+        timeout-minutes: 10
+        env:
+          OG: ${{ github.workspace }}/rust/target/release/og
+        run: bash scripts/ci/cyrius-runtime.sh
+
       # PRS_PREPARE reads only the scoring files and the samplesheet's sex, so
       # it starts at launch: from the trace of a stub run with two rows
       # DeepVariant calls and two VCF-only rows (with and without the sex),

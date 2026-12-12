@@ -3,7 +3,7 @@
 #   setup.sh --cyrius   installs Cyrius from scripts/cyrius-constraints.txt
 #                       with hashes (--require-hashes --no-deps
 #                       --only-binary), with network, into tools/cyrius-<v>
-#   step 21             refuses to run before that install, and after it runs
+#   step 21             records a no-call before that install, and after it runs
 #                       every container with --network none (Cyrius from the
 #                       install, not from PyPI)
 #   step 36             writes the outside calls with og pgx outside-calls
@@ -109,9 +109,10 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
 run_lines() { grep "^run image=[^ ]*$1" "$FAKE_DOCKER_LOG" || true; }
 
 # --- Cyrius: nothing before the install, then the hash-locked install --------------
-run_expect 1 noinstall "${SCRIPTS}/21-cyrius.sh" sample1
-output_has noinstall "Cyrius ${CYRIUS_VERSION} is not installed"
-output_has noinstall 'scripts/setup.sh --cyrius '
+run_expect 0 noinstall "${SCRIPTS}/21-cyrius.sh" sample1
+output_has noinstall 'not_installed.*setup.sh --cyrius'
+grep -q $'\tNone\tnot_installed$' "${G}/sample1/cyrius/sample1_cyp2d6.tsv" || fail "missing Cyrius no-call"
+if grep -q mosdepth "$FAKE_DOCKER_LOG"; then fail "missing Cyrius requested depth"; fi
 cyrius_image=python
 if [ -n "$(run_lines "$cyrius_image")" ]
 then
@@ -172,11 +173,11 @@ OUT="${G}/sample1/pgx_consensus/sample1_outside_calls.tsv"
 : > "$OUT"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 pharmcat-empty "${SCRIPTS}/07-pharmacogenomics.sh" sample1
-if grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -q -- ' -po '; then fail "an empty outside-call file reached PharmCAT"; fi
+if grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -- ' -po ' >/dev/null; then fail "an empty outside-call file reached PharmCAT"; fi
 printf 'HLA-A\t*02:01/*24:02\n' > "$OUT"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 pharmcat-po "${SCRIPTS}/07-pharmacogenomics.sh" sample1
-grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -q -- "-v ${OUT}:/outside_calls.tsv:ro .*-po /outside_calls.tsv" \
+grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -- "-v ${OUT}:/outside_calls.tsv:ro .*-po /outside_calls.tsv" >/dev/null \
   || fail "PharmCAT did not get the outside calls: $(grep pharmcat.jar "$FAKE_DOCKER_LOG")"
 
 # --- opt-in data not installed ---------------------------------------------------
@@ -260,7 +261,7 @@ mkdir -p "${G}/sample1/pharmcat"
 printf '{"genes": {"HLA-B": {"callSource": "MATCHER"}}}\n' > "$REPORT_JSON"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-no-outside "${SCRIPTS}/27-cpic-lookup.sh" sample1
-if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--consensus'; then
+if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -- '--consensus' >/dev/null; then
   fail "step 27 passed a consensus table that does not exist for a report without outside calls"
 fi
 # outside_report GENE LABEL: a report whose only gene is an outside call of GENE.
@@ -271,7 +272,7 @@ outside_report() {
 outside_report HLA-B '*57:01'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-stale-outside "${SCRIPTS}/27-cpic-lookup.sh" sample1
-grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--consensus /genome/sample1/pgx_consensus/sample1_pgx_consensus.tsv' \
+grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -- '--consensus /genome/sample1/pgx_consensus/sample1_pgx_consensus.tsv' >/dev/null \
   || fail "step 27 did not pass step 36's missing table for a report with outside calls: $(grep "og pgx" "$FAKE_DOCKER_LOG")"
 output_has cpic-stale-outside "PharmCAT's report has outside calls from step 36 \\(HLA-B\\), but step 36's consensus is missing"
 # MT-RNR1's outside call comes from step 20's chrM calls (step 07), never from
@@ -279,7 +280,7 @@ output_has cpic-stale-outside "PharmCAT's report has outside calls from step 36 
 outside_report MT-RNR1 m.1555A\>G
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-mtrnr1-outside "${SCRIPTS}/27-cpic-lookup.sh" sample1
-if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--consensus'; then
+if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -- '--consensus' >/dev/null; then
   fail "step 27 passed step 36's missing table for a report whose only outside call is MT-RNR1"
 fi
 output_lacks cpic-mtrnr1-outside "consensus is missing"

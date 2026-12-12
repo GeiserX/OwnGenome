@@ -23,6 +23,7 @@ include { CYP2D6_PLATFORM     } from '../modules/local/pgx_consensus/main'
 include { CYP2D6_DEPTH        } from '../modules/local/pgx_consensus/main'
 include { PGX_CONSENSUS       } from '../modules/local/pgx_consensus/main'
 include { PYPGX               } from '../modules/local/pypgx/main'
+include { CYRIUS_CHECK        } from '../modules/local/cyrius/main'
 include { CYRIUS              } from '../modules/local/cyrius/main'
 include { CPIC_LOOKUP          } from '../modules/local/cpic_lookup/main'
 include { selected_tools } from './exome'
@@ -113,7 +114,7 @@ workflow PGX {
     //
     ch_depth = channel.empty()
     ch_pypgx_depth = channel.empty()
-    ch_short = channel.empty()
+    ch_cyrius_bam = channel.empty()
     ch_no_call = channel.empty()
     ch_unsupported = channel.empty()
     if (tools.contains('pypgx') || tools.contains('cyrius')) {
@@ -125,18 +126,39 @@ workflow PGX {
         }
         ch_short = ch_bam.map { meta, bam, bai -> [meta.id, meta, bam, bai] }
             .join(routes.supported.map { meta, route -> [meta.id, route] })
-            .map { _id, meta, bam, bai, _route ->
-                if (tools.contains('cyrius') && !params.cyrius_install) {
-                    error 'Short-read Cyrius requires --cyrius_install (scripts/setup.sh --cyrius)'
-                }
-                def install = tools.contains('cyrius') ? file(params.cyrius_install, checkIfExists: true) : []
-                tuple(meta, bam, bai, install)
-            }
-        CYP2D6_DEPTH(ch_short.map { meta, bam, bai, _install -> tuple(meta, bam, bai) })
+            .map { id, meta, bam, bai, _route -> [id, meta, bam, bai] }
+        ch_no_call = CYP2D6_PLATFORM.out.no_call.map { row ->
+            log.warn 'Cyrius did not run (not_run_long_reads). Unsupported platform (long reads).'
+            row
+        }
+        if (tools.contains('cyrius')) {
+            CYRIUS_CHECK(
+                routes.supported.map { meta, _route ->
+                    def install = params.cyrius_install ? file(params.cyrius_install, glob: false) : null
+                    def stamp = install?.resolve('INSTALLED')
+                    // The all-tools stub uses an empty placeholder directory.
+                    def placeholder = workflow.stubRun && install == file("${projectDir}/assets/stub/db/cyrius_install")
+                    tuple(meta, stamp?.isFile() ? stamp : [], placeholder)
+                },
+                file("${projectDir}/scripts/lib/cyrius.sh"),
+                file("${projectDir}/scripts/cyrius-constraints.txt"),
+                file("${projectDir}/versions.env")
+            )
+            ch_cyrius_bam = ch_short.join(CYRIUS_CHECK.out.ready
+                .filter { _meta, ready -> ready == 'yes' }
+                .map { meta, _ready -> [meta.id, file(params.cyrius_install, glob: false)] })
+            ch_no_call = ch_no_call.mix(CYRIUS_CHECK.out.no_call.map { row ->
+                log.warn 'Cyrius did not run (not_installed). Run scripts/setup.sh --cyrius for this version.'
+                row
+            })
+            ch_versions = ch_versions.mix(CYRIUS_CHECK.out.versions)
+        }
+        // PyPGx needs short-read depth independently of the Cyrius install.
+        ch_measure = tools.contains('pypgx') ? ch_short : ch_cyrius_bam
+        CYP2D6_DEPTH(ch_measure.map { row -> tuple(row[1], row[2], row[3]) })
         ch_depth = CYP2D6_DEPTH.out.regions.map { meta, q0, q1 -> [meta.id, q0, q1] }
         // PyPGx keeps its VCF-only genes with no staged depth files.
         ch_pypgx_depth = ch_depth.mix(routes.unsupported.map { meta, _route -> [meta.id, [], []] })
-        ch_no_call = CYP2D6_PLATFORM.out.no_call
         ch_unsupported = CYP2D6_PLATFORM.out.depth_check
         ch_versions = ch_versions.mix(CYP2D6_PLATFORM.out.versions, CYP2D6_DEPTH.out.versions)
     }
@@ -167,8 +189,7 @@ workflow PGX {
     ch_cyrius_results = Channel.empty()
     if (tools.contains('cyrius')) {
         CYRIUS(
-            ch_short.map { meta, bam, bai, install -> [meta.id, meta, bam, bai, install] }
-                .join(ch_depth)
+            ch_cyrius_bam.join(ch_depth)
                 .map { id, meta, bam, bai, install, q0, q1 -> tuple(meta, bam, bai, q0, q1, install) },
             Channel.value(file("${projectDir}/scripts/cyrius-constraints.txt", checkIfExists: true))
         )

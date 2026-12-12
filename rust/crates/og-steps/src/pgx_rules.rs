@@ -69,6 +69,9 @@ pub const NO_CALL: [&str; 9] = [
 ];
 /// The pypgx summary checked each CYP2D6 defining ALT in the sample's GT.
 pub const CYP2D6_GT_OK: &str = "ok (defining ALT genotypes verified)";
+/// Why step 21 could not provide a second short-read call.
+pub const CYRIUS_NOT_INSTALLED: &str =
+    "Cyrius is not installed for this version (setup.sh --cyrius)";
 /// The reason a lone CYP2D6 caller is not passed on.
 pub const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
@@ -935,6 +938,9 @@ pub fn cyp2d6_row(
         } else {
             message
         });
+    }
+    if cy.as_ref().is_some_and(|(_, f)| f == "not_installed") {
+        return withheld(CYRIUS_NOT_INSTALLED);
     }
     if !pg_ok && !cy_ok {
         return withheld("no caller made a call");
