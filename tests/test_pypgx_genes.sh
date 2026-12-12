@@ -147,7 +147,9 @@ elif [ "$1" = samtools ] && [ "$2" = view ] && [ "$3" = -H ]; then
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = cn ] && [ "$3" = check-bam ]; then
   [ -z "${FAKE_CHECK_FAIL:-}" ] || exit 3
 elif [ "$1" = bash ] && [ "$2" = -c ]; then
-  PATH="${PYPGX_BIN}:$PATH" bash -c "${3//\/genome\//${GENOME_DIR}/}"
+  # The fake CLI has no installed package. The image smoke exercises the writer.
+  cmd=${3//\/genome\//${GENOME_DIR}/}
+  PATH="${PYPGX_BIN}:$PATH" bash -c "${cmd/. \/pypgx-writer.sh/:}"
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = pypgx-summary ]; then
   printf '%s\n' "$*" >> "$SUMMARY_LOG"
   while [ $# -gt 0 ]; do [ "$1" = --out ] && printf 'Gene\n' > "$(host "$2")"; shift; done
