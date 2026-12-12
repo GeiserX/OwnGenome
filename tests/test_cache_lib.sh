@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# og-leg: OG_REQUIRED
+# scripts/lib/cache.sh as step 06 uses it for its normalised ClinVar
+# (docs/design/cache-keys.md). A small step reads one resource with one
+# image and writes one output with a timestamp in it, so a rerun is
+# visible; a table beside a copy of cache.sh declares its run, as
+# assets/cache_inputs.tsv does step 06's. Each case runs it:
+#
+# - a second run skips; another image, a raised CACHE_RECIPE and a
+#   same-size, same-mtime edit of the resource each run it again, a new time
+#   alone does not;
+# - a byte-identical copy of the resource, a moved GENOME_DIR and a
+#   read-only GENOME_DIR each skip, and the read-only skip writes nothing
+#   there;
+# - a step that sets no CACHE_RECIPE stops with exit 2;
+# - a resource replaced while the tool runs stops the seal with exit 2, and
+#   the next run runs again;
+# - a resource replaced between cache_step and cache_hit, or between two
+#   cache_hit calls (step 06 checks again under its lock), stops the step
+#   with exit 2 before the tool runs, and one replaced after the seal stops
+#   cache_unchanged before the step writes a result it does not seal;
+# - a run the table lacks, or a required path whose variable is empty,
+#   stops the step with exit 2 before og runs;
+# - cache_has answers what the token saw of an optional resource and of the
+#   index beside the input: an empty variable is declared absent, a file
+#   that appears after cache_step stays absent for the step and stops
+#   cache_hit with exit 2, and a role the run does not declare stops the
+#   step;
+# - a variable the run declares is unset until cache_step sets it: a read
+#   planted before cache_step aborts the step under set -u, also when the
+#   environment held a value, and a step without set -u stops at cache_step
+#   with exit 2;
+# - the tool writes into a staging folder (the output variable names it
+#   there), cache_seal publishes from it and removes it, a hit leaves none,
+#   and a run that writes no required output withdraws the old one and its
+#   receipt and stops with exit 2;
+# - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
+
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+WORK=$(mktemp -d)
+trap 'chmod -R u+w "$WORK" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+FAILS=0
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+pass() { echo "ok:   $*"; }
+
+OG=${OG:-${REPO}/bin/og}
+export OG
+# Without og the test is skipped with a note; with OG_REQUIRED set (the og
+# leg of guard.yml), the skip is a failure.
+if ! "$OG" cache --help > /dev/null 2>&1; then
+  if [ -n "${OG_REQUIRED:-}" ]; then echo "FAIL: og with og cache is not built (OG, or bin/og: scripts/setup.sh --og)"; exit 1; fi
+  echo "skip: og with og cache is not built for this machine (scripts/setup.sh --og)"
+  exit 0
+fi
+export OG_CACHE_DIR="${WORK}/cache"
+# cache.sh reads the table two folders above it.
+mkdir -p "${WORK}/root/scripts/lib" "${WORK}/root/assets"
+cp "${REPO}/scripts/lib/cache.sh" "${WORK}/root/scripts/lib/cache.sh"
+# shellcheck disable=SC2016  # the paths in the table are literal
+printf 'step\trun\tkind\trole\tpath\n99\ttool\tres\treads\t$READS\n99\ttool\tout\tresult\t$OUT\n%s\n%s\n%s\n' \
+  '99	opt	in	reads	$READS' '99	opt	res-opt	panel	${PANEL}.bed' '99	opt	out	result	$OUT' \
+  > "${WORK}/root/assets/cache_inputs.tsv"
+export CACHE_LIB="${WORK}/root/scripts/lib/cache.sh"
+
+# The step's name starts with its number, as every step's does: cache.sh
+# unsets the variables of step 99's rows when it is sourced.
+STEP="${WORK}/99-step.sh"
+cat > "$STEP" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+[ "${NO_RECIPE:-}" = yes ] || CACHE_RECIPE=${RECIPE:-1}
+cache_at OUT "${GENOME_DIR}/S1/out.txt"
+cache_at READS "${EMPTY_READS-"${GENOME_DIR}/S1/reads.txt"}"
+# A read of a declared variable before cache_step: set -u stops the step.
+[ -z "${PRE_TOKEN_READ:-}" ] || echo "early read: ${READS}"
+[ -z "${NO_SET_U:-}" ] || set +u
+cache_step 99 "${RUN:-tool}"
+cache_image "${IMAGE:-example/tool:1@sha256:00}"
+[ -z "${REPLACE_AFTER_STEP:-}" ] || printf '%s\n' "$REPLACE_AFTER_STEP" > "$READS"
+if cache_hit 2> >(grep -v '^og cache: run:' >&2); then echo SKIP; exit 0; fi
+[ -z "${REPLACE_BEFORE_RECHECK:-}" ] || printf '%s\n' "$REPLACE_BEFORE_RECHECK" > "${GENOME_DIR}/S1/reads.txt"
+# The check again, as step 06 makes it under its lock; its stop message shows.
+if cache_hit 2> >(grep -v '^og cache: run:' >&2); then echo SKIP; exit 0; fi
+echo RUN
+case "$OUT" in
+  "${GENOME_DIR}/S1/.owngenome-stage-99-${RUN:-tool}-"*/out.txt) [ -d "$(dirname "$OUT")" ] || echo "no staging folder" >&2 ;;
+  *) echo "OUT is not in the staging folder: ${OUT}" >&2 ;;
+esac
+[ "$READS" = "${GENOME_DIR}/S1/reads.txt" ] || echo "READS is not its file: ${READS}" >&2
+[ -n "${WRITE_NOTHING:-}" ] || { cat "${GENOME_DIR}/S1/reads.txt"; date +%s.%N; } > "$OUT"
+[ -z "${REPLACE_DURING:-}" ] || printf '%s\n' "$REPLACE_DURING" > "${GENOME_DIR}/S1/reads.txt"
+cache_seal
+[ -z "${REPLACE_AFTER_SEAL:-}" ] || printf '%s\n' "$REPLACE_AFTER_SEAL" > "${GENOME_DIR}/S1/reads.txt"
+cache_unchanged
+cp "$OUT" "${GENOME_DIR}/S1/unsealed.txt"
+EOF
+
+# The run with an optional panel: it prints what cache_has says of the panel
+# and of the input's index, then checks.
+OPT="${WORK}/99-opt.sh"
+cat > "$OPT" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+CACHE_RECIPE=1
+cache_at OUT "${GENOME_DIR}/S1/opt.txt"
+cache_at READS "${GENOME_DIR}/S1/reads.txt"
+cache_at PANEL "${EMPTY_PANEL-"${GENOME_DIR}/panel"}"
+cache_step 99 opt
+[ -z "${PLANT_AFTER_STEP:-}" ] || printf 'chr1\t0\t9\n' > "${GENOME_DIR}/panel.bed"
+if cache_has res/panel; then printf 'panel '; else printf 'no-panel '; fi
+if cache_has 'reads#.tbi'; then echo index; else echo no-index; fi
+[ -z "${ASK:-}" ] || cache_has "$ASK"
+cache_hit 2> >(grep -v '^og cache: ' >&2) || [ "$?" -eq 1 ]
+EOF
+
+# expect WHAT WANT [VAR=VALUE...]: the step prints WANT.
+expect() {
+  local what=$1 want=$2 got
+  shift 2
+  got=$(env "$@" bash "$STEP") || { fail "${what}: the step failed"; return; }
+  if [ "$got" = "$want" ]; then pass "${what}: ${want}"; else fail "${what}: wanted ${want}, got ${got}"; fi
+}
+
+G="${WORK}/g"
+mkdir -p "${G}/S1"
+printf 'ACGT\n' > "${G}/S1/reads.txt"
+export GENOME_DIR=$G
+
+expect "first run" RUN
+expect "second run" SKIP
+expect "another image" RUN IMAGE=example/tool:2@sha256:11
+expect "back to the first image" RUN
+expect "CACHE_RECIPE raised" RUN RECIPE=2
+expect "CACHE_RECIPE back" RUN
+
+cp "${G}/S1/reads.txt" "${WORK}/copy" && rm "${G}/S1/reads.txt" && mv "${WORK}/copy" "${G}/S1/reads.txt"
+expect "a byte-identical copy of the input" SKIP
+
+# Same size, same mtime, other bytes, after the memo has settled on the old ones.
+touch -t 202001010000 "${G}/S1/reads.txt"
+sleep 2.2
+expect "a new time alone (no new content)" SKIP
+expect "the same, again (memoised now)" SKIP
+printf 'TGCA\n' > "${G}/S1/reads.txt"
+touch -t 202001010000 "${G}/S1/reads.txt"
+expect "a same-size, same-mtime edit" RUN
+
+mv "$G" "${WORK}/moved"
+G="${WORK}/moved"
+expect "GENOME_DIR moved" SKIP GENOME_DIR="$G"
+
+if [ "$(id -u)" -eq 0 ]; then
+  # root writes through a read-only mode; the Rust test plants an unwritable cache folder instead.
+  echo "skip: a read-only GENOME_DIR (root ignores the mode)"
+else
+  # An interrupted writer left a staging folder. Sweeping it must wait
+  # until the parent is writable again, even when this run is a hit.
+  stale="${G}/S1/.owngenome-stage-99-tool-999999"
+  mkdir -p "$stale"
+  printf 'unpublished\n' > "$stale/out.txt"
+  chmod -R a-w "$G"
+  before=$(ls -AlR "$G")
+  expect "GENOME_DIR read-only, no OG_CACHE_DIR" SKIP GENOME_DIR="$G" OG_CACHE_DIR= XDG_CACHE_HOME="${WORK}/xdg"
+  after=$(ls -AlR "$G")
+  chmod -R u+w "$G"
+  grep -qx unpublished "$stale/out.txt" || fail "a read-only hit touched an abandoned output"
+  if [ "$after" = "$before" ]; then pass "a skip wrote nothing in GENOME_DIR"; else fail "a skip changed GENOME_DIR"; fi
+fi
+
+# A resource replaced while the tool runs: the seal refuses, and the output
+# it left is not taken as current.
+rc=0
+msg=$(GENOME_DIR="$G" RECIPE=3 REPLACE_DURING=GGGG bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'changed while the step ran' <<< "$msg"; then
+  pass "a resource replaced while the tool ran stops the seal with exit 2"
+else
+  fail "a resource replaced while the tool ran: exit ${rc}: ${msg}"
+fi
+expect "the run after it" RUN GENOME_DIR="$G" RECIPE=3
+
+# The same between two checks, and after the seal: the step stops before the
+# tool, and before a result it does not seal.
+# expect_stop WHAT VAR=VALUE: the step exits 2, says an input changed, and
+# writes no unsealed result.
+expect_stop() {
+  local rc=0 msg
+  rm -f "${G}/S1/unsealed.txt"
+  msg=$(env GENOME_DIR="$G" RECIPE=4 "$2" bash "$STEP" 2>&1) || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'changed while it ran' <<< "$msg" && [ ! -e "${G}/S1/unsealed.txt" ] \
+    && ! grep -q '^RUN$' <<< "$msg"; then
+    pass "$1 stops the step with exit 2"
+  else
+    fail "$1: exit ${rc}, unsealed result $([ -e "${G}/S1/unsealed.txt" ] && echo written || echo absent): ${msg}"
+  fi
+}
+expect_stop "a resource replaced between two checks" REPLACE_BEFORE_RECHECK=CCCC
+expect_stop "a resource replaced between cache_step and cache_hit" REPLACE_AFTER_STEP=TTTT
+rc=0
+msg=$(GENOME_DIR="$G" RECIPE=5 REPLACE_AFTER_SEAL=AAAA bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'changed while it ran' <<< "$msg" && [ ! -e "${G}/S1/unsealed.txt" ]; then
+  pass "a resource replaced after the seal stops cache_unchanged with exit 2"
+else
+  fail "a resource replaced after the seal: exit ${rc}, unsealed result $([ -e "${G}/S1/unsealed.txt" ] && echo written || echo absent): ${msg}"
+fi
+expect "the run after them" RUN GENOME_DIR="$G" RECIPE=5
+if [ -e "${G}/S1/unsealed.txt" ]; then pass "a clean run writes its unsealed result"; else fail "a clean run wrote no unsealed result"; fi
+
+# A run the table lacks, and a required path whose variable is empty.
+for c in "RUN=other:names no run of assets/cache_inputs.tsv" "EMPTY_READS=:which is empty"; do
+  rc=0
+  msg=$(env GENOME_DIR="$G" "${c%%:*}" bash "$STEP" 2>&1) || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q "${c#*:}" <<< "$msg"; then
+    pass "${c%%:*} stops the step with exit 2"
+  else
+    fail "${c%%:*}: exit ${rc}: ${msg}"
+  fi
+done
+
+# cache_has: what the token saw, never the disk after it.
+expect_opt() {
+  local what=$1 want=$2 got rc=0
+  shift 2
+  got=$(env GENOME_DIR="$G" "$@" bash "$OPT" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ] && [ "$got" = "$want" ]; then pass "${what}: ${want}"; else fail "${what}: wanted ${want}, got ${got} (exit ${rc})"; fi
+}
+rm -f "${G}/panel.bed" "${G}/S1/reads.txt.tbi"
+expect_opt "no panel and no index" "no-panel no-index"
+expect_opt "an empty panel variable is declared absent" "no-panel no-index" EMPTY_PANEL=
+printf 'chr1\t0\t9\n' > "${G}/panel.bed"
+printf 'index\n' > "${G}/S1/reads.txt.tbi"
+expect_opt "a panel and an index" "panel index"
+rm -f "${G}/panel.bed"
+rc=0
+msg=$(GENOME_DIR="$G" PLANT_AFTER_STEP=yes bash "$OPT" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q '^no-panel index$' <<< "$msg" && grep -q 'changed while it ran' <<< "$msg"; then
+  pass "a panel planted after cache_step stays absent and stops cache_hit with exit 2"
+else
+  fail "a panel planted after cache_step: exit ${rc}: ${msg}"
+fi
+rm -f "${G}/panel.bed" "${G}/S1/reads.txt.tbi"
+rc=0
+msg=$(GENOME_DIR="$G" ASK=res/other bash "$OPT" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'calls cache_has res/other, which step 99 does not declare' <<< "$msg"; then
+  pass "cache_has of a role the run does not declare stops the step with exit 2"
+else
+  fail "cache_has of an undeclared role: exit ${rc}: ${msg}"
+fi
+
+# A declared variable read before cache_step: the plant aborts the step under
+# set -u, with a value in the environment too; without the plant the same
+# step runs.
+for env in "" "READS=${G}/elsewhere.txt"; do
+  rc=0
+  msg=$(env GENOME_DIR="$G" RECIPE=6 PRE_TOKEN_READ=yes ${env:+"$env"} bash "$STEP" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ] && grep -q 'READS: unbound variable' <<< "$msg" && ! grep -q 'early read' <<< "$msg"; then
+    pass "a read before cache_step aborts the step${env:+ (with ${env%%=*} in the environment)}"
+  else
+    fail "a read before cache_step${env:+ with ${env%%=*} set}: exit ${rc}: ${msg}"
+  fi
+done
+expect "the same step without the planted read" RUN GENOME_DIR="$G" RECIPE=6
+rc=0
+msg=$(GENOME_DIR="$G" RECIPE=6 NO_SET_U=yes bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'runs without set -u' <<< "$msg"; then
+  pass "a step without set -u stops at cache_step with exit 2"
+else
+  fail "a step without set -u: exit ${rc}: ${msg}"
+fi
+
+# Staging: the run above published its output and left no staging folder,
+# and neither does a hit; one a run that is gone left behind is swept.
+mkdir -p "${G}/S1/.owngenome-stage-99-tool-999999"
+expect "a hit after it" SKIP GENOME_DIR="$G" RECIPE=6
+if ls -d "${G}/S1/.owngenome-stage-99-tool-"* > /dev/null 2>&1; then
+  fail "a staging folder was left: $(ls -d "${G}/S1/.owngenome-stage-99-tool-"*)"
+else
+  pass "no staging folder is left after a seal or a hit, and a stale one is swept"
+fi
+# A run that writes no required output: the old output and its receipt are
+# withdrawn, and the step stops with exit 2.
+rc=0
+msg=$(GENOME_DIR="$G" RECIPE=7 WRITE_NOTHING=yes bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'wrote no' <<< "$msg" && [ ! -e "${G}/S1/out.txt" ] \
+  && [ ! -e "${G}/S1/out.txt.ogkey" ] && ! grep -q 'is not' <<< "$msg"; then
+  pass "a run that writes no required output withdraws the old one and stops with exit 2"
+else
+  fail "a run that writes no output: exit ${rc}, out $([ -e "${G}/S1/out.txt" ] && echo kept || echo gone): ${msg}"
+fi
+expect "the run after it" RUN GENOME_DIR="$G" RECIPE=7
+
+# A step that sets no CACHE_RECIPE cannot declare a run.
+rc=0
+msg=$(NO_RECIPE=yes bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'sets no CACHE_RECIPE' <<< "$msg"; then
+  pass "a step without CACHE_RECIPE stops with exit 2"
+else
+  fail "a step without CACHE_RECIPE: exit ${rc}: ${msg}"
+fi
+
+# common.sh sources cache.sh; cache.sh parses under the oldest bash scripts must.
+if (GENOME_DIR="${WORK}/moved" . "${REPO}/scripts/lib/common.sh" && type cache_hit > /dev/null); then
+  pass "common.sh sources cache.sh"
+else
+  fail "common.sh does not give cache_hit"
+fi
+if [ -x /bin/bash ] && /bin/bash -n "${REPO}/scripts/lib/cache.sh"; then pass "cache.sh parses under /bin/bash"; else fail "cache.sh does not parse under /bin/bash"; fi
+
+if [ "$FAILS" -gt 0 ]; then echo "${FAILS} case(s) failed"; exit 1; fi
+echo "All cache.sh cases passed."

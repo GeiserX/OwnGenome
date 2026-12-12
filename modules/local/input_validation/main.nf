@@ -23,13 +23,23 @@ process GVCF_PRECHECK {
 
     script:
     def index_type = gvcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
+    def vcf_index_type = vcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
+    def g = gvcf.name.tokenize('/').last()
+    def v = vcf.name.tokenize('/').last()
     """
-    bash "${validator}" check-pair "${reference_fai}" "${provenance}" "${vcf}" "${vcf_index}" "${gvcf}" "${gvcf_index}"
-    mkdir checked
-    bash "${validator}" normalize "${gvcf}" "${reference_fai}" gVCF "checked/${gvcf.name.tokenize('/').last()}" ${index_type}
-    if [ ! -e "checked/${gvcf.name.tokenize('/').last()}" ]; then
-        ln -s "\$PWD/${gvcf}" "checked/${gvcf.name.tokenize('/').last()}"
-        ln -s "\$PWD/${gvcf_index}" "checked/${gvcf.name.tokenize('/').last()}.${index_type}"
+    # The user's indexes are never read (VCF_PRECHECK says why): both are built
+    # here from the data before the checks read the contigs. The pair record
+    # still binds the user's index files, as they were recorded.
+    mkdir checked norm fresh
+    ln -s "\$PWD/${vcf}" "fresh/${v}"
+    if [ "${vcf_index_type}" = csi ]; then bcftools index -c "fresh/${v}"; else bcftools index -t "fresh/${v}"; fi
+    ln -s "\$PWD/${gvcf}" "checked/${g}"
+    if [ "${index_type}" = csi ]; then bcftools index -c "checked/${g}"; else bcftools index -t "checked/${g}"; fi
+    bash "${validator}" check-pair "${reference_fai}" "${provenance}" "fresh/${v}" "${vcf_index}" "checked/${g}" "${gvcf_index}"
+    bash "${validator}" normalize "checked/${g}" "${reference_fai}" gVCF "norm/${g}" ${index_type}
+    if [ -e "norm/${g}" ]; then
+        mv -f "norm/${g}" "checked/${g}"
+        mv -f "norm/${g}.${index_type}" "checked/${g}.${index_type}"
     fi
 
     cat <<-END_VERSIONS > versions.yml

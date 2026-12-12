@@ -41,8 +41,12 @@ pass "VCF_PRECHECK escapes literal dollar signs for Groovy"
 # test is updated instead of running a script with a hole in it. Groovy's
 # escapes in a triple-quoted GString go first (an unknown one is refused),
 # then each ${...} that is not escaped; then the common indent comes off.
-# shellcheck disable=SC2016  # the dollar signs are awk's and Groovy's
-awk '
+# render FILE NAME=VALUE... prints the first script: block of FILE as bash.
+render() {
+  local file=$1
+  shift
+  # shellcheck disable=SC2016  # the dollar signs are awk's and Groovy's
+  RENDER_VALUES=$(printf '%s\n' "$@") awk '
   function die(m) { print m > "/dev/stderr"; bad = 1; exit 1 }
   { text = text "\n" $0 }
   END {
@@ -52,12 +56,10 @@ awk '
     a = index(text, "\n    script:\n")
     if (a) { rest = substr(text, a + 13); o = index(rest, q) }
     if (a && o) { rest = substr(rest, o + length(q) - 1); c = index(rest, q "\n    stub:") }
-    if (!a || !o || !c) die("could not find the script: block of VCF_PRECHECK")
+    if (!a || !o || !c) die("could not find the script: block of " FILENAME)
     body = substr(rest, 2, c - 2)
-    v["vcf"] = "input.vcf.gz"; v["vcf.name"] = "input.vcf.gz"; v["meta.id"] = "S1"
-    v["allow_unfiltered"] = "${TEST_ALLOW_UNFILTERED:-false}"; v["task.process"] = "VCF_PRECHECK"
-    v["reference"] = "ref.fa"; v["reference_fai"] = "ref.fa.fai"
-    v["validator"] = "validator.sh"; v["vcf_index"] = "input.vcf.gz.tbi"; v["index_type"] = "tbi"
+    nv = split(ENVIRON["RENDER_VALUES"], kv, "\n")
+    for (i = 1; i <= nv; i++) if ((e = index(kv[i], "="))) v[substr(kv[i], 1, e - 1)] = substr(kv[i], e + 1)
     esc["\\"] = "\\"; esc["$"] = "$"; esc["n"] = "\n"; esc["t"] = "\t"; esc["\""] = "\""; esc["\047"] = "\047"
     out = ""; n = length(body)
     for (i = 1; i <= n; i++) {
@@ -84,7 +86,13 @@ awk '
       else while (substr(w, 1, length(margin)) != margin) margin = substr(margin, 1, length(margin) - 1)
     }
     for (i = 1; i <= k; i++) print (L[i] ~ /[^ \t]/ ? substr(L[i], length(margin) + 1) : "")
-  }' "${REPO}/modules/local/vcf_precheck/main.nf" > "${WORK}/precheck.sh"
+  }' "$file"
+}
+# shellcheck disable=SC2016  # ${TEST_ALLOW_UNFILTERED...} is for the rendered script
+render "${REPO}/modules/local/vcf_precheck/main.nf" vcf=input.vcf.gz vcf.name=input.vcf.gz meta.id=S1 \
+  'allow_unfiltered=${TEST_ALLOW_UNFILTERED:-false}' task.process=VCF_PRECHECK \
+  reference=ref.fa reference_fai=ref.fa.fai validator=validator.sh \
+  vcf_index=input.vcf.gz.tbi index_type=tbi > "${WORK}/precheck.sh"
 
 # --- a fake bcftools, from the plain-text VCF beside the input -----------------
 mkdir -p "${WORK}/bin"
@@ -93,9 +101,33 @@ cat > "${WORK}/bin/bcftools" <<'FAKE'
 # Answers the calls VCF_PRECHECK makes. The input is gzip-compressed text.
 case "$1 ${2:-}" in
   "index -s")
-    gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' ;;
-  "index -t")
-    : > "$3.tbi" ;;
+    # Like the real one, the contigs come from the index: a staged index
+    # with content lists what it lists, whatever the data holds. An empty
+    # one (the other cases') stands for an index that matches the data.
+    idx="$3.tbi"; [ -s "$idx" ] || idx="$3.csi"
+    if [ -s "$idx" ]; then cat "$idx"
+    else gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }'; fi ;;
+  "index -t"|"index -c"|"index --tbi"|"index --csi")
+    # An index built from the data: its contigs and record counts.
+    ext=tbi; case "$2" in -c|--csi) ext=csi ;; esac
+    gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' > "$3.$ext" ;;
+  "view --no-version")
+    # The validator's calls: view --no-version -h FILE, and -Oz -o OUT from stdin.
+    case "$3" in
+      -h) gzip -dc "$4" | grep '^#' ;;
+      -Oz) [ "$4" = "-o" ] || exit 2; gzip -c > "$5" ;;
+      *) echo "fake bcftools: unexpected call: $*" >&2; exit 2 ;;
+    esac ;;
+  "annotate --no-version")
+    # annotate --no-version --rename-chrs MAP -Ov FILE: CHROM and its ##contig renamed.
+    [ "$3 $5" = "--rename-chrs -Ov" ] || { echo "fake bcftools: unexpected annotate call: $*" >&2; exit 2; }
+    gzip -dc "$6" | awk -F'\t' -v OFS='\t' '
+      FNR == NR { to[$1] = $2; next }
+      /^##contig=<ID=/ { id = $0; sub(/^##contig=<ID=/, "", id); sub(/[,>].*/, "", id)
+        if (id in to) sub("ID=" id, "ID=" to[id]); print; next }
+      /^#/ { print; next }
+      $1 in to { $1 = to[$1] }
+      { print }' "$4" - ;;
   "view -H")
     gzip -dc "$3" | grep -v '^#' ;;
   "view -h")
@@ -122,6 +154,8 @@ case "$1 ${2:-}" in
       !($1 in declared) { print "[E::vcf_format] Invalid BCF, CONTIG id=0 not present in the header" > "/dev/stderr"; exit 255 }
       !($1 in seq) { print "faidx_fetch_seq failed at " $1 ":" $2 > "/dev/stderr"; exit 255 }
       toupper(substr(seq[$1], $2, length($4))) == toupper($4) { print > out }' "$5" "$8" ;;
+  "query -l")
+    gzip -dc "$3" | awk -F'\t' '/^#CHROM/ { for (i = 10; i <= NF; i++) print $i }' ;;
   "query -f")
     # The former query pass, kept so the pre-fix control runs on the same fake.
     case "$3" in
@@ -138,12 +172,16 @@ FAKE
 chmod +x "${WORK}/bin/bcftools"
 
 # The fixtures already use reference contig names. Leave the output absent
-# so precheck prepares the unchanged VCF and index with its symlink fallback.
+# so precheck keeps the linked VCF and the index it built from the data. The
+# validator reads the prepared copy, whose index the task built, never the
+# user's.
 cat > "${WORK}/validator.sh" <<'FAKE'
 #!/usr/bin/env bash
 test "$#" -eq 6 &&
-  test "$*" = 'normalize input.vcf.gz ref.fa.fai VCF checked/input.vcf.gz tbi'
+  test "$*" = 'normalize checked/input.vcf.gz ref.fa.fai VCF norm/input.vcf.gz tbi' &&
+  test -s checked/input.vcf.gz.tbi
 FAKE
+VALIDATOR="${WORK}/validator.sh"
 
 # --- a small reference -------------------------------------------------------
 # chr1 and chrM, every base G except the REF bases of the fixture's three
@@ -167,12 +205,14 @@ awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
     base[100] = "T"; seq("chrM", 16569)
   }'
 
-# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED]: sets TASK_DIR, OUT and RC.
+# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED [USER_INDEX_TEXT]]: sets
+# TASK_DIR, OUT and RC. USER_INDEX_TEXT is the staged user's index, as the
+# fake reads it (contig, ., count per line); empty by default.
 run_precheck() {
   TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
   gzip -c "$1" > "${TASK_DIR}/input.vcf.gz"
-  : > "${TASK_DIR}/input.vcf.gz.tbi"
-  ln -s "${WORK}/validator.sh" "${TASK_DIR}/validator.sh"
+  printf '%s' "${3:-}" > "${TASK_DIR}/input.vcf.gz.tbi"
+  ln -s "$VALIDATOR" "${TASK_DIR}/validator.sh"
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
   set +e
@@ -216,7 +256,8 @@ fi
 
 run_precheck "${FIX}/one_sample.vcf"
 if [ "$RC" -eq 0 ] && [ -L "${TASK_DIR}/checked/input.vcf.gz" ] &&
-   [ -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ] && ! grep -q 'samples (' <<<"$OUT" &&
+   [ -f "${TASK_DIR}/checked/input.vcf.gz.tbi" ] && [ ! -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ] &&
+   ! grep -q 'samples (' <<<"$OUT" &&
    grep -q 'FILTER counts PASS=3' <<<"$OUT" && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
    [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK accepts a one-sample VCF and goes on to count FILTER values"
@@ -458,6 +499,105 @@ if [ "$RC" -eq 0 ] && grep -q 'no record is on a reference contig: REF bases not
   pass "VCF_PRECHECK leaves out records on contigs the reference lacks"
 else
   fail "VCF_PRECHECK on records off the reference: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# Listed case 1 (docs/design/cache-keys.md): the user's index is not the
+# data's. Made before the chrM record was added, it lists chr1 only, so a
+# reader that trusts it (bcftools index -s, then the ClinVar screen's
+# targets) never looks at chrM. The prepared index must come from the data.
+run_precheck "${FIX}/one_sample.vcf" false "$(printf 'chr1\t.\t2')"
+if [ "$RC" -eq 0 ]; then
+  contigs=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" bcftools index -s checked/input.vcf.gz | cut -f1 | sort | paste -sd, -)
+  if [ "$contigs" = "chr1,chrM" ]; then
+    pass "case 1: a stale user index without chrM cannot hide the chrM record (the prepared index is built from the data)"
+  else
+    fail "case 1: the prepared index lists ${contigs:-nothing}, not chr1,chrM: the user's stale index was passed on"
+  fi
+  if [ -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ]; then
+    fail "case 1: the prepared index is a link to the user's index"
+  fi
+else
+  fail "VCF_PRECHECK on a VCF with a stale index: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# The same stale index against normalize's alias check, with the real
+# validator. Its contig list joins the ##contig lines and what bcftools
+# index -s lists, so a declared MT is renamed to chrM either way (the
+# control). An MT record with no ##contig line is only seen through the
+# index: built from the data, it lists MT and the check refuses the file;
+# read through the user's index (chr1 only), MT would pass unseen and the
+# ClinVar screen, which knows chrM, would drop it without a word.
+# No contig lengths: the REF bases are compared with the small reference instead.
+sed -e 's/^chrM\t/MT\t/' -e 's/ID=chrM,/ID=MT,/' -e 's/,length=[0-9]*>/>/' "${FIX}/one_sample.vcf" > "${WORK}/alias.vcf"
+grep -v '^##contig=<ID=MT' "${WORK}/alias.vcf" > "${WORK}/alias-undeclared.vcf"
+VALIDATOR="${REPO}/scripts/lib/input-validation.sh"
+run_precheck "${WORK}/alias.vcf" false "$(printf 'chr1\t.\t2')"
+if [ "$RC" -eq 0 ]; then
+  records=$(gzip -dc "${TASK_DIR}/checked/input.vcf.gz" | awk -F'\t' '!/^#/ { print $1 }' | sort -u | paste -sd, -)
+  contigs=$(cut -f1 "${TASK_DIR}/checked/input.vcf.gz.tbi" | sort | paste -sd, -)
+  if [ "$records" = "chr1,chrM" ] && [ "$contigs" = "chr1,chrM" ]; then
+    pass "a declared MT is renamed to chrM, and the prepared index lists it"
+  else
+    fail "alias control: the prepared VCF holds ${records:-nothing} and its index lists ${contigs:-nothing}, not chr1,chrM"
+  fi
+else
+  fail "VCF_PRECHECK on an MT-named VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+run_precheck "${WORK}/alias-undeclared.vcf" false "$(printf 'chr1\t.\t2')"
+if [ "$RC" -ne 0 ] && grep -q 'indexed alias MT has no ##contig declaration' <<<"$OUT"; then
+  pass "a stale user index without MT cannot hide an undeclared MT record from the alias check"
+else
+  fail "alias check through a stale index: rc=${RC}, want a refusal naming MT; output: $(tr '\n' '|' <<<"$OUT")"
+fi
+VALIDATOR="${WORK}/validator.sh"
+
+# --- GVCF_PRECHECK (modules/local/input_validation/main.nf) -------------------
+# The same two cases for a companion gVCF, through the real check-pair and
+# normalize. Both files carry the user's stale index (chr1 only), and the pair
+# record binds those index files, as a caller's run would have written it.
+render "${REPO}/modules/local/input_validation/main.nf" task.process=GVCF_PRECHECK \
+  vcf=variants/input.vcf.gz vcf_index=variants/input.vcf.gz.tbi \
+  gvcf=companion/input.g.vcf.gz gvcf_index=companion/input.g.vcf.gz.tbi \
+  provenance=pair.txt reference_fai=ref.fa.fai validator=validator.sh \
+  index_type=tbi vcf_index_type=tbi g=input.g.vcf.gz v=input.vcf.gz > "${WORK}/gvcf-precheck.sh"
+# run_gvcf_precheck VCF_TEXT_FILE: both files from it; sets TASK_DIR, OUT and RC.
+run_gvcf_precheck() {
+  TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
+  mkdir "${TASK_DIR}/variants" "${TASK_DIR}/companion"
+  gzip -c "$1" > "${TASK_DIR}/variants/input.vcf.gz"
+  gzip -c "$1" > "${TASK_DIR}/companion/input.g.vcf.gz"
+  printf 'chr1\t.\t2' > "${TASK_DIR}/variants/input.vcf.gz.tbi"
+  printf 'chr1\t.\t2' > "${TASK_DIR}/companion/input.g.vcf.gz.tbi"
+  (cd "$TASK_DIR" && bash "${REPO}/scripts/lib/input-validation.sh" record-pair DeepVariant run-1 "test pair" \
+    variants/input.vcf.gz variants/input.vcf.gz.tbi companion/input.g.vcf.gz companion/input.g.vcf.gz.tbi > pair.txt)
+  ln -s "${REPO}/scripts/lib/input-validation.sh" "${TASK_DIR}/validator.sh"
+  ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
+  set +e
+  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" bash -euo pipefail "${WORK}/gvcf-precheck.sh" 2>&1)
+  RC=$?
+  set -e
+}
+# Contig lengths as the small reference's: check-pair compares them.
+sed -e 's/^chrM\t/MT\t/' -e 's/ID=chrM,/ID=MT,/' -e 's/ID=chr1,length=[0-9]*/ID=chr1,length=10001500/' \
+  "${FIX}/one_sample.vcf" > "${WORK}/pair.vcf"
+grep -v '^##contig=<ID=MT' "${WORK}/pair.vcf" > "${WORK}/pair-undeclared.vcf"
+run_gvcf_precheck "${WORK}/pair.vcf"
+if [ "$RC" -eq 0 ]; then
+  records=$(gzip -dc "${TASK_DIR}/checked/input.g.vcf.gz" | awk -F'\t' '!/^#/ { print $1 }' | sort -u | paste -sd, -)
+  contigs=$(cut -f1 "${TASK_DIR}/checked/input.g.vcf.gz.tbi" | sort | paste -sd, -)
+  if [ "$records" = "chr1,chrM" ] && [ "$contigs" = "chr1,chrM" ]; then
+    pass "GVCF_PRECHECK renames a declared MT to chrM, and the prepared index lists it"
+  else
+    fail "GVCF_PRECHECK alias control: the prepared gVCF holds ${records:-nothing} and its index lists ${contigs:-nothing}, not chr1,chrM"
+  fi
+else
+  fail "GVCF_PRECHECK on an MT-named pair: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+run_gvcf_precheck "${WORK}/pair-undeclared.vcf"
+if [ "$RC" -ne 0 ] && grep -q 'indexed alias MT has no ##contig declaration' <<<"$OUT"; then
+  pass "GVCF_PRECHECK: stale user indexes without MT cannot hide an undeclared MT record from the pair check"
+else
+  fail "GVCF_PRECHECK through stale indexes: rc=${RC}, want a refusal naming MT; output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 echo ""
