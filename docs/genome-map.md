@@ -12,6 +12,10 @@ Choose a dot or a list entry to read its explanation, evidence, limitations and 
 
 The picture uses WebGL2 when available and falls back to Canvas. The list, keyboard controls and report links work in both modes.
 
+![The genome explorer with synthetic findings and their evidence](images/demo-genome-explorer.png)
+
+[Watch a finding open on the map](images/demo-genome-explorer.gif) · Synthetic demo data
+
 ## What the map shows
 
 The map has five levels. The level follows how many bases one screen pixel covers, so each level shows the same detail at any window size; the reads level is any view under 50 kb.
