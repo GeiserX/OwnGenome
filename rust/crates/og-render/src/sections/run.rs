@@ -10,11 +10,12 @@ use crate::model::{Malformed, State, Summary, get, is_str, py, truthy};
 
 use super::coverage;
 
-/// The value of the manifest's `run KEY` row, if it has one.
+/// The value of the manifest's `run KEY` row, if present and nonempty.
 fn run_row<'a>(rows: &[[&'a Value; 3]], key: &str) -> Option<&'a Value> {
     rows.iter()
         .find(|r| is_str(Some(r[0]), "run") && is_str(Some(r[1]), key))
         .map(|r| r[2])
+        .filter(|v| truthy(v))
 }
 
 fn field<'a>(i: &'a Value, k: &str) -> Result<Option<&'a Value>, Malformed> {
@@ -130,7 +131,7 @@ pub fn text_manifest(s: &Summary) -> Result<Option<String>, Malformed> {
         return Ok(None);
     }
     let commit = run_row(&rows, "git_commit").map_or(Ok("unknown".into()), py)?;
-    let release = match run_row(&rows, "pipeline_version").filter(|v| truthy(v)) {
+    let release = match run_row(&rows, "pipeline_version") {
         Some(v) => format!("OwnGenome {}, ", py(v)?),
         None => String::new(),
     };
@@ -143,8 +144,8 @@ pub fn text_manifest(s: &Summary) -> Result<Option<String>, Malformed> {
 /// The HTML header's lines, from `<header>` to `</header>`.
 pub fn html_header(s: &Summary) -> Result<Vec<String>, Malformed> {
     let rows = s.manifest()?;
-    let commit = run_row(&rows, "git_commit").filter(|v| truthy(v));
-    let release = run_row(&rows, "pipeline_version").filter(|v| truthy(v));
+    let commit = run_row(&rows, "git_commit");
+    let release = run_row(&rows, "pipeline_version");
     let db = |k: &str| -> Result<String, Malformed> {
         let v = s.need2("databases", k)?;
         if truthy(v) {

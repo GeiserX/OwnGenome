@@ -151,6 +151,22 @@ output_has setup-again "already present"
 [ "$(fetches)" -eq 0 ] || fail "the second setup.sh downloaded the STRchive files again"
 [ "$(converts)" -eq 0 ] || fail "the second setup.sh converted again"
 
+# A previous converter wrote the same release without Evidence. Keep the
+# hashes and extra-locus setting intact so only the converter key changes.
+jq 'map(del(.Evidence))' "${DIR}/catalog.json" > "${DIR}/old.json"
+mv "${DIR}/old.json" "${DIR}/catalog.json"
+cp "${DIR}/catalog.stamp" "${CASE_WORK}/current.stamp"
+sed -E 's/converter=og-str-catalog-[0-9]+ /converter=og-str-catalog-3 /' "${DIR}/catalog.stamp" > "${DIR}/old.stamp"
+mv "${DIR}/old.stamp" "${DIR}/catalog.stamp"
+grep -Fq 'converter=og-str-catalog-3 ' "${DIR}/catalog.stamp" || fail "could not seed the old catalog stamp"
+: > "$FAKE_DOCKER_LOG"
+FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-upgrade "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+[ "$(converts)" -eq 1 ] || fail "setup.sh reused the pre-Evidence catalog"
+[ "$(fetches)" -eq 0 ] || fail "setup.sh downloaded unchanged inputs on upgrade"
+jq -e 'any(.[]; .LocusId == "TBX1" and .Evidence == ["Limited"])' "${DIR}/catalog.json" > /dev/null \
+  || fail "the rebuilt catalog lacks TBX1 evidence"
+cmp "${CASE_WORK}/current.stamp" "${DIR}/catalog.stamp" || fail "upgrade did not write the current stamp"
+
 # --- 2b. a stale catalog whose refetch fails: setup.sh removes it --------------------------
 echo stale > "${DIR}/catalog.stamp"
 rm -f "${DIR}/${EH_FILE}"

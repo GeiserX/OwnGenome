@@ -89,7 +89,7 @@ run_step 24-html-report.sh "$S"
 check_step_exit 24-html-report.sh
 HTML="${G}/${S}/${S}_report.html"
 TXT="${CASE_TMP}/${S}_report.txt"
-"${REPO}/bin/og" report render --summary "${G}/${S}/summary.json" -o "$TXT" >/dev/null
+"${REPO}/bin/og" report render --summary "${G}/${S}/summary.json" --sample-dir "${G}/${S}" -o "$TXT" >/dev/null
 cp "${G}/${S}/summary.json" "${E2E_WORK}/hla-qc-bash-summary.json" 2>/dev/null   # case hla-second-caller-2 compares the Nextflow one
 sed -n '/OptiType check/,/^$/p' "$TXT"
 # report_has TXT HTML: every row of the concordance table is a line of both reports. Each HTML
@@ -116,7 +116,7 @@ check "both reports print each gene's agreement and both calls, as the table say
 jq 'del(.sections.hla.data.optitype)' "${G}/${S}/summary.json" > "${CASE_TMP}/ctl.summary.json"
 check "the control summary has no OptiType block" \
   jq -e '.sections.hla.data | type == "object" and (has("optitype") | not)' "${CASE_TMP}/ctl.summary.json"
-"${REPO}/bin/og" report render --summary "${CASE_TMP}/ctl.summary.json" -o "${CASE_TMP}/ctl.txt" -o "${CASE_TMP}/ctl.html" >/dev/null
+"${REPO}/bin/og" report render --summary "${CASE_TMP}/ctl.summary.json" --detached -o "${CASE_TMP}/ctl.txt" -o "${CASE_TMP}/ctl.html" >/dev/null
 check "control: without the OptiType block the check above rejects both reports" \
   not_report_has "${CASE_TMP}/ctl.txt" "${CASE_TMP}/ctl.html"
 

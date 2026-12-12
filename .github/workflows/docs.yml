@@ -6,7 +6,7 @@ name: Docs
 # so the source is "GitHub Actions" and there is no gh-pages branch. Until
 # then the deploy job fails, which is the test that the switch happened.
 #
-# Every pull request runs the strict site build and link checks. Every
+# Every pull request into main runs the strict site build and link checks. Every
 # main push has a strict check too. Only pushes that change build inputs
 # rebuild and deploy the site.
 #
@@ -16,7 +16,11 @@ on:
   push:
     branches:
       - main
+  # Only pull requests into main. A review-only pull request based on a
+  # batch tip's branch (the lander's CodeRabbit pre-review) must not build
+  # the site and og --release on the self-hosted runner.
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 # Keep Pages builds and deploys serialized. A push outside the docs scope
@@ -38,7 +42,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push'
         with:
+          # The name-only diff needs both trees, but only this script's contents.
           fetch-depth: 0
+          sparse-checkout: scripts/ci/push-paths.sh
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Check the docs paths on pushes
@@ -61,6 +68,11 @@ jobs:
   build-site:
     needs: scope
     if: needs.scope.outputs.run == 'true'
+    # Only the static site and screenshots ship. Both Cargo commands
+    # can share compiled dependencies without debug symbols.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     # Runs where OG_LINUX_RUNNER says; a pull request uses our own runners
     # only when GeiserX opened it from a branch of this repo.
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -69,6 +81,8 @@ jobs:
         with:
           # This job never pushes; a persisted token is readable by the installer and the build.
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       # Zensical is third-party Python, so it runs inside the pinned interpreter
       # image of versions.env, never on the runner's own Python (og dev
@@ -102,11 +116,12 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
           rustc --version
 
+      # The invented demo has no reads. Skip htslib and release LTO.
       - name: Build og
         working-directory: rust
         run: |
-          OG_TREE_HASH=$(./og.sh tree-hash) cargo build --release --locked -p og
-          echo "OG=${PWD}/target/release/og" >> "$GITHUB_ENV"
+          OG_TREE_HASH=$(./og.sh tree-hash) cargo build --locked -p og --no-default-features
+          echo "OG=${PWD}/target/debug/og" >> "$GITHUB_ENV"
 
       # Build the invented runs and their replay before the documentation check
       # so links to /demo/ resolve against the generated demo index.
@@ -132,7 +147,7 @@ jobs:
         working-directory: rust
         run: |
           OG_DEMO_SITE="$GITHUB_WORKSPACE/site/demo" OG_DEMO_SCREENS="$RUNNER_TEMP/map-screens" \
-            cargo test --release --locked -p og-browser --test live_demo capture_map_screens -- --ignored
+            cargo test --locked -p og-browser --test live_demo capture_map_screens -- --ignored
 
       - name: Upload the map screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

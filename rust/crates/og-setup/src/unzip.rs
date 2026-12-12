@@ -3,15 +3,16 @@
 //! needed, files written in the order of the central directory (so the last
 //! member of a repeated name wins), mode bits and times not restored.
 //!
-//! Each member is streamed to disk through one buffer, so memory stays
-//! flat however large the member. One deliberate difference: a member
+//! Each member is streamed to a temporary file and replaces its target
+//! only after its size and CRC pass and the write succeeds. A member
 //! whose name climbs out of DEST (an absolute path or a `..` part) is
 //! refused, exit 2, where `extractall` drops those parts silently and
 //! writes the file somewhere else than its name says.
 
 use crate::zip::{Archive, Entry};
-use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use og_io::AtomicFile;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// Where `e` goes under `dest`, or why it may not go anywhere. Empty and
@@ -51,13 +52,30 @@ fn unpack(zip: &str, dest: &str) -> Result<(), (u8, String)> {
         if let Some(parent) = t.parent() {
             fs::create_dir_all(parent).map_err(|err| io(parent, err))?;
         }
-        let mut out =
-            BufWriter::with_capacity(1 << 16, File::create(&t).map_err(|err| io(&t, err))?);
+        // Renaming needs directory permissions only. Preserve the old write
+        // check on an existing file without truncating it before validation.
+        match t.symlink_metadata() {
+            Ok(meta) if meta.is_file() && !meta.permissions().readonly() => {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&t)
+                    .map_err(|err| io(&t, err))?;
+            }
+            Ok(_) => {
+                return Err((
+                    1,
+                    "cannot replace a read-only or non-file destination".into(),
+                ));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(io(&t, err)),
+        }
+        let mut out = AtomicFile::create(&t).map_err(|err| io(&t, err))?;
         a.copy_to(&e, &mut out).map_err(|err| match err {
             crate::zip::ZipError::Io(x) => io(&t, x),
             crate::zip::ZipError::Bad(m) => (2, format!("{zip}: {m}")),
         })?;
-        out.flush().map_err(|err| io(&t, err))?;
+        out.commit().map_err(|err| io(&t, err))?;
     }
     Ok(())
 }
@@ -129,15 +147,49 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_member_exits_2() {
+    fn a_read_only_file_is_not_replaced() {
+        let d = scratch("readonly");
+        let out = d.join("out");
+        fs::create_dir(&out).unwrap();
+        let target = out.join("protected");
+        fs::write(&target, b"keep").unwrap();
+        let original = target.metadata().unwrap().permissions();
+        let mut mode = original.clone();
+        mode.set_readonly(true);
+        fs::set_permissions(&target, mode).unwrap();
+        assert_eq!(run(&d, &[("protected", b"new", false)]), 1);
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        fs::set_permissions(target, original).unwrap();
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_full_length_member_name_leaves_room_for_the_temporary_file() {
+        let d = scratch("long");
+        let name = "x".repeat(255);
+        assert_eq!(run(&d, &[(&name, b"complete", false)]), 0);
+        assert_eq!(fs::read(d.join("out").join(name)).unwrap(), b"complete");
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_member_exits_2_without_publishing_or_overwriting() {
         let d = scratch("crc");
         let mut z = build(&[("a.txt", b"some content", false)], false);
         z[30 + 5 + 2] ^= 1;
         fs::write(d.join("a.zip"), z).unwrap();
-        let rc = cli(&[
+        let out = d.join("out");
+        let args = [
             d.join("a.zip").display().to_string(),
-            d.join("out").display().to_string(),
-        ]);
-        assert_eq!(rc, 2);
+            out.display().to_string(),
+        ];
+        assert_eq!(cli(&args), 2);
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+
+        let target = out.join("a.txt");
+        fs::write(&target, b"previous content").unwrap();
+        assert_eq!(cli(&args), 2);
+        assert_eq!(fs::read(&target).unwrap(), b"previous content");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
     }
 }

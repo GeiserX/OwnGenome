@@ -175,6 +175,18 @@ fn the_release_stands_next_to_the_commit_in_both_reports() {
 }
 
 #[test]
+fn an_empty_commit_is_unknown_in_both_reports() {
+    for manifest in [
+        r#"["run", "git_commit", ""]"#,
+        r#"["run", "git_commit", null]"#,
+    ] {
+        let (txt, page) = render_both(&summary("", manifest, ""));
+        assert!(txt.contains("(pipeline commit unknown, 0 images)"), "{txt}");
+        assert!(page.contains("Pipeline commit: unknown"));
+    }
+}
+
+#[test]
 fn every_summary_key_is_in_exactly_one_section() {
     let keys: Vec<&str> = summary_keys().map(|s| s.key).collect();
     assert_eq!(keys.len(), 49);
@@ -578,6 +590,7 @@ fn the_verb_writes_both_reports_and_refuses_what_it_does_not_take() {
     let (code, out, err) = cli(&[
         "--summary",
         sum.to_str().unwrap_or_default(),
+        "--detached",
         "-o",
         txt.to_str().unwrap_or_default(),
         &format!("--out={}", page.display()),
@@ -615,6 +628,20 @@ fn the_verb_writes_both_reports_and_refuses_what_it_does_not_take() {
             "-o r.pdf: the name must end in .txt or .html",
         ),
         (vec!["-o", "r.txt"], "give --summary"),
+        (
+            vec!["--summary", "x.json", "-o", "r.txt"],
+            "og report render --summary needs one of: --sample-dir DIR (the summary belongs to the \
+             sample in DIR; og checks it still matches that sample's secondary-findings setting) or \
+             --detached (a saved export or fixture, rendered as it is with no sample check)",
+        ),
+        (
+            vec!["--summary", "x.json", "--detached", "--sample-dir", "d"],
+            "give --sample-dir or --detached, not both",
+        ),
+        (
+            vec!["--sample", "S", "--sample-dir", "d", "--detached"],
+            "--detached goes with --summary",
+        ),
     ] {
         let (code, out, err) = cli(&args);
         assert_eq!((code, out.as_str()), (2, ""), "{args:?}");
@@ -628,6 +655,7 @@ fn the_verb_writes_both_reports_and_refuses_what_it_does_not_take() {
     let (code, _, err) = cli(&[
         "--summary",
         "no-such.json",
+        "--detached",
         "-o",
         gone.to_str().unwrap_or_default(),
     ]);

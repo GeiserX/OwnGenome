@@ -86,7 +86,7 @@ TEL_SUM="${CASE_TMP}/${TS}.summary.json"
 rm -f "$TEL_SUM" "${CASE_TMP}/${TS}_report.txt"
 "${REPO}/bin/og" summary collect --sample "$TS" --sample-dir "${GENOME_DIR}/${TS}" --assets "${REPO}/assets" \
   --out "$TEL_SUM" > "${CASE_TMP}/${TS}.collect.log" 2>&1 || cat "${CASE_TMP}/${TS}.collect.log"
-"${REPO}/bin/og" report render --summary "$TEL_SUM" -o "${CASE_TMP}/${TS}_report.txt" > /dev/null 2>&1
+"${REPO}/bin/og" report render --summary "$TEL_SUM" --detached -o "${CASE_TMP}/${TS}_report.txt" > /dev/null 2>&1
 TEL=$(jq -r 'def p: if . == null then "None" elif . == true then "True" elif . == false then "False" else tostring end;
   .sections.telomere.data
   | "reads=\(.intratelomeric_reads | p) depth=\(.depth | p) floor=\(.read_floor | p) low=\(.low_reads | p)"' "$TEL_SUM" 2>&1

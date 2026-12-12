@@ -1,0 +1,1 @@
+- Selecting a suggestion in report search now keeps the results open and returns focus to the search field.
