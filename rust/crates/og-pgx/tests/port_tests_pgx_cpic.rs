@@ -202,6 +202,10 @@ struct Opts<'a> {
     inhibitors: Option<String>,
     contraindications: Option<String>,
     hits: Option<String>,
+    /// The header of PharmCAT's input VCF, given with --vcf.
+    vcf: Option<&'a str>,
+    /// A --vcf path given as it is (a missing or corrupt file).
+    vcf_path: Option<String>,
 }
 
 /// What one run wrote: exit code, recommendations text, phenotypes rows,
@@ -277,6 +281,13 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
         };
         fs::write(&path, h).unwrap();
         opt("--clinvar-hits", path);
+    }
+    if let Some(v) = o.vcf {
+        fs::write(p("input.vcf"), v).unwrap();
+        opt("--vcf", p("input.vcf"));
+    }
+    if let Some(v) = &o.vcf_path {
+        opt("--vcf", v.clone());
     }
     let comp = p("comparison.tsv");
     if let Some(rows) = &o.pypgx {
@@ -1460,6 +1471,11 @@ fn og_child() {
 
 /// `og pgx ARGV` in a child copy of this test binary: (exit code, stdout).
 fn og_out(argv: &[&str]) -> (i32, String) {
+    let (code, out, _) = og_output(argv);
+    (code, out)
+}
+
+fn og_output(argv: &[&str]) -> (i32, String, String) {
     let child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -1471,14 +1487,15 @@ fn og_out(argv: &[&str]) -> (i32, String) {
         .env(CHILD, argv.join("\u{1f}"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let done = child.wait_with_output().unwrap();
     let code = done.status.code().unwrap_or(-1);
     let out = String::from_utf8_lossy(&done.stdout);
+    let err = String::from_utf8_lossy(&done.stderr);
     match out.split_once(MARK) {
-        Some((_, rest)) => (code, rest.to_owned()),
+        Some((_, rest)) => (code, rest.to_owned(), err.to_string()),
         None => panic!("the child never reached the verb: {out}"),
     }
 }
@@ -2517,86 +2534,6 @@ fn control_without_the_polg_row_no_valproate_line() {
     );
 }
 
-/// Two HPRT1 variants in the hits VCF give the mycophenolate review
-/// WARNING; a combined allele with its PGP_PART_OF parts stays one allele.
-#[test]
-fn hprt1_two_variants_from_the_hits_vcf() {
-    let work = Scratch::new("hprt1vcf");
-    let report = pheno_report(Some("2.0"));
-    let head =
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHPRT\n";
-    let row = |pos: &str, r: &str, a: &str, extra: &str| {
-        format!(
-            "chrX\t{pos}\t.\t{r}\t{a}\t.\tPASS\tGENEINFO=HPRT1:3251;CLNSIG=Pathogenic{extra}\tGT:GQ:DP\t0/1:60:35\n"
-        )
-    };
-    let two = format!(
-        "{head}{}{}",
-        row("134499000", "G", "A", ""),
-        row("134499500", "C", "T", "")
-    );
-    let got = run_report(
-        &work,
-        "HPRT",
-        &report,
-        &contra_opts(contra(), Some(two), None),
-    );
-    let text = contra_section(&got.rec);
-    assert_eq!(
-        text.matches("WARNING: mycophenolic acid -- HPRT1").count(),
-        2,
-        "{text}"
-    );
-    assert!(
-        text.contains("2 variants in HPRT1 (phase not known)"),
-        "{text}"
-    );
-    let part = ";PGP_PART_OF=chrX:134499000:GCC:ATG";
-    let combined = format!(
-        "{head}{}{}{}",
-        row(
-            "134499000",
-            "GCC",
-            "ATG",
-            ";PGP_JOINED_FROM=chrX:134499000:G:A|chrX:134499002:C:G"
-        ),
-        row("134499000", "G", "A", part),
-        row("134499002", "C", "G", part)
-    );
-    let got = run_report(
-        &work,
-        "HPRT",
-        &report,
-        &contra_opts(contra(), Some(combined), None),
-    );
-    let text = contra_section(&got.rec);
-    assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
-    assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
-}
-
-//! 10. `html-warning` puts the array warning at the top of PharmCAT's own
-//!     HTML report for a chip-to-vcf.sh input, and the unknown-source one
-//!     for an unreadable header; a sequencing VCF leaves the page as it was.
-    /// The header of PharmCAT's input VCF, given with --vcf.
-    vcf: Option<&'a str>,
-    /// A --vcf path given as it is (a missing or corrupt file).
-    vcf_path: Option<String>,
-    if let Some(v) = o.vcf {
-        fs::write(p("input.vcf"), v).unwrap();
-        opt("--vcf", p("input.vcf"));
-    }
-    if let Some(v) = &o.vcf_path {
-        opt("--vcf", v.clone());
-    }
-    let (code, out, _) = og_output(argv);
-    (code, out)
-}
-
-fn og_output(argv: &[&str]) -> (i32, String, String) {
-        .stderr(Stdio::piped())
-    let err = String::from_utf8_lossy(&done.stderr);
-        Some((_, rest)) => (code, rest.to_owned(), err.to_string()),
-
 /// PGx calls from a chip-to-vcf.sh file are labelled as array calls in the
 /// gene results, the drug lines and a WARNING the summary carries; a VCF
 /// from sequencing, or none, leaves the report as it was.
@@ -2894,4 +2831,61 @@ fn html_warning_marks_pharmcats_own_report_for_array_input() {
         1,
         "a report that cannot be read is an error"
     );
+}
+
+/// Two HPRT1 variants in the hits VCF give the mycophenolate review
+/// WARNING; a combined allele with its PGP_PART_OF parts stays one allele.
+#[test]
+fn hprt1_two_variants_from_the_hits_vcf() {
+    let work = Scratch::new("hprt1vcf");
+    let report = pheno_report(Some("2.0"));
+    let head =
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHPRT\n";
+    let row = |pos: &str, r: &str, a: &str, extra: &str| {
+        format!(
+            "chrX\t{pos}\t.\t{r}\t{a}\t.\tPASS\tGENEINFO=HPRT1:3251;CLNSIG=Pathogenic{extra}\tGT:GQ:DP\t0/1:60:35\n"
+        )
+    };
+    let two = format!(
+        "{head}{}{}",
+        row("134499000", "G", "A", ""),
+        row("134499500", "C", "T", "")
+    );
+    let got = run_report(
+        &work,
+        "HPRT",
+        &report,
+        &contra_opts(contra(), Some(two), None),
+    );
+    let text = contra_section(&got.rec);
+    assert_eq!(
+        text.matches("WARNING: mycophenolic acid -- HPRT1").count(),
+        2,
+        "{text}"
+    );
+    assert!(
+        text.contains("2 variants in HPRT1 (phase not known)"),
+        "{text}"
+    );
+    let part = ";PGP_PART_OF=chrX:134499000:GCC:ATG";
+    let combined = format!(
+        "{head}{}{}{}",
+        row(
+            "134499000",
+            "GCC",
+            "ATG",
+            ";PGP_JOINED_FROM=chrX:134499000:G:A|chrX:134499002:C:G"
+        ),
+        row("134499000", "G", "A", part),
+        row("134499002", "C", "G", part)
+    );
+    let got = run_report(
+        &work,
+        "HPRT",
+        &report,
+        &contra_opts(contra(), Some(combined), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
+    assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
 }

@@ -31,7 +31,7 @@ pub mod sections;
 mod status;
 pub mod tables;
 
-pub use cli::main;
 pub use cli::html_warning;
+pub use cli::main;
 pub use report::{GeneCall, Parsed};
 pub use status::{Status, is_non_normal, is_normal};
