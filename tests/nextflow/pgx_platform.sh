@@ -42,6 +42,18 @@ check_writers() {
         fi
     done
 }
+# Even identical published bytes must fail if two tasks wrote the call.
+mkdir -p collision/{check,call}
+touch collision/{check,call}/X_cyp2d6.tsv collision/call/X_cyp2d6_depth_check.tsv
+printf 'check\tCYRIUS_CHECK\t%s\ncall\tCYRIUS\t%s\n' \
+    "$PWD/collision/check" "$PWD/collision/call" >collision/trace.tsv
+if check_writers collision X short-ready 2>collision/error; then
+    echo 'FAIL two writers accepted for the same file' >&2
+    exit 1
+fi
+grep -q 'FAIL short-ready cyp2d6.tsv' collision/error
+grep -q CYRIUS_CHECK collision/error
+
 run_workflow() {
     local run=$1 platforms=$2
     shift 2

@@ -324,6 +324,25 @@ fn every_shared_output_has_distinct_modes_and_real_publishers() {
 }
 
 #[test]
+fn a_second_nextflow_row_cannot_claim_the_same_leg() {
+    let tmp = Tmp::new("legs");
+    let name = "{sample}/cyrius/{sample}_cyp2d6_depth_check.tsv";
+    let c = contract_edit(&tmp, "overlap", |rows| {
+        let row = row_mut(rows, "file", name);
+        row[3] = "CYRIUS".to_owned();
+        let mut other = row.clone();
+        other[3] = "CYP2D6_PLATFORM".to_owned();
+        other[4] = "nextflow".to_owned();
+        rows.push(other);
+    });
+    let (rc, out) = contract(&["--static", "--repo", &s(&repo()), "--contract", &s(&c)]);
+    assert!(
+        rc == 1 && out.contains("overlapping Nextflow rows"),
+        "{out}"
+    );
+}
+
+#[test]
 fn contract_controls_are_refused() {
     type Change = fn(&mut Vec<String>);
     let cases: [(&str, &str, Change, &str); 3] = [

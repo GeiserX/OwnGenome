@@ -562,6 +562,9 @@ fn publishers(row: &Row) -> Result<Vec<&str>, String> {
     if !row.process.contains([',', '@']) {
         return Ok(vec![&row.process]);
     }
+    if !row.process.contains(',') {
+        return Err("a single publisher needs no mode".to_owned());
+    }
     let mut by_mode = BTreeMap::new();
     let mut names = HashSet::new();
     for entry in row.process.split(',') {
@@ -671,6 +674,20 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
     let procs = module_processes(repo)?;
     if procs.is_empty() {
         problems.push("found no processes under modules/local".to_owned());
+    }
+    // A "both" row already claims the Nextflow leg. It must not be
+    // possible to put a second publisher on a separate "nextflow" row.
+    let mut claimed = HashMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r.kind == Kind::File && r.legs != "bash")
+    {
+        if let Some(first) = claimed.insert(concrete(&r.name), r.line) {
+            problems.push(format!(
+                "{}: overlapping Nextflow rows at lines {first} and {}",
+                r.name, r.line
+            ));
+        }
     }
     let mut file_rows = Vec::new();
     for r in rows
