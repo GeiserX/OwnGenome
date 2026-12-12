@@ -101,7 +101,7 @@
   - MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them
   - Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share of the blood cells): step 51 (MoChA) did not assess this sample
 
-Run manifest: run_manifest.tsv (pipeline commit , 0 images)
+Run manifest: run_manifest.tsv (pipeline commit unknown, 0 images)
 ================================================================================
   DISCLAIMER: This is NOT a clinical report. Discuss findings with a
   qualified healthcare professional before making medical decisions.

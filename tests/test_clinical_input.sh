@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Stop at the first container call, emitting the exact bytes the reader chose.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export GENOME_DIR=$work/data
+dir=$GENOME_DIR/synthetic/vep
+mkdir -p "$dir" "$work/lib"
+cp "$repo/scripts/"{23-clinical-filter,31-slivar}.sh "$work/"
+cp "$repo/scripts/lib/clinical-input.sh" "$work/lib/"
+cat > "$work/lib/common.sh" <<'HOOK'
+validate_sample() { :; }
+BCFTOOLS_IMAGE=placeholder
+cpath() { echo "$1"; }
+run_in() {
+  printf '%s\n' "$INPUT" > "$GENOME_DIR/choice"
+  cat "$INPUT" > "$GENOME_DIR/output"
+  exit 0
+}
+HOOK
+plain=$dir/synthetic_vep.vcf
+compressed=$plain.gz
+annotated=$dir/synthetic_annotated.vcf.gz
+printf 'plain\n' > "$plain"
+printf 'compressed\n' > "$compressed"
+touch -t 202302010000 "$compressed"
+for reader in "$work/"*.sh; do
+  printf 'derived\n' > "$annotated"
+  touch -t 202303010000 "$annotated"
+  for stamp in 202304010000 202301010000; do
+    touch -t "$stamp" "$plain"
+    rm -f "$GENOME_DIR/choice" "$GENOME_DIR/output"
+    OG_CLINICAL_INPUT=annotated bash "$reader" synthetic > "$work/run.log" 2>&1
+    [[ $(cat "$GENOME_DIR/choice") == "$annotated" ]] || {
+      echo "FAIL: $(basename "$reader") picked a different input at $stamp" >&2
+      exit 1
+    }
+    cmp "$annotated" "$GENOME_DIR/output"
+  done
+  OG_CLINICAL_INPUT=vep bash "$reader" synthetic > "$work/run.log" 2>&1
+  cmp "$plain" "$GENOME_DIR/output"
+  OG_CLINICAL_INPUT=auto bash "$reader" synthetic > "$work/run.log" 2>&1
+  cmp "$annotated" "$GENOME_DIR/output"
+  touch -t 202304010000 "$plain"
+  OG_CLINICAL_INPUT=auto bash "$reader" synthetic > "$work/run.log" 2>&1
+  cmp "$plain" "$GENOME_DIR/output"
+  for condition in empty missing; do
+    if [[ $condition == empty ]]; then : > "$annotated"; else rm -f "$annotated"; fi
+    summary=$GENOME_DIR/synthetic/slivar/synthetic_slivar_summary.tsv
+    if [[ $reader == */31-slivar.sh ]]; then
+      mkdir -p "$(dirname "$summary")"
+      printf 'stale\n' > "$summary"
+    fi
+    if OG_CLINICAL_INPUT=annotated bash "$reader" synthetic > "$work/run.log" 2>&1; then exit 1; fi
+    grep -Fq 'required annotated input' "$work/run.log"
+    if [[ $reader == */31-slivar.sh && -e $summary ]]; then
+      echo "FAIL: slivar left a stale summary after $condition input" >&2
+      exit 1
+    fi
+  done
+done
+echo "Both readers kept their declared input and rejected missing and empty inputs."
+
+# Every direct harness call must name its input, even when new cases are added.
+if grep -hE 'run_step (23-clinical-filter|31-slivar)\.sh ' "$repo"/tests/e2e/*.sh |
+    grep -Ev 'OG_CLINICAL_INPUT=(vep|annotated) run_step '; then
+  echo "Missing declared clinical input" >&2
+  exit 1
+fi

@@ -59,7 +59,7 @@ row() { printf 'chr22\t%s\t.\t%s\t%s\t50\tPASS\t%s\tGT:GQ:DP:AD\t0/1:50:30:15,15
   printf 'chr22\t30000300\t9900013\tG\tT\t.\tPASS\tCLNSIG=Pathogenic\tGT\t1/.\n'
 } > "${GENOME_DIR}/${T}/clinvar/${T}_clinvar_hits.vcf"
 
-run_step 23-clinical-filter.sh "$T"
+OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$T"
 check_step_exit 23-clinical-filter.sh
 check "the log names the step 6 hits as the tier's source" has 'ClinVar tier: step 6 hits' "$(cat "$STEP_LOG")"
 TIER="${T}/clinical/${T}_clinvar_pathogenic.vcf.gz"
@@ -81,7 +81,7 @@ check_eq "the summary has no row for chr22:30000200 T>C" \
   "$(awk -F'\t' '$1 == "chr22" && $2 == 30000200 && $3 == "T" && $4 == "C"' "$SUMMARY" | wc -l | tr -d ' ')" 0
 check_eq "the summary lists the five tier records" "$(awk 'NR > 1' "$SUMMARY" | wc -l | tr -d ' ')" 5
 
-run_step 31-slivar.sh "$T"
+OG_CLINICAL_INPUT=vep run_step 31-slivar.sh "$T"
 check_step_exit 31-slivar.sh
 check "step 31's log names the step 6 hits as the tier's source" has 'ClinVar tier: step 6 hits' "$(cat "$STEP_LOG")"
 TIER31="${T}/slivar/${T}_clinvar_path.vcf.gz"
@@ -95,7 +95,7 @@ check_eq "step 31 prioritizes five ClinVar records" "$(vcf_count "$PRI31")" 5
 HITS="${GENOME_DIR}/${T}/clinvar/${T}_clinvar_hits.vcf"
 grep '^#' "$HITS" > "${CASE_TMP}/empty-hits.vcf"
 cp -f "${CASE_TMP}/empty-hits.vcf" "$HITS"
-run_step 31-slivar.sh "$T"
+OG_CLINICAL_INPUT=vep run_step 31-slivar.sh "$T"
 check_step_exit 31-slivar.sh
 check "step 31 used the header-only step 6 hits" has 'Step 6 found no ClinVar hit' "$(cat "$STEP_LOG")"
 check "the previous ClinVar tier is gone" test ! -e "${GENOME_DIR}/${TIER31}"
@@ -120,11 +120,11 @@ mkdir -p "${GENOME_DIR}/${U}/vep"
   printf 'chr22\t30000400\t.\tC\tT\t50\tPASS\t%s||Pathogenic\tGT:GQ:DP:AD\t0/1:50:30:15,15\n' "$(csq T)"
   printf 'chr22\t30000500\t.\tG\tA\t50\tPASS\t%s|pathogenic|Benign\tGT:GQ:DP:AD\t0/1:50:30:15,15\n' "$(csq A)"
 } > "${GENOME_DIR}/${U}/vep/${U}_vep.vcf"
-run_step 23-clinical-filter.sh "$U"
+OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$U"
 check_step_exit 23-clinical-filter.sh
 check_eq "step 23's ClinVar tier follows ClinVar_CLNSIG" \
   "$(bcf query -f '%POS\n' "${U}/clinical/${U}_clinvar_pathogenic.vcf.gz" 2>/dev/null | paste -sd, -)" 30000400
-run_step 31-slivar.sh "$U"
+OG_CLINICAL_INPUT=vep run_step 31-slivar.sh "$U"
 check_step_exit 31-slivar.sh
 check "step 31's log names ClinVar_CLNSIG as the tier's source" has 'ClinVar tier: ClinVar_CLNSIG' "$(cat "$STEP_LOG")"
 check_eq "step 31's ClinVar tier follows ClinVar_CLNSIG, not the cached CLIN_SIG" \

@@ -333,6 +333,83 @@ fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
 }
 
 #[test]
+fn motif_evidence_without_a_size_grade_is_not_a_stranger_flag() {
+    let d = Dir::new("motif-only");
+    d.put("S/expansion_hunter/S_eh_catalog.json",
+        r#"[{"LocusId":"RAI1","NoThresholds":"no benign maximum","MotifOnly":true,"Evidence":["Limited"]}]"#);
+    // Synthetic motif-only repeat counts, listed in ALLOW in scripts/ci/check-personal-data.sh.
+    d.put("S/expansion_hunter/S_eh_stranger.vcf",
+        "chr17\t17808359\t.\tA\t<STR40>\t.\tPASS\tREPID=RAI1;VARID=RAI1\tGT:REPCN:REPCI:SO:ADSP\t0/1:20/40:20-20/40-40:SPANNING/SPANNING:8/8\n");
+    d.put(
+        "S/expansion_hunter/S_str_motifs.tsv",
+        "locus\tverdict\tnote\nRAI1\tpathogenic_motif\tTTTCA in five reads\n",
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let locus = at(card, &["loci", "0"]);
+    assert_eq!(text(at(locus, &["not_graded"])), "no benign maximum");
+    assert_eq!(text(at(locus, &["motif", "verdict"])), "pathogenic_motif");
+    assert_eq!(at(card, &["flagged"]), &Value::Array(vec![]));
+}
+
+#[test]
+fn a_weak_strchive_link_makes_a_full_mutation_uncertain() {
+    // og str catalog keeps the thresholds of a Limited or Provisional link
+    // and names the tier; a Definitive locus carries no Evidence field.
+    let catalog = r#"[
+        {"LocusId": "TBX1", "NormalMax": 15, "PathologicMin": 25, "Evidence": ["Limited"], "Source": "STRchive", "SourceId": "TOF_TBX1"},
+        {"LocusId": "EP400", "NormalMax": 39, "PathologicMin": 71, "Evidence": ["Provisional"], "Source": "STRchive", "SourceId": "SCA_EP400"},
+        {"LocusId": "HTT", "NormalMax": 26, "PathologicMin": 36, "Source": "STRchive", "SourceId": "HD_HTT"}
+    ]"#;
+    // Synthetic repeat counts generated below, listed in ALLOW in scripts/ci/check-personal-data.sh.
+    let row = |locus: &str, source: &str, n: u32, status: &str, normal: u32, path: u32| {
+        format!(
+            "chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={locus};STR_STATUS={status};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={path};Source=STRchive;SourceId={source}\tGT:REPCN:REPCI:SO:ADSP\t0/1:12/{n}:12-12/{n}-{n}:SPANNING/SPANNING:8/8\n"
+        )
+    };
+    let d = Dir::new("repeat-weak-link");
+    d.put("S/expansion_hunter/S_eh_catalog.json", catalog);
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        [
+            row("TBX1", "TOF_TBX1", 25, "full_mutation", 15, 25),
+            row("EP400", "SCA_EP400", 80, "full_mutation", 39, 71),
+            row("HTT", "HD_HTT", 45, "full_mutation", 26, 36),
+            row("TBX1", "TOF_TBX1", 14, "normal", 15, 25),
+        ]
+        .concat(),
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let Value::Array(loci) = at(card, &["loci"]) else {
+        panic!("expected loci")
+    };
+    let field = |i: usize, k: &str| match &loci[i] {
+        Value::Object(m) => m.get(k).map_or("", text),
+        _ => panic!("expected locus object"),
+    };
+    // Sorted: HTT first, then EP400, TBX1 (25), TBX1 (14).
+    assert_eq!(field(0, "locus"), "HTT");
+    assert_eq!(field(0, "clinical_status"), "");
+    assert_eq!(field(1, "locus"), "EP400");
+    assert_eq!(field(1, "clinical_status"), "uncertain");
+    assert!(field(1, "clinical_note").contains("Provisional"));
+    for i in [2, 3] {
+        assert_eq!(field(i, "locus"), "TBX1");
+    }
+    let (full, normal) = if field(2, "status") == "full_mutation" {
+        (2, 3)
+    } else {
+        (3, 2)
+    };
+    assert_eq!(field(full, "status"), "full_mutation");
+    assert_eq!(field(full, "clinical_status"), "uncertain");
+    assert!(field(full, "clinical_note").contains("as Limited"));
+    assert!(field(full, "clinical_note").contains("not an established diagnosis"));
+    assert_eq!(field(normal, "clinical_status"), "");
+}
+
+#[test]
 fn prnp_grade_requires_evidence_for_additional_octapeptides() {
     for (n, ci, filter, support, spanning, in_repeat, motif, expected) in [
         (

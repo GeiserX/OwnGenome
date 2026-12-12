@@ -86,6 +86,9 @@
   "VariantType": "Repeat",
   "NormalMax": 7,
   "PathologicMin": 200,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "NME",
   "InheritanceMode": "AR",
   "Source": "STRchive",
@@ -107,8 +110,7 @@
    "STARD7",
    "STARD7_AAAAT"
   ],
-  "NormalMax": 0,
-  "PathologicMin": 274,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "PathologicRegion": "chr2:96197066-96197069",
   "Disease": "FAME2",
   "InheritanceMode": "AD",
@@ -120,7 +122,8 @@
   ],
   "PathogenicMotifs": [
    "TGAAA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "AFF3",
@@ -240,8 +243,10 @@
    "YEATS2_TTTTA",
    "YEATS2"
   ],
-  "NormalMax": 0,
-  "PathologicMin": 1000,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr3:183712222-183712226",
   "Disease": "FAME4",
   "InheritanceMode": "AD",
@@ -253,7 +258,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "HTT",
@@ -340,8 +346,10 @@
    "RAPGEF2_TTTTA",
    "RAPGEF2"
   ],
-  "NormalMax": 1,
-  "PathologicMin": 60,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr4:159342611-159342618",
   "Disease": "FAME7",
   "InheritanceMode": "AD",
@@ -353,7 +361,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "MARCHF6",
@@ -370,8 +379,7 @@
    "MARCHF6_TTTTA",
    "MARCHF6"
   ],
-  "NormalMax": 1,
-  "PathologicMin": 650,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "PathologicRegion": "chr5:10356403-10356411",
   "Disease": "FAME3",
   "InheritanceMode": "AD",
@@ -383,7 +391,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "PPP2R2B",
@@ -405,6 +414,9 @@
   "VariantType": "Repeat",
   "NormalMax": 50,
   "PathologicMin": 194,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "OPDM",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -418,6 +430,9 @@
   "VariantType": "Repeat",
   "NormalMax": 60,
   "PathologicMin": 83,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "OPDM",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -481,6 +496,9 @@
   "VariantType": "Repeat",
   "NormalMax": 18,
   "PathologicMin": 22,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "HFG-III",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -494,6 +512,9 @@
   "VariantType": "Repeat",
   "NormalMax": 12,
   "PathologicMin": 18,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "HFG-II",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -507,6 +528,9 @@
   "VariantType": "Repeat",
   "NormalMax": 14,
   "PathologicMin": 22,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "HFG-I",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -520,6 +544,9 @@
   "VariantType": "Repeat",
   "NormalMax": 22,
   "PathologicMin": 450,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "FRA7A",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -554,8 +581,7 @@
    "SAMD12_TAAAA",
    "SAMD12"
   ],
-  "NormalMax": 1,
-  "PathologicMin": 105,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "PathologicRegion": "chr8:118366912-118366918",
   "Disease": "FAME1",
   "InheritanceMode": "AD",
@@ -567,7 +593,8 @@
   ],
   "PathogenicMotifs": [
    "TGAAA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "C9ORF72",
@@ -721,6 +748,9 @@
   "VariantType": "Repeat",
   "NormalMax": 39,
   "PathologicMin": 71,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "SCA",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -918,8 +948,10 @@
    "TNRC6A_TTTTA",
    "TNRC6A"
   ],
-  "NormalMax": 8,
-  "PathologicMin": 1100,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr16:24613488-24613532",
   "Disease": "FAME6",
   "InheritanceMode": "AD",
@@ -931,15 +963,15 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "BEAN1",
   "LocusStructure": "(AATGG)*",
   "ReferenceRegion": "chr16:66490396-66490466",
   "VariantType": "Repeat",
-  "NormalMax": 14,
-  "PathologicMin": 110,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Disease": "SCA31",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -951,7 +983,8 @@
   "PathogenicMotifs": [
    "AATGG",
    "AATAG"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "THAP11",
@@ -1007,8 +1040,10 @@
    "RAI1_TTTTA",
    "RAI1"
   ],
-  "NormalMax": 2,
-  "PathologicMin": 9,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
+  "Evidence": [
+   "Limited"
+  ],
   "PathologicRegion": "chr17:17808448-17808460",
   "Disease": "FAME8",
   "InheritanceMode": "AD",
@@ -1020,7 +1055,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "EIF4A3",
@@ -1192,6 +1228,9 @@
   "VariantType": "Repeat",
   "NormalMax": 15,
   "PathologicMin": 25,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "TOF",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -1205,6 +1244,9 @@
   "VariantType": "Repeat",
   "NormalMax": 48,
   "PathologicMin": 745,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "EPM, DEE",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -1231,6 +1273,9 @@
   "VariantType": "Repeat",
   "NormalMax": 23,
   "PathologicMin": 482,
+  "Evidence": [
+   "Provisional"
+  ],
   "Disease": "FRAXG",
   "InheritanceMode": "XR",
   "Source": "STRchive",
@@ -1322,6 +1367,9 @@
   "VariantType": "Repeat",
   "NormalMax": 10,
   "PathologicMin": 12,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "VACTERLX",
   "InheritanceMode": "XR",
   "Source": "STRchive",
@@ -1335,6 +1383,9 @@
   "VariantType": "Repeat",
   "NormalMax": 15,
   "PathologicMin": 22,
+  "Evidence": [
+   "Limited"
+  ],
   "Disease": "XLID, PHPX",
   "InheritanceMode": "XR",
   "Source": "STRchive",
