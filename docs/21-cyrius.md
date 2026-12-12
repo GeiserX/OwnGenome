@@ -43,11 +43,15 @@ pip install --require-hashes --no-deps --only-binary :all: --target <dir> -r scr
 ./scripts/21-cyrius.sh your_name
 ```
 
-With `run-all.sh`, a default run plans it when the install matches this version (`21 Cyrius CYP2D6 runs`, with the line `planned because setup.sh --cyrius installed it`); without the install it is skipped with `not installed: setup.sh --cyrius (non-commercial licence)`, and with an install for another image or lock file with `data not installed: ... for this version`. A `TOOLS` list without `cyrius` leaves it out even when installed. Explicitly selecting `cyrius` sends the BAM to the platform check. Long reads get a no-call even without an install. For short reads, use `--tools ...,cyrius --cyrius_install ${GENOME_DIR}/tools/cyrius-1.1.1`.
+With `run-all.sh`, a default run plans it when the install matches this version (`21 Cyrius CYP2D6 runs`, with the line `planned because setup.sh --cyrius installed it`); without the install it is skipped with `not installed: setup.sh --cyrius (non-commercial licence)`, and with an install for another image or lock file with `data not installed: ... for this version`. A `TOOLS` list without `cyrius` leaves it out even when installed.
+
+Explicit `TOOLS=cyrius` keeps the platform check, including after FASTQ alignment. PacBio and ONT reads get `not_run_long_reads` even without an install. On short reads, a missing or stale install produces a `not_installed` no-call with a reminder to run `scripts/setup.sh --cyrius`. Other selected steps continue. PyPGx can still measure short-read depth. Step 36 sends no CYP2D6 call to PharmCAT without agreement.
+
+The standalone step and direct Nextflow runs use the same rules. To enable calling in Nextflow, pass `--tools ...,cyrius --cyrius_install ${GENOME_DIR}/tools/cyrius-1.1.1`.
 
 ## What the Script Does Internally
 
-1. Validates that the sorted BAM, its index and the Cyrius install exist
+1. Checks the sorted BAM and index, reads the platform, then checks the install for short reads
 2. Checks the depth at CYP2D6 against its flanks ([depth check](32-pypgx.md#cyp2d6-depth-check)), with `${MOSDEPTH_IMAGE}`
 3. Creates a manifest file listing the BAM path (Cyrius requires this) and runs `python3 -m cyrius --genome 38` (GRCh38) from the install, with no network
 4. When the depth check failed (multi-mapped reads, or flanks under 10x at MAPQ >= 1), sets the call's Filter to `CYP2D6_depth_unreliable`: [step 36](36-pgx-consensus.md) then does not pass it on. Cyrius writes into `cyrius/partial/`, and its TSV moves to `${SAMPLE}_cyp2d6.tsv` only after this, so a run that stops earlier leaves no call for step 36
@@ -57,8 +61,8 @@ With `run-all.sh`, a default run plans it when the install matches this version 
 
 | File | Contents |
 |---|---|
-| `${SAMPLE}_cyp2d6.tsv` | Tab-delimited results with sample name, diplotype, and Filter (`PASS`, a reason Cyrius gives, or `CYP2D6_depth_unreliable`) |
-| `${SAMPLE}_cyp2d6_depth_check.tsv` | The CYP2D6 depth check: status (`ok` or `unreliable`), its message and the four depths |
+| `${SAMPLE}_cyp2d6.tsv` | Tab-delimited results with sample name, diplotype, and Filter (`PASS`, a reason Cyrius gives, `CYP2D6_depth_unreliable`, `not_run_long_reads` or `not_installed`) |
+| `${SAMPLE}_cyp2d6_depth_check.tsv` | Depth status and message, with measured depths when available. Long reads get `unsupported_platform`. A missing short-read install produces no step 21 depth file. |
 
 All output is written to `${GENOME_DIR}/${SAMPLE}/cyrius/`.
 

@@ -3,7 +3,7 @@
 #   setup.sh --cyrius   installs Cyrius from scripts/cyrius-constraints.txt
 #                       with hashes (--require-hashes --no-deps
 #                       --only-binary), with network, into tools/cyrius-<v>
-#   step 21             refuses to run before that install, and after it runs
+#   step 21             records a no-call before that install, and after it runs
 #                       every container with --network none (Cyrius from the
 #                       install, not from PyPI)
 #   step 36             writes the outside calls with og pgx outside-calls
@@ -109,9 +109,10 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
 run_lines() { grep "^run image=[^ ]*$1" "$FAKE_DOCKER_LOG" || true; }
 
 # --- Cyrius: nothing before the install, then the hash-locked install --------------
-run_expect 1 noinstall "${SCRIPTS}/21-cyrius.sh" sample1
-output_has noinstall "Cyrius ${CYRIUS_VERSION} is not installed"
-output_has noinstall 'scripts/setup.sh --cyrius '
+run_expect 0 noinstall "${SCRIPTS}/21-cyrius.sh" sample1
+output_has noinstall 'not_installed.*setup.sh --cyrius'
+grep -q $'\tNone\tnot_installed$' "${G}/sample1/cyrius/sample1_cyp2d6.tsv" || fail "missing Cyrius no-call"
+if grep -q mosdepth "$FAKE_DOCKER_LOG"; then fail "missing Cyrius requested depth"; fi
 cyrius_image=python
 if [ -n "$(run_lines "$cyrius_image")" ]
 then

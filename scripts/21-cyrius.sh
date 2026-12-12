@@ -76,12 +76,12 @@ if [ "$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null)" = unsuppor
 fi
 
 # The install must be the one setup.sh makes from today's lock file and image.
-STAMP="python=${PYTHON_IMAGE} lock=$(_digest sha256 "${PGP_ROOT}/scripts/cyrius-constraints.txt")"
-if [ "$(cat "${CYRIUS_DIR}/INSTALLED" 2>/dev/null)" != "$STAMP" ]; then
-  echo "ERROR: Cyrius ${CYRIUS_VERSION} is not installed for this version of the pipeline (${CYRIUS_DIR})." >&2
-  echo "  Install it once (it downloads from PyPI; Cyrius is for non-commercial use only):" >&2
-  echo "    ./scripts/setup.sh --cyrius ${GENOME_DIR}" >&2
-  exit 1
+# shellcheck source=lib/cyrius.sh
+. "${PGP_ROOT}/scripts/lib/cyrius.sh"
+if ! cyrius_installed "${CYRIUS_DIR}/INSTALLED" "$PYTHON_IMAGE" "$(_digest sha256 "${PGP_ROOT}/scripts/cyrius-constraints.txt")"; then
+  cyrius_not_installed "$SAMPLE" "$RESULT_FILE"
+  rm -rf "$PARTIAL"
+  exit 0
 fi
 
 echo "============================================"

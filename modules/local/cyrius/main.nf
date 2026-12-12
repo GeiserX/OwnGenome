@@ -25,6 +25,42 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+// Only a short-read row reaches this check. Stage just the stamp, so a
+// missing install cannot fail input staging or block another caller.
+process CYRIUS_CHECK {
+    label 'process_single'
+    publishDir { "${params.outdir}/${meta.id}/cyrius" }, mode: params.publish_dir_mode, pattern: '*.tsv'
+
+    input:
+    tuple val(meta), path(stamp), val(stub_install)
+    path(helper)
+    path(lockfile)
+    path(versions)
+
+    output:
+    tuple val(meta), env('READY'), emit: ready
+    tuple val(meta), path("${meta.id}_cyp2d6.tsv"), emit: no_call, optional: true
+    path "versions.yml", emit: versions
+
+    script:
+    """
+    . ./${helper}
+    . ./${versions}
+    READY=yes
+    if [ "${stub_install}" != true ] && ! cyrius_installed "${stamp}" "\$PYTHON_IMAGE" "\$(sha256sum ${lockfile} | cut -d' ' -f1)"; then
+        READY=no
+        cyrius_not_installed "${meta.id}" ${meta.id}_cyp2d6.tsv
+    fi
+    og_tree=stub
+    if [ "${workflow.stubRun}" != true ]; then og_tree=\$(og --tree-hash); fi
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+        owngenome: \$og_tree
+    END_VERSIONS
+    """
+}
+
 process CYRIUS {
     tag "$meta.id"
     label 'process_low'

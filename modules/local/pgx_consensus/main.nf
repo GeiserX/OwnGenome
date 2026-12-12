@@ -21,6 +21,7 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+// PyPGx alone also needs the route. Only a requested Cyrius publishes TSVs here.
 // Run the same header check in stub workflows that supply a real BAM.
 // The repository's empty stub inputs have no read groups to inspect.
 process CYP2D6_PLATFORM {
@@ -52,9 +53,12 @@ process CYP2D6_PLATFORM {
             fi
         fi
     fi
+    og_tree=stub
+    if [ "${workflow.stubRun}" != true ]; then og_tree=\$(og --tree-hash); fi
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+        owngenome: \$og_tree
     END_VERSIONS
     """
 }
@@ -149,7 +153,9 @@ process PGX_CONSENSUS {
 
     stub:
     """
-    if [ -n "${depth_check}" ] && grep -q unsupported_platform "${depth_check}"; then
+    if [ -n "${cyrius_tsv}" ] && grep -q not_installed "${cyrius_tsv}"; then
+        og pgx outside-calls --cyrius ${cyrius_tsv} --calls ${meta.id}_outside_calls.tsv --consensus ${meta.id}_pgx_consensus.tsv
+    elif [ -n "${depth_check}" ] && grep -q unsupported_platform "${depth_check}"; then
         og pgx outside-calls --depth-check ${depth_check} --calls ${meta.id}_outside_calls.tsv --consensus ${meta.id}_pgx_consensus.tsv
     else
         touch ${meta.id}_outside_calls.tsv
