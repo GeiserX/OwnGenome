@@ -53,7 +53,8 @@ process STRANGER {
         echo "ERROR: no GRCh38 catalog in the Stranger image (\${CATALOG:-not found})" >&2
         exit 1
     fi
-    stranger --repeats-file "\$CATALOG" ${vcf} > ${prefix}_eh_stranger.vcf
+    # Drop the seed once Stranger sorts its INFO keys (see step 09b).
+    PYTHONHASHSEED=0 stranger --repeats-file "\$CATALOG" ${vcf} > ${prefix}_eh_stranger.vcf
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
