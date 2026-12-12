@@ -167,8 +167,9 @@ quiet_pipes() {
     NR == FNR { bounded[$0] = 1; next }
     FNR == 1 { prefix = "" }
     (FILENAME ":" $0) in bounded { prefix = ""; next }
-    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*(#|$)/ { next }
     {
+      sub(/[|][[:space:]]*#.*/, "|")
       if (sub(/\\$/, "") || /[|][[:space:]]*$/) { prefix = prefix $0; next }
       print FILENAME ":" prefix $0
       prefix = ""
