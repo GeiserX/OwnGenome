@@ -63,6 +63,28 @@ stage_variant_input() {
   ln -L "$source" "$destination" 2>/dev/null || cp -p -n "$source" "$destination"
 }
 
+# Only the data file enters this directory. A second supplied index could
+# otherwise take precedence over the one we build.
+stage_indexed_vcf() {
+  local input=$1 dest=$2 container_path=$3 kind=$4
+  shift 4
+  stage_variant_input "$input" "$dest" || return
+  run_in "$@" "$BCFTOOLS_IMAGE" bcftools index "--$kind" "$container_path" || return
+  CHECKED_VCF=$dest
+}
+
+# Steps that read one input directly must keep its original chromosome
+# names and must not select a companion. Their workspace is under GENOME_DIR.
+prepare_region_vcf() {
+  local input=$1 parent=$2 work index kind=tbi
+  cpath "$input" >/dev/null || return
+  if index=$(variant_input_index "$input"); then kind=${index##*.}; fi
+  work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
+  input_validation_dirs+=("$work")
+  local dest="$work/${input##*/}"
+  stage_indexed_vcf "$input" "$dest" "$(cpath "$dest")" "$kind" --rw "$work"
+}
+
 # Prepare the supplied VCF and, when recorded, its indexed companion.
 # The fourth argument is a writable workspace parent. The fifth can name
 # a reference index outside GENOME_DIR for a read-only lookup.
@@ -144,6 +166,15 @@ prepare_variant_inputs() {
   if [ "$mode" = required ] && [ -z "$CHECKED_GVCF" ]; then
     printf 'ERROR: a validated companion gVCF and index are required for %s. Step 03 writes the gVCF and its index, or record a verified pair (docs/nextflow.md).\n' "$vcf" >&2
     return 1
+  fi
+  # An unpaired VCF can have a valid but incomplete index. Derive both
+  # the contig list and region queries from these bytes. Keep any supplied
+  # CSI away from the private TBI, since readers disagree on precedence.
+  if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
+    vcf_raw="$work/raw/vcf"
+    mkdir -p "$vcf_raw" || return
+    vcf_c="$dir_c/raw/vcf/${vcf##*/}"
+    stage_indexed_vcf "$vcf" "$vcf_raw/${vcf##*/}" "$vcf_c" "$vcf_index_kind" "${scratch_mount[@]}" || return
   fi
   if [ -z "$ref_index_c" ]; then
     # A standalone lookup needs chromosome names and lengths for intake.

@@ -14,7 +14,7 @@ Most blood group antigens differ by one known variant, so the genome predicts th
 
 ## Tool
 
-- `og bloodtype report` (OwnGenome's Rust binary, `rust/crates/og-bloodtype`), applying the marker table `assets/bloodtype_markers.tsv`. It reads the marker sites through the VCF's `.tbi` or `.csi`; without a usable index (none, or one older than the VCF) it reads the VCF once, line by line, with the same result. `og bloodtype check-markers` checks that the table and the rules agree
+- `og bloodtype report` (OwnGenome's Rust binary, `rust/crates/og-bloodtype`), applying the marker table `assets/bloodtype_markers.tsv`. Standalone step 41 rebuilds a supplied index before querying marker regions. When you run the Rust command directly, it uses a `.tbi` or `.csi` at least as recent as the VCF and otherwise reads the VCF from the start. A timestamp alone cannot establish that the index matches the file. Rebuild it from the current VCF before using the command directly. `og bloodtype check-markers` checks that the table and the rules agree
 - bcftools `norm` to left-align the VCF's records near the marker sites against the reference first (see [Indels written another way](#indels-written-another-way))
 - samtools `bedcov` for the read depth over the marker sites and RHD; the RHD regions are the RHD row of `bin/cn_loci.tsv`, and og cn's engine turns their depth into the copy number (see [Copy number from depth](cn-loci.md))
 
@@ -86,7 +86,7 @@ The table writes each indel left-aligned, the way `bcftools norm` writes it: ABO
 - A multi-allelic indel is left-aligned as a whole, so its REF can stay longer than the marker's (`TCC TC,T` against `TC T`). Its REF then differs from the table's, and the site is a no call, as the paragraph above says.
 - A record whose REF differs from the reference is kept as it is (`-c w`), with a warning in the log.
 - A record on a contig the reference lacks (a VCF named `1`, `2`, ... against the chr-named reference) cannot be aligned. It goes through unchanged.
-- bcftools reads the VCF through its index when the index htslib loads (the `.csi` if there is one, else the `.tbi`) is not older than the VCF. Otherwise it reads the VCF once from the start. Read that way, a VCF whose header has no `##contig` line for a marker's contig first gets one, because bcftools writes no record on an undeclared contig. That path also reads a VCF in plain gzip, not bgzip.
+- When an index is supplied, step 41 builds a private index from the VCF before querying marker regions. Without an index, it reads the VCF once from the start. Read that way, a VCF whose header has no `##contig` line for a marker's contig first gets one, because bcftools writes no record on an undeclared contig. That path also reads a VCF in plain gzip, not bgzip.
 - The left-aligned file is a work file: the bash step deletes it after the rules run, and the pipeline does not publish it.
 
 ### Several records at one site
