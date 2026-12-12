@@ -139,7 +139,7 @@ process PYPGX {
     # as scripts/32-pypgx.sh does; the VCF genes are.
     LONG_READ=""
     if [ "\$DEPTH_STATUS" = unsupported_platform ]; then
-        echo "NOTICE: \$(awk -F'\\t' '\$1 == "message" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)"
+        awk -F'\\t' '\$1 == "message" {print "NOTICE: " \$2}' ${meta.id}_cyp2d6_depth_check.tsv
         echo "NOTICE: the bam genes are not called on long reads: \${BAM_GENES}"
         BAM_GENES=""
         LONG_READ="--long-read"
