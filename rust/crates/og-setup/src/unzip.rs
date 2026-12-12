@@ -9,8 +9,8 @@
 //! refused, exit 2, where `extractall` drops those parts silently and
 //! writes the file somewhere else than its name says.
 
-use crate::zip::{Archive, Entry};
 use og_io::AtomicFile;
+use og_io::zip::{Archive, Entry};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -72,8 +72,8 @@ fn unpack(zip: &str, dest: &str) -> Result<(), (u8, String)> {
         }
         let mut out = AtomicFile::create(&t).map_err(|err| io(&t, err))?;
         a.copy_to(&e, &mut out).map_err(|err| match err {
-            crate::zip::ZipError::Io(x) => io(&t, x),
-            crate::zip::ZipError::Bad(m) => (2, format!("{zip}: {m}")),
+            og_io::zip::ZipError::Io(x) => io(&t, x),
+            og_io::zip::ZipError::Bad(m) => (2, format!("{zip}: {m}")),
         })?;
         out.commit().map_err(|err| io(&t, err))?;
     }
@@ -99,7 +99,7 @@ pub fn cli(args: &[String]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zip::tests::build;
+    use og_io::zip::fixture::build;
 
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("og-unzip-{}-{name}", std::process::id()));

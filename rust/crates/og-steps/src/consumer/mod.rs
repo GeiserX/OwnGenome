@@ -29,6 +29,7 @@ pub mod export;
 pub mod sites;
 pub mod zip;
 
+pub use pycompat::path::basename;
 use std::fmt::Write as _;
 
 /// 23andMe's chromosome names, in the order its files list them.
@@ -103,6 +104,7 @@ impl Fail {
 /// other control characters and the unprintable Latin-1 ones as `\xNN`.
 /// Characters above U+00FF are kept as they are (U+FFFD, which an undecodable
 /// byte reads as, is printable).
+/// Every verb of og-steps quotes through this one copy.
 pub fn py_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -151,11 +153,6 @@ pub fn path_join(dir: &str, name: &str) -> String {
     } else {
         format!("{dir}/{name}")
     }
-}
-
-/// `os.path.basename(path)`.
-pub fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The options of one verb, read as argparse reads them: `--name value` or
@@ -271,6 +268,12 @@ mod tests {
         assert_eq!(py_repr("'\""), "'\\'\"'");
         assert_eq!(py_repr("x\r"), "'x\\r'");
         assert_eq!(py_repr("\u{1}\u{7f}\u{fffd}"), "'\\x01\\x7f\u{fffd}'");
+        // A C1 control, NBSP and the soft hyphen, as Python escapes them; the
+        // printable Latin-1 letters around them pass.
+        assert_eq!(
+            py_repr("\u{9f}\u{a0}\u{a1}\u{ad}\u{ae}"),
+            "'\\x9f\\xa0\u{a1}\\xad\u{ae}'"
+        );
         assert_eq!(py_repr_list(&["rsid", "chrom"]), "['rsid', 'chrom']");
     }
 
