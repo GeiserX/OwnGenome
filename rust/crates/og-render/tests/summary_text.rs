@@ -1769,3 +1769,33 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+#[test]
+fn manifest_only_scope_validates_without_inventing_contig_coverage() {
+    for (manifest, mark) in [
+        (
+            "run\tmodel_type\tWES\n",
+            "partial: exome, limited to the capture targets",
+        ),
+        (
+            "run\tintervals\tchr1:1-1000000\n",
+            "partial: limited to the run's intervals (chr1:1-1000000)",
+        ),
+    ] {
+        let sample = Sample::new("manifest-only", "S");
+        sample.put("run_manifest.tsv", manifest);
+        let value = sample.collect();
+        let Value::Object(root) = &value else {
+            panic!("expected a summary")
+        };
+        let Value::Object(scope) = &root["scope"] else {
+            panic!("expected run scope")
+        };
+        for key in ["autosomes_covered", "autosomes", "chrx"] {
+            assert_eq!(scope[key], Value::Null);
+        }
+        assert_eq!(scope["partial"], Value::Bool(true));
+        assert_eq!(scope["mark"], Value::Str(mark.to_owned()));
+        render_value(&sample, &value, |_, _| {});
+    }
+}

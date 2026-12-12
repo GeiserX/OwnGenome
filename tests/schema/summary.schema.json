@@ -2452,11 +2452,17 @@
    ],
    "properties": {
     "autosomes_covered": {
-     "type": "integer",
+     "type": [
+      "integer",
+      "null"
+     ],
      "minimum": 0
     },
     "autosomes": {
-     "type": "array",
+     "type": [
+      "array",
+      "null"
+     ],
      "items": {
       "enum": [
        "chr1",
@@ -2486,7 +2492,10 @@
      "maxItems": 22
     },
     "chrx": {
-     "type": "boolean"
+     "type": [
+      "boolean",
+      "null"
+     ]
     },
     "intervals": {
      "type": [
