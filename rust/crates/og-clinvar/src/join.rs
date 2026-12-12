@@ -459,15 +459,15 @@ fn joinable_overlap(hap: &Hap, first: (i64, &[u8], &[u8]), second: (i64, &[u8], 
 }
 
 /// A call already read, for the check of a pair whose REF spans overlap:
-/// its change to the reference ([`Edit`], in sequence positions) and its
-/// signature.
+/// its change to the reference ([`Edit`], in sequence positions) and, if
+/// phased, its phase set and original GT. A missing copy is not reference.
 struct Seen {
     id: u64,
     end: i64,
     start: i64,
     stop: i64,
     insertion: bool,
-    hap: Hap,
+    phased: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Seen {
@@ -481,20 +481,19 @@ impl Seen {
             self.start < hi && self.stop > lo
         }
     }
-}
 
-/// Whether a call with signature `other` can be on a copy that carries the
-/// pair with signature `pair`: always, unless both are phased in one phase
-/// set and no haplotype carries an ALT of both.
-fn may_share_copy(pair: &Hap, other: &Hap) -> bool {
-    match (pair, other) {
-        (Hap::Phased { ps: p, alleles: a }, Hap::Phased { ps: q, alleles: b }) if p == q => {
-            split(a, b'|')
-                .into_iter()
-                .zip(split(b, b'|'))
-                .any(|(x, y)| x != b"0" && y != b"0")
-        }
-        _ => true,
+    /// Only a called reference on each copy carrying the pair rules out
+    /// this edit. The pair signature alone normalizes missing alleles to 0.
+    fn may_share_copy(&self, pair: &Hap) -> bool {
+        let (Hap::Phased { ps, alleles }, Some((other_ps, gt))) = (pair, &self.phased) else {
+            return true;
+        };
+        let mut other = gt.split(|&c| c == b'|');
+        ps != other_ps
+            || alleles.split(|&c| c == b'|').any(|a| {
+                let on_copy = other.next();
+                a != b"0" && on_copy != Some(&b"0"[..])
+            })
     }
 }
 
@@ -693,13 +692,16 @@ pub fn join(
         if !plain(ref_) || !plain(alt) || f.len() < 10 {
             continue;
         }
-        let Some(hap) = Hap::of(f[8], f[9]) else {
+        let hap = Hap::of(f[8], f[9]);
+        let gt = gt_of(f[8], f[9]);
+        // An unphased partial call with an ALT cannot form a pair, but
+        // it can still invalidate a pair on either copy.
+        if hap.is_none() && !(gt.contains(&b'.') && gt.iter().any(|c| (b'1'..=b'9').contains(c))) {
             continue;
-        };
+        }
         let Some(pos) = whole(f[1]).map(|p| p as i64) else {
             continue;
         };
-        let gt = gt_of(f[8], f[9]).to_vec();
         let gq = metric(f[8], f[9], b"GQ");
         let dp = metric(f[8], f[9], b"DP");
         let failed_filter = f[8]
@@ -717,17 +719,34 @@ pub fn join(
             start: edit.start as i64,
             stop: edit.end as i64,
             insertion: edit.insertion(),
-            hap: hap.clone(),
+            phased: match &hap {
+                Some(Hap::Phased { ps, .. }) => Some((ps.clone(), gt.to_vec())),
+                _ => None,
+            },
         };
         // A pair written before this call whose span it changes is no
         // allele of the copy; a pair this call starts past is settled.
         open.retain(|o| {
-            if call.changes(o.lo, o.hi) && may_share_copy(&o.hap, &call.hap) {
+            if call.changes(o.lo, o.hi) && call.may_share_copy(&o.hap) {
                 pending.remove(&o.key);
                 return false;
             }
             o.hi > pos
         });
+        parts.retain(|b| b.end >= pos - window);
+        // A call can still change a later pair's span, which starts at a
+        // kept part, or an open pair's span.
+        let from = open
+            .iter()
+            .map(|o| o.lo)
+            .chain(parts.iter().map(|b| b.pos))
+            .min()
+            .unwrap_or(pos);
+        seen.retain(|x| x.end + 1 >= from);
+        let Some(hap) = hap else {
+            seen.push(call);
+            continue;
+        };
         for b in &parts {
             let d = pos - b.end;
             if d > window || b.hap != hap {
@@ -737,7 +756,7 @@ pub fn join(
                 continue;
             }
             let (mut fmt, mut smp) = hap.format_columns(
-                &hap.joined_gt(&b.gt, &gt),
+                &hap.joined_gt(&b.gt, gt),
                 weakest(b.gq.as_deref(), gq, has_gq).as_deref(),
                 weakest(b.dp.as_deref(), dp, has_dp).as_deref(),
             );
@@ -763,7 +782,7 @@ pub fn join(
                 // not read the pair's allele there.
                 if seen
                     .iter()
-                    .any(|x| x.id != b.id && x.changes(lo, hi) && may_share_copy(&hap, &x.hap))
+                    .any(|x| x.id != b.id && x.changes(lo, hi) && x.may_share_copy(&hap))
                 {
                     continue;
                 }
@@ -788,10 +807,7 @@ pub fn join(
             }
             found += 1;
         }
-        // Keep only parts a later record can still pair with (the input is
-        // sorted by POS), then write every record before the first of them:
-        // a later pair is written at that part's POS less one or after it.
-        parts.retain(|b| b.end >= pos - window);
+        // Keep this call for later pairs.
         parts.push(Part {
             id,
             pos,
@@ -799,21 +815,12 @@ pub fn join(
             ref_: ref_.to_vec(),
             alt: alt.to_vec(),
             hap,
-            gt,
+            gt: gt.to_vec(),
             gq: gq.map(<[u8]>::to_vec),
             dp: dp.map(<[u8]>::to_vec),
             failed_filter: failed_filter.map(<[u8]>::to_vec),
         });
         seen.push(call);
-        // A call can still change a later pair's span, which starts at a
-        // kept part, or an open pair's span.
-        let from = open
-            .iter()
-            .map(|o| o.lo)
-            .chain(parts.iter().map(|b| b.pos))
-            .min()
-            .unwrap_or(pos);
-        seen.retain(|x| x.end + 1 >= from);
         let held = open.iter().map(|o| o.key.0).min().unwrap_or(i64::MAX);
         flush(&mut pending, Some(parts[0].pos.min(held)), out)?;
     }
