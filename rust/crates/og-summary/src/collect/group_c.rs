@@ -16,6 +16,7 @@ mod chrm;
 mod cn;
 mod hla;
 pub use hla::saved_t1k_rows_conflict;
+mod optin;
 mod repeats;
 pub mod roh;
 mod sv;
@@ -23,8 +24,8 @@ mod tables;
 mod traits;
 pub mod util;
 
+pub use optin::normalize_mei_site_status;
 pub use sv::{prune_saved_annotsv, saved_annotsv_has_withheld_spans};
-pub use tables::normalize_mei_site_status;
 
 use super::model::{Spec, State};
 
@@ -190,17 +191,17 @@ pub fn read_all(c: &Ctx<'_>) -> Vec<Out> {
         tables::consumer_export,
         tables::bloodtype,
         tables::lpa,
-        tables::vntyper,
-        tables::locityper,
+        optin::vntyper,
+        optin::locityper,
         chrm::mito,
         traits::traits,
         tables::archaic,
         tables::ancient,
-        tables::viral,
-        tables::exomiser,
-        tables::chip,
-        tables::mei,
-        tables::mosaic,
+        optin::viral,
+        optin::exomiser,
+        optin::chip,
+        optin::mei,
+        optin::mosaic,
     ];
     // One reader at a time: a run's peak memory is then the biggest single
     // section, not the sum of all of them. The sample VCF, the one input
@@ -259,7 +260,7 @@ pub fn post(
                 "expansions" if live => repeats::post(c, v, traits_state, cpic_state)
                     .map_err(|e| format!("the repeat readings could not be made: {e}")),
                 "locityper" if live => {
-                    tables::locityper_post(v, hla_state, hla_data.as_ref(), others);
+                    optin::locityper_post(v, hla_state, hla_data.as_ref(), others);
                     Ok(())
                 }
                 "cnvpytor" => {
