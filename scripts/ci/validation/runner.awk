@@ -20,9 +20,13 @@ skip { next }
   print "mapfile -t CASES < <(sed 's/$/.sh/' \"$CASE_LIST\")"
   cases++; next
 }
+/^    timeout -k 30 .*CASE_ENV/ {
+  sub(/2>&1 \| tee/, "2> >(tee \"$RUNNER_TEMP/case.stderr\") | tee")
+  capture++
+}
 /^  start=\$\(date / && cases { print "  case_before \"$name\""; before++ }
 /^  echo "\$\{name\}: \$\{result\}"/ {
-  print "  case_after \"$name\" \"$result\" \"$secs\""
+  print "  case_after \"$name\" \"$result\" \"$secs\" \"$rc\" \"$log\""
   after++
 }
 /^  echo .* > .*\/base-from/ {
@@ -38,5 +42,5 @@ skip { next }
 }
 {print}
 END {
-  if (skip || layout!=1 || hooks!=1 || cases!=1 || before!=1 || after!=1 || receipt!=1 || logs!=1) exit 1
+  if (skip || capture!=1 || layout!=1 || hooks!=1 || cases!=1 || before!=1 || after!=1 || receipt!=1 || logs!=1) exit 1
 }

@@ -5,6 +5,14 @@ v=$PWD/scripts/ci/validation
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 scratch=$(cd "$scratch" && pwd)
+# C1 runs without the serial base. Its input data must be selected even
+# when the unrelated primary HLA result is produced by another job.
+awk -F '\t' '$1 == "C1" {print $2}' "$v/OwnGenome-48905092164-placement.tsv" > "$scratch/c1"
+grep -Fxq hla-second-caller-1-bash "$scratch/c1"
+scripts/ci/e2e-run.sh --data-entries "$scratch/c1" | grep -Fxq hla || {
+  echo "C1 did not request the HLA and GENCODE cache" >&2
+  exit 1
+}
 export GITHUB_WORKSPACE=$scratch RUNNER_TEMP=$scratch/temp E2E_WORK=$scratch/work
 export GITHUB_REPOSITORY=example/validation GITHUB_RUN_ATTEMPT=2 JOB=B GITHUB_OUTPUT=/dev/null
 mkdir -p "$scratch"/{bin,rust,scripts/ci,temp,tests/fixtures} "$E2E_WORK/report"
@@ -54,6 +62,22 @@ B4 true
 EOF
 [[ -e $RUNNER_TEMP/built && ! -e $RUNNER_TEMP/forbidden ]]
 echo 'Attempt two rebuilt all three producers without a previous artifact.'
+
+for attempt in 1 2; do
+  : > "$RUNNER_TEMP/sequence"
+  rm -f "$RUNNER_TEMP/built"
+  for part in first second finish; do
+    JOB=C LOCAL_REBUILD=$([[ $attempt == 1 ]] && echo true || echo false) \
+      GITHUB_RUN_ATTEMPT=$attempt bash "$v/stage.sh" "$part"
+  done
+  diff "$RUNNER_TEMP/sequence" - <<'EOF'
+Base false
+C1 true
+A1 false
+C2 true
+EOF
+  [[ -e $RUNNER_TEMP/built && ! -e $RUNNER_TEMP/forbidden ]]
+done
 
 # Sentinels test both sides of each report boundary.
 export GENOME_DIR=$E2E_WORK/genome SAMPLE=synthetic HOLD=$E2E_WORK-private PHASE=B1 PROBE=false

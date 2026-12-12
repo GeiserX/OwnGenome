@@ -51,7 +51,7 @@ fixture() {
 }
 
 binary() {
-  if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then
+  if ! rebuild; then
     transfer fetch og og "$RUNNER_TEMP/binary"
     mkdir -p bin/.og
     tar --zstd -xf "$RUNNER_TEMP/binary/payload.tar.zst" -C bin/.og og-linux-x86_64
@@ -91,7 +91,7 @@ phase() {
 # their work in order, with their original checks but no duplicate evidence.
 consume() {
   local next=$1 source=$2
-  if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then
+  if ! rebuild; then
     phase "$next" "$source"
   else
     echo "Recomputing $source locally for $next"
@@ -100,17 +100,37 @@ consume() {
   fi
 }
 
+job_cases() {
+  case $JOB in
+    [A-F]) awk -F'\t' -v j="$JOB" 'substr($1,1,1)==j && length($1)==2 {print $2}' "$TABLE" ;;
+    *) list "$JOB" ;;
+  esac
+}
+
+rebuild() { [[ $GITHUB_RUN_ATTEMPT != 1 || ${LOCAL_REBUILD:-false} == true ]]; }
+
+inputs() {
+  if rebuild; then
+    case $JOB in
+      A) list Base ;;
+      B) list Base; list A1; list A2 ;;
+      [C-F]) list Base; list A1 ;;
+      Ref[1-6]) list Serial ;;
+    esac
+  fi
+  job_cases
+}
+
 case $1 in
+  inputs) inputs ;;
   plan)
     check_plan
     awk -f "$V/runner.awk" scripts/ci/e2e-run.sh > "$RUNNER_TEMP/phase.sh"
     bash -n "$RUNNER_TEMP/phase.sh"
-    case $JOB in
-      [A-F]) awk -F'\t' -v j="$JOB" 'substr($1,1,1)==j && length($1)==2 {print $2}' "$TABLE" ;;
-      *) list "$JOB" ;;
-    esac > "$RUNNER_TEMP/list"
+    job_cases > "$RUNNER_TEMP/list"
+    inputs > "$RUNNER_TEMP/inputs"
     [[ -s $RUNNER_TEMP/list ]]
-    scripts/ci/e2e-run.sh --data-entries "$RUNNER_TEMP/list" | sed 's/^/data_/; s/$/=true/' >> "${GITHUB_OUTPUT:?}" ;;
+    scripts/ci/e2e-run.sh --data-entries "$RUNNER_TEMP/inputs" | sed 's/^/data_/; s/$/=true/' >> "${GITHUB_OUTPUT:?}" ;;
   first)
     mkdir -p "$HOLD" "$OUT"
     binary
@@ -119,7 +139,7 @@ case $1 in
       Base|Serial) phase "$JOB" '' "$JOB" ;;
       Ref[1-6]) consume "$JOB" Serial ;;
       A)
-        if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then phase A1 Base A1
+        if ! rebuild; then phase A1 Base A1
         else phase Base '' '' false; phase A1 '' A1; fi ;;
       [B-F]) consume "${JOB}1" Base ;;
       *) exit 1 ;;
@@ -137,7 +157,7 @@ case $1 in
       *) exit 1 ;;
     esac ;;
   finish)
-    if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then
+    if ! rebuild; then
       case $JOB in
         [B-F]) transfer finish A ;;
         Ref[1-6]) transfer finish Serial ;;

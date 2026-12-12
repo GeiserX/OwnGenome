@@ -16,6 +16,7 @@ hidden() {
 }
 
 case_before() {
+  : > "$RUNNER_TEMP/case.stderr"
   if [[ $PHASE == B* ]]; then
     local hla="$GENOME_DIR/$SAMPLE/hla_t1k" nf="$GENOME_DIR/nf-results"
     case "$1" in
@@ -30,7 +31,10 @@ case_before() {
 }
 
 case_after() {
-  if [[ $2 != pass ]]; then echo "Failed validation case $1" >&3; return 1; fi
+  if [[ $2 != pass ]]; then
+    bash "$V/diagnose.sh" "$1" "$4" "$RUNNER_TEMP/case.stderr" "$5" >&3
+    return 1
+  fi
   if [[ $PROBE == true ]]; then
     sudo node "$V/inventory.mjs" after "$E2E_WORK" "$REPO" "$OUT" "$1"
   fi

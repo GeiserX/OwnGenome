@@ -512,12 +512,23 @@ data_fill() {
 #     callability folder, so its fourth field fills that folder alone: a slow download of
 #     another builder cannot stop it.
 data_name() {
+  # The experiment binds cache requirements to cases, independent of placement.
+  local resource
+  resource=$(awk -F '\t' -v id="${1%.sh}" '$1 == id {print $2}' "${REPO}/scripts/ci/validation/resources.tsv")
+  case "$resource" in
+    hla)
+      if [[ $1 == bash-step-08-hla.sh ]]; then echo "hla ${GENOME_DIR} offline"
+      else echo "hla ${GENOME_DIR}"; fi
+      return ;;
+    -) return 0 ;;
+    '') ;; # Non-core case
+    *) echo 'Unexpected validation data resource' >&2; return 1 ;;
+  esac
   # shellcheck source=../../versions.env
   # shellcheck disable=SC2031  # GENOME_DIR is the case's own; data_fetch changes it only in its subshell
   case "$1" in
     mocha-1.sh) echo "mocha ${GENOME_DIR}/downloads/mocha-$(. "${REPO}/versions.env" && echo "$MOCHA_PANEL_VERSION")" ;;
     archaic-ancestry-1.sh) echo "archaic ${GENOME_DIR}/downloads/archaic-$(. "${REPO}/versions.env" && echo "$ARCHAIC_DATA_VERSION")" ;;
-    bash-step-08-hla.sh) echo "hla ${GENOME_DIR} offline" ;;
     prs-scores-and-run-options-1-strand-sex.sh) echo "pgs -" ;;
     callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
     i411-callability-exons-2-catalog.sh) echo "catalogs - - callability" ;;
