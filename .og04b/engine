@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+  run)
+    shift
+    [[ " $* " == *" --network none "* ]] || exit 97
+    if [[ "$*" == *"biocontainers/gridss:"* ]]; then
+      cmp "$GENOME_DIR/reference/mini.fa.dict" "$GENOME_DIR/reference/mini.dict"
+      test "$(stat -c %a "$GENOME_DIR/reference/mini.fa.dict")" = 640
+      test "$(stat -c %a "$GENOME_DIR/reference/mini.fa")" = 640
+      set -- "${@/32g/8g}"
+      set -- "${@/24320m/5888m}"
+      [[ " $* " == *" --memory 8g "* && " $* " == *" --jvmheap 5888m "* ]] || exit 96
+    fi
+    printf '%q ' "$@" >> "$LOGDIR/${CASE:-prep}.args"
+    echo >> "$LOGDIR/${CASE:-prep}.args"
+    exec docker run --pull never --platform linux/amd64 "$@" ;;
+  info|image) exec docker "$@" ;;
+  *) exit 98 ;;
+esac

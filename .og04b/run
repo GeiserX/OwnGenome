@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export DOCKER_CONTEXT=default GRIDSS_MIN_MEM_GB=10 DATA=data
+mkdir logs out
+ln -s "$1" repo
+source env.sh
+mem=$(docker info --format '{{.MemTotal}}')
+((mem >= 10000000000))
+while IFS=$'\t' read -r key _ pin arch _ digest; do
+  test "${!key}" = "$pin" && test "$arch" = amd64 || exit 2
+  [[ "$digest" =~ @sha256:[0-9a-f]{64}$ ]] || exit 2
+  docker pull --platform linux/amd64 --quiet "$digest"
+  if [[ $pin != *@sha256:* ]]; then docker tag "$(docker image inspect "$digest" --format '{{.Id}}')" "$pin"; fi
+  test "$(docker image inspect "$pin" --format '{{.Architecture}}')" = amd64
+  test "$(docker image inspect "$pin" --format '{{.Id}}')" = "$(docker image inspect "$digest" --format '{{.Id}}')"
+  echo "Verified $key $digest"
+done < images.tsv
+mkdir -p data/reference data/SYN/aligned
+python3 fixture.py
+./prep bam >logs/prep.log 2>&1
+opts=(run --rm --network none --hostname localhost --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/data/reference:/ref" -w /ref --cpus 2)
+./engine "${opts[@]}" --memory 2g "$BWA_IMAGE" bwa index /ref/mini.fa >logs/index.log 2>&1
+./engine "${opts[@]}" --memory 3g "$GATK_IMAGE" gatk --java-options -Xmx2g CreateSequenceDictionary -R /ref/mini.fa >logs/dictionary.log 2>&1
+test -s data/reference/mini.dict
+test ! -e data/reference/mini.fa.dict
+cp data/reference/mini.dict out/original.dict
+chmod 640 data/reference/mini.fa
+printf 'chr20\t10\t20\n' > data/reference/ENCFF356LFX.bed
+v=data/SYN/sv_gridss/SYN_gridss.vcf.gz
+test ! -e "$v"
+echo 'Fresh reference has a GATK dictionary only. FASTA mode 640.'
+./step 04b cold > logs/cold-summary || { tail -10 logs/cold-summary; exit 1; }
+grep -q ' gridss -r ' logs/04b-cold.args
+cmp out/original.dict data/reference/mini.dict
+cmp data/reference/mini.{dict,fa.dict}
+test "$(stat -c %a data/reference/mini.fa.dict)" = 640
+bash validate cold 2 >logs/validate.log 2>&1
+python3 verify.py
+cp "$v.ogkey" out/first.ogkey
+./step 04b hit >logs/hit-summary || { tail -10 logs/hit-summary; exit 1; }
+grep -q 'Verified:' logs/04b-hit.log
+if grep -q ' gridss -r ' logs/04b-hit.args; then exit 1; fi
+cmp out/first.ogkey "$v.ogkey"
+bash validate hit 2 >>logs/validate.log 2>&1
+python3 verify.py
+echo 'PASS real 04b cold call, two raw and two indexed high-confidence breakends, matching mode and dictionary content, unchanged verified receipt on reuse'

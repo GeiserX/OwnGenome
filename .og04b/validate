@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source env.sh
+export CASE=validate-$1
+v="$GENOME_DIR/SYN/sv_gridss/SYN_gridss"
+for file in "$v"{.vcf.gz,.vcf.gz.ogkey,.high.vcf.gz,.high.vcf.gz.tbi}; do test -s "$file"; done
+gzip -t "$v.vcf.gz" "$v.high.vcf.gz"
+./engine run --rm --network none --user "$(id -u):$(id -g)" -v "$GENOME_DIR/SYN/sv_gridss:/in:ro" "$BCFTOOLS_IMAGE" sh -ec 'bcftools view -H /in/SYN_gridss.vcf.gz >/tmp/raw; bcftools view -H -r chr20 /in/SYN_gridss.high.vcf.gz >/tmp/high; wc -l /tmp/raw /tmp/high; test "$(wc -l </tmp/raw)" -eq "$1"; test "$(wc -l </tmp/high)" -eq "$1"' sh "$2"

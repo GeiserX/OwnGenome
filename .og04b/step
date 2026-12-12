@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source env.sh
+k=$1
+export CASE=$1-$2
+shift 2
+: > "$LOGDIR/$CASE.args"
+test "$k" = 04b
+s=repo/scripts/04b-gridss.sh
+rc=0
+test -s "$GENOME_DIR/reference/ENCFF356LFX.bed"
+bash "$s" SYN "$@" 2>&1 | ./clean > "$LOGDIR/$CASE.log" || rc=$?
+echo "$CASE $rc $(wc -l < "$LOGDIR/$CASE.args")" | tee -a "$LOGDIR/results"
+tail -n 6 "$LOGDIR/$CASE.log"
+exit "$rc"
