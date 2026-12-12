@@ -1,0 +1,27 @@
+name: Verify PR merge
+description: Check both parents of the checked-out merge against the pull request event.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+        EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        # Depth-one checkouts cannot resolve HEAD^1 or HEAD^2. The same
+        # ordered parent IDs are in the commit header even at depth one.
+        parents=$(git --no-replace-objects cat-file commit HEAD |
+          awk 'NF == 0 { body=1 } !body && $1 == "parent" { printf "%s ", $2 }')
+        read -r first second extra <<< "$parents"
+        if [[ -z "$first" || "$first" != "$EXPECTED_BASE" ]]; then
+          echo "stale merge ref: HEAD^1=${first:-missing} expected base $EXPECTED_BASE" >&2
+          exit 1
+        fi
+        if [[ -z "$second" || "$second" != "$EXPECTED_HEAD" ]]; then
+          echo "stale merge ref: HEAD^2=${second:-missing} expected head $EXPECTED_HEAD" >&2
+          exit 1
+        fi
+        if [[ -n "$extra" ]]; then
+          echo "stale merge ref: expected exactly two parents" >&2
+          exit 1
+        fi
