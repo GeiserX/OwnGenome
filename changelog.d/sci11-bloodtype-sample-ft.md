@@ -1,0 +1,1 @@
+- Blood-group predictions no longer count a marker genotype whose FORMAT/FT the caller failed: it is read like a failed FILTER, as a no call, and an upstream deletion the caller failed in FT no longer blocks the marker's own call.
