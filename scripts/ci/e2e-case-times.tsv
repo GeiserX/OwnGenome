@@ -73,7 +73,7 @@ ci-e2e-2-locityper	shard	158	-
 clinical-filter-mane-and-quality-1-tiers	shard	14	-
 clinical-filter-mane-and-quality-2-vep-norm	shard	2	-
 clinical-filter-mane-and-quality-3-modules	shard	8	clinical-filter-mane-and-quality-1-tiers
-clinvar-clip-check-1	shard	8	-
+clinvar-clip-check-1	shard	8	bash-step-09-str,bash-step-14-imputation
 clinvar-combined-allele-1	shard	25	-
 clinvar-conflicting-1	shard	50	-
 clinvar-cpsr-quality-1	shard	5	clinvar-clip-check-1
@@ -134,7 +134,7 @@ nextflow-report-parity-1-sections	shard	206	clinvar-clip-check-1,comphet-phasing
 nf-exome-1-stub	shard	250	-
 nf-wiring-1-report-tables	shard	300	clinvar-clip-check-1
 nf-wiring-2-sv-str-tools	shard	900	-
-output-contract-1-hg002	shard	30	bash-step-09-str
+output-contract-1-hg002	shard	30	bash-step-09-str,clinvar-clip-check-1
 paralog-catalog-1-gba	shard	114	-
 paralog-checks-and-doc-fixes-1-hba	shard	57	-
 paralog-rows-1	shard	316	-
@@ -165,7 +165,7 @@ report-followups-1-sections	shard	113	-
 report-sections-mito-roh-telomere-cnv-1-mito	shard	178	bash-step-11-roh
 reports-and-pgx-correctness-clinical	shard	28	-
 reports-and-pgx-correctness-pgx	shard	1	-
-reports-and-pgx-correctness-reports	shard	112	-
+reports-and-pgx-correctness-reports	shard	112	reports-and-pgx-correctness-clinical
 reports-and-pgx-correctness-revel	shard	10	-
 run-all-launcher	shard	1320	nextflow-from-fastq-1-bash,nextflow-from-fastq-2-nextflow
 run-all-launcher-guards	shard	380	-
@@ -191,7 +191,7 @@ t3-run-fixes-2-2-shared-outdir-stub	shard	25	-
 t3-run-fixes-2-root-tasks-owner	shard	30	-
 traits-panel-1	shard	75	-
 vcf-precheck-ref-spotcheck-1	shard	33	-
-vendor-vcf-intake-1-bash	shard	13	-
+vendor-vcf-intake-1-bash	shard	13	clinvar-clip-check-1
 vendor-vcf-intake-2-nf-report	shard	40	vendor-vcf-intake-1-bash
 vendor-vcf-intake-3-nf-stops	shard	113	vendor-vcf-intake-2-nf-report
 vendor-vcf-intake-4-nf-header-clinvar	shard	40	vendor-vcf-intake-1-bash

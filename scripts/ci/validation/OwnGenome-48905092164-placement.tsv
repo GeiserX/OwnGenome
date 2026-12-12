@@ -21,7 +21,6 @@ A3	comphet-phasing-1-reads	1	11	15	both	149947918356	-
 A3	single-source-lib-ownership	2	1	1	AMD		Intel uses AMD time
 A3	pgx-1-depth-check	3	1	0	both	150398352501	-
 A3	reports-and-pgx-correctness-pgx	5	2	1	Intel		AMD uses 1.51 times Intel rounded to nearest second
-A3	bash-step-14-imputation	6	2	2	both	149404403254	-
 A3	cpic-phenoconversion-1-medications	6	97	57	both	149404403254	-
 B1	22-gatk-haplotypecaller-03a	base	100	59	both	150383854647	-
 B1	bash-step-08-hla	base	249	180	both	150383854647	-
@@ -30,14 +29,22 @@ B2	60-nextflow	base	182	126	both	150383854647	-
 B3	50-html-report-24	base	4	3	both	150383854647	-
 B3	51-text-report	base	1	1	both	150383854647	-
 B3	90-report-assets	base	1	1	both	150383854647	-
-B4	bash-step-09-str	6	5	1	both	149404403254	-
-B4	output-contract-1-hg002	6	1	1	both	149404403254	-
 B4	acmg-sf-rules-1-reports	4	35	34	both	149947918376	-
 B4	callability-2-genes	3	34	25	both	150398352484	-
 B4	containers-software-versions	3	0	0	both	150398352501	-
 B4	i411-chrm-shifted-ref-1-step20	2	2	2	both	149947918311	-
-B4	bash-step-11-roh	2	8	0	both	149404403254	-
+B4	reports-and-pgx-correctness-clinical	5	32	28	both	150398352510	-
 B4	reports-and-pgx-correctness-reports	5	100	102	both	150398352462	-
+B4	bash-step-09-str	6	5	1	both	149404403254	-
+B4	bash-step-14-imputation	6	2	2	both	149404403254	-
+B4	clinvar-clip-check-1	6	8	10	both	149947918356	-
+B4	clinvar-cpsr-quality-1	6	5	5	both	149947918356	-
+B4	output-contract-1-hg002	6	1	1	both	149404403254	-
+B4	vendor-vcf-intake-1-bash	6	81	97	both	149947918356	-
+B4	vendor-vcf-intake-2-nf-report	6	88	116	both	149947918356	-
+B4	vendor-vcf-intake-3-nf-stops	6	70	99	both	149947918356	-
+B4	vendor-vcf-intake-5-docs	6	94	124	both	149947918356	-
+B4	bash-step-11-roh	2	8	0	both	149404403254	-
 C1	hla-second-caller-1-bash	2	402	459	both	149947918376	-
 C2	alignment-markdup-gvcf-sex-2-ploidy	3	123	90	both	150398352501	-
 C2	clinvar-tier-allele-match	3	21	14	both	150398352501	-
@@ -61,7 +68,6 @@ D2	input-validation-synthetic	4	1	1	both	150398352478	-
 D2	qc-1-sample-qc	4	85	81	both	149404403563	-
 D2	reference-noalt	4	12	7	both	150398352478	-
 D2	i411-callability-exons-1-mosdepth	5	11	11	both	150398352462	-
-D2	reports-and-pgx-correctness-clinical	5	32	28	both	150398352510	-
 D2	cn-guard-1-mapq0	6	5	4	both	150398352478	-
 E1	align-read-count-gate-1	4	223	178	both	150398352478	-
 E1	alignment-markdup-gvcf-sex-1-align	4	111	90	both	149404403254	-
@@ -73,13 +79,7 @@ E2	screen-cpsr-sf-switch-1-stub	4	145	145	AMD		Intel uses AMD time
 E2	sv-merge-votes	5	9	7	both	150398352447	-
 E2	sv-mito-telomere-steps-1-sv-merge	5	6	5	both	150398352447	-
 E2	sv-mito-telomere-steps-5-giab	5	217	200	both	150398352510	-
-E2	clinvar-clip-check-1	6	8	10	both	149947918356	-
 E2	clinvar-conflicting-1	6	36	33	both	149404403254	-
-E2	clinvar-cpsr-quality-1	6	5	5	both	149947918356	-
 E2	screen-pgs-academic-optin-1-stub	6	32	35	both	149404403254	-
 F1	family-joint-1	1	413	413	AMD		Intel uses AMD time
 F2	pharmcat-mito-input-and-log-1-mtrnr1	6	131	152	both	149947918311	-
-F2	vendor-vcf-intake-1-bash	6	81	97	both	149947918356	-
-F2	vendor-vcf-intake-2-nf-report	6	88	116	both	149947918356	-
-F2	vendor-vcf-intake-3-nf-stops	6	70	99	both	149947918356	-
-F2	vendor-vcf-intake-5-docs	6	94	124	both	149947918356	-

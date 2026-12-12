@@ -62,6 +62,13 @@ case_before() {
   if [[ $PHASE == B* ]]; then
     local hla="$GENOME_DIR/$SAMPLE/hla_t1k" nf="$GENOME_DIR/nf-results"
     case "$1" in
+      reports-and-pgx-correctness-clinical)
+        # Run the Ref5 writers on private copies. The original Ref6
+        # contract must still see the pre-rewrite reports and mtimes.
+        move_product "$GENOME_DIR/$SAMPLE" "$HOLD/original"
+        move_product "$nf/$SAMPLE" "$HOLD/nf-original"
+        sudo cp -a --reflink=auto "$HOLD/original" "$GENOME_DIR/$SAMPLE"
+        sudo cp -a --reflink=auto "$HOLD/nf-original" "$nf/$SAMPLE" ;;
       50-*) restore_bundle; report_inputs; hidden "$HOLD/nf" "$nf" ;;
       51-*) report_inputs; hidden "$HOLD/nf" "$nf" ;;
       90-*) report_inputs; [[ -d $nf ]] ;;
@@ -80,6 +87,19 @@ case_after() {
   fi
   if [[ $PROBE == true ]]; then
     sudo node "$V/inventory.mjs" after "$E2E_WORK" "$REPO" "$OUT" "$1"
+    # Only hash-registered indexes can leave the runner. Query the original
+    # VCF through the index here, while both files are still present.
+    if grep -Fq "$1"$'\t' "$V/indexes.tsv"; then
+      local bcf_image
+      bcf_image=$(sed -n 's/^BCFTOOLS_IMAGE="\([^"]*\)".*/\1/p' "$REPO/versions.env")
+      [[ $bcf_image == *@sha256:* ]]
+      mkdir -p "$RUNNER_TEMP/indexes"
+      if ! sudo python3 -B "$V/indexes.py" "$E2E_WORK" "$1" "$RUNNER_TEMP/indexes" "$bcf_image"; then
+        echo "Fixture index validation failed in $1" >&3
+        return 1
+      fi
+      sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/indexes"
+    fi
     if [[ $1 == 60-nextflow ]]; then
       # Capture before B hides the published tree. Incomplete coverage
       # blocks the comparison, while the remaining cases still run.
@@ -98,7 +118,7 @@ case_after() {
     sudo python3 "$V/sites.py" "$E2E_WORK" "$1" "$RUNNER_TEMP/site-hashes/$REPLAY_ORDER" "$RUNNER_TEMP/site-key"
   fi
   if [[ $PROBE == true && ( $1 == bash-step-09-str || $1 == reports-and-pgx-correctness-clinical ) ]]; then
-    mkdir "$RUNNER_TEMP/site-hashes"
+    mkdir -p "$RUNNER_TEMP/site-hashes"
     python3 -c 'import hashlib,sys;sys.stdout.buffer.write(hashlib.sha256(sys.argv[1].encode()).digest())' \
       "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$GITHUB_SHA" > "$RUNNER_TEMP/site-key"
     sudo python3 "$V/sites.py" "$E2E_WORK" "$1" "$RUNNER_TEMP/site-hashes" "$RUNNER_TEMP/site-key"
@@ -109,6 +129,11 @@ case_after() {
   if [[ $PHASE == B* ]]; then
     local hla="$GENOME_DIR/$SAMPLE/hla_t1k" nf="$GENOME_DIR/nf-results"
     case "$1" in
+      reports-and-pgx-correctness-reports)
+        move_product "$GENOME_DIR/$SAMPLE" "$HOLD/rewritten"
+        move_product "$nf/$SAMPLE" "$HOLD/nf-rewritten"
+        move_product "$HOLD/original" "$GENOME_DIR/$SAMPLE"
+        move_product "$HOLD/nf-original" "$nf/$SAMPLE" ;;
       bash-step-08-hla)
         move_product "$hla" "$HOLD/hla"
         move_product "$GENOME_DIR/hla" "$HOLD/hla-db"

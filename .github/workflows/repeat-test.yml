@@ -90,6 +90,8 @@ jobs:
           bash scripts/ci/validation/test-resources.sh
           bash scripts/ci/validation/test-stage.sh
           bash scripts/ci/validation/test-diagnose.sh
+          python3 -B scripts/ci/validation/test-placement.py
+          python3 -B scripts/ci/validation/test-indexes.py
           python3 -B scripts/ci/validation/test-sites.py
           python3 -B scripts/ci/validation/test-task-map.py
       - name: Runner CPU
@@ -388,14 +390,25 @@ jobs:
           path: ${{ runner.temp }}/task-map/
           if-no-files-found: error
           retention-days: 2
+      - name: Retain registered indexes and private query digests
+        if: contains(fromJSON('["Serial","Ref1","Ref2","Ref3","Ref5","A","C","E"]'), matrix.leg)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-indexes-${{ matrix.leg }}
+          path: ${{ runner.temp }}/indexes/
+          if-no-files-found: error
+          retention-days: 1
       - name: Save field fingerprints for the two previously unequal cases
-        if: contains(fromJSON('["Ref5","Ref6","B","D"]'), matrix.leg)
+        if: contains(fromJSON('["Ref5","Ref6","B"]'), matrix.leg)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: split-${{ github.run_id }}-${{ github.run_attempt }}-sites-${{ matrix.leg }}
           path: ${{ runner.temp }}/site-hashes/
           if-no-files-found: error
           retention-days: 1
+      - name: Reject undeclared reads observed in the original shard
+        if: startsWith(matrix.leg, 'Ref')
+        run: python3 -B scripts/ci/validation/test-placement.py "$JOB" "$E2E_WORK/report/trace.tsv"
   serial:
     name: Serial
     if: github.ref == 'refs/heads/ci/validate-core-layout'

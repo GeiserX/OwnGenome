@@ -31,6 +31,9 @@ cat > bin/sha256sum <<'EOF'
 EOF
 cat > bin/sudo <<'EOF'
 #!/usr/bin/env bash
+if [[ $# == 5 && $1 == cp && $2 == -a && $3 == --reflink=auto ]]; then
+  exec cp -a "$4" "$5"
+fi
 [[ $# == 5 && $1 == mv && $2 == -T && $3 == -- ]] || exit 1
 mv "$4" "$5"
 EOF
@@ -152,3 +155,24 @@ case_after 90-report-assets pass 1
 [[ -f $hla_dir/original && -f $nf_dir/original ]]
 [[ -f $GENOME_DIR/hla/database && -f $GENOME_DIR/t1k_idx/index && ! -e $bundle ]]
 echo 'Report visibility and restoration checks passed.'
+
+PHASE=B4
+mkdir -p "$nf_dir/$SAMPLE"
+for root in "$GENOME_DIR/$SAMPLE" "$nf_dir/$SAMPLE"; do
+  echo baseline > "$root/source"
+  touch -t 202001010000 "$root/source"
+done
+touch -t 202001010001 "$HOLD/time"
+case_before reports-and-pgx-correctness-clinical
+for root in "$GENOME_DIR/$SAMPLE" "$nf_dir/$SAMPLE"; do
+  [[ $(cat "$root/source") == baseline ]]
+  echo rewritten > "$root/source"
+done
+case_after reports-and-pgx-correctness-clinical pass 1
+case_before reports-and-pgx-correctness-reports
+[[ $(cat "$GENOME_DIR/$SAMPLE/source") == rewritten && $(cat "$nf_dir/$SAMPLE/source") == rewritten ]]
+case_after reports-and-pgx-correctness-reports pass 1
+for root in "$GENOME_DIR/$SAMPLE" "$nf_dir/$SAMPLE"; do
+  [[ $(cat "$root/source") == baseline && $root/source -ot $HOLD/time ]]
+done
+echo 'Ref5 rewrites reach their reader and leave Ref6 inputs intact.'

@@ -79,7 +79,9 @@ phase() {
   fi
   [[ ! -e $E2E_WORK/.layout-done ]] || resume=true
   echo "Phase $phase, attempt $GITHUB_RUN_ATTEMPT, inventory $probe"
-  PHASE=$phase CONTINUE=$resume PROBE=$probe E2E_BASE_OUT=$out E2E_BASE_IN=$in \
+  local trace=false
+  if [[ $phase == Ref[1-6] ]]; then trace=true; fi
+  E2E_TRACE=$trace PHASE=$phase CONTINUE=$resume PROBE=$probe E2E_BASE_OUT=$out E2E_BASE_IN=$in \
     E2E_CASES=$list E2E_JOB=$JOB bash "$RUNNER_TEMP/phase.sh" 3>&1 > /dev/null 2>&1
   diff -q "$list" <(awk -F'\t' '$2=="pass"{print $1}' "$E2E_WORK/report/results.tsv")
   if [[ -n $output ]]; then
