@@ -578,6 +578,7 @@ fn the_verb_writes_both_reports_and_refuses_what_it_does_not_take() {
     let (code, out, err) = cli(&[
         "--summary",
         sum.to_str().unwrap_or_default(),
+        "--detached",
         "-o",
         txt.to_str().unwrap_or_default(),
         &format!("--out={}", page.display()),
@@ -615,6 +616,20 @@ fn the_verb_writes_both_reports_and_refuses_what_it_does_not_take() {
             "-o r.pdf: the name must end in .txt or .html",
         ),
         (vec!["-o", "r.txt"], "give --summary"),
+        (
+            vec!["--summary", "x.json", "-o", "r.txt"],
+            "og report render --summary needs one of: --sample-dir DIR (the summary belongs to the \
+             sample in DIR; og checks it still matches that sample's secondary-findings setting) or \
+             --detached (a saved export or fixture, rendered as it is with no sample check)",
+        ),
+        (
+            vec!["--summary", "x.json", "--detached", "--sample-dir", "d"],
+            "give --sample-dir or --detached, not both",
+        ),
+        (
+            vec!["--sample", "S", "--sample-dir", "d", "--detached"],
+            "--detached goes with --summary",
+        ),
     ] {
         let (code, out, err) = cli(&args);
         assert_eq!((code, out.as_str()), (2, ""), "{args:?}");
@@ -628,6 +643,7 @@ fn the_verb_writes_both_reports_and_refuses_what_it_does_not_take() {
     let (code, _, err) = cli(&[
         "--summary",
         "no-such.json",
+        "--detached",
         "-o",
         gone.to_str().unwrap_or_default(),
     ]);

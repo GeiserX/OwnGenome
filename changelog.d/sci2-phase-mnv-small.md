@@ -1,0 +1,1 @@
+- A verified homozygous or hemizygous multi-nucleotide substitution (an MNV, such as CA>TG, written as one record) now counts like an SNV in the ACMG and carrier rules, and read-backed phase can place it. Before, every such record read as "result unclear".
