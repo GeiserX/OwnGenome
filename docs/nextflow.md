@@ -6,7 +6,7 @@ The pipeline is a [Nextflow](https://www.nextflow.io/) DSL2 pipeline, `main.nf`.
 - **a BAM or a CRAM** without a VCF: it is called;
 - **a VCF** from any caller (nf-core/sarek, DRAGEN, a provider), with an optional BAM or CRAM.
 
-Every BAM then goes through a sex check (indexcov), and the pipeline runs pharmacogenomics, variant annotation, clinical screening, BAM analyses, structural variant calling and reporting: 8 workflows under `workflows/`, built from the processes under `modules/local/` (one folder per tool). A VCF given in the samplesheet needs FILTER=PASS records and GRCh38 contig names with chr; see [FILTER=PASS required](#filterpass-required) and [Contig names and gVCF input](#contig-names-and-gvcf-input). Starting from a provider's VCF: [Starting from a Vendor VCF](vcf-first.md).
+Every BAM then goes through a sex check (indexcov), and the pipeline runs pharmacogenomics, variant annotation, clinical screening, BAM analyses, structural variant calling and reporting: 9 workflows under `workflows/`, built from the processes under `modules/local/` (one folder per tool). A VCF given in the samplesheet needs FILTER=PASS records and GRCh38 contig names with chr; see [FILTER=PASS required](#filterpass-required) and [Contig names and gVCF input](#contig-names-and-gvcf-input). Starting from a provider's VCF: [Starting from a Vendor VCF](vcf-first.md).
 
 > **Nextflow is the pipeline; the scripts are single steps.** Each numbered script in `scripts/` runs one step on its own and takes its image tags from the same `versions.env` and its helpers from `scripts/lib/common.sh`; `run-all.sh` is a launcher: it writes a one-row samplesheet and starts this pipeline with `-resume`, then runs the few script-only steps you ask for and the reports. CI runs the scripts and the pipeline on the same reads and fails when their results differ (see [Bash vs Nextflow parity](#bash-vs-nextflow-parity)). The Singularity profile is untested (see [Profiles](#profiles)).
 
@@ -182,6 +182,8 @@ sample1,results/variant_calling/deepvariant/sample1/sample1.deepvariant.vcf.gz,r
 | `singularity` | Singularity/Apptainer. **Untested.** One module writes inside its image and needs a writable container: `cnvpytor` (copies resources into its `site-packages`). This profile does not cut the network. |
 | `test` | Minimal test with reduced resources |
 | `test_full` | Full-size test with real WGS data |
+| `test_all` | Stub run of every `--tools` name, KIR and OptiType, with empty stub databases under `assets/stub/db` (`conf/test_all.config`). Run it as `nextflow run main.nf -profile test_all -stub`: the profile alone does not turn on stub mode. It does not run Exomiser (that needs `--hpo` and `--exomiser_data`, and `--exomiser_proband` with this multi-sample sheet) or the family workflow (that needs `--pedigree`) |
+| `everything` | The Nextflow part of `EVERYTHING=true` (`conf/everything.config`; pass the databases): every `--tools` name of `assets/everything.tsv`, with `--kir`, `--hla_qc` and `--pgs_academic`. The script-only steps that `EVERYTHING=true` turns on in `run-all.sh` (GRIDSS, TIDDIT, imputation, somatic calling, the extra callers, the benchmark) do not run |
 
 Combine profiles: `-profile docker,test`
 

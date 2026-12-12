@@ -1,0 +1,1 @@
+- The vendor and chip guides now say that MyHeritage processes standard DNA kits from January 2026 with about 2x whole genome sequencing (DNA Health kits stay on the array, and the DNA 360° kit is 30x): their raw data file is likely mostly imputed, and their CRAM is not a 30x input.

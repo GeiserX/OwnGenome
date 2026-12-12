@@ -2,12 +2,14 @@
 
 Your genomics data can come from many different providers. This guide explains what format each vendor delivers, how to get it into the pipeline, and what to watch out for.
 
+**Disclosure.** Some vendor links on this page are affiliate links. If you buy through them, the project gets a commission that helps pay for its development. You pay nothing extra. At Dante Labs, the code `OWNGENOME` also takes 10% off your first order.
+
 ## Quick Reference
 
 | Vendor | Data Type | Typical Format | Genome Build | Pipeline Entry | Price (2025-2026) |
 |---|---|---|---|---|---|
 | Nebula / DNA Complete | 30X WGS | FASTQ + VCF | GRCh38 | Path A or C | $495 (30X) |
-| Dante Labs | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
+| [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
 | Sequencing.com | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $399-799 |
 | Novogene / BGI | 30X WGS | FASTQ | GRCh38 | Path A | $200-400 |
 | Illumina DRAGEN (clinical) | 30X WGS | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 |
@@ -36,7 +38,7 @@ Most consumer WGS vendors use Illumina sequencing platforms (NovaSeq 6000, NovaS
 2. **If you have BAM:** Copy to `${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam`. Make sure the BAM index (`.bai`) is present. A vendor BAM is usually aligned to another GRCh38 file (with ALT contigs, decoys or a different contig list), and `validate-setup.sh` then stops with "this BAM was aligned to a different reference". Turn it back into FASTQ and start with step 2, as [Realigning after a reference change](realignment.md#from-an-existing-bam) shows. Only a BAM aligned to the GRCh38 no-ALT analysis set starts at step 3 (variant calling).
 3. **If you have VCF:** Copy to `${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz`. Make sure the index (`.tbi`) is present. Start with step 6 (ClinVar screen).
 
-A provider's VCF often needs fixing before the pipeline can read it: contigs named the Ensembl way (`1`, `MT` instead of `chr1`, `chrM`), gVCF reference blocks (PharmCAT refuses a gVCF, and any file named `.g.vcf`), and header lines that name you. The Nextflow pipeline checks the first two before any analysis and stops with the fix; the bash steps do not check. A gVCF is the better PharmCAT input, but the pipeline does not expand its blocks yet, and a variants-only VCF leaves about half of PharmCAT's genes Unknown. [Starting from a Vendor VCF](vcf-first.md) has the commands for all three.
+A provider's VCF often needs fixing before the pipeline can read it: contigs named the Ensembl way (`1`, `MT` instead of `chr1`, `chrM`), gVCF reference blocks (PharmCAT refuses a gVCF, and any file named `.g.vcf`), and header lines that name you. The Nextflow pipeline checks the first two before any analysis and stops with the fix. Bash steps 06, 07, 14, 25, 26b, 38, 40, 42, 43 and 44 rename the primary aliases in a working copy and stop when two names for one chromosome collide. Step 41 does so only when it reads the sample's indexed VCF with its companion gVCF. Given a VCF as its second argument, or a VCF with no companion gVCF or no index, it reads the file as it is, as step 11 (ROH) and the other bash steps always do. On those paths, give the step a copy with one chr-named contig per chromosome ([step 2 of Starting from a Vendor VCF](vcf-first.md#2-rename-contigs-manually-optional)). A gVCF is the better PharmCAT input: when the provider sends a VCF and a gVCF from the same call run, give the gVCF in the samplesheet's `gvcf` column with a call-pair record, and the pipeline expands its blocks. A variants-only VCF leaves about half of PharmCAT's genes Unknown. [Starting from a Vendor VCF](vcf-first.md) has the commands for all three.
 
 ---
 
@@ -64,7 +66,7 @@ Use Path A (FASTQ) for the most complete analysis, or Path C (VCF) if you only w
 
 ## Dante Labs
 
-Italian company using Illumina NovaSeq. Standard Illumina output.
+[Dante Labs](https://dantelabs.com?via=owngenome) is an Italian company using Illumina NovaSeq. Standard Illumina output. If you are ordering a 30X WGS kit, codes `OWNGENOME` and `SERGIO` take **10% off** at checkout <sub>(affiliate link — may earn the author a small commission at no extra cost to you)</sub>.
 
 ### Known Issues
 
@@ -209,6 +211,8 @@ Basecalling from raw POD5/FAST5 signal (Dorado) happens before the pipeline. See
 ### 23andMe, AncestryDNA, MyHeritage
 
 These services use genotyping chips that test ~600,000-700,000 specific positions. This is **not whole genome sequencing** -- it covers ~0.02% of your genome.
+
+> **MyHeritage kits from January 2026:** MyHeritage processes every new standard DNA kit with low-coverage whole genome sequencing (about 2x) instead of the array. DNA Health kits stay on the GSA array, and older kits are not reprocessed. The DNA 360° kit is a different test: 30x whole genome sequencing, so the 2x limits below do not apply to it. A WGS kit can download the usual raw data file (CSV/TXT) and a separate CRAM of aligned reads (about 2 GB). The CRAM of a standard kit is not a 30x input: at 2x most positions are covered by zero to a few reads, too few for the pipeline's callers, and it has not been tried with this pipeline. MyHeritage does not say how the raw data file's genotypes are derived from 2x reads; most are likely imputed, not read directly. Treat them as predictions, with at least the limits of the [chip data guide](chip-data-guide.md).
 
 For detailed conversion instructions, which pipeline steps work, imputation guidance, and what to realistically expect from chip data, see the **[chip data guide](chip-data-guide.md)**.
 

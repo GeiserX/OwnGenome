@@ -21,7 +21,7 @@
 //!   `Population_source` then says `no frequency data` ([`NO_FREQUENCY`]);
 //! - `Benign_match`, after `Common`, only when AnnotSV's table has a
 //!   `B_*_coord` column: whether a benign record AnnotSV lists for the type
-//!   is about the call's size or much larger ([`benign_match`]);
+//!   is about the call's size or much larger (`benign_match`);
 //! - `Clinical_common`: `yes` when a single benign BED record has AF at
 //!   least 1% and at least 50% reciprocal overlap with the call. A check
 //!   with insufficient evidence reads `unknown`;
@@ -34,7 +34,9 @@
 //!   RDCN by the same rule `og sv add-callers` applies
 //!   ([`depth_contradicts`]); `og sv add-callers` keeps RDCN on each Delly
 //!   call it adds. A Delly call over 1,000 bp with no RDCN value (a VCF not
-//!   written by Delly 2.x) reads `unknown`. `no` moves the call to class 3;
+//!   written by Delly 2.x) reads `unknown`. A Manta deletion of 1 Mb or
+//!   more whose DHFFC passes reads `no` when DHBFC and DHFC both read at
+//!   least 0.8 (`whole_call_depth_normal`). `no` moves the call to class 3;
 //! - `Rule`, `Rule_detail`: the region rules of `--rules`
 //!   (`assets/sv_rule_regions.tsv`) and the depth rule that fired.
 //!
@@ -144,6 +146,54 @@ const BENIGN_TYPES: [(&str, &str); 4] = [
 ];
 const DHFFC_MAX: f64 = 0.7;
 const DHBFC_MIN: f64 = 1.3;
+/// A Manta deletion of at least [`WHOLE_CALL_MIN_LEN`] bp has no depth
+/// support when duphold's DHBFC (against positions of the chromosome with a
+/// similar GC content) and DHFC (against the chromosome's median) both read
+/// at least this: DHFFC compares the call with short flanks only, so a large
+/// call can pass it with normal depth across the whole call (HG002 chr1, 25.6 Mb: DHFFC 0.58, DHBFC 0.98, DHFC
+/// 1.0). A heterozygous deletion reads about 0.5 and a homozygous one about 0.
+/// A mosaic one in 40% of the cells or fewer (20% on a male's X or Y) reads
+/// this or more too.
+const WHOLE_CALL_FC_MIN: f64 = 0.8;
+/// The rule above is for large calls only. In a small one DHBFC can sit high
+/// on a real deletion, in a collapsed repeat or a segmental duplication: of
+/// the 11 HG002 deletions of 1 kb to 1 Mb it would have moved, 6 overlap a
+/// deletion in the VCF of GIAB's T2T-Q100 V1.1 benchmark.
+const WHOLE_CALL_MIN_LEN: i64 = 1_000_000;
+/// duphold's DHBFC and DHFC take their reference from the call's own
+/// chromosome, the call's bases included. A real heterozygous deletion over
+/// about half of a chromosome's read positions pulls that reference down to
+/// its own depth and reads about 1 in both, so the whole-call check leaves
+/// out a call longer than this share of its chromosome (chr21: 11.7 Mb).
+const WHOLE_CALL_MAX_SHARE: i64 = 4;
+/// GRCh38's primary chromosomes and their lengths, the names `chrom_key`
+/// gives.
+const MAIN_CHROMS: [(&str, i64); 24] = [
+    ("1", 248_956_422),
+    ("2", 242_193_529),
+    ("3", 198_295_559),
+    ("4", 190_214_555),
+    ("5", 181_538_259),
+    ("6", 170_805_979),
+    ("7", 159_345_973),
+    ("8", 145_138_636),
+    ("9", 138_394_717),
+    ("10", 133_797_422),
+    ("11", 135_086_622),
+    ("12", 133_275_309),
+    ("13", 114_364_328),
+    ("14", 107_043_718),
+    ("15", 101_991_189),
+    ("16", 90_338_345),
+    ("17", 83_257_441),
+    ("18", 80_373_285),
+    ("19", 58_617_616),
+    ("20", 64_444_167),
+    ("21", 46_709_983),
+    ("22", 50_818_468),
+    ("X", 156_040_895),
+    ("Y", 57_227_415),
+];
 const REPEAT_SLACK_BP: i64 = 10;
 const LOCUS_FRACTION: f64 = 0.5;
 const REQUIRED: [&str; 5] = ["SV_chrom", "SV_start", "SV_end", "SV_type", "ACMG_class"];
@@ -709,6 +759,70 @@ fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>, exact: bool) -> &
     }
 }
 
+/// The length of a call as `depth_support` reads it: SV_length, else its
+/// coordinates; 0 when neither gives an interval or the length overflows.
+fn call_len(row: &Row) -> i64 {
+    let declared = match row.get("SV_length") {
+        "" => Some(0),
+        // A length with no absolute value in i64 is no length.
+        s => int(s).and_then(i64::checked_abs),
+    };
+    match declared {
+        Some(0) => row.start_end().map_or(0, |(s, e)| (e - s).abs()),
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+/// A DHBFC or DHFC reading of the whole-call check that is a finite,
+/// non-negative number; an absent, `.`, NaN, infinite or negative value is no
+/// reading.
+fn duphold_reading(fmt: &HashMap<&str, &str>, key: &str) -> Option<f64> {
+    number(fmt.get(key).copied()).filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+/// `(DHBFC, DHFC)` when both say the depth across a whole Manta deletion is
+/// normal, for a call this reading applies to: 1 Mb or longer but no longer
+/// than a quarter of its chromosome, on chr1-22, X or Y, and on chrX or chrY
+/// clear of the PARs, which a known PAR file
+/// must say. DHBFC compares the call with positions of the same chromosome
+/// that have a similar GC content, and DHFC with the chromosome's median, so
+/// both take the chromosome as the reference; a PAR is diploid on a male's
+/// hemizygous chrX or chrY, so there a heterozygous deletion can read about 1.
+/// The call's FILTER is not looked at.
+fn whole_call_depth_normal(
+    row: &Row,
+    caller: &str,
+    fmt: &HashMap<&str, &str>,
+    par: &Par,
+) -> Option<(f64, f64)> {
+    let (start, end) = row.start_end()?;
+    let key = chrom_key(row.get("SV_chrom"));
+    let &(name, chrom_len) = MAIN_CHROMS
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(key))?;
+    let len = call_len(row);
+    if caller != "manta"
+        || end <= start
+        || len < WHOLE_CALL_MIN_LEN
+        || len.saturating_mul(WHOLE_CALL_MAX_SHARE) > chrom_len
+    {
+        return None;
+    }
+    let bfc = duphold_reading(fmt, "DHBFC").filter(|v| *v >= WHOLE_CALL_FC_MIN)?;
+    let fc = duphold_reading(fmt, "DHFC").filter(|v| *v >= WHOLE_CALL_FC_MIN)?;
+    match name {
+        // SV_start is a 1-based position, as the PAR lookup takes it.
+        "X" | "Y" => {
+            let canonical = if name == "X" { "chrX" } else { "chrY" };
+            // A PAR file that names no region on this chromosome (an
+            // X-only file, or bare `X` and `Y` names) says nothing here.
+            (par.lists(canonical) && !par.overlaps(canonical, start, end)).then_some((bfc, fc))
+        }
+        _ => Some((bfc, fc)),
+    }
+}
+
 /// `(yes|no|unknown|not checked|., detail)` of the read depth of a deletion or
 /// duplication.
 fn depth_support(
@@ -741,24 +855,31 @@ fn depth_support(
     } else {
         ("DHBFC", |v| v > DHBFC_MIN)
     };
+    // The record's own reading keeps its old meaning: `inf` and negative
+    // values compare as numbers, as the parity goldens pin. Only the two
+    // readings of the whole-call check below drop them.
     if let Some(v) = number(fmt.get(key).copied()) {
+        if kind == SvKind::Del
+            && ok(v)
+            && let Some((whole, chrom_fc)) = whole_call_depth_normal(row, caller, fmt, par)
+        {
+            return (
+                "no",
+                format!(
+                    "duphold DHFFC {} passes, but DHBFC {} and DHFC {}: the depth across the whole call is not lower",
+                    general(v, 6),
+                    general(whole, 6),
+                    general(chrom_fc, 6)
+                ),
+            );
+        }
         return (
             if ok(v) { "yes" } else { "no" },
             format!("duphold {key} {}", general(v, 6)),
         );
     }
     let rdcn = number(fmt.get("RDCN").copied());
-    let len = {
-        let declared = match row.get("SV_length") {
-            "" => Some(0),
-            s => int(s).map(i64::abs),
-        };
-        match declared {
-            Some(0) => row.start_end().map_or(0, |(s, e)| (e - s).abs()),
-            Some(n) => n,
-            None => 0,
-        }
-    };
+    let len = call_len(row);
     if let Some(v) = rdcn
         && len > DEPTH_MIN_SIZE
         && let Rdcn::Copies(n) = Rdcn::from_number(v)

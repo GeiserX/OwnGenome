@@ -16,7 +16,13 @@ name: Rust
 #            run og-bam's fetch smoke on the fixture slice, against the reads
 #            samtools in SAMTOOLS_IMAGE returns there.
 #
-# Public repo: GitHub-hosted runners only.
+# Runners: OG_LINUX_RUNNER (a JSON label array), else ubuntu-latest. A pull
+# request uses our own runners only when GeiserX opened it from this repo.
+#
+# When: on a pull request only for a batch tip or a dependency update (the
+# tip key and the dependency key, scripts/ci/check-ci-keys.sh); any other
+# pull request lands only through a batch tip, which runs this. Weekly on
+# main, and by hand.
 on:
   pull_request:
     branches: [main]
@@ -29,6 +35,8 @@ on:
       - 'scripts/validate-setup.sh'
       - 'assets/data-sources.tsv'
       - '.github/workflows/rust.yml'
+  schedule:
+    - cron: '41 5 * * 1'   # weekly on main
   workflow_dispatch:
 
 permissions:
@@ -40,8 +48,12 @@ concurrency:
 
 jobs:
   images:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    if: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # The job takes 21-24 min on GitHub-hosted runners (batch tips b3, b4 and b5,
+    # 2026-12-10). One slow runner on q01 (2026-12-11) needed 28 min for the four
+    # og builds alone and hit the old 30 min cap, which failed the whole tip.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

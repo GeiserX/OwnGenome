@@ -49,7 +49,7 @@ impl StepState {
 }
 
 /// The run's state. `Stopped`: no end record, and nothing heard from it for
-/// longer than [`stale_after`]; only when the caller asks for it.
+/// longer than `stale_after`; only when the caller asks for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
     NotStarted,
@@ -134,7 +134,7 @@ pub struct Inputs<'a> {
     pub heard: Option<f64>,
 }
 
-pub fn counts_of<'t>(ts: impl IntoIterator<Item = &'t Task>) -> Counts {
+pub(crate) fn counts_of<'t>(ts: impl IntoIterator<Item = &'t Task>) -> Counts {
     let mut c = Counts::default();
     for t in ts {
         match t.status.as_str() {

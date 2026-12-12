@@ -1,0 +1,1 @@
+- The motif note for a recessive repeat locus such as RFC1 now says the disease needs pathogenic changes on both copies, either two expansions or one expansion and a pathogenic sequence variant on the other copy. Before, it said both copies need an expansion, which could lead someone with one expansion to stop looking for the second change.

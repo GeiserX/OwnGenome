@@ -1,0 +1,1 @@
+- Internal: removed about a dozen public Rust functions and constants that nothing called, such as unused wrappers, a leftover charts module in og-live and a non-Unix twin of a helper that only builds on Unix. Tests that only exercised dead copies now test the code og runs. Nothing changes for users.

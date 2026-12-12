@@ -92,8 +92,11 @@ rm -f "${T}/R1.fq.gz" "${T}/R2.fq.gz"
 check_ge "mapped reads of chr20 at 30x" "$(dk "$SAMTOOLS_IMAGE" samtools view -c "${T}/all.bam" 2>/dev/null || echo 0)" 12000000
 
 # --- the GIAB insertions -----------------------------------------------------------------
-check "GIAB v5.0q's SV truth downloads" retry curl -sfL -o "${T}/truth.vcf.gz" "${TRUTH}.vcf.gz"
-check "and its benchmark regions" retry curl -sfL -o "${T}/truth.bed" "${TRUTH}.benchmark.bed"
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else GIAB.
+check "GIAB v5.0q's SV truth downloads, with its pinned sha256" retry pinned_get "${TRUTH}.vcf.gz" \
+  d66b2d2496ff5418763813d3195599007dbff950514d10e5bc27b6c8b76e34b8 "${T}/truth.vcf.gz"
+check "and its benchmark regions" retry pinned_get "${TRUTH}.benchmark.bed" \
+  2f75ce942e1dd9e1a443e4e04fac640104aae5e23fba24d7d3f2c1f1f9985b00 "${T}/truth.bed"
 # truth.tsv: every insertion on chr20 (pos, RepeatMasker class, REMAP, length, genotype).
 gzip -dc "${T}/truth.vcf.gz" | awk -F'\t' -v OFS='\t' '$1 == "chr20" {
     delete info; n = split($8, kv, ";")

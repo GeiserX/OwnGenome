@@ -49,10 +49,8 @@
 //! Exit 0 when written (or every section is ok), 1 when a part fails or a
 //! section is not ok, 2 on a usage error.
 
-pub mod ancestry_paint;
 pub mod clinical;
 pub mod clinical_clinvar;
-pub mod family;
 pub mod lineage;
 pub mod pgx;
 pub mod qc;

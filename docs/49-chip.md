@@ -55,7 +55,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | JAK2 | V617F | 25426837, 15858187 |
 | TP53 | truncating anywhere; missense in the DNA-binding core domain, residues 102 to 292 | 25426837, 8023157 |
 | PPM1D | truncating in the last exon (6) | 23242139, 29954749 |
-| SF3B1 | missense at K700 | 21995386, 23335386 |
+| SF3B1 | missense at K666 and K700 | 21995386, 23335386, 25426837 |
 | SRSF2 | missense at P95 | 21909114, 23335386 |
 | U2AF1 | missense at S34 and Q157 | 22158538, 23335386 |
 | CBL | missense candidates at residues 366 to 420 in the studied linker and RING-finger region ([UniProt P22681](https://www.uniprot.org/uniprotkb/P22681/entry)) | 19620960, 19276253 |
@@ -71,7 +71,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 |---|---|
 | `chip` | passed FilterMutectCalls, in the gene's class, VAF from 2% to under 35%, at least 3 reads with the change |
 | `likely_germline` | VAF 35% or more. An inherited variant sits near 50% or 100%, and without a matched normal sample it cannot be told apart from a large clone |
-| `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column |
+| `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column. At a site with two or more alternate alleles, FilterMutectCalls passes the site when one allele passes, so each allele is judged by its own entry in `AS_FilterStatus`. Only an entry of `SITE` passes an allele. An allele of a split site with no entry of its own, or with no `AS_FilterStatus` at all, reads `allele_status_unknown` and is not counted. An entry that is not `SITE` and not a list of filters, such as `PASS`, reads `allele_status_unknown:` followed by the entry, and is not counted either |
 | `low_support` | fewer than 3 reads with the change |
 | `low_vaf` | VAF under 2%, the VAF that defines CHIP (Steensma et al., PMID 25931582). Not counted |
 | `other_change` | a protein change outside the gene's class |
@@ -79,6 +79,8 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 The rules are tested in that order, so a call is `low_vaf` only when it passed the filters and has 3 reads. Synonymous, intronic and UTR changes are left out.
 
 A `chip` row is a possible finding, not a diagnosis, and its `note` starts with `possible clonal haematopoiesis (not a diagnosis)`, then the class rule it matched. CHIP itself is a clinical term: it also needs a normal blood count and no blood cancer, which a genome cannot show.
+
+Two rules guard against sequencing artifacts, as in the CHIP curation of Vlasschaert et al. (PMID 36652671). FilterMutectCalls needs reads with the change on both strands (`--min-reads-per-strand 1`): a change on one strand only is filtered `strict_strand` and reads `filtered`. And ASXL1 has a run of 8 G in exon 13 (chr20:32,434,639-32,434,646) where PCR and sequencing add or drop a G. One G less, c.1934delG (p.G645Vfs*58), was an artifact at every VAF in that study's exome data, and one G more, c.1934dupG (p.G646Wfs*12), was real only from 10% VAF. A passing call of the deletion, or of the duplication under 10%, gets the status `artifact_prone`, tested after `low_vaf`: it is listed and not counted, and its `note` says a clinical test can confirm it.
 
 5. A `chip` call whose reads also fit an inherited heterozygous variant keeps its status and gets one more sentence in its `note`: `10 of 30 reads also fit an inherited heterozygous variant`. The test is a binomial count at 50%: the reads fit when at least 1 in 100 inherited heterozygous variants at that depth would show as few reads with the change, or fewer. At 20x that is 5 reads of 20 and up (25%), at 30x 9 of 30 and up (30%), at 40x 13 of 40 and up (33%). From 60x the fit starts at the 35% cut, so no counted call gets the sentence there. These calls stay counted, because a real clone of 25% to 35% looks the same, and the step's log line counts them apart: `2 CHIP calls in 13 genes (possible clonal haematopoiesis, not a diagnosis; 1 of them also fits an inherited variant; ...)`.
 

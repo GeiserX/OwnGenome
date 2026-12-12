@@ -206,21 +206,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 2;
     }
     let config = pos.get(1).copied().unwrap_or("zensical.toml");
-    check_with_skips(pos[0], config, &skip_dirs, out)
+    check(pos[0], config, &skip_dirs, out)
 }
 
 /// Runs every check over the built site and config, prints one ERROR line
 /// each and the summary line; returns 1 if any check failed.
-pub fn check(site_dir: &str, config_path: &str, out: &mut dyn Write) -> u8 {
-    check_with_skips(site_dir, config_path, &[], out)
-}
-
-fn check_with_skips(
-    site_dir: &str,
-    config_path: &str,
-    skip_dirs: &[PathBuf],
-    out: &mut dyn Write,
-) -> u8 {
+fn check(site_dir: &str, config_path: &str, skip_dirs: &[PathBuf], out: &mut dyn Write) -> u8 {
     let site = resolve_path(Path::new(site_dir));
     let index = site.join("index.html");
     if !index.is_file() {

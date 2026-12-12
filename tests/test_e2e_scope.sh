@@ -141,9 +141,9 @@ scope=$("$S" scope)
 if [ -z "$have" ] && [ -n "$scope" ] && \
    grep -q 'scripts/ci/e2e-scope\.sh scope' "${REPO}/.github/workflows/e2e.yml" && \
    grep -q 'scripts/ci/push-paths\.sh' "${REPO}/.github/workflows/e2e.yml"; then
-  ok "e2e.yml delegates push path filtering to e2e-scope.sh scope and push-paths.sh"
+  ok "e2e.yml has no push path filter and delegates the nightly path filtering to e2e-scope.sh scope and push-paths.sh"
 else
-  bad "e2e.yml push path wiring differs from e2e-scope.sh scope (push paths: ${have:-none})"
+  bad "e2e.yml path wiring differs from e2e-scope.sh scope (push paths: ${have:-none})"
 fi
 printf '%s\n' bin/og > "${WORK}/changed.txt"
 "$S" select "${WORK}/changed.txt" > "${WORK}/real.txt" 2> /dev/null
@@ -170,6 +170,20 @@ else ok "the real table leaves out ${c}, which runs no og, on a Rust change"; fi
 printf '%s\n' tests/fixtures/consumer_export/sites.tsv.gz > "${WORK}/changed.txt"
 if "$S" select "${WORK}/changed.txt" 2> /dev/null | grep -qx consumer-export-1; then ok "the real table runs consumer-export-1 when its fixture changes"
 else bad "the real table does not run consumer-export-1 when its fixture changes"; fi
+
+# Each of these committed fixtures, changed alone, runs the cases that read it.
+# Fixture and case are separated by a space: "path:name" reads as an image tag to check-images.sh.
+while read -r fixture case_name; do
+  printf '%s\n' "$fixture" > "${WORK}/changed.txt"
+  if "$S" select "${WORK}/changed.txt" 2> /dev/null | grep -qx "$case_name"; then ok "the real table runs ${case_name} when ${fixture} changes"
+  else bad "the real table does not run ${case_name} when ${fixture} changes"; fi
+done << 'PAIRS'
+tests/smoke/stranger_input.vcf.in expansions-and-rfc1-1-motif
+tests/smoke/stranger_input.vcf.in nextflow-report-parity-1-sections
+tests/smoke/stranger_input.vcf.in str-catalog-1-strchive
+tests/smoke/vntyper_testdata.sh vntyper-1
+tests/fixtures/vcf/stub-sample-countless.tbi input-validation-synthetic
+PAIRS
 
 printf '%s\n' bin/check_revel_header.sh > "${WORK}/changed.txt"
 selected=$("$S" select "${WORK}/changed.txt" 2> "${WORK}/why.txt")

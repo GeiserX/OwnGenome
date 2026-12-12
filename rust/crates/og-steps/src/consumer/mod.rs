@@ -46,7 +46,7 @@ pub const MT: u8 = 24;
 /// table with no such line was built before that, from the alleles alone,
 /// and has the wrong strand at sites on inverted blocks: `og consumer
 /// export` refuses it.
-pub const TABLE_FORMAT: &str = "2";
+pub(crate) const TABLE_FORMAT: &str = "2";
 /// The whole `## table_format:` line `og consumer build-sites` writes.
 pub const TABLE_FORMAT_LINE: &str =
     "## table_format: 2 (each site's strand from UCSC's hg19ToHg38 liftover chain)";
@@ -60,7 +60,7 @@ pub fn chrom_index(name: &str) -> Option<u8> {
 }
 
 /// The GRCh38 contig of the pipeline for a chromosome of [`CHROMS`].
-pub fn gvcf_contig(chrom: u8) -> String {
+pub(crate) fn gvcf_contig(chrom: u8) -> String {
     if chrom == MT {
         "chrM".to_owned()
     } else {
@@ -132,7 +132,7 @@ pub fn py_repr(s: &str) -> String {
 }
 
 /// Python's `repr()` of a list of str: `['a', 'b']`.
-pub fn py_repr_list<S: AsRef<str>>(items: &[S]) -> String {
+pub(crate) fn py_repr_list<S: AsRef<str>>(items: &[S]) -> String {
     let parts: Vec<String> = items.iter().map(|s| py_repr(s.as_ref())).collect();
     format!("[{}]", parts.join(", "))
 }

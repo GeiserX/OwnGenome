@@ -312,7 +312,7 @@ for mode in absent refreshed; do
   printf 'earlier comparison\n' > "$COMPARISON"
   : > "$FAKE_DOCKER_LOG"
   run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
-  output_has "$name" 'PharmCAT report .* is older than its input VCF'
+  output_has "$name" 'PharmCAT report .* is older than its input .*sample1\.vcf\.gz'
   output_has "$name" 'Run step 07 again before step 27'
   if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
     fail "step 27 ran the parser with a PharmCAT report from before the VCF"
@@ -325,6 +325,81 @@ touch -t 202601011208 "$BASH_JSON"
 run_expect 0 cpic-fresh-pharmcat "${SCRIPTS}/27-cpic-lookup.sh" sample1
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 did not resume with a fresh report and a current PyPGx summary"
+# Step 07 reads the companion gVCF only when it has an index (.tbi or .csi)
+# and a non-empty .pair.tsv provenance record: a usable gVCF or its index
+# added or replaced after the report makes the report stale, with the VCF
+# unchanged.
+GVCF="${G}/sample1/vcf/sample1.g.vcf.gz"
+had_gvcf=false
+[ -e "$GVCF" ] && had_gvcf=true
+: > "$GVCF"
+: > "${GVCF}.tbi"
+printf 'synthetic pair record\n' > "${GVCF}.pair.tsv"
+touch -t 202601011100 "$GVCF" "${GVCF}.tbi" "${GVCF}.pair.tsv"
+for input in "$GVCF" "${GVCF}.tbi"; do
+  name="cpic-stale-pharmcat-${input##*.}"
+  printf 'earlier recommendations\n' > "$REC"
+  touch -t 202601011209 "$input"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+  output_has "$name" "PharmCAT report .* is older than its input ${input}"
+  output_has "$name" 'Run step 07 again before step 27'
+  if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
+    fail "step 27 ran the parser with a PharmCAT report from before ${input}"
+  fi
+  [ ! -e "$REC" ] || fail "step 27 left earlier recommendations after refusing a report older than ${input}"
+  touch -t 202601011100 "$input"
+done
+# Step 07 also accepts a .csi index for the companion gVCF: a newer .csi
+# invalidates the report, while an older .csi keeps it current.
+rm -f "${GVCF}.tbi"
+: > "${GVCF}.csi"
+printf 'earlier recommendations\n' > "$REC"
+touch -t 202601011209 "${GVCF}.csi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 cpic-stale-pharmcat-csi "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_has cpic-stale-pharmcat-csi "PharmCAT report .* is older than its input ${GVCF}\\.csi"
+output_has cpic-stale-pharmcat-csi 'Run step 07 again before step 27'
+if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
+  fail "step 27 ran the parser with a PharmCAT report from before ${GVCF}.csi"
+fi
+[ ! -e "$REC" ] || fail "step 27 left earlier recommendations after refusing a report older than ${GVCF}.csi"
+touch -t 202601011100 "${GVCF}.csi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-fresh-pharmcat-csi "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report newer than ${GVCF}.csi"
+# Step 07 ignores a companion gVCF that lacks an index or a non-empty .pair.tsv
+# provenance file, reading the VCF instead. Those ignored companions must not
+# invalidate a current PharmCAT report.
+rm -f "${GVCF}.csi" "${GVCF}.tbi"
+touch -t 202601011209 "$GVCF"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-ignored-gvcf-no-index "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over an unindexed companion ${GVCF}"
+: > "${GVCF}.tbi"
+rm -f "${GVCF}.pair.tsv"
+touch -t 202601011209 "$GVCF" "${GVCF}.tbi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-ignored-gvcf-no-pair "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over a companion without .pair.tsv"
+: > "${GVCF}.pair.tsv"
+touch -t 202601011209 "$GVCF" "${GVCF}.tbi" "${GVCF}.pair.tsv"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-ignored-gvcf-empty-pair "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over a companion with an empty .pair.tsv"
+# An orphan index with no companion gVCF is ignored by step 07 and must not
+# invalidate a current PharmCAT report.
+rm -f "$GVCF" "${GVCF}.csi" "${GVCF}.tbi" "${GVCF}.pair.tsv"
+: > "${GVCF}.tbi"
+touch -t 202601011209 "${GVCF}.tbi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-orphan-gvcf-tbi "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over an orphan ${GVCF}.tbi"
+rm -f "${GVCF}.tbi" "${GVCF}.pair.tsv"
+if $had_gvcf; then
+  : > "$GVCF"
+  touch -t 202601011100 "$GVCF"
+fi
 touch -t 202601011100 "$VCF"
 touch -t 202601011203 "$BASH_JSON"
 touch -t 202601011204 "$summary"

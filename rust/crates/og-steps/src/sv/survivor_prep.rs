@@ -17,8 +17,8 @@
 //!   sites-only record keep their vote: nothing in them says the call is
 //!   absent, and SURVIVOR writes `./.` itself;
 //! - for `--caller cnvpytor`, its e-value (`pytorP1`) is not below
-//!   [`MAX_EVAL`] or its share of MAPQ 0 reads (`pytorQ0`) is not below
-//!   [`MAX_Q0`]: the rule step 05's `og sv add-callers` applies to the same
+//!   0.01 (`MAX_EVAL`) or its share of MAPQ 0 reads (`pytorQ0`) is not below
+//!   0.5 (`MAX_Q0`): the rule step 05's `og sv add-callers` applies to the same
 //!   calls. A missing or unreadable value is no evidence, so the call does
 //!   not vote;
 //! - for `--caller delly`, a DEL or DUP longer than [`DEPTH_MIN_SIZE`] bp
