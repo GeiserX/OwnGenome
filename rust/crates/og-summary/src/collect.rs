@@ -271,18 +271,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     let (sections, declared_sex) = if input.group == Group::C {
         // The declared sex the chrY filter of CNVpytor reads comes from
         // step 33's table when the run status and manifest have none.
-        let s = pycompat::mtime::escape(&input.sample);
-        let qc = folder
-            .index
-            .first(&[format!("qc/{s}_sample_qc.tsv")])
-            .map(|rel| crate::join(&input.sample_dir, rel));
-        let qc_declared = qc.and_then(|p| {
-            let rows = sections::read_tsv(&p).ok()?;
-            SampleQc::read(&p, &rows)
-                .ok()?
-                .declared_sex()
-                .map(str::to_owned)
-        });
+        let qc_declared = qc_table_declared(input, &folder);
         let declared_sex = declared(input, &folder, qc_declared.as_deref());
         let mut sections = read_c(input, &folder);
         post_c(
@@ -378,10 +367,25 @@ pub fn qc_declared(sections: &[Section]) -> Option<&str> {
         })
 }
 
-fn now() -> f64 {
+/// The Unix time now, in seconds; 0 for a clock before 1970.
+pub(super) fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// The declared sex step 33's table records, read from the file, for a
+/// group that does not read the `sample_qc` section (b and c). `None` when
+/// the table is missing or cannot be read.
+pub(super) fn qc_table_declared(input: &Input, folder: &Folder) -> Option<String> {
+    let s = pycompat::mtime::escape(&input.sample);
+    let rel = folder.index.first(&[format!("qc/{s}_sample_qc.tsv")])?;
+    let p = crate::join(&input.sample_dir, rel);
+    let rows = sections::read_tsv(&p).ok()?;
+    SampleQc::read(&p, &rows)
+        .ok()?
+        .declared_sex()
+        .map(str::to_owned)
 }
 
 /// The declared sex: the command line's, the run status's, the
