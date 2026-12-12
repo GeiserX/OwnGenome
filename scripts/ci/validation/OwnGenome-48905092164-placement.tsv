@@ -1,0 +1,85 @@
+proposed_phase	case	original_job	amd_s	intel_s	observed_cpu	other_job_if_observed	notes
+Base	01-fixture	base	17	19	both	150383854647	-
+Base	10-validate-setup	base	4	2	both	150383854647	-
+Base	20-align-02	base	134	105	both	150383854647	-
+Base	35-mosdepth-16b	base	67	57	both	150383854647	-
+Base	37-cyrius-21	base	44	33	both	150383854647	-
+A1	21-deepvariant-03	base	464	250	both	150383854647	-
+A1	30-clinvar-screen-06	base	6	4	both	150383854647	-
+A1	31-pharmcat-07	base	74	40	both	150383854647	-
+A1	32-roh-11	base	1	1	both	150383854647	-
+A1	33-mito-haplogroup-12	base	3	2	both	150383854647	-
+A1	34-indexcov-16	base	1	1	both	150383854647	-
+A1	40-vcfanno-30	base	2	2	both	150383854647	-
+A1	41-clinical-filter-23	base	5	3	both	150383854647	-
+A1	42-slivar-31	base	5	3	both	150383854647	-
+A2	38-pypgx-32	base	495	340	both	150383854647	-
+A2	39-cpic-27	base	1	0	both	150383854647	-
+A3	clinical-filter-mane-and-quality-1-tiers	1	15	18	both	149947918356	-
+A3	clinical-filter-mane-and-quality-3-modules	1	8	9	both	149947918356	-
+A3	comphet-phasing-1-reads	1	11	15	both	149947918356	-
+A3	single-source-lib-ownership	2	1	1	AMD		Intel uses AMD time
+A3	pgx-1-depth-check	3	1	0	both	150398352501	-
+A3	reports-and-pgx-correctness-pgx	5	2	1	Intel		AMD uses 1.51 times Intel rounded to nearest second
+A3	bash-step-14-imputation	6	2	2	both	149404403254	-
+A3	cpic-phenoconversion-1-medications	6	97	57	both	149404403254	-
+B1	22-gatk-haplotypecaller-03a	base	100	59	both	150383854647	-
+B1	bash-step-08-hla	base	249	180	both	150383854647	-
+B2	36-mito-variants-20	base	183	113	both	150383854647	-
+B2	60-nextflow	base	182	126	both	150383854647	-
+B3	50-html-report-24	base	4	3	both	150383854647	-
+B3	51-text-report	base	1	1	both	150383854647	-
+B3	90-report-assets	base	1	1	both	150383854647	-
+B4	bash-step-09-str	6	5	1	both	149404403254	-
+B4	output-contract-1-hg002	6	1	1	both	149404403254	-
+B4	acmg-sf-rules-1-reports	4	35	34	both	149947918376	-
+B4	callability-2-genes	3	34	25	both	150398352484	-
+B4	containers-software-versions	3	0	0	both	150398352501	-
+B4	i411-chrm-shifted-ref-1-step20	2	2	2	both	149947918311	-
+B4	bash-step-11-roh	2	8	0	both	149404403254	-
+B4	reports-and-pgx-correctness-reports	5	100	102	both	150398352462	-
+C1	hla-second-caller-1-bash	2	402	459	both	149947918376	-
+C2	alignment-markdup-gvcf-sex-2-ploidy	3	123	90	both	150398352501	-
+C2	clinvar-tier-allele-match	3	21	14	both	150398352501	-
+C2	clinvar-combined-allele-1	4	29	29	AMD		Intel uses AMD time
+C2	pgx-inhibitor-rows-1-contraindication	4	137	137	AMD		Intel uses AMD time
+C2	alignment-markdup-gvcf-sex-3-homref	5	104	122	both	150398352447	-
+C2	nextflow-from-fastq-3-sexcheck	5	88	98	both	150398352462	-
+C2	qc-3-cram-checksum	5	20	17	both	150398352510	-
+C2	rust-z2e-readers	6	1	1	both	149404403254	-
+D1	run-all-launcher-guards	3	414	359	both	150398352447	-
+D2	annotsv-sv-inputs-1-manta	1	8	8	AMD		Intel uses AMD time
+D2	live-server-1-weblog	1	15	13	both	150398352478	-
+D2	rust-c2b-traits	1	1	1	AMD		Intel uses AMD time
+D2	t3-run-fixes-2-root-tasks-owner	1	22	18	both	150398352478	-
+D2	t3-run-fixes-2-2-shared-outdir-stub	2	71	82	both	149947918376	-
+D2	vcf-precheck-ref-spotcheck-1	2	29	31	both	149947918311	-
+D2	clinical-filter-mane-and-quality-2-vep-norm	3	2	1	both	150398352462	-
+D2	families-file-1	3	160	108	both	150398352510	-
+D2	gvcf-pass-gate	4	1	1	both	149947918356	-
+D2	input-validation-synthetic	4	1	1	both	150398352478	-
+D2	qc-1-sample-qc	4	85	81	both	149404403563	-
+D2	reference-noalt	4	12	7	both	150398352478	-
+D2	i411-callability-exons-1-mosdepth	5	11	11	both	150398352462	-
+D2	reports-and-pgx-correctness-clinical	5	32	28	both	150398352510	-
+D2	cn-guard-1-mapq0	6	5	4	both	150398352478	-
+E1	align-read-count-gate-1	4	223	178	both	150398352478	-
+E1	alignment-markdup-gvcf-sex-1-align	4	111	90	both	149404403254	-
+E2	short-sample-id-stub	2	43	46	both	149947918311	-
+E2	sv-merge-consensus-check	2	6	6	both	149947918376	-
+E2	i411-nf-vcfanno-ops-1-score-tiers	3	24	16	Intel		AMD uses 1.51 times Intel rounded to nearest second
+E2	pharmcat-indel-refblocks-1	3	76	40	both	150398352510	-
+E2	screen-cpsr-sf-switch-1-stub	4	145	145	AMD		Intel uses AMD time
+E2	sv-merge-votes	5	9	7	both	150398352447	-
+E2	sv-mito-telomere-steps-1-sv-merge	5	6	5	both	150398352447	-
+E2	sv-mito-telomere-steps-5-giab	5	217	200	both	150398352510	-
+E2	clinvar-clip-check-1	6	8	10	both	149947918356	-
+E2	clinvar-conflicting-1	6	36	33	both	149404403254	-
+E2	clinvar-cpsr-quality-1	6	5	5	both	149947918356	-
+E2	screen-pgs-academic-optin-1-stub	6	32	35	both	149404403254	-
+F1	family-joint-1	1	413	413	AMD		Intel uses AMD time
+F2	pharmcat-mito-input-and-log-1-mtrnr1	6	131	152	both	149947918311	-
+F2	vendor-vcf-intake-1-bash	6	81	97	both	149947918356	-
+F2	vendor-vcf-intake-2-nf-report	6	88	116	both	149947918356	-
+F2	vendor-vcf-intake-3-nf-stops	6	70	99	both	149947918356	-
+F2	vendor-vcf-intake-5-docs	6	94	124	both	149947918356	-

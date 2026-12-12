@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Exercise the real stage driver with no network, case code or privileges.
+set -euo pipefail
+v=$PWD/scripts/ci/validation
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+scratch=$(cd "$scratch" && pwd)
+export GITHUB_WORKSPACE=$scratch RUNNER_TEMP=$scratch/temp E2E_WORK=$scratch/work
+export GITHUB_REPOSITORY=example/validation GITHUB_RUN_ATTEMPT=2 JOB=B GITHUB_OUTPUT=/dev/null
+mkdir -p "$scratch"/{bin,rust,scripts/ci,temp,tests/fixtures} "$E2E_WORK/report"
+ln -s "$v" "$scratch/scripts/ci/validation"
+cd "$scratch"
+export PATH="$scratch/bin:$PATH"
+printf '%s\n' synthetic > tests/fixtures/VERSION
+cat > bin/curl <<'EOF'
+#!/usr/bin/env bash
+[[ $* == *SHA256SUMS* ]] && { echo 'unused input' > SHA256SUMS; exit 0; }
+echo 'ok' > input
+EOF
+cat > bin/sha256sum <<'EOF'
+#!/usr/bin/env bash
+[[ -s input ]]
+EOF
+cat > bin/sudo <<'EOF'
+#!/usr/bin/env bash
+[[ $# == 5 && $1 == mv && $2 == -T && $3 == -- ]] || exit 1
+mv "$4" "$5"
+EOF
+cat > bin/gh <<'EOF'
+#!/usr/bin/env bash
+touch "$RUNNER_TEMP/forbidden"
+exit 1
+EOF
+echo '#!/usr/bin/env bash' > rust/og.sh
+# shellcheck disable=SC2016
+printf '%s\n' '#!/usr/bin/env bash' 'touch "$RUNNER_TEMP/built"' > scripts/setup.sh
+chmod +x bin/* scripts/setup.sh rust/og.sh
+cat > "$RUNNER_TEMP/phase.sh" <<'EOF'
+set -eu
+[[ -z $E2E_BASE_IN ]]
+echo "$PHASE $PROBE" >> "$RUNNER_TEMP/sequence"
+touch "$E2E_WORK/.layout-done"
+awk '{print $1 "\tpass"}' "$E2E_CASES" > "$E2E_WORK/report/results.tsv"
+EOF
+for part in first second third finish; do bash "$v/stage.sh" "$part"; done
+diff "$RUNNER_TEMP/sequence" - <<'EOF'
+Base false
+B1 true
+A1 false
+B2 true
+A2 false
+B3 true
+B4 true
+EOF
+[[ -e $RUNNER_TEMP/built && ! -e $RUNNER_TEMP/forbidden ]]
+echo 'Attempt two rebuilt all three producers without a previous artifact.'
+
+# Sentinels test both sides of each report boundary.
+export GENOME_DIR=$E2E_WORK/genome SAMPLE=synthetic HOLD=$E2E_WORK-private PHASE=B1 PROBE=false
+export V=$v REPO=$scratch OUT=$RUNNER_TEMP/hashes
+# shellcheck source=/dev/null
+source "$v/hooks.sh"
+hla_dir="$GENOME_DIR/$SAMPLE/hla_t1k"
+nf_dir="$GENOME_DIR/nf-results"
+mkdir -p "$HOLD" "$hla_dir" "$nf_dir"
+touch "$hla_dir/original" "$nf_dir/original"
+exec 3>/dev/null
+case_after bash-step-08-hla pass 1
+PHASE=B2
+case_after 60-nextflow pass 1
+PHASE=B3
+[[ ! -e $hla_dir && ! -e $nf_dir ]]
+case_before 50-html-report-24
+# A leaked HLA directory must fail before either report starts.
+mkdir "$hla_dir"
+set +e
+(set -e; case_before 50-html-report-24)
+rc=$?
+set -e
+[[ $rc -ne 0 ]]
+if hidden "$HOLD/hla" "$hla_dir"; then exit 1; fi
+rmdir "$hla_dir"
+case_before 51-text-report
+case_after 51-text-report pass 1
+case_before 90-report-assets
+[[ -f $nf_dir/original && ! -e $hla_dir ]]
+case_after 90-report-assets pass 1
+[[ -f $hla_dir/original && -f $nf_dir/original ]]
+echo 'Report visibility and restoration checks passed.'

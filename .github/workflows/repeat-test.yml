@@ -1,127 +1,410 @@
-name: Repeat a test
-
-# Runs one test many times, each run in a fresh job on its own runner, to
-# tell a flaky test from a broken one: a flake fails a few runs out of many,
-# a broken test fails them all. Start it from the Actions tab with the test's
-# path and the number of runs. It also runs on a pull request that changes
-# this file, with the defaults, so a change to it is seen working.
-#
-# One extra run, "control", runs a test that always fails. The summary
-# counts the failed runs and fails when any did, or when the control did
-# not fail, so a count of zero failures is never a count that could not
-# see one.
+# Disposable measurement ref only. Do not merge this file.
+name: Paired core validation
 on:
   workflow_dispatch:
-    inputs:
-      test:
-        description: "Test to repeat (a tests/test_*.sh)"
-        default: tests/test_annotsv_benign_mane.sh
-      runs:
-        description: "How many runs (1 to 60)"
-        default: "30"
-  pull_request:
-    branches: [main]
-    paths: [.github/workflows/repeat-test.yml]
-
 permissions:
+  actions: read
   contents: read
-
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+  group: paired-core-validation
+  cancel-in-progress: false
 env:
-  TEST: ${{ inputs.test || 'tests/test_annotsv_benign_mane.sh' }}
-  RUNS: ${{ inputs.runs || '30' }}
-
+  OG_ARCHES: x86_64
+  OG_DARWIN_ARCHES: ''
+  E2E_WORK: /mnt/e2e-work
+  E2E_MIN_FREE_GB: '10'
+  E2E_FETCH_ORDER: mirror-first
+  E2E_DATA_MIRROR: https://github.com/GeiserX/OwnGenome/releases/download/e2e-data-1
+  E2E_DATA_BUDGET: '2400'
+  TRANSFER_POLL_SECONDS: '120'
+  TRANSFER_WAIT_SECONDS: '3000'
 jobs:
-  plan:
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 5
-    outputs:
-      runs: ${{ steps.plan.outputs.runs }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check the inputs and list the runs
-        id: plan
-        run: |
-          case "$TEST" in
-            tests/test_*.sh) ;;
-            *) echo "ERROR: '${TEST}' is not a tests/test_*.sh"; exit 1 ;;
-          esac
-          [ -f "$TEST" ] || { echo "ERROR: ${TEST} does not exist"; exit 1; }
-          case "$RUNS" in ''|*[!0-9]*) echo "ERROR: runs must be a whole number, got '${RUNS}'"; exit 1 ;; esac
-          n=$((10#$RUNS))
-          [ "$n" -ge 1 ] && [ "$n" -le 60 ] || { echo "ERROR: runs must be 1 to 60, got ${n}"; exit 1; }
-          echo "runs=$( (seq 1 "$n"; echo control) | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
-          echo "${TEST}: ${n} runs and the control"
-
-  run:
-    needs: plan
-    name: run ${{ matrix.run }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+  og:
+    name: og
+    if: github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
     timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and seal the binary for this attempt
+        run: |
+          scripts/setup.sh --og
+          rust/og.sh check --required
+          mkdir -p "$RUNNER_TEMP/og"
+          tar --zstd -cf "$RUNNER_TEMP/og/payload.tar.zst" -C bin/.og og-linux-x86_64
+          bash scripts/ci/validation/transfer.sh seal og "$RUNNER_TEMP/og"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-og
+          path: ${{ runner.temp }}/og/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  base:
+    name: Base
+    if: github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
     strategy:
       fail-fast: false
-      # GitHub runs at most 20 jobs at once on this account; leave room for
-      # the other workflows.
-      max-parallel: 6
       matrix:
-        run: ${{ fromJSON(needs.plan.outputs.runs) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # The step records the test's exit code in the name of a small
-      # artifact and passes, so a failed test leaves the job green and the
-      # summary below is the one place that counts.
-      - name: Run the test
+        leg: [Base]
+    steps: &legs
+      - *checkout
+      - name: Require an available upstream stage
         env:
-          RUN: ${{ matrix.run }}
+          LEG: ${{ matrix.leg }}
         run: |
-          t=$TEST
-          if [ "$RUN" = control ]; then
-            t="${RUNNER_TEMP}/test_planted.sh"
-            echo 'echo "planted failure"; exit 1' > "$t"
-          fi
-          rc=0
-          bash "$t" || rc=$?
-          echo "run ${RUN}: exit ${rc}"
-          echo "$rc" > "${RUNNER_TEMP}/rc"
-          echo "RC=${rc}" >> "$GITHUB_ENV"
+          if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then test "${PRIOR:-success}" = success; fi
+          echo "JOB=$LEG" >> "$GITHUB_ENV"
+      - name: Runner CPU
+        run: |
+          cpu="$(lscpu | awk -F': *' '/^Model name/ && !n++ {print $2}'), $(nproc) CPUs"
+          echo "$cpu"
+          echo "Runner: ${cpu}" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Some runners come with a 72 GB root disk and a second, blank NVMe
+      # disk: 220.7 GB with no partition and no file system on an
+      # ubuntu-26.04 runner (probe run 42037810203 on the geiresx fork); the
+      # 145 GB runners have none. On a 72 GB runner a heavy leg ran out of
+      # disk with 16 GB free before its cases (run 42018365546, shard 1),
+      # where the same cases need about 26 GB (run 41995719742, shard 1).
+      # A blank disk is formatted and mounted at /mnt, where the steps below
+      # put the work area and Docker's images.
+      - name: Mount a spare disk
+        # Only on GitHub's throwaway runners: on our own runners a blank
+        # disk is never ours to format.
+        if: runner.environment == 'github-hosted'
+        run: |
+          if mountpoint -q /mnt; then echo "/mnt is already a mount"; df -h /mnt; exit 0; fi
+          disk=""
+          while read -r name type size; do
+            [ "$type" = disk ] || continue
+            # A real disk: some runner images list /dev/zram0 as a disk of
+            # 0 bytes, and mkfs.ext4 stops on it.
+            case $name in /dev/zram*|/dev/ram*|/dev/loop*) continue ;; esac
+            [ "${size:-0}" -gt 0 ] || continue
+            # Blank: no partition, no file system, nothing mounted.
+            [ "$(lsblk -nro NAME "$name" | wc -l)" -eq 1 ] || continue
+            [ -z "$(lsblk -ndro FSTYPE,MOUNTPOINT "$name" | tr -d ' ')" ] || continue
+            disk=$name
+          done < <(lsblk -dnbpo NAME,TYPE,SIZE)
+          if [ -z "$disk" ]; then echo "No blank disk on this runner"; exit 0; fi
+          echo "Formatting ${disk} ($(lsblk -ndo SIZE "$disk")) and mounting it at /mnt"
+          sudo mkfs.ext4 -q -F -E nodiscard "$disk"
+          sudo mkdir -p /mnt
+          sudo mount -o noatime "$disk" /mnt
+          df -h / /mnt
+          echo "Spare disk: ${disk}, $(df -h --output=avail /mnt | tail -1 | tr -d ' ') free at /mnt" >> "$GITHUB_STEP_SUMMARY"
+
+      # Before anything is pulled or restored: the legs ran out of disk on
+      # 2026-11-04 with only part of the preinstalled software removed.
+      - uses: ./.github/actions/free-disk
+      - name: Use the same absolute workspace on all legs
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$E2E_WORK" "$E2E_WORK-private"
+          mkdir -p "$RUNNER_TEMP/e2e-data"
+          echo "E2E_DATA_CACHE=$RUNNER_TEMP/e2e-data" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          name: result-${{ matrix.run }}-exit-${{ env.RC }}
-          path: ${{ runner.temp }}/rc
-          # A rerun of a job may write the same name again.
-          overwrite: true
-          retention-days: 1
+          distribution: 'temurin'
+          java-version: '17'
 
-  summary:
-    needs: [plan, run]
-    if: always() && needs.plan.result == 'success'
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    steps:
-      - name: Count the failed runs
+      - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          version: "26.10.5"
+
+      # Docker 29 on the ubuntu-26.04 image keeps images in containerd's
+      # store, which holds each layer twice: the compressed blob in its
+      # content store and the unpacked snapshot. DeepVariant's, GATK's and
+      # VNtyper's images took 24.8 GB of disk there and 17.6 GB in the
+      # classic overlay2 store, on 26.04 and on 24.04 alike (probe run
+      # 41957796291 on the geiresx fork). With every case image on it, a
+      # 72 GB runner (48 GB free) ran out in the pre-pull (run 41938436657,
+      # shards 2 and 5). Runs before any image is restored or pulled; the
+      # images already in the containerd store are pruned first, as overlay2
+      # would not see them. When /mnt is a spare disk with more room than /,
+      # Docker's data root moves there too.
+      - name: Docker image store
         env:
-          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENV: ${{ runner.environment }}
         run: |
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
-            -q '.artifacts[] | select(.name | startswith("result-")) | "\(.created_at)\t\(.id)\t\(.name)"' \
-            | sort -t$'\t' -k1,1 -k2,2n \
-            | sed -n 's/^.*\tresult-\(.*\)-exit-\([0-9]*\)$/\1\t\2/p' \
-            | awk -F'\t' '{ last[$1] = $2 } END { for (s in last) print s "\t" last[s] }' > results.tsv
-          # A rerun leaves the old attempt's artifact beside the new one;
-          # the newest result of each run counts.
-          sort -V results.tsv
-          ctl=$(awk -F'\t' '$1 == "control" {print $2}' results.tsv)
-          [ -n "$ctl" ] && [ "$ctl" -ne 0 ] || { echo "FAIL: the control run should fail, its exit is '${ctl:-missing}'"; exit 1; }
-          n=$(awk -F'\t' '$1 != "control"' results.tsv | wc -l)
-          bad=$(awk -F'\t' '$1 != "control" && $2 != 0' results.tsv | wc -l)
-          echo "${TEST}: ${bad} of ${n} runs failed (the control failed, as it should)." | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$n" -eq "$((10#$RUNS))" ] || { echo "FAIL: ${n} results found, ${RUNS} runs planned"; exit 1; }
-          [ "$bad" -eq 0 ] || { echo "FAIL: runs that failed: $(awk -F'\t' '$1 != "control" && $2 != 0 {print $1}' results.tsv | paste -sd' ' -)"; exit 1; }
+          change=.
+          if docker info -f '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter; then
+            change+=' | .features["containerd-snapshotter"] = false'
+          fi
+          if mountpoint -q /mnt && [ "$(df --output=avail -k /mnt | tail -1)" -gt "$(df --output=avail -k / | tail -1)" ] \
+            && [ "$(docker info -f '{{.DockerRootDir}}')" != /mnt/docker ]; then
+            change+=' | .["data-root"] = "/mnt/docker"'
+          fi
+          if [ "$change" != . ] && [ "$RUNNER_ENV" != github-hosted ]; then
+            # Our runners have no systemd to restart dockerd: their daemon
+            # must already use overlay2 without the containerd store.
+            echo "::error::This runner's dockerd needs the change ${change}; set it in the runner image."; exit 1
+          fi
+          if [ "$change" != . ]; then
+            docker image prune -a -f > /dev/null
+            f=/etc/docker/daemon.json
+            { [ -s "$f" ] && sudo cat "$f" || echo '{}'; } | jq "$change" | sudo tee "${f}.new" > /dev/null
+            sudo mv "${f}.new" "$f"
+            sudo systemctl restart docker
+          fi
+          driver=$(docker info -f '{{.Driver}}') root=$(docker info -f '{{.DockerRootDir}}')
+          echo "Docker $(docker version -f '{{.Server.Version}}'), storage driver ${driver}, data root ${root}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$driver" = overlay2 ] || { echo "::error::Docker's storage driver is ${driver}, not overlay2."; exit 1; }
+          if mountpoint -q /mnt && [[ "$change" == *data-root* ]] && [ "$root" != /mnt/docker ]; then
+            echo "::error::Docker's data root is ${root}, not /mnt/docker on the spare disk."; exit 1
+          fi
+          df -h / /mnt
+
+      # Images are cached in four entries, one per group of
+      # `scripts/ci/e2e-run.sh --image-groups`, each keyed on its own image
+      # list: a version bump misses one group's key, and that group restores
+      # the newest older entry of the group (restore-keys) and pulls only
+      # what changed. Only runs on main save (see the save step), and caches
+      # saved on main are the ones every pull request can read.
+      - name: Image cache keys
+        id: keys
+        run: |
+          grep -qx 'IMAGE_GROUPS=4' scripts/ci/e2e-run.sh \
+            || { echo "::error::IMAGE_GROUPS in scripts/ci/e2e-run.sh is not 4: change the cache steps of e2e.yml with it."; exit 1; }
+          scripts/ci/e2e-run.sh --image-groups > "${RUNNER_TEMP}/image-groups.txt"
+          for g in 0 1 2 3; do
+            # Only refs that can be saved: a digest bump never changes an entry.
+            h=$(awk -v g="$g" '$1 == g && $2 !~ /@/ {print $2}' "${RUNNER_TEMP}/image-groups.txt" | sort | sha256sum | cut -c1-16)
+            # "ovl": saved from the overlay2 store (step "Docker image store").
+            # 7 of the 46 archives saved from containerd's store did not load
+            # into overlay2 (run 41960912641), and an exact key hit never
+            # saves again, so the old entries are left behind.
+            echo "g${g}=e2e-images-ovl-g${g}-${h}" | tee -a "$GITHUB_OUTPUT"
+          done
+
+      - name: Restore cached images, group 0
+        id: images0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images/g0
+          key: ${{ steps.keys.outputs.g0 }}
+          restore-keys: e2e-images-ovl-g0-
+
+      - name: Restore cached images, group 1
+        id: images1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images/g1
+          key: ${{ steps.keys.outputs.g1 }}
+          restore-keys: e2e-images-ovl-g1-
+
+      - name: Restore cached images, group 2
+        id: images2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images/g2
+          key: ${{ steps.keys.outputs.g2 }}
+          restore-keys: e2e-images-ovl-g2-
+
+      - name: Restore cached images, group 3
+        id: images3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images/g3
+          key: ${{ steps.keys.outputs.g3 }}
+          restore-keys: e2e-images-ovl-g3-
+
+      # One image per file; the four groups load side by side. An image that
+      # does not load is pulled by e2e-run.sh like any missing image.
+      - name: Load cached images
+        env:
+          HITS: ${{ steps.images0.outputs.cache-hit || 'false' }} ${{ steps.images1.outputs.cache-hit || 'false' }} ${{ steps.images2.outputs.cache-hit || 'false' }} ${{ steps.images3.outputs.cache-hit || 'false' }}
+        run: |
+          # The archives that loaded, so the summary calls only them restored.
+          loaded="${RUNNER_TEMP}/images-loaded.txt"
+          : > "$loaded"
+          for d in "${RUNNER_TEMP}"/images/g*; do
+            [ -d "$d" ] || continue
+            (
+              for f in "$d"/*.tar.zst; do
+                [ -f "$f" ] || continue
+                if zstd -dc "$f" | docker load -q > /dev/null; then echo "${f##*/}" >> "$loaded"
+                else echo "::warning::${f##*/} did not load; e2e-run.sh pulls it"; fi
+                # Loaded, the archive only takes disk.
+                rm -f "$f"
+              done
+            ) &
+          done
+          wait
+          rm -rf "${RUNNER_TEMP}/images"
+          echo "Image cache: $(wc -l < "$loaded") images loaded in ${SECONDS} s; exact key hit per group 0-3: ${HITS}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify both partitions and prepare a disposable case runner
+        id: cases-list
+        run: bash scripts/ci/validation/stage.sh plan
+      - name: Pull pinned images
+        run: scripts/ci/e2e-run.sh --pull-images
+      - name: Data cache keys
+        id: data-keys
+        run: |
+          . versions.env
+          echo "mocha=e2e-data-mocha-${MOCHA_PANEL_MANIFEST_SHA256:0:16}-chr20" | tee -a "$GITHUB_OUTPUT"
+          echo "archaic=e2e-data-1kg-sites-${ARCHAIC_1KG_SITES_MD5}" | tee -a "$GITHUB_OUTPUT"
+          echo "hla=$(scripts/ci/e2e-run.sh --data-key hla)" | tee -a "$GITHUB_OUTPUT"
+          echo "pgs=$(scripts/ci/e2e-run.sh --data-key pgs)" | tee -a "$GITHUB_OUTPUT"
+          echo "catalogs=$(scripts/ci/e2e-run.sh --data-key catalogs)" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore cached data, MoChA panel
+        id: data-mocha
+        if: steps.cases-list.outputs.data_mocha == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.E2E_DATA_CACHE }}/mocha
+          key: ${{ steps.data-keys.outputs.mocha }}
+
+      - name: Restore cached data, 1000 Genomes sites
+        id: data-archaic
+        if: steps.cases-list.outputs.data_archaic == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.E2E_DATA_CACHE }}/archaic
+          key: ${{ steps.data-keys.outputs.archaic }}
+
+      - name: Restore cached data, IPD-IMGT/HLA and GENCODE
+        id: data-hla
+        if: steps.cases-list.outputs.data_hla == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.E2E_DATA_CACHE }}/hla
+          key: ${{ steps.data-keys.outputs.hla }}
+
+      - name: Restore cached data, PGS Catalog scores
+        id: data-pgs
+        if: steps.cases-list.outputs.data_pgs == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.E2E_DATA_CACHE }}/pgs
+          key: ${{ steps.data-keys.outputs.pgs }}
+
+      - name: Restore cached data, table builders' downloads
+        id: data-catalogs
+        if: steps.cases-list.outputs.data_catalogs == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.E2E_DATA_CACHE }}/catalogs
+          key: ${{ steps.data-keys.outputs.catalogs }}
+      - name: First phase
+        env: &read
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/validation/stage.sh first
+      - name: Publish the shared producer or first delta
+        if: matrix.leg == 'Serial' || matrix.leg == 'Base' || matrix.leg == 'A'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.leg == 'A' && 'A1' || matrix.leg }}
+          path: ${{ runner.temp }}/${{ matrix.leg == 'A' && 'A1' || matrix.leg }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Second phase
+        if: contains(fromJSON('["A","B","C","D","E","F"]'), matrix.leg)
+        env: *read
+        run: bash scripts/ci/validation/stage.sh second
+      - name: Publish the second delta
+        if: matrix.leg == 'A'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-A2
+          path: ${{ runner.temp }}/A2/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Finish consumers after both deltas
+        if: matrix.leg == 'A' || matrix.leg == 'B'
+        env: *read
+        run: bash scripts/ci/validation/stage.sh third
+      - name: Require successful producer completion
+        env: *read
+        run: bash scripts/ci/validation/stage.sh finish
+      - name: Seal case fingerprints
+        run: |
+          mkdir "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/hashes"
+          test "$(find . -maxdepth 1 -name '*.json' | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/list")"
+          tar --zstd -cf "$RUNNER_TEMP/evidence/payload.tar.zst" -- *.json
+          bash "$GITHUB_WORKSPACE/scripts/ci/validation/transfer.sh" seal "hash-$JOB" "$RUNNER_TEMP/evidence"
+      - name: Keep only hashes as evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ github.run_id }}-${{ github.run_attempt }}-hash-${{ matrix.leg }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 2
+  serial:
+    name: Serial
+    if: github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [Serial]
+    steps: *legs
+  split:
+    name: ${{ matrix.leg }}
+    needs: base
+    env:
+      PRIOR: ${{ needs.base.result }}
+    if: always() && !cancelled() && github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [A, B, C, D, E, F]
+    steps: *legs
+  reference:
+    name: ${{ matrix.leg }}
+    needs: serial
+    env:
+      PRIOR: ${{ needs.serial.result }}
+    if: always() && !cancelled() && github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [Ref1, Ref2, Ref3, Ref4, Ref5, Ref6]
+    steps: *legs
+  compare:
+    needs: [og, base, serial, split, reference]
+    if: always() && !cancelled() && github.ref == 'refs/heads/ci/validate-core-layout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Require all 84 cases and compare every captured byte
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STATUS: ${{ join(needs.*.result, ' ') }}
+          TRANSFER_WAIT_SECONDS: '180'
+        run: |
+          [[ $STATUS == 'success success success success success' ]]
+          v=scripts/ci/validation
+          prefix="split-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-hash-"
+          GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[].name' > "$RUNNER_TEMP/available"
+          for leg in Serial Ref{1..6} Base {A..F}; do
+            if ! grep -Fxq "$prefix$leg" "$RUNNER_TEMP/available"; then
+              echo "::error::No complete paired evidence in this attempt. A job-only retry cannot certify equivalence."
+              exit 1
+            fi
+          done
+          for leg in Serial Ref{1..6} Base {A..F}; do
+            target=candidate
+            case "$leg" in Serial|Ref*) target=baseline ;; esac
+            dir="$RUNNER_TEMP/$target/$leg"
+            bash "$v/transfer.sh" fetch "hash-$leg" "$leg" "$dir"
+            tar --zstd -xf "$dir/payload.tar.zst" -C "$dir"
+          done
+          node "$v/inventory.mjs" compare "$v/OwnGenome-48905092164-placement.tsv" \
+            "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/candidate"

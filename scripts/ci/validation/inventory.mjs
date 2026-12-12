@@ -1,0 +1,244 @@
+// Private, serial snapshots. Only CASE.json belongs in comparison artifacts.
+// The hidden local state holds hashed paths and stat fingerprints so unchanged
+// multi-GB inputs need only one read per job. Never print filesystem errors.
+import { createHash } from 'node:crypto';
+import {
+  closeSync, constants, fchownSync, fstatSync, lstatSync, mkdirSync, openSync,
+  readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+
+const caseId = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const digest = /^[0-9a-f]{64}$/;
+const skipWork = new Set(['fixture', 'logs', 'report', 'notes.md', 'mirror']);
+const hash = data => createHash('sha256').update(data).digest('hex');
+const encode = value => JSON.stringify(value) + '\n';
+const stat = path => lstatSync(path, { bigint: true });
+const buffer = Buffer.allocUnsafe(1024 * 1024);
+const slash = Buffer.from('/');
+
+function check(ok) {
+  if (!ok) throw new Error('invalid inventory');
+}
+
+function checkRecord(path, kind, sha256) {
+  check(typeof path === 'string' && digest.test(path));
+  check(typeof sha256 === 'string' && digest.test(sha256));
+  check(kind === 'file' || kind === 'symlink');
+}
+
+function fingerprint(s) {
+  return [s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].join(':');
+}
+
+function payload(path, kind, stamp) {
+  if (kind === 'symlink') {
+    const target = readlinkSync(path, { encoding: 'buffer' });
+    check(fingerprint(stat(path)) === stamp);
+    return hash(target);
+  }
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const h = createHash('sha256');
+    check(fingerprint(fstatSync(fd, { bigint: true })) === stamp);
+    let n;
+    while ((n = readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      h.update(buffer.subarray(0, n));
+    }
+    check(fingerprint(stat(path)) === stamp);
+    return h.digest('hex');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Preserve arbitrary filename bytes. Only the root label and the relative
+// path enter the digest. Never descend into links, even links to directories.
+function scan(roots, previous) {
+  const files = new Map();
+  const rootPaths = Object.values(roots).map(root => Buffer.from(root));
+  function walk(dir, prefix, workRoot) {
+    for (const name of readdirSync(dir, { encoding: 'buffer' })) {
+      const leaf = name.toString();
+      if (leaf === '.git' || (workRoot && skipWork.has(leaf))) continue;
+      const path = Buffer.concat([dir, slash, name]);
+      const relative = Buffer.concat([prefix, name]);
+      const s = stat(path);
+      if (s.isDirectory()) {
+        // A nested WORK belongs only to WORK, never also to REPO.
+        if (rootPaths.some(root => path.equals(root))) continue;
+        walk(path, Buffer.concat([relative, slash]), false);
+      } else if (s.isFile() || s.isSymbolicLink()) {
+        const key = hash(relative);
+        check(!files.has(key));
+        const kind = s.isFile() ? 'file' : 'symlink';
+        const stamp = fingerprint(s);
+        const prior = previous.get(key);
+        const sha256 = prior?.stamp === stamp ? prior.sha256 : payload(path, kind, stamp);
+        files.set(key, { stamp, kind, sha256 });
+      }
+    }
+  }
+  for (const [label, root] of Object.entries(roots)) {
+    walk(Buffer.from(root), Buffer.from(label + '/'), label === 'WORK');
+  }
+  return files;
+}
+
+function changes(previous, current) {
+  const outputs = [];
+  for (const [path, { stamp, kind, sha256 }] of current) {
+    const prior = previous.get(path);
+    if (prior?.stamp === stamp) continue;
+    outputs.push({ path, change: prior ? 'modified' : 'created', kind, sha256 });
+  }
+  for (const [path, { kind, sha256 }] of previous) {
+    if (!current.has(path)) outputs.push({ path, change: 'deleted', kind, sha256 });
+  }
+  return outputs.sort((a, b) => a.path < b.path ? -1 : 1);
+}
+
+// The non-sudo harness must be able to read the final hashes.
+function giveToCaller(fd) {
+  if (process.getuid() === 0 && process.env.SUDO_UID) {
+    fchownSync(fd, Number(process.env.SUDO_UID), Number(process.env.SUDO_GID));
+  }
+}
+
+function writePrivate(path, value, publish = false) {
+  const fd = openSync(path, 'wx', 0o600);
+  try {
+    writeFileSync(fd, encode(value));
+    if (publish) giveToCaller(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function snapshot(mode, work, repo, out, id) {
+  const roots = { WORK: realpathSync(work), REPO: realpathSync(repo) };
+  check(roots.WORK !== roots.REPO);
+  out = resolve(out);
+  const existing = lstatSync(out, { throwIfNoEntry: false });
+  const dest = existing ? realpathSync(out) : join(realpathSync(dirname(out)), basename(out));
+  for (const root of Object.values(roots)) {
+    check(root !== sep && dest !== root && !dest.startsWith(root + sep));
+  }
+  if (!existing) {
+    check(mode === 'before');
+    mkdirSync(out, { mode: 0o700 });
+    const fd = openSync(out, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      giveToCaller(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } else {
+    check(existing.isDirectory());
+  }
+
+  const state = join(out, '.inventory-state');
+  const next = join(out, '.inventory-next');
+  const scope = hash(encode(roots));
+  const saved = lstatSync(state, { throwIfNoEntry: false });
+  let previous = new Map();
+  if (saved) {
+    check(saved.isFile());
+    const data = JSON.parse(readFileSync(state, 'utf8'));
+    check(data.scope === scope && data.next === mode && Array.isArray(data.files));
+    previous = new Map(data.files);
+    check(previous.size === data.files.length);
+    for (const [path, { stamp, kind, sha256 }] of previous) {
+      checkRecord(path, kind, sha256);
+      check(typeof stamp === 'string' && /^-?\d+(:-?\d+){5}$/.test(stamp));
+    }
+  } else {
+    check(mode === 'before');
+  }
+  const current = scan(roots, previous);
+  if (mode === 'after') {
+    writePrivate(join(out, id + '.json'), { case: id, outputs: changes(previous, current) }, true);
+  }
+  writePrivate(next, { scope, next: mode === 'before' ? 'after' : 'before', files: [...current] });
+  renameSync(next, state);
+}
+
+function roster(tsv) {
+  const [header, ...rows] = readFileSync(tsv, 'utf8').trimEnd().split(/\r?\n/);
+  const columns = header.split('\t');
+  const index = columns.indexOf('case');
+  check(index >= 0 && index === columns.lastIndexOf('case'));
+  const ids = rows.map(row => row.split('\t')[index]);
+  check(ids.length === 84 && ids.every(id => id && caseId.test(id)) && new Set(ids).size === 84);
+  return ids;
+}
+
+// Enforce the writer's canonical format, including unique sorted path hashes.
+// Duplicate keys, extra fields and malformed output must fail even on both sides.
+function manifest(file, id) {
+  const raw = readFileSync(file, 'utf8');
+  const data = JSON.parse(raw);
+  check(data.case === id && Array.isArray(data.outputs));
+  let last = '';
+  const outputs = data.outputs.map(({ path, change, kind, sha256 }) => {
+    checkRecord(path, kind, sha256);
+    check(path > last);
+    check(['created', 'modified', 'deleted'].includes(change));
+    last = path;
+    return { path, change, kind, sha256 };
+  });
+  check(raw === encode({ case: id, outputs }));
+  return hash(raw);
+}
+
+function collect(root, ids) {
+  const cases = new Map();
+  let invalid = 0;
+  function walk(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = join(dir, entry.name);
+      if (entry.isDirectory()) walk(file);
+      else if (!entry.isFile()) invalid++;
+      else if (entry.name.endsWith('.json')) {
+        const id = entry.name.slice(0, -5);
+        if (!ids.includes(id)) {
+          invalid++;
+        } else if (cases.has(id)) {
+          cases.set(id, null);
+        } else {
+          try {
+            cases.set(id, manifest(file, id));
+          } catch {
+            cases.set(id, null);
+          }
+        }
+      }
+    }
+  }
+  check(stat(root).isDirectory());
+  walk(root);
+  return { cases, invalid };
+}
+
+function compare(tsv, baseline, candidate) {
+  const ids = roster(tsv);
+  const left = collect(baseline, ids);
+  const right = collect(candidate, ids);
+  const bad = ids.filter(id => !left.cases.get(id) || left.cases.get(id) !== right.cases.get(id));
+  const invalid = left.invalid + right.invalid;
+  console.log(`cases=${ids.length} mismatched=${bad.length} invalid=${invalid}` +
+    (bad.length ? ' ' + bad.join(' ') : ''));
+  if (bad.length || invalid) process.exitCode = 1;
+}
+
+try {
+  const [mode, ...args] = process.argv.slice(2);
+  if (mode === 'compare' && args.length === 3) compare(...args);
+  else if ((mode === 'before' && args.length === 3) ||
+           (mode === 'after' && args.length === 4 && caseId.test(args[3]))) snapshot(mode, ...args);
+  else check(false);
+} catch {
+  console.error('Inventory failed.');
+  process.exitCode = 1;
+}
