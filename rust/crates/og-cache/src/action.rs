@@ -123,6 +123,7 @@ pub struct Action {
     memo: Option<Memo>,
     genome: Option<PathBuf>,
     downloads: Option<PathBuf>,
+    assets: Option<PathBuf>,
     /// The workspace a run resumes (a configured workflow): its receipt,
     /// sealed with the same key, decides with the inputs whether the
     /// outputs are legacy.
@@ -347,6 +348,9 @@ fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+const EXTERNAL: &str = "outside the genome and downloads folders has no upgrade record";
+const NO_ASSETS: &str = "has no complete record of the shipped assets at upgrade";
+
 /// What happened since the upgrade to an index beside a tracked input, or
 /// None when it is the one of the upgrade (or there was none): `held` its
 /// snapshot entry, `now` its digest, `had` whether the upgrade stamps saw
@@ -475,6 +479,7 @@ impl Action {
         Action {
             step: step.to_owned(),
             recipe: recipe.to_owned(),
+            assets: crate::upgrade::shipped_assets(),
             ..Action::default()
         }
     }
@@ -494,6 +499,13 @@ impl Action {
     /// `OG_DOWNLOADS`, whose files the upgrade stamps cover too.
     pub fn downloads_dir(mut self, dir: Option<&Path>) -> Self {
         self.downloads = dir.map(Path::to_path_buf);
+        self
+    }
+
+    /// The checkout's shipped assets. Embedders that supply their own
+    /// installation root must set this before the first token.
+    pub fn assets_dir(mut self, dir: &Path) -> Self {
+        self.assets = Some(dir.to_path_buf());
         self
     }
 
@@ -684,6 +696,15 @@ impl Action {
                 )));
             }
         }
+        // Take the upgrade baseline before reading even the first declared
+        // input. The first action need not use any of the shipped assets.
+        let stamps: Option<Stamps> = match &self.genome {
+            Some(g) => {
+                crate::upgrade::with_assets(g, self.downloads.as_deref(), self.assets.as_deref())
+                    .map_err(Refused)?
+            }
+            None => None,
+        };
         let memo = self.memo.as_ref();
         // A file's bytes and its receipt evidence, read once here: a
         // receipt that records these bytes, none, or one that does not.
@@ -782,52 +803,84 @@ impl Action {
                 });
             }
         }
-        // The upgrade evidence of every fact, one way for all: the snapshot
-        // entry holds the first digest og saw (the file of the upgrade only
-        // while it keeps the stamp the upgrade recorded), and a file that
-        // appeared, was replaced or is gone since leaves nothing to show
-        // what an old output was made from. A folder that cannot be written
-        // has no snapshot.
-        let stamps: Option<Stamps> = match &self.genome {
-            Some(g) => {
-                crate::upgrade::load_or_record(g, self.downloads.as_deref()).map_err(Refused)?
-            }
-            None => None,
-        };
+        // The snapshot keeps the first proven digest for each stamped
+        // input. Assets already have digests in the upgrade record itself.
         let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
         for f in &mut facts {
+            let Some(path) = f.path.as_deref() else {
+                continue;
+            };
+            let input = decls[f.of];
+            if input.workspace {
+                continue;
+            }
+            // Shipped content is already in the immutable upgrade record.
+            // A later first-use snapshot (including one left by an older
+            // version) cannot supply a missing asset or custom baseline.
+            if let Some(relative) = self
+                .assets
+                .as_deref()
+                .and_then(|a| path.strip_prefix(a).ok())
+            {
+                match stamps.as_ref().and_then(|s| s.asset(relative)) {
+                    Some(held) => {
+                        f.held = held.map(str::to_owned);
+                        f.since = side_since_upgrade(held, f.id.as_deref(), held.is_some());
+                        if f.id.is_some() && held.is_none() {
+                            f.since = Some("was added after the upgrade");
+                        }
+                    }
+                    None => f.since = Some(NO_ASSETS),
+                }
+                continue;
+            }
+            // An unset optional role names no file. A custom path, even
+            // when absent today, has no record of what was there before.
+            if input.sample_entry.is_none() && (f.id.is_some() || f.beside.is_none()) {
+                let in_roots = self.genome.as_ref().is_some_and(|g| {
+                    path.starts_with(g)
+                        || self.downloads.as_ref().is_some_and(|d| path.starts_with(d))
+                });
+                if !in_roots {
+                    f.since = Some(EXTERNAL);
+                    continue;
+                }
+            }
             let Some((d, entry)) = &f.at else { continue };
             if !snaps.contains_key(d) {
                 snaps.insert(d.clone(), read_snapshot(d).map_err(Refused)?);
             }
-            let held = match (snaps.get(d).and_then(|m| m.get(entry)), &f.id, &f.path) {
-                (Some(v), _, _) => Some(v.clone()),
-                (None, Some(c), Some(p)) => {
-                    // A file the stamps cover is the file of the upgrade only
-                    // while it keeps its stamp. A file outside GENOME_DIR and
-                    // OG_DOWNLOADS (an asset bundled with OwnGenome) has no
-                    // stamp: its first digest is what the snapshot holds.
-                    let value = match &stamps {
-                        Some(st) if st.covers(p) && !st.kept(p) => UNKNOWN.to_owned(),
-                        _ => c.clone(),
+            let held = match (snaps.get(d).and_then(|m| m.get(entry)), &f.id) {
+                (Some(v), _) => Some(v.clone()),
+                (None, Some(c)) => {
+                    let value = if stamps.as_ref().is_some_and(|st| st.kept(path)) {
+                        c
+                    } else {
+                        UNKNOWN
                     };
-                    record_snapshot(d, entry, &value).map_err(Refused)?
+                    record_snapshot(d, entry, value).map_err(Refused)?
                 }
                 _ => None,
             };
             if let (Some(h), Some(m)) = (&held, snaps.get_mut(d)) {
                 m.insert(entry.clone(), h.clone());
             }
-            let had = match (&stamps, &f.path) {
-                (Some(st), Some(p)) => st.had(p),
-                _ => false,
-            };
+            let had = stamps.as_ref().is_some_and(|st| st.had(path));
             f.since = side_since_upgrade(held.as_deref(), f.id.as_deref(), had);
             f.held = held;
         }
-        let changed_since_upgrade = self
-            .migration(&facts, false)
-            .map(|(g, why)| format!("{} {why}", self.fact_shown(g)));
+        let changed_since_upgrade = self.migration(&facts, false).map(|(g, why)| {
+            let what = if why == EXTERNAL {
+                "a custom resource"
+            } else if g.beside.is_some() {
+                "an index"
+            } else if decls[g.of].sample_entry.is_none() {
+                "a resource"
+            } else {
+                "an input"
+            };
+            format!("{what} {why}. Run the step again.")
+        });
         // One decision over the list.
         let mut inputs = BTreeMap::new();
         let mut legacy = false;
@@ -926,8 +979,14 @@ impl Action {
                         }
                     }
                     None => {
+                        let migration = self.migration(&facts, true);
+                        if let Some((_, EXTERNAL)) = migration {
+                            return Err(Refused(format!(
+                                "ERROR: a custom resource {EXTERNAL}. Run the prerequisite step again."
+                            )));
+                        }
                         let d = self.sample_dir(path);
-                        let snapshot = self.before_receipts(f, d.as_deref(), &facts, &mut snaps);
+                        let snapshot = self.before_receipts(f, d.as_deref(), migration, &mut snaps);
                         for (k, v) in snapshot.map_err(|why| refuse(&why))? {
                             add(qualify(&k), v, origin(false))?;
                         }
@@ -1051,7 +1110,7 @@ impl Action {
         &self,
         f: &Fact,
         d: Option<&Path>,
-        facts: &[Fact],
+        migration: Option<(&Fact, &'static str)>,
         snaps: &mut BTreeMap<PathBuf, BTreeMap<String, String>>,
     ) -> Result<Vec<(String, String)>, String> {
         let p = &self.producers[&self.inputs[f.of].role];
@@ -1078,7 +1137,7 @@ impl Action {
         if held.is_some_and(|h| h != want) {
             return Err("was made before OwnGenome kept receipts, and its step has changed since (other images or another og)".into());
         }
-        if let Some((g, why)) = self.migration(facts, true) {
+        if let Some((g, why)) = migration {
             return Err(format!(
                 "was made before OwnGenome kept receipts, and {} {why}, so nothing shows which one it was made from",
                 self.fact_shown(g)
@@ -1163,20 +1222,20 @@ impl Action {
                 // with the same bytes and key, misses.
                 if rec.lineage != r.lineage {
                     return Ok((
-                        Hit::Miss(format!(
-                            "{} was made from inputs whose own sources have changed since",
-                            shown(path)
-                        )),
+                        Hit::Miss(
+                            "an output was made from inputs whose own sources have changed since"
+                                .into(),
+                        ),
                         r.token,
                         false,
                     ));
                 }
                 if rec.legacy && !rec.adopted && !r.legacy {
                     return Ok((
-                        Hit::Miss(format!(
-                            "{} was made from a legacy input that has been made again since",
-                            shown(path)
-                        )),
+                        Hit::Miss(
+                            "an output was made from a legacy input that has been made again since"
+                                .into(),
+                        ),
                         r.token,
                         false,
                     ));
@@ -1202,41 +1261,34 @@ impl Action {
                 if *optional {
                     continue;
                 }
-                return Hit::Miss(format!("{} does not exist", shown(path)));
+                return Hit::Miss("an output does not exist".into());
             }
             present.insert(role);
             let Ok(Some(rec)) = Receipt::read(path) else {
-                return Hit::Miss(format!("{} has no receipt", shown(path)));
+                return Hit::Miss("an output has no receipt".into());
             };
             if rec.key != key {
-                return Hit::Miss(format!(
-                    "{} was made from other inputs or settings",
-                    shown(path)
-                ));
+                return Hit::Miss("an output was made from other inputs or settings".into());
             }
             if rec.this != *role || !rec.outputs.keys().all(|k| declared.contains(k)) {
-                return Hit::Miss(format!("{} was recorded as another output", shown(path)));
+                return Hit::Miss("an output was recorded as another output".into());
             }
             match &set {
                 None => set = Some(rec.outputs.clone()),
                 Some(s) if *s == rec.outputs => {}
                 Some(_) => {
-                    return Hit::Miss(format!(
-                        "{} was recorded by another run than the other outputs",
-                        shown(path)
-                    ));
+                    return Hit::Miss(
+                        "an output was recorded by another run than the other outputs".into(),
+                    );
                 }
             }
         }
         let Some(set) = set else {
-            return Hit::Miss(format!("step {} has no output", self.step));
+            return Hit::Miss("the step has no output".into());
         };
         for (role, path, _) in &self.outputs {
             if present.contains(role) != set.contains_key(role) {
-                return Hit::Miss(format!(
-                    "{} is not the set of outputs its run recorded",
-                    shown(path)
-                ));
+                return Hit::Miss("the set of outputs has changed".into());
             }
             if !present.contains(role) {
                 continue;
@@ -1244,7 +1296,7 @@ impl Action {
             match digest(path, self.memo.as_ref()) {
                 Ok(d) if Some(&d) == set.get(role) => {}
                 _ => {
-                    return Hit::Miss(format!("{} changed after it was made", shown(path)));
+                    return Hit::Miss("an output changed after it was made".into());
                 }
             }
         }
@@ -1322,34 +1374,23 @@ impl Action {
             // receipts began: an output from before them is older code's.
             if r.number != 1 {
                 return Ok(Sealed::NotAdopted(format!(
-                    "CACHE_RECIPE is {}, so an output from before receipts was made by an older version of step {}",
-                    r.number, self.step
+                    "CACHE_RECIPE is {}, so the old output needs a fresh run",
+                    r.number
                 )));
             }
             if let Some(why) = &r.changed_since_upgrade {
-                return Ok(Sealed::NotAdopted(format!(
-                    "{why}, so nothing shows the output was made from it"
-                )));
+                return Ok(Sealed::NotAdopted(why.clone()));
             }
             for (_, path, optional) in &self.outputs {
                 if !path.exists() && !*optional {
-                    return Ok(Sealed::NotAdopted(format!(
-                        "{} does not exist",
-                        shown(path)
-                    )));
+                    return Ok(Sealed::NotAdopted("an output does not exist".into()));
                 }
                 if receipt_path(path).exists() {
-                    return Ok(Sealed::NotAdopted(format!(
-                        "{} already has a receipt",
-                        shown(path)
-                    )));
+                    return Ok(Sealed::NotAdopted("an output already has a receipt".into()));
                 }
             }
             if !self.outputs.iter().any(|(_, p, _)| p.exists()) {
-                return Ok(Sealed::NotAdopted(format!(
-                    "step {} has no output",
-                    self.step
-                )));
+                return Ok(Sealed::NotAdopted("the step has no output".into()));
             }
         }
         // Where each output's bytes are now: the staging folder, or for

@@ -1,5 +1,5 @@
-//! og cache: a change of content, recipe or settings misses; nothing else
-//! does (docs/design/cache-keys.md, "No false refusals in normal use").
+//! Content-based reuse and conservative adoption of legacy work
+//! (docs/design/cache-keys.md, "Copies, moves and legacy results").
 
 use og_cache::digest::cache_dir_with;
 use og_cache::{Action, Hit, Kind, Memo, Refused, Sealed, digest, identify, receipt_path};
@@ -471,7 +471,7 @@ fn two_partners_may_differ_but_one_persons_inputs_may_not() {
 fn an_old_output_is_adopted_once_and_then_keyed_like_any_other() {
     let d = scratch("adopt");
     made(&d);
-    let a = step29(&d, None);
+    let a = step29(&d, None).genome_dir(Some(&d));
     assert_eq!(a.seal_now(true), Ok(Sealed::Sealed));
     let r = og_cache::Receipt::read(&d.join("S1_somatic.vcf.gz"))
         .unwrap()
@@ -1111,7 +1111,7 @@ fn an_old_output_is_not_adopted_once_a_source_or_resource_changed_since_the_upgr
     let Ok(Sealed::NotAdopted(why)) = with_ref().seal_now(true) else {
         panic!("the old calls were made with reference 1");
     };
-    assert!(why.contains("reference"), "{why}");
+    assert!(why.contains("a resource changed since"), "{why}");
     // Unchanged: adopted.
     write(&g.join("ref.fa"), b"reference 1");
     assert_eq!(with_ref().seal_now(true), Ok(Sealed::Sealed));
@@ -1468,7 +1468,7 @@ fn an_index_beside_an_input_replaced_appeared_or_removed_since_the_upgrade_adopt
     let Ok(Sealed::NotAdopted(why)) = step04(&g).seal_now(true) else {
         panic!("the old calls may come through the index of before");
     };
-    assert!(why.contains("a.bam.bai beside"), "{why}");
+    assert!(why.contains("an index was not there"), "{why}");
     // Appeared after the first call.
     let g = upgraded_sample("side-appeared");
     first_call(&g);
@@ -1565,7 +1565,7 @@ fn an_input_sealed_with_other_bytes_since_the_upgrade_adopts_nothing() {
     let Ok(Sealed::NotAdopted(why)) = index().seal_now(true) else {
         panic!("the index of the VCF of the upgrade was adopted for the VCF sealed since");
     };
-    assert!(why.contains("v.vcf.gz"), "{why}");
+    assert!(why.contains("an input"), "{why}");
 }
 
 /// An index adopted from before the upgrade is legacy, and so is a result
@@ -1745,7 +1745,7 @@ fn a_required_input_sealed_since_the_upgrade_adopts_nothing() {
     let Ok(Sealed::NotAdopted(why)) = step07_in(&g, "a.bam").seal_now(true) else {
         panic!("a report from calls A must not be adopted with calls B");
     };
-    assert!(why.contains("S1_outside_calls.tsv"), "{why}");
+    assert!(why.contains("an input"), "{why}");
     assert!(!receipt_path(&g.join("S1/S1_pharmcat.json")).exists());
 }
 
@@ -2029,7 +2029,7 @@ fn an_input_at_the_top_of_the_genome_folder_has_upgrade_evidence() {
             let Ok(Sealed::NotAdopted(why)) = got else {
                 panic!("{name}: the old output may come from the capture BED of before: {got:?}");
             };
-            assert!(why.contains("capture.bed"), "{name}: {why}");
+            assert!(why.contains("an input"), "{name}: {why}");
         }
     }
 }
@@ -2251,7 +2251,7 @@ fn an_invalid_receipt_beside_an_input_breaks_adoption_and_a_prerequisite_alike()
     match step04(&g).seal_now(true) {
         Ok(Sealed::NotAdopted(why)) => {
             assert!(
-                why.contains("a.bam") && why.contains("was changed after"),
+                why.contains("an input") && why.contains("was changed after"),
                 "{why}"
             );
         }
@@ -2274,9 +2274,13 @@ fn an_asset_outside_the_stamped_folders_adopts_and_a_changed_one_does_not() {
     fs::create_dir_all(g.join("S2")).unwrap();
     write(&g.join("S2/a.bam"), b"bam S2");
     write(&g.join("S2/S2.vcf.gz"), b"calls S2");
-    first_call(&g);
+    Action::new("00", "1")
+        .genome_dir(Some(&g))
+        .assets_dir(&assets)
+        .token()
+        .unwrap();
     let act = |g: &Path| {
-        step04(g).input(
+        step04(g).assets_dir(&assets).input(
             Kind::Resource,
             "par",
             None,
@@ -2296,6 +2300,7 @@ fn an_asset_outside_the_stamped_folders_adopts_and_a_changed_one_does_not() {
     assert!(matches!(act(&g).hit(), Ok(Hit::Miss(_))));
     let s2 = Action::new("04", "1")
         .genome_dir(Some(&g))
+        .assets_dir(&assets)
         .input(
             Kind::Input,
             "alignment",
@@ -2312,7 +2317,7 @@ fn an_asset_outside_the_stamped_folders_adopts_and_a_changed_one_does_not() {
         )
         .output("calls", &g.join("S2/S2.vcf.gz"));
     match s2.seal_now(true) {
-        Ok(Sealed::NotAdopted(why)) => assert!(why.contains("par.bed"), "{why}"),
+        Ok(Sealed::NotAdopted(why)) => assert!(why.contains("a resource changed since"), "{why}"),
         other => panic!("a changed asset adopts nothing: {other:?}"),
     }
 }
@@ -2338,4 +2343,208 @@ fn a_folder_the_stamps_saw_is_kept_until_a_file_in_it_changes_comes_or_goes() {
     assert!(!st.kept(&cache), "a file that changed");
     let outside = scratch("folder-kept-outside");
     assert!(!st.covers(&outside.join("x.bed")));
+}
+
+#[test]
+fn identical_replacement_needs_a_prior_digest() {
+    for folder in [false, true] {
+        for hashed in [false, true] {
+            let g = scratch("identical");
+            let dir = g.join("tables");
+            fs::create_dir(&dir).unwrap();
+            let file = dir.join("entry");
+            write(&file, b"bytes");
+            let out = g.join("result");
+            write(&out, b"old");
+            let table = if folder { &dir } else { &file };
+            let action = Action::new("01", "1")
+                .genome_dir(Some(&g))
+                .input(Kind::Resource, "table", None, Some(table), false)
+                .output("result", &out);
+            first_call(&g);
+            if hashed {
+                action.token().unwrap();
+            } else if folder {
+                // A digest for the member alone cannot prove the folder.
+                Action::new("00", "1")
+                    .genome_dir(Some(&g))
+                    .input(Kind::Resource, "entry", None, Some(&file), false)
+                    .token()
+                    .unwrap();
+            }
+            let copy = g.join("copy");
+            fs::copy(&file, &copy).unwrap();
+            set_mtime(&copy, mtime(&file));
+            fs::rename(copy, file).unwrap();
+            let result = action.seal_now(true).unwrap();
+            assert_eq!(result == Sealed::Sealed, hashed, "folder={folder}");
+            assert_eq!(receipt_path(&out).exists(), hashed);
+        }
+    }
+}
+
+#[test]
+fn custom_resources_block_legacy_but_allow_fresh_seals() {
+    let g = scratch("custom");
+    let dir = scratch("custom-table");
+    let table = dir.join("table");
+    write(&table, b"first");
+    let run = g.join("run");
+    fs::create_dir(&run).unwrap();
+    let old = run.join("prior");
+    let output = run.join("result");
+    write(&old, b"old");
+    write(&output, b"output");
+    let make = |p: &Path| {
+        Action::new("01", "1")
+            .genome_dir(Some(&g))
+            .input(Kind::Resource, "table", None, Some(p), false)
+            .output("result", &output)
+    };
+    let read = |p: &Path| {
+        make(p)
+            .input(Kind::Require, "prior", None, Some(&old), false)
+            .producer(
+                "prior",
+                "00",
+                "prior",
+                1,
+                &og_cache::receipt::recipe_hash(1, &[], None),
+            )
+    };
+    for resource in [&dir, &table] {
+        let action = make(resource);
+        assert!(matches!(action.seal_now(true), Ok(Sealed::NotAdopted(_))));
+        assert!(
+            read(resource)
+                .token()
+                .unwrap_err()
+                .0
+                .contains("custom resource")
+        );
+    }
+    let action = make(&dir);
+    write(&output, b"fresh");
+    assert_eq!(action.seal_now(false), Ok(Sealed::Sealed));
+    let (hit, _, legacy) = action.hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, false));
+    write(&table, b"second");
+    assert!(matches!(action.hit(), Ok(Hit::Miss(_))));
+}
+
+#[test]
+fn a_shipped_folder_and_each_member_have_their_own_upgrade_digest() {
+    let g = scratch("shipped");
+    let root = scratch("shipped-root");
+    let folder = root.join("tables");
+    fs::create_dir_all(folder.join("nested")).unwrap();
+    let member = folder.join("nested/track");
+    let other = folder.join("other");
+    write(&member, b"A");
+    write(&other, b"B");
+    let run = g.join("run");
+    fs::create_dir(&run).unwrap();
+    let prior = run.join("prior");
+    write(&prior, b"old");
+    let base = Action::new("01", "1")
+        .genome_dir(Some(&g))
+        .assets_dir(&root);
+    base.token().unwrap();
+    let reader = |resource: &Path| {
+        base.clone()
+            .input(Kind::Resource, "table", None, Some(resource), true)
+            .input(Kind::Require, "prior", None, Some(&prior), false)
+            .producer(
+                "prior",
+                "00",
+                "prior",
+                1,
+                &og_cache::receipt::recipe_hash(1, &[], None),
+            )
+    };
+    let check = |p: &Path, current: bool| {
+        let out = run.join("result");
+        write(&out, b"old");
+        let producer = base
+            .clone()
+            .input(Kind::Resource, "table", None, Some(p), true)
+            .output("result", &out);
+        assert_eq!(producer.seal_now(true).unwrap() == Sealed::Sealed, current);
+        assert_eq!(reader(p).token().is_ok(), current);
+        if current {
+            assert!(producer.hit_detail().unwrap().2);
+            fs::remove_file(receipt_path(&out)).unwrap();
+        }
+    };
+    write(&member, b"C");
+    check(&root, false);
+    check(&folder, false);
+    check(&member, false);
+    check(&other, true);
+    fs::remove_file(&member).unwrap();
+    check(&member, false);
+    check(&folder, false);
+    write(&member, b"A");
+    check(&root, true);
+    check(&folder, true);
+    check(&member, true);
+    let index = folder.join("nested/track.csi");
+    write(&index, b"index");
+    check(&member, false);
+    check(&index, false);
+    check(&folder, false);
+}
+
+#[test]
+fn missing_or_incomplete_asset_evidence_is_never_backfilled() {
+    for case in ["missing", "link", "old"] {
+        let g = scratch("unproven-assets");
+        let checkout = scratch("unproven-root");
+        let assets = checkout.join("assets");
+        let table = assets.join("data");
+        let out = g.join("result");
+        write(&out, b"old");
+        let base = Action::new("01", "1")
+            .genome_dir(Some(&g))
+            .assets_dir(&assets);
+        if case == "link" {
+            fs::create_dir(&assets).unwrap();
+            write(&table, b"bytes");
+            std::os::unix::fs::symlink("gone", assets.join("link")).unwrap();
+        } else if case == "old" {
+            let dir = g.join(og_cache::action::SNAPSHOT);
+            fs::create_dir(&dir).unwrap();
+            write(&dir.join(og_cache::upgrade::STAMPS), b"og-stamps-1\n");
+        }
+        base.token().unwrap();
+        if case == "link" {
+            fs::remove_file(assets.join("link")).unwrap();
+        }
+        fs::create_dir_all(&assets).unwrap();
+        write(&table, b"bytes");
+        let action = base
+            .input(Kind::Resource, "table", None, Some(&table), false)
+            .output("result", &out);
+        assert!(matches!(action.seal_now(true), Ok(Sealed::NotAdopted(_))));
+        assert_eq!(action.seal_now(false), Ok(Sealed::Sealed));
+        assert_eq!(action.hit(), Ok(Hit::Hit));
+    }
+}
+
+#[test]
+fn a_truncated_asset_listing_cannot_prove_absence() {
+    let g = scratch("truncated");
+    let assets = scratch("truncated-tree");
+    write(&assets.join("item"), b"contents");
+    let action = Action::new("01", "1")
+        .genome_dir(Some(&g))
+        .assets_dir(&assets);
+    action.token().unwrap();
+    let file = g
+        .join(og_cache::action::SNAPSHOT)
+        .join(og_cache::upgrade::STAMPS);
+    let text = fs::read_to_string(&file).unwrap();
+    let (partial, _) = text.trim_end().rsplit_once('\n').unwrap();
+    write(&file, format!("{partial}\n").as_bytes());
+    assert!(action.token().unwrap_err().0.contains("damaged"));
 }

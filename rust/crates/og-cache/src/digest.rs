@@ -247,9 +247,33 @@ fn escape(p: &Path) -> String {
     out
 }
 
+/// One canonical listing format for a keyed folder and for each subtree
+/// of the shipped assets recorded at upgrade.
+#[derive(Default)]
+pub(crate) struct FolderDigest {
+    lines: Vec<String>,
+    total: u64,
+}
+
+impl FolderDigest {
+    pub(crate) fn add(&mut self, relative: &Path, d: &FileDigest) {
+        let shown = escape(relative);
+        self.total += d.size;
+        self.lines
+            .push(format!("file\t{shown}\t{}\t{}\n", d.sha256, d.size));
+    }
+
+    pub(crate) fn finish(mut self) -> FileDigest {
+        self.lines.sort();
+        FileDigest {
+            sha256: sha256_hex(self.lines.concat().as_bytes()),
+            size: self.total,
+        }
+    }
+}
+
 fn digest_dir(root: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
-    let mut lines = Vec::new();
-    let mut total = 0u64;
+    let mut folder = FolderDigest::default();
     let top = fs::metadata(root)?;
     // Each folder to list, with the folders above it (device, inode): a
     // linked folder is entered like any other, and one that leads back to
@@ -259,7 +283,6 @@ fn digest_dir(root: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
         for e in fs::read_dir(root.join(&rel))? {
             let e = e?;
             let r = rel.join(e.file_name());
-            let shown = escape(&r);
             let p = root.join(&r);
             let m = fs::metadata(&p)?;
             if m.is_dir() {
@@ -274,17 +297,11 @@ fn digest_dir(root: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
                 below.push(id);
                 todo.push((r, below));
             } else {
-                let d = digest(&p, memo)?;
-                total += d.size;
-                lines.push(format!("file\t{shown}\t{}\t{}\n", d.sha256, d.size));
+                folder.add(&r, &digest(&p, memo)?);
             }
         }
     }
-    lines.sort();
-    Ok(FileDigest {
-        sha256: sha256_hex(lines.concat().as_bytes()),
-        size: total,
-    })
+    Ok(folder.finish())
 }
 
 /// Lower-case hex of `bytes`.

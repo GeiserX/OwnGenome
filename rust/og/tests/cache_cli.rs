@@ -845,3 +845,158 @@ fn a_token_needs_no_output_and_sees_a_missing_required_input_absent() {
         "{out}"
     );
 }
+
+/// A synthetic checkout and an unrelated first token. The resource under
+/// test is deliberately absent from this token's declarations.
+fn upgrade(root: &Path) {
+    let g = root.join("genome");
+    fs::create_dir_all(&g).unwrap();
+    fs::write(g.join("SENTINEL.out"), b"old").unwrap();
+    let o = cache_in(root, &["token", "--step", "00", "--recipe", "1"]);
+    assert_eq!(o.0, 0, "{}", o.2);
+    assert!(g.join(".owngenome-upgrade/.stamps").is_file());
+}
+
+fn cache_in(root: &Path, args: &[&str]) -> (i32, String, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_og"))
+        .arg("cache")
+        .args(args)
+        .env("GENOME_DIR", root.join("genome"))
+        .env("OG_CACHE_DIR", root.join("memo"))
+        .env("PGP_ROOT", root)
+        .env_remove("OG_DOWNLOADS")
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap(),
+        String::from_utf8(o.stdout).unwrap(),
+        String::from_utf8(o.stderr).unwrap(),
+    )
+}
+
+fn try_old_output(root: &Path, resource: &Path) -> (i32, String, String) {
+    let res = format!("table={}", resource.display());
+    let out = format!("result={}", root.join("genome/SENTINEL.out").display());
+    let args = [
+        "--step",
+        "01",
+        "--recipe",
+        "1",
+        "--res-opt",
+        &res,
+        "--out",
+        &out,
+    ];
+    let (rc, token, err) = cache_in(root, &[&["token"][..], &args].concat());
+    assert_eq!(rc, 0, "{err}");
+    cache_in(
+        root,
+        &[&["seal", "--adopted", "--token", token.trim()][..], &args].concat(),
+    )
+}
+
+#[test]
+fn external_resources_require_a_cold_run() {
+    for folder in [false, true] {
+        let d = scratch("external");
+        let root = &d.0;
+        let dir = root.join("custom/assets");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("SENTINEL.tsv");
+        fs::write(&file, b"unchanged").unwrap();
+        upgrade(root);
+        let resource = if folder { &dir } else { &file };
+        let (rc, stdout, stderr) = try_old_output(root, resource);
+        assert_eq!(rc, 1, "custom resources cannot vouch for old output");
+        assert!(stdout.is_empty());
+        assert_eq!(
+            stderr,
+            "og cache: not adopted: a custom resource outside the genome and downloads folders has no upgrade record. Run the step again.\n"
+        );
+        assert!(!root.join("genome/SENTINEL.out.ogkey").exists());
+    }
+}
+
+#[test]
+fn assets_are_checked_before_first_use() {
+    for folder in [false, true] {
+        let d = scratch("asset-upgrade");
+        let root = &d.0;
+        let dir = root.join("assets/tables");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.tsv");
+        fs::write(&file, b"abc").unwrap();
+        upgrade(root);
+        let time = fs::metadata(&file).unwrap().modified().unwrap();
+        fs::write(&file, b"xyz").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        let resource = if folder { &dir } else { &file };
+        assert_eq!(
+            try_old_output(root, resource).0,
+            1,
+            "first use trusted changed bytes"
+        );
+        assert!(!root.join("genome/SENTINEL.out.ogkey").exists());
+    }
+}
+
+#[test]
+fn cache_miss_messages_omit_identifiers() {
+    let d = scratch("diagnostics");
+    let root = &d.0;
+    upgrade(root);
+    let out = format!("result={}", root.join("genome/SENTINEL.out").display());
+    let args = ["hit", "--step", "01", "--recipe", "1", "--out", &out];
+    let (rc, token, err) = cache_in(root, &args);
+    assert_eq!(rc, 1);
+    assert!(!format!("{token}{err}").contains("SENTINEL"));
+    assert_eq!(err, "og cache: run: an output has no receipt\n");
+    fs::remove_file(root.join("genome/SENTINEL.out")).unwrap();
+    assert_eq!(
+        cache_in(root, &args).2,
+        "og cache: run: an output does not exist\n"
+    );
+}
+
+#[test]
+fn rejected_adoption_omits_the_resource_and_output_names() {
+    let d = scratch("adoption-message");
+    let root = &d.0;
+    upgrade(root);
+    let file = root.join("genome/SENTINEL.tsv");
+    fs::write(&file, b"added").unwrap();
+    let (rc, text, err) = try_old_output(root, &file);
+    assert_eq!(rc, 1);
+    assert!(!format!("{text}{err}").contains("SENTINEL"));
+    assert_eq!(
+        err,
+        "og cache: not adopted: a resource was not there, or was another file, when OwnGenome was upgraded. Run the step again.\n"
+    );
+}
+
+#[test]
+fn identical_shipped_replacements_can_be_adopted_on_first_use() {
+    for folder in [false, true] {
+        let d = scratch("shipped-copy");
+        let root = &d.0;
+        let dir = root.join("assets/tables");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.tsv");
+        fs::write(&file, b"abc").unwrap();
+        upgrade(root);
+        let copy = root.join("copy");
+        fs::copy(&file, &copy).unwrap();
+        fs::rename(copy, &file).unwrap();
+        let resource = if folder { &dir } else { &file };
+        assert_eq!(
+            try_old_output(root, resource),
+            (0, String::new(), String::new())
+        );
+        assert!(root.join("genome/SENTINEL.out.ogkey").exists());
+    }
+}

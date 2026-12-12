@@ -17,9 +17,17 @@ This page says how to move an install to a newer release. It has the steps for e
 4. Name your data folder for this shell: `export GENOME_DIR=/path/to/your/data`. `validate-setup.sh` and `run-all.sh` read it from the environment, so it must be exported.
 5. Run setup again with the same folder: `./scripts/setup.sh "$GENOME_DIR"`. It keeps what is already installed and current. It installs what the new release pins: the `og` binaries, images, references and databases.
 6. Check each sample before you run it: `./scripts/validate-setup.sh <sample>`.
-7. Run the sample as before: `./scripts/run-all.sh <sample> <male|female>`. A rerun reuses each finished step.
+7. Run the sample as before: `./scripts/run-all.sh <sample> <male|female>`. A rerun can reuse finished steps whose inputs still match.
 
 To go back, check out the release from step 1. A major release can need more than that: its section says what.
+
+### When a step needs a fresh run
+
+Steps that use `og cache` can keep older results as **legacy** when the old skip check passes and the upgrade record supports reuse. This does not verify how those results were made.
+
+- **Custom resources.** A file or folder outside `GENOME_DIR` and `OG_DOWNLOADS` has no upgrade record unless it ships with OwnGenome. Even if you left it unchanged, the step must run once to replace an old result. If a later step needs an unverified prerequisite, rerun its producer first. The new receipt lets subsequent runs reuse matching work.
+- **Shipped assets.** The first cache action that observes inputs records content digests for the checkout's `assets/` folder, each subfolder and each file. Changing one before a step first uses it prevents that step from keeping an old result. An identical copy still matches. If the checkout cannot be found or the tree contains an unreadable entry or a symbolic link, the upgrade cannot prove the full listing. Steps using those assets must run again.
+- **Files in the genome and downloads folders.** The upgrade records file metadata first. Replacing a file, even with an identical copy, can force a rerun before its first digest is recorded. For a folder this applies to each member until the folder has its own digest. Once that digest exists, identical content matches.
 
 ## Upgrading to 1.0
 

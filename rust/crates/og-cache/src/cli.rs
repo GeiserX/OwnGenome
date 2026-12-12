@@ -30,7 +30,8 @@ seal: record the outputs; --token is the token hit printed before the tool ran, 
      output into the folder NAME beside its path; seal publishes each one there by a rename, withdraws an
      output the run did not write with its receipt, and removes the folders (exit 2 when a --out is
      missing, after withdrawing every output). --adopted only when no output has a receipt yet (exit 1
-     when one has); it reads the outputs in place.
+     when one has). It reads the outputs in place. Custom resources outside GENOME_DIR and OG_DOWNLOADS
+     lack upgrade evidence, so old outputs need a fresh run. Shipped assets are hashed at upgrade.
      --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
      it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
      legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
@@ -38,7 +39,7 @@ seal: record the outputs; --token is the token hit printed before the tool ran, 
 recipe: print the recipe hash of a step, for a reader's --producer.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
-Exit 2: the step must not run (inputs that disagree, a required input with no receipt), with what to do.
+Exit 2: the step must not run (inputs that disagree, a prerequisite with no receipt or legacy evidence), with what to do.
 ";
 
 static OG_ID: OnceLock<String> = OnceLock::new();
