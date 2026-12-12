@@ -2,7 +2,7 @@
 # e2e-run.sh — run every end-to-end case in tests/e2e/ on the HG002 fixture.
 #
 # Usage: scripts/ci/e2e-run.sh [pattern]
-#        scripts/ci/e2e-run.sh --self-test-pull | --image-groups | --pull-images
+#        scripts/ci/e2e-run.sh --self-test-pull | --image-groups | --lazy-images | --pull-images
 #        scripts/ci/e2e-run.sh --pull-image REF
 #        scripts/ci/e2e-run.sh --self-test-base
 #   pattern  optional shell glob; runs only the cases whose file name matches
@@ -13,6 +13,8 @@
 #   --self-test-base  checks the base archive guard with synthetic files.
 #   --image-groups  prints "GROUP IMAGE" for every image the cases use (the
 #            e2e workflow's image cache entries) and exits.
+#   --lazy-images  prints the lazy images (pulled at first use, never cached)
+#            and exits.
 #   --pull-images  pulls those images, as step 3 below does, and exits.
 #   --pull-image REF  pulls one image with the same retry (the docker shim's
 #            pulls of the lazy images at their first use), and exits.
@@ -37,6 +39,9 @@
 #                when they passed and counts as a failure when they did not
 #      E2E_MIN_FREE_GB  fail before the first case when less is free under
 #                E2E_WORK (default 0)
+#      E2E_LAZY_KEEP_GB  after a case, remove the lazy images only when less
+#                is free under E2E_WORK or Docker's data root (default 45,
+#                lazy_drop)
 #      E2E_BASE_OUT  after the cases, pack every file they wrote or changed
 #                (under E2E_WORK and the checkout) into this .tar.zst, except
 #                the Cyrius install (tools/cyrius-*) and the pypgx bundle,
@@ -171,7 +176,7 @@ LAZY_IMAGES=" DEEPVARIANT_IMAGE PHARMCAT_IMAGE GATK_IMAGE MEGANE_IMAGE VNTYPER_I
 lazy_images() {
   grep -hoE '^[A-Z0-9_]+_IMAGE="[^"]+"' "${REPO}/versions.env" \
     | while IFS='=' read -r name ref; do
-        [[ "$LAZY_IMAGES" == *" ${name} "* ]] && echo "${ref//\"/}"
+        if [[ "$LAZY_IMAGES" == *" ${name} "* ]]; then echo "${ref//\"/}"; fi
       done
   return 0
 }
@@ -197,6 +202,11 @@ image_groups() {
 
 if [ "${1:-}" = --image-groups ]; then
   image_groups
+  exit 0
+fi
+# --lazy-images: the e2e workflow's save step leaves these out of the cache.
+if [ "${1:-}" = --lazy-images ]; then
+  lazy_images
   exit 0
 fi
 
@@ -582,6 +592,50 @@ disk_check() {
     echo "ERROR: ${free} GB free under ${E2E_WORK}, under the ${1} GB the cases need." >&2
     return 1
   fi
+}
+
+# lazy_drop: after a case, removes the lazy images when less than
+# E2E_LAZY_KEEP_GB is free under E2E_WORK or under Docker's data root (on
+# /mnt when a leg has a spare disk), or when either cannot be read; keeps
+# them otherwise. The default is 45, and so is any value that is not a whole
+# number from 1 to 999999. It never stops the run. A kept image is not
+# pulled again by a later case: shard 1 pulled DeepVariant 3 times and
+# PharmCAT 6 times while it never had less than 60 GB free (run
+# 48823670079). No case needs more than the heaviest leg used during all its
+# cases, 26 to 33 GB (docs/testing.md; shard 1 of run 48823670079 went from
+# 87 to 60 GB). So with 45 GB free after a case, the next one still ends with
+# 12 GB, over the 10 GB of E2E_MIN_FREE_GB; under 45 GB the images go as they
+# always did (DeepVariant's and PharmCAT's took 15 GB together in the base
+# leg of run 41960912641).
+lazy_drop() {
+  local keep_gb=${E2E_LAZY_KEEP_GB:-45} work root rootfree free why i
+  # A threshold that is not a whole number from 1 to 999999 counts as 45.
+  if ! [[ "$keep_gb" =~ ^[0-9]{1,6}$ ]] || [ "$((10#$keep_gb))" -eq 0 ]; then keep_gb=45; fi
+  keep_gb=$((10#$keep_gb))
+  # Fail safe: a df or docker info that fails or prints no number leaves a
+  # reading empty, and an empty reading removes the images.
+  work=$(df --output=avail -k "$E2E_WORK" 2> /dev/null | tail -1) || work=
+  root=$(docker info -f '{{.DockerRootDir}}' 2> /dev/null) || root=
+  rootfree=
+  if [ -n "$root" ]; then
+    rootfree=$(df --output=avail -k "$root" 2> /dev/null | tail -1) || rootfree=
+  fi
+  work=${work//[[:space:]]/} rootfree=${rootfree//[[:space:]]/}
+  if [[ "$work" =~ ^[0-9]+$ ]] && [[ "$rootfree" =~ ^[0-9]+$ ]]; then
+    free=$((10#$work < 10#$rootfree ? 10#$work : 10#$rootfree))
+    free=$((free / 1048576))
+    if [ "$free" -ge "$keep_gb" ]; then why=""
+    else why="${free} GB free for the work area or Docker's images, under ${keep_gb} GB"; fi
+  else
+    why="the free disk of the work area or of Docker's data root could not be read"
+  fi
+  if [ -n "$why" ]; then
+    echo "${why}: removing the lazy images"
+    for i in ${E2E_LAZY_IMAGES:-}; do
+      if docker image inspect "$i" > /dev/null 2>&1; then docker image rm -f "$i" > /dev/null || true; fi
+    done
+  fi
+  return 0
 }
 
 # Read the finished archive, not the find input: a future packing change must
@@ -1056,12 +1110,7 @@ for c in "${CASES[@]}"; do
   fi
   data_drop "$c"
   bash "${REPO}/scripts/ci/mirror.sh" drop "$name" "${RUN[@]:$ri}" || true
-  # A lazy image goes when its case ends, so a leg holds one at a time; a
-  # later case that runs it pulls it again (DeepVariant's and PharmCAT's images
-  # took 15 GB together in the base leg of run 41960912641).
-  for i in ${E2E_LAZY_IMAGES:-}; do
-    docker image inspect "$i" > /dev/null 2>&1 && { docker image rm -f "$i" > /dev/null || true; }
-  done
+  lazy_drop
   echo "::endgroup::"
   # A case whose network block could not be shown to hold proves nothing offline.
   [ "$rc" -eq 0 ] && $CASE_CONTROL_FAILED && rc=-1
