@@ -220,6 +220,7 @@ pub struct AtomicFile {
     tmp: PathBuf,
     target: PathBuf,
     out: Option<BufWriter<File>>,
+    failure: Option<io::Error>,
 }
 
 /// The number in the next temporary name, so two files open in one process
@@ -248,7 +249,11 @@ impl AtomicFile {
         for _ in 0..TMP_TRIES {
             let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
             let mut tmp_name = std::ffi::OsString::from(".");
-            tmp_name.push(name);
+            // Leave space for the suffix even at the 255-byte component
+            // limit. The process and sequence still distinguish open files.
+            if name.len() <= 210 {
+                tmp_name.push(name);
+            }
             tmp_name.push(format!(".tmp-{pid}-{n}"));
             let tmp = target.with_file_name(tmp_name);
             match new_file(&tmp, mode) {
@@ -258,6 +263,7 @@ impl AtomicFile {
                         tmp,
                         target,
                         out: Some(BufWriter::new(f)),
+                        failure: None,
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => taken = Some(e),
@@ -267,9 +273,24 @@ impl AtomicFile {
         Err(taken.expect("at least one name was tried"))
     }
 
-    /// Flushes and renames over the target. On an error the temporary file
+    // A failed direct write leaves nothing in BufWriter for commit to flush.
+    // Interrupted writes are retried by write_all and need not abort the file.
+    fn record_error(&mut self, error: &io::Error) {
+        if error.kind() != io::ErrorKind::Interrupted && self.failure.is_none() {
+            self.failure = Some(match error.raw_os_error() {
+                Some(code) => io::Error::from_raw_os_error(code),
+                None => io::Error::new(error.kind(), error.to_string()),
+            });
+        }
+    }
+
+    /// Flushes and renames over the target. On an error, including a prior
+    /// write or flush failure other than `Interrupted`, the temporary file
     /// is removed and the target is untouched.
     pub fn commit(mut self) -> io::Result<()> {
+        if let Some(error) = self.failure.take() {
+            return Err(error);
+        }
         let out = self.out.take().expect("committed once");
         let done = out
             .into_inner()
@@ -357,10 +378,18 @@ fn new_file(path: &Path, mode: u32) -> io::Result<File> {
 
 impl Write for AtomicFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.out.as_mut().expect("not committed").write(buf)
+        let result = match self.out.as_mut().expect("not committed").write(buf) {
+            Ok(0) if !buf.is_empty() => Err(io::ErrorKind::WriteZero.into()),
+            result => result,
+        };
+        result.inspect_err(|e| self.record_error(e))
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.out.as_mut().expect("not committed").flush()
+        self.out
+            .as_mut()
+            .expect("not committed")
+            .flush()
+            .inspect_err(|e| self.record_error(e))
     }
 }
 
@@ -507,6 +536,36 @@ mod tests {
         let mut s = String::new();
         let mut r = reader(io::Cursor::new(junk)).unwrap();
         assert!(r.read_to_string(&mut s).is_err());
+    }
+
+    #[test]
+    fn atomic_commit_rejects_prior_write_and_flush_errors() {
+        let dir = std::env::temp_dir().join(format!("og-io-failure-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("out");
+        fs::write(&target, b"old").unwrap();
+        for capacity in [0, 64] {
+            let mut f = AtomicFile::create(&target).unwrap();
+            f.write_all(b"prefix").unwrap();
+            f.flush().unwrap();
+
+            // Force a direct write or a buffered flush to fail, then restore
+            // the working handle so commit alone would succeed.
+            let read_only = File::open(&target).unwrap();
+            let working = f.out.replace(BufWriter::with_capacity(capacity, read_only));
+            let error = if capacity == 0 {
+                f.write_all(b"suffix").unwrap_err()
+            } else {
+                f.write_all(b"suffix").unwrap();
+                f.flush().unwrap_err()
+            };
+            f.out = working;
+
+            assert_eq!(f.commit().unwrap_err().kind(), error.kind());
+            assert_eq!(fs::read(&target).unwrap(), b"old");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

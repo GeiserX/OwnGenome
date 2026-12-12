@@ -122,6 +122,48 @@ fn fresh_snapshot_renders_the_person_before_reporting_ready() {
 }
 
 #[test]
+fn a_snapshot_received_before_person_js_is_rendered_before_ready() {
+    let w = Work::new("early-snapshot");
+    let server = fixture(&w, true);
+    let snapshot = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+    // Resolve both fetch and json in microtasks between deferred scripts, even
+    // when Chrome has already downloaded person.js.
+    let script = format!(
+        r#"
+        const native = window.fetch.bind(window);
+        window.fetch = async (url, opts) => {{
+          if (!String(url).endsWith('snapshot.json')) return native(url, opts);
+          return {{ok: true, status: 200, headers: new Headers({{ETag: {etag}}}),
+                   json: async () => JSON.parse({body})}};
+        }};
+        document.addEventListener('load', e => {{
+          if (e.target.src?.endsWith('/live.js')) window.earlySnapshot = !!PGPUI.snapshot();
+        }}, true);
+        const observer = new MutationObserver(() => {{
+          if ({READY}) {{
+            window.renderedAtReady = {CARD}.includes('{OLD}');
+            observer.disconnect();
+          }}
+        }});
+        observer.observe(document, {{subtree: true, attributeFilter: ['data-pgp-status']}});
+        "#,
+        etag = js_str(snapshot.header("etag").unwrap()),
+        body = js_str(&snapshot.text()),
+    );
+    let Some(mut b) = browser(&w, &script) else {
+        return;
+    };
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY), "the person page did not report ready");
+    assert!(is_true(&mut b, "window.earlySnapshot"));
+    assert!(
+        is_true(&mut b, "window.renderedAtReady"),
+        "the page reported ready before rendering the early snapshot"
+    );
+    assert!(b.page_errors().is_empty());
+}
+
+#[test]
 fn step_detail_hides_its_report_link_when_the_snapshot_has_no_report() {
     let w = Work::new("report-link-unavailable");
     let Some(mut b) = browser(
@@ -214,14 +256,17 @@ fn fresh_snapshot_reloads_when_a_restarted_server_has_different_content() {
             .text()
             .contains(NEW)
     );
+    // A restart can interrupt the first poll. Allow two five-second polls
+    // plus time for the browser to reload and render the new finding.
     assert!(
-        wait(
-            &mut b,
+        b.wait(
             &format!(
                 "Number(sessionStorage.r8Navigations) === 2 && {}",
                 ready_with(NEW)
-            )
-        ),
+            ),
+            Duration::from_secs(12)
+        )
+        .is_some(),
         "the open document did not reload to the restarted server's finding"
     );
 }

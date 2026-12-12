@@ -15,8 +15,9 @@
 //! STRchive's id where one gene has two loci), the pathogenic repeat of a
 //! locus of several as `VariantId` `LocusId`, Stranger's `NormalMax` and
 //! `PathologicMin` (or `NoThresholds` with the reason: a reference repeat
-//! longer than [`SHORT_READ_LIMIT`] bases, no pathogenic size, or a
-//! contraction), the disease fields Stranger copies, and for a locus where
+//! longer than [`SHORT_READ_LIMIT`] bases, a missing size bound, or a
+//! contraction), STRchive's `Evidence` when it is only Limited or
+//! Provisional, the disease fields Stranger copies, and for a locus where
 //! the motif decides, the motifs `og str motif` counts. At RFC1, AAAGG is
 //! kept benign at the sizes short reads see (Cortese et al. 2019, PMID
 //! 30926972), though STRchive lists it pathogenic. `--extra` appends
@@ -24,8 +25,9 @@
 //! size ranges as a table. `docs/09-str-expansions.md` has the rest.
 //!
 //! The catalog matches the archived `bin/strchive_convert.py` output
-//! (`tests/parity`, tool `str-catalog`). The ranges header names
-//! `og str catalog`. Every input error exits 2 with
+//! (`tests/parity`, tool `str-catalog`), but for the `Evidence` field of
+//! a weak link and the omission of inferred benign bounds. The ranges
+//! header names `og str catalog`. Every input error exits 2 with
 //! `ERROR: ...` and writes nothing, where some (a `null` coordinate, a
 //! locus structure without a repeat, a value of the wrong type) were a
 //! Python traceback and exit 1; a JSON input that is not a list, or a
@@ -39,6 +41,10 @@ use std::io::Write;
 
 /// Bases: twice a 150-base read.
 pub const SHORT_READ_LIMIT: i128 = 300;
+/// STRchive's evidence tiers below Moderate.
+fn weak_evidence(tier: &str) -> bool {
+    matches!(tier, "Limited" | "Provisional")
+}
 /// A motif read in the reads is a short tandem repeat unit, not a VNTR's.
 const MIN_PERIOD: usize = 2;
 const MAX_PERIOD: usize = 6;
@@ -533,11 +539,10 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
         let Some(&pregion) = regions.get(pi) else {
             return bad(format!("{sid}: no reference region"));
         };
-        let (_, start, end) = region(pregion)?;
-        let Some(pm) = mot.get(pi) else {
+        region(pregion)?;
+        if mot.get(pi).is_none() {
             return bad(format!("{sid}: no repeat in {ls}"));
-        };
-        let size = i128::try_from(chars(pm)).unwrap_or(1).max(1);
+        }
         let span = Num::of(get(rec, "stop_hg38")?, "stop_hg38")?
             .sub(Num::of(get(rec, "start_hg38")?, "start_hg38")?);
         let bmax = opt(rec, "benign_max");
@@ -558,6 +563,7 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
                 })
             });
         let external_insertion = sid == "XDP_TAF1";
+        let mut missing_benign_bound = false;
         if external_insertion {
             entry.insert(
                 "NoThresholds".to_owned(),
@@ -579,33 +585,35 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
             );
         } else if let Some(pmin) = pmin {
             let pn = Num::of(pmin, "pathogenic_min")?;
-            let contraction = match bmax {
-                Some(b) => pn.cmp(Num::of(b, "benign_max")?) != Ordering::Greater,
-                None => false,
-            };
-            if let (true, Some(b)) = (contraction, bmax) {
-                entry.insert(
-                    "NoThresholds".to_owned(),
-                    Value::Str(format!(
-                        "pathogenic from {} units, below the benign maximum {}: a contraction, which Stranger does not grade",
-                        py_str(pmin),
-                        py_str(b)
-                    )),
-                );
-            } else {
-                let normal = match bmax {
-                    Some(b) => b.clone(),
-                    None => Value::Int((end - start).div_euclid(size)),
-                };
-                if Num::of(&normal, "benign_max")?.cmp(pn) != Ordering::Less {
-                    return bad(format!(
-                        "{sid}: normal maximum {} is not below pathogenic {}",
-                        py_str(&normal),
-                        py_str(pmin)
-                    ));
+            // An EH interval can span other motifs (e.g. TTTTA beside the
+            // TTTCA insertion at FAME8). Even an exact reference count is
+            // one allele, not an upper bound on benign alleles.
+            match bmax {
+                None => {
+                    missing_benign_bound = true;
+                    entry.insert(
+                        "NoThresholds".to_owned(),
+                        Value::Str("STRchive gives no benign maximum. The reference span cannot establish one for this motif.".into()),
+                    );
                 }
-                entry.insert("NormalMax".to_owned(), normal);
-                entry.insert("PathologicMin".to_owned(), pmin.clone());
+                Some(b) if pn.cmp(Num::of(b, "benign_max")?) != Ordering::Greater => {
+                    entry.insert(
+                        "NoThresholds".to_owned(),
+                        Value::Str(format!(
+                            "pathogenic from {} units, below the benign maximum {}: a contraction, which Stranger does not grade",
+                            py_str(pmin),
+                            py_str(b)
+                        )),
+                    );
+                }
+                Some(b) => {
+                    entry.insert("NormalMax".to_owned(), b.clone());
+                    entry.insert("PathologicMin".to_owned(), pmin.clone());
+                }
+            }
+            // Keep the evidence tier even when a missing bound prevents grading.
+            if !evidence.is_empty() && evidence.iter().all(|e| weak_evidence(e)) {
+                entry.insert("Evidence".to_owned(), strs(&evidence));
             }
         } else {
             entry.insert(
@@ -636,6 +644,10 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
         if let Some((b, p)) = motif_classes(sid, rec)? {
             entry.insert("BenignMotifs".to_owned(), strs(&b));
             entry.insert("PathogenicMotifs".to_owned(), strs(&p));
+            // Keep read evidence independent of Stranger's length grade.
+            if missing_benign_bound {
+                entry.insert("MotifOnly".to_owned(), Value::Bool(true));
+            }
         }
         out.push(entry);
     }
@@ -1045,7 +1057,7 @@ mod tests {
     const RFC1_EH: &str = r#"[{"LocusId": "CANVAS_RFC1", "LocusStructure": "(AAAAG)*",
         "ReferenceRegion": "chr4:39348424-39348483", "VariantType": "Repeat"}]"#;
     const RFC1_LOCI: &str = r#"[{"id": "CANVAS_RFC1", "gene": "RFC1", "start_hg38": 39348424,
-        "stop_hg38": 39348483, "benign_max": null, "pathogenic_min": 400,
+        "stop_hg38": 39348483, "benign_max": 11, "pathogenic_min": 400,
         "disease_id": "CANVAS", "inheritance": ["AR"],
         "pathogenic_motif_reference_orientation": ["AAGGG", "ACAGG", "AAAGG"],
         "reference_motif_reference_orientation": ["AAAAG"],
@@ -1060,6 +1072,56 @@ mod tests {
         assert_eq!(e["PathogenicMotifs"], v(r#"["AAGGG", "ACAGG"]"#));
         assert_eq!(e["NormalMax"], Value::Int(11));
         assert_eq!(e["InheritanceMode"], Value::Str("AR".into()));
+    }
+
+    #[test]
+    fn missing_benign_bounds_leave_only_the_affected_loci_ungraded() {
+        // FAME8 fields from STRchive v2.30.0. The 102 bp span would
+        // give 20 units, above 9. The planted split repeat would give
+        // 3 units, below 50, but still lacks a benign bound.
+        let eh = v(r#"[
+            {"LocusId":"FAME8_RAI1","LocusStructure":"(TTTCA)*",
+             "ReferenceRegion":"chr17:17808358-17808460","VariantType":"Repeat"},
+            {"LocusId":"TEST_PAIR","LocusStructure":"(AAAAT)*(AAATG)*",
+             "ReferenceRegion":["chr2:100-140","chr2:140-155"],"VariantType":["Repeat","Repeat"]},
+            {"LocusId":"HD_HTT","LocusStructure":"(CAG)*",
+             "ReferenceRegion":"chr4:3074876-3074933","VariantType":"Repeat"}
+        ]"#);
+        let loci = v(r#"[
+            {"id":"FAME8_RAI1","gene":"RAI1","start_hg38":17808358,"stop_hg38":17808460,
+             "benign_max":null,"pathogenic_min":9,"pathogenic_max":334,"motif_len":5,
+             "evidence":["Limited"],"association_type":["Mendelian"],
+             "reference_motif_reference_orientation":["TTTTA"],
+             "pathogenic_motif_reference_orientation":["TTTCA"],
+             "locus_structure":[{"type":"internal_repeat","motif":"TTTTA","count":18},
+                                {"type":"pathogenic_repeat","motif":"TTTCA","count":null}]},
+            {"id":"TEST_PAIR","gene":"PAIR","start_hg38":100,"stop_hg38":155,
+             "pathogenic_min":50,"locus_structure":[{"type":"pathogenic_repeat","motif":"AAATG"}]},
+            {"id":"HD_HTT","gene":"HTT","start_hg38":3074876,"stop_hg38":3074933,
+             "benign_max":26,"pathogenic_min":36,"intermediate_min":27,"intermediate_max":35}
+        ]"#);
+        let cat = convert(&eh, &loci, "v2.30.0").unwrap();
+        let table = ranges(&cat, &loci, "v2.30.0").unwrap();
+        assert_eq!(cat.len(), 3);
+        assert_eq!(cat[0]["MotifOnly"], Value::Bool(true));
+        assert!(!cat[1].contains_key("MotifOnly"));
+        assert_eq!(cat[0]["Evidence"], v(r#"["Limited"]"#));
+        assert_eq!(cat[0]["PathogenicMotifs"], v(r#"["TTTCA"]"#));
+        assert_eq!(cat[1]["VariantId"], v(r#"["PAIR_AAAAT","PAIR"]"#));
+        for e in &cat[..2] {
+            assert!(!e.contains_key("NormalMax") && !e.contains_key("PathologicMin"));
+            let reason = text(&e["NoThresholds"], "reason").unwrap();
+            assert!(reason.contains("no benign maximum"));
+            assert!(table.contains(&format!(
+                "{}\t{}\t\t\t\t\t{reason}\n",
+                py_str(&e["LocusId"]),
+                py_str(&e["SourceId"])
+            )));
+        }
+        assert_eq!(cat[2]["NormalMax"], Value::Int(26));
+        assert_eq!(cat[2]["PathologicMin"], Value::Int(36));
+        assert!(!cat[2].contains_key("NoThresholds"));
+        assert!(table.ends_with("HTT\tHD_HTT\t26\t27\t35\t36\t\n"));
     }
 
     #[test]

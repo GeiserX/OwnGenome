@@ -36,6 +36,9 @@ const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
 const UGT1A1_SOURCE: &str = "Gammal et al. 2016, PMID 26417955";
+const STRCHIVE_CITATION: &str = "https://strchive.org/critria/";
+const LIMITED_LINK_NOTE: &str = "STRchive rates the evidence for this repeat-disease link as Limited: few reports support it. A count in this range is not an established diagnosis. A genetic counsellor can help interpret it.";
+const PROVISIONAL_LINK_NOTE: &str = "STRchive lists this repeat-disease link as Provisional: proposed, but not yet evaluated. A count in this range is not an established diagnosis. A genetic counsellor can help interpret it.";
 const HTTLPR_READING: &str = "not tested by any step. CPIC's 2023 SSRI guideline (Bousman et al. 2023, PMID 37032427) found that the data on SLC6A4 do not support its use in antidepressant prescribing, so a result would carry no recommendation.";
 
 /// How well ExpansionHunter sized an allele, worst first; a locus takes
@@ -244,19 +247,25 @@ fn motif_row(r: &pycompat::csv::DictRow) -> Value {
         .val()
 }
 
-/// `{locus: reason}` of the loci the catalog step 09 ran on gives no
-/// thresholds (its NoThresholds field), from the copy beside its VCF.
-fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
-    let mut out = IndexMap::new();
+/// The entries of the catalog step 09 ran on, from the copy beside its
+/// VCF; none when it is missing or unreadable.
+fn catalog_copy(c: &Ctx<'_>) -> Vec<Value> {
     let Some(p) = c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s())) else {
-        return out;
+        return Vec::new();
     };
     let Ok(text) = std::fs::read(&p.path).map(String::from_utf8) else {
-        return out;
+        return Vec::new();
     };
-    let Ok(Ok(Value::Array(cat))) = text.map(|t| pycompat::json::loads(&t)) else {
-        return out;
-    };
+    match text.map(|t| pycompat::json::loads(&t)) {
+        Ok(Ok(Value::Array(cat))) => cat,
+        _ => Vec::new(),
+    }
+}
+
+/// `{locus: reason}` of the loci the catalog step 09 ran on gives no
+/// thresholds (its NoThresholds field), from the copy beside its VCF.
+fn not_graded(cat: &[Value]) -> IndexMap<String, String> {
+    let mut out = IndexMap::new();
     for e in cat {
         let Value::Object(m) = e else { continue };
         let (Some(id), Some(why)) = (m.get("LocusId"), m.get("NoThresholds")) else {
@@ -267,6 +276,39 @@ fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
             && let (Value::Str(id), Ok(why)) = (id, pycompat::value::py_str(why))
         {
             out.insert(id.clone(), why);
+        }
+    }
+    out
+}
+
+/// `{locus: note}` of the graded loci whose disease link STRchive rates
+/// only Limited or Provisional (the `Evidence` field `og str catalog`
+/// keeps on them). Stranger grades them like any other locus.
+fn weak_links(cat: &[Value]) -> IndexMap<String, &'static str> {
+    let mut out = IndexMap::new();
+    for e in cat {
+        let Value::Object(m) = e else { continue };
+        let (Some(Value::Str(id)), Some(Value::Array(tiers))) =
+            (m.get("LocusId"), m.get("Evidence"))
+        else {
+            continue;
+        };
+        if m.contains_key("NoThresholds") || tiers.is_empty() {
+            continue;
+        }
+        let note = |t: &Value| match t {
+            Value::Str(t) if t == "Limited" => Some(LIMITED_LINK_NOTE),
+            Value::Str(t) if t == "Provisional" => Some(PROVISIONAL_LINK_NOTE),
+            _ => None,
+        };
+        if let Some(notes) = tiers.iter().map(note).collect::<Option<Vec<_>>>() {
+            // Limited is the firmer of the two: name it when both are given.
+            let n = if notes.contains(&LIMITED_LINK_NOTE) {
+                LIMITED_LINK_NOTE
+            } else {
+                PROVISIONAL_LINK_NOTE
+            };
+            out.insert(id.clone(), n);
         }
     }
     out
@@ -751,11 +793,23 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             }
         }
     }
-    let ungraded = if st.is_some() {
-        not_graded(c)
+    let cat = if st.is_some() {
+        catalog_copy(c)
     } else {
-        IndexMap::new()
+        Vec::new()
     };
+    let ungraded = not_graded(&cat);
+    let motif_only: std::collections::HashSet<&str> = cat
+        .iter()
+        .filter_map(|entry| {
+            let Value::Object(m) = entry else { return None };
+            match (m.get("LocusId"), m.get("MotifOnly")) {
+                (Some(Value::Str(id)), Some(Value::Bool(true))) => Some(id.as_str()),
+                _ => None,
+            }
+        })
+        .collect();
+    let weak = weak_links(&cat);
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
@@ -1013,6 +1067,13 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     passed,
                     &mut item,
                 );
+            } else if abnormal && let Some(note) = weak.get(&lid) {
+                // Stranger's thresholds stand, but a weak disease link
+                // cannot make a count in range a diagnosis.
+                item.put("clinical_status", s("uncertain"));
+                item.put("clinical_note", s(note));
+                item.put("clinical_citation", s(STRCHIVE_CITATION));
+                clinical_status = Some("uncertain");
             }
         }
         // The motif keys follow the clinical keys, in the order of the flagged list.
@@ -1027,9 +1088,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 }),
             );
         }
+        // A motif-only row is read evidence, never a Stranger flag.
         if rep != "RFC1"
-            && abnormal
             && let Some(m) = motifs.get(&rep)
+            && (abnormal || (status.is_empty() && motif_only.contains(rep.as_str())))
         {
             item.put("motif", m.clone());
         }

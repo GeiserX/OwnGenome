@@ -49,6 +49,12 @@ assets/carrier_genes.tsv
 assets/chip_genes_grch38.bed
     Gene records of GENCODE release 50, open access, no restriction on use.
 
+assets/clingen_region_dosage.tsv
+    ClinGen Dosage Sensitivity haploinsufficiency and triplosensitivity
+    scores from the ClinGen region curation list, GRCh38, of 2026-12-07
+    (https://ftp.clinicalgenome.org), under CC0 1.0
+    (https://creativecommons.org/publicdomain/zero/1.0/).
+
 assets/licences/
     The licence texts of the sources in this list, each under its own terms.
 

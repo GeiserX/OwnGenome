@@ -17,8 +17,10 @@ const TITLE: &str = "Genes This Genome Could Not Read Reliably";
 /// `GENE (37.0%)`, `GENE (95.0%; exon GENE:exon3 not read, 41.0%)`, or
 /// `GENE (not on this reference)`.
 fn gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
-    if g.at("status")?.is("not on this reference") {
-        return Ok(format!("{} (not on this reference)", g.s("gene")?));
+    for word in ["not on this reference", "not assessed on an exome"] {
+        if g.at("status")?.is(word) {
+            return Ok(format!("{} ({word})", g.s("gene")?));
+        }
     }
     let mut out = format!(
         "{} ({}%",
@@ -53,6 +55,15 @@ fn owned_gene(g: &D<'_>, min: f64, status: OwnerStatus) -> Result<String, Malfor
 /// The share's caveat: it counts introns, so the exon check says what it
 /// adds, or that this run had none.
 fn introns_line(d: &D<'_>) -> Result<String, Malformed> {
+    if d.get("on_exons")?.is_some() {
+        return Ok(format!(
+            "This is an exome, so each gene is judged on the {} coding exons of these genes in step \
+             16b's exon table, not on its whole body: a capture leaves the introns unread. A gene \
+             with no coding exon in that table is listed as not assessed on an exome. An exon \
+             outside the capture kit's targets counts as not read.",
+            d.at("exons_checked")?.text()?
+        ));
+    }
     let head = "The share counts every base of a gene, introns included, so a gene can pass while a \
                 coding exon was not read";
     Ok(match d.get("exons_checked")? {
@@ -74,9 +85,14 @@ fn introns_line(d: &D<'_>) -> Result<String, Malformed> {
 /// The lines of the text block and the card.
 pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     let min = d.at("min_share")?.num()?;
+    let bases = if d.get("on_exons")?.is_some() {
+        "coding-exon bases"
+    } else {
+        "bases"
+    };
     let mut out = vec![format!(
         "{} of the {} hard-to-read genes of assets/callability_genes.tsv were read: {}% or more of their \
-         bases had {} or more reads of mapping quality {} or more.",
+         {bases} had {} or more reads of mapping quality {} or more.",
         d.s("read")?,
         d.s("catalog_genes")?,
         format_cutoff(min),

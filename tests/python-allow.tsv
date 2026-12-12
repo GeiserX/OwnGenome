@@ -1,9 +1,10 @@
 # Existing interpreter mentions by file. See docs/rust.md for the gate rules.
 # Replace a reduced count and delete the row after the last mention is removed.
 # file<TAB>count
+.github/actions/rust-images/action.yml	2
 .github/workflows/docs.yml	9
 .github/workflows/guard.yml	11
-.github/workflows/rust.yml	3
+.github/workflows/rust.yml	1
 conf/containers.config	1
 modules/local/cyrius/main.nf	4
 modules/local/mito_variants/main.nf	1
@@ -68,5 +69,6 @@ tests/smoke/eklipse.sh	1
 tests/smoke/hipstr.sh	1
 tests/smoke/pgsc-pyyaml.sh	1
 tests/smoke/pharmcat.sh	1
+tests/smoke/pypgx.sh	1
 tests/test_owngenome_view.sh	3
 tests/test_prs_memory.sh	3
