@@ -1,1 +1,1 @@
-- The "What This Pipeline Does Not Assess" list now says twelve STRchive loci are left ungraded, not seven, and links step 9's list with the reasons, TAF1 among them.
+- The results guide now explains that 20 of STRchive's 82 loci have no size grade and links to the reasons for each.
