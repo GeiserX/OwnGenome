@@ -206,9 +206,15 @@ impl<R: BufRead> Iterator for Lines<R> {
 /// file is removed and the target is untouched.
 ///
 /// The temporary file is always a new file: a file or link already at its
-/// name is left alone and the next name is tried. On Unix it is created
-/// mode 0600, or with the mode of the target it replaces when that is
-/// stricter, so the umask never makes an output readable by others.
+/// name is left alone and the next name is tried. Its name is
+/// `.<target>.tmp-<pid>-<nonce>-<n>`: `<nonce>` is drawn once per process,
+/// so the files that killed runs left behind never use up the names of a
+/// later run with the same pid (in a container og is often pid 1 on every
+/// run). A target name too long to take the whole suffix within 255 bytes
+/// is cut short in the temporary name. On Unix it is created mode 0600, or
+/// with the mode of the target it replaces when that is a regular file with
+/// a stricter mode, so the umask never makes an output readable by others
+/// (a umask can still take bits away).
 ///
 /// When og runs as root and `NXF_OWNER` names an owner as `uid:gid`, the
 /// temporary file is handed to that owner. Nextflow sets `NXF_OWNER` to the
@@ -230,6 +236,45 @@ static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 /// How many temporary names are tried before giving up.
 const TMP_TRIES: usize = 64;
 
+/// The longest file name most file systems take (`NAME_MAX`), in bytes.
+const NAME_MAX: usize = 255;
+
+/// `.<name><suffix>`, with `<name>` cut short when the whole would be longer
+/// than [`NAME_MAX`] bytes, so a target whose own name fits never fails
+/// for the length of its temporary name. A name that fits keeps the
+/// `.<name>.tmp-` prefix that cleanups of killed runs match.
+fn tmp_name(name: &std::ffi::OsStr, suffix: &str) -> std::ffi::OsString {
+    let mut tmp = std::ffi::OsString::from(".");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = name.as_bytes();
+        let room = NAME_MAX.saturating_sub(1 + suffix.len());
+        tmp.push(std::ffi::OsStr::from_bytes(&bytes[..bytes.len().min(room)]));
+    }
+    #[cfg(not(unix))]
+    tmp.push(name);
+    tmp.push(suffix);
+    tmp
+}
+
+/// The part of every temporary name that differs from one process to the
+/// next even when the pid is the same: the time the first file was opened,
+/// hashed with the random keys the standard library draws for each process.
+fn tmp_nonce() -> u64 {
+    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NONCE.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(nanos);
+        h.write_u32(std::process::id());
+        h.finish()
+    })
+}
+
 /// Writes `body` atomically to `path` through [`AtomicFile`].
 pub fn write_atomic(path: impl AsRef<Path>, body: &[u8]) -> io::Result<()> {
     let mut f = AtomicFile::create(path)?;
@@ -245,17 +290,12 @@ impl AtomicFile {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
         let mode = temp_mode(&target);
         let pid = std::process::id();
+        let nonce = tmp_nonce();
         let mut taken = None;
         for _ in 0..TMP_TRIES {
             let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-            let mut tmp_name = std::ffi::OsString::from(".");
-            // Leave space for the suffix even at the 255-byte component
-            // limit. The process and sequence still distinguish open files.
-            if name.len() <= 210 {
-                tmp_name.push(name);
-            }
-            tmp_name.push(format!(".tmp-{pid}-{n}"));
-            let tmp = target.with_file_name(tmp_name);
+            let tmp =
+                target.with_file_name(tmp_name(name, &format!(".tmp-{pid}-{nonce:016x}-{n}")));
             match new_file(&tmp, mode) {
                 Ok(f) => {
                     give_to_nxf_owner(&f);
@@ -307,11 +347,14 @@ impl AtomicFile {
 }
 
 /// The mode of a new temporary file: 0600, less any owner bit the target
-/// it replaces lacks (a 0400 target stays 0400).
+/// it replaces lacks (a 0400 target stays 0400). Only a regular file at the
+/// target's path counts: a link there is replaced, not written through, so
+/// the mode of what it points to does not (a link to a 0200 file gives
+/// 0600).
 #[cfg(unix)]
 fn temp_mode(target: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
-    match fs::metadata(target) {
+    match fs::symlink_metadata(target) {
         Ok(m) if m.is_file() => 0o600 & m.permissions().mode(),
         _ => 0o600,
     }

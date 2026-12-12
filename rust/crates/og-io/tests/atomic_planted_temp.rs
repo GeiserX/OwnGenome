@@ -1,6 +1,8 @@
 //! [`og_io::AtomicFile`] creates its temporary file and never opens one that
-//! is already there. This is the only test in its binary, so the first
-//! temporary name this process tries is known: `.<target>.tmp-<pid>-0`.
+//! is already there. This is the only test in its binary, so the temporary
+//! names this process tries next are known: a first file shows the
+//! `.<target>.tmp-<pid>-<nonce>-<n>` it was given, and the next file tries
+//! `<n> + 1`, then `<n> + 2`.
 
 use og_io::AtomicFile;
 use std::fs;
@@ -17,12 +19,27 @@ fn a_link_at_the_temporary_name_is_left_alone() {
     let other = dir.join("other.tsv");
     fs::write(&other, "keep\n").unwrap();
     let missing = dir.join("missing.tsv");
-    // Links at the first two names this process tries, and at the name
-    // releases before 1.0.0 used (`.<target>.tmp-<pid>`).
+    // The nonce and counter of this process, read off a first file's name.
+    let first = AtomicFile::create(dir.join("probe")).unwrap();
+    let name = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .find(|n| n.starts_with(".probe.tmp-"))
+        .expect("the first file's temporary name");
+    drop(first);
+    let rest = name
+        .strip_prefix(&format!(".probe.tmp-{pid}-"))
+        .unwrap_or_else(|| panic!("{name} does not carry this pid"));
+    let (nonce, n) = rest.rsplit_once('-').expect("<nonce>-<n>");
+    let n: u64 = n.parse().unwrap();
+    // Links at the next two names this process tries, and at the names
+    // 1.0.0 (`.<target>.tmp-<pid>-<n>`) and releases before it
+    // (`.<target>.tmp-<pid>`) used.
     let planted = [
         (format!(".out.tsv.tmp-{pid}"), &other),
         (format!(".out.tsv.tmp-{pid}-0"), &other),
-        (format!(".out.tsv.tmp-{pid}-1"), &missing),
+        (format!(".out.tsv.tmp-{pid}-{nonce}-{}", n + 1), &other),
+        (format!(".out.tsv.tmp-{pid}-{nonce}-{}", n + 2), &missing),
     ];
     for (name, to) in &planted {
         symlink(to, dir.join(name)).unwrap();
