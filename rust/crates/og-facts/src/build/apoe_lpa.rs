@@ -1,0 +1,230 @@
+use pycompat::json::Value;
+
+use super::{Ctx, get, list, number, obj, origin, put, s, section, site_variant, text};
+use crate::rules::{clean_text, fact_id, term_ok};
+
+/// APOE from step 42's rule (traits section): the e2/e3/e4 pair.
+pub(super) fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
+    let Some(traits) = section(summary, "traits") else {
+        return false;
+    };
+    let rows = list(traits, &["apoe"]);
+    let rule = rows
+        .iter()
+        .find(|r| text(r, &["rsid"]).is_some_and(|x| x.contains('+')));
+    let Some(pair) = rule
+        .filter(|r| text(r, &["status"]) == Some("called"))
+        .and_then(|r| text(r, &["genotype"]))
+        .filter(|g| term_ok(g, Some("APOE")))
+        .map(str::to_owned)
+    else {
+        return false;
+    };
+    let mut variants = Vec::new();
+    for site in ctx.panels.apoe.clone() {
+        let row = rows
+            .iter()
+            .find(|r| text(r, &["rsid"]) == Some(site.rsid.as_str()));
+        let status = row
+            .and_then(|r| text(r, &["status"]))
+            .unwrap_or("not_covered");
+        let genotype = row.and_then(|r| text(r, &["genotype"])).unwrap_or_default();
+        match site_variant(ctx, &site, status, genotype) {
+            Ok(v) => variants.push(v),
+            Err(e) => {
+                ctx.warn(format!(
+                    "APOE: left out, no VRS identifier for {} ({e})",
+                    site.rsid
+                ));
+                return false;
+            }
+        }
+    }
+    let e4 = pair.contains("e4");
+    let reading = rule.and_then(|r| text(r, &["reading"])).unwrap_or_default();
+    // The rule note's first sentence names the studies and says the numbers
+    // are their odds ratios, not a lifetime risk: it stays beside an odds
+    // ratio, and the whole note goes in the limitations, as in the report.
+    let note = ctx.panels.apoe_note.as_str();
+    let context = if reading.contains("odds") {
+        note.split_once(". ")
+            .map_or_else(|| format!(" {note}"), |(first, _)| format!(" {first}."))
+    } else {
+        String::new()
+    };
+    let mut fact = obj([
+        ("id", s(&fact_id("risk_marker", "APOE", "APOE"))),
+        ("category", s("risk_marker")),
+        ("gene", s("APOE")),
+        ("variants", Value::Array(variants)),
+        ("value", obj([("haplotype", s(&pair))])),
+        (
+            "summary",
+            s(&clean_text(&format!(
+                "APOE {pair}. {reading}{context} It is not a diagnosis."
+            ))),
+        ),
+        (
+            "evidence",
+            obj([
+                ("level", s("E2")),
+                ("native", s("replicated association with effect size")),
+                (
+                    "pmids",
+                    Value::Array(vec![Value::Int(8346443), Value::Int(9343467)]),
+                ),
+            ]),
+        ),
+        (
+            "confidence",
+            obj([
+                ("level", s(if ctx.vcf_only { "medium" } else { "high" })),
+                ("basis", s("both sites read from the gVCF")),
+            ]),
+        ),
+        // Every APOE result is adult-onset, e4 or not: a hidden row only
+        // when e4 is there would itself say e4 is there.
+        (
+            "sensitivity",
+            obj([
+                ("level", s("adult_onset")),
+                ("reason", s(if e4 { "APOE e4" } else { "APOE result" })),
+            ]),
+        ),
+        ("origin", origin(summary, "traits", "42")),
+    ]);
+    put(
+        &mut fact,
+        "limitations",
+        Value::Array(vec![s(&clean_text(note))]),
+    );
+    ctx.push(fact);
+    true
+}
+
+/// Lp(a) from step 46 (the KIV-2 count) and step 42's two LPA sites. Only
+/// what was read goes in: a site with no step 42 row is not cited, the rs10455872
+/// G count needs a called genotype, and with neither a KIV-2 count nor a
+/// called site there is no fact. `None` when written, else why not.
+pub(super) fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
+    let Some(lpa) = section(summary, "lpa") else {
+        return Some("the Lp(a) step (46) did not run");
+    };
+    let mut variants = Vec::new();
+    let mut called = Vec::new();
+    for site in ctx.panels.lpa.clone() {
+        let Some(row) = list(lpa, &["variants"])
+            .iter()
+            .find(|r| text(r, &["rsid"]) == Some(site.rsid.as_str()))
+        else {
+            continue;
+        };
+        let status = text(row, &["status"]).unwrap_or_default();
+        let genotype = text(row, &["genotype"]).unwrap_or_default();
+        if status == "called" {
+            called.push(site.rsid.clone());
+        }
+        match site_variant(ctx, &site, status, genotype) {
+            Ok(v) => variants.push(v),
+            Err(e) => ctx.leave_out(
+                "LPA",
+                &format!("LPA {}", site.rsid),
+                &format!("no VRS identifier ({e})"),
+            ),
+        }
+    }
+    let copies = (text(lpa, &["status"]) == Some("estimated"))
+        .then(|| number(get(lpa, &["kiv2_copies"])))
+        .flatten();
+    if copies.is_none() && called.is_empty() {
+        return Some(
+            "neither the KIV-2 count (step 46) nor the two LPA sites (step 42) could be read",
+        );
+    }
+    let mut value = obj([]);
+    let mut parts = Vec::new();
+    if let Some(n) = og_summary::lpa::evidence(lpa).g_copies {
+        put(&mut value, "risk_alleles", Value::Int(n));
+        parts.push(format!(
+            "{n} G {} at {}",
+            if n == 1 { "copy" } else { "copies" },
+            og_summary::lpa::G_MARKER
+        ));
+    }
+    let c_called = called.iter().any(|rsid| rsid == og_summary::lpa::C_MARKER);
+    if c_called {
+        parts.push(
+            "rs3798220 genotype observed; association varies across study populations".to_owned(),
+        );
+    }
+    if let Some(c) = copies {
+        put(&mut value, "kiv2_copies", Value::Float(c));
+        let (lo, hi) = (
+            number(get(lpa, &["ci95_low"])),
+            number(get(lpa, &["ci95_high"])),
+        );
+        let mut kiv2 = format!("KIV-2 about {c} copies");
+        if let (Some(lo), Some(hi)) = (lo, hi) {
+            put(&mut value, "kiv2_ci95_low", Value::Float(lo));
+            put(&mut value, "kiv2_ci95_high", Value::Float(hi));
+            kiv2.push_str(&format!(" (95% interval {lo} to {hi})"));
+        }
+        if text(lpa, &["class"]) == Some("low") {
+            kiv2.push_str(", a low total count associated with higher Lp(a) on average");
+        }
+        parts.push(kiv2);
+    } else {
+        parts.push("KIV-2 count not estimated".to_owned());
+    }
+    // genomics.md 2.1: a finding that cites one site is keyed by its VRS
+    // identifier, so when one LPA site is left out the other one keys it.
+    let key = match variants.as_slice() {
+        [one] => text(one, &["vrs_id"]).unwrap_or("LPA").to_owned(),
+        _ => "LPA".to_owned(),
+    };
+    let mut fact = obj([
+        ("id", s(&fact_id("risk_marker", "LPA", &key))),
+        ("category", s("risk_marker")),
+        ("gene", s("LPA")),
+    ]);
+    if !variants.is_empty() {
+        put(&mut fact, "variants", Value::Array(variants));
+    }
+    put(&mut fact, "value", value);
+    put(
+        &mut fact,
+        "summary",
+        s(&clean_text(&format!("LPA: {}.", parts.join("; ")))),
+    );
+    put(
+        &mut fact,
+        "evidence",
+        obj([
+            ("level", s("E2")),
+            ("native", s("replicated association with effect size")),
+            (
+                "pmids",
+                Value::Array(vec![Value::Int(20032323), Value::Int(27831500)]),
+            ),
+        ]),
+    );
+    let basis = if copies.is_some() {
+        "KIV-2 count is a read-depth estimate with an interval"
+    } else {
+        "observed LPA marker genotypes only"
+    };
+    put(
+        &mut fact,
+        "confidence",
+        obj([("level", s("medium")), ("basis", s(basis))]),
+    );
+    let mut limitations = vec![s("A blood test measures Lp(a).")];
+    if c_called {
+        limitations.push(s(og_summary::lpa::C_MARKER_CAVEAT));
+    }
+    put(&mut fact, "limitations", Value::Array(limitations));
+    put(&mut fact, "sensitivity", obj([("level", s("normal"))]));
+    put(&mut fact, "origin", origin(summary, "lpa", "46"));
+    ctx.push(fact);
+    None
+}
