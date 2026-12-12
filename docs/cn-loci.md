@@ -104,7 +104,7 @@ To change a row, change its rule or hand row in `rust/crates/og-dev/src/build/cn
 
 When a ClinGen row changes name or span, recheck its match against the ClinGen curation list using at least 95% reciprocal overlap or a curation name that lists the row's breakpoints. Update `assets/clingen_region_dosage.tsv` if the match changes or the locus is renamed. Remove the entry if neither criterion still holds. The reports look up scores by locus name, so the catalog test cannot detect a change of span alone.
 
-Use the snapshot named in the TSV header. When switching snapshots, check every ClinGen row in `bin/cn_loci.tsv` against the new list, including rows with no score. Add newly matched rows to `assets/clingen_region_dosage.tsv` and remove any that no longer match.
+Use the snapshot named in the TSV header. When switching snapshots, check every ClinGen row in `bin/cn_loci.tsv` against the new list, including rows with no score. Add newly matched rows to `assets/clingen_region_dosage.tsv` and remove any that no longer match. For every retained match, refresh the haploinsufficiency (`hi`) and triplosensitivity (`ts`) scores and the evaluation date (`last_evaluated`) from the new list.
 
 Update the snapshot date in the dosage TSV header, the `assets/clingen_region_dosage.tsv` entry in `assets/SOURCES.tsv`, this guide and `CLINGEN_LIST_DATE` in `rust/crates/og-render/src/sections/cn_intervals.rs`. After any TSV edit, including a removal, rebuild `og` with `scripts/setup.sh --og` before generating either report. The binary embeds the table.
 
