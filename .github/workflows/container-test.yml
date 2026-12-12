@@ -148,9 +148,11 @@ jobs:
           # A jq failure stops the step: an empty list here would skip every image.
           json=$(set -o pipefail; { grep . <<< "$list" || true; } | jq -R 'split(" ") | {var: .[0], rows: (.[1] // "")}' | jq -cs .)
           groups=$(jq -ce -f tests/smoke/groups.jq <<< "$json")
-          echo "groups=${groups}" >> "$GITHUB_OUTPUT"
-          echo "images=${json}" >> "$GITHUB_OUTPUT"
-          echo "full=${full}" >> "$GITHUB_OUTPUT"
+          {
+            echo "groups=${groups}"
+            echo "images=${json}"
+            echo "full=${full}"
+          } >> "$GITHUB_OUTPUT"
           {
             echo "### Images to run (full rows: ${full})"
             echo
@@ -234,8 +236,9 @@ jobs:
         run: |
           flag=()
           [ "$FULL" = "true" ] && flag=(--full)
+          smoke_root=$SMOKE_WORK
           run_image() (
-            export SMOKE_WORK="$SMOKE_WORK/$var"
+            export SMOKE_WORK="$work"
             if [ "$var" = OG_IMAGE ] || [ "$var" = LOCITYPER_IMAGE ]; then
               export OG_ARCHES=x86_64 OG_DARWIN_ARCHES=''
               scripts/setup.sh --og || exit 1
@@ -253,6 +256,7 @@ jobs:
           failed=()
           while IFS=$'\t' read -r var rows; do
             echo "Running $var (rows ${rows:-all})"
+            work="$smoke_root/$var"
             if ! run_image < /dev/null; then
               echo "::error::$var failed (rows ${rows:-all})"
               failed+=("$var")
@@ -260,7 +264,6 @@ jobs:
             # Keep only logs. image-smoke uses --rm and removes the tested
             # image. Reclaim leftover containers and helper images only on
             # a dedicated GitHub VM, never on a shared daemon.
-            work="$SMOKE_WORK/$var"
             if ! sudo rm -rf -- "$work/fixture" "$work/in" "$work/rows"; then
               failed+=("$var-cleanup")
             fi
