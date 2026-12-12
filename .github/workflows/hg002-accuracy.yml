@@ -78,6 +78,8 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           persist-credentials: false
 
+      - uses: ./.github/actions/retry-docker
+
       - name: Verify the accuracy floors and release dispatch source
         shell: bash
         run: |

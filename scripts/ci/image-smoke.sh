@@ -838,15 +838,6 @@ helpers_of() {  # helpers_of VAR: helper binaries the scripts call in VAR's imag
   awk -v v="$1" '{ n = split($1, a, "|"); for (i = 1; i <= n; i++) if (a[i] == v) { print $2; break } }' <<< "$HELPER_TABLE" | sort -u | tr '\n' ' '
 }
 
-pull() {
-  local t
-  for t in 1 2 3; do
-    docker pull -q "$1" && return 0
-    sleep 15
-  done
-  return 1
-}
-
 RES_VAR=() RES_ROW=() RES_RESULT=() RES_TIME=()
 run_row() {  # run_row INDEX K
   local i=$1 k=$2 var=${R_VAR[$1]} opts=${R_OPTS[$1]} needs=${R_NEEDS[$1]} img start rc result
@@ -901,7 +892,7 @@ run_row() {  # run_row INDEX K
     elif ! $ok; then
       echo "ERROR: an input of this row could not be prepared"
       rc=98
-    elif ! pull "$img"; then
+    elif ! docker pull -q "$img"; then
       echo "ERROR: cannot pull ${img}"
       rc=99
     else

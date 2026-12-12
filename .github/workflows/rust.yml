@@ -34,6 +34,7 @@ on:
       - 'assets/data-sources.tsv'
       - '.github/workflows/rust.yml'
       - '.github/actions/rust-images/**'
+      - '.github/actions/retry-docker/**'
       - 'assets/imprinted_regions.tsv'
       - 'assets/acmg_sf.tsv'
       - 'assets/acmg_sf_extra_spans.tsv'
@@ -64,6 +65,8 @@ jobs:
       OG_DARWIN_ARCHES: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) && 'arm64 x86_64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/retry-docker
 
       - name: Build og with scripts/setup.sh --og, cold and cached
         run: |

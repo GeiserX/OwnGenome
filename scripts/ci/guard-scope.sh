@@ -94,6 +94,7 @@ sources() {
   echo tests/demo/gate-property.js
   having chrome_or_skip 'rust/crates/og-live/tests/*.rs'
   # og-musl also checks the task images on matching batch tips.
+  tracked .github/actions/retry-docker
   echo .github/actions/rust-images/action.yml
   echo tests/rust/og-in-images.sh
   echo rust/crates/og-bam/tests/samtools_fetch.sh
@@ -184,7 +185,7 @@ code() {
 # the og binary that runs it, and the workflow itself.
 HELPER_INPUTS=('scripts/*' 'modules/*' 'workflows/*' main.nf 'bin/*' 'conf/*' versions.env
   'rust/crates/og-dev/*' 'rust/og/*' rust/Cargo.toml rust/Cargo.lock
-  .github/workflows/guard.yml)
+  .github/workflows/guard.yml '.github/actions/retry-docker/*')
 
 # Match the same inputs for batch tips and standalone Rust runs. The paths
 # list contains only literal paths and directory prefixes ending in /**.

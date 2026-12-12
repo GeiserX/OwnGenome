@@ -78,6 +78,8 @@ jobs:
           # This job never pushes; a persisted token is readable by the installer and the build.
           persist-credentials: false
 
+      - uses: ./.github/actions/retry-docker
+
       # Zensical is third-party Python, so it runs inside the pinned interpreter
       # image of versions.env, never on the runner's own Python (og dev
       # python-gate and tests/python-allow.tsv hold this file to it).
