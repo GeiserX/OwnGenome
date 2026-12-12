@@ -2,7 +2,6 @@
 //! (og-browser; skipped without Chrome, except in CI): the step map, a
 //! snapshot reload after a stored message, report anchors and the site's policy.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_browser::{Browser, Value, chrome_or_skip};

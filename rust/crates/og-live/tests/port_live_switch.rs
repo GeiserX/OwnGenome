@@ -19,7 +19,6 @@
 //!    Function, and `node --check` reads it (node is needed on CI). A
 //!    control plants each fault in a copy.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_live::plugins::ResultsFns;

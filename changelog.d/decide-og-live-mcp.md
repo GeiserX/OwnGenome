@@ -1,0 +1,3 @@
+- `og mcp` refuses a config file another account owns, not only one others can write. It opens the file once, checks on the open file that it is a regular file you own that your group and others cannot write, and reads from that same file (docs/mcp.md).
+- `og view serve` refuses every `X-Forwarded-*` header with 403, as `og live serve` does, not only the four common ones. The viewer and the live site now read request heads and spot forwarded requests with the same code (docs/viewer.md).
+- `og live serve` says on stderr when it cannot write its access log: one line at the first failure, and a new line only after a row was written again in between.

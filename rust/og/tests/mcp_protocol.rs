@@ -439,3 +439,50 @@ fn findings_without_the_acknowledgement_does_not_start() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--acknowledge-disclosure"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_config_another_account_owns_does_not_start() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = genome("owner");
+    let c = dir.join("og-mcp.json");
+    let body = json!({
+        "genome_dir": dir.join("genomes"),
+        "state_dir": dir.join("state"),
+        "samples": {"me": "S1"}
+    });
+    std::fs::write(&c, body.to_string()).unwrap();
+    std::fs::set_permissions(&c, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mine = std::fs::metadata(&c).unwrap().uid();
+    // Root hands the file to another account (65534, nobody). Any other
+    // account cannot, so it names a file root owns and others cannot
+    // write, /etc/passwd.
+    let config = if std::os::unix::fs::chown(&c, Some(65534), None).is_ok() {
+        c.clone()
+    } else {
+        PathBuf::from("/etc/passwd")
+    };
+    let meta = std::fs::metadata(&config).unwrap();
+    assert_ne!(
+        meta.uid(),
+        mine,
+        "{} must belong to another account",
+        config.display()
+    );
+    assert_eq!(
+        meta.mode() & 0o022,
+        0,
+        "{} must not be writable by others",
+        config.display()
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_og"))
+        .args(["mcp", "--config"])
+        .arg(&config)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(out.stdout.is_empty());
+    assert!(err.contains("belongs to another account"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
