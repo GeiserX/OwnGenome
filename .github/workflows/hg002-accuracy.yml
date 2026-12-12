@@ -113,6 +113,9 @@ jobs:
         timeout-minutes: 319
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Keep hosted timing comparisons interpretable across runner models.
+          LC_ALL=C lscpu | awk '/^(Model name|CPU\(s\)):/' || echo 'CPU details unavailable'
+          echo "Available CPUs: $(nproc)"
           report="$RUNNER_TEMP/hg002-accuracy"
           if ! scripts/ci/hg002-runner-resources.sh "$report" \
             scripts/ci/hg002-release-evidence.sh measure "$RUNNER_TEMP/hg002-work" "$report/baseline" \
