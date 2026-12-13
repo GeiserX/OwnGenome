@@ -28,6 +28,17 @@ Optional local territories model (not redistributed)
     https://pmc.ncbi.nlm.nih.gov/articles/PMC6360088/
     https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html
 
+assets/demo-hfe.json
+    AlphaFold Data Copyright (2021) DeepMind Technologies Limited.
+    Google DeepMind and EMBL-EBI. Jumper et al., Nature (2021),
+    doi:10.1038/s41586-021-03819-2. https://alphafold.ebi.ac.uk/entry/Q30201
+    AF-Q30201-F1-model_v6, converted from PDB and mmCIF to the reference
+    sequence, C-alpha positions, confidence, helix and strand assignments.
+    https://alphafold.ebi.ac.uk/assets/License-Disclaimer.pdf
+    CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+    The teaching case uses six exon intervals from GENCODE v50, open access.
+    https://www.gencodegenes.org/pages/data_access
+
 assets/demo-protein.json
     AlphaFold Protein Structure Database, Google DeepMind and EMBL-EBI.
     AlphaFold Data Copyright (2021) DeepMind Technologies Limited.

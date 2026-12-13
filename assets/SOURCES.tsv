@@ -51,6 +51,9 @@ assets/licences/	the licensors each licence text names	as each text says	each te
 # https://alphafold.ebi.ac.uk/assets/License-Disclaimer.pdf and
 # https://creativecommons.org/licenses/by/4.0/ allow redistribution of adapted data
 # under CC-BY-4.0 with credit, licence link and changes identified in NOTICE.
+# HFE MANE Select exon coordinates checked 2026-12-13 against GENCODE v50.
+# https://www.gencodegenes.org/pages/data_access describes GENCODE project data as open access.
+assets/demo-hfe.json	AlphaFold DB, Google DeepMind and EMBL-EBI, AF-Q30201-F1-model_v6 PDB and mmCIF, C-alpha positions, confidence and secondary structure	v6	CC-BY-4.0	-
 assets/demo-protein.json	AlphaFold DB, Google DeepMind and EMBL-EBI, human proteome UP000005640, AF-A0A024RBG1-F1-model_v6 PDB and mmCIF, C-alpha trace, pLDDT and secondary structure	v6	CC-BY-4.0	-
 assets/live/	OwnGenome	-	GPL-3.0-or-later	-
 assets/locityper_loci.bed	Timofey Prodanov, Locityper loci database, https://doi.org/10.5281/zenodo.15879519	Zenodo 15879519	CC-BY-4.0	Source: Timofey Prodanov, Locityper loci database | licensed CC BY 4.0

@@ -67,13 +67,17 @@
     read();
     add(host,node('div','kicker','EXPERT · LINKED TRACKS'),node('h4','track-title',level===1?'Cytobands':'Local interval · '+(r.exons.length?'exon union':'no exon annotation')),
       plot,ruler,slider,add(node('div','ruler'),mark,measure));
-    if(level!==0)add(host,node('p','read-note',r.pins.length+' visible variant start(s) in the selected locus. Reads unavailable.'));
+    if(level!==0)add(host,node('p','read-note',record.teaching?'Gold · rs1800562. Public teaching case.':r.pins.length+' visible variant start(s) in the selected locus. Reads unavailable.'));
   }
 
   window.PGPFlight=function(dialog,layout,model,records,loadGenes,proteinButton){
     const replay=document.documentElement.dataset.mode==='replay';
     const reduce=matchMedia('(prefers-reduced-motion: reduce)');
     const choices=records.filter(r=>r.row);
+    // An explicitly labelled public case belongs only to static replay.
+    // Never insert it into a person's report, counts, export or live scene.
+    const exampleCase=replay && model.doc.build==='GRCh38'?P.teachingCase():null;
+    if(exampleCase)choices.push(exampleCase);
     const launch=button('Explore 3D',open);
     launch.className='gx-flight';
     const space=node('section','space');
@@ -178,7 +182,8 @@
       if(!active || !renderer)return;
       pause();
       const priority=choices.filter(x=>['act','medicine'].includes(x.finding.level));
-      const queue=[active,...priority.filter(x=>x!==active)];
+      const queue=active.teaching?[active]:[active,...priority.filter(x=>x!==active)];
+      if(exampleCase && !active.teaching)queue.push(exampleCase);
       tour=queue;
       play.textContent='Pause tour';
       clock=performance.now();
@@ -213,11 +218,18 @@
       const f=active.finding,r=active.row;
       const isProtein=level===4 && protein;
       const name=region.chr.n,band=region.band?.name;
-      badge.hidden=!(level===3 && replay && /^DEMO[ABC]$/.test(f.gene) && region.exons.length);
+      badge.hidden=!active.teaching && !(level===3 && replay && /^DEMO[ABC]$/.test(f.gene) && region.exons.length);
+      badge.textContent=active.teaching?'Public teaching case · rs1800562':'Synthetic demo exon blocks';
       levelName.textContent='0'+(level+1)+'    /    '+names[level].toUpperCase();
-      heading.textContent=['Chromosome territories','Chromosome '+name.replace(/^chr/,''),band?name.replace(/^chr/,'')+band:'Interval',f.gene||'Reported interval',protein?.example?'NUDT4B · example':f.gene][level];
+      heading.textContent=['Chromosome territories','Chromosome '+name.replace(/^chr/,''),band?name.replace(/^chr/,'')+band:'Interval',f.gene||'Reported interval',active.teaching?'HFE · Cys282Tyr':f.gene][level];
       location.textContent=model.doc.build+'   /   '+(f.viewer?'':'Gene span · ')+window.PGPExplorerData.locus(r);
-      caption.textContent=f.text;
+      caption.textContent=active.teaching?[
+        'The HFE gene is on chromosome 6. Both copies are highlighted. The teaching allele is not assigned to either copy.',
+        'The dark and light bands are landmarks. The gold band contains the HFE gene.',
+        'Zoom in on the gold marker to follow a single change from G to A at base 26,092,913.',
+        'The change is in exon 4 of the selected transcript. It alters the codon for amino acid 282.',
+        f.text
+      ][level]:f.text;
       note.textContent=f.level==='medicine'?'Keep taking medicines as prescribed. Discuss this result with your prescriber.':f.caveat?.[0]||'Confirm report findings before acting on them.';
       if(level===0)status.textContent=cellWarning+(!cell?'':cell.chains.some(c=>c.chrom===name)?' Gold highlights both copies of '+name+'.':' This model has no '+name+'.');
       if(level===1)status.textContent='Schematic chromosome · '+fmt(region.chr.len)+' bp. '+(band?'Gold marks band '+band+'.':'No band annotation.');
@@ -225,9 +237,10 @@
       if(level===3)status.textContent=(region.exons.length?(replay && /^DEMO[ABC]$/.test(f.gene)?'Synthetic demo exon blocks. ':'Exon union in this interval, across transcripts. '):'No exon annotation for this interval. ')+
         (region.pins.length?'Gold pins are visible variant starts.':'No visible variant starts to pin.')+
         (!protein?' No verified protein mapping.':'');
+      if(level===3 && active.teaching)status.textContent='GENCODE v50 · HFE · MANE Select ENST00000357618.10. Six exons in transcript order. Gold marks c.845G>A.';
       if(isProtein){
-        const {change,ref,match,example}=protein;
-        status.textContent=(example?'Public example only. Unrelated to this finding. ':'Selected substitution on a reference model. ')+
+        const {change,ref,match}=protein;
+        status.textContent=(active.teaching?'Teaching substitution on a reference model. ':'Selected substitution on a reference model. ')+
           ref.protein+' · '+change.from+(change.at+1)+(change.to||'')+' · pLDDT '+match.confidence.toFixed(1)+
           (match.confidence<70?' · Low confidence.':'')+' This shape does not predict the effect of a change. '+
           (ref.secondary?'Cartoon from mmCIF helices and strands. ':'C-alpha trace. ')+
@@ -239,23 +252,23 @@
       evidence.replaceChildren();
       if(expert)add(evidence,window.PGPUI.facts(f.evidence));
       for(const text of f.caveat?.slice(1)||[])add(evidence,el('p',{},text));
+      if(active.teaching){
+        add(evidence,el('p',{},'Sources · GENCODE v50, GRCh38. HFE p.Cys282Tyr is listed in the local ACMG secondary findings table. This example illustrates location only.'));
+        return;
+      }
       add(evidence,el('a',{href:'finding/'+encodeURIComponent(f.id)+'/'},'Finding and sources ↗'));
       if(canvas)canvas.setAttribute('aria-label',heading.textContent+'. Arrow keys rotate, plus and minus zoom, Home resets.');
     }
     async function lookup(record,signal){
-      const f=record.finding;
-      const fields=[record.row.hgvs,f.detail,...(f.evidence||[]).map(pair=>pair[1])];
-      const changes=[...new Set(fields.filter(x=>typeof x==='string' && P.parse(x)))];
-      const example=replay && changes.length===0;
-      if(!example && changes.length!==1)return null;
-      const change=example?{protein:'NUDT4B',at:89,from:'R'}:P.parse(changes[0]);
-      if(!example && replay)return null;
+      const change=P.substitution(record,model.doc.build);
+      if(!change || (replay && !record.teaching))return null;
       const init={signal,mode:'same-origin',redirect:'error',cache:'no-store'};
-      const resp=example?await fetch('../../assets/demo-protein.json',init):
+      const resp=replay?await fetch('../../assets/demo-hfe.json',init):
         await fetch('/map/protein',{...init,method:'POST',body:change.protein});
       if(!resp.ok)return null;
       const ref=await resp.json(),match=P.inspect(ref,change);
-      return match?{change,ref,match,example}:null;
+      if(replay && ref.accession!=='Q30201')return null;
+      return match?{change,ref,match}:null;
     }
     async function choose(record){
       request?.abort();
@@ -266,7 +279,8 @@
       delete space.dataset.ready;
       play.disabled=!tour;
       stopButtons.forEach(b=>b.disabled=true);
-      region=S.region(model,record,choices,null);
+      const mapped=record.teaching?[record]:records;
+      region=S.region(model,record,mapped,null);
       protein=null;
       if(cell)renderer?.set(cell,region,null);
       update();draw();
@@ -274,13 +288,13 @@
         const options={signal,mode:'same-origin',redirect:'error'};
         const [data,genes,match]=await Promise.all([
           cell||fetch('../../assets/territories.json',options).then(r=>r.ok?r.json():null).catch(()=>null),
-          loadGenes(region.chr).catch(()=>null),lookup(record,signal).catch(()=>null)]);
+          record.teaching?record.gene:loadGenes(region.chr).catch(()=>null),lookup(record,signal).catch(()=>null)]);
         if(signal.aborted || !renderer)return;
         cell=data?.chains?.length?data:{chains:[]};
         missing.hidden=cell.chains.length>0;
         if(!missing.hidden && level===0)level=camera=1;
         protein=match;
-        region=S.region(model,record,choices,genes?.state==='ready'?genes:null);
+        region=S.region(model,record,mapped,genes?.state==='ready'?genes:null);
         renderer.set(cell,region,protein);
         stopButtons.forEach((b,i)=>b.disabled=(i===0 && !cell.chains.length)||(i===4 && !protein)||(i===2 && !region.band));
         play.disabled=false;

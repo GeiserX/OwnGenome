@@ -11,6 +11,38 @@
     return from && to && from !== to ? { protein: hit[1], at: Number(hit[4]) - 1, from, to } : null;
   }
 
+  // Public GRCh38 teaching allele, also eligible on a visible live row
+  // only when the report's normalized key agrees on both alleles.
+  const hfe='ENSP00000417404.1:p.Cys282Tyr';
+  const allele='variant-6-26092913-g-a';
+  function substitution(record,build){
+    const {row:r,finding:f}=record;
+    if(!r || !f.viewer || f.id!==r.id)return null;
+    const fields=[r.hgvs,f.detail,...(f.evidence||[]).map(pair=>pair[1])];
+    const changes=new Set(fields.filter(x=>typeof x==='string' && parse(x)));
+    if(r.id===allele){
+      if(build!=='GRCh38' || f.gene!=='HFE' || r.chrom!=='chr6' ||
+          r.pos!==26092913 || r.s!==26092912 || r.e!==26092913)return null;
+      changes.add(hfe);
+    }
+    return changes.size===1 ? parse([...changes][0]) : null;
+  }
+  function teachingCase(){
+    // Six exons of the MANE Select transcript. One-based inclusive GTF
+    // starts are converted here to zero-based half-open map coordinates.
+    const starts=[26087429,26090841,26091314,26092685,26093119,26094186];
+    const x={n:6,s:starts.map(p=>p-1),e:[26087516,26091104,26091589,26092960,26093232,26098343]};
+    const g={n:1,s:[x.s[0]],e:[x.e[5]],o:{name:['HFE']}};
+    return {teaching:true,gene:{g,x,state:'ready'},
+      row:{id:allele,chrom:'chr6',pos:26092913,s:26092912,e:26092913,gene:'HFE'},
+      finding:{id:allele,gene:'HFE',viewer:'chr6:26092913',level:'example',
+        title:'Cys282Tyr · public teaching case',
+        text:'A single base change, G to A, replaces cysteine with tyrosine at position 282 in the HFE protein. Follow the gold marker to the reference residue.',
+        evidence:[['Variant','rs1800562 · G > A'],['Transcript','ENST00000357618.10 · c.845G>A'],['HGVSp',hfe],['Structure','AlphaFold DB v6 · Q30201']],
+        caveat:['Teaching example only. This is not a result for the person in the report. No genotype or diagnosis is inferred.']}};
+  }
+
+
   function inspect(ref, change) {
     if (!ref || ref.v !== 1 || ref.release !== 6 || ref.protein !== change.protein ||
         ref.source !== 'AlphaFold DB' || ref.license !== 'CC BY 4.0' ||
@@ -157,8 +189,8 @@
 
 
   if (typeof module !== 'undefined') {
-    module.exports = { parse, inspect, geometry, ribbon };
+    module.exports = { parse, inspect, geometry, ribbon, teachingCase, substitution };
     return;
   }
-  window.PGPProtein = { parse, inspect, geometry, ribbon };
+  window.PGPProtein = { parse, inspect, geometry, ribbon, teachingCase, substitution };
 }());

@@ -42,6 +42,16 @@ module.exports = async function flight(page,renderer) {
     assert.match(await viewer.locator('.gx-location').innerText(),/chr/);
     await viewer.getByRole('button',{name:'Nucleus',exact:true}).click();
     assert.equal(await viewer.locator('[data-variant-pin]').count(),0);
+    const choice=viewer.locator('select');
+    const demo=choice.locator('option').filter({hasText:'Cys282Tyr'});
+    assert.equal(await demo.count(),1);
+    await choice.selectOption(await demo.getAttribute('value'));
+    await page.waitForSelector('.gx-space[data-ready="yes"]');
+    await viewer.getByRole('button',{name:'Protein',exact:true}).click();
+    assert.match(await viewer.locator('.gx-status3').innerText(),/C282Y.*96.4/);
+    assert.match(await viewer.locator('.gx-location').innerText(),/26092913/);
+    assert.match(await viewer.locator('.gx-focus').innerText(),/HFE/);
+    assert.doesNotMatch(await viewer.locator('.gx-status3').innerText(),/Unrelated/);
   }else{
     await viewer.getByText(/3D requires WebGL2/).waitFor();
     assert.equal(await viewer.locator('canvas[tabindex]').count(),0);
