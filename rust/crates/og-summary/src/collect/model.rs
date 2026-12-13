@@ -197,9 +197,9 @@ impl Section {
         m.insert("title".into(), Value::Str(self.spec.title.into()));
         m.insert("step".into(), Value::Str(self.spec.step.into()));
         m.insert("state".into(), Value::Str(self.state.word().into()));
-        m.insert("source".into(), opt_str(self.source.as_deref()));
-        m.insert("file_date".into(), opt_str(self.file_date.as_deref()));
-        m.insert("note".into(), opt_str(self.note.as_deref()));
+        m.insert("source".into(), opt_s(self.source.as_deref()));
+        m.insert("file_date".into(), opt_s(self.file_date.as_deref()));
+        m.insert("note".into(), opt_s(self.note.as_deref()));
         m.insert(
             "data".into(),
             self.data
@@ -317,14 +317,14 @@ pub struct Summary {
 impl Summary {
     pub fn to_json(&self) -> Value {
         let manifest = self.manifest.as_ref();
-        let db = |key: &str| opt_str(manifest.and_then(|m| m.value("data", key)));
+        let db = |key: &str| opt_s(manifest.and_then(|m| m.value("data", key)));
         let mut run = IndexMap::new();
         run.insert("status_file".into(), Value::Bool(self.run.is_some()));
         run.insert(
             "started_utc".into(),
-            opt_str(self.run.as_ref().and_then(|r| r.started_utc.as_deref())),
+            opt_s(self.run.as_ref().and_then(|r| r.started_utc.as_deref())),
         );
-        run.insert("declared_sex".into(), opt_str(self.declared_sex.as_deref()));
+        run.insert("declared_sex".into(), opt_s(self.declared_sex.as_deref()));
         let mut databases = IndexMap::new();
         databases.insert("clinvar_release".into(), db("clinvar_file_date"));
         databases.insert("cpsr_clinvar_release".into(), db("cpsr_clinvar_release"));
@@ -371,6 +371,11 @@ impl Summary {
     }
 }
 
-pub fn opt_str(s: Option<&str>) -> Value {
+pub fn opt_s(s: Option<&str>) -> Value {
     s.map_or(Value::Null, |s| Value::Str(s.to_owned()))
+}
+
+/// An ordered JSON object of `pairs`.
+pub fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
+    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }

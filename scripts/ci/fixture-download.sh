@@ -15,9 +15,12 @@ set -euo pipefail
 TAG=${1:?usage: fixture-download.sh TAG DIR}
 DIR=${2:?usage: fixture-download.sh TAG DIR}
 GH_REPO=${GITHUB_REPOSITORY:-GeiserX/OwnGenome}
+# retry: 5 tries, 10 s apart, so one 503 from GitHub does not fail the leg.
+# shellcheck source=tests/smoke/retry.sh
+. "$(cd "$(dirname "$0")/../.." && pwd)/tests/smoke/retry.sh"
 
 mkdir -p "$DIR"
-gh release download "$TAG" -R "$GH_REPO" -D "$DIR" --clobber -p SHA256SUMS
+retry gh release download "$TAG" -R "$GH_REPO" -D "$DIR" --clobber -p SHA256SUMS
 pats=()
 while read -r _ name; do
   name=${name#\*}
@@ -29,4 +32,4 @@ while read -r _ name; do
   pats+=(-p "$name")
 done < "${DIR}/SHA256SUMS"
 [ "${#pats[@]}" -gt 0 ] || { echo "ERROR: fixture-download.sh: SHA256SUMS of ${TAG} lists no file" >&2; exit 1; }
-gh release download "$TAG" -R "$GH_REPO" -D "$DIR" --clobber "${pats[@]}"
+retry gh release download "$TAG" -R "$GH_REPO" -D "$DIR" --clobber "${pats[@]}"

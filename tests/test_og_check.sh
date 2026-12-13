@@ -56,11 +56,49 @@ committed_hash() {
   local assets
   assets=$(g rev-parse HEAD:assets/imprinted_regions.tsv HEAD:assets/acmg_sf.tsv \
     HEAD:assets/acmg_sf_extra_spans.tsv HEAD:assets/carrier_genes.tsv \
-    HEAD:assets/cpsr_acmg_primary.txt HEAD:assets/ownhealth/sensitive_genes.tsv HEAD:bin/cn_loci.tsv) || return 1
+    HEAD:assets/cpsr_acmg_primary.txt HEAD:assets/ownhealth/sensitive_genes.tsv \
+    HEAD:assets/clingen_region_dosage.tsv HEAD:bin/cn_loci.tsv) || return 1
   printf '%s\n' "$(g rev-parse HEAD:rust)" "$assets" | g hash-object --stdin
 }
 h0=$(bash "$OG" tree-hash)
 [ "$h0" = "$(committed_hash)" ] && ok "source hash covers rust/ and the embedded table" || bad "source hash omits an input"
+
+# Every table og's own sources compile in from assets/ or bin/ (include_str!
+# or include_bytes!, relative to the file or to CARGO_MANIFEST_DIR) must be
+# in EMBEDDED_ASSETS: OG_BUILDER sees only rust/ and the files listed there,
+# so a table missing from the list fails the musl build (and the stamp would
+# not cover it). Includes from tests/ and .github/ are test-only.
+embedded=$(sed -n '/^EMBEDDED_ASSETS=(/,/^)/p' "${REPO}/rust/og.sh" | sed -e '1d' -e '$d' -e 's/^ *//')
+unlisted="" tables=0
+while IFS=: read -r file rel; do
+  case $rel in
+    /*) base="${REPO}/$(echo "$file" | cut -d/ -f1-3)" ;;  # CARGO_MANIFEST_DIR: rust/crates/<crate>
+    *) base="${REPO}/$(dirname "$file")" ;;
+  esac
+  dir=$(cd "${base}/$(dirname "${rel#/}")" 2> /dev/null && pwd -P) || { unlisted="${unlisted} ${file}:${rel}(missing)"; continue; }
+  path="${dir#"$(cd "$REPO" && pwd -P)/"}/$(basename "$rel")"
+  case $path in
+    assets/* | bin/*)
+      tables=$((tables + 1))
+      grep -qxF -- "$path" <<< "$embedded" || unlisted="${unlisted} ${path}"
+      ;;
+  esac
+done < <(cd "$REPO" && find rust/crates/*/src -name '*.rs' -exec awk '
+  FNR == 1 { n = 0 }
+  /include_(str|bytes)!/ { n = 3 }
+  n > 0 {
+    line = $0
+    while (match(line, /"[^"]*\.\.\/[^"]*"/)) {
+      print FILENAME ":" substr(line, RSTART + 1, RLENGTH - 2)
+      line = substr(line, RSTART + RLENGTH)
+    }
+    n--
+  }' {} +)
+if [ -n "$embedded" ] && [ "$tables" -gt 0 ] && [ -z "$unlisted" ]; then
+  ok "every assets/ or bin/ table og compiles in (${tables}) is mounted into OG_BUILDER"
+else
+  bad "tables compiled in but not in EMBEDDED_ASSETS (rust/og.sh), of ${tables} read:${unlisted:- none}"
+fi
 
 out=$(bash "$OG" check); rc=$?
 expect "no binary: a note, exit 0" "$rc" 0 "$out" "NOTE: og is not built for x86_64 aarch64*setup.sh --og*"

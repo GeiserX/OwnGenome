@@ -33,7 +33,8 @@ for step in 26b-ancestry-fine 44-ancient 25-prs; do
     ' "${REPO}/${source}" >> "$COMMANDS"
   done
 done
-check_eq "all eight inline extraction branches are exercised" "$(wc -l < "$COMMANDS" | tr -d ' ')" 8
+# Step 26b's gVCF branches call scripts/lib/gvcf-panel-sites.sh, checked below.
+check_eq "all six inline extraction branches are exercised" "$(wc -l < "$COMMANDS" | tr -d ' ')" 6
 
 cat > "${INPUT}/ref.fa" <<'EOF'
 >chr1
@@ -99,7 +100,7 @@ else
   done < "$COMMANDS"
 fi
 
-# PRS and imputation now share the extraction helper. Use a separate miniature
+# PRS, imputation and step 26b's gVCF branches share the extraction helper. Use a separate miniature
 # reference so depth, GQ, genotype and the first/last block bases are explicit.
 cp "${REPO}/scripts/lib/gvcf-panel-sites.sh" "${INPUT}/"
 cp "${REPO}/scripts/lib/prs-reference-alleles.awk" "${INPUT}/"

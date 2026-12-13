@@ -1,0 +1,1 @@
+- Internal: comments that named removed Python and Bash code (run_state.py, setup.sh, bin/*.py, clinvar_row) now point at the Rust code that replaced it. No behaviour changes.

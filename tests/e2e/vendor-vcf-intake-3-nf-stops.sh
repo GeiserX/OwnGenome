@@ -175,8 +175,8 @@ sheet "${CASE_TMP}/grch37.csv" "${INTAKE}/grch37/${SAMPLE}.vcf.gz"
 nf_run grch37 "${CASE_TMP}/grch37.csv" roh,mito_haplogroup
 LOG=$(cat "$NF_LOG")
 check "GRCh37 length: the run fails" test "$NF_RC" -ne 0
-check "GRCh37 length: the message names the sample and the build" \
-  has "${SAMPLE}\.vcf\.gz: chr1 length 249250621" "$LOG"
+check "GRCh37 length: the message names the row, column and build" \
+  has "samplesheet row 1, column vcf: chr1 length 249250621" "$LOG"
 check "GRCh37 length: the message gives both chr1 lengths" has 'chr1 length 249250621 differs from reference chr1 length 248956422' "$LOG"
 check "GRCh37 length: no analysis task started" only_precheck
 check "GRCh37 length: no ROH file published" test ! -e "${NF_OUT}/${SAMPLE}/roh"

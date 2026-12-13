@@ -136,6 +136,7 @@ fn the_verb_counts_the_failed_parts_on_stderr_and_still_writes_both_reports() {
     let args: Vec<String> = [
         "--summary",
         sum.to_str().unwrap_or(""),
+        "--detached",
         "-o",
         txt.to_str().unwrap_or(""),
         "-o",
@@ -178,6 +179,7 @@ fn charts_that_cannot_be_made_leave_an_empty_charts_file_and_the_rest_of_the_run
     let mut args = args_of(&[
         std::path::Path::new("--summary"),
         &sum,
+        std::path::Path::new("--detached"),
         std::path::Path::new("-o"),
         &page,
     ]);
@@ -237,6 +239,7 @@ fn a_search_index_that_cannot_be_built_leaves_an_empty_index_and_the_rest_of_the
         let args = args_of(&[
             &flag("--summary"),
             &sum,
+            &flag("--detached"),
             &flag("-o"),
             &txt,
             &flag("-o"),
