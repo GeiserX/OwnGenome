@@ -69,9 +69,13 @@ impl Fields {
         row.split('|').nth(self.0.iter().position(|k| k == name)?)
     }
     pub fn unique(&self, csq: &str, gene: &str, reference: u8, alt: u8) -> Option<Change> {
+        let reference = reference.to_ascii_uppercase();
+        let alt = alt.to_ascii_uppercase();
         let mut hits = csq.split(',').filter(|r| {
             self.get(r, "SYMBOL") == Some(gene)
-                && self.get(r, "Allele").is_some_and(|a| a.as_bytes() == [alt])
+                && self
+                    .get(r, "Allele")
+                    .is_some_and(|a| a.as_bytes().eq_ignore_ascii_case(&[alt]))
                 && self.get(r, "MANE_SELECT").is_some_and(|s| !s.is_empty())
         });
         let first = hits.next()?;
@@ -81,8 +85,10 @@ impl Fields {
         self.change(first, gene, reference, alt)
     }
     fn change(&self, row: &str, gene: &str, reference: u8, alt: u8) -> Option<Change> {
+        let reference = reference.to_ascii_uppercase();
+        let alt = alt.to_ascii_uppercase();
         let get = |name| self.get(row, name);
-        if get("Allele")?.as_bytes() != [alt]
+        if !get("Allele")?.as_bytes().eq_ignore_ascii_case(&[alt])
             || get("SYMBOL")? != gene
             || !get("MANE_SELECT")?.starts_with("NM_")
             || get("Consequence")? != "missense_variant"
@@ -196,5 +202,15 @@ mod tests {
                 .unique(&csq, "EXAMPLE", b'G', b'A')
                 .is_none()
         );
+    }
+
+    #[test]
+    fn unique_matches_lowercase_alleles_and_reverse_complement() {
+        let fields = Fields::new(HEADER).unwrap();
+        assert!(fields.unique(ROW, "EXAMPLE", b'g', b'a').is_some());
+        let lower_allele = ROW.replacen("A|", "a|", 1);
+        assert!(fields.unique(&lower_allele, "EXAMPLE", b'g', b'a').is_some());
+        let reverse = ROW.replace("A|missense", "t|missense").replace("|1", "|-1");
+        assert!(fields.unique(&reverse, "EXAMPLE", b'c', b't').is_some());
     }
 }

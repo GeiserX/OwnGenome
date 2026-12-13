@@ -148,7 +148,12 @@ fn scan(mut input: impl BufRead, wanted: &Targets) -> Option<Hits> {
             .filter_map(|e| e.strip_prefix("CSQ="));
         if let Some(csq) = entries.next()
             && entries.next().is_none()
-            && let Some(change) = fields.as_ref()?.unique(csq, gene, *reference, *alt)
+            && let Some(change) = fields.as_ref()?.unique(
+                csq,
+                gene,
+                reference.to_ascii_uppercase(),
+                alt.to_ascii_uppercase(),
+            )
         {
             hits.insert(id, change);
         }
@@ -363,6 +368,27 @@ mod tests {
         );
         assert_eq!(wanted.len(), 1);
         assert_eq!(wanted["variant-2-123-g-a"], "EXAMPLE");
+    }
+
+    #[test]
+    fn scan_accepts_soft_masked_lowercase_vcf_alleles() {
+        let wanted = Targets::from([("variant-2-123-g-a".into(), "EXAMPLE".into())]);
+        let soft_ref = ROW.replace("\tG\tA\t", "\tg\tA\t");
+        assert_eq!(
+            scan(Cursor::new(format!("{HEADER}{soft_ref}")), &wanted)
+                .unwrap()
+                .len(),
+            1
+        );
+        let soft_both = ROW
+            .replace("\tG\tA\t", "\tg\ta\t")
+            .replace("CSQ=A|", "CSQ=a|");
+        assert_eq!(
+            scan(Cursor::new(format!("{HEADER}{soft_both}")), &wanted)
+                .unwrap()
+                .len(),
+            1
+        );
     }
     #[test]
     fn completed_scans_are_not_lost_when_another_run_polls() {
