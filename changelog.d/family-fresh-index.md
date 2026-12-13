@@ -1,0 +1,1 @@
+- A stale index supplied with a gVCF could hide sites from the family relationship check and leave a relationship unchecked. OwnGenome now builds private indexes from the data and keeps the original files intact. If you used a stale index, rerun the family analysis.

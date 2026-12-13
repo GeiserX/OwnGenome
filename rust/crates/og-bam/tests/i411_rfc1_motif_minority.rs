@@ -117,6 +117,15 @@ fn uncertain(counts: &[(&str, usize)], dominant: bool, evidence: &str) {
     assert!(r[10].contains(evidence), "{table}");
     assert!(r[10].contains("possible"), "{table}");
     assert!(!r[10].contains("the flag is not supported"), "{table}");
+    if !dominant {
+        // One expansion with a pathogenic sequence variant on the other
+        // copy is also biallelic.
+        assert!(
+            r[10].contains("needs pathogenic changes on both copies"),
+            "{table}"
+        );
+        assert!(!r[10].contains("expansion on both copies"), "{table}");
+    }
 }
 
 #[test]
@@ -151,7 +160,9 @@ fn twenty_and_twenty_five_percent_are_possible_without_resolving_both_copies() {
         let r = row(&table);
         assert_eq!(r[9], "pathogenic_motif");
         assert!(r[10].contains("confirm with repeat-primed PCR"));
-        assert!(r[10].contains("needs a pathogenic expansion on both copies"));
+        assert!(r[10].contains("needs pathogenic changes on both copies"));
+        assert!(r[10].contains("one expansion and a pathogenic sequence variant"));
+        assert!(!r[10].contains("expansion on both copies"));
         assert!(!r[10].contains("carrier"));
     }
 }

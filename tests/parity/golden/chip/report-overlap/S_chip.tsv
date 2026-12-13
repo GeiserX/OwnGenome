@@ -23,4 +23,4 @@ PPM1D	chr17	60600100	C	T	stop_gained	R100*	5	0.130	6	46	PASS	other_change		trunc
 TP53	chr17	7673800	C	T	missense	R248Q	7	0.130	6	46	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): missense in codons 102-292
 TP53	chr17	7673801	C	T	missense	E340K	7	0.130	6	46	PASS	other_change		a missense change outside the table's hotspots
 TP53	chr17	7673802	C	T	start_lost	M1	7	0.130	6	46	PASS	other_change		a protein change outside the table's classes
-DNMT3A	chr2	1166	C	CA,CAA	frameshift	R882fs	2	0.300	5	17	PASS	chip	truncating	possible clonal haematopoiesis (not a diagnosis): frameshift; 5 of 17 reads also fit an inherited heterozygous variant
+DNMT3A	chr2	1166	C	CA,CAA	frameshift	R882fs	2	0.300	5	17	PASS	chip	truncating	possible clonal haematopoiesis (not a diagnosis): frameshift; 5 of 17 reads also fit an inherited heterozygous variant; weak support, 5 reads with the change at 17x: calls with fewer than 5 reads or under 20x are more often sequencing artifacts; a targeted deep test can confirm it

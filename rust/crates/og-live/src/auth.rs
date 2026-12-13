@@ -770,9 +770,13 @@ mod tests {
             hex(&pbkdf2_sha256(b"passwd", b"salt", 1)),
             "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
         );
-        // A key longer than a SHA-256 block is hashed first.
+        // A key longer than a SHA-256 block is hashed first. Expected value from
+        // Python hashlib.pbkdf2_hmac("sha256", b"k" * 100, b"s", 2).
         let long = [b'k'; 100];
-        assert_eq!(pbkdf2_sha256(&long, b"s", 2).len(), 32);
+        assert_eq!(
+            hex(&pbkdf2_sha256(&long, b"s", 2)),
+            "db29459a2aa4d79b2b31be9b22d5a0bd4a4a6dfb249e6216b4aacc8d7724dae4"
+        );
     }
 
     #[test]

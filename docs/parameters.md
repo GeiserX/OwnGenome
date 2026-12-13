@@ -22,7 +22,7 @@ Alignment and variant calling of the samplesheet rows that start from FASTQ or f
 | Parameter | Default | What it does |
 |---|---|---|
 | `--skip_trim` | `false` | Align the raw reads, without fastp trimming (SKIP_TRIM=true in scripts/01b-fastp-qc.sh). |
-| `--minimap2_index` | none | minimap2 index built with -x sr. Default: &lt;reference base&gt;.sr.mmi beside the FASTA, the file scripts/02-alignment.sh builds; when neither exists the run builds one. |
+| `--minimap2_index` | none | minimap2 index built with -x sr. Default: &lt;reference base&gt;.sr.mmi beside the FASTA, the file scripts/02-alignment.sh builds; when neither exists the run builds one. The run stops when only one of it and --reference has _maskedGRC in its name. |
 | `--intervals` | none | Space-separated regions DeepVariant calls (its --regions, INTERVALS in scripts/03-deepvariant.sh). Unset calls the whole genome. |
 | `--model_type` | `WGS` | WGS for a whole genome, WES for an exome (MODEL_TYPE in scripts/03-deepvariant.sh). WES runs DeepVariant's exome model on the regions of --capture_bed, mosdepth over them (the report's mean depth is then the on-target one) and Manta with --exome; it takes the sex check from somalier, so it needs sample_qc in --tools, and it does not run cnvpytor, roh, telomere_hunter, archaic, mocha, viral, cyrius, parascopy, locityper or mei, nor the mtDNA copy number of mito_variants (MITO_DELETIONS): an exome has no depth outside its capture, and Cyrius, Parascopy, Locityper and MEGAnE weigh a locus against depth across the genome. mito_variants' NuMT filter still runs, on the exome's median autosomal depth, 0 or close to it, so it marks little or nothing ([WES guide](wes-guide.md)). One of: `WGS`, `WES`. |
 | `--capture_bed` | none | BED of the exome capture kit's target regions, on GRCh38 (CAPTURE_BED in scripts/16b-mosdepth.sh). Required with --model_type WES, refused without it: DeepVariant calls these regions and mosdepth reports the depth over them. Its contigs must be named as the reference names them (chr1, not 1), or the run stops before it starts. |
@@ -41,7 +41,7 @@ Paths to reference files required by the pipeline.
 
 ## Tool selection
 
-Control which analysis tools to run. `-profile everything` (`conf/everything.config`) sets `--tools` to every tool of [`assets/everything.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/everything.tsv), and `--kir` and `--hla_qc` to `true`: every optional step, as `EVERYTHING=true` does on `run-all.sh` ([Every optional step](getting-started.md#every-optional-step)). It leaves out `exomiser`, which runs when `--hpo` is set, and `cram_archive`.
+Control which analysis tools to run. `-profile everything` (`conf/everything.config`) sets `--tools` to every tool of [`assets/everything.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/everything.tsv), and `--kir`, `--hla_qc` and `--pgs_academic` to `true`: the Nextflow part of `EVERYTHING=true` on `run-all.sh` ([Every optional step](getting-started.md#every-optional-step)). The script-only switches (`GRIDSS`, `TIDDIT`, `IMPUTATION`, `SOMATIC`, `EXTRA_CALLERS`, `BENCHMARK`) have no Nextflow parameter, so their steps do not run. It leaves out `exomiser`, which runs when `--hpo` is set, and `cram_archive`.
 
 | Parameter | Default | What it does |
 |---|---|---|

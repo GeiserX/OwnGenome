@@ -26,8 +26,19 @@ OwnGenome's own tools, ported from `bin/*.py` one at a time into one static bina
 | `crates/og-live` | `og live serve`, `og live results`, `og live family`, `og live demo`, `og view serve`: the live site, all ported (`og live serve` with its login, ingest port and results) |
 | `crates/og-couple` | `og couple screen`, `og couple genes`: step 39's couple screen and its carrier list |
 | `crates/og-admix` | what the fine-ancestry engines share: the panel's haplotypes, the genetic map, `model/ref.geno`, a seeded RNG and the admixed-genome simulator of `og ancestry-fine simulate`; our own painting and projection |
+| `crates/og-browser` | headless Chrome test support over DevTools for browser checks and `og dev pictures` |
+| `crates/og-clinvar` | step 06's ClinVar screen: review stars, combined alleles, hit rows, and always-report sites |
+| `crates/og-dev` | `og dev`: development and CI verbs, never run by a pipeline step |
+| `crates/og-facts` | `og facts`: writes a finished run's `ownhealth.genome-facts/v1` file for OwnHealth |
+| `crates/og-intervals` | half-open genomic intervals, BED reading, and UCSC chain files |
+| `crates/og-map` | genome map document built from a run folder and reference assets |
+| `crates/og-mcp` | `og mcp`: local, read-only stdio MCP server over a person's runs and report |
+| `crates/og-nf` | Nextflow trace and pipeline file readers |
+| `crates/og-pgx` | `og pgx cpic-report` and `og pgx step36-outside`: PharmCAT `report.json` reader (step 27) |
+| `crates/og-runlog` | reads run status, steps catalog (`assets/steps.tsv`), ETAs, and headroom |
+| `crates/og-tsv` | TSV table reading and writing matching Python's `csv.DictReader` |
 | `og` | the binary: `og <tool> [args]`, `og version`, `og --tree-hash` |
-| `og.sh` | build or download `bin/.og/og-linux-{x86_64,aarch64}`, and check they match this `rust/` |
+| `og.sh` | build or download `bin/.og/og-linux-{x86_64,aarch64}` and `bin/.og/og-darwin-{arm64,x86_64}`, and check they match this `rust/` |
 | `rust-toolchain.toml` | the Rust release, the one `OG_BUILDER` (`versions.env`) ships |
 
 ```bash
@@ -37,7 +48,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test -p og --bin og vectors            # pycompat against the committed CPython answers
 ```
 
-A binary from a plain `cargo build` is stamped `unknown`, and `rust/og.sh check` refuses it: only `scripts/setup.sh --og` stamps the source hash of `rust/` and its embedded imprinting table that the pipeline checks.
+A binary from a plain `cargo build` is stamped `unknown`, and `rust/og.sh check` refuses it: only `scripts/setup.sh --og` stamps the source hash of `rust/` as it is on disk plus the data files compiled into `og`, listed in `EMBEDDED_ASSETS` in `rust/og.sh`.
 
 CI readers also run through `og dev pharmcat diplotypes`, `og dev nf-trace requests|attempts` and `og dev smoke`. See [the Rust command notes](../docs/rust.md#ci-readers).
 `og traits table`, `og traits phase-sites` and `og traits check` read step 42's

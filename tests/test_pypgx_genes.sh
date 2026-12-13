@@ -147,7 +147,9 @@ elif [ "$1" = samtools ] && [ "$2" = view ] && [ "$3" = -H ]; then
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = cn ] && [ "$3" = check-bam ]; then
   [ -z "${FAKE_CHECK_FAIL:-}" ] || exit 3
 elif [ "$1" = bash ] && [ "$2" = -c ]; then
-  PATH="${PYPGX_BIN}:$PATH" bash -c "${3//\/genome\//${GENOME_DIR}/}"
+  # The fake CLI has no installed package. The image smoke exercises the writer.
+  cmd=${3//\/genome\//${GENOME_DIR}/}
+  PATH="${PYPGX_BIN}:$PATH" bash -c "${cmd/. \/pypgx-writer.sh/:}"
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = pypgx-summary ]; then
   printf '%s\n' "$*" >> "$SUMMARY_LOG"
   while [ $# -gt 0 ]; do [ "$1" = --out ] && printf 'Gene\n' > "$(host "$2")"; shift; done
@@ -281,7 +283,7 @@ report_problems() {
   jq '.sections.cnvpytor = {"title": "Copy number (CNVpytor)", "step": "18", "state": "ok", "source": null,
       "file_date": null, "note": null,
       "data": {"total": 0, "deletions": 0, "duplications": 0, "significant": 0}}' "${d}/collected.json" > "${d}/summary.json"
-  "$OG_BIN" report render --summary "${d}/summary.json" -o "${d}/report.txt" > /dev/null 2>&1 \
+  "$OG_BIN" report render --summary "${d}/summary.json" --detached -o "${d}/report.txt" > /dev/null 2>&1 \
     || { echo "og report render failed"; return; }
   # The block's rows as GENE<TAB>TEXT.
   sed -n '/^## PGx copy number$/,/^$/p' "${d}/report.txt" | sed -n 's/^  \([^ ]*\)  *\(.*\)$/\1\t\2/p' > "${d}/block.tsv"
