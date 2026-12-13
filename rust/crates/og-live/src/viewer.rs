@@ -497,8 +497,8 @@ fn forget(vcf: &Path, b: &Arc<Build>) {
 /// open file, or kept from a build of a file with the same [`Key`]. The
 /// digests and the generation cover exactly the bytes the index parser
 /// consumed: a build whose read did not reach the end of the file, or
-/// whose file then holds more or fewer bytes than were consumed, is
-/// [`Index::Unsettled`]. An index is kept only when the file was at least
+/// whose file held more or fewer bytes than were consumed when `o` was
+/// opened or when the read ended, is [`Index::Unsettled`]. An index is kept only when the file was at least
 /// [`SETTLED`] old when the build started and had the same key before and
 /// after it. A refusal is never kept, and it is given only when a second
 /// read of the file gives the same digests, so a refusal of bytes a write
@@ -562,8 +562,10 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
     // A build whose file changed during the read is still sound when its
     // length agrees: its answers are checked against its own digests. It is
     // not kept, and a refusal of such a read is not given (the bytes may be
-    // torn).
-    let whole = eof && matches!(now(), Ok(k) if k.size() == read);
+    // torn). The length must agree at the open as well as at the end: the
+    // answers are cut to the size the request opened, so a file that grew
+    // or shrank across the read would serve a prefix of what was indexed.
+    let whole = eof && read == o.key.size() && matches!(now(), Ok(k) if k.size() == read);
     let moved = !matches!(now(), Ok(k) if k == o.key) || read != o.key.size();
     let index = match built {
         Ok(b) if whole => Index::Built(Arc::new(b)),
@@ -1822,7 +1824,7 @@ mod tests {
             panic!("{iw:?}")
         };
         fs::write(&vcf, &head).unwrap();
-        let (_, _, ih) = vcf_index(&vcf).unwrap();
+        let (gh, _, ih) = vcf_index(&vcf).unwrap();
         let Index::Built(prefix) = ih else {
             panic!("{ih:?}")
         };
@@ -1843,8 +1845,22 @@ mod tests {
                 }
             }));
         });
-        let got = vcf_index(&vcf);
+        // The first build, before any retry: its digests are sealed where
+        // the parser stopped, so it names the header alone, and it is not
+        // an index of the whole file.
+        let o = open_vcf(&vcf).unwrap();
+        let first = build_of_open(&vcf, &o);
         AFTER_PARSE.with(|h| *h.borrow_mut() = None);
+        assert_eq!(
+            first.generation, gh,
+            "the digests went past the bytes the parser consumed"
+        );
+        assert!(
+            matches!(first.index, Index::Unsettled(_)),
+            "a build of the header alone was given after the file grew: {:?}",
+            first.index
+        );
+        let got = vcf_index(&vcf);
         let (g, _, i) = got.unwrap();
         if let Index::Built(b) = &i {
             assert!(
@@ -1855,6 +1871,64 @@ mod tests {
         // The build is tried again and names the whole file.
         assert_eq!(g, gw, "{i:?}");
         assert!(matches!(&i, Index::Built(b) if **b == *whole), "{i:?}");
+        BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_whole_get_opened_on_a_prefix_never_answers_under_the_whole_generation() {
+        // A whole GET opens the file while it holds only its first block;
+        // the rest comes back before the build reaches the end. The build
+        // then reads the whole file, but the answer is cut to the size at
+        // the open: it must be 503, never that prefix under the whole
+        // file's generation.
+        let dir = scratch("prefix-open");
+        let vcf = dir.join("S.vcf.gz");
+        let a = big_vcf(&vcf);
+        let (gw, _, iw) = vcf_index(&vcf).unwrap();
+        assert!(matches!(iw, Index::Built(_)), "{iw:?}");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&vcf)
+            .unwrap()
+            .set_len(BLOCK)
+            .unwrap();
+        let (w, rest) = (vcf.clone(), a[BLOCK as usize..].to_vec());
+        let mut done = false;
+        DURING_BUILD.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |read| {
+                if !done && read > 0 {
+                    overwrite(&w, &rest, BLOCK);
+                    done = true;
+                }
+            }));
+        });
+        let whole = |vcf: &Path| -> Result<Vec<u8>, u16> {
+            let mut b =
+                open_slot(&Served::Vcf(vcf.to_owned()), Some(&gw), None).map_err(|e| e.0)?;
+            let mut got = Vec::new();
+            b.reader.read_to_end(&mut got).unwrap();
+            Ok(got)
+        };
+        let got = whole(&vcf);
+        DURING_BUILD.with(|h| *h.borrow_mut() = None);
+        match got {
+            Err(code) => assert_eq!(code, 503),
+            Ok(got) => panic!(
+                "a whole GET answered {} of {} bytes under the whole file's generation",
+                got.len(),
+                a.len()
+            ),
+        }
+        // The file is whole and stable now: the same GET gets all of it.
+        assert_eq!(
+            whole(&vcf),
+            Ok(a),
+            "the stable retry did not get the whole file"
+        );
         BUILDS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
