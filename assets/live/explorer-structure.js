@@ -52,12 +52,12 @@
       if (replay || text) load();
     }
     function hide() {
-      visibility?.(false);
       clear();
       section.hidden = true;
       layout.hidden = launch.hidden = false;
       bound = null;
       input.value = source = '';
+      visibility?.(false);
       if (opener?.isConnected) opener.focus();
       else launch.focus();
     }

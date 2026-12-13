@@ -198,7 +198,7 @@
     add(side,node('div','kicker','VISIBLE FINDINGS'),switcher,missing,status,trackBox,caption,note,evidence,credits);
     add(space,stage,side);
     add(dialog,space);
-    let renderer,canvas,observer,opener,request,cell,region,protein,selected,active;
+    let renderer,canvas,observer,opener,request,cell,region,protein,selected,active,visibility;
     let angleStart,clock,flight,frame,tour,timer,expert=false;
     let camera=0,level=0,yaw=0,pitch=0,zoom=1;
     const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -430,6 +430,7 @@
     }
     function open(){
       if(!choices.length || !space.hidden)return;
+      visibility?.(true);
       opener=document.activeElement;
       switcher.disabled=mode.disabled=false;
       play.textContent='Play tour';
@@ -503,9 +504,10 @@
       trackBox.replaceChildren();
       space.hidden=true;
       layout.hidden=launch.hidden=proteinButton.hidden=false;
+      visibility?.(false);
       (opener?.isConnected?opener:launch).focus();
     }
     launch.disabled=!choices.length;
-    return {launch,open,select(r){selected=r;},dispose};
+    return {launch,open,select(r){selected=r;},dispose,onVisibility(handler){visibility=handler;}};
   };
 }());

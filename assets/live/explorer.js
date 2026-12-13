@@ -116,7 +116,10 @@
               rows.children[selected].scrollIntoView({block:'nearest'});
               detail.querySelector('.gx-fly')?.focus();
             };
-            if(!layout.hidden && filtered[selected]?.mane && !detail.contains(document.activeElement))pick(selected);
+            if(filtered[selected]?.mane){
+              if(layout.hidden)pendingRefresh=true;
+              else if(!detail.contains(document.activeElement))pick(selected);
+            }
           }
         }catch{
           if(disposed)return;
@@ -134,7 +137,7 @@
     document.body.appendChild(dialog);
     dialog.showModal();
     const plot = window.PGPExplorerPlot(plotBox, model);
-    let filtered = [], selected = -1, disposed = false;
+    let filtered = [], selected = -1, disposed = false, pendingRefresh = false;
     function dispose() {
       if (disposed) return;
       disposed = true;
@@ -146,7 +149,19 @@
       dialog.remove();
       onClose();
     }
-    structure.onVisibility(visible => { flight.launch.hidden = visible; });
+    function refreshOnShow() {
+      if (pendingRefresh && !layout.hidden) {
+        pendingRefresh = false;
+        if (filtered[selected]?.mane) pick(selected);
+      }
+    }
+    structure.onVisibility(visible => {
+      flight.launch.hidden = visible;
+      if (!visible) refreshOnShow();
+    });
+    flight.onVisibility(visible => {
+      if (!visible) refreshOnShow();
+    });
     dialog.addEventListener('close', dispose, { once: true });
     // Keep the underlying map's global shortcuts out of a modal.
     dialog.addEventListener('keydown', event => event.stopPropagation());
@@ -172,6 +187,7 @@
       add(chroms, b);
     });
     function pick(i) {
+      pendingRefresh = false;
       const record = filtered[i];
       flight.select(record);
       if (selected >= 0) rows.children[selected]?.setAttribute('aria-pressed', 'false');
