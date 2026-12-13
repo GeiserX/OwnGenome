@@ -459,6 +459,108 @@ fn cadd_preflight_credits_matching_size_without_reading_contents() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[cfg(unix)]
+fn cadd_preflight_fixture(
+    tag: &str,
+) -> (PathBuf, PathBuf, og_setup::install::Run, String, Vec<u8>) {
+    let zero_buf = vec![0u8; 4096];
+    let tmp = scratch(&format!("cadd-md5-{tag}"));
+    let tmp_file = tmp.join("zero");
+    fs::write(&tmp_file, &zero_buf).unwrap();
+    let zero_md5 = og_setup::fetch::digest(og_setup::fetch::Kind::Md5, &tmp_file).unwrap();
+    let _ = fs::remove_dir_all(&tmp);
+
+    let extra = format!(
+        "CADD_SNV_BYTES=\"4096\"\nCADD_SNV_PIN=\"whole_genome_SNVs.tsv.gz md5 {zero_md5}\"\nCADD_INDEL_BYTES=\"2048\"\n"
+    );
+    let root = checkout(&format!("preflight-{tag}"), &extra);
+    let g = root.join("genome");
+    let dir = g.join("annotations");
+    fs::create_dir_all(&dir).unwrap();
+    let r = run_for(&root, &g, "./scripts/setup.sh", &[]);
+    let keys = r.version("CADD_FILES");
+    // Mark CADD indel complete so only CADD SNV is under test.
+    fs::write(dir.join("gnomad.genomes.r4.0.indel.tsv.gz"), b"x").unwrap();
+    fs::write(dir.join("gnomad.genomes.r4.0.indel.tsv.gz.tbi"), b"x").unwrap();
+    (root, dir, r, keys, zero_buf)
+}
+
+#[cfg(unix)]
+#[test]
+fn cadd_preflight_does_not_credit_wrong_content_symlink() {
+    let (root, dir, r, keys, _) = cadd_preflight_fixture("symlink-wrong");
+    const MARGIN: u64 = 5 * 1_048_576;
+    let target = dir.join("other.tsv.gz");
+    let snv = dir.join("whole_genome_SNVs.tsv.gz");
+    fs::write(&target, vec![b'x'; 4096]).unwrap();
+    std::os::unix::fs::symlink(&target, &snv).unwrap();
+
+    let mut err = Vec::new();
+    let ok = annotation::annotation_score_disk_ok(
+        &r,
+        &Free(Some(MARGIN.to_string())),
+        &dir,
+        &keys,
+        &mut err,
+    );
+    let _ = fs::remove_dir_all(root);
+    assert!(
+        !ok,
+        "preflight credited a symlink to a wrong-content file of matching size"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cadd_preflight_does_not_credit_wrong_content_hard_link() {
+    let (root, dir, r, keys, _) = cadd_preflight_fixture("hardlink-wrong");
+    const MARGIN: u64 = 5 * 1_048_576;
+    let other = dir.join("other.tsv.gz");
+    let snv = dir.join("whole_genome_SNVs.tsv.gz");
+    fs::write(&other, vec![b'x'; 4096]).unwrap();
+    fs::hard_link(&other, &snv).unwrap();
+
+    let mut err = Vec::new();
+    let ok = annotation::annotation_score_disk_ok(
+        &r,
+        &Free(Some(MARGIN.to_string())),
+        &dir,
+        &keys,
+        &mut err,
+    );
+    let _ = fs::remove_dir_all(root);
+    assert!(
+        !ok,
+        "preflight credited a multi-link (nlink=2) wrong-content file of matching size"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cadd_preflight_credits_valid_checksum_symlink() {
+    let (root, dir, r, keys, zero_buf) = cadd_preflight_fixture("symlink-valid");
+    const MARGIN: u64 = 5 * 1_048_576;
+    let target = dir.join("valid.tsv.gz");
+    let snv = dir.join("whole_genome_SNVs.tsv.gz");
+    fs::write(&target, &zero_buf).unwrap();
+    std::os::unix::fs::symlink(&target, &snv).unwrap();
+
+    let mut err = Vec::new();
+    let ok = annotation::annotation_score_disk_ok(
+        &r,
+        &Free(Some(MARGIN.to_string())),
+        &dir,
+        &keys,
+        &mut err,
+    );
+    let _ = fs::remove_dir_all(root);
+    assert!(
+        ok,
+        "preflight rejected a symlink to a checksum-valid file: {}",
+        String::from_utf8_lossy(&err)
+    );
+}
+
 #[test]
 fn raw_spliceai_names_replace_the_first_masked() {
     assert_eq!(
