@@ -3,7 +3,10 @@
 # that lists only chr1, older than the VCF or with the same timestamp. Every
 # standalone route that reads the VCF must still see chr2: step 06 (ClinVar
 # targets come from the index), step 14 (one file per chromosome) and the
-# genotype lookup (og reads the private copy the wrapper hands it). The VCF
+# genotype lookup (og reads the private copy the wrapper hands it), and og
+# lookup run on the poisoned VCF itself. input-validation.sh lists contigs
+# from the index of the file it is given, so every route must hand it the
+# private copy, never the supplied file. The VCF
 # arrives as bgzip, plain gzip and plain gzip with a bgzip end-of-file block
 # appended, which every route must read in full, and as bgzip without its
 # end-of-file block, which every route must refuse with a clear message.
@@ -17,7 +20,7 @@ trap 'rm -rf "$t"' EXIT
 cd "$t"
 t=$PWD
 export GENOME_DIR="$t/data" REF_FASTA="$t/data/ref.fa" COMPANION_GVCF=none
-export CONTAINER_ENGINE="$t/engine" TMPDIR="$t/data/tmp"
+export CONTAINER_ENGINE="$t/engine" TMPDIR="$t/data/tmp" VALIDATION_LOG="$t/validation.log"
 mkdir -p "$GENOME_DIR/X/vcf" "$GENOME_DIR/clinvar" "$TMPDIR"
 # Guard supplies a native og. Keep the pipelines intact and translate their
 # container paths so the same test runs with native or pinned bcftools.
@@ -51,6 +54,9 @@ for x in "$@"; do
   x=${x//\/pgp-input-validation.sh/$ROOT\/scripts\/lib\/input-validation.sh}
   args+=("$x")
 done
+case " ${args[*]} " in
+  *"/scripts/lib/input-validation.sh "*) printf '%s\n' "${args[*]}" >> "$VALIDATION_LOG" ;;
+esac
 exec "${args[@]}"
 ENGINE
 chmod +x "$CONTAINER_ENGINE"
@@ -110,6 +116,7 @@ for form in bgzf plain noeof fakeeof; do
       continue
     fi
 
+    : > "$VALIDATION_LOG"
     out="$GENOME_DIR/X/clinvar"
     rm -rf "$out"
     if ! bash "$ROOT/scripts/06-clinvar-screen.sh" X > 06.log 2>&1; then
@@ -141,6 +148,26 @@ for form in bgzf plain noeof fakeeof; do
       fail "lookup $label: chr2:200 does not read A/G"
     else
       pass "lookup $label: chr2:200 reads A/G"
+    fi
+
+    # Every input check of the three routes read the private copy.
+    if [ "$(grep -c ' normalize ' "$VALIDATION_LOG")" -ne 3 ]; then
+      fail "input check $label: expected 3 normalize calls: $(cat "$VALIDATION_LOG")"
+    elif grep ' normalize ' "$VALIDATION_LOG" | grep -v ' normalize [^ ]*/[.]input-check[.][^ ]*/raw/vcf/X[.]vcf[.]gz ' >&2; then
+      fail "input check $label: a normalize call read a file other than the private copy"
+    else
+      pass "input check $label: every normalize call read the private copy"
+    fi
+
+    # og lookup on the poisoned VCF itself, beside its old index.
+    if ! "$OG" lookup query --gvcf "$v" --table "$ROOT/assets/traits.tsv" -- chr2:200 > og.log 2>&1; then
+      cat og.log >&2
+      fail "og on the file $label: the lookup failed"
+    elif ! grep -q 'A/G' og.log; then
+      cat og.log >&2
+      fail "og on the file $label: chr2:200 does not read A/G"
+    else
+      pass "og on the file $label: chr2:200 reads A/G"
     fi
     cmp "$form.gz" "$v"
     cmp partial.gz.tbi "$v.tbi"
