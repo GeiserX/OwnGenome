@@ -261,15 +261,25 @@ fn publish_report(dir: &Path, id: Option<&str>, stage: &Path) -> io::Result<bool
     } else {
         None
     };
-    // Withdraw the previous HTML before replacing its summary. Even if a
-    // later export fails, readers cannot see the old page with new data.
-    match fs::remove_file(html) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
+    // Prepare replacements while the old files still supply their permissions.
+    let mut pending = Vec::new();
     for (name, text) in exports {
-        og_io::write_atomic(dir.join(name), text.as_bytes())?;
+        let mut file = og_io::AtomicFile::create(dir.join(name))?;
+        file.write_all(text.as_bytes())?;
+        pending.push(file);
+    }
+    // A report may have appeared while the other format was rendering.
+    // Withdraw both under the lock before committing the summary first.
+    // Even if a later rename fails, no old report can accompany new data.
+    for path in [html, dir.join(format!("{sample}_report.txt"))] {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    for file in pending {
+        file.commit()?;
     }
     if let Some(file) = staged {
         file.commit()?;

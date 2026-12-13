@@ -3,9 +3,9 @@
 # Usage: ./scripts/24-html-report.sh <sample_name>
 #
 # og report render reads every step's output once into ${SAMPLE}/summary.json
-# (og summary collect) and renders the HTML report from it. generate-report.sh
-# collects again for the text report; the two show the same values when
-# nothing changed between them. A result from an earlier
+# (og summary collect) and renders the HTML report from it. Without a run
+# snapshot, it also refreshes any existing text report from that collection.
+# In a run, generate-report.sh collects again for text. A result from an earlier
 # run whose step was skipped or failed in the latest run-all.sh run is marked
 # stale with its date. A section og cannot write says so in its place, and
 # the rest of the report is still written. No internet connection is needed
@@ -50,9 +50,14 @@ stage=$(mktemp -d "$SAMPLE_DIR/logs/.report.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 destination="/genome/$SAMPLE/logs/${stage##*/}"
 publish=(standalone "$SAMPLE_DIR" "$stage")
+reports=("${SAMPLE}_report.html")
 if [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
   publish=(report "$SAMPLE_DIR" "$run_id" "$stage")
+elif [ -f "$SAMPLE_DIR/${SAMPLE}_report.txt" ]; then
+  reports+=("${SAMPLE}_report.txt")
 fi
+outputs=()
+for report in "${reports[@]}"; do outputs+=(-o "$destination/$report"); done
 # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
@@ -62,14 +67,16 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "
     --time-collect --sample "$SAMPLE" \
     --sample-dir "/genome/${SAMPLE}" \
     --json "${destination}/summary.json" \
-    -o "${destination}/${SAMPLE}_report.html" \
+    "${outputs[@]}" \
     --search-index "${destination}/${SAMPLE}_search_index.json" \
     --charts-json "${destination}/${SAMPLE}_charts.json"
 
-if [ ! -f "$stage/${SAMPLE}_report.html" ]; then
-  echo "ERROR: the renderer did not write the requested report" >&2
-  exit 1
-fi
+for report in "${reports[@]}"; do
+  if [ ! -f "$stage/$report" ]; then
+    echo "ERROR: the renderer did not write the requested report" >&2
+    exit 1
+  fi
+done
 bash "$PGP_ROOT/scripts/publish-run.sh" "${publish[@]}"
 
 if [ ! -f "$OUTPUT" ]; then

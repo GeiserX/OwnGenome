@@ -1,0 +1,1 @@
+- Standalone step 24 now refreshes an existing text report from the same data as the HTML report and `summary.json`. When replacing the summary, the publisher removes both previous reports first so a failed export cannot leave an older report beside new results.
