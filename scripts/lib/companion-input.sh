@@ -192,6 +192,9 @@ prepare_variant_inputs() {
       "${PGP_ROOT}/assets/ownhealth/grch38_refget.tsv" > "$work/grch38.fai" || return
     ref_index_c="$dir_c/grch38.fai"
   fi
+  # normalize lists contigs from the index beside the file it is given, so
+  # it only gets files indexed from their own bytes: the staged pair or the
+  # private copy (tests/test_poisoned_index_routes.sh checks this).
   "${checker[@]}" normalize "$vcf_c" "$ref_index_c" VCF "$dir_c/normalized/vcf/${vcf##*/}" "$vcf_index_kind" || return
   if [ -f "$work/normalized/vcf/${vcf##*/}" ]; then CHECKED_VCF="$work/normalized/vcf/${vcf##*/}"; fi
 }
