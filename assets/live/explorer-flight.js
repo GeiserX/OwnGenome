@@ -1,0 +1,356 @@
+// A single focusable viewport. Only rows from the already open report are
+// selectable, including during playback. Closing releases all GPU state.
+(function(){
+  'use strict';
+  const {el,add}=window.PGPUI;
+  const S=window.PGPScales,P=window.PGPProtein;
+  const names=['Nucleus','Chromosome','Band','Gene','Protein'];
+  const cellWarning='A model of one cell from a different person (GM12878), not your nucleus. Territories differ from cell to cell.';
+  const source='Dip-C · GM12878 cell 5 · GEO GSM3314363 · Tan et al., Science 361, 924–928 (2018), doi:10.1126/science.aat5641. '+
+    'Hickit, hg19, averaged over 500 kb. GEO imposes no restrictions on reuse. Submitter rights may apply. '+
+    'No personal coordinates are placed on the cell. The chromosome colours identify pairs. Gold highlights both copies of the selected chromosome.';
+  const proteinCredit='AlphaFold DB v6 · Google DeepMind and EMBL-EBI · CC BY 4.0. Reference backbone. Proximity does not establish contact or a functional site.';
+  const node=(tag,name,text)=>el(tag,{'class':'gx-'+name},text);
+  function button(label,handler){
+    const b=el('button',{type:'button'},label);
+    b.addEventListener('click',handler);
+    return b;
+  }
+  function svg(tag,attrs){
+    const element=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [k,v] of Object.entries(attrs))element.setAttribute(k,v);
+    return element;
+  }
+  const fmt=n=>n.toLocaleString('en-US');
+  // Two synchronized one-dimensional tracks. Keep reads absent unless a
+  // verified source supplies the same half-open interval in this assembly.
+  function tracks(host,r,record,level){
+    host.replaceChildren();
+    const range=level===1 ? {s:0,e:r.chr.len} : level===2 && r.band ? r.band : r.span;
+    const x=v=>Math.round(940*(v-range.s)/(range.e-range.s))+30;
+    const plot=svg('svg',{viewBox:'0 0 1000 74','aria-hidden':true});
+    function rect(a,b,y,h,fill){
+      const start=Math.max(range.s,a),end=Math.min(range.e,b);
+      if(end>start)add(plot,svg('rect',{x:x(start),y,width:Math.max(2,x(end)-x(start)),height:h,fill,rx:2}));
+    }
+    rect(range.s,range.e,39,3,'#6990b0');
+    if(level===1){
+      for(const b of r.bands)rect(b.s,b.e,29,23,b===r.band?'#ffd092':b.stain==='gneg'?'#afd7ee':'#436687');
+    }else for(const [a,b] of r.exons)rect(a,b,27,26,'#6ee8d5');
+    if(level!==0)for(const pin of r.pins){
+      if(pin.s<range.s || pin.s>=range.e)continue;
+      add(plot,svg('path',{'data-variant-pin':'',d:'M'+x(pin.s)+' 8v55',stroke:'#ffcb71','stroke-width':4}));
+    }
+    const ruler=add(node('div','ruler'),el('span',{},fmt(range.s+1)),el('span',{},fmt(range.e-range.s)+' bp'),el('span',{},fmt(range.e)));
+    const measure=el('output',{},'Choose two positions on the ruler to measure.');
+    let first;
+    const slider=el('input',{type:'range',min:range.s+1,max:range.e,value:Math.min(range.e,r.anchor+1),'aria-label':'Base position'});
+    function read(){
+      const bp=Number(slider.value);
+      measure.textContent=fmt(bp)+(first===undefined?' bp':' · '+fmt(Math.abs(bp-first))+' bp from '+fmt(first));
+    }
+    slider.addEventListener('input',read);
+    const mark=button('Mark start',()=>{first=Number(slider.value);read();});
+    read();
+    add(host,node('h4','track-title',level===1?'Cytobands':'Local interval · '+(r.exons.length?'exon union':'no exon annotation')),
+      plot,ruler,slider,add(node('div','ruler'),mark,measure));
+    if(level!==0)add(host,node('p','read-note',r.pins.length+' visible variant start(s) in the selected locus. Reads unavailable.'));
+  }
+
+  window.PGPFlight=function(dialog,layout,model,records,loadGenes,proteinButton){
+    const replay=document.documentElement.dataset.mode==='replay';
+    const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+    const choices=records.filter(r=>r.row);
+    const launch=button('Explore 3D',open);
+    launch.className='gx-flight';
+    const space=node('section','space');
+    space.hidden=true;
+    space.setAttribute('aria-label','Genome in three dimensions');
+    const stage=node('div','universe'),side=node('aside','narrative');
+    const overlay=node('div','overlay'),levelName=node('div','level'),heading=node('h3','focus');
+    const location=node('div','location'),caption=node('p','caption3');
+    const note=node('p','note3'),status=node('p','status3',cellWarning);
+    status.setAttribute('role','status');
+    const nav=node('nav','stops'),bar=node('div','playback');
+    const stopButtons=names.map((name,i)=>button(name,()=>go(i)));
+    const switcher=el('select',{'aria-label':'Mapped finding'});
+    choices.forEach(({finding:f},i)=>add(switcher,el('option',{value:i},(f.gene?f.gene+' · ':'')+f.title)));
+    const trackBox=node('section','tracks');
+    const credits=add(node('details','credits'),el('summary',{},'Sources and model limits'),el('p',{},source),el('p',{},proteinCredit),
+      el('p',{},'Reference exon blocks show the union in this interval. They can include overlapping genes and do not describe one transcript. Chromosome, band and gene shapes are schematic.'));
+    const evidence=node('div','proof');
+    const back=button('Findings',hide);
+    const mode=button('Expert',()=>{
+      expert=!expert;
+      mode.textContent=expert?'Guided':'Expert';
+      update();
+    });
+    const play=button('Play tour',()=>tour ? pause() : start());
+    const reset=button('Reset view',()=>{pause();yaw=0;pitch=0;zoom=1;draw();});
+    const zoomIn=button('+',()=>magnify(1.25)),zoomOut=button('−',()=>magnify(.8));
+    zoomIn.setAttribute('aria-label','Zoom in');
+    zoomOut.setAttribute('aria-label','Zoom out');
+    add(bar,back,play,mode,zoomOut,zoomIn,reset);
+    add(nav,...stopButtons);
+    add(overlay,levelName,heading,location);
+    add(stage,overlay,bar,nav);
+    add(side,node('div','kicker','VISIBLE FINDINGS'),switcher,caption,note,status,trackBox,evidence,credits);
+    add(space,stage,side);
+    add(dialog,space);
+    let renderer,canvas,observer,opener,request,cell,region,protein,selected,active;
+    let angleStart,clock,flight,frame,tour,timer,expert=false;
+    let camera=0,level=0,yaw=0,pitch=0,zoom=1;
+    const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+    function draw(){
+      if(renderer)renderer.frame(camera,yaw,pitch,zoom);
+    }
+    function animate(now){
+      frame=0;
+      if(!renderer)return;
+      if(flight){
+        const t=clamp((now-clock)/flight.duration,0,1);
+        const s=t*t*(3-2*t);
+        camera=flight.from+(flight.to-flight.from)*s;
+        yaw=angleStart*(1-s)+Math.sin(s*Math.PI)*.51;
+        pitch=flight.pitch*(1-s)+.19*Math.sin(Math.PI*s);
+        zoom=flight.zoom*(1-s)+s;
+        const nearest=Math.round(camera);
+        if(nearest!==level){level=nearest;update();}
+        if(t===1){flight=null;clock=now;}
+      }else if(tour && !reduce.matches){
+        yaw+=Math.min(50,now-clock)*.00017;
+        clock=now;
+      }
+      draw();
+      if(flight || (tour && !reduce.matches))schedule();
+    }
+    function schedule(){if(!frame)frame=requestAnimationFrame(animate);}
+    function pause(){
+      clearTimeout(timer);
+      tour=null;
+      flight=null;
+      camera=level;
+      play.textContent='Play tour';
+      draw();
+    }
+    function go(i,auto=false){
+      if(!auto)pause();
+      if(!renderer || stopButtons[i]?.disabled)return;
+      angleStart=yaw;
+      clock=performance.now();
+      const duration=reduce.matches?0:Math.max(900,Math.abs(i-camera)*(auto?2700:1250));
+      if(!duration){
+        level=camera=i;
+        yaw=pitch=0;
+        zoom=1;
+        update();draw();
+      }else{
+        flight={from:camera,to:i,duration,pitch,zoom};
+        schedule();
+      }
+      return duration;
+    }
+    function start(){
+      if(!active || !renderer)return;
+      const priority=choices.filter(x=>['act','medicine'].includes(x.finding.level));
+      const queue=[active,...priority.filter(x=>x!==active)];
+      tour=queue;
+      play.textContent='Pause tour';
+      clock=performance.now();
+      schedule();
+      let next=1;
+      function advance(){
+        if(tour!==queue)return;
+        while(next<names.length && stopButtons[next].disabled)next++;
+        if(next>=names.length){
+          queue.shift();
+          if(!queue.length){pause();return;}
+          const ms=go(0,true);
+          timer=setTimeout(async()=>{
+            if(tour!==queue)return;
+            await choose(queue[0]);
+            if(tour!==queue)return;
+            next=1;
+            timer=setTimeout(advance,2700);
+          },ms+150);
+          return;
+        }
+        const ms=go(next++,true);
+        timer=setTimeout(advance,ms+3900);
+      }
+      const ms=camera===0?0:go(0,true);
+      timer=setTimeout(advance,ms+3600);
+    }
+    function magnify(factor){pause();zoom=clamp(zoom*factor,.4,5);draw();}
+    function update(){
+      if(!region)return;
+      const f=active.finding,r=active.row;
+      const isProtein=level===4 && protein;
+      const name=region.chr.n,band=region.band?.name;
+      levelName.textContent='0'+(level+1)+'    /    '+names[level].toUpperCase();
+      heading.textContent=['Chromosome territories','Chromosome '+name.replace(/^chr/,''),band?name.replace(/^chr/,'')+band:'Interval',f.gene||'Reported interval',protein?.example?'NUDT4B · example':f.gene][level];
+      location.textContent=model.doc.build+'   /   '+(f.viewer?'':'Gene span · ')+window.PGPExplorerData.locus(r);
+      caption.textContent=f.text;
+      note.textContent=f.level==='medicine'?'Keep taking medicines as prescribed. Discuss this result with your prescriber.':f.caveat?.[0]||'Confirm report findings before acting on them.';
+      if(level===0)status.textContent=cellWarning+(!cell?'':cell.chains.some(c=>c.chrom===name)?' Gold highlights both copies of '+name+'.':' This model has no '+name+'.');
+      if(level===1)status.textContent='Schematic chromosome · '+fmt(region.chr.len)+' bp. '+(band?'Gold marks band '+band+'.':'No band annotation.');
+      if(level===2)status.textContent='Schematic interval. Gold marks the '+(f.viewer?'reported location.':'centre of the gene span. No variant position is reported.');
+      if(level===3)status.textContent=(region.exons.length?(replay?'Synthetic demo exon blocks. ':'Exon union in this interval, across transcripts. '):'No exon annotation for this interval. ')+
+        (region.pins.length?'Gold pins are visible variant starts.':'No visible variant starts to pin.')+
+        (!protein?' No verified protein mapping.':'');
+      if(isProtein){
+        const {change,ref,match,example}=protein;
+        status.textContent=(example?'Public example only. Unrelated to this finding. ':'Selected substitution on a reference model. ')+
+          ref.protein+' · '+change.from+(change.at+1)+(change.to||'')+' · pLDDT '+match.confidence.toFixed(1)+
+          (match.confidence<70?' · Low confidence.':'')+' This shape does not predict the effect of a change. '+proteinCredit;
+      }
+      stopButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===level)));
+      trackBox.hidden=!expert;
+      if(expert)tracks(trackBox,region,active,level);
+      evidence.replaceChildren();
+      if(expert)add(evidence,window.PGPUI.facts(f.evidence));
+      for(const text of f.caveat?.slice(1)||[])add(evidence,el('p',{},text));
+      add(evidence,el('a',{href:'finding/'+encodeURIComponent(f.id)+'/'},'Finding and sources ↗'));
+      if(canvas)canvas.setAttribute('aria-label',heading.textContent+'. Arrow keys rotate, plus and minus zoom, Home resets.');
+    }
+    async function lookup(record,signal){
+      const f=record.finding;
+      const fields=[record.row.hgvs,f.detail,...(f.evidence||[]).map(pair=>pair[1])];
+      const changes=[...new Set(fields.filter(x=>typeof x==='string' && P.parse(x)))];
+      const example=replay && changes.length===0;
+      if(!example && changes.length!==1)return null;
+      const change=example?{protein:'NUDT4B',at:89,from:'R'}:P.parse(changes[0]);
+      if(!example && replay)return null;
+      const init={signal,mode:'same-origin',redirect:'error',cache:'no-store'};
+      const resp=example?await fetch('../../assets/demo-protein.json',init):
+        await fetch('/map/protein',{...init,method:'POST',body:change.protein});
+      if(!resp.ok)return null;
+      const ref=await resp.json(),match=P.inspect(ref,change);
+      return match?{change,ref,match,example}:null;
+    }
+    async function choose(record){
+      request?.abort();
+      const token=request=new AbortController();
+      const signal=token.signal;
+      active=record;
+      switcher.value=String(choices.indexOf(record));
+      delete space.dataset.ready;
+      play.disabled=true;
+      stopButtons.forEach(b=>b.disabled=true);
+      region=S.region(model,record,choices,null);
+      protein=null;
+      if(cell)renderer?.set(cell,region,null);
+      update();draw();
+      try{
+        const options={signal,mode:'same-origin',redirect:'error'};
+        const [data,genes,match]=await Promise.all([
+          cell||fetch('../../assets/territories.json',options).then(r=>r.json()),
+          loadGenes(region.chr).catch(()=>null),lookup(record,signal).catch(()=>null)]);
+        if(signal.aborted || !renderer)return;
+        cell=data;
+        protein=match;
+        region=S.region(model,record,choices,genes?.state==='ready'?genes:null);
+        renderer.set(cell,region,protein);
+        stopButtons.forEach((b,i)=>b.disabled=(i===4 && !protein)||(i===2 && !region.band));
+        play.disabled=false;
+        space.dataset.ready='yes';
+        update();draw();
+      }catch{
+        if(!signal.aborted)unavailable('The local reference model could not be loaded.');
+      }
+    }
+    switcher.addEventListener('change',()=>{
+      pause();
+      level=camera=yaw=pitch=0;zoom=1;
+      choose(choices[Number(switcher.value)]);
+    });
+    function unavailable(message){
+      pause();
+      request?.abort();
+      renderer?.dispose();
+      renderer=null;
+      switcher.disabled=true;
+      mode.disabled=true;
+      play.disabled=true;
+      stopButtons.forEach(b=>b.disabled=true);
+      status.textContent=message+' Use Findings for the two-dimensional map and evidence.';
+      status.tabIndex=-1;
+      status.focus();
+    }
+    function open(){
+      if(!choices.length || !space.hidden)return;
+      opener=document.activeElement;
+      switcher.disabled=mode.disabled=false;
+      play.textContent='Play tour';
+      layout.hidden=launch.hidden=proteinButton.hidden=true;
+      space.hidden=false;
+      level=camera=yaw=pitch=0;zoom=1;
+      const fallback=()=>unavailable('3D requires WebGL2.');
+      canvas=el('canvas',{tabindex:0,role:'application'});
+      stage.prepend(canvas);
+      renderer=window.PGPSpace(canvas,fallback);
+      if(!renderer){fallback();return;}
+      observer=new ResizeObserver(()=>{
+        if(!renderer)return;
+        const dpr=Math.min(2,window.devicePixelRatio||1);
+        canvas.width=Math.max(1,Math.round(canvas.clientWidth*dpr));
+        canvas.height=Math.max(1,Math.round(canvas.clientHeight*dpr));
+        draw();
+      });
+      observer.observe(canvas);
+      let drag;
+      canvas.addEventListener('pointerdown',e=>{
+        pause();
+        drag=[e.clientX,e.clientY,yaw,pitch];
+        canvas.setPointerCapture(e.pointerId);
+      });
+      canvas.addEventListener('pointermove',e=>{
+        if(!drag)return;
+        yaw=drag[2]+(e.clientX-drag[0])*.009;
+        pitch=drag[3]+(e.clientY-drag[1])*.009;
+        schedule();
+      });
+      canvas.addEventListener('lostpointercapture',()=>{drag=null;});
+      canvas.addEventListener('wheel',e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001));},{passive:false});
+      canvas.addEventListener('keydown',e=>{
+        const key=e.key;
+        if(!['ArrowRight','ArrowLeft','ArrowUp','ArrowDown','+','=','-','Home'].includes(key))return;
+        e.preventDefault();pause();
+        if(key==='Home')reset.click();
+        else if(key==='+' || key==='=')magnify(1.25);
+        else if(key==='-')magnify(.8);
+        else {
+          yaw+=(Number(key==='ArrowRight')-Number(key==='ArrowLeft'))*.15;
+          pitch+=(Number(key==='ArrowUp')-Number(key==='ArrowDown'))*.15;
+          draw();
+        }
+      });
+      canvas.focus();
+      choose(selected?.row?selected:choices[0]);
+    }
+    function dispose(){
+      request?.abort();
+      clearTimeout(timer);
+      tour=flight=null;
+      cancelAnimationFrame(frame);
+      frame=0;
+      observer?.disconnect();
+      renderer?.dispose();
+      renderer=null;
+      canvas?.remove();
+      canvas=null;
+      delete space.dataset.ready;
+    }
+    function hide(){
+      dispose();
+      status.textContent='';
+      evidence.replaceChildren();
+      trackBox.replaceChildren();
+      space.hidden=true;
+      layout.hidden=launch.hidden=proteinButton.hidden=false;
+      (opener?.isConnected?opener:launch).focus();
+    }
+    launch.disabled=!choices.length;
+    return {launch,open,select(r){selected=r;},dispose};
+  };
+}());

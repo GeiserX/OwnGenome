@@ -17,6 +17,15 @@ a file lacks the header its row names, or when this file does not name a
 third-party row. The licence texts are in
 assets/licences/ and in the sections at the end of this notice.
 
+assets/territories.json
+    Longzhi Tan et al., Three-dimensional genome structures of single
+    diploid human cells, Science 361, 924-928 (2018), doi:10.1126/science.aat5641.
+    NCBI GEO GSM3314363, GM12878 cell 5, hickit analysis, hg19.
+    https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM3314363
+    XYZ centroids per occupied 500 kb bin, rounded to 0.001 model units.
+    GEO imposes no use or distribution restrictions. Submitter rights may apply.
+    https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html
+
 assets/demo-protein.json
     AlphaFold Protein Structure Database, Google DeepMind and EMBL-EBI.
     https://alphafold.ebi.ac.uk/entry/A0A024RBG1

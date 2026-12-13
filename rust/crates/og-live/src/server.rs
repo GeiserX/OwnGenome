@@ -598,7 +598,12 @@ pub fn handle(req: &mut Req<'_>) -> io::Result<()> {
 }
 
 fn asset(req: &mut Req<'_>, name: &str) -> io::Result<()> {
-    let top = realpath(&req.live.cfg.assets);
+    // Public reference geometry lives beside the other attributed datasets.
+    let root = match name {
+        "territories.json" | "demo-protein.json" => &req.live.cfg.repo_assets,
+        _ => &req.live.cfg.assets,
+    };
+    let top = realpath(root);
     match sf::asset(&top, name) {
         Some((ctype, body)) => req.send_body(200, ctype, body),
         None => req.deny(404, None),

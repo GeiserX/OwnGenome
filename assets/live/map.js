@@ -239,7 +239,11 @@
         }
         canvas.focus();
         canvas.scrollIntoView({ block: 'center' });
-      }, function () { dismissExplorer = null; });
+      }, function () { dismissExplorer = null; }, function (chrom) {
+        if (!M.gencode) { return Promise.resolve(null); }
+        var source = genesOf(chrom);
+        return source.ready || Promise.resolve(source);
+      });
     }
 
     var ctx = canvas.getContext('2d');
@@ -783,12 +787,13 @@
       var gs = genes[ch.n];
       if (gs) { return gs; }
       gs = genes[ch.n] = { state: 'loading' };
-      fetchGz(genesUrl(ch.n)).then(function (d) {
+      gs.ready = fetchGz(genesUrl(ch.n)).then(function (d) {
         gs.g = columns(d.g || {});
         gs.x = columns(d.x || {});
         gs.state = 'ready';
         schedule();
         settle();
+        return gs;
       }, function (err) {
         gs.state = 'failed';
         gs.note = String((err && err.message) || err).replace(/\.$/, '');

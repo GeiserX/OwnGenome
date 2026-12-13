@@ -25,7 +25,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  window.PGPExplorer = function (model, visible, report, navigate, onClose) {
+  window.PGPExplorer = function (model, visible, report, navigate, onClose, loadGenes) {
     const byId = new Map(visible.map(r => [r.id, r]));
     const records = report.findings.map(f => ({ finding: f, row: byId.get(f.id) }));
     const build = model.doc.build;
@@ -65,6 +65,8 @@
     add(dialog, header, layout);
     const structure = window.PGPStructure(dialog, layout);
     header.insertBefore(structure.launch, close);
+    const flight = window.PGPFlight(dialog, layout, model, records, loadGenes, structure.launch);
+    header.insertBefore(flight.launch, structure.launch);
     document.body.appendChild(dialog);
     dialog.showModal();
     const plot = window.PGPExplorerPlot(plotBox, model);
@@ -72,11 +74,14 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      flight.dispose();
       structure.dispose();
       plot.dispose();
       dialog.remove();
       onClose();
     }
+    structure.launch.addEventListener('click', () => { flight.launch.hidden = true; });
+    dialog.querySelector('.gx-back').addEventListener('click', () => { flight.launch.hidden = false; });
     dialog.addEventListener('close', dispose, { once: true });
     // Keep the underlying map's global shortcuts out of a modal.
     dialog.addEventListener('keydown', event => event.stopPropagation());
@@ -103,6 +108,7 @@
     });
     function pick(i) {
       const record = filtered[i];
+      flight.select(record);
       if (selected >= 0) rows.children[selected]?.setAttribute('aria-pressed', 'false');
       selected = record ? i : -1;
       detail.replaceChildren();
@@ -129,6 +135,7 @@
         ['Zygosity', ({het: 'Heterozygous', hom: 'Homozygous', hemi: 'Hemizygous'})[row?.zyg]], ['Detail', f.detail]].filter(pair => pair[1]);
       add(detail, U.facts(facts));
       if (row) add(detail, button('zoom', 'Inspect on map  →', () => go({ id: row.id })));
+      if (row) add(detail, button('fly', 'Explore in 3D', flight.open));
       structure.offer(record, detail);
       add(detail, node('h4', 'sub', 'Evidence'), U.facts(f.evidence),
         el('a', { href: 'finding/' + encodeURIComponent(f.id) + '/' }, 'Open finding and sources ↗'));
