@@ -31,6 +31,8 @@
 #                  result to reuse.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+# shellcheck source=../../versions.env
+. "${REPO_ROOT}/versions.env"
 
 export GENOME_DIR="${CASE_WORK}/genome" THREADS=4
 G=$GENOME_DIR
@@ -100,6 +102,8 @@ HOOK
 chmod +x "${CASE_WORK}/ploidy-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/ploidy-hook"
 fresh() { : > "$FAKE_DOCKER_LOG"; : > "${CASE_WORK}/calls.log"; }
+# input_stamp FILE: the content stamp a run record from before receipts held.
+eval "$(awk '/^(_digest|input_stamp)\(\)/,/^}/' "${SCRIPTS}/lib/common.sh")"
 # calls TOOL: TOOL's calls of this run, `hap|dip<TAB>regions`, sorted.
 calls() { awk -F'\t' -v t="$1" '$1 == t { print $2 "\t" $3 }' "${CASE_WORK}/calls.log" | LC_ALL=C sort; }
 count() { grep -cE -- "$1" "$FAKE_DOCKER_LOG" || true; }
@@ -130,7 +134,7 @@ output_has gatk-male '6 unit\(s\), 2 at a time'
 same "03a male: the units and their ploidy" "$(calls gatk)" "$MALE"
 [ "$(count ' HaplotypeCaller .*--sample-ploidy 1 ')" -eq 2 ] || fail "03a male did not pass --sample-ploidy 1 to exactly the two haploid units"
 docker_log_has 'bcftools concat -a -D .*scatter/002\.hap\.vcf\.gz .*scatter/003\.hap\.vcf\.gz' "03a did not join the haploid units"
-grep -q '^INTERVALS= scatter=true sex=male bam=' "${GD}/sample1.run" || fail "03a male did not record sex=male: $(head -1 "${GD}/sample1.run")"
+grep -q '"ploidy": *"male"' "${GD}/sample1.vcf.gz.ogkey" || fail "03a male's receipt does not name the male ploidy: $(cat "${GD}/sample1.vcf.gz.ogkey" 2>&1)"
 [ ! -e "${GD}/scatter" ] || fail "03a kept its scatter folder"
 # The same call again keeps the VCF.
 fresh
@@ -143,7 +147,7 @@ output_has gatk-female '^Ploidy: female, every contig diploid'
 output_lacks gatk-female 'Output already exists'
 same "03a female: the units" "$(calls gatk)" "$NOSPLIT"
 [ "$(count '--sample-ploidy')" -eq 0 ] || fail "03a female passed a ploidy"
-grep -q '^INTERVALS= scatter=true bam=' "${GD}/sample1.run" || fail "03a female's record is not the no-sex record"
+if grep -q '"ploidy"' "${GD}/sample1.vcf.gz.ogkey"; then fail "03a female's receipt names a ploidy: it is not the no-sex result"; fi
 # No sex calls as female does, so the female result stands.
 fresh
 run_expect 0 gatk-none "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
@@ -203,7 +207,7 @@ run_expect 0 freebayes-male "${SCRIPTS}/03b-freebayes.sh" sample1 male
 output_has freebayes-male '^Ploidy: male'
 same "03b male: the units and their ploidy" "$(calls freebayes)" "$MALE"
 [ "$(count ' freebayes .*--ploidy 1 ')" -eq 2 ] || fail "03b male did not pass --ploidy 1 to exactly the two haploid units"
-grep -q '^INTERVALS= scatter=true sex=male bam=' "${G}/sample1/vcf_freebayes/sample1.run" || fail "03b male did not record sex=male"
+grep -q '"ploidy": *"male"' "${G}/sample1/vcf_freebayes/sample1.vcf.gz.ogkey" || fail "03b male's receipt does not name the male ploidy"
 fresh
 run_expect 0 freebayes-female "${SCRIPTS}/03b-freebayes.sh" sample1 female
 same "03b female: the units" "$(calls freebayes)" "$NOSPLIT"
@@ -226,7 +230,7 @@ same "03c male: the ploidy VCF's records" "$(grep -v '^##' "${SD}/sample1.ploidy
   $'chrY\t1\t.\tN\t<CNV>\t.\tPASS\tEND=10000\tCN\t1' \
   $'chrY\t2781479\t.\tN\t<CNV>\t.\tPASS\tEND=56887902\tCN\t1' \
   $'chrY\t57217415\t.\tN\t<CNV>\t.\tPASS\tEND=57227415\tCN\t1')"
-grep -q '^sex=male bam=' "${SD}/sample1.run" || fail "03c male did not record sex=male"
+grep -q '"ploidy": *"male"' "${SD}/runWorkflow.py.ogkey" || fail "03c male's workflow receipt does not name the male ploidy"
 # A female run is configured again, with no ploidy and no read group lookup.
 fresh
 run_expect 0 strelka-female "${SCRIPTS}/03c-strelka2-germline.sh" sample1 female
@@ -260,7 +264,7 @@ same "03d male: the two runs' regions" \
   'hap chrY:0-10000' 'hap chrY:2781479-56887902' 'hap chrY:57217415-57227415' | LC_ALL=C sort)"
 docker_log_has 'bcftools concat -a -D .*/vcf_octopus/ploidy/001\.vcf\.gz /genome/sample1/vcf_octopus/ploidy/001\.hap\.vcf\.gz' "03d male did not join the two runs"
 test -s "${OD}/sample1.vcf.gz.tbi" || fail "03d male ended without the index"
-grep -q '^INTERVALS= sex=male bam=' "${OD}/sample1.run" || fail "03d male did not record sex=male"
+grep -q '"ploidy": *"male"' "${OD}/sample1.vcf.gz.ogkey" || fail "03d male's receipt does not name the male ploidy"
 [ ! -e "${OD}/ploidy" ] || fail "03d kept its ploidy folder"
 # A female run calls again, once, as before: no region file, no ploidy.
 fresh
@@ -273,9 +277,13 @@ for sex in male female unspecified; do
   fresh
   octopus_args=(sample1)
   if [ "$sex" = unspecified ]; then
-    # Simulate the old female/unspecified run record. The fix must recall it.
-    sed 's/ interval_coordinates=1-based-inclusive$//' "${OD}/sample1.run" > "${OD}/sample1.run.old"
-    mv -f "${OD}/sample1.run.old" "${OD}/sample1.run"
+    # Simulate a female/unspecified result from before receipts, recorded
+    # before both paths used the same coordinates. The fix must recall it:
+    # its run record does not adopt it.
+    rm -f "${OD}/sample1.vcf.gz.ogkey" "${OD}/sample1.vcf.gz.tbi.ogkey"
+    printf 'INTERVALS=chr1:100-101 chr1:200-200 bam=%s reference=%s image=%s\n%s\n' \
+      "${G}/sample1/aligned/sample1_sorted.bam" "${G}/reference/GRCh38_no_alt_analysis_set.fasta" "$OCTOPUS_IMAGE" \
+      "$(input_stamp "${G}/sample1/aligned/sample1_sorted.bam")" > "${OD}/sample1.run"
   else
     octopus_args+=("$sex")
   fi
@@ -311,7 +319,7 @@ broken_cut() {
   PATH="${CASE_WORK}/broken-awk:${PATH}" run_expect 1 "$1" "${SCRIPTS}/$2" sample1 male
   output_has "$1" "ERROR: could not cut .* at .*par_grch38\\.bed\\."
   [ "$(count "$4")" -eq 0 ] || fail "$2 called after a failed PAR cut"
-  [ ! -e "${G}/sample1/$3/sample1.run" ] || fail "$2 recorded a run after a failed PAR cut"
+  [ -z "$(find "${G}/sample1/$3" -name '*.ogkey' 2>/dev/null)" ] || fail "$2 wrote a receipt after a failed PAR cut"
 }
 broken_cut gatk-broken-cut 03a-gatk-haplotypecaller.sh vcf_gatk " HaplotypeCaller "
 broken_cut freebayes-broken-cut 03b-freebayes.sh vcf_freebayes " freebayes "

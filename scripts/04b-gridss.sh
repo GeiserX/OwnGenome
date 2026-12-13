@@ -19,13 +19,20 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# cache_step assigns these names after taking the token.
+declare BAM GRIDSS_BLACKLIST RAW
 validate_sample "$SAMPLE"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/sv_gridss"
-RAW="${OUTPUT_DIR}/${SAMPLE}_gridss.vcf.gz"
+# The files assets/cache_inputs.tsv names; each variable is set by
+# cache_step from what its token saw (scripts/lib/cache.sh).
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
+cache_at RAW "${OUTPUT_DIR}/${SAMPLE}_gridss.vcf.gz"
+# The blacklist is always declared: the token sees it there or not, and -b
+# follows what the token saw (cache_has), so the key and -b cannot disagree.
+cache_at GRIDSS_BLACKLIST "${GENOME_DIR}/reference/ENCFF356LFX.bed"
 HIGH="${OUTPUT_DIR}/${SAMPLE}_gridss.high.vcf.gz"
 # GRIDSS's own high-confidence rule: QUAL >= 1000 with assembly support on both
 # sides of the breakpoint. Both breakends of a pair carry one QUAL, and each
@@ -59,23 +66,15 @@ say_consensus() {
 }
 
 echo "=== GRIDSS: ${SAMPLE} ==="
-echo "BAM: ${BAM}"
+echo "BAM: $(cache_path BAM)"
 echo "WARNING: GRIDSS requires ~31 GB memory and 4-8 hours for 30X WGS."
-
-# Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
 
 # GRIDSS requires classic BWA index files (.amb .ann .bwt .pac .sa) alongside the reference.
 # NOTE: BWA-MEM2 index files (.bwt.2bit.64 etc.) are NOT compatible — GRIDSS bundles
 # classic bwa internally for its realignment step and needs the classic format.
 BWA_MISSING=""
 for ext in amb ann bwt pac sa; do
-  if [ ! -f "${REF}.${ext}" ]; then
+  if [ ! -f "${REF_FASTA}.${ext}" ]; then
     BWA_MISSING="${BWA_MISSING} .${ext}"
   fi
 done
@@ -88,10 +87,36 @@ if [ -n "$BWA_MISSING" ]; then
   exit 1
 fi
 
-# Skip only a finished VCF (complete BGZF file with a VCF header); a file cut
-# short by a killed run is called again.
-if have_output "$RAW"; then
+# Skip only a finished VCF that was called from this BAM, reference, image
+# and blacklist, by content (scripts/lib/cache.sh). A file cut short by a
+# killed run, and one called from a replaced BAM, even under the same name,
+# size and time, are called again.
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+# gridss_run: start the run, take its token and check the inputs as it saw
+# them. GRIDSS writes the reference's dictionary beside it on its first run
+# when there is none, which would change an input of this run while it runs:
+# the seal would then refuse 4-8 hours of work. So a reference without its
+# dictionary stops the step before GRIDSS starts.
+gridss_run() {
+  cache_step 04b call
+  cache_image "$GRIDSS_IMAGE"
+  cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+    res/reference "$REF_FASTA" 'res/reference#.fai' "${REF_FASTA}.fai"
+  if ! cache_has 'res/reference#~.dict'; then
+    echo "ERROR: Reference dictionary not found: ${REF_DICT}" >&2
+    echo "  GRIDSS would write it beside the reference while it runs. Generate it first with:" >&2
+    echo "  docker run --rm -v \"${GENOME_DIR}:/genome\" ${GATK_IMAGE} gatk CreateSequenceDictionary -R ${REF_FASTA_C}" >&2
+    exit 1
+  fi
+}
+# old_gridss_done: the check from before receipts, which adopts a finished VCF
+# once (docs/design/cache-keys.md).
+old_gridss_done() { have_output "$RAW"; }
+gridss_run
+if cache_current old_gridss_done; then
   echo "GRIDSS output already exists, skipping GRIDSS."
+  cache_kept
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   write_high
   say_consensus
@@ -115,16 +140,16 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 
-# Download the ENCODE blacklist for hg38 if not present, from the commit of
-# the GRIDSS repository pinned in versions.env. An empty file left by an
-# earlier version of this script is fetched again.
-BLACKLIST="${GENOME_DIR}/reference/ENCFF356LFX.bed"
-if [ ! -s "$BLACKLIST" ]; then
+# Download the ENCODE blacklist for hg38 if the token did not see it, from the
+# commit of the GRIDSS repository pinned in versions.env. An empty file left
+# by an earlier version of this script is fetched again.
+if ! cache_nonempty res/blacklist; then
+  BLACKLIST_AT=$(cache_path GRIDSS_BLACKLIST)
   echo "Downloading ENCODE blacklist for GRCh38..."
-  rm -f "$BLACKLIST"  # not kept: an empty file an earlier version left, never the download
-  fetch "https://raw.githubusercontent.com/PapenfussLab/gridss/${GRIDSS_BLACKLIST_COMMIT}/example/ENCFF356LFX.bed" "$BLACKLIST" || {
+  rm -f "$BLACKLIST_AT"  # not kept: an empty file an earlier version left, never the download
+  fetch "https://raw.githubusercontent.com/PapenfussLab/gridss/${GRIDSS_BLACKLIST_COMMIT}/example/ENCFF356LFX.bed" "$BLACKLIST_AT" || {
     echo "WARNING: Failed to download blacklist. GRIDSS will run without it."
-    BLACKLIST=""
+    rm -f "$BLACKLIST_AT"
   }
 fi
 
@@ -135,18 +160,26 @@ GRIDSS_XMX=$(jvm_xmx 32g)
 GRIDSS_ARGS=(
   gridss
   -r "${REF_FASTA_C}"
-  -o "/genome/${SAMPLE}/sv_gridss/${SAMPLE}_gridss.vcf.gz"
+  -o "$(cpath "$RAW")"
   -a "/genome/${SAMPLE}/sv_gridss/${SAMPLE}_assembly.bam"
   -t "${THREADS}"
   --jvmheap "${GRIDSS_XMX#-Xmx}"
   --workingdir "/genome/${SAMPLE}/sv_gridss/work"
 )
 
-if [ -n "${BLACKLIST}" ] && [ -f "${BLACKLIST}" ]; then
-  GRIDSS_ARGS+=(-b /genome/reference/ENCFF356LFX.bed)
+# The run as GRIDSS starts it, with the blacklist the token sees now (it may
+# have just been downloaded): -b follows that, and the seal refuses when the
+# blacklist came or went since. RAW names the output in the run's staging
+# folder, the same one for both tokens of this run.
+gridss_run
+if cache_nonempty res/blacklist; then
+  GRIDSS_ARGS+=(-b "$(cpath "$GRIDSS_BLACKLIST")")
 fi
+# GRIDSS resumes from what its working folder and assembly hold, whatever
+# inputs made them: a run of other inputs starts from nothing.
+rm -rf "${OUTPUT_DIR}/work" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam.bai"
 
-GRIDSS_ARGS+=("/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam")
+GRIDSS_ARGS+=("$(cpath "$BAM")")
 
 # GRIDSS via Docker Hub image (1.4 GB, includes all dependencies: Java 11, R, bwa, samtools)
 echo "Running GRIDSS (this takes 4-8 hours for 30X WGS)..."
@@ -163,9 +196,11 @@ run_in --rw "$(dirname "$REF_FASTA")" -w "/genome/${SAMPLE}/sv_gridss" \
 if ! wrote_vcf "$RAW"; then
   echo "ERROR: GRIDSS exited without a ${RAW}." >&2
   echo "  Its intermediate files are kept in ${OUTPUT_DIR}/work/ for a look." >&2
+  cache_clear RAW
   exit 1
 fi
 rm -rf "${OUTPUT_DIR}/work"
+cache_seal
 write_high
 
 echo "=== GRIDSS complete ==="

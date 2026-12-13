@@ -8,7 +8,10 @@
 # FASTQ_SUBDIR=fastq. A raw FASTQ that is a symlink is stamped by the file it
 # points to, and an unreadable one fails the stamp instead of hashing nothing.
 # Before this, 01b skipped on the trimmed files alone and 02 aligned them: a
-# BAM of the old reads.
+# BAM of the old reads. The first run after the upgrade keeps a trimmed pair
+# that stamp vouches for even when a raw FASTQ changed in its middle, which
+# the stamp does not read: the skip says it kept the pair from before the
+# upgrade, unverified, never that it was trimmed from these reads.
 # The fake fastp copies its input to its output, so the trimmed pair holds the
 # raw reads it was made from; the fake samtools answers `view -c` with
 # FAKE_PRIMARY, which step 02 compares with the records of the reads it read.
@@ -84,7 +87,7 @@ output_has align-1 'Using trimmed FASTQs from fastp'
 # --- nothing changed: 01b skips ------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 trim-same "${SCRIPTS}/01b-fastp-qc.sh" s1
-output_has trim-same 'Trimmed FASTQs of these raw reads already exist'
+output_has trim-same 'Trimmed FASTQs already exist'
 if fastp_ran; then fail "step 01b trimmed again although the raw reads did not change"; fi
 
 # --- the raw pair is replaced (5 records each): 02 refuses the old trimmed pair ------
@@ -162,7 +165,7 @@ rm -f "${RAW}/s1_R1.fastq.gz"
 ln -s "${SRC}/s1_R1.fastq.gz" "${RAW}/s1_R1.fastq.gz"
 run_expect 0 trim-link "${SCRIPTS}/01b-fastp-qc.sh" s1
 run_expect 0 trim-link-same "${SCRIPTS}/01b-fastp-qc.sh" s1
-output_has trim-link-same 'Trimmed FASTQs of these raw reads already exist'
+output_has trim-link-same 'Trimmed FASTQs already exist'
 cat "${SRC}/head.gz" "${SRC}/mid-9.gz" "${SRC}/tail.gz" > "${SRC}/s1_R1.fastq.gz"
 : > "$FAKE_DOCKER_LOG"
 run_expect 1 align-link-target "${SCRIPTS}/02-alignment.sh" s1
@@ -179,3 +182,28 @@ else
   output_has align-unreadable 'input_stamp: could not checksum .*s1_R2.fastq.gz'
 fi
 chmod 644 "${RAW}/s1_R2.fastq.gz"
+
+# --- the first run after the upgrade: a raw FASTQ changed in its middle ---------------
+# The stamp hashes the first and last MiB only, so it still vouches for the
+# pair; og cache adopts it unverified, and the skip says only that.
+export GENOME_DIR="${CASE_WORK}/genome-upgrade"
+seed_reference "$GENOME_DIR"
+U="${GENOME_DIR}/s1"
+mkdir -p "${U}/fastq"
+head -c 3145728 /dev/urandom > "${U}/fastq/s1_R1.fastq.gz"
+fastq 3 ACGT | gzip -c > "${U}/fastq/s1_R2.fastq.gz"
+run_expect 0 trim-upgrade-first "${SCRIPTS}/01b-fastp-qc.sh" s1
+# As an earlier version left it: no receipts, no upgrade snapshot, and a
+# fastp HTML report with something in it (the fake fastp writes an empty one).
+rm -f "${U}/fastq_trimmed/"*.ogkey
+printf '<html></html>\n' > "${U}/fastq_trimmed/s1_fastp.html"
+rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${U}/.owngenome-upgrade"
+touch -r "${U}/fastq/s1_R1.fastq.gz" "${CASE_WORK}/r1-time"
+printf 'CHANGED' | dd of="${U}/fastq/s1_R1.fastq.gz" bs=1 seek=1572864 conv=notrunc 2>/dev/null
+touch -r "${CASE_WORK}/r1-time" "${U}/fastq/s1_R1.fastq.gz"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 trim-upgrade "${SCRIPTS}/01b-fastp-qc.sh" s1
+if fastp_ran; then fail "the first run after the upgrade trimmed again a pair its stamp vouches for"; fi
+output_has trim-upgrade 'Trimmed FASTQs already exist'
+output_has trim-upgrade 'Kept from before the upgrade, not verified'
+output_lacks trim-upgrade 'of these raw reads'

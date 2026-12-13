@@ -48,7 +48,7 @@ With `male`, chrX and chrY are called with ploidy 1 outside the pseudoautosomal 
 |---|---|---|
 | VCF | `vcf_octopus/<sample>.vcf.gz` | Germline variant calls |
 | Index | `vcf_octopus/<sample>.vcf.gz.tbi` | Tabix index; the step writes it with bcftools when Octopus did not |
-| Run record | `vcf_octopus/<sample>.run` | How the VCF was called: `INTERVALS`, the BAM and its content stamp, the reference and the image |
+| Receipts | `vcf_octopus/<sample>.vcf.gz.ogkey`, `.tbi.ogkey` | What the VCF and its index were made from, by content: `INTERVALS`, the BAM, the reference, the images and, for a male sample, the PAR cut ([Cache keys](design/cache-keys.md)) |
 
 ## Runtime
 

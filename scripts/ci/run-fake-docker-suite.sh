@@ -37,7 +37,8 @@ if [ "${1:-}" = "--self-test" ]; then
   # JVM launches: a heap within scripts/lib/jvm-heap.sh's rule passes (in an
   # argument, an -e value, a nested bash body, GRIDSS's --jvmheap or below the
   # rule); no heap, a heap over the rule, no --memory and a cap under the
-  # minimum each fail.
+  # minimum each fail. A valid flag early in a long argument list must
+  # pass even when writing the remaining arguments fills a pipe.
   # shellcheck disable=SC2016  # the dollar signs are the test input
   printf '%s\n' '#!/usr/bin/env bash' \
     'docker run --rm --memory 8g example/picard:1.0 java -Xmx5888m -XX:+ExitOnOutOfMemoryError -jar picard.jar' \
@@ -46,6 +47,8 @@ if [ "${1:-}" = "--self-test" ]; then
     'docker run --rm --memory 32g -e "JAVA_TOOL_OPTIONS=-Xmx24320m -XX:+ExitOnOutOfMemoryError" example/gridss:1.0 gridss --jvmheap 24320m -r x' \
     'docker run --rm --memory=4g --entrypoint=/usr/local/bin/exomiser -e "JAVA_OPTS=-Xmx2816m -XX:+ExitOnOutOfMemoryError" example/exomiser:1.0 analyse' \
     'docker run --rm --memory 8g -e RTG_MEM=5888m -e "JAVA_TOOL_OPTIONS=-Xmx5888m -XX:+ExitOnOutOfMemoryError" example/happy:1.0 /opt/hap.py/bin/hap.py --engine=vcfeval' \
+    'printf -v padding "%0100000d" 0' \
+    'docker run --rm --memory 4g -e "JAVA_TOOL_OPTIONS=-Xmx2816m -XX:+ExitOnOutOfMemoryError" example/gatk:1.0 gatk Mutect2 "$padding"' \
     'docker run --rm --memory 4g example/bcftools:1.0 bcftools view x' > "${tmp}/planted-jvm-ok.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm --memory 4g example/gatk:1.0 gatk Mutect2 -R x' > "${tmp}/planted-jvm-no-heap.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm --memory 4g -e JAVA_TOOL_OPTIONS=-Xmx2816m example/gatk:1.0 gatk Mutect2 -R x' > "${tmp}/planted-jvm-no-oom-exit.sh"

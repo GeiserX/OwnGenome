@@ -8,11 +8,19 @@
 #   GRIDSS (04b): runs with --workingdir sv_gridss/work, removed once the VCF
 #     is written; it is skipped, with the reason, when Docker has less memory
 #     than GRIDSS_MIN_MEM_GB (default 32; the fake Docker reports 16 GiB).
+#     A run that misses clears the working folder and assembly an earlier
+#     run left, and names the blacklist in its key exactly when it passes -b.
+#     -b follows what the token saw: a blacklist that comes or goes right
+#     after the token writes no receipt, and a VCF from before receipts is
+#     not adopted once the blacklist the upgrade saw is gone.
 #     After the raw VCF it writes sv_gridss/<sample>_gridss.high.vcf.gz with
 #     bcftools and GRIDSS's high-confidence rule (QUAL>=1000 && INFO/AS>0 &&
 #     INFO/RAS>0), and its index, and says its calls are left out of the SV
 #     consensus (step 22 does not convert them). A second run finds the raw
 #     VCF, skips GRIDSS and writes the high-confidence file again from it.
+#     A reference without its dictionary stops it before GRIDSS (exit 1):
+#     GRIDSS would write the dictionary beside the reference while it runs,
+#     an input of the run, and the seal would refuse its VCF.
 #   Delly (19): gets -x with the exclude map setup.sh installs; without it,
 #     runs as before and warns.
 #   Sniffles2 (04c): stops with exit 1, before Sniffles2, when the first
@@ -64,7 +72,11 @@ case "$args" in
     printf '##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${h}.vcf" ;;
   *" gridss "*|*"gridss.sh "*|*"/gridss "*)
     w=$(sed -n 's/.* --workingdir \([^ ]*\) .*/\1/p' <<<"$args")
-    if [ -n "$w" ]; then mkdir -p "$(host_path "$w")"; : > "$(host_path "$w")/intermediate.bam"; fi ;;
+    # What GRIDSS finds to resume from, as it starts.
+    if [ -n "$w" ]; then
+      find "$(dirname "$(host_path "$w")")" -name '*stale*' -o -name '*_assembly.bam' > "${CASE_WORK}/gridss-found"
+      mkdir -p "$(host_path "$w")"; : > "$(host_path "$w")/intermediate.bam"
+    fi ;;
   *" bcftools query -l "*"_sv.bcf "*)
     printf '%s\n' sample1 ;;
   *" bcftools stats "*)
@@ -121,6 +133,15 @@ output_has tiddit-no-vcf 'By default, TIDDIT removes the workspace'
 output_has tiddit-no-vcf 'TIDDIT_KEEP_WORK=true to keep it and its full log'
 
 # --- GRIDSS ---------------------------------------------------------------------------
+DICT="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"
+rm -f "$DICT"
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 1 gridss-no-dict "${SCRIPTS}/04b-gridss.sh" sample1
+output_has gridss-no-dict 'Reference dictionary not found: .*GRCh38_no_alt_analysis_set\.dict'
+if awk '/^run / && /gridss/ { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG"; then
+  fail "GRIDSS was started on a reference without its dictionary"
+fi
+printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n' > "$DICT"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 gridss-low-mem "${SCRIPTS}/04b-gridss.sh" sample1
 output_has gridss-low-mem 'SKIPPED: Docker has [0-9]+ GB of memory; GRIDSS needs 32 GB'
@@ -151,9 +172,15 @@ H="${GENOME_DIR}/sample1/sv_gridss/sample1_gridss"
 output_has gridss 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
 # A second run finds the raw VCF: it skips GRIDSS and writes the high-confidence
 # file again from that VCF. The raw VCF is a finished one, ending with the BGZF
-# end-of-file block as htslib writes it, so the step takes it as done.
+# end-of-file block as htslib writes it, with no receipt (a VCF from before
+# receipts), so the step adopts it as done and writes its receipt.
 { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
   printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
+rm -f "${H}.vcf.gz.ogkey"
+# As the upgrade finds a GENOME_DIR: no stamps yet, so the blacklist the first
+# run downloaded counts as there at the upgrade (a file first seen after the
+# stamps vouches for no adoption).
+rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${GENOME_DIR}/sample1/.owngenome-upgrade"
 : > "$FAKE_DOCKER_LOG"
 rm -f "${H}.high.vcf.gz" "${H}.high.vcf.gz.tbi"
 GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-skip "${SCRIPTS}/04b-gridss.sh" sample1
@@ -164,6 +191,112 @@ fi
 [ -f "${H}.high.vcf.gz" ] && [ -f "${H}.high.vcf.gz.tbi" ] \
   || fail "step 04b did not write the high-confidence VCF and its index from the existing raw VCF"
 output_has gridss-skip 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
+[ -s "${H}.vcf.gz.ogkey" ] || fail "step 04b did not adopt the VCF from before receipts"
+# A replaced BAM, with the same name, size and time, is called again.
+BAM1="${GENOME_DIR}/sample1/aligned/sample1_sorted.bam"
+cp -p "$BAM1" "${CASE_WORK}/bam.orig"
+LC_ALL=C tr 'A-Za-z' 'N-ZA-Mn-za-m' < "${CASE_WORK}/bam.orig" > "$BAM1"
+touch -r "${CASE_WORK}/bam.orig" "$BAM1"
+cmp -s "$BAM1" "${CASE_WORK}/bam.orig" && fail "the test did not change the BAM's bytes"
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-new-bam "${SCRIPTS}/04b-gridss.sh" sample1
+output_lacks gridss-new-bam 'skipping GRIDSS'
+docker_log_has '^run image=[^ ]*gridss' "step 04b kept the VCF of the replaced BAM"
+cp -p "${CASE_WORK}/bam.orig" "$BAM1"
+
+# A run that misses starts GRIDSS from nothing: the working folder and the
+# assembly an earlier run left are gone first, as GRIDSS would resume from
+# them. The blacklist is chosen once, for -b and the key alike: one removed
+# between the two (a DEBUG trap removes it right before the run is declared
+# again) leaves a VCF that the next run, without the blacklist, keeps only
+# if it was called without it.
+BL="${GENOME_DIR}/reference/ENCFF356LFX.bed"
+[ -s "$BL" ] || printf 'chr1\t0\t1\n' > "$BL"
+rm -rf "${GENOME_DIR}/sample1/sv_gridss"
+mkdir -p "${GENOME_DIR}/sample1/sv_gridss/work"
+: > "${GENOME_DIR}/sample1/sv_gridss/work/stale-intermediate.bam"
+: > "${GENOME_DIR}/sample1/sv_gridss/sample1_assembly.bam"
+cat > "${CASE_WORK}/race-env" <<'EOF'
+[ "${0##*/}" = 04b-gridss.sh ] || return 0
+race_n=0
+trap 'case $BASH_COMMAND in gridss_run*) race_n=$((race_n + 1)); [ "$race_n" -ne 2 ] || rm -f "${GENOME_DIR}/reference/ENCFF356LFX.bed" ;; esac' DEBUG
+EOF
+: > "$FAKE_DOCKER_LOG"
+BASH_ENV="${CASE_WORK}/race-env" GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-race "${SCRIPTS}/04b-gridss.sh" sample1
+[ ! -e "$BL" ] || fail "the DEBUG trap did not remove the blacklist"
+[ ! -s "${CASE_WORK}/gridss-found" ] || fail "GRIDSS started with what an earlier run left: $(cat "${CASE_WORK}/gridss-found")"
+had_b=no
+if grep -q '^run image=[^ ]*gridss.* -b ' "$FAKE_DOCKER_LOG"; then had_b=yes; fi
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-race-next "${SCRIPTS}/04b-gridss.sh" sample1
+again=no
+if grep -q '^run image=[^ ]*gridss' "$FAKE_DOCKER_LOG"; then again=yes; fi
+[ "$had_b" = "$again" ] \
+  || fail "GRIDSS ran with the blacklist: ${had_b}; the next run, without it, ran GRIDSS again: ${again}"
+
+# -b follows what the token saw of the blacklist, never the disk after it.
+# og itself removes or plants the blacklist right after it hands the step
+# the token of the run GRIDSS starts (the second token; the token hook),
+# before any line of the step reads the disk again. -b is then as that
+# token saw it, and the seal stops with exit 2: no receipt claims a VCF
+# called from a blacklist it did not use. A step that tests the disk again
+# after its token gets -b wrong in one of the two cases.
+use_token_hook
+# gridss_late NAME rm|plant: the case, with the blacklist there (rm) or not
+# (plant) before the step starts.
+gridss_late() {
+  local name=$1 act=$2 hook_do
+  rm -rf "${GENOME_DIR}/sample1/sv_gridss"
+  if [ "$act" = rm ]; then
+    printf 'chr1\t0\t1\n' > "$BL"
+    # shellcheck disable=SC2016  # The token hook expands these paths.
+    hook_do='rm -f "$LATE_BL"'
+  else
+    rm -f "$BL"
+    # shellcheck disable=SC2016  # The token hook expands these paths.
+    hook_do='printf "chr1\t0\t1\n" > "$LATE_BL"'
+  fi
+  # No download, so the planted case finds no blacklist at either token.
+  cat > "${CASE_WORK}/late-env" <<'EOF'
+[ "${0##*/}" = 04b-gridss.sh ] || return 0
+trap 'case $BASH_COMMAND in gridss_run*) fetch() { return 1; } ;; esac' DEBUG
+EOF
+  echo 2 > "${CASE_WORK}/token-hook-at"
+  : > "$FAKE_DOCKER_LOG"
+  OG="${CASE_WORK}/og-token-hook" TOKEN_HOOK_STEP=04b TOKEN_HOOK_AT="${CASE_WORK}/token-hook-at" TOKEN_HOOK_DO="$hook_do" \
+    LATE_BL=$BL BASH_ENV="${CASE_WORK}/late-env" GRIDSS_MIN_MEM_GB=8 run_expect 2 "$name" "${SCRIPTS}/04b-gridss.sh" sample1
+  [ ! -e "${CASE_WORK}/token-hook-at" ] || fail "${name}: the token hook never ran"
+  output_has "$name" 'an input changed while the step ran'
+  [ ! -e "${H}.vcf.gz.ogkey" ] || fail "${name}: a receipt was written for a VCF whose blacklist changed after the token"
+  docker_log_has '^run image=[^ ]*gridss' "${name}: GRIDSS did not run"
+  if [ "$act" = rm ]; then
+    [ ! -e "$BL" ] || fail "${name}: the token hook did not remove the blacklist"
+    docker_log_has '^run image=[^ ]*gridss.* -b /genome/reference/ENCFF356LFX\.bed ' "${name}: GRIDSS did not get the blacklist the token saw"
+  else
+    [ -s "$BL" ] || fail "${name}: the token hook did not plant the blacklist"
+    if grep -q '^run image=[^ ]*gridss.* -b ' "$FAKE_DOCKER_LOG"; then
+      fail "${name}: GRIDSS got -b for a blacklist the token did not see"
+    fi
+  fi
+}
+gridss_late gridss-gone-after-token rm
+gridss_late gridss-new-after-token plant
+
+# A VCF from before receipts is not adopted once the blacklist the upgrade
+# saw is gone: what it was called with cannot be shown. The stamps of the
+# upgrade (recorded by the runs above) hold the blacklist.
+printf 'chr1\t0\t1\n' > "$BL"
+rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${GENOME_DIR}/sample1/.owngenome-upgrade"
+rm -rf "${GENOME_DIR}/sample1/sv_gridss"
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-stamps "${SCRIPTS}/04b-gridss.sh" sample1
+{ printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
+  printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
+rm -f "${H}.vcf.gz.ogkey" "$BL"
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-no-adopt "${SCRIPTS}/04b-gridss.sh" sample1
+output_lacks gridss-no-adopt 'skipping GRIDSS'
+docker_log_has '^run image=[^ ]*gridss' "step 04b adopted a VCF from before receipts whose blacklist is gone"
 
 # --- Delly ----------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"

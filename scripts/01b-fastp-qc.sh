@@ -15,11 +15,17 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# cache_step assigns these names after taking the token.
+declare R1 R2 STAMP TRIMMED
 validate_sample "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
-R1="${SAMPLE_DIR}/fastq/${SAMPLE}_R1.fastq.gz"
-R2="${SAMPLE_DIR}/fastq/${SAMPLE}_R2.fastq.gz"
 OUTPUT_DIR="${SAMPLE_DIR}/fastq_trimmed"
+# The files assets/cache_inputs.tsv names; each variable is set by
+# cache_step from what its token saw (scripts/lib/cache.sh).
+cache_at R1 "${SAMPLE_DIR}/fastq/${SAMPLE}_R1.fastq.gz"
+cache_at R2 "${SAMPLE_DIR}/fastq/${SAMPLE}_R2.fastq.gz"
+cache_at STAMP "${OUTPUT_DIR}/${SAMPLE}_fastp_inputs.tsv"
+cache_at TRIMMED "${OUTPUT_DIR}/${SAMPLE}"
 
 # Skip if requested
 if [ "${SKIP_TRIM:-false}" = "true" ]; then
@@ -29,44 +35,56 @@ if [ "${SKIP_TRIM:-false}" = "true" ]; then
 fi
 
 echo "=== fastp QC: ${SAMPLE} ==="
-echo "R1: ${R1}"
-echo "R2: ${R2}"
+echo "R1: $(cache_path R1)"
+echo "R2: $(cache_path R2)"
 
-# Validate inputs
-for f in "$R1" "$R2"; do
-  if [ ! -f "$f" ]; then
+# Skip if the trimmed pair already exists and was trimmed from the raw reads
+# that are in fastq/ now, with this fastp image, by content
+# (scripts/lib/cache.sh). A replaced raw FASTQ is trimmed again, even under the
+# same name, size and time. <sample>_fastp_inputs.tsv still records the
+# input_stamp of R1 and R2 as fastp read them, for step 02's check
+# (scripts/lib/common.sh). It is an output too, so a pair whose record is
+# gone is trimmed again and step 02 gets the record back. fastp writes into
+# the run's staging folder, which cache_seal publishes only when it finished,
+# so a run that was killed leaves no half-written FASTQ for step 02 to align.
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+cache_step 01b trim
+cache_image "$FASTP_IMAGE"
+# Validate inputs, as the token saw them.
+for role in reads_1 reads_2; do
+  if ! cache_has "$role"; then
+    case "$role" in reads_1) f=$(cache_path R1) ;; *) f=$(cache_path R2) ;; esac
     echo "ERROR: File not found: ${f}" >&2
     exit 1
   fi
 done
-
-# Skip if the trimmed pair already exists and was trimmed from the raw reads
-# that are in fastq/ now: <sample>_fastp_inputs.tsv holds the input_stamp of
-# R1 and R2 as fastp read them (scripts/lib/common.sh). A replaced raw FASTQ,
-# or a pair trimmed before that record existed, is trimmed again. fastp writes
-# into fastq_trimmed.part/, renamed to fastq_trimmed/ only when it finished,
-# so a run that was killed leaves no half-written FASTQ for step 02 to align.
-STAMP="${OUTPUT_DIR}/${SAMPLE}_fastp_inputs.tsv"
-if [ -s "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz" ] && [ -s "${OUTPUT_DIR}/${SAMPLE}_R2.fastq.gz" ] \
-   && [ -s "${OUTPUT_DIR}/${SAMPLE}_fastp.json" ]; then
-  if trimmed_reads_current "$SAMPLE_DIR" "$SAMPLE"; then
-    echo "Trimmed FASTQs of these raw reads already exist in ${OUTPUT_DIR}/, skipping."
-    echo "Delete them to re-run: rm -rf ${OUTPUT_DIR}"
-    exit 0
-  fi
-  if [ -s "$STAMP" ]; then
+# old_trim_matches: the check from before receipts, which adopts a trimmed
+# pair it would have skipped once (docs/design/cache-keys.md).
+old_trim_matches() {
+  [ -s "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz" ] && [ -s "${OUTPUT_DIR}/${SAMPLE}_R2.fastq.gz" ] \
+    && [ -s "${OUTPUT_DIR}/${SAMPLE}_fastp.json" ] && [ -s "${OUTPUT_DIR}/${SAMPLE}_fastp.html" ] \
+    && trimmed_reads_current "$SAMPLE_DIR" "$SAMPLE"
+}
+if cache_current old_trim_matches; then
+  echo "Trimmed FASTQs already exist in ${OUTPUT_DIR}/, skipping."
+  cache_kept
+  echo "Delete them to re-run: rm -rf ${OUTPUT_DIR}"
+  exit 0
+fi
+if [ -e "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz" ]; then
+  if [ ! -s "$(cache_path STAMP)" ]; then
+    echo "${OUTPUT_DIR}/ has no record of the raw reads it was trimmed from (${STAMP##*/}): trimming again."
+  elif ! trimmed_reads_current "$SAMPLE_DIR" "$SAMPLE"; then
     echo "The raw reads changed since ${OUTPUT_DIR}/ was trimmed from them: trimming again."
   else
-    echo "${OUTPUT_DIR}/ has no record of the raw reads it was trimmed from (${STAMP##*/}): trimming again."
+    echo "${OUTPUT_DIR}/ was not trimmed with this fastp: trimming again."
   fi
 fi
 
-PART_DIR="${OUTPUT_DIR}.part"
-rm -rf "$PART_DIR"
-mkdir -p "$PART_DIR"
 # The stamp is taken before fastp reads the files: a file replaced while fastp
 # runs then differs from it, and the next run trims again.
-input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
+input_stamp "$R1" "$R2" > "$STAMP"
 
 # fastp: adapter trimming + QC
 # Flags:
@@ -82,10 +100,10 @@ echo "Running fastp (adapter trimming + quality filtering)..."
 run_in --cpus "${THREADS}" --memory 4g \
   "${FASTP_IMAGE}" \
   fastp \
-    -i "/genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz" \
-    -I "/genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz" \
-    -o "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R1.fastq.gz" \
-    -O "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R2.fastq.gz" \
+    -i "$(cpath "$R1")" \
+    -I "$(cpath "$R2")" \
+    -o "$(cpath "${TRIMMED}_R1.fastq.gz")" \
+    -O "$(cpath "${TRIMMED}_R2.fastq.gz")" \
     --detect_adapter_for_pe \
     --qualified_quality_phred 20 \
     --cut_front \
@@ -94,12 +112,11 @@ run_in --cpus "${THREADS}" --memory 4g \
     --length_required 36 \
     -g \
     -R "${SAMPLE}" \
-    -j "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.json" \
-    -h "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.html" \
+    -j "$(cpath "${TRIMMED}_fastp.json")" \
+    -h "$(cpath "${TRIMMED}_fastp.html")" \
     -w "${THREADS}"
 
-rm -rf "$OUTPUT_DIR"
-mv "$PART_DIR" "$OUTPUT_DIR"
+cache_seal
 
 echo "=== fastp QC complete ==="
 echo "Trimmed R1:   ${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz"

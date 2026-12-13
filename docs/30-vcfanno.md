@@ -10,7 +10,7 @@ vcfanno annotates in a single streaming pass per database, making it much faster
 
 ## Prerequisites
 
-- VEP-annotated VCF from step 13 (`${SAMPLE}_vep.vcf.gz`)
+- VEP-annotated VCF from step 13 (`${SAMPLE}_vep.vcf.gz`). Step 13 removes a plain `${SAMPLE}_vep.vcf` when it writes it, so a plain one on disk (from an earlier version of step 13, or put there by hand) is the input, whatever its time, and this step compresses it again.
 - One or more annotation databases in `${GENOME_DIR}/annotations/` (all optional)
 
 See [docs/00-reference-setup.md](00-reference-setup.md) for download instructions.

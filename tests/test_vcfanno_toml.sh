@@ -7,33 +7,53 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 extract_annotations() {
-  awk '
+  # Bash resolves the declared track through cpath. Check both the binding
+  # and its use so swapping two paths cannot disappear in normalization.
+  awk -v runner="$2" '
     BEGIN {
       basename["cadd_snv"] = "whole_genome_SNVs.tsv.gz"
       basename["cadd_indel"] = "gnomad.genomes.r4.0.indel.tsv.gz"
       basename["revel"] = "revel_grch38.tsv.gz"
       basename["alphamissense"] = "AlphaMissense_hg38.tsv.gz"
       quote = sprintf("%c", 39)
-      for (track in basename) path[track] = "/genome/annotations/" basename[track]
-      path["spliceai_snv"] = "/genome/annotations/" quote "\"$(basename \"$SPLICEAI_SNV\")\"" quote
-      path["spliceai_indel"] = "/genome/annotations/" quote "\"$(basename \"$SPLICEAI_INDEL\")\"" quote
+      for (key in basename) var[key] = "TRACK_" toupper(key)
+      var["spliceai_snv"] = "SPLICEAI_SNV"
+      var["spliceai_indel"] = "SPLICEAI_INDEL"
+      for (key in var)
+        path[key] = runner == "bash" ? quote "\"$(cpath \"$" var[key] "\")\"" quote : "${" key "}"
+    }
+    /^ANNOT_DIR="\$\{GENOME_DIR\}\/annotations"$/ { annotations = 1 }
+    /^cache_at TRACK_/ {
+      for (key in basename)
+        if ($2 == var[key] && $3 == "\"${ANNOT_DIR}/" basename[key] "\"") bound[key]++
     }
     /^[[:space:]]*if \([a-z_]+\) \{$/ { track = $2; gsub(/[()]/, "", track) }
     /^[[:space:]]*[a-z_]+\)$/ { track = $1; sub(/\)$/, "", track) }
     /\[\[annotation\]\]$/ { print "[[annotation]]"; block = 1; count++; next }
     block && ($0 == "\"\"\"" || $0 == quote) { block = 0; next }
     block && /^file=/ {
-      if ($0 == "file=\"${" track "}\"" || $0 == "file=\"" path[track] "\"") print "file=" track
-      else print
+      if (!(track in path) || $0 != "file=\"" path[track] "\"" || ++seen[track] != 1) {
+        print "Unexpected " runner " path for " track ": " $0 > "/dev/stderr"
+        exit 1
+      }
+      print "file=" track
       next
     }
     block && NF { print }
-    END { if (!count || block) exit 1 }
+    END {
+      if (!count || block) exit 1
+      for (key in var) if (!seen[key]) exit 1
+      if (runner == "bash")
+        for (key in basename) if (!annotations || bound[key] != 1) {
+          print "Missing or incorrect binding for " key > "/dev/stderr"
+          exit 1
+        }
+    }
   ' "$1"
 }
 
-extract_annotations "${1:-$ROOT/scripts/30-vcfanno.sh}" > "$TMP/bash.toml"
-extract_annotations "${2:-$ROOT/modules/local/vcfanno/main.nf}" > "$TMP/nextflow.toml"
+extract_annotations "${1:-$ROOT/scripts/30-vcfanno.sh}" bash > "$TMP/bash.toml"
+extract_annotations "${2:-$ROOT/modules/local/vcfanno/main.nf}" nextflow > "$TMP/nextflow.toml"
 diff -u "$TMP/bash.toml" "$TMP/nextflow.toml"
 echo "Step 30 and Nextflow configure the same vcfanno tracks and operations."
 

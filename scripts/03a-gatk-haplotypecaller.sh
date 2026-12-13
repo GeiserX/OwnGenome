@@ -33,20 +33,24 @@ SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# cache_step assigns these names after taking the token.
+declare BAM OUT
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 INTERVALS=${INTERVALS:-""}
 
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
+# The files assets/cache_inputs.tsv names; each variable is set by
+# cache_step from what its token saw (scripts/lib/cache.sh).
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/vcf_gatk"
 
 
 echo "=== GATK HaplotypeCaller: ${SAMPLE} ==="
-echo "Input BAM: ${BAM}"
-echo "Reference: ${REF}"
+echo "Input BAM: $(cache_path BAM)"
+echo "Reference: ${REF_FASTA}"
 echo "Threads: ${THREADS}"
 if [ -n "$INTERVALS" ]; then
   echo "Intervals: ${INTERVALS}"
@@ -54,39 +58,52 @@ fi
 ploidy_line "$SEX"
 echo "Output: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 
-# Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$REF_DICT" "$PAR_BED"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
 
 mkdir -p "$OUTPUT_DIR"
 
 # A finished VCF is reused only when it was called the way this run would
-# call it: RUN_FILE, written last, holds INTERVALS, SCATTER, sex=male for a
-# male sample, the BAM's path, the reference and the image on its first line, then the BAM's input_stamp
-# (size, modification time and the sha256 of its first and last MiB), so a
-# realigned or replaced BAM is called again even under the same name, size
-# and time. A subset VCF never stands in for a whole-genome request, and
-# SCATTER=false after a scattered run calls again in one process. A female
-# sample and one of no sex are called the same way, so they share a record.
-OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}"
-BAM_STAMP=$(input_stamp "$BAM")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}"
-if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Output already exists: ${OUT} (${RUN_DESC}, the same BAM)"
+# call it, by content (scripts/lib/cache.sh): the same BAM, reference and
+# images, INTERVALS and SCATTER, and for a male sample the PAR cut. A subset
+# VCF never stands in for a whole-genome request, SCATTER=false after a
+# scattered run calls again in one process, and a realigned or replaced BAM
+# is called again even under the same name, size and time. A female sample
+# and one of no sex are called the same way, so they share a result.
+cache_at OUT "${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
+# The PAR cut a male sample is called with (assets/cache_inputs.tsv).
+if [ "$SEX" = male ]; then cache_at MALE_PAR "$PAR_BED"; else cache_at MALE_PAR ""; fi
+cache_step 03a call
+# Validate inputs, as the token saw them.
+cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+  res/reference "$REF_FASTA" 'res/reference#.fai' "${REF_FASTA}.fai" \
+  'res/reference#~.dict' "$REF_DICT"
+[ "$SEX" != male ] || cache_need res/par "$PAR_BED"
+cache_image "$GATK_IMAGE"
+cache_image "$BCFTOOLS_IMAGE"
+cache_param intervals "$INTERVALS"
+cache_param scatter "${SCATTER:-true}"
+[ "$SEX" != male ] || cache_param ploidy male
+# old_run_matches: the check from before receipts, which adopts a VCF it
+# would have skipped once (docs/design/cache-keys.md). RUN_FILE held INTERVALS,
+# SCATTER, sex=male for a male sample, the BAM's path, the reference and the
+# image, then the BAM's input_stamp.
+old_run_matches() {
+  local run_file="${OUTPUT_DIR}/${SAMPLE}.run"
+  have_output "$OUT" "${OUT}.tbi" && [ -f "$run_file" ] || return 1
+  [ "$(cat "$run_file")" = "INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}
+$(input_stamp "$BAM")" ]
+}
+if cache_current old_run_matches; then
+  echo "Output already exists: ${OUT}"
+  cache_kept
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi
-if [ -e "$OUT" ]; then
-  echo "Calling again: ${OUT} is unfinished or was not called with ${RUN_DESC} on this BAM."
+if [ -e "$(cache_path OUT)" ]; then
+  echo "Calling again: ${OUT} is unfinished or was not called from this BAM with these settings."
 fi
-rm -f "$RUN_FILE"
+rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
 
 UNITS_DIR="${OUTPUT_DIR}/scatter"
 mapfile -t UNITS < <(scatter_beds "$UNITS_DIR" "$INTERVALS")
@@ -119,7 +136,7 @@ call_unit() {
     "$GATK_IMAGE" \
     gatk HaplotypeCaller \
       -R "${REF_FASTA_C}" \
-      -I "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
+      -I "$(cpath "$BAM")" \
       -L "$(cpath "$bed")" \
       -O "$(cpath "${bed%.bed}.vcf.gz")" \
       --native-pair-hmm-threads "$cpus" \
@@ -132,27 +149,26 @@ echo "=== [1/3] Running GATK HaplotypeCaller: ${#UNITS[@]} unit(s), ${SCATTER_JO
 run_parallel "$SCATTER_JOBS" call_unit "${UNITS[@]}"
 PARTS=()
 for u in "${UNITS[@]}"; do PARTS+=("$(cpath "${u%.bed}.vcf.gz")"); done
-rm -f "${OUT}.tbi"
+# Into the run's staging folder (OUT names it there until cache_seal).
 if [ "${#PARTS[@]}" -eq 1 ]; then
   mv -f "${UNITS[0]%.bed}.vcf.gz" "$OUT"
 else
   echo "  Joining ${#PARTS[@]} units (bcftools concat)..."
   run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-    bcftools concat -a -D -Oz -o "$(cpath "${OUT}.tmp")" "${PARTS[@]}"
-  mv -f "${OUT}.tmp" "$OUT"
+    bcftools concat -a -D -Oz -o "$(cpath "$OUT")" "${PARTS[@]}"
 fi
 rm -rf "$UNITS_DIR"
 
 echo "=== [2/3] Indexing VCF with bcftools ==="
 run_in --cpus 2 --memory 2g \
   "$BCFTOOLS_IMAGE" \
-  bcftools index -ft "/genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz"
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+  bcftools index -ft "$(cpath "$OUT")"
+cache_seal
 
 echo "=== [3/3] Variant statistics ==="
-echo "VCF: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
+echo "VCF: $(cache_path OUT)"
 echo ""
 echo "Quick stats:"
-echo "  Total variants: $(run_in "$BCFTOOLS_IMAGE" bcftools stats "/genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
+echo "  Total variants: $(run_in "$BCFTOOLS_IMAGE" bcftools stats "$(cpath "$OUT")" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
 
 echo "=== GATK HaplotypeCaller complete ==="

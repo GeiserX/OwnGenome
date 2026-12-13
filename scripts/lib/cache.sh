@@ -43,11 +43,24 @@
 # inputs that changed while it ran (docs/design/cache-keys.md, "Operating
 # assumptions", rule 2). og dev reuse check warns about a read of a known
 # input that the run's rows do not declare. The other declarations of the
-# design (settings, another step's output, adoption) come with the first
+# design (another step's output) come with the first
 # step that uses them.
+#
+# A step that skips its own finished outputs declares its settings too, and
+# checks with cache_current:
+#
+#   cache_param intervals "$INTERVALS"
+#   if cache_current old_run_matches; then echo "Up to date: ${OUT}"; cache_kept; exit 0; fi
+#
+# cache_kept says whether the outputs kept are verified (made from these
+# inputs, by content) or kept from before the upgrade (adopted, or made from
+# such a file), which nothing verified: CACHE_LEGACY is yes for those. og
+# cache decides it from the receipts; no step sets it. A step configured in
+# one run and run in another names the workspace with cache_continue.
 
 CACHE_ARGS=()
 CACHE_TOKEN=
+CACHE_LEGACY=no
 _CACHE_SEEN=
 _CACHE_KEY=
 _CACHE_OUTS=
@@ -105,6 +118,50 @@ cache_at() {
   printf -v "_CACHE_AT_$1" '%s' "$2"
   unset "$1"
 }
+# cache_default VAR FILE: cache_at VAR with the value the environment gave
+# VAR, or FILE when it gave none.
+cache_default() {
+  [ "$#" -eq 2 ] || _cache_stop "cache_default wants VAR and FILE: cache_default $*"
+  local n="_CACHE_ENV_$1"
+  if [ -n "${!n+x}" ]; then cache_at "$1" "${!n}"; else cache_at "$1" "$2"; fi
+}
+# cache_path VAR: the file cache_at named for VAR (empty for an optional
+# input that names none), whatever the token saw there. For messages, and to
+# tell an optional input not asked for from one asked for and missing.
+cache_path() {
+  local n="_CACHE_AT_$1"
+  printf '%s' "${!n-}"
+}
+# cache_need ROLE FILE [ROLE FILE]...: stop the step with exit 1, naming
+# FILE, unless the token saw ROLE there (cache_has).
+cache_need() {
+  while [ "$#" -ge 2 ]; do
+    cache_has "$1" || { echo "ERROR: File not found: $2" >&2; exit 1; }
+    shift 2
+  done
+}
+# cache_clear VAR [SUFFIX]...: for a tool that writes an output only where
+# readers find it (a workflow whose folder is fixed), remove the output VAR
+# names there, and the same name with each SUFFIX, before the tool runs: what
+# is there after it ran is then this run's. cache_take moves it into the
+# staging folder for cache_seal.
+cache_clear() {
+  local n="_CACHE_AT_$1" sfx
+  [ -n "${!n-}" ] || _cache_stop "calls cache_clear $1, which no cache_at named"
+  shift
+  for sfx in '' "$@"; do rm -f "${!n}${sfx}.ogkey" "${!n}${sfx}"; done
+}
+# cache_take VAR [SUFFIX]...: move what the tool wrote where readers find it
+# (after cache_clear) into the staging folder, where cache_seal publishes it
+# from; a file the tool did not write is not there to move.
+cache_take() {
+  local n="_CACHE_AT_$1" sfx
+  [ -n "${!n-}" ] || _cache_stop "calls cache_take $1, which no cache_at named"
+  mkdir -p "$(dirname -- "${!1}")"
+  for sfx in '' "${@:2}"; do
+    [ ! -e "${!n}${sfx}" ] || mv -f "${!n}${sfx}" "${!1}${sfx}"
+  done
+}
 # _cache_unstage: remove this run's staging folders.
 _cache_unstage() {
   local d
@@ -117,6 +174,14 @@ _cache_publish() {
   for v in $_CACHE_OUTS; do
     n="_CACHE_AT_$v"
     printf -v "$v" '%s' "${!n}"
+  done
+}
+# _cache_restage: set each output variable to its name in the staging folder.
+_cache_restage() {
+  local v n
+  for v in $_CACHE_OUTS; do
+    n="_CACHE_AT_$v"
+    printf -v "$v" '%s' "$(dirname -- "${!n}")/${_CACHE_STAGE}/$(basename -- "${!n}")"
   done
 }
 # _cache_sweep DIR STEP RUN: remove staging folders of STEP's RUN in DIR left
@@ -144,6 +209,7 @@ cache_step() {
   case $- in *u*) ;; *) _cache_stop "runs without set -u, so a variable read before cache_step would not stop it" ;; esac
   CACHE_ARGS=(--step "$1" --recipe "$CACHE_RECIPE")
   CACHE_TOKEN=
+  CACHE_LEGACY=no
   _CACHE_SEEN=
   _CACHE_OUTS=
   _CACHE_STAGE=".owngenome-stage-$1-$2-$$"
@@ -224,16 +290,29 @@ cache_has() {
   esac
   _cache_stop "calls cache_has $1, which step ${CACHE_ARGS[1]} does not declare"
 }
+# cache_nonempty ROLE: a present, nonempty file at token time.
+cache_nonempty() {
+  cache_has "$1" || return 1
+  case "$_CACHE_SEEN" in
+    *$'\n'"empty $1"$'\n'*) return 1 ;;
+  esac
+}
 # cache_image REF: a pinned image the step runs.
 cache_image() { CACHE_ARGS+=(--image "$1"); }
+# cache_og: og itself computes the output, so og's version counts.
+cache_og() { CACHE_ARGS+=(--og); }
+# cache_param KEY VALUE: a setting. A setting that names a file is an input,
+# in the table.
+cache_param() { CACHE_ARGS+=(--param "$1=$2"); }
 
 # _cache_og VERB [ARGS]: og cache VERB with the declared run.
 _cache_og() {
   GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache "$@" ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"}
 }
 # _cache_key: og cache hit with the declared run. It sets _CACHE_KEY, the
-# first line og prints, and returns 0 or 1; a refusal stops the step with
-# exit 2.
+# first line og prints, and CACHE_LEGACY (yes on a hit of outputs og marks
+# legacy on its second line), and returns 0 or 1; a refusal stops the step
+# with exit 2.
 _cache_key() {
   local rc=0 out
   out=$(_cache_og hit) || rc=$?
@@ -242,6 +321,8 @@ _cache_key() {
     *) exit 2 ;;
   esac
   _CACHE_KEY=${out%%$'\n'*}
+  CACHE_LEGACY=no
+  if [ "$rc" -eq 0 ] && [ "${out#*$'\n'}" = legacy ]; then CACHE_LEGACY=yes; fi
   return "$rc"
 }
 # _cache_same: stop with exit 2 unless the inputs still have the token
@@ -279,7 +360,9 @@ cache_unchanged() {
 # cache_seal: publish what the tool wrote into the staging folders to the
 # paths readers use and record that they are the ones the inputs of
 # cache_step make; og cache refuses when the inputs changed since, or when a
-# required output was not written (then every output is withdrawn).
+# required output was not written (then every output is withdrawn). After
+# cache_continue, og cache seals the outputs legacy when the workspace's
+# receipt is.
 cache_seal() {
   local rc=0
   _cache_started cache_seal
@@ -287,6 +370,48 @@ cache_seal() {
   _CACHE_STAGED=()
   [ "$rc" -eq 0 ] || exit 2
   _cache_publish
+}
+# cache_continue WORKSPACE: the run resumes WORKSPACE, which a first part of
+# the step configured and sealed. It takes the token again with WORKSPACE
+# among the inputs, after the run's images and settings: og cache stops the
+# step with exit 2 unless WORKSPACE's receipt has this run's key and its
+# lineage agrees with the inputs', and the seal refuses when WORKSPACE or an
+# input changed since. og cache seals the outputs legacy when WORKSPACE's
+# receipt is.
+cache_continue() {
+  [ "$#" -eq 1 ] && [ -n "$1" ] || _cache_stop "calls cache_continue with no workspace"
+  _cache_started cache_continue
+  CACHE_ARGS+=(--continues "$1")
+  _cache_look
+}
+# cache_current GATE [ARGS]: true when the step may skip. Either its outputs
+# are the ones these inputs make (cache_hit), or none of them has a receipt
+# yet (made before receipts existed) and GATE, the step's check from before
+# receipts, would have skipped them: then they are sealed once as adopted,
+# with the inputs as cache_step saw them. GATE sees the output variables at
+# the paths readers use. og adopts only while CACHE_RECIPE is 1, while the
+# person's sources and the resources are the ones the first upgraded run
+# recorded, and never an output whose receipt exists but misses.
+cache_current() {
+  local rc=0
+  cache_hit && return 0
+  _cache_publish
+  if ! "$@"; then _cache_restage; return 1; fi
+  _cache_og seal --adopted --token "$CACHE_TOKEN" || rc=$?
+  case "$rc" in
+    0) CACHE_LEGACY=yes; _cache_unstage ;;
+    1) _cache_restage; return 1 ;;
+    *) exit 2 ;;
+  esac
+}
+# cache_kept: after a skip, say whether the outputs kept are verified or kept
+# from before the upgrade, which no check verified.
+cache_kept() {
+  if [ "$CACHE_LEGACY" = yes ]; then
+    echo "  Kept from before the upgrade, not verified against its inputs: delete it and run the step again to verify it."
+  else
+    echo "  Verified: made from these inputs and settings, by content."
+  fi
 }
 # cache_verified STEP RUN [SETTINGS]: true when RUN's outputs are the ones
 # its inputs make now, checked apart from the run this step is in (whose
