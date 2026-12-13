@@ -194,17 +194,15 @@ check_workflow_contract() {
             ((.branches == null and (has("tags") or has("tags-ignore") | not)) or
              (.branches | type == "array" and index("main") != null and all(.[]; startswith("!") | not))))
         else false end;
-      # Only a missing or null if is empty: an explicit false is a condition.
+      # Only a missing or null if means "no condition". An explicit false,
+      # or an empty or blank string, is a condition GitHub can skip on.
       def condition:
-        if .if == null then "" else .if | tostring | gsub("[[:space:]]"; "")
-          | sub("^[$][{][{]"; "") | sub("[}][}]$"; "") end;
-      # Any job GitHub may run on a main push can report its name.
-      def possible: condition != "false";
+        .if | tostring | gsub("[[:space:]]"; "")
+          | sub("^[$][{][{]"; "") | sub("[}][}]$"; "");
       def eligible:
-        condition as $condition
-        | .["runs-on"] != null and (
-          ($condition == "" and (.needs == null or .needs == []))
-          or $condition == "always()" or $condition == "!cancelled()");
+        .["runs-on"] != null and (
+          (.if == null and (.needs == null or .needs == []))
+          or (.if != null and (condition | . == "always()" or . == "!cancelled()")));
       def names:
         (.value.name // .key) as $name
         | (.value.strategy.matrix // null) as $matrix
@@ -220,7 +218,9 @@ check_workflow_contract() {
         error("the workflow must run on a schedule and on workflow_dispatch")
       else . end
       | [.jobs | to_entries[] | select(.value | eligible) | names] as $names
-      | [.jobs | to_entries[] | select(.value | possible) | names] as $possible
+      # Every job reports its name in the run, a skipped one too
+      # (conclusion "skipped"), so the name must be unique across all jobs.
+      | [.jobs | to_entries[] | names] as $possible
       | ($required | split("|"))[] as $name
       | if ($names | map(select(. == $name)) | length) != 1 then
           if $trigger == "push" then error("expected one main-push job named \($name)")
