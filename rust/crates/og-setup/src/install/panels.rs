@@ -5,10 +5,11 @@
 //! container runs with the same arguments (bcftools, plink2, EIGENSOFT,
 //! Picard, MoChA's bcftools), the same messages, the same files and the
 //! same exit status. The steps bash ran in the host shell (awk, sort, cut,
-//! gzip) are Rust here, with the same bytes; og's own panel tools (`og
-//! ancient`, `og archaic`, `og ancestry-fine`, `og consumer build-sites`,
-//! `og setup genetic-map`) run as og on the host instead of inside
-//! OG_IMAGE (`og_tool`).
+//! gzip) are Rust here, with the same bytes. Among og's own panel tools,
+//! `og ancestry-fine`, `og archaic` and `og setup genetic-map` run as og on
+//! the host (`og_tool`), while `og consumer build-sites` and `og ancient`
+//! (`select`, `lift`, `align`) run inside `OG_IMAGE` with CPU and memory
+//! limits (`og_in_container`).
 //!
 //! The stamps (`panel/DONE`, `model/DONE`, `maps/DONE`, `chrN.stamp`, the
 //! MoChA and archaic `DONE`, the ancient `DONE`) are built by the
