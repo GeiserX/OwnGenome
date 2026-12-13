@@ -1,0 +1,1 @@
+- The vcfanno docs and comments now say that `REVEL` is the highest score over every transcript where the variant is missense, not the ranked transcript's score. The score-tiers end test also runs step 23 on step 30's output and checks that a synonymous record with a high REVEL score stays out of the missense tier.

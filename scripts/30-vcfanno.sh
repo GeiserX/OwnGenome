@@ -236,6 +236,9 @@ ops=["self"]
 '
         ;;
       revel)
+        # The table has one row per amino-acid change, with no transcript
+        # column, so INFO/REVEL is the highest score over every transcript in
+        # which the variant is missense, not the ranked transcript's score.
         toml+='[[annotation]]
 file="/genome/annotations/revel_grch38.tsv.gz"
 columns=[5]
