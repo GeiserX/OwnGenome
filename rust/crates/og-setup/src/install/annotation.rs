@@ -1219,7 +1219,7 @@ pub fn annotation_score_disk_ok(
     let rows = small::pin_rows(r, keys);
     let mut wants = Vec::new();
     for pair in rows.chunks_exact(2) {
-        let (file, kind, pin) = small::three(&pair[0]);
+        let (file, _, pin) = small::three(&pair[0]);
         let (index, _, _) = small::three(&pair[1]);
         let dest = p(&format!("{}/{file}", show(dir)));
         if nonempty(&dest) && nonempty(&p(&format!("{}/{index}", show(dir)))) {
@@ -1230,14 +1230,11 @@ pub fn annotation_score_disk_ok(
             "gnomad.genomes.r4.0.indel.tsv.gz" => r.version("CADD_INDEL_BYTES"),
             _ => pin.split(':').next().unwrap_or("").to_owned(),
         };
-        // Credit an existing data file on an index retry only when its size
-        // and pinned digest verify; otherwise the installer will replace it.
-        if nonempty(&dest)
-            && fs::metadata(&dest).is_ok_and(|m| m.len().to_string() == bytes)
-            && crate::fetch::Kind::parse(&kind)
-                .ok()
-                .is_some_and(|k| crate::fetch::check(k, &pin, &dest, &dest, &file).is_ok())
-        {
+        // Credit an existing data file on an index retry by size alone so the
+        // preflight never re-hashes ~185 GB of CADD/SpliceAI files; if its
+        // digest later fails, fetch::OnWrong::Replace removes it before
+        // downloading the replacement so the freed space covers the new file.
+        if nonempty(&dest) && fs::metadata(&dest).is_ok_and(|m| m.len().to_string() == bytes) {
             continue;
         }
         let Ok(n) = bytes.parse::<u64>() else {

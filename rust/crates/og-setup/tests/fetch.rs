@@ -2633,3 +2633,54 @@ fn common_sh_and_og_agree_on_the_downloads_folder() {
         PathBuf::from("/g/downloads/a")
     );
 }
+
+#[test]
+fn on_wrong_replace_removes_mismatched_dest_before_downloading() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let d = tmp("replace-removes-first");
+    let dest = d.join("scores.tsv.gz");
+    let good = body(4096);
+    let bad = vec![b'x'; good.len()];
+    assert_ne!(good, bad);
+    let sha = sha256_of(&good);
+    fs::write(&dest, &bad).unwrap();
+
+    let dest_existed_during_get = Arc::new(AtomicBool::new(true));
+    let seen = dest_existed_during_get.clone();
+    let dest_for_srv = dest.clone();
+    let good_for_srv = good.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/scores.tsv.gz", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        if let Ok((mut c, _)) = listener.accept() {
+            let mut r = BufReader::new(c.try_clone().unwrap());
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).is_err() || h.trim().is_empty() {
+                    break;
+                }
+            }
+            seen.store(dest_for_srv.exists(), Ordering::SeqCst);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                good_for_srv.len()
+            );
+            let _ = c.write_all(head.as_bytes());
+            let _ = c.write_all(&good_for_srv);
+            let _ = c.flush();
+        }
+    });
+
+    let (res, log) = run(&plain(&url, &dest, Kind::Sha256, &sha), &knobs(1));
+    let _ = server.join();
+    assert_eq!(res, Ok(Done::Downloaded), "{log}");
+    assert!(
+        !dest_existed_during_get.load(Ordering::SeqCst),
+        "mismatched dest still existed when replacement download began:\n{log}"
+    );
+    assert_eq!(fs::read(&dest).unwrap(), good);
+    let _ = fs::remove_dir_all(&d);
+}
