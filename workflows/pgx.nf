@@ -17,6 +17,7 @@
 
 include { PHARMCAT_PREPROCESS } from '../modules/local/pharmcat/main'
 include { PHARMCAT            } from '../modules/local/pharmcat/main'
+include { CLINVAR_NORM        } from '../modules/local/clinvar_norm/main'
 include { CLINVAR_SCREEN      } from '../modules/local/clinvar_screen/main'
 include { CLINVAR_CDNA_CHECK  } from '../modules/local/clinvar_screen/main'
 include { CYP2D6_DEPTH        } from '../modules/local/pgx_consensus/main'
@@ -25,6 +26,24 @@ include { PYPGX               } from '../modules/local/pypgx/main'
 include { CYRIUS              } from '../modules/local/cyrius/main'
 include { CPIC_LOOKUP          } from '../modules/local/cpic_lookup/main'
 include { selected_tools } from './exome'
+
+// content_id FILE: [the SHA-256 of FILE's bytes, FILE], from og cache digest
+// on the host. A task that takes the digest beside the file runs again when
+// the file's content changes, even at the same path, size and time, which
+// Nextflow's own key does not see (docs/design/cache-keys.md). og's memo makes
+// a second launch one stat per file.
+def content_id(f) {
+    def og = System.getenv('OG') ?: "${projectDir}/bin/og"
+    def proc = [og.toString(), 'cache', 'digest', f.toString()].execute()
+    def out = new StringBuilder()
+    def err = new StringBuilder()
+    proc.waitForProcessOutput(out, err)
+    def digest = out.toString().tokenize('\t')[0]
+    if (proc.exitValue() != 0 || !digest) {
+        error("og cache digest ${f} failed (exit ${proc.exitValue()}): ${err.toString().trim()}")
+    }
+    return tuple(digest, f)
+}
 
 workflow PGX {
 
@@ -65,6 +84,14 @@ workflow PGX {
     // Requires both --clinvar database AND 'clinvar' in --tools
     //
     if (tools.contains('clinvar') && params.clinvar) {
+        // ClinVar normalised once for every sample, from this run's files.
+        CLINVAR_NORM(
+            ch_clinvar.map { f -> content_id(f) },
+            ch_clinvar_index.map { f -> content_id(f) },
+            ch_reference.map { f -> content_id(f) },
+            ch_reference_fai.map { f -> content_id(f) }
+        )
+        ch_versions = ch_versions.mix(CLINVAR_NORM.out.versions)
         // Each sample's VCF with its gVCF, or [] without one: the always-report
         // list reads a reference block's GQ from it.
         CLINVAR_SCREEN(
@@ -75,6 +102,7 @@ workflow PGX {
                 .map { row -> tuple(row[1], row[2], row[3], row[4] ? row[4][0] : [], row[4] ? row[4][1] : []) },
             ch_clinvar,
             ch_clinvar_index,
+            CLINVAR_NORM.out.norm,
             ch_clinvar_conflicting,
             ch_reference,
             ch_reference_fai,

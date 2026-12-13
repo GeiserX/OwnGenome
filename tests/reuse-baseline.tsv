@@ -21,8 +21,6 @@ main.nf	workflow	exists	} else if (tasks_file.exists()) {
 main.nf	workflow	store-dir	.collectFile(name: 'software_versions.yml', storeDir: "${params.outdir}/pipeline_info", sort: true)
 modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then SEL=-R OVERLAP=--regions-overlap; fi
 modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then region_flag=-R; fi
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	nt	if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ]; then
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	readlink-f	SRC=\$(readlink -f ${clinvar})
 modules/local/exomiser/main.nf	EXOMISER	readlink-f	JAVA_OPTS="${xmx}" EXOMISER_DATA_DIRECTORY="\$(readlink -f ${exomiser_data})" \\
 modules/local/glnexus/main.nf	GLNEXUS	readlink-f	def links = [ids, gl].transpose().collect { p -> "ln -s \"\$(readlink -f ${p[1]})\" gvcf/${p[0]}.g.vcf.gz" }.join('\n ')
 modules/local/html_report/main.nf	report_layout	index-link	ln -s "\$(readlink -f "input/\$gvcf_index")" "\$S/vcf/${id}.g.vcf.gz.${gvcf_suffix}"
@@ -155,8 +153,6 @@ scripts/05-annotsv.sh	main	index-guard	if [ -f "$FILTERED" ] && [ -f "${FILTERED
 scripts/05-annotsv.sh	main	nt	if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && ! [ "$MANTA_VCF" -nt "$FILTERED" ]; then
 scripts/06-clinvar-screen.sh	main	index-guard	if [ ! -f "$BAM" ] || [ ! -f "${BAM}.bai" ]; then
 scripts/06-clinvar-screen.sh	main	index-guard	if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
-scripts/06-clinvar-screen.sh	norm_stale	index-guard	norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ]; }
-scripts/06-clinvar-screen.sh	norm_stale	nt	norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ]; }
 scripts/07-pharmacogenomics.sh	main	contract-read:02	BAM_C="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 scripts/07-pharmacogenomics.sh	main	contract-read:02	echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be a named allele, not Reference."
 scripts/07-pharmacogenomics.sh	main	contract-read:02	if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
