@@ -426,12 +426,18 @@ expect 0 "an unresolvable name that cannot equal a required name keeps the contr
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # The bracket form and a matrix inside a function call also use the matrix:
 # GitHub appends nothing, so the name may be exactly actionlint.
-for NAME in "\${{ matrix['tool'] }}" "\${{ format('{0}', matrix.tool) }}"; do
+for NAME in "\${{ matrix['tool'] }}" "\${{matrix['tool']}}" "\${{ format('{0}', matrix.tool) }}" "\${{ toJSON(matrix) }}"; do
   NAME="$NAME" yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.strategy.matrix = {"tool": ["actionlint"]}' "$contract/lint.yml"
   expect 1 "a job named $NAME breaks the release contract" --repo "$T/contract" workflow-contract
   cause "a job name in lint.yml that cannot be resolved may also report as actionlint"
   cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 done
+# Without spaces the plain form still resolves, here to a second actionlint.
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='${{matrix.tool}}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.strategy.matrix = {"tool": ["actionlint"]} | .jobs.dynamic.if = false' "$contract/lint.yml"
+expect 1 "a job named \${{matrix.tool}} breaks the release contract" --repo "$T/contract" workflow-contract
+cause "another job in lint.yml can also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # GitHub appends the matrix value to a name that does not use the matrix.
 yq -i '.jobs.actionlint.strategy.matrix = {"shard": ["one"]}' "$contract/lint.yml"
 expect 1 "a matrix on a required job without a matrix name breaks the release contract" --repo "$T/contract" workflow-contract
