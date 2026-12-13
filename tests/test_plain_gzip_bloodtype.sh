@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Step 41 with a VCF in plain gzip (not bgzip) and an older index beside it.
-# Such a file cannot be indexed, so the step reads it from the start, as it
-# does a VCF without an index, on every route. The results of an earlier run
-# are gone before any input preparation that can fail, so a failed run never
-# leaves an old table for the report to pick up.
+# The step never reads that index: on every route it reads a private bgzip
+# copy through an index built from the copy. The results of an earlier run
+# are gone before the input checks and any preparation that can fail, so a
+# failed run never leaves an old table for the report to pick up.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export ROOT OG="${OG:-$ROOT/bin/og}"
@@ -74,8 +74,8 @@ old_table() {
   mkdir -p "$out"
   echo stale > "$table"
 }
-# run LABEL [VCF]: step 41 must finish, reading the VCF from the start, and
-# replace the earlier table.
+# run LABEL [VCF]: step 41 must finish, reading a private copy through its
+# own index, and replace the earlier table.
 run() {
   local label=$1
   shift
@@ -87,7 +87,7 @@ run() {
     return
   fi
   local ok=1
-  if ! grep -q '^NOTICE: .* is not bgzip-compressed' step.log; then fail "41 $label: no notice that the index is not used"; ok=0; fi
+  if ! grep -q 'read through its index' step.log; then fail "41 $label: the VCF was not read through a private index"; ok=0; fi
   if [ "$(cat "$table" 2> /dev/null)" = stale ]; then fail "41 $label: the earlier table is still there"; ok=0; fi
   if [ "$(awk -F '\t' '$2 == "ABO_261" {print $9, $10}' "$out/X_bloodtype_evidence.tsv")" != "called 1" ]; then
     fail "41 $label: the ABO_261 call was not read"
@@ -111,16 +111,37 @@ for kind in tbi csi; do
   rm "$v.$kind"
 done
 
-# A file that ends like bgzip but cannot be indexed stops the step. The
-# earlier table must be gone by then.
+# A file that ends like bgzip but holds no VCF stops the step, naming the
+# file. The earlier table must be gone by then.
 { head -c 64 /dev/zero | tr '\0' x; tail -c 28 bgzf.gz; } > "$v"
 cp bgzf.gz.tbi "$v.tbi"
 old_table
 if bash "$ROOT/scripts/41-bloodtype.sh" X > step.log 2>&1; then
   fail "41 unreadable input: the step finished"
+elif ! grep -q "^ERROR: could not read $v to build a private indexed copy" step.log; then
+  cat step.log >&2
+  fail "41 unreadable input: the step stopped without naming the unreadable VCF"
 elif [ -e "$table" ]; then
   fail "41 unreadable input: the earlier table survived the failed preparation"
 else
-  echo "PASS 41 unreadable input: the step stopped with no earlier table left"
+  echo "PASS 41 unreadable input: the step stopped, named the VCF and left no earlier table"
 fi
+
+# A missing VCF or reference index stops the step before anything is read.
+# The earlier table must be gone by then too.
+for missing in "$v" "$REF_FASTA.fai"; do
+  mv "$missing" "$missing.away"
+  old_table
+  if bash "$ROOT/scripts/41-bloodtype.sh" X > step.log 2>&1; then
+    fail "41 missing ${missing##*/}: the step finished"
+  elif ! grep -qF "ERROR: File not found: ${missing}" step.log; then
+    cat step.log >&2
+    fail "41 missing ${missing##*/}: the step stopped for another reason"
+  elif [ -e "$table" ]; then
+    fail "41 missing ${missing##*/}: the earlier table survived"
+  else
+    echo "PASS 41 missing ${missing##*/}: the step stopped with no earlier table left"
+  fi
+  mv "$missing.away" "$missing"
+done
 [ "$failures" -eq 0 ]

@@ -2,8 +2,10 @@
 # A VCF with records on chr1 and chr2 arrives beside a valid-looking index
 # that lists only chr1, older than the VCF or with the same timestamp. Every
 # standalone route that reads the VCF must still see chr2: step 06 (ClinVar
-# targets come from the index), step 14 (one file per chromosome) and the
-# genotype lookup (og reads the private copy the wrapper hands it). The VCF
+# targets come from the index), step 14 (one file per chromosome), the
+# genotype lookup (og reads the private copy the wrapper hands it), the
+# region reads of steps 12 and 32, and step 41 by each of its routes, which
+# needs chr9 for its ABO marker instead of chr2. The VCF
 # arrives as bgzip, plain gzip and plain gzip with a bgzip end-of-file block
 # appended, which every route must read in full, and as bgzip without its
 # end-of-file block, which every route must refuse with a clear message.
@@ -51,6 +53,8 @@ for x in "$@"; do
   x=${x//\/pgp-input-validation.sh/$ROOT\/scripts\/lib\/input-validation.sh}
   args+=("$x")
 done
+if [[ ${args[0]} == samtools ]]; then exit 0; fi
+if [[ ${args[1]:-} == bloodtype ]]; then args+=(--cn-loci "$ROOT/bin/cn_loci.tsv"); fi
 exec "${args[@]}"
 ENGINE
 chmod +x "$CONTAINER_ENGINE"
@@ -144,6 +148,96 @@ for form in bgzf plain noeof fakeeof; do
     fi
     cmp "$form.gz" "$v"
     cmp partial.gz.tbi "$v.tbi"
+  done
+done
+
+# Steps 12 and 32 read regions of the VCF they are given through
+# prepare_region_vcf; step 12 takes chrM with bcftools view -r, step 32 hands
+# the copy to PyPGx. Their tools are not in this test, so read the region
+# from the prepared copy the way step 12 does.
+region_read() (
+  # shellcheck source=../scripts/lib/common.sh
+  . "$ROOT/scripts/lib/common.sh"
+  # shellcheck source=../scripts/lib/companion-input.sh
+  . "$ROOT/scripts/lib/companion-input.sh"
+  trap cleanup_input_validation EXIT
+  prepare_region_vcf "$1" "$GENOME_DIR/X/tmp" || exit
+  [ "$CHECKED_VCF" != "$1" ] || { echo "read the supplied file" >&2; exit 1; }
+  bcftools view --no-version -H -r chr2 "$CHECKED_VCF" | cut -f1,2
+)
+for form in bgzf plain noeof fakeeof; do
+  for age in older equal; do
+    label="$form, index $age"
+    cp "$form.gz" "$v"
+    cp partial.gz.tbi "$v.tbi"
+    if [ "$age" = older ]; then touch -t 202001010000 "$v.tbi"; else touch -r "$v" "$v.tbi"; fi
+    mkdir -p "$GENOME_DIR/X/tmp"
+    if ! got=$(region_read "$v" 2> region.err); then
+      if [ "$form" = noeof ] && grep -q "^ERROR: could not read $v to build a private indexed copy" region.err; then
+        pass "12/32 $label: stopped with a clear message"
+      else
+        fail "12/32 $label: preparation stopped: $(cat region.err)"
+      fi
+    elif [ "$form" = noeof ]; then
+      fail "12/32 $label: read a bgzip file without its end-of-file block"
+    elif [ "$got" != $'chr2\t200' ]; then
+      fail "12/32 $label: the chr2 region read gave '${got}'"
+    else
+      pass "12/32 $label: the chr2 region read finds the chr2 record"
+    fi
+  done
+done
+
+# Step 41: the same poisoned index beside a VCF whose second chromosome is
+# chr9, where its ABO marker lies, on its default, explicit-file and
+# unpaired-companion routes. An earlier table must never survive.
+printf '%s\n' '##fileformat=VCFv4.2' '##contig=<ID=chr1,length=600>' '##contig=<ID=chr9,length=138394717>' \
+  '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">' > calls41
+printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tX\nchr1\t100\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n' >> calls41
+bcftools view --no-version -Oz -o partial41.gz calls41
+bcftools index -t partial41.gz
+printf 'chr9\t133257521\t.\tT\tTC\t60\tPASS\t.\tGT\t0/1\n' >> calls41
+bcftools view --no-version -Oz -o bgzf41.gz calls41
+gzip -c calls41 > plain41.gz
+head -c "$(($(wc -c < bgzf41.gz) - 28))" bgzf41.gz > noeof41.gz
+{ cat plain41.gz; tail -c 28 bgzf41.gz; } > fakeeof41.gz
+out="$GENOME_DIR/X/bloodtype"
+table="$out/X_bloodtype.tsv"
+for form in bgzf plain noeof fakeeof; do
+  for age in older equal; do
+    for route in default explicit companion; do
+      label="$form, index $age, $route route"
+      cp "$form"41.gz "$v"
+      cp partial41.gz.tbi "$v.tbi"
+      if [ "$age" = older ]; then touch -t 202001010000 "$v.tbi"; else touch -r "$v" "$v.tbi"; fi
+      set -- X
+      [ "$route" != explicit ] || set -- X "$v"
+      # A gVCF with no pair record: the companion route reads the VCF alone.
+      [ "$route" != companion ] || touch "$GENOME_DIR/X/vcf/X.g.vcf.gz"
+      mkdir -p "$out"
+      echo stale > "$table"
+      if ! bash "$ROOT/scripts/41-bloodtype.sh" "$@" > 41.log 2>&1; then
+        if [ "$form" = noeof ] && grep -q "^ERROR: could not read $v to build a private indexed copy" 41.log && [ ! -e "$table" ]; then
+          pass "41 $label: stopped with a clear message and no earlier table"
+        else
+          cat 41.log >&2
+          fail "41 $label: the step stopped"
+        fi
+      elif [ "$form" = noeof ]; then
+        fail "41 $label: read a bgzip file without its end-of-file block"
+      elif [ "$(cat "$table")" = stale ]; then
+        fail "41 $label: the earlier table is still there"
+      elif ! grep -q 'read through its index' 41.log; then
+        fail "41 $label: the VCF was not read through a private index"
+      elif [ "$(awk -F '\t' '$2 == "ABO_261" {print $9, $10}' "$out/X_bloodtype_evidence.tsv")" != "called 1" ]; then
+        fail "41 $label: the chr9 ABO_261 call was not read"
+      else
+        pass "41 $label: the chr9 ABO_261 call was read"
+      fi
+      rm -f "$GENOME_DIR/X/vcf/X.g.vcf.gz"
+      cmp "$form"41.gz "$v"
+      cmp partial41.gz.tbi "$v.tbi"
+    done
   done
 done
 exit "$failed"
