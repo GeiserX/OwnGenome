@@ -76,7 +76,7 @@ canonical_vcf() {
     *) name="${name%.*}.vcf.gz" ;;
   esac
   if ! run_in "$@" "$BCFTOOLS_IMAGE" bcftools view --no-version -Oz -o "$dir_c/$name" "--write-index=$kind" "$input_c"; then
-    printf 'ERROR: could not read %s to build a private indexed copy. It may be truncated or corrupt: check it with bcftools view.\n' "$input" >&2
+    printf 'ERROR: could not read %s to build a private indexed copy. It may be truncated or corrupt.\n' "$input" >&2
     return 1
   fi
   CHECKED_VCF="$dir/$name"
