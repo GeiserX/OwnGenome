@@ -127,7 +127,7 @@
       }
     }
     add(dialog, header, layout);
-    const structure = window.PGPStructure(dialog, layout);
+    const structure = window.PGPStructure(dialog, layout, build);
     header.insertBefore(structure.launch, close);
     const flight = window.PGPFlight(dialog, layout, model, records, loadGenes, structure.launch);
     header.insertBefore(flight.launch, structure.launch);

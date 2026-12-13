@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const { add, el } = window.PGPUI;
-  const { parse, inspect } = window.PGPProtein;
+  const { parse, format, inspect, substitution } = window.PGPProtein;
 
   function button(label, action, name) {
     const b = el('button', { type: 'button', 'class': name }, label);
@@ -11,7 +11,7 @@
     return b;
   }
 
-  window.PGPStructure = function (dialog, layout) {
+  window.PGPStructure = function (dialog, layout, build) {
     const replay = document.documentElement.dataset.mode === 'replay';
     const section = el('section', { 'class': 'gx-structure', hidden: true, 'aria-label': 'Protein structure' });
     const launch = button('Protein 3D', () => show(''), 'gx-protein');
@@ -29,7 +29,7 @@
     }
     add(section, add(bar,back,input,run), intro, status, outlet);
     add(dialog, section);
-    let orbit, controller, source, opener;
+    let orbit, controller, source, bound, opener;
 
     function clear() {
       controller?.abort();
@@ -39,32 +39,37 @@
       status.textContent = '';
     }
     let visibility;
-    function show(value) {
+    function show(target) {
       visibility?.(true);
       opener = document.activeElement;
       layout.hidden = true;
       launch.hidden = true;
       section.hidden = false;
-      input.value = source = value;
+      bound = target && typeof target === 'object' ? { ...target } : null;
+      const text = bound ? format(bound) : (target || '');
+      input.value = source = text;
       (replay ? back : input).focus();
-      if (replay || value) load();
+      if (replay || text) load();
     }
     function hide() {
       visibility?.(false);
       clear();
       section.hidden = true;
       layout.hidden = launch.hidden = false;
+      bound = null;
       input.value = source = '';
       if (opener?.isConnected) opener.focus();
       else launch.focus();
     }
-    input.addEventListener('input', clear);
+    input.addEventListener('input', () => { bound = null; source = ''; clear(); });
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); load(); }
     });
     async function load() {
       clear();
-      const change = replay ? {protein:'NUDT4B', at:89, from:'R'} : parse(input.value);
+      const active = bound && input.value === source ? bound : null;
+      if (!active) bound = null;
+      const change = replay ? {protein:'NUDT4B', at:89, from:'R'} : (active || parse(input.value));
       if (!change) {
         status.textContent = 'Use a versioned ENSP identifier and one substitution, such as ENSP00000000001.2:p.Ala10Gly.';
         return;
@@ -142,16 +147,9 @@
     }
     function offer(record, host) {
       if (replay) return;
-      const f = record.finding;
-      const values = [record.row?.hgvs, f.detail].concat((f.evidence || []).map(x => x[1]));
-      const options = new Map();
-      for (const v of values) {
-        if (typeof v !== 'string') continue;
-        const parsed = parse(v);
-        if (parsed) options.set(`${parsed.protein}:${parsed.from}${parsed.at}${parsed.to}`, v.trim());
-      }
-      if (options.size === 1) {
-        add(host, button('Inspect reference protein', () => show([...options.values()][0])));
+      const change = substitution(record, build);
+      if (change) {
+        add(host, button('Inspect reference protein', () => show(change)));
       }
     }
     return { launch, offer, dispose: clear, onVisibility(handler) { visibility = handler; } };

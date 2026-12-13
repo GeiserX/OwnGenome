@@ -149,3 +149,75 @@ test('structure offer deduplicates parenthesized and padded HGVSp candidates by 
   structure.offer(conflict, conflictHost);
   assert.equal(conflictHost.findAll(n => n.tagName === 'BUTTON').length, 0);
 });
+
+async function flush() {
+  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+}
+
+test('structure offer uses MANE Select substitution, enforces transcript, and clears transcript on manual edit', async () => {
+  const id = 'variant-2-123-g-a';
+  const mane = {
+    hgvs: 'ENSP00000000001.4:p.Cys2Tyr',
+    transcript: 'ENST00000000001.3',
+    coding: 'ENST00000000001.3:c.5G>A',
+    codons: 'TGT/TAT'
+  };
+  const record = {
+    row: { id, chrom: 'chr2', s: 122, e: 123, pos: 123 },
+    finding: { id, gene: 'TEST', viewer: 'chr2:123', evidence: [] },
+    mane
+  };
+  let refTranscript = 'ENST00000000001.2';
+  const fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      v: 1, release: 6, source: 'AlphaFold DB', license: 'CC BY 4.0',
+      accession: 'Q00001', protein: 'ENSP00000000001.4',
+      transcript: refTranscript,
+      sequence: 'AC', points: [[0, 0, 0, 96], [0, 2, 0, 80]]
+    })
+  });
+  const { dialog, host, structure } = loadStructure({ build: 'GRCh38', fetchImpl });
+  structure.offer(record, host);
+  const buttons = host.findAll(n => n.tagName === 'BUTTON' && n.textContent === 'Inspect reference protein');
+  assert.equal(buttons.length, 1);
+
+  // Mismatched transcript on the fetched reference must be rejected.
+  buttons[0].click();
+  await flush();
+  const status = dialog.findAll(n => n.tagName === 'P' && n.getAttribute('role') === 'status')[0];
+  assert.match(status.textContent, /No verified mapping/);
+
+  // Matching transcript succeeds as a selected finding.
+  refTranscript = mane.transcript;
+  const runBtn = dialog.findAll(n => n.tagName === 'BUTTON' && n.textContent === 'Show structure')[0];
+  runBtn.click();
+  await flush();
+  assert.match(status.textContent, /^Selected finding · ENSP00000000001\.4 · Q00001/);
+
+  // A manual edit in the Protein 3D input clears the transcript constraint.
+  refTranscript = 'ENST00000000001.2';
+  const input = dialog.findAll(n => n.tagName === 'INPUT')[0];
+  input.dispatchEvent({ type: 'input' });
+  input.value = mane.hgvs;
+  runBtn.click();
+  await flush();
+  assert.match(status.textContent, /^Manual reference lookup · ENSP00000000001\.4 · Q00001/);
+
+  // Non-GRCh38 build must not offer MANE Select.
+  const hg19 = loadStructure({ build: 'GRCh37', fetchImpl });
+  hg19.structure.offer(record, hg19.host);
+  assert.equal(hg19.host.findAll(n => n.tagName === 'BUTTON').length, 0);
+});
+
+test('structure offer recognizes the live GRCh38 HFE teaching allele rule', () => {
+  const example = P.teachingCase();
+  const live = { row: { ...example.row }, finding: { ...example.finding, evidence: [] } };
+  const { dialog, host, structure } = loadStructure({ build: 'GRCh38' });
+  structure.offer(live, host);
+  const buttons = host.findAll(n => n.tagName === 'BUTTON' && n.textContent === 'Inspect reference protein');
+  assert.equal(buttons.length, 1);
+  buttons[0].click();
+  const input = dialog.findAll(n => n.tagName === 'INPUT')[0];
+  assert.equal(input.value, 'ENSP00000417404.1:p.Cys282Tyr');
+});

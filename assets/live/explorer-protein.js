@@ -10,6 +10,13 @@
     const from = codes[names.indexOf(hit[3])], to = codes[names.indexOf(hit[5])];
     return from && to && from !== to ? { protein: hit[1], at: Number(hit[4]) - 1, from, to } : null;
   }
+  function format(change) {
+    if (!change) return '';
+    const from = names[codes.indexOf(change.from)], to = names[codes.indexOf(change.to)];
+    return from && to && Number.isInteger(change.at) && change.at >= 0
+      ? `${change.protein}:p.${from}${change.at + 1}${to}`
+      : '';
+  }
 
   // Public GRCh38 teaching allele, also eligible on a visible live row
   // only when the report's normalized key agrees on both alleles.
@@ -243,8 +250,8 @@
 
 
   if (typeof module !== 'undefined') {
-    module.exports = { parse, inspect, geometry, ribbon, teachingCase, substitution, density, measure };
+    module.exports = { parse, format, inspect, geometry, ribbon, teachingCase, substitution, density, measure };
     return;
   }
-  window.PGPProtein = { parse, inspect, geometry, ribbon, teachingCase, substitution, density, measure };
+  window.PGPProtein = { parse, format, inspect, geometry, ribbon, teachingCase, substitution, density, measure };
 }());
