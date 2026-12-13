@@ -144,9 +144,14 @@
       if (replay) return;
       const f = record.finding;
       const values = [record.row?.hgvs, f.detail].concat((f.evidence || []).map(x => x[1]));
-      const options = [...new Set(values.filter(v => typeof v === 'string' && parse(v)))];
-      if (options.length === 1) {
-        add(host, button('Inspect reference protein', () => show(options[0])));
+      const options = new Map();
+      for (const v of values) {
+        if (typeof v !== 'string') continue;
+        const parsed = parse(v);
+        if (parsed) options.set(`${parsed.protein}:${parsed.from}${parsed.at}${parsed.to}`, v.trim());
+      }
+      if (options.size === 1) {
+        add(host, button('Inspect reference protein', () => show([...options.values()][0])));
       }
     }
     return { launch, offer, dispose: clear, onVisibility(handler) { visibility = handler; } };

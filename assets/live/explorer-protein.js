@@ -15,27 +15,35 @@
   // only when the report's normalized key agrees on both alleles.
   const hfe='ENSP00000417404.1:p.Cys282Tyr';
   const allele='variant-6-26092913-g-a';
+  const canonical=c=>`${c.protein}:${c.from}${c.at}${c.to}`;
   function substitution(record,build){
     const {row:r,finding:f}=record;
     if(!r || f.id!==r.id)return null;
     const fields=[r.hgvs,f.detail,...(f.evidence||[]).map(pair=>pair[1])];
-    const changes=new Set(fields.filter(x=>typeof x==='string' && parse(x)));
+    const changes=new Map();
+    for(const x of fields){
+      if(typeof x!=='string')continue;
+      const parsed=parse(x);
+      if(parsed)changes.set(canonical(parsed),parsed);
+    }
     if(record.mane){
       const {hgvs,transcript}=record.mane;
       const key=/^variant-([0-9]+|x|y)-([1-9][0-9]*)-[acgt]-[acgt]$/.exec(r.id);
       if(record.teaching || build!=='GRCh38' || !f.viewer || !key ||
           r.chrom!=='chr'+key[1].toUpperCase() || r.pos!==Number(key[2]) ||
           r.s!==r.pos-1 || r.e!==r.pos || !/^ENST[0-9]{11}\.[1-9][0-9]{0,4}$/.test(transcript))return null;
-      const parsed=parse(hgvs);
-      changes.add(hgvs);
-      return parsed && changes.size===1 ? {...parsed,transcript} : null;
+      const parsed=typeof hgvs==='string' ? parse(hgvs) : null;
+      if(!parsed)return null;
+      changes.set(canonical(parsed),parsed);
+      return changes.size===1 ? {...parsed,transcript} : null;
     }
     if(!changes.size && r.id===allele){
       if(!f.viewer || build!=='GRCh38' || f.gene!=='HFE' || r.chrom!=='chr6' ||
           r.pos!==26092913 || r.s!==26092912 || r.e!==26092913)return null;
-      changes.add(hfe);
+      const parsed=parse(hfe);
+      changes.set(canonical(parsed),parsed);
     }
-    return changes.size===1 ? parse([...changes][0]) : null;
+    return changes.size===1 ? [...changes.values()][0] : null;
   }
   function teachingCase(){
     // Six exons of the MANE Select transcript. One-based inclusive GTF

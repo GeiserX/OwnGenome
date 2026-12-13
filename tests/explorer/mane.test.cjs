@@ -22,3 +22,14 @@ test('the live projection rejects a different assembly, span, conflicting eviden
   }
   assert.equal(P.substitution({...selected,teaching:true},'GRCh38'),null);
 });
+test('equivalent parenthesized or padded HGVSp strings deduplicate by parsed substitution',()=>{
+  const parenthesized={...record,row:{...record.row,hgvs:' ENSP00000000001.4:p.(Cys2Tyr) '},mane};
+  assert.deepEqual(P.substitution(parenthesized,'GRCh38'),
+    {protein:'ENSP00000000001.4',at:1,from:'C',to:'Y',transcript:mane.transcript});
+  const plain={row:{...record.row,hgvs:'ENSP00000000001.4:p.(Cys2Tyr)'},
+    finding:{...record.finding,detail:' ENSP00000000001.4:p.Cys2Tyr ',evidence:[['HGVSp','ENSP00000000001.4:p.Cys2Tyr']]}};
+  assert.deepEqual(P.substitution(plain,'GRCh38'),{protein:'ENSP00000000001.4',at:1,from:'C',to:'Y'});
+  const conflict={row:{...record.row,hgvs:'ENSP00000000001.4:p.(Cys2Ser)'},
+    finding:{...record.finding,detail:'ENSP00000000001.4:p.Cys2Tyr'}};
+  assert.equal(P.substitution(conflict,'GRCh38'),null);
+});
