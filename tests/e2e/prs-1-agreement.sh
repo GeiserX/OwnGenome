@@ -28,7 +28,8 @@
 if panel_measure_on; then
   rm -f "${E2E_WORK}/panel-download.status"
   # Its own session, so the case's timeout does not stop it; it ends on its own.
-  setsid nohup timeout 2700 bash "$(dirname "$0")/prs-3-panel-measure.sh" --download \
+  # Leave time for cleanup and failure status before prs-3 stops waiting at 30 min.
+  setsid nohup timeout -k 30 1740 bash "$(dirname "$0")/prs-3-panel-measure.sh" --download \
     > "${E2E_WORK}/logs/panel-download.log" 2>&1 < /dev/null &
   echo "started the 1000 Genomes panel download for case prs-3"
 fi

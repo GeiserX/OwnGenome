@@ -10,6 +10,7 @@
 //! tier of the clinical section and the carrier list), so it is read once
 //! ([`HitsVcf`]) and each section parses the rows it needs.
 
+use super::model::{obj, opt_s};
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
@@ -147,7 +148,7 @@ pub(super) fn has_array_header(path: &str) -> bool {
         .any(|line| array_source(&line))
 }
 
-/// One hit as `clinvar_row` reads it.
+/// One ClinVar hit as the summary collector reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
     pub stars: u8,
@@ -274,8 +275,7 @@ pub struct Frequency {
 }
 
 impl Hit {
-    /// `clinvar_row`: an error is the collector's note (a POS that is no
-    /// integer).
+    /// An error is the collector's note (a POS that is no integer).
     pub fn parse(r: &[String], floor: Floor) -> Result<Hit, String> {
         Self::parse_with_source(r, floor, false)
     }
@@ -417,20 +417,12 @@ impl Hit {
     }
 }
 
-pub fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
-    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-}
-
 pub fn opt_int(x: Option<i128>) -> Value {
     x.map_or(Value::Null, Value::Int)
 }
 
 pub fn opt_f(x: Option<f64>) -> Value {
     x.map_or(Value::Null, Value::Float)
-}
-
-pub fn opt_s(x: Option<&str>) -> Value {
-    x.map_or(Value::Null, |s| Value::Str(s.to_owned()))
 }
 
 // --- the cDNA read check, the scan, the deep intronic sites ----------------------

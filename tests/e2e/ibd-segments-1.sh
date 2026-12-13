@@ -59,10 +59,21 @@ check "the panel's chr20 SNVs and map are there" test -s "${PANEL}/panel/chr20.v
 check_ge "panel SNVs on chr20" "$(wc -l < "${PANEL}/panel/sites.tsv" | tr -d ' ')" 10000
 
 # --- 2. GIAB's chr20 genotypes of the four, from GIAB's bucket -----------------------------
+# The confident regions, each held to its sha256 (from the runner's mirror
+# folder first, tests/fixtures/mirrors.tsv, else GIAB); the VCFs are read over
+# HTTP ranges, chr20 only.
+declare -A BED_SHA=(
+  [HG002]=fba9a57c36ec88e5d14ea3e259c8866c7935f4998d3ec0fa2d6c3962da5b5575
+  [HG003]=652afd3046705af3200f9c87c255fef11bb212dd76c75a19999c9b2df8a3180c
+  [HG004]=88d1c926fdc8abd9c39b3e9fe2af3fc43dd67d284690a3dc6127b369d96bccad
+  [HG005]=24141b618d3b33c1595e73c25e7958673a190482534bd28d0122af1f61758195
+)
 for s in HG002 HG003 HG004 HG005; do
   bed=${TRUTH[$s]}.bed
   [ "$s" = HG005 ] || bed=${TRUTH[$s]}_noinconsistent.bed
-  curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 "$bed" | awk '$1 == "chr20"' > "${CASE_TMP}/${s}.bed"
+  pinned_get "$bed" "${BED_SHA[$s]}" "${CASE_TMP}/${s}.all.bed" || fail "${s}: GIAB's confident regions with their pinned sha256"
+  awk '$1 == "chr20"' "${CASE_TMP}/${s}.all.bed" > "${CASE_TMP}/${s}.bed" 2> /dev/null
+  rm -f "${CASE_TMP}/${s}.all.bed"
   check_ge "${s}: confident regions on chr20" "$(wc -l < "${CASE_TMP}/${s}.bed" | tr -d ' ')" 1000
   docker run --rm -u "$(id -u):$(id -g)" -v "${CASE_TMP}:/w" -w /w "$BCFTOOLS_HTTPS_IMAGE" \
     bcftools view -H -r chr20 -v snps -m2 -M2 "${TRUTH[$s]}.vcf.gz" > "${CASE_TMP}/${s}.vcf" 2> "${CASE_TMP}/${s}.log"

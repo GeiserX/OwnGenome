@@ -119,19 +119,24 @@ process GVCF_PRECHECK {
     og-intake-receipt check ${row} vcf variants/in.vcf.gz variants/in.vcf.gz.idx in.vcf.receipt
     og-intake-receipt check ${row} gvcf companion/in.g.vcf.gz companion/in.g.vcf.gz.idx in.gvcf.receipt
     export OG_INPUT_AT='samplesheet row ${row}, columns vcf and gvcf'
-    # htslib and bcftools find an index beside its file, by name.
-    ln -s in.vcf.gz.idx variants/in.vcf.gz.${names[2]}
-    ln -s in.g.vcf.gz.idx companion/in.g.vcf.gz.${names[3]}
-    bash "${validator}" check-pair "${reference_fai}" in.pair.tsv variants/in.vcf.gz variants/in.vcf.gz.idx companion/in.g.vcf.gz companion/in.g.vcf.gz.idx
-    mkdir checked
-    bash "${validator}" normalize companion/in.g.vcf.gz "${reference_fai}" gVCF "checked/\$OG_GVCF_NAME" ${names[3]}
-    if [ ! -e "checked/\$OG_GVCF_NAME" ]; then
-        ln -s "\$PWD/companion/in.g.vcf.gz" "checked/\$OG_GVCF_NAME"
-        ln -s "\$PWD/companion/in.g.vcf.gz.idx" "checked/\$OG_GVCF_NAME.${names[3]}"
+    # Receipts and pair provenance bind the original indexes. Read contigs
+    # using fresh indexes built from the checked data before normalization.
+    mkdir checked norm fresh
+    ln -s "\$PWD/variants/in.vcf.gz" fresh/in.vcf.gz
+    ln -s "\$PWD/companion/in.g.vcf.gz" fresh/in.g.vcf.gz
+    if [ "${names[2]}" = csi ]; then bcftools index -c fresh/in.vcf.gz; else bcftools index -t fresh/in.vcf.gz; fi
+    if [ "${names[3]}" = csi ]; then bcftools index -c fresh/in.g.vcf.gz; else bcftools index -t fresh/in.g.vcf.gz; fi
+    bash "${validator}" check-pair "${reference_fai}" in.pair.tsv fresh/in.vcf.gz variants/in.vcf.gz.idx fresh/in.g.vcf.gz companion/in.g.vcf.gz.idx
+    bash "${validator}" normalize fresh/in.g.vcf.gz "${reference_fai}" gVCF norm/in.g.vcf.gz ${names[3]}
+    if [ -e norm/in.g.vcf.gz ]; then
+        mv norm/in.g.vcf.gz "checked/\$OG_GVCF_NAME"
+        mv norm/in.g.vcf.gz.${names[3]} "checked/\$OG_GVCF_NAME.${names[3]}"
+    else
+        mv fresh/in.g.vcf.gz "checked/\$OG_GVCF_NAME"
+        mv fresh/in.g.vcf.gz.${names[3]} "checked/\$OG_GVCF_NAME.${names[3]}"
     fi
     og-intake-receipt write ${row} gvcf "checked/\$OG_GVCF_NAME" "checked/\$OG_GVCF_NAME.${names[3]}" checked/in.receipt
     # The VCF copies leave under the VCF's own name.
-    rm variants/in.vcf.gz.${names[2]}
     [ "\$OG_VCF_NAME" = in.vcf.gz ] || mv variants/in.vcf.gz "variants/\$OG_VCF_NAME"
     mv variants/in.vcf.gz.idx "variants/\$OG_VCF_NAME.${names[2]}"
 

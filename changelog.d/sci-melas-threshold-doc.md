@@ -1,0 +1,1 @@
+- Correct the mtDNA step guide, which said m.3243A>G MELAS needs more than 60% heteroplasmy in blood: the blood level is often lower than in muscle or urine and falls with age, so a low blood level does not rule out MELAS or maternally inherited diabetes and deafness.

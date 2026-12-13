@@ -100,14 +100,19 @@ process VCF_PRECHECK {
     def index_type = names[1]
     """
     og-intake-receipt check ${row} ${source} in.vcf.gz in.vcf.gz.idx in.receipt
-    # htslib and bcftools find an index beside its file, by name.
-    ln -s in.vcf.gz.idx in.vcf.gz.${index_type}
     export OG_INPUT_AT='${at}'
-    mkdir checked
-    bash "${validator}" normalize in.vcf.gz "${reference_fai}" VCF "checked/\$OG_VCF_NAME" ${index_type}
-    if [ ! -e "checked/\$OG_VCF_NAME" ]; then
-        ln -s "\$PWD/in.vcf.gz" "checked/\$OG_VCF_NAME"
-        ln -s "\$PWD/in.vcf.gz.idx" "checked/\$OG_VCF_NAME.${index_type}"
+    # Bind the supplied index above, but never trust its contig list.
+    # Build the index before normalize checks aliases, even for a supplied pair.
+    mkdir checked norm fresh
+    ln -s "\$PWD/in.vcf.gz" fresh/in.vcf.gz
+    if [ "${index_type}" = csi ]; then bcftools index -c fresh/in.vcf.gz; else bcftools index -t fresh/in.vcf.gz; fi
+    bash "${validator}" normalize fresh/in.vcf.gz "${reference_fai}" VCF norm/in.vcf.gz ${index_type}
+    if [ -e norm/in.vcf.gz ]; then
+        mv norm/in.vcf.gz "checked/\$OG_VCF_NAME"
+        mv norm/in.vcf.gz.${index_type} "checked/\$OG_VCF_NAME.${index_type}"
+    else
+        mv fresh/in.vcf.gz "checked/\$OG_VCF_NAME"
+        mv fresh/in.vcf.gz.${index_type} "checked/\$OG_VCF_NAME.${index_type}"
     fi
 
     # gVCF: by name (PharmCAT's own rule), by header, or by reference blocks
