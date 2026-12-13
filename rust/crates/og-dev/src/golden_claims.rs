@@ -540,6 +540,9 @@ pub struct Car {
 struct FileResult {
     problems: Vec<Value>,
     cars: u64,
+    /// The claimed text `E`, when no region of it is contested and the file
+    /// exists in it.
+    expected: Option<Vec<u8>>,
 }
 
 fn read(dir: &Path, rel: &str) -> Result<Option<Vec<u8>>, String> {
@@ -622,6 +625,9 @@ fn check_file(main: &Path, regen: &Path, cars: &[Car], rel: &str) -> Result<File
         }
         e = next;
     }
+    if !e.contested.contains(&true) && e.lines != [ABSENT.to_vec()] {
+        res.expected = Some(e.lines.concat());
+    }
     for d in diff(&e.lines, &r) {
         if e.contested[d.s..d.e].iter().any(|&c| c)
             || (d.s == d.e
@@ -656,12 +662,15 @@ fn case_of(rel: &str) -> String {
     rel.split('/').take(2).collect::<Vec<_>>().join("/")
 }
 
-/// Runs the check on every path; returns the JSON result and whether it passed.
+/// Runs the check on every path; returns the JSON result and whether it
+/// passed. With `write_expected`, also writes each path's claimed text `E`
+/// under that directory, where no region of it is contested.
 pub fn check(
     main: &Path,
     regen: &Path,
     cars: &[Car],
     paths: &[String],
+    write_expected: Option<&Path>,
 ) -> Result<(Value, bool), String> {
     if cars.len() > 63 {
         return Err("at most 63 cars".into());
@@ -676,6 +685,13 @@ pub fn check(
             return Err(format!("not a relative golden path: {rel}"));
         }
         let f = check_file(main, regen, cars, rel)?;
+        if let (Some(dir), Some(text)) = (write_expected, &f.expected) {
+            let p = dir.join(rel);
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
         let ok = f.problems.is_empty();
         pass &= ok;
         let case = case_of(rel);
@@ -739,7 +755,7 @@ fn summary(out: &Value) -> String {
     s
 }
 
-const USAGE: &str = "usage: og dev golden-claims --main DIR --regen DIR --paths FILE [--car NAME BASE_DIR HEAD_DIR]... [--note KEY=VALUE]...\n       og dev golden-claims --self-test";
+const USAGE: &str = "usage: og dev golden-claims --main DIR --regen DIR --paths FILE [--car NAME BASE_DIR HEAD_DIR]... [--note KEY=VALUE]... [--write-expected DIR]\n       og dev golden-claims --self-test";
 
 /// `og dev golden-claims`: 0 when every change is claimed, 1 when not, 2 on
 /// a usage or read error.
@@ -749,12 +765,14 @@ pub fn cli(args: &[String]) -> u8 {
     }
     let (mut main, mut regen, mut paths, mut cars) = (None, None, None, Vec::new());
     let mut notes = serde_json::Map::new();
+    let mut write_expected = None;
     let mut i = 0;
     while i < args.len() {
         match (args[i].as_str(), args.get(i + 1)) {
             ("--main", Some(v)) => main = Some(PathBuf::from(v)),
             ("--regen", Some(v)) => regen = Some(PathBuf::from(v)),
             ("--paths", Some(v)) => paths = Some(PathBuf::from(v)),
+            ("--write-expected", Some(v)) => write_expected = Some(PathBuf::from(v)),
             ("--note", Some(v)) if v.contains('=') => {
                 let (k, val) = v.split_once('=').unwrap_or_default();
                 notes.insert(k.to_owned(), Value::from(val));
@@ -785,7 +803,7 @@ pub fn cli(args: &[String]) -> u8 {
             return 2;
         }
     };
-    match check(&main, &regen, &cars, &list) {
+    match check(&main, &regen, &cars, &list, write_expected.as_deref()) {
         Ok((mut out, pass)) => {
             out["notes"] = Value::Object(notes);
             println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
@@ -1093,6 +1111,12 @@ mod self_test {
         ]
     }
 
+    /// Whether the claimed text of a plant is no file: main has none and no
+    /// car adds one.
+    fn plant_e_absent(plant: &Plant) -> bool {
+        plant.main.is_none() && plant.cars.iter().all(|(_, head)| head.is_none())
+    }
+
     /// Runs every plant; returns how many came out wrong.
     pub fn verdicts(dir: &Path) -> Result<Vec<(String, bool, String)>, String> {
         let mut out = Vec::new();
@@ -1116,7 +1140,23 @@ mod self_test {
                     head: put(&format!("head{i}"), *head)?,
                 });
             }
-            let (res, pass) = check(&main, &regen, &cars, &[plant.path.to_string()])?;
+            let expected = root.join("expected");
+            let (res, pass) = check(
+                &main,
+                &regen,
+                &cars,
+                &[plant.path.to_string()],
+                Some(&expected),
+            )?;
+            // The claimed text is written exactly when nothing is contested,
+            // and on a pass it is the regenerated text.
+            let written = std::fs::read(expected.join(plant.path)).ok();
+            let contested = plant.want.contains(&"contested");
+            let expect_ok = match (&written, contested) {
+                (Some(_), true) => false,
+                (Some(w), false) => !pass || plant.regen.map(str::as_bytes) == Some(w.as_slice()),
+                (None, c) => c || plant_e_absent(&plant),
+            };
             let mut kinds: Vec<String> = res["cases"][0]["files"][0]["problems"]
                 .as_array()
                 .into_iter()
@@ -1127,7 +1167,7 @@ mod self_test {
             kinds.dedup();
             let mut want: Vec<String> = plant.want.iter().map(|s| (*s).to_string()).collect();
             want.sort();
-            let right = kinds == want && pass == want.is_empty();
+            let right = kinds == want && pass == want.is_empty() && expect_ok;
             out.push((plant.label.to_string(), right, format!("{kinds:?}")));
         }
         Ok(out)
