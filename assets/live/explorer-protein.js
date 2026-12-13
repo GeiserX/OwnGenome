@@ -188,9 +188,42 @@
   }
 
 
+  function measure(points,a,b){
+    if(!Number.isInteger(a) || !Number.isInteger(b) || !points[a] || !points[b])return null;
+    const p=points[a],q=points[b];
+    return {distance:Math.hypot(...sub(p,q)),low:Math.min(p[3],q[3])<70};
+  }
+  // Counts are distinct residues in the visible report with named sources.
+  // A generic frequency, a teaching example or a different isoform cannot
+  // stand in for a gnomAD observation on this protein.
+  function density(records,build,ref){
+    const clinvar=new Set(),gnomad=new Set();
+    for(const record of records){
+      if(record.teaching)continue;
+      const change=substitution(record,build);
+      if(change?.protein!==ref.protein || ref.sequence[change.at]!==change.from)continue;
+      const f=record.finding;
+      if(f.card==='clinvar')clinvar.add(change.at);
+      for(const [name,value] of f.evidence||[]){
+        if(name==='Frequency' && typeof value==='string'){
+          const af=/^gnomAD AF ([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?)(?:;|$)/i.exec(value);
+          if(af && Number(af[1])>0 && Number(af[1])<=1)gnomad.add(change.at);
+          continue;
+        }
+        if(!/^gnomAD(?:g|e| genomes| exomes)?(?:_| )AF$/i.test(name))continue;
+        if(typeof value!=='number' && typeof value!=='string')continue;
+        const frequency=Number(value);
+        if(frequency>0 && frequency<=1)gnomad.add(change.at);
+      }
+    }
+    const sorted=sites=>[...sites].sort((a,b)=>a-b);
+    return {clinvar:sorted(clinvar),gnomad:sorted(gnomad)};
+  }
+
+
   if (typeof module !== 'undefined') {
-    module.exports = { parse, inspect, geometry, ribbon, teachingCase, substitution };
+    module.exports = { parse, inspect, geometry, ribbon, teachingCase, substitution, density, measure };
     return;
   }
-  window.PGPProtein = { parse, inspect, geometry, ribbon, teachingCase, substitution };
+  window.PGPProtein = { parse, inspect, geometry, ribbon, teachingCase, substitution, density, measure };
 }());

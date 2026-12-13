@@ -31,7 +31,7 @@
   in vec2 pixel;
   flat in vec3 a,b,ink;
   flat in float r;
-  uniform float opacity;
+  uniform float opacity,cutDepth;
   out vec4 colour;
   void main(){
     vec3 d=b-a;
@@ -47,6 +47,7 @@
     if(h<0.)discard;
     vec3 n=vec3(q,sqrt(h))/r;
     float z=axis.z+n.z*r;
+    if(z>cutDepth)discard;
     gl_FragDepth=clamp(.5-z*.09,0.,1.);
     vec3 light=normalize(vec3(-.42,.74,.56));
     float diffuse=.32+.68*max(0.,dot(n,light));
@@ -164,6 +165,9 @@
       const p=points[change.at];
       draw(4,p,p,2.12*scale,gold);
       layers[4].focus=p;
+      layers[4].residues={points,scale,at:change.at};
+      // Reserve one final instance for the movable cursor.
+      draw(4,p,p,0,[1,1,1]);
     }
     return layers;
   }
@@ -185,7 +189,7 @@
     const release=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
     if(!gl.getProgramParameter(program,gl.LINK_STATUS)){release();return null;}
     const loc={};
-    for(const key of ['viewport','angle','focus','zoom','opacity'])loc[key]=gl.getUniformLocation(program,key);
+    for(const key of ['viewport','angle','focus','zoom','opacity','cutDepth'])loc[key]=gl.getUniformLocation(program,key);
     gl.useProgram(program);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
@@ -193,12 +197,23 @@
     function clear(){for(const layer of layers)gl.deleteBuffer(layer.buffer);}
     function set(cell,region,protein){
       clear();
-      layers=scene(cell,region,protein).map(({focus,data})=>{
+      layers=scene(cell,region,protein).map(({focus,data,residues})=>{
         const buffer=gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
         gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
-        return {buffer,focus,count:data.length/10};
+        return {buffer,focus,count:data.length/10,residues};
       });
+    }
+    function probe(at,cut){
+      const layer=layers[4];
+      if(!layer?.residues)return;
+      const {points,scale,at:site}=layer.residues;
+      layer.cut=cut && points[at];
+      layer.cursor=Boolean(points[at]) && at!==site;
+      if(!layer.cursor)return;
+      const p=points[at];
+      gl.bindBuffer(gl.ARRAY_BUFFER,layer.buffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER,(layer.count-1)*40,new Float32Array([...p,...p,1.64*scale,.98,.97,1]));
     }
     function frame(camera,yaw,pitch,zoom){
       const w=canvas.width,h=canvas.height,unit=Math.min(w*.82,h*.88);
@@ -206,13 +221,18 @@
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.uniform2f(loc.viewport,unit/w,unit/h);
       gl.uniform2f(loc.angle,yaw,pitch);
-      layers.forEach(({buffer,count,focus},i)=>{
+      layers.forEach(({buffer,count,focus,cut,residues,cursor},i)=>{
         const pose=S.pose(camera,i);
         if(pose.alpha<.001 || !count)return;
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.uniform1f(loc.opacity,pose.alpha);
-        gl.uniform1f(loc.zoom,pose.scale*zoom*(i>0 && i<4?Math.min(1.42,.89*w/h):1));
-        gl.uniform3fv(loc.focus,mix(origin,focus,Math.max(0,Math.min(1,camera-i))));
+        const scale=pose.scale*zoom*(cut?3:i>0 && i<4?Math.min(1.42,.89*w/h):1);
+        gl.uniform1f(loc.zoom,scale);
+        gl.uniform1f(loc.cutDepth,cut?2.25*residues.scale*scale:1000);
+        // Approach the unsmoothed reference site as the protein resolves.
+        // At rest it is the pivot, including during manual orbit and zoom.
+        const approach=residues?pose.alpha:Math.max(0,Math.min(1,camera-i));
+        gl.uniform3fv(loc.focus,cut||mix(origin,focus,approach));
         gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
         let offset=0;
         [3,3,1,3].forEach((size,index)=>{
@@ -221,11 +241,13 @@
           gl.vertexAttribDivisor(index,1);
           offset+=size*4;
         });
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count-(residues && !cursor?1:0));
       });
+      const protein=layers[4];
+      return camera===4 && !!protein?.residues && !(protein.cut && protein.cursor);
     }
     canvas.addEventListener('webglcontextlost',()=>{if(!closed)lost();});
-    return {set,frame,dispose(){closed=true;clear();gl.deleteProgram(program);release();}};
+    return {set,frame,probe,dispose(){closed=true;clear();gl.deleteProgram(program);release();}};
   }
   window.PGPSpace=renderer;
 }());

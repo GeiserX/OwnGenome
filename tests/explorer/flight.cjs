@@ -53,6 +53,33 @@ module.exports = async function flight(page,renderer) {
     assert.match(await viewer.locator('.gx-focus').innerText(),/HFE/);
     assert.match(await canvas.getAttribute('aria-label'),/HFE/);
     assert.doesNotMatch(await viewer.locator('.gx-status3').innerText(),/Unrelated/);
+    const residue=viewer.getByRole('slider',{name:'Reference residue'});
+    assert.equal(await residue.count(),1);
+    assert.equal(await residue.inputValue(),'282');
+    const marker=viewer.locator('.gx-site-pin');
+    assert.equal(await marker.count(),1);
+    assert.equal(await marker.innerText(),'C282');
+    const aligned=async()=>{
+      const box=await canvas.boundingBox(),pin=await marker.boundingBox();
+      assert.ok(pin && Math.abs(pin.x+pin.width/2-box.x-box.width/2)<2 &&
+        Math.abs(pin.y+pin.height/2-box.y-box.height/2)<2);
+    };
+    await aligned();
+    await canvas.press('ArrowRight');
+    await canvas.screenshot();
+    await aligned();
+    const original=await canvas.screenshot();
+    await residue.press('ArrowRight');
+    assert.match(await viewer.locator('.gx-distance').innerText(),/283.*Å/);
+    assert.notDeepEqual(await canvas.screenshot(),original);
+    await viewer.getByRole('button',{name:'Focus residue'}).click();
+    assert.match(await viewer.locator('.gx-distance').innerText(),/Cutaway/);
+    await page.waitForSelector('.gx-site-pin',{state:'hidden'});
+    await viewer.getByRole('button',{name:'Show full fold'}).click();
+    await marker.waitFor();
+    await aligned();
+    await viewer.getByRole('button',{name:'Gene',exact:true}).click();
+    assert.equal(await marker.isVisible(),false);
   }else{
     await viewer.getByText(/3D requires WebGL2/).waitFor();
     assert.equal(await viewer.locator('canvas[tabindex]').count(),0);

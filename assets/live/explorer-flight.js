@@ -70,6 +70,74 @@
     if(level!==0)add(host,node('p','read-note',record.teaching?'Gold · rs1800562. Public teaching case.':r.pins.length+' visible variant start(s) in the selected locus. Reads unavailable.'));
   }
 
+  function residues(host,protein,records,build,select){
+    const {ref,change}=protein;
+    const n=ref.points.length;
+    const x=i=>Math.round((i+.5)*1000/n);
+    const profile=svg('svg',{viewBox:'0 0 1000 164','aria-hidden':true});
+    const chart=svg('path',{fill:'#427ba4'});
+    chart.setAttribute('d','M0 162 '+ref.points.map((p,i)=>'L'+x(i)+' '+Math.round(162-1.55*p[3])).join(' ')+' L1000 162Z');
+    add(profile,chart,svg('line',{x1:0,x2:1000,y1:54,y2:54,stroke:'#bad4ec','stroke-width':2,'stroke-dasharray':'7 9'}));
+    const bar=(at,colour)=>svg('line',{x1:x(at),x2:x(at),y1:1,y2:164,stroke:colour,'stroke-width':7});
+    const cursor=bar(change.at,'#fff');
+    add(profile,bar(change.at,'#ffc667'),cursor);
+    const slider=el('input',{type:'range',min:1,max:n,value:change.at+1,'aria-label':'Reference residue'});
+    const distance=node('output','distance');
+    let cut=false;
+    function read(){
+      const at=Number(slider.value)-1;
+      const result=P.measure(ref.points,change.at,at);
+      cursor.setAttribute('x1',x(at));
+      cursor.setAttribute('x2',x(at));
+      cursor.setAttribute('visibility',at===change.at?'hidden':'visible');
+      const label=ref.sequence[at]+(at+1);
+      slider.setAttribute('aria-valuetext',label);
+      distance.textContent=(cut?'Cutaway · ':'')+label+' · pLDDT '+ref.points[at][3].toFixed(1)+
+        ' · '+result.distance.toFixed(1)+' Å from '+change.from+(change.at+1)+
+        (result.low?' · Low confidence at one or both sites.':'');
+      select(at,cut);
+    }
+    const focus=button('Focus residue',()=>{
+      cut=!cut;
+      focus.textContent=cut?'Show full fold':'Focus residue';
+      read();
+    });
+    slider.addEventListener('input',read);
+    profile.addEventListener('pointermove',e=>{
+      const box=profile.getBoundingClientRect();
+      slider.value=1+Math.floor(n*(e.clientX-box.left)/box.width);
+      read();
+    });
+    add(host,node('div','kicker','EXPERT · PROTEIN'),node('h4','track-title','AlphaFold pLDDT · 0 to 100'),
+      profile,slider,distance,focus,node('p','read-note','C-alpha distance on the reference. Dashed line at 70. Low confidence can make distances unreliable.'));
+    if(!records.length){
+      add(host,node('p','read-note','This teaching case has no personal annotation tracks.'));
+      read();
+      return;
+    }
+    const sources=P.density(records,build,ref);
+    const bins=Math.min(48,n);
+    add(host,node('h4','track-title','Visible report sites per interval'));
+    for(const [name,sites] of [['ClinVar',sources.clinvar],['gnomAD',sources.gnomad]]){
+      if(!sites.length){
+        add(host,node('p','read-note',name+' · no mapped evidence in this report'));
+        continue;
+      }
+      const counts=Array(bins).fill(0);
+      for(const at of sites)counts[Math.floor(at*bins/n)]++;
+      const peak=Math.max(...counts);
+      const plot=svg('svg',{viewBox:'0 0 1000 86','aria-hidden':true});
+      counts.forEach((count,i)=>{
+        const height=80*count/peak;
+        if(count)add(plot,svg('rect',{x:i*1000/bins,y:80-height,width:1000/bins-1,height,fill:'#68dacc'}));
+      });
+      add(host,node('div','read-note',name+' · '+sites.length+' residues · peak '+peak+' per bin'),plot);
+    }
+    add(host,node('p','read-note','Distinct positions on this peptide in the visible findings only. These tracks do not estimate population frequency or database coverage.'));
+    read();
+  }
+
+
   window.PGPFlight=function(dialog,layout,model,records,loadGenes,proteinButton){
     const replay=document.documentElement.dataset.mode==='replay';
     const reduce=matchMedia('(prefers-reduced-motion: reduce)');
@@ -115,7 +183,13 @@
     add(bar,back,play,mode,zoomOut,zoomIn,reset);
     add(nav,...stopButtons);
     add(overlay,levelName,heading,location,badge);
-    add(stage,overlay,bar,nav);
+    // This annotation marks the projection of the C-alpha even when a
+    // nearer ribbon hides it. Only show it when the site is centred.
+    const pin=node('span','site-pin'),tag=node('span','site-tag');
+    pin.setAttribute('aria-hidden','true');
+    pin.hidden=true;
+    add(pin,tag);
+    add(stage,pin,overlay,bar,nav);
     add(side,node('div','kicker','VISIBLE FINDINGS'),switcher,missing,status,trackBox,caption,note,evidence,credits);
     add(space,stage,side);
     add(dialog,space);
@@ -124,7 +198,9 @@
     let camera=0,level=0,yaw=0,pitch=0,zoom=1;
     const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
     function draw(){
-      if(renderer)renderer.frame(camera,yaw,pitch,zoom);
+      if(!renderer)return;
+      const centred=renderer.frame(camera,yaw,pitch,zoom);
+      if(pin.hidden===centred)pin.hidden=!centred;
     }
     function animate(now){
       frame=0;
@@ -240,15 +316,23 @@
       if(level===3 && active.teaching)status.textContent='GENCODE v50 · HFE · MANE Select ENST00000357618.10. Six exons in transcript order. Gold marks c.845G>A.';
       if(isProtein){
         const {change,ref,match}=protein;
+        tag.textContent=change.from+(change.at+1);
         status.textContent=(active.teaching?'Teaching substitution on a reference model. ':'Selected substitution on a reference model. ')+
           ref.protein+' · '+change.from+(change.at+1)+(change.to||'')+' · pLDDT '+match.confidence.toFixed(1)+
-          (match.confidence<70?' · Low confidence.':'')+' This shape does not predict the effect of a change. '+
+          (match.confidence<70?' · Low confidence.':'')+' Gold marks the projected site, even behind a ribbon. This shape does not predict the effect of a change. '+
           (ref.secondary?'Cartoon from mmCIF helices and strands. ':'C-alpha trace. ')+
           'Blue ≥90 · teal 70–89 · sand 50–69 · violet <50. '+proteinCredit;
       }
       stopButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===level)));
       trackBox.hidden=!expert;
-      if(expert)tracks(trackBox,region,active,level);
+      renderer?.probe(null,false);
+      if(expert && isProtein){
+        trackBox.replaceChildren();
+        residues(trackBox,protein,active.teaching?[]:records,model.doc.build,(at,cut)=>{
+          renderer?.probe(at,cut);
+          schedule();
+        });
+      }else if(expert)tracks(trackBox,region,active,level);
       evidence.replaceChildren();
       if(expert)add(evidence,window.PGPUI.facts(f.evidence));
       for(const text of f.caveat?.slice(1)||[])add(evidence,el('p',{},text));
@@ -316,6 +400,7 @@
       renderer=null;
       canvas?.remove();
       canvas=null;
+      pin.hidden=true;
       switcher.disabled=true;
       mode.disabled=true;
       play.disabled=true;
@@ -392,6 +477,7 @@
       renderer=null;
       canvas?.remove();
       canvas=null;
+      pin.hidden=true;
       delete space.dataset.ready;
       cell=null;
     }
