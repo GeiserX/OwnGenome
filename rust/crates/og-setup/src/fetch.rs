@@ -808,6 +808,8 @@ fn fetch_impl(
                     );
                     // Free the mismatched file's disk space before downloading its
                     // replacement so preflight size-only accounting cannot run short.
+                    // A wrong pin now deletes the old file before the download, which
+                    // is the accepted cost of freeing the space first.
                     if let Err(e) = fs::remove_file(r.dest)
                         && e.kind() != io::ErrorKind::NotFound
                     {
