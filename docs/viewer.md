@@ -56,7 +56,13 @@ In a viewport at most 330 px tall, such as the map's reads panel, the viewer hid
 | `REF_FASTA` | as in every step | The reference. Its `.fai` must sit beside it. |
 | `OG` | `bin/og` | The `og` binary to run. |
 
-The script leaves out a file it does not find, and says so. A BAM or CRAM needs its index (`.bai`, `.crai`) beside it. A VCF is read in pieces through a `.tbi` the viewer builds in memory from that VCF. It never sends the `.tbi` or `.csi` beside the VCF, which may be stale or belong to another file, and it does not change them. The first view of a large VCF waits while the index is built. A VCF no index can be built for (not bgzipped, or not sorted) is read whole.
+The script leaves out a file it does not find, and says so. A BAM or CRAM needs its index (`.bai`, `.crai`, or a `.csi` beside a BAM) beside it.
+
+A VCF is read in pieces through a `.tbi` the viewer builds in memory from that VCF. The viewer never sends the `.tbi` or `.csi` beside a VCF, which may be stale or belong to another file, and it does not change them. A VCF with only a `.csi` beside it gets a built `.tbi` too, when one can be built.
+
+- **Building takes time.** The first view of a VCF reads all of it once. For a calls VCF that takes seconds. A multi-GB gVCF passed with `VCF=` can take a minute or more: one 2.23 GB gVCF took 55 to 85 seconds on our test machine. The viewer keeps the last 8 indexes it built, and builds again after one of them is dropped, after the VCF changes, and for a VCF changed less than 2 seconds before its build started.
+- **A changed VCF needs a reload.** The URLs of a VCF and of its index carry the VCF's generation (from its device, inode, size, mtime and ctime). When the VCF is replaced or written while a page is open, both answer 409 ("reload the page") instead of sending one version of the VCF with the index of another. A reload reads the new VCF and builds its index. On a filesystem whose clock counts whole seconds, a second write within the same second as the build can go unseen for that one answer; such a build is never kept.
+- **A VCF no index can be built for** (not bgzipped, or not sorted) is loaded whole when it is at most 16 MiB as stored. igv.js then reads it in one request and keeps every record in the page's memory. In our measurement, a 16 MiB gzip VCF of synthetic calls (68 MB of text, 773,000 records) took 445 MB of the tab's JavaScript heap, and the heap grew in step with the file. A VCF that compresses better takes more. A larger one is left out, and the page and `og view serve` say why. The server also refuses a request for all of such a VCF (413). A VCF the viewer cannot read right now (it is being written, or a read failed) is never loaded whole: its index is built again on the next request.
 
 The command needs `og` built for this machine (`scripts/setup.sh --og`; on macOS that is the native build `bin/og` picks), but no `python3` and no Docker. The first run downloads igv.js (version 3.8.10, the `IGV_JS_VERSION` line in `versions.env`) into `GENOME_DIR/tools/igv.js-3.8.10/` and checks its sha256. After that it needs no network.
 
@@ -117,7 +123,12 @@ The server starts at once. How fast a view loads depends on the disk and the rea
 - Manta's diploid SVs come before step 22's consensus;
 - the server listens on 127.0.0.1 and not on the machine's other address;
 - it answers byte ranges of the BAM exactly, and refuses unknown paths, a foreign `Host` and a forwarded request;
-- in headless Chrome, igv.js starts on the config, the policy blocks nothing it needs, and it reads the BAM, its index, the reference and the VCF. A control with an empty igv.js must not reach that state.
+- the index of each VCF is built from that VCF: a stale `.tbi`, a `.csi` of another file, or a `.csi` alone beside it is never sent, on `og view serve` and on the live site;
+- a VCF replaced while a page is open is never read through the old index (409), and a reload gets the new VCF and its index;
+- a VCF touched while its index is built is never loaded whole, and the next build is used;
+- a VCF no index can be built for is loaded whole at 16 MiB and left out, with the reason, at one byte more;
+- a VCF changed less than 2 seconds before its build started is built again on the next request;
+- in headless Chrome, igv.js starts on the config, the policy blocks nothing it needs, and it reads the BAM, its index, the reference and the VCF through the served index; a VCF loaded whole shows its variants, and a VCF left out shows its reason. A control with an empty igv.js must not reach that state.
 
 `rust/crates/og-browser/tests/rv_viewer_shell.rs`, in the same job, checks the page itself in headless Chrome, at 1440x900 and on a 390x844 phone, with igv.js started on a synthetic reference and VCF. The page is dark, one `h1` names the sample, one `main` holds the error box and igv.js, and the page says what search takes. On the phone the page is no wider than the screen. When `config.json` answers 500, the error box has `role="alert"`, says what failed and what to check, and offers Try again, which starts the viewer once the server answers. A stub serves the page with the policy of `og view serve`, and the test keeps that policy equal to og-live's.
 

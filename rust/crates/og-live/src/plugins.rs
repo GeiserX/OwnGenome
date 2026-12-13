@@ -767,7 +767,7 @@ fn viewer_part(
 
 /// `(config, files)` of one run's viewer: the run folder's reads, VCF and SV
 /// VCF that lie inside the run and the root, each track with its index
-/// there too (a VCF's index is built from it, [`viewer::private_tbi`]).
+/// there too (a VCF's index is built from it, [`viewer::vcf_index`]).
 /// Files 0 and 1 are the reference and its `.fai`, from any folder.
 fn run_config(
     live: &Live,
@@ -905,25 +905,15 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
         return viewer_send(req, 200, "application/json", text.as_bytes());
     }
     if let Some(dm) = rest.strip_prefix("data/")
-        && let Some((n, fname)) = dm.split_once('/')
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
-        && !fname.is_empty()
-        && let Ok(n) = n.parse::<usize>()
-        && let Some(Some(f)) = files.get(n)
-        && f.name() == unquote(fname)
+        && let Some((f, generation)) = viewer::slot(&files, dm)
     {
-        return match f {
-            viewer::Served::File(p) => viewer_file(req, "application/octet-stream", p),
-            viewer::Served::PrivateTbi(vcf) => match viewer::private_tbi(vcf) {
-                Ok(tbi) => viewer_part(
-                    req,
-                    "application/octet-stream",
-                    &mut io::Cursor::new(&tbi[..]),
-                    tbi.len() as u64,
-                ),
-                Err(_) => req.deny(404, None),
-            },
+        let data = "application/octet-stream";
+        if let viewer::Served::File(p) = f {
+            return viewer_file(req, data, p);
+        }
+        return match viewer::open_slot(f, generation.as_deref(), req.header("range")) {
+            Ok(mut b) => viewer_part(req, data, &mut b.reader, b.size),
+            Err((code, why)) => viewer_send(req, code, TEXT, format!("{why}\n").as_bytes()),
         };
     }
     req.deny(404, None)

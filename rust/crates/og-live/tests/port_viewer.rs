@@ -7,7 +7,8 @@
 //! Moved here from tests/test_viewer.py, check for check: the config, the
 //! locus check, the byte ranges, the refused paths and Host headers, the
 //! loopback-only bind, and the page in a headless Chrome. New: a reversed
-//! locus and a request a proxy forwarded are refused.
+//! locus and a request a proxy forwarded are refused, and the VCF index the
+//! viewer builds itself ("the VCF index the viewer serves" below).
 //!
 //! The browser check needs Chrome and the igv.js release versions.env pins
 //! (downloaded once into the test's scratch and checked by sha256). Without
@@ -182,42 +183,79 @@ fn write_vcf(
     all.extend(BGZF_EOF);
     fs::write(path, all).unwrap();
     if index {
-        let order: Vec<&str> = contigs.iter().map(|(n, _)| n.as_str()).collect();
-        let mut names: Vec<&str> = records.iter().map(|r| r.0).collect();
-        names.sort_by_key(|n| order.iter().position(|o| o == n));
-        names.dedup();
-        let nm: Vec<u8> = names.iter().flat_map(|n| n.bytes().chain([0])).collect();
-        let recs: Vec<_> = records
-            .iter()
-            .map(|(c, p, r, _, _)| {
-                let i = names.iter().position(|n| n == c).unwrap();
-                (i, p - 1, p - 1 + r.len() as i64)
-            })
-            .collect();
-        let mut tbi = b"TBI\x01".to_vec();
-        for v in [
-            names.len() as i32,
-            2,
-            1,
-            2,
-            0,
-            i32::from(b'#'),
-            0,
-            nm.len() as i32,
-        ] {
-            tbi.extend(v.to_le_bytes());
-        }
-        tbi.extend(&nm);
-        tbi.extend(binning_index(
-            names.len(),
-            &recs,
-            (b0.len() as i64) << 16,
-            ((b0.len() + b1.len()) as i64) << 16,
-        ));
-        let mut out = bgzf_block(&tbi);
-        out.extend(BGZF_EOF);
-        fs::write(format!("{}.tbi", path.display()), out).unwrap();
+        fs::write(
+            format!("{}.tbi", path.display()),
+            vcf_index_of(contigs, records, false),
+        )
+        .unwrap();
     }
+}
+
+/// The index of the VCF [`write_vcf`] writes for `records`, as BGZF: a
+/// `.tbi`, or with `csi` a `.csi` (min_shift 14, depth 5, the tabix header
+/// as its auxiliary data).
+fn vcf_index_of(
+    contigs: &[(String, String)],
+    records: &[(&str, i64, String, String, &str)],
+    csi: bool,
+) -> Vec<u8> {
+    let (head, body) = vcf_text(contigs, records);
+    let (b0, b1) = (
+        bgzf_block(head.as_bytes()).len() as i64,
+        bgzf_block(body.as_bytes()).len() as i64,
+    );
+    let order: Vec<&str> = contigs.iter().map(|(n, _)| n.as_str()).collect();
+    let mut names: Vec<&str> = records.iter().map(|r| r.0).collect();
+    names.sort_by_key(|n| order.iter().position(|o| o == n));
+    names.dedup();
+    let nm: Vec<u8> = names.iter().flat_map(|n| n.bytes().chain([0])).collect();
+    let recs: Vec<_> = records
+        .iter()
+        .map(|(c, p, r, _, _)| {
+            let i = names.iter().position(|n| n == c).unwrap();
+            (i, p - 1, p - 1 + r.len() as i64)
+        })
+        .collect();
+    let mut conf = Vec::new();
+    for v in [2, 1, 2, 0, i32::from(b'#'), 0, nm.len() as i32] {
+        conf.extend(v.to_le_bytes());
+    }
+    conf.extend(&nm);
+    let (rec_voff, end_voff) = (b0 << 16, (b0 + b1) << 16);
+    let mut idx = Vec::new();
+    if csi {
+        idx.extend(b"CSI\x01");
+        for v in [14, 5, conf.len() as i32] {
+            idx.extend(v.to_le_bytes());
+        }
+        idx.extend(&conf);
+        idx.extend((names.len() as i32).to_le_bytes());
+        for r in 0..names.len() {
+            let mut bins: Vec<u32> = recs
+                .iter()
+                .filter(|x| x.0 == r)
+                .map(|&(_, b, e)| reg2bin(b, e))
+                .collect();
+            bins.sort_unstable();
+            bins.dedup();
+            idx.extend((bins.len() as i32).to_le_bytes());
+            for b in bins {
+                idx.extend(b.to_le_bytes());
+                idx.extend(rec_voff.to_le_bytes());
+                idx.extend(1i32.to_le_bytes());
+                idx.extend(rec_voff.to_le_bytes());
+                idx.extend(end_voff.to_le_bytes());
+            }
+        }
+    } else {
+        idx.extend(b"TBI\x01");
+        idx.extend((names.len() as i32).to_le_bytes());
+        idx.extend(&conf);
+        idx.extend(binning_index(names.len(), &recs, rec_voff, end_voff));
+    }
+    let mut out = bgzf_block(&idx);
+    out.extend(BGZF_EOF);
+    out
 }
 
 /// The header and the record lines of a VCF of `records`.
@@ -452,18 +490,30 @@ fn the_config_names_the_samples_files_and_checks_the_locus() {
             .ends_with("S_sorted.bam.bai")
     );
     // Each VCF gets the index the viewer builds from it, never the file
-    // beside it; the SV VCF, which has none beside it, too.
+    // beside it; the SV VCF, which has none beside it, too. Both URLs carry
+    // the VCF's generation, the same in both.
     for (track, vcf) in [
         (&t[1], "vcf/S.vcf.gz"),
         (&t[2], "sv_merged/S_sv_consensus.vcf.gz"),
     ] {
-        let url = str_at(track, &["indexURL"]).unwrap();
-        assert!(url.ends_with(".vcf.gz.tbi"), "{url}");
+        let (url, index) = (
+            str_at(track, &["url"]).unwrap(),
+            str_at(track, &["indexURL"]).unwrap(),
+        );
+        assert!(index.ends_with(".vcf.gz.tbi"), "{index}");
+        assert_eq!(file_of(&cfg, url), Served::Vcf(gd.join("S").join(vcf)));
         assert_eq!(
-            file_of(&cfg, url),
+            file_of(&cfg, index),
             Served::PrivateTbi(gd.join("S").join(vcf))
         );
+        let generation = |u: &str| u.split('/').nth(2).unwrap().to_owned();
+        let g = generation(url);
+        assert!(
+            g.len() == 16 && g.bytes().all(|b| b.is_ascii_hexdigit()) && generation(index) == g,
+            "{url} {index}"
+        );
     }
+    assert_eq!(viewer::WHOLE_LIMIT, LIMIT);
     // The same bytes Python's json.dumps(cfg, indent=1) wrote.
     assert!(cfg.to_json().starts_with("{\n \"sample\": \"S\",\n \"locus\": \"chr1:451\",\n \"reference\": {\n  \"id\": \"reference\""));
     assert_eq!(json::loads(&cfg.to_json()).unwrap(), cfg.json);
@@ -749,6 +799,9 @@ fn og_view_serve_refuses_a_bad_start() {
 
 // --- the VCF index the viewer serves ---------------------------------------------------------
 
+/// The largest VCF the viewer loads whole ([`viewer::WHOLE_LIMIT`]).
+const LIMIT: u64 = 16 << 20;
+
 /// Two records on chr1, 2.4 kb apart: a region query at 2900 shows whether
 /// an index finds the second one.
 fn two_records(
@@ -765,6 +818,22 @@ fn two_records(
         .collect()
 }
 
+/// [`two_records`] with the second record moved to `chrom`:`pos`.
+fn moved_records(
+    contigs: &[(String, String)],
+    chrom: &'static str,
+    pos: i64,
+) -> Vec<(&'static str, i64, String, String, &'static str)> {
+    let mut r = two_records(contigs);
+    let seq = &contigs[usize::from(chrom == "chr2")].1;
+    let p = pos as usize;
+    r[1].0 = chrom;
+    r[1].1 = pos;
+    r[1].2 = seq[p - 1..p].to_owned();
+    r[1].3 = "ACGT".replace(&r[1].2, "")[..1].to_owned();
+    r
+}
+
 /// The VCF of `records` as BGZF with stored (uncompressed) blocks: two VCFs
 /// whose text has the same length have the same size.
 fn stored_vcf(
@@ -778,21 +847,83 @@ fn stored_vcf(
     all
 }
 
-/// A real `.tbi`, but of another file: the same contig and records behind
-/// a longer header, so every offset in it is wrong for the sample's VCF.
-fn foreign_tbi(dir: &Path, contigs: &[(String, String)]) -> Vec<u8> {
+/// Writes at `path` a BGZF VCF of `records` (as given, so out of order
+/// when they are) behind header padding, of exactly `size` bytes: the
+/// header block, padding blocks of stored `##note` lines, the records
+/// block and the EOF block.
+fn padded_vcf(
+    path: &Path,
+    contigs: &[(String, String)],
+    records: &[(&str, i64, String, String, &str)],
+    size: u64,
+) {
+    let (head, body) = vcf_text(contigs, records);
+    let (first, rest) = head.split_once('\n').unwrap();
+    let start = bgzf_block(format!("{first}\n").as_bytes());
+    let end = bgzf_block(format!("{rest}{body}").as_bytes());
+    let note = |n: usize| {
+        bgzf_block_at(
+            format!("##note={}\n", "A".repeat(n)).as_bytes(),
+            Compression::none(),
+        )
+    };
+    let (full, overhead) = (60_000, note(60_000).len() - 60_000);
+    let fixed = (start.len() + end.len() + BGZF_EOF.len()) as u64;
+    let left = size - fixed;
+    let per = (full + overhead) as u64;
+    let (mut n, last) = (left / per, left % per);
+    // The rest goes in the last padding blocks, each with room for its own
+    // overhead and a "##note=\n" line: one block, or two that share a
+    // full block and a rest too small for a block of its own.
+    let mut tail = vec![last];
+    if last > 0 && last < (overhead + 9) as u64 {
+        n -= 1;
+        let both = per + last;
+        tail = vec![both / 2, both - both / 2];
+    }
+    let mut f = std::io::BufWriter::new(fs::File::create(path).unwrap());
+    f.write_all(&start).unwrap();
+    let block = note(full);
+    for _ in 0..n {
+        f.write_all(&block).unwrap();
+    }
+    for len in tail.into_iter().filter(|&l| l > 0) {
+        // Stored deflate splits long data into more blocks, so the size of
+        // a block is found by trying.
+        let mut text = len as usize - overhead;
+        let mut rest = note(text);
+        for _ in 0..4 {
+            text = (text as i64 + len as i64 - rest.len() as i64) as usize;
+            rest = note(text);
+        }
+        assert!(
+            rest.len() as u64 == len && rest.len() <= 65536,
+            "a padding block of {} bytes, want {len}",
+            rest.len()
+        );
+        f.write_all(&rest).unwrap();
+    }
+    f.write_all(&end).unwrap();
+    f.write_all(&BGZF_EOF).unwrap();
+    drop(f);
+    assert_eq!(
+        fs::metadata(path).unwrap().len(),
+        size,
+        "{}",
+        path.display()
+    );
+}
+
+/// A real index of another file (`other.vcf.gz` in `dir`): the same contig
+/// and records behind a longer header, so every offset in it is wrong for
+/// the sample's VCF. A `.tbi`, or with `csi` a `.csi`. That file's path and
+/// the index's bytes.
+fn foreign_index(dir: &Path, contigs: &[(String, String)], csi: bool) -> (PathBuf, Vec<u8>) {
     let mut more = contigs.to_vec();
     more.push(("chrUn_padding_contig_name".into(), "A".repeat(10)));
     let other = dir.join("other.vcf.gz");
-    write_vcf(&other, &more, &two_records(contigs), true);
-    fs::read(dir.join("other.vcf.gz.tbi")).unwrap()
-}
-
-/// A `.csi` that is not the index of this VCF.
-fn bad_csi() -> Vec<u8> {
-    let mut out = bgzf_block(b"CSI\x01this is not the index of the VCF beside it");
-    out.extend(BGZF_EOF);
-    out
+    write_vcf(&other, &more, &two_records(contigs), false);
+    (other, vcf_index_of(&more, &two_records(contigs), csi))
 }
 
 /// og-io's index of the VCF at `vcf` as it is now, inflated.
@@ -811,23 +942,36 @@ fn inflated(dir: &Path, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The positions of the records of `vcf` in chr1:`beg`-`end` that the index
-/// `index` finds; none when the index cannot be read or points elsewhere.
-fn found_through(dir: &Path, vcf: &Path, index: &[u8], beg: u64, end: u64) -> Vec<String> {
-    let p = dir.join("query.tbi");
+/// The positions of the records of `vcf` in `chrom`:`beg`-`end` that the
+/// index `index` (a `.tbi` or `.csi`, read by its magic) finds, or the
+/// error the reader met.
+fn query(
+    dir: &Path,
+    vcf: &Path,
+    index: &[u8],
+    chrom: &str,
+    beg: u64,
+    end: u64,
+) -> Result<Vec<String>, String> {
+    let p = dir.join("query.idx");
     fs::write(&p, index).unwrap();
-    let Ok(mut r) = og_io::tabix::Reader::with_index(vcf, &p) else {
-        return Vec::new();
-    };
-    r.query("chr1", beg, end)
-        .map_while(Result::ok)
-        .filter_map(|l| {
-            String::from_utf8_lossy(&l)
+    let mut r = og_io::tabix::Reader::with_index(vcf, &p).map_err(|e| e.to_string())?;
+    r.query(chrom, beg, end)
+        .map(|l| {
+            let l = l.map_err(|e| e.to_string())?;
+            Ok(String::from_utf8_lossy(&l)
                 .split('\t')
                 .nth(1)
-                .map(str::to_owned)
+                .unwrap_or_default()
+                .to_owned())
         })
         .collect()
+}
+
+/// [`query`] on chr1 that must succeed.
+fn found_through(dir: &Path, vcf: &Path, index: &[u8], beg: u64, end: u64) -> Vec<String> {
+    query(dir, vcf, index, "chr1", beg, end)
+        .unwrap_or_else(|e| panic!("reading {} through the index: {e}", vcf.display()))
 }
 
 /// og live serve on the genome folder `gd`, its viewer on `fa`, with run S.
@@ -847,12 +991,17 @@ fn live_site(gd: &Path, fa: &Path, igv: &Path) -> og_live::server::Server {
     og_live::server::Server::start(c).unwrap()
 }
 
+/// The config the viewer at `base` serves.
+fn served_config(port: u16, base: &str) -> Value {
+    let (code, _, body) = get(port, "GET", &format!("{base}/config.json"), &[]);
+    assert_eq!(code, 200, "{base}/config.json");
+    json::loads(std::str::from_utf8(&body).unwrap()).unwrap()
+}
+
 /// The track of the VCF named `vcf_name` in the config the viewer at
 /// `base` serves, and every `data/` URL of that config.
 fn track_of(port: u16, base: &str, vcf_name: &str) -> (Option<Value>, Vec<String>) {
-    let (code, _, body) = get(port, "GET", &format!("{base}/config.json"), &[]);
-    assert_eq!(code, 200, "{base}/config.json");
-    let cfg = json::loads(std::str::from_utf8(&body).unwrap()).unwrap();
+    let cfg = served_config(port, base);
     let t = tracks(&cfg);
     let mut urls = vec![
         str_at(&cfg, &["reference", "fastaURL"]).unwrap().to_owned(),
@@ -872,10 +1021,24 @@ fn track_of(port: u16, base: &str, vcf_name: &str) -> (Option<Value>, Vec<String
     (track, urls)
 }
 
+/// The `url` and `indexURL` of the sample's small-variant track at `base`.
+fn vcf_urls(port: u16, base: &str, what: &str) -> (String, String) {
+    let (track, _) = track_of(port, base, "S.vcf.gz");
+    let track = track.unwrap_or_else(|| panic!("{what}: no small-variant track"));
+    let at = |k: &str| {
+        format!(
+            "{base}/{}",
+            str_at(&track, &[k]).unwrap_or_else(|| panic!("{what}: no {k} in {track:?}"))
+        )
+    };
+    (at("url"), at("indexURL"))
+}
+
 /// Checks what the viewer at `base` serves as the index of the sample's VCF
 /// `vcf`: a `.tbi` URL whose bytes are og-io's index of the VCF on disk now,
-/// which finds chr1:2900; byte ranges of it; and no `data/` route that
-/// answers with one of the files in `beside`. Returns the served bytes.
+/// which finds chr1:2900, and byte ranges of it. No URL of the config, and
+/// no `data/` URL that names an index beside the VCF, answers with one of
+/// the files in `beside`. Returns the served bytes.
 fn check_served_index(
     port: u16,
     base: &str,
@@ -884,13 +1047,10 @@ fn check_served_index(
     dir: &Path,
     what: &str,
 ) -> Vec<u8> {
-    let (track, urls) = track_of(port, base, "S.vcf.gz");
-    let track = track.unwrap_or_else(|| panic!("{what}: no small-variant track"));
-    let url = str_at(&track, &["indexURL"])
-        .unwrap_or_else(|| panic!("{what}: the VCF has no index URL"))
-        .to_owned();
+    let (_, urls) = track_of(port, base, "S.vcf.gz");
+    let (vcf_url, url) = vcf_urls(port, base, what);
     assert!(url.ends_with("/S.vcf.gz.tbi"), "{what}: {url}");
-    let (code, h, served) = get(port, "GET", &format!("{base}/{url}"), &[]);
+    let (code, h, served) = get(port, "GET", &url, &[]);
     assert_eq!(code, 200, "{what}: {url}");
     assert_eq!(header(&h, "accept-ranges"), Some("bytes"), "{what}");
     assert!(
@@ -903,36 +1063,26 @@ fn check_served_index(
         "{what}: the served index must find chr1:2900"
     );
     let n = served.len();
-    let (code, h, body) = get(
-        port,
-        "GET",
-        &format!("{base}/{url}"),
-        &[("Range", "bytes=0-9")],
-    );
+    let (code, h, body) = get(port, "GET", &url, &[("Range", "bytes=0-9")]);
     assert_eq!((code, body.as_slice()), (206, &served[..10]), "{what}");
     assert_eq!(
         header(&h, "content-range").map(str::to_owned),
         Some(format!("bytes 0-9/{n}"))
     );
-    let (code, _, body) = get(
-        port,
-        "GET",
-        &format!("{base}/{url}"),
-        &[("Range", "bytes=-28")],
-    );
+    let (code, _, body) = get(port, "GET", &url, &[("Range", "bytes=-28")]);
     assert_eq!(
         (code, body.as_slice()),
         (206, &BGZF_EOF[..]),
         "{what}: a suffix range"
     );
     let past = format!("bytes={n}-");
-    let (code, h, _) = get(port, "GET", &format!("{base}/{url}"), &[("Range", &past)]);
+    let (code, h, _) = get(port, "GET", &url, &[("Range", &past)]);
     assert_eq!(code, 416, "{what}");
     assert_eq!(
         header(&h, "content-range").map(str::to_owned),
         Some(format!("bytes */{n}"))
     );
-    let (code, h, body) = get(port, "HEAD", &format!("{base}/{url}"), &[]);
+    let (code, h, body) = get(port, "HEAD", &url, &[]);
     assert_eq!(
         (
             code,
@@ -948,6 +1098,26 @@ fn check_served_index(
             !beside.contains(&body),
             "{what}: {u} sent a file beside the VCF"
         );
+    }
+    // Every slot asked for the names of the index files beside the VCF,
+    // with and without the VCF's generation: none of them is sent.
+    let generation = vcf_url.rsplit('/').nth(1).unwrap().to_owned();
+    for n in 0..10 {
+        for name in ["S.vcf.gz.tbi", "S.vcf.gz.csi"] {
+            for u in [
+                format!("{base}/data/{n}/{name}"),
+                format!("{base}/data/{n}/{generation}/{name}"),
+            ] {
+                let (code, _, body) = get(port, "GET", &u, &[]);
+                assert!(
+                    !beside.contains(&body),
+                    "{what}: {u} sent a file beside the VCF"
+                );
+                if u != url {
+                    assert_eq!(code, 404, "{what}: {u}");
+                }
+            }
+        }
     }
     served
 }
@@ -975,22 +1145,40 @@ fn index_case(name: &str, case: &str, live: bool) {
     let igv = fake_igv(scratch.path());
     let vcf = gd.join("S/vcf/S.vcf.gz");
     let (tbi, csi) = (gd.join("S/vcf/S.vcf.gz.tbi"), gd.join("S/vcf/S.vcf.gz.csi"));
-    let foreign = foreign_tbi(scratch.path(), &contigs);
     // write_vcf gives the VCF its own good .tbi.
     write_vcf(&vcf, &contigs, &two_records(&contigs), true);
-    match case {
-        "a stale .tbi" => fs::write(&tbi, &foreign).unwrap(),
-        "a bad .csi beside a good .tbi" => fs::write(&csi, bad_csi()).unwrap(),
-        "a .csi alone" => {
+    let foreign = match case {
+        "a stale .tbi" => {
+            let (other, bytes) = foreign_index(scratch.path(), &contigs, false);
+            fs::write(&tbi, &bytes).unwrap();
+            (other, bytes)
+        }
+        "a foreign .csi beside a good .tbi" => {
+            let (other, bytes) = foreign_index(scratch.path(), &contigs, true);
+            fs::write(&csi, &bytes).unwrap();
+            (other, bytes)
+        }
+        "a foreign .csi alone" => {
+            let (other, bytes) = foreign_index(scratch.path(), &contigs, true);
             fs::remove_file(&tbi).unwrap();
-            fs::write(&csi, bad_csi()).unwrap();
+            fs::write(&csi, &bytes).unwrap();
+            (other, bytes)
         }
         _ => unreachable!("{case}"),
-    }
-    // Positive control: the stale .tbi hides chr1:2900.
+    };
+    // Controls: the foreign index is a valid index (of its own file it
+    // finds chr1:2900), and on the sample's VCF it does not find it.
+    assert_eq!(
+        found_through(scratch.path(), &foreign.0, &foreign.1, 2899, 2900),
+        ["2900"],
+        "control: the foreign index is the index of its own file"
+    );
+    let through = query(scratch.path(), &vcf, &foreign.1, "chr1", 2899, 2900);
     assert!(
-        found_through(scratch.path(), &vcf, &foreign, 2899, 2900).is_empty(),
-        "control: the stale .tbi must hide chr1:2900"
+        !through
+            .as_ref()
+            .is_ok_and(|v| v.iter().any(|p| p == "2900")),
+        "control: the foreign index must not find chr1:2900 in the sample's VCF: {through:?}"
     );
     let beside: Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> = [&tbi, &csi]
         .into_iter()
@@ -1050,23 +1238,27 @@ fn a_stale_tbi_is_never_served_by_the_live_site() {
 }
 
 #[test]
-fn a_bad_csi_beside_a_good_tbi_is_never_served_by_og_view_serve() {
-    index_case("viewer-bad-csi", "a bad .csi beside a good .tbi", false);
+fn a_foreign_csi_beside_a_good_tbi_is_never_served_by_og_view_serve() {
+    index_case("viewer-bad-csi", "a foreign .csi beside a good .tbi", false);
 }
 
 #[test]
-fn a_bad_csi_beside_a_good_tbi_is_never_served_by_the_live_site() {
-    index_case("viewer-bad-csi-live", "a bad .csi beside a good .tbi", true);
+fn a_foreign_csi_beside_a_good_tbi_is_never_served_by_the_live_site() {
+    index_case(
+        "viewer-bad-csi-live",
+        "a foreign .csi beside a good .tbi",
+        true,
+    );
 }
 
 #[test]
-fn a_csi_alone_is_never_served_by_og_view_serve() {
-    index_case("viewer-csi-alone", "a .csi alone", false);
+fn a_foreign_csi_alone_is_never_served_by_og_view_serve() {
+    index_case("viewer-csi-alone", "a foreign .csi alone", false);
 }
 
 #[test]
-fn a_csi_alone_is_never_served_by_the_live_site() {
-    index_case("viewer-csi-alone-live", "a .csi alone", true);
+fn a_foreign_csi_alone_is_never_served_by_the_live_site() {
+    index_case("viewer-csi-alone-live", "a foreign .csi alone", true);
 }
 
 #[test]
@@ -1090,16 +1282,9 @@ fn a_vcf_without_an_index_is_read_through_the_viewers_own() {
             scratch.path(),
             &format!("no index, {base:?}"),
         );
-        let url = str_at(&track_of(port, base, "S.vcf.gz").0.unwrap(), &["url"])
-            .unwrap()
-            .to_owned();
+        let (url, _) = vcf_urls(port, base, "no index");
         let raw = fs::read(&vcf).unwrap();
-        let (code, _, body) = get(
-            port,
-            "GET",
-            &format!("{base}/{url}"),
-            &[("Range", "bytes=0-17")],
-        );
+        let (code, _, body) = get(port, "GET", &url, &[("Range", "bytes=0-17")]);
         assert_eq!(
             (code, body.as_slice()),
             (206, &raw[..18]),
@@ -1109,7 +1294,7 @@ fn a_vcf_without_an_index_is_read_through_the_viewers_own() {
 }
 
 #[test]
-fn a_vcf_no_index_can_be_built_for_is_read_whole() {
+fn a_small_vcf_no_index_can_be_built_for_is_read_whole() {
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-unindexable");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -1119,7 +1304,7 @@ fn a_vcf_no_index_can_be_built_for_is_read_whole() {
     let live = live_site(&gd, &fa, &igv);
     // Loaded whole, never through the stale .tbi beside it, and never an
     // error page.
-    let foreign = foreign_tbi(scratch.path(), &contigs);
+    let (_, foreign) = foreign_index(scratch.path(), &contigs, false);
     let (head, body) = vcf_text(&contigs, &two_records(&contigs));
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), Compression::new(6));
     gz.write_all(format!("{head}{body}").as_bytes()).unwrap();
@@ -1156,24 +1341,347 @@ fn a_vcf_no_index_can_be_built_for_is_read_whole() {
 }
 
 #[test]
-fn the_index_follows_the_vcf_when_it_changes_in_place() {
+fn a_vcf_no_index_can_be_built_for_is_left_out_above_16_mib() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-whole-limit");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let igv = fake_igv(scratch.path());
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
+    let live = live_site(&gd, &fa, &igv);
+    // Unsorted, so no index can be built: one byte over 16 MiB it is left
+    // out, with the reason; at 16 MiB it is loaded whole.
+    let mut backwards = two_records(&contigs);
+    backwards.reverse();
+    for size in [LIMIT + 1, LIMIT] {
+        padded_vcf(&vcf, &contigs, &backwards, size);
+        let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+        let srv = Server::start(&cfg, &assets(), &igv, 0, None).unwrap();
+        for (port, base) in [(srv.port(), ""), (live.port(), "/runs/S/viewer")] {
+            let what = format!("{size} bytes, {base:?}");
+            let served = served_config(port, base);
+            let notes = match &served {
+                Value::Object(m) => format!("{:?}", m.get("notes")),
+                _ => String::new(),
+            };
+            let (track, _) = track_of(port, base, "S.vcf.gz");
+            // A request for all of the VCF, whatever generation it names:
+            // at the limit it is sent, above it refused.
+            let whole = format!("{base}/data/4/0000000000000000/S.vcf.gz");
+            let (whole_code, _, body) = get(port, "GET", &whole, &[]);
+            if size == LIMIT {
+                let Some(Value::Object(t)) = track else {
+                    panic!("{what}: no small-variant track")
+                };
+                assert_eq!(t.get("indexed"), Some(&Value::Bool(false)), "{what}");
+                assert_eq!(notes, "None", "{what}");
+                let url = format!("{base}/{}", str_at(&Value::Object(t), &["url"]).unwrap());
+                let (code, h, _) = get(port, "HEAD", &url, &[]);
+                assert_eq!(
+                    (code, header(&h, "content-length")),
+                    (200, Some(LIMIT.to_string().as_str())),
+                    "{what}: sent whole"
+                );
+                assert_eq!(
+                    whole_code, 409,
+                    "{what}: a made-up generation is refused as stale"
+                );
+            } else {
+                assert!(track.is_none(), "{what}: {track:?}");
+                assert!(
+                    notes.contains("S small variants are not shown")
+                        && notes.contains("S.vcf.gz")
+                        && notes.contains("16 MiB"),
+                    "{what}: {notes}"
+                );
+                assert!(
+                    whole_code == 413 && String::from_utf8_lossy(&body).contains("too large"),
+                    "{what}: {whole_code}"
+                );
+            }
+        }
+    }
+    // A range of the large VCF is not refused as too large (the limit is on
+    // sending all of it); with a made-up generation it is refused as stale.
+    let (code, _, body) = get(
+        live.port(),
+        "GET",
+        "/runs/S/viewer/data/4/0000000000000000/S.vcf.gz",
+        &[("Range", "bytes=0-9")],
+    );
+    assert_eq!(
+        (code, body.len()),
+        (409, STALE_TEXT.len() + 1),
+        "a range of an old generation is refused as stale"
+    );
+}
+
+/// What a request of an old generation of a VCF or its index answers.
+const STALE_TEXT: &str = "this VCF changed after the page loaded: reload the page";
+
+/// Each server: (port, base), with `og view serve` started on a config
+/// built now.
+fn both(gd: &Path, fa: &Path, igv: &Path) -> (Server, og_live::server::Server) {
+    let cfg = sample_config(gd, fa, Some("chr1:451"));
+    (
+        Server::start(&cfg, &assets(), igv, 0, None).unwrap(),
+        live_site(gd, fa, igv),
+    )
+}
+
+#[test]
+fn a_replaced_vcf_is_never_read_through_the_old_index() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-replaced");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let igv = fake_igv(scratch.path());
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
+    // A has its second record on chr1, B on chr2:900.
+    let a = stored_vcf(&contigs, &two_records(&contigs));
+    let b = stored_vcf(&contigs, &moved_records(&contigs, "chr2", 900));
+    let (local, live) = {
+        fs::write(&vcf, &a).unwrap();
+        both(&gd, &fa, &igv)
+    };
+    for (port, base) in [(local.port(), ""), (live.port(), "/runs/S/viewer")] {
+        let what = format!("{base:?}");
+        fs::write(&vcf, &a).unwrap();
+        let (url, index_url) = vcf_urls(port, base, &what);
+        let (code, _, index) = get(port, "GET", &index_url, &[]);
+        assert_eq!(code, 200, "{what}");
+        assert_eq!(
+            inflated(scratch.path(), &index),
+            built_index(&vcf),
+            "{what}"
+        );
+        // Replaced by a rename between the index request and the range
+        // read: the old URLs no longer answer with any bytes of B.
+        let next = gd.join("S/vcf/S.vcf.gz.new");
+        fs::write(&next, &b).unwrap();
+        fs::rename(&next, &vcf).unwrap();
+        for u in [&url, &index_url] {
+            let (code, _, body) = get(port, "GET", u, &[("Range", "bytes=0-")]);
+            assert_eq!(
+                (code, String::from_utf8_lossy(&body).trim_end()),
+                (409, STALE_TEXT),
+                "{what}: {u} after the VCF was replaced"
+            );
+        }
+        // A reload: the new URLs serve B and B's index, which finds chr2:900.
+        let (url2, index_url2) = vcf_urls(port, base, &what);
+        assert_ne!(url2, url, "{what}");
+        let (code, _, index2) = get(port, "GET", &index_url2, &[]);
+        assert_eq!(code, 200, "{what}");
+        assert_eq!(
+            inflated(scratch.path(), &index2),
+            built_index(&vcf),
+            "{what}"
+        );
+        assert_eq!(
+            query(scratch.path(), &vcf, &index2, "chr2", 899, 900),
+            Ok(vec!["900".to_owned()]),
+            "{what}"
+        );
+        let (code, _, body) = get(port, "GET", &url2, &[("Range", "bytes=0-")]);
+        assert_eq!((code, body), (206, b.clone()), "{what}");
+    }
+}
+
+/// A BGZF VCF of the two records behind about `mib` MiB of stored header
+/// padding: sorted, so an index can be built, and large enough that the
+/// build takes a while.
+fn big_vcf(path: &Path, contigs: &[(String, String)], mib: u64) {
+    padded_vcf(path, contigs, &two_records(contigs), mib << 20);
+}
+
+/// Runs `f` while another thread sets the mtime of `path` to now every
+/// 10 ms (the content stays as it is). Its result and how many times the
+/// mtime was set while it ran.
+fn touched_during<T: Send>(path: &Path, f: impl FnOnce() -> T + Send) -> (T, usize) {
+    std::thread::scope(|scope| {
+        let task = scope.spawn(f);
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        let mut n = 0;
+        while !task.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+            file.set_modified(std::time::SystemTime::now()).unwrap();
+            n += 1;
+        }
+        (task.join().unwrap(), n)
+    })
+}
+
+#[test]
+fn a_vcf_touched_while_its_index_builds_is_not_loaded_whole() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-touched");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let igv = fake_igv(scratch.path());
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
+    let live = live_site(&gd, &fa, &igv);
+    // A larger VCF until the build is long enough to be touched during it.
+    let mut mib = 32;
+    let (cfg, live_cfg) = loop {
+        big_vcf(&vcf, &contigs, mib);
+        let (cfg, n) = touched_during(&vcf, || sample_config(&gd, &fa, Some("chr1:451")));
+        let (live_cfg, m) = touched_during(&vcf, || served_config(live.port(), "/runs/S/viewer"));
+        if n >= 5 && m >= 5 {
+            println!(
+                "a {mib} MiB VCF: touched {n} times while og view serve built its config, {m} times while the live site did"
+            );
+            break (cfg, live_cfg);
+        }
+        assert!(
+            mib < 512,
+            "the build of {mib} MiB was touched only {n} and {m} times"
+        );
+        mib *= 2;
+    };
+    // Built while the VCF changed: the track keeps its index URL, so the
+    // next request builds again; it is never loaded whole.
+    let local = Server::start(&cfg, &assets(), &igv, 0, None).unwrap();
+    for (port, base, during) in [
+        (local.port(), "", cfg.json.clone()),
+        (live.port(), "/runs/S/viewer", live_cfg),
+    ] {
+        let what = format!("{base:?}");
+        let t = tracks(&during)
+            .into_iter()
+            .find(|x| str_at(x, &["url"]).is_some_and(|u| u.ends_with("/S.vcf.gz")))
+            .unwrap_or_else(|| panic!("{what}: no small-variant track"));
+        let Value::Object(m) = &t else { panic!() };
+        assert!(
+            !m.contains_key("indexed") && m.contains_key("indexURL"),
+            "{what}: built while the VCF changed: {t:?}"
+        );
+        // The old generation is refused, and the build after the change
+        // is the one served.
+        let old = format!("{base}/{}", str_at(&t, &["indexURL"]).unwrap());
+        assert_eq!(get(port, "GET", &old, &[]).0, 409, "{what}: {old}");
+        let (_, index_url) = vcf_urls(port, base, &what);
+        let (code, _, index) = get(port, "GET", &index_url, &[]);
+        assert_eq!(code, 200, "{what}");
+        assert_eq!(
+            inflated(scratch.path(), &index),
+            built_index(&vcf),
+            "{what}"
+        );
+        assert_eq!(
+            found_through(scratch.path(), &vcf, &index, 2899, 2900),
+            ["2900"]
+        );
+    }
+}
+
+#[test]
+fn a_vcf_changed_just_before_its_build_is_built_again() {
+    // A build is kept only when the VCF's last change was 2 s or more
+    // before the build started. Here the change is about 2 - D/2 s before
+    // the start of a build that takes D s, so the build ends after the
+    // 2 s mark: it must not be kept, and the next request builds again.
+    // A kept build answers in a fraction of the time a build takes.
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-settled");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let igv = fake_igv(scratch.path());
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
+    let live = live_site(&gd, &fa, &igv);
+    let config = || {
+        let t = std::time::Instant::now();
+        let cfg = served_config(live.port(), "/runs/S/viewer");
+        (t.elapsed(), cfg)
+    };
+    let touch = || {
+        let f = fs::OpenOptions::new().write(true).open(&vcf).unwrap();
+        f.set_modified(std::time::SystemTime::now()).unwrap();
+        std::time::Instant::now()
+    };
+    // D: the shortest of two builds of a VCF older than 2 s, grown until
+    // it takes at least 0.6 s.
+    let mut mib = 32;
+    let d = loop {
+        big_vcf(&vcf, &contigs, mib);
+        let mut d = Duration::MAX;
+        for _ in 0..2 {
+            touch();
+            std::thread::sleep(Duration::from_millis(2200));
+            d = d.min(config().0);
+        }
+        if d >= Duration::from_millis(600) {
+            break d;
+        }
+        assert!(mib < 1024, "a build of {mib} MiB took only {d:?}");
+        mib *= 2;
+    };
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let changed = touch();
+        let start = Duration::from_secs(2).saturating_sub(d / 2);
+        std::thread::sleep(start.saturating_sub(changed.elapsed()));
+        let (first, _) = config();
+        let (second, _) = config();
+        let (third, _) = config();
+        seen.push((first, second, third));
+        println!(
+            "build {d:?} ({mib} MiB); started {start:?} after the change: {first:?}, then {second:?}, then {third:?}"
+        );
+        // The trial counts when the first build did not wait long for
+        // another test's build, and the third answer came from the kept
+        // build (so the timing tells a kept build from a new one).
+        if first < d * 3 / 2 + Duration::from_millis(300) && third < d / 4 {
+            assert!(
+                second >= d / 2,
+                "a build that started {start:?} after the change was kept: \
+                 the next answer took {second:?}, a build takes {d:?}"
+            );
+            return;
+        }
+    }
+    panic!("no trial could tell a kept build from a new one: {seen:?}, a build takes {d:?}");
+}
+
+#[test]
+fn each_change_of_the_vcf_gets_its_own_index() {
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-index-cache");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
     let vcf = gd.join("S/vcf/S.vcf.gz");
     fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
-    // Two VCFs of one size: the second record moves from chr1 to chr2.
+    // Three VCFs of one size: both records on chr1, one on each contig,
+    // both on chr2.
     let one = stored_vcf(&contigs, &two_records(&contigs));
-    let mut moved = two_records(&contigs);
-    moved[1].0 = "chr2";
+    let mut moved = moved_records(&contigs, "chr2", 1000);
     let two = stored_vcf(&contigs, &moved);
-    assert_eq!(one.len(), two.len());
+    moved[0] = moved_records(&contigs, "chr2", 451)[1].clone();
+    let three = stored_vcf(&contigs, &moved);
+    assert!(one.len() == two.len() && two.len() == three.len());
+    let builds: Vec<Vec<u8>> = [&one, &two, &three]
+        .iter()
+        .map(|v| {
+            let p = scratch.path().join("each.vcf.gz");
+            fs::write(&p, v).unwrap();
+            built_index(&p)
+        })
+        .collect();
+    assert!(builds[0] != builds[1] && builds[1] != builds[2] && builds[0] != builds[2]);
     fs::write(&vcf, &one).unwrap();
-    // Older than a coarse clock's tick, so the viewer keeps its first build.
-    std::thread::sleep(Duration::from_millis(2200));
+    // Each request comes more than 2 s after the change, so each build may
+    // be kept, and the next change must not be answered from it.
+    let settle = || std::thread::sleep(Duration::from_millis(2200));
+    settle();
     let cfg = sample_config(&gd, &fa, Some("chr1:451"));
     let srv = Server::start(&cfg, &assets(), &fake_igv(scratch.path()), 0, None).unwrap();
-    let first = check_served_index(srv.port(), "", &vcf, &[], scratch.path(), "before");
+    let index = |what: &str| {
+        let (_, url) = vcf_urls(srv.port(), "", what);
+        let (code, _, body) = get(srv.port(), "GET", &url, &[]);
+        assert_eq!(code, 200, "{what}");
+        (url, inflated(scratch.path(), &body))
+    };
+    let (url1, first) = index("first");
+    assert_eq!(first, builds[0]);
     let before = fs::metadata(&vcf).unwrap();
 
     // Written in place: the same inode and size, and the old mtime put back.
@@ -1189,27 +1697,27 @@ fn the_index_follows_the_vcf_when_it_changes_in_place() {
             (before.ino(), before.len(), before.modified().unwrap())
         );
     }
-    let (track, _) = track_of(srv.port(), "", "S.vcf.gz");
-    let url = str_at(&track.unwrap(), &["indexURL"]).unwrap().to_owned();
-    let (code, _, second) = get(srv.port(), "GET", &format!("/{url}"), &[]);
-    assert_eq!(code, 200);
+    settle();
+    let (url2, second) = index("written in place");
     assert!(
-        inflated(scratch.path(), &second) == built_index(&vcf),
-        "written in place with its mtime put back, the VCF must get a new index"
+        second == builds[1] && url2 != url1,
+        "written in place with its mtime put back, the VCF must get a new index and a new URL"
     );
-    assert_ne!(
-        inflated(scratch.path(), &first),
-        inflated(scratch.path(), &second)
+    assert_eq!(
+        index("again").1,
+        builds[1],
+        "the second VCF's index, asked again"
     );
 
-    // Replaced by a rename.
+    // Replaced by a rename with a third VCF of the same size.
     let tmp = gd.join("S/vcf/S.vcf.gz.new");
-    fs::write(&tmp, &one).unwrap();
+    fs::write(&tmp, &three).unwrap();
     fs::rename(&tmp, &vcf).unwrap();
-    let (_, _, third) = get(srv.port(), "GET", &format!("/{url}"), &[]);
+    settle();
+    let (url3, third) = index("replaced");
     assert!(
-        inflated(scratch.path(), &third) == built_index(&vcf),
-        "a VCF replaced by a rename must get a new index"
+        third == builds[2] && url3 != url2,
+        "a VCF replaced by a rename must get a new index and a new URL"
     );
 }
 
@@ -1269,16 +1777,19 @@ const ASK_VARIANTS: &str = "(function(){var t=window.pgpTestBrowser.tracks.find(
     window.pgpTestVariants=f.map(function(x){return x.start;}).join(',')||'none';},\
     function(e){window.pgpTestVariants='error: '+e;});return true;})()";
 
-/// Opens the viewer of `cfg` in Chrome with `igv` as igv.min.js: the
-/// page's status, what the policy blocked, the requests it made, and the
-/// small variants igv.js read ([`ASK_VARIANTS`]).
-fn load_page(
-    chrome: &Path,
-    scratch: &Path,
-    name: &str,
-    cfg: &Config,
-    igv: &Path,
-) -> (String, String, Vec<String>, String) {
+/// What the page did: its status, what the policy blocked, the requests it
+/// made, the small variants igv.js read ([`ASK_VARIANTS`]), and the notes
+/// it shows.
+struct Page {
+    status: String,
+    blocked: String,
+    log: Vec<String>,
+    variants: String,
+    notes: String,
+}
+
+/// Opens the viewer of `cfg` in Chrome with `igv` as igv.min.js.
+fn load_page(chrome: &Path, scratch: &Path, name: &str, cfg: &Config, igv: &Path) -> Page {
     let lines = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&lines);
     let log: Logger = Box::new(move |l: &str| sink.lock().unwrap().push(l.to_owned()));
@@ -1305,6 +1816,10 @@ fn load_page(
     };
     let status = text(b.eval("document.documentElement.dataset.pgpStatus || ''"));
     let blocked = text(b.eval("document.documentElement.dataset.pgpBlocked || ''"));
+    let notes = text(b.eval(
+        "(function(){var n=document.getElementById('notes');\
+         return n&&!n.hidden?n.textContent:'';})()",
+    ));
     let variants = match b.eval(ASK_VARIANTS) {
         Ok(_) => text(Ok(b
             .wait("window.pgpTestVariants", Duration::from_secs(20))
@@ -1314,7 +1829,13 @@ fn load_page(
     drop(b);
     drop(srv);
     let log = lines.lock().unwrap().clone();
-    (status, blocked, log, variants)
+    Page {
+        status,
+        blocked,
+        log,
+        variants,
+        notes,
+    }
 }
 
 #[test]
@@ -1331,14 +1852,21 @@ fn the_page_starts_igv_on_the_config() {
     write_vcf(&vcf, &contigs, &two_records(&contigs), false);
     fs::write(
         gd.join("S/vcf/S.vcf.gz.tbi"),
-        foreign_tbi(scratch.path(), &contigs),
+        foreign_index(scratch.path(), &contigs, false).1,
     )
     .unwrap();
     let cfg = sample_config(&gd, &fa, Some("chr1:451"));
     let igv = pinned_igv(Path::new(env!("CARGO_TARGET_TMPDIR")));
 
-    let (status, blocked, log, variants) = load_page(&chrome, scratch.path(), "real", &cfg, &igv);
+    let Page {
+        status,
+        blocked,
+        log,
+        variants,
+        notes,
+    } = load_page(&chrome, scratch.path(), "real", &cfg, &igv);
     let all = log.join("\n");
+    assert_eq!(notes, "", "no VCF is left out");
     assert_eq!(
         variants, "450,2899",
         "igv.js read both variants through the served index; requests:\n{all}"
@@ -1348,6 +1876,10 @@ fn the_page_starts_igv_on_the_config() {
             .any(|l| l.contains("/S.vcf.gz.tbi HTTP/1.1\" 200"))
             && log.iter().any(|l| l.contains("/S.vcf.gz HTTP/1.1\" 206")),
         "igv.js fetched the VCF's index whole and the VCF by ranges:\n{all}"
+    );
+    assert!(
+        !log.iter().any(|l| l.contains("/S.vcf.gz HTTP/1.1\" 200")),
+        "igv.js never fetched all of the indexed VCF:\n{all}"
     );
     assert_eq!(
         status, "ready",
@@ -1373,9 +1905,51 @@ fn the_page_starts_igv_on_the_config() {
     // Red control: an empty igv.min.js. The same check must see an error.
     let empty = scratch.path().join("empty-igv.min.js");
     fs::write(&empty, "").unwrap();
-    let (status, _, _, _) = load_page(&chrome, scratch.path(), "control", &cfg, &empty);
+    let page = load_page(&chrome, scratch.path(), "control", &cfg, &empty);
     assert!(
-        status.starts_with("error: "),
-        "control: the page reported {status:?} without igv.js"
+        page.status.starts_with("error: "),
+        "control: the page reported {:?} without igv.js",
+        page.status
+    );
+
+    // A small VCF no index can be built for (plain gzip), with the stale
+    // .tbi still beside it: igv.js loads it whole and shows both variants.
+    let (head, body) = vcf_text(&contigs, &two_records(&contigs));
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), Compression::new(6));
+    gz.write_all(format!("{head}{body}").as_bytes()).unwrap();
+    fs::write(&vcf, gz.finish().unwrap()).unwrap();
+    let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+    let page = load_page(&chrome, scratch.path(), "whole", &cfg, &igv);
+    let all = page.log.join("\n");
+    assert_eq!(
+        (page.status.as_str(), page.variants.as_str()),
+        ("ready", "450,2899"),
+        "igv.js loaded the VCF whole; requests:\n{all}"
+    );
+    assert!(
+        page.log
+            .iter()
+            .any(|l| l.contains("/S.vcf.gz HTTP/1.1\" 200"))
+            && !all.contains("S.vcf.gz.tbi"),
+        "igv.js fetched the VCF whole and no index:\n{all}"
+    );
+
+    // One byte over the limit, and no index can be built: the track is
+    // left out, and the page says why.
+    let mut backwards = two_records(&contigs);
+    backwards.reverse();
+    padded_vcf(&vcf, &contigs, &backwards, LIMIT + 1);
+    let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+    let page = load_page(&chrome, scratch.path(), "left-out", &cfg, &igv);
+    let all = page.log.join("\n");
+    assert_eq!(page.status, "ready", "requests:\n{all}");
+    assert!(
+        page.notes.contains("S small variants are not shown") && page.notes.contains("16 MiB"),
+        "the page says why the VCF is left out: {:?}",
+        page.notes
+    );
+    assert!(
+        !page.log.iter().any(|l| l.contains("S.vcf.gz HTTP")),
+        "the page never asked for the VCF:\n{all}"
     );
 }

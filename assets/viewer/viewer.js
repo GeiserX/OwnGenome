@@ -5,7 +5,8 @@
 //
 // The state goes on <html data-pgp-status>: "loading", "ready" or
 // "error: <why>"; a request the Content-Security-Policy blocked is added to
-// data-pgp-blocked. rust/crates/og-live/tests/port_viewer.rs reads both from a
+// data-pgp-blocked, and the config's notes (why a VCF is not shown) to
+// data-pgp-notes. rust/crates/og-live/tests/port_viewer.rs reads them from a
 // headless browser.
 "use strict";
 
@@ -61,6 +62,19 @@
         track.visibilityWindow = 50000;
       }
     });
+    // A VCF the server cannot show (no index can be built and it is too large to load whole)
+    // is left out of the tracks; the config says why, and the page shows it.
+    const notes = Array.isArray(cfg.notes) ? cfg.notes : [];
+    if (notes.length) {
+      const box = document.getElementById("notes");
+      box.replaceChildren(...notes.map(function (n) {
+        const p = document.createElement("p");
+        p.textContent = n;
+        return p;
+      }));
+      box.hidden = false;
+      root.dataset.pgpNotes = notes.join(" | ");
+    }
     document.getElementById("sample").textContent = cfg.sample;
     document.title = cfg.sample + " - Genome viewer";
     const browser = await igv.createBrowser(document.getElementById("igv"), {
