@@ -82,32 +82,18 @@ canonical_vcf() {
   CHECKED_VCF="$dir/$name"
 }
 
-# Only the data file enters this directory. A second supplied index could
-# otherwise take precedence over the one we build.
-stage_indexed_vcf() {
-  local input=$1 dest=$2 container_path=$3 kind=$4
-  shift 4
-  stage_variant_input "$input" "$dest" || return
-  run_in "$@" "$BCFTOOLS_IMAGE" bcftools index "--$kind" "$container_path" || return
-  CHECKED_VCF=$dest
-}
-
 # Steps that read one input directly must keep its original chromosome
 # names and must not select a companion. Their workspace is under GENOME_DIR.
+# A VCF without an index is read as supplied. An index beside it is never
+# read: the step reads a private copy indexed from its own bytes.
 prepare_region_vcf() {
-  local input=$1 parent=$2 work index kind=tbi
-  cpath "$input" >/dev/null || return
+  local input=$1 parent=$2 input_c index work
+  input_c=$(cpath "$input") || return
   CHECKED_VCF=$input
-  # A VCF in plain gzip or plain text cannot be indexed: read it as supplied.
-  if ! _bgzf_complete "$input"; then
-    printf 'NOTICE: %s is not bgzip-compressed, so no private index is built for it.\n' "$input" >&2
-    return 0
-  fi
-  if index=$(variant_input_index "$input"); then kind=${index##*.}; fi
+  index=$(variant_input_index "$input") || return 0
   work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
   input_validation_dirs+=("$work")
-  local dest="$work/${input##*/}"
-  stage_indexed_vcf "$input" "$dest" "$(cpath "$dest")" "$kind" --rw "$work"
+  canonical_vcf "$input" "$input_c" "$work" "$(cpath "$work")" "${index##*.}" --rw "$work"
 }
 
 # Prepare the supplied VCF and, when recorded, its indexed companion.

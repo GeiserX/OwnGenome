@@ -45,15 +45,15 @@ DEPTH="${OUTDIR}/${SAMPLE}_bloodtype_depth.tsv"
 NORM="${OUTDIR}/${SAMPLE}_bloodtype_norm.vcf.gz"
 
 echo "=== Blood groups (predicted from the genome): ${SAMPLE} ==="
+mkdir -p "$OUTDIR"
+# An earlier run's results go before any input check or preparation that can fail.
+rm -f "$TABLE" "$EVIDENCE" "$DEPTH" "$NORM" "${NORM}.tbi" "${OUTDIR}/targets.bed" "${OUTDIR}/contigs.txt" "${OUTDIR}/rhd.bed"
 for f in "$VCF" "$REF_FASTA" "${REF_FASTA}.fai"; do
   [ -f "$f" ] || { echo "ERROR: File not found: ${f}" >&2; exit 1; }
 done
 # shellcheck source=lib/companion-input.sh
 . "$(dirname "$0")/lib/companion-input.sh"
 trap cleanup_input_validation EXIT
-mkdir -p "$OUTDIR"
-# An earlier run's results go before any input preparation that can fail.
-rm -f "$TABLE" "$EVIDENCE" "$DEPTH" "$NORM" "${NORM}.tbi" "${OUTDIR}/targets.bed" "${OUTDIR}/contigs.txt" "${OUTDIR}/rhd.bed"
 INPUT_VCF=$VCF
 if [ -z "${2:-}" ] && [ -f "$GVCF" ] && [ ! -f "${VCF}.tbi" ] && [ ! -f "${VCF}.csi" ]; then
   # The companion's pair check needs the VCF's index. Without one, the VCF
@@ -68,8 +68,8 @@ elif variant_input_index "$VCF" >/dev/null; then
   prepare_region_vcf "$VCF" "$OUTDIR"
   VCF=$CHECKED_VCF
 fi
-# A private copy carries an index built from its own bytes. The supplied
-# file (no index, or plain gzip that cannot be indexed) is read from the start.
+# A private copy carries an index built from its own bytes. A supplied
+# file without an index is read from the start.
 INDEXED=no
 if [ "$VCF" != "$INPUT_VCF" ]; then INDEXED=yes; fi
 echo "VCF: ${VCF}"
