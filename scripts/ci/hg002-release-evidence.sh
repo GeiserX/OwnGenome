@@ -13,11 +13,17 @@ score_summary() {
     local floor_file=$2
     awk -F ',' -v region="$region" -v check_floors="$3" '
         FILENAME == ARGV[1] {
-            if (FNR == 1) next
+            if (FNR == 1 || !check_floors) next
             split($0, row, "\t")
-            for (i = 2; check_floors && i <= 4; i++) {
-                if (row[i] !~ /^0\.[0-9]+$/) exit 1
+            # One row per class, each floor a decimal in (0, 1].
+            if ((row[1] == "SNP" || row[1] == "INDEL") && ++floor_rows[row[1]] != 1) bad_floor = 1
+            for (i = 2; i <= 4; i++) {
+                if (row[i] !~ /^(0(\.[0-9]+)?|1(\.0+)?)$/ || row[i] + 0 <= 0) bad_floor = 1
                 floor[row[1], i] = row[i] + 0
+            }
+            if (bad_floor) {
+                printf "invalid chr20 floor table row %d: %s\n", FNR, $0 > "/dev/stderr"
+                exit 1
             }
             next
         }
@@ -150,7 +156,10 @@ score_summary "$evidence/chr20.summary.csv" /dev/null 0 > "$evidence/scores.tsv"
 {
     printf 'configured_image\tresolved_repo_digests\n'
     for image in "$DEEPVARIANT_IMAGE" "$SAMTOOLS_IMAGE" "$BCFTOOLS_IMAGE" "$HG002_HAPPY_IMAGE"; do
-        printf '%s\t%s\n' "$image" "$(docker image inspect --format '{{json .RepoDigests}}' "$image")"
+        digests=$(docker image inspect --format '{{json .RepoDigests}}' "$image") || digests=
+        [[ -n "$digests" && "$digests" != "[]" && "$digests" != null ]] \
+            || die "no resolved digest for $image"
+        printf '%s\t%s\n' "$image" "$digests"
     done
 } > "$evidence/images.tsv"
 (
