@@ -145,13 +145,19 @@
     layers[3].focus=gene(bp(anchor,span));
     if(protein){
       const {ref,change}=protein;
-      const centre=[0,1,2].map(k=>ref.points.reduce((sum,p)=>sum+p[k],0)/ref.points.length);
+      const centre=[0,1,2].map(k=>{
+        const axis=ref.points.map(p=>p[k]);
+        return (Math.min(...axis)+Math.max(...axis))/2;
+      });
       const norm=ref.points.map(p=>centre.map((v,k)=>p[k]-v));
-      const scale=.96/Math.max(1,...norm.map(p=>Math.hypot(...p)));
+      const scale=1.02/Math.max(1,...norm.map(p=>Math.hypot(...p)));
       const points=norm.map(p=>p.map(x=>x*scale));
-      for(let i=0;i<points.length;i++){
-        const score=ref.points[i][3];
-        const c=score>=90?ice:score>=70?mint:score>=50?[.91,.72,.42]:[.62,.45,.81];
+      const colours=score=>score>=90?ice:score>=70?mint:score>=50?[.91,.72,.42]:[.62,.45,.81];
+      const ribbon=window.PGPProtein.ribbon(ref);
+      const project=p=>p.map((x,k)=>(x-centre[k])*scale);
+      for(const [a,b,radius,score] of ribbon)draw(4,project(a),project(b),radius*scale,colours(score));
+      if(!ribbon.length)for(let i=0;i<points.length;i++){
+        const c=colours(ref.points[i][3]);
         const p=points[i],q=points[i+1];
         if(q && Math.hypot(...p.map((x,k)=>x-q[k]))<=4.5*scale)draw(4,p,q,.74*scale,c);
       }

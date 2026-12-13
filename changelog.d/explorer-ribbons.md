@@ -1,0 +1,1 @@
+- Draw AlphaFold reference helices and strands in Explore 3D when the local mmCIF and PDB models agree residue by residue.

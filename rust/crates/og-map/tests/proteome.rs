@@ -81,3 +81,65 @@ fn failed_or_fragmented_imports_publish_nothing_and_allow_retry() {
     assert_eq!(prepare(&models, &peptides, &root.join("copy")).unwrap(), 1);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn secondary_structure_requires_the_same_accession_sequence_and_chain() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("secondary-{}", std::process::id()));
+    let models = root.join("models");
+    fs::create_dir_all(&models).unwrap();
+    let peptides = root.join("peptides.fa");
+    fs::write(&peptides, ">ENSP00000000001.2 pep\nACD\n").unwrap();
+    fs::write(
+        models.join("AF-P12345-F1-model_v6.pdb"),
+        atom(1, "ALA") + &atom(2, "CYS") + &atom(3, "ASP"),
+    )
+    .unwrap();
+    let cif = r#"data_AF-P12345-F1
+loop_
+_struct_conf.beg_label_asym_id
+_struct_conf.beg_label_seq_id
+_struct_conf.beg_label_comp_id
+_struct_conf.conf_type_id
+_struct_conf.end_label_asym_id
+_struct_conf.end_label_seq_id
+_struct_conf.end_label_comp_id
+A 1 ALA HELX_RH_AL_P A 2 CYS
+A 3 ASP STRN A 3 ASP
+#
+loop_
+_atom_site.label_atom_id
+_atom_site.label_seq_id
+_atom_site.label_asym_id
+_atom_site.label_comp_id
+_atom_site.pdbx_sifts_xref_db_acc
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+CA 1 A ALA P12345 3.8 0 0
+CA 2 A CYS P12345 7.6 0 0
+CA 3 A ASP P12345 11.4 0 0
+#
+"#;
+    for (i, data) in [
+        cif.to_string(),
+        cif.replace("P12345", "P54321"),
+        cif.replace("CA 2 A CYS", "CA 2 A ASP"),
+        cif.replace("A 2 CYS", "B 2 CYS"),
+        cif.replace("7.6", "8.1"),
+        cif.replace("A 3 ASP STRN", "A 2 CYS STRN"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(models.join("AF-P12345-F1-model_v6.cif"), data).unwrap();
+        let out = root.join(i.to_string());
+        prepare(&models, &peptides, &out).unwrap();
+        let json = fs::read_to_string(out.join("ENSP00000000001.2.json")).unwrap();
+        assert_eq!(json.contains(r#""secondary":"HHE""#), i == 0);
+        if i > 0 {
+            assert!(!json.contains("secondary"));
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}

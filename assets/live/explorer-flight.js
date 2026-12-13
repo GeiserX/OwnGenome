@@ -229,7 +229,9 @@
         const {change,ref,match,example}=protein;
         status.textContent=(example?'Public example only. Unrelated to this finding. ':'Selected substitution on a reference model. ')+
           ref.protein+' · '+change.from+(change.at+1)+(change.to||'')+' · pLDDT '+match.confidence.toFixed(1)+
-          (match.confidence<70?' · Low confidence.':'')+' This shape does not predict the effect of a change. '+proteinCredit;
+          (match.confidence<70?' · Low confidence.':'')+' This shape does not predict the effect of a change. '+
+          (ref.secondary?'Cartoon from mmCIF helices and strands. ':'C-alpha trace. ')+
+          'Blue ≥90 · teal 70–89 · sand 50–69 · violet <50. '+proteinCredit;
       }
       stopButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===level)));
       trackBox.hidden=!expert;

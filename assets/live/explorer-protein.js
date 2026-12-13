@@ -101,9 +101,55 @@
     return data.subarray(0,cursor);
   }
 
+  // Alpha-helices and strands use a flattened, parallel-transported
+  // ribbon. Only the display rail is smoothed. Site measurements always
+  // use the original C-alpha points, including for the arrow tip.
+  function ribbon(ref) {
+    const {points,secondary}=ref;
+    if(typeof secondary!=='string' || secondary.length!==points.length ||
+        !/^[HEC]+$/.test(secondary))return [];
+    const lines=[];
+    const mix=(a,b,t)=>a.slice(0,3).map((v,j)=>v+(b[j]-v)*t);
+    const linked=(a,b)=>a && b && Math.hypot(...sub(a,b))<=4.5;
+    const knots=points.map((p,i)=>{
+      if(secondary[i]!=='E' || !linked(points[i-1],p) || !linked(p,points[i+1]))return p;
+      return mix(p,mix(points[i-1],points[i+1],.5),.5);
+    });
+    let side=[0,1,0],prev;
+    for(let i=0;i<points.length-1;i++){
+      if(!linked(points[i],points[i+1])){prev=null;continue;}
+      const a=knots[i],b=knots[i+1];
+      const left=linked(points[i-1],points[i])?knots[i-1]:a;
+      const right=linked(points[i+1],points[i+2])?knots[i+2]:b;
+      const t1=sub(b,left),t2=sub(right,a);
+      const steps=points.length>1000?2:4;
+      for(let j=prev?1:0;j<=steps;j++){
+        const t=j/steps;
+        const at=a.slice(0,3).map((v,k)=>v+(b[k]-v)*t*t*(3-2*t)+
+          .5*t*(1-t)*((1-t)*t1[k]-t*t2[k]));
+        const axis=unit(mix(t1,t2,t))||[1,0,0];
+        const normal=unit(cross(axis,side))||unit(cross(axis,Math.abs(axis[0])<.7?[1,0,0]:[0,1,0]));
+        side=unit(cross(normal,axis));
+        const code=secondary[i];
+        const end=code==='E' && secondary[i+1]!=='E';
+        const width=code==='H'?1.25:code==='E'?(end?1.85*(1-t):1.18):.08;
+        const radius=code==='C'?.4:.32;
+        const ring=[];
+        for(let k=-4;k<=4;k++){
+          const p=at.map((v,l)=>v+side[l]*width*k/4);
+          ring.push(p);
+          if(prev && (k===0 || code!=='C'))lines.push([prev[k+4],p,radius,points[i][3]]);
+        }
+        prev=ring;
+      }
+    }
+    return lines;
+  }
+
+
   if (typeof module !== 'undefined') {
-    module.exports = { parse, inspect, geometry };
+    module.exports = { parse, inspect, geometry, ribbon };
     return;
   }
-  window.PGPProtein = { parse, inspect, geometry };
+  window.PGPProtein = { parse, inspect, geometry, ribbon };
 }());

@@ -1,6 +1,8 @@
 //! Prepare local AlphaFold DB reference traces from the extracted human bulk
 //! archive. Match the full sequence of each versioned Ensembl peptide. A gene
 //! name, a canonical flag or a match at just one residue cannot establish this.
+mod secondary;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::fs;
@@ -85,6 +87,7 @@ fn amino(name: &str) -> Option<char> {
 struct Trace {
     sequence: String,
     points: String,
+    coords: Vec<[f64; 3]>,
 }
 
 // PDB fixed columns. Refuse chain changes, insertions, alternate locations,
@@ -97,6 +100,7 @@ fn trace(path: &Path, coordinates: bool) -> io::Result<Option<Trace>> {
 fn read_trace(path: &Path, coordinates: bool) -> io::Result<Option<Trace>> {
     let mut sequence = String::new();
     let mut points = String::new();
+    let mut coords = Vec::new();
     for line in og_io::open(path)?.lines() {
         let line = line?;
         if !line.starts_with("ATOM  ") {
@@ -136,12 +140,17 @@ fn read_trace(path: &Path, coordinates: bool) -> io::Result<Option<Trace>> {
         if !coordinates {
             continue;
         }
+        coords.push([x, y, z]);
         if !points.is_empty() {
             points.push(',');
         }
         write!(points, "[{x},{y},{z},{confidence}]").expect("String write");
     }
-    Ok((!sequence.is_empty()).then_some(Trace { sequence, points }))
+    Ok((!sequence.is_empty()).then_some(Trace {
+        sequence,
+        points,
+        coords,
+    }))
 }
 
 struct Model {
@@ -215,11 +224,14 @@ pub fn prepare(models: &Path, fasta: &Path, output: &Path) -> io::Result<usize> 
             let trace = trace(&model.path, true)?
                 .filter(|t| t.sequence == sequence)
                 .ok_or_else(|| invalid("reference changed while preparing traces"))?;
+            let secondary = secondary::read(&model.path, &model.accession, &trace)
+                .map(|s| format!(r#","secondary":"{s}""#))
+                .unwrap_or_default();
             for protein in wanted.remove(&sequence).unwrap_or_default() {
                 // Every interpolated identifier has an ASCII allowlist. Points
                 // contain only finite numbers and the sequence only amino acids.
                 let doc = format!(
-                    r#"{{"v":1,"source":"AlphaFold DB","license":"CC BY 4.0","release":6,"accession":"{}","protein":"{protein}","sequence":"{sequence}","points":[{}]}}"#,
+                    r#"{{"v":1,"source":"AlphaFold DB","license":"CC BY 4.0","release":6,"accession":"{}","protein":"{protein}","sequence":"{sequence}","points":[{}]{secondary}}}"#,
                     model.accession, trace.points
                 );
                 og_io::write_atomic(tmp.join(format!("{protein}.json")), doc.as_bytes())?;

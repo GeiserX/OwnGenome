@@ -43,3 +43,13 @@ test('the tube follows the reference coordinates and stays finite on straight tr
   assert.ok(Math.abs(Math.hypot(sphere[0]-3.8,sphere[1],sphere[2]) - 1.85) < 1e-5);
   assert.ok(mesh.every(Number.isFinite));
 });
+test('the cartoon uses only checked mmCIF assignments and marks gaps',()=>{
+  const p=require('../../assets/live/explorer-protein.js');
+  const model={...ref,secondary:'HEEC'};
+  const result=p.ribbon(model);
+  assert.ok(result.length>10);
+  assert.ok(result.flat(2).every(Number.isFinite));
+  assert.deepEqual(p.ribbon({...model,secondary:'HE'}),[]);
+  assert.deepEqual(p.ribbon({...model,secondary:'HXEC'}),[]);
+  assert.deepEqual(p.ribbon({...model,points:model.points.map((q,i)=>[i*20,0,0,q[3]])}),[]);
+});
