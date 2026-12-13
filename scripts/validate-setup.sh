@@ -2,7 +2,8 @@
 # Compatibility entry point for bin/og setup check.
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+# CDPATH would make cd print the folder too; the sentinel keeps a trailing newline.
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." >/dev/null && pwd && echo .) && root=${root%$'\n.'}
 og=${OG:-${root}/bin/og}
 if [ ! -x "$og" ]; then
   echo "[FAIL] bin/og is missing or not executable. Restore it from the checkout and run scripts/setup.sh --og." >&2
