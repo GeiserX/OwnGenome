@@ -1,8 +1,9 @@
 name: Guard
 
 # Checks that run the pipeline's own code, on every pull request with no
-# path filter, so a change anywhere cannot skip them. Two exceptions, both
-# decided by guard-scope below: a pull request that changes only docs pages
+# path filter, so a change anywhere cannot skip them. Three exceptions, all
+# decided by guard-scope below: a pull request that is not a batch tip skips
+# the heavy jobs (they run on its tip), one that changes only docs pages
 # skips the jobs no page is an input of, and one that changes no input of
 # helper-binaries skips that job. ci-ok accepts exactly those skips.
 on:
@@ -33,6 +34,13 @@ jobs:
   # a run's 80 job-minutes). The rest read the pages and always run.
   # Outside a pull request the answer is always code=true. A failed or
   # missing answer runs every job (the test is != 'false'), and ci-ok fails.
+  #
+  # heavy=false on a pull request that is not a batch tip (the tip key, as
+  # scripts/ci/check-ci-keys.sh checks it). An ordinary pull request lands
+  # only through a batch tip, and the tip runs every job on the combined
+  # code, so the heavy jobs (scripts/ci/guard-scope.sh tip-jobs: every job
+  # whose `if:` reads this output) ran twice per car before. Batch tips,
+  # main, schedules and manual runs say heavy=true and run every job.
   guard-scope:
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
@@ -40,6 +48,7 @@ jobs:
       code: ${{ steps.scope.outputs.code }}
       helpers: ${{ steps.scope.outputs.helpers }}
       rust_images: ${{ steps.scope.outputs.rust_images }}
+      heavy: ${{ steps.scope.outputs.heavy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -60,8 +69,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAVY: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) }}
         run: |
           set -euo pipefail
+          echo "heavy=$HEAVY" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" != pull_request ]; then printf 'code=true\nhelpers=true\n' >> "$GITHUB_OUTPUT"; exit 0; fi
           git diff --name-only --no-renames "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
           cat "${RUNNER_TEMP}/changed.txt"
@@ -75,7 +86,8 @@ jobs:
   # two files generated from it (conf/containers.config, docs/versions.md)
   # are up to date. Each script's self-test plants its faults first.
   images:
-    needs: og
+    needs: [guard-scope, og]
+    if: ${{ !cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
@@ -228,7 +240,7 @@ jobs:
 
   fake-docker:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.og.result == 'success' }}
+    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Keep the margin for slow runners. Serial runs took 15 to 18 minutes.
     timeout-minutes: 30
@@ -296,7 +308,7 @@ jobs:
   # outside a pull request. A missing answer runs it (the test is != 'false').
   helper-binaries:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.helpers != 'false' && needs.og.result == 'success' }}
+    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.helpers != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
@@ -369,7 +381,8 @@ jobs:
   # the chrome job, so sharding only cost two runner slots on every head.
   # The limit is 25 minutes: it stops a hung test, not a slow one.
   unit-tests:
-    needs: og
+    needs: [guard-scope, og]
+    if: ${{ !cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
     steps:
@@ -1086,7 +1099,7 @@ jobs:
   # integration targets intact so each uses its usual Cargo test harness.
   chrome:
     needs: guard-scope
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     strategy:
@@ -1164,7 +1177,7 @@ jobs:
   # skips it (guard-scope).
   og-musl:
     needs: guard-scope
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
     # On a pull request that is not a batch tip, x86_64 Linux only: the build
@@ -1322,7 +1335,7 @@ jobs:
   # the og job builds.
   parity:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.og.result == 'success' }}
+    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 35
     steps:
@@ -1358,7 +1371,9 @@ jobs:
   # job above failed or was skipped, and fails unless every one succeeded.
   # The exceptions: when guard-scope said code=false (only docs pages
   # changed), a job scripts/ci/guard-scope.sh jobs lists may be skipped;
-  # when it said helpers=false, helper-binaries may be skipped.
+  # when it said helpers=false, helper-binaries may be skipped; when it said
+  # heavy=false (a pull request that is not a batch tip), a job
+  # scripts/ci/guard-scope.sh tip-jobs lists may be skipped.
   ci-ok:
     if: always()
     needs: [guard-scope, images, fake-docker, helper-binaries, og, unit-tests, rust, rust-regressions, chrome, og-musl, parity]
@@ -1374,6 +1389,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           CODE: ${{ needs.guard-scope.outputs.code }}
           HELPERS: ${{ needs.guard-scope.outputs.helpers }}
+          HEAVY: ${{ needs.guard-scope.outputs.heavy }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           may_skip='[]'
@@ -1383,6 +1399,11 @@ jobs:
           elif [ "$HELPERS" = false ]; then
             may_skip='["helper-binaries"]'
             echo "No input of helper-binaries changed: it may skip."
+          fi
+          if [ "$HEAVY" = false ]; then
+            tip=$(scripts/ci/guard-scope.sh tip-jobs | jq -R . | jq -sc .)
+            may_skip=$(jq -nc --argjson a "$may_skip" --argjson b "$tip" '$a + $b | unique')
+            echo "Not a batch tip: the heavy jobs run on the tip and may skip here: ${tip}"
           fi
           bad=$(echo "$RESULTS" | jq -r --argjson skip "$may_skip" '[to_entries[]
             | select(.value.result != "success" and (.value.result != "skipped" or (.key | IN($skip[]) | not)))
