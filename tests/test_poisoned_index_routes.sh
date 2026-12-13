@@ -182,16 +182,18 @@ done
 # prepare_region_vcf; step 12 takes chrM with bcftools view -r, step 32 hands
 # the copy to PyPGx. Their tools are not in this test, so read the region
 # from the prepared copy the way step 12 does.
-region_read() (
-  # shellcheck source=../scripts/lib/common.sh
-  . "$ROOT/scripts/lib/common.sh"
-  # shellcheck source=../scripts/lib/companion-input.sh
-  . "$ROOT/scripts/lib/companion-input.sh"
-  trap cleanup_input_validation EXIT
-  prepare_region_vcf "$1" "$GENOME_DIR/X/tmp" || exit
-  [ "$CHECKED_VCF" != "$1" ] || { echo "read the supplied file" >&2; exit 1; }
-  bcftools view --no-version -H -r chr2 "$CHECKED_VCF" | cut -f1,2
-)
+# A child shell, so the libraries cannot change this test's variables.
+region_read() {
+  # shellcheck disable=SC2016  # The child shell expands its own variables.
+  bash -c '
+    . "$ROOT/scripts/lib/common.sh"
+    . "$ROOT/scripts/lib/companion-input.sh"
+    trap cleanup_input_validation EXIT
+    prepare_region_vcf "$1" "$GENOME_DIR/X/tmp" || exit
+    [ "$CHECKED_VCF" != "$1" ] || { echo "read the supplied file" >&2; exit 1; }
+    bcftools view --no-version -H -r chr2 "$CHECKED_VCF" | cut -f1,2
+  ' region_read "$1"
+}
 for form in bgzf plain noeof fakeeof; do
   for age in older equal; do
     label="$form, index $age"
