@@ -149,11 +149,11 @@ OUT="${G}/sample1/pgx_consensus/sample1_outside_calls.tsv"
 : > "$OUT"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 pharmcat-empty "${SCRIPTS}/07-pharmacogenomics.sh" sample1
-if grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -q -- ' -po '; then fail "an empty outside-call file reached PharmCAT"; fi
+if grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -- ' -po ' > /dev/null; then fail "an empty outside-call file reached PharmCAT"; fi
 printf 'HLA-A\t*02:01/*24:02\n' > "$OUT"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 pharmcat-po "${SCRIPTS}/07-pharmacogenomics.sh" sample1
-grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -q -- "-v ${OUT}:/outside_calls.tsv:ro .*-po /outside_calls.tsv" \
+grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -- "-v ${OUT}:/outside_calls.tsv:ro .*-po /outside_calls.tsv" > /dev/null \
   || fail "PharmCAT did not get the outside calls: $(grep pharmcat.jar "$FAKE_DOCKER_LOG")"
 
 # --- opt-in data not installed ---------------------------------------------------
@@ -201,7 +201,7 @@ mkdir -p "${G}/sample1/pharmcat"
 printf '{"genes": {"HLA-B": {"callSource": "MATCHER"}}}\n' > "$REPORT_JSON"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-no-outside "${SCRIPTS}/27-cpic-lookup.sh" sample1
-if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--consensus'; then
+if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -- '--consensus' > /dev/null; then
   fail "step 27 passed a consensus table that does not exist for a report without outside calls"
 fi
 # outside_report GENE LABEL: a report whose only gene is an outside call of GENE.
@@ -212,7 +212,7 @@ outside_report() {
 outside_report HLA-B '*57:01'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-stale-outside "${SCRIPTS}/27-cpic-lookup.sh" sample1
-grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--consensus /genome/sample1/pgx_consensus/sample1_pgx_consensus.tsv' \
+grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -- '--consensus /genome/sample1/pgx_consensus/sample1_pgx_consensus.tsv' > /dev/null \
   || fail "step 27 did not pass step 36's missing table for a report with outside calls: $(grep "og pgx" "$FAKE_DOCKER_LOG")"
 output_has cpic-stale-outside "PharmCAT's report has outside calls from step 36 \\(HLA-B\\), but step 36's consensus is missing"
 # MT-RNR1's outside call comes from step 20's chrM calls (step 07), never from
@@ -220,7 +220,7 @@ output_has cpic-stale-outside "PharmCAT's report has outside calls from step 36 
 outside_report MT-RNR1 m.1555A\>G
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-mtrnr1-outside "${SCRIPTS}/27-cpic-lookup.sh" sample1
-if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--consensus'; then
+if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -- '--consensus' > /dev/null; then
   fail "step 27 passed step 36's missing table for a report whose only outside call is MT-RNR1"
 fi
 output_lacks cpic-mtrnr1-outside "consensus is missing"
@@ -312,7 +312,7 @@ for mode in absent refreshed; do
   printf 'earlier comparison\n' > "$COMPARISON"
   : > "$FAKE_DOCKER_LOG"
   run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
-  output_has "$name" 'PharmCAT report .* is older than its input VCF'
+  output_has "$name" 'PharmCAT report .* is older than its input .*sample1\.vcf\.gz'
   output_has "$name" 'Run step 07 again before step 27'
   if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
     fail "step 27 ran the parser with a PharmCAT report from before the VCF"
@@ -325,6 +325,81 @@ touch -t 202601011208 "$BASH_JSON"
 run_expect 0 cpic-fresh-pharmcat "${SCRIPTS}/27-cpic-lookup.sh" sample1
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 did not resume with a fresh report and a current PyPGx summary"
+# Step 07 reads the companion gVCF only when it has an index (.tbi or .csi)
+# and a non-empty .pair.tsv provenance record: a usable gVCF or its index
+# added or replaced after the report makes the report stale, with the VCF
+# unchanged.
+GVCF="${G}/sample1/vcf/sample1.g.vcf.gz"
+had_gvcf=false
+[ -e "$GVCF" ] && had_gvcf=true
+: > "$GVCF"
+: > "${GVCF}.tbi"
+printf 'synthetic pair record\n' > "${GVCF}.pair.tsv"
+touch -t 202601011100 "$GVCF" "${GVCF}.tbi" "${GVCF}.pair.tsv"
+for input in "$GVCF" "${GVCF}.tbi"; do
+  name="cpic-stale-pharmcat-${input##*.}"
+  printf 'earlier recommendations\n' > "$REC"
+  touch -t 202601011209 "$input"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+  output_has "$name" "PharmCAT report .* is older than its input ${input}"
+  output_has "$name" 'Run step 07 again before step 27'
+  if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
+    fail "step 27 ran the parser with a PharmCAT report from before ${input}"
+  fi
+  [ ! -e "$REC" ] || fail "step 27 left earlier recommendations after refusing a report older than ${input}"
+  touch -t 202601011100 "$input"
+done
+# Step 07 also accepts a .csi index for the companion gVCF: a newer .csi
+# invalidates the report, while an older .csi keeps it current.
+rm -f "${GVCF}.tbi"
+: > "${GVCF}.csi"
+printf 'earlier recommendations\n' > "$REC"
+touch -t 202601011209 "${GVCF}.csi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 cpic-stale-pharmcat-csi "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_has cpic-stale-pharmcat-csi "PharmCAT report .* is older than its input ${GVCF}\\.csi"
+output_has cpic-stale-pharmcat-csi 'Run step 07 again before step 27'
+if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
+  fail "step 27 ran the parser with a PharmCAT report from before ${GVCF}.csi"
+fi
+[ ! -e "$REC" ] || fail "step 27 left earlier recommendations after refusing a report older than ${GVCF}.csi"
+touch -t 202601011100 "${GVCF}.csi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-fresh-pharmcat-csi "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report newer than ${GVCF}.csi"
+# Step 07 ignores a companion gVCF that lacks an index or a non-empty .pair.tsv
+# provenance file, reading the VCF instead. Those ignored companions must not
+# invalidate a current PharmCAT report.
+rm -f "${GVCF}.csi" "${GVCF}.tbi"
+touch -t 202601011209 "$GVCF"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-ignored-gvcf-no-index "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over an unindexed companion ${GVCF}"
+: > "${GVCF}.tbi"
+rm -f "${GVCF}.pair.tsv"
+touch -t 202601011209 "$GVCF" "${GVCF}.tbi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-ignored-gvcf-no-pair "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over a companion without .pair.tsv"
+: > "${GVCF}.pair.tsv"
+touch -t 202601011209 "$GVCF" "${GVCF}.tbi" "${GVCF}.pair.tsv"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-ignored-gvcf-empty-pair "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over a companion with an empty .pair.tsv"
+# An orphan index with no companion gVCF is ignored by step 07 and must not
+# invalidate a current PharmCAT report.
+rm -f "$GVCF" "${GVCF}.csi" "${GVCF}.tbi" "${GVCF}.pair.tsv"
+: > "${GVCF}.tbi"
+touch -t 202601011209 "${GVCF}.tbi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-orphan-gvcf-tbi "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report' "step 27 rejected a report over an orphan ${GVCF}.tbi"
+rm -f "${GVCF}.tbi" "${GVCF}.pair.tsv"
+if $had_gvcf; then
+  : > "$GVCF"
+  touch -t 202601011100 "$GVCF"
+fi
 touch -t 202601011100 "$VCF"
 touch -t 202601011203 "$BASH_JSON"
 touch -t 202601011204 "$summary"

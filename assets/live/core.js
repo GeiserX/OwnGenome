@@ -163,7 +163,7 @@
   // view reads through the gate. An open document gets its snapshot and can read related files.
   var originalFetch = window.fetch.bind(window);
   var records = {}, current = null, ownsPage = false, shared = {}, cleaned = false;
-  var CLOSED_TEXT = "This child's report stays closed until every result to act on in adult life is opened on purpose.";
+  var CLOSED_TEXT = "This child's report stays closed until every result to act on is opened on purpose.";
   // A page whose run state could not be read stays closed too (it fails closed), and names no role. Its results
   // may still be readable and counted below, so the text speaks of the state only.
   var UNREAD_TEXT = "This page could not read this run's state, so it keeps its results closed.";

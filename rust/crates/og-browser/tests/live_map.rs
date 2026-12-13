@@ -532,6 +532,17 @@ impl Demo {
         self.jv(MAP_JS)
     }
 
+    /// map.js updates the figure's attributes, marks and table together in
+    /// describe() after motion settles. Poll just the signal that changes,
+    /// then read the whole map even on timeout for the caller's checks.
+    fn map_when(&mut self, condition: &str, ms: u64) -> Value {
+        self.b.wait(
+            &format!("(f => {condition})(document.getElementById('genome-map'))"),
+            Duration::from_millis(ms),
+        );
+        self.jv(MAP_JS)
+    }
+
     fn near(&mut self) -> Value {
         self.jv(NEAR_JS)
     }
@@ -668,7 +679,7 @@ impl Demo {
             bad.push(format!("genome: {}", show(&g)));
         }
         self.click_canvas(200.0, f64::from(9 + 2 * 22 + 11));
-        let c = self.map_now();
+        let c = self.map_when("f.dataset.chrom === 'chr3'", 1500);
         if !(st(get(&c, "level")) == "chromosome"
             && st(get(&c, "chrom")) == "chr3"
             && st(get(&c, "hash")) == "#chr3")
@@ -681,7 +692,7 @@ impl Demo {
             ));
         }
         self.map_key("Escape", true);
-        let c = self.map_now();
+        let c = self.map_when("f.dataset.level === 'genome'", 1500);
         if st(get(&c, "level")) != "genome" || st(get(&c, "hash")) != "#genome" {
             bad.push(format!(
                 "Esc: {} {}",
@@ -714,7 +725,7 @@ impl Demo {
             }
         }
         self.ev("location.hash = '#genome'; true");
-        let c = self.map_now();
+        let c = self.map_when("f.dataset.level === 'genome'", 1500);
         if st(get(&c, "level")) != "genome" {
             bad.push(format!("#genome after a place: {}", st(get(&c, "level"))));
         }
@@ -903,8 +914,7 @@ impl Demo {
         let mut bad = vec![];
         for (link, lv, view, words, genes) in CLOSER {
             self.map_page(S, link);
-            sleep(800); // the chromosome's gene file arrives after the first frame
-            let c = self.map_now();
+            let c = self.map_when(&format!("Number(f.dataset.genes) >= {genes}"), 2300);
             let n = self.near();
             if st(get(&c, "level")) != lv || st(get(&c, "view")) != view {
                 bad.push(format!(
@@ -928,9 +938,9 @@ impl Demo {
         }
         self.map_page(S, "#chr11:5.150-5.350M");
         let mut steps = vec![];
-        for _ in 0..3 {
+        for level in ["region", "chromosome", "genome"] {
             self.map_key("Escape", true);
-            let c = self.map_now();
+            let c = self.map_when(&format!("f.dataset.level === '{level}'"), 1500);
             steps.push(st(get(&c, "level")));
         }
         if steps != ["region", "chromosome", "genome"] {
@@ -941,7 +951,7 @@ impl Demo {
             self.ev(&format!(
                 "document.querySelector('.gm-gauge [data-stop={stop}]').click(); true"
             ));
-            let c = self.map_now();
+            let c = self.map_when(&format!("f.dataset.level === '{stop}'"), 1500);
             if st(get(&c, "level")) != stop {
                 bad.push(format!(
                     "the {stop} stop from the genome: level {}",
@@ -951,9 +961,9 @@ impl Demo {
         }
         self.map_page(S, "#chr11:100.0-120.0M");
         self.map_key("+", true);
-        let z = self.map_now();
+        let z = self.map_when("f.dataset.view === 'chr11:105.0-115.0M'", 1500);
         self.map_key("ArrowRight", true);
-        let r = self.map_now();
+        let r = self.map_when("f.dataset.view === 'chr11:106.0-116.0M'", 1500);
         if st(get(&z, "view")) != "chr11:105.0-115.0M"
             || st(get(&r, "view")) != "chr11:106.0-116.0M"
         {
@@ -972,7 +982,13 @@ impl Demo {
             "var i = document.getElementById('gm-find'); i.focus(); i.value = {}; i.dispatchEvent(new Event('input')); true",
             js_str(q)
         ));
-        sleep(800);
+        // runFind draws the list synchronously and redraws it when the names
+        // file arrives. Keep the full wait for a note (loading or no hits)
+        // or an empty list, then repeat the input as before.
+        self.b.wait(
+            "!!document.querySelector('#gm-find-list li[data-kind]') && !document.querySelector('#gm-find-list .gm-find-note')",
+            Duration::from_millis(800),
+        );
         self.ev("document.getElementById('gm-find').dispatchEvent(new Event('input')); true");
         sleep(200);
         items(get(&self.near(), "found")).to_vec()
@@ -1016,7 +1032,7 @@ impl Demo {
                 continue;
             }
             self.enter_find();
-            let c = self.map_now();
+            let c = self.map_when(&format!("f.dataset.chrom === '{chrom}'"), 1500);
             let n = self.near();
             if st(get(&c, "chrom")) != chrom || !lv.contains(&st(get(&c, "level")).as_str()) {
                 bad.push(format!(
@@ -1094,13 +1110,10 @@ impl Demo {
                     .iter()
                     .any(|m| st(get(m, "id")) == DEMOB)
             };
-            let mut c = self.map_now();
-            for _ in 0..10 {
-                if demob(&c) {
-                    break;
-                }
-                c = self.map_now();
-            }
+            let c = self.map_when(
+                &format!("!!f.querySelector('.gm-marks a[data-id=\"{DEMOB}\"]')"),
+                16_500,
+            );
             let n = self.near();
             if st(get(&c, "chrom")) != chrom || !demob(&c) || !st(get(&n, "card")).contains("DEMOB")
             {
@@ -1417,9 +1430,9 @@ const PRED_JS: &str = r#"(async function (runs) {
       var r = per.roh[cn];
       each(r, function (s, e, j) { line(lines, 'roh', cn, s, e, '', { long: r.long[j] }); });
     });
-    out[runs[k]] = lines.concat(genes);
+    out[runs[k]] = lines;
   }
-  return JSON.stringify(out);
+  return JSON.stringify({ runs: out, genes: genes });
 })(RUNS)"#;
 
 /// The In view table, the canvas and the strip, read at once (Show all first).
@@ -1525,8 +1538,8 @@ impl Demo {
     fn inview_page(&mut self, run: &str, link: &str) -> (Value, Value) {
         let mut c = self.map_page(run, link);
         if ["region", "gene", "reads"].contains(&st(get(&c, "level")).as_str()) {
-            sleep(800); // the chromosome's gene file arrives after the first frame
-            c = self.map_now();
+            // An empty stretch still gets the full 800 + 1500 ms.
+            c = self.map_when("Number(f.dataset.genes) > 0", 2300);
         }
         let t = self.inview_now();
         (c, t)
@@ -1585,6 +1598,9 @@ impl Demo {
         self.map_page(S, "");
         let list = Value::Array(runs.iter().map(|r| s(r)).collect());
         let js = self.awaited(&PRED_JS.replace("RUNS", &dumps(&list, &Dump::default()).unwrap()));
+        // Transfer the shared gene rows through DevTools once, but compare
+        // all of them (including duplicates) against every run's output.
+        let genes = strs(get(&js, "genes"));
         let mut seen = BTreeSet::new();
         for run in runs {
             let (ok, out) = self.map_command(run, true);
@@ -1599,10 +1615,11 @@ impl Demo {
                 ));
                 continue;
             }
-            let mut want: Vec<String> = lines.map(str::to_owned).collect();
-            want.sort();
-            let mut got = strs(get(&js, run));
-            got.sort();
+            let mut want: Vec<_> = lines.collect();
+            want.sort_unstable();
+            let rows = strs(get(get(&js, "runs"), run));
+            let mut got: Vec<_> = rows.iter().chain(&genes).map(String::as_str).collect();
+            got.sort_unstable();
             if want != got {
                 let w: BTreeSet<_> = want.iter().collect();
                 let g: BTreeSet<_> = got.iter().collect();
@@ -1894,13 +1911,7 @@ impl Demo {
             return vec!["no chr16 finding row at the genome level".into()];
         };
         self.click_row(&key);
-        let mut c = Value::Null;
-        for _ in 0..6 {
-            c = self.map_now();
-            if st(get(&c, "chrom")) == "chr16" {
-                break;
-            }
-        }
+        let c = self.map_when("f.dataset.chrom === 'chr16'", 9000);
         let t = self.inview_now();
         if st(get(&c, "chrom")) != "chr16"
             || !strs(get(&t, "drawn")).contains(&key)
@@ -2057,14 +2068,10 @@ impl Demo {
                 continue;
             }
             self.enter_find();
-            let mut c = Value::Null;
-            for _ in 0..5 {
-                c = self.map_now();
-                if st(get(&c, "level")) == lv && (chrom.is_empty() || st(get(&c, "chrom")) == chrom)
-                {
-                    break;
-                }
-            }
+            let c = self.map_when(
+                &format!("f.dataset.level === '{lv}' && f.dataset.chrom === '{chrom}'"),
+                7500,
+            );
             if st(get(&c, "level")) != lv || (!chrom.is_empty() && st(get(&c, "chrom")) != chrom) {
                 bad.push(format!(
                     "{q}: Enter flies to {} at {}, want {chrom} at {lv}",

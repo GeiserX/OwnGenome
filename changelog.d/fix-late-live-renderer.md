@@ -1,0 +1,1 @@
+- Fixed a race that could leave the live page showing no saved findings when the snapshot arrived before the page finished loading.
