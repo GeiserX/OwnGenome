@@ -24,10 +24,16 @@ fn protein_id(id: &str) -> bool {
         })
 }
 
-fn peptides(path: &Path) -> io::Result<HashMap<String, Vec<String>>> {
-    let mut lookup: HashMap<String, Vec<String>> = HashMap::new();
+struct Peptide {
+    id: String,
+    transcript: Option<String>,
+}
+
+fn peptides(path: &Path) -> io::Result<HashMap<String, Vec<Peptide>>> {
+    let mut lookup: HashMap<String, Vec<Peptide>> = HashMap::new();
     let mut seen = HashSet::new();
     let mut current = String::new();
+    let mut transcript = None;
     let mut seq = String::new();
     for line in og_io::open(path)?
         .lines()
@@ -42,9 +48,24 @@ fn peptides(path: &Path) -> io::Result<HashMap<String, Vec<String>>> {
                 lookup
                     .entry(std::mem::take(&mut seq))
                     .or_default()
-                    .push(current);
+                    .push(Peptide {
+                        id: current,
+                        transcript: transcript.take(),
+                    });
             }
             current = header.split_whitespace().next().unwrap_or("").to_owned();
+            let mut names = header
+                .split_whitespace()
+                .filter_map(|v| v.strip_prefix("transcript:"));
+            transcript = names
+                .next()
+                .filter(|value| {
+                    names.next().is_none()
+                        && value
+                            .strip_prefix("ENST")
+                            .is_some_and(|id| protein_id(&format!("ENSP{id}")))
+                })
+                .map(str::to_owned);
             seq.clear();
         } else {
             seq.push_str(line.trim());
@@ -227,11 +248,18 @@ pub fn prepare(models: &Path, fasta: &Path, output: &Path) -> io::Result<usize> 
             let secondary = secondary::read(&model.path, &model.accession, &trace)
                 .map(|s| format!(r#","secondary":"{s}""#))
                 .unwrap_or_default();
-            for protein in wanted.remove(&sequence).unwrap_or_default() {
+            for Peptide {
+                id: protein,
+                transcript,
+            } in wanted.remove(&sequence).unwrap_or_default()
+            {
+                let transcript = transcript
+                    .map(|t| format!(r#","transcript":"{t}""#))
+                    .unwrap_or_default();
                 // Every interpolated identifier has an ASCII allowlist. Points
                 // contain only finite numbers and the sequence only amino acids.
                 let doc = format!(
-                    r#"{{"v":1,"source":"AlphaFold DB","license":"CC BY 4.0","release":6,"accession":"{}","protein":"{protein}","sequence":"{sequence}","points":[{}]{secondary}}}"#,
+                    r#"{{"v":1,"source":"AlphaFold DB","license":"CC BY 4.0","release":6,"accession":"{}","protein":"{protein}","sequence":"{sequence}","points":[{}]{transcript}{secondary}}}"#,
                     model.accession, trace.points
                 );
                 og_io::write_atomic(tmp.join(format!("{protein}.json")), doc.as_bytes())?;

@@ -585,3 +585,11 @@ Drag or use the arrow keys to rotate, and use plus and minus to zoom. **Focus si
 From the checkout run `bash scripts/install-territories.sh` with Node.js, curl, tar, gzip and either sha256sum or shasum available. This downloads the fixed [GEO GSM3314363 archive](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM3314363) over HTTPS. It checks SHA-256 before extraction, derives a chromosome-only model locally and checks the result before installation. The same digest is required when serving the file. Installation does not depend on the person or any search. In a container mount the resulting file read-only as `assets/territories.json` next to the reference assets.
 
 Without the model, Explore 3D starts on the chromosome. A missing or mismatched model leaves the other views available. The [GEO terms](https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html) reserve possible submitter rights. Keep this optional model local. The static demo generator omits it even if installed.
+
+### Check protein changes from a completed run
+
+**Check protein changes** in Genome explorer reads the local step 13 VEP VCF in the background. On a whole genome this can take several minutes. The map remains available. Only visible, placed single-base findings on nuclear chromosomes are eligible. The scan reads the compressed records sequentially without any sidecar index. Its in-memory result belongs to the report snapshot, the requested findings and the open file's identity.
+
+Rebuild the local reference cache with this version to retain the versioned transcript from each Ensembl peptide FASTA header. A match requires one MANE Select annotation on the same allele and gene. The header must identify GRCh38. The coding change, strand, codons, amino acids, protein position and versioned HGVS descriptions must agree. An annotation combining missense with a second consequence stays unmapped. The peptide and transcript must also match the local reference record. Ambiguity or missing evidence leaves the finding without a derived protein stop. A displayed site marks the reference residue and makes no prediction about effect.
+
+The parser uses the [Ensembl VEP CSQ format](https://www.ensembl.org/info/docs/tools/vep/vep_formats.html) and [NCBI standard nuclear genetic code](https://www.ncbi.nlm.nih.gov/Taxonomy/Utils/wprintgc.cgi#SG1).

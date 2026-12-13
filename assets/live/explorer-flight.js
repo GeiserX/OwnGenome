@@ -322,6 +322,7 @@
         const {change,ref,match}=protein;
         tag.textContent=change.from+(change.at+1);
         status.textContent=(active.teaching?'Teaching substitution on a reference model. ':'Selected substitution on a reference model. ')+
+          (active.mane?'VEP · MANE Select · '+active.mane.coding+' · '+active.mane.codons+'. ':'')+
           ref.protein+' · '+change.from+(change.at+1)+(change.to||'')+' · pLDDT '+match.confidence.toFixed(1)+
           (match.confidence<70?' · Low confidence.':'')+' Gold marks the projected site unless the cutaway centres another residue. This shape does not predict the effect of a change. '+
           (ref.secondary?'Cartoon from mmCIF helices and strands. ':'C-alpha trace. ')+

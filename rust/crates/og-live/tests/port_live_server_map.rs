@@ -483,3 +483,87 @@ fn protein_trace_uses_only_the_bulk_cache_and_keeps_the_identifier_out_of_logs()
     assert!(!log.contains(id));
     assert!(m.calls().is_empty());
 }
+
+#[test]
+fn a_local_mane_projection_is_bound_to_the_report_and_current_vcf() {
+    fn report(
+        _: &str,
+        _: &Value,
+        _: Option<&BTreeSet<String>>,
+        _: Option<&Value>,
+    ) -> Result<Value, String> {
+        loads(r#"{"schema_version":1,"chapters":[],"findings":[{"id":"variant-2-123-g-a","gene":"EXAMPLE","viewer":"chr2:123","level":"info"}]}"#).map_err(|e|e.to_string())
+    }
+    let m = Map::new("mane");
+    store(
+        &m.w,
+        RUN,
+        &[r#"{"event":"pgp_run_finished","exit":0,"utcTime":"2026-01-02T10:06:41Z"}"#],
+    );
+    let mut cfg = m.config(true);
+    cfg.ops.disk_warn_percent = Some("invalid".into());
+    cfg.results = Some(ResultsFns {
+        build: report,
+        overview,
+    });
+    let dir = m.w.root().join(RUN).join("vep");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{RUN}_vep.vcf.gz"));
+    let header = "##VEP=VEP assembly=GRCh38\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Consequence|SYMBOL|Feature|MANE_SELECT|HGVSc|HGVSp|ENSP|Protein_position|Amino_acids|Codons|STRAND\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let record = "chr2\t123\t.\tG\tA\t.\tPASS\tCSQ=A|missense_variant|EXAMPLE|ENST00000000001|NM_000001.2|ENST00000000001.3:c.5G>A|ENSP00000000001.4:p.Cys2Tyr|ENSP00000000001|2|C/Y|tGt/tAt|1\n";
+    let install = |row: &str| {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        write!(encoder, "{header}{row}").unwrap();
+        let tmp = file.with_extension("tmp");
+        fs::write(&tmp, encoder.finish().unwrap()).unwrap();
+        fs::rename(tmp, &file).unwrap();
+    };
+    install(record);
+    fs::write(file.with_extension("gz.tbi"), "untrusted").unwrap();
+    let model = m.w.root().join("reference/proteome/ENSP00000000001.4.json");
+    fs::create_dir_all(model.parent().unwrap()).unwrap();
+    fs::write(&model,r#"{"v":1,"source":"AlphaFold DB","license":"CC BY 4.0","release":6,"protein":"ENSP00000000001.4","accession":"Q00001","transcript":"ENST00000000001.3","sequence":"AC","points":[[0,0,0,96],[0,2,0,80]]}"#).unwrap();
+    let server = start(cfg);
+    let snapshot = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+    let hash = snapshot.header("etag").unwrap().trim_matches('"');
+    let query = |hash: &str, id: &str| {
+        let body = format!("{hash}\n{id}");
+        raw(
+            server.port(),
+            &format!(
+                "POST /runs/{RUN}/map-missense HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            ),
+            body.as_bytes(),
+        )
+    };
+    let id = "variant-2-123-g-a";
+    assert_eq!(query("stale", id).status, 409);
+    assert_eq!(query(hash, "variant-2-124-g-a").status, 404);
+    let project = || {
+        let first = query(hash, id);
+        assert_eq!(first.status, 200);
+        assert!(first.text().contains("preparing"));
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let response = query(hash, id);
+            if response.text().contains("ready") {
+                return response.text().to_string();
+            }
+        }
+        panic!("scan did not finish")
+    };
+    assert!(project().contains("Cys2Tyr"));
+    let original = fs::read_to_string(&model).unwrap();
+    fs::write(
+        &model,
+        original.replace(r#""transcript":"ENST00000000001.3","#, ""),
+    )
+    .unwrap();
+    assert!(query(hash, id).text().contains("rebuild"));
+    fs::write(&model, original).unwrap();
+    install(&record.replace("Cys2Tyr", "Cys2His"));
+    assert!(!project().contains("Cys2Tyr"));
+    let log = fs::read_to_string(m.w.state().join("access.log")).unwrap();
+    assert!(!log.contains(id) && !log.contains("Cys2Tyr"));
+}

@@ -20,6 +20,16 @@
     if(!r || f.id!==r.id)return null;
     const fields=[r.hgvs,f.detail,...(f.evidence||[]).map(pair=>pair[1])];
     const changes=new Set(fields.filter(x=>typeof x==='string' && parse(x)));
+    if(record.mane){
+      const {hgvs,transcript}=record.mane;
+      const key=/^variant-([0-9]+|x|y)-([1-9][0-9]*)-[acgt]-[acgt]$/.exec(r.id);
+      if(record.teaching || build!=='GRCh38' || !f.viewer || !key ||
+          r.chrom!=='chr'+key[1].toUpperCase() || r.pos!==Number(key[2]) ||
+          r.s!==r.pos-1 || r.e!==r.pos || !/^ENST[0-9]{11}\.[1-9][0-9]{0,4}$/.test(transcript))return null;
+      const parsed=parse(hgvs);
+      changes.add(hgvs);
+      return parsed && changes.size===1 ? {...parsed,transcript} : null;
+    }
     if(!changes.size && r.id===allele){
       if(!f.viewer || build!=='GRCh38' || f.gene!=='HFE' || r.chrom!=='chr6' ||
           r.pos!==26092913 || r.s!==26092912 || r.e!==26092913)return null;
@@ -44,7 +54,7 @@
 
 
   function inspect(ref, change) {
-    if (!ref || ref.v !== 1 || ref.release !== 6 || ref.protein !== change.protein ||
+    if (!ref || !change || (change.transcript && ref.transcript !== change.transcript) || ref.v !== 1 || ref.release !== 6 || ref.protein !== change.protein ||
         ref.source !== 'AlphaFold DB' || ref.license !== 'CC BY 4.0' ||
         !/^(?:[A-Z0-9]{6}|[A-Z0-9]{10})$/.test(ref.accession) ||
         typeof ref.sequence !== 'string' || !/^[ACDEFGHIKLMNPQRSTVWY]{2,2700}$/.test(ref.sequence) ||

@@ -23,6 +23,8 @@
 //! closed results. With no configured results producer, it returns 503
 //! before calling `og map build`.
 
+pub(crate) mod consequences;
+pub(crate) mod mane;
 use crate::server::Req;
 use crate::state::dumps;
 use pycompat::json::Value;

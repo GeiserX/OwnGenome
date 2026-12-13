@@ -11,7 +11,7 @@
     const q = input.trim().toLowerCase();
     if (!q) return true;
     const f = record.finding, r = record.row || {};
-    const text = [f.gene, f.title, f.text, f.detail, r.hgvs, r.zyg, locus(record.row)]
+    const text = [f.gene, f.title, f.text, f.detail, record.mane?.hgvs, record.mane?.coding, r.hgvs, r.zyg, locus(record.row)]
       .concat((f.evidence || []).map(pair => pair.join(' '))).join(' ').toLowerCase();
     if (/^rs[0-9]+$/.test(q)) return (text.match(/\brs[0-9]+\b/g) || []).includes(q);
     return text.includes(q);

@@ -20,7 +20,7 @@ fn bind_only_unambiguous_full_length_sequences() {
     let peptides = root.join("peptides.fa");
     fs::write(
         &peptides,
-        ">ENSP00000000001.2 pep\nAC\n>ENSP00000000002.1 pep\nAD\n>ENSP00000000003.3 pep\nAG\n",
+        ">ENSP00000000001.2 pep transcript:ENST00000000001.3\nAC\n>ENSP00000000002.1 pep\nAD\n>ENSP00000000003.3 pep\nAG\n",
     )
     .unwrap();
     for (id, aa) in [("P12345", "CYS"), ("P12346", "GLY"), ("P12347", "GLY")] {
@@ -35,6 +35,7 @@ fn bind_only_unambiguous_full_length_sequences() {
     let out = root.join("reference");
     assert_eq!(prepare(&models, &peptides, &out).unwrap(), 1);
     let doc = fs::read_to_string(out.join("ENSP00000000001.2.json")).unwrap();
+    assert!(doc.contains(r#""transcript":"ENST00000000001.3""#));
     assert!(doc.contains("P12345") && doc.contains("AC") && doc.contains("86.25"));
     assert!(
         !out.join("ENSP00000000002.1.json").exists(),

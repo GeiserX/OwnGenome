@@ -77,6 +77,10 @@ async function exercise(browser, site, renderer) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.gx-launch').click();
   assert.ok(await page.locator('dialog.gx').evaluate(d => d.scrollWidth <= d.clientWidth));
+  if(renderer==='webgl2'){
+    await page.setViewportSize({ width:1440, height:940 });
+    await require('./mane.cjs')(page);
+  }
   assert.deepEqual(errors, []);
   await page.close();
 }

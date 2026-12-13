@@ -62,6 +62,70 @@
     add(left, tours, guide.lesson, caption, lane, node('p', 'hint', 'Lengths share one scale. Purple marks centromeres. Choose a dot to see its evidence.'),
       add(node('div', 'tools'), search, filter), add(node('div', 'count'), count, exportButton), rows);
     add(layout, left, detail);
+    const controller=new AbortController();
+    let retry;
+    const snapshot=document.documentElement.dataset.pgpSnapshot;
+    const eligible=records.filter(({row,finding})=>row?.pos && finding.viewer && finding.gene &&
+      row.id===finding.id && /^variant-([0-9]+|x|y)-[0-9]+-[acgt]-[acgt]$/.test(row.id));
+    if(document.documentElement.dataset.mode!=='replay' && build==='GRCh38' &&
+       /^[0-9a-f]{64}$/.test(snapshot) && eligible.length){
+      const state=el('span',{role:'status'});
+      let action=()=>scan(3000);
+      const check=button('mane','Check protein changes',()=>action?.());
+      const tools=add(node('div','mane-tools'),check,state);
+      left.insertBefore(tools,rows);
+      async function scan(delay){
+        if(disposed || document.documentElement.dataset.pgpSnapshot!==snapshot)return;
+        action=null;
+        check.setAttribute('aria-disabled','true');
+        if(!state.textContent)state.textContent='Checking visible substitutions against local VEP and MANE Select…';
+        try{
+          const response=await fetch('map-missense',{method:'POST',cache:'no-store',mode:'same-origin',
+            redirect:'error',signal:controller.signal,body:[snapshot,...eligible.map(x=>x.row.id)].join('\n')});
+          if(response.status===409){
+            state.textContent='Check after this run finishes and the report refreshes.';
+            return;
+          }
+          if(!response.ok)throw Error();
+          const data=await response.json();
+          if(disposed || document.documentElement.dataset.pgpSnapshot!==snapshot)return;
+          if(data.state==='preparing'){
+            state.textContent='Reading local VEP annotations. You can continue exploring.';
+            retry=setTimeout(()=>scan(Math.min(delay*2,60000)),delay);
+            return;
+          }
+          if(data.state!=='ready')throw Error();
+          const matches=[];
+          for(const record of eligible){
+            const mane=data.changes[record.row.id];
+            if(!mane || !window.PGPProtein.substitution({...record,mane},build))continue;
+            record.mane=mane;
+            matches.push(record);
+          }
+          state.textContent=matches.length?matches.length+' verified MANE Select matches.':'No matching MANE Select missense models for these findings.';
+          if(data.rebuild)state.textContent+=' Rebuild the local proteome with versioned Ensembl transcript headers.';
+          if(matches.length){
+            let current=0;
+            check.textContent='Show matched finding';
+            check.removeAttribute('aria-disabled');
+            action=()=>{
+              const record=matches[current++%matches.length];
+              search.value=filter.value='';
+              update();
+              pick(filtered.indexOf(record));
+              rows.children[selected].scrollIntoView({block:'nearest'});
+              detail.querySelector('.gx-fly')?.focus();
+            };
+            if(!layout.hidden && filtered[selected]?.mane && !detail.contains(document.activeElement))pick(selected);
+          }
+        }catch{
+          if(disposed)return;
+          state.textContent='Local VEP annotations unavailable.';
+          check.removeAttribute('aria-disabled');
+          action=()=>scan(3000);
+        }
+      }
+    }
     add(dialog, header, layout);
     const structure = window.PGPStructure(dialog, layout);
     header.insertBefore(structure.launch, close);
@@ -74,6 +138,8 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      controller.abort();
+      clearTimeout(retry);
       flight.dispose();
       structure.dispose();
       plot.dispose();
@@ -135,6 +201,10 @@
       add(detail, U.facts(facts));
       if (row) add(detail, button('zoom', 'Inspect on map  →', () => go({ id: row.id })));
       if (row) add(detail, button('fly', 'Explore in 3D', flight.open));
+      if(record.mane){
+        const m=record.mane;
+        add(detail,U.facts([['VEP · MANE Select',m.coding],['Protein',m.hgvs],['Codons',m.codons]]));
+      }
       structure.offer(record, detail);
       add(detail, node('h4', 'sub', 'Evidence'), U.facts(f.evidence),
         el('a', { href: 'finding/' + encodeURIComponent(f.id) + '/' }, 'Open finding and sources ↗'));

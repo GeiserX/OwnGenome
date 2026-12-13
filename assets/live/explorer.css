@@ -201,3 +201,6 @@ dialog.gx {
 .gx-drugs summary { cursor: pointer; color: var(--mint); padding: 6px 0; }
 .gx-drugs .table-wrap { max-height: 280px; overflow: auto; }
 .gx-drugs .rows :is(th,td) { color: #deebf2; background: #131e28; border-color: var(--line); }
+.gx-mane-tools {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 10px;color:#c2d8e9;font-size:13px;}
+.gx-mane-tools span {flex:1;min-width:130px;}
+.gx .gx-mane[aria-disabled=true] {opacity:1;color:#bacddd;}
