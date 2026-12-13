@@ -31,7 +31,19 @@ shift 5
 printf '%s\n' "$*" >> calls
 exit "${TEST_RC:-0}"
 SH
-chmod +x cargo
+cat > node <<'SH'
+#!/usr/bin/env bash
+set -eu
+printf 'node %s\n' "$*" >> calls
+exit "${NODE_RC:-0}"
+SH
+cat > npm <<'SH'
+#!/usr/bin/env bash
+set -eu
+printf 'npm %s\n' "$*" >> calls
+exit "${NPM_RC:-0}"
+SH
+chmod +x cargo node npm
 export PATH="$work:$PATH"
 shard="$repo/scripts/ci/og-browser-shard.sh"
 jq -n '{packages:[{name:"og-browser", targets:(
@@ -40,13 +52,30 @@ jq -n '{packages:[{name:"og-browser", targets:(
 )}]}' > targets.json
 "$shard" demo
 "$shard" rest
-diff -u - calls <<'CALLS'
+shopt -s nullglob
+explorer_tests=("$repo/tests/explorer"/*.test.cjs)
+shopt -u nullglob
+[ "${#explorer_tests[@]}" -gt 0 ] || { echo "no explorer tests in $repo/tests/explorer"; exit 1; }
+diff -u - calls <<CALLS
+node --test ${explorer_tests[*]}
+npm ci --prefix $repo/tests/explorer --ignore-scripts --no-audit --no-fund --prefer-offline
 --test live_demo --test live_gate --test live_map
 --doc
 --test cdp --test future --lib
 CALLS
 if METADATA_RC=1 "$shard" rest; then echo "failed metadata passed"; exit 1; fi
+if NODE_RC=1 "$shard" demo; then echo "failed node passed"; exit 1; fi
+if NPM_RC=1 "$shard" demo; then echo "failed npm passed"; exit 1; fi
 if TEST_RC=1 "$shard" demo; then echo "failed test passed"; exit 1; fi
+mkdir -p empty-repo/scripts/ci empty-repo/tests/explorer
+cp -f "$shard" empty-repo/scripts/ci/og-browser-shard.sh
+chmod +x empty-repo/scripts/ci/og-browser-shard.sh
+: > calls
+if empty-repo/scripts/ci/og-browser-shard.sh demo 2> error; then
+  echo "missing explorer tests passed"; exit 1
+fi
+grep -q 'no explorer tests' error
+test ! -s calls
 cp -f targets.json original.json
 for fault in '.kind = ["bin"]' '."required-features" = ["optional"]'; do
   jq ".packages[0].targets[-1] |= ($fault)" original.json > targets.json
