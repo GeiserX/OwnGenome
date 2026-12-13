@@ -87,15 +87,8 @@ pub fn start(dir: &Path, id: &str) -> io::Result<()> {
 
 enum Change {
     Progress(String),
-    Finish {
-        at: String,
-        export_status: bool,
-    },
+    Finish { at: String, export_status: bool },
     Text(String),
-    Report {
-        fields: Fields,
-        exports: Vec<(String, String)>,
-    },
 }
 
 fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
@@ -129,13 +122,6 @@ fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
             og_io::write_atomic(dir.join(format!("{name}_report.txt")), text.as_bytes())?;
             return Ok(true);
         }
-        Change::Report { fields, exports } => {
-            for key in ["summary", "search", "charts", "html"] {
-                saved.0.shift_remove(key);
-            }
-            saved.0.extend(fields);
-            exports
-        }
     };
     let staged = saved.stage(dir)?;
     for (name, text) in exports {
@@ -143,6 +129,20 @@ fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
     }
     staged.commit()?;
     Ok(true)
+}
+
+/// Two published values say the same, apart from the time they were
+/// collected.
+fn same_data(a: Option<&Value>, b: Option<&Value>) -> bool {
+    let strip = |v: Option<&Value>| match v {
+        Some(Value::Object(o)) => {
+            let mut o = o.clone();
+            o.shift_remove("generated_utc");
+            Some(Value::Object(o))
+        }
+        v => v.cloned(),
+    };
+    strip(a) == strip(b)
 }
 
 pub fn progress(dir: &Path, id: &str, text: String) -> io::Result<bool> {
@@ -153,6 +153,12 @@ pub fn progress(dir: &Path, id: &str, text: String) -> io::Result<bool> {
 /// outputs exist, commit their content together and refresh the report
 /// exports used by command-line consumers.
 pub fn report(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
+    publish_report(dir, Some(id), stage)
+}
+
+// A standalone render has no snapshot. Check that this is still true under
+// the same lock that protects a new run from an earlier renderer.
+fn publish_report(dir: &Path, id: Option<&str>, stage: &Path) -> io::Result<bool> {
     let sample = dir.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "missing sample directory name")
     })?;
@@ -180,7 +186,8 @@ pub fn report(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?,
             };
             if key == "summary"
-                && !matches!(&v, Value::Object(o) if o.get("run_id") == Some(&Value::Str(id.into())) && o.contains_key("sections"))
+                && !matches!(&v, Value::Object(o) if o.contains_key("sections")
+                    && id.is_none_or(|id| o.get("run_id") == Some(&Value::Str(id.into()))))
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -191,10 +198,86 @@ pub fn report(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
         }
         exports.push((name, text));
     }
-    change(dir, id, Change::Report { fields, exports })
+    let _lock = lock(dir)?;
+    let saved = Publication::read(dir)?;
+    if saved.as_ref().map(Publication::run_id) != id {
+        if id.is_none() {
+            return Err(io::Error::other(
+                "a run started during standalone rendering",
+            ));
+        }
+        return Ok(false);
+    }
+
+    let html = dir.join(format!("{sample}_report.html"));
+    // Keep the original summary (including its timestamp) and HTML together
+    // only if the newly collected summary and search data still agree.
+    if !fields.contains_key("html") && html.is_file() {
+        // Standalone renders have no snapshot tying the page to its data.
+        // Reject a text-only stage if a page appeared while rendering, or
+        // if the renderer failed to write the requested second format.
+        let Some(snapshot) = &saved else {
+            fs::remove_file(&html)?;
+            return Err(io::Error::other(
+                "standalone publication needs a freshly rendered HTML report",
+            ));
+        };
+        let unchanged = [
+            ("summary", "summary.json".to_owned()),
+            ("search", format!("{sample}_search_index.json")),
+        ]
+        .iter()
+        .all(|(key, name)| {
+            let disk = fs::read_to_string(dir.join(name)).ok().and_then(|text| {
+                if *key == "summary" {
+                    crate::callability::load_summary(&text).ok()
+                } else {
+                    loads(&text).ok()
+                }
+            });
+            same_data(disk.as_ref(), fields.get(*key))
+                && same_data(snapshot.value(key), fields.get(*key))
+        });
+        if unchanged
+            && snapshot
+                .text("html")
+                .is_some_and(|page| fs::read_to_string(&html).is_ok_and(|export| export == page))
+        {
+            for (name, text) in exports {
+                if name.ends_with("_report.txt") {
+                    og_io::write_atomic(dir.join(name), text.as_bytes())?;
+                }
+            }
+            return Ok(true);
+        }
+    }
+
+    let staged = if let Some(mut saved) = saved {
+        for key in ["summary", "search", "charts", "html"] {
+            saved.0.shift_remove(key);
+        }
+        saved.0.extend(fields);
+        Some(saved.stage(dir)?)
+    } else {
+        None
+    };
+    // Withdraw the previous HTML before replacing its summary. Even if a
+    // later export fails, readers cannot see the old page with new data.
+    match fs::remove_file(html) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    for (name, text) in exports {
+        og_io::write_atomic(dir.join(name), text.as_bytes())?;
+    }
+    if let Some(file) = staged {
+        file.commit()?;
+    }
+    Ok(true)
 }
 
-const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RUN_DIR RUN_ID TSV | report RUN_DIR RUN_ID STAGING_DIR | text RUN_DIR RUN_ID STAGING_DIR | finish RUN_DIR RUN_ID UTC [--snapshot-only] | id RUN_DIR\n";
+const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RUN_DIR RUN_ID TSV | report RUN_DIR RUN_ID STAGING_DIR | standalone RUN_DIR STAGING_DIR | text RUN_DIR RUN_ID STAGING_DIR | finish RUN_DIR RUN_ID UTC [--snapshot-only] | id RUN_DIR\n";
 
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
@@ -243,6 +326,9 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         [op, dir, id, source] if op == "progress" => {
             fs::read_to_string(source).and_then(|data| progress(Path::new(dir), id, data))
+        }
+        [op, dir, source] if op == "standalone" => {
+            publish_report(Path::new(dir), None, Path::new(source))
         }
         [op, dir, id, source] if op == "report" => report(Path::new(dir), id, Path::new(source)),
         _ => {

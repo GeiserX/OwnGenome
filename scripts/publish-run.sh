@@ -21,7 +21,10 @@ target="/publication/$(basename "$sample_dir")"
 mounts=(-v "$PGP_ROOT/bin:/pgp-bin:ro" -v "$sample_dir:$target")
 args=()
 [ "$#" -eq 0 ] || args+=("$1")
-if [ "$command" = finish ]; then
+if [ "$command" = standalone ]; then
+  mounts+=(-v "$1:/staging:ro")
+  args=(/staging)
+elif [ "$command" = finish ]; then
   args=("$@")
 elif [ "$#" -eq 2 ]; then
   mounts+=(-v "$2:/staging:ro")

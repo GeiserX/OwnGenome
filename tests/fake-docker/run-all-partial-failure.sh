@@ -134,6 +134,13 @@ output_has resume '^  26 Ancestry \(pgsc_calc\) +runs$'
 output_has resume 'prs \(PRS\) failed: '
 output_has resume 'telomere_hunter \(TELOMERE_HUNTER\) failed, skipped'
 statuses resume
+output_lacks resume '^Done:'
+output_lacks resume '^\[(24-html-report|generate-report|ownhealth-facts)\].*(sample1|/)'
+for report in 24-html-report generate-report; do
+  timing=$(grep -E '^Summary collect: [0-9]+[.][0-9]{3} s$' "$S/logs/$report.log")
+  [ "$(printf '%s\n' "$timing" | wc -l)" -eq 1 ] || fail "expected one collect in $report"
+  [ "$(grep -Fxc "[$report] $timing" "$CASE_WORK/resume.out")" -eq 1 ] || fail "run-all missed the collect duration from $report"
+done
 
 # --- 2. the reports of that run -----------------------------------------------------------
 TXT="${S}/sample1_report.txt"
@@ -151,61 +158,14 @@ for r in "$TXT" "$HTML"; do
   grep -q 'STALE: from an earlier run.*step 19 was not finished' "$r" \
     || miss "${r##*/} does not mark step 19's old result stale, but Delly did not finish in this run"
 done
-# One collect per run: generate-report.sh renders the text report from the
-# summary step 24 wrote just before it, so both reports carry one time.
-grep -q '^Rendered from the saved summary.json' "${S}/logs/generate-report.log" \
-  || miss "generate-report.sh collected the summary again after step 24 wrote it: $(head -3 "${S}/logs/generate-report.log")"
-t_txt=$(sed -n 's/^  Generated: //p' "$TXT" | head -1)
-t_html=$(grep -o 'Generated: [^<&]*' "$HTML" | head -1 | sed 's/^Generated: //; s/ *$//')
-[ -n "$t_txt" ] && [ "$t_txt" = "$t_html" ] || miss "the text report says generated '${t_txt}', the HTML report '${t_html}'"
-# The reverse: a change after summary.json was written makes it collect
-# again. Each check first makes summary.json the newest file, as step 24
-# leaves it (the run's history/ copy came after it), and waits a second, so
-# only the change it makes is newer.
+# generate-report.sh collects the summary again after step 24 wrote it, so it
+# reads every file as it is then (docs/design/cache-keys.md, rollout -4b):
+# no summary.json is ever reused.
+if grep -Eq '^(Rendering from|Rendered from the saved) summary[.]json' "${S}/logs/generate-report.log"; then
+  miss "generate-report.sh rendered from the summary step 24 wrote instead of collecting it again"
+fi
+
 fresh() { touch "${S}/summary.json" && /bin/sleep 1; }
-rendered_from() { grep -q '^Rendered from the saved summary.json' "${CASE_WORK}/$1.out" 2> /dev/null; }
-fresh
-run_expect 0 current "${SCRIPTS}/generate-report.sh" sample1
-rendered_from current || miss "generate-report.sh collected again, but nothing changed after summary.json was written"
-# A step output newer than summary.json.
-roh=$(find "$S" -name 'sample1_roh.txt' -type f | head -1)
-[ -n "$roh" ] || fail "no ROH output to touch"
-fresh
-touch "$roh"
-run_expect 0 recollect "${SCRIPTS}/generate-report.sh" sample1
-! rendered_from recollect || miss "generate-report.sh rendered from summary.json, but a step output changed after it was written"
-touch -d '30 days ago' "$roh"   # back to its age, for the cases below
-# A file removed: its folder is newer than summary.json.
-extra="${roh%/*}/sample1_extra.txt"
-: > "$extra"
-fresh
-rm -f "$extra"
-run_expect 0 recollect-removed "${SCRIPTS}/generate-report.sh" sample1
-! rendered_from recollect-removed || miss "generate-report.sh rendered from summary.json, but a file was removed after it was written"
-# A section's whole folder removed: only the sample folder itself is newer,
-# so the section's missing source must tell.
-src=$(sed -n 's|^   "source": "\([^"/]*\)/.*|\1|p' "${S}/summary.json" | head -1)
-[ -n "$src" ] && [ -d "${S}/${src}" ] || fail "summary.json names no section folder: $(grep -m3 '"source"' "${S}/summary.json")"
-fresh
-mv "${S}/${src}" "${CASE_WORK}/moved-away"
-run_expect 0 recollect-folder "${SCRIPTS}/generate-report.sh" sample1
-mv "${CASE_WORK}/moved-away" "${S}/${src}"
-! rendered_from recollect-folder || miss "generate-report.sh rendered from summary.json, but ${src}/, a section's folder, was removed after it was written"
-# The run status the summary read, removed.
-grep -q '^  "status_file": true' "${S}/summary.json" || fail "summary.json read no run status"
-fresh
-mv "${S}/logs/run_status.tsv" "${CASE_WORK}/run_status.away"
-run_expect 0 recollect-status "${SCRIPTS}/generate-report.sh" sample1
-mv "${CASE_WORK}/run_status.away" "${S}/logs/run_status.tsv"
-! rendered_from recollect-status || miss "generate-report.sh rendered from summary.json, but logs/run_status.tsv was removed after it was written"
-# A file removed from assets/ (a table the collect reads, as far as the check
-# can tell): assets/ is newer than summary.json.
-extra="${REPO_ROOT}/assets/.fake-docker-extra"
-: > "$extra"
-fresh
-rm -f "$extra"
-run_expect 0 recollect-asset "${SCRIPTS}/generate-report.sh" sample1
-! rendered_from recollect-asset || miss "generate-report.sh rendered from summary.json, but a file was removed from assets/ after it was written"
 # The secondary-findings setting the summary was collected under, compared by
 # value: removing the marker, or restoring an older copy of it, leaves nothing
 # newer than summary.json, and a reuse would withhold findings now asked for.
@@ -215,13 +175,11 @@ SFM="${S}/.owngenome-secondary-findings"
 printf 'false\n' > "$SFM"
 run_expect 0 sf-off "${SCRIPTS}/generate-report.sh" sample1
 sf_off || fail "generate-report.sh did not collect a filtered summary after the setting was turned off: $(head -3 "${CASE_WORK}/sf-off.out")"
-fresh
-run_expect 0 sf-off-current "${SCRIPTS}/generate-report.sh" sample1
-rendered_from sf-off-current || miss "generate-report.sh collected again, but the secondary-findings setting is still the one summary.json was collected under"
+[ -s "$HTML" ] || fail "turning off secondary findings did not refresh the existing page"
 fresh
 rm -f "$SFM"   # back to the run status, which records no opt-out: on
 run_expect 0 sf-removed "${SCRIPTS}/generate-report.sh" sample1
-! rendered_from sf-removed || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed, so they are on"
+! sf_off || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed, so they are on"
 # The summary collected again replaces the published one: the HTML report is
 # published with it, rendered from it, as is the text report.
 t_sum=$(sed -n 's/^ "generated_utc": "\([^"]*\)",\{0,1\}$/\1/p' "${S}/summary.json")
@@ -234,11 +192,16 @@ grep -q '"html"' "${S}/logs/run_snapshot.json" || miss "after the setting change
 printf 'false\n' > "$SFM"
 run_expect 0 sf-off-again "${SCRIPTS}/generate-report.sh" sample1
 sf_off || fail "generate-report.sh did not collect a filtered summary after the setting was turned off again"
+# Repeat with the same setting only after testing the page refresh.
+# The new history entry can change "New since" and withdraw the old page.
+fresh
+run_expect 0 sf-off-current "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "an unchanged opt-out was lost during the second collection"
 fresh
 printf 'true\n' > "$SFM"
 touch -d '30 days ago' "$SFM"   # an older copy restored (cp -p, a sync tool)
 run_expect 0 sf-restored "${SCRIPTS}/generate-report.sh" sample1
-! rendered_from sf-restored || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker now says true with an older time"
+! sf_off || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker now says true with an older time"
 # The marker removed while the recorded launch command holds one escaped
 # --outdir path that ends in the opt-out's text: og reads it as a path, so on.
 printf 'false\n' > "$SFM"
@@ -250,7 +213,7 @@ touch -r "${CASE_WORK}/run_status.keep" "$ST"
 fresh
 rm -f "$SFM"
 run_expect 0 sf-outdir "${SCRIPTS}/generate-report.sh" sample1
-! rendered_from sf-outdir || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed and the recorded command has no opt-out, only an --outdir path with its text"
+! sf_off || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed and the recorded command has no opt-out, only an --outdir path with its text"
 cp -p "${CASE_WORK}/run_status.keep" "$ST"
 rm -f "$SFM"
 

@@ -4,7 +4,7 @@
 //! ```text
 //! og report render (--summary IN.json (--sample-dir DIR | --detached)
 //!                   | --sample S --sample-dir DIR [--json OUT.json]
-//!                   [--declared-sex SEX] [--assets DIR] [--run-id ID])
+//!                   [--declared-sex SEX] [--assets DIR] [--run-id ID] [--time-collect] [--html-on-setting-change PAGE.html])
 //!                  [-o REPORT.txt] [-o REPORT.html]
 //!                  [--search-index INDEX.json] [--charts-json CHARTS.json]
 //! ```
@@ -41,7 +41,7 @@ use crate::model::{Summary, py};
 use crate::{charts, html, index, text};
 
 const USAGE: &str = "usage: og report render (--summary IN.json (--sample-dir SAMPLE_DIR | --detached) | --sample SAMPLE --sample-dir SAMPLE_DIR \
-[--json OUT.json] [--declared-sex SEX] [--assets ASSETS] [--run-id ID]) [-o REPORT.txt] [-o REPORT.html] \
+[--json OUT.json] [--declared-sex SEX] [--assets ASSETS] [--run-id ID] [--time-collect] [--html-on-setting-change PAGE.html]) [-o REPORT.txt] [-o REPORT.html] \
 [--search-index INDEX.json] [--charts-json CHARTS.json]";
 
 const NEEDS_SAMPLE_OR_DETACHED: &str = "og report render --summary needs one of: --sample-dir DIR \
@@ -57,6 +57,8 @@ struct Args {
     json: Option<String>,
     declared_sex: Option<String>,
     run_id: Option<String>,
+    time_collect: bool,
+    html_on_setting_change: Option<String>,
     assets: Option<String>,
     out: Vec<String>,
     search_index: Option<String>,
@@ -87,8 +89,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--detached" => return Err("argument --detached: takes no value".to_owned()),
             "--sample" => a.sample = Some(value()?),
             "--sample-dir" => a.sample_dir = Some(value()?),
+            "--html-on-setting-change" => a.html_on_setting_change = Some(value()?),
             "--json" => a.json = Some(value()?),
             "--declared-sex" => a.declared_sex = Some(value()?),
+            "--time-collect" if inline.is_none() => a.time_collect = true,
             "--run-id" => a.run_id = Some(value()?),
             "--assets" => a.assets = Some(value()?),
             "-o" | "--out" => a.out.push(value()?),
@@ -113,6 +117,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     if a.summary.is_none() && (a.sample.is_none() || a.sample_dir.is_none()) {
         return Err("give --summary, or --sample and --sample-dir".to_owned());
+    }
+    if let Some(page) = &a.html_on_setting_change
+        && (a.summary.is_some() || a.run_id.is_none() || !page.ends_with(".html"))
+    {
+        return Err(
+            "--html-on-setting-change needs a fresh run collection and an HTML path".into(),
+        );
     }
     Ok(a)
 }
@@ -174,7 +185,15 @@ fn collect(a: &Args, dest: &str, err: &mut dyn Write) -> Result<String, String> 
     if let Some(run_id) = &a.run_id {
         argv.extend(["--run-id".to_owned(), run_id.clone()]);
     }
+    let start = std::time::Instant::now();
     let rc = og_summary::collect::cli(&argv, &mut std::io::sink(), &mut &mut *err);
+    if a.time_collect {
+        let _ = writeln!(
+            err,
+            "Summary collect: {:.3} s",
+            start.elapsed().as_secs_f64()
+        );
+    }
     if rc != 0 {
         return Err(format!(
             "ERROR: og summary collect wrote no summary of {sample} (exit {rc})"
@@ -239,7 +258,7 @@ fn render(
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
-    let a = match parse(args) {
+    let mut a = match parse(args) {
         Ok(a) => a,
         Err(why) => {
             let _ = writeln!(err, "{USAGE}\nog report render: error: {why}");
@@ -310,6 +329,27 @@ fn render(
         }
     } else if let Err(why) = apply_visibility(&path, a.sample_dir.as_deref(), s.root_mut()) {
         return fail(err, why);
+    }
+    // The text step normally keeps an identical snapshot page or withdraws
+    // it on changed data. A preference flip must update both views at once.
+    if let (Some(page), Some(dir), Some(run)) = (
+        a.html_on_setting_change.as_ref(),
+        a.sample_dir.as_deref(),
+        a.run_id.as_deref(),
+    ) {
+        use og_summary::secondary_findings::filtered;
+        let snapshot = match og_summary::publication::Publication::read(std::path::Path::new(dir)) {
+            Ok(saved) => saved,
+            Err(e) => return fail(err, format!("cannot read the run snapshot: {e}")),
+        };
+        if let Some(saved) = snapshot
+            && saved.run_id() == run
+            && saved.text("html").is_some()
+            && let Some(previous) = saved.value("summary")
+            && filtered(previous) != filtered(s.root())
+        {
+            a.out.push(page.clone());
+        }
     }
     let mut failed: Vec<Failed> = Vec::new();
     // The search index, for the HTML report's appendix and --search-index;
@@ -425,7 +465,7 @@ fn render(
 /// been collected under the folder's secondary-findings setting, in both directions. The setting is read by
 /// the reader og summary collect uses, here, so a symlink or a recorded
 /// command reads as it would to a collect in this place. Exit 3 tells the
-/// caller (generate-report.sh) to collect again.
+/// caller to collect again.
 fn setting_differs(
     path: &str,
     sample_dir: &std::path::Path,
