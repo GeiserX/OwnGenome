@@ -32,12 +32,106 @@ pub struct Finding {
     pub text: String,
 }
 
-fn finding(rel: &str, line: usize, kind: &'static str, text: &str) -> Finding {
-    let text = text.trim();
-    let text = if text.chars().count() > 120 {
-        format!("{}...", text.chars().take(117).collect::<String>())
+fn decode_escapes(line: &str) -> String {
+    if !line.contains('\\') {
+        return line.to_owned();
+    }
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'x' && i + 3 < bytes.len() {
+                if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4]) {
+                    if let Ok(val) = u8::from_str_radix(hex, 16) {
+                        out.push(char::from(val));
+                        i += 4;
+                        continue;
+                    }
+                }
+            } else if bytes[i + 1] == b'u' && i + 3 < bytes.len() && bytes[i + 2] == b'{' {
+                if let Some(rel_end) = bytes[i + 3..].iter().position(|&b| b == b'}') {
+                    let end = i + 3 + rel_end;
+                    if (1..=6).contains(&rel_end) {
+                        if let Ok(hex) = std::str::from_utf8(&bytes[i + 3..end]) {
+                            if let Ok(val) = u32::from_str_radix(hex, 16) {
+                                if let Some(ch) = char::from_u32(val) {
+                                    out.push(ch);
+                                    i = end + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn shebang_command_end(line: &str) -> usize {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices().skip(2) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if !in_single => escaped = true,
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '#' if !in_single && !in_double => return idx,
+            _ => {}
+        }
+    }
+    line.len()
+}
+
+fn finding(
+    rel: &str,
+    line: usize,
+    kind: &'static str,
+    text: &str,
+    span: Option<(usize, usize)>,
+) -> Finding {
+    let trimmed_start = text.len() - text.trim_start().len();
+    let trimmed = text.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    let byte_to_char = |offset: usize| {
+        let mut rel = offset.saturating_sub(trimmed_start).min(trimmed.len());
+        while rel > 0 && !trimmed.is_char_boundary(rel) {
+            rel -= 1;
+        }
+        trimmed[..rel].chars().count()
+    };
+    let text = if chars.len() > 120 {
+        let match_char_end = span.map_or(0, |(_, end)| byte_to_char(end));
+        if match_char_end <= 117 {
+            format!("{}...", chars[..117].iter().collect::<String>())
+        } else {
+            let match_char_start = span.map_or(0, |(start, _)| byte_to_char(start));
+            let center = (match_char_start + match_char_end) / 2;
+            let window = 114usize;
+            let mut start_idx = center.saturating_sub(window / 2);
+            let end_idx = (start_idx + window).min(chars.len());
+            if end_idx - start_idx < window {
+                start_idx = end_idx.saturating_sub(window);
+            }
+            let prefix = if start_idx > 0 { "..." } else { "" };
+            let suffix = if end_idx < chars.len() { "..." } else { "" };
+            format!(
+                "{prefix}{}{suffix}",
+                chars[start_idx..end_idx].iter().collect::<String>()
+            )
+        }
     } else {
-        text.to_owned()
+        trimmed.to_owned()
     };
     Finding {
         file: rel.to_owned(),
@@ -55,7 +149,7 @@ fn owned_path(rel: &str) -> Option<Finding> {
     .iter()
     .any(|suffix| name.ends_with(suffix))
         || matches!(name, "Snakefile" | "snakefile"))
-    .then(|| finding(rel, 0, "file", "a Python file"))
+    .then(|| finding(rel, 0, "file", "a Python file", None))
 }
 
 fn covered(rel: &str, text: &str) -> bool {
@@ -109,14 +203,23 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
     }
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let kind = if index == 0 && line.starts_with("#!") {
-            "shebang"
-        } else {
-            "mention"
-        };
-        for mention in MENTIONS.find_iter(line) {
+        let decoded = decode_escapes(line);
+        let shebang_end =
+            (index == 0 && decoded.starts_with("#!")).then(|| shebang_command_end(&decoded));
+        for mention in MENTIONS.find_iter(&decoded) {
             if !mention.as_str().starts_with("<<<") {
-                findings.push(finding(rel, index + 1, kind, line));
+                let kind = if shebang_end.is_some_and(|end| mention.start() < end) {
+                    "shebang"
+                } else {
+                    "mention"
+                };
+                findings.push(finding(
+                    rel,
+                    index + 1,
+                    kind,
+                    &decoded,
+                    Some((mention.start(), mention.end())),
+                ));
             }
         }
     }
@@ -535,5 +638,16 @@ mod tests {
             matches!(check(&root, &allow), Err(err) if err.starts_with("cannot stat nested/tool.sh:"))
         );
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_non_utf8_name_cannot_be_silently_ignored() {
+        assert!(matches!(git_path(b"bin/x\xff.sh"), Err(err) if err.contains("not UTF-8")));
+    }
+
+    #[test]
+    fn detects_mid_word_escaped_interpreter_name() {
+        let findings = scan_text("rust/src/main.rs", r#"Command::new("py\x74hon3");"#);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].kind, "mention");
     }
 }

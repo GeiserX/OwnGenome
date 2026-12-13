@@ -1099,8 +1099,16 @@ scope_git mv modules/input.nf README.md
 scope_git commit -qm 'Move a pipeline input out of scope'
 runs_listing "$before"
 scopecase "$before" true false "a pipeline file moved to an out-of-scope path"
-runs_listing ""
-scopecase 0000000000000000000000000000000000000000 true true "a push with no earlier passing run"
+jq -n '{workflow_runs: [
+  {id: 950, status: "completed", conclusion: "failure", head_sha: "2222222222222222222222222222222222222222"},
+  {id: 1200, status: "completed", conclusion: "success", head_sha: "3333333333333333333333333333333333333333"}
+]}' > "$T/runs-empty.json"
+scopecase 0000000000000000000000000000000000000000 true true "a push with no earlier passing run" "$T/runs-empty.json"
+if grep -qx 'base=' "$T/e2e-scope.out"; then
+  ok "no earlier passing run leaves base empty"
+else
+  bad "no earlier passing run did not leave base empty: $(cat "$T/e2e-scope.out")"
+fi
 # Fail-safe on purpose: a listing that fails runs every case and says so,
 # even for a documentation-only change.
 before=$(scope_git rev-parse HEAD)

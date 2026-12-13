@@ -1172,9 +1172,25 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
             }
         }
         "clinvar" => {
+            let norm_gt = |s: &str| match s.trim().to_ascii_lowercase().as_str() {
+                "het" | "heterozygous" => "het".to_owned(),
+                "hom" | "homozygous" => "hom".to_owned(),
+                other => other.to_owned(),
+            };
+            let winner_gt = winner
+                .evidence
+                .iter()
+                .find_map(|item| evidence_label_value(item).filter(|(k, _)| *k == "Genotype"))
+                .map(|(_, v)| norm_gt(v));
             for item in &other.evidence {
                 if let Some((k, v)) = evidence_label_value(item) {
-                    if k == "Genotype" && has_evidence_label(&winner.evidence, "Genotype") {
+                    if k == "Genotype"
+                        && let Some(ref wgt) = winner_gt
+                    {
+                        if *wgt == norm_gt(v) {
+                            continue;
+                        }
+                        push_evidence_unique(&mut winner.evidence, "ClinVar genotype", v);
                         continue;
                     }
                     let mapped = match k {
