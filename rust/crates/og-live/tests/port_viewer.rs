@@ -1445,7 +1445,7 @@ fn a_vcf_no_index_can_be_built_for_is_left_out_above_16_mib() {
                     "{what}: {notes}"
                 );
                 assert!(
-                    whole_code == 413 && String::from_utf8_lossy(&body).contains("too large"),
+                    whole_code == 413 && String::from_utf8_lossy(&body).contains("16 MiB"),
                     "{what}: {whole_code}"
                 );
                 // With its real generation: all of it, whole or as a range
@@ -1462,7 +1462,7 @@ fn a_vcf_no_index_can_be_built_for_is_left_out_above_16_mib() {
                     let h: Vec<(&str, &str)> = range.map(|r| ("Range", r)).into_iter().collect();
                     let (code, _, body) = get(port, "GET", &url, &h);
                     assert!(
-                        code == 413 && String::from_utf8_lossy(&body).contains("too large"),
+                        code == 413 && String::from_utf8_lossy(&body).contains("16 MiB"),
                         "{what}: {range:?} answered {code} with {} bytes",
                         body.len()
                     );
@@ -1764,8 +1764,10 @@ fn a_vcf_written_in_place_while_its_range_is_read_is_refused() {
                 trial = trials,
                 n = sent.iter().filter(|&&c| c == b'b').count()
             ),
-            Err((409, _)) if t0 < s1 && t1 > s0 => refused += 1,
-            Err((409, _)) => {}
+            // 409: the bytes read differ from the build's; 503: the file
+            // changed while the build for this request read it.
+            Err((409 | 503, _)) if t0 < s1 && t1 > s0 => refused += 1,
+            Err((409 | 503, _)) => {}
             Err(e) => panic!("trial {trials}: {e:?}"),
         }
         overlapped += u32::from(t0 < s1 && t1 > s0);
@@ -1932,11 +1934,12 @@ fn a_vcf_touched_while_its_index_builds_is_not_loaded_whole() {
             !m.contains_key("indexed") && m.contains_key("indexURL"),
             "{what}: built while the VCF changed: {t:?}"
         );
-        // The old generation is refused, and the build after the change
-        // is the one served.
+        // A touch changes no byte: the generation names the bytes, so the
+        // URL of the build made during the touches is the URL of the build
+        // after them, and it is served.
         let old = format!("{base}/{}", str_at(&t, &["indexURL"]).unwrap());
-        assert_eq!(get(port, "GET", &old, &[]).0, 409, "{what}: {old}");
         let (_, index_url) = vcf_urls(port, base, &what);
+        assert_eq!(old, index_url, "{what}");
         let (code, _, index) = get(port, "GET", &index_url, &[]);
         assert_eq!(code, 200, "{what}");
         assert_eq!(
@@ -2137,6 +2140,406 @@ fn pinned_igv(dir: &Path) -> PathBuf {
         panic!("igv.min.js has sha256 {got}, versions.env pins {sha}");
     }
     path
+}
+
+/// A writer that holds a shared writable mapping of a file open: on each
+/// line of stdin, the bytes of the file that line names are copied into the
+/// mapping and "ok" is printed; on EOF it unmaps. A write through a mapping
+/// whose pages are already writable leaves the file's size, mtime and
+/// ctime as they were (APFS and Linux), so only the bytes tell.
+const MAPPED_WRITER: &str = "import mmap,sys
+f=open(sys.argv[1],'r+b')
+m=mmap.mmap(f.fileno(),0)
+for line in sys.stdin:
+    m[:]=open(line.strip(),'rb').read()
+    print('ok',flush=True)
+m.close()
+";
+
+struct Mapped {
+    child: std::process::Child,
+    out: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl Mapped {
+    fn open(path: &Path) -> Mapped {
+        let mut child = Command::new("python3")
+            .args(["-I", "-c", MAPPED_WRITER])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("python3 runs the mapped writer");
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        Mapped { child, out }
+    }
+
+    /// Copies the bytes of `from` over the file through the mapping.
+    fn write(&mut self, from: &Path) {
+        use std::io::BufRead;
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{}", from.display()).unwrap();
+        stdin.flush().unwrap();
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "ok", "the mapped writer failed");
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+/// What makes the file the same file to the viewer's cache: size, mtime
+/// and ctime, to the nanosecond, with device and inode.
+fn stat_key(path: &Path) -> [i64; 7] {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::metadata(path).unwrap();
+    [
+        m.dev() as i64,
+        m.ino() as i64,
+        m.size() as i64,
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+    ]
+}
+
+fn slot_bytes(f: &Served, generation: &str, range: Option<&str>) -> Result<Vec<u8>, u16> {
+    let mut body = viewer::open_slot(f, Some(generation), range).map_err(|e| e.0)?;
+    let start = match range {
+        Some(r) => r
+            .trim_start_matches("bytes=")
+            .split('-')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap_or(0),
+        None => 0,
+    };
+    body.reader.seek(SeekFrom::Start(start)).unwrap();
+    let mut got = Vec::new();
+    body.reader.read_to_end(&mut got).unwrap();
+    Ok(got)
+}
+
+#[test]
+fn a_mapped_write_is_never_sent_under_the_old_index() {
+    // A is written over with B through a shared writable mapping that stays
+    // open: the file's key does not move. A tab with A's generation must
+    // get 409 for B's bytes and for B's index, both when the viewer still
+    // keeps A's build (a cache hit) and when it builds again (a miss).
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-mapped");
+    let gd = scratch.path().join("genome");
+    let (_, contigs) = make_sample(&gd);
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    let (pa, pb) = (scratch.path().join("A"), scratch.path().join("B"));
+    let a = stored_vcf(&contigs, &two_records(&contigs));
+    let b = stored_vcf(&contigs, &moved_records(&contigs, "chr2", 1000));
+    assert_eq!(a.len(), b.len());
+    fs::write(&pa, &a).unwrap();
+    fs::write(&pb, &b).unwrap();
+    fs::write(&vcf, &a).unwrap();
+    let (tbi, data) = (Served::PrivateTbi(vcf.clone()), Served::Vcf(vcf.clone()));
+    // Written now, so they are old enough to be kept when they are built.
+    let others: Vec<PathBuf> = (0..8)
+        .map(|n| {
+            let p = scratch.path().join(format!("other{n}.vcf.gz"));
+            fs::write(&p, &a).unwrap();
+            p
+        })
+        .collect();
+    for case in ["hit", "miss"] {
+        let mut w = Mapped::open(&vcf);
+        // Through the mapping first, so its pages are writable before the
+        // key is taken; then old enough for a build of it to be kept.
+        w.write(&pa);
+        std::thread::sleep(Duration::from_millis(2200));
+        let (ga, _, ia) = viewer::vcf_index(&vcf).unwrap();
+        assert!(
+            matches!(ia, viewer::Index::Built(_)),
+            "{case}: A is indexed"
+        );
+        let before = stat_key(&vcf);
+        w.write(&pb);
+        assert_eq!(
+            stat_key(&vcf),
+            before,
+            "{case}: the mapped write moved the key, so this run cannot show a write the key misses"
+        );
+        assert_eq!(fs::read(&vcf).unwrap(), b, "{case}: the file holds B");
+        if case == "miss" {
+            // Eight builds of other files push A's out of the cache (it
+            // keeps eight), so the next request builds again.
+            for other in &others {
+                viewer::vcf_index(other).unwrap();
+            }
+        }
+        assert_eq!(
+            slot_bytes(&data, &ga, Some("bytes=40-")),
+            Err(409),
+            "{case}: B's bytes were sent under A's generation"
+        );
+        assert_eq!(
+            slot_bytes(&tbi, &ga, None),
+            Err(409),
+            "{case}: an index was sent under A's generation after A was written over"
+        );
+        // A new build of B: its own generation, and B's bytes under it.
+        let (gb, _, _) = viewer::vcf_index(&vcf).unwrap();
+        assert_ne!(gb, ga, "{case}: B has A's generation");
+        assert_eq!(
+            slot_bytes(&data, &gb, Some("bytes=40-")),
+            Ok(b[40..].to_vec())
+        );
+        drop(w);
+        fs::write(&vcf, &a).unwrap();
+    }
+}
+
+#[test]
+fn an_immutable_vcf_leaves_nothing_beside_it() {
+    // Answering a VCF reads it and writes nothing: not beside the VCF, even
+    // when the VCF cannot be removed (an immutable file keeps any copy made
+    // of it).
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-immutable");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let igv = fake_igv(scratch.path());
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    write_vcf(&vcf, &contigs, &two_records(&contigs), false);
+    let dir = vcf.parent().unwrap().to_owned();
+    let listing = || {
+        let mut v: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    let before = listing();
+    let flag = |on: bool| {
+        if cfg!(target_vendor = "apple") {
+            let s = Command::new("chflags")
+                .arg(if on { "uchg" } else { "nouchg" })
+                .arg(&vcf)
+                .status()
+                .unwrap();
+            assert!(s.success(), "chflags");
+        }
+    };
+    flag(true);
+    let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+    let srv = Server::start(&cfg, &assets(), &igv, 0, None).unwrap();
+    let (url, tbi) = vcf_urls(srv.port(), "", "immutable");
+    let mut codes = Vec::new();
+    for method in ["GET", "HEAD"] {
+        for range in [None, Some("bytes=0-9")] {
+            let h: Vec<(&str, &str)> = range.map(|r| ("Range", r)).into_iter().collect();
+            codes.push(get(srv.port(), method, &url, &h).0);
+        }
+        codes.push(get(srv.port(), method, &tbi, &[]).0);
+    }
+    drop(srv);
+    let after = listing();
+    flag(false);
+    assert_eq!(codes, [200, 206, 200, 200, 206, 200], "the answers");
+    assert_eq!(after, before, "an answer left a file beside the VCF");
+}
+
+/// Writes at `path` a sorted BGZF VCF on chr1 of `contigs` whose records
+/// take more than `at_least` bytes as stored: one run of records in one
+/// bin, so its index holds one chunk of nearly all of the file.
+fn big_indexed_vcf(path: &Path, contigs: &[(String, String)], at_least: u64) {
+    let (head, _) = vcf_text(contigs, &[]);
+    let mut f = std::io::BufWriter::new(fs::File::create(path).unwrap());
+    let mut size = 0u64;
+    let mut put = |f: &mut std::io::BufWriter<fs::File>, text: &[u8]| {
+        let b = bgzf_block(text);
+        size += b.len() as u64;
+        f.write_all(&b).unwrap();
+        size
+    };
+    put(&mut f, head.as_bytes());
+    let (mut x, mut i, mut text) = (0x9e37_79b9_7f4a_7c15u64, 0u64, String::new());
+    loop {
+        let mut info = String::new();
+        for _ in 0..8 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            info.push_str(&format!("{x:016x}"));
+        }
+        let pos = 1 + (i / 100).min(2998);
+        text.push_str(&format!("chr1\t{pos}\t.\tA\tG\t50\tPASS\tX={info}\n"));
+        i += 1;
+        if text.len() > 60_000 {
+            if put(&mut f, text.as_bytes()) > at_least {
+                break;
+            }
+            text.clear();
+        }
+    }
+    f.write_all(&BGZF_EOF).unwrap();
+}
+
+/// Opens the viewer of `cfg` in Chrome: the browser, the server and the
+/// server's request log.
+fn open_viewer(
+    chrome: &Path,
+    scratch: &Path,
+    name: &str,
+    cfg: &Config,
+    igv: &Path,
+) -> (Browser, Server, Arc<Mutex<Vec<String>>>) {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&lines);
+    let log: Logger = Box::new(move |l: &str| sink.lock().unwrap().push(l.to_owned()));
+    let srv = Server::start(cfg, &assets(), igv, 0, Some(log)).unwrap();
+    let mut b = Browser::launch(chrome, &scratch.join(format!("chrome-{name}"))).unwrap();
+    let hook = format!(r#"{{"source": {}}}"#, og_browser::js_str(KEEP_IGV));
+    b.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        json::loads(&hook).unwrap(),
+    )
+    .unwrap();
+    b.go(&format!("http://127.0.0.1:{}/#chr1:451", srv.port()))
+        .unwrap();
+    (b, srv, lines)
+}
+
+fn page_text(b: &mut Browser, expr: &str) -> String {
+    match b.eval(expr) {
+        Ok(Value::Str(s)) => s,
+        _ => String::new(),
+    }
+}
+
+const STATUS: &str = "document.documentElement.dataset.pgpStatus || ''";
+const NOTES: &str =
+    "(function(){var n=document.getElementById('notes');return n&&!n.hidden?n.textContent:'';})()";
+
+#[test]
+fn an_indexed_vcf_answers_413_just_over_16_mib_and_the_page_says_zoom_in() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-big-chunk");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
+    big_indexed_vcf(&vcf, &contigs, LIMIT + (1 << 20));
+    let (g, size, index) = viewer::vcf_index(&vcf).unwrap();
+    assert!(matches!(index, viewer::Index::Built(_)), "{index:?}");
+    assert!(size > LIMIT + 1, "{size}");
+    // At the limit an answer is sent, one byte over it is refused.
+    let data = Served::Vcf(vcf.clone());
+    let at = format!("bytes=0-{}", LIMIT - 1);
+    let over = format!("bytes=0-{LIMIT}");
+    let tail_over = format!("bytes={}-", size - LIMIT - 1);
+    assert_eq!(
+        slot_bytes(&data, &g, Some(&at)).map(|b| b.len() as u64),
+        Ok(LIMIT)
+    );
+    assert_eq!(slot_bytes(&data, &g, Some(&over)), Err(413));
+    assert_eq!(slot_bytes(&data, &g, Some(&tail_over)), Err(413));
+    let e = viewer::open_slot(&data, Some(&g), Some(&over))
+        .err()
+        .unwrap();
+    assert!(e.1.contains("zoom in"), "{}", e.1);
+
+    // igv.js reads the one chunk as one range: 413, and the page says to
+    // zoom in, not that it is ready. igv.js shows an indexed VCF only in
+    // views of about 10 kB of it on average (its default visibility
+    // window), so here the records are asked for the way a view asks.
+    let Some(chrome) = chrome_or_skip("load the viewer page") else {
+        return;
+    };
+    let igv = pinned_igv(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+    let (mut b, srv, lines) = open_viewer(&chrome, scratch.path(), "big", &cfg, &igv);
+    b.wait(&format!("({STATUS}) === 'ready'"), Duration::from_secs(60));
+    b.eval(
+        "(function(){var t=window.pgpTestBrowser.tracks.find(function(t){\
+         return /small variants$/.test(t.name);});\
+         t.featureSource.getFeatures({chr:'chr1',start:0,end:3000}).catch(function(){});\
+         return true;})()",
+    )
+    .unwrap();
+    b.wait(
+        "document.documentElement.dataset.pgpTrackErrors",
+        Duration::from_secs(60),
+    );
+    let (status, notes) = (page_text(&mut b, STATUS), page_text(&mut b, NOTES));
+    drop(b);
+    drop(srv);
+    let all = lines.lock().unwrap().join("\n");
+    assert!(
+        all.contains("/S.vcf.gz HTTP/1.1\" 413"),
+        "igv.js asked for the chunk in one range:\n{all}"
+    );
+    assert!(
+        notes.contains("Zoom in to view variants"),
+        "the page says to zoom in: {notes:?}\n{all}"
+    );
+    assert!(
+        status.starts_with("track failed: 413"),
+        "the page reported {status:?}"
+    );
+}
+
+#[test]
+fn a_track_that_fails_says_reload_and_a_reload_recovers() {
+    let Some(chrome) = chrome_or_skip("load the viewer page") else {
+        return;
+    };
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-reload");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    // A record on chr2 too, which the page does not read until asked.
+    write_vcf(&vcf, &contigs, &moved_records(&contigs, "chr2", 900), false);
+    let igv = pinned_igv(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+    let (mut b, srv, lines) = open_viewer(&chrome, scratch.path(), "reload", &cfg, &igv);
+    b.wait(&format!("({STATUS}) === 'ready'"), Duration::from_secs(60));
+    assert_eq!(page_text(&mut b, STATUS), "ready");
+    // The VCF changes after the page read its config: igv.js asks for
+    // records it has not read yet, under the old generation, and gets 409.
+    write_vcf(&vcf, &contigs, &moved_records(&contigs, "chr2", 700), false);
+    b.eval(
+        "(function(){var t=window.pgpTestBrowser.tracks.find(function(t){\
+         return /small variants$/.test(t.name);});\
+         t.featureSource.getFeatures({chr:'chr2',start:0,end:1000}).catch(function(){});\
+         return true;})()",
+    )
+    .unwrap();
+    b.wait(
+        "document.documentElement.dataset.pgpTrackErrors",
+        Duration::from_secs(30),
+    );
+    let (status, notes) = (page_text(&mut b, STATUS), page_text(&mut b, NOTES));
+    let all = lines.lock().unwrap().join("\n");
+    assert!(
+        status.starts_with("track failed: 409"),
+        "the page reported {status:?}:\n{all}"
+    );
+    assert!(notes.contains("reload the page"), "{notes:?}");
+    // A reload reads the new config: ready, and no note.
+    b.go("about:blank").unwrap();
+    b.go(&format!("http://127.0.0.1:{}/#chr1:451", srv.port()))
+        .unwrap();
+    b.wait(&format!("({STATUS}) === 'ready'"), Duration::from_secs(60));
+    let (status, notes) = (page_text(&mut b, STATUS), page_text(&mut b, NOTES));
+    drop(b);
+    drop(srv);
+    assert_eq!(
+        (status.as_str(), notes.as_str()),
+        ("ready", ""),
+        "after the reload"
+    );
 }
 
 /// Keeps the browser igv.js creates as `window.pgpTestBrowser`, so the

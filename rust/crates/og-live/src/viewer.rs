@@ -33,6 +33,7 @@
 
 use crate::state::{obj, s};
 use pycompat::json::{self, Dump, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom, Write};
@@ -329,16 +330,6 @@ impl Key {
         self.0[2] as u64
     }
 
-    /// The generation in the URLs: the key's FNV-1a hash, 16 hex digits.
-    fn generation(&self) -> String {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in self.0.iter().flat_map(|v| v.to_le_bytes()) {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        format!("{h:016x}")
-    }
-
     /// How long ago the file last changed (ctime, to the nanosecond); zero
     /// for a change dated now or later.
     fn age(&self) -> Duration {
@@ -385,18 +376,116 @@ pub enum Index {
     Unsettled(String),
 }
 
-/// The last builds, newest first, at most [`CACHED`]: (VCF, key, result).
-/// Only [`Index::Built`] and [`Index::Refused`] are kept.
-static BUILDS: Mutex<Vec<(PathBuf, Key, Index)>> = Mutex::new(Vec::new());
+/// The size of the blocks a build records a digest of (1 MiB).
+const BLOCK: u64 = 1 << 20;
+
+/// What one read of a VCF gave: the index built from those bytes, the
+/// SHA-256 of each [`BLOCK`] of them, and the generation, which names the
+/// file's [`Key`] and those digests. An answer under the generation is sent
+/// only from bytes that match the digests ([`staged`]), so every byte sent
+/// is a byte the index was built from.
+#[derive(Debug)]
+struct Build {
+    generation: String,
+    digests: Vec<[u8; 32]>,
+    index: Index,
+}
+
+/// A reader of a file that records the SHA-256 of each [`BLOCK`] of the
+/// bytes it reads, in order from the start.
+struct Digesting<'a> {
+    file: &'a File,
+    hasher: Sha256,
+    in_block: u64,
+    digests: Vec<[u8; 32]>,
+    read: u64,
+}
+
+impl Read for Digesting<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        let mut rest = &buf[..n];
+        while !rest.is_empty() {
+            let take = rest.len().min((BLOCK - self.in_block) as usize);
+            self.hasher.update(&rest[..take]);
+            self.in_block += take as u64;
+            rest = &rest[take..];
+            if self.in_block == BLOCK {
+                self.digests.push(self.hasher.finalize_reset().into());
+                self.in_block = 0;
+            }
+        }
+        self.read += n as u64;
+        #[cfg(test)]
+        tests::during_build(self.read);
+        Ok(n)
+    }
+}
+
+impl Digesting<'_> {
+    /// Reads the rest of the file, then gives the digests and how many
+    /// bytes were read in all.
+    fn finish(mut self) -> io::Result<(Vec<[u8; 32]>, u64)> {
+        io::copy(&mut self, &mut io::sink())?;
+        if self.in_block > 0 {
+            self.digests.push(self.hasher.finalize().into());
+        }
+        Ok((self.digests, self.read))
+    }
+}
+
+/// The digests of `file`'s bytes, read once from the start, and how many
+/// there were.
+fn digests_of(file: &File) -> io::Result<(Vec<[u8; 32]>, u64)> {
+    let mut f = file;
+    f.seek(SeekFrom::Start(0))?;
+    Digesting {
+        file,
+        hasher: Sha256::new(),
+        in_block: 0,
+        digests: Vec::new(),
+        read: 0,
+    }
+    .finish()
+}
+
+/// The generation in the URLs, 16 hex digits: a hash of the size and the
+/// block digests of the bytes one read of the file gave. It names those
+/// bytes, not the file: a file whose bytes change gets a new generation even
+/// when its [`Key`] does not.
+fn generation(size: u64, digests: &[[u8; 32]]) -> String {
+    let mut h = Sha256::new();
+    h.update(size.to_le_bytes());
+    for d in digests {
+        h.update(d);
+    }
+    let d: [u8; 32] = h.finalize().into();
+    d[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The last builds, newest first, at most [`CACHED`]: (VCF, key, build).
+/// A build whose index is [`Index::Unsettled`] is never kept. The key only
+/// finds a build: a write that leaves the key as it was (a shared writable
+/// mapping, a second write in one tick of a coarse clock) is caught by the
+/// digests when an answer is read, and the build is then dropped.
+static BUILDS: Mutex<Vec<(PathBuf, Key, Arc<Build>)>> = Mutex::new(Vec::new());
 /// Held while an index is built, so only one build runs at a time.
 static BUILDING: Mutex<()> = Mutex::new(());
 const CACHED: usize = 8;
 
-/// The index of the open VCF `o` (at `vcf`), built from that open file or
-/// kept from a build of a file with the same [`Key`]. A build is kept only
-/// when the file was at least [`SETTLED`] old when the build started and
-/// had the same key before and after it.
-fn index_of_open(vcf: &Path, o: &Opened) -> Index {
+/// Drops the kept build `b` of `vcf`: its bytes are no longer the file's.
+fn forget(vcf: &Path, b: &Arc<Build>) {
+    let mut builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
+    builds.retain(|(p, _, kept)| !(p == vcf && Arc::ptr_eq(kept, b)));
+}
+
+/// The build of the open VCF `o` (at `vcf`): made from one read of that
+/// open file, or kept from a build of a file with the same [`Key`]. A build
+/// is kept only when the file was at least [`SETTLED`] old when the build
+/// started and had the same key before and after it; a refusal is kept
+/// only when a second read of the file gives the same digests, so a
+/// refusal of bytes a write tore is not kept.
+fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
     let kept = || {
         let builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
         builds
@@ -404,65 +493,100 @@ fn index_of_open(vcf: &Path, o: &Opened) -> Index {
             .find(|(p, k, _)| p == vcf && *k == o.key)
             .map(|b| b.2.clone())
     };
-    if let Some(i) = kept() {
-        return i;
+    if let Some(b) = kept() {
+        return b;
     }
     let _one = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(i) = kept() {
-        return i;
+    if let Some(b) = kept() {
+        return b;
     }
+    let unsettled = |why: String| {
+        Arc::new(Build {
+            generation: String::new(),
+            digests: Vec::new(),
+            index: Index::Unsettled(why),
+        })
+    };
     let now = || o.file.metadata().map(|m| key(&m));
     match now() {
         Ok(k) if k == o.key => {}
-        Ok(_) => return Index::Unsettled("it changed after it was opened".into()),
-        Err(e) => return Index::Unsettled(e.to_string()),
+        Ok(_) => return unsettled("it changed after it was opened".into()),
+        Err(e) => return unsettled(e.to_string()),
     }
     // The age when the read starts: a build that ends 2 s after the change
     // may still have read the file in the tick of that change.
     let settled = o.key.age() >= SETTLED;
     let mut f = &o.file;
-    let built = f.seek(SeekFrom::Start(0)).and_then(|_| {
-        let idx = og_io::tabix_write::build(BufReader::new(f))?;
+    if let Err(e) = f.seek(SeekFrom::Start(0)) {
+        return unsettled(e.to_string());
+    }
+    // One read: the builder and the digests see the same bytes.
+    let mut d = Digesting {
+        file: &o.file,
+        hasher: Sha256::new(),
+        in_block: 0,
+        digests: Vec::new(),
+        read: 0,
+    };
+    let built = og_io::tabix_write::build(BufReader::new(&mut d)).and_then(|idx| {
         let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN)?;
         idx.write_to(&mut w)?;
         w.finish()
     });
-    let index = match (built, now()) {
-        (_, Err(e)) => Index::Unsettled(e.to_string()),
-        (_, Ok(k)) if k != o.key => Index::Unsettled("it changed while it was read".into()),
-        (Ok(b), _) => Index::Built(Arc::new(b)),
-        (Err(e), _)
+    let (digests, read) = match d.finish() {
+        Ok(r) => r,
+        Err(e) => return unsettled(e.to_string()),
+    };
+    // A build whose file changed during the read is still sound: its
+    // answers are checked against its own digests. It is not kept, and a
+    // refusal of such a read is not given (the bytes may be torn).
+    let moved = !matches!(now(), Ok(k) if k == o.key) || read != o.key.size();
+    let index = match built {
+        Ok(b) => Index::Built(Arc::new(b)),
+        Err(_) if moved => Index::Unsettled("it changed while it was read".into()),
+        Err(e)
             if matches!(
                 e.kind(),
                 io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
             ) =>
         {
-            Index::Refused(e.to_string())
+            // A second read must give the same bytes: a write the key
+            // missed may have torn the first.
+            match digests_of(&o.file) {
+                Ok(again) if again == (digests.clone(), read) => Index::Refused(e.to_string()),
+                _ => Index::Unsettled("it changed while it was read".into()),
+            }
         }
-        (Err(e), _) => Index::Unsettled(e.to_string()),
+        Err(e) => Index::Unsettled(e.to_string()),
     };
-    if settled && !matches!(index, Index::Unsettled(_)) {
+    let b = Arc::new(Build {
+        generation: generation(read, &digests),
+        digests,
+        index,
+    });
+    if settled && !moved && !matches!(b.index, Index::Unsettled(_)) {
         let mut builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
         builds.retain(|(p, _, _)| p != vcf);
-        builds.insert(0, (vcf.to_owned(), o.key, index.clone()));
+        builds.insert(0, (vcf.to_owned(), o.key, b.clone()));
         builds.truncate(CACHED);
     }
-    index
+    b
 }
 
 /// The VCF at `vcf` as it is now: its generation, its size, and its index.
 pub fn vcf_index(vcf: &Path) -> io::Result<(String, u64, Index)> {
     let o = open_vcf(vcf)?;
-    let index = index_of_open(vcf, &o);
-    Ok((o.key.generation(), o.key.size(), index))
+    let b = build_of_open(vcf, &o);
+    Ok((b.generation.clone(), o.key.size(), b.index.clone()))
 }
 
 /// Why a request for a VCF or its index is refused: the VCF changed after
 /// the page read the config (409).
 pub const STALE: &str = "this VCF changed after the page loaded: reload the page";
-/// ... the request asks for more than [`WHOLE_LIMIT`] bytes of it (413).
-pub const TOO_LARGE: &str = "this VCF is too large to send whole: the viewer reads it through \
-     an index, or not at all (docs/viewer.md)";
+/// ... the request asks for more than [`WHOLE_LIMIT`] bytes of it in one
+/// answer (413).
+pub const TOO_LARGE: &str = "this request asks for more than 16 MiB of this VCF in one answer: \
+     zoom in to a smaller region (docs/viewer.md)";
 /// ... no index can be built for it as it is now (409).
 pub const NO_INDEX: &str = "no index can be built for this VCF as it is now: reload the page";
 /// ... it is changing, or cannot be read now (503).
@@ -487,10 +611,12 @@ impl AsRef<[u8]> for Kept {
     }
 }
 
-/// Bytes `start..start + bytes.len()` of a file, read ahead: a sender
-/// seeks to the start of its range and reads it.
+/// Bytes `start..start + len` of a file, held in `bytes` from `skip` on: a
+/// sender seeks to the start of its range and reads it.
 struct Window {
     start: u64,
+    skip: usize,
+    len: usize,
     bytes: Vec<u8>,
     pos: u64,
 }
@@ -500,7 +626,9 @@ impl Read for Window {
         let rest = self
             .pos
             .checked_sub(self.start)
-            .and_then(|at| self.bytes.get(usize::try_from(at).ok()?..))
+            .and_then(|at| usize::try_from(at).ok())
+            .filter(|&at| at <= self.len)
+            .map(|at| &self.bytes[self.skip + at..self.skip + self.len])
             .ok_or_else(|| io::Error::other("outside the bytes read"))?;
         let n = rest.len().min(buf.len());
         buf[..n].copy_from_slice(&rest[..n]);
@@ -519,67 +647,60 @@ impl Seek for Window {
     }
 }
 
-/// Waits for a write to the open file `file` (at `vcf`) that is still
-/// running. APFS shows the bytes of a write before the write moves the
-/// file's ctime, and a clone of the file waits for the write to end: so a
-/// clone of the open file is made in the VCF's folder and removed at once.
-/// Where no clone can be made (a volume that is not APFS, a folder the
-/// viewer cannot write), nothing is waited for (docs/viewer.md).
-#[cfg(target_vendor = "apple")]
-fn wait_for_writes(vcf: &Path, file: &File) {
-    use rustix::fs::{AtFlags, CloneFlags, Mode, OFlags};
-    use std::sync::atomic::AtomicU64;
-    static N: AtomicU64 = AtomicU64::new(0);
-    let dir = match vcf.parent() {
-        Some(d) if !d.as_os_str().is_empty() => d,
-        _ => Path::new("."),
-    };
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let Ok(d) = rustix::fs::open(dir, flags, Mode::empty()) else {
-        return;
-    };
-    let name = format!(
-        ".og-viewer-{}-{}.wait",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    );
-    if rustix::fs::fclonefileat(file, &d, name.as_str(), CloneFlags::NOOWNERCOPY).is_ok() {
-        let _ = rustix::fs::unlinkat(&d, name.as_str(), AtFlags::empty());
-    }
-}
-
-/// Linux moves a file's ctime before the bytes of a write show, so the
-/// check after the read sees every write: nothing to wait for.
-#[cfg(not(target_vendor = "apple"))]
-fn wait_for_writes(_: &Path, _: &File) {}
-
-/// The bytes of the open VCF `o` (at `vcf`) that `range` asks for, read
-/// now. The open file must still have the key of its generation after the
-/// read and after any write running during it ([`wait_for_writes`]): a
-/// write in place moves its ctime, and the answer is then refused (409),
-/// never sent. [`open_slot`] keeps the range within [`WHOLE_LIMIT`].
-fn staged(vcf: &Path, o: Opened, range: Option<&str>) -> Result<Body, (u16, &'static str)> {
+/// The bytes of the open VCF `o` (at `vcf`) that `range` asks for. The
+/// whole [`BLOCK`]s that hold them are read into one buffer, and each must
+/// have the digest the build `b` recorded: the answer is then cut from that
+/// same buffer, so it holds only bytes the index was built from. A block
+/// that differs answers 409 and drops the build, so the next request builds
+/// again. [`open_slot`] keeps the range within [`WHOLE_LIMIT`].
+fn staged(
+    vcf: &Path,
+    o: Opened,
+    b: &Arc<Build>,
+    range: Option<&str>,
+) -> Result<Body, (u16, &'static str)> {
     let size = o.key.size();
     let (start, len) = match parse_range(range, size) {
         Range::Bad => (0, 0),
         Range::Whole => (0, size),
         Range::Part(a, b) => (a, b - a + 1),
     };
-    let mut bytes = vec![0; usize::try_from(len).map_err(|_| (413, TOO_LARGE))?];
+    let first = start / BLOCK;
+    let end = if len == 0 {
+        first * BLOCK
+    } else {
+        ((start + len).div_ceil(BLOCK) * BLOCK).min(size)
+    };
+    let too_large = |_| (413, TOO_LARGE);
+    let mut bytes = vec![0; usize::try_from(end - first * BLOCK).map_err(too_large)?];
     let mut f = &o.file;
     let read = f
-        .seek(SeekFrom::Start(start))
+        .seek(SeekFrom::Start(first * BLOCK))
         .and_then(|_| f.read_exact(&mut bytes));
-    wait_for_writes(vcf, &o.file);
-    match o.file.metadata() {
-        Ok(m) if key(&m) == o.key => {}
-        Ok(_) => return Err((409, STALE)),
+    let stale = || {
+        forget(vcf, b);
+        Err((409, STALE))
+    };
+    match read {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return stale(),
         Err(_) => return Err((503, UNSETTLED)),
     }
-    read.map_err(|_| (503, UNSETTLED))?;
+    for (i, block) in bytes.chunks(BLOCK as usize).enumerate() {
+        let want = usize::try_from(first)
+            .ok()
+            .and_then(|f| b.digests.get(f + i));
+        if want != Some(&<[u8; 32]>::from(Sha256::digest(block))) {
+            return stale();
+        }
+    }
+    #[cfg(test)]
+    tests::after_hash(vcf);
     Ok(Body {
         reader: Box::new(Window {
             start,
+            skip: usize::try_from(start - first * BLOCK).map_err(too_large)?,
+            len: usize::try_from(len).map_err(too_large)?,
             bytes,
             pos: 0,
         }),
@@ -606,12 +727,11 @@ pub fn slot<'a>(files: &'a [Option<Served>], rest: &str) -> Option<(&'a Served, 
 }
 
 /// The answer to a request for the VCF or index `f` of `generation`, with
-/// the `Range` header `range`: the bytes of the open VCF whose generation
-/// that is, read and checked before any is sent ([`staged`]), or of the
-/// index built from that open file; else the status and the reason. A
-/// request for more than [`WHOLE_LIMIT`] bytes of a VCF, whole or as a
-/// range, is refused (413), whatever its generation. A plain file is not
-/// answered here.
+/// the `Range` header `range`: bytes of the VCF that match the build the
+/// generation names ([`staged`]), or the index of that build; else the
+/// status and the reason. A request for more than [`WHOLE_LIMIT`] bytes of
+/// a VCF, whole or as a range, is refused (413), whatever its generation. A
+/// plain file is not answered here.
 pub fn open_slot(
     f: &Served,
     generation: Option<&str>,
@@ -633,16 +753,20 @@ pub fn open_slot(
     if matches!(f, Served::Vcf(_)) && span > WHOLE_LIMIT {
         return Err((413, TOO_LARGE));
     }
-    if generation != Some(o.key.generation().as_str()) {
+    let b = build_of_open(vcf, &o);
+    if let Index::Unsettled(_) = b.index {
+        return Err((503, UNSETTLED));
+    }
+    if generation != Some(b.generation.as_str()) {
         return Err((409, STALE));
     }
     if matches!(f, Served::Vcf(_)) {
-        return staged(vcf, o, range);
+        return staged(vcf, o, &b, range);
     }
-    match index_of_open(vcf, &o) {
-        Index::Built(b) => Ok(Body {
-            size: b.len() as u64,
-            reader: Box::new(Cursor::new(Kept(b))),
+    match &b.index {
+        Index::Built(i) => Ok(Body {
+            size: i.len() as u64,
+            reader: Box::new(Cursor::new(Kept(i.clone()))),
         }),
         Index::Refused(_) => Err((409, NO_INDEX)),
         Index::Unsettled(_) => Err((503, UNSETTLED)),
@@ -1433,6 +1557,196 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::os::unix::fs::FileExt;
+
+    type Hook<T> = RefCell<Option<Box<dyn FnMut(T)>>>;
+    thread_local! {
+        /// Run by a build's read after each read, with the bytes read so far.
+        static DURING_BUILD: Hook<u64> = RefCell::new(None);
+        /// Run by [`staged`] after the blocks are hashed, before the answer
+        /// is cut.
+        static AFTER_HASH: Hook<()> = RefCell::new(None);
+    }
+
+    pub(super) fn during_build(read: u64) {
+        DURING_BUILD.with(|h| {
+            if let Some(f) = h.borrow_mut().as_mut() {
+                f(read);
+            }
+        });
+    }
+
+    pub(super) fn after_hash(_vcf: &Path) {
+        AFTER_HASH.with(|h| {
+            if let Some(f) = h.borrow_mut().as_mut() {
+                f(());
+            }
+        });
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("og-live-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn overwrite(path: &Path, bytes: &[u8], at: u64) {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .write_all_at(bytes, at)
+            .unwrap();
+    }
+
+    /// A sorted BGZF VCF of about 3 MiB: more than two [`BLOCK`]s.
+    fn big_vcf(path: &Path) -> Vec<u8> {
+        let mut text = String::from(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000000>\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        );
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut pos = 1000;
+        while text.len() < 8 << 20 {
+            let mut info = String::new();
+            for _ in 0..4 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                info.push_str(&format!("{x:016x}"));
+            }
+            text.push_str(&format!("chr1\t{pos}\t.\tA\tG\t50\tPASS\tX={info}\n"));
+            pos += 97;
+        }
+        let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN).unwrap();
+        w.write_all(text.as_bytes()).unwrap();
+        let bytes = w.finish().unwrap();
+        assert!(bytes.len() as u64 > 2 * BLOCK, "{} bytes", bytes.len());
+        fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
+    fn answer(vcf: &Path, g: &str, range: &str) -> Result<Vec<u8>, u16> {
+        let mut b =
+            open_slot(&Served::Vcf(vcf.to_owned()), Some(g), Some(range)).map_err(|e| e.0)?;
+        let Range::Part(start, _) = parse_range(Some(range), b.size) else {
+            panic!("{range}");
+        };
+        b.reader.seek(SeekFrom::Start(start)).unwrap();
+        let mut got = Vec::new();
+        b.reader.read_to_end(&mut got).unwrap();
+        Ok(got)
+    }
+
+    #[test]
+    fn an_answer_is_cut_from_the_bytes_that_were_hashed() {
+        // A write between the hash and the send must not reach the answer:
+        // the answer comes from the buffer that was hashed.
+        let dir = scratch("one-buffer");
+        let vcf = dir.join("S.vcf.gz");
+        fs::write(&vcf, vec![b'a'; 3 << 20]).unwrap();
+        let (g, _, i) = vcf_index(&vcf).unwrap();
+        assert!(matches!(i, Index::Refused(_)), "{i:?}");
+        let w = vcf.clone();
+        AFTER_HASH.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |()| overwrite(&w, &vec![b'b'; 3 << 20], 0)));
+        });
+        let got = answer(&vcf, &g, "bytes=1048570-1048589");
+        AFTER_HASH.with(|h| *h.borrow_mut() = None);
+        assert_eq!(
+            got,
+            Ok(vec![b'a'; 20]),
+            "bytes written after the hash were sent"
+        );
+        // The file has changed since: its old generation is refused.
+        assert_eq!(answer(&vcf, &g, "bytes=0-9"), Err(409));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_during_the_build_gets_409_then_a_new_build() {
+        // The digests come from the read the index is built from: a write
+        // to bytes the build has already read makes its answers 409, never
+        // the new bytes under the old index.
+        let dir = scratch("build-write");
+        let vcf = dir.join("S.vcf.gz");
+        let a = big_vcf(&vcf);
+        let new = vec![b'x'; 4096];
+        let (w, n) = (vcf.clone(), new.clone());
+        let mut done = false;
+        DURING_BUILD.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |read| {
+                if !done && read >= 2 * BLOCK {
+                    overwrite(&w, &n, 0);
+                    done = true;
+                }
+            }));
+        });
+        let (g1, _, i1) = vcf_index(&vcf).unwrap();
+        DURING_BUILD.with(|h| *h.borrow_mut() = None);
+        assert!(matches!(i1, Index::Built(_)), "{i1:?}");
+        match answer(&vcf, &g1, "bytes=0-4095") {
+            Err(code) => assert_eq!(code, 409),
+            Ok(got) => assert_eq!(
+                got,
+                a[..4096],
+                "an answer under the build's generation sent bytes the index was not built from"
+            ),
+        }
+        let (g2, _, i2) = vcf_index(&vcf).unwrap();
+        assert_ne!(g1, g2, "the changed file kept its generation");
+        assert!(!matches!(i2, Index::Unsettled(_)), "{i2:?}");
+        assert_eq!(answer(&vcf, &g2, "bytes=0-4095"), Ok(new));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refusal_of_a_read_a_write_tore_is_not_kept() {
+        // A write puts bad bytes in front of the build, then puts the good
+        // ones back once the build has read past them: the build refuses
+        // bytes the file no longer holds, and that refusal must not be kept.
+        let dir = scratch("torn-refusal");
+        let vcf = dir.join("S.vcf.gz");
+        let a = big_vcf(&vcf);
+        // Old enough for a build of it to be kept.
+        thread::sleep(SETTLED + Duration::from_millis(200));
+        let at = 2 * BLOCK;
+        let good = a[at as usize..at as usize + 4096].to_vec();
+        let w = vcf.clone();
+        let mut step = 0;
+        DURING_BUILD.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |read| {
+                if step == 0 && read >= BLOCK {
+                    overwrite(&w, &[b'x'; 4096], at);
+                    step = 1;
+                } else if step == 1 && read >= at + BLOCK / 2 {
+                    overwrite(&w, &good, at);
+                    step = 2;
+                }
+            }));
+        });
+        let (_, _, i1) = vcf_index(&vcf).unwrap();
+        DURING_BUILD.with(|h| *h.borrow_mut() = None);
+        assert!(
+            !matches!(i1, Index::Built(_)),
+            "the torn read was indexed: {i1:?}"
+        );
+        let kept = BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|(p, _, b)| p == &vcf && matches!(b.index, Index::Refused(_)));
+        assert!(!kept, "a refusal of a torn read was kept");
+        let (_, _, i2) = vcf_index(&vcf).unwrap();
+        assert!(matches!(i2, Index::Built(_)), "{i2:?}");
+        BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn contigs() -> Vec<(String, u64)> {
         vec![("chr1".into(), 3000), ("chr2".into(), 1000)]
@@ -1520,13 +1834,17 @@ mod tests {
         let theirs = fs::metadata(&other).unwrap();
         assert_ne!(o.file.metadata().unwrap().ino(), theirs.ino());
         let plant = |k: Key| {
-            let planted = Arc::new(b"the index of another file".to_vec());
+            let planted = Arc::new(Build {
+                generation: "planted".into(),
+                digests: Vec::new(),
+                index: Index::Built(Arc::new(b"the index of another file".to_vec())),
+            });
             let mut builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
             builds.retain(|(p, _, _)| p != &vcf);
-            builds.insert(0, (vcf.clone(), k, Index::Built(planted.clone())));
+            builds.insert(0, (vcf.clone(), k, planted.clone()));
             planted
         };
-        let used = |planted: &Arc<Vec<u8>>| matches!(index_of_open(&vcf, &o), Index::Built(b) if Arc::ptr_eq(&b, planted));
+        let used = |planted: &Arc<Build>| Arc::ptr_eq(&build_of_open(&vcf, &o), planted);
         let mut only_inode = o.key;
         only_inode.0[1] = key(&theirs).0[1];
         let planted = plant(only_inode);
