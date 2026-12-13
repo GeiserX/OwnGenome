@@ -292,11 +292,12 @@ impl Served {
     }
 }
 
-/// The largest VCF the viewer sends whole, in bytes as stored (16 MiB).
-/// igv.js reads a VCF it has no index for in one request and keeps every
-/// record of it in the page's memory. A larger VCF that no index can be
-/// built for is left out of the viewer, with the reason on the page, and
-/// a request for all of it is refused (413). docs/viewer.md says why 16.
+/// The most bytes of a VCF the viewer sends in one answer, as stored
+/// (16 MiB). igv.js reads a VCF it has no index for in one request and
+/// keeps every record of it in the page's memory. A larger VCF that no
+/// index can be built for is left out of the viewer, with the reason on
+/// the page, and a request for more than this many bytes of any VCF, whole
+/// or as a range, is refused (413). docs/viewer.md says why 16.
 pub const WHOLE_LIMIT: u64 = 16 << 20;
 
 /// How old a VCF's last change (ctime) must be when its index build starts
@@ -459,7 +460,7 @@ pub fn vcf_index(vcf: &Path) -> io::Result<(String, u64, Index)> {
 /// Why a request for a VCF or its index is refused: the VCF changed after
 /// the page read the config (409).
 pub const STALE: &str = "this VCF changed after the page loaded: reload the page";
-/// ... it is larger than [`WHOLE_LIMIT`] and the request asks for all of it (413).
+/// ... the request asks for more than [`WHOLE_LIMIT`] bytes of it (413).
 pub const TOO_LARGE: &str = "this VCF is too large to send whole: the viewer reads it through \
      an index, or not at all (docs/viewer.md)";
 /// ... no index can be built for it as it is now (409).
@@ -486,6 +487,106 @@ impl AsRef<[u8]> for Kept {
     }
 }
 
+/// Bytes `start..start + bytes.len()` of a file, read ahead: a sender
+/// seeks to the start of its range and reads it.
+struct Window {
+    start: u64,
+    bytes: Vec<u8>,
+    pos: u64,
+}
+
+impl Read for Window {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let rest = self
+            .pos
+            .checked_sub(self.start)
+            .and_then(|at| self.bytes.get(usize::try_from(at).ok()?..))
+            .ok_or_else(|| io::Error::other("outside the bytes read"))?;
+        let n = rest.len().min(buf.len());
+        buf[..n].copy_from_slice(&rest[..n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Window {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let SeekFrom::Start(p) = to else {
+            return Err(io::Error::other("only a seek from the start"));
+        };
+        self.pos = p;
+        Ok(p)
+    }
+}
+
+/// Waits for a write to the open file `file` (at `vcf`) that is still
+/// running. APFS shows the bytes of a write before the write moves the
+/// file's ctime, and a clone of the file waits for the write to end: so a
+/// clone of the open file is made in the VCF's folder and removed at once.
+/// Where no clone can be made (a volume that is not APFS, a folder the
+/// viewer cannot write), nothing is waited for (docs/viewer.md).
+#[cfg(target_vendor = "apple")]
+fn wait_for_writes(vcf: &Path, file: &File) {
+    use rustix::fs::{AtFlags, CloneFlags, Mode, OFlags};
+    use std::sync::atomic::AtomicU64;
+    static N: AtomicU64 = AtomicU64::new(0);
+    let dir = match vcf.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let Ok(d) = rustix::fs::open(dir, flags, Mode::empty()) else {
+        return;
+    };
+    let name = format!(
+        ".og-viewer-{}-{}.wait",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    );
+    if rustix::fs::fclonefileat(file, &d, name.as_str(), CloneFlags::NOOWNERCOPY).is_ok() {
+        let _ = rustix::fs::unlinkat(&d, name.as_str(), AtFlags::empty());
+    }
+}
+
+/// Linux moves a file's ctime before the bytes of a write show, so the
+/// check after the read sees every write: nothing to wait for.
+#[cfg(not(target_vendor = "apple"))]
+fn wait_for_writes(_: &Path, _: &File) {}
+
+/// The bytes of the open VCF `o` (at `vcf`) that `range` asks for, read
+/// now. The open file must still have the key of its generation after the
+/// read and after any write running during it ([`wait_for_writes`]): a
+/// write in place moves its ctime, and the answer is then refused (409),
+/// never sent. [`open_slot`] keeps the range within [`WHOLE_LIMIT`].
+fn staged(vcf: &Path, o: Opened, range: Option<&str>) -> Result<Body, (u16, &'static str)> {
+    let size = o.key.size();
+    let (start, len) = match parse_range(range, size) {
+        Range::Bad => (0, 0),
+        Range::Whole => (0, size),
+        Range::Part(a, b) => (a, b - a + 1),
+    };
+    let mut bytes = vec![0; usize::try_from(len).map_err(|_| (413, TOO_LARGE))?];
+    let mut f = &o.file;
+    let read = f
+        .seek(SeekFrom::Start(start))
+        .and_then(|_| f.read_exact(&mut bytes));
+    wait_for_writes(vcf, &o.file);
+    match o.file.metadata() {
+        Ok(m) if key(&m) == o.key => {}
+        Ok(_) => return Err((409, STALE)),
+        Err(_) => return Err((503, UNSETTLED)),
+    }
+    read.map_err(|_| (503, UNSETTLED))?;
+    Ok(Body {
+        reader: Box::new(Window {
+            start,
+            bytes,
+            pos: 0,
+        }),
+        size,
+    })
+}
+
 /// The file `rest` names in `files`: `<n>/<name>`, or for a VCF and its
 /// index `<n>/<generation>/<name>`, the name percent-encoded. The file and
 /// the generation asked for.
@@ -506,9 +607,11 @@ pub fn slot<'a>(files: &'a [Option<Served>], rest: &str) -> Option<(&'a Served, 
 
 /// The answer to a request for the VCF or index `f` of `generation`, with
 /// the `Range` header `range`: the bytes of the open VCF whose generation
-/// that is, or of the index built from that open file; else the status and
-/// the reason. A request for all of a VCF larger than [`WHOLE_LIMIT`] is
-/// refused, whatever its generation. A plain file is not answered here.
+/// that is, read and checked before any is sent ([`staged`]), or of the
+/// index built from that open file; else the status and the reason. A
+/// request for more than [`WHOLE_LIMIT`] bytes of a VCF, whole or as a
+/// range, is refused (413), whatever its generation. A plain file is not
+/// answered here.
 pub fn open_slot(
     f: &Served,
     generation: Option<&str>,
@@ -522,18 +625,19 @@ pub fn open_slot(
         _ => (503, UNSETTLED),
     })?;
     let size = o.key.size();
-    if matches!(f, Served::Vcf(_)) && size > WHOLE_LIMIT && parse_range(range, size) == Range::Whole
-    {
+    let span = match parse_range(range, size) {
+        Range::Whole => size,
+        Range::Part(a, b) => b - a + 1,
+        Range::Bad => 0,
+    };
+    if matches!(f, Served::Vcf(_)) && span > WHOLE_LIMIT {
         return Err((413, TOO_LARGE));
     }
     if generation != Some(o.key.generation().as_str()) {
         return Err((409, STALE));
     }
     if matches!(f, Served::Vcf(_)) {
-        return Ok(Body {
-            reader: Box::new(o.file),
-            size,
-        });
+        return staged(vcf, o, range);
     }
     match index_of_open(vcf, &o) {
         Index::Built(b) => Ok(Body {
@@ -706,9 +810,11 @@ pub fn build_config(
             Ok((_, size, Index::Refused(_))) if size <= WHOLE_LIMIT => {
                 t.push(("indexed", Value::Bool(false)));
             }
-            Ok((_, size, Index::Refused(why))) => {
+            // The builder's reason can quote the file (a record, a contig, a
+            // position): the note gives none of it.
+            Ok((_, size, Index::Refused(_))) => {
                 notes.push(format!(
-                    "{label} are not shown: no index can be built for {fname} ({why}), and at {:.1} MiB \
+                    "{label} are not shown: no index can be built for {fname}, and at {:.1} MiB \
                      it is larger than the {} MiB the viewer loads whole. Sort it and compress it with \
                      bgzip, so the viewer can index it.",
                     size as f64 / f64::from(1 << 20),

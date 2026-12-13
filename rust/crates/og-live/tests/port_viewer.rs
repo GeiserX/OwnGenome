@@ -22,7 +22,7 @@ use og_browser::{Browser, Scratch, Value, chrome_or_skip, repo_root};
 use og_live::viewer::{self, Config, Logger, Served, Server};
 use pycompat::json;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -858,6 +858,11 @@ fn padded_vcf(
     size: u64,
 ) {
     let (head, body) = vcf_text(contigs, records);
+    padded_vcf_text(path, &head, &body, size);
+}
+
+/// [`padded_vcf`] of the VCF text `head` and `body`, as given.
+fn padded_vcf_text(path: &Path, head: &str, body: &str, size: u64) {
     let (first, rest) = head.split_once('\n').unwrap();
     let start = bgzf_block(format!("{first}\n").as_bytes());
     let end = bgzf_block(format!("{rest}{body}").as_bytes());
@@ -1340,8 +1345,20 @@ fn a_small_vcf_no_index_can_be_built_for_is_read_whole() {
     }
 }
 
+/// One index build runs at a time in the process, for every test. Held
+/// by the test that times builds and by the test that makes the most of
+/// them, so the timing never waits behind the other's builds.
+static BUILDS_TIMED: Mutex<()> = Mutex::new(());
+
+fn timed_alone() -> std::sync::MutexGuard<'static, ()> {
+    BUILDS_TIMED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[test]
 fn a_vcf_no_index_can_be_built_for_is_left_out_above_16_mib() {
+    let _alone = timed_alone();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-whole-limit");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -1350,15 +1367,48 @@ fn a_vcf_no_index_can_be_built_for_is_left_out_above_16_mib() {
     fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
     let live = live_site(&gd, &fa, &igv);
     // Unsorted, so no index can be built: one byte over 16 MiB it is left
-    // out, with the reason; at 16 MiB it is loaded whole.
+    // out, with the reason; at 16 MiB it is loaded whole. Above the limit a
+    // marker stands in the contig name of the unsorted records, which the
+    // builder's reason names, and in a malformed record (a POS no index can
+    // read), which its reason used to quote. The marker never reaches a
+    // note, a config or stderr: a VCF's text is genome data.
     let mut backwards = two_records(&contigs);
     backwards.reverse();
-    for size in [LIMIT + 1, LIMIT] {
-        padded_vcf(&vcf, &contigs, &backwards, size);
+    let (head, body) = vcf_text(&contigs, &backwards);
+    let malformed = body.replacen("\t2900\t", &format!("\t{MARKER}\t"), 1);
+    let marked = body.replace("chr1\t", &format!("{MARKER}\t"));
+    assert!(malformed != body && marked != body);
+    for (case, size) in [
+        ("unsorted", LIMIT + 1),
+        ("malformed", LIMIT + 1),
+        ("unsorted", LIMIT),
+    ] {
+        let text = match (case, size > LIMIT) {
+            ("malformed", _) => &malformed,
+            (_, true) => &marked,
+            _ => &body,
+        };
+        padded_vcf_text(&vcf, &head, text, size);
         let cfg = sample_config(&gd, &fa, Some("chr1:451"));
         let srv = Server::start(&cfg, &assets(), &igv, 0, None).unwrap();
+        let (generation, _, _) = viewer::vcf_index(&vcf).unwrap();
+        if size > LIMIT {
+            let err = startup_stderr(&gd, &fa, &igv);
+            assert!(
+                err.contains("NOTE: S small variants are not shown") && err.contains("16 MiB"),
+                "{case}: {err}"
+            );
+            for text in [err, format!("{:?}", cfg.notes), cfg.to_json()] {
+                assert!(!text.contains(MARKER), "{case}: a record's text: {text}");
+            }
+        }
         for (port, base) in [(srv.port(), ""), (live.port(), "/runs/S/viewer")] {
-            let what = format!("{size} bytes, {base:?}");
+            let what = format!("{case}, {size} bytes, {base:?}");
+            let (_, _, raw) = get(port, "GET", &format!("{base}/config.json"), &[]);
+            assert!(
+                !String::from_utf8_lossy(&raw).contains(MARKER),
+                "{what}: a record's text in the config"
+            );
             let served = served_config(port, base);
             let notes = match &served {
                 Value::Object(m) => format!("{:?}", m.get("notes")),
@@ -1398,11 +1448,38 @@ fn a_vcf_no_index_can_be_built_for_is_left_out_above_16_mib() {
                     whole_code == 413 && String::from_utf8_lossy(&body).contains("too large"),
                     "{what}: {whole_code}"
                 );
+                // With its real generation: all of it, whole or as a range
+                // over every byte, is refused, and HEAD sends no bytes; a
+                // range within the limit is sent.
+                let url = format!("{base}/data/4/{generation}/S.vcf.gz");
+                let all = format!("bytes=-{size}");
+                for range in [
+                    None,
+                    Some("bytes=0-"),
+                    Some(all.as_str()),
+                    Some("bytes=0-99999999"),
+                ] {
+                    let h: Vec<(&str, &str)> = range.map(|r| ("Range", r)).into_iter().collect();
+                    let (code, _, body) = get(port, "GET", &url, &h);
+                    assert!(
+                        code == 413 && String::from_utf8_lossy(&body).contains("too large"),
+                        "{what}: {range:?} answered {code} with {} bytes",
+                        body.len()
+                    );
+                    let (code, _, body) = get(port, "HEAD", &url, &h);
+                    assert_eq!((code, body.len()), (413, 0), "{what}: HEAD {range:?}");
+                }
+                let (code, _, body) = get(port, "GET", &url, &[("Range", "bytes=0-9")]);
+                assert_eq!(
+                    (code, body),
+                    (206, fs::read(&vcf).unwrap()[..10].to_vec()),
+                    "{what}: a range within the limit"
+                );
             }
         }
     }
-    // A range of the large VCF is not refused as too large (the limit is on
-    // sending all of it); with a made-up generation it is refused as stale.
+    // A range within the limit, of a made-up generation, is refused as
+    // stale.
     let (code, _, body) = get(
         live.port(),
         "GET",
@@ -1418,6 +1495,60 @@ fn a_vcf_no_index_can_be_built_for_is_left_out_above_16_mib() {
 
 /// What a request of an old generation of a VCF or its index answers.
 const STALE_TEXT: &str = "this VCF changed after the page loaded: reload the page";
+
+/// A marker in a malformed record: text that must never leave the VCF.
+const MARKER: &str = "OG-MARKER-QX7";
+
+/// A writer the test can read while another thread holds it.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Captured {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Captured {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+/// What `og view serve` on the sample in `gd` writes to stderr before it
+/// serves: its notes. It then serves on a free port until the tests end.
+fn startup_stderr(gd: &Path, fa: &Path, igv: &Path) -> String {
+    let s = gd.join("S");
+    let p = |x: &Path| x.display().to_string();
+    let args: Vec<String> = [
+        ("--sample", "S".to_owned()),
+        ("--fasta", p(fa)),
+        ("--reads", p(&s.join("aligned/S_sorted.bam"))),
+        ("--vcf", p(&s.join("vcf/S.vcf.gz"))),
+        ("--sv-vcf", p(&s.join("sv_merged/S_sv_consensus.vcf.gz"))),
+        ("--locus", "chr1:451".to_owned()),
+        ("--igv-js", p(igv)),
+        ("--assets", p(&assets())),
+        ("--port", "0".to_owned()),
+    ]
+    .into_iter()
+    .flat_map(|(k, v)| [k.to_owned(), v])
+    .collect();
+    let (out, err) = (Captured::default(), Captured::default());
+    let (mut o, mut e) = (out.clone(), err.clone());
+    std::thread::spawn(move || viewer::cli(&args, &mut o, &mut e));
+    for _ in 0..1200 {
+        if out.text().contains("Press Ctrl-C") {
+            return err.text();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("og view serve did not start: {}", err.text());
+}
 
 /// Each server: (port, base), with `og view serve` started on a config
 /// built now.
@@ -1486,6 +1617,160 @@ fn a_replaced_vcf_is_never_read_through_the_old_index() {
         let (code, _, body) = get(port, "GET", &url2, &[("Range", "bytes=0-")]);
         assert_eq!((code, body), (206, b.clone()), "{what}");
     }
+}
+
+/// `len` bytes from byte `start` of `body`, as a sender reads them, with
+/// `between` run after the first 16.
+fn read_body(body: &mut viewer::Body, start: u64, len: usize, between: impl FnOnce()) -> Vec<u8> {
+    body.reader.seek(SeekFrom::Start(start)).unwrap();
+    let mut first = vec![0; 16.min(len)];
+    body.reader.read_exact(&mut first).unwrap();
+    between();
+    let mut rest = Vec::new();
+    body.reader
+        .by_ref()
+        .take((len - first.len()) as u64)
+        .read_to_end(&mut rest)
+        .unwrap();
+    first.extend(rest);
+    first
+}
+
+#[test]
+fn a_vcf_written_in_place_after_its_range_is_accepted_sends_the_old_bytes() {
+    // A tab has A's generation and index. Its range request is accepted;
+    // then, before or while the range is sent, A is written over in place
+    // with B, of the same size and with another index. What is sent must
+    // be A's bytes (or nothing): never B's through A's index.
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-in-place");
+    let gd = scratch.path().join("genome");
+    let (_, contigs) = make_sample(&gd);
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    let a = stored_vcf(&contigs, &two_records(&contigs));
+    let b = stored_vcf(&contigs, &moved_records(&contigs, "chr2", 1000));
+    assert_eq!(a.len(), b.len());
+    let write_in_place = |bytes: &[u8]| {
+        let mut f = fs::OpenOptions::new().write(true).open(&vcf).unwrap();
+        f.write_all(bytes).unwrap();
+    };
+    let replace = |bytes: &[u8]| {
+        let next = vcf.with_extension("gz.new");
+        fs::write(&next, bytes).unwrap();
+        fs::rename(&next, &vcf).unwrap();
+    };
+    let ranges = [
+        (None, 0, a.len()),
+        (Some("bytes=0-"), 0, a.len()),
+        (Some("bytes=40-"), 40, a.len() - 40),
+    ];
+    for (when, how) in [
+        ("before the read", "in place"),
+        ("between chunks", "in place"),
+        ("before the read", "by a rename"),
+    ] {
+        for &(range, start, len) in &ranges {
+            let what = format!("written {how} {when}, {range:?}");
+            fs::write(&vcf, &a).unwrap();
+            let (generation, _, index) = viewer::vcf_index(&vcf).unwrap();
+            assert!(
+                matches!(index, viewer::Index::Built(_)),
+                "{what}: A is indexed"
+            );
+            let accepted = viewer::open_slot(&Served::Vcf(vcf.clone()), Some(&generation), range);
+            let Ok(mut body) = accepted else {
+                panic!("{what}: A's own range was refused")
+            };
+            let change = || {
+                if how == "in place" {
+                    write_in_place(&b);
+                } else {
+                    replace(&b);
+                }
+            };
+            if when == "before the read" {
+                change();
+            }
+            let sent = read_body(&mut body, start, len, || {
+                if when == "between chunks" {
+                    change();
+                }
+            });
+            assert!(
+                sent == a[start as usize..start as usize + len],
+                "{what}: the bytes sent are not A's"
+            );
+            assert_ne!(
+                viewer::vcf_index(&vcf).unwrap().0,
+                generation,
+                "{what}: B has a generation of its own"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_vcf_written_in_place_while_its_range_is_read_is_refused() {
+    // The bytes are read, then sent only if the open file still has its
+    // generation's key. Here another thread writes over the VCF in place
+    // while the answer is read: the answer is the old bytes, whole, or a
+    // refusal, never a mix. Timings are compared to count the trials where
+    // the write overlapped the read; the test needs refusals among them,
+    // so it shows the check firing, not only writes that came too late.
+    let scratch = Scratch::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "viewer-in-place-read",
+    );
+    let vcf = scratch.path().join("S.vcf.gz");
+    let len = LIMIT as usize;
+    let (a, b) = (vec![b'a'; len], vec![b'b'; len]);
+    let (mut overlapped, mut refused, mut trials) = (0, 0, 0);
+    while refused < 3 {
+        trials += 1;
+        assert!(
+            trials <= 400,
+            "{trials} trials: {overlapped} writes overlapped a read, only {refused} of them refused"
+        );
+        fs::write(&vcf, &a).unwrap();
+        let (generation, _, _) = viewer::vcf_index(&vcf).unwrap();
+        let go = Arc::new(std::sync::Barrier::new(2));
+        let delay = Duration::from_micros(500 * (trials % 12));
+        let writer = {
+            let (go, vcf, b) = (Arc::clone(&go), vcf.clone(), b.clone());
+            std::thread::spawn(move || {
+                let mut f = fs::OpenOptions::new().write(true).open(&vcf).unwrap();
+                go.wait();
+                std::thread::sleep(delay);
+                let t0 = std::time::Instant::now();
+                f.write_all(&b).unwrap();
+                (t0, std::time::Instant::now())
+            })
+        };
+        go.wait();
+        // The window is open_slot alone: it reads the bytes; the copy out
+        // of them after it never touches the file.
+        let s0 = std::time::Instant::now();
+        let answer = viewer::open_slot(
+            &Served::Vcf(vcf.clone()),
+            Some(&generation),
+            Some("bytes=0-"),
+        );
+        let s1 = std::time::Instant::now();
+        let answer = answer.map(|mut body| read_body(&mut body, 0, len, || {}));
+        let (t0, t1) = writer.join().unwrap();
+        match answer {
+            Ok(sent) => assert!(
+                sent == a,
+                "trial {trial}: {n} bytes of B were sent",
+                trial = trials,
+                n = sent.iter().filter(|&&c| c == b'b').count()
+            ),
+            Err((409, _)) if t0 < s1 && t1 > s0 => refused += 1,
+            Err((409, _)) => {}
+            Err(e) => panic!("trial {trials}: {e:?}"),
+        }
+        overlapped += u32::from(t0 < s1 && t1 > s0);
+    }
+    println!("{trials} trials: {overlapped} writes overlapped a read, {refused} refused");
 }
 
 #[test]
@@ -1668,6 +1953,7 @@ fn a_vcf_touched_while_its_index_builds_is_not_loaded_whole() {
 
 #[test]
 fn a_vcf_changed_just_before_its_build_is_built_again() {
+    let _alone = timed_alone();
     // A build is kept only when the VCF's last change was 2 s or more
     // before the build started. Here the change is about 2 - D/2 s before
     // the start of a build that takes D s, so the build ends after the

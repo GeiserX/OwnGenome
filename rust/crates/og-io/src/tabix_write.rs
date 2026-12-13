@@ -924,11 +924,10 @@ fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
         } else {
             parse_position(&line)
         };
+        // The line is never quoted: a record of a genome is the user's data,
+        // and this reason reaches logs and pages.
         let Some((name, beg, end, low)) = parsed else {
-            let shown = String::from_utf8_lossy(&line[..line.len().min(60)]).into_owned();
-            return Err(invalid(format!(
-                "line {lineno} has no position to read: {shown:?}"
-            )));
+            return Err(invalid(format!("line {lineno} has no position to read")));
         };
         clamped += u64::from(low);
         let tid = b.tid(name);
@@ -1459,6 +1458,11 @@ mod tests {
         assert!(err("c\t536870913\t.\tA\n").contains("past position"));
         assert!(err("c\t5\t.\tA\n\nc\t9\t.\tA\n").contains("line 3 has no position"));
         assert!(err("c\t5\t.\tA\nc\tx\n").contains("line 3 has no position"));
+        let e = err("c\t5\t.\tA\nc\tOG-MARKER-QX7\t.\tA\n");
+        assert!(
+            e.contains("line 3 has no position") && !e.contains("OG-MARKER-QX7"),
+            "the line is quoted: {e}"
+        );
         // The last base a .tbi holds is fine.
         let gz = bgzip(&[format!("{head}c\t536870912\t.\tA\n").as_bytes()]);
         assert!(build(&gz[..]).is_ok());
