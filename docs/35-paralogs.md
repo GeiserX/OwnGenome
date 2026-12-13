@@ -91,10 +91,12 @@ SMN2 holds the same 21 bases 875,420 bases upstream, so the reads cannot tell an
 | `status` | When |
 |---|---|
 | `present` | 3 reads or more with G, and at least 5% of the reads |
-| `not seen` | 1 read with G or none |
+| `not seen` | 1 read with G or none, over at least the reads a negative needs at the agCN (below) |
 | `uncertain` | between the two |
-| `too little depth` | under 10 reads over the two positions |
+| `too little depth` | under 10 reads over the two positions, or 1 read with G or none under the reads a negative needs |
 | `not assessed` | the pileup could not be read, or the check failed |
+
+A single copy with G among all the SMN1 and SMN2 copies gives G in about 1 read in agCN, so a few reads can miss it. A negative therefore needs the fewest reads at which one such copy would give 1 G read or none less than 1 time in 20 (binomial): 10 at agCN 2, 18 at agCN 4, 22 at agCN 5 and 27 at agCN 6. Without a resolved agCN it takes 6 copies. Under that depth the table says `too little depth` and the message names the reads it needs.
 
 The message reads the marker beside the SMN1 psCN at exon 7 (filter `PASS` and quality 20 or more, from the first row of the SMN table whose region or homologous regions hold exon 7: the rule of the report's SMN1 line and of the Paraphase comparison): with two SMN1 copies it says whether the marker raises or lowers the chance of 2+0; with another count, or a psCN that is not resolved, it says the marker refines a two-copy result only. Every message ends with "This marker does not prove 2+0, and its absence does not rule 2+0 out." Both reports and the live person page print the marker right under the SMN1 copies: its state (`present` or `uncertain` with the reads that carry G and the copies, `not seen` with the reads, `too little depth`, or `not assessed`), the reader's message, and the caveat that the marker raises the chance that two SMN1 copies sit on one chromosome, does not prove 2+0, and that a carrier test in a clinical laboratory confirms it. Without the table (a run from before this reader) or with a table that has no known status, the line says `not assessed` with the reason. The live card also lists the SMN1 copies and the marker state as facts. The Nextflow `HTML_REPORT` gets the table from the `PARASCOPY` task the same way.
 
@@ -195,8 +197,8 @@ with every read counted whatever its mapping quality (duplicates, secondary and 
 
 | Genes | Reading |
 |---|---|
-| 4 | `aa/aa`, no deletion seen |
-| 3 | one gene lost on one chromosome (`-a/aa`, as `-a3.7` or `-a4.2`): a silent carrier, marked unconfirmed (below) |
+| 4 | four genes in total, no net loss; a deletion balanced by a triplication on the other chromosome (`-a/aaa`), and point variants such as Hb Constant Spring, are not excluded |
+| 3 | three genes in total, one fewer than four, phase not read: most often one gene lost on one chromosome (as `-a3.7` or `-a4.2`: a silent carrier), but two genes lost on one chromosome with a triplication on the other (`--/aaa`) also total three, and that carrier can pass on the double deletion; marked unconfirmed (below) |
 | 2 | alpha-thalassaemia trait: both genes lost on one chromosome (`--/aa`, as `--SEA`) or one on each (`-a/-a`); depth cannot tell these apart, and only the first puts a child at risk of Hb Bart's with a partner who carries the same |
 | 1 | the pattern of HbH disease |
 | 0 | the pattern of Hb Bart's hydrops fetalis |
@@ -208,7 +210,8 @@ The mapping-quality check is there because the count needs the reads that fit bo
 
 Limits:
 
-- It counts genes, not alleles: it cannot say which gene was lost, or whether two losses are on one chromosome or on two.
+- It counts genes, not alleles: it cannot say which gene was lost, or whether two losses are on one chromosome or on two. A total of four can hide a deletion on one chromosome balanced by a triplication on the other (`-a/aaa`), whose carrier passes the deletion on. A total of three can be `--/aaa` as well as `-a/aa`.
+- It reads no sequence: a point variant that lowers alpha-globin, such as Hb Constant Spring (`HBA2:c.427T>C`), leaves the count at four.
 - The deletion must remove a gene body: a deletion that removes only regulatory sequence (the HS-40 enhancer) leaves the count at four.
 - **One real genome checked.** HG002 has four genes (Paraphase on its HiFi reads), and this check counts four on its BWA-MEM reads (estimate 4.24 at 35x) and on the same reads realigned with minimap2 as step 02 does. No genome with a known deletion is in CI, so the accuracy on a real carrier has not been measured. Every count under four carries "unconfirmed: ... needs a clinical test before it means anything" in its message and in the report line. A count of four or more carries no such note.
 
@@ -226,7 +229,7 @@ The `finding`:
 | `none` | the module total is 4 or more and no site is low | no sign of the deletion or of a conversion at the six sites |
 | `deletion` | the module total is under 4 and a site is low | the pattern of the 30 kb chimeric deletion, or of a CYP21A2 deletion |
 | `conversion` | the module total is 4 or more and a site is low: its estimate is more than 0.6 copies under the larger of the median site's count and 2 | a possible conversion at that site; `conversion_sites` names it |
-| `pseudogene_deletion` | the module total is under 4 and no site is low | a CYP21A1P deletion, common and not a carrier finding |
+| `pseudogene_deletion` | the module total is under 4 and no site is low | most often a CYP21A1P deletion, common and not a carrier finding; an attenuated CYP21A1P/CYP21A2 chimera (junction before In2G, so P30L and the promoter only; a mild CAH allele) reads the same, so a clinical test tells them apart |
 
 The ratio of a site is its estimate over the median of the sites, so one copy converted out of two reads 0.5. A site needs 30 reads (CYP21A2 and CYP21A1P bases together); with no site there the row is not assessed (`psv_low_depth`). Which chromosome carries a change is never said, and a change away from the six sites is not seen. The row has a mapping quality 0 check, as HBA has. A read that fits CYP21A2 and CYP21A1P equally gets mapping quality 0, and HG002's 35x reads give about 10% of the depth over the two targets from such reads, with BWA-MEM and with minimap2 alike. An aligner that leaves those reads out (novoalign by default) gives a lower module total (on HG002's reads the estimate falls from 4.22 to 3.81), which can read as a deletion. So when they make up under 2% of that depth, the row is not assessed (`low_mapq0_share`), and the `message` row and both reports say the BAM has few or no multi-mapping reads there. Realign with minimap2 or BWA-MEM. A PacBio HiFi BAM gets CYP21A2 from Paraphase (step 35b) instead, which phases the copies.
 

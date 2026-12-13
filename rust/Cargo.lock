@@ -957,6 +957,7 @@ name = "og-cn"
 version = "1.0.0"
 dependencies = [
  "indexmap",
+ "og-dev",
  "og-filters",
  "og-io",
  "pycompat",
@@ -1004,8 +1005,10 @@ dependencies = [
 name = "og-facts"
 version = "1.0.0"
 dependencies = [
+ "og-cn",
  "og-dev",
  "og-intervals",
+ "og-io",
  "og-pgx",
  "og-steps",
  "og-summary",
@@ -1148,6 +1151,7 @@ version = "1.0.0"
 dependencies = [
  "og-clinvar",
  "og-io",
+ "og-steps",
  "og-vcf",
  "pycompat",
 ]
@@ -1245,7 +1249,6 @@ dependencies = [
  "og-io",
  "og-live",
  "og-pedigree",
- "og-setup",
  "og-vcf",
  "pycompat",
  "rustc-hash",

@@ -24,7 +24,10 @@
 #   - the row itself is new or changed in commands.tsv;
 #   - it reads a file of tests/smoke/ that changed, directly or through
 #     another file there (pypgx.sh, vntyper_testdata.sh through vntyper.sh). A
-#     changed file there that no row reads picks every image.
+#     changed file there that no row reads picks every image;
+#   - its image is named smoke:VAR on a row of tests/fixtures/mirrors.tsv that
+#     is new, changed or gone (every row of that image), or on any row when
+#     scripts/ci/mirror.sh, which fetches those files first, changed.
 # When the image test itself changed (commands.tsv, a file of tests/smoke/
 # other than README.md, image-smoke.sh, this script or the workflow), the
 # CANARY rows below are added: a broken runner fails them. Every image runs
@@ -40,7 +43,7 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-HARNESS_RE='^(tests/smoke/|scripts/ci/image-smoke\.sh$|scripts/ci/changed-images\.sh$|\.github/workflows/container-test\.yml$)'
+HARNESS_RE='^(tests/smoke/|scripts/ci/image-smoke\.sh$|scripts/ci/changed-images\.sh$|\.github/actions/retry-docker/|\.github/workflows/container-test\.yml$)'
 
 # The canary: four cheap rows (1 to 6 minutes each in the monthly run) that
 # together go through the runner's paths, so a change to the runner is proved
@@ -95,7 +98,7 @@ changed() {
     image_vars "${root}/versions.env"
     return 0
   fi
-  grep -E "$HARNESS_RE" <<< "$files" | grep -qvx 'tests/smoke/README\.md' && harness=true
+  grep -E "$HARNESS_RE" <<< "$files" | grep -vx 'tests/smoke/README\.md' > /dev/null && harness=true
   if $harness && $tip; then
     echo "the image test itself changed, on a batch tip: every image" >&2
     image_vars "${root}/versions.env"
@@ -128,11 +131,27 @@ changed() {
   done < <(rows "$table")
   rm -f "$old" "$oldtab"
 
+  # Images whose mirrored files (tests/fixtures/mirrors.tsv, smoke:VAR) changed:
+  # the rows added, changed or removed, and every current row when
+  # scripts/ci/mirror.sh changed.
+  local mlist="${root}/tests/fixtures/mirrors.tsv" mlines=""
+  if grep -qx 'tests/fixtures/mirrors\.tsv' <<< "$files"; then
+    mlines=$(comm -3 <(git -C "$root" show "${base}:tests/fixtures/mirrors.tsv" 2>/dev/null | sort) <(sort "$mlist" 2>/dev/null) | sed 's/^\t//' || true)
+  fi
+  if grep -qx 'scripts/ci/mirror\.sh' <<< "$files" && [ -s "$mlist" ]; then
+    echo "scripts/ci/mirror.sh changed: every row of an image with mirrored files" >&2
+    mlines+=$'\n'$(cat "$mlist")
+  fi
+  while read -r var; do
+    echo "mirrored files changed: ${var}" >&2
+    pick[$var]=all
+  done < <(awk -F'\t' 'NF >= 6 { n = split($6, c, ","); for (i = 1; i <= n; i++) if (c[i] ~ /^smoke:[A-Z0-9_]+_IMAGE$/) print substr(c[i], 7) }' <<< "$mlines" | sort -u)
+
   # Rows that read a changed file of tests/smoke/, directly or through another
   # file there that reads it.
   local -a reads=() support=()
   while IFS= read -r f; do
-    case "$f" in tests/smoke/commands.tsv|tests/smoke/README.md) continue ;; tests/smoke/*) reads+=("$f") ;; esac
+    case "$f" in tests/smoke/commands.tsv|tests/smoke/README.md) continue ;; tests/smoke/*|scripts/lib/pypgx-writer.sh) reads+=("$f") ;; esac
   done <<< "$files"
   mapfile -t support < <(cd "$root" && find tests/smoke -type f ! -name commands.tsv ! -name README.md | sort)
   mentions() {  # mentions FILE_OR_TEXT_SOURCE TARGET: the text names TARGET's file
@@ -279,11 +298,15 @@ self_test() {
     printf 'FASTP_IMAGE\t-\t-\ttrue\ttrue\nSOMALIER_IMAGE\t-\t-\ttrue\ttrue\nPYTHON_IMAGE\t-\t-\ttrue\ttrue\n'
     printf 'OG_IMAGE\t-\t-\ttrue\ttrue\nOG_IMAGE\t-\t-\tfalse\ttrue\n'
   } > "${tmp}/tests/smoke/commands.tsv"
-  printf 'sh /smoke/b_data.sh\n' > "${tmp}/tests/smoke/b.sh"
+  printf 'sh /smoke/b_data.sh\n. /pypgx-writer.sh\n' > "${tmp}/tests/smoke/b.sh"
   printf 'true\n' > "${tmp}/tests/smoke/b_data.sh"
   printf 'tool --prefix /smoke/c_panel\n' > "${tmp}/tests/smoke/c.sh"
   printf 'x\n' > "${tmp}/tests/smoke/c_panel.bed"
   printf 'notes\n' > "${tmp}/tests/smoke/README.md"
+  mkdir -p "${tmp}/tests/fixtures" "${tmp}/scripts/ci"
+  printf 'path\tsha256\tbytes\tsource\tassets\tcases\ncase/x\t1\t1\thttps://x.test/x\tmirror-x\tsome-case-1\nsmoke/y\t1\t1\thttps://x.test/y\tmirror-y\tsome-case-1,smoke:C_IMAGE\nsmoke/z\t1\t1\thttps://x.test/z\tmirror-z\tsmoke:A_IMAGE,smoke:B_IMAGE\n' \
+    > "${tmp}/tests/fixtures/mirrors.tsv"
+  printf 'true\n' > "${tmp}/scripts/ci/mirror.sh"
   git -C "$tmp" init -q
   git -C "$tmp" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t add -A
   git -C "$tmp" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -qm base
@@ -326,6 +349,9 @@ self_test() {
   echo more >> "${tmp}/tests/smoke/README.md"
   expect "the README of tests/smoke is no change to the test" "" TIP=true
   reset
+  mkdir -p "${tmp}/scripts/lib" && touch "${tmp}/scripts/lib/pypgx-writer.sh"
+  expect "a writer-only change selects the row that sources the helper" "B_IMAGE 2"
+  reset
   echo more >> "${tmp}/tests/smoke/b_data.sh"
   expect "a file read through another file picks the row that reads that one" "B_IMAGE 2 | FASTP_IMAGE | SOMALIER_IMAGE | PYTHON_IMAGE | OG_IMAGE 1"
   reset
@@ -338,6 +364,23 @@ self_test() {
   echo x > "${tmp}/tests/smoke/orphan.txt"
   expect "a file of tests/smoke that no row reads picks every image" \
     "A_IMAGE | B_IMAGE | C_IMAGE | AB_IMAGE | FASTP_IMAGE | SOMALIER_IMAGE | PYTHON_IMAGE | OG_IMAGE"
+  reset
+  sub $'s|^smoke/y\t1|smoke/y\t2|' "${tmp}/tests/fixtures/mirrors.tsv"
+  expect "a changed pin of a smoke:VAR row of mirrors.tsv picks that image" "C_IMAGE"
+  reset
+  sub $'s|^smoke/z\t1|smoke/z\t2|' "${tmp}/tests/fixtures/mirrors.tsv"
+  expect "a changed row read by two smoke:VAR consumers picks both images" "A_IMAGE | B_IMAGE"
+  reset
+  sub $'s|^case/x\t1|case/x\t2|' "${tmp}/tests/fixtures/mirrors.tsv"
+  expect "a changed mirrors.tsv row that names no smoke row picks nothing" ""
+  reset
+  sub '\|^smoke/y|d' "${tmp}/tests/fixtures/mirrors.tsv"
+  expect "a smoke:VAR row gone from mirrors.tsv picks that image" "C_IMAGE"
+  reset
+  echo '# changed' >> "${tmp}/scripts/ci/mirror.sh"
+  expect "a change to scripts/ci/mirror.sh picks every image with mirrored files" "A_IMAGE | B_IMAGE | C_IMAGE"
+  sub '\|^smoke/z|d' "${tmp}/tests/fixtures/mirrors.tsv"
+  expect "mirror.sh and a removed smoke:VAR row changed together: the removed row's images too" "A_IMAGE | B_IMAGE | C_IMAGE"
   reset
   got=$( (unset SMOKE_FULL_LABEL; export TIP=yes; changed "$tmp" HEAD) 2>&1 >/dev/null; echo "rc=$?")
   if grep -q 'TIP=yes (want true or false)' <<< "$got" && grep -q 'rc=2' <<< "$got"; then echo "[PASS] TIP=yes exits 2 with its reason"

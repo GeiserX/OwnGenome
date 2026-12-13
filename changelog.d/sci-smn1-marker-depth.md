@@ -1,0 +1,1 @@
+- The SMN1 g.27134T>G marker says `not seen` only when the pooled reads are enough to find one copy with G among the agCN SMN1 and SMN2 copies (18 reads at agCN 4, 27 at agCN 6); a shallower negative now says `too little depth` and no longer quotes the lower 2+0 risk.

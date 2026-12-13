@@ -137,7 +137,11 @@ echo "A reading is what the cited studies found on average, not a diagnosis. APO
 echo "for Alzheimer's disease: docs/42-traits.md says what it means before you read it."
 echo ""
 echo "Traits (${OUT}):"
-awk -F'\t' 'NR > 1 { printf "  %-45s %-12s %s\n", substr($5, 1, 45), $6, $8 }' "$OUT"
+# The APOE line (both sites read together, rsid "rs429358+rs7412") gives an
+# odds ratio: its note says which studies and people it comes from and that
+# it is not a lifetime risk, so the note goes right under it.
+awk -F'\t' 'NR > 1 { printf "  %-45s %-12s %s\n", substr($5, 1, 45), $6, $8
+  if ($2 == "APOE" && index($1, "+") && $10 != "" && $10 != ".") printf "  %-45s %-12s Note: %s\n", "", "", $10 }' "$OUT"
 echo ""
 echo "Genotype rules (${RULES_OUT}):"
 awk -F'\t' 'NR > 1 && $1 != "APOE" { printf "  %-45s %-12s %s\n", substr($3, 1, 45), ($11 == "called" ? $10 : $11), $12 }' "$RULES_OUT"

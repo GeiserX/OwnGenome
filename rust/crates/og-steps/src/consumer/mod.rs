@@ -29,6 +29,7 @@ pub mod export;
 pub mod sites;
 pub mod zip;
 
+pub use pycompat::path::basename;
 use std::fmt::Write as _;
 
 /// 23andMe's chromosome names, in the order its files list them.
@@ -46,7 +47,7 @@ pub const MT: u8 = 24;
 /// table with no such line was built before that, from the alleles alone,
 /// and has the wrong strand at sites on inverted blocks: `og consumer
 /// export` refuses it.
-pub const TABLE_FORMAT: &str = "2";
+pub(crate) const TABLE_FORMAT: &str = "2";
 /// The whole `## table_format:` line `og consumer build-sites` writes.
 pub const TABLE_FORMAT_LINE: &str =
     "## table_format: 2 (each site's strand from UCSC's hg19ToHg38 liftover chain)";
@@ -60,7 +61,7 @@ pub fn chrom_index(name: &str) -> Option<u8> {
 }
 
 /// The GRCh38 contig of the pipeline for a chromosome of [`CHROMS`].
-pub fn gvcf_contig(chrom: u8) -> String {
+pub(crate) fn gvcf_contig(chrom: u8) -> String {
     if chrom == MT {
         "chrM".to_owned()
     } else {
@@ -103,6 +104,7 @@ impl Fail {
 /// other control characters and the unprintable Latin-1 ones as `\xNN`.
 /// Characters above U+00FF are kept as they are (U+FFFD, which an undecodable
 /// byte reads as, is printable).
+/// Every verb of og-steps quotes through this one copy.
 pub fn py_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -132,7 +134,7 @@ pub fn py_repr(s: &str) -> String {
 }
 
 /// Python's `repr()` of a list of str: `['a', 'b']`.
-pub fn py_repr_list<S: AsRef<str>>(items: &[S]) -> String {
+pub(crate) fn py_repr_list<S: AsRef<str>>(items: &[S]) -> String {
     let parts: Vec<String> = items.iter().map(|s| py_repr(s.as_ref())).collect();
     format!("[{}]", parts.join(", "))
 }
@@ -151,11 +153,6 @@ pub fn path_join(dir: &str, name: &str) -> String {
     } else {
         format!("{dir}/{name}")
     }
-}
-
-/// `os.path.basename(path)`.
-pub fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The options of one verb, read as argparse reads them: `--name value` or
@@ -271,6 +268,12 @@ mod tests {
         assert_eq!(py_repr("'\""), "'\\'\"'");
         assert_eq!(py_repr("x\r"), "'x\\r'");
         assert_eq!(py_repr("\u{1}\u{7f}\u{fffd}"), "'\\x01\\x7f\u{fffd}'");
+        // A C1 control, NBSP and the soft hyphen, as Python escapes them; the
+        // printable Latin-1 letters around them pass.
+        assert_eq!(
+            py_repr("\u{9f}\u{a0}\u{a1}\u{ad}\u{ae}"),
+            "'\\x9f\\xa0\u{a1}\\xad\u{ae}'"
+        );
         assert_eq!(py_repr_list(&["rsid", "chrom"]), "['rsid', 'chrom']");
     }
 

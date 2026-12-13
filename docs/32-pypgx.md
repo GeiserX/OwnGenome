@@ -6,7 +6,7 @@ Pharmacogenomic star allele calling for 29 genes, 13 of them with structural var
 
 ## Why
 
-PharmCAT (step 7) calls ~23 genes from VCF data alone. This works well for simple SNP-based star alleles but fails for genes with structural variation: CYP2D6, CYP2A6, GSTM1, GSTT1, UGT2B17 and others have common whole-gene deletions, duplications or hybrids that VCF callers cannot represent. CYP2D6 alone affects 25% of all prescribed drugs, and PharmCAT frequently returns "Not called" for it.
+PharmCAT (step 7, version 3.4.0) matches 19 genes from VCF data alone. This works well for simple SNP-based star alleles but fails for genes with structural variation: CYP2D6, CYP2A6, GSTM1, GSTT1, UGT2B17 and others have common whole-gene deletions, duplications or hybrids that VCF callers cannot represent. CYP2D6 alone affects 25% of all prescribed drugs, and PharmCAT does not call it from a VCF at all: it reports CYP2D6 only from an outside call, which step 36 passes when pypgx and Cyrius agree.
 
 Cyrius (step 21) was designed specifically for CYP2D6 but can fail on some WGS samples due to CYP2D7 pseudogene homology. pypgx calls copy number from read depth, a different method; neither tool settles CYP2D6 alone (see Limitations).
 
@@ -131,7 +131,7 @@ CYP2D6 is the most complex pharmacogene. It has a tandemly duplicated pseudogene
 - **Gene duplication (*1x2, *2x2, etc.)**: Extra functional copies. Can produce ultra-rapid metabolizer status.
 - **CYP2D6/CYP2D7 hybrids (*36, *13, etc.)**: Recombination between gene and pseudogene.
 
-pypgx detects these by analyzing read depth across the CYP2D6/CYP2D7 locus. A drop in coverage indicates deletion; elevated coverage indicates duplication. VCF data alone cannot represent these copy number changes, which is why PharmCAT returns "Not called" for CYP2D6 in most WGS samples.
+pypgx detects these by analyzing read depth across the CYP2D6/CYP2D7 locus. A drop in coverage indicates deletion; elevated coverage indicates duplication. VCF data alone cannot represent these copy number changes, which is one reason PharmCAT does not call CYP2D6 from a VCF.
 
 The BAM-based calling uses both `--variants` and `--depth-of-coverage` per the upstream pypgx WGS workflow, combining SNV/haplotype information with read-depth SV detection for the most complete genotype call.
 
@@ -188,7 +188,7 @@ A star allele can rest on a single heterozygous variant called with a low genoty
 
 For the reported TPMT `*8/*8` and NUDT15 `*3/*5` diplotypes, the summary uses CPIC's 2025 thiopurine update when the defining calls support the diplotype. TPMT needs a homozygous defining ALT. NUDT15 needs both defining ALTs on opposite haplotypes in the same VCF phase set. Two phased calls with no PS field share the implicit set defined by VCF. A missing value in an explicit PS field provides no phase-set evidence. Both require passing calls at the genotype quality floor. Without that evidence, the phenotype is indeterminate. With that evidence, CPIC assigns Intermediate Metabolizer to TPMT `*8/*8` and Poor Metabolizer to NUDT15 `*3/*5`. [CPIC thiopurine update, Table 1](https://doi.org/10.1002/cpt.70209) · [Corrected Table 1](https://doi.org/10.1002/cpt.70298) · [CPIC curation panel, Table 3](https://doi.org/10.1002/cpt.70433)
 
-CYP2C19 `*2` now has rs4244285-A as its only core variant. If the caller diplotype conflicts with verified ALT dosage, including zero, the summary holds the result for review and preserves the genotype evidence. A matching partial genotype with passing site and sample filters can trigger review below the genotype quality floor. Only calls that meet the floor can establish dosage. When the PyPGx archive is missing, the caller result stays `FAILED` and the summary still shows the marker evidence available. If the marker-only query fails, the summary warns, leaves dosage blank, and writes the other gene results. A single marker cannot resolve the complete diplotype or assign a drug recommendation. [ClinPGx definition update](https://blog.clinpgx.org/cyp2c19-2-core-allele-definition-update/)
+CYP2C19 `*2` now has rs4244285-A as its only core variant. If the caller diplotype conflicts with verified ALT dosage, including zero, the summary holds the result for review and preserves the genotype evidence. A matching partial genotype with passing site and sample filters can trigger review below the genotype quality floor. Only calls that meet the floor can establish dosage. When the PyPGx archive is missing, the caller result stays `FAILED` and the summary still shows the marker evidence available. A no-call or a missing archive with a verified dosage of zero is not held for review, because zero A copies leave nothing to explain; `Core_dosage` still reads `0`. If the marker-only query fails, the summary warns, leaves dosage blank, and writes the other gene results. A single marker cannot resolve the complete diplotype or assign a drug recommendation. [ClinPGx definition update](https://blog.clinpgx.org/cyp2c19-2-core-allele-definition-update/)
 
 ### In the reports
 
@@ -201,7 +201,7 @@ The pypgx section of both reports also lists the genes not assessable on this re
 | Gene | Gene symbol |
 | PharmCAT_diplotype | Diplotype from step 7 |
 | pypgx_diplotype | Diplotype from this step |
-| Match | Yes, No, pypgx only, or PharmCAT only. Allele names are compared after one rename: PharmCAT's `rs9923231 reference (C)` and pypgx's `Reference` are the same allele, and so are `rs9923231 variant (T)` and `rs9923231` |
+| Match | Yes, No, pypgx only, or PharmCAT only. Allele names are compared after one rename: PharmCAT's `rs9923231 reference (C)` and pypgx's `Reference` are the same allele, and so are `rs9923231 variant (T)` and `rs9923231`. For G6PD, pypgx writes a male call as `<allele>/MALE`, where `MALE` marks the one X; it matches PharmCAT's `<allele>` or `<allele>/<allele>` |
 | Called_by | `both` when both tools called the gene (Match is Yes or No), otherwise which tool did. PharmCAT's `Unknown/Unknown` and pypgx's `FAILED`, `N/A` and `Indeterminate` (in any case, or as one allele such as `*1/Indeterminate`) count as no call; a gene neither tool called is left out |
 | PharmCAT_phenotype | PharmCAT's phenotype for the gene, as step 27's phenotypes table shows it |
 | pypgx_phenotype | The Phenotype column of the summary above |

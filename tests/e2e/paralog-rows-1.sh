@@ -170,9 +170,10 @@ mv "${CASE_TMP}/hba.tsv" "${GENOME_DIR}/${Q}/paralogs/${Q}_hba_copy_number.tsv"
 
 # --- 4. Paraphase's region count, from the pinned image -------------------------------
 CFG="${CASE_TMP}/paraphase_config.yaml"
-retry curl -fsSL -o "$CFG" "https://raw.githubusercontent.com/PacificBiosciences/paraphase/v4.1.0/data/38/config.yaml"
-check_eq "Paraphase 4.1.0's data/38/config.yaml (sha256)" "$( (sha256sum "$CFG" 2>/dev/null || shasum -a 256 "$CFG") | cut -d' ' -f1)" \
-  a08ffb59c78523b1c8e32a933a021598a939d65bcee81478aa356373386be5d1
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else GitHub.
+check "Paraphase 4.1.0's data/38/config.yaml (sha256)" pinned_get \
+  "https://raw.githubusercontent.com/PacificBiosciences/paraphase/v4.1.0/data/38/config.yaml" \
+  a08ffb59c78523b1c8e32a933a021598a939d65bcee81478aa356373386be5d1 "$CFG"
 BIN="${CASE_TMP}/paraphase.bin"
 cid=$(docker create "$PARAPHASE_IMAGE" true)
 pbin=$(docker run --rm --entrypoint sh "$PARAPHASE_IMAGE" -c 'command -v paraphase' 2>/dev/null)
