@@ -293,6 +293,23 @@ pub fn kir_md5(list: &[u8]) -> String {
         .join("\n")
 }
 
+fn kir_release_matches(text: &[u8], rel: &str) -> bool {
+    let needle = format!("IPD-KIR Release Version {rel}");
+    let pat = needle.as_bytes();
+    text.split(|&c| c == b'\n').any(|line| {
+        line.len() >= pat.len()
+            && (0..=line.len() - pat.len()).any(|i| {
+                if &line[i..i + pat.len()] != pat {
+                    return false;
+                }
+                let rest = &line[i + pat.len()..];
+                let continues_version = rest.first().is_some_and(u8::is_ascii_digit)
+                    || (rest.first() == Some(&b'.') && rest.get(1).is_some_and(u8::is_ascii_digit));
+                !continues_version
+            })
+    })
+}
+
 /// install_kir_data: IPD-KIR KIR_DB_RELEASE's kir.dat (step 08, KIR=true),
 /// checked against the md5 its release lists, and refused when it names
 /// another release.
@@ -319,8 +336,7 @@ pub fn kir_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return 1;
     }
-    let says = std::fs::read(&dest)
-        .is_ok_and(|b| grep_line(&b, &format!("IPD-KIR Release Version {rel}")));
+    let says = std::fs::read(&dest).is_ok_and(|b| kir_release_matches(&b, &rel));
     if !says {
         // Not kept: the wrong release, which step 08 must not read.
         let _ = std::fs::remove_file(&dest);
@@ -651,5 +667,139 @@ mod tests {
         let list = "# comment\tx\npgs_id\tname\tlicence\nPGS000001\ta\t\nPGS000014\tb\tacademic-research\nPGSX\tc\tacademic-research\n";
         assert_eq!(pgs_ids(list, "academic-research"), vec!["PGS000014"]);
         assert_eq!(pgs_ids(list, "author"), vec!["PGS000001"]);
+    }
+
+    #[test]
+    fn kir_data_rejects_longer_release_with_matching_prefix() {
+        use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const CHILD_ENV: &str = "OG_TEST_KIR_REL_CHILD";
+        if let Ok(base) = std::env::var(CHILD_ENV) {
+            let d = PathBuf::from(base);
+            let root = d.join("root");
+            let genome = d.join("genome");
+            let serve = d.join("serve");
+            let r = Run::new(
+                &root,
+                crate::install::Vars::from_map(BTreeMap::new()),
+                "scripts/setup.sh",
+                &genome.to_string_lossy(),
+                false,
+                &mut std::io::sink(),
+            )
+            .unwrap();
+
+            let serve_kir = |header: &str| {
+                let kir_path = serve.join("kir.dat");
+                std::fs::write(&kir_path, header).unwrap();
+                let md5 = crate::fetch::digest(crate::fetch::Kind::Md5, &kir_path).unwrap();
+                std::fs::write(
+                    serve.join("md5checksum.txt"),
+                    format!("MD5 (kir.dat) = {md5}\n"),
+                )
+                .unwrap();
+            };
+
+            let dest = genome.join("kir/IPD-KIR_2.15.1/kir.dat");
+
+            // 2.15.10 must be rejected and removed when 2.15.1 is requested.
+            serve_kir("CC   IPD-KIR Release Version 2.15.10\n");
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let rc = kir_data(&r, &mut out, &mut err);
+            assert_eq!(
+                rc,
+                1,
+                "2.15.10 should be rejected for 2.15.1: out={} err={}",
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(&err)
+            );
+            assert!(!dest.exists(), "rejected kir.dat must be removed");
+
+            // 2.15.1.1 must also be rejected and removed when 2.15.1 is requested.
+            serve_kir("CC   IPD-KIR Release Version 2.15.1.1\n");
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let rc = kir_data(&r, &mut out, &mut err);
+            assert_eq!(rc, 1, "2.15.1.1 should be rejected for 2.15.1");
+            assert!(!dest.exists(), "rejected kir.dat must be removed");
+
+            // Exact 2.15.1 must be accepted.
+            serve_kir("CC   IPD-KIR Release Version 2.15.1\n");
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let rc = kir_data(&r, &mut out, &mut err);
+            assert_eq!(
+                rc,
+                0,
+                "exact 2.15.1 should be accepted: out={} err={}",
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(&err)
+            );
+            assert!(dest.is_file());
+            return;
+        }
+
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "og-kir-rel-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        let root = d.join("root");
+        let genome = d.join("genome");
+        let bin = d.join("bin");
+        let serve = d.join("serve");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&genome).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&serve).unwrap();
+
+        std::fs::write(root.join("versions.env"), "KIR_DB_RELEASE=\"2.15.1\"\n").unwrap();
+        let fake_curl = bin.join("curl");
+        og_io::write_executable_script(
+            &fake_curl,
+            &format!(
+                r#"#!/usr/bin/env bash
+out="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    -C|--connect-timeout|--speed-limit|--speed-time|--retry|--max-time) shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+src="{serve}/$(basename "$url")"
+[ -f "$src" ] || exit 22
+if [ -z "$out" ] || [ "$out" = "-" ]; then cat "$src"; else cat "$src" > "$out"; fi
+"#,
+                serve = serve.display()
+            ),
+            0o755,
+        )
+        .unwrap();
+
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "install::small::tests::kir_data_rejects_longer_release_with_matching_prefix",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, &d)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(
+            output.status.success(),
+            "child test failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
