@@ -4,6 +4,7 @@
 #
 # Usage: scripts/ci/guard-scope.sh code < CHANGED
 #        scripts/ci/guard-scope.sh jobs
+#        scripts/ci/guard-scope.sh tip-jobs
 #        scripts/ci/guard-scope.sh reads
 #        scripts/ci/guard-scope.sh sources
 #        scripts/ci/guard-scope.sh helpers < CHANGED
@@ -18,6 +19,11 @@
 #   jobs   prints the Guard jobs that skip when `code` says false: every job
 #          whose `if:` in guard.yml reads needs.guard-scope.outputs.code.
 #          ci-ok accepts a skip of these jobs, and of no other job.
+#   tip-jobs  prints the heavy Guard jobs that run only on batch tips, main,
+#          schedules and manual runs: every job whose `if:` in guard.yml reads
+#          needs.guard-scope.outputs.heavy. ci-ok accepts a skip of these jobs
+#          only when guard-scope said heavy=false (a pull request that is not
+#          a batch tip).
 #   reads  prints the docs pages those jobs read, sorted: every page that one
 #          of their test files names, whether or not it is still tracked. When
 #          one of those files names the docs directory itself, it prints "*"
@@ -141,15 +147,18 @@ reads() {
     | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u
 }
 
-jobs() {
+# jobs_reading OUTPUT: the jobs whose if: in guard.yml reads guard-scope's OUTPUT.
+jobs_reading() {
   [ -f "$YML" ] || die "no workflow ${YML}"
-  awk '
+  awk -v want="needs.guard-scope.outputs.$1 " '
     /^jobs:/ { in_jobs = 1; next }
     /^[^ #]/ { in_jobs = 0 }
     in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); next }
-    job != "" && /^    if:/ && /needs\.guard-scope\.outputs\.code/ { print job }
+    job != "" && /^    if:/ && index($0, want) { print job }
   ' "$YML" | sort -u
 }
+jobs() { jobs_reading code; }
+tip_jobs() { jobs_reading heavy; }
 
 code() {
   local path pages
@@ -229,9 +238,10 @@ matches_inputs() {
 case "${1:-}" in
   code) code ;;
   jobs) jobs ;;
+  tip-jobs) tip_jobs ;;
   reads) reads ;;
   sources) sources | sort -u ;;
   helpers) matches_inputs helper-binaries "${HELPER_INPUTS[@]}" ;;
   rust-images) rust_images ;;
-  *) die "usage: $0 code|jobs|reads|sources|helpers|rust-images" ;;
+  *) die "usage: $0 code|jobs|tip-jobs|reads|sources|helpers|rust-images" ;;
 esac
