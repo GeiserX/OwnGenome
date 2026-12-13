@@ -17,11 +17,11 @@
   const allele='variant-6-26092913-g-a';
   function substitution(record,build){
     const {row:r,finding:f}=record;
-    if(!r || !f.viewer || f.id!==r.id)return null;
+    if(!r || f.id!==r.id)return null;
     const fields=[r.hgvs,f.detail,...(f.evidence||[]).map(pair=>pair[1])];
     const changes=new Set(fields.filter(x=>typeof x==='string' && parse(x)));
-    if(r.id===allele){
-      if(build!=='GRCh38' || f.gene!=='HFE' || r.chrom!=='chr6' ||
+    if(!changes.size && r.id===allele){
+      if(!f.viewer || build!=='GRCh38' || f.gene!=='HFE' || r.chrom!=='chr6' ||
           r.pos!==26092913 || r.s!==26092912 || r.e!==26092913)return null;
       changes.add(hfe);
     }

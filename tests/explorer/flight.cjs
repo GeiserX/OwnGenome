@@ -51,6 +51,7 @@ module.exports = async function flight(page,renderer) {
     assert.match(await viewer.locator('.gx-status3').innerText(),/C282Y.*96.4/);
     assert.match(await viewer.locator('.gx-location').innerText(),/26092913/);
     assert.match(await viewer.locator('.gx-focus').innerText(),/HFE/);
+    assert.match(await canvas.getAttribute('aria-label'),/HFE/);
     assert.doesNotMatch(await viewer.locator('.gx-status3').innerText(),/Unrelated/);
   }else{
     await viewer.getByText(/3D requires WebGL2/).waitFor();

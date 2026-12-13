@@ -252,12 +252,12 @@
       evidence.replaceChildren();
       if(expert)add(evidence,window.PGPUI.facts(f.evidence));
       for(const text of f.caveat?.slice(1)||[])add(evidence,el('p',{},text));
+      if(canvas)canvas.setAttribute('aria-label',heading.textContent+'. Arrow keys rotate, plus and minus zoom, Home resets.');
       if(active.teaching){
         add(evidence,el('p',{},'Sources · GENCODE v50, GRCh38. HFE p.Cys282Tyr is listed in the local ACMG secondary findings table. This example illustrates location only.'));
         return;
       }
       add(evidence,el('a',{href:'finding/'+encodeURIComponent(f.id)+'/'},'Finding and sources ↗'));
-      if(canvas)canvas.setAttribute('aria-label',heading.textContent+'. Arrow keys rotate, plus and minus zoom, Home resets.');
     }
     async function lookup(record,signal){
       const change=P.substitution(record,model.doc.build);
