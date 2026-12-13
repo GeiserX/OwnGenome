@@ -21,7 +21,7 @@ use_output_hook
 run_expect 0 imputation "${SCRIPTS}/14-imputation-prep.sh" sample1
 n=$(grep -c '^run ' "$FAKE_DOCKER_LOG" || true)
 [ "$n" -eq 3 ] || fail "step 14 started ${n} containers, want one private copy, one validator and one chromosome pass"
-docker_log_has '^run .* bcftools view --no-version -Oz -o .*/raw/vcf/sample1[.]vcf[.]gz --write-index=tbi .*/vcf/sample1[.]vcf[.]gz ' \
+docker_log_has '^run .* bcftools view --no-version -Oz -o .*/raw/vcf/sample1[.]vcf[.]gz --write-index=tbi .*/raw/vcf/source/sample1[.]vcf[.]gz ' \
   "step 14 did not write a private indexed copy of its VCF"
 docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/raw/vcf/sample1.vcf.gz .*\.fai VCF .+ tbi ' \
   "step 14 did not validate the VCF against the reference index with tabix output"

@@ -35,6 +35,9 @@ export BCFTOOLS_IMAGE OG_IMAGE GLNEXUS_PRESET=DeepVariantWGS
 panel="$GENOME_DIR/reference/ancestry_fine/${ANCESTRY_FINE_PANEL:?}"
 mkdir -p "$GENOME_DIR/X/vcf" "$GENOME_DIR/clinvar" "$TMPDIR" "$panel/model" "$panel/panel"
 echo done > "$panel/model/DONE"
+# Step 38 needs somalier's sites before it reads a member.
+mkdir -p "$GENOME_DIR/reference/somalier"
+: > "$GENOME_DIR/reference/somalier/sites.hg38.vcf.gz"
 printf 'chr1\t100\nchr2\t200\n' > "$panel/panel/positions.tsv"
 if ! command -v bcftools >/dev/null; then
   mkdir bin
@@ -61,6 +64,8 @@ while [ "$#" -gt 0 ]; do
     *) break ;;
   esac
 done
+# Step 38 sizes GLnexus from the engine's memory.
+if [ "$1" = info ]; then echo 68719476736; exit 0; fi
 image=$1
 shift
 # Container paths to host paths, longest container path first, through
@@ -193,8 +198,8 @@ for kind in tbi csi; do
       poison "$v" calls.gz "$kind" "$age"
       : > "$ENGINE_LOG"
       refusal=""
-      # Steps 07 and 26b need a .tbi beside the VCF and say so.
-      case "$route:$kind" in 07-*:csi|26b-*:csi) refusal="ERROR: File not found: ${v}.tbi" ;; esac
+      # Steps 06, 07 and 26b need a .tbi beside the VCF and say so.
+      case "$route:$kind" in 06-*:csi|07-*:csi|26b-*:csi) refusal="ERROR: File not found: ${v}.tbi" ;; esac
       if [ "$route" = owngenome-lookup ]; then set -- X chr2:200; else set -- X; fi
       status=0
       bash "$ROOT/scripts/$route.sh" "$@" > route.log 2>&1 < /dev/null || status=$?
@@ -222,7 +227,7 @@ for kind in tbi csi; do
     if [ "$status" -eq 0 ]; then
       fail "38 $label: finished without a verified pair"
     else
-      expect 38 "$label" route.log "$status" "a validated companion gVCF and index are required"
+      expect 38 "$label" route.log "$status" "no gVCF with its index and pair provenance"
     fi
 
     # og on the poisoned file itself.
@@ -233,8 +238,15 @@ for kind in tbi csi; do
       cat og.log >&2
       fail "og lookup $label: chr2:200 does not read A/G"
     fi
+    # og summary collect reads G2 for step 42's APOL1 rule line.
     g="$GENOME_DIR/X/vcf/X.g.vcf.gz"
     poison "$g" g2.gz "$kind" "$age"
+    mkdir -p "$GENOME_DIR/X/traits"
+    printf 'rsid\tgene\ttrait\tgenotype\tstatus\treading\tancestry\tnote\tpmids\nrs1\tX\tx\tA/A\tcalled\tr\ta\tn\tp\n' \
+      > "$GENOME_DIR/X/traits/X_traits.tsv"
+    { printf 'rule\tgene\ttrait\trsids\tchrom\tpos\tgenotypes\tgq\tphase\tresult\tstatus\treading\tancestry\tnote\tpmids\n'
+      printf 'APOL1\tAPOL1\tkidney\trs73885319\tchr22\t36265860\tA/A\t40\t.\tG0/G0\tcalled\tr\ta\tn\tp\n'
+    } > "$GENOME_DIR/X/traits/X_genotype_rules.tsv"
     if "$OG" summary collect --sample X --sample-dir "$GENOME_DIR/X" --out summary.json > summary.log 2>&1 &&
       grep -q 'G2 (rs71785313): 1 copy of the deletion called' summary.json; then
       pass "og summary APOL1 $label: the G2 call is read"
@@ -243,7 +255,7 @@ for kind in tbi csi; do
       grep -o 'G2 (rs71785313)[^"]*' summary.json >&2 || true
       fail "og summary APOL1 $label: the G2 call is missing"
     fi
-    rm -f "$g" "$g.tbi" "$g.csi"
+    rm -rf "$g" "$g.tbi" "$g.csi" "$GENOME_DIR/X/traits"
   done
 done
 exit "$failed"
