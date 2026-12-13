@@ -1433,9 +1433,10 @@ const FINE_MODEL_FILES: [&str; 7] = [
 
 fn fine_model_complete(model: &Path, stamp: &str) -> bool {
     cat(&model.join("DONE")) == stamp
-        && FINE_MODEL_FILES
-            .iter()
-            .all(|f| fs::metadata(model.join(f)).is_ok_and(|m| m.is_file() && m.len() > 0))
+        && FINE_MODEL_FILES.iter().all(|f| {
+            fs::metadata(model.join(f))
+                .is_ok_and(|m| m.is_file() && (*f == "paint_map.tsv" || m.len() > 0))
+        })
 }
 
 fn mocha_maps_complete(maps: &Path, chroms: &str) -> bool {
@@ -3270,6 +3271,18 @@ mod tests {
             );
             fs::write(d.0.join(missing), "x\n").unwrap();
         }
+        // paint_map.tsv is legitimately empty when no samples.tsv row has column 6 == 1.
+        fs::write(d.0.join("paint_map.tsv"), "").unwrap();
+        assert!(
+            fine_model_complete(&d.0, "mstamp"),
+            "fine model must accept an empty paint_map.tsv"
+        );
+        // Other published model files must still be non-empty.
+        fs::write(d.0.join("ref.bim"), "").unwrap();
+        assert!(
+            !fine_model_complete(&d.0, "mstamp"),
+            "fine model must not accept an empty ref.bim"
+        );
     }
 
     #[test]
