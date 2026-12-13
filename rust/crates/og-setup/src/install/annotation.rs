@@ -1219,7 +1219,7 @@ pub fn annotation_score_disk_ok(
     let rows = small::pin_rows(r, keys);
     let mut wants = Vec::new();
     for pair in rows.chunks_exact(2) {
-        let (file, _, pin) = small::three(&pair[0]);
+        let (file, kind, pin) = small::three(&pair[0]);
         let (index, _, _) = small::three(&pair[1]);
         let dest = p(&format!("{}/{file}", show(dir)));
         if nonempty(&dest) && nonempty(&p(&format!("{}/{index}", show(dir)))) {
@@ -1230,9 +1230,14 @@ pub fn annotation_score_disk_ok(
             "gnomad.genomes.r4.0.indel.tsv.gz" => r.version("CADD_INDEL_BYTES"),
             _ => pin.split(':').next().unwrap_or("").to_owned(),
         };
-        // Credit a size-matching file on an index retry; the installer
-        // checks its content before it uses it.
-        if nonempty(&dest) && fs::metadata(&dest).is_ok_and(|m| m.len().to_string() == bytes) {
+        // Credit an existing data file on an index retry only when its size
+        // and pinned digest verify; otherwise the installer will replace it.
+        if nonempty(&dest)
+            && fs::metadata(&dest).is_ok_and(|m| m.len().to_string() == bytes)
+            && crate::fetch::Kind::parse(&kind)
+                .ok()
+                .is_some_and(|k| crate::fetch::check(k, &pin, &dest, &dest, &file).is_ok())
+        {
             continue;
         }
         let Ok(n) = bytes.parse::<u64>() else {
@@ -1379,7 +1384,8 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
             show(&linked),
             show(&dest)
         );
-        if lock::with_stage_write(|| fs::copy(&dest, &linked)).is_err() {
+        let copied = fs::File::open(&dest).and_then(|mut src| stage_copy_from(&linked, &mut src));
+        if copied.is_err() {
             return false;
         }
     }
@@ -1402,4 +1408,70 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
     }
     let s_tbi = stage.dir.join(format!("{name}.tbi"));
     nonempty(&s_tbi) && keep::mv(&show(&s_tbi), &show(&tbi), err)
+}
+
+fn stage_copy_from(linked: &Path, src: &mut dyn io::Read) -> io::Result<u64> {
+    let mut dst = lock::with_stage_write(|| fs::File::create(linked))?;
+    io::copy(src, &mut dst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct ProbingReader {
+        data: &'static [u8],
+        pos: usize,
+        probed: bool,
+        lock_available_during_copy: bool,
+    }
+
+    impl io::Read for ProbingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.probed {
+                self.probed = true;
+                let (tx, rx) = mpsc::channel();
+                let handle = std::thread::spawn(move || {
+                    lock::with_stage_write(|| {
+                        let _ = tx.send(());
+                    });
+                });
+                self.lock_available_during_copy =
+                    rx.recv_timeout(Duration::from_millis(500)).is_ok();
+                if self.lock_available_during_copy {
+                    let _ = handle.join();
+                }
+            }
+            let remaining = &self.data[self.pos..];
+            let n = remaining.len().min(buf.len());
+            buf[..n].copy_from_slice(&remaining[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn fallback_copy_does_not_hold_stage_registry_lock_while_copying() {
+        let dir = std::env::temp_dir().join(format!("og-stage-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let linked = dir.join("AlphaMissense_hg38.tsv.gz");
+        let mut reader = ProbingReader {
+            data: b"payload",
+            pos: 0,
+            probed: false,
+            lock_available_during_copy: false,
+        };
+        let n = stage_copy_from(&linked, &mut reader).unwrap();
+        let body = fs::read(&linked).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(n, 7);
+        assert_eq!(body, b"payload");
+        assert!(
+            reader.lock_available_during_copy,
+            "stage registry lock was held during fallback copy"
+        );
+    }
 }

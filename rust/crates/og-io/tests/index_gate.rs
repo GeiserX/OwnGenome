@@ -54,7 +54,7 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/og-setup/src/install/base.rs", 1),
     ("crates/og-setup/src/install/base/clinvar.rs", 16),
     ("crates/og-setup/src/install/base/data.rs", 13),
-    ("crates/og-setup/src/install/panels.rs", 12),
+    ("crates/og-setup/src/install/panels.rs", 14),
     ("crates/og-setup/src/install/small.rs", 3),
     ("crates/og-setup/src/install/tools.rs", 7),
     ("crates/og-summary/src/collect/clinvar.rs", 1),

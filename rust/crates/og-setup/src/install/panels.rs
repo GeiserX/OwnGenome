@@ -113,8 +113,7 @@ pub const ANCIENT_SELECT_LIFT_SH: &str = r#"
            /pgp-bin/og ancient select --anno "$1/aadr.anno" --ind "$1/aadr.ind" \
              --out-ind "$2/panel.ind" --poplist "$2/poplist.txt" --ancients "$2/ancients.tsv"
            /pgp-bin/og ancient lift --snp "$1/aadr.snp" --chain "$3" --fasta "$4" --out "$2/sites_grch38.tsv""#;
-pub const ARCHAIC_SITES_INDEX_SH: &str =
-    r#"rm -f "$1.tbi.part"; bcftools index -t -f -o "$1.tbi.part" "$1"; mv "$1.tbi.part" "$1.tbi""#;
+pub const ARCHAIC_SITES_INDEX_SH: &str = r#"t="$1.tbi.$$.part"; trap 'rm -f "$t"' EXIT; rm -f "$t"; bcftools index -t -f -o "$t" "$1"; mv "$t" "$1.tbi""#;
 pub const ANCIENT_EIGENSOFT_SH: &str = r#"
          convertf -p "$1/convertf.par" > "$1/convertf.log"
          smartpca -p "$1/panel.par" > "$1/panel.log"
@@ -985,8 +984,14 @@ pub fn fine_pin_line(c: &str, head: &str) -> Option<String> {
             h.clear();
             n.clear();
         }
-        if k.eq_ignore_ascii_case("x-goog-hash:") && v.starts_with("crc32c=") {
-            h = v.chars().skip(7).collect();
+        if k.eq_ignore_ascii_case("x-goog-hash:")
+            && let Some((_, rest)) = l.split_once(':')
+        {
+            for entry in rest.split(',') {
+                if let Some(crc) = entry.trim().strip_prefix("crc32c=") {
+                    h = crc.to_owned();
+                }
+            }
         }
         if k.eq_ignore_ascii_case("content-length:") {
             n = v.to_owned();
@@ -1416,8 +1421,41 @@ fn vcf_pair_complete(panel: &Path, chrom: &str) -> bool {
     })
 }
 
+const FINE_MODEL_FILES: [&str; 7] = [
+    "ref.bim",
+    "ref.fam",
+    "ref.geno",
+    "continent.P",
+    "region.P",
+    "levels.tsv",
+    "paint_map.tsv",
+];
+
+fn fine_model_complete(model: &Path, stamp: &str) -> bool {
+    cat(&model.join("DONE")) == stamp
+        && FINE_MODEL_FILES
+            .iter()
+            .all(|f| fs::metadata(model.join(f)).is_ok_and(|m| m.is_file() && m.len() > 0))
+}
+
+fn mocha_maps_complete(maps: &Path, chroms: &str) -> bool {
+    chroms.split_whitespace().all(|c| {
+        fs::metadata(maps.join(format!("{c}.map")))
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    })
+}
+
+fn mocha_installed(dir: &Path, chroms: &str, stamp: &str) -> bool {
+    cat(&dir.join("DONE")) == stamp
+        && mocha_bed_complete(dir, chroms)
+        && mocha_maps_complete(&dir.join("maps"), chroms)
+}
+
 fn fine_panel_complete(panel: &Path, chroms: &str, stamp: &str) -> bool {
     cat(&panel.join("DONE")) == stamp
+        && ["sites.tsv", "positions.tsv"]
+            .iter()
+            .all(|f| fs::metadata(panel.join(f)).is_ok_and(|meta| meta.is_file() && meta.len() > 0))
         && chroms
             .split_whitespace()
             .all(|chrom| vcf_pair_complete(panel, chrom))
@@ -1726,7 +1764,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
 
     // model/: redone when samples.tsv or the panel changes.
     let mstamp = fine_model_stamp(&sha256(&panel.join("sites.tsv")), &sha256(&samples));
-    if cat(&model.join("DONE")) != mstamp {
+    if !fine_model_complete(&model, &mstamp) {
         let tmp = model.join("tmp");
         invalidate_stamp(&model.join("DONE"), err)?;
         rm_rf(&tmp, err);
@@ -1785,15 +1823,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
             tsv_select(&st, Some((6, "1")), &[1, 3]).as_bytes(),
             err,
         )?;
-        for e in [
-            "ref.bim",
-            "ref.fam",
-            "ref.geno",
-            "continent.P",
-            "region.P",
-            "levels.tsv",
-            "paint_map.tsv",
-        ] {
+        for e in FINE_MODEL_FILES {
             mv(&tmp.join(e), &model.join(e), err)?;
         }
         rm_rf(&tmp, err);
@@ -1883,7 +1913,7 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         (sha256(&bed), regions_chroms(&text(&bed), true))
     };
     let stamp = mocha_stamp(&msha, &rstamp, &val(r, "MOCHA_IMAGE"));
-    if cat(&dir.join("DONE")) == stamp && mocha_bed_complete(&dir, &chroms) {
+    if mocha_installed(&dir, &chroms, &stamp) {
         let _ = writeln!(
             out,
             "[OK] MoChA's phasing panel (step 51) already installed: {}",
@@ -3048,8 +3078,8 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
 #[cfg(test)]
 mod tests {
     use super::{
-        fine_panel_complete, finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete,
-        publish_fine_sites, reuse_chromosome,
+        fine_model_complete, fine_panel_complete, finish_mocha_bed, gunzip, gzip_to,
+        mocha_bed_complete, mocha_installed, publish_fine_sites, reuse_chromosome,
     };
     use std::{fs, io, path::PathBuf};
 
@@ -3154,6 +3184,8 @@ mod tests {
         let data = d.0.join("chr22.vcf.gz");
         let index = d.0.join("chr22.vcf.gz.tbi");
         fs::write(d.0.join("DONE"), "stamp\n").unwrap();
+        fs::write(d.0.join("sites.tsv"), "chr22\t1\tA\tG\n").unwrap();
+        fs::write(d.0.join("positions.tsv"), "chr22\t1\n").unwrap();
         fs::write(&index, "index").unwrap();
         assert!(!fine_panel_complete(&d.0, "chr22", "stamp"));
         fs::write(&data, "vcf").unwrap();
@@ -3187,5 +3219,73 @@ mod tests {
         assert!(!mocha_bed_complete(&d.0, "chr1 chr2"));
         fs::write(d.0.join("panel/chr2.cnp.bed"), b"chr2\t1\t2\tCNV\n").unwrap();
         assert!(!mocha_bed_complete(&d.0, "chr1 chr2"));
+    }
+
+    #[test]
+    fn fine_panel_done_requires_sites_and_positions_tables() {
+        let d = Fixture::new("fine-tables");
+        fs::write(d.0.join("DONE"), "stamp\n").unwrap();
+        fs::write(d.0.join("chr22.vcf.gz"), "vcf").unwrap();
+        fs::write(d.0.join("chr22.vcf.gz.tbi"), "index").unwrap();
+        assert!(
+            !fine_panel_complete(&d.0, "chr22", "stamp"),
+            "fine panel without sites.tsv/positions.tsv must not be reused"
+        );
+        fs::write(d.0.join("sites.tsv"), "chr22\t1\tA\tG\n").unwrap();
+        assert!(
+            !fine_panel_complete(&d.0, "chr22", "stamp"),
+            "fine panel without positions.tsv must not be reused"
+        );
+        fs::write(d.0.join("positions.tsv"), "chr22\t1\n").unwrap();
+        assert!(fine_panel_complete(&d.0, "chr22", "stamp"));
+        fs::remove_file(d.0.join("sites.tsv")).unwrap();
+        assert!(
+            !fine_panel_complete(&d.0, "chr22", "stamp"),
+            "fine panel without sites.tsv must not be reused"
+        );
+    }
+
+    #[test]
+    fn fine_model_done_requires_all_published_model_files() {
+        let d = Fixture::new("fine-model-files");
+        fs::write(d.0.join("DONE"), "mstamp\n").unwrap();
+        let files = [
+            "ref.bim",
+            "ref.fam",
+            "ref.geno",
+            "continent.P",
+            "region.P",
+            "levels.tsv",
+            "paint_map.tsv",
+        ];
+        for f in files {
+            fs::write(d.0.join(f), "x\n").unwrap();
+        }
+        assert!(fine_model_complete(&d.0, "mstamp"));
+        for missing in files {
+            fs::remove_file(d.0.join(missing)).unwrap();
+            assert!(
+                !fine_model_complete(&d.0, "mstamp"),
+                "fine model must not be accepted with missing {missing}"
+            );
+            fs::write(d.0.join(missing), "x\n").unwrap();
+        }
+    }
+
+    #[test]
+    fn mocha_installed_requires_genetic_map_for_each_selected_chromosome() {
+        let d = Fixture::new("mocha-maps");
+        fs::create_dir(d.0.join("panel")).unwrap();
+        fs::create_dir(d.0.join("maps")).unwrap();
+        fs::write(d.0.join("panel/chr22.vcf.gz"), "vcf").unwrap();
+        fs::write(d.0.join("panel/chr22.vcf.gz.tbi"), "index").unwrap();
+        fs::write(d.0.join("panel/chr22.cnp.bed"), "").unwrap();
+        finish_mocha_bed(&d.0, "chr22", "stamp", &mut io::sink()).unwrap();
+        assert!(
+            !mocha_installed(&d.0, "chr22", "stamp"),
+            "MoChA must not be treated as installed when maps/chr22.map is missing"
+        );
+        fs::write(d.0.join("maps/chr22.map"), "22 . 0 1\n").unwrap();
+        assert!(mocha_installed(&d.0, "chr22", "stamp"));
     }
 }

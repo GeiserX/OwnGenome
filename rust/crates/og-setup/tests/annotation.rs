@@ -311,6 +311,7 @@ impl Probe for Free {
 /// Small sizes for the preflight tests instead of the real ones: the four
 /// data files hold 10241 bytes, one byte more than 10 KiB.
 const SCORE_PINS: &str = r#"CADD_SNV_BYTES="4096"
+CADD_SNV_PIN="whole_genome_SNVs.tsv.gz md5 620f0b67a91f7f74151bc5be745b7110"
 CADD_INDEL_BYTES="2048"
 SPLICEAI_MASKED_SNV_PIN="spliceai_scores.masked.snv.hg38.vcf.gz gzip-ends 3072:aa:bb"
 SPLICEAI_MASKED_INDEL_PIN="spliceai_scores.masked.indel.hg38.vcf.gz gzip-ends 1025:cc:dd""#;
@@ -387,6 +388,65 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
         &keys,
         &mut err
     ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn cadd_preflight_does_not_credit_wrong_checksum_of_matching_size() {
+    let zero_buf = vec![0u8; 4096];
+    let tmp = scratch("cadd-md5");
+    let tmp_file = tmp.join("zero");
+    fs::write(&tmp_file, &zero_buf).unwrap();
+    let zero_md5 = og_setup::fetch::digest(og_setup::fetch::Kind::Md5, &tmp_file).unwrap();
+    let _ = fs::remove_dir_all(&tmp);
+
+    let extra = format!(
+        "CADD_SNV_BYTES=\"4096\"\nCADD_SNV_PIN=\"whole_genome_SNVs.tsv.gz md5 {zero_md5}\"\nCADD_INDEL_BYTES=\"2048\"\n"
+    );
+    let root = checkout("preflight-cadd-md5", &extra);
+    let g = root.join("genome");
+    let dir = g.join("annotations");
+    fs::create_dir_all(&dir).unwrap();
+    let r = run_for(&root, &g, "./scripts/setup.sh", &[]);
+    let keys = r.version("CADD_FILES");
+    // Mark CADD indel complete so only CADD SNV is under test.
+    fs::write(dir.join("gnomad.genomes.r4.0.indel.tsv.gz"), b"x").unwrap();
+    fs::write(dir.join("gnomad.genomes.r4.0.indel.tsv.gz.tbi"), b"x").unwrap();
+
+    const MARGIN: u64 = 5 * 1_048_576;
+    let snv = dir.join("whole_genome_SNVs.tsv.gz");
+
+    // Wrong checksum with matching size (4096 bytes of 'x') must NOT be credited.
+    fs::write(&snv, vec![b'x'; 4096]).unwrap();
+    let mut err = Vec::new();
+    let ok_wrong = annotation::annotation_score_disk_ok(
+        &r,
+        &Free(Some(MARGIN.to_string())),
+        &dir,
+        &keys,
+        &mut err,
+    );
+    assert!(
+        !ok_wrong,
+        "preflight credited a size-matching CADD file with the wrong checksum"
+    );
+
+    // Matching checksum and size with only the index missing IS credited.
+    fs::write(&snv, &zero_buf).unwrap();
+    let mut err = Vec::new();
+    let ok_right = annotation::annotation_score_disk_ok(
+        &r,
+        &Free(Some(MARGIN.to_string())),
+        &dir,
+        &keys,
+        &mut err,
+    );
+    assert!(
+        ok_right,
+        "preflight rejected a checksum-valid CADD file on index retry: {}",
+        String::from_utf8_lossy(&err)
+    );
+
     let _ = fs::remove_dir_all(root);
 }
 

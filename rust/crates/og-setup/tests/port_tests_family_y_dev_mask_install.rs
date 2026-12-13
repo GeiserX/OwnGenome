@@ -355,5 +355,25 @@ fn setup_keeps_the_checked_chry_mask() {
         rc == 0 && asked == [mask_name.as_str()] && sha256(&mask) == want_mask,
         "7. a missing mask beside current tables is downloaded on its own: {rc} {asked:?} {out}"
     );
+    let yfull = yt.join("positions_yfull_hg38.txt");
+    let want_yfull = sha256(&w.serve.join("new_positions.txt"));
+    let releases = yt.join("releases");
+    fs::create_dir_all(&releases).unwrap();
+    let target = releases.join("yfull.txt");
+    fs::rename(&yfull, &target).unwrap();
+    std::os::unix::fs::symlink("releases/yfull.txt", &yfull).unwrap();
+    fs::write(&version, "tree\tan older pin\n").unwrap();
+    let (rc, asked, out) = w.setup("");
+    assert!(
+        rc == 0
+            && asked == ["current_tree.json"]
+            && !fs::symlink_metadata(&yfull)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+            && yfull.is_file()
+            && sha256(&yfull) == want_yfull,
+        "8. a symlinked position table is retained as a regular file, not a dangling symlink: {rc} {asked:?} {out}"
+    );
     fs::remove_dir_all(&w.work).unwrap();
 }
