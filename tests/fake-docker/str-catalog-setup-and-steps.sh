@@ -167,6 +167,25 @@ jq -e 'any(.[]; .LocusId == "TBX1" and .Evidence == ["Limited"])' "${DIR}/catalo
   || fail "the rebuilt catalog lacks TBX1 evidence"
 cmp "${CASE_WORK}/current.stamp" "${DIR}/catalog.stamp" || fail "upgrade did not write the current stamp"
 
+# Version 4 recorded Evidence but still assigned size thresholds to SAMD12.
+# Recreate that entry and keep every source hash unchanged.
+cp "${DIR}/catalog.json" "${CASE_WORK}/fresh.json"
+cp "${DIR}/str_ranges.tsv" "${CASE_WORK}/fresh.tsv"
+jq 'map(if .LocusId == "SAMD12" then del(.NoThresholds, .MotifOnly) + {NormalMax: 1, PathologicMin: 105} else . end)' \
+  "${CASE_WORK}/fresh.json" > "${DIR}/catalog.json"
+awk -F '\t' 'BEGIN { OFS="\t" } $1=="SAMD12" { $3=1; $6=105; $7="" } { print }' "${CASE_WORK}/fresh.tsv" > "${DIR}/str_ranges.tsv"
+sed -E 's/converter=og-str-catalog-[0-9]+ /converter=og-str-catalog-4 /' "${CASE_WORK}/current.stamp" > "${DIR}/catalog.stamp"
+grep -Fq 'converter=og-str-catalog-4 ' "${DIR}/catalog.stamp" || fail "could not seed the version 4 stamp"
+: > "$FAKE_DOCKER_LOG"
+FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-v4 "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+[ "$(converts)" -eq 1 ] || fail "setup.sh reused the version 4 size thresholds"
+[ "$(fetches)" -eq 0 ] || fail "setup.sh downloaded unchanged inputs on the version 4 upgrade"
+jq -e 'any(.[]; .LocusId == "SAMD12" and .NoThresholds and .MotifOnly and (has("NormalMax") or has("PathologicMin") | not))' \
+  "${DIR}/catalog.json" > /dev/null || fail "the rebuilt catalog still grades SAMD12 by size"
+cmp "${CASE_WORK}/fresh.json" "${DIR}/catalog.json" || fail "upgraded catalog differs from a fresh install"
+cmp "${CASE_WORK}/fresh.tsv" "${DIR}/str_ranges.tsv" || fail "upgraded ranges differ from a fresh install"
+cmp "${CASE_WORK}/current.stamp" "${DIR}/catalog.stamp" || fail "upgrade left the version 4 stamp"
+
 # --- 2b. a stale catalog whose refetch fails: setup.sh removes it --------------------------
 echo stale > "${DIR}/catalog.stamp"
 rm -f "${DIR}/${EH_FILE}"

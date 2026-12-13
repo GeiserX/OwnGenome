@@ -81,6 +81,8 @@ jobs:
         with:
           # This job never pushes; a persisted token is readable by the installer and the build.
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
 

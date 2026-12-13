@@ -110,8 +110,7 @@
    "STARD7",
    "STARD7_AAAAT"
   ],
-  "NormalMax": 0,
-  "PathologicMin": 274,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "PathologicRegion": "chr2:96197066-96197069",
   "Disease": "FAME2",
   "InheritanceMode": "AD",
@@ -123,7 +122,8 @@
   ],
   "PathogenicMotifs": [
    "TGAAA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "AFF3",
@@ -243,8 +243,7 @@
    "YEATS2_TTTTA",
    "YEATS2"
   ],
-  "NormalMax": 0,
-  "PathologicMin": 1000,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Evidence": [
    "Limited"
   ],
@@ -259,7 +258,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "HTT",
@@ -346,8 +346,7 @@
    "RAPGEF2_TTTTA",
    "RAPGEF2"
   ],
-  "NormalMax": 1,
-  "PathologicMin": 60,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Evidence": [
    "Limited"
   ],
@@ -362,7 +361,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "MARCHF6",
@@ -379,8 +379,7 @@
    "MARCHF6_TTTTA",
    "MARCHF6"
   ],
-  "NormalMax": 1,
-  "PathologicMin": 650,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "PathologicRegion": "chr5:10356403-10356411",
   "Disease": "FAME3",
   "InheritanceMode": "AD",
@@ -392,7 +391,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "PPP2R2B",
@@ -581,8 +581,7 @@
    "SAMD12_TAAAA",
    "SAMD12"
   ],
-  "NormalMax": 1,
-  "PathologicMin": 105,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "PathologicRegion": "chr8:118366912-118366918",
   "Disease": "FAME1",
   "InheritanceMode": "AD",
@@ -594,7 +593,8 @@
   ],
   "PathogenicMotifs": [
    "TGAAA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "C9ORF72",
@@ -948,8 +948,7 @@
    "TNRC6A_TTTTA",
    "TNRC6A"
   ],
-  "NormalMax": 8,
-  "PathologicMin": 1100,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Evidence": [
    "Limited"
   ],
@@ -964,15 +963,15 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "BEAN1",
   "LocusStructure": "(AATGG)*",
   "ReferenceRegion": "chr16:66490396-66490466",
   "VariantType": "Repeat",
-  "NormalMax": 14,
-  "PathologicMin": 110,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Disease": "SCA31",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -984,7 +983,8 @@
   "PathogenicMotifs": [
    "AATGG",
    "AATAG"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "THAP11",
@@ -1040,8 +1040,7 @@
    "RAI1_TTTTA",
    "RAI1"
   ],
-  "NormalMax": 2,
-  "PathologicMin": 9,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Evidence": [
    "Limited"
   ],
@@ -1056,7 +1055,8 @@
   ],
   "PathogenicMotifs": [
    "TTTCA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "EIF4A3",

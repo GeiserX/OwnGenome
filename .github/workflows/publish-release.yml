@@ -43,6 +43,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - name: Resolve the immutable build revision
         id: source
@@ -84,6 +86,8 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # A prior release tag can predate this local action.
       - uses: ./.github/actions/retry-docker

@@ -16,7 +16,7 @@ MODULE="${REPO}/modules/local/ancestry_fine/main.nf"
 
 for f in "$SCRIPT" "$MODULE"; do
   name=${f#"${REPO}/"}
-  if grep -n -- '--gvcf2vcf' "$f" | grep -v '^[0-9]*: *#' | grep -v '^[0-9]*: *//' | grep -q .; then
+  if grep -n -- '--gvcf2vcf' "$f" | grep -v '^[0-9]*: *#' | grep -v '^[0-9]*: *//' | grep . > /dev/null; then
     bad "${name} expands gVCF blocks itself, without the helper's GQ and MIN_DP floor"
   fi
 done

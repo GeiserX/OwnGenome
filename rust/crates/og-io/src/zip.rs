@@ -291,7 +291,7 @@ impl Archive {
         if e.flags & 1 != 0 {
             return Err(bad(format!(
                 "File {} is encrypted, password required for extraction",
-                og_filters::py_repr(&e.name)
+                py_repr(&e.name)
             )));
         }
         let head = read_at(&mut self.file, e.local, 30)?;
@@ -308,8 +308,8 @@ impl Archive {
         if decode_name(&local_name, e.flags)? != e.name {
             return Err(bad(format!(
                 "File name in directory {} and header {} differ.",
-                og_filters::py_repr(&e.name),
-                og_filters::py_repr(&String::from_utf8_lossy(&local_name))
+                py_repr(&e.name),
+                py_repr(&String::from_utf8_lossy(&local_name))
             )));
         }
         let data_at = name_at
@@ -324,7 +324,7 @@ impl Archive {
             m => {
                 return Err(bad(format!(
                     "That compression method is not supported ({m}): {}",
-                    og_filters::py_repr(&e.name)
+                    py_repr(&e.name)
                 )));
             }
         };
@@ -344,7 +344,7 @@ impl Archive {
                 {
                     return Err(bad(format!(
                         "Error -3 while decompressing data: {err}: {}",
-                        og_filters::py_repr(&e.name)
+                        py_repr(&e.name)
                     )));
                 }
                 Err(err) => return Err(err.into()),
@@ -352,34 +352,67 @@ impl Archive {
             // More than the directory says: stop before writing it, as
             // zipfile reads no further than the member's size.
             if n + k as u64 > e.size {
-                return Err(bad(format!(
-                    "Bad CRC-32 for file {}",
-                    og_filters::py_repr(&e.name)
-                )));
+                return Err(bad(format!("Bad CRC-32 for file {}", py_repr(&e.name))));
             }
             crc.update(&buf[..k]);
             n += k as u64;
             out.write_all(&buf[..k])?;
         }
         if n != e.size || crc.sum() != e.crc {
-            return Err(bad(format!(
-                "Bad CRC-32 for file {}",
-                og_filters::py_repr(&e.name)
-            )));
+            return Err(bad(format!("Bad CRC-32 for file {}", py_repr(&e.name))));
         }
         Ok(n)
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
+/// Python's `repr()` of a str, as `zipfile` quotes a member name in its
+/// errors: single quotes unless the name holds one and no double. The same
+/// body as `og_filters::py_repr`, which og-io cannot use because og-filters
+/// depends on og-io.
+fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// A zip built by hand for the tests of the crates that read zips. Only
+/// with the `zip-fixture` feature: og-setup's dev-dependencies turn it on,
+/// and so do workspace test and `--all-features` builds. A shipped `og`
+/// (`cargo build -p og`) leaves it off, and nothing outside tests calls it.
+#[cfg(any(test, feature = "zip-fixture"))]
+#[doc(hidden)]
+pub mod fixture {
+    use super::{CENTRAL, EOCD, EOCD64, LOCAL, LOCATOR64};
     use flate2::Compression;
+    use flate2::Crc;
     use flate2::write::DeflateEncoder;
+    use std::io::Write;
 
     /// A zip of (name, content, deflate) members, written by hand; `zip64`
     /// adds a ZIP64 end record and stores every offset there.
-    pub(crate) fn build(members: &[(&str, &[u8], bool)], zip64: bool) -> Vec<u8> {
+    pub fn build(members: &[(&str, &[u8], bool)], zip64: bool) -> Vec<u8> {
         let mut out = Vec::new();
         let mut cd = Vec::new();
         for (name, data, deflate) in members {
@@ -444,9 +477,15 @@ pub(crate) mod tests {
         out.extend_from_slice(&[0, 0]);
         out
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::build;
+    use super::*;
 
     fn write_tmp(bytes: &[u8], name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("og-setup-zip-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("og-io-zip-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("a.zip");
         std::fs::write(&p, bytes).unwrap();

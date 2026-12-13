@@ -223,7 +223,7 @@ str-catalog	mix	str-catalog/mix.eh.json,str-catalog/mix.loci.json,str-catalog/ex
 str-catalog	missing-record	str-catalog/missing.eh.json,str-catalog/mix.loci.json	--eh missing.eh.json --loci mix.loci.json --release t1 --out catalog.json --ranges str_ranges.tsv	-	bytes	str catalog
 str-catalog	tie	str-catalog/tie.eh.json,str-catalog/tie.loci.json	--eh tie.eh.json --loci tie.loci.json --release t1 --out catalog.json	-	bytes	str catalog
 str-catalog	bad-region	str-catalog/bad-region.eh.json,str-catalog/bad-region.loci.json	--eh bad-region.eh.json --loci bad-region.loci.json --release t1 --out catalog.json	-	bytes	str catalog
-str-catalog	normal-high	str-catalog/normal-high.eh.json,str-catalog/normal-high.loci.json	--eh normal-high.eh.json --loci normal-high.loci.json --release t1 --out catalog.json	-	bytes	str catalog
+str-catalog	normal-high	str-catalog/normal-high.eh.json,str-catalog/normal-high.loci.json	--eh normal-high.eh.json --loci normal-high.loci.json --release t1 --out catalog.json	catalog.json	bytes	str catalog
 str-catalog	null-stop	str-catalog/mix.eh.json,str-catalog/null-stop.loci.json	--eh mix.eh.json --loci null-stop.loci.json --release t1 --out catalog.json --ranges str_ranges.tsv	-	bytes	str catalog
 str-catalog	no-repeat	str-catalog/no-repeat.eh.json,str-catalog/no-repeat.loci.json	--eh no-repeat.eh.json --loci no-repeat.loci.json --release t1 --out catalog.json	-	bytes	str catalog
 str-catalog	broken-json	str-catalog/broken.json,str-catalog/mix.loci.json	--eh broken.json --loci mix.loci.json --release t1 --out catalog.json	-	bytes	str catalog

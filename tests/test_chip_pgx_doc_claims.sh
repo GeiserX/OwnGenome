@@ -43,7 +43,7 @@ fi
 preprocess=$(awk '/^process PHARMCAT_PREPROCESS/,/^}/' "$MODULE")
 if [ -z "$preprocess" ]; then
   fail "modules/local/pharmcat/main.nf has no PHARMCAT_PREPROCESS process"
-elif printf '%s\n' "$preprocess" | grep -q 'missing_pgx_var'; then
+elif printf '%s\n' "$preprocess" | grep 'missing_pgx_var' > /dev/null; then
   fail "PHARMCAT_PREPROCESS now names missing_pgx_var: update the guide's Nextflow location"
 else
   pass "PHARMCAT_PREPROCESS does not publish missing_pgx_var.vcf"

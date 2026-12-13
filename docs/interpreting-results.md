@@ -258,7 +258,7 @@ Found something interesting? These free tools help you dig deeper:
 
 An important caveat: **different annotation tools may classify the same variant differently**.
 
-VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. Studies have shown that they disagree on consequence predictions for ~5-10% of variants, particularly at splice sites and multi-transcript genes.
+VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. They disagree most on the calls that matter most. In one comparison (McCarthy et al., Genome Medicine 2014), ANNOVAR and VEP on the same Ensembl transcripts agreed on 87% of exonic variants but only 65% of loss-of-function variants. The same tool on RefSeq versus Ensembl transcripts agreed on only 44% of loss-of-function variants. Transcript choice matters as much as the tool: read the consequence on the MANE Select transcript, which step 23 uses first (its `TRANSCRIPT` column says `MANE`), and treat a HIGH call that holds only on another transcript with more doubt.
 
 **What this means for you:**
 - If VEP says a variant is "HIGH impact" but ClinVar says it is benign, **trust ClinVar** (human-reviewed evidence > computational prediction)
@@ -278,7 +278,7 @@ A clean result from these steps says nothing about the following. Each needs a d
 - **Mobile-element insertions**, unless the opt-in step 50 ran. Manta reports insertions but does not classify them as Alu, LINE-1 or SVA insertions; step 50 (MEGAnE) does, and reads three known disease insertions.
 - **Methylation and phasing from long reads.** The long-read branch stops at alignment, small variants and structural variants; see the [long-read guide](long-read-guide.md).
 - **Mosaic copy-neutral loss of heterozygosity**, present in only some cells (common in blood with age). Step 11 sees runs of homozygosity that are in every cell; it cannot see a change carried by a fraction of them.
-- **Repeat expansions outside STRchive's 82 disease loci** (ExpansionHunter's 31 without `setup.sh`'s STRchive catalog), the seven of them whose repeat short reads cannot size or STRchive gives no threshold for, and accurate sizing of very large expansions.
+- **Repeat expansions outside STRchive's 82 disease loci** (ExpansionHunter's 31 without `setup.sh`'s STRchive catalog) and accurate sizing of very large expansions. Of the 82 STRchive loci, step 9b grades 62 by size. The [other 20](09-str-expansions.md#which-catalog-runs) are genotyped without a size grade.
 
 ## What Each Clinical Section Is Validated For
 

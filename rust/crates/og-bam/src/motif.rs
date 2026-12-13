@@ -20,6 +20,8 @@
 //!              [--catalog CATALOG.json [--flagged]] [--no-softclip] [--no-mates]
 //! ```
 //!
+//! `--flagged` also checks entries marked `MotifOnly` when the VCF has
+//! the locus. Their read evidence does not imply a repeat-size grade.
 //! The output keeps the Python's columns: a header and one row per
 //! locus (`locus chrom start end repeat_reads dominant_motif dominant_class
 //! dominant_share motif_shares verdict note`).
@@ -79,6 +81,8 @@ pub struct Spec {
     pub period: usize,
     pub disease: String,
     pub recessive: bool,
+    /// Count reads even without a size flag when the catalog requests it.
+    pub motif_only: bool,
     /// The catalog's span (contig, 0-based start, end); `None` takes the VCF's.
     pub span: Option<(String, i64, i64)>,
 }
@@ -100,6 +104,7 @@ impl Spec {
             period: 5,
             disease: "CANVAS".into(),
             recessive: true,
+            motif_only: false,
             span: None,
         }
     }
@@ -397,16 +402,17 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
         ]
     };
     if total < MIN_READS {
-        return row(
-            ".",
-            ".",
-            ".".into(),
-            MotifVerdict::NotResolved,
+        let note = if spec.motif_only {
+            format!(
+                "{total} read(s) carry {units_min} or more repeat units at {locus}, fewer than {MIN_READS}. The motif is unresolved and an insertion cannot be excluded."
+            )
+        } else {
             format!(
                 "{total} read(s) carry {units_min} or more repeat units at {locus}, fewer than {MIN_READS}: \
              the motif is not resolved; confirm the flag with repeat-primed PCR if symptoms fit"
-            ),
-        );
+            )
+        };
+        return row(".", ".", ".".into(), MotifVerdict::NotResolved, note);
     }
     let (dom, n) = order[0];
     let cls = spec.known.get(dom).map_or("unknown", |c| c.name());
@@ -477,13 +483,18 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
         );
     }
     if cls == "benign" && share >= BENIGN_SHARE && unresolved.is_empty() {
+        let interpretation = if spec.motif_only {
+            "these reads cannot exclude a pathogenic insertion"
+        } else {
+            "the flag is not supported"
+        };
         return row(
             dom,
             cls,
             fixed(share, 2),
             MotifVerdict::BenignMotif,
             format!(
-                "motif {dom} (benign) in {n} of {total} repeat reads ({}): the flag is not supported",
+                "motif {dom} (benign) in {n} of {total} repeat reads ({}): {interpretation}",
                 percent(share, 0)
             ),
         );
@@ -646,6 +657,8 @@ fn catalog_specs(path: &str) -> Result<IndexMap<String, Spec>, String> {
                 period: path_motifs[0].chars().count(),
                 disease,
                 recessive,
+                motif_only: o.get("MotifOnly") == Some(&Value::Bool(true))
+                    && o.contains_key("NoThresholds"),
                 span: Some(span),
             },
         );
@@ -748,7 +761,12 @@ fn run(a: &Args) -> Result<String, String> {
     let todo: Vec<Spec> = if a.flag("--flagged") {
         specs
             .into_iter()
-            .filter(|(n, _)| n != "RFC1" && records.get(n).is_some_and(|r| flagged(&r.status)))
+            .filter(|(n, s)| {
+                n != "RFC1"
+                    && records
+                        .get(n)
+                        .is_some_and(|r| s.motif_only || flagged(&r.status))
+            })
             .map(|(_, s)| s)
             .collect()
     } else {

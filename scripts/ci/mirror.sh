@@ -408,7 +408,7 @@ drop() {
   while IFS=$'\t' read -r path rest; do
     keep=false
     for later in "$@"; do
-      rows_of "$later" | cut -f1 | grep -qxF "$path" && { keep=true; break; }
+      rows_of "$later" | cut -f1 | grep -xF "$path" > /dev/null && { keep=true; break; }
     done
     $keep || rm -f "${CACHE:?}/${path}"
   done < <(rows_of "$case")
@@ -430,7 +430,7 @@ drop_stale() {
   local tag=$1 name url
   shift
   while IFS=$'\t' read -r name url; do
-    printf '%s\n' "$@" | grep -qxF "$name" || continue
+    printf '%s\n' "$@" | grep -xF "$name" > /dev/null || continue
     if gh api -X DELETE "$url" > /dev/null; then echo "Mirror: ${name}: its upload broke off over 2 hours ago; deleted it to upload it again"
     else echo "::warning::Mirror: ${name}: could not delete its broken-off upload"; fi
   done < <(gh release view "$tag" -R "$GH_REPO" --json assets \
@@ -522,7 +522,7 @@ publish() {
   if [ "${#pending[@]}" -gt 0 ]; then
     have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
     while IFS=$'\t' read -r path sha bytes source assets cases; do
-      printf '%s\n' "${pending[@]}" | grep -qxF "$path" || continue
+      printf '%s\n' "${pending[@]}" | grep -xF "$path" > /dev/null || continue
       IFS=+ read -r -a alist <<< "$assets"
       if all_in "$have" "${alist[@]}"; then
         echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"

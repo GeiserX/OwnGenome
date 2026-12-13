@@ -43,6 +43,8 @@ jobs:
         with:
           # A PR merge commit normally has the event base as its first parent.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request' && env.RUN_LINE != 'false'
 
       # The 26.10 line runs in full on main pushes, the monthly schedule,
       # manual runs and batch tips. On any other pull request it skips its
