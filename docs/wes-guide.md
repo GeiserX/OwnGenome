@@ -117,6 +117,8 @@ These steps require genome-wide data and produce incorrect or meaningless result
 | **51** | Mosaic alterations (MoChA) | Reads allele balance along whole chromosome arms, from heterozygous sites spread over the genome. An exome has too few of them to see a mosaic event. |
 | **53** | Hard loci (Locityper) | Locityper is a whole-genome genotyper: `locityper preproc` models the read depth of a background region, and an exome reads the target genes only where the capture has probes. |
 
+`run-all.sh` leaves out on an exome only the steps `workflows/exome.nf` lists. Delly (step 19), PRS (step 25) and the ancestry projection (step 26) are not among them: with `TOOLS` unset, `run-all.sh` runs them whenever their data and input are there. To leave them out, set `TOOLS` to the whole list of steps you want, without `delly`, `prs` and `ancestry`, or name only the other steps in `--tools`.
+
 ---
 
 ## Expected Variant Counts
