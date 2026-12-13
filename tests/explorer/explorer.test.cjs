@@ -330,3 +330,44 @@ test('flight canvas keydown ignores shortcuts when Ctrl, Alt, or Meta is held', 
   assert.equal(shiftPlus.defaultPrevented, true, 'Shift++ should still zoom');
   close();
 });
+
+test('retrying VEP check replaces stale error text while polling preserves the polling message', async () => {
+  let attempt = 0;
+  let resolveSecond;
+  let resolvePoll;
+  const fetchImpl = url => {
+    if (url !== 'map-missense') return Promise.resolve({ ok: false });
+    attempt++;
+    if (attempt === 1) return Promise.resolve({ ok: false, status: 500 });
+    if (attempt === 2) return new Promise(r => { resolveSecond = r; });
+    return new Promise(r => { resolvePoll = r; });
+  };
+  const { dialog, timers, close } = createHarness({ fetchImpl });
+  const tools = dialog.querySelector('.gx-mane-tools');
+  const checkBtn = tools.findAll(n => n.tagName === 'BUTTON')[0];
+  const status = tools.findAll(n => n.tagName === 'SPAN' && n.getAttribute('role') === 'status')[0];
+
+  // First attempt fails.
+  checkBtn.click();
+  await flush();
+  assert.equal(status.textContent, 'Local VEP annotations unavailable.');
+
+  // Retry while request is still in flight must clear the error and show the checking text.
+  checkBtn.click();
+  assert.equal(status.textContent, 'Checking visible substitutions against local VEP and MANE Select…');
+
+  // Server replies preparing -> polling message shown and timer queued.
+  resolveSecond({ ok: true, status: 200, json: async () => ({ state: 'preparing' }) });
+  await flush();
+  assert.equal(status.textContent, 'Reading local VEP annotations. You can continue exploring.');
+  assert.equal(timers.size, 1);
+
+  // Trigger the background poll -> polling message stays visible while in flight.
+  const [{ fn }] = [...timers.values()];
+  timers.clear();
+  fn();
+  assert.equal(status.textContent, 'Reading local VEP annotations. You can continue exploring.');
+  resolvePoll({ ok: true, status: 200, json: async () => ({ state: 'ready', changes: {} }) });
+  await flush();
+  close();
+});

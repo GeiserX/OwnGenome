@@ -70,6 +70,7 @@
     if(document.documentElement.dataset.mode!=='replay' && build==='GRCh38' &&
        /^[0-9a-f]{64}$/.test(snapshot) && eligible.length){
       const state=el('span',{role:'status'});
+      const polling='Reading local VEP annotations. You can continue exploring.';
       let action=()=>scan(3000);
       const check=button('mane','Check protein changes',()=>action?.());
       const tools=add(node('div','mane-tools'),check,state);
@@ -78,7 +79,7 @@
         if(disposed || document.documentElement.dataset.pgpSnapshot!==snapshot)return;
         action=null;
         check.setAttribute('aria-disabled','true');
-        if(!state.textContent)state.textContent='Checking visible substitutions against local VEP and MANE Select…';
+        if(state.textContent!==polling)state.textContent='Checking visible substitutions against local VEP and MANE Select…';
         try{
           const response=await fetch('map-missense',{method:'POST',cache:'no-store',mode:'same-origin',
             redirect:'error',signal:controller.signal,body:[snapshot,...eligible.map(x=>x.row.id)].join('\n')});
@@ -90,7 +91,7 @@
           const data=await response.json();
           if(disposed || document.documentElement.dataset.pgpSnapshot!==snapshot)return;
           if(data.state==='preparing'){
-            state.textContent='Reading local VEP annotations. You can continue exploring.';
+            state.textContent=polling;
             retry=setTimeout(()=>scan(Math.min(delay*2,60000)),delay);
             return;
           }
