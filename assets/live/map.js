@@ -167,7 +167,8 @@
       'aria-label': 'Find a gene, a band, a finding or a place on the map', placeholder: 'Find a gene, band or finding  /' });
     var findList = el('ul', { 'class': 'gm-find-list', id: 'gm-find-list', role: 'listbox', 'aria-label': 'Places found', hidden: 'hidden' });
     add(finder, findBox, findList);
-    add(head, kicker, add(el('div', { 'class': 'gm-titlerow' }), title, gauge, zoom), crumb, finder, chips);
+    var tools = add(el('div', { 'class': 'gm-tools' }), finder);
+    add(head, kicker, add(el('div', { 'class': 'gm-titlerow' }), title, gauge, zoom), crumb, tools, chips);
     var stage = el('div', { 'class': 'gm-stage' });
     var canvas = el('canvas', { 'class': 'gm-canvas', tabindex: '0', role: 'img', 'aria-describedby': 'gm-narration' });
     var tip = el('div', { 'class': 'gm-tip', role: 'tooltip', hidden: 'hidden' });
@@ -209,7 +210,7 @@
     var dismissExplorer = null, visibleKey = '';
     var launch = button('Open genome explorer  ↗', launchExplorer, 'gx-launch');
     launch.disabled = true;
-    if (opts.report && window.PGPExplorer && window.HTMLDialogElement) { head.insertBefore(launch, crumb); }
+    if (opts.report && window.PGPExplorer && window.HTMLDialogElement) { add(tools, launch); }
     function dismiss() {
       if (!dismissExplorer) { return; }
       dismissExplorer();

@@ -7,9 +7,20 @@
   font-weight: 650;
   padding: 12px 16px;
 }
-.gx-launch { margin: 10px 0 4px; }
+.gx-launch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 44px;
+  margin: 0;
+  white-space: nowrap;
+}
 .gx-launch:disabled { display: none; }
 .gx-launch:hover, .gx .gx-zoom:hover { background: #fff; }
+@media (max-width: 520px) {
+  .gx-launch { font-size: 12px; padding: 10px; }
+}
 body:has(dialog.gx[open]) { overflow: hidden; }
 dialog.gx {
   --muted: #b0bdc9;
