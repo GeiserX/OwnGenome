@@ -113,7 +113,7 @@ pub const ANCIENT_SELECT_LIFT_SH: &str = r#"
            /pgp-bin/og ancient select --anno "$1/aadr.anno" --ind "$1/aadr.ind" \
              --out-ind "$2/panel.ind" --poplist "$2/poplist.txt" --ancients "$2/ancients.tsv"
            /pgp-bin/og ancient lift --snp "$1/aadr.snp" --chain "$3" --fasta "$4" --out "$2/sites_grch38.tsv""#;
-pub const ARCHAIC_SITES_INDEX_SH: &str = r#"t="$1.tbi.$$.part"; trap 'rm -f "$t"' EXIT; rm -f "$t"; bcftools index -t -f -o "$t" "$1"; mv "$t" "$1.tbi""#;
+pub const ARCHAIC_SITES_INDEX_SH: &str = r#"t=$(mktemp "$1.tbi.XXXXXX"); trap 'rm -f "$t"' EXIT; bcftools index -t -f -o "$t" "$1"; chmod 0644 "$t"; mv "$t" "$1.tbi""#;
 pub const ANCIENT_EIGENSOFT_SH: &str = r#"
          convertf -p "$1/convertf.par" > "$1/convertf.log"
          smartpca -p "$1/panel.par" > "$1/panel.log"
