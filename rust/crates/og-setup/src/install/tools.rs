@@ -775,6 +775,7 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     // symlink targets into regular files so removing tree_dir never leaves
     // a dangling link), keeping them even if the download cannot be repeated.
     let mut retained = Vec::new();
+    let mut retained_symlinks = Vec::new();
     for (file, _, pin) in &auxiliary {
         let from = tree_dir.join(file);
         if !from.is_file() || sha256(&from) != *pin {
@@ -802,6 +803,13 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             );
             return 1;
         }
+        if is_symlink {
+            if sha256(&to) != *pin {
+                let _ = remove_file(&to, err);
+                continue;
+            }
+            retained_symlinks.push(*file);
+        }
         retained.push(*file);
     }
     let got = r.fetch(
@@ -820,6 +828,16 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             out,
             "[WARN] Could not download the current Y tree ({label}); step 37 will place the sample on Yleaf's tree only. Run this again to retry."
         );
+        // Replace any retained symlink with its staged regular copy before
+        // deleting staging_dir and tree_dir's non-retained entries (which may
+        // include the symlink's target directory, e.g. releases/).
+        for file in &retained_symlinks {
+            let staged = staging_dir.join(file);
+            let live = tree_dir.join(file);
+            if !mv(&staged, &live, err) {
+                retained.retain(|f| f != file);
+            }
+        }
         rm_rf(&staging_dir, err);
         if let Ok(entries) = std::fs::read_dir(&tree_dir) {
             for entry in entries.filter_map(Result::ok) {
