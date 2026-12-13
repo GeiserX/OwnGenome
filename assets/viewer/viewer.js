@@ -39,15 +39,16 @@
     box.hidden = false;
   }
 
-  // A track the server refuses: 413 when a view needs more of a VCF in one
-  // read than the server sends (zoom in), 409 or 503 when the VCF changed or
-  // cannot be read (reload). igv.js does not try again by itself, so the page
-  // says what to do, beside the notes, and no longer reports "ready".
+  // A track whose data request fails: 413 when a view needs more of a VCF
+  // in one read than the server sends (zoom in); any other failure (409 or
+  // 503 when the VCF changed or cannot be read, 404 when a file is gone)
+  // says to reload. igv.js does not try again by itself, so the page says
+  // what to do, beside the notes, and no longer reports "ready".
   const trackErrors = [];
   function trackFailed(status) {
     const msg = status === 413
       ? "Zoom in to view variants: this view needs more than 16 MiB of the VCF in one read."
-      : "The VCF changed or cannot be read now: reload the page to see its variants.";
+      : "A track's file changed or cannot be read now: reload the page to see it.";
     root.dataset.pgpStatus = "track failed: " + status;
     if (trackErrors.indexOf(msg) >= 0) {
       return;
@@ -65,7 +66,7 @@
   XMLHttpRequest.prototype.open = function (method, url) {
     if (/(^|\/)data\//.test(String(url))) {
       this.addEventListener("loadend", function () {
-        if (this.status === 413 || this.status === 409 || this.status === 503) {
+        if (this.status >= 400) {
           trackFailed(this.status);
         }
       });

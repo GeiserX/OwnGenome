@@ -306,10 +306,11 @@ pub const WHOLE_LIMIT: u64 = 16 << 20;
 /// second write within its tick the same timestamps.
 const SETTLED: Duration = Duration::from_secs(2);
 
-/// What makes an open file the same, unchanged file: device, inode, size,
-/// mtime and ctime, from `fstat` on the open file. A write in place moves
-/// ctime even when the writer puts the mtime back, and no user can set
-/// ctime.
+/// The cache key of an open file: device, inode, size, mtime and ctime,
+/// from `fstat` on the open file. It only finds a kept build and makes a
+/// changed file build again; it never proves the bytes are the same (a
+/// write through a shared mapping leaves it as it was). The block digests
+/// do that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key([i64; 7]);
 
@@ -381,9 +382,9 @@ const BLOCK: u64 = 1 << 20;
 
 /// What one read of a VCF gave: the index built from those bytes, the
 /// SHA-256 of each [`BLOCK`] of them, and the generation, which names the
-/// file's [`Key`] and those digests. An answer under the generation is sent
-/// only from bytes that match the digests ([`staged`]), so every byte sent
-/// is a byte the index was built from.
+/// size and those digests. An answer under the generation is sent only from
+/// blocks that match the digests ([`staged`]), so every byte sent is a byte
+/// the index was built from.
 #[derive(Debug)]
 struct Build {
     generation: String,
@@ -399,11 +400,16 @@ struct Digesting<'a> {
     in_block: u64,
     digests: Vec<[u8; 32]>,
     read: u64,
+    /// A read gave 0 bytes: the reader reached the end of the file.
+    eof: bool,
 }
 
 impl Read for Digesting<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.file.read(buf)?;
+        if n == 0 && !buf.is_empty() {
+            self.eof = true;
+        }
         let mut rest = &buf[..n];
         while !rest.is_empty() {
             let take = rest.len().min((BLOCK - self.in_block) as usize);
@@ -423,14 +429,18 @@ impl Read for Digesting<'_> {
 }
 
 impl Digesting<'_> {
-    /// Reads the rest of the file, then gives the digests and how many
-    /// bytes were read in all.
-    fn finish(mut self) -> io::Result<(Vec<[u8; 32]>, u64)> {
-        io::copy(&mut self, &mut io::sink())?;
+    /// Seals the digests and gives them, how many bytes were read in all,
+    /// and whether the read reached the end of the file. With `drain`, the
+    /// rest of the file is read first; without it, the digests cover only
+    /// the bytes already read (those the index parser consumed).
+    fn finish(mut self, drain: bool) -> io::Result<(Vec<[u8; 32]>, u64, bool)> {
+        if drain {
+            io::copy(&mut self, &mut io::sink())?;
+        }
         if self.in_block > 0 {
             self.digests.push(self.hasher.finalize().into());
         }
-        Ok((self.digests, self.read))
+        Ok((self.digests, self.read, self.eof))
     }
 }
 
@@ -445,8 +455,10 @@ fn digests_of(file: &File) -> io::Result<(Vec<[u8; 32]>, u64)> {
         in_block: 0,
         digests: Vec::new(),
         read: 0,
+        eof: false,
     }
-    .finish()
+    .finish(true)
+    .map(|(d, read, _)| (d, read))
 }
 
 /// The generation in the URLs, 16 hex digits: a hash of the size and the
@@ -464,7 +476,9 @@ fn generation(size: u64, digests: &[[u8; 32]]) -> String {
 }
 
 /// The last builds, newest first, at most [`CACHED`]: (VCF, key, build).
-/// A build whose index is [`Index::Unsettled`] is never kept. The key only
+/// Only a build whose index is [`Index::Built`] is kept: a refusal is made
+/// again on each request, so a repair the key cannot see (a write through a
+/// shared mapping) is found on the next load. The key only
 /// finds a build: a write that leaves the key as it was (a shared writable
 /// mapping, a second write in one tick of a coarse clock) is caught by the
 /// digests when an answer is read, and the build is then dropped.
@@ -480,11 +494,15 @@ fn forget(vcf: &Path, b: &Arc<Build>) {
 }
 
 /// The build of the open VCF `o` (at `vcf`): made from one read of that
-/// open file, or kept from a build of a file with the same [`Key`]. A build
-/// is kept only when the file was at least [`SETTLED`] old when the build
-/// started and had the same key before and after it; a refusal is kept
-/// only when a second read of the file gives the same digests, so a
-/// refusal of bytes a write tore is not kept.
+/// open file, or kept from a build of a file with the same [`Key`]. The
+/// digests and the generation cover exactly the bytes the index parser
+/// consumed: a build whose read did not reach the end of the file, or
+/// whose file then holds more or fewer bytes than were consumed, is
+/// [`Index::Unsettled`]. An index is kept only when the file was at least
+/// [`SETTLED`] old when the build started and had the same key before and
+/// after it. A refusal is never kept, and it is given only when a second
+/// read of the file gives the same digests, so a refusal of bytes a write
+/// tore is not given.
 fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
     let kept = || {
         let builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -525,22 +543,31 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
         in_block: 0,
         digests: Vec::new(),
         read: 0,
+        eof: false,
     };
     let built = og_io::tabix_write::build(BufReader::new(&mut d)).and_then(|idx| {
         let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN)?;
         idx.write_to(&mut w)?;
         w.finish()
     });
-    let (digests, read) = match d.finish() {
+    #[cfg(test)]
+    tests::after_parse();
+    // An index covers only the bytes the parser consumed, so the digests
+    // are sealed there; only a refusal reads the rest, to serve the file
+    // whole.
+    let (digests, read, eof) = match d.finish(built.is_err()) {
         Ok(r) => r,
         Err(e) => return unsettled(e.to_string()),
     };
-    // A build whose file changed during the read is still sound: its
-    // answers are checked against its own digests. It is not kept, and a
-    // refusal of such a read is not given (the bytes may be torn).
+    // A build whose file changed during the read is still sound when its
+    // length agrees: its answers are checked against its own digests. It is
+    // not kept, and a refusal of such a read is not given (the bytes may be
+    // torn).
+    let whole = eof && matches!(now(), Ok(k) if k.size() == read);
     let moved = !matches!(now(), Ok(k) if k == o.key) || read != o.key.size();
     let index = match built {
-        Ok(b) => Index::Built(Arc::new(b)),
+        Ok(b) if whole => Index::Built(Arc::new(b)),
+        Ok(_) => Index::Unsettled("it changed while it was read".into()),
         Err(_) if moved => Index::Unsettled("it changed while it was read".into()),
         Err(e)
             if matches!(
@@ -562,7 +589,7 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
         digests,
         index,
     });
-    if settled && !moved && !matches!(b.index, Index::Unsettled(_)) {
+    if settled && !moved && matches!(b.index, Index::Built(_)) {
         let mut builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
         builds.retain(|(p, _, _)| p != vcf);
         builds.insert(0, (vcf.to_owned(), o.key, b.clone()));
@@ -573,9 +600,18 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
 
 /// The VCF at `vcf` as it is now: its generation, its size, and its index.
 pub fn vcf_index(vcf: &Path) -> io::Result<(String, u64, Index)> {
-    let o = open_vcf(vcf)?;
-    let b = build_of_open(vcf, &o);
-    Ok((b.generation.clone(), o.key.size(), b.index.clone()))
+    // An unsettled build is tried again, up to 3 times in all, so a config
+    // made just after a write names the file's new generation.
+    let mut tries = 0;
+    loop {
+        let o = open_vcf(vcf)?;
+        let b = build_of_open(vcf, &o);
+        tries += 1;
+        if tries < 3 && matches!(b.index, Index::Unsettled(_)) {
+            continue;
+        }
+        return Ok((b.generation.clone(), o.key.size(), b.index.clone()));
+    }
 }
 
 /// Why a request for a VCF or its index is refused: the VCF changed after
@@ -1565,6 +1601,17 @@ mod tests {
         /// Run by [`staged`] after the blocks are hashed, before the answer
         /// is cut.
         static AFTER_HASH: Hook<()> = RefCell::new(None);
+        /// Run by a build after the index parser stops, before the digests
+        /// are sealed.
+        static AFTER_PARSE: Hook<()> = RefCell::new(None);
+    }
+
+    pub(super) fn after_parse() {
+        AFTER_PARSE.with(|h| {
+            if let Some(f) = h.borrow_mut().as_mut() {
+                f(());
+            }
+        });
     }
 
     pub(super) fn during_build(read: u64) {
@@ -1725,11 +1772,13 @@ mod tests {
                 }
             }));
         });
+        // The torn read is unsettled, and vcf_index builds again from the
+        // restored file: an index of the good bytes, never a refusal.
         let (_, _, i1) = vcf_index(&vcf).unwrap();
         DURING_BUILD.with(|h| *h.borrow_mut() = None);
         assert!(
-            !matches!(i1, Index::Built(_)),
-            "the torn read was indexed: {i1:?}"
+            !matches!(i1, Index::Refused(_)),
+            "a refusal of a torn read was given"
         );
         let kept = BUILDS
             .lock()
@@ -1739,6 +1788,73 @@ mod tests {
         assert!(!kept, "a refusal of a torn read was kept");
         let (_, _, i2) = vcf_index(&vcf).unwrap();
         assert!(matches!(i2, Index::Built(_)), "{i2:?}");
+        BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_append_after_the_parse_is_never_indexed_under_the_whole_generation() {
+        // The digests and the generation cover exactly the bytes the index
+        // parser consumed: bytes appended after it stopped must not be
+        // hashed into a build whose index never saw them.
+        let dir = scratch("append-after-parse");
+        let vcf = dir.join("S.vcf.gz");
+        let bgzf = |text: &str| {
+            let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN).unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+            w.finish().unwrap()
+        };
+        let head = bgzf(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000>\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        );
+        let body: String = (0..50)
+            .map(|i| format!("chr1\t{}\t.\tA\tG\t50\tPASS\t.\n", 1000 + 97 * i))
+            .collect();
+        let tail = bgzf(&body);
+        // Controls: the index of the header alone and of the whole file.
+        fs::write(&vcf, [head.clone(), tail.clone()].concat()).unwrap();
+        let (gw, _, iw) = vcf_index(&vcf).unwrap();
+        let Index::Built(whole) = iw else {
+            panic!("{iw:?}")
+        };
+        fs::write(&vcf, &head).unwrap();
+        let (_, _, ih) = vcf_index(&vcf).unwrap();
+        let Index::Built(prefix) = ih else {
+            panic!("{ih:?}")
+        };
+        assert_ne!(whole, prefix, "the controls must differ");
+        // The body is appended after the parser stopped, before the seal.
+        let (w, t) = (vcf.clone(), tail.clone());
+        let mut done = false;
+        AFTER_PARSE.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |()| {
+                if !done {
+                    fs::OpenOptions::new()
+                        .append(true)
+                        .open(&w)
+                        .unwrap()
+                        .write_all(&t)
+                        .unwrap();
+                    done = true;
+                }
+            }));
+        });
+        let got = vcf_index(&vcf);
+        AFTER_PARSE.with(|h| *h.borrow_mut() = None);
+        let (g, _, i) = got.unwrap();
+        if let Index::Built(b) = &i {
+            assert!(
+                !(g == gw && **b == *prefix),
+                "the header's index was given under the whole file's generation"
+            );
+        }
+        // The build is tried again and names the whole file.
+        assert_eq!(g, gw, "{i:?}");
+        assert!(matches!(&i, Index::Built(b) if **b == *whole), "{i:?}");
         BUILDS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

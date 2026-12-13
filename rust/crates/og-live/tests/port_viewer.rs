@@ -1346,8 +1346,8 @@ fn a_small_vcf_no_index_can_be_built_for_is_read_whole() {
 }
 
 /// One index build runs at a time in the process, for every test. Held
-/// by the test that times builds and by the test that makes the most of
-/// them, so the timing never waits behind the other's builds.
+/// by the test that times builds and by the tests that make the most of
+/// them, so the timing never waits behind the others' builds.
 static BUILDS_TIMED: Mutex<()> = Mutex::new(());
 
 fn timed_alone() -> std::sync::MutexGuard<'static, ()> {
@@ -2320,6 +2320,70 @@ fn a_mapped_write_is_never_sent_under_the_old_index() {
 }
 
 #[test]
+fn a_refused_vcf_repaired_through_a_mapping_shows_on_reload() {
+    // A refusal is bound to no metadata: a VCF over the whole-load limit
+    // is broken through a shared writable mapping (refused, its track left
+    // out), then repaired through the same mapping with its key unchanged.
+    // The next config must show the track. Its refusals of a VCF over
+    // 16 MiB are read twice each and never kept, so it runs apart from the
+    // timed build test.
+    let _alone = timed_alone();
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-repaired");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
+    big_indexed_vcf(&vcf, &contigs, LIMIT + (1 << 20));
+    let good = fs::read(&vcf).unwrap();
+    let mut bad = good.clone();
+    bad[0] = 0; // no longer BGZF: no index can be built
+    let (pgood, pbad) = (scratch.path().join("good"), scratch.path().join("bad"));
+    fs::write(&pgood, &good).unwrap();
+    fs::write(&pbad, &bad).unwrap();
+    let writer = mapped_writer(scratch.path());
+    let mut w = Mapped::open(&writer, &vcf);
+    let small_variants = |cfg: &Config| {
+        tracks(&cfg.json)
+            .into_iter()
+            .find(|x| str_at(x, &["url"]).is_some_and(|u| u.ends_with("/S.vcf.gz")))
+    };
+    // The repair must leave the key as it was (see the mapped-write test:
+    // writeback can make a mapped write move mtime on Linux).
+    let mut repaired = false;
+    for attempt in 1..=6 {
+        w.write(&pbad);
+        // Old enough for a build of it to be kept.
+        std::thread::sleep(Duration::from_millis(2200));
+        let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+        assert!(
+            small_variants(&cfg).is_none(),
+            "a broken VCF over the limit is left out: {:?}",
+            cfg.notes
+        );
+        let before = stat_key(&vcf);
+        w.write(&pgood);
+        if stat_key(&vcf) == before {
+            println!("the repair left the key as it was on attempt {attempt}");
+            repaired = true;
+            break;
+        }
+        println!("attempt {attempt}: the repair moved the key; again");
+    }
+    assert!(
+        repaired,
+        "every repair moved the key, so this run cannot show a refusal the key would keep"
+    );
+    // A reload: the track is there, read through its index, with no note.
+    let cfg = sample_config(&gd, &fa, Some("chr1:451"));
+    drop(w);
+    let t = small_variants(&cfg)
+        .unwrap_or_else(|| panic!("the repaired VCF is still left out: {:?}", cfg.notes));
+    let Value::Object(m) = &t else { panic!() };
+    assert!(m.contains_key("indexURL"), "{t:?}");
+    assert!(cfg.notes.is_empty(), "{:?}", cfg.notes);
+}
+
+#[test]
 fn an_immutable_vcf_leaves_nothing_beside_it() {
     // Answering a VCF reads it and writes nothing: not beside the VCF, even
     // when the VCF cannot be removed (an immutable file keeps any copy made
@@ -2551,13 +2615,34 @@ fn a_track_that_fails_says_reload_and_a_reload_recovers() {
         .unwrap();
     b.wait(&format!("({STATUS}) === 'ready'"), Duration::from_secs(60));
     let (status, notes) = (page_text(&mut b, STATUS), page_text(&mut b, NOTES));
-    drop(b);
-    drop(srv);
     assert_eq!(
         (status.as_str(), notes.as_str()),
         ("ready", ""),
         "after the reload"
     );
+    // The VCF is removed: the next records igv.js asks for get 404, and the
+    // page says to reload instead of staying "ready".
+    fs::remove_file(&vcf).unwrap();
+    b.eval(
+        "(function(){var t=window.pgpTestBrowser.tracks.find(function(t){\
+         return /small variants$/.test(t.name);});\
+         t.featureSource.getFeatures({chr:'chr2',start:0,end:1000}).catch(function(){});\
+         return true;})()",
+    )
+    .unwrap();
+    b.wait(
+        "document.documentElement.dataset.pgpTrackErrors",
+        Duration::from_secs(30),
+    );
+    let (status, notes) = (page_text(&mut b, STATUS), page_text(&mut b, NOTES));
+    drop(b);
+    drop(srv);
+    let all = lines.lock().unwrap().join("\n");
+    assert!(
+        status.starts_with("track failed: 404"),
+        "after the VCF was removed the page reported {status:?}:\n{all}"
+    );
+    assert!(notes.contains("reload the page"), "{notes:?}");
 }
 
 /// Keeps the browser igv.js creates as `window.pgpTestBrowser`, so the
