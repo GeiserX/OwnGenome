@@ -43,3 +43,21 @@ test('projection fades each coordinate frame at the right scale',()=>{
     assert.ok(scene.pose(i-.5,i).scale<1);
   }
 });
+test('intervals stay on their reported coordinates when a named gene lies elsewhere',()=>{
+  const sv={row:{chrom:'chr1',s:31,e:46,pos:null},finding};
+  const result=scene.region(model,sv,[sv],ref);
+  assert.deepEqual(result.interval,{s:31,e:46});
+  assert.equal(result.distance,44);
+  assert.equal(result.anchor,38);
+  assert.equal(result.locus,null);
+  assert.deepEqual(result.pins,[]);
+  assert.deepEqual(result.exons,[]);
+  const other={row:{...sv.row,s:160,e:170},finding};
+  assert.equal(scene.region(model,other,[],ref).distance,19);
+  assert.equal(scene.region(model,sv,[],{...ref,g:{...ref.g,o:{name:['OTHER']}}}).distance,null);
+  const covering={row:{...sv.row,s:61,e:190},finding};
+  const full=scene.region(model,covering,[],ref);
+  assert.ok(full.span.s<=61 && full.span.e>=190);
+  assert.deepEqual(full.interval,{s:61,e:190});
+  assert.equal(full.distance,null);
+});

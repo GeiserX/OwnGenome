@@ -17,14 +17,22 @@
     }
     const band=bands.find(x=>x.s<=anchor && anchor<x.e);
     const gene=record.finding.gene;
-    const hits=[];
+    const hits=[],named=[];
+    const interval=record.finding.viewer && !r.pos && r.e>r.s?{s:r.s,e:r.e}:null;
     if(ref && gene){
       const g=ref.g;
-      for(let i=0;i<g.n && g.s[i]<r.e;i++){
-        if(g.e[i]>r.s && g.o.name[i]===gene)hits.push({s:g.s[i],e:g.e[i]});
+      for(let i=0;i<g.n;i++){
+        if(g.o.name[i]!==gene)continue;
+        const extent={s:g.s[i],e:g.e[i]};
+        named.push(extent);
+        if(g.s[i]<r.e && g.e[i]>r.s)hits.push(extent);
       }
     }
     const locus=hits.length===1 ? hits[0] : null;
+    // A name in an annotation is not evidence of overlap. Count only
+    // intervening bases between these half-open spans on the same chromosome.
+    const distance=interval && !hits.length && named.length===1?
+      Math.max(named[0].s-r.e,r.s-named[0].e):null;
     const exons=[];
     if(locus){
       // The map supplies a union across genes/transcripts on this chromosome.
@@ -39,10 +47,10 @@
       }
     }
     const fallback=record.finding.viewer ? {s:Math.max(0,r.s-1000),e:Math.min(chr.len,r.e+1000)} : r;
-    const span=locus || fallback;
+    const span=locus && interval?{s:Math.min(r.s,locus.s),e:Math.max(r.e,locus.e)}:locus || fallback;
     const pins=records.filter(v=>v.row?.chrom===chr.n && v.finding.viewer &&
       v.row.pos===v.row.s+1 && v.row.s>=span.s && v.row.s<span.e).map(v=>v.row);
-    return {chr,bands,band,anchor,gene,span,locus,exons,pins};
+    return {chr,bands,band,anchor,gene,span,locus,exons,pins,interval,distance};
   }
   function pose(camera,level) {
     const delta=Math.max(-1,Math.min(1,camera-level));

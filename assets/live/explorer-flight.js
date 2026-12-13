@@ -37,6 +37,7 @@
     if(level===1){
       for(const b of r.bands)rect(b.s,b.e,29,23,b===r.band?'#ffd092':b.stain==='gneg'?'#afd7ee':'#436687');
     }else for(const [a,b] of r.exons)rect(a,b,27,26,'#6ee8d5');
+    if(level!==0 && r.interval)rect(r.interval.s,r.interval.e,9,10,'#ffcb71');
     if(level!==0)for(const pin of r.pins){
       if(pin.s<range.s || pin.s>=range.e)continue;
       add(plot,svg('path',{'data-variant-pin':'',d:'M'+x(pin.s)+' 8v55',stroke:'#ffcb71','stroke-width':4}));
@@ -317,6 +318,15 @@
       if(level===3)status.textContent=(region.exons.length?(replay && /^DEMO[ABC]$/.test(f.gene)?'Synthetic demo exon blocks. ':'Exon union in this interval, across transcripts. '):'No exon annotation for this interval. ')+
         (region.pins.length?'Gold pins are visible variant starts.':'No visible variant starts to pin.')+
         (!protein?' No verified protein mapping.':'');
+      if(level===3 && region.interval){
+        const d=region.distance;
+        const gap=d===null?'':d<1000?fmt(d)+' bp':(d/1000).toLocaleString('en-US',{maximumFractionDigits:3})+' kb';
+        heading.textContent=region.locus?f.gene+' · interval':d!==null?'Interval near '+f.gene+' ('+gap+')':'Reported interval';
+        const relation=region.locus?'The interval overlaps the named gene.'+(region.exons.length?' Teal marks exon blocks.':''):
+          d!==null?'The reported interval and gene do not overlap. The distance counts intervening bases.':
+          'No unique matching gene span was confirmed here. The report names '+(f.gene||'no gene')+'.';
+        status.textContent='Gold marks the original interval of '+fmt(r.e-r.s)+' bp. '+relation+' '+status.textContent;
+      }
       if(level===3 && active.teaching)status.textContent='GENCODE v50 · HFE · MANE Select ENST00000357618.10. Six exons in transcript order. Gold marks c.845G>A.';
       if(isProtein){
         const {change,ref,match}=protein;

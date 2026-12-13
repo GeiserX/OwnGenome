@@ -25,7 +25,10 @@ module.exports=async function checkProjection(page){
       document.documentElement.dataset.pgpSnapshot=snapshot;
       const row={id,chrom:'chr2',s:122,e:123,pos:123};
       const f={...report.findings[0],id,viewer:'chr2:123',gene:'EXAMPLE',detail:'',evidence:[]};
-      return open(model,[row],{...report,findings:[f,{...f,id:'variant-2-124-g-a'}]},...rest);
+      const event={id:'event-2-100-150-del',chrom:'chr2',s:99,e:150,pos:null};
+      const outside={...f,id:event.id,viewer:'chr2:100-150',gene:'NEARBY',title:'Interval'};
+      rest[2]=async()=>({state:'ready',g:{n:1,s:[2150],e:[3000],o:{name:['NEARBY']}},x:{n:0}});
+      return open(model,[row,event],{...report,findings:[f,outside,{...f,id:'variant-2-124-g-a'}]},...rest);
     };
   },{snapshot,id});
   await page.locator('.gx-launch').click();
@@ -42,4 +45,10 @@ module.exports=async function checkProjection(page){
   await page.waitForSelector('.gx-space[data-ready=yes]');
   await page.getByRole('button',{name:'Protein',exact:true}).click();
   assert.equal(await page.locator('.gx-site-pin').innerText(),'C2');
+  await page.locator('.gx-space select').selectOption('1');
+  await page.waitForSelector('.gx-space[data-ready=yes]');
+  await page.locator('.gx-space').getByRole('button',{name:'Gene',exact:true}).click();
+  assert.match(await page.locator('.gx-location').innerText(),/chr2:100-150/);
+  assert.match(await page.locator('.gx-focus').innerText(),/near NEARBY .*2 kb/);
+  assert.match(await page.locator('.gx-status3').innerText(),/51 bp.*do not overlap.*No exon annotation.*Gold pins.*No verified protein/);
 };

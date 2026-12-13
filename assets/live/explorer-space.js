@@ -138,6 +138,12 @@
       const lo=bp(s,span),hi=bp(e,span);
       curve(3,gene,lo,hi,.053,mint,Math.ceil((hi-lo)*100));
     }
+    if(region.interval){
+      const lo=bp(region.interval.s,span),hi=bp(region.interval.e,span);
+      const rail=t=>{const [x,y,z]=gene(t);return [x,y+.16,z];};
+      curve(3,rail,lo,hi,.014,gold,Math.max(1,Math.ceil((hi-lo)*100)));
+      for(const t of [lo,hi])draw(3,gene(t),rail(t),.007,gold);
+    }
     for(const pin of pins){
       const p=gene(bp(pin.s,span)), head=[p[0],p[1]+.23,p[2]];
       draw(3,p,head,.007,gold);
