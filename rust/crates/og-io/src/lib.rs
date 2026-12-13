@@ -12,6 +12,8 @@
 //!   BGZF writer that compresses on many cores.
 //! - [`tabix`]: the lines of a region of a bgzipped file, through its
 //!   `.tbi` or `.csi` index, as `tabix FILE seq:beg-end` prints them.
+//! - [`owned_index`]: the only way og reads a VCF through an index: one og
+//!   built for that very file, proven by the marker it wrote beside it.
 //! - [`tabix_write`]: `og vcf index`, the `.tbi` htslib 1.24 writes for a
 //!   BGZF VCF.
 //! - [`zip`]: a zip read as Python's `zipfile` reads it, each member
@@ -19,6 +21,7 @@
 
 pub mod assets;
 pub mod bgzf;
+pub mod owned_index;
 pub mod tabix;
 pub mod tabix_write;
 pub mod zip;

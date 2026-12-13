@@ -1,9 +1,8 @@
-//! An index not newer than its VCF is not trusted for a contig it does not list:
-//! the VCF may have gained that contig after the index was built, so an
-//! indexed read would answer "no call" for a variant the file holds. The
-//! lookup reads the whole file instead and says so. A fresh index, or an
-//! older one that lists the contig (a Nextflow outdir copies the small index
-//! before the large VCF), is still used.
+//! An index og did not build for the VCF is never read, whatever its age:
+//! an index of an earlier file that lacks a contig would answer "no call"
+//! for a variant the file holds. The lookup reads the whole file instead
+//! and says so. The index og builds (`og vcf index --own`) is read, until
+//! the file changes.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -74,7 +73,7 @@ fn touch(path: &Path, of: &Path, later: bool) {
 }
 
 #[test]
-fn an_index_older_than_its_vcf_is_not_trusted() {
+fn an_index_og_did_not_build_is_never_trusted() {
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rv_lookup_stale_index");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -94,45 +93,45 @@ fn an_index_older_than_its_vcf_is_not_trusted() {
         .collect();
     bgzip(&gz, &old);
     index(&gz, &tbi);
-    let stale = fs::read(&tbi).unwrap();
     bgzip(&gz, &full);
-    touch(&tbi, &gz, false);
-
-    let (out, err) = chrm_73(&gz_s);
-    assert_eq!(out, want, "the stale index hid the chrM call");
-    assert!(
-        err.contains(&format!(
-            "NOTE: the index {} is not newer than {gz_s} and does not list chrM; reading the whole file",
-            tbi.display()
-        )),
-        "{err}"
+    let note = format!(
+        "NOTE: the index beside {gz_s} was not built by og for this file, so it is not used; reading the whole file."
     );
+    for (age, later) in [
+        ("older", Some(false)),
+        ("equal", None),
+        ("newer", Some(true)),
+    ] {
+        match later {
+            Some(later) => touch(&tbi, &gz, later),
+            None => {
+                let t = fs::metadata(&gz).unwrap().modified().unwrap();
+                File::options()
+                    .write(true)
+                    .open(&tbi)
+                    .unwrap()
+                    .set_modified(t)
+                    .unwrap();
+            }
+        }
+        let (out, err) = chrm_73(&gz_s);
+        assert_eq!(out, want, "index {age}: the stale index hid the chrM call");
+        assert!(err.contains(&note), "index {age}: {err}");
+    }
 
-    // The same index with a newer time is read, which shows the indexed path
-    // is the one taken: it lacks chrM, so the answer is not the call.
-    touch(&tbi, &gz, true);
-    let (out, err) = chrm_73(&gz_s);
-    assert_ne!(out, want, "a fresh index is read, not the whole file");
-    assert!(err.is_empty(), "{err}");
-
-    // A fresh index of the current VCF answers the call, with no note.
-    index(&gz, &tbi);
-    assert_ne!(fs::read(&tbi).unwrap(), stale);
-    touch(&tbi, &gz, true);
+    // The index og builds for the file is read, with no note.
+    og_io::owned_index::own(&gz).unwrap();
     let (out, err) = chrm_73(&gz_s);
     assert_eq!(out, want);
     assert!(err.is_empty(), "{err}");
 
-    // The same full index dated before the file, as Nextflow leaves it when
-    // it copies the small index before the large VCF, is still read: it
-    // lists chrM, so the indexed path answers and nothing is streamed.
-    touch(&tbi, &gz, false);
+    // The file rewritten: its marker no longer matches, so it is streamed.
+    std::thread::sleep(Duration::from_millis(30));
+    bgzip(&gz, &old);
+    bgzip(&gz, &full);
     let (out, err) = chrm_73(&gz_s);
     assert_eq!(out, want);
-    assert!(
-        err.is_empty(),
-        "an older index that lists the contig is used: {err}"
-    );
+    assert!(err.contains(&note), "{err}");
 
     fs::remove_dir_all(&dir).unwrap();
 }

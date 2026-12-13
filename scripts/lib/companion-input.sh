@@ -63,19 +63,25 @@ stage_variant_input() {
   ln -L "$source" "$destination" 2>/dev/null || cp -p -n "$source" "$destination"
 }
 
-# canonical_vcf INPUT INPUT_C DIR DIR_C KIND RUN_IN_OPTION...: write a bgzip
-# copy of the VCF INPUT (container path INPUT_C) into DIR (DIR_C), with a KIND
-# index built from its own bytes, and point CHECKED_VCF at it. Any index beside
-# INPUT is never read. bcftools reads plain text, plain gzip, bgzip and BCF,
-# and stops on a truncated or corrupt file.
+# canonical_vcf INPUT DIR DIR_C KIND RUN_IN_OPTION...: write a bgzip copy of
+# the VCF INPUT into DIR (container path DIR_C), with a KIND index built from
+# its own bytes, and point CHECKED_VCF at it. Any index beside INPUT is never
+# read: bcftools reads a link or copy of INPUT alone in a folder of its own,
+# since htslib adds the contigs of an index beside the file it reads to the
+# header. bcftools reads plain text, plain gzip, bgzip and BCF, and stops on
+# a truncated or corrupt file.
 canonical_vcf() {
-  local input=$1 input_c=$2 dir=$3 dir_c=$4 kind=$5 name=${1##*/}
-  shift 5
+  local input=$1 dir=$2 dir_c=$3 kind=$4 name=${1##*/} source=${1##*/} rc=0
+  shift 4
   case "$name" in
     *.vcf.gz) ;;
     *) name="${name%.*}.vcf.gz" ;;
   esac
-  if ! run_in "$@" "$BCFTOOLS_IMAGE" bcftools view --no-version -Oz -o "$dir_c/$name" "--write-index=$kind" "$input_c"; then
+  mkdir -p "$dir/source" || return
+  stage_variant_input "$input" "$dir/source/$source" || return
+  run_in "$@" "$BCFTOOLS_IMAGE" bcftools view --no-version -Oz -o "$dir_c/$name" "--write-index=$kind" "$dir_c/source/$source" || rc=$?
+  rm -rf "$dir/source"
+  if [ "$rc" -ne 0 ]; then
     printf 'ERROR: could not read %s to build a private indexed copy. It may be truncated or corrupt.\n' "$input" >&2
     return 1
   fi
@@ -87,13 +93,24 @@ canonical_vcf() {
 # A VCF without an index is read as supplied. An index beside it is never
 # read: the step reads a private copy indexed from its own bytes.
 prepare_region_vcf() {
-  local input=$1 parent=$2 input_c index work
-  input_c=$(cpath "$input") || return
+  local input=$1 parent=$2 index work
+  cpath "$input" > /dev/null || return
   CHECKED_VCF=$input
   index=$(variant_input_index "$input") || return 0
   work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
   input_validation_dirs+=("$work")
-  canonical_vcf "$input" "$input_c" "$work" "$(cpath "$work")" "${index##*.}" --rw "$work"
+  canonical_vcf "$input" "$work" "$(cpath "$work")" "${index##*.}" --rw "$work"
+}
+
+# own_vcf_index FILE RUN_IN_OPTION...: og builds the index of FILE, a private
+# copy, and the marker beside it that lets og read through that index
+# (og vcf index --own, rust/crates/og-io/src/owned_index.rs). og reads no other
+# index. Returns non-zero when FILE cannot be indexed; og then reads it whole.
+own_vcf_index() {
+  local file=$1
+  shift
+  run_in "$@" -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 1g "$OG_IMAGE" \
+    /pgp-bin/og vcf index --own "$file" 2>/dev/null
 }
 
 # Prepare the supplied VCF and, when recorded, its indexed companion.
@@ -182,7 +199,7 @@ prepare_variant_inputs() {
   # every reader below uses a private copy and an index built from its bytes.
   if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
     mkdir -p "$work/raw/vcf" || return
-    canonical_vcf "$vcf" "$vcf_c" "$work/raw/vcf" "$dir_c/raw/vcf" "$vcf_index_kind" "${scratch_mount[@]}" || return
+    canonical_vcf "$vcf" "$work/raw/vcf" "$dir_c/raw/vcf" "$vcf_index_kind" "${scratch_mount[@]}" || return
     vcf_c="$dir_c/raw/vcf/${CHECKED_VCF##*/}"
   fi
   if [ -z "$ref_index_c" ]; then

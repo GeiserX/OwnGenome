@@ -14,7 +14,7 @@ Most blood group antigens differ by one known variant, so the genome predicts th
 
 ## Tool
 
-- `og bloodtype report` (OwnGenome's Rust binary, `rust/crates/og-bloodtype`), applying the marker table `assets/bloodtype_markers.tsv`. Standalone step 41 never reads an index supplied beside the VCF: it queries marker regions through an index built from a private copy of the VCF. When you run the Rust command directly, it uses a `.tbi` or `.csi` at least as recent as the VCF and otherwise reads the VCF from the start. A timestamp alone cannot establish that the index matches the file. Rebuild it from the current VCF before using the command directly. `og bloodtype check-markers` checks that the table and the rules agree
+- `og bloodtype report` (OwnGenome's Rust binary, `rust/crates/og-bloodtype`), applying the marker table `assets/bloodtype_markers.tsv`. Standalone step 41 never reads an index supplied beside the VCF: it queries marker regions through an index built from a private copy of the VCF. `og bloodtype report` reads the marker sites through an index og built for that exact VCF (`og vcf index --own`). Without one (no index, or an index og did not build for that file) it reads the VCF once, line by line, with the same result. `og bloodtype check-markers` checks that the table and the rules agree
 - bcftools `norm` to left-align the VCF's records near the marker sites against the reference first (see [Indels written another way](#indels-written-another-way))
 - samtools `bedcov` for the read depth over the marker sites and RHD; the RHD regions are the RHD row of `bin/cn_loci.tsv`, and og cn's engine turns their depth into the copy number (see [Copy number from depth](cn-loci.md))
 

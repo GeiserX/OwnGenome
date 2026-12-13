@@ -942,16 +942,18 @@ fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
     })
 }
 
-const USAGE: &str = "usage: og vcf index [-f] VCF.gz\n";
+const USAGE: &str = "usage: og vcf index [-f] [--own] VCF.gz\n";
 
 /// `og vcf index [-f] VCF.gz`: writes `VCF.gz.tbi`. Exit 0 done, 1 an
-/// error (nothing written), 2 usage.
+/// error (nothing written), 2 usage. With `--own` it writes over any
+/// `VCF.gz.tbi` and adds the marker that lets og read through it
+/// ([`crate::owned_index::own`]).
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut usage = |msg: &str| {
         let _ = writeln!(err, "{USAGE}og vcf index: error: {msg}");
         2
     };
-    let (mut force, mut vcf) = (false, None);
+    let (mut force, mut owned, mut vcf) = (false, false, None);
     for a in args {
         match a.as_str() {
             "-h" | "--help" => {
@@ -959,6 +961,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 return 0;
             }
             "-f" | "--force" => force = true,
+            "--own" => owned = true,
             s if s.starts_with('-') => return usage(&format!("unrecognized arguments: {s}")),
             s if vcf.is_none() => vcf = Some(PathBuf::from(s)),
             s => return usage(&format!("unrecognized arguments: {s}")),
@@ -967,6 +970,15 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(vcf) = vcf else {
         return usage("the following arguments are required: VCF.gz");
     };
+    if owned {
+        return match crate::owned_index::own(&vcf) {
+            Ok(()) => 0,
+            Err(e) => {
+                let _ = writeln!(err, "og vcf index: {}: {e}", vcf.display());
+                1
+            }
+        };
+    }
     let mut tbi = vcf.clone().into_os_string();
     tbi.push(".tbi");
     let tbi = PathBuf::from(tbi);
