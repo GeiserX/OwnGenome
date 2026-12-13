@@ -38,7 +38,6 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::num::NonZero;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -293,6 +292,8 @@ impl Served {
     }
 }
 
+mod snapshot;
+
 /// The most bytes of a VCF the viewer sends in one answer, as stored
 /// (16 MiB). igv.js reads a VCF it has no index for in one request and
 /// keeps every record of it in the page's memory. A larger VCF that no
@@ -392,75 +393,6 @@ struct Build {
     index: Index,
 }
 
-/// A reader of a file that records the SHA-256 of each [`BLOCK`] of the
-/// bytes it reads, in order from the start.
-struct Digesting<'a> {
-    file: &'a File,
-    hasher: Sha256,
-    in_block: u64,
-    digests: Vec<[u8; 32]>,
-    read: u64,
-    /// A read gave 0 bytes: the reader reached the end of the file.
-    eof: bool,
-}
-
-impl Read for Digesting<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.file.read(buf)?;
-        if n == 0 && !buf.is_empty() {
-            self.eof = true;
-        }
-        let mut rest = &buf[..n];
-        while !rest.is_empty() {
-            let take = rest.len().min((BLOCK - self.in_block) as usize);
-            self.hasher.update(&rest[..take]);
-            self.in_block += take as u64;
-            rest = &rest[take..];
-            if self.in_block == BLOCK {
-                self.digests.push(self.hasher.finalize_reset().into());
-                self.in_block = 0;
-            }
-        }
-        self.read += n as u64;
-        #[cfg(test)]
-        tests::during_build(self.read);
-        Ok(n)
-    }
-}
-
-impl Digesting<'_> {
-    /// Seals the digests and gives them, how many bytes were read in all,
-    /// and whether the read reached the end of the file. With `drain`, the
-    /// rest of the file is read first; without it, the digests cover only
-    /// the bytes already read (those the index parser consumed).
-    fn finish(mut self, drain: bool) -> io::Result<(Vec<[u8; 32]>, u64, bool)> {
-        if drain {
-            io::copy(&mut self, &mut io::sink())?;
-        }
-        if self.in_block > 0 {
-            self.digests.push(self.hasher.finalize().into());
-        }
-        Ok((self.digests, self.read, self.eof))
-    }
-}
-
-/// The digests of `file`'s bytes, read once from the start, and how many
-/// there were.
-fn digests_of(file: &File) -> io::Result<(Vec<[u8; 32]>, u64)> {
-    let mut f = file;
-    f.seek(SeekFrom::Start(0))?;
-    Digesting {
-        file,
-        hasher: Sha256::new(),
-        in_block: 0,
-        digests: Vec::new(),
-        read: 0,
-        eof: false,
-    }
-    .finish(true)
-    .map(|(d, read, _)| (d, read))
-}
-
 /// The generation in the URLs, 16 hex digits: a hash of the size and the
 /// block digests of the bytes one read of the file gave. It names those
 /// bytes, not the file: a file whose bytes change gets a new generation even
@@ -493,16 +425,10 @@ fn forget(vcf: &Path, b: &Arc<Build>) {
     builds.retain(|(p, _, kept)| !(p == vcf && Arc::ptr_eq(kept, b)));
 }
 
-/// The build of the open VCF `o` (at `vcf`): made from one read of that
-/// open file, or kept from a build of a file with the same [`Key`]. The
-/// digests and the generation cover exactly the bytes the index parser
-/// consumed: a build whose read did not reach the end of the file, or
-/// whose file held more or fewer bytes than were consumed when `o` was
-/// opened or when the read ended, is [`Index::Unsettled`]. An index is kept only when the file was at least
-/// [`SETTLED`] old when the build started and had the same key before and
-/// after it. A refusal is never kept, and it is given only when a second
-/// read of the file gives the same digests, so a refusal of bytes a write
-/// tore is not given.
+/// The build of the open VCF `o` (at `vcf`): its [`snapshot`], or kept
+/// from a build of a file with the same [`Key`]. An index is kept only when
+/// the file was at least [`SETTLED`] old when the build started and had the
+/// same key before and after it. A refusal is never kept.
 fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
     let kept = || {
         let builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -518,80 +444,25 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
     if let Some(b) = kept() {
         return b;
     }
-    let unsettled = |why: String| {
-        Arc::new(Build {
-            generation: String::new(),
-            digests: Vec::new(),
-            index: Index::Unsettled(why),
-        })
-    };
-    // A key that moved since the open does not stop the build: it reads the
-    // open file once and its answers are checked against its own digests.
-    // A moved key only keeps the build out of the cache (below).
-    let now = || o.file.metadata().map(|m| key(&m));
     // The age when the read starts: a build that ends 2 s after the change
     // may still have read the file in the tick of that change.
     let settled = o.key.age() >= SETTLED;
-    let mut f = &o.file;
-    if let Err(e) = f.seek(SeekFrom::Start(0)) {
-        return unsettled(e.to_string());
-    }
-    // One read: the builder and the digests see the same bytes.
-    let mut d = Digesting {
-        file: &o.file,
-        hasher: Sha256::new(),
-        in_block: 0,
-        digests: Vec::new(),
-        read: 0,
-        eof: false,
-    };
-    let built = og_io::tabix_write::build(BufReader::new(&mut d)).and_then(|idx| {
-        let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN)?;
-        idx.write_to(&mut w)?;
-        w.finish()
-    });
-    #[cfg(test)]
-    tests::after_parse();
-    // An index covers only the bytes the parser consumed, so the digests
-    // are sealed there; only a refusal reads the rest, to serve the file
-    // whole.
-    let (digests, read, eof) = match d.finish(built.is_err()) {
-        Ok(r) => r,
-        Err(e) => return unsettled(e.to_string()),
-    };
-    // A build whose file changed during the read is still sound when its
-    // length agrees: its answers are checked against its own digests. It is
-    // not kept, and a refusal of such a read is not given (the bytes may be
-    // torn). The length must agree at the open as well as at the end: the
-    // answers are cut to the size the request opened, so a file that grew
-    // or shrank across the read would serve a prefix of what was indexed.
-    let whole = eof && read == o.key.size() && matches!(now(), Ok(k) if k.size() == read);
-    let moved = !matches!(now(), Ok(k) if k == o.key) || read != o.key.size();
-    let index = match built {
-        Ok(b) if whole => Index::Built(Arc::new(b)),
-        Ok(_) => Index::Unsettled("it changed while it was read".into()),
-        Err(_) if moved => Index::Unsettled("it changed while it was read".into()),
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
-            ) =>
-        {
-            // A second read must give the same bytes: a write the key
-            // missed may have torn the first.
-            match digests_of(&o.file) {
-                Ok(again) if again == (digests.clone(), read) => Index::Refused(e.to_string()),
-                _ => Index::Unsettled("it changed while it was read".into()),
-            }
+    let s = match snapshot::build(o) {
+        Ok(s) => s,
+        Err(u) => {
+            return Arc::new(Build {
+                generation: u.generation,
+                digests: Vec::new(),
+                index: Index::Unsettled(u.why),
+            });
         }
-        Err(e) => Index::Unsettled(e.to_string()),
     };
     let b = Arc::new(Build {
-        generation: generation(read, &digests),
-        digests,
-        index,
+        generation: s.generation,
+        digests: s.digests,
+        index: s.index,
     });
-    if settled && !moved && matches!(b.index, Index::Built(_)) {
+    if settled && s.still && matches!(b.index, Index::Built(_)) {
         let mut builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
         builds.retain(|(p, _, _)| p != vcf);
         builds.insert(0, (vcf.to_owned(), o.key, b.clone()));
@@ -1593,8 +1464,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::num::NonZero;
     use std::os::unix::fs::FileExt;
+    use std::rc::Rc;
 
     type Hook<T> = RefCell<Option<Box<dyn FnMut(T)>>>;
     thread_local! {
@@ -1933,6 +1806,187 @@ mod tests {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A VCF of two BGZF parts cut just after the first digit of a POS, as
+    /// Codex's review describes: the header, padded to `pad` bytes of
+    /// incompressible lines, then the record's name and first digit; then
+    /// the rest of the record. The parts and the whole file.
+    fn cut_after_a_digit(pad: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let bgzf = |text: &str| {
+            let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN).unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+            w.finish().unwrap()
+        };
+        let mut head = String::from("##fileformat=VCFv4.2\n");
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        while head.len() < pad {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            head.push_str(&format!("##x={x:016x}\n"));
+        }
+        head.push_str("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n");
+        let p = bgzf(&format!("{head}cA\t1"));
+        let q = bgzf("23456\t7\tA\tG\t50\tPASS\t.\n");
+        let f = [p.clone(), q.clone()].concat();
+        (p, q, f)
+    }
+
+    /// The generation and index of a stable build of `bytes`, at its own
+    /// path so no kept build is used.
+    fn stable(dir: &Path, bytes: &[u8]) -> (String, Arc<Vec<u8>>) {
+        let control = dir.join("control.vcf.gz");
+        fs::write(&control, bytes).unwrap();
+        let (g, _, i) = vcf_index(&control).unwrap();
+        let Index::Built(i) = i else { panic!("{i:?}") };
+        (g, i)
+    }
+
+    /// Restores `q` at the end of `p` on the second read that reports
+    /// `p`'s length: the first ends `p`, the second is the empty read at
+    /// its end. With `cut`, the file is cut to `p` on the first read that
+    /// gives bytes. Whether the restore ran.
+    fn restore_after_the_end(vcf: &Path, p: &[u8], q: &[u8], cut: bool) -> Rc<Cell<bool>> {
+        let fired = Rc::new(Cell::new(false));
+        let (w, at, q, f) = (vcf.to_owned(), p.len() as u64, q.to_vec(), fired.clone());
+        let (mut seen, mut cut) = (0, cut);
+        DURING_BUILD.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |read| {
+                if cut && read > 0 {
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open(&w)
+                        .unwrap()
+                        .set_len(at)
+                        .unwrap();
+                    cut = false;
+                }
+                if read == at {
+                    seen += 1;
+                    if seen == 2 {
+                        overwrite(&w, &q, at);
+                        f.set(true);
+                    }
+                }
+            }));
+        });
+        fired
+    }
+
+    #[test]
+    fn a_line_cut_by_a_passing_end_of_file_is_never_indexed_under_its_generation() {
+        // Codex 1204Z, the library case: the file is cut inside a line,
+        // the build reads to that end, and the rest comes back before the
+        // next read. The first empty read must end the read for good.
+        let dir = scratch("cut-line");
+        let vcf = dir.join("S.vcf.gz");
+        let (p, q, f) = cut_after_a_digit(0);
+        let (g, want) = stable(&dir, &f);
+        fs::write(&vcf, &f).unwrap();
+        let o = open_vcf(&vcf).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&vcf)
+            .unwrap()
+            .set_len(p.len() as u64)
+            .unwrap();
+        let fired = restore_after_the_end(&vcf, &p, &q, false);
+        let first = build_of_open(&vcf, &o);
+        DURING_BUILD.with(|h| *h.borrow_mut() = None);
+        assert!(fired.get(), "the restore never ran");
+        if let Index::Built(i) = &first.index {
+            assert!(
+                !(first.generation == g && **i != *want),
+                "another index was given under the file's generation"
+            );
+        }
+        assert!(
+            matches!(first.index, Index::Unsettled(_)),
+            "{:?}",
+            first.index
+        );
+        let kept = BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|(p, _, _)| p == &vcf);
+        assert!(!kept, "the build was kept");
+        let (g2, _, i2) = vcf_index(&vcf).unwrap();
+        assert_eq!(g2, g);
+        assert!(matches!(&i2, Index::Built(i) if **i == *want), "{i2:?}");
+        BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_index_get_whose_file_is_cut_inside_a_line_answers_503() {
+        // Codex 1204Z, the HTTP case: a cold index GET; the first part is
+        // larger than the first refill, the file is cut on the first read
+        // that gives bytes and put back after the empty read at the cut.
+        let dir = scratch("cut-line-get");
+        let vcf = dir.join("S.vcf.gz");
+        let (p, q, f) = cut_after_a_digit(64 << 10);
+        assert!(p.len() > 8 << 10, "{}", p.len());
+        let (g, want) = stable(&dir, &f);
+        fs::write(&vcf, &f).unwrap();
+        let get = |vcf: &Path| -> Result<Vec<u8>, u16> {
+            let mut b =
+                open_slot(&Served::PrivateTbi(vcf.to_owned()), Some(&g), None).map_err(|e| e.0)?;
+            let mut got = Vec::new();
+            b.reader.read_to_end(&mut got).unwrap();
+            Ok(got)
+        };
+        let fired = restore_after_the_end(&vcf, &p, &q, true);
+        let got = get(&vcf);
+        DURING_BUILD.with(|h| *h.borrow_mut() = None);
+        assert!(fired.get(), "the restore never ran");
+        assert_eq!(got.map(|i| i == *want), Err(503));
+        assert_eq!(get(&vcf), Ok(want.to_vec()), "the stable retry");
+        BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_end_size_is_the_open_files_not_the_paths() {
+        // The size at the end of the read comes from the open file: the
+        // path may name another file by then. Here the open file grows
+        // after its read ended, and a file of the old size takes its path.
+        let dir = scratch("end-size");
+        let vcf = dir.join("S.vcf.gz");
+        let (_, _, f) = cut_after_a_digit(0);
+        fs::write(&vcf, &f).unwrap();
+        let o = open_vcf(&vcf).unwrap();
+        let (w, f2, len) = (vcf.clone(), f.clone(), f.len() as u64);
+        let mut seen = 0;
+        DURING_BUILD.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |read| {
+                if read == len {
+                    seen += 1;
+                    if seen == 2 {
+                        let mut a = fs::OpenOptions::new().append(true).open(&w).unwrap();
+                        a.write_all(b"x").unwrap();
+                        let other = w.with_extension("new");
+                        fs::write(&other, &f2).unwrap();
+                        fs::rename(&other, &w).unwrap();
+                    }
+                }
+            }));
+        });
+        let b = build_of_open(&vcf, &o);
+        DURING_BUILD.with(|h| *h.borrow_mut() = None);
+        assert!(
+            matches!(b.index, Index::Unsettled(_)),
+            "a file that grew after the read was taken whole: {:?}",
+            b.index
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
