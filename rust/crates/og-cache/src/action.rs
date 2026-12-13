@@ -4,6 +4,7 @@
 
 use crate::digest::{FileDigest, Memo, digest, is_sha256, sha256_hex, writable_dir};
 use crate::receipt::{Receipt, compute_key, receipt_path, recipe_hash, sorted_images};
+use crate::stage;
 use crate::upgrade::Stamps;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -349,7 +350,7 @@ fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
 }
 
 const EXTERNAL: &str = "outside the genome and downloads folders has no upgrade record";
-const NO_ASSETS: &str = "has no complete record of the shipped assets at upgrade";
+const NO_ASSETS: &str = "has no complete pre-upgrade record of the shipped assets";
 
 /// What happened since the upgrade to an index beside a tracked input, or
 /// None when it is the one of the upgrade (or there was none): `held` its
@@ -625,11 +626,21 @@ impl Action {
     }
 
     /// The tool writes the outputs into the staging folder `name` beside
-    /// each one ([`staged`]); [`Action::seal`] reads them there and
-    /// publishes each to its own path.
+    /// each one ([`Action::staged`]). Set this before [`Action::token`]:
+    /// the token creates new folders and binds them to this run. Use
+    /// [`Action::hit`] without staging for a read-only check.
     pub fn stage(mut self, name: Option<&str>) -> Self {
         self.stage = name.map(str::to_owned);
         self
+    }
+
+    /// The published and working paths for each output of a staged run.
+    pub fn staged_outputs(&self) -> impl Iterator<Item = (&Path, PathBuf)> {
+        self.outputs.iter().filter_map(|(_, path, _)| {
+            self.stage
+                .as_deref()
+                .map(|name| (path.as_path(), Self::staged(path, name)))
+        })
     }
 
     fn redo(&self, role: &str) -> String {
@@ -697,11 +708,10 @@ impl Action {
             }
         }
         // Take the upgrade baseline before reading even the first declared
-        // input. The first action need not use any of the shipped assets.
+        // input. Only explicit pre-checkout preparation can supply assets.
         let stamps: Option<Stamps> = match &self.genome {
             Some(g) => {
-                crate::upgrade::with_assets(g, self.downloads.as_deref(), self.assets.as_deref())
-                    .map_err(Refused)?
+                crate::upgrade::load_or_record(g, self.downloads.as_deref()).map_err(Refused)?
             }
             None => None,
         };
@@ -985,6 +995,14 @@ impl Action {
                                 "ERROR: a custom resource {EXTERNAL}. Run the prerequisite step again."
                             )));
                         }
+                        if let Some((g, _)) = migration
+                            && let Some(root) = &self.assets
+                            && g.path.as_ref().is_some_and(|p| p.starts_with(root))
+                        {
+                            return Err(Refused(
+                                "ERROR: shipped assets cannot verify an old prerequisite. Run the prerequisite step again.".into()
+                            ));
+                        }
                         let d = self.sample_dir(path);
                         let snapshot = self.before_receipts(f, d.as_deref(), migration, &mut snaps);
                         for (k, v) in snapshot.map_err(|why| refuse(&why))? {
@@ -1155,11 +1173,18 @@ impl Action {
             .collect())
     }
 
+    fn staged_token(&self, input: String) -> Result<String, Refused> {
+        let Some(name) = self.stage.as_deref() else {
+            return Ok(input);
+        };
+        stage::prepare(&self.checked_dirs(name)?, &input)
+    }
+
     /// The key of the inputs as they are now: take it before the tool runs
     /// and give it to [`Action::seal`] after, so an input replaced while the
     /// tool ran is never recorded as what the output was made from.
     pub fn token(&self) -> Result<String, Refused> {
-        Ok(self.resolve()?.token)
+        self.staged_token(self.resolve()?.token)
     }
 
     /// [`Action::token`], and what it saw of each declared file and each
@@ -1168,13 +1193,13 @@ impl Action {
     /// come from one look at the disk.
     pub fn token_presence(&self) -> Result<(String, Vec<(String, bool)>), Refused> {
         let r = self.resolve()?;
-        Ok((r.token, r.presence))
+        Ok((self.staged_token(r.token)?, r.presence))
     }
 
     /// The CLI also distinguishes an empty file from a missing one.
     pub(crate) fn token_listing(&self, presence: bool) -> Result<String, Refused> {
         let r = self.resolve()?;
-        let mut text = format!("{}\n", r.token);
+        let mut text = format!("{}\n", self.staged_token(r.token)?);
         if presence {
             for (role, there) in r.presence {
                 let word = if there { "present" } else { "absent" };
@@ -1191,15 +1216,23 @@ impl Action {
     /// when the inputs disagree with each other or a required input has no
     /// receipt.
     pub fn hit(&self) -> Result<Hit, Refused> {
-        self.hit_token().map(|(h, _)| h)
+        self.hit_detail().map(|(h, _, _)| h)
     }
 
-    /// [`Action::hit`], and the [`Action::token`] of the inputs it checked.
+    /// [`Action::hit`] and the token of the inputs it checked. On a miss,
+    /// prepare the requested staging folders as [`Action::token`] does.
     pub fn hit_token(&self) -> Result<(Hit, String), Refused> {
-        self.hit_detail().map(|(h, k, _)| (h, k))
+        let (hit, input, _) = self.hit_detail()?;
+        let token = if hit == Hit::Hit {
+            input
+        } else {
+            self.staged_token(input)?
+        };
+        Ok((hit, token))
     }
 
-    /// [`Action::hit_token`], and on a hit whether the outputs are legacy:
+    /// A read-only check, the input token without staging, and on a hit
+    /// whether the outputs are legacy:
     /// adopted, or made from a legacy input. A legacy output whose inputs
     /// are all verified now misses, so the step runs and its receipt is
     /// verified too.
@@ -1306,7 +1339,7 @@ impl Action {
     /// Records that the outputs these inputs make are the ones readers
     /// find. `before` is the [`Action::token`] taken before the tool ran:
     /// the inputs are read again now, and when any changed meanwhile nothing
-    /// is recorded or published. With a staging folder ([`Action::stage`])
+    /// is recorded or published. Fresh seals require [`Action::stage`]:
     /// the seal reads only the files the tool wrote there, and publishes
     /// each one to its own path by a rename on the same file system; an
     /// output the run did not write is withdrawn with its receipt, so no
@@ -1317,16 +1350,30 @@ impl Action {
     /// old check would have skipped, and only while every fact the run
     /// reads is the file of the upgrade.
     pub fn seal(&self, before: &str, adopted: bool) -> Result<Sealed, Refused> {
-        let staged = self.stage.as_deref().filter(|_| !adopted);
-        let result = self.seal_inner(before, adopted, staged);
-        if let Some(name) = staged {
-            // The staging folders never outlive the seal: what the run
-            // wrote there is published, or dropped with the run.
-            for d in self.stage_dirs(name) {
-                let _ = std::fs::remove_dir_all(d);
-            }
+        if adopted {
+            return self.seal_inner(before, None);
+        }
+        let name = self.stage.as_deref().ok_or_else(stage::refused)?;
+        let dirs = self.checked_dirs(name)?;
+        let input = stage::claim(&dirs, before)?;
+        let result = self.seal_inner(input, Some(name));
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(dir);
         }
         result
+    }
+
+    fn checked_dirs(&self, name: &str) -> Result<BTreeSet<PathBuf>, Refused> {
+        if !stage::valid(name) || self.outputs.is_empty() {
+            return Err(stage::refused());
+        }
+        let dirs = self.stage_dirs(name);
+        if self.outputs.iter().any(|(_, p, _)| {
+            p.file_name().is_none() || dirs.iter().any(|d| p.starts_with(d) || d.starts_with(p))
+        }) {
+            return Err(stage::refused());
+        }
+        Ok(dirs)
     }
 
     /// Where the tool writes `final_path` for the staging folder `name`.
@@ -1350,12 +1397,8 @@ impl Action {
         remove_any(path)
     }
 
-    fn seal_inner(
-        &self,
-        before: &str,
-        adopted: bool,
-        staged: Option<&str>,
-    ) -> Result<Sealed, Refused> {
+    fn seal_inner(&self, before: &str, staged: Option<&str>) -> Result<Sealed, Refused> {
+        let adopted = staged.is_none();
         let r = self.resolve()?;
         if let Some(m) = r.missing {
             return Err(m);
@@ -1394,7 +1437,10 @@ impl Action {
             }
         }
         // Where each output's bytes are now: the staging folder, or for
-        // adoption and a seal with no staging, its own path.
+        // adoption only, its own path.
+        if !adopted && self.staged_outputs().any(|(_, path)| path.is_symlink()) {
+            return Err(stage::refused());
+        }
         let source = |p: &Path| match staged {
             Some(name) => Self::staged(p, name),
             None => p.to_path_buf(),

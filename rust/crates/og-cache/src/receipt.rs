@@ -160,6 +160,9 @@ impl Receipt {
             ),
         );
         o.insert("self".into(), Value::String(self.this.clone()));
+        if self.is_legacy() {
+            o.insert("legacy_policy".into(), Value::from(2));
+        }
         if self.adopted {
             o.insert("adopted".into(), Value::Bool(true));
         }
@@ -232,6 +235,11 @@ impl Receipt {
             adopted: o.get("adopted").and_then(Value::as_bool).unwrap_or(false),
             legacy: o.get("legacy").and_then(Value::as_bool).unwrap_or(false),
         };
+        // Older legacy receipts (including descendants) could be based
+        // on a post-checkout observation. Verified receipts are unchanged.
+        if r.is_legacy() && o.get("legacy_policy")?.as_u64()? != 2 {
+            return None;
+        }
         // The key must be the key of what the receipt says, and the recipe
         // the hash of its number, images and og; a receipt edited by hand is
         // no receipt.

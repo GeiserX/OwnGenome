@@ -31,7 +31,7 @@
 # to empty when not; cache_has ROLE says what the token saw of each row. A
 # step builds its arguments and its checks from these and never tests a
 # declared path itself, so the arguments and the key come from one look at
-# the disk. It sets each output variable to the same name in an empty
+# the disk. It sets each output variable to the same name in a fresh
 # staging folder beside the output (.owngenome-stage-STEP-RUN-PID), where
 # the tool writes; cache_seal publishes what the tool wrote there to the
 # paths readers use, withdraws an output it did not write, and sets the
@@ -157,7 +157,13 @@ cache_clear() {
 cache_take() {
   local n="_CACHE_AT_$1" sfx
   [ -n "${!n-}" ] || _cache_stop "calls cache_take $1, which no cache_at named"
-  mkdir -p "$(dirname -- "${!1}")"
+  # A workflow may have removed the whole configured workspace, including
+  # the unused stage. Bind its replacement to the same inputs before moving.
+  if [ ! -d "$(dirname -- "${!1}")" ]; then
+    _CACHE_KEY=${CACHE_TOKEN%%.*}
+    _cache_look
+    _cache_same
+  fi
   for sfx in '' "${@:2}"; do
     [ ! -e "${!n}${sfx}" ] || mv -f "${!n}${sfx}" "${!1}${sfx}"
   done
@@ -241,6 +247,13 @@ cache_step() {
     rows=$((rows + 1))
   done < "$_CACHE_TABLE"
   [ "$rows" -gt 0 ] || _cache_stop "cache_step $1 $2 names no run of assets/cache_inputs.tsv"
+  _CACHE_OUTS=$outs
+  if [ -z "${_CACHE_NOSTAGE:-}" ]; then
+    for var in $outs; do
+      n="_CACHE_AT_$var"
+      _cache_sweep "$(dirname -- "${!n}")" "$1" "$2"
+    done
+  fi
   _cache_look
   # Each input: its file when the token saw it (or any row it names, for a
   # prefix), empty when not.
@@ -251,20 +264,12 @@ cache_step() {
     case "$_CACHE_SEEN" in *$'\n'"present ${v#*:}"$'\n'*) there=${!n} ;; esac
     if [ -n "$there" ] || [ -z "${!var+x}" ]; then printf -v "$var" '%s' "$there"; fi
   done
-  # Each output: the same name in an empty staging folder beside it.
-  _CACHE_OUTS=$outs
+  # Each output: the same name in a fresh staging folder beside it.
   for var in $outs; do
     n="_CACHE_AT_$var"
     cand=${!n}
     dir=$(dirname -- "$cand")
     if [ -z "${_CACHE_NOSTAGE:-}" ]; then
-      _cache_sweep "$dir" "$1" "$2"
-      case " ${_CACHE_STAGED[*]-} " in *" ${dir}/${_CACHE_STAGE} "*) ;; *)
-        rm -rf "${dir:?}/${_CACHE_STAGE}"
-        # A read-only folder takes no staging: a hit needs none, and a tool
-        # that must write there fails as it does today.
-        mkdir -p "${dir}/${_CACHE_STAGE}" 2> /dev/null && _CACHE_STAGED+=("${dir}/${_CACHE_STAGE}") ;;
-      esac
       printf -v "$var" '%s' "${dir}/${_CACHE_STAGE}/$(basename -- "$cand")"
     else
       printf -v "$var" '%s' "$cand"
@@ -274,8 +279,23 @@ cache_step() {
 # _cache_look: take the token of the declared run, and what it saw of each
 # declared path (cache_has), in one look.
 _cache_look() {
-  local seen
-  seen=$(_cache_og token --presence) || exit 2
+  local seen var n dir
+  local -a folders=()
+  if [ -z "${_CACHE_NOSTAGE:-}" ]; then
+    for var in $_CACHE_OUTS; do
+      n="_CACHE_AT_$var"
+      dir=$(dirname -- "${!n}")
+      # Read-only hits need no staging and cannot issue a fresh seal.
+      if [ -d "$dir" ] && [ ! -w "$dir" ]; then folders=(); break; fi
+      folders+=("${dir}/${_CACHE_STAGE}")
+    done
+  fi
+  if [ -n "${folders[0]-}" ]; then
+    seen=$(_cache_og token --presence --stage "$_CACHE_STAGE") || exit 2
+    _CACHE_STAGED=("${folders[@]}")
+  else
+    seen=$(_cache_og token --presence) || exit 2
+  fi
   CACHE_TOKEN=${seen%%$'\n'*}
   _CACHE_SEEN=$'\n'"${seen#"$CACHE_TOKEN"}"$'\n'
 }
@@ -328,7 +348,7 @@ _cache_key() {
 # _cache_same: stop with exit 2 unless the inputs still have the token
 # cache_step took.
 _cache_same() {
-  [ "$_CACHE_KEY" != "$CACHE_TOKEN" ] || return 0
+  [ "$_CACHE_KEY" != "${CACHE_TOKEN%%.*}" ] || return 0
   echo "ERROR: an input of step ${CACHE_ARGS[1]} ($(basename "$0")) changed while it ran." >&2
   echo "  Nothing was recorded from it. Run the step again: it reads the files as they are then." >&2
   exit 2
@@ -382,6 +402,7 @@ cache_continue() {
   [ "$#" -eq 1 ] && [ -n "$1" ] || _cache_stop "calls cache_continue with no workspace"
   _cache_started cache_continue
   CACHE_ARGS+=(--continues "$1")
+  _cache_unstage
   _cache_look
 }
 # cache_current GATE [ARGS]: true when the step may skip. Either its outputs
@@ -390,14 +411,15 @@ cache_continue() {
 # receipts, would have skipped them: then they are sealed once as adopted,
 # with the inputs as cache_step saw them. GATE sees the output variables at
 # the paths readers use. og adopts only while CACHE_RECIPE is 1, while the
-# person's sources and the resources are the ones the first upgraded run
-# recorded, and never an output whose receipt exists but misses.
+# declared sources and resources have upgrade evidence (including a
+# pre-checkout record for shipped assets). A missing match on an existing
+# receipt never allows adoption.
 cache_current() {
   local rc=0
   cache_hit && return 0
   _cache_publish
   if ! "$@"; then _cache_restage; return 1; fi
-  _cache_og seal --adopted --token "$CACHE_TOKEN" || rc=$?
+  _cache_og seal --adopted --token "${CACHE_TOKEN%%.*}" || rc=$?
   case "$rc" in
     0) CACHE_LEGACY=yes; _cache_unstage ;;
     1) _cache_restage; return 1 ;;

@@ -1,6 +1,6 @@
 //! The upgrade stamps: one `stat` of every file under GENOME_DIR (and
-//! `OG_DOWNLOADS`), and digests of shipped assets taken together before any
-//! upgraded step runs a tool. A source or resource first digested later
+//! `OG_DOWNLOADS`), and optionally digests of shipped assets taken before
+//! replacing the checkout. A source or resource first digested later
 //! counts as the file of the upgrade only while it keeps its stamp; a file
 //! that was not there, or has another stamp, is unknown
 //! (docs/design/cache-keys.md, "Prerequisite read").
@@ -20,12 +20,13 @@ pub const STAMPS: &str = ".stamps";
 
 /// A missing asset entry proves absence only in a complete listing. Check
 /// the body as a whole, including when truncated at a row boundary.
-const FORMAT: &str = "og-stamps-2";
+const FORMAT: &str = "og-stamps-3";
 
 /// The stamps: hashed path → stamp. No path is kept.
 #[derive(Clone, Debug, Default)]
 pub struct Stamps {
     genome: PathBuf,
+    pre_upgrade_assets: bool,
     downloads: Option<PathBuf>,
     map: BTreeMap<String, String>,
 }
@@ -56,9 +57,10 @@ impl Stamps {
     /// folders have entries. Without the root digest (including stamps
     /// from older versions) we cannot infer the absence of any member.
     pub(crate) fn asset(&self, relative: &Path) -> Option<Option<&str>> {
-        if relative
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
+        if !self.pre_upgrade_assets
+            || relative
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
         {
             return None;
         }
@@ -215,7 +217,7 @@ fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> 
     let (header, body) = text.split_once('\n')?;
     if header != "og-stamps-1" {
         let (version, checksum) = header.split_once('\t')?;
-        if version != FORMAT || checksum != sha256_hex(body.as_bytes()) {
+        if !matches!(version, FORMAT | "og-stamps-2") || checksum != sha256_hex(body.as_bytes()) {
             return None;
         }
     }
@@ -226,6 +228,8 @@ fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> 
     }
     Some(Stamps {
         genome: genome.to_path_buf(),
+        // Version 2 could have observed the checkout only after replacement.
+        pre_upgrade_assets: header.split_once('\t').is_some_and(|(v, _)| v == FORMAT),
         downloads: downloads.map(Path::to_path_buf),
         map,
     })
@@ -237,10 +241,28 @@ fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> 
 /// GENOME_DIR, or that are damaged, are an error: stamps taken later would
 /// vouch for the files as they are then.
 pub fn load_or_record(genome: &Path, downloads: Option<&Path>) -> Result<Option<Stamps>, String> {
-    with_assets(genome, downloads, shipped_assets().as_deref())
+    // First use may follow a release checkout. Never infer what shipped
+    // with the previous release from the bytes installed today.
+    record(genome, downloads, None)
 }
 
-pub(crate) fn with_assets(
+/// Record the still-installed assets before replacing the checkout. This is
+/// an explicit assertion by the upgrader about the origin of the tree.
+/// An earlier record always wins, even one with no asset evidence.
+pub fn prepare_upgrade(
+    genome: &Path,
+    downloads: Option<&Path>,
+    old_assets: &Path,
+) -> Result<(), String> {
+    const UNAVAILABLE: &str = "ERROR: no complete pre-upgrade asset record is available. Steps using shipped assets must run again.";
+    let stamps = record(genome, downloads, Some(old_assets))
+        .map_err(|_| UNAVAILABLE)?
+        .ok_or(UNAVAILABLE)?;
+    stamps.asset(Path::new("")).flatten().ok_or(UNAVAILABLE)?;
+    Ok(())
+}
+
+fn record(
     genome: &Path,
     downloads: Option<&Path>,
     shipped: Option<&Path>,
