@@ -1113,7 +1113,9 @@ pub fn megane_kmers(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         format!(".{}.mi.tmp-", basename(&stem)),
     ] {
         for f in starting_with(&p(&dir), &prefix) {
-            rm_rf(&f, err);
+            if !f.is_dir() && !remove_file(&f, err) {
+                return 1;
+            }
         }
     }
     let bin = format!("{}:/pgp-bin:ro", show(&r.root.join("bin")));
@@ -1317,6 +1319,9 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if !mkdir(&p(&dir), err) {
         return 1;
     }
+    let Some(_held) = hold(&p(&format!("{dir}.setup.lock")), out, err) else {
+        return 1;
+    };
     let read =
         |f: &str| String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).into_owned();
     let (fai_text, loci_text) = (read(&fai), read(&loci));
