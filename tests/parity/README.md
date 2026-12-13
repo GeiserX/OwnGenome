@@ -72,3 +72,35 @@ The `cn-engine` goldens come from the per-gene tools at
 605645249e6762c52a84ac58a28968f269b16536. The E2E case checks HBA regions and
 tables, the RhD rows, and the LPA table and interval against those results.
 Its reads are public HG002 reference data at full depth and one eighth depth.
+
+## Regenerate goldens for a landing train
+
+Many pull requests edit the same goldens, such as
+`report-render/all/all.txt`. A train that holds several of them can take
+either side of each golden conflict, and then regenerate the goldens at its
+tip:
+
+```bash
+scripts/ci/regen-goldens.sh MAIN TIP '#1057=refs/pull/1057/head' '#1694=refs/pull/1694/head'
+```
+
+Run it in a clean checkout of TIP. It builds `og` (or uses `OG`), runs every
+case with `PARITY_REGEN=1` so each differing item's golden takes the new
+result, runs the regenerated cases again, and then runs the claim check,
+`og dev golden-claims`. The check replays each car's own golden diff, from
+its merge base with MAIN to its head, on MAIN's goldens. The regenerated
+goldens must equal the result byte for byte:
+
+- a difference where the expected text is MAIN's is **unclaimed**: the
+  train changes an output that no car changed;
+- a difference where the expected text is a car's is **lost**: that car's
+  change did not survive;
+- a car whose change meets another change on the same lines, where the two
+  cannot be combined line by line or character by character, is
+  **contested**. Two cars that change one checksum golden differently are
+  always contested.
+
+The JSON result goes to stdout. Exit 0 means it passed, and the regenerated
+goldens are one commit on TIP by GeiserX. Exit 1 means the check failed, and
+the goldens stay staged. The rule and its limits are in
+[golden_claims.rs](../../rust/crates/og-dev/src/golden_claims.rs).
