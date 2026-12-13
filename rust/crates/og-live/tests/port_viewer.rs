@@ -2262,22 +2262,33 @@ fn a_mapped_write_is_never_sent_under_the_old_index() {
         .collect();
     for case in ["hit", "miss"] {
         let mut w = Mapped::open(&writer, &vcf);
-        // Through the mapping first, so its pages are writable before the
-        // key is taken; then old enough for a build of it to be kept.
-        w.write(&pa);
-        std::thread::sleep(Duration::from_millis(2200));
-        let (ga, _, ia) = viewer::vcf_index(&vcf).unwrap();
-        assert!(
-            matches!(ia, viewer::Index::Built(_)),
-            "{case}: A is indexed"
-        );
-        let before = stat_key(&vcf);
-        w.write(&pb);
-        assert_eq!(
-            stat_key(&vcf),
-            before,
-            "{case}: the mapped write moved the key, so this run cannot show a write the key misses"
-        );
+        // The write of B must leave the key as it was. On Linux, writeback
+        // can make the mapped pages read-only again, and the next write
+        // through the mapping then moves mtime. Such an attempt shows
+        // nothing, so it is made again, up to 6 times.
+        let mut ga = None;
+        for attempt in 1..=6 {
+            // Through the mapping first, so its pages are writable before
+            // the key is taken; then old enough for a build of it to be kept.
+            w.write(&pa);
+            std::thread::sleep(Duration::from_millis(2200));
+            let (g, _, ia) = viewer::vcf_index(&vcf).unwrap();
+            assert!(
+                matches!(ia, viewer::Index::Built(_)),
+                "{case}: A is indexed"
+            );
+            let before = stat_key(&vcf);
+            w.write(&pb);
+            if stat_key(&vcf) == before {
+                println!("{case}: the mapped write left the key as it was on attempt {attempt}");
+                ga = Some(g);
+                break;
+            }
+            println!("{case}: attempt {attempt}: the mapped write moved the key; again");
+        }
+        let ga = ga.unwrap_or_else(|| {
+            panic!("{case}: every mapped write moved the key, so this run cannot show a write the key misses")
+        });
         assert_eq!(fs::read(&vcf).unwrap(), b, "{case}: the file holds B");
         if case == "miss" {
             // Eight builds of other files push A's out of the cache (it

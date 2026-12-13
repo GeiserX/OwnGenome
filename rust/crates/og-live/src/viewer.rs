@@ -507,12 +507,10 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
             index: Index::Unsettled(why),
         })
     };
+    // A key that moved since the open does not stop the build: it reads the
+    // open file once and its answers are checked against its own digests.
+    // A moved key only keeps the build out of the cache (below).
     let now = || o.file.metadata().map(|m| key(&m));
-    match now() {
-        Ok(k) if k == o.key => {}
-        Ok(_) => return unsettled("it changed after it was opened".into()),
-        Err(e) => return unsettled(e.to_string()),
-    }
     // The age when the read starts: a build that ends 2 s after the change
     // may still have read the file in the tick of that change.
     let settled = o.key.age() >= SETTLED;
