@@ -2142,34 +2142,40 @@ fn pinned_igv(dir: &Path) -> PathBuf {
     path
 }
 
-/// A writer that holds a shared writable mapping of a file open: on each
-/// line of stdin, the bytes of the file that line names are copied into the
-/// mapping and "ok" is printed; on EOF it unmaps. A write through a mapping
-/// whose pages are already writable leaves the file's size, mtime and
-/// ctime as they were (APFS and Linux), so only the bytes tell.
-const MAPPED_WRITER: &str = "import mmap,sys
-f=open(sys.argv[1],'r+b')
-m=mmap.mmap(f.fileno(),0)
-for line in sys.stdin:
-    m[:]=open(line.strip(),'rb').read()
-    print('ok',flush=True)
-m.close()
-";
+/// The writer of `tests/mapped_writer.c`, built once into `dir` with the
+/// C compiler the Rust toolchain links with.
+fn mapped_writer(dir: &Path) -> PathBuf {
+    let exe = dir.join("mapped-writer");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mapped_writer.c");
+    let ok = Command::new("cc")
+        .args(["-Wall", "-Wextra", "-Werror", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "cc could not build {}", src.display());
+    exe
+}
 
+/// A writer that holds a shared writable mapping of a file open
+/// (`tests/mapped_writer.c`): [`Mapped::write`] copies the bytes of another
+/// file into the mapping. A write through a mapping whose pages are already
+/// writable leaves the file's size, mtime and ctime as they were (APFS and
+/// Linux), so only the bytes tell.
 struct Mapped {
     child: std::process::Child,
     out: std::io::BufReader<std::process::ChildStdout>,
 }
 
 impl Mapped {
-    fn open(path: &Path) -> Mapped {
-        let mut child = Command::new("python3")
-            .args(["-I", "-c", MAPPED_WRITER])
+    fn open(writer: &Path, path: &Path) -> Mapped {
+        let mut child = Command::new(writer)
             .arg(path)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
-            .expect("python3 runs the mapped writer");
+            .expect("the mapped writer runs");
         let out = std::io::BufReader::new(child.stdout.take().unwrap());
         Mapped { child, out }
     }
@@ -2237,6 +2243,7 @@ fn a_mapped_write_is_never_sent_under_the_old_index() {
     let gd = scratch.path().join("genome");
     let (_, contigs) = make_sample(&gd);
     let vcf = gd.join("S/vcf/S.vcf.gz");
+    let writer = mapped_writer(scratch.path());
     let (pa, pb) = (scratch.path().join("A"), scratch.path().join("B"));
     let a = stored_vcf(&contigs, &two_records(&contigs));
     let b = stored_vcf(&contigs, &moved_records(&contigs, "chr2", 1000));
@@ -2254,7 +2261,7 @@ fn a_mapped_write_is_never_sent_under_the_old_index() {
         })
         .collect();
     for case in ["hit", "miss"] {
-        let mut w = Mapped::open(&vcf);
+        let mut w = Mapped::open(&writer, &vcf);
         // Through the mapping first, so its pages are writable before the
         // key is taken; then old enough for a build of it to be kept.
         w.write(&pa);
