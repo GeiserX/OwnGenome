@@ -124,6 +124,7 @@ CA 3 A ASP P12345 11.4 0 0
     for (i, data) in [
         cif.to_string(),
         cif.replace("P12345", "P54321"),
+        cif.replace("CA 2 A CYS P12345", "CA 2 A CYS P54321"),
         cif.replace("CA 2 A CYS", "CA 2 A ASP"),
         cif.replace("A 2 CYS", "B 2 CYS"),
         cif.replace("7.6", "8.1"),
@@ -140,6 +141,20 @@ CA 3 A ASP P12345 11.4 0 0
         if i > 0 {
             assert!(!json.contains("secondary"));
         }
+    }
+    for kind in ["HELX_RH_PI_P", "HELX_RH_3T_P"] {
+        let varied = cif
+            .replace(
+                "A 1 ALA HELX_RH_AL_P A 2 CYS",
+                "A 1 ALA HELX_RH_AL_P A 1 ALA\nA 2 CYS HELX_RH_PI_P A 2 CYS",
+            )
+            .replace("HELX_RH_PI_P", kind)
+            .replace("STRN", "HELX_RH_AL_P");
+        fs::write(models.join("AF-P12345-F1-model_v6.cif"), varied).unwrap();
+        let out = root.join(kind);
+        prepare(&models, &peptides, &out).unwrap();
+        let json = fs::read_to_string(out.join("ENSP00000000001.2.json")).unwrap();
+        assert!(json.contains(r#""secondary":"HHH""#));
     }
     fs::remove_dir_all(root).unwrap();
 }

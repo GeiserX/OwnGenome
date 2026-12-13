@@ -90,7 +90,7 @@ fn parse(text: &str, accession: &str, trace: &Trace) -> Option<String> {
             return None;
         }
         let code = match get("conf_type_id")? {
-            "HELX_RH_AL_P" => b'H',
+            "HELX_RH_AL_P" | "HELX_RH_PI_P" | "HELX_RH_3T_P" => b'H',
             "STRN" => b'E',
             _ => b'C',
         };

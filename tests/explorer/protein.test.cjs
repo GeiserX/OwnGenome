@@ -53,3 +53,16 @@ test('the cartoon uses only checked mmCIF assignments and marks gaps',()=>{
   assert.deepEqual(p.ribbon({...model,secondary:'HXEC'}),[]);
   assert.deepEqual(p.ribbon({...model,points:model.points.map((q,i)=>[i*20,0,0,q[3]])}),[]);
 });
+test('both segment budgets place a strand tip on its last assigned residue',()=>{
+  const {ribbon}=require('../../assets/live/explorer-protein.js');
+  for(const n of [4,1002]){
+    const points=Array.from({length:n},(_,i)=>[3.8*i,0,0,95]);
+    for(const start of [0,n-3]){
+      const secondary='C'.repeat(start)+'EEE'+'C'.repeat(n-start-3);
+      const rails=ribbon({points,secondary}).flatMap(([a,b])=>[a,b]);
+      const width=i=>Math.max(...rails.filter(p=>Math.abs(p[0]-points[i][0])<.001).map(p=>Math.hypot(p[1],p[2])));
+      assert.ok(width(start+1)>1.8);
+      assert.ok(width(start+2)<.1);
+    }
+  }
+});

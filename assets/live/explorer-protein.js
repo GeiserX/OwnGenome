@@ -122,16 +122,25 @@
       const left=linked(points[i-1],points[i])?knots[i-1]:a;
       const right=linked(points[i+1],points[i+2])?knots[i+2]:b;
       const t1=sub(b,left),t2=sub(right,a);
+      const code=secondary[i]===secondary[i+1]?secondary[i]:'C';
+      const end=code==='E' && (secondary[i+2]!=='E' || !linked(points[i+1],points[i+2]));
+      // Keep the orientation stable along a pleated sheet. Fall back to
+      // parallel transport at straight stretches and unconnected ends.
+      if(code!=='C' && linked(points[i-1],points[i])){
+        const bend=unit(sub(points[i],mix(points[i-1],points[i+1],.5)));
+        if(bend){
+          const sign=bend.reduce((sum,x,k)=>sum+x*side[k],0)<0?-1:1;
+          side=bend.map(x=>x*sign);
+        }
+      }
       const steps=points.length>1000?2:4;
-      for(let j=prev?1:0;j<=steps;j++){
+      for(let j=prev && !end && i && secondary[i-1]===code?1:0;j<=steps;j++){
         const t=j/steps;
         const at=a.slice(0,3).map((v,k)=>v+(b[k]-v)*t*t*(3-2*t)+
           .5*t*(1-t)*((1-t)*t1[k]-t*t2[k]));
         const axis=unit(mix(t1,t2,t))||[1,0,0];
         const normal=unit(cross(axis,side))||unit(cross(axis,Math.abs(axis[0])<.7?[1,0,0]:[0,1,0]));
         side=unit(cross(normal,axis));
-        const code=secondary[i];
-        const end=code==='E' && secondary[i+1]!=='E';
         const width=code==='H'?1.25:code==='E'?(end?1.85*(1-t):1.18):.08;
         const radius=code==='C'?.4:.32;
         const ring=[];
