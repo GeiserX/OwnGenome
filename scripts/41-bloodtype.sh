@@ -52,7 +52,9 @@ done
 . "$(dirname "$0")/lib/companion-input.sh"
 trap cleanup_input_validation EXIT
 mkdir -p "$OUTDIR"
-INDEXED=no
+# An earlier run's results go before any input preparation that can fail.
+rm -f "$TABLE" "$EVIDENCE" "$DEPTH" "$NORM" "${NORM}.tbi" "${OUTDIR}/targets.bed" "${OUTDIR}/contigs.txt" "${OUTDIR}/rhd.bed"
+INPUT_VCF=$VCF
 if [ -z "${2:-}" ] && [ -f "$GVCF" ] && [ ! -f "${VCF}.tbi" ] && [ ! -f "${VCF}.csi" ]; then
   # The companion's pair check needs the VCF's index. Without one, the VCF
   # is read from the start below, as it is without a companion.
@@ -60,16 +62,17 @@ if [ -z "${2:-}" ] && [ -f "$GVCF" ] && [ ! -f "${VCF}.tbi" ] && [ ! -f "${VCF}.
 elif [ -z "${2:-}" ] && [ -f "$GVCF" ]; then
   prepare_variant_inputs "$VCF" "$GVCF"
   VCF=$CHECKED_VCF
-  INDEXED=yes
   if [ -n "$CHECKED_GVCF" ]; then COMPANION=$(cpath "$CHECKED_GVCF"); fi
 elif variant_input_index "$VCF" >/dev/null; then
   # This includes an explicit VCF or gVCF override. Never pair an override.
   prepare_region_vcf "$VCF" "$OUTDIR"
   VCF=$CHECKED_VCF
-  INDEXED=yes
 fi
+# A private copy carries an index built from its own bytes. The supplied
+# file (no index, or plain gzip that cannot be indexed) is read from the start.
+INDEXED=no
+if [ "$VCF" != "$INPUT_VCF" ]; then INDEXED=yes; fi
 echo "VCF: ${VCF}"
-rm -f "$TABLE" "$EVIDENCE" "$DEPTH" "$NORM" "${NORM}.tbi" "${OUTDIR}/targets.bed" "${OUTDIR}/contigs.txt" "${OUTDIR}/rhd.bed"
 O=$(cpath "$OUTDIR")
 ARGS=()
 if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then

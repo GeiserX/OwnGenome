@@ -78,6 +78,12 @@ stage_indexed_vcf() {
 prepare_region_vcf() {
   local input=$1 parent=$2 work index kind=tbi
   cpath "$input" >/dev/null || return
+  CHECKED_VCF=$input
+  # A VCF in plain gzip or plain text cannot be indexed: read it as supplied.
+  if ! _bgzf_complete "$input"; then
+    printf 'NOTICE: %s is not bgzip-compressed, so no private index is built for it.\n' "$input" >&2
+    return 0
+  fi
   if index=$(variant_input_index "$input"); then kind=${index##*.}; fi
   work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
   input_validation_dirs+=("$work")
