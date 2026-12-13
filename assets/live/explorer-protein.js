@@ -205,7 +205,10 @@
       const f=record.finding;
       if(f.card==='clinvar')clinvar.add(change.at);
       for(const [name,value] of f.evidence||[]){
-        if(name==='Frequency' && typeof value==='string'){
+        // merge_secondary keeps the winning card but relabels the losing
+        // ClinVar fields. A carrier's condition alone is not a variant hit.
+        if(['ClinVar significance','ClinVar frequency','ClinVar call'].includes(name))clinvar.add(change.at);
+        if((name==='Frequency' || name==='ClinVar frequency') && typeof value==='string'){
           const af=/^gnomAD AF ([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?)(?:;|$)/i.exec(value);
           if(af && Number(af[1])>0 && Number(af[1])<=1)gnomad.add(change.at);
           continue;

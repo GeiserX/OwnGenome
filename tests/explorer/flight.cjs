@@ -75,6 +75,12 @@ module.exports = async function flight(page,renderer) {
     await viewer.getByRole('button',{name:'Focus residue'}).click();
     assert.match(await viewer.locator('.gx-distance').innerText(),/Cutaway/);
     await page.waitForSelector('.gx-site-pin',{state:'hidden'});
+    await viewer.getByRole('button',{name:'Guided',exact:true}).click();
+    await marker.waitFor({timeout:2500});
+    await viewer.getByRole('button',{name:'Expert',exact:true}).click();
+    assert.match(await residue.getAttribute('aria-valuetext'),/C282.*pLDDT.*Å/);
+    assert.equal(await viewer.locator('output.gx-distance').count(),0);
+    await viewer.getByRole('button',{name:'Focus residue'}).click();
     await viewer.getByRole('button',{name:'Show full fold'}).click();
     await marker.waitFor();
     await aligned();

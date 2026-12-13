@@ -120,3 +120,7 @@
   .gx-site-pin::before {width:49px;}
   .gx-site-tag {left:53px; bottom:36px;}
 }
+@media(forced-colors:active){
+  .gx-site-pin {outline:3px solid CanvasText;outline-offset:1px;}
+  .gx-site-pin::before {border-top:2px solid CanvasText;}
+}

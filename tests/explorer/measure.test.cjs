@@ -26,3 +26,10 @@ test('the live frequency field must explicitly name gnomAD and contain an observ
   assert.deepEqual(hits('gnomAD AF 1.3e-5'),[281]);
   for(const value of ['gnomAD AF unknown','gnomAD AF 0','0.0624','unrelated 0.05','gnomAD AF 2.4'])assert.deepEqual(hits(value),[]);
 });
+test('a merged ClinVar finding keeps its source and explicit AF evidence',()=>{
+  const row={id:'m',hgvs:'ENSP00000417404.1:p.Cys282Tyr'};
+  const merged=(...evidence)=>P.density([{row,finding:{id:'m',card:'carrier',evidence}}],'GRCh38',ref);
+  assert.deepEqual(merged(['ClinVar frequency','gnomAD AF 1e-4']),{clinvar:[281],gnomad:[281]});
+  assert.deepEqual(merged(['ClinVar significance','Uncertain']),{clinvar:[281],gnomad:[]});
+  assert.deepEqual(merged(['ClinVar condition','Other condition']),{clinvar:[],gnomad:[]});
+});

@@ -82,19 +82,22 @@
     const cursor=bar(change.at,'#fff');
     add(profile,bar(change.at,'#ffc667'),cursor);
     const slider=el('input',{type:'range',min:1,max:n,value:change.at+1,'aria-label':'Reference residue'});
-    const distance=node('output','distance');
-    let cut=false;
+    const distance=node('span','distance');
+    let cut=false,lastAt,lastCut;
     function read(){
       const at=Number(slider.value)-1;
+      if(at===lastAt && cut===lastCut)return;
+      lastAt=at;
+      lastCut=cut;
       const result=P.measure(ref.points,change.at,at);
       cursor.setAttribute('x1',x(at));
       cursor.setAttribute('x2',x(at));
       cursor.setAttribute('visibility',at===change.at?'hidden':'visible');
       const label=ref.sequence[at]+(at+1);
-      slider.setAttribute('aria-valuetext',label);
       distance.textContent=(cut?'Cutaway · ':'')+label+' · pLDDT '+ref.points[at][3].toFixed(1)+
         ' · '+result.distance.toFixed(1)+' Å from '+change.from+(change.at+1)+
         (result.low?' · Low confidence at one or both sites.':'');
+      slider.setAttribute('aria-valuetext',distance.textContent);
       select(at,cut);
     }
     const focus=button('Focus residue',()=>{
@@ -174,6 +177,7 @@
       mode.textContent=expert?'Guided':'Expert';
       space.classList.toggle('gx-expert',expert);
       update();
+      schedule();
     });
     const play=button('Play tour',()=>tour ? pause() : start());
     const reset=button('Reset view',()=>{pause();yaw=0;pitch=0;zoom=1;draw();});
@@ -319,7 +323,7 @@
         tag.textContent=change.from+(change.at+1);
         status.textContent=(active.teaching?'Teaching substitution on a reference model. ':'Selected substitution on a reference model. ')+
           ref.protein+' · '+change.from+(change.at+1)+(change.to||'')+' · pLDDT '+match.confidence.toFixed(1)+
-          (match.confidence<70?' · Low confidence.':'')+' Gold marks the projected site, even behind a ribbon. This shape does not predict the effect of a change. '+
+          (match.confidence<70?' · Low confidence.':'')+' Gold marks the projected site unless the cutaway centres another residue. This shape does not predict the effect of a change. '+
           (ref.secondary?'Cartoon from mmCIF helices and strands. ':'C-alpha trace. ')+
           'Blue ≥90 · teal 70–89 · sand 50–69 · violet <50. '+proteinCredit;
       }
