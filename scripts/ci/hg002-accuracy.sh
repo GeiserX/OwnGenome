@@ -14,7 +14,16 @@ data=${2:?Provide an absolute data directory}
 evidence=${3:-}
 control=${4:-}
 
-sha() { sha256sum "$1" | cut -d ' ' -f 1; }
+# A digest that cannot be read is an error, never an empty field.
+sha() {
+    local digest
+    digest=$(sha256sum "$1" | cut -d ' ' -f 1) || return 1
+    if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "ERROR: cannot read the SHA-256 of $1" >&2
+        return 1
+    fi
+    printf '%s\n' "$digest"
+}
 
 download() {
     local url=$1 expected=$2 file=$3
@@ -66,6 +75,11 @@ if [[ "$mode" != score || $# -lt 3 || $# -gt 4 ]]; then
     echo "Usage: $0 reads DATA_DIR | reference DATA_DIR | score DATA_DIR EVIDENCE_DIR [CONTROL.vcf.gz]" >&2
     exit 2
 fi
+# An empty or relative EVIDENCE_DIR would put input/ and tmp/ outside it.
+if [[ "$evidence" != /* ]]; then
+    echo "ERROR: EVIDENCE_DIR must be an absolute path" >&2
+    exit 2
+fi
 
 mkdir -p "$evidence/input" "$evidence/tmp"
 q100_small=HG002_GRCh38_v5.0q_smvar
@@ -109,16 +123,24 @@ mounts=(
 # Only a completed scorer invocation can write its provenance record.
 provenance() {
     local benchmark=$1 summary=$2 truth=$3 bed=$4 query=$5
-    local strata='{}'
+    local strata='{}' difficult_sha outside_sha tandem_sha summary_sha truth_sha bed_sha query_sha
+    # Each digest is its own checked assignment: one inside a jq argument
+    # would fail silently and leave its field empty.
     if [[ "$benchmark" != 'Q100 v5.0q SV' ]]; then
-        strata=$(jq -n --arg difficult "$(sha "$evidence/input/$difficult")" \
-            --arg outside "$(sha "$evidence/input/$outside")" \
-            --arg tandem "$(sha "$evidence/input/$tandem")" \
+        difficult_sha=$(sha "$evidence/input/$difficult") || return 1
+        outside_sha=$(sha "$evidence/input/$outside") || return 1
+        tandem_sha=$(sha "$evidence/input/$tandem") || return 1
+        strata=$(jq -n --arg difficult "$difficult_sha" --arg outside "$outside_sha" \
+            --arg tandem "$tandem_sha" \
             '{difficult_sha256: $difficult, outside_difficult_sha256: $outside, tandem_repeats_sha256: $tandem}')
     fi
-    jq -n --arg benchmark "$benchmark" --arg summary "$(sha "$evidence/$summary")" \
-        --arg truth "$(sha "$evidence/input/$truth")" --arg bed "$(sha "$evidence/input/$bed")" \
-        --arg reference "$reference_sha" --arg query "$(sha "$query")" --argjson strata "$strata" \
+    summary_sha=$(sha "$evidence/$summary") || return 1
+    truth_sha=$(sha "$evidence/input/$truth") || return 1
+    bed_sha=$(sha "$evidence/input/$bed") || return 1
+    query_sha=$(sha "$query") || return 1
+    jq -n --arg benchmark "$benchmark" --arg summary "$summary_sha" \
+        --arg truth "$truth_sha" --arg bed "$bed_sha" \
+        --arg reference "$reference_sha" --arg query "$query_sha" --argjson strata "$strata" \
         '{benchmark: $benchmark, summary_sha256: $summary, truth_vcf_sha256: $truth,
           confident_bed_sha256: $bed, reference_sha256: $reference, query_sha256: $query} + $strata' \
         > "$evidence/$summary.provenance.json"

@@ -38,12 +38,14 @@ score_summary() {
             fn = count[2]
             fp = count[4]
             query_tp = count[3] - fp - count[5]
-            if (truth_tp < 1 || query_tp < 1) exit 1
+            # A row with no truth or no assessed query calls has no score.
+            # One that misses every call scores 0, and the floors reject it.
+            if (query_tp < 0 || truth_tp + fn < 1 || query_tp + fp < 1) exit 1
             p = query_tp / (query_tp + fp)
             r = truth_tp / (truth_tp + fn)
             score[2] = p
             score[3] = r
-            score[4] = 2*p*r/(p+r)
+            score[4] = p + r > 0 ? 2*p*r/(p+r) : 0
             split("class precision recall f1", metric, " ")
             for (i = 2; check_floors && i <= 4; i++) {
                 if (!(($1, i) in floor)) exit 1
@@ -69,6 +71,8 @@ fi
 [[ ${1:-} == measure && $# == 3 && "$2" == /* && "$3" == /* ]] \
     || die "usage: $0 measure WORK_DIR EVIDENCE_DIR (absolute paths) | scores SUMMARY.csv"
 work=$2 evidence=$3
+# The BAM and index paths go unquoted into the samplesheet CSV.
+[[ "$work" != *[,\"$'\n\r']* ]] || die "WORK_DIR must not hold a comma, a double quote or a line break: $work"
 [[ ! -e "$evidence" ]] || die "use a fresh evidence directory"
 revision=$(git rev-parse HEAD)
 # shellcheck source=../../versions.env
