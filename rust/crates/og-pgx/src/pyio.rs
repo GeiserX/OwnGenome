@@ -3,6 +3,7 @@
 //! file or directory: 'x.tsv'`), because the recommendations quote it.
 
 use pycompat::json::{self, Value};
+pub use pycompat::path::basename;
 use std::borrow::Cow;
 use std::fmt;
 use std::io;
@@ -156,11 +157,6 @@ pub fn csv_error(e: &pycompat::csv::Error) -> PyErr {
     }
 }
 
-/// `os.path.basename(path)`.
-pub fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,12 +193,5 @@ mod tests {
             "JSONDecodeError: Expecting value: line 1 column 1 (char 0)"
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn basename_is_the_last_part() {
-        assert_eq!(basename("a/b/report.json"), "report.json");
-        assert_eq!(basename("report.json"), "report.json");
-        assert_eq!(basename("dir/"), "");
     }
 }

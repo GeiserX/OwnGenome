@@ -69,7 +69,8 @@ AncestryDNA*.txt
 *.tar.gz
 *.tgz
 
-# ROOT files (CNVnator intermediate)
+# CNVpytor intermediate (step 18); *.root from the old CNVnator step
+*.pytor
 *.root
 
 # Temporary / intermediate

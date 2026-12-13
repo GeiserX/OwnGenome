@@ -201,7 +201,18 @@ fn no_deletion_is_four_genes_called() {
         ("called", "4", "4.00"),
         "{r:?}"
     );
-    assert!(get(&r, "message").contains("no deletion seen"), "{r:?}");
+    // Depth gives a total: four can also be a deletion balanced by a
+    // triplication on the other chromosome, or a point variant, so the
+    // reading claims no genotype and no "no deletion".
+    let m = get(&r, "message");
+    assert!(
+        m.contains("four alpha-globin genes in total")
+            && m.contains("a deletion balanced by a triplication on the other chromosome")
+            && m.contains("Hb Constant Spring")
+            && !m.contains("aa/aa")
+            && !m.contains("no deletion seen"),
+        "{r:?}"
+    );
 }
 
 #[test]
@@ -212,7 +223,17 @@ fn hba2_at_half_depth_is_three_genes_a_silent_carrier() {
         ("called", "3"),
         "{r:?}"
     );
-    assert!(get(&r, "message").contains("silent carrier"), "{r:?}");
+    // Three is a total, one fewer than four: one gene lost on one
+    // chromosome (-a/aa) and two lost with a triplication on the other
+    // (--/aaa) both give it, so the reading claims no lost gene.
+    let m = get(&r, "message");
+    assert!(
+        m.starts_with("three alpha-globin genes in total, one fewer than four (phase not read:")
+            && m.contains("--/aaa")
+            && !m.contains("in total: one gene lost")
+            && !m.contains("-a/aa"),
+        "{r:?}"
+    );
 }
 
 #[test]

@@ -1,0 +1,1 @@
+- CI: the E2E shard split weighs each case by its median time over 10 recent landed runs, so no shard runs far past the planned length. `scripts/ci/e2e-recal-times.sh RUN_ID...` measures the times again in one command.

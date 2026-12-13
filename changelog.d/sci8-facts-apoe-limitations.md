@@ -1,0 +1,1 @@
+- The OwnHealth export's APOE fact now carries the APOE rule's note as its limitation (odds ratios from clinic and autopsy studies of people of European descent, not a lifetime risk, different by age, sex and ancestry), as the HTML report shows it. When the summary quotes an odds ratio, it also names those studies and says the number is not a lifetime risk.

@@ -53,6 +53,7 @@ outputs=(
 )
 if [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
   publish=(report "$SAMPLE_DIR" "$run_id" "$stage")
+  outputs+=(--html-on-setting-change "$destination/${SAMPLE}_report.html")
 elif [ -f "$SAMPLE_DIR/${SAMPLE}_report.html" ]; then
   # A legacy text render could overwrite summary.json alone. The old page
   # has no run ID. Produce both formats from one invocation instead.

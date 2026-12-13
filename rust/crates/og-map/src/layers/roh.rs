@@ -56,6 +56,10 @@ pub struct Row {
 pub struct Roh {
     pub layer: Layer,
     pub rows: Vec<Row>,
+    /// Whether the file has `ST` sites on all 22 autosomes, and every
+    /// autosome with a run has sites: only then is "no long run" said of
+    /// the genome. Old `-O r` files have no `ST` rows.
+    pub complete: bool,
 }
 
 /// The input files this layer may read for `run`, under `root`, in order.
@@ -82,6 +86,7 @@ pub fn read(root: &Path, run: &str, reference: &Reference, sex: Sex) -> Roh {
         return Roh {
             layer,
             rows: Vec::new(),
+            complete: false,
         };
     };
     layer.source = rel.clone();
@@ -91,14 +96,18 @@ pub fn read(root: &Path, run: &str, reference: &Reference, sex: Sex) -> Roh {
         .unwrap_or_default();
     let parsed = og_io::open(abs)
         .map_err(|e| format!("{name}: {e}"))
-        .and_then(|input| parse(input, &name, reference, sex));
+        .and_then(|input| parse_scoped(input, &name, reference, sex));
     match parsed {
-        Ok((rows, n_all)) => {
+        Ok((rows, n_all, complete)) => {
             layer.state = State::Ok;
             layer.count = rows.len();
             layer.totals = Some((n_all, rows.len()));
             layer.empty = Some(crate::text::ROH_EMPTY.to_owned());
-            Roh { layer, rows }
+            Roh {
+                layer,
+                rows,
+                complete,
+            }
         }
         Err(note) => {
             layer.state = State::Unreadable;
@@ -106,6 +115,7 @@ pub fn read(root: &Path, run: &str, reference: &Reference, sex: Sex) -> Roh {
             Roh {
                 layer,
                 rows: Vec::new(),
+                complete: false,
             }
         }
     }
@@ -114,13 +124,25 @@ pub fn read(root: &Path, run: &str, reference: &Reference, sex: Sex) -> Roh {
 /// Parses a `bcftools roh` text. Returns the rows on the map's 24
 /// chromosomes and the number of `RG` rows read, or `file:line: reason`.
 pub fn parse(
-    mut input: impl BufRead,
+    input: impl BufRead,
     name: &str,
     reference: &Reference,
     sex: Sex,
 ) -> Result<(Vec<Row>, usize), String> {
+    parse_scoped(input, name, reference, sex).map(|(rows, n_all, _)| (rows, n_all))
+}
+
+/// [`parse`], and whether the file covers the genome ([`Roh::complete`]).
+pub fn parse_scoped(
+    mut input: impl BufRead,
+    name: &str,
+    reference: &Reference,
+    sex: Sex,
+) -> Result<(Vec<Row>, usize, bool), String> {
     let mut rows = Vec::new();
     let mut n_all = 0usize;
+    // chr1 to chr22: with an ST site, and with an RG run.
+    let (mut sites, mut runs) = ([false; 22], [false; 22]);
     let mut buf = Vec::with_capacity(256);
     let mut line_no = 0usize;
     loop {
@@ -132,8 +154,17 @@ pub fn parse(
             break;
         }
         line_no += 1;
+        if buf.starts_with(b"ST\t") {
+            let chrom = buf.split(|b| *b == b'\t').nth(2).unwrap_or_default();
+            if let Some(c) = std::str::from_utf8(chrom).ok().and_then(chrom_index)
+                && c < 22
+            {
+                sites[c] = true;
+            }
+            continue;
+        }
         if !buf.starts_with(b"RG\t") {
-            continue; // ST sites, comments and anything else bcftools adds
+            continue; // comments and anything else bcftools adds
         }
         let at = |why: String| format!("{name}:{line_no}: {why}");
         let mut line = &buf[..];
@@ -161,6 +192,9 @@ pub fn parse(
         let Some(chrom) = chrom_index(f[2]) else {
             continue; // chrM, ALT and unplaced contigs are not on the map
         };
+        if chrom < 22 {
+            runs[chrom] = true;
+        }
         let (s, e) = (start - 1, end);
         let c = &reference.chroms[chrom];
         let art = if sex == Sex::Male && c.name == "chrX" {
@@ -183,7 +217,8 @@ pub fn parse(
         });
     }
     rows.sort_by_key(|r| (r.chrom, r.s, r.e));
-    Ok((rows, n_all))
+    let complete = sites.iter().all(|s| *s) && runs.iter().zip(sites).all(|(r, s)| !r || s);
+    Ok((rows, n_all, complete))
 }
 
 /// Bases covered per 1 Mb bin, per chromosome (index into `CHROMS`); only
@@ -234,6 +269,24 @@ RG\tDEMO-001\tchr13\t1\t20000000\t20000000\t9000\t60
 
     fn parse_text(t: &str, sex: Sex) -> Result<(Vec<Row>, usize), String> {
         parse(t.as_bytes(), "DEMO-001_roh.txt", &reference(), sex)
+    }
+
+    /// Sites on every autosome make the file complete; sites on some, or
+    /// runs alone (an old `-O r` file), do not.
+    #[test]
+    fn complete_only_with_sites_on_all_22_autosomes() {
+        let scoped = |t: &str| {
+            parse_scoped(t.as_bytes(), "r.txt", &reference(), Sex::Unknown)
+                .unwrap()
+                .2
+        };
+        let all: String = (1..=22)
+            .map(|c| format!("ST\tS\tchr{c}\t5000001\t0\t99.0\n"))
+            .collect();
+        assert!(scoped(&all));
+        assert!(!scoped("ST\tS\tchr22\t5000001\t0\t99.0\n"));
+        assert!(!scoped("RG\tS\tchr2\t1000001\t2000000\t1000000\t400\t70\n"));
+        assert!(!scoped(""));
     }
 
     #[test]

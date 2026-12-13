@@ -76,7 +76,7 @@ printf 'synthetic CSI\n' > "${companion}.csi"
 printf 'synthetic pair record\n' > "${companion}.pair.tsv"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 lookup-csi "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
-docker_log_has ' check-pair .*raw/gvcf/sample1[.]g[.]vcf[.]gz[.]csi ' 'lookup validation did not use the companion CSI index'
+docker_log_has ' check-pair .*supplied/gvcf/sample1[.]g[.]vcf[.]gz[.]csi ' 'lookup validation did not use the companion CSI index'
 docker_log_has ' lookup query .*raw/gvcf/sample1[.]g[.]vcf[.]gz' 'lookup did not query the verified companion'
 rm -f "$companion" "${companion}.csi" "${companion}.pair.tsv"
 

@@ -9,7 +9,7 @@
 # the time table keeps its row at 0 s and the one traced leg stays in its limit.
 #
 #   --download   (started in the background by case prs-1, so the download
-#                runs while other cases do) fetches the panel with 8 byte
+#                runs while other cases do) fetches the panel with up to 8 byte
 #                ranges at once: EBI serves one connection at about 1.2 MB/s
 #                to a runner, 100 minutes for the whole file. The parts are
 #                joined and checked against the md5 the PGS Catalog lists.
@@ -41,42 +41,118 @@ MEASURE="${E2E_WORK}/logs/pgsc-measure.tsv"
 
 # --- background download ----------------------------------------------------------
 if [ "${1:-}" = --download ]; then
-  mkdir -p "$DIR"
-  t0=$(date +%s)
+  t0=$SECONDS
   url="${RES}/${PGSC_PANEL}.tar.zst"
-  if ! size=$(curl -fsSIL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
-      "$url" | tr -d '\r' | awk '
-        /^HTTP\// { n = "" }
-        tolower($1) == "content-length:" { n = $2 }
-        END { print n }') \
-    || ! curl -fsSL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
-      -o "${CASE_TMP}/md5s.txt" "${RES}/md5s.txt" \
-    || ! want=$(awk -v f="${PGSC_PANEL}.tar.zst" '$2 == f {print $1}' "${CASE_TMP}/md5s.txt") \
-    || ! [[ "$size" =~ ^[1-9][0-9]*$ ]] || [ -z "$want" ]; then
-    echo "fail no-size-or-md5" > "$STATUS"
-    exit 1
-  fi
-  n=8 chunk=$(( (size + 7) / 8 ))
+  stage=setup
+  scratch=
   pids=()
-  for i in $(seq 0 $((n - 1))); do
-    a=$((i * chunk)); b=$(( (i + 1) * chunk - 1 )); [ "$b" -lt "$size" ] || b=$((size - 1))
-    curl -fsSL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
-      -r "${a}-${b}" -o "${PANEL}.part${i}" "$url" & pids+=($!)
+  finish_download() {
+    local rc=$1 result
+    trap - EXIT TERM INT
+    if (( ${#pids[@]} )); then
+      kill "${pids[@]}" 2>/dev/null || true
+      wait || true
+    fi
+    if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
+    if (( rc == 0 )); then
+      result="ok $((SECONDS - t0)) $size"
+    else
+      result="fail $stage $((SECONDS - t0))"
+    fi
+    echo "panel download: $result"
+    echo "$result" > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS" || exit 1
+    exit "$rc"
+  }
+  trap 'finish_download "$?"' EXIT
+  trap 'stage="interrupted-$stage"; exit 1' TERM INT
+  mkdir -p "$DIR" || exit 1
+  scratch=$(mktemp -d "${DIR}/.panel.XXXXXXXX") || exit 1
+
+  # Give a connection outage several minutes to clear, within prs-1's
+  # overall timeout. Keep a successful HEAD while retrying the digest.
+  transport=(-fsSL --connect-timeout 10 --speed-limit 16384 --speed-time 20)
+  metadata() {
+    local attempt
+    for ((attempt=1; attempt<=16; attempt++)); do
+      echo "panel download: $stage attempt $attempt/16 at $((SECONDS - t0))s"
+      curl "${transport[@]}" --max-time 30 "$@" && return 0
+      (( attempt == 16 )) || sleep 30
+    done
+    return 1
+  }
+  stage=size
+  metadata -I -o "$scratch/head" "$url" || exit 1
+  size=$(tr -d '\r' < "$scratch/head" | awk '
+    /^HTTP\// { n = "" }
+    tolower($1) == "content-length:" { n = $2 }
+    END { print n }') || exit 1
+  [[ "$size" =~ ^[1-9][0-9]{0,17}$ ]] || exit 1
+  stage=md5-list
+  metadata --max-filesize 1048576 -o "$scratch/md5s" "${RES}/md5s.txt" || exit 1
+  want=$(awk -v f="${PGSC_PANEL}.tar.zst" '$2 == f {print tolower($1)}' "$scratch/md5s") || exit 1
+  [[ "$want" =~ ^[0-9a-f]{32}$ ]] || exit 1
+
+  # Only accept the final response after redirects. A successful curl can
+  # still return the wrong range, a short body or an entire archive (200).
+  valid_part() {
+    local part="$scratch/$1"
+    [ "$(wc -c < "$part")" -eq "$2" ] &&
+      tr -d '\r' < "$part.headers" | awk -v expected="$1/$size" '
+        /^HTTP\// { code = $2; range = "" }
+        tolower($1) == "content-range:" && tolower($2) == "bytes" { range = $3 }
+        END { exit !(code == 206 && range == expected) }'
+  }
+
+  # About 55 MiB per request for the 7.4 GB panel. Requeue only failed
+  # ranges in each group, keeping the other parts until assembly in order.
+  chunk=$(( (size + 127) / 128 ))
+  declare -A lengths
+  stage=ranges
+  echo "panel download: $size bytes in ranges of $chunk, up to 8 at a time"
+  for ((base=0; base<size; base+=8*chunk)); do
+    ranges=()
+    for ((a=base; a<size && a<base+8*chunk; a+=chunk)); do
+      b=$((a + chunk - 1)); (( b < size )) || b=$((size - 1))
+      ranges+=("$a-$b")
+      lengths["$a-$b"]=$((b - a + 1))
+    done
+    pending=("${ranges[@]}")
+    for ((attempt=1; attempt<=6; attempt++)); do
+      for range in "${pending[@]}"; do
+        curl "${transport[@]}" --max-time 120 --max-filesize "${lengths[$range]}" \
+          -r "$range" -D "$scratch/$range.headers" -o "$scratch/$range" "$url" &
+        pids+=($!)
+      done
+      retry=()
+      for i in "${!pending[@]}"; do
+        range=${pending[i]}
+        rc=0
+        wait "${pids[i]}" || rc=$?
+        unset 'pids[i]'
+        if (( rc != 0 )) || ! valid_part "$range" "${lengths[$range]}"; then
+          echo "panel download: failed range $range/$size attempt $attempt/6 at $((SECONDS - t0))s (curl exit $rc)"
+          rm -f "$scratch/$range" "$scratch/$range.headers" || exit 1
+          retry+=("$range")
+        fi
+      done
+      (( ${#retry[@]} )) || break
+      if (( attempt == 6 )); then stage="range-${retry[0]}"; exit 1; fi
+      pending=("${retry[@]}")
+      sleep "$((attempt * 3))"
+    done
+    stage=assembly
+    for range in "${ranges[@]}"; do
+      cat "$scratch/$range" >> "$scratch/archive" && rm -f "$scratch/$range" || exit 1
+    done
+    echo "panel download: assembled $(wc -c < "$scratch/archive")/$size bytes at $((SECONDS - t0))s"
+    stage=ranges
   done
-  ok=true
-  for p in "${pids[@]}"; do wait "$p" || ok=false; done
-  if $ok; then
-    for i in $(seq 0 $((n - 1))); do cat "${PANEL}.part${i}"; done > "${PANEL}.part"
-    got=$(md5sum "${PANEL}.part" | cut -d' ' -f1)
-    if [ "$got" = "$want" ]; then mv "${PANEL}.part" "$PANEL"; else ok=false; fi
-  fi
-  rm -f "${PANEL}".part*
-  if $ok; then
-    echo "ok $(( $(date +%s) - t0 )) ${size}" > "$STATUS"
-  else
-    echo "fail download-or-md5 $(( $(date +%s) - t0 ))" > "$STATUS"
-  fi
-  exit 0
+  stage=md5
+  got=$(md5sum "$scratch/archive" | cut -d' ' -f1) || exit 1
+  [ "$got" = "$want" ] || exit 1
+  stage=publish
+  mv -f "$scratch/archive" "$PANEL" || exit 1
+  finish_download 0
 fi
 
 if ! measure_on; then
@@ -93,8 +169,9 @@ deadline=$(( $(date +%s) + 30 * 60 ))
 until [ -s "$STATUS" ] || [ "$(date +%s)" -ge "$deadline" ]; do sleep 20; done
 echo "panel download: $(cat "$STATUS" 2>/dev/null || echo 'not finished after 30 minutes')"
 read -r D_STATE D_SECONDS D_BYTES < "$STATUS" 2>/dev/null || true
-check_eq "the panel download (8 ranges, md5 checked)" "${D_STATE:-none}" ok
+check_eq "the panel download (up to 8 concurrent ranges, md5 checked)" "${D_STATE:-none}" ok
 if [ "${D_STATE:-}" != ok ]; then
+  tail -n 5 "${E2E_WORK}/logs/panel-download.log" 2>/dev/null || true
   printf 'item\tvalue\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
   finish
 fi

@@ -1,0 +1,1 @@
+- Clinical end-to-end checks now select the declared annotation file even when a restored fixture is newer. They fail if the requested file is missing or empty.

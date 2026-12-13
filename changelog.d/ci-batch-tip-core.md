@@ -1,0 +1,1 @@
+- Batch tips run the core end-to-end checks. Scheduled runs still cover the full suite. Use the e2e-full label on a tip for a full run.

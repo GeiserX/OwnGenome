@@ -31,6 +31,10 @@
 #                full run (pre-pull, all-cases-ran marker). The e2e workflow
 #                gives each of its parallel jobs its list from e2e-shards.sh.
 #      E2E_JOB   the job name written beside each result (default local)
+#      E2E_FEED  a file of case names from E2E_CASES that run here only as
+#                feeder copies (e2e-shards.sh plan): their result rows get a
+#                fifth column "feed", which e2e-shards.sh merge leaves out
+#                when they passed and counts as a failure when they did not
 #      E2E_MIN_FREE_GB  fail before the first case when less is free under
 #                E2E_WORK (default 0)
 #      E2E_BASE_OUT  after the cases, pack every file they wrote or changed
@@ -63,8 +67,9 @@
 #                E2E_DATA_BUDGET when that is less)
 #
 # Every run writes $E2E_WORK/report/results.tsv ("CASE RESULT SECONDS JOB",
-# tab-separated) and report/extra.md (failed checks and notes), which the
-# e2e workflow merges into one table across its jobs.
+# tab-separated, plus "feed" for a case of E2E_FEED) and report/extra.md
+# (failed checks and notes), which the e2e workflow merges into one table
+# across its jobs.
 #
 # What it does:
 #   1. downloads the release named in tests/fixtures/VERSION and checks
@@ -760,9 +765,16 @@ REPORT_DIR="${E2E_WORK}/report"
 JOB=${E2E_JOB:-local}
 TRACE=${E2E_TRACE:-false}
 CASE_LIST=${E2E_CASES:-}
+FEED_LIST=${E2E_FEED:-}
 if [ -n "$CASE_LIST" ]; then
   [ -f "$CASE_LIST" ] || { echo "ERROR: E2E_CASES names no file: ${CASE_LIST}" >&2; exit 1; }
   [ "$PATTERN" = "*" ] || { echo "ERROR: give E2E_CASES or a pattern, not both" >&2; exit 1; }
+fi
+if [ -n "$FEED_LIST" ]; then
+  [ -f "$FEED_LIST" ] || { echo "ERROR: E2E_FEED names no file: ${FEED_LIST}" >&2; exit 1; }
+  [ -n "$CASE_LIST" ] || { echo "ERROR: E2E_FEED needs E2E_CASES" >&2; exit 1; }
+  stray=$(grep -vxF -f "$CASE_LIST" "$FEED_LIST" || true)
+  [ -z "$stray" ] || { echo "ERROR: E2E_FEED lists cases E2E_CASES does not: ${stray//$'\n'/ }" >&2; exit 1; }
 fi
 mkdir -p "$E2E_WORK" "$FIXTURE_DIR" "$LOG_DIR" "$REPORT_DIR"
 : > "$E2E_NOTES"
@@ -916,6 +928,7 @@ data_seed() {
   # connect to <host> port 443 via 127.0.0.1" (the 26.04 runners, 2026-11-05).
   # (A variable, not a pipe: under pipefail curl's own failure would fail it.)
   local out
+  # download-retry: none; a probe that must fail at the closed port
   out=$("${OFFLINE[@]}" curl -fsS --max-time 20 -o /dev/null https://raw.githubusercontent.com/ 2>&1 || true)
   if ! offline_blocked "$out"; then
     echo "$out"
@@ -1006,7 +1019,11 @@ done
 # from its source first on a scheduled run (E2E_FETCH_ORDER).
 MIRROR_OWNED=false
 if [ -z "${E2E_MIRROR_CACHE:-}" ]; then E2E_MIRROR_CACHE="${E2E_WORK}/mirror" MIRROR_OWNED=true; fi
-export E2E_MIRROR_CACHE
+# The fetch/ rows: og setup takes a pinned download from there (a copy named
+# KIND-CHECKSUM that passes its check) before it asks the URL, whatever
+# GENOME_DIR the case gives the installer.
+OG_FETCH_CACHE="${E2E_MIRROR_CACHE}/fetch"
+export E2E_MIRROR_CACHE OG_FETCH_CACHE
 names=() results=() times=()
 failed=0
 ri=0
@@ -1062,7 +1079,11 @@ for c in "${CASES[@]}"; do
   esac
   secs=$(( $(date +%s) - start ))
   names+=("$name"); results+=("$result"); times+=("${secs}s")
-  printf '%s\t%s\t%s\t%s\n' "$name" "$result" "$secs" "$JOB" >> "${REPORT_DIR}/results.tsv"
+  if [ -n "$FEED_LIST" ] && grep -qxF "$name" "$FEED_LIST"; then
+    printf '%s\t%s\t%s\t%s\tfeed\n' "$name" "$result" "$secs" "$JOB" >> "${REPORT_DIR}/results.tsv"
+  else
+    printf '%s\t%s\t%s\t%s\n' "$name" "$result" "$secs" "$JOB" >> "${REPORT_DIR}/results.tsv"
+  fi
   [ "$TRACE" = true ] && trace_case "$name" "$tstart" "$secs"
   echo "${name}: ${result}"
 done
