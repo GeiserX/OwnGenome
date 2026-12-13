@@ -47,8 +47,9 @@
 //!   file, makes the decision again.
 //! - The evidence carries the token it was made under: the caller passes
 //!   [`Plan::sketch_prefix`] to `og identity extract --prefix`. The
-//!   stored name carries it or the mask digest, and `relate` writes that name
-//!   and the anchor sketch's into each pairs table. [`bind`] reads them:
+//!   stored name carries a digest of it and the extraction fingerprint.
+//!   `relate` writes that name and the anchor sketch's into each pairs
+//!   table. [`bind`] reads them:
 //!   a sketch made under another plan, or a table that does not name this
 //!   input's sketch and the planned anchor's, is refused.
 //! - A sample holds a label only through its current inputs, one per role:
@@ -192,8 +193,6 @@ pub struct Plan {
     pub verdict: Verdict,
     pub kind: Kind,
     pub stamp: Stamp,
-    /// Ordered extraction queries with exact contig spellings.
-    query: Option<String>,
     /// The input's evidence fingerprint ([`evidence::fingerprint`]).
     pub evidence: String,
     /// The key its own verdict is decided on: as the sample's anchor, or
@@ -227,14 +226,13 @@ impl Plan {
         format!("{}{}-", exact::RAW, &self.token[..32])
     }
 
-    /// What the name starts with once `og identity extract` has kept
-    /// a variants-only VCF's sketch to its exact calls:
-    /// `og.exact-<mask digest>-` ([`exact::MARKED`]).
-    pub fn exact_prefix(&self) -> String {
+    /// The name after extraction. The plan independently computed the
+    /// fingerprint from the requested input and ordered query.
+    pub fn extracted_prefix(&self) -> String {
         exact::marked_prefix(
             &self.sketch_prefix(),
-            &self.stamp.content_sha256,
-            self.query.as_deref().unwrap_or_default(),
+            &self.evidence,
+            matches!(self.kind, Kind::Vcf | Kind::Chip),
         )
     }
 }
@@ -465,7 +463,7 @@ fn anchor_compare(
 /// anchor sketch's bytes.
 fn token(req: &Request, p: &Plan) -> String {
     let mut t = format!(
-        "og-identity-plan-v5\nsample\t{}\nrole\t{}\nstamp\t{}\t{}\t{}\nevidence\t{}\nkey\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
+        "og-identity-plan-v6\nsample\t{}\nrole\t{}\nstamp\t{}\t{}\t{}\nevidence\t{}\nkey\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
         req.sample,
         req.role.as_str(),
         p.stamp.size,
@@ -679,7 +677,6 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
         verdict,
         kind,
         stamp,
-        query,
         evidence: ev,
         key,
         already,
@@ -692,24 +689,14 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
     Ok((plan, binding))
 }
 
-/// Refuses evidence not made under `p`: a sketch whose stored name does
-/// not carry the plan's token, and a pairs table that does not name the
-/// input's sketch and the planned anchor's. Only a comparison
-/// that runs reads a table. A VCF without reference blocks is compared at
-/// its exact panel calls only: its sketch must come from `og identity
-/// extract` ([`crate::exact`]), so the name it stores starts with
-/// [`Plan::exact_prefix`], and so must the input's name in every table,
-/// whether or not the sketch itself was given.
+/// Both the sketch and a table supplied on its own must name a completed
+/// extraction for this plan. A raw VCF gets the specific missing-mask
+/// diagnostic. No sample suffix can turn a raw head into a completed one.
 fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), IdentityError> {
     let raw = p.sketch_prefix();
-    let exact = p.exact_prefix();
-    // The two forms differ in their fixed head (`og-` and `og.exact-`), so
-    // no name somalier gives a raw sketch starts with the exact prefix,
-    // whatever label the VCF carries.
-    let ours = |id: &str| id.starts_with(&raw) || id.starts_with(&exact);
+    let expected = p.extracted_prefix();
+    let raw_vcf = |id: &str| matches!(p.kind, Kind::Vcf | Kind::Chip) && id.starts_with(&raw);
     let stale = |with: Option<Other>| IdentityError::Stale { at: req.at(), with };
-    let exact_only = matches!(p.kind, Kind::Vcf | Kind::Chip);
-    let marked = |id: &str| id.starts_with(&exact);
     let not_exact = || {
         IdentityError::Failed(
             Refusal::new("the sketch of the VCF was not made exact (og identity extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.")
@@ -719,11 +706,11 @@ fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), Identity
     let input_id = match &ev.sketch {
         Some(s) => {
             let id = record::sketch_id(s)?;
-            if !ours(&id) {
-                return Err(stale(None));
-            }
-            if exact_only && !marked(&id) {
+            if raw_vcf(&id) {
                 return Err(not_exact());
+            }
+            if !id.starts_with(&expected) {
+                return Err(stale(None));
             }
             Some(id)
         }
@@ -731,13 +718,13 @@ fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), Identity
     };
     let is_input = |n: &str| match &input_id {
         Some(id) => n == id,
-        None => ours(n),
+        None => n.starts_with(&expected) || raw_vcf(n),
     };
     for c in p.compare.iter().filter(|c| c.runs()) {
         let Some(anchor_sketch) = &c.sketch else {
             continue;
         };
-        let anchor_id = record::sketch_id(anchor_sketch)?;
+        let anchor_id = exact::anchor_id(anchor_sketch)?;
         let Some(text) = ev.pairs.get(&c.with) else {
             continue;
         };
@@ -753,7 +740,7 @@ fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), Identity
                 req.other(&c.with)
             })));
         };
-        if exact_only && !marked(&input) {
+        if raw_vcf(&input) {
             return Err(not_exact());
         }
     }

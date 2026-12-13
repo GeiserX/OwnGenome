@@ -82,8 +82,8 @@ fn prefix_of(token: &str) -> String {
     format!("og-{}-", &token[..32])
 }
 
-/// The prefix once og identity extract has made a VCF's sketch exact.
-fn exact_prefix_of(token: &str, args: &[&str]) -> String {
+/// The prefix after og identity extract completes.
+fn extracted_prefix_of(token: &str, args: &[&str]) -> String {
     let path = |flag| {
         args.windows(2)
             .find(|pair| pair[0] == flag)
@@ -92,9 +92,19 @@ fn exact_prefix_of(token: &str, args: &[&str]) -> String {
     let input = og_identity::record::file_sha256(path("--input").unwrap()).unwrap();
     let query = path("--extract-sites")
         .or_else(|| path("--sites"))
-        .map(|f| og_identity::record::query_digest(f).unwrap())
-        .unwrap_or_default();
-    og_identity::exact::marked_prefix(&prefix_of(token), &input, &query)
+        .map(|f| og_identity::record::query_digest(f).unwrap());
+    let fingerprint = og_identity::evidence::fingerprint(
+        path("--input").unwrap(),
+        &input,
+        path("--reference"),
+        query.as_deref(),
+    )
+    .unwrap();
+    og_identity::exact::marked_prefix(
+        &prefix_of(token),
+        &fingerprint,
+        args.windows(2).any(|a| a == ["--role", "vcf"]),
+    )
 }
 
 /// A sketch in somalier 0.3.7's layout: a version byte, the stored name's
@@ -148,12 +158,7 @@ fn plan_bind(common: &[&str], sketch: &Path, extra: &[&str]) -> (i32, String, St
     let (code, out, err) = og(&args);
     assert_eq!(code, 0, "{err}");
     let (rest, token) = token_of(&out);
-    // A VCF's sketch is the one og identity extract marked.
-    let head = if rest.contains("kind\tvcf\n") || rest.contains("kind\tchip\n") {
-        exact_prefix_of(&token, common)
-    } else {
-        prefix_of(&token)
-    };
+    let head = extracted_prefix_of(&token, common);
     let id = format!("{head}input");
     args[1] = "bind";
     args.extend(["--token", token.as_str()]);
@@ -441,10 +446,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
         &sketch,
         &format!(
             "{}x",
-            exact_prefix_of(
-                &token,
-                &["--input", vcf.to_str().unwrap(), "--sites", &sites]
-            )
+            extracted_prefix_of(&token, &args.iter().map(String::as_str).collect::<Vec<_>>())
         ),
     );
     // bind needs the plan's token.
@@ -515,7 +517,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
             &format!(
                 "{PAIRS}a\tb\t0.04\t300\t900\t0.4\t2000\t2000\t1\t1\t1\t1\t1\t5000\t0\t0\t-1\n"
             ),
-            &format!("{}in2", prefix_of(&token)),
+            &format!("{}in2", extracted_prefix_of(&token, &args)),
             &anchor,
         ),
     )
@@ -1472,7 +1474,7 @@ fn a_sites_copy_whose_renamed_contigs_move_a_site_is_another_panel() {
         token.as_str(),
     ];
     let sketch = g.join("m.somalier");
-    write_sketch(&sketch, &format!("{}m", exact_prefix_of(&token, &args)));
+    write_sketch(&sketch, &format!("{}m", extracted_prefix_of(&token, &args)));
     args.extend(["--sketch", sketch.to_str().unwrap()]);
     let (code, _, err) = og(&args);
     assert_eq!(code, 1, "{err}");

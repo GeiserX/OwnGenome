@@ -1,0 +1,1 @@
+- Bash and Nextflow now refuse identity evidence extracted from a different gVCF, BAM or CRAM, even if its label matches. The check also applies when only the Somalier pairs table is supplied. Supply the original input again to replace an unmarked sketch or one saved before extraction and masking were combined.

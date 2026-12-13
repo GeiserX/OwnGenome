@@ -256,7 +256,7 @@ fn table<'a>(
                 .rows(&[p.rows.0, p.rows.1]),
         ));
     };
-    let sketch = |s: &Option<PathBuf>| record::sketch_id(s.as_deref().expect("sketched"));
+    let sketch = |s: &Option<PathBuf>| crate::exact::anchor_id(s.as_deref().expect("sketched"));
     let (id_a, id_b) = (sketch(&p.sketch_a)?, sketch(&p.sketch_b)?);
     if !genotype::names_pair(t, &id_a, &id_b)? {
         return Err(IdentityError::Failed(
@@ -489,6 +489,8 @@ mod tests {
         d
     }
 
+    const PREFIX: &str = "og.bound-0123456789abcdef0123456789abcdef-";
+
     fn row(g: &Path, sample: &str, label: &str, kind: Kind) {
         let mut b = Binding::new(sample);
         b.add_alias(label, "vcf", "r");
@@ -511,7 +513,7 @@ mod tests {
         b.save(g).unwrap();
         // A sketch in somalier's layout, storing the sample's name in lower
         // case, as the tables below name it.
-        let name = sample.to_lowercase();
+        let name = format!("{PREFIX}{}", sample.to_lowercase());
         let mut bytes = vec![2u8, name.len() as u8];
         bytes.extend_from_slice(name.as_bytes());
         std::fs::write(record::dir(g, sample).join("s.somalier"), bytes).unwrap();
@@ -524,7 +526,9 @@ mod tests {
     fn table(rel: &str, n: &str) -> String {
         let r: f64 = rel.parse().unwrap();
         let ibs2 = (n.parse::<f64>().unwrap() * (0.5 + 0.5 * r)).round();
-        format!("{HEAD}a\tb\t{rel}\t0\t{ibs2}\t1\t2000\t2000\t1\t1\t1\t1\t1\t{n}\t0\t0\t-1\n")
+        format!(
+            "{HEAD}{PREFIX}a\t{PREFIX}b\t{rel}\t0\t{ibs2}\t1\t2000\t2000\t1\t1\t1\t1\t1\t{n}\t0\t0\t-1\n"
+        )
     }
 
     /// The run's sites panel in these tests.
@@ -779,16 +783,28 @@ mod tests {
         // anchor: it settles nothing about B.
         let other = BTreeMap::from([(
             "A:B".to_owned(),
-            table("0.05", "6000").replace("a\tb\t", "a\tc\t"),
+            table("0.05", "6000").replace(&format!("{PREFIX}b"), &format!("{PREFIX}c")),
         )]);
         let e = decide(&pairs, &other, false).remove(0).unwrap_err();
         assert!(e.to_string().contains("names other sketches"), "{e}");
         // The pair's own table, in either order, is read.
         let own = BTreeMap::from([(
             "A:B".to_owned(),
-            table("0.05", "6000").replace("a\tb\t", "b\ta\t"),
+            table("0.05", "6000").replace(
+                &format!("{PREFIX}a\t{PREFIX}b\t"),
+                &format!("{PREFIX}b\t{PREFIX}a\t"),
+            ),
         )]);
         assert!(decide(&pairs, &own, false)[0].is_ok());
+        // Even a table naming the actual stored sketches cannot legitimize
+        // a token-only anchor left by an earlier run.
+        std::fs::write(record::dir(&g, "B").join("s.somalier"), b"\x02\x06og-p-b").unwrap();
+        let old = BTreeMap::from([(
+            "A:B".to_owned(),
+            table("0.05", "6000").replace(&format!("{PREFIX}b"), "og-p-b"),
+        )]);
+        let err = decide(&pairs, &old, true).remove(0).unwrap_err();
+        assert!(err.to_string().contains("lacks extraction evidence"));
         let _ = std::fs::remove_dir_all(&g);
     }
 

@@ -100,16 +100,11 @@ fn renamed(text: &str, a: &str, b: &str) -> String {
 }
 
 /// `e` made under `p`, as `identity_check` makes it: the sketch stores a
-/// name that starts with the plan's prefix (and, for a VCF without
-/// reference blocks, the mark `og identity extract` adds), and each
+/// name that starts with the completed extraction prefix, and each
 /// table names that sketch and the planned anchor's.
 fn made_under(p: &bind::Plan, e: &mut Evidence) {
     e.token = p.token.clone();
-    let head = if matches!(p.kind, Kind::Vcf | Kind::Chip) {
-        p.exact_prefix()
-    } else {
-        p.sketch_prefix()
-    };
+    let head = p.extracted_prefix();
     let id = format!("{head}input");
     if let Some(s) = &e.sketch {
         fs::write(s, sketch_bytes(&id)).unwrap();
@@ -1921,7 +1916,7 @@ fn second_input(tag: &str) -> (Genome, PathBuf, String, bind::Plan, Evidence) {
 fn a_stale_pairs_table_with_a_current_token_is_refused() {
     let (g, f, h, p, e) = second_input("stale-table");
     let r = req(&g, "S", Role::Vcf, &f, &h);
-    let input_id = format!("{}input", p.sketch_prefix());
+    let input_id = format!("{}input", p.extracted_prefix());
     // A table from another check of this sample: the current token, a
     // table that says one person, but of another sketch of the input.
     let mut stale = e.clone();
@@ -1948,6 +1943,43 @@ fn a_stale_pairs_table_with_a_current_token_is_refused() {
     // Nothing was bound; the tables made under the plan are.
     assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
     assert_eq!(bind::bind(&r, &e).unwrap().status, Status::Verified);
+}
+
+#[test]
+fn a_raw_anchor_cannot_verify_a_later_input_even_with_a_fresh_table() {
+    let (g, f, h, p, mut e) = second_input("raw-anchor");
+    let r = req(&g, "S", Role::Vcf, &f, &h);
+    let path = p.compare[0].sketch.as_ref().unwrap();
+    fs::write(
+        path,
+        sketch_bytes("og-0123456789abcdef0123456789abcdef-input"),
+    )
+    .unwrap();
+    made_under(&bind::plan(&r).unwrap(), &mut e);
+    let err = bind::bind(&r, &e).unwrap_err();
+    assert!(err.to_string().contains("lacks extraction evidence"));
+    assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
+}
+
+#[test]
+fn a_saved_split_extractor_anchor_cannot_verify_a_later_input() {
+    let (g, f, h, p, mut e) = second_input("split-anchor");
+    let r = req(&g, "S", Role::Vcf, &f, &h);
+    // The saved name looks complete and the fresh table names that exact
+    // sketch. The old mark cannot prove which file supplied its counts.
+    let path = p.compare[0].sketch.as_ref().unwrap();
+    fs::write(
+        path,
+        sketch_bytes("og.exact-0123456789abcdef0123456789abcdef-input"),
+    )
+    .unwrap();
+    made_under(&bind::plan(&r).unwrap(), &mut e);
+    for sketch in [e.sketch.clone(), None] {
+        e.sketch = sketch;
+        let err = bind::bind(&r, &e).unwrap_err();
+        assert!(err.to_string().contains("lacks extraction evidence"));
+        assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
+    }
 }
 
 #[test]
@@ -2302,11 +2334,11 @@ fn a_raw_sketch_whose_label_looks_marked_is_refused() {
     let labels = [
         "exact-S".to_owned(),
         "og.exact-S".to_owned(),
-        format!("{}S", p.exact_prefix()),
+        format!("{}S", p.extracted_prefix()),
     ];
     for label in &labels {
         let raw = format!("{}{label}", p.sketch_prefix());
-        assert!(!raw.starts_with(&p.exact_prefix()), "{raw}");
+        assert!(!raw.starts_with(&p.extracted_prefix()), "{raw}");
         for given in [None, Some(g.sketch("v.somalier"))] {
             let mut e = ev(given.clone(), &[("S", "same.pairs.tsv")]);
             e.token = p.token.clone();
