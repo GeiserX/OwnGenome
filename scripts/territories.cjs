@@ -1,5 +1,5 @@
 // Reproduce assets/territories.json from GEO GSM3314363, gm12878_05.3dg.gz.
-// tar -xOzf GSM3314363_gm12878_05.tar.gz gm12878_05.3dg.gz | gzip -dc | node tests/explorer/territories.cjs
+// tar -xOzf GSM3314363_gm12878_05.tar.gz gm12878_05.3dg.gz | gzip -dc | node scripts/territories.cjs
 // Coordinates only. No genome positions, alleles or phasing labels survive.
 'use strict';
 const lines = require('node:readline').createInterface({input:process.stdin});

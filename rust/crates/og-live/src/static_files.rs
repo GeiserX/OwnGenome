@@ -11,6 +11,14 @@ use pycompat::text::html_escape;
 use std::fs;
 use std::path::Path;
 
+/// Only the exact locally derived GEO model can be served. The installer
+/// verifies the source archive before generating these bytes.
+pub fn valid_cell(bytes: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    crate::auth::hex(&Sha256::digest(bytes))
+        == "69e5069ce52724035d3752d4aba3632da2f5aef2f8f76a4ed74120afc6ec3eab"
+}
+
 /// The page templates of `assets/live`: served filled in, never as an asset.
 pub const PAGES: [&str; 5] = [
     "index.html",
@@ -268,4 +276,11 @@ mod tests {
         assert_eq!(query_value("next=", "next"), None);
         assert_eq!(query_value("a=b+c", "a").as_deref(), Some("b c"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_pinned_installed_cell_can_be_served() {
+    assert!(!valid_cell(br#"{"accession":"GSM3314363","chains":[]}"#));
+    assert!(!valid_cell(b""));
 }

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const scene = require('../../assets/live/explorer-scales.js');
-const cell = require('../../assets/territories.json');
+const cell = require('./synthetic-cell.cjs');
 const row = {chrom:'chr1', s:110, e:111, pos:111};
 const finding = {gene:'DEMO', viewer:{}, level:'act'};
 const record = {row,finding};
@@ -11,7 +11,7 @@ const model = {chroms:[{n:'chr1',len:200}], bands:{chr1:{
 }}};
 const ref = {g:{n:1,s:[90],e:[141],o:{name:['DEMO']}},x:{n:3,s:[80,107,141],e:[93,116,154]}};
 test('the cell has two homologs per chromosome and no coordinate lookup',()=>{
-  assert.equal(cell.accession,'GSM3314363');
+  assert.equal(cell.accession,'synthetic');
   assert.equal(cell.chains.length,46);
   assert.ok(cell.chains.some(c=>c.breaks?.length));
   assert.ok(cell.chains.every(c=>c.breaks.every(j=>j>0 && j<c.xyz.length/3)));

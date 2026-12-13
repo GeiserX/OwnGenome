@@ -3,7 +3,17 @@ const assert = require('node:assert/strict');
 module.exports = async function flight(page,renderer) {
   const launch=page.locator('.gx-flight');
   assert.equal(await launch.count(),1);
+  // Test a fresh installation first. No GEO data is part of the checkout.
   await launch.click();
+  if(renderer==='webgl2'){
+    await page.waitForSelector('.gx-space[data-ready="yes"]');
+    const panel=page.locator('.gx-space');
+    assert.equal(await panel.getByRole('button',{name:'Nucleus',exact:true}).isDisabled(),true);
+    assert.match(await panel.innerText(),/not installed/);
+    await panel.getByRole('button',{name:'Findings',exact:true}).click();
+    await page.route('**/assets/territories.json',route=>route.fulfill({json:require('./synthetic-cell.cjs')}));
+    await launch.click();
+  }
   const viewer=page.locator('.gx-space');
   await viewer.waitFor();
   if(renderer==='webgl2'){
@@ -17,7 +27,13 @@ module.exports = async function flight(page,renderer) {
     await viewer.getByRole('button',{name:'Gene',exact:true}).click();
     await viewer.locator('.gx-tracks svg').waitFor();
     assert.ok(await viewer.locator('[data-variant-pin]').count()>0);
+    await viewer.getByText('Synthetic demo exon blocks',{exact:true}).waitFor();
     const measure=viewer.locator('input[type=range]');
+    const ruler=viewer.locator('.gx-tracks svg');
+    await ruler.hover({position:{x:40,y:8}});
+    const probed=await measure.inputValue();
+    await ruler.hover({position:{x:120,y:8}});
+    assert.notEqual(await measure.inputValue(),probed);
     await measure.focus();
     await measure.press('ArrowRight');
     await viewer.getByRole('button',{name:'Mark start'}).click();

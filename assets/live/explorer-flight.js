@@ -43,16 +43,29 @@
     }
     const ruler=add(node('div','ruler'),el('span',{},fmt(range.s+1)),el('span',{},fmt(range.e-range.s)+' bp'),el('span',{},fmt(range.e)));
     const measure=el('output',{},'Choose two positions on the ruler to measure.');
+    const cursor=svg('line',{y1:4,y2:69,stroke:'#fff','stroke-width':2});
+    add(plot,cursor);
     let first;
     const slider=el('input',{type:'range',min:range.s+1,max:range.e,value:Math.min(range.e,r.anchor+1),'aria-label':'Base position'});
     function read(){
       const bp=Number(slider.value);
-      measure.textContent=fmt(bp)+(first===undefined?' bp':' · '+fmt(Math.abs(bp-first))+' bp from '+fmt(first));
+      const point=x(bp-1);
+      cursor.setAttribute('x1',point);
+      cursor.setAttribute('x2',point);
+      measure.textContent=r.chr.n+' · '+fmt(bp)+(first===undefined?' bp':' · '+fmt(Math.abs(bp-first))+' bp from '+fmt(first));
     }
     slider.addEventListener('input',read);
+    function probe(e){
+      const box=plot.getBoundingClientRect();
+      const fraction=((e.clientX-box.left)*1000/box.width-30)/940;
+      slider.value=range.s+1+Math.round(fraction*(range.e-range.s-1));
+      read();
+    }
+    plot.addEventListener('pointermove',probe);
+    plot.addEventListener('pointerdown',e=>{probe(e);first=Number(slider.value);read();});
     const mark=button('Mark start',()=>{first=Number(slider.value);read();});
     read();
-    add(host,node('h4','track-title',level===1?'Cytobands':'Local interval · '+(r.exons.length?'exon union':'no exon annotation')),
+    add(host,node('div','kicker','EXPERT · LINKED TRACKS'),node('h4','track-title',level===1?'Cytobands':'Local interval · '+(r.exons.length?'exon union':'no exon annotation')),
       plot,ruler,slider,add(node('div','ruler'),mark,measure));
     if(level!==0)add(host,node('p','read-note',r.pins.length+' visible variant start(s) in the selected locus. Reads unavailable.'));
   }
@@ -68,7 +81,11 @@
     space.setAttribute('aria-label','Genome in three dimensions');
     const stage=node('div','universe'),side=node('aside','narrative');
     const overlay=node('div','overlay'),levelName=node('div','level'),heading=node('h3','focus');
+    const badge=node('span','demo-flag','Synthetic demo exon blocks');
+    badge.hidden=true;
     const location=node('div','location'),caption=node('p','caption3');
+    const missing=node('p','model-missing','Nucleus model not installed. Chromosome and gene views are available.');
+    missing.hidden=true;
     const note=node('p','note3'),status=node('p','status3',cellWarning);
     status.setAttribute('role','status');
     const nav=node('nav','stops'),bar=node('div','playback');
@@ -83,6 +100,7 @@
     const mode=button('Expert',()=>{
       expert=!expert;
       mode.textContent=expert?'Guided':'Expert';
+      space.classList.toggle('gx-expert',expert);
       update();
     });
     const play=button('Play tour',()=>tour ? pause() : start());
@@ -92,9 +110,9 @@
     zoomOut.setAttribute('aria-label','Zoom out');
     add(bar,back,play,mode,zoomOut,zoomIn,reset);
     add(nav,...stopButtons);
-    add(overlay,levelName,heading,location);
+    add(overlay,levelName,heading,location,badge);
     add(stage,overlay,bar,nav);
-    add(side,node('div','kicker','VISIBLE FINDINGS'),switcher,caption,note,status,trackBox,evidence,credits);
+    add(side,node('div','kicker','VISIBLE FINDINGS'),switcher,missing,status,trackBox,caption,note,evidence,credits);
     add(space,stage,side);
     add(dialog,space);
     let renderer,canvas,observer,opener,request,cell,region,protein,selected,active;
@@ -165,19 +183,20 @@
       play.textContent='Pause tour';
       clock=performance.now();
       schedule();
-      let next=1;
+      const first=cell?.chains.length?0:1;
+      let next=first+1;
       function advance(){
         if(tour!==queue)return;
         while(next<names.length && stopButtons[next].disabled)next++;
         if(next>=names.length){
           queue.shift();
           if(!queue.length){pause();return;}
-          const ms=go(0,true);
+          const ms=go(first,true);
           timer=setTimeout(async()=>{
             if(tour!==queue)return;
             await choose(queue[0]);
             if(tour!==queue)return;
-            next=1;
+            next=first+1;
             timer=setTimeout(advance,2700);
           },ms+150);
           return;
@@ -185,7 +204,7 @@
         const ms=go(next++,true);
         timer=setTimeout(advance,ms+3900);
       }
-      const ms=camera===0?0:go(0,true);
+      const ms=camera===first?0:go(first,true);
       timer=setTimeout(advance,ms+3600);
     }
     function magnify(factor){pause();zoom=clamp(zoom*factor,.4,5);schedule();}
@@ -194,6 +213,7 @@
       const f=active.finding,r=active.row;
       const isProtein=level===4 && protein;
       const name=region.chr.n,band=region.band?.name;
+      badge.hidden=!(level===3 && replay && /^DEMO[ABC]$/.test(f.gene) && region.exons.length);
       levelName.textContent='0'+(level+1)+'    /    '+names[level].toUpperCase();
       heading.textContent=['Chromosome territories','Chromosome '+name.replace(/^chr/,''),band?name.replace(/^chr/,'')+band:'Interval',f.gene||'Reported interval',protein?.example?'NUDT4B · example':f.gene][level];
       location.textContent=model.doc.build+'   /   '+(f.viewer?'':'Gene span · ')+window.PGPExplorerData.locus(r);
@@ -251,14 +271,16 @@
       try{
         const options={signal,mode:'same-origin',redirect:'error'};
         const [data,genes,match]=await Promise.all([
-          cell||fetch('../../assets/territories.json',options).then(r=>r.json()),
+          cell||fetch('../../assets/territories.json',options).then(r=>r.ok?r.json():null).catch(()=>null),
           loadGenes(region.chr).catch(()=>null),lookup(record,signal).catch(()=>null)]);
         if(signal.aborted || !renderer)return;
-        cell=data;
+        cell=data?.chains?.length?data:{chains:[]};
+        missing.hidden=cell.chains.length>0;
+        if(!missing.hidden && level===0)level=camera=1;
         protein=match;
         region=S.region(model,record,choices,genes?.state==='ready'?genes:null);
         renderer.set(cell,region,protein);
-        stopButtons.forEach((b,i)=>b.disabled=(i===4 && !protein)||(i===2 && !region.band));
+        stopButtons.forEach((b,i)=>b.disabled=(i===0 && !cell.chains.length)||(i===4 && !protein)||(i===2 && !region.band));
         play.disabled=false;
         space.dataset.ready='yes';
         update();draw();
@@ -355,6 +377,7 @@
       canvas?.remove();
       canvas=null;
       delete space.dataset.ready;
+      cell=null;
     }
     function hide(){
       dispose();

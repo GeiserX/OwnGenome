@@ -116,3 +116,6 @@ site/
 # beside the bin/og shim (rust/og.sh)
 /rust/target/
 /bin/.og/
+
+# Locally derived Dip-C model, never redistributed.
+/assets/territories.json

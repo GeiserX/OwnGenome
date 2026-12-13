@@ -24,4 +24,4 @@ Separate changes cover navigation and evidence, regional data, offline protein p
 
 ## Reproducing the cell model
 
-Use the [GSM3314363 archive](https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM3314nnn/GSM3314363/suppl/GSM3314363_gm12878_05.tar.gz) with SHA-256 `4b1297d1fc4a4bd28ae2b16b2299668ee6d7599a19570841708bf5cb5542fb4e`. Pipe the decompressed 3DG member into `node tests/explorer/territories.cjs` as shown in that file. Keep only the mean XYZ per occupied 500 kb bin for each homolog. The browser receives no hg19 base positions or phase labels. The [GEO terms](https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html) and the source are in NOTICE.
+Use the [GSM3314363 archive](https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM3314nnn/GSM3314363/suppl/GSM3314363_gm12878_05.tar.gz) with SHA-256 `4b1297d1fc4a4bd28ae2b16b2299668ee6d7599a19570841708bf5cb5542fb4e`. Pipe the decompressed 3DG member into `node scripts/territories.cjs` as shown in that file. Keep only the mean XYZ per occupied 500 kb bin for each homolog. The browser receives no hg19 base positions or phase labels. The [GEO terms](https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html) and the source are in NOTICE.
