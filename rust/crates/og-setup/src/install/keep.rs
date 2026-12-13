@@ -235,6 +235,9 @@ pub fn adopt_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) {
+    if crate::fetch::resolved(Path::new(old)) == crate::fetch::resolved(Path::new(new)) {
+        return;
+    }
     let old_part = format!("{old}.part");
     if exists(old) && exists(new) {
         // Only files are checked: fetch downloads into a NEW that is no file.

@@ -771,8 +771,9 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         ),
         ("callable_mask_chrY.fasta.gz", mask_url, mask_sha),
     ];
-    // Hard-link files that still match their own pins, so replacing the
-    // tree directory keeps them even if the download cannot be repeated.
+    // Hard-link regular files that still match their own pins (and copy
+    // symlink targets into regular files so removing tree_dir never leaves
+    // a dangling link), keeping them even if the download cannot be repeated.
     let mut retained = Vec::new();
     for (file, _, pin) in &auxiliary {
         let from = tree_dir.join(file);
@@ -780,10 +781,21 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             continue;
         }
         let to = staging_dir.join(file);
-        if let Err(e) = std::fs::hard_link(&from, &to) {
+        let is_symlink = std::fs::symlink_metadata(&from).is_ok_and(|m| m.file_type().is_symlink());
+        let staged = if is_symlink {
+            std::fs::copy(&from, &to).map(|_| ())
+        } else {
+            std::fs::hard_link(&from, &to)
+        };
+        if let Err(e) = staged {
+            let (cmd, verb) = if is_symlink {
+                ("cp", "copy")
+            } else {
+                ("ln", "link")
+            };
             let _ = writeln!(
                 err,
-                "ln: cannot link '{}' to '{}': {}",
+                "{cmd}: cannot {verb} '{}' to '{}': {}",
                 show(&from),
                 show(&to),
                 os(&e)

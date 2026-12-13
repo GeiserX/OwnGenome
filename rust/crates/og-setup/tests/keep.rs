@@ -232,6 +232,129 @@ fn adopt_validates_copies_and_preserves_resumable_partials() {
     clear(&d);
 }
 
+#[test]
+fn adopt_skips_when_old_and_new_are_same_entry_or_symlinked_parent() {
+    let d = scratch("adopt-same");
+    let real_dir = d.join("real");
+    let link_dir = d.join("link");
+    fs::create_dir_all(&real_dir).unwrap();
+    std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+    let file = real_dir.join("dbsnp.vcf.gz");
+    fs::write(&file, "good").unwrap();
+    let verify = |p: &str| fs::read_to_string(p).is_ok_and(|body| body == "good");
+
+    // 1. Exact same path: must not delete the file.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    keep::adopt_with(
+        &file.to_string_lossy(),
+        &file.to_string_lossy(),
+        true,
+        true,
+        &verify,
+        &mut out,
+        &mut err,
+    );
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert!(file.is_file(), "adopt deleted the file when old == new");
+
+    // 2. Same entry via symlinked parent directory: must not delete the file.
+    let alias = link_dir.join("dbsnp.vcf.gz");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    keep::adopt_with(
+        &alias.to_string_lossy(),
+        &file.to_string_lossy(),
+        true,
+        true,
+        &verify,
+        &mut out,
+        &mut err,
+    );
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert!(
+        file.is_file(),
+        "adopt deleted the file when old and new resolved to the same entry via symlinked parent"
+    );
+
+    // 3. Distinct entries: still cleans up old after verifying new.
+    let other_dir = d.join("other");
+    fs::create_dir_all(&other_dir).unwrap();
+    let other = other_dir.join("dbsnp.vcf.gz");
+    fs::write(&other, "good").unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    keep::adopt_with(
+        &other.to_string_lossy(),
+        &file.to_string_lossy(),
+        true,
+        true,
+        &verify,
+        &mut out,
+        &mut err,
+    );
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert!(!other.exists(), "distinct old entry should be cleaned up");
+    assert!(file.is_file(), "new entry should remain");
+
+    clear(&d);
+}
+
+#[test]
+fn relative_og_downloads_resolves_against_cwd_not_stale_pwd() {
+    let d = scratch("rel-dl");
+    let genome = d.join("genome");
+    fs::create_dir_all(&genome).unwrap();
+    let cwd = std::env::current_dir().unwrap();
+
+    let mut vars = BTreeMap::new();
+    vars.insert("PWD".to_owned(), "/stale/old/pwd".to_owned());
+    vars.insert("OG_DOWNLOADS".to_owned(), "cache".to_owned());
+    let mut err = Vec::new();
+    let r = Run::new(
+        &d,
+        Vars::from_map(vars),
+        "scripts/setup.sh",
+        &genome.to_string_lossy(),
+        false,
+        &mut err,
+    )
+    .unwrap_or_else(|c| panic!("Run::new exited {c}: {}", String::from_utf8_lossy(&err)));
+    let expected = std::path::absolute(Path::new("cache"))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        r.vars.get("OG_DOWNLOADS"),
+        Some(expected.as_str()),
+        "relative OG_DOWNLOADS must resolve against cwd ({}), not stale PWD",
+        cwd.display()
+    );
+
+    // Absolute OG_DOWNLOADS stays unchanged.
+    let abs = d.join("abs-cache");
+    let mut vars2 = BTreeMap::new();
+    vars2.insert("PWD".to_owned(), "/stale/old/pwd".to_owned());
+    vars2.insert(
+        "OG_DOWNLOADS".to_owned(),
+        abs.to_string_lossy().into_owned(),
+    );
+    let mut err2 = Vec::new();
+    let r2 = Run::new(
+        &d,
+        Vars::from_map(vars2),
+        "scripts/setup.sh",
+        &genome.to_string_lossy(),
+        false,
+        &mut err2,
+    )
+    .unwrap();
+    assert_eq!(
+        r2.vars.get("OG_DOWNLOADS"),
+        Some(abs.to_string_lossy().as_ref())
+    );
+
+    clear(&d);
+}
+
 struct LockNotice(mpsc::Sender<()>, Vec<u8>);
 
 impl Write for LockNotice {
