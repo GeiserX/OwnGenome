@@ -44,7 +44,11 @@ scripts/03c-strelka2-germline.sh	main	index-guard	if [ ! -f "$VARIANTS" ] || [ !
 scripts/04-manta.sh	main	index-guard	if [ ! -f "$WROTE" ] || [ ! -f "${WROTE}.tbi" ]; then	checks that this workflow wrote both files after clearing its fixed output paths
 scripts/lib/common.sh	input_stamp	input-stamp	|| { echo "ERROR: input_stamp: no file ${f}" >&2; return 1; }	records file metadata for the legacy input stamp and fails if stat cannot read it
 scripts/lib/common.sh	input_stamp	mtime-read	sm=$(stat -L -c '%s %Y' "$f" 2>/dev/null || stat -L -f '%z %m' "$f" 2>/dev/null) \	records file metadata for the legacy input stamp and fails if stat cannot read it
+scripts/generate-report.sh	main	contract-read:24	--charts-json "$destination/${SAMPLE}_charts.json")	directs the renderer to a new output in the empty staging folder
+scripts/generate-report.sh	main	contract-read:24	-o "$destination/${SAMPLE}_report.txt"	directs the renderer to a new output in the empty staging folder
+scripts/generate-report.sh	main	contract-read:24	from+=(--search-index "$destination/${SAMPLE}_search_index.json"	directs the renderer to a new output in the empty staging folder
 scripts/generate-report.sh	main	contract-read:24	elif [ -f "$SAMPLE_DIR/${SAMPLE}_report.html" ]; then	an existing page selects HTML as a second format to regenerate from the fresh collection
+scripts/generate-report.sh	main	contract-read:24	outputs+=(--html-on-setting-change "$destination/${SAMPLE}_report.html")	stages a new page on a snapshot preference change from the same fresh collection
 scripts/generate-report.sh	main	contract-read:24	outputs+=(-o "$destination/${SAMPLE}_report.html")	requests a new HTML file in the empty staging folder alongside the text render
 scripts/generate-report.sh	main	contract-read:24	if [ ! -f "$stage/${SAMPLE}_report.txt" ]; then	checks that this render wrote the text file into its empty staging folder
 scripts/run-all.sh	main	contract-read:24	html=$(publication_status "$report" "${S}/${SAMPLE}_report.html")	reports the available files after publication without reusing a result

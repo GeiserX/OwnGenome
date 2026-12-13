@@ -1,0 +1,1 @@
+- The genome map no longer says "No run of homozygosity of 5 Mb or more" for the whole genome when the step 11 file shows sites on only some autosomes, or no sites at all (an old segments-only file). The sentence then says it covers only what step 11 assessed and is not a genome-wide result.

@@ -171,7 +171,7 @@ pub fn check_bam(path: &str) -> Result<Result<String, String>, Error> {
 pub type Genes = Vec<(String, Vec<(String, String)>)>;
 
 fn list_repr(items: &[&str]) -> String {
-    let inner: Vec<String> = items.iter().map(|s| og_filters::py_repr(s)).collect();
+    let inner: Vec<String> = items.iter().map(|s| crate::consumer::py_repr(s)).collect();
     format!("[{}]", inner.join(", "))
 }
 
@@ -232,11 +232,7 @@ pub(crate) fn load_genes(path: &str) -> Result<Genes, Error> {
 /// `/pgp-bin/.og/...` beside `/pgp-assets` does not count: the step passes
 /// `--genes`).
 fn default_genes() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .map(|d| d.join("assets").join("paraphase_genes.tsv"))
-        .find(|p| p.is_file())
+    og_io::assets::beside_exe("paraphase_genes.tsv").map(|a| a.join("paraphase_genes.tsv"))
 }
 
 // --- reading Paraphase's JSON ----------------------------------------------------
@@ -609,12 +605,37 @@ fn sv_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
         .into_iter()
         .map(|(hap, kind)| Ok(format!("{} ({hap})", text_of(kind, r.name, "sv_called")?)))
         .collect::<Result<Vec<_>, Error>>()?;
-    let detail = if svs.is_empty() {
-        "no intron 22 inversion or h1/h2 deletion found".to_owned()
-    } else {
+    let total = r.cn("total_cn")?;
+    let detail = if !svs.is_empty() {
         svs.join("; ")
+    } else if !total.some {
+        // Paraphase 4.1.0 writes a null total_cn with an empty sv_called
+        // when it resolved too few copies of the repeat (src/genes/f8.rs).
+        "Paraphase could not assess the intron 22 inversion or h1/h2 deletion: it resolved too few copies of the intron 22 repeat, so neither is excluded".to_owned()
+    } else {
+        // Only plain int22h1, h2 and h3 copies support a negative. A
+        // junction that fits an inversion or a duplication
+        // (int22invorduphap), an uncalled deletion junction (int22delhap)
+        // or a copy Paraphase could not place (unknownhap) leaves it open.
+        let mut odd: Vec<&str> = Vec::new();
+        for h in r.hap_names()? {
+            let plain = ["_int22h1hap", "_int22h2hap", "_int22h3hap"]
+                .iter()
+                .any(|t| h.contains(t));
+            if !plain && !odd.contains(&h) {
+                odd.push(h);
+            }
+        }
+        if odd.is_empty() {
+            "no intron 22 inversion or h1/h2 deletion found".to_owned()
+        } else {
+            format!(
+                "no intron 22 inversion or h1/h2 deletion called, but one could not be excluded: haplotype(s) {} match no plain int22h1, h2 or h3 copy (a junction that fits an inversion or a duplication, an uncalled deletion junction, or a copy Paraphase could not place)",
+                odd.join(", ")
+            )
+        }
     };
-    Ok(GeneRow::new(gene, r.cn("total_cn")?, detail))
+    Ok(GeneRow::new(gene, total, detail))
 }
 
 fn repeat_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
@@ -1211,5 +1232,23 @@ mod tests {
     #[test]
     fn check_bam_help_names_the_paraphase_licence() {
         assert!(help(&["check-bam", "--help"]).contains(NOTICE));
+    }
+
+    #[test]
+    fn a_bad_catalog_header_quotes_latin1_controls_as_python() {
+        // Python's repr escapes the C1 controls, NBSP and the soft hyphen.
+        let d = tmp("c1");
+        let p = d.join("genes.tsv");
+        std::fs::write(&p, "re\u{85}gion\tge\u{a0}ne\tfi\u{ad}eld\n").unwrap();
+        let path = p.display().to_string();
+        let err = load_genes(&path).unwrap_err().0;
+        assert_eq!(
+            err,
+            format!(
+                "{path}: header ['re\\x85gion', 'ge\\xa0ne', 'fi\\xadeld'], \
+                 want ['region', 'gene', 'field', 'reading', 'source']"
+            )
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -24,7 +24,8 @@ case "${1##*/}" in
     done
     d=$(host "$run_dir")
     mkdir -p "$d"
-    printf '#!/usr/bin/env python\n' > "${d}/runWorkflow.py" ;;
+    printf 'configured workflow\n' > "${d}/runWorkflow.py"
+    [ -s "${d}/runWorkflow.py" ] || { echo "Missing or empty configured workflow" >&2; exit 1; } ;;
   runWorkflow.py)
     d="$(dirname "$(host "$1")")/results/variants"
     mkdir -p "$d"

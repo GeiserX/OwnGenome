@@ -1,0 +1,1 @@
+- `og str catalog` now converts STRchive v2.30.0 without stopping at FAME8_RAI1. Seven FAME loci and SCA31 lack a benign maximum in both v2.28.0 and v2.30.0. Step 9b keeps the motif counts from reads without assigning a size grade. Re-run `scripts/setup.sh --strchive-data <genome_dir>` to refresh an existing catalog.

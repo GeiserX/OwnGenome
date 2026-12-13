@@ -130,12 +130,15 @@ rm -f "${OUT}.tmp.vcf.gz"
 PASS_VCF="${OUTPUT_DIR}/${SAMPLE}.pass.tmp.vcf.gz"
 NORM_VCF="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.vcf.gz"
 REF_TARGETS="${OUTPUT_DIR}/${SAMPLE}.ref_contigs.tmp.tsv"
-trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS"' EXIT
+NORM_LOG="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.log"
+trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS" "$NORM_LOG"' EXIT
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools view -f PASS,. -Oz -o "$(cpath "$PASS_VCF")" "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz"
 # Split and left-align against the reference (see the header). -T keeps the
 # contigs the reference holds: bcftools norm stops at the first record whose
-# contig the FASTA lacks. -c w warns on a REF base that differs, as step 06.
+# contig the FASTA lacks. -c wx warns on a REF base that differs and leaves
+# the record out: an allele whose REF is not the reference's is not the
+# variant it names, and VEP would annotate it as if it were.
 # --keep-sum AD (when the VCF has AD): a split 1/2 keeps the reads of the other ALT in its REF
 # count, so the allele balance of each half stays true. The split writes the
 # ALT the sample does not carry as 0/0 (0/1 with ALT A,C gives a 0/0 record
@@ -152,8 +155,16 @@ fi
 KEEP_SUM=()
 PASS_HDR=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" bcftools view -h "$(cpath "$PASS_VCF")")
 case "$PASS_HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM=(--keep-sum AD) ;; esac
-run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bcftools norm -m -any ${KEEP_SUM[@]+"${KEEP_SUM[@]}"} -c w -f "$REF_FASTA_C" -T "$(cpath "$REF_TARGETS")" -Oz -o "$(cpath "$NORM_VCF")" "$(cpath "$PASS_VCF")"
+if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+  bcftools norm -m -any ${KEEP_SUM[@]+"${KEEP_SUM[@]}"} -c wx -f "$REF_FASTA_C" -T "$(cpath "$REF_TARGETS")" -Oz -o "$(cpath "$NORM_VCF")" "$(cpath "$PASS_VCF")" 2> "$NORM_LOG"; then
+  cat "$NORM_LOG" >&2
+  exit 1
+fi
+cat "$NORM_LOG" >&2
+REF_MISMATCH=$(grep -c '^REF_MISMATCH' "$NORM_LOG" || true)
+if [ "$REF_MISMATCH" -gt 0 ]; then
+  echo "NOTICE: ${REF_MISMATCH} records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they are left out of the annotation. The first: $(awk -F'\t' '/^REF_MISMATCH/ && n < 5 {printf "%s%s:%s", (n++ ? ", " : ""), $2, $3}' "$NORM_LOG"). Check that the VCF was called on this reference."
+fi
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools view -i 'ALT!="." && GT~"[1-9]"' -Oz -o "$(cpath "$PASS_VCF")" "$(cpath "$NORM_VCF")"
 rm -f "$NORM_VCF"

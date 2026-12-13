@@ -1,0 +1,1 @@
+- CI: `tests/parity/known.tsv` merges with git's union driver, so two pull requests that each add rows to it no longer conflict when they land together. A new test holds the file to the shape a union merge needs: a final newline, four non-empty columns per row, no row twice.

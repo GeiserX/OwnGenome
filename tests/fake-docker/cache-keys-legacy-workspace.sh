@@ -27,7 +27,8 @@ case "${1##*/}" in
     done
     d=$(host "$run_dir")
     mkdir -p "$d"
-    printf '#!/usr/bin/env python\n' > "${d}/runWorkflow.py" ;;
+    printf 'configured workflow\n' > "${d}/runWorkflow.py"
+    [ -s "${d}/runWorkflow.py" ] || { echo "Missing or empty configured workflow" >&2; exit 1; } ;;
   runWorkflow.py)
     d="$(dirname "$(host "$1")")/results/variants"
     mkdir -p "$d"
@@ -55,7 +56,8 @@ legacy() {
   seed_sample "$GENOME_DIR" sample1
   local d="${GENOME_DIR}/sample1/${dir}"
   mkdir -p "$d"
-  printf '#!/usr/bin/env python\n' > "${d}/runWorkflow.py"
+  printf 'configured workflow\n' > "${d}/runWorkflow.py"
+  [ -s "${d}/runWorkflow.py" ] || fail "Missing or empty legacy workflow"
   if [ "$dir" = vcf_strelka2 ]; then
     local bam="${GENOME_DIR}/sample1/aligned/sample1_sorted.bam"
     printf 'bam=%s reference=%s image=%s\n%s\n' "$bam" "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta" \

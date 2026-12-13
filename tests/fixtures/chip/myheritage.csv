@@ -2,6 +2,7 @@
 # Synthetic test fixture for tests/test_chip_to_vcf_mt.py: made-up positions and
 # genotypes on a made-up reference, in the layout of a MyHeritage export
 # (quoted CSV, a column header row, Windows line endings).
+# MyHeritage: human reference build 37
 RSID,CHROMOSOME,POSITION,RESULT
 "rs9000001","1","101","AG"
 "rs9000002","1","202","CC"

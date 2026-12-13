@@ -276,11 +276,49 @@ pub fn mapq0_why_not(share: f64, floor: f64) -> Option<String> {
 pub const SMN1_NOT_PROOF: &str =
     "This marker does not prove 2+0, and its absence does not rule 2+0 out.";
 
+/// SMN1 and SMN2 copies taken for the marker's depth rule when the agCN is
+/// not resolved: the high end of the usual 2 to 6.
+pub const SMN_AGCN_UNKNOWN: i64 = 6;
+
+/// The pooled reads SMN1's marker needs before it may say `not seen` at
+/// `agcn` SMN1 and SMN2 copies (unknown: [`SMN_AGCN_UNKNOWN`]): the fewest,
+/// from the marker's own floor up, at which one copy with G among them
+/// gives `max_absent` G reads or fewer less than 1 time in 20 (binomial,
+/// each read from one copy at random). 18 at agCN 4, 27 at agCN 6.
+pub fn smn1_not_seen_depth(agcn: Option<i64>) -> u64 {
+    let m = &SMN1_27134;
+    let copies = agcn.filter(|&c| c > 0).unwrap_or(SMN_AGCN_UNKNOWN);
+    let p = 1.0 / copies as f64;
+    let miss = |n: u64| -> f64 {
+        let mut term = (1.0 - p).powi(n as i32);
+        let mut sum = term;
+        for i in 0..m.max_absent.min(n) {
+            term *= (n - i) as f64 / (i + 1) as f64 * p / (1.0 - p);
+            sum += term;
+        }
+        sum
+    };
+    let mut n = m.min_depth;
+    while p < 1.0 && miss(n) >= 0.05 {
+        n += 1;
+    }
+    n
+}
+
 /// Step 35's SMN1 marker table: the marker's reading beside the SMN1 psCN
-/// of the SMN table (`smn`, read by [`crate::smn::read`]).
+/// of the SMN table (`smn`, read by [`crate::smn::read`]). Reads that would
+/// say `not seen` under [`smn1_not_seen_depth`] say `too little depth`: at
+/// fewer reads one SMN1 copy with G among all the SMN copies is too easily
+/// missed.
 pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(String, String)> {
     let m = &SMN1_27134;
-    let a = assess(m, counts);
+    let mut a = assess(m, counts);
+    let need = smn1_not_seen_depth(smn.agcn);
+    let shallow_negative =
+        a.status == Status::NotSeen && a.depth.parse::<u64>().is_ok_and(|d| d < need);
+    if shallow_negative {
+        a.status = Status::TooLittleDepth;
+    }
     let copies = copies_of(&a, smn.agcn.map(|v| v as f64));
     let st = a.status.as_str();
     let head = if a.status == Status::NotAssessed {
@@ -299,7 +337,17 @@ pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(St
                 smn.agcn.expect("copies need the agCN")
             );
         }
-        if a.status == Status::TooLittleDepth {
+        if shallow_negative {
+            let copies = match smn.agcn.filter(|&c| c > 0) {
+                Some(c) => format!("{c} SMN1 and SMN2 copies"),
+                None => {
+                    format!("{SMN_AGCN_UNKNOWN} SMN1 and SMN2 copies (the agCN is not resolved)")
+                }
+            };
+            s += &format!(
+                ", under the {need} reads a 'not seen' needs at {copies}: with fewer, one copy with G would be missed more than 1 time in 20"
+            );
+        } else if a.status == Status::TooLittleDepth {
             s += &format!(", under the {} reads a reading needs", m.min_depth);
         }
         s + ". The reads cannot tell whether a G sits on SMN1 or SMN2."
@@ -416,6 +464,56 @@ mod tests {
             marker_errors(&bad)
                 .iter()
                 .any(|e| e.contains("listed twice"))
+        );
+    }
+
+    #[test]
+    fn smn1_not_seen_needs_depth_for_its_copies() {
+        assert_eq!(smn1_not_seen_depth(Some(4)), 18);
+        assert_eq!(smn1_not_seen_depth(Some(6)), 27);
+        assert_eq!(smn1_not_seen_depth(None), 27);
+        assert_eq!(smn1_not_seen_depth(Some(2)), SMN1_27134.min_depth);
+        let smn = |agcn| crate::smn::SmnRead {
+            pscn: Some(2),
+            text: "2".into(),
+            agcn,
+        };
+        let status = |t: &[(String, String)]| t[2].1.clone();
+        let message = |t: &[(String, String)]| t[9].1.clone();
+        // agCN 4: 15 reads without G cannot say 'not seen'; 18 can.
+        let t = smn1_marker(Some((15, 0, 0)), &smn(Some(4)));
+        assert_eq!(status(&t), "too little depth");
+        assert!(
+            message(&t).contains("under the 18 reads a 'not seen' needs at 4 SMN1 and SMN2 copies"),
+            "{}",
+            message(&t)
+        );
+        assert!(!message(&t).contains("1 in 396"), "{}", message(&t));
+        assert_eq!(
+            status(&smn1_marker(Some((18, 0, 0)), &smn(Some(4)))),
+            "not seen"
+        );
+        // agCN 6: 20 reads with one G is still too little; 27 is enough.
+        assert_eq!(
+            status(&smn1_marker(Some((19, 1, 0)), &smn(Some(6)))),
+            "too little depth"
+        );
+        assert_eq!(
+            status(&smn1_marker(Some((27, 0, 0)), &smn(Some(6)))),
+            "not seen"
+        );
+        // Without the agCN the rule takes six copies.
+        let t = smn1_marker(Some((20, 0, 0)), &smn(None));
+        assert_eq!(status(&t), "too little depth");
+        assert!(
+            message(&t).contains("(the agCN is not resolved)"),
+            "{}",
+            message(&t)
+        );
+        // A present marker at the same depth stays present.
+        assert_eq!(
+            status(&smn1_marker(Some((12, 3, 0)), &smn(Some(4)))),
+            "present"
         );
     }
 
