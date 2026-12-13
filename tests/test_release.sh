@@ -439,8 +439,18 @@ CONDITION="github.ref == 'refs/heads/main'" yq -i \
   "$contract/lint.yml"
 expect 1 "a conditional duplicate of a required job name breaks the release contract" --repo "$T/contract" workflow-contract
 cause "another job in lint.yml can also report as actionlint"
+# A skipped job still reports its name (conclusion "skipped"), so even a
+# duplicate that never runs makes two jobs of that name.
 yq -i '.jobs.actionlint-again.if = false' "$contract/lint.yml"
-expect 0 "a duplicate name on a job that never runs keeps the contract" --repo "$T/contract" workflow-contract
+expect 1 "a duplicate name on a job that never runs still breaks the contract" --repo "$T/contract" workflow-contract
+cause "another job in lint.yml can also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# An empty or blank if is a condition, not a missing one.
+for CONDITION in "" "   "; do
+  CONDITION="$CONDITION" yq -i '.jobs.actionlint.if = strenv(CONDITION)' "$contract/lint.yml"
+  expect 1 "a required job with if: '$CONDITION' breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "expected one main-push job named actionlint"
+done
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # E2E runs on no main push: it must run on a schedule (the nightly and
 # weekly runs on main) and on dispatch (a release's evidence), and its gate
@@ -699,6 +709,12 @@ floor_case 0 "a chr20 floor of exactly 1 is accepted" \
   $'SNP\t1.0\t1\t1.000\nINDEL\t0.935064\t0.942857\t0.958934\n'
 floor_case 1 "a second SNP floor row is refused, not merged" \
   $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\nSNP\t0.5\t0.5\t0.5\n'
+floor_case 1 "a floor row of an unknown class is refused" \
+  $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\nsnp\t0.5\t0.5\t0.5\n'
+floor_case 1 "a floor class with trailing space is refused" \
+  $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\nSNP \t0.5\t0.5\t0.5\n'
+floor_case 1 "a floor row with an extra column is refused" \
+  $'SNP\t0.993773\t0.993734\t0.997496\textra\nINDEL\t0.935064\t0.942857\t0.958934\n'
 floor_table $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\n'
 
 # The image table records the digest each benchmark image resolved to. A

@@ -14,9 +14,10 @@ score_summary() {
     awk -F ',' -v region="$region" -v check_floors="$3" '
         FILENAME == ARGV[1] {
             if (FNR == 1 || !check_floors) next
-            split($0, row, "\t")
-            # One row per class, each floor a decimal in (0, 1].
-            if ((row[1] == "SNP" || row[1] == "INDEL") && ++floor_rows[row[1]] != 1) bad_floor = 1
+            # Exactly four columns, one row per class (SNP or INDEL, exact
+            # case), each floor a decimal in (0, 1].
+            bad_floor = split($0, row, "\t") != 4 || (row[1] != "SNP" && row[1] != "INDEL") \
+                || ++floor_rows[row[1]] != 1
             for (i = 2; i <= 4; i++) {
                 if (row[i] !~ /^(0(\.[0-9]+)?|1(\.0+)?)$/ || row[i] + 0 <= 0) bad_floor = 1
                 floor[row[1], i] = row[i] + 0
