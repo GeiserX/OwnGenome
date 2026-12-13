@@ -7,9 +7,32 @@
 use og_setup::install::{self, Run, Vars, tools};
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+struct Scratch(PathBuf);
+
+impl Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -18,11 +41,11 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> Scratch {
     let d = std::env::temp_dir().join(format!("og-setup-tools-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    d.canonicalize().unwrap()
+    Scratch(d.canonicalize().unwrap())
 }
 
 fn write_exe(path: &Path, body: &str) {
@@ -114,7 +137,6 @@ fn jellyfish_s_hash_size_is_awk_s() {
     let total = tools::jellyfish_size(&fais()[0].1);
     assert_eq!(total, "3088286401", "GRCh38's primary contigs");
     assert_eq!(tools::jellyfish_size(&fais()[1].1), "235000000");
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -166,7 +188,6 @@ fn the_loci_check_refuses_the_rows_awk_refuses() {
         .map(|l| format!("{l}\n"))
         .collect();
     assert_eq!(og, kept);
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -189,7 +210,6 @@ fn the_panel_regions_are_the_shell_pipelines() {
     let kept = tools::kept_loci(text);
     assert_eq!(tools::panel_regions(&kept), want);
     assert!(want.contains("chr2:750001-1650100 "), "{want}");
-    let _ = fs::remove_dir_all(&d);
 }
 
 // --- the memory check of --megane-kmers -------------------------------------------------
@@ -228,7 +248,6 @@ fn the_engine_memory_is_read_from_docker_and_from_podman() {
 /// docker (FIELD .MemTotal) or podman (.Host.MemTotal) with BYTES; every
 /// other call succeeds and prints nothing; each call is logged to LOG.
 fn stub_engine(dir: &Path, name: &str, field: &str, bytes: &str) -> PathBuf {
-    let log = dir.join(format!("{name}.log"));
     let other = if field == "{{.MemTotal}}" {
         "{{.Host.MemTotal}}"
     } else {
@@ -238,8 +257,7 @@ fn stub_engine(dir: &Path, name: &str, field: &str, bytes: &str) -> PathBuf {
     write_exe(
         &path,
         &format!(
-            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = info ]; then\n  case \"$*\" in\n    *'{field}'*) echo {bytes}; exit 0 ;;\n    *'{other}'*) echo 'Error: template: info:1:2: cannot evaluate field' >&2; exit 125 ;;\n  esac\nfi\nexit 0\n",
-            log.display()
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"${{0}}.log\"\nif [ \"$1\" = info ]; then\n  case \"$*\" in\n    *'{field}'*) echo {bytes}; exit 0 ;;\n    *'{other}'*) echo 'Error: template: info:1:2: cannot evaluate field' >&2; exit 125 ;;\n  esac\nfi\nexit 0\n"
         ),
     );
     path
@@ -333,7 +351,6 @@ fn an_engine_too_small_for_megane_is_refused_with_a_diagnostic() {
             )),
             "{engine}: {out}"
         );
-        let _ = fs::remove_dir_all(&d);
     }
 }
 
@@ -409,7 +426,6 @@ fn a_pypgx_tag_at_another_commit_is_refused_with_a_diagnostic() {
     );
     assert!(!g.join("reference/pypgx-bundle").exists());
     assert!(leftovers(&g).is_empty(), "{:?}", leftovers(&g));
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -421,7 +437,6 @@ fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
     let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
     assert_eq!(c.trim_end(), commit);
     assert!(leftovers(&g).is_empty(), "{:?}", leftovers(&g));
-    let _ = fs::remove_dir_all(&d);
 
     // A bundle there at the pin: kept, nothing said. One at another
     // commit: refused, kept.
@@ -439,7 +454,6 @@ fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
         assert_eq!(got.0, want_code, "{there}: {got:?}");
         let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
         assert_eq!(c.trim_end(), there);
-        let _ = fs::remove_dir_all(&d);
     }
 }
 
@@ -459,7 +473,7 @@ fn fake_engine(dir: &Path, name: &str, jellyfish_empty: bool) -> (PathBuf, PathB
     let path = dir.join(name);
     let body = r#"#!/usr/bin/env bash
 set -u
-printf '%s\n' "$*" >> '@LOG@'
+printf '%s\n' "$*" >> "${0}.log"
 [ "${1:-}" = run ] || exit 0
 shift
 maps=()
@@ -514,7 +528,6 @@ case $1 in
 esac
 exit 0
 "#
-    .replace("@LOG@", &log.to_string_lossy())
     .replace("@EMPTY@", if jellyfish_empty { "exit 0" } else { ":" });
     write_exe(&path, &body);
     (path, log)
@@ -835,7 +848,6 @@ fn a_locityper_database_is_built_stamped_and_reused() {
     );
     assert!(c.iter().any(|x| x.contains("locityper target")), "{c:?}");
     assert_eq!(tree_of(&og), built, "the rebuild differs from the build");
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// jellyfish that exits 0 and writes no counts: the install stops with
@@ -857,7 +869,6 @@ fn counts_jellyfish_did_not_write_stop_the_install() {
         "{:?}",
         got.2
     );
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// The BWA index through the fake engine: built, the table's five files
@@ -880,7 +891,6 @@ fn a_bwa_index_is_built_and_found() {
         got.1
     );
     assert!(no_container_ran(&c), "{c:?}");
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// The new index appears complete only after .sa is published. If an
@@ -915,7 +925,6 @@ fn the_bwa_index_publishes_sa_last_and_refuses_directory_targets() {
     }
     assert_eq!(fs::read(with("sa")).unwrap(), b"original sa");
     assert_eq!(fs::read(with("pac").join("keep")).unwrap(), b"user data");
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// Cyrius through the fake engine's pip: installed, INSTALLED where the
@@ -943,7 +952,6 @@ fn cyrius_is_installed_and_found() {
     assert_eq!(got.0, 0, "{got:?}");
     assert!(got.1.contains(") already installed: "), "{}", got.1);
     assert!(no_container_ran(&c), "{c:?}");
-    let _ = fs::remove_dir_all(&d);
 }
 
 // --- paths ---------------------------------------------------------------------------

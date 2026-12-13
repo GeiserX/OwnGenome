@@ -45,11 +45,18 @@ fn preserves_mains_detections(source: &str, case_count: usize) {
         if path == "shell/18-case-comment.sh" {
             minimum = 1;
         }
-        let actual = scan_text(path, source).len();
+        let findings = scan_text(path, source);
+        let actual = findings.len();
         if actual < minimum {
             lost.push(format!(
                 "{path}: main detected {minimum} uses, head detected {actual}"
             ));
+        }
+        if path.ends_with("06-label-block.yml") {
+            assert!(
+                findings.iter().any(|f| f.text.contains("exec pypy3 -V")),
+                "{path}: expected a finding on the 'exec pypy3 -V' line"
+            );
         }
     }
     assert!(
