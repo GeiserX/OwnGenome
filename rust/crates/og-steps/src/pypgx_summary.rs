@@ -728,11 +728,12 @@ pub struct Vcf {
 }
 
 impl Vcf {
-    /// Opens a bgzipped VCF with its `.tbi` or `.csi`, and reads the
+    /// Opens a bgzipped VCF that has a `.tbi` or `.csi`, and reads the
     /// contigs its index and its header name (a header may have no
-    /// `##contig` lines).
+    /// `##contig` lines). The index read is one og built for this file
+    /// ([`og_io::owned_index::open_or_build`]), never the one beside it.
     pub fn open(path: &str) -> io::Result<Vcf> {
-        let reader = og_io::tabix::Reader::open(path)?;
+        let reader = og_io::owned_index::open_or_build(std::path::Path::new(path))?;
         let mut contigs: HashSet<String> = reader.index().names().iter().cloned().collect();
         let mut head = og_io::open(path)?;
         let mut line = String::new();
