@@ -53,6 +53,9 @@ done
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/regen-goldens.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+# The physical path: the Yleaf cases write their working directory, and the
+# harness masks it only when it is the path og sees (macOS: /private/var).
+WORK=$(cd "$WORK" && pwd -P)
 
 # 1. og at the tip.
 start=$SECONDS
@@ -78,7 +81,7 @@ if [ "$n_regen" -gt 0 ]; then
   again=()
   while IFS= read -r c; do again+=("$c"); done < "$WORK/regenerated"
   rc=0
-  scripts/ci/oracle-diff.sh "${again[@]}" > "$WORK/again.log" 2>&1 || rc=$?
+  PARITY_WORK="$WORK/again" scripts/ci/oracle-diff.sh "${again[@]}" > "$WORK/again.log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || { grep -v '^ok ' "$WORK/again.log" >&2; die "the regenerated cases still differ: is the output stable?"; }
 fi
 regen_s=$((SECONDS - start))
