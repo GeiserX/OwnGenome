@@ -258,7 +258,7 @@ Found something interesting? These free tools help you dig deeper:
 
 An important caveat: **different annotation tools may classify the same variant differently**.
 
-VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. Studies have shown that they disagree on consequence predictions for ~5-10% of variants, particularly at splice sites and multi-transcript genes.
+VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. They disagree most on the calls that matter most. In one comparison (McCarthy et al., Genome Medicine 2014), ANNOVAR and VEP on the same Ensembl transcripts agreed on 87% of exonic variants but only 65% of loss-of-function variants. The same tool on RefSeq versus Ensembl transcripts agreed on only 44% of loss-of-function variants. Transcript choice matters as much as the tool: read the consequence on the MANE Select transcript, which step 23 uses first (its `TRANSCRIPT` column says `MANE`), and treat a HIGH call that holds only on another transcript with more doubt.
 
 **What this means for you:**
 - If VEP says a variant is "HIGH impact" but ClinVar says it is benign, **trust ClinVar** (human-reviewed evidence > computational prediction)
