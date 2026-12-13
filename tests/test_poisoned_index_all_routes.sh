@@ -98,17 +98,22 @@ for x in "$@"; do
 done
 [ -z "$wd" ] || wd=$(translate "$wd")
 printf 'CALL %s %s\n' "${image%%@*}" "${args[*]}" >> "$ENGINE_LOG"
-checked=" "
+checked=" " reach=()
 for a in "${seen[@]}"; do
   for tok in $(printf '%s\n' "$a" | tr "\"'=:,;()|<>" ' '); do
     case "$tok" in /*) ;; *) continue ;; esac
     case "$checked" in *" $tok "*) continue ;; esac
     checked+="$tok "
-    case "$tok" in */.input-check.*) echo "REACH $tok" >> "$ENGINE_LOG" ;; esac
     for s in $SUPPLIED; do
       case "$tok" in "$s"|"$s".tbi|"$s".csi) echo "VIOLATION the supplied file reached a container: $tok" >> "$ENGINE_LOG" ;; esac
     done
     [ -f "$tok" ] || continue
+    # A private copy is read once it is complete: a file with the index
+    # built from its own bytes beside it. The call that writes it does not
+    # count, and neither does a call that fails.
+    case "$tok" in */.input-check.*)
+      if [ -f "$tok.tbi" ] || [ -f "$tok.csi" ]; then reach+=("$tok"); fi ;;
+    esac
     for kind in tbi csi; do
       [ -f "$tok.$kind" ] || continue
       want=$(bcftools query -f '%CHROM\n' "$tok" 2>/dev/null | LC_ALL=C sort -u | tr '\n' ' ')
@@ -119,12 +124,19 @@ for a in "${seen[@]}"; do
     done
   done
 done
+reached() {
+  local r
+  for r in ${reach[@]+"${reach[@]}"}; do echo "REACH $r" >> "$ENGINE_LOG"; done
+}
 case "${image%%@*}" in
   "${BCFTOOLS_IMAGE%%@*}"|"${OG_IMAGE%%@*}") ;;
-  *) exit 0 ;;
+  *) reached; exit 0 ;;
 esac
 [ -z "$wd" ] || cd "$wd"
-exec "${args[@]}"
+"${args[@]}"
+status=$?
+[ "$status" -ne 0 ] || reached
+exit "$status"
 ENGINE
 chmod +x "$CONTAINER_ENGINE"
 
