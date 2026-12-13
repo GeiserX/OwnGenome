@@ -1,0 +1,1 @@
+- The step 10 guide is now titled "Relative Telomere Content". It no longer says the value estimates an aging rate or underestimates a true telomere length: it is a count of telomeric reads per million GC-matched reads, not a length.

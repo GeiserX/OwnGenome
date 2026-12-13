@@ -45,6 +45,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use og_io::{AtomicFile, Lines, Utf8};
 use pycompat::fmt::{fixed, general, zero_pad};
+use pycompat::path::join_rel as join;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::io::{self, BufRead, Write};
@@ -152,15 +153,6 @@ fn need_float(s: &str) -> Out<f64> {
 fn head80(line: &str) -> String {
     let end = line.char_indices().nth(80).map_or(line.len(), |(i, _)| i);
     repr(&line[..end])
-}
-
-/// `os.path.join(a, b)` for a relative `b`.
-fn join(a: &str, b: &str) -> String {
-    if a.is_empty() || a.ends_with('/') {
-        format!("{a}{b}")
-    } else {
-        format!("{a}/{b}")
-    }
 }
 
 /// `'0/1'`, `'1|1'`, `'0/0'` to 1, 2, 0; a missing, partial or
@@ -1119,13 +1111,8 @@ fn cmd_genotypes(a: &Args, err: &mut dyn Write) -> Out<()> {
     head.push('\n');
     // Every output is staged and published only when the whole run has
     // passed, so a run that stops leaves the previous set as it was.
-    let samples_path = Path::new(out_dir).join("samples.txt");
-    let mut samples_file =
-        AtomicFile::create(&samples_path).map_err(|e| cannot_write(&samples_path, &e))?;
-    samples_file
-        .write_all(samples.as_bytes())
-        .map_err(|e| cannot_write(&samples_path, &e))?;
-    let mut staged: Vec<(PathBuf, AtomicFile)> = vec![(samples_path, samples_file)];
+    let mut staged = crate::Pending::new();
+    staged.put(Path::new(out_dir).join("samples.txt"), samples.as_bytes())?;
     let mut stale: Vec<PathBuf> = Vec::new();
 
     let vcf_path = a.req("--vcf");
@@ -1163,7 +1150,7 @@ fn cmd_genotypes(a: &Args, err: &mut dyn Write) -> Out<()> {
                 Written::Rows(span, not_read, files) => {
                     spans.push(span);
                     unread += not_read;
-                    staged.extend(files);
+                    staged.files.extend(files);
                 }
                 Written::Empty(path, not_read) => {
                     unread += not_read;
@@ -1202,19 +1189,11 @@ fn cmd_genotypes(a: &Args, err: &mut dyn Write) -> Out<()> {
     for (c, f, l, n, carried, dropped) in &spans {
         text += &format!("{c}\t{f}\t{l}\t{n}\t{carried}\t{dropped}\n");
     }
-    let spans_path = Path::new(out_dir).join("spans.tsv");
-    let mut spans_file =
-        AtomicFile::create(&spans_path).map_err(|e| cannot_write(&spans_path, &e))?;
-    spans_file
-        .write_all(text.as_bytes())
-        .map_err(|e| cannot_write(&spans_path, &e))?;
-    staged.push((spans_path, spans_file));
+    staged.put(Path::new(out_dir).join("spans.tsv"), text.as_bytes())?;
     // Published one rename at a time: the set is not one transaction, and
     // a rename that fails part way leaves part of the new set in place.
     // Stale genotype files go last, once every new file is in place.
-    for (path, file) in staged {
-        file.commit().map_err(|e| cannot_write(&path, &e))?;
-    }
+    staged.commit_all()?;
     for path in stale {
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {

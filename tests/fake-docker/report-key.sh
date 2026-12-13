@@ -163,9 +163,28 @@ has_html() { grep -Eq '(^|[^\\])"html": ?"' "$SNAP"; }
 fresh published
 remember_pair
 has_html || fail "step 24 did not publish its HTML report"
+# Keep the original inode as well as the byte copy. A needless replacement
+# can still be byte-identical within the same minute.
+ln "$html" "$CASE_WORK/original.link"
 run_expect 0 published "${SCRIPTS}/generate-report.sh" sample1
 same_pair
+[[ "$html" -ef "$CASE_WORK/original.link" ]] || fail "unchanged data replaced the original page"
 has_html || fail "the text report right after step 24 withdrew the HTML report of the same data"
+# The snapshot page follows preference changes in both directions.
+for pref in false true; do
+  printf '%s\n' "$pref" > "$S/.owngenome-secondary-findings"
+  run_expect 0 "published-$pref" "${SCRIPTS}/generate-report.sh" sample1
+  has_html && [ -s "$html" ] || fail "preference change did not refresh the snapshot page"
+  for view in "$html" "$S/sample1_report.txt"; do
+    [ -s "$view" ] || fail "preference change left a missing report"
+    if [ "$pref" = false ]; then
+      if grep -q MYBPC3 "$view"; then fail "preference change left a withheld hit visible"; fi
+    else
+      grep -q MYBPC3 "$view" || fail "preference change did not restore a requested hit"
+    fi
+  done
+done
+rm -f "$S/.owngenome-secondary-findings"
 printf 'chr3\t3000\t.\tG\tA\t.\tPASS\tCLNSIG=Pathogenic;CLNREVSTAT=%s;GENEINFO=GENEC:3\tGT\t0/1\n' "$REV" >> "$HITS"
 run_expect 0 published-new-hit "${SCRIPTS}/generate-report.sh" sample1
 [ ! -e "$html" ] || fail "snapshot publication left stale HTML on disk"

@@ -5,7 +5,7 @@
 //! exception Python would have raised, which the report quotes.
 
 use crate::pyio::{PyErr, csv_error, lines, read_text, repr, universal_newlines};
-use og_clinvar::{array_source, unverified_call};
+use og_clinvar::{CallFloor, array_source, unverified_call};
 use og_vcf::Gt;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::text::{lower, split, strip};
@@ -136,29 +136,12 @@ pub(crate) fn read_pypgx_with_marker(
 /// case and in any form: pypgx writes it for a gene it could not call,
 /// step 32 writes it for CYP2D6 when the depth check fails, and a
 /// diplotype with an Indeterminate allele (`*1/Indeterminate`) names no
-/// diplotype either. The rule is `og_steps::pgx_rules::is_call`, the one
-/// summary.json counts with (og-pgx cannot depend on og-steps): two
-/// alleles, neither a no-call text, and one diplotype, not pypgx's
+/// diplotype either. The rule is [`og_steps::pgx_rules::is_call`], the one
+/// summary.json counts with: two alleles, neither a no-call text of
+/// [`og_steps::pgx_rules::NO_CALL`], and one diplotype, not pypgx's
 /// `;`-joined list of possible ones.
 pub fn pypgx_called(diplotype: &str) -> bool {
-    const NO_CALL: [&str; 9] = [
-        "",
-        "none",
-        "n/a",
-        "na",
-        "failed",
-        "indeterminate",
-        "not called",
-        "unknown",
-        ".",
-    ];
-    let no_call = |a: &str| NO_CALL.contains(&lower(strip(a, None)).as_str());
-    let d = strip(diplotype, None);
-    !no_call(d)
-        && d.contains('/')
-        && !d.contains(';')
-        && !d.split('/').any(no_call)
-        && !lower(d).contains("indeterminate")
+    og_steps::pgx_rules::is_call(diplotype)
 }
 
 // --- step 36 -------------------------------------------------------------
@@ -488,6 +471,11 @@ fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr>
         .iter()
         .map(|r| {
             let numeric = |key| cell(r, key).is_some_and(|value| value.parse::<u64>().is_ok());
+            // The table has no floor line, so step 06's default floor applies.
+            let low = CallFloor::default().low(
+                cell(r, "gq").map(str::as_bytes),
+                cell(r, "dp").map(str::as_bytes),
+            );
             let hit = ClinvarHit {
                 chrom: cell_or(r, "chrom", ""),
                 pos: cell_or(r, "pos", ""),
@@ -497,7 +485,7 @@ fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr>
                 geneinfo: cell(r, "geneinfo").map(str::to_owned),
                 clnsig: cell(r, "clnsig").map(str::to_owned),
             };
-            (hit, numeric("gq") || numeric("dp"))
+            (hit, (numeric("gq") || numeric("dp")) && !low)
         })
         .collect())
 }
@@ -512,8 +500,12 @@ pub(crate) fn clinical_clinvar_hits(
     let (hits, held): (Vec<_>, Vec<_>) = if text.starts_with("##fileformat=VCF") {
         let mut lines = text.lines();
         let mut array = false;
+        let mut floor = CallFloor::default();
         let header = loop {
             match lines.next() {
+                Some(line) if line.starts_with("##PGP_CALL_FLOOR=") => {
+                    floor.read_line(line.as_bytes())
+                }
                 Some(line) if line.starts_with("##") => array |= array_source(line),
                 Some(line) if line.starts_with("#CHROM\t") => break line,
                 _ => return Err(PyErr::value(format!("{path}: no VCF column header"))),
@@ -574,9 +566,18 @@ pub(crate) fn clinical_clinvar_hits(
                     })
                 };
                 let numeric = |key| field(key).is_some_and(|value| value.parse::<u64>().is_ok());
+                // A call below step 06's floor, or one whose sample filter
+                // failed, needs confirmation before it can warn about a drug.
+                let low = floor.low(
+                    field("GQ").map(str::as_bytes),
+                    field("DP").map(str::as_bytes),
+                );
+                let failed = field("FT").is_some_and(|ft| !matches!(ft, "" | "." | "PASS"));
                 // Step 06 emits biallelic hits. On unsplit records, the ClinVar
                 // significance cannot be assigned to the ALT the sample carries.
                 let usable = !alt.contains(',')
+                    && !low
+                    && !failed
                     && unverified_call(array, numeric("GQ"), numeric("DP")).is_none();
                 Some((
                     ClinvarHit {

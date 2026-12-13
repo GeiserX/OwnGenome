@@ -161,9 +161,61 @@ done
 # generate-report.sh collects the summary again after step 24 wrote it, so it
 # reads every file as it is then (docs/design/cache-keys.md, rollout -4b):
 # no summary.json is ever reused.
-if grep -q '^Rendering from summary.json' "${S}/logs/generate-report.log"; then
+if grep -Eq '^(Rendering from|Rendered from the saved) summary[.]json' "${S}/logs/generate-report.log"; then
   miss "generate-report.sh rendered from the summary step 24 wrote instead of collecting it again"
 fi
+
+fresh() { touch "${S}/summary.json" && /bin/sleep 1; }
+# The secondary-findings setting the summary was collected under, compared by
+# value: removing the marker, or restoring an older copy of it, leaves nothing
+# newer than summary.json, and a reuse would withhold findings now asked for.
+sf_off() { grep -Eq '^ "secondary_findings": false,?$' "${S}/summary.json"; }
+SFM="${S}/.owngenome-secondary-findings"
+! sf_off || fail "summary.json was collected with secondary findings off before the marker cases"
+printf 'false\n' > "$SFM"
+run_expect 0 sf-off "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "generate-report.sh did not collect a filtered summary after the setting was turned off: $(head -3 "${CASE_WORK}/sf-off.out")"
+[ -s "$HTML" ] || fail "turning off secondary findings did not refresh the existing page"
+fresh
+rm -f "$SFM"   # back to the run status, which records no opt-out: on
+run_expect 0 sf-removed "${SCRIPTS}/generate-report.sh" sample1
+! sf_off || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed, so they are on"
+# The summary collected again replaces the published one: the HTML report is
+# published with it, rendered from it, as is the text report.
+t_sum=$(sed -n 's/^ "generated_utc": "\([^"]*\)",\{0,1\}$/\1/p' "${S}/summary.json")
+t_txt=$(sed -n 's/^  Generated: //p' "$TXT" | head -1)
+t_html=$(grep -o 'Generated: [^<&]*' "$HTML" 2> /dev/null | head -1 | sed 's/^Generated: //; s/ *$//')
+[ -n "$t_sum" ] || fail "summary.json has no generated_utc, so the HTML check would prove nothing"
+[ "$t_txt" = "$t_sum" ] || miss "after the setting changed, the text report says generated '${t_txt}', the summary '${t_sum}'"
+[ "$t_html" = "$t_sum" ] || miss "after the setting changed, the HTML report says generated '${t_html}', the summary '${t_sum}': it was not rendered from the summary collected again"
+grep -q '"html"' "${S}/logs/run_snapshot.json" || miss "after the setting changed, the published run has no HTML report, so the live report has none"
+printf 'false\n' > "$SFM"
+run_expect 0 sf-off-again "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "generate-report.sh did not collect a filtered summary after the setting was turned off again"
+# Repeat with the same setting only after testing the page refresh.
+# The new history entry can change "New since" and withdraw the old page.
+fresh
+run_expect 0 sf-off-current "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "an unchanged opt-out was lost during the second collection"
+fresh
+printf 'true\n' > "$SFM"
+touch -d '30 days ago' "$SFM"   # an older copy restored (cp -p, a sync tool)
+run_expect 0 sf-restored "${SCRIPTS}/generate-report.sh" sample1
+! sf_off || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker now says true with an older time"
+# The marker removed while the recorded launch command holds one escaped
+# --outdir path that ends in the opt-out's text: og reads it as a path, so on.
+printf 'false\n' > "$SFM"
+run_expect 0 sf-off-outdir "${SCRIPTS}/generate-report.sh" sample1
+sf_off || fail "generate-report.sh did not collect a filtered summary before the --outdir case"
+cp -p "$ST" "${CASE_WORK}/run_status.keep"
+printf 'meta\tcommand\t%s\n' 'cd /d && /x/scripts/run-all.sh sample1 male --outdir /data/output\ --cpsr_secondary_findings=false' >> "$ST"
+touch -r "${CASE_WORK}/run_status.keep" "$ST"
+fresh
+rm -f "$SFM"
+run_expect 0 sf-outdir "${SCRIPTS}/generate-report.sh" sample1
+! sf_off || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed and the recorded command has no opt-out, only an --outdir path with its text"
+cp -p "${CASE_WORK}/run_status.keep" "$ST"
+rm -f "$SFM"
 
 # --- 3. the same failure on a first run: nothing cached ------------------------------------
 awk -F'\t' -v OFS='\t' '{$2 += $3; $3 = 0; print}' "${CASE_WORK}/resume.tsv" > "${CASE_WORK}/first.tsv"

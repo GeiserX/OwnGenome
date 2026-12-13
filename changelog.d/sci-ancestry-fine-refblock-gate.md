@@ -1,0 +1,1 @@
+- Stop counting uncovered gVCF reference blocks as confident reference calls in fine-scale ancestry (step 26b): both the script and the Nextflow module now read the gVCF through the same extraction as step 25, so a 0/0 block counts only with GQ 20 or more and MIN_DP 10 or more.

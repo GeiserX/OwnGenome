@@ -234,8 +234,10 @@ echo ""
 # called into <gene>.part, renamed to <gene> only when pypgx exits 0.
 run_in --cpus 4 --memory 8g \
   -v "${PYPGX_BUNDLE}:/tmp/pypgx-bundle:ro" -e PYPGX_BUNDLE=/tmp/pypgx-bundle \
+  -v "${PGP_ROOT}/scripts/lib/pypgx-writer.sh:/pypgx-writer.sh:ro" \
   "${PYPGX_IMAGE}" \
   bash -c '
+    . /pypgx-writer.sh || exit 1
     SAMPLE="'"${SAMPLE}"'"
     BAM_GENES="'"${CALL_BAM_GENES}"'"
     VCF_GENES="'"${VCF_GENES}"'"
