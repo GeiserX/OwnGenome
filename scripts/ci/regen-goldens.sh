@@ -46,6 +46,11 @@ shift 2
 [ "$(git rev-parse HEAD)" = "$TIP" ] || die "HEAD is not TIP $TIP"
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || die "the checkout has changes; run it in a clean checkout of TIP"
 git merge-base --is-ancestor "$MAIN" "$TIP" || die "TIP does not contain MAIN"
+# An ignored golden would never be staged or checked; tests/parity/.gitignore
+# tracks every golden, so one on disk here means a stray ignore rule.
+ignored=$(git -c core.quotePath=false status --ignored --porcelain -- "$GOLDEN" | grep -v '/\.DS_Store$' || true)
+[ -z "$ignored" ] || die "ignored files under $GOLDEN (remove them or the rule that ignores them):
+$ignored"
 
 NAMES=() HEADS=() BASES=()
 for car in "$@"; do
@@ -84,16 +89,22 @@ say "$n_regen cases regenerated"
 
 # 3. The goldens the check covers (every one a car or the train changed),
 # at MAIN and at each car's merge base and head.
+# A file on disk that git add skips (an ignore rule) is listed as well, so
+# the check sees it and step 6 refuses to commit without it.
 git add -A -- "$GOLDEN"
+# on_disk: every golden file in the working tree, except macOS litter.
+on_disk() { find "$GOLDEN" -type f ! -name .DS_Store | sed "s|^$GOLDEN/||" | sort; }
+# unstaged: the files on disk that the index does not hold.
+unstaged() { on_disk | comm -23 - <(git -c core.quotePath=false ls-files -- "$GOLDEN" | sed "s|^$GOLDEN/||" | sort); }
 {
-  for i in "${!HEADS[@]}"; do git diff --no-renames --name-only "${BASES[$i]}" "${HEADS[$i]}" -- "$GOLDEN"; done
-  git diff --cached --no-renames --name-only "$MAIN" -- "$GOLDEN"
-} | sed "s|^$GOLDEN/||" | sort -u > "$WORK/paths"
+  for i in "${!HEADS[@]}"; do git -c core.quotePath=false diff --no-renames --name-only "${BASES[$i]}" "${HEADS[$i]}" -- "$GOLDEN"; done
+  git -c core.quotePath=false diff --cached --no-renames --name-only "$MAIN" -- "$GOLDEN"
+} | sed "s|^$GOLDEN/||" | { cat; unstaged; } | sort -u > "$WORK/paths"
 
 # tree REV DIR: the goldens of the listed paths at REV; a missing path stays missing.
 tree() {
   mkdir -p "$2"
-  git ls-tree -r --name-only "$1" -- "$GOLDEN" | sed "s|^$GOLDEN/||" | sort | comm -12 - "$WORK/paths" |
+  git -c core.quotePath=false ls-tree -r --name-only "$1" -- "$GOLDEN" | sed "s|^$GOLDEN/||" | sort | comm -12 - "$WORK/paths" |
     sed "s|^|$GOLDEN/|" > "$WORK/have"
   local have=() p
   while IFS= read -r p; do have+=("$p"); done < "$WORK/have"
@@ -166,6 +177,8 @@ regen_s=$((SECONDS - start))
 # 5. The claim check on the goldens as they now stand.
 start=$SECONDS
 git add -A -- "$GOLDEN"
+unstaged | comm -23 - "$WORK/paths" > "$WORK/late"
+[ ! -s "$WORK/late" ] || die "goldens appeared after step 3: $(paste -sd' ' "$WORK/late")"
 notes=(--note "main=$MAIN" --note "tip=$TIP" --note "build_seconds=$build_s" --note "regen_seconds=$regen_s"
   --note "regenerated=$(paste -sd, "$WORK/regenerated")")
 rc=0
@@ -179,6 +192,11 @@ if [ "$rc" -eq 1 ]; then
 fi
 
 # 6. One commit on the tip, as GeiserX.
+unstaged > "$WORK/unstaged"
+if [ -s "$WORK/unstaged" ]; then
+  say "FAIL: git add skips these goldens (an ignore rule), so the commit would leave them out: $(paste -sd' ' "$WORK/unstaged")"
+  exit 1
+fi
 if git diff --cached --quiet -- "$GOLDEN"; then
   say "pass: the tip's goldens were already right; nothing to commit"
   exit 0
