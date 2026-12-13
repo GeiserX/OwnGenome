@@ -66,6 +66,37 @@ for kind in tbi csi; do
     [ "$(find "$dir" -type f | wc -l)" -eq 2 ]
   done
 done
+# A VCF in plain gzip cannot be indexed. In both modes it is read as
+# supplied, as before, and preparing it must not stop the step.
+eval "$(sed -n '/^_bgzf_complete()/,/^}/p' "$PGP_ROOT/scripts/lib/common.sh")"
+gzip -dc full.gz | gzip -c > plain.gz
+if _bgzf_complete plain.gz || ! _bgzf_complete full.gz; then
+  echo "FAIL control: the BGZF check cannot tell plain gzip from bgzip" >&2
+  exit 1
+fi
+for mode in optional lookup; do
+  dir="$workdir/plain-$mode"
+  mkdir "$dir"
+  v="$dir/in.vcf.gz"
+  cp plain.gz "$v"
+  cp partial.gz.tbi "$v.tbi"
+  touch -r "$v" "$v.tbi"
+  if ! prepare_variant_inputs "$v" "" "$mode" "$workdir" 2> "$dir.err"; then
+    echo "FAIL: plain gzip $mode with an older index stopped the step:" >&2
+    cat "$dir.err" >&2
+    failed=1
+    continue
+  fi
+  hits=$(gzip -dc "$CHECKED_VCF" | awk -F '\t' '$1 == "chr2" {print $1 ":" $2}')
+  if [ "$hits" != chr2:200 ] || ! grep -q '^NOTICE: .* is not bgzip-compressed' "$dir.err"; then
+    echo "FAIL: plain gzip $mode was not read as supplied with a notice" >&2
+    failed=1
+  else
+    echo "PASS: plain gzip $mode is read as supplied"
+  fi
+  cmp plain.gz "$v"
+  cmp partial.gz.tbi "$v.tbi"
+done
 # Lookup still streams a VCF without an index.
 prepare_variant_inputs "$workdir/full.gz" "" lookup "$workdir"
 [ "$CHECKED_VCF" = "$workdir/full.gz" ]

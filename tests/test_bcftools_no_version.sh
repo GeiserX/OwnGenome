@@ -4,7 +4,8 @@
 # header. bcftools records its argv there, so the random folder name would
 # leak into the output and change it from run to run. In those scripts and
 # the scripts/lib files they use, every bcftools call that writes VCF or BCF
-# needs --no-version. Run with a file list to check other files.
+# needs --no-version. Run with a file list to check other files; it exits 1
+# when one of them has such a call.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -57,7 +58,11 @@ lint() {
   ' checkall="${CHECK_ALLOW:-0}" "$@"
 }
 
-if [ "$#" -gt 0 ]; then lint "$@"; exit; fi
+if [ "$#" -gt 0 ]; then
+  found=$(lint "$@")
+  if [ -n "$found" ]; then printf '%s\n' "$found"; exit 1; fi
+  exit 0
+fi
 
 # Controls: each planted call must be found, and only those.
 ctl=$(mktemp -d)

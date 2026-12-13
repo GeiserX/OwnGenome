@@ -176,7 +176,10 @@ prepare_variant_inputs() {
   # An unpaired VCF can have a valid but incomplete index. Derive both
   # the contig list and region queries from these bytes. Keep any supplied
   # CSI away from the private TBI, since readers disagree on precedence.
-  if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
+  # A VCF in plain gzip or plain text cannot be indexed: read it as supplied.
+  if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ] && ! _bgzf_complete "$vcf"; then
+    printf 'NOTICE: %s is not bgzip-compressed, so no private index is built for it.\n' "$vcf" >&2
+  elif [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
     vcf_raw="$work/raw/vcf"
     mkdir -p "$vcf_raw" || return
     vcf_c="$dir_c/raw/vcf/${vcf##*/}"
