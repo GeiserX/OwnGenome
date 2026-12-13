@@ -16,5 +16,9 @@ flate2.workspace = true
 sha2.workspace = true
 zlib-rs.workspace = true
 
+# Opens without waiting on a pipe (owned_index).
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true
