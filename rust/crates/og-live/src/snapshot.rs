@@ -194,6 +194,9 @@ fn canonical_sidecar(value: &mut Value) {
 // The page prints whole percentage points and tenths of the displayed size
 // unit. Bytes written to the access log must not change those numbers.
 fn disk_for_display(disk: &mut Obj) {
+    // Shared volumes can report changing total capacity. The page never
+    // displays it. Keep the raw value in state.json and metrics.
+    disk.shift_remove("size_bytes");
     for key in ["used_ratio", "inodes_used_ratio"] {
         if let Some(Value::Float(ratio)) = disk.get_mut(key) {
             *ratio = (*ratio * 100.0).round() / 100.0;
@@ -208,5 +211,28 @@ fn disk_for_display(disk: &mut Obj) {
         if unit > 1.0 {
             *bytes = ((raw / unit * 10.0).round() * unit / 10.0) as i128;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pycompat::json::loads;
+
+    #[test]
+    fn disk_capacity_changes_do_not_invalidate_a_report_snapshot() {
+        let body = |size, warn| {
+            let Value::Object(mut disk) = loads(&format!(
+                r#"{{"size_bytes":{size},"free_bytes":2048,"used_ratio":0.2,"warn":{warn}}}"#
+            ))
+            .unwrap() else {
+                unreachable!()
+            };
+            disk_for_display(&mut disk);
+            dumps_compact(&Value::Object(disk))
+        };
+        assert_eq!(body(10000, false), body(10001, false));
+        assert_ne!(body(10000, false), body(10000, true));
+        assert!(body(10000, false).contains("free_bytes"));
     }
 }

@@ -567,3 +567,76 @@ fn a_local_mane_projection_is_bound_to_the_report_and_current_vcf() {
     let log = fs::read_to_string(m.w.state().join("access.log")).unwrap();
     assert!(!log.contains(id) && !log.contains("Cys2Tyr"));
 }
+
+#[test]
+fn snapshot_omits_only_the_unseen_disk_capacity() {
+    let m = Map::new("map-telemetry");
+    let server = start(m.config(true));
+    let r = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+    assert_eq!(r.status, 200);
+    let snapshot = r.json();
+    let disks = ["state", "plugins", "ops", "disk"]
+        .into_iter()
+        .fold(&snapshot, |v, key| {
+            let Value::Object(fields) = v else {
+                panic!("missing {key}")
+            };
+            &fields[key]
+        });
+    let Value::Array(disks) = disks else {
+        panic!("missing disk telemetry")
+    };
+    assert!(!disks.is_empty());
+    for disk in disks {
+        let Value::Object(fields) = disk else {
+            panic!("invalid disk telemetry")
+        };
+        assert!(!fields.contains_key("size_bytes"));
+        assert!(fields.contains_key("free_bytes"));
+    }
+}
+
+#[test]
+fn snapshot_still_rejects_changes_to_steps_run_and_visibility() {
+    let m = Map::new("map-revisions");
+    let mut config = m.config(true);
+    // Keep actual changes in the runner's displayed free space out of the test.
+    config.ops.disk_warn_percent = Some("invalid".into());
+    let server = start(config);
+    let current = || {
+        let r = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+        assert_eq!(r.status, 200);
+        r.header("etag").unwrap().trim_matches('"').to_owned()
+    };
+    let map = |key: &str| {
+        get(
+            server.port(),
+            &format!("/runs/{RUN}/map.json?snapshot={key}"),
+        )
+        .status
+    };
+    let first = current();
+    assert_eq!(map(&first), 200);
+    let status = m.w.root().join(RUN).join("logs/run_status.tsv");
+    let planned = fs::read_to_string(&status).unwrap();
+    assert!(planned.contains("step\t07\tplanned"));
+    write(
+        &status,
+        &planned.replace("step\t07\tplanned", "step\t07\tok"),
+    );
+    assert_eq!(map(&first), 409);
+    let step = current();
+    store(
+        &m.w,
+        RUN,
+        &[r#"{"event":"pgp_run_finished","exit":0,"utcTime":"2026-01-02T10:06:40Z"}"#],
+    );
+    assert_eq!(map(&step), 409);
+    let finished = current();
+    write(
+        &m.w.root().join(RUN).join(".owngenome-secondary-findings"),
+        "false",
+    );
+    assert_eq!(map(&finished), 409);
+    assert_eq!(map(&current()), 200);
+}
