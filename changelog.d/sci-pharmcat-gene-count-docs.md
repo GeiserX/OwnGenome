@@ -1,0 +1,1 @@
+- The pharmacogenomics docs now give PharmCAT 3.4.0's real gene count (19 matched from the VCF, plus CYP2D6, HLA-A, HLA-B and MT-RNR1 only from other steps) and say that a default run has no CYP2D6 call, instead of "18-21 of 23 genes" and an "Inconclusive" CYP2D6.

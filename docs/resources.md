@@ -15,7 +15,7 @@ Free resources for understanding your genomic data, organized from most accessib
 ### Understanding Your Specific Results
 
 - **[ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/)** — Look up any variant ID (rsXXXXX) from your ClinVar screen to see its clinical significance, supporting evidence, and review status. Pay attention to the star rating and the number of submitters.
-- **[gnomAD Browser](https://gnomad.broadinstitute.org/)** — Look up any variant to see how common it is in the general population. If a "pathogenic" variant has a gnomAD AF > 1%, the classification may be wrong.
+- **[gnomAD Browser](https://gnomad.broadinstitute.org/)** — Look up any variant to see how common it is in the general population. A "pathogenic" variant with a gnomAD AF above 1% is usually a recessive or low-penetrance allele, such as CFTR p.Phe508del; check its review status and inheritance before you doubt the classification.
 - **[PharmGKB](https://www.pharmgkb.org/)** — The pharmacogenomics knowledge base. Look up any gene from your PharmCAT report to understand which drugs are affected and what the clinical recommendations are.
 - **[CPIC Guidelines](https://cpicpgx.org/guidelines/)** — Clinical Pharmacogenetics Implementation Consortium. The clinical guidelines that PharmCAT's recommendations are based on. Organized by gene-drug pair.
 

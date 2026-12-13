@@ -1,0 +1,1 @@
+- Stop the ROH guides from reading "only a few" long segments as no sign of related parents: the children of second cousins carry about 45 Mb of long runs, often in about three segments, so the guides now compare the total with the relationship table.

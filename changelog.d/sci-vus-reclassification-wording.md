@@ -1,0 +1,1 @@
+- The VUS guidance no longer says most VUS will become benign: most stay VUS for years, and most of those later reclassified move to benign or likely benign.

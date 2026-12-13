@@ -1,0 +1,1 @@
+- The OwnHealth export now leaves out a CYP21A2 Q318X hit, with the reason, and marks CYP21A2 partly assessed: carrier status needs copy assignment, as the couple screen already says.

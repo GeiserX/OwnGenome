@@ -1,0 +1,1 @@
+- The family relationship check (step 38) warns when a pair declared third degree, such as first cousins, measures as more distant. Before, a declared pair of cousins measured as unrelated was reported as "unrelated, as declared".

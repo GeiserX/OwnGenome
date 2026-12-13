@@ -4,7 +4,9 @@ Each `*.sh` file here (except `lib.sh`) is one case: it runs one pipeline step
 on the HG002 fixture with the real containers and checks what the step wrote.
 `scripts/ci/e2e-run.sh` runs cases in name order (C locale), keeps going
 after a failure, and prints a result table. In CI the cases are split over
-parallel jobs by `scripts/ci/e2e-shards.sh`, and each case runs at most once.
+parallel jobs by `scripts/ci/e2e-shards.sh`, and each case reports one
+result. A case may also run in a second shard as a feeder copy, so the cases
+after it there find its outputs; only a failure of that copy is reported.
 
 - Numbered files are the base cases. Later packages add
   `<package-key>-<what>.sh`; they run after the base cases and can read their
