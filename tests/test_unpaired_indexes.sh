@@ -5,6 +5,8 @@ PGP_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$PGP_ROOT/versions.env"
 # shellcheck source=../scripts/lib/companion-input.sh
 . "$PGP_ROOT/scripts/lib/companion-input.sh"
+# companion-input.sh tells bgzip from plain gzip with common.sh's check.
+eval "$(sed -n '/^_bgzf_complete()/,/^}/p' "$PGP_ROOT/scripts/lib/common.sh")"
 workdir=$(mktemp -d)
 trap 'cleanup_input_validation; rm -rf "$workdir"' EXIT
 cd "$workdir"
@@ -68,7 +70,6 @@ for kind in tbi csi; do
 done
 # A VCF in plain gzip cannot be indexed. In both modes it is read as
 # supplied, as before, and preparing it must not stop the step.
-eval "$(sed -n '/^_bgzf_complete()/,/^}/p' "$PGP_ROOT/scripts/lib/common.sh")"
 gzip -dc full.gz | gzip -c > plain.gz
 if _bgzf_complete plain.gz || ! _bgzf_complete full.gz; then
   echo "FAIL control: the BGZF check cannot tell plain gzip from bgzip" >&2
