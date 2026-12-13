@@ -466,6 +466,7 @@
       canvas.addEventListener('lostpointercapture',()=>{drag=null;});
       canvas.addEventListener('wheel',e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001));},{passive:false});
       canvas.addEventListener('keydown',e=>{
+        if(e.ctrlKey || e.altKey || e.metaKey)return;
         const key=e.key;
         if(!['ArrowRight','ArrowLeft','ArrowUp','ArrowDown','+','=','-','Home'].includes(key))return;
         e.preventDefault();pause();

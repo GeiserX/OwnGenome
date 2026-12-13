@@ -308,3 +308,25 @@ test('background VEP scan finishing while in Explore 3D or Protein 3D refreshes 
     close();
   }
 });
+
+test('flight canvas keydown ignores shortcuts when Ctrl, Alt, or Meta is held', async () => {
+  const { dialog, close } = createHarness({ fetchImpl: async () => ({ ok: false }) });
+  dialog.querySelector('.gx-flight').click();
+  await flush();
+  const canvas = dialog.querySelector('.gx-space').querySelector('canvas');
+  assert.ok(canvas);
+
+  for (const mod of ['ctrlKey', 'altKey', 'metaKey']) {
+    for (const key of ['+', '=', '-', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home']) {
+      const ev = canvas.dispatchEvent({ type: 'keydown', key, [mod]: true });
+      assert.equal(ev.defaultPrevented, false, `${mod}+${key} should not call preventDefault`);
+    }
+  }
+  for (const key of ['+', '=', '-', 'ArrowLeft', 'Home']) {
+    const ev = canvas.dispatchEvent({ type: 'keydown', key });
+    assert.equal(ev.defaultPrevented, true, `unmodified ${key} should call preventDefault`);
+  }
+  const shiftPlus = canvas.dispatchEvent({ type: 'keydown', key: '+', shiftKey: true });
+  assert.equal(shiftPlus.defaultPrevented, true, 'Shift++ should still zoom');
+  close();
+});
