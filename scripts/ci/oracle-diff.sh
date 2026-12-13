@@ -7,6 +7,8 @@
 #
 # OG selects an existing binary (otherwise builds a release og). PARITY_WORK
 # keeps the staged inputs and actual outputs in the given absolute directory.
+# PARITY_REGEN=1 writes each differing item's actual result over its golden
+# (scripts/ci/regen-goldens.sh uses it); the run still reports the difference.
 set -euo pipefail
 export LC_ALL=C TZ=UTC
 # The consumer export writes its date into the file; pin it to the day the goldens were captured.
@@ -108,6 +110,24 @@ difference() {
   fi
 }
 
+# regen_item KIND GOLDEN ACTUAL: write ACTUAL over GOLDEN in the form the
+# golden has. A checksum stays a checksum. When og wrote nothing, the golden
+# becomes an absence marker; when it wrote a file, a plain copy.
+regen_item() {
+  local kind=$1 expected=$2 actual=$3
+  mkdir -p "$(dirname "$expected")"
+  if [ ! -e "$actual" ]; then
+    rm -f "$expected" "$expected.sha256"
+    : > "$expected.absent"
+  elif [ -f "$expected.sha256" ]; then
+    rm -f "$expected" "$expected.absent"
+    digest "$kind" "$actual" > "$expected.sha256"
+  else
+    rm -f "$expected.absent"
+    cp "$actual" "$expected"
+  fi
+}
+
 # The two Yleaf data-path messages report the staged working directory.
 # Preserve the rest of each line, including the name under that directory.
 normalize_path() {
@@ -199,7 +219,9 @@ run_case() {
     esac
     file="$expected/$item"
     why=$(difference "$k" "$file" "$actual")
-    if [ -n "$why" ]; then report DIFF "$tool" "$case" "$item" "$why"
+    if [ -n "$why" ]; then
+      report DIFF "$tool" "$case" "$item" "$why"
+      if [ -n "${PARITY_REGEN:-}" ]; then regen_item "$k" "$file" "$actual"; fi
     else report ok "$tool" "$case" "$item"; fi
   done < "$work/items"
   if [ -z "${PARITY_WORK:-}" ]; then rm -rf "$work"; fi
@@ -305,6 +327,16 @@ FAKE
   expect "a changed masked line keeps the same checksum" ""
   printf 'masked: actual\na\tc\n' > "$st/parity/inputs/in.tsv"
   expect "a changed unmasked line fails its checksum" "" out.tsv
+  OG="$st/bin/og" OG_REAL="$real" PARITY_DIR="$st/parity" PARITY_WORK='' PARITY_REGEN=1 \
+    bash "$0" > /dev/null 2>&1 || true
+  n=$((n + 1))
+  if [ -f "$case_dir/out.tsv" ] || [ ! -f "$case_dir/out.tsv.sha256" ]; then
+    printf 'WRONG   %s\n' "PARITY_REGEN must keep a checksum golden a checksum"
+    found=$((found + 1))
+  else
+    echo "ok      PARITY_REGEN keeps a checksum golden a checksum"
+  fi
+  expect "PARITY_REGEN writes the changed result over its golden" ""
   dd if=/dev/zero of="$case_dir/cap-probe" bs=1000001 count=1 2>/dev/null
   n=$((n + 1))
   rc=0
@@ -316,6 +348,8 @@ FAKE
     found=$((found + 1))
   fi
   if "$real" dev parity-compare --self-test; then :; else found=$((found + 1)); fi
+  n=$((n + 1))
+  if "$real" dev golden-claims --self-test; then :; else found=$((found + 1)); fi
   n=$((n + 1))
   if [ "$found" -gt 0 ]; then
     echo "oracle-diff self-test: $found of $n checks went wrong"
