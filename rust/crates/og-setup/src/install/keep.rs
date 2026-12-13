@@ -223,6 +223,22 @@ pub fn adopt(
     adopt_with(old, new, has_url, has_sum, &verify, out, err);
 }
 
+/// True when OLD and NEW both exist and refer to the same filesystem object
+/// (e.g. via a bind mount or hard link).
+#[cfg(unix)]
+fn same_inode(old: &Path, new: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(old), std::fs::metadata(new)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_inode(_old: &Path, _new: &Path) -> bool {
+    false
+}
+
 /// [`adopt`] with its check given: VERIFY(NEW) is `fetch URL NEW ...`,
 /// HAS_URL whether a URL was given (`$# -gt 0`), HAS_SUM whether a checksum
 /// came with it (`$# -ge 3`).
@@ -235,7 +251,9 @@ pub fn adopt_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) {
-    if crate::fetch::resolved(Path::new(old)) == crate::fetch::resolved(Path::new(new)) {
+    if crate::fetch::resolved(Path::new(old)) == crate::fetch::resolved(Path::new(new))
+        || same_inode(Path::new(old), Path::new(new))
+    {
         return;
     }
     let old_part = format!("{old}.part");

@@ -298,6 +298,41 @@ fn adopt_skips_when_old_and_new_are_same_entry_or_symlinked_parent() {
     clear(&d);
 }
 
+#[cfg(unix)]
+#[test]
+fn adopt_skips_when_old_and_new_share_dev_and_ino() {
+    let d = scratch("adopt-same-inode");
+    let old_dir = d.join("old");
+    let new_dir = d.join("new");
+    fs::create_dir_all(&old_dir).unwrap();
+    fs::create_dir_all(&new_dir).unwrap();
+
+    let old = old_dir.join("dbsnp.vcf.gz");
+    let new = new_dir.join("dbsnp.vcf.gz");
+    fs::write(&old, "good").unwrap();
+    fs::hard_link(&old, &new).unwrap();
+    let verify = |p: &str| fs::read_to_string(p).is_ok_and(|body| body == "good");
+
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    keep::adopt_with(
+        &old.to_string_lossy(),
+        &new.to_string_lossy(),
+        true,
+        true,
+        &verify,
+        &mut out,
+        &mut err,
+    );
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert!(
+        old.is_file() && new.is_file(),
+        "adopt removed an entry sharing (dev, ino) with new: {}",
+        String::from_utf8_lossy(&out)
+    );
+
+    clear(&d);
+}
+
 #[test]
 fn relative_og_downloads_resolves_against_cwd_not_stale_pwd() {
     let d = scratch("rel-dl");
