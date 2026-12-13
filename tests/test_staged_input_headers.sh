@@ -2,8 +2,8 @@
 # Steps 06 and 14 read an indexed VCF without a companion gVCF from a private
 # copy in a random folder (.input-check.XXXXXX). No file a step leaves in its
 # output folder may name that folder, and its VCFs must be the same from one
-# run to the next, apart from the date bcftools adds to a command line. Step
-# 14's per-chromosome VCFs must carry no bcftools command line at all.
+# run to the next, apart from the date bcftools adds to a command line. The
+# VCFs of both steps must carry no bcftools command line at all.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export ROOT OG="${OG:-$ROOT/bin/og}"
@@ -65,6 +65,12 @@ printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tX\nchr1\t100\t.\t
 } | bcftools view --no-version -Oz -o "$v"
 # The supplied index makes the step read a private copy.
 bcftools index -t "$v"
+# command_lines FILE: the bcftools command lines in FILE's header.
+command_lines() { gzip -cdf "$1" | grep -E '^##bcftools_[A-Za-z0-9_+-]*Command=' || true; }
+# The fixtures record no command line, so any in an output came from a step.
+for f in "$cv" "$v"; do
+  if [ -n "$(command_lines "$f")" ]; then echo "FAIL fixture: ${f##*/} records a bcftools command line" >&2; exit 1; fi
+done
 
 # leaks FILE: the lines of FILE, decompressed when needed, that name a
 # private staging folder.
@@ -82,9 +88,10 @@ undate() {
 # Controls: both helpers find what they look for, and nothing more.
 printf '##bcftools_viewCommand=view /genome/X/clinvar/.input-check.Ab12Cd/raw/vcf/X.vcf.gz; Date=Sat Dec  5 09:07:03 2026\n' > planted.vcf
 [ -n "$(leaks planted.vcf)" ]
+[ -n "$(command_lines planted.vcf)" ]
 [ "$(undate planted.vcf)" = '##bcftools_viewCommand=view /genome/X/clinvar/.input-check.Ab12Cd/raw/vcf/X.vcf.gz' ]
 
-failed=0 leaked=0
+failed=0 leaked=0 commands=0
 out="$GENOME_DIR/X/clinvar"
 for run in 1 2; do
   rm -rf "$out"
@@ -96,12 +103,19 @@ for run in 1 2; do
   vcfs=0
   for f in "$out"/* "$out"/.[!.]*; do
     [ -f "$f" ] || continue
-    case "$f" in *.vcf|*.vcf.gz) vcfs=$((vcfs + 1)) ;; esac
     found=$(leaks "$f")
     if [ -n "$found" ]; then
       echo "FAIL 06 run $run: ${f##*/} names the private staging folder:" >&2
       printf '%s\n' "$found" >&2
       failed=1 leaked=1
+    fi
+    case "$f" in *.vcf|*.vcf.gz) ;; *) continue ;; esac
+    vcfs=$((vcfs + 1))
+    found=$(command_lines "$f")
+    if [ -n "$found" ]; then
+      echo "FAIL 06 run $run: ${f##*/} records a bcftools command line:" >&2
+      printf '%s\n' "$found" >&2
+      failed=1 commands=1
     fi
   done
   # At least the hits VCF and the filtered sample VCF.
@@ -119,6 +133,7 @@ else
   failed=1
 fi
 if [ "$leaked" -eq 0 ]; then echo "PASS 06 no output names the private staging folder"; fi
+if [ "$commands" -eq 0 ]; then echo "PASS 06 no output VCF records a bcftools command line"; fi
 
 leaked=0 commands=0
 out="$GENOME_DIR/X/imputation"
@@ -135,7 +150,7 @@ for run in 1 2; do
       printf '%s\n' "$found" >&2
       failed=1 leaked=1
     fi
-    found=$(gzip -dc "$f" | grep -E '^##bcftools_[A-Za-z0-9_+-]*Command=' || true)
+    found=$(command_lines "$f")
     if [ -n "$found" ]; then
       echo "FAIL 14 run $run: ${f#"$out"/} records a bcftools command line:" >&2
       printf '%s\n' "$found" >&2
