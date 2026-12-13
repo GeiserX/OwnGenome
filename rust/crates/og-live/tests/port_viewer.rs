@@ -26,7 +26,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const BGZF_EOF: [u8; 28] = [
@@ -1486,6 +1486,97 @@ fn a_replaced_vcf_is_never_read_through_the_old_index() {
         let (code, _, body) = get(port, "GET", &url2, &[("Range", "bytes=0-")]);
         assert_eq!((code, body), (206, b.clone()), "{what}");
     }
+}
+
+#[test]
+fn a_vcf_replaced_while_it_is_opened_is_opened_again() {
+    // The viewer opens a VCF, then checks that the path still names the
+    // file it opened. Here the open waits on a FIFO at the VCF's path (an
+    // open for reading waits until a writer opens the FIFO), and the path
+    // is replaced by the VCF B before a writer comes. The open file is then
+    // not the file at the path: the viewer must open B, and give out B's
+    // generation and size, never the FIFO's.
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-reopened");
+    let gd = scratch.path().join("genome");
+    let (_, contigs) = make_sample(&gd);
+    let b = stored_vcf(&contigs, &two_records(&contigs));
+    let vcf = gd.join("S/vcf/S.vcf.gz");
+    let (fifo, next) = (vcf.with_extension("gz.fifo"), vcf.with_extension("gz.new"));
+    // A writer opens a FIFO without waiting only while a reader waits on
+    // it (else ENXIO), so it tells whether the viewer's open came before
+    // the path was replaced.
+    let writer = || {
+        rustix::fs::open(
+            &fifo,
+            OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    };
+    let mut wait = Duration::from_millis(200);
+    for attempt in 1..=6 {
+        let _ = fs::remove_file(&vcf);
+        let _ = fs::remove_file(&fifo);
+        let made = Command::new("mkfifo").arg(&vcf).status().unwrap();
+        assert!(made.success(), "mkfifo {}", vcf.display());
+        fs::write(&next, &b).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let path = vcf.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(viewer::vcf_index(&path));
+        });
+        std::thread::sleep(wait);
+        fs::rename(&vcf, &fifo).unwrap();
+        fs::rename(&next, &vcf).unwrap();
+        match writer() {
+            Ok(w) => {
+                let got = rx
+                    .recv_timeout(Duration::from_secs(60))
+                    .expect("the viewer never answered");
+                drop(w);
+                let (generation, size, _) = got.expect("the viewer could not open the VCF");
+                let (now, _, _) = viewer::vcf_index(&vcf).unwrap();
+                assert_eq!(
+                    (generation.as_str(), size),
+                    (now.as_str(), b.len() as u64),
+                    "opened while the path was replaced, the viewer gave out another file's \
+                     generation and size"
+                );
+                let served = viewer::open_slot(
+                    &Served::Vcf(vcf.clone()),
+                    Some(&generation),
+                    Some("bytes=0-"),
+                );
+                let mut body = Vec::new();
+                match served {
+                    Ok(mut s) => s.reader.read_to_end(&mut body).unwrap(),
+                    Err(e) => panic!("the generation the viewer gave out is refused: {e:?}"),
+                };
+                assert!(body == b, "that generation serves other bytes than B's");
+                println!("attempt {attempt}: the open waited on the FIFO while B replaced it");
+                return;
+            }
+            Err(e) if e == Errno::NXIO => {
+                // The open came after the swap and read B: wait for it, and
+                // let it go if it reached the FIFO after all.
+                loop {
+                    if rx.recv_timeout(Duration::from_millis(50)).is_ok() {
+                        break;
+                    }
+                    if let Ok(w) = writer() {
+                        let _ = rx.recv_timeout(Duration::from_secs(60));
+                        drop(w);
+                        break;
+                    }
+                }
+                wait *= 2;
+                println!("attempt {attempt}: the open came after the swap; next wait {wait:?}");
+            }
+            Err(e) => panic!("opening the FIFO to write: {e}"),
+        }
+    }
+    panic!("the viewer's open never waited on the FIFO");
 }
 
 /// A BGZF VCF of the two records behind about `mib` MiB of stored header

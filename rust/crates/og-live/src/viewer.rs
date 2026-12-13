@@ -1397,6 +1397,51 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_build_of_a_file_that_differs_only_in_inode_is_not_used() {
+        // Another file at the VCF's path with the same device, size, mtime
+        // and ctime: only the inode tells them apart, so a build kept for it
+        // must not be used for the VCF. No call sets a ctime, and a rename
+        // moves it, so two real files never share one here: the kept build
+        // is planted under the VCF's own key with the inode of another file
+        // of the same size.
+        let dir = std::env::temp_dir().join(format!("og-live-inode-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (vcf, other) = (dir.join("S.vcf.gz"), dir.join("other.vcf.gz"));
+        let text = b"not a VCF, so no index can be built for it";
+        fs::write(&vcf, text).unwrap();
+        fs::write(&other, vec![b'x'; text.len()]).unwrap();
+        let o = open_vcf(&vcf).unwrap();
+        let theirs = fs::metadata(&other).unwrap();
+        assert_ne!(o.file.metadata().unwrap().ino(), theirs.ino());
+        let plant = |k: Key| {
+            let planted = Arc::new(b"the index of another file".to_vec());
+            let mut builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
+            builds.retain(|(p, _, _)| p != &vcf);
+            builds.insert(0, (vcf.clone(), k, Index::Built(planted.clone())));
+            planted
+        };
+        let used = |planted: &Arc<Vec<u8>>| matches!(index_of_open(&vcf, &o), Index::Built(b) if Arc::ptr_eq(&b, planted));
+        let mut only_inode = o.key;
+        only_inode.0[1] = key(&theirs).0[1];
+        let planted = plant(only_inode);
+        assert!(
+            !used(&planted),
+            "a build kept for a file that differs from the VCF only in inode was used"
+        );
+        // The control: planted under the VCF's own key, it is used.
+        let planted = plant(o.key);
+        assert!(
+            used(&planted),
+            "a build kept under the VCF's own key was not used"
+        );
+        BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_host_port_is_stripped_before_the_allow_list() {
         assert_eq!(host_name("127.0.0.1:8765"), "127.0.0.1");
         assert_eq!(host_name("[::1]:8765"), "[::1]");
