@@ -92,7 +92,7 @@ pub fn own(vcf: &Path) -> io::Result<()> {
     let file = File::open(vcf)?;
     let changed = || io::Error::other("the file changed while it was indexed");
     let before = identity(&file.metadata()?).ok_or_else(changed)?;
-    let built = tabix_write::build(BufReader::with_capacity(1 << 16, &file))?;
+    let built = tabix_write::build_decimal(BufReader::with_capacity(1 << 16, &file))?;
     // The descriptor read and the path still name the same, unchanged file.
     if identity(&file.metadata()?).as_ref() != Some(&before)
         || identity(&fs::metadata(vcf)?).as_ref() != Some(&before)
@@ -107,14 +107,32 @@ pub fn own(vcf: &Path) -> io::Result<()> {
     write_atomic(&marker_path, marker(&before, &tbi, &bytes).as_bytes())
 }
 
+/// The bytes of `path` when it is a regular file (a link to one counts),
+/// or `None`. Anything else is never opened: a read of a pipe with no
+/// writer never returns, and a device can be endless. The file is checked
+/// again on the descriptor it is read from, and read up to its size.
+fn read_regular(path: &Path) -> Option<Vec<u8>> {
+    if !fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let m = file.metadata().ok()?;
+    if !m.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(m.len()).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 /// The data file, opened, and the bytes and path of its index, when the
 /// marker beside `vcf` vouches for both.
 fn checked(vcf: &Path) -> Option<(File, Vec<u8>, PathBuf)> {
-    let written = fs::read(plus(vcf, MARKER)).ok()?;
+    let written = read_regular(&plus(vcf, MARKER))?;
     let file = File::open(vcf).ok()?;
     let id = identity(&file.metadata().ok()?)?;
     let tbi = plus(vcf, ".tbi");
-    let bytes = fs::read(&tbi).ok()?;
+    let bytes = read_regular(&tbi)?;
     (written == marker(&id, &tbi, &bytes).as_bytes()).then_some((file, bytes, tbi))
 }
 
@@ -147,9 +165,15 @@ pub fn open_or_build(vcf: &Path) -> io::Result<tabix::Reader> {
         ));
     }
     let file = File::open(vcf)?;
-    let built = tabix_write::build(BufReader::with_capacity(1 << 16, &file))?;
+    let built = tabix_write::build_decimal(BufReader::with_capacity(1 << 16, &file))?;
     let index = tabix::Index::parse(&built.into_bytes())?;
     Ok(tabix::Reader::from_parts(file, index))
+}
+
+/// The files [`open`] and [`index_path`] read beside `vcf`: its index and
+/// its marker. A caller that confines reads to a folder checks these first.
+pub fn sidecars(vcf: &Path) -> [PathBuf; 2] {
+    [plus(vcf, ".tbi"), plus(vcf, MARKER)]
 }
 
 /// The path of the index og built for `vcf`, for a reader outside og (the
