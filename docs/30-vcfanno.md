@@ -74,7 +74,7 @@ Not measured here; the end test does not run vcfanno. An estimate is 5-15 minute
 | `CADD_PHRED` | CADD v1.7 | PHRED-scaled deleteriousness score (higher = more deleterious) |
 | `CADD_PHRED_indel` | CADD v1.7 | CADD score for indels specifically |
 | `SpliceAI` | SpliceAI | Splice impact prediction (delta scores for AG/AL/DG/DL) |
-| `REVEL` | REVEL v1.3 | Ensemble missense pathogenicity score (0-1) |
+| `REVEL` | REVEL v1.3 | Ensemble missense pathogenicity score (0-1). The highest score over every transcript in which the variant is missense, which need not be the ranked (MANE Select) transcript |
 | `AM_pathogenicity` | AlphaMissense | Structure-informed missense pathogenicity (0-1) |
 | `AM_class` | AlphaMissense | Classification: benign, ambiguous, or likely_pathogenic |
 
