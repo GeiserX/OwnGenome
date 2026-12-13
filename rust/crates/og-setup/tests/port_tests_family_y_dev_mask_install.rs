@@ -375,5 +375,21 @@ fn setup_keeps_the_checked_chry_mask() {
             && sha256(&yfull) == want_yfull,
         "8. a symlinked position table is retained as a regular file, not a dangling symlink: {rc} {asked:?} {out}"
     );
+    fs::create_dir_all(&releases).unwrap();
+    fs::rename(&yfull, &target).unwrap();
+    std::os::unix::fs::symlink("releases/yfull.txt", &yfull).unwrap();
+    fs::write(&version, "tree\tan older pin\n").unwrap();
+    let (rc, asked, out) = w.setup("current_tree");
+    assert!(
+        rc == 0
+            && !releases.exists()
+            && !fs::symlink_metadata(&yfull)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+            && yfull.is_file()
+            && sha256(&yfull) == want_yfull,
+        "9. a failed tree download still materializes a symlinked position table instead of leaving a dangling symlink: {rc} {asked:?} {out}"
+    );
     fs::remove_dir_all(&w.work).unwrap();
 }
