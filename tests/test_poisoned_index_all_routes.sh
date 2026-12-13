@@ -3,7 +3,7 @@
 # Every route that reads a supplied VCF, against a supplied index that og did
 # not build: a TBI or a CSI that lists only chr1 for a file that also holds
 # chr2, older than the VCF, with the same timestamp or newer. The routes are
-# steps 06, 07, 14, 25, 26b and 38, the genotype lookup (the wrapper and
+# steps 06, 07, 14, 25, 26b, 38 and 41, the genotype lookup (the wrapper and
 # og lookup on the file itself) and the APOL1 G2 call of og summary collect.
 #
 # The fake container engine checks every call a step makes, whatever the
@@ -189,7 +189,7 @@ expect() {
 for kind in tbi csi; do
   for age in older equal newer; do
     label="$kind $age"
-    for route in 06-clinvar-screen 07-pharmacogenomics 14-imputation-prep 25-prs 26b-ancestry-fine owngenome-lookup; do
+    for route in 06-clinvar-screen 07-pharmacogenomics 14-imputation-prep 25-prs 26b-ancestry-fine 41-bloodtype owngenome-lookup; do
       poison "$v" calls.gz "$kind" "$age"
       : > "$ENGINE_LOG"
       refusal=""
