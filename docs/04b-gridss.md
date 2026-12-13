@@ -49,7 +49,7 @@ GRIDSS=true ./scripts/run-all.sh <sample_name> <male|female>
 
 With `GRIDSS=true` and no classic BWA index, the step fails and the run's final table lists it as failed.
 
-Before it starts, the step reads Docker's memory limit (`docker info`). Below 32 GB it prints `SKIPPED` with the amount and exits without running GRIDSS, which otherwise fails late without a clear message. `GRIDSS_MIN_MEM_GB` changes the threshold if you want to try with less. `THREADS` (default 8) sets GRIDSS's `-t` and the container's CPUs.
+Before it starts, the step reads Docker's memory limit (`docker info`). Below 32 GB it prints `SKIPPED` with the amount and exits before preparing the reference or checking the cache. This leaves the reference, sample folder and cache untouched, even when a previous result exists. `GRIDSS_MIN_MEM_GB` changes the threshold if you want to try with less. `THREADS` (default 8) sets GRIDSS's `-t` and the container's CPUs.
 
 ## Prerequisites
 
@@ -61,7 +61,7 @@ GRIDSS requires a **classic BWA index** (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`) 
 
 `setup.sh --everything` builds this index too. Expect about an hour, 5 GB of disk space, and 5.4 GB of RAM for the build.
 
-The reference also needs its sequence dictionary (`GRCh38_no_alt_analysis_set.dict`), which setup writes. Without it the step stops before GRIDSS starts and prints the command that makes it. GRIDSS would otherwise write the dictionary beside the reference during its run, and the step reads the reference with its dictionary as one input: a file that appears there while the step runs makes the step refuse the result.
+The reference also needs the sequence dictionary that setup writes (`GRCh38_no_alt_analysis_set.dict`). GRIDSS looks for a second name, `GRCh38_no_alt_analysis_set.fasta.dict`. On the first run the step copies the setup dictionary to that name if it is absent, before checking for a cached result. The copy has the same permission bits as the FASTA, even under a restrictive umask. Creating it requires a writable reference directory. If the directory is read-only, have its owner install the second dictionary alongside the FASTA before running the step. Existing dictionaries keep their contents and permissions. Both must list the same sequences in FASTA index order with matching lengths and, where both have them, matching MD5 checksums. If they disagree, check that both dictionaries and the index belong to the selected FASTA. Changing either dictionary during calling stops publication.
 
 ## Output
 
