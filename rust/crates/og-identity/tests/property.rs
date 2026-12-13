@@ -703,7 +703,7 @@ fn bind_sketched(r: &Request, g: &Path, tag: &str) {
     let p = bind::plan(r).unwrap();
     let sketch = g.join(format!("work/{tag}.somalier"));
     fs::create_dir_all(sketch.parent().unwrap()).unwrap();
-    // A VCF without reference blocks: the name `og identity exact-sketch`
+    // A VCF without reference blocks: the name `og identity extract`
     // gives its sketch.
     let head = if matches!(
         p.kind,
@@ -1529,7 +1529,7 @@ fn table(name: &str, a: &str, b: &str) -> String {
 fn sketched(p: &bind::Plan, g: &Path, tag: &str, own: &str) -> Evidence {
     let sketch = g.join(format!("work/{tag}.somalier"));
     fs::create_dir_all(sketch.parent().unwrap()).unwrap();
-    // A VCF without reference blocks: the name `og identity exact-sketch`
+    // A VCF without reference blocks: the name `og identity extract`
     // gives its sketch.
     let head = if matches!(
         p.kind,

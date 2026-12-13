@@ -129,10 +129,10 @@ case "$1" in
       body=$(person "$input")
     fi
     stored="${prefix}${sm}"
-    # somalier 0.3.7's layout, so og identity exact-sketch can read it: the
+    # somalier 0.3.7's layout, so og identity extract can read it: the
     # header, the sites file's autosome, X and Y counts (every test site is
     # on an autosome), and 12 bytes of counts per site. The first site's
-    # counts carry the person, as text; exact-sketch zeroes them when the
+    # counts carry the person, as text; extract zeroes them when the
     # VCF holds no exact call there.
     nsites=$(gzip -dcf "$sites" | grep -vc '^#' || true)
     {
@@ -142,7 +142,7 @@ case "$1" in
       for ((i = 1; i < nsites; i++)); do printf '%-12s' ''; done
     } > "${dir}/${sm}.somalier"
     # FAKE_SHORT=1: the sketch ends inside its header, as a broken write
-    # would leave it; og identity exact-sketch cannot read it.
+    # would leave it; og identity extract cannot read it.
     if [ -n "${FAKE_SHORT:-}" ]; then head -c 5 "${dir}/${sm}.somalier" > "${dir}/x" && mv "${dir}/x" "${dir}/${sm}.somalier"; fi
     # Another file put in the input's place, or another reference in the
     # reference's, once it was read.
@@ -901,15 +901,25 @@ for sample in -h --help; do
 done
 
 # Bad successful replies must never become a status or appear in a log.
-for mode in plan bind; do
+for mode in plan extract bind; do
   for payload in 'usage: QZBAD' $'label\tQZBAD\nverdict\tdeclared\nkind\tvcf' $'status\tverified'; do
     task=$(mktemp -d "${WORK}/reply.XXXXXX")
     if (
       . "${REPO}/scripts/lib/identity.sh"
       identity_og() {
-        if [ "$2" = "$mode" ]; then printf '%s\n' "$payload"; else og "$@"; fi
+        if [ "$2" = "$mode" ]; then
+          # Leave a valid sketch in place so only the reply can fail.
+          if [ "$mode" = extract ]; then og "$@" >/dev/null || return 1; fi
+          printf '%s\n' "$payload"
+        else
+          og "$@"
+        fi
       }
       IDENTITY_SITES=""
+      if [ "$mode" = extract ]; then
+        IDENTITY_SITES="${WORK}/sites.vcf.gz"
+        IDENTITY_REF="${WORK}/ref.fa"
+      fi
       identity_row OTHER "$task" "$task/work" "" "$task/none" "$task/status" vcf "${WORK}/transposed.vcf" ""
     ) > "$task/out" 2>&1 || [ -e "$task/status" ] || grep -q QZBAD "$task/out" ||
         ! grep -q "invalid identity $mode reply" "$task/out"; then
@@ -1167,12 +1177,12 @@ vcf "${WORK}/qf2.vcf" "${SENT}F" QF
 printf '##x=1\n' >> "${WORK}/qf2.vcf"
 FAKE_FAIL=relate row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf2.vcf" ""; sent
 row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf2.vcf"; sent
-# A sketch exact-sketch cannot read: the failure names the row and column
+# A sketch extract cannot read: the failure names the row and column
 # identity_check was given, never the file.
 vcf "${WORK}/qe.vcf" "${SENT}E" QE
 FAKE_SHORT=1 row "${SENT}E" "$(printf '%sA\n%sE' "$SENT" "$SENT")" -- vcf "${WORK}/qe.vcf" ""; sent
 if [ "$RC" -ne 0 ] && grep -qF "samplesheet row 2, column vcf: the sketch of the VCF could not be kept to its exact calls (" <<<"$OUT"; then
-  pass "a sketch exact-sketch cannot read is refused with the row and column"
+  pass "a sketch extract cannot read is refused with the row and column"
 else
   fail "a short sketch: rc=${RC}: ${OUT}"
 fi

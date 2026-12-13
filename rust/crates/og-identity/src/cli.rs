@@ -1,4 +1,4 @@
-//! `og identity plan|bind|cohort|compare|cpsr-id|roster|anchor-role|evidence|format`
+//! `og identity plan|extract|bind|cohort|compare|cpsr-id|roster|anchor-role|evidence|format`
 //! (docs/design/sample-identity.md).
 //!
 //! - `plan` reads an input's label, applies the label rules and prints what
@@ -8,8 +8,8 @@
 //!   with (`-` for an anchor that has no sketch; METHOD `plain`: `somalier
 //!   relate` without `--unknown`, or `none`: run nothing, as for an anchor
 //!   sketched on another sites panel), then `token<TAB>T` and
-//!   `prefix<TAB>og-<first 32 hex of T>-`: the `--sample-prefix` for
-//!   `somalier extract`, so the sketch's stored name carries the token.
+//!   `prefix<TAB>og-<first 32 hex of T>-`: the `--prefix` for
+//!   `og identity extract`, so the sketch's stored name carries the token.
 //!   Its stdout is for `scripts/lib/identity.sh`, which never prints it.
 //! - `--reference FASTA` names the reference `somalier extract` reads: the
 //!   token covers it, its `.fai`, and each index htslib finds beside the
@@ -41,11 +41,8 @@
 //!   file in `--status-dir` it marks, and `pairs<TAB>N`.
 //! - `compare` prints the verdict of one `somalier relate` pairs table, as
 //!   [`crate::pair::pair_status`] gives it for two dense inputs.
-//! - `exact-sketch --input VCF --sites FILE --sketch FILE --prefix P` keeps
-//!   a variants-only VCF's sketch to the VCF's exact panel calls and marks
-//!   its name ([`crate::exact`]): `scripts/lib/identity.sh` runs it after
-//!   `somalier extract`, and `bind` refuses a VCF's sketch without it.
-//!   Prints `zeroed<TAB>N`.
+//! - `extract` runs Somalier and masks variants-only VCFs from the same
+//!   input and sites. Creates DIR/result.somalier and prints `zeroed<TAB>N`.
 //! - `cpsr-id NAME` prints the `--sample_id` CPSR gets for a sample
 //!   ([`evidence::cpsr_id`]): `bin/cpsr_sample_id` prints it, so the
 //!   producer and the output check use one rule.
@@ -104,7 +101,7 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
                                  [--allow-unverified] [--status-dir DIR]
        og identity compare PAIRS.tsv
-       og identity exact-sketch --input VCF --sites FILE --sketch FILE --prefix P [--row N] [--column C]
+       og identity extract --input FILE --sites FILE --reference FASTA --out-dir DIR --prefix P [--row N] [--column C]
        og identity cpsr-id NAME
        og identity roster FILE
        og identity anchor-role --genome-dir DIR --sample S
@@ -125,6 +122,7 @@ struct Args {
     run: Option<String>,
     reference: Option<PathBuf>,
     sketch: Option<PathBuf>,
+    out_dir: Option<PathBuf>,
     prefix: Option<String>,
     pairs: Vec<(String, PathBuf)>,
     token: Option<String>,
@@ -140,16 +138,21 @@ struct Args {
 /// so an argument og does not know is named by its position only: it may
 /// be a sample's name or a path.
 fn takes(verb: &str, flag: &str) -> bool {
+    if verb == "extract" {
+        return matches!(
+            flag,
+            "--input" | "--sites" | "--reference" | "--out-dir" | "--prefix" | "--row" | "--column"
+        );
+    }
     match flag {
         "--genome-dir" | "--sample" | "--role" | "--input" | "--header" | "--roster" | "--run"
         | "--assay" | "--no-sites" | "--sites" => true,
         // Where the input sits, for the messages: the samplesheet row
         // (else its place in --roster) and column (else the role).
-        "--row" => matches!(verb, "format" | "exact-sketch"),
-        "--column" => matches!(verb, "plan" | "bind" | "format" | "exact-sketch"),
+        "--row" => verb == "format",
+        "--column" => matches!(verb, "plan" | "bind" | "format"),
         "--reference" => matches!(verb, "plan" | "bind" | "evidence"),
-        "--sketch" => matches!(verb, "bind" | "exact-sketch"),
-        "--prefix" => verb == "exact-sketch",
+        "--sketch" => verb == "bind",
         "--extract-sites" | "--attempt" => matches!(verb, "plan" | "bind"),
         "--pairs" | "--token" => matches!(verb, "bind" | "cohort decide"),
         "--status-dir" => verb == "cohort decide",
@@ -162,11 +165,12 @@ fn takes(verb: &str, flag: &str) -> bool {
 /// position, never its text ([`Refusal`]).
 fn parse(verb: &str, args: &[String]) -> Result<Args, Refusal> {
     let mut a = Args::default();
+    let mut seen = std::collections::BTreeSet::new();
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
         let at = i + 1;
-        if !takes(verb, flag) {
+        if !takes(verb, flag) || (verb == "extract" && !seen.insert(flag)) {
             return Err(Refusal::new("unrecognized argument").argument(at));
         }
         let v = if matches!(flag, "--allow-unverified" | "--no-sites") {
@@ -202,6 +206,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, Refusal> {
             "--assay" if matches!(v.as_str(), "wgs" | "exome") => {}
             "--assay" => return Err(bad("unknown assay: --assay takes wgs or exome")),
             "--reference" => a.reference = Some(v.into()),
+            "--out-dir" => a.out_dir = Some(v.into()),
             "--sketch" => a.sketch = Some(v.into()),
             "--prefix" => a.prefix = Some(v),
             "--extract-sites" => a.extract_sites = Some(v.into()),
@@ -361,38 +366,28 @@ fn run(
         let _ = writeln!(out, "format\t{}", Role::of_format(format).as_str());
         return Ok(());
     }
-    if verb == "exact-sketch" {
+    if verb == "extract" {
         let a = parse(verb, args).map_err(Err)?;
-        let (Some(input), Some(sites), Some(sketch), Some(prefix)) =
-            (&a.input, &a.sites, &a.sketch, &a.prefix)
+        let (Some(input), Some(sites), Some(reference), Some(dir), Some(prefix)) =
+            (&a.input, &a.sites, &a.reference, &a.out_dir, &a.prefix)
         else {
             return Err(Err(Refusal::new(
-                "exact-sketch takes --input VCF --sites FILE --sketch FILE --prefix P",
+                "extract takes --input FILE --sites FILE --reference FASTA --out-dir DIR --prefix P",
             )));
         };
-        // Every failure names the caller's row and column (--row,
-        // --column), never the file.
         let at = crate::At {
             row: a.row,
-            column: Some(a.column.unwrap_or(Role::Vcf)),
+            column: a.column,
         };
-        let not_exact = |e: IdentityError| match e {
-            IdentityError::Failed(why) => Ok(IdentityError::NotExact {
-                at: at.clone(),
-                why,
-            }),
-            other => Ok(other.placed(&at)),
-        };
-        match header::detect(input) {
-            Ok((header::Format::Vcf, ..)) => {}
-            Ok(_) => {
-                return Err(not_exact(IdentityError::Failed(Refusal::new(
-                    "the file has reference blocks",
-                ))));
-            }
-            Err(e) => return Err(not_exact(e)),
-        }
-        let n = exact::exact_sketch(input, sites, sketch, prefix).map_err(not_exact)?;
+        let role = Role::of_format(header::detect(input).map_err(|e| Ok(e.placed(&at)))?.0);
+        let n =
+            exact::extract(input, sites, reference, prefix, role, dir).map_err(|e| match e {
+                IdentityError::Failed(why) if role == Role::Vcf => Ok(IdentityError::NotExact {
+                    at: at.clone(),
+                    why,
+                }),
+                other => Ok(other.placed(&at)),
+            })?;
         let _ = writeln!(out, "zeroed\t{n}");
         return Ok(());
     }
@@ -603,7 +598,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(verb) = args.first().map(String::as_str) else {
         let _ = writeln!(
             err,
-            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, exact-sketch, cpsr-id, roster, anchor-role, evidence or format)"
+            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, extract, cpsr-id, roster, anchor-role, evidence or format)"
         );
         return 2;
     };
@@ -617,7 +612,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             | "bind"
             | "cohort"
             | "compare"
-            | "exact-sketch"
+            | "extract"
             | "cpsr-id"
             | "roster"
             | "anchor-role"

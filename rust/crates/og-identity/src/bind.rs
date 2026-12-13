@@ -5,7 +5,7 @@
 //! genotype rule needs: nothing (the input is bound already: same stamp,
 //! and its decision still stands under the run's [`Policy`]), or a sketch
 //! of the input, compared with each listed anchor sketch by the listed
-//! [`Method`]. The caller runs `somalier extract` and
+//! [`Method`]. The caller runs `og identity extract` and
 //! `somalier relate` (in their image) and calls [`bind`] with the sketch and
 //! the pairs tables. [`bind`] plans again, decides, and writes the record.
 //!
@@ -46,8 +46,8 @@
 //!   reference, sites panel, anchor or method, or a run without the sites
 //!   file, makes the decision again.
 //! - The evidence carries the token it was made under: the caller passes
-//!   [`Plan::sketch_prefix`] to `somalier extract --sample-prefix`, so the
-//!   name the sketch stores starts with it, and `relate` writes that name
+//!   [`Plan::sketch_prefix`] to `og identity extract --prefix`. The
+//!   stored name carries it or the mask digest, and `relate` writes that name
 //!   and the anchor sketch's into each pairs table. [`bind`] reads them:
 //!   a sketch made under another plan, or a table that does not name this
 //!   input's sketch and the planned anchor's, is refused.
@@ -227,7 +227,7 @@ impl Plan {
         format!("{}{}-", exact::RAW, &self.token[..32])
     }
 
-    /// What the name starts with once `og identity exact-sketch` has kept
+    /// What the name starts with once `og identity extract` has kept
     /// a variants-only VCF's sketch to its exact calls:
     /// `og.exact-<mask digest>-` ([`exact::MARKED`]).
     pub fn exact_prefix(&self) -> String {
@@ -697,7 +697,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
 /// input's sketch and the planned anchor's. Only a comparison
 /// that runs reads a table. A VCF without reference blocks is compared at
 /// its exact panel calls only: its sketch must come from `og identity
-/// exact-sketch` ([`crate::exact`]), so the name it stores starts with
+/// extract` ([`crate::exact`]), so the name it stores starts with
 /// [`Plan::exact_prefix`], and so must the input's name in every table,
 /// whether or not the sketch itself was given.
 fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), IdentityError> {
@@ -712,7 +712,7 @@ fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), Identity
     let marked = |id: &str| id.starts_with(&exact);
     let not_exact = || {
         IdentityError::Failed(
-            Refusal::new("the sketch of the VCF was not made exact (og identity exact-sketch after somalier extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.")
+            Refusal::new("the sketch of the VCF was not made exact (og identity extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.")
                 .at(&req.at()),
         )
     };

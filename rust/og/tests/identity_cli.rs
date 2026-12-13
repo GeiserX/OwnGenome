@@ -82,7 +82,7 @@ fn prefix_of(token: &str) -> String {
     format!("og-{}-", &token[..32])
 }
 
-/// The prefix once og identity exact-sketch has made a VCF's sketch exact.
+/// The prefix once og identity extract has made a VCF's sketch exact.
 fn exact_prefix_of(token: &str, args: &[&str]) -> String {
     let path = |flag| {
         args.windows(2)
@@ -148,7 +148,7 @@ fn plan_bind(common: &[&str], sketch: &Path, extra: &[&str]) -> (i32, String, St
     let (code, out, err) = og(&args);
     assert_eq!(code, 0, "{err}");
     let (rest, token) = token_of(&out);
-    // A VCF's sketch is the one og identity exact-sketch marked.
+    // A VCF's sketch is the one og identity extract marked.
     let head = if rest.contains("kind\tvcf\n") || rest.contains("kind\tchip\n") {
         exact_prefix_of(&token, common)
     } else {
@@ -230,30 +230,25 @@ fn no_failure_prints_a_path_or_an_argument() {
     let (v, dd) = (vcf.to_str().unwrap(), d.to_str().unwrap());
     let bad_sites = d.join(format!("{SENT}.sites.vcf"));
     fs::write(&bad_sites, "##fileformat=VCFv4.2\nchr1\t5\n").unwrap();
-    // A well-formed sketch of no sites, so exact-sketch reaches the sites
-    // file.
-    let sketch = d.join(format!("{SENT}.somalier"));
-    let mut b = vec![2u8, 9];
-    b.extend_from_slice(b"og-0123-x");
-    b.extend_from_slice(&[0; 6]);
-    fs::write(&sketch, b).unwrap();
     let odd = d.join(format!("{SENT}.cram"));
     fs::write(&odd, "not a genome file\n").unwrap();
     let cases: Vec<(&str, Vec<String>, i32, &str)> = vec![
-        // exact-sketch on a malformed sites file: the file is named by
+        // extract on a malformed sites file: the file is named by
         // what it is, the place by the caller's row and column.
         (
             "malformed sites file",
             [
-                "exact-sketch",
+                "extract",
                 "--input",
                 v,
                 "--sites",
                 bad_sites.to_str().unwrap(),
-                "--sketch",
-                sketch.to_str().unwrap(),
+                "--out-dir",
+                dd,
+                "--reference",
+                v,
                 "--prefix",
-                "og-0123-",
+                "og-0123456789abcdef0123456789abcdef-",
                 "--row",
                 "3",
                 "--column",
@@ -263,6 +258,20 @@ fn no_failure_prints_a_path_or_an_argument() {
             .to_vec(),
             1,
             "samplesheet row 3, column vcf: the sketch of the VCF could not be kept to its exact calls (the somalier sites file has a short or malformed line)",
+        ),
+        (
+            "a second extract input",
+            ["extract", "--input", v, "--input", v]
+                .map(String::from)
+                .to_vec(),
+            2,
+            "argument 3: unrecognized argument",
+        ),
+        (
+            "a supplied raw sketch",
+            ["extract", "--sketch", v].map(String::from).to_vec(),
+            2,
+            "argument 1: unrecognized argument",
         ),
         // format on bytes that are no genome format.
         (
@@ -414,7 +423,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
         "label\tKIT7\nverdict\tnew-alias\nkind\tvcf\naction\tsketch\n"
     );
     let sketch = g.join("x.somalier");
-    // A VCF's sketch straight from somalier extract, without exact-sketch's
+    // A VCF's sketch straight from somalier extract, without extract's
     // mark: refused, nothing bound.
     write_sketch(&sketch, &format!("{}x", prefix_of(&token)));
     let mut raw = common("bind");
