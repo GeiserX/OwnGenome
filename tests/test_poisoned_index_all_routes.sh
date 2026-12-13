@@ -34,7 +34,7 @@ export BCFTOOLS_IMAGE OG_IMAGE GLNEXUS_PRESET=DeepVariantWGS
 # Step 26b runs only with its panel; the fake engine never reads the model.
 panel="$GENOME_DIR/reference/ancestry_fine/${ANCESTRY_FINE_PANEL:?}"
 mkdir -p "$GENOME_DIR/X/vcf" "$GENOME_DIR/clinvar" "$TMPDIR" "$panel/model" "$panel/panel"
-echo done > "$panel/model/DONE"
+printf 'done\n' > "$panel/model/DONE"
 # Step 38 needs somalier's sites before it reads a member.
 mkdir -p "$GENOME_DIR/reference/somalier"
 : > "$GENOME_DIR/reference/somalier/sites.hg38.vcf.gz"

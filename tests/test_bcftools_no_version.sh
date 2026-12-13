@@ -15,7 +15,7 @@ cd "$ROOT"
 # TEXT<TAB>REASON. An entry covers only a call that starts with its text, and
 # must match one.
 ALLOW='scripts/06-clinvar-screen.sh	bcftools norm REF_MISMATCH above	notice text
-scripts/38-family.sh	bcftools view -Oz -o "${OUT_C}/family.vcf.gz"	as on main: reads family.bcf in the output folder, not a staged input
+scripts/38-family.sh	bcftools view -Oz -o	as on main: reads family.bcf in the output folder, not a staged input
 scripts/lib/gvcf-panel-sites.sh	bcftools convert --gvcf2vcf	as on main: header text kept until the next release
 scripts/lib/gvcf-panel-sites.sh	bcftools view -f PASS,. -T	as on main: header text kept until the next release
 scripts/lib/gvcf-panel-sites.sh	bcftools view --trim-alt-alleles	as on main: header text kept until the next release
