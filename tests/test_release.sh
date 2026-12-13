@@ -408,6 +408,27 @@ yq -i '.jobs.actionlint-again.if = false' "$contract/lint.yml"
 expect 1 "a duplicate name on a job that never runs still breaks the contract" --repo "$T/contract" workflow-contract
 cause "another job in lint.yml can also report as actionlint"
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# A job name the contract cannot resolve may equal a required name at run
+# time, so it fails closed; one whose literal text rules the name out stays.
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='${{ inputs.tool }}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.if = false' "$contract/lint.yml"
+expect 1 "a job named by an unresolvable expression breaks the release contract" --repo "$T/contract" workflow-contract
+cause "a job name in lint.yml that cannot be resolved may also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='${{ matrix.tool }}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.strategy.matrix = {"tool": ["actionlint"], "os": ["a", "b"]}' "$contract/lint.yml"
+expect 1 "a two-axis matrix job name breaks the release contract" --repo "$T/contract" workflow-contract
+cause "a job name in lint.yml that cannot be resolved may also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='other ${{ inputs.tool }}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME)' "$contract/lint.yml"
+expect 0 "an unresolvable name that cannot equal a required name keeps the contract" --repo "$T/contract" workflow-contract
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# GitHub appends the matrix value to a name that does not use the matrix.
+yq -i '.jobs.actionlint.strategy.matrix = {"shard": ["one"]}' "$contract/lint.yml"
+expect 1 "a matrix on a required job without a matrix name breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # An empty or blank if is a condition, not a missing one.
 for CONDITION in "" "   "; do
   CONDITION="$CONDITION" yq -i '.jobs.actionlint.if = strenv(CONDITION)' "$contract/lint.yml"
