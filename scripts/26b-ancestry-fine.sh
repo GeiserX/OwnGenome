@@ -69,8 +69,10 @@ mkdir -p "${WORK}/fractions" "${WORK}/phase" "${WORK}/paint"
 W=$(cpath "$WORK")
 
 # --- 1. The panel's SNVs in this sample ---------------------------------------------
-# From the gVCF as step 25 does: gvcf2vcf expands each reference block over
-# a panel site into a 0/0 record, -T keeps the panel's positions,
+# From the gVCF as step 25 does (scripts/lib/gvcf-panel-sites.sh): gvcf2vcf
+# expands each reference block over a panel site into a 0/0 record, -T keeps
+# the panel's positions, a reference block counts only with GQ >= 20 and
+# MIN_DP >= 10 (DeepVariant writes 0/0 blocks even at zero coverage),
 # --trim-alt-alleles drops the <*> allele and a no-call is dropped. The awk
 # keeps a record only when its REF is the panel's and its ALT is the panel's
 # (a 0/0 has none: it gets the panel's), so every record is a genotype of the
@@ -87,7 +89,7 @@ if [ -n "$GVCF" ]; then
   INPUT_KIND=gvcf
   echo "[1/5] Genotyping the panel's SNVs from the gVCF (${GVCF})..."
   # shellcheck disable=SC2016  # $1 to $3 belong to the inner bash
-  CMD=(bash -euo pipefail -c 'n=$(bcftools query -l "$3" | wc -l | tr -d " "); [ "$n" -eq 1 ] || { echo "ERROR: $3 holds $n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2; exit 1; }; bcftools convert --gvcf2vcf -f "$1" -R "$2" -Ou "$3" | bcftools view -f PASS,. -T "$2" --trim-alt-alleles -i "GT!=\"mis\"" -Ov'
+  CMD=(bash -euo pipefail -c 'n=$(bcftools query -l "$3" | wc -l | tr -d " "); [ "$n" -eq 1 ] || { echo "ERROR: $3 holds $n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2; exit 1; }; bash /gvcf-panel-sites.sh "$1" "$2" "$3"'
        _ "$REF_FASTA_C" "${P}/panel/positions.tsv" "$(cpath "$GVCF")")
 else
   INPUT_KIND=vcf
@@ -95,7 +97,8 @@ else
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
   CMD=(bash -euo pipefail -c 'n=$(bcftools query -l "$2" | wc -l | tr -d " "); [ "$n" -eq 1 ] || { echo "ERROR: $2 holds $n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2; exit 1; }; bcftools view -f PASS,. -T "$1" -Ov "$2"' _ "${P}/panel/positions.tsv" "$(cpath "$VCF")")
 fi
-run_in --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" "${CMD[@]}" \
+run_in --cpus 2 --memory 4g -v "${PGP_ROOT}/scripts/lib/gvcf-panel-sites.sh:/gvcf-panel-sites.sh:ro" \
+  "$BCFTOOLS_IMAGE" "${CMD[@]}" \
   | awk -F'\t' -v OFS='\t' -v sites="${PANEL}/panel/sites.tsv" -v counts="${WORK}/counts.tsv" '
       BEGIN { while ((getline l < sites) > 0) { split(l, f, "\t"); ref[f[1] ":" f[2]] = f[3]; alt[f[1] ":" f[2]] = f[4] } }
       /^##/ { if ($0 !~ /^##(INFO|FILTER|FORMAT)=/) print; next }

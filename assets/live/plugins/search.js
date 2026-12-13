@@ -135,7 +135,12 @@
       r.suggestions.forEach(function (t, i) {
         if (i) { p.appendChild(document.createTextNode(', ')); }
         var b = el('button', { type: 'button' }, t);
-        b.addEventListener('click', function () { input.value = t; show(); });
+        b.addEventListener('click', function () {
+          input.value = t;
+          // Keep :focus-within on the search slot when show() removes this button.
+          input.focus();
+          show();
+        });
         p.appendChild(b);
       });
       out.appendChild(p);

@@ -1,0 +1,1 @@
+- The ACMG card no longer counts a CACNA1S variant as a malignant hyperthermia finding when ClinVar's aggregate class may come from hypokalemic periodic paralysis. As for RYR1, a CACNA1S hit that also lists another specific disease, or no specific disease at all, goes to review with the reason, so a reader checks the condition-specific classification first.

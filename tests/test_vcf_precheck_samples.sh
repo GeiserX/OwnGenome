@@ -99,6 +99,22 @@ mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/bcftools" <<'FAKE'
 #!/usr/bin/env bash
 # Answers the calls VCF_PRECHECK makes. The input is gzip-compressed text.
+# htslib supplies missing contig declarations from the index without
+# inventing a length. Both view and annotate see this augmented header.
+with_contigs() {
+  local idx=$1.tbi
+  [ ! -s "$1.csi" ] || idx=$1.csi
+  gzip -dc "$1" | awk -F'\t' -v idx="$idx" '
+    /^##contig=<ID=/ { id = $0; sub(/^##contig=<ID=/, "", id); sub(/[,>].*/, "", id); seen[id] = 1 }
+    /^#CHROM/ {
+      while ((getline row < idx) > 0) {
+        split(row, a, "\t")
+        if (!(a[1] in seen)) print "##contig=<ID=" a[1] ">"
+      }
+      close(idx)
+    }
+    { print }'
+}
 case "$1 ${2:-}" in
   "index -s")
     # Like the real one, the contigs come from the index: a staged index
@@ -114,14 +130,14 @@ case "$1 ${2:-}" in
   "view --no-version")
     # The validator's calls: view --no-version -h FILE, and -Oz -o OUT from stdin.
     case "$3" in
-      -h) gzip -dc "$4" | grep '^#' ;;
+      -h) with_contigs "$4" | grep '^#' ;;
       -Oz) [ "$4" = "-o" ] || exit 2; gzip -c > "$5" ;;
       *) echo "fake bcftools: unexpected call: $*" >&2; exit 2 ;;
     esac ;;
   "annotate --no-version")
     # annotate --no-version --rename-chrs MAP -Ov FILE: CHROM and its ##contig renamed.
     [ "$3 $5" = "--rename-chrs -Ov" ] || { echo "fake bcftools: unexpected annotate call: $*" >&2; exit 2; }
-    gzip -dc "$6" | awk -F'\t' -v OFS='\t' '
+    with_contigs "$6" | awk -F'\t' -v OFS='\t' '
       FNR == NR { to[$1] = $2; next }
       /^##contig=<ID=/ { id = $0; sub(/^##contig=<ID=/, "", id); sub(/[,>].*/, "", id)
         if (id in to) sub("ID=" id, "ID=" to[id]); print; next }
@@ -131,7 +147,7 @@ case "$1 ${2:-}" in
   "view -H")
     gzip -dc "$3" | grep -v '^#' ;;
   "view -h")
-    gzip -dc "$3" | grep '^#' ;;
+    with_contigs "$3" | grep '^#' ;;
   "view input.vcf.gz"|"view checked/input.vcf.gz")
     gzip -dc "$2" ;;
   "view -Oz")
@@ -222,6 +238,7 @@ run_precheck() {
   set -e
 }
 
+if [ "${1:-}" != --real-mt ]; then
 run_precheck "${FIX}/two_samples.vcf"
 if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz holds 2 samples (SAMPLE_A, SAMPLE_B)" <<<"$OUT" \
    && grep -q 'One samplesheet row is one sample' <<<"$OUT" \
@@ -520,85 +537,100 @@ else
   fail "VCF_PRECHECK on a VCF with a stale index: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
-# The same stale index against normalize's alias check, with the real
-# validator. Its contig list joins the ##contig lines and what bcftools
-# index -s lists, so a declared MT is renamed to chrM either way (the
-# control). An MT record with no ##contig line is only seen through the
-# index: built from the data, it lists MT and the check refuses the file;
-# read through the user's index (chr1 only), MT would pass unseen and the
-# ClinVar screen, which knows chrM, would drop it without a word.
-# No contig lengths: the REF bases are compared with the small reference instead.
-sed -e 's/^chrM\t/MT\t/' -e 's/ID=chrM,/ID=MT,/' -e 's/,length=[0-9]*>/>/' "${FIX}/one_sample.vcf" > "${WORK}/alias.vcf"
-grep -v '^##contig=<ID=MT' "${WORK}/alias.vcf" > "${WORK}/alias-undeclared.vcf"
-VALIDATOR="${REPO}/scripts/lib/input-validation.sh"
-run_precheck "${WORK}/alias.vcf" false "$(printf 'chr1\t.\t2')"
-if [ "$RC" -eq 0 ]; then
-  records=$(gzip -dc "${TASK_DIR}/checked/input.vcf.gz" | awk -F'\t' '!/^#/ { print $1 }' | sort -u | paste -sd, -)
-  contigs=$(cut -f1 "${TASK_DIR}/checked/input.vcf.gz.tbi" | sort | paste -sd, -)
-  if [ "$records" = "chr1,chrM" ] && [ "$contigs" = "chr1,chrM" ]; then
-    pass "a declared MT is renamed to chrM, and the prepared index lists it"
-  else
-    fail "alias control: the prepared VCF holds ${records:-nothing} and its index lists ${contigs:-nothing}, not chr1,chrM"
-  fi
-else
-  fail "VCF_PRECHECK on an MT-named VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
-run_precheck "${WORK}/alias-undeclared.vcf" false "$(printf 'chr1\t.\t2')"
-if [ "$RC" -ne 0 ] && grep -q 'indexed alias MT has no ##contig declaration' <<<"$OUT"; then
-  pass "a stale user index without MT cannot hide an undeclared MT record from the alias check"
-else
-  fail "alias check through a stale index: rc=${RC}, want a refusal naming MT; output: $(tr '\n' '|' <<<"$OUT")"
-fi
-VALIDATOR="${WORK}/validator.sh"
 
-# --- GVCF_PRECHECK (modules/local/input_validation/main.nf) -------------------
-# The same two cases for a companion gVCF, through the real check-pair and
-# normalize. Both files carry the user's stale index (chr1 only), and the pair
-# record binds those index files, as a caller's run would have written it.
 render "${REPO}/modules/local/input_validation/main.nf" task.process=GVCF_PRECHECK \
   vcf=variants/input.vcf.gz vcf_index=variants/input.vcf.gz.tbi \
   gvcf=companion/input.g.vcf.gz gvcf_index=companion/input.g.vcf.gz.tbi \
   provenance=pair.txt reference_fai=ref.fa.fai validator=validator.sh \
   index_type=tbi vcf_index_type=tbi g=input.g.vcf.gz v=input.vcf.gz > "${WORK}/gvcf-precheck.sh"
-# run_gvcf_precheck VCF_TEXT_FILE: both files from it; sets TASK_DIR, OUT and RC.
-run_gvcf_precheck() {
-  TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
-  mkdir "${TASK_DIR}/variants" "${TASK_DIR}/companion"
-  gzip -c "$1" > "${TASK_DIR}/variants/input.vcf.gz"
-  gzip -c "$1" > "${TASK_DIR}/companion/input.g.vcf.gz"
-  printf 'chr1\t.\t2' > "${TASK_DIR}/variants/input.vcf.gz.tbi"
-  printf 'chr1\t.\t2' > "${TASK_DIR}/companion/input.g.vcf.gz.tbi"
-  (cd "$TASK_DIR" && bash "${REPO}/scripts/lib/input-validation.sh" record-pair DeepVariant run-1 "test pair" \
-    variants/input.vcf.gz variants/input.vcf.gz.tbi companion/input.g.vcf.gz companion/input.g.vcf.gz.tbi > pair.txt)
-  ln -s "${REPO}/scripts/lib/input-validation.sh" "${TASK_DIR}/validator.sh"
-  ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
-  set +e
-  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" bash -euo pipefail "${WORK}/gvcf-precheck.sh" 2>&1)
-  RC=$?
-  set -e
-}
-# Contig lengths as the small reference's: check-pair compares them.
-sed -e 's/^chrM\t/MT\t/' -e 's/ID=chrM,/ID=MT,/' -e 's/ID=chr1,length=[0-9]*/ID=chr1,length=10001500/' \
-  "${FIX}/one_sample.vcf" > "${WORK}/pair.vcf"
-grep -v '^##contig=<ID=MT' "${WORK}/pair.vcf" > "${WORK}/pair-undeclared.vcf"
-run_gvcf_precheck "${WORK}/pair.vcf"
-if [ "$RC" -eq 0 ]; then
-  records=$(gzip -dc "${TASK_DIR}/checked/input.g.vcf.gz" | awk -F'\t' '!/^#/ { print $1 }' | sort -u | paste -sd, -)
-  contigs=$(cut -f1 "${TASK_DIR}/checked/input.g.vcf.gz.tbi" | sort | paste -sd, -)
-  if [ "$records" = "chr1,chrM" ] && [ "$contigs" = "chr1,chrM" ]; then
-    pass "GVCF_PRECHECK renames a declared MT to chrM, and the prepared index lists it"
+# Use the same rendered blocks, stale indexes and assertions for the fake and
+# for the pinned tools. A fresh index exposes MT even without a header line.
+if [ "${1:-}" = --real-mt ]; then
+  tools=real
+  bcftools --version | sed -n '1,2p'
+  tabix --version | sed -n '1p'
+  bgzip --version | sed -n '1p'
+else
+  tools=fake
+  export PATH="${WORK}/bin:$PATH"
+fi
+awk -F'\t' -v OFS='\t' '
+  /^##contig/ { sub(/ID=chrM,/, "ID=MT,"); sub(/ID=chr1,length=[0-9]+/, "ID=chr1,length=10001500") }
+  $1 == "chrM" { $1 = "MT" }
+  { print }' "$FIX/one_sample.vcf" > "$WORK/pair.vcf"
+sed 's/,length=[0-9]*>/>/' "$WORK/pair.vcf" > "$WORK/alias.vcf"
+for name in alias pair; do
+  grep -v '^##contig=<ID=MT' "$WORK/$name.vcf" > "$WORK/$name-missing.vcf"
+done
+
+stale_input() {
+  local text=$1 dest=$2
+  if [ "$tools" = real ]; then
+    grep -v '^MT' "$text" | bgzip -c > "$dest.old.gz"
+    tabix -p vcf "$dest.old.gz"
+    bgzip -c "$text" > "$dest"
+    mv "$dest.old.gz.tbi" "$dest.tbi"
   else
-    fail "GVCF_PRECHECK alias control: the prepared gVCF holds ${records:-nothing} and its index lists ${contigs:-nothing}, not chr1,chrM"
+    gzip -c "$text" > "$dest"
+    printf 'chr1\t.\t2\n' > "$dest.tbi"
   fi
-else
-  fail "GVCF_PRECHECK on an MT-named pair: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
-fi
-run_gvcf_precheck "${WORK}/pair-undeclared.vcf"
-if [ "$RC" -ne 0 ] && grep -q 'indexed alias MT has no ##contig declaration' <<<"$OUT"; then
-  pass "GVCF_PRECHECK: stale user indexes without MT cannot hide an undeclared MT record from the pair check"
-else
-  fail "GVCF_PRECHECK through stale indexes: rc=${RC}, want a refusal naming MT; output: $(tr '\n' '|' <<<"$OUT")"
-fi
+  touch -r "$dest" "$dest.tbi"
+  [ "$(bcftools index -s "$dest" | cut -f1)" = chr1 ]
+}
+
+mt_case() (
+  set -euo pipefail
+  local label=$1 primary=$2 companion=${3:-} refused=${4:-}
+  local task=precheck output=checked/input.vcf.gz rc=0 records contigs
+  echo "Checking $tools $label"
+  cd "$(mktemp -d "$WORK/mt.XXXXXX")"
+  ln -s "$REPO/scripts/lib/input-validation.sh" validator.sh
+  ln -s "$WORK/ref.fa" .
+  ln -s "$WORK/ref.fa.fai" .
+  if [ -z "$companion" ]; then
+    stale_input "$WORK/$primary.vcf" input.vcf.gz
+  else
+    task=gvcf-precheck
+    output=checked/input.g.vcf.gz
+    mkdir variants companion
+    stale_input "$WORK/$primary.vcf" variants/input.vcf.gz
+    stale_input "$WORK/$companion.vcf" companion/input.g.vcf.gz
+    bash validator.sh record-pair DeepVariant run-1 "test pair" variants/input.vcf.gz variants/input.vcf.gz.tbi \
+      companion/input.g.vcf.gz companion/input.g.vcf.gz.tbi > pair.txt
+  fi
+  bash -euo pipefail "$WORK/$task.sh" > task.log 2>&1 || rc=$?
+  cat task.log
+  if [ -n "$refused" ]; then
+    [ "$rc" -eq 1 ]
+    grep -Fq "$refused: MT lacks the declared contig length" task.log
+    grep -Fq 'declare ##contig=<ID=MT,length=16569>' task.log
+  else
+    [ "$rc" -eq 0 ]
+    records=$(gzip -dc "$output" | awk -F'\t' '!/^#/ {print $1}' | paste -sd, -)
+    contigs=$(bcftools index -s "$output" | cut -f1 | sort | paste -sd, -)
+    echo "records $records, index $contigs"
+    [ "$records" = chr1,chr1,chrM ] && [ "$contigs" = chr1,chrM ] || exit 1
+    gzip -dc "$output" | grep -E '^##contig=<ID=chrM[,>]' >/dev/null
+    if [ -n "$companion" ]; then
+      # A fresh index cannot stand in for the one bound by the pair record.
+      printf 'changed\n' >> variants/input.vcf.gz.tbi
+      rm -rf checked norm fresh
+      if bash -euo pipefail "$WORK/$task.sh" > retry.log 2>&1; then
+        echo 'FAIL: changed index passed the pair check' >&2
+        exit 1
+      fi
+      grep -F 'companion provenance does not bind' retry.log
+    fi
+  fi
+  pass "$tools $label"
+)
+mt_case 'VCF declared MT' alias
+mt_case 'VCF undeclared MT' alias-missing
+mt_case 'pair declared MT' pair pair
+mt_case 'pair undeclared MT in both files' pair-missing pair-missing fresh/input.vcf.gz
+mt_case 'pair undeclared MT only in gVCF' pair pair-missing checked/input.g.vcf.gz
+mt_case 'pair undeclared MT only in VCF' pair-missing pair fresh/input.vcf.gz
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

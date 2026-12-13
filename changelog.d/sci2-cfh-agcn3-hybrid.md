@@ -1,0 +1,1 @@
+- The Parascopy reading for CFH no longer reads a count under 4 as the common CFHR3-CFHR1 deletion only. A count of 3 also fits a CFH::CFHR1 hybrid gene, a rare allele that predisposes to atypical haemolytic uraemic syndrome, and the reading says copy number cannot tell the two apart and that a test such as MLPA can.

@@ -1,0 +1,1 @@
+- A CYP2C19 no-call with zero rs4244285-A copies (a complete G/G read in PharmCAT's report, or step 32's verified dosage of 0) is no longer held as "rs4244285-A needs diplotype review". Step 27 no longer warns that rs4244285-A evidence is unexplained for it, and a non-normal PyPGx CYP2C19 call keeps its warning and drug list.

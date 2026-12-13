@@ -1,0 +1,1 @@
+- Step 27's drug contraindications from disease variants now hold a ClinVar hit for clinical confirmation when its GQ or DP is below step 06's call floor (`##PGP_CALL_FLOOR`, else GQ 30 and DP 10) or its sample filter `FT` failed. Such a call no longer gives a `WARNING:` line in the report, the summary or the live CPIC card.

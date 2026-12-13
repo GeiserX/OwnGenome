@@ -41,8 +41,7 @@
   "LocusStructure": "(GCG)*",
   "ReferenceRegion": "chrX:25013529-25013565",
   "VariantType": "Repeat",
-  "NormalMax": 12,
-  "PathologicMin": 20,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Disease": "PRTS",
   "InheritanceMode": "XR/XD",
   "Source": "STRchive",
@@ -64,8 +63,7 @@
    "SAMD12_TAAAA",
    "SAMD12"
   ],
-  "NormalMax": 1,
-  "PathologicMin": 105,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "PathologicRegion": "chr8:118366913-118366918",
   "Disease": "FAME1",
   "Source": "STRchive",
@@ -76,15 +74,15 @@
   ],
   "PathogenicMotifs": [
    "TGAAA"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "RFC1",
   "LocusStructure": "(AAAAG)*",
   "ReferenceRegion": "chr4:39348424-39348483",
   "VariantType": "Repeat",
-  "NormalMax": 11,
-  "PathologicMin": 400,
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
   "Disease": "CANVAS",
   "InheritanceMode": "AR",
   "Source": "STRchive",
@@ -97,7 +95,8 @@
   "PathogenicMotifs": [
    "AAGGG",
    "ACAGG"
-  ]
+  ],
+  "MotifOnly": true
  },
  {
   "LocusId": "MUC1",

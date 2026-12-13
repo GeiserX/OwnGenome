@@ -34,6 +34,9 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+
 # A fix changed what this step writes before receipts existed, so its
 # CACHE_RECIPE starts at 2: a reader takes an output of it from before
 # receipts as older code's (docs/design/cache-keys.md, "Recorded instances").
@@ -73,12 +76,22 @@ if [ -n "$CONFLICT" ]; then
   exit 1
 fi
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-if [[ -f "$VCF" && "$VCF" -nt "$PHARMCAT_JSON" ]]; then
-  rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
-  echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} is older than its input VCF ${VCF}." >&2
-  echo "  Run step 07 again before step 27. If steps 32 or 36 need a refresh, run them first." >&2
-  exit 1
+# Step 07 reads the companion gVCF in place of the VCF only when
+# select_companion_gvcf selects it, so a usable gVCF (or its selected index)
+# added or replaced since also makes the report stale.
+GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
+PHARMCAT_INPUTS=("$VCF")
+if select_companion_gvcf "$GVCF"; then
+  PHARMCAT_INPUTS+=("$SELECTED_GVCF" "$SELECTED_GVCF_INDEX")
 fi
+for INPUT in "${PHARMCAT_INPUTS[@]}"; do
+  if [[ -f "$INPUT" && "$INPUT" -nt "$PHARMCAT_JSON" ]]; then
+    rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
+    echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} is older than its input ${INPUT}." >&2
+    echo "  Run step 07 again before step 27. If steps 32 or 36 need a refresh, run them first." >&2
+    exit 1
+  fi
+done
 mkdir -p "$OUTDIR"
 
 echo "============================================"

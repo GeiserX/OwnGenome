@@ -378,12 +378,21 @@ impl Row {
     /// `"-inf"` are numbers.
     pub fn float(&self, column: &str) -> Result<f64, Error> {
         let cell = self.text(column)?;
-        num::parse_float(cell).map_err(|_| self.bad(column, cell, "a number"))
+        // Plain decimals need no normalization. Leave special values (including
+        // the sign of NaN), surrounding whitespace and underscores to pycompat.
+        match cell.parse::<f64>() {
+            Ok(value) if value.is_finite() => Ok(value),
+            _ => num::parse_float(cell).map_err(|_| self.bad(column, cell, "a number")),
+        }
     }
 
     /// `int(row[column])`, refused beyond the 64-bit range.
     pub fn int(&self, column: &str) -> Result<i64, Error> {
         let cell = self.text(column)?;
+        // Signed ASCII integers already in range need no temporary String.
+        if let Ok(value) = cell.parse::<i64>() {
+            return Ok(value);
+        }
         num::parse_int(cell)
             .ok()
             .and_then(|v| i64::try_from(v).ok())
@@ -495,6 +504,44 @@ mod tests {
         assert!(r[0].float("n").is_ok());
         let big = rows(table("n\n9223372036854775808\n", Options::default()));
         assert!(big[0].int("n").is_err());
+    }
+
+    #[test]
+    fn numeric_cells_match_pycompat() {
+        for cell in [
+            "0",
+            "-0",
+            "+0012",
+            "-9223372036854775808",
+            "9223372036854775807",
+            "9223372036854775808",
+            "-9223372036854775809",
+            "+.5",
+            "1.",
+            "-3.25e+2",
+            "-1e-400",
+            "1e400",
+            "-NaN",
+            "+Infinity",
+            "\u{a0}-1_000\u{3000}",
+            "1.2_5e0_1",
+            "1__2",
+            "1e+",
+            "\x1c2",
+            "",
+        ] {
+            let text = format!("n\n\"{cell}\"\n");
+            let row = table(&text, Options::default()).next().unwrap().unwrap();
+            let int = num::parse_int(cell)
+                .ok()
+                .and_then(|v| i64::try_from(v).ok());
+            assert_eq!(row.int("n").ok(), int, "{cell:?}");
+            assert_eq!(
+                row.float("n").ok().map(f64::to_bits),
+                num::parse_float(cell).ok().map(f64::to_bits),
+                "{cell:?}"
+            );
+        }
     }
 
     #[test]

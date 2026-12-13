@@ -46,12 +46,12 @@ The tiers take the impact of the most severe consequence over every transcript (
   - CADD PHRED >= 20 (SNV and/or indel tags, whichever are present)
   - REVEL >= 0.5 (deliberately below ClinGen's PP3_Supporting threshold of 0.644, so this tier casts a wider net; a hit here is not PP3 evidence)
   - AlphaMissense "likely_pathogenic"
-  - SpliceAI annotation present (presence check only — bcftools cannot parse the pipe-delimited delta scores; threshold filtering at >= 0.2 is done in step 23)
+  - SpliceAI delta score >= 0.2 in any of the four delta fields for a gene on one of the record's alternate alleles
 - Without vcfanno: all rare MODERATE variants included (same as step 23)
 - Only annotation tags that exist in the VCF header are referenced — partial installs (e.g., CADD SNVs only) work correctly
 
 ### Tier 3: clinvar_pathogenic
-- PASS variants with ClinVar pathogenic or likely_pathogenic (from VEP CLIN_SIG field)
+- PASS variants with ClinVar pathogenic or likely_pathogenic, from the first source present, as in step 23: step 6's hits (the current ClinVar file, matched by allele), else `ClinVar_CLNSIG` (step 13's `--custom` ClinVar file), else VEP's cached `CLIN_SIG`, which is frozen at the cache release. The Nextflow module has no step 6 hits and starts at `ClinVar_CLNSIG`. The log names the source
 - Excludes `conflicting_interpretations_of_pathogenicity` (the substring match `~"pathogenic"` would otherwise include these)
 - No frequency filter (pathogenic variants can be common carriers)
 
