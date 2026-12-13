@@ -13,6 +13,8 @@ const ref = {g:{n:1,s:[90],e:[141],o:{name:['DEMO']}},x:{n:3,s:[80,107,141],e:[9
 test('the cell has two homologs per chromosome and no coordinate lookup',()=>{
   assert.equal(cell.accession,'GSM3314363');
   assert.equal(cell.chains.length,46);
+  assert.ok(cell.chains.some(c=>c.breaks?.length));
+  assert.ok(cell.chains.every(c=>c.breaks.every(j=>j>0 && j<c.xyz.length/3)));
   assert.ok(cell.chains.every(c=>c.xyz.length>30 && c.xyz.length%3===0 && c.xyz.every(Number.isInteger)));
   // A failed GRCh38 to hg19 conversion must never fall through to a point on the model.
   const unmapped = {...row, s:12345677, pos:12345678, e:12345678, hg19:null};

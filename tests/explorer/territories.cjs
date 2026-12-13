@@ -17,9 +17,14 @@ lines.on('line',line=>{
 lines.on('close',()=>{
   const data=[];
   for(const [id,chain] of chains){
-    const xyz=[];
-    for(const p of chain.values())for(let k=0;k<3;k++)xyz.push(Math.round(1000*p[k]/p[3]));
-    data.push({chrom:'chr'+id.slice(0,-1),xyz});
+    const xyz=[],breaks=[];
+    let previous;
+    for(const [bin,p] of chain){
+      if(previous!==undefined && bin!==previous+1)breaks.push(xyz.length/3);
+      previous=bin;
+      for(let k=0;k<3;k++)xyz.push(Math.round(1000*p[k]/p[3]));
+    }
+    data.push({chrom:'chr'+id.slice(0,-1),xyz,breaks});
   }
   console.log(JSON.stringify({accession:'GSM3314363',chains:data}));
 });

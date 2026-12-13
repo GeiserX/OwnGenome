@@ -84,15 +84,17 @@
     cell.chains.forEach((chain,index)=>{
       const active=territories.selected.includes(chain);
       const colour=active ? gold : palette[Math.floor(index/2)%palette.length];
+      const breaks=new Set(chain.breaks);
       let last,previous;
       for(let j=0;j<chain.xyz.length;j+=3){
+        if(breaks.has(j/3))last=previous=null;
         const p=chain.xyz.slice(j,j+3).map(x=>x/bound*1.01);
         if(active){n++; p.forEach((x,k)=>layers[0].focus[k]+=x);}
         // Rounded links through the local bin centres, using a quadratic
         // curve between consecutive midpoints. No genomic interpolation.
         if(last){
           const a=previous?mix(previous,last,.5):last;
-          const b=j+3<chain.xyz.length?mix(last,p,.5):p;
+          const b=j+3<chain.xyz.length && !breaks.has(1+j/3)?mix(last,p,.5):p;
           const path=t=>mix(mix(a,last,t),mix(last,b,t),t);
           curve(0,path,0,1,active?.016:.008,colour,4);
         }

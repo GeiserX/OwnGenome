@@ -116,7 +116,11 @@
         zoom=flight.zoom*(1-s)+s;
         const nearest=Math.round(camera);
         if(nearest!==level){level=nearest;update();}
-        if(t===1){flight=null;clock=now;}
+        if(t===1){
+          flight=null;
+          clock=now;
+          status.setAttribute('aria-busy','false');
+        }
       }else if(tour && !reduce.matches){
         yaw+=Math.min(50,now-clock)*.00017;
         clock=now;
@@ -129,9 +133,10 @@
       clearTimeout(timer);
       tour=null;
       flight=null;
+      status.setAttribute('aria-busy','false');
       camera=level;
       play.textContent='Play tour';
-      draw();
+      schedule();
     }
     function go(i,auto=false){
       if(!auto)pause();
@@ -145,6 +150,7 @@
         zoom=1;
         update();draw();
       }else{
+        status.setAttribute('aria-busy','true');
         flight={from:camera,to:i,duration,pitch,zoom};
         schedule();
       }
@@ -152,6 +158,7 @@
     }
     function start(){
       if(!active || !renderer)return;
+      pause();
       const priority=choices.filter(x=>['act','medicine'].includes(x.finding.level));
       const queue=[active,...priority.filter(x=>x!==active)];
       tour=queue;
@@ -181,7 +188,7 @@
       const ms=camera===0?0:go(0,true);
       timer=setTimeout(advance,ms+3600);
     }
-    function magnify(factor){pause();zoom=clamp(zoom*factor,.4,5);draw();}
+    function magnify(factor){pause();zoom=clamp(zoom*factor,.4,5);schedule();}
     function update(){
       if(!region)return;
       const f=active.finding,r=active.row;
@@ -195,7 +202,7 @@
       if(level===0)status.textContent=cellWarning+(!cell?'':cell.chains.some(c=>c.chrom===name)?' Gold highlights both copies of '+name+'.':' This model has no '+name+'.');
       if(level===1)status.textContent='Schematic chromosome · '+fmt(region.chr.len)+' bp. '+(band?'Gold marks band '+band+'.':'No band annotation.');
       if(level===2)status.textContent='Schematic interval. Gold marks the '+(f.viewer?'reported location.':'centre of the gene span. No variant position is reported.');
-      if(level===3)status.textContent=(region.exons.length?(replay?'Synthetic demo exon blocks. ':'Exon union in this interval, across transcripts. '):'No exon annotation for this interval. ')+
+      if(level===3)status.textContent=(region.exons.length?(replay && /^DEMO[ABC]$/.test(f.gene)?'Synthetic demo exon blocks. ':'Exon union in this interval, across transcripts. '):'No exon annotation for this interval. ')+
         (region.pins.length?'Gold pins are visible variant starts.':'No visible variant starts to pin.')+
         (!protein?' No verified protein mapping.':'');
       if(isProtein){
@@ -235,7 +242,7 @@
       active=record;
       switcher.value=String(choices.indexOf(record));
       delete space.dataset.ready;
-      play.disabled=true;
+      play.disabled=!tour;
       stopButtons.forEach(b=>b.disabled=true);
       region=S.region(model,record,choices,null);
       protein=null;
@@ -269,6 +276,8 @@
       request?.abort();
       renderer?.dispose();
       renderer=null;
+      canvas?.remove();
+      canvas=null;
       switcher.disabled=true;
       mode.disabled=true;
       play.disabled=true;
@@ -277,6 +286,10 @@
       status.tabIndex=-1;
       status.focus();
     }
+    function suspend(){if(document.hidden)pause();}
+    for(const host of [trackBox,evidence]){
+      host.addEventListener('focusin',()=>{if(tour || flight)pause();});
+    }
     function open(){
       if(!choices.length || !space.hidden)return;
       opener=document.activeElement;
@@ -284,6 +297,7 @@
       play.textContent='Play tour';
       layout.hidden=launch.hidden=proteinButton.hidden=true;
       space.hidden=false;
+      document.addEventListener('visibilitychange',suspend);
       level=camera=yaw=pitch=0;zoom=1;
       const fallback=()=>unavailable('3D requires WebGL2.');
       canvas=el('canvas',{tabindex:0,role:'application'});
@@ -322,13 +336,14 @@
         else {
           yaw+=(Number(key==='ArrowRight')-Number(key==='ArrowLeft'))*.15;
           pitch+=(Number(key==='ArrowUp')-Number(key==='ArrowDown'))*.15;
-          draw();
+          schedule();
         }
       });
       canvas.focus();
       choose(selected?.row?selected:choices[0]);
     }
     function dispose(){
+      document.removeEventListener('visibilitychange',suspend);
       request?.abort();
       clearTimeout(timer);
       tour=flight=null;

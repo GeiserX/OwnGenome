@@ -80,8 +80,7 @@
       dialog.remove();
       onClose();
     }
-    structure.launch.addEventListener('click', () => { flight.launch.hidden = true; });
-    dialog.querySelector('.gx-back').addEventListener('click', () => { flight.launch.hidden = false; });
+    structure.onVisibility(visible => { flight.launch.hidden = visible; });
     dialog.addEventListener('close', dispose, { once: true });
     // Keep the underlying map's global shortcuts out of a modal.
     dialog.addEventListener('keydown', event => event.stopPropagation());

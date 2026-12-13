@@ -38,7 +38,9 @@
       outlet.replaceChildren();
       status.textContent = '';
     }
+    let visibility;
     function show(value) {
+      visibility?.(true);
       opener = document.activeElement;
       layout.hidden = true;
       launch.hidden = true;
@@ -48,6 +50,7 @@
       if (replay || value) load();
     }
     function hide() {
+      visibility?.(false);
       clear();
       section.hidden = true;
       layout.hidden = launch.hidden = false;
@@ -146,6 +149,6 @@
         add(host, button('Inspect reference protein', () => show(options[0])));
       }
     }
-    return { launch, offer, dispose: clear };
+    return { launch, offer, dispose: clear, onVisibility(handler) { visibility = handler; } };
   };
 }());

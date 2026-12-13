@@ -16,11 +16,19 @@ module.exports = async function flight(page,renderer) {
     await viewer.getByRole('button',{name:'Expert',exact:true}).click();
     await viewer.getByRole('button',{name:'Gene',exact:true}).click();
     await viewer.locator('.gx-tracks svg').waitFor();
+    assert.ok(await viewer.locator('[data-variant-pin]').count()>0);
+    const measure=viewer.locator('input[type=range]');
+    await measure.focus();
+    await measure.press('ArrowRight');
+    await viewer.getByRole('button',{name:'Mark start'}).click();
+    await measure.press('ArrowRight');
+    assert.match(await viewer.locator('output').innerText(),/1 bp from/);
     assert.match(await viewer.locator('.gx-location').innerText(),/chr/);
     await viewer.getByRole('button',{name:'Nucleus',exact:true}).click();
     assert.equal(await viewer.locator('[data-variant-pin]').count(),0);
   }else{
     await viewer.getByText(/3D requires WebGL2/).waitFor();
+    assert.equal(await viewer.locator('canvas[tabindex]').count(),0);
   }
   await viewer.getByRole('button',{name:'Findings',exact:true}).click();
   await launch.waitFor();
