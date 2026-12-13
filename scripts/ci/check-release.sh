@@ -184,7 +184,7 @@ check_workflow_contract() {
     # also skip on some pull requests (Docs build (strict) runs only on batch
     # tips), but only in the one form non_pr_safe accepts, which is true on
     # every event that is not a pull request.
-    jq -er --arg required "$required" --arg trigger "$trigger" '
+    jq -er --arg required "$required" --arg trigger "$trigger" --arg workflow "$workflow" '
       def scheduled_dispatch:
         .on | type == "object" and (.schedule | type == "array" and length > 0)
           and has("workflow_dispatch");
@@ -214,9 +214,14 @@ check_workflow_contract() {
           end;
       # Only an absent if is unconditional. A YAML boolean (if: false) or an
       # empty expression (${{ }}) is no condition the contract can read.
+      def condition:
+        if .if == null then "" else .if | tostring | gsub("[[:space:]]"; "")
+          | sub("^[$][{][{]"; "") | sub("[}][}]$"; "") end;
+      # Any job GitHub may run on a main push can report its name.
+      def possible: condition != "false";
       def eligible:
         (.if == null or (.if | type == "string")) and
-        ((.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
+        (condition as $condition
         | .["runs-on"] != null and (
           (.if == null and (.needs == null or .needs == []))
           or $condition == "always()" or $condition == "!cancelled()"
@@ -236,10 +241,14 @@ check_workflow_contract() {
         error("the workflow must run on a schedule and on workflow_dispatch")
       else . end
       | [.jobs | to_entries[] | select(.value | eligible) | names] as $names
+      | [.jobs | to_entries[] | select(.value | possible) | names] as $possible
       | ($required | split("|"))[] as $name
-      | if ($names | map(select(. == $name)) | length) == 1 then "OK: \($name)"
-        elif $trigger == "push" then error("expected one main-push job named \($name)")
-        else error("expected one unconditional job named \($name)") end
+      | if ($names | map(select(. == $name)) | length) != 1 then
+          if $trigger == "push" then error("expected one main-push job named \($name)")
+          else error("expected one unconditional job named \($name)") end
+        elif ($possible | map(select(. == $name)) | length) != 1 then
+          error("another job in \($workflow) can also report as \($name)")
+        else "OK: \($name)" end
     ' <<< "$definition" || die "$workflow does not match the release workflow contract"
   done < <(required_push_jobs | sed 's/^/push|/'; required_dispatch_jobs | sed 's/^/dispatch|/')
 }
