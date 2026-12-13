@@ -279,7 +279,7 @@ run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" "$GLNEXUS_IMAGE"
     --mem-gbytes "$((GLNEXUS_MEM / 4 > 1 ? GLNEXUS_MEM / 4 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
 rm -rf "${OUT}/glnexus_db"
 mv -f "${OUT}/family.bcf.tmp" "${OUT}/family.bcf"
-run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view --no-version -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"
+run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"
 run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools index -f -t "${OUT_C}/family.vcf.gz"
 rm -f "${OUT}/family.bcf"
 have_output "${OUT}/family.vcf.gz" || { echo "ERROR: no ${OUT}/family.vcf.gz" >&2; exit 1; }
