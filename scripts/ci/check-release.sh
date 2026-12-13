@@ -228,7 +228,7 @@ check_workflow_contract() {
       # expressions could take, so it can still collide with a required name.
       # GitHub appends the matrix values in parentheses unless the name
       # already uses a matrix expression.
-      def expr: "[$][{][{].*?[}][}]";
+      def expr: "[$][{][{](?s:.*?)[}][}]";
       def literal: gsub("(?<c>[.^$|?*+()\\[\\]{}\\\\])"; "\\\(.c)");
       def pattern: {pattern: ("^" + ([splits(expr)] | map(literal) | join(".*")) + "$")};
       def resolved: if test(expr) then pattern else . end;
@@ -236,10 +236,12 @@ check_workflow_contract() {
         (.value.name // .key) as $name
         | (.value.strategy.matrix // null) as $matrix
         # Any reference to the matrix context inside an expression counts:
-        # matrix.x, the bracket form, or matrix inside a function call. Only the
+        # matrix.x, the bracket form, or matrix in a function call, inside
+        # an expression and with or without spaces. Only the
         # plain ${{ matrix.<axis> }} form resolves below; the rest stays a
         # pattern and fails closed.
-        | ($name | test("[$][{][{].*?[^[:alnum:]_.]matrix[[:space:]]*([.]|\\[)")) as $uses_matrix
+        | any($name | match(expr; "g").string;
+            test("^[$][{][{](?:.*?[^[:alnum:]_.])?matrix[^[:alnum:]_]")) as $uses_matrix
         | if $matrix == null then $name | resolved
           elif ($matrix | type == "object" and length == 1)
             and ($matrix | to_entries[0] | .key != "include" and .key != "exclude"
@@ -248,7 +250,7 @@ check_workflow_contract() {
             ($matrix | to_entries[0]) as $axis
             | $axis.value[] as $v
             | if $uses_matrix then
-                $name | gsub("[$][{][{][[:space:]]*matrix[.]" + $axis.key + "[[:space:]]*[}][}]"; ($v | tostring))
+                $name | gsub("[$][{][{][[:space:]]*matrix[.]" + ($axis.key | literal) + "[[:space:]]*[}][}]"; ($v | tostring))
               else $name + " (" + ($v | tostring) + ")" end
             | resolved
           elif $uses_matrix then $name | pattern
