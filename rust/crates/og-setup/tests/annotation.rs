@@ -392,7 +392,7 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
 }
 
 #[test]
-fn cadd_preflight_does_not_credit_wrong_checksum_of_matching_size() {
+fn cadd_preflight_credits_matching_size_without_reading_contents() {
     let zero_buf = vec![0u8; 4096];
     let tmp = scratch("cadd-md5");
     let tmp_file = tmp.join("zero");
@@ -416,34 +416,43 @@ fn cadd_preflight_does_not_credit_wrong_checksum_of_matching_size() {
     const MARGIN: u64 = 5 * 1_048_576;
     let snv = dir.join("whole_genome_SNVs.tsv.gz");
 
-    // Wrong checksum with matching size (4096 bytes of 'x') must NOT be credited.
-    fs::write(&snv, vec![b'x'; 4096]).unwrap();
+    // Wrong-size file must NOT be credited.
+    fs::write(&snv, vec![b'x'; 2048]).unwrap();
     let mut err = Vec::new();
-    let ok_wrong = annotation::annotation_score_disk_ok(
+    let ok_short = annotation::annotation_score_disk_ok(
         &r,
         &Free(Some(MARGIN.to_string())),
         &dir,
         &keys,
         &mut err,
     );
-    assert!(
-        !ok_wrong,
-        "preflight credited a size-matching CADD file with the wrong checksum"
-    );
+    assert!(!ok_short, "preflight credited a short CADD file");
 
-    // Matching checksum and size with only the index missing IS credited.
-    fs::write(&snv, &zero_buf).unwrap();
+    // Matching-size file (even unreadable / non-matching contents) IS credited
+    // by size alone without reading contents; fetch's OnWrong::Replace frees
+    // the mismatched file before downloading its replacement.
+    fs::write(&snv, vec![b'x'; 4096]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&snv, fs::Permissions::from_mode(0o000)).unwrap();
+    }
     let mut err = Vec::new();
-    let ok_right = annotation::annotation_score_disk_ok(
+    let ok_size = annotation::annotation_score_disk_ok(
         &r,
         &Free(Some(MARGIN.to_string())),
         &dir,
         &keys,
         &mut err,
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&snv, fs::Permissions::from_mode(0o644));
+    }
     assert!(
-        ok_right,
-        "preflight rejected a checksum-valid CADD file on index retry: {}",
+        ok_size,
+        "preflight read or rejected a size-matching CADD file instead of crediting by size: {}",
         String::from_utf8_lossy(&err)
     );
 
