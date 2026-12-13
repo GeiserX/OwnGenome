@@ -320,6 +320,33 @@ fn controls_change_one_percent_and_preserve_other_records() {
     assert!(removed_text.contains("chr20\t40000\t"));
     assert_eq!(added_text.lines().count() - query.lines().count(), 2);
     assert!(added_text.starts_with(&query));
+    // Both controls are published as one result: the manifest names each
+    // with its digest, and only a complete run leaves one.
+    let manifest = dir.path("accuracy-controls.sha256");
+    let sha = |text: &str| -> String {
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let canonical = |p: &str| {
+        let p = std::path::Path::new(p);
+        p.parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join(p.file_name().unwrap())
+    };
+    assert_eq!(
+        fs::read_to_string(&manifest).expect("a complete run writes the controls manifest"),
+        format!(
+            "{}  {}\n{}  {}\n",
+            sha(&removed_text),
+            canonical(&removed).display(),
+            sha(&added_text),
+            canonical(&added).display()
+        )
+    );
     for row in added_text[query.len()..].lines() {
         let f = row.split('\t').collect::<Vec<_>>();
         let p = f[1].parse::<u64>().unwrap();
@@ -333,6 +360,19 @@ fn controls_change_one_percent_and_preserve_other_records() {
     assert_eq!(code, 1);
     assert!(err.contains("must differ"));
     assert_eq!(fs::read_to_string(&query_path).unwrap(), query);
+
+    // A run that fails after the old pair was published leaves no manifest,
+    // so the earlier pair can no longer pass for the result of this run.
+    let mut short = args;
+    let tiny = dir.file("tiny.vcf", &format!("{header}\tTRUTH\tQUERY\n"));
+    short[1] = &tiny;
+    let (code, _, err) = evidence("accuracy-controls", &short.map(String::as_str));
+    assert_eq!(code, 1);
+    assert!(err.contains("at least 100"), "{err}");
+    assert!(
+        !std::path::Path::new(&manifest).exists(),
+        "a failed run must remove the old controls manifest"
+    );
 }
 
 #[test]

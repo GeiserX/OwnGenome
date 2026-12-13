@@ -211,7 +211,7 @@ mkdir -p "$EVIDENCE"
 cd "$PIPELINE"
 ```
 
-The download helper uses FETCH_TRIES and FETCH_WAIT from the environment.
+The download helper uses FETCH_TRIES, FETCH_WAIT and FETCH_STALL from the environment. A transfer under 1 KB/s for FETCH_STALL seconds (default 120) fails and is tried again.
 The settings control total attempts and the delay in seconds between them.
 
 In the historical pipeline checkout, use the standard setup command and the optional installers listed in
@@ -304,6 +304,8 @@ reference="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
     "$GENOME_DIR/HG002/vcf/HG002.vcf.gz" "$EVIDENCE/v421.vcf.gz" \
     "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/${v421}_noinconsistent.bed" \
     "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
+# Both controls or neither: the manifest exists only after a complete run.
+sha256sum --check "$EVIDENCE/accuracy-controls.sha256"
 
 source "$SCORER/versions.env"
 
