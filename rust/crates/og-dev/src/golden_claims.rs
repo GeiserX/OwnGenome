@@ -370,7 +370,11 @@ fn apply_car(
         let (ga, gb, go) = (&e.lines[g.a.0..g.a.1], &b[g.b.0..g.b.1], &o[g.o.0..g.o.1]);
         match g.side {
             Side::A => copy(&mut fixed, g.a),
-            Side::B => gb.iter().for_each(|l| fixed.push(l, bit, false)),
+            // A contested region stays contested when a later car rewrites it.
+            Side::B => {
+                let cont = e.contested[g.a.0..g.a.1].iter().any(|&c| c);
+                gb.iter().for_each(|l| fixed.push(l, bit, cont));
+            }
             Side::Both if ga == gb => {
                 for i in g.a.0..g.a.1 {
                     fixed.push(&e.lines[i], e.by[i] | bit, e.contested[i]);
@@ -423,7 +427,11 @@ fn apply_car(
                     mark_contested(&mut fixed, g.a.1 - g.a.0);
                 }
             }
-            Side::Both if g.o.0 == g.o.1 => {
+            // Two insertions at one point: either order, but never for a
+            // checksum or a binary file, whose text cannot be spliced.
+            Side::Both
+                if g.o.0 == g.o.1 && !opaque && !ga.iter().chain(gb).any(|l| l.contains(&0)) =>
+            {
                 pieces.push(Piece::Fixed(std::mem::take(&mut fixed)));
                 let (mut ab, mut ba) = (Doc::default(), Doc::default());
                 copy(&mut ab, g.a);
@@ -600,6 +608,7 @@ fn check_file(main: &Path, regen: &Path, cars: &[Car], rel: &str) -> Result<File
     }
     let r = lines(read(regen, rel)?.as_deref());
     let mut res = FileResult::default();
+    let mut had_contest = false;
     for (i, car) in cars.iter().enumerate() {
         let o = lines(read(&car.base, rel)?.as_deref());
         let b = lines(read(&car.head, rel)?.as_deref());
@@ -609,6 +618,7 @@ fn check_file(main: &Path, regen: &Path, cars: &[Car], rel: &str) -> Result<File
         res.cars |= 1 << i;
         let (next, contests) = apply_car(&e, &o, &b, i, &r, rel.ends_with(".sha256"));
         for c in contests {
+            had_contest = true;
             let mut met = names(c.met, cars);
             if c.met_main {
                 met.push("main".into());
@@ -625,7 +635,7 @@ fn check_file(main: &Path, regen: &Path, cars: &[Car], rel: &str) -> Result<File
         }
         e = next;
     }
-    if !e.contested.contains(&true) && e.lines != [ABSENT.to_vec()] {
+    if !had_contest && !e.contested.contains(&true) && e.lines != [ABSENT.to_vec()] {
         res.expected = Some(e.lines.concat());
     }
     for d in diff(&e.lines, &r) {
@@ -1097,6 +1107,31 @@ mod self_test {
                 None,
                 &["unclaimed"],
             ),
+            p(
+                "a later car rewriting a contested line keeps it contested",
+                Some("x: new\n"),
+                vec![
+                    (Some("x: old\n"), Some("x: car1\n")),
+                    (Some("x: new\n"), Some("x: car2\n")),
+                ],
+                Some("x: car2\n"),
+                &["contested"],
+            ),
+            p(
+                "two binary files written over one empty file: contested",
+                Some(""),
+                vec![(Some(""), Some("a\0x")), (Some(""), Some("b\0y"))],
+                Some("a\0xb\0y"),
+                &["contested"],
+            ),
+            Plant {
+                label: "two checksums written over one empty checksum: contested",
+                path: "t/c/f.txt.sha256",
+                main: Some(""),
+                cars: vec![(Some(""), Some("aa\n")), (Some(""), Some("bb\n"))],
+                regen: Some("aa\nbb\n"),
+                want: &["contested"],
+            },
             Plant {
                 label: "a checksum two cars changed in different characters: contested",
                 path: "t/c/f.txt.sha256",
