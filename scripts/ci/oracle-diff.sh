@@ -110,15 +110,16 @@ difference() {
   fi
 }
 
-# regen_item KIND GOLDEN ACTUAL: write ACTUAL over GOLDEN in the form the
+# regen_item KIND GOLDEN ACTUAL MARK: write ACTUAL over GOLDEN in the form the
 # golden has. A checksum stays a checksum. When og wrote nothing, the golden
-# becomes an absence marker; when it wrote a file, a plain copy.
+# goes; it becomes an absence marker when MARK is set (the case names the item
+# or already marks it absent). When og wrote a file, a plain copy.
 regen_item() {
-  local kind=$1 expected=$2 actual=$3
+  local kind=$1 expected=$2 actual=$3 mark=$4
   mkdir -p "$(dirname "$expected")"
   if [ ! -e "$actual" ]; then
     rm -f "$expected" "$expected.sha256"
-    : > "$expected.absent"
+    if [ -n "$mark" ]; then : > "$expected.absent"; fi
   elif [ -f "$expected.sha256" ]; then
     rm -f "$expected" "$expected.absent"
     digest "$kind" "$actual" > "$expected.sha256"
@@ -177,7 +178,7 @@ kind_for() {
 run_case() {
   local tool=$1 case=$2 inputs=$3 args=$4 outputs=$5 kind=$6 prefix=$7
   local work="$WORK/run/$tool/$case" expected="$GOLDEN/$tool/$case"
-  local file actual item k override why input=/dev/null rc=0
+  local file actual item k override why mark input=/dev/null rc=0
   local -a argv prefixv named overrides
   if [ ! -d "$expected" ]; then
     report DIFF "$tool" "$case" goldens "missing case directory"
@@ -221,7 +222,11 @@ run_case() {
     why=$(difference "$k" "$file" "$actual")
     if [ -n "$why" ]; then
       report DIFF "$tool" "$case" "$item" "$why"
-      if [ -n "${PARITY_REGEN:-}" ]; then regen_item "$k" "$file" "$actual"; fi
+      if [ -n "${PARITY_REGEN:-}" ]; then
+        mark=
+        if [ -e "$file.absent" ] || [[ ",$outputs," == *",$item,"* ]]; then mark=1; fi
+        regen_item "$k" "$file" "$actual" "$mark"
+      fi
     else report ok "$tool" "$case" "$item"; fi
   done < "$work/items"
   if [ -z "${PARITY_WORK:-}" ]; then rm -rf "$work"; fi
@@ -262,6 +267,64 @@ run_all() {
   echo "oracle-diff: all $ITEMS items in $n cases agree"
 }
 
+# regen_self_test: scripts/ci/regen-goldens.sh in a throwaway repository with
+# one fake case, whose fake og may write an extra.vcf, a name the top
+# .gitignore leaves out. Uses st, real, n and found of self_test.
+regen_self_test() {
+  local r="$st/regen" id=(-c user.name=GeiserX -c user.email=9169332+GeiserX@users.noreply.github.com)
+  mkdir -p "$r/scripts/ci" "$r/tests/parity/inputs" "$r/tests/parity/golden/fake/copy"
+  cp "$ROOT/scripts/ci/oracle-diff.sh" "$ROOT/scripts/ci/regen-goldens.sh" "$r/scripts/ci/"
+  cp "$ROOT/tests/parity/.gitignore" "$r/tests/parity/.gitignore"
+  printf '*.vcf\n' > "$r/.gitignore"
+  printf 'a\tb\n' > "$r/tests/parity/inputs/in.tsv"
+  printf 'fake\tcopy\tin.tsv\t \tout.tsv\tbytes\tfake echo\n' > "$r/tests/parity/cases.tsv"
+  cp "$r/tests/parity/inputs/in.tsv" "$r/tests/parity/golden/fake/copy/out.tsv"
+  printf '0\n' > "$r/tests/parity/golden/fake/copy/exit"
+  printf 'copied\n' > "$r/tests/parity/golden/fake/copy/stdout"
+  : > "$r/tests/parity/golden/fake/copy/stderr"
+  git -C "$r" init -q
+  git -C "$r" add -A
+  git "${id[@]}" -C "$r" commit -q -m main
+
+  # regen LABEL PLANT WANT_RC [TEXT]: run it on a clean copy of main and
+  # require exit WANT_RC and, when given, TEXT in its output.
+  regen() {
+    local label=$1 plant=$2 want=$3 text=${4:-}
+    git -C "$r" reset -q --hard
+    git -C "$r" clean -q -fdx
+    rc=0
+    log=$(cd "$r" && OG="$st/bin/og" OG_REAL="$real" OG_FAKE_PLANT="$plant" PARITY_DIR='' PARITY_WORK='' \
+      bash scripts/ci/regen-goldens.sh HEAD HEAD car=HEAD 2>&1) || rc=$?
+    n=$((n + 1))
+    if [ "$rc" -eq "$want" ] && { [ -z "$text" ] || grep -qF -- "$text" <<< "$log"; }; then
+      echo "ok      regen-goldens: $label"
+    else
+      printf 'WRONG   regen-goldens: %s (exit %s)\n%s\n' "$label" "$rc" "$log"
+      found=$((found + 1))
+    fi
+  }
+  regen "nothing changed passes" "" 0 "nothing to commit"
+  regen "a new golden the top .gitignore names is unclaimed" vcf 1 '"fake/copy/extra.vcf"'
+  git -C "$r" reset -q --hard
+  git -C "$r" clean -q -fdx
+  printf 'extra.vcf\nstray.vcf\n' > "$r/tests/parity/golden/fake/.gitignore"
+  git -C "$r" add -f tests/parity/golden/fake/.gitignore
+  git "${id[@]}" -C "$r" commit -q -m 'ignore inside the goldens'
+  regen "a new golden a stray ignore rule hides is still unclaimed" vcf 1 '"fake/copy/extra.vcf"'
+  git -C "$r" reset -q --hard
+  : > "$r/tests/parity/golden/fake/copy/stray.vcf"
+  rc=0
+  log=$(cd "$r" && OG="$st/bin/og" OG_REAL="$real" PARITY_DIR='' PARITY_WORK='' \
+    bash scripts/ci/regen-goldens.sh HEAD HEAD car=HEAD 2>&1) || rc=$?
+  n=$((n + 1))
+  if [ "$rc" -eq 2 ] && grep -qF "ignored files under" <<< "$log"; then
+    echo "ok      regen-goldens: an ignored file under the goldens stops it at the start"
+  else
+    printf 'WRONG   regen-goldens: ignored file at the start (exit %s)\n%s\n' "$rc" "$log"
+    found=$((found + 1))
+  fi
+}
+
 self_test() {
   find_og
   local real=$OG st="$WORK/self" found=0 n=0 log rc
@@ -283,6 +346,7 @@ case "${OG_FAKE_PLANT:-}" in
   missing) rm out.tsv ;;
   extra) echo x > extra.txt ;;
   absent) echo x > never ;;
+  vcf) echo x > extra.vcf ;;
   exit) exit 3 ;;
   stdout) echo changed; exit 0 ;;
   stderr) echo changed >&2 ;;
@@ -327,6 +391,7 @@ FAKE
   expect "a changed masked line keeps the same checksum" ""
   printf 'masked: actual\na\tc\n' > "$st/parity/inputs/in.tsv"
   expect "a changed unmasked line fails its checksum" "" out.tsv
+  echo x > "$case_dir/gone.txt"
   OG="$st/bin/og" OG_REAL="$real" PARITY_DIR="$st/parity" PARITY_WORK='' PARITY_REGEN=1 \
     bash "$0" > /dev/null 2>&1 || true
   n=$((n + 1))
@@ -335,6 +400,13 @@ FAKE
     found=$((found + 1))
   else
     echo "ok      PARITY_REGEN keeps a checksum golden a checksum"
+  fi
+  n=$((n + 1))
+  if [ -e "$case_dir/gone.txt" ] || [ -e "$case_dir/gone.txt.absent" ] || [ ! -f "$case_dir/never.absent" ]; then
+    printf 'WRONG   %s\n' "PARITY_REGEN must drop an unnamed golden og no longer writes, with no absence marker"
+    found=$((found + 1))
+  else
+    echo "ok      PARITY_REGEN drops an unnamed golden og no longer writes, with no absence marker"
   fi
   expect "PARITY_REGEN writes the changed result over its golden" ""
   dd if=/dev/zero of="$case_dir/cap-probe" bs=1000001 count=1 2>/dev/null
@@ -347,6 +419,7 @@ FAKE
     printf 'WRONG   oversized case (exit %s)\n%s\n' "$rc" "$log"
     found=$((found + 1))
   fi
+  regen_self_test
   if "$real" dev parity-compare --self-test; then :; else found=$((found + 1)); fi
   n=$((n + 1))
   if "$real" dev golden-claims --self-test; then :; else found=$((found + 1)); fi
