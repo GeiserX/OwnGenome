@@ -801,6 +801,7 @@ fn archaic_sites_index_recovers_truncated_tbi_and_publishes_atomically() {
     let bin = d.join("fake-bin");
     fs::create_dir_all(&bin).unwrap();
     let fail_flag = d.join("fail-index");
+    let staged_outs = d.join("staged.outs");
     let fake_bcftools = bin.join("bcftools");
     og_io::write_executable_script(
         &fake_bcftools,
@@ -823,6 +824,7 @@ if [ "$check" = 1 ]; then
   exit $?
 fi
 dest=${{out:-${{target}}.tbi}}
+printf '%s\n' "$dest" >> "{staged_outs}"
 if [ -f "{fail_flag}" ]; then
   printf 'PARTIAL' > "$dest"
   exit 1
@@ -830,6 +832,7 @@ fi
 printf 'VALID_TBI' > "$dest"
 "#,
             fail_flag = s(&fail_flag),
+            staged_outs = s(&staged_outs),
         ),
         0o755,
     )
@@ -925,15 +928,15 @@ exit 0
         .unwrap()
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.contains(".tbi") && n.ends_with(".part"))
+        .filter(|n| n.starts_with("1kg_sites.vcf.gz.tbi."))
         .collect();
     assert!(
         stray_parts.is_empty(),
-        "interrupted archaic indexing left staged part file(s) behind: {stray_parts:?}"
+        "interrupted archaic indexing left staged temp file(s) behind: {stray_parts:?}"
     );
     assert!(
-        p::ARCHAIC_SITES_INDEX_SH.contains("$$"),
-        "ARCHAIC_SITES_INDEX_SH must use a per-process staging name: {}",
+        p::ARCHAIC_SITES_INDEX_SH.contains("mktemp") && !p::ARCHAIC_SITES_INDEX_SH.contains("$$"),
+        "ARCHAIC_SITES_INDEX_SH must use mktemp rather than $$ (PID 1 in containers): {}",
         p::ARCHAIC_SITES_INDEX_SH
     );
 
@@ -946,6 +949,25 @@ exit 0
         cat(&sites_tbi),
         "VALID_TBI",
         "pre-existing truncated .tbi was not validated and rebuilt"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&sites_tbi).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o644,
+            "published .tbi should be world-readable (0644), got {mode:o}"
+        );
+    }
+    let outs: Vec<String> = cat(&staged_outs).lines().map(str::to_owned).collect();
+    assert_eq!(
+        outs.len(),
+        2,
+        "expected two staged index invocations, got {outs:?}"
+    );
+    assert_ne!(
+        outs[0], outs[1],
+        "separate index runs must use distinct staging names: {outs:?}"
     );
     assert!(
         !sites_part.exists(),
