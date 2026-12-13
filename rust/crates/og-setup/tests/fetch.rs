@@ -151,6 +151,7 @@ fn knobs(tries: u32) -> Knobs {
         tries,
         wait: Some("0".into()),
         stall: 5,
+        cache: None,
     }
 }
 
@@ -252,6 +253,89 @@ fn a_server_that_fails_the_first_tries_is_tried_again() {
         "{log}"
     );
     assert_eq!(s.requests("/down.bin").len(), 2);
+}
+
+#[test]
+fn og_fetch_cache_gives_a_checked_copy_and_refuses_a_wrong_one() {
+    // A copy named KIND-CHECKSUM in OG_FETCH_CACHE is used and the URL is
+    // not asked, even with the host down.
+    let b = body(3000);
+    let sha = sha256_of(&b);
+    let d = tmp("cache");
+    let cache = d.join("cache");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join(format!("sha256-{sha}")), &b).unwrap();
+    let mut k = knobs(2);
+    k.cache = Some(cache.clone());
+    let (down, _held) = down_url("/gone.bin");
+    let dest = d.join("got.bin");
+    let (r, log) = run(&plain(&down, &dest, Kind::Sha256, &sha), &k);
+    assert_eq!(r, Ok(Done::Downloaded), "{log}");
+    assert_eq!(fs::read(&dest).unwrap(), b);
+    assert!(
+        log.contains(&format!("taken from OG_FETCH_CACHE (sha256-{sha})")),
+        "{log}"
+    );
+    assert!(
+        cache.join(format!("sha256-{sha}")).is_file(),
+        "the cache keeps its copy"
+    );
+    assert!(!log.contains("Download attempt"), "{log}");
+
+    // A planted copy with other bytes under the pin's name is never used:
+    // the download runs and gives the pinned file.
+    let s = Server::start();
+    let url = s.put(
+        "/pinned.bin",
+        File {
+            body: b.clone(),
+            ..File::default()
+        },
+    );
+    fs::write(cache.join(format!("sha256-{sha}")), b"not the pinned file").unwrap();
+    let dest2 = d.join("got2.bin");
+    let (r, log) = run(&plain(&url, &dest2, Kind::Sha256, &sha), &k);
+    assert_eq!(r, Ok(Done::Downloaded), "{log}");
+    assert_eq!(fs::read(&dest2).unwrap(), b);
+    assert!(log.contains("is not the pinned file"), "{log}");
+    assert_eq!(s.requests("/pinned.bin").len(), 1, "{log}");
+
+    // The wrong copy with the host down: red, nothing at DEST.
+    let dest3 = d.join("got3.bin");
+    let (r, log) = run(&plain(&down, &dest3, Kind::Sha256, &sha), &k);
+    assert_eq!(r, Err(()), "{log}");
+    assert!(!dest3.exists(), "{log}");
+
+    // No copy: said once, then the download as without the cache.
+    let other = body(10);
+    let osha = sha256_of(&other);
+    let ourl = s.put(
+        "/other.bin",
+        File {
+            body: other.clone(),
+            ..File::default()
+        },
+    );
+    let dest4 = d.join("got4.bin");
+    let (r, log) = run(&plain(&ourl, &dest4, Kind::Sha256, &osha), &k);
+    assert_eq!(r, Ok(Done::Downloaded), "{log}");
+    assert!(
+        log.contains(&format!("OG_FETCH_CACHE has no sha256-{osha}")),
+        "{log}"
+    );
+
+    // md5 pins name md5-HEX; the other checks name no copy.
+    let md5 = digest(Kind::Md5, &dest4).unwrap();
+    assert_eq!(
+        fetch::fetch_cache_name(Kind::Md5, &md5.to_ascii_uppercase()),
+        Some(format!("md5-{md5}"))
+    );
+    assert_eq!(
+        fetch::fetch_cache_name(Kind::Sha256, "../../etc/passwd"),
+        None
+    );
+    assert_eq!(fetch::fetch_cache_name(Kind::None, ""), None);
+    assert_eq!(fetch::fetch_cache_name(Kind::Crc32c, "AAAAAA=="), None);
 }
 
 #[test]

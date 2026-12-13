@@ -36,7 +36,8 @@ case " ${*:2} " in
     fi ;;
   *" configureStrelkaGermlineWorkflow.py "*)
     d=$(host_path /genome/sample1/vcf_strelka2)
-    mkdir -p "$d" && printf '#!/usr/bin/env python\n' > "${d}/runWorkflow.py" ;;
+    mkdir -p "$d" && printf 'configured workflow\n' > "${d}/runWorkflow.py"
+    [ -s "${d}/runWorkflow.py" ] || { echo "Missing or empty configured workflow" >&2; exit 1; } ;;
   *" bcftools stats "*)
     printf 'SN\t0\tnumber of records:\t4242\n' ;;
 esac
@@ -71,7 +72,8 @@ genome() {
 old_run() {
   rm -rf "$SD"
   mkdir -p "${SD}/results/variants"
-  printf '#!/usr/bin/env python\n' > "${SD}/runWorkflow.py"
+  printf 'configured workflow\n' > "${SD}/runWorkflow.py"
+  [ -s "${SD}/runWorkflow.py" ] || fail "Missing or empty legacy workflow"
   printf 'old\n' > "$VCF"
   printf 'old\n' > "${VCF}.tbi"
   old_record

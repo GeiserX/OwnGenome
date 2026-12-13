@@ -1103,18 +1103,75 @@ static SOURCES: LazyLock<Regex> = LazyLock::new(|| re(r"lib/([A-Za-z0-9_-]+\.sh)
 static HELPERS: LazyLock<Regex> =
     LazyLock::new(|| re(r"\b(scripts/lib/[A-Za-z0-9_.-]+\.awk|bin/[A-Za-z0-9_.-]+)"));
 
-/// Each step whose code changed since `base` without a raised CACHE_RECIPE
-/// and without a `Cache-Recipe: same` trailer.
-pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
-    let log = git(root, &["log", "--format=%B", &format!("{base}..HEAD")])?;
-    let trailer = re(r"(?m)^Cache-Recipe:\s*same\s+(\S+)\s+\((.*\S.*)\)\s*$");
-    let same: BTreeSet<String> = trailer
-        .captures_iter(&log)
-        .map(|m| m[1].to_owned())
-        .collect();
-    if same.contains("all") {
-        return Ok(Vec::new());
+/// A trailer covers only the commit that carries it. Walk one path at a
+/// time so an ordinary PR merge that inherits the file from its parent
+/// needs no trailer of its own. Include the hash even for an empty message.
+fn covered(root: &Path, range: &str, path: &str, step: &str, name: &str) -> Result<bool, String> {
+    static SAME: LazyLock<Regex> =
+        LazyLock::new(|| re(r"^Cache-Recipe:\s*same\s+(\S+)\s+\(.*\S.*\)\s*$"));
+    let log = git(
+        root,
+        &[
+            "--literal-pathspecs",
+            "log",
+            "-z",
+            "--format=%H %P%n%(trailers:key=Cache-Recipe,unfold)",
+            range,
+            "--",
+            path,
+        ],
+    )?;
+    if log.is_empty() {
+        return Ok(false);
     }
+    for commit in log.split_terminator('\0') {
+        let mut lines = commit.lines();
+        let mut hashes = lines.next().unwrap_or_default().split_whitespace();
+        let Some(id) = hashes.next() else {
+            return Ok(false);
+        };
+        if lines.any(|line| {
+            SAME.captures(line).is_some_and(|m| {
+                let target = &m[1];
+                target == "all" || target == step || target == name
+            })
+        }) {
+            continue;
+        }
+        // A synthetic PR merge can combine independent changes to the
+        // same file. Only a merge with its own edits needs a reason.
+        if hashes.count() < 2
+            || !git(
+                root,
+                &[
+                    "--literal-pathspecs",
+                    "diff-tree",
+                    "--cc",
+                    "-U0",
+                    "--no-ext-diff",
+                    "--format=",
+                    id,
+                    "--",
+                    path,
+                ],
+            )?
+            .is_empty()
+        {
+            return Ok(false);
+        }
+    }
+    // A committed exception cannot describe a local edit.
+    Ok(at(root, "HEAD", path) == fs::read_to_string(root.join(path)).ok())
+}
+
+/// Each step whose code changed since `base` without a raised CACHE_RECIPE
+/// and without a `Cache-Recipe: same` trailer for each contributing edit.
+pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
+    let range = format!("{base}..HEAD");
+    git(
+        root,
+        &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
+    )?;
     // A helper changed since base: its significant lines differ.
     let mut helper_changed: BTreeMap<String, bool> = BTreeMap::new();
     let mut helper = |rel: &str| -> bool {
@@ -1132,7 +1189,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
         })
     };
     // Library functions and top-level lines, now and at base.
-    let mut changed_fns = BTreeSet::new();
+    let mut changed_fns: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut changed_top = BTreeSet::new();
     let mut all_fns: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let lib_dir = root.join("scripts/lib");
@@ -1151,13 +1208,19 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
         let then = lib_parts(&at(root, base, &rel).unwrap_or_default());
         for (name, body) in &now.0 {
             if then.0.get(name) != Some(body) {
-                changed_fns.insert(name.clone());
+                changed_fns
+                    .entry(name.clone())
+                    .or_default()
+                    .push(rel.clone());
             }
             all_fns.insert(name.clone(), body.clone());
         }
         for name in then.0.keys() {
             if !now.0.contains_key(name) {
-                changed_fns.insert(name.clone());
+                changed_fns
+                    .entry(name.clone())
+                    .or_default()
+                    .push(rel.clone());
             }
         }
         if now.1 != then.1 {
@@ -1205,11 +1268,10 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
         }
         let step = script_step(&rel).unwrap_or_default();
         let name = rel.trim_start_matches("scripts/").to_owned();
-        if same.contains(&step) || same.contains(&name) {
-            continue;
-        }
+        let mut paths = BTreeSet::new();
         let mut why = Vec::new();
         if significant(&now) != significant(&then) {
+            paths.insert(rel.clone());
             why.push("its command lines changed".to_owned());
         }
         // The library functions it calls, directly or through each other.
@@ -1234,7 +1296,13 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
                 }
             }
         }
-        let hit: Vec<_> = called.intersection(&changed_fns).cloned().collect();
+        let mut hit = Vec::new();
+        for f in &called {
+            if let Some(files) = changed_fns.get(f) {
+                paths.extend(files.iter().cloned());
+                hit.push(f.as_str());
+            }
+        }
         if !hit.is_empty() {
             why.push(format!(
                 "library function(s) it calls changed: {}",
@@ -1257,17 +1325,23 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
             .collect();
         let changed: Vec<String> = helpers.into_iter().filter(|h| helper(h)).collect();
         if !changed.is_empty() {
+            paths.extend(changed.iter().cloned());
             why.push(format!("helper(s) it runs changed: {}", changed.join(", ")));
         }
         let tops: Vec<_> = sourced(&now).intersection(&changed_top).cloned().collect();
         if !tops.is_empty() {
+            paths.extend(tops.iter().map(|lib| format!("scripts/lib/{lib}")));
             why.push(format!("top-level code of {} changed", tops.join(", ")));
         }
-        if !why.is_empty() {
+        for path in paths {
+            if covered(root, &range, &path, &step, &name)? {
+                continue;
+            }
             problems.push(format!(
-                "{rel}: {} since {base}, but CACHE_RECIPE stays {n_now}. Raise it when the output can change; when it cannot, add the commit trailer \"Cache-Recipe: same {step} (<why the output cannot change>)\".",
+                "{rel}: {} since {base}, but CACHE_RECIPE stays {n_now}. Raise it if output can change. Otherwise end each commit editing {path} with \"Cache-Recipe: same {step} (<why the output cannot change>)\".",
                 why.join("; ")
             ));
+            break;
         }
     }
     Ok(problems)

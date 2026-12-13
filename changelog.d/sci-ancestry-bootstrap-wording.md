@@ -1,0 +1,1 @@
+- Correct the fine-scale ancestry guide, which told readers to take a bootstrap range as "somewhere in this range": the range shows how much a fraction moves when the SNVs are resampled under this panel, and it does not cover error from groups the panel lacks.

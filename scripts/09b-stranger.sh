@@ -5,8 +5,8 @@
 # Input:  ExpansionHunter VCF produced by step 09 (and the sample's BAM, for RFC1)
 # Output: Annotated VCF in $GENOME_DIR/<sample>/expansion_hunter/, and
 #         <sample>_rfc1_motif.tsv when Stranger flags RFC1 (og str motif),
-#         <sample>_str_motifs.tsv when it flags another locus whose motif the
-#         catalog names (the FAME loci, SCA31, SCA37)
+#         <sample>_str_motifs.tsv for other flagged motif loci and entries
+#         marked MotifOnly (the FAME loci and SCA31)
 # Catalog: STRANGER_REPEATS=FILE, STRANGER_REPEATS=bundled for Stranger's
 # bundled GRCh38 one; by default the catalog step 09 ran on
 # (<sample>_eh_catalog.json, the STRchive one) when it carries Stranger's
@@ -47,6 +47,7 @@ case "${STRANGER_REPEATS:-}" in
   *) CAT_PATH=$STRANGER_REPEATS ;;
 esac
 
+# Stranger 0.10.2 iterates a set of INFO keys. Drop the seed once upstream sorts them.
 stranger_run() {
   echo "Input: ExpansionHunter VCF"
   local repeats_c
@@ -69,7 +70,7 @@ stranger_run() {
     atomic_out "$OUT_VCF" run_in \
       --cpus 1 --memory 1g \
       "${STRANGER_IMAGE}" \
-      stranger \
+      env PYTHONHASHSEED=0 stranger \
         --repeats-file "$repeats_c" \
         "$(cpath "$EH_VCF")"
   else
@@ -84,7 +85,7 @@ stranger_run() {
       sh -c 'bin=$(command -v stranger) &&
         catalog=$(find "${bin%/bin/*}/lib" -path "*/site-packages/stranger/resources/variant_catalog_grch38.json") &&
         [ -f "$catalog" ] || { echo "ERROR: no GRCh38 catalog in the Stranger image (${catalog:-not found})" >&2; exit 1; }
-        exec stranger --repeats-file "$catalog" "$1"' \
+        exec env PYTHONHASHSEED=0 stranger --repeats-file "$catalog" "$1"' \
       stranger "$(cpath "$EH_VCF")"
   fi
 }
@@ -214,7 +215,7 @@ else
 fi
 
 # The other loci whose motif decides (catalog fields PathogenicMotifs): one
-# row per locus Stranger flags, with the catalog's motifs. Only with a
+# row per flagged or MotifOnly locus present in the VCF. Only with a
 # catalog that names motifs, and kept, as RFC1's is, while its inputs are the
 # same; a run that writes no table leaves none and runs again next time.
 motif_run "$OTHER_TSV"
@@ -230,7 +231,7 @@ elif ! cache_hit; then
   if [ -e "${OTHER_TSV}.part" ]; then
     mv "${OTHER_TSV}.part" "$MOTIF_OUT"
     cache_seal
-    echo "Motif table written for other flagged loci."
+    echo "Motif table written for other loci."
   else
     cache_unchanged
     rm -f "$OTHER_TSV" "${OTHER_TSV}.ogkey"

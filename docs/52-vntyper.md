@@ -43,7 +43,7 @@ VNtyper slices the reads of chr1:155,184,000-155,194,000, genotypes the VNTR wit
 |---|---|
 | `positive` | Kestrel calls a frameshift with confidence `High_Precision` or `High_Precision*`, VNtyper did not flag it, and at most half of the VNTR has no read |
 | `possible` | a call with confidence `Low_Precision`, a call VNtyper flagged, a call over a VNTR more than half without reads, or a call where VNtyper reported no share of the VNTR without reads |
-| `negative` | no call, and VNtyper's coverage check is `PASS` or `REDUCED` (on GRCh38, a mean of 100x or more, or 50x to 100x) |
+| `negative` | no call, and VNtyper's coverage check is `PASS` or `REDUCED` (on GRCh38, a mean of 100x or more, or 50x to 100x). When `kestrel_result.tsv` has VNtyper's `## Subthreshold candidate:` comment (a candidate in the pathogenic frame below its Depth_Score floor), the result stays `negative`, as VNtyper classifies it, but `flag` is `subthreshold candidate`, the message quotes the comment, the advice asks for a clinical test if the history fits, and the HTML badge is not green. In [VNtyper's benchmark](https://vntyper-org.github.io/VNtyper/pipeline/kestrel/#the-below-reporting-floor-note) of 200 carriers and 200 controls, the comment was on all 22 missed carriers and on 1 control |
 | `not assessed` | no call and a coverage check of `FAIL` or `NOT_EVALUATED` (under 50x, or no depth measured), VNtyper stopped with an error, or it wrote no result (a missing file, or a Kestrel file with no result row) |
 
 ### Sensitivity at the observed depth

@@ -19,6 +19,17 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
 
+# CHIP_BUILD=GRCh37 says the positions are on GRCh37. Only a file too small
+# for the build check on the data, whose header names no build, needs it.
+CHIP_BUILD=${CHIP_BUILD:-}
+case "$CHIP_BUILD" in
+  "" | GRCh37 | 37) ;;
+  *)
+    echo "ERROR: CHIP_BUILD=${CHIP_BUILD}: chip-to-vcf.sh reads GRCh37 (build 37) positions only." >&2
+    echo "  Set CHIP_BUILD=GRCh37 or leave it unset. Nothing was converted." >&2
+    exit 1 ;;
+esac
+
 RAW_DIR="${GENOME_DIR}/${SAMPLE}/raw"
 VCF_DIR="${GENOME_DIR}/${SAMPLE}/vcf"
 REF_HG19="${GENOME_DIR}/reference_hg19/human_g1k_v37.fasta"
@@ -83,6 +94,7 @@ case "$FORMAT" in
   myheritage) BUILD_FILE="${RAW_DIR}/MyHeritage_raw_dna_data.csv" ;;
   *) BUILD_FILE="$RAW_TSV" ;;
 esac
+HEADER_37=0
 if [ -f "$BUILD_FILE" ]; then
   # awk reads the file itself: it stops at the first data row, and a writer
   # in front of it (tr, sed) would then die of SIGPIPE on a full-size file
@@ -116,9 +128,15 @@ if [ -f "$BUILD_FILE" ]; then
         if (b[i] + 0 == 37) has37 = 1
         else if (b[i] + 0 && !other) other = b[i] + 0
       }
-      if (other && !has37) { printf "%d\t%d\t%s\n", NR, other, $0; exit }
-    }' "$BUILD_FILE")
-  if [ -n "$HEADER_BUILD" ]; then
+      if (other && !has37) { printf "%d\t%d\t%s\n", NR, other, $0; stop = 1; exit }
+      if (has37) seen37 = 1
+    }
+    # A header that names build 37 and no other build prints 37: the data
+    # check below leans on it when the file is too small to check.
+    END { if (!stop && seen37) print "37" }' "$BUILD_FILE")
+  if [ "$HEADER_BUILD" = 37 ]; then
+    HEADER_37=1
+  elif [ -n "$HEADER_BUILD" ]; then
     IFS=$'\t' read -r hb_line hb_build hb_text <<< "$HEADER_BUILD"
     echo "ERROR: ${BUILD_FILE} line ${hb_line} names genome build ${hb_build}: ${hb_text}" >&2
     echo "  chip-to-vcf.sh reads GRCh37 (build 37) positions only, so it would put every" >&2
@@ -128,6 +146,27 @@ if [ -f "$BUILD_FILE" ]; then
     exit 1
   fi
 fi
+
+# Insertion and deletion probes. 23andMe and AncestryDNA write a called indel
+# as I and D letters (II, DI, DD), not as bases. bcftools' two-letter (AA)
+# genotype reader skips such a row and only counts it in "Rows skipped", and
+# the letters do not say which bases were inserted or deleted, nor whether I or
+# D is the reference state of that probe. So the converter cannot place them:
+# each one goes to ${SAMPLE}_unsupported_indels.tsv with the vendor's own
+# chromosome, position and call, and the summary counts it as not assessed.
+# The rows leave right after the vendor file is read, before any position is
+# changed (the 23andMe MT remap would move an MT probe, or drop it in a chain
+# gap). Some of these probes are clinically important (the BRCA1 and BRCA2
+# founder deletions, CFTR p.Phe508del), so a clean screen of the VCF says
+# nothing about them.
+INDEL_TSV="${RAW_DIR}/${SAMPLE}_unsupported_indels.tsv"
+printf 'rsid\tchrom\tpos\tcall\n' > "$INDEL_TSV"
+split_indel_probes() {
+  awk -F'\t' -v OFS='\t' -v indels="$INDEL_TSV" '
+    $4 ~ /[ID]/ { print $1, $2, $3, $4 >> indels; next }
+    { print }' "$CHIP_TSV" > "${CHIP_TSV}.snv"
+  mv -f "${CHIP_TSV}.snv" "$CHIP_TSV"
+}
 
 case "$FORMAT" in
   myheritage)
@@ -144,6 +183,7 @@ case "$FORMAT" in
     tr -d '\r' < "$INPUT" | sed 's/"//g' | awk -F',' -v OFS='\t' '
       /^#/ || NF == 0 || tolower($1) == "rsid" { next }
       { print $1, $2, $3, $4 }' > "$CHIP_TSV"
+    split_indel_probes
     ;;
   23andme)
     if [ ! -f "$RAW_TSV" ]; then
@@ -156,6 +196,7 @@ case "$FORMAT" in
     # its first line a comment: the mark is dropped before both reads.
     BOM=$'\xEF\xBB\xBF'
     LC_ALL=C sed "1s/^${BOM}//" "$RAW_TSV" | grep -v '^#' | tr -d '\r' > "$CHIP_TSV"
+    split_indel_probes
     # 23andMe numbers its MT sites on hg19's chrM (the Yoruba sequence,
     # 16,571 bases), not on the rCRS that stage 1 reads REF from: its v5 site
     # list puts m.3243 at 3244. Each MT position moves to the rCRS through the
@@ -221,6 +262,7 @@ case "$FORMAT" in
         if (a == "0" || b == "0") { a = "-"; b = "-" }
         print $1, c, $3, a b
       }' > "$CHIP_TSV"
+    split_indel_probes
     ;;
   *)
     echo "ERROR: Unknown format '${FORMAT}'. Use: auto, 23andme, myheritage, ancestrydna" >&2
@@ -233,6 +275,13 @@ esac
 # pseudoautosomal rows (25) after Y (24).
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$CHIP_TSV" > "${CHIP_TSV}.sorted"
 mv -f "${CHIP_TSV}.sorted" "$CHIP_TSV"
+
+INDEL_COUNT=$(($(wc -l < "$INDEL_TSV") - 1))
+if [ "$INDEL_COUNT" -gt 0 ]; then
+  echo "WARNING: ${INDEL_COUNT} indel probe(s) with I/D genotypes cannot be converted and are NOT assessed." >&2
+  echo "  The I/D letters do not give the inserted or deleted bases, so these calls are" >&2
+  echo "  not in the VCF and no later step sees them. They are listed in ${INDEL_TSV}." >&2
+fi
 
 VARIANT_COUNT=$(grep -c . "$CHIP_TSV" || true)
 echo "Input: ${VARIANT_COUNT} genotyped positions"
@@ -266,21 +315,56 @@ cat "$CONVERT_LOG" >&2
 # from another build (GRCh38, build 36) land on unrelated bases, so about half
 # of their heterozygous calls miss the base. More than 10% of at least 200
 # heterozygous calls missing it stops the conversion, whatever the header
-# says. Fewer than 200 heterozygous calls are too few to tell.
+# says.
+# With fewer than 200 heterozygous calls the homozygous calls decide: at chip
+# sites most people carry the reference allele, so on GRCh37 most homozygous
+# calls are the reference base ("Hom RR"). On another build a call matches an
+# unrelated base, about one time in four. At least half of at least 200
+# homozygous calls on the reference base fit GRCh37; under a third stops the
+# conversion. Anything else leaves the build unchecked: the conversion goes on
+# only when the header names build 37 or CHIP_BUILD=GRCh37 is set.
 BUILD_COUNTS=$(awk -F'\t' '
+  /^Hom RR:/ { rr = $2 + 0 }
   /^Het RA:/ { ra = $2 + 0; r = 1 }
+  /^Hom AA:/ { hh = $2 + 0 }
   /^Het AA:/ { aa = $2 + 0; a = 1 }
-  END { if (r && a) print ra, aa }' "$CONVERT_LOG")
+  END { if (r && a) print ra, aa, rr + 0, hh + 0 }' "$CONVERT_LOG")
 if [ -z "$BUILD_COUNTS" ]; then
   echo "ERROR: bcftools convert printed no Het RA and Het AA counts, so the genome build" >&2
   echo "  of the positions cannot be checked. Nothing was written." >&2
   rm -f "${RAW_DIR}/${SAMPLE}_hg19.vcf.gz"
   exit 1
 fi
-read -r HET_RA HET_AA <<< "$BUILD_COUNTS"
+read -r HET_RA HET_AA HOM_RR HOM_AA <<< "$BUILD_COUNTS"
 HET_ALL=$((HET_RA + HET_AA))
+HOM_ALL=$((HOM_RR + HOM_AA))
 if [ "$HET_ALL" -lt 200 ]; then
-  echo "  Build check: ${HET_ALL} heterozygous call(s), fewer than 200: too few to check the build from the data."
+  if [ "$HOM_ALL" -ge 200 ] && [ $((HOM_RR * 2)) -ge "$HOM_ALL" ]; then
+    echo "  Build check: ${HET_ALL} heterozygous call(s), fewer than 200; ${HOM_RR} of ${HOM_ALL} homozygous calls"
+    echo "  carry the GRCh37 base ($((HOM_RR * 100 / HOM_ALL))%): the positions fit GRCh37."
+  elif [ "$HOM_ALL" -ge 200 ] && [ $((HOM_RR * 3)) -lt "$HOM_ALL" ]; then
+    echo "ERROR: ${HOM_RR} of ${HOM_ALL} homozygous calls carry the GRCh37 base at their position" >&2
+    echo "  ($((HOM_RR * 100 / HOM_ALL))%; on GRCh37 most do, on another build about one in four). The" >&2
+    echo "  positions do not look like GRCh37 (GRCh38 or build 36?), whatever the file says." >&2
+    echo "  Lift the file to GRCh37 or download it again from the vendor. Nothing was written." >&2
+    rm -f "${RAW_DIR}/${SAMPLE}_hg19.vcf.gz"
+    exit 1
+  else
+    echo "  Build check: ${HET_ALL} heterozygous call(s), fewer than 200, and ${HOM_RR} of ${HOM_ALL} homozygous"
+    echo "  call(s) on the GRCh37 base: the data cannot settle the build."
+    if [ "$HEADER_37" = 1 ]; then
+      echo "  The header names build 37: the positions are read as GRCh37, unchecked."
+    elif [ -n "$CHIP_BUILD" ]; then
+      echo "  CHIP_BUILD=${CHIP_BUILD} is set: the positions are read as GRCh37, unchecked."
+    else
+      echo "ERROR: the header names no genome build and the calls are too few to settle it." >&2
+      echo "  Positions from another build would put every genotype at the" >&2
+      echo "  wrong place. If you know the positions are on GRCh37 (build 37, hg19), run again" >&2
+      echo "  with CHIP_BUILD=GRCh37. Nothing was written." >&2
+      rm -f "${RAW_DIR}/${SAMPLE}_hg19.vcf.gz"
+      exit 1
+    fi
+  fi
 elif [ $((HET_AA * 10)) -gt "$HET_ALL" ]; then
   echo "ERROR: ${HET_AA} of ${HET_ALL} heterozygous calls have neither allele equal to the GRCh37" >&2
   echo "  base at their position ($((HET_AA * 100 / HET_ALL))%; on GRCh37 almost none do). The positions are" >&2
@@ -341,29 +425,75 @@ echo "--- Stage 2: Liftover to GRCh38 (Picard LiftoverVcf, chrM kept in place) -
 # given, and the container's limit also counts the page cache. A 4 GiB heap
 # was measured with byte-identical output. Spill Picard's sort buffer after
 # 50,000 records.
-(
-  liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
-  trap 'rm -rf "$liftover_tmp"' EXIT
-  run_in --cpus 2 --memory 8g \
-    "${PICARD_IMAGE}" \
-    java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar /usr/picard/picard.jar LiftoverVcf \
-      I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
-      O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-      CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
-      R="${REF_FASTA_C}" \
-      REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-      WARN_ON_MISSING_CONTIG=true \
-      MAX_RECORDS_IN_RAM=50000 \
-      TMP_DIR="$(cpath "$liftover_tmp")"
-)
+#
+# Where GRCh38 has another reference base than GRCh37, Picard rejects the
+# record (MismatchedRefAllele) unless RECOVER_SWAPPED_REF_ALT is on. With it,
+# a biallelic SNP whose ALT is the GRCh38 base is kept with REF and ALT
+# swapped and its genotype recoded (GRCh37 0/1 stays 0/1, GRCh37 1/1 becomes
+# 0/0). Picard recovers biallelic SNPs only. The chip VCF holds GT only, so
+# there is nothing else to recode.
+# A reference call has no ALT (ALT "."), so Picard cannot swap it: a person
+# homozygous for the GRCh37 base there (0/0), or a haploid call of it (0), is
+# non-reference on GRCh38. Each such rejected record goes through Picard a
+# second time as three copies, one per other base as ALT. Only the copy whose
+# ALT is the GRCh38 base lifts (Picard checks the position, the strand and the
+# base); it comes out as 1/1, or 1 for a haploid call. The other copies are
+# rejected again. A no-call also has ALT ".", but it has no genotype to keep,
+# so it gets no copies and stays rejected. Every other reference mismatch (a
+# multiallelic record, or a call without the GRCh38 base among its alleles)
+# stays rejected too. The summary counts each kind.
+liftover() {
+  (
+    liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
+    trap 'rm -rf "$liftover_tmp"' EXIT
+    run_in --cpus 2 --memory 8g \
+      "${PICARD_IMAGE}" \
+      java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar /usr/picard/picard.jar LiftoverVcf \
+        I="/genome/${SAMPLE}/raw/${SAMPLE}_${1}.vcf.gz" \
+        O="/genome/${SAMPLE}/raw/${SAMPLE}_${2}.vcf.gz" \
+        CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
+        R="${REF_FASTA_C}" \
+        REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_${3}.vcf.gz" \
+        WARN_ON_MISSING_CONTIG=true \
+        RECOVER_SWAPPED_REF_ALT=true \
+        MAX_RECORDS_IN_RAM=50000 \
+        TMP_DIR="$(cpath "$liftover_tmp")"
+  )
+}
+liftover hg19_nuclear lifted liftover_rejected
+# The copies: a rejected reference call (ALT ".", FILTER MismatchedRefAllele,
+# GT 0/0, 0|0 or 0) with a one-base REF, once per other base as ALT, FILTER
+# and INFO cleared. The chip VCF has GT as its only FORMAT field.
+# shellcheck disable=SC2016 # awk reads its own fields.
+HOMREF_COPIES='
+  /^#/ { print; next }
+  $5 == "." && $7 ~ /(^|;)MismatchedRefAllele(;|$)/ && $4 ~ /^[ACGT]$/ \
+    && $9 == "GT" && ($10 == "0/0" || $10 == "0|0" || $10 == "0") {
+    n = split("A C G T", b, " ")
+    for (i = 1; i <= n; i++) if (b[i] != $4) { $5 = b[i]; $7 = "."; $8 = "."; print }
+  }'
+# shellcheck disable=SC2016 # The container shell expands the three arguments.
+run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
+  bash -o pipefail -c 'bcftools view "$1" | awk -F "\t" -v OFS="\t" "$3" | bcftools view -Oz -o "$2"' \
+  _ "/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_homref_copies.vcf.gz" "$HOMREF_COPIES"
+liftover homref_copies homref_rescued homref_unrescued
 
 # The lifted records and chrM in one file, sorted in the GRCh38 contig order.
+# The rescued calls start again at chr1 after the lifted file has reached
+# chrX, and a plain concat stops on a chromosome that comes back in a later
+# file. concat -a merges the indexed files by position instead.
 # Picard can serialize unfiltered nuclear records as PASS. Restore FILTER '.'
 # for every probe so the mixed output does not hide chrM from PASS-only screens.
+# shellcheck disable=SC2016 # The container shell expands the four paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
-  bcftools concat "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-    "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
-    -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
+  bash -o pipefail -c '
+    for f in "$1" "$2" "$3"; do bcftools index -f -t "$f"; done
+    bcftools concat -a "$1" "$2" "$3" -Oz -o "$4"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
 # shellcheck disable=SC2016 # The container shell expands the two paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c '
@@ -386,10 +516,29 @@ run_in "${BCFTOOLS_IMAGE}" \
   bcftools stats "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" 2>/dev/null | \
   grep "^SN" | sed 's/^SN\t0\t/  /'
 
-REJECTED_COUNT=$(run_in "${BCFTOOLS_IMAGE}" \
-  bcftools view -H "/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" 2>/dev/null | wc -l || echo "0")
-echo "  Liftover rejected: ${REJECTED_COUNT} variants"
+# count_records NAME [bcftools view options]: records of raw/<sample>_NAME.vcf.gz.
+count_records() {
+  local f=$1
+  shift
+  run_in "${BCFTOOLS_IMAGE}" \
+    bcftools view -H "$@" "/genome/${SAMPLE}/raw/${SAMPLE}_${f}.vcf.gz" 2>/dev/null | wc -l | tr -d ' '
+}
+REJECTED_COUNT=$(count_records liftover_rejected)
+SWAPPED_COUNT=$(count_records lifted -i 'INFO/SwappedAlleles=1')
+REFCHANGE_COUNT=$(count_records liftover_rejected -i 'FILTER~"MismatchedRefAllele"')
+NOCALL_COUNT=$(count_records liftover_rejected -i 'FILTER~"MismatchedRefAllele" && GT="mis"')
+RESCUED_COUNT=$(count_records homref_rescued)
+RESCUED_DIPLOID=$(count_records homref_rescued -i 'GT="AA"')
+RESCUED_HAPLOID=$(count_records homref_rescued -i 'GT="A"')
+echo "  GRCh38 reference base differs from GRCh37:"
+echo "    ${SWAPPED_COUNT} biallelic SNP call(s) kept with REF and ALT swapped"
+echo "    ${RESCUED_DIPLOID} diploid homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1)"
+echo "    ${RESCUED_HAPLOID} haploid GRCh37-reference call(s) kept as GRCh38 non-reference (1)"
+echo "    ${NOCALL_COUNT} no-call(s) left out (no genotype to keep)"
+echo "    $((REFCHANGE_COUNT - RESCUED_COUNT - NOCALL_COUNT)) reference mismatch(es) not recovered and left out (a multiallelic record, or no allele equal to the GRCh38 base)"
+echo "  Liftover rejected and left out: $((REJECTED_COUNT - RESCUED_COUNT)) variants (in ${SAMPLE}_liftover_rejected.vcf.gz, less the rescued ones)"
 echo "  chrM: ${MT_COUNT} variants kept at their rCRS positions (not lifted)"
+echo "  Indel probes (I/D genotypes): ${INDEL_COUNT} not assessed, listed in ${INDEL_TSV}"
 echo ""
 echo "You can now run pipeline steps 6, 7, 11, 25, and 27 on this VCF."
 echo "See docs/chip-data-guide.md for which steps work and their limitations."

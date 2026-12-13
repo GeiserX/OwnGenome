@@ -116,6 +116,27 @@ const PHIX: &str = "NC_001422";
 /// HCV: an RNA virus with no DNA stage.
 const RNA_VIRUS: &str = "NC_004102";
 
+/// The note of a blood-borne virus with reads enough for a call: an HBV,
+/// HIV-1 or HTLV-1 infection can pass to others, also without symptoms
+/// (most HTLV-1 infections have none), and HBV and HIV-1 can be treated,
+/// so the reads ask for a clinical test. Reagents and other samples of the
+/// run can carry their DNA too (Moustafa et al. 2017), so they are not a
+/// diagnosis.
+fn blood_borne(base: &str) -> Option<&'static str> {
+    match base {
+        "NC_003977" => Some(
+            "Hepatitis B DNA can come from an infection or from contamination in the lab: not a diagnosis either way. Ask a doctor for a hepatitis B blood test (HBsAg, anti-HBs and total anti-HBc).",
+        ),
+        "NC_001802" => Some(
+            "HIV-1 DNA can come from an infection or from contamination in the lab, such as lab vectors built from HIV: not a diagnosis either way. Ask a doctor for an HIV antigen/antibody test.",
+        ),
+        "NC_001436" => Some(
+            "HTLV-1 DNA can come from an infection or from contamination in the lab: not a diagnosis either way. Ask a doctor for an HTLV-1/2 antibody test.",
+        ),
+        _ => None,
+    }
+}
+
 fn base(acc: &str) -> &str {
     acc.split('.').next().unwrap_or(acc)
 }
@@ -658,7 +679,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
     } else if b == RNA_VIRUS {
         "An RNA virus with no DNA stage: DNA reads point to a contamination or an integration (Moustafa et al. 2017)."
     } else {
-        ""
+        blood_borne(b).unwrap_or_default()
     };
     let call = if e.counted.covbases * FOUND_BREADTH_DIV >= e.length {
         ViralCall::Found

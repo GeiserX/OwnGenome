@@ -1,0 +1,1 @@
+- The carrier guide no longer says a partner who carries the same gene gives each child a 25% chance of being affected; it says 25% is the chance of inheriting both variants, and that disease depends on the variants and the condition.

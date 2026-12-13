@@ -301,6 +301,98 @@ fn a_helper_the_step_runs_counts() {
 }
 
 #[test]
+fn a_recipe_trailer_cannot_cover_another_commit() {
+    for scope in ["all", "29", "29-step.sh"] {
+        let g = Git::new(&format!("covered-{scope}"));
+        let base = g.run(&["rev-parse", "HEAD"]);
+        g.edit("scripts/29-step.sh", "helper in.txt", "helper ./in.txt");
+        g.commit(&format!(
+            "spell the path out\n\nCache-Recipe: same {scope} (same file)"
+        ));
+        assert!(g.problems(&base).is_empty());
+        g.edit("scripts/lib/common.sh", "sort -u", "sort");
+        g.commit("retain duplicate records");
+        let p = g.problems(&base);
+        assert_eq!(p.len(), 1, "{scope}: {p:?}");
+        assert!(p[0].contains("scripts/lib/common.sh"), "{p:?}");
+    }
+}
+
+#[test]
+fn a_later_trailer_cannot_excuse_an_earlier_edit_to_the_same_file() {
+    let g = Git::new("same-file");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit(
+        "scripts/29-step.sh",
+        "helper in.txt",
+        "helper in.txt | head",
+    );
+    g.commit("keep only the first lines");
+    g.edit("scripts/29-step.sh", "helper in.txt", "helper ./in.txt");
+    g.commit("spell the path out\n\nCache-Recipe: same 29 (same file)");
+    assert_eq!(g.problems(&base).len(), 1);
+}
+
+#[test]
+fn same_all_does_not_excuse_a_sibling_or_a_removed_recipe() {
+    let g = Git::new("all-sibling");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("bin/tidy", "sort -u", "LC_ALL=C sort -u");
+    g.commit("pin the existing locale\n\nCache-Recipe: same all (already the C locale)");
+    g.edit(
+        "scripts/29-step.sh",
+        "helper in.txt",
+        "helper in.txt | head",
+    );
+    g.commit("keep only the first lines");
+    let p = g.problems(&base);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains("29-step.sh"), "{p:?}");
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=1\n", "");
+    g.commit("drop the recipe\n\nCache-Recipe: same all (same output)");
+    assert!(g.problems(&base).iter().any(|p| p.contains("gone now")));
+}
+
+#[test]
+fn each_changed_path_can_have_its_own_trailer() {
+    let g = Git::new("two-good");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/29-step.sh", "helper in.txt", "helper ./in.txt");
+    g.commit("spell the path out\n\nCache-Recipe: same 29 (same file)");
+    g.edit("bin/tidy", "sort -u", "LC_ALL=C sort -u");
+    g.commit("pin the existing locale\n\nCache-Recipe: same 30 (already the C locale)");
+    g.write("notes.md", "No change to output.\n");
+    g.commit("docs");
+    assert!(g.problems(&base).is_empty());
+}
+
+#[test]
+fn a_merge_inheriting_the_file_needs_no_duplicate_trailer() {
+    let g = Git::new("merge");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/29-step.sh", "helper in.txt", "helper ./in.txt");
+    g.commit("use a relative path\n\nCache-Recipe: same 29 (same file)");
+    let merge = g.run(&[
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        &base,
+        "-p",
+        "HEAD",
+        "-m",
+        "test merge",
+    ]);
+    g.run(&["update-ref", "HEAD", &merge]);
+    assert!(g.problems(&base).is_empty());
+    g.edit(
+        "scripts/29-step.sh",
+        "helper ./in.txt",
+        "helper ./in.txt | head",
+    );
+    assert_eq!(g.problems(&base).len(), 1);
+}
+
+#[test]
 fn same_all_lets_a_change_to_every_step_pass() {
     let g = Git::new("all");
     let base = g.run(&["rev-parse", "HEAD"]);
@@ -855,4 +947,67 @@ fn an_undeclared_read_warns_and_never_fails() {
         warned.iter().any(|w| w.contains("undeclared-read")),
         "{warned:?}"
     );
+}
+
+#[test]
+fn combining_parent_edits_needs_no_trailer_but_new_merge_code_does() {
+    let g = Git::new("both-parents");
+    let fork = g.run(&["rev-parse", "HEAD"]);
+    let file = "scripts/lib/common.sh";
+    g.edit(file, "# common", "# updated on main");
+    g.commit("edit the comment");
+    let main = g.run(&["rev-parse", "HEAD"]);
+
+    g.run(&["checkout", "-q", "--detach", &fork]);
+    g.edit(file, "sort -u", "LC_ALL=C sort -u");
+    g.commit("pin locale\n\nCache-Recipe: same 29 (locale already set)");
+    let branch = g.run(&["rev-parse", "HEAD"]);
+    g.edit(file, "# common", "# updated on main");
+    let merge = || {
+        g.run(&["add", file]);
+        let tree = g.run(&["write-tree"]);
+        let head = g.run(&[
+            "commit-tree",
+            &tree,
+            "-p",
+            &main,
+            "-p",
+            &branch,
+            "-m",
+            "test merge",
+        ]);
+        g.run(&["update-ref", "HEAD", &head]);
+    };
+    merge();
+    let p = g.problems(&main);
+    assert!(p.is_empty(), "{p:?}");
+    g.edit(file, "sort -u", "sort");
+    merge();
+    let p = g.problems(&main);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains(file), "{p:?}");
+}
+
+#[test]
+fn a_shared_helper_needs_a_reason_for_each_affected_step() {
+    let g = Git::new("shared");
+    g.edit("scripts/30-step.sh", "awk -f", "helper in.txt\nawk -f");
+    g.commit("use helper in both steps");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/lib/common.sh", "sort -u", "LC_ALL=C sort -u");
+    g.commit("pin locale\n\nCache-Recipe: same 29 (already set)");
+    let p = g.problems(&base);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains("30-step.sh"), "{p:?}");
+}
+
+#[test]
+fn body_text_cannot_excuse_a_top_level_library_change() {
+    let g = Git::new("body");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/lib/common.sh", "# common", "export LC_ALL=C");
+    g.commit("pin locale\n\nCache-Recipe: same all (example only)\n\nMore prose.");
+    let p = g.problems(&base);
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(p.iter().all(|msg| msg.contains("scripts/lib/common.sh")));
 }

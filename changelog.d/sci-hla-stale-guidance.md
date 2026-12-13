@@ -1,0 +1,1 @@
+- When step 27 withdraws an outside HLA-B call that step 36 no longer confirms, it now also withdraws the recommendations PharmCAT chose with that call for another gene, such as the CPIC phenytoin row under CYP2C9, which depends on HLA-B\*15:02. The health export does the same.
