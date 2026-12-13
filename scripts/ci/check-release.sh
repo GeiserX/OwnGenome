@@ -212,20 +212,16 @@ check_workflow_contract() {
                 elif $c == 41 then (.depth -= 1 | .ok = (.ok and .depth >= 0))
                 else . end) | .ok and .depth == 0)
           end;
-      # Only an absent if is unconditional. A YAML boolean (if: false) or an
-      # empty expression (${{ }}) is no condition the contract can read.
+      # Only a missing or null if means "no condition". A YAML boolean
+      # (if: false), an empty expression (${{ }}), or an empty or blank string
+      # is a condition GitHub can skip on.
       def condition:
-        if .if == null then "" else .if | tostring | gsub("[[:space:]]"; "")
-          | sub("^[$][{][{]"; "") | sub("[}][}]$"; "") end;
-      # Any job GitHub may run on a main push can report its name.
-      def possible: condition != "false";
+        .if | tostring | gsub("[[:space:]]"; "")
+          | sub("^[$][{][{]"; "") | sub("[}][}]$"; "");
       def eligible:
-        (.if == null or (.if | type == "string")) and
-        (condition as $condition
-        | .["runs-on"] != null and (
+        .["runs-on"] != null and (
           (.if == null and (.needs == null or .needs == []))
-          or $condition == "always()" or $condition == "!cancelled()"
-          or ($condition | non_pr_safe)));
+          or ((.if | type == "string") and (condition | . == "always()" or . == "!cancelled()" or non_pr_safe)));
       def names:
         (.value.name // .key) as $name
         | (.value.strategy.matrix // null) as $matrix
@@ -241,7 +237,9 @@ check_workflow_contract() {
         error("the workflow must run on a schedule and on workflow_dispatch")
       else . end
       | [.jobs | to_entries[] | select(.value | eligible) | names] as $names
-      | [.jobs | to_entries[] | select(.value | possible) | names] as $possible
+      # Every job reports its name in the run, a skipped one too
+      # (conclusion "skipped"), so the name must be unique across all jobs.
+      | [.jobs | to_entries[] | names] as $possible
       | ($required | split("|"))[] as $name
       | if ($names | map(select(. == $name)) | length) != 1 then
           if $trigger == "push" then error("expected one main-push job named \($name)")
