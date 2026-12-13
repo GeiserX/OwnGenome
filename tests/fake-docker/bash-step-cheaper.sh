@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cheaper and quieter steps:
-#   - step 14 builds one private index, validates the VCF once and prepares every chromosome, chrX
+#   - step 14 writes one private indexed copy, validates the VCF once and prepares every chromosome, chrX
 #     included, in one more container and one bcftools view per chromosome;
 #   - benchmark-variants.sh normalises each caller's VCF once: five callers,
 #     five normalisations (it ran two per pair, twenty, before);
@@ -20,9 +20,9 @@ use_output_hook
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 imputation "${SCRIPTS}/14-imputation-prep.sh" sample1
 n=$(grep -c '^run ' "$FAKE_DOCKER_LOG" || true)
-[ "$n" -eq 3 ] || fail "step 14 started ${n} containers, want one index build, one validator and one chromosome pass"
-docker_log_has '^run .* bcftools index --tbi .*/raw/vcf/sample1[.]vcf[.]gz ' \
-  "step 14 did not index its private VCF"
+[ "$n" -eq 3 ] || fail "step 14 started ${n} containers, want one private copy, one validator and one chromosome pass"
+docker_log_has '^run .* bcftools view --no-version -Oz -o .*/raw/vcf/sample1[.]vcf[.]gz --write-index=tbi .*/vcf/sample1[.]vcf[.]gz ' \
+  "step 14 did not write a private indexed copy of its VCF"
 docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/raw/vcf/sample1.vcf.gz .*\.fai VCF .+ tbi ' \
   "step 14 did not validate the VCF against the reference index with tabix output"
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"

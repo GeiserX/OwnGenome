@@ -42,7 +42,8 @@ mkdir -p "$TOOLS"
 export FAKE_TOOL_LOG="${CASE_WORK}/tools.log"
 
 # bcftools: writes a header and a write id to -o (or stdout), indexes by
-# copying the data file's id into FILE.tbi, and fails like the real one on a
+# copying the data file's id into FILE.tbi (with --write-index, into the
+# index of the file it writes), and fails like the real one on a
 # missing input. FAKE_FAIL (a regex over the arguments) makes the matching
 # call write a header and exit 1. FAKE_NORM_SLEEP slows the norm that
 # writes the normalised ClinVar, to hold two runs in that window together.
@@ -61,10 +62,11 @@ if [ -n "${FAKE_FAIL:-}" ] && [[ "$args" =~ $FAKE_FAIL ]]; then
 fi
 sub=$1
 shift
-out="" last="" h=false n=false s=false
+out="" last="" h=false n=false s=false windex=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2; continue ;;
+    --write-index=*) windex=${1#--write-index=}; shift; continue ;;
     -h) h=true ;;
     -n) n=true ;;
     -s) s=true ;;
@@ -97,6 +99,8 @@ if [ "$sub" = norm ] && [[ "$out" == *clinvar_pathogenic_chr.norm* ]]; then
 fi
 body=$(printf '##fileformat=VCFv4.2\n##write=%s.%s.%s\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n' "$sub" "$$" "$RANDOM")
 if [ -n "$out" ]; then printf '%s\n' "$body" > "$out"; else printf '%s\n' "$body"; fi
+# --write-index: the index carries the write id of the file just written.
+if [ -n "$windex" ]; then grep -m1 '^##write=' "$out" > "${out}.${windex}"; fi
 TOOL
 
 # og: the subcommands step 06 calls, writing what the step reads next.

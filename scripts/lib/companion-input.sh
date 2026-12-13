@@ -63,6 +63,25 @@ stage_variant_input() {
   ln -L "$source" "$destination" 2>/dev/null || cp -p -n "$source" "$destination"
 }
 
+# canonical_vcf INPUT INPUT_C DIR DIR_C KIND RUN_IN_OPTION...: write a bgzip
+# copy of the VCF INPUT (container path INPUT_C) into DIR (DIR_C), with a KIND
+# index built from its own bytes, and point CHECKED_VCF at it. Any index beside
+# INPUT is never read. bcftools reads plain text, plain gzip, bgzip and BCF,
+# and stops on a truncated or corrupt file.
+canonical_vcf() {
+  local input=$1 input_c=$2 dir=$3 dir_c=$4 kind=$5 name=${1##*/}
+  shift 5
+  case "$name" in
+    *.vcf.gz) ;;
+    *) name="${name%.*}.vcf.gz" ;;
+  esac
+  if ! run_in "$@" "$BCFTOOLS_IMAGE" bcftools view --no-version -Oz -o "$dir_c/$name" "--write-index=$kind" "$input_c"; then
+    printf 'ERROR: could not read %s to build a private indexed copy. It may be truncated or corrupt: check it with bcftools view.\n' "$input" >&2
+    return 1
+  fi
+  CHECKED_VCF="$dir/$name"
+}
+
 # Prepare the supplied VCF and, when recorded, its indexed companion.
 # The fourth argument is a writable workspace parent. The fifth can name
 # a reference index outside GENOME_DIR for a read-only lookup.
@@ -145,19 +164,12 @@ prepare_variant_inputs() {
     printf 'ERROR: a validated companion gVCF and index are required for %s. Step 03 writes the gVCF and its index, or record a verified pair (docs/nextflow.md).\n' "$vcf" >&2
     return 1
   fi
-  # An unpaired VCF can have a valid but incomplete index. Derive both
-  # the contig list and region queries from these bytes. Keep any supplied
-  # CSI away from the private TBI, since readers disagree on precedence.
-  # A VCF in plain gzip or plain text cannot be indexed: read it as supplied.
-  if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ] && ! _bgzf_complete "$vcf"; then
-    printf 'NOTICE: %s is not bgzip-compressed, so no private index is built for it.\n' "$vcf" >&2
-  elif [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
-    vcf_raw="$work/raw/vcf"
-    mkdir -p "$vcf_raw" || return
-    CHECKED_VCF="$vcf_raw/${vcf##*/}"
-    stage_variant_input "$vcf" "$CHECKED_VCF" || return
-    vcf_c="$dir_c/raw/vcf/${vcf##*/}"
-    run_in "${scratch_mount[@]}" "$BCFTOOLS_IMAGE" bcftools index "--$vcf_index_kind" "$vcf_c" || return
+  # An unpaired VCF can have a valid but incomplete index. Never read it:
+  # every reader below uses a private copy and an index built from its bytes.
+  if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
+    mkdir -p "$work/raw/vcf" || return
+    canonical_vcf "$vcf" "$vcf_c" "$work/raw/vcf" "$dir_c/raw/vcf" "$vcf_index_kind" "${scratch_mount[@]}" || return
+    vcf_c="$dir_c/raw/vcf/${CHECKED_VCF##*/}"
   fi
   if [ -z "$ref_index_c" ]; then
     # A standalone lookup needs chromosome names and lengths for intake.
