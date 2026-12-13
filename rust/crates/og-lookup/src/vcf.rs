@@ -289,9 +289,10 @@ pub struct Span<'a> {
 /// The records of `path` that overlap `span` (a reference block by its
 /// END, a deletion by its REF), in file order: through the `.tbi` or `.csi`
 /// beside the file when there is one, else by streaming the whole file,
-/// which `note` is told. An index older than the file that does not list
-/// the region's chromosome is not trusted either: the file may have gained
-/// that chromosome after the index was built.
+/// which `note` is told. An index that is not newer than the file (older,
+/// or written in the same instant) and does not list the region's
+/// chromosome is not trusted either: the file may have gained that
+/// chromosome after the index was built.
 pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
     {
         let index = [".tbi", ".csi"]
@@ -299,12 +300,12 @@ pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Erro
             .map(|x| format!("{path}{x}"))
             .find(|p| Path::new(p).is_file());
         if let Some(index) = index.as_deref() {
-            match read_indexed(path, index, span, older(index, path)) {
+            match read_indexed(path, index, span, !newer(index, path)) {
                 Ok(Some(r)) => return Ok(r),
                 Ok(None) => {
                     let _ = writeln!(
                         note,
-                        "NOTE: the index {index} is older than {path} and does not list {}; reading the whole file (bcftools index -f -t rebuilds it).",
+                        "NOTE: the index {index} is not newer than {path} and does not list {}; reading the whole file (bcftools index -f -t rebuilds it).",
                         crate::query::contig_name(span.chrom)
                     );
                 }
@@ -329,11 +330,12 @@ pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Erro
     read_stream(path, span)
 }
 
-/// Whether `index` was last written before `path`, the way og-bloodtype
-/// judges an index. A time that cannot be read counts as not older.
-fn older(index: &str, path: &str) -> bool {
+/// Whether `index` was last written after `path`. An index with the same
+/// time as the file may still predate its last records, and a time that
+/// cannot be read proves nothing, so neither counts as newer.
+fn newer(index: &str, path: &str) -> bool {
     let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    matches!((mtime(index), mtime(path)), (Some(i), Some(v)) if i < v)
+    matches!((mtime(index), mtime(path)), (Some(i), Some(v)) if i > v)
 }
 
 /// Keeps `r` when it overlaps `span`.
@@ -475,5 +477,60 @@ mod tests {
             "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"VEP. Format: Allele|SYMBOL\">",
         ]);
         assert_eq!(h.0, ["Allele", "SYMBOL"]);
+    }
+
+    /// An index beside the VCF that lists only chr1, dated before the file
+    /// or at the very same time, must not hide the file's chr2 record.
+    #[test]
+    fn an_index_not_newer_than_its_vcf_does_not_hide_a_chromosome() {
+        use std::fs::{self, File};
+        use std::num::NonZero;
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("og-lookup-index-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (gz, tbi) = (dir.join("x.vcf.gz"), dir.join("x.vcf.gz.tbi"));
+        let bgzip = |text: &str| {
+            let mut w = og_io::bgzf::Writer::new(File::create(&gz).unwrap(), NonZero::<usize>::MIN)
+                .unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+            w.finish().unwrap();
+        };
+        let head = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=600>\n##contig=<ID=chr2,length=600>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tX\n";
+        let chr1 = "chr1\t100\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        let chr2 = "chr2\t200\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        bgzip(&format!("{head}{chr1}"));
+        let built = og_io::tabix_write::build(File::open(&gz).unwrap()).unwrap();
+        built.write_tbi(&tbi, true).unwrap();
+        bgzip(&format!("{head}{chr1}{chr2}"));
+        let vcf_time = fs::metadata(&gz).unwrap().modified().unwrap();
+        let gz_s = gz.to_string_lossy().into_owned();
+        let span = Span {
+            chrom: "2",
+            start: 200,
+            end: 200,
+        };
+        for (age, t) in [
+            ("equal", vcf_time),
+            ("older", vcf_time - Duration::from_secs(60)),
+        ] {
+            File::options()
+                .write(true)
+                .open(&tbi)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+            let mut note = Vec::new();
+            let got = read(&gz_s, span, &mut note).unwrap();
+            let found: Vec<(String, u64)> = got
+                .records
+                .iter()
+                .map(|r| (r.chrom.clone(), r.pos))
+                .collect();
+            assert_eq!(found, [("2".to_owned(), 200)], "index {age}");
+            let note = String::from_utf8(note).unwrap();
+            assert!(note.contains("is not newer than"), "index {age}: {note}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

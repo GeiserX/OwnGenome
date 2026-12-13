@@ -1,4 +1,4 @@
-//! An index older than its VCF is not trusted for a contig it does not list:
+//! An index not newer than its VCF is not trusted for a contig it does not list:
 //! the VCF may have gained that contig after the index was built, so an
 //! indexed read would answer "no call" for a variant the file holds. The
 //! lookup reads the whole file instead and says so. A fresh index, or an
@@ -102,7 +102,7 @@ fn an_index_older_than_its_vcf_is_not_trusted() {
     assert_eq!(out, want, "the stale index hid the chrM call");
     assert!(
         err.contains(&format!(
-            "NOTE: the index {} is older than {gz_s} and does not list chrM; reading the whole file",
+            "NOTE: the index {} is not newer than {gz_s} and does not list chrM; reading the whole file",
             tbi.display()
         )),
         "{err}"
