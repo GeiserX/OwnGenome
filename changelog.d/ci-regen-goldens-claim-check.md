@@ -1,0 +1,1 @@
+- `scripts/ci/regen-goldens.sh` regenerates the parity goldens of a landing train at its tip and commits them, after `og dev golden-claims` checks that every golden change is one a car of the train made. Pull requests that edit the same golden can then land in one train.
