@@ -83,7 +83,12 @@ workflow SV {
     // ── Duphold annotation (Manta -> DUPHOLD) ───────────────────────────
 
     //
-    // DUPHOLD: depth-based SV quality annotation on Manta output
+    // DUPHOLD: depth-based SV quality annotation on Manta output. On a whole
+    // genome only: DHFFC weighs a call's depth against its 1 kb flanks and
+    // DHBFC against GC-matched bins across the chromosome, and the filter's
+    // cutoffs were set on whole genomes. An exome's depth stops at the
+    // capture edges, so those ratios do not measure the call
+    // (workflows/exome.nf).
     //
     ch_duphold_vcf = Channel.empty()
     if (tools.contains('duphold') && !tools.contains('manta')) {
@@ -108,13 +113,18 @@ workflow SV {
     //
     // ANNOTSV: ACMG pathogenicity classification of duphold-filtered SVs,
     // with the Delly and CNVpytor calls of the same sample when those ran
-    // ([] otherwise)
+    // ([] otherwise). An exome runs no duphold: AnnotSV takes Manta's calls
+    // as they are, and their depth support reads "not checked".
     //
     ch_annotsv_raw     = Channel.empty()
     ch_annotsv_tsv     = Channel.empty()
     ch_annotsv_checked = Channel.empty()   // [meta, <id>_sv_class4_5_checked.tsv]
-    if (tools.contains('annotsv') && !tools.contains('duphold')) {
+    def exome_sv = params.model_type == 'WES'
+    if (tools.contains('annotsv') && !exome_sv && !tools.contains('duphold')) {
         error "Tool 'annotsv' requires 'duphold' (and 'manta') output — add both to --tools or remove 'annotsv'."
+    }
+    if (tools.contains('annotsv') && exome_sv && !tools.contains('manta')) {
+        error "Tool 'annotsv' requires 'manta' output — add 'manta' to --tools or remove 'annotsv'."
     }
     if (tools.contains('annotsv')) {
         // One value per optional caller keeps the join's remainder tuple fixed.
@@ -122,7 +132,7 @@ workflow SV {
             .join(ch_cnvpytor_calls, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
             .map { meta, vcf, calls -> [meta, [vcf: vcf, calls: calls]] }
-        ch_annotsv_input = ch_duphold_vcf
+        ch_annotsv_input = (exome_sv ? ch_manta_vcf : ch_duphold_vcf)
             .join(ch_delly_vcf, remainder: true)
             .join(ch_cnvpytor_pair, remainder: true)
             .filter { row -> row[1] != null }

@@ -24,6 +24,8 @@ jobs:
       OG: ${{ github.workspace }}/rust/target/debug/og
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       # The scan is og dev scan personal-data (rust/crates/og-dev): the
       # toolchain rust/rust-toolchain.toml pins, og built without the BAM

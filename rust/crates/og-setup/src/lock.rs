@@ -4,7 +4,7 @@
 //!
 //! The scores installer also holds a flock on its annotations directory,
 //! which Bash shares through `og setup lock-scores`. Staging folders made
-//! with [`create_cleanup_dir`] are removed when SIGINT, SIGTERM or SIGHUP
+//! with `create_cleanup_dir` are removed when SIGINT, SIGTERM or SIGHUP
 //! ends og, after its children stop ([`crate::child`]).
 
 use rustix::fs::{FlockOperation, flock};

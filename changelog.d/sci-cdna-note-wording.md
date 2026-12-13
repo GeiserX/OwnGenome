@@ -1,0 +1,1 @@
+- The cDNA scan caveat no longer says a locus of reads that jump from one exon to the next "is spliced DNA". It says the pattern suggests spliced DNA (cDNA or plasmid contamination, or a processed copy of the gene), and that the scan does not tie the junctions to one transcript, so a deletion or an alignment artifact can look the same. docs/06-clinvar-screen.md says the same.

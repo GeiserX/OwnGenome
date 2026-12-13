@@ -1,0 +1,1 @@
+- Step 29's closing hint no longer says clonal hematopoiesis typically sits under 10% AF and no longer filters the PASS calls to that range: at 30x a call there rests on one to three reads and is mostly noise. It now shows every PASS call with its AF and depth and points to step 49 for the CHIP genes.

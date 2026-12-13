@@ -1,0 +1,1 @@
+- The APOE e2/e2 reading of step 42 now also names familial dysbetalipoproteinemia (type III hyperlipoproteinemia): e2/e2 is the usual genotype behind it, about 15% of people with e2/e2 develop it (mostly with obesity or insulin resistance), it is treatable, and a blood lipid panel is the first check. Before, the reading named only the Alzheimer's odds.

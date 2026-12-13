@@ -237,6 +237,63 @@ fn callability_against_the_catalog() {
     }
 }
 
+/// An exome's reads sit in the exons: a gene whose body is 5% at 10x but
+/// whose coding exons are all read is read, judged on those exons; a gene
+/// with no coding exon in the exon table is not assessed. A genome keeps
+/// the body rule.
+#[test]
+fn an_exome_is_judged_on_coding_exons() {
+    let d = Dir::new("collect-callability-exome");
+    assets(&d);
+    d.put_gz(
+        "S/mosdepth/S_callability.bed.gz",
+        "#chrom\tstart\tend\tregion\t10X\nchr1\t0\t100\tA1\t5\nchr1\t200\t300\tB2\t95\n",
+    );
+    d.put_gz(
+        "S/mosdepth/S_callability_exons.bed.gz",
+        "#chrom\tstart\tend\tregion\t10X\nchr1\t10\t20\tA1:exon1\t10\nchr1\t40\t50\tA1:exon2\t10\n",
+    );
+    let v = summary(&d, "S");
+    let c = section(&v, "callability");
+    assert_eq!(
+        get(c, "data.read"),
+        &Value::Int(1),
+        "a genome: B2 read on its body"
+    );
+    assert_eq!(
+        get(c, "data.not_read"),
+        &loads(
+            r#"[{"gene": "A1", "hgnc_id": "HGNC:1", "reasons": ["segdup"], "share": 0.05, "status": "not read"},
+                {"gene": "C3", "hgnc_id": "HGNC:3", "reasons": ["segdup"], "share": null, "status": "not on this reference"},
+                {"gene": "D4", "hgnc_id": "HGNC:4", "reasons": ["ALT-only"], "share": null, "status": "not on this reference"}]"#
+        )
+        .unwrap()
+    );
+    d.put("S/run_manifest.tsv", "run\tmodel_type\tWES\n");
+    let v = summary(&d, "S");
+    let c = section(&v, "callability");
+    assert_eq!(get(c, "data.on_exons"), &Value::Bool(true), "{c:?}");
+    assert_eq!(
+        get(c, "data.read"),
+        &Value::Int(1),
+        "an exome: A1 read on its exons"
+    );
+    assert_eq!(
+        get(c, "data.not_read_owned"),
+        &loads(
+            r#"[{"gene": "B2", "owner": "parascopy", "owner_step": "35", "owner_status": "not run", "share": null, "status": "not assessed on an exome"}]"#
+        )
+        .unwrap()
+    );
+    let Value::Array(nr) = get(c, "data.not_read") else {
+        panic!()
+    };
+    assert!(
+        nr.iter().all(|g| get(g, "gene") != &s("A1")),
+        "A1 is not listed as not read: {nr:?}"
+    );
+}
+
 #[test]
 fn callability_errors_name_the_file() {
     let d = Dir::new("collect-callability-bad");

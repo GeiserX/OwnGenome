@@ -30,6 +30,6 @@ mod record;
 pub mod shift;
 
 pub use csq::{CsqLayout, csq_field};
-pub use gt::Gt;
+pub use gt::{Balance, Gt};
 pub use header::{Header, Lines};
 pub use record::{Error, InfoItems, Record, write_info};

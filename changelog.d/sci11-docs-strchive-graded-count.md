@@ -1,0 +1,1 @@
+- The home page and pipeline overview now distinguish the 62 STRchive loci graded by size from the 20 genotyped without a size grade.
