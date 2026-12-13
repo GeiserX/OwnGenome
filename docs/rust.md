@@ -18,6 +18,7 @@ rust/
   og.sh                 build, download and check the binary
   crates/pycompat/      Python-exact formatting and parsing
   crates/og-io/         plain, gzip and BGZF input, universal newlines, atomic writes
+  crates/og-cache/      og cache: one receipt and one check for every reuse of earlier work (docs/design/cache-keys.md)
   crates/og-vcf/        VCF records read in place, INFO kept in order, GT and CSQ fields; csq-rank
   crates/og-bam/        BAM reading as pysam does it, on a statically linked htslib
   crates/og-clinvar/    step 06's ClinVar star table, combined alleles, hit rows and always-report sites

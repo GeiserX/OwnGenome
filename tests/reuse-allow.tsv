@@ -1,0 +1,29 @@
+# tests/reuse-allow.tsv: reuse sites og dev reuse check lets stand, one row per site with
+# its text and its reason (docs/design/cache-keys.md, "Enforcement"): a check that a tool
+# finished, a log liveness test, a lock, a staged link followed, or a date that only names
+# a kept copy. A site that reuses an earlier output never belongs here.
+file	function	pattern	site	reason
+modules/local/html_report/main.nf	report_layout	readlink-f	acmg_sf.tsv|carrier_genes.tsv|callability_genes.tsv|mito_confirmed.tsv|paralog_loci.tsv|paraphase_genes.tsv|steps.tsv|pgs_scores.tsv|par_grch38.bed|str_penetrance_ranges.tsv) mkdir -p assets && ln -s "\$(readlink -f "\$f")" assets/ ;;	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
+modules/local/html_report/main.nf	report_layout	readlink-f	indexcov) ln -s "\$(readlink -f "\$f")" "\$S/indexcov" ;;	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
+modules/local/html_report/main.nf	report_layout	readlink-f	ln -s "\$(readlink -f "input/\$gvcf")" "\$S/vcf/${id}.g.vcf.gz"	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
+modules/local/html_report/main.nf	report_layout	readlink-f	ln -s "\$(readlink -f "input/\$gvcf_index")" "\$S/vcf/${id}.g.vcf.gz.${gvcf_suffix}"	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
+modules/local/html_report/main.nf	report_layout	readlink-f	place() { mkdir -p "\$S/\$1" && ln -s "\$(readlink -f "\$2")" "\$S/\$1/\$(basename "\$2")"; }	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
+modules/local/prs/main.nf	PRS_SUMMARY	mtime-read	cp -p ${meta.id}_prs_summary.tsv ${meta.id}_prs_summary.\$(date -r ${meta.id}_prs_summary.tsv +%Y%m%d-%H%M).tsv	the date of the last results file names its kept copy; it decides nothing about reuse
+modules/local/somalier/main.nf	FAMILY_RELATE	readlink-f	"ln -s \"\$(readlink -f ${p[1]})\" gvcf/${p[0]}.g.vcf.gz && " +	follows a staged gVCF and its index to link them under a per-person name; no earlier output is read
+modules/local/somalier/main.nf	FAMILY_RELATE	readlink-f	"ln -s \"\$(readlink -f ${p[2]})\" gvcf/${p[0]}.g.vcf.gz.${p[2].name.endsWith('.csi') ? 'csi' : 'tbi'}"	follows a staged gVCF and its index to link them under a per-person name; no earlier output is read
+scripts/25-prs.sh	main	mtime-read	STAMP=$(date -r "$RESULTS_FILE" +%Y%m%d-%H%M)	the date of the last results file names its kept copy; it decides nothing about reuse
+scripts/25-prs.sh	main	mtime-read	echo " Summary: ${RESULTS_FILE} (also kept as ${SAMPLE}_prs_summary.$(date -r "$RESULTS_FILE" +%Y%m%d-%H%M).tsv)"	the date of the last results file names its kept copy; it decides nothing about reuse
+scripts/25-prs.sh	main	mtime-read	if [ -f "$RESULTS_FILE" ]; then PREV=$(date -r "$RESULTS_FILE" +%Y%m%d-%H%M); else PREV=$(date -r "$WORK" +%Y%m%d-%H%M); fi	the date of the last results file names its kept copy; it decides nothing about reuse
+scripts/04a-tiddit.sh	check_publish_lock	presence-skip	if [ -f "$pid_file" ] && [ ! -L "$pid_file" ] && IFS= read -r owner 2>/dev/null < "$pid_file" \	a lock: returns when no other publisher holds it
+scripts/lib/common.sh	clear_incomplete_pipeline_outputs	presence-skip	[ -f "$marker" ] && [ ! -L "$marker" ] || return 0	a marker of an interrupted Nextflow run: nothing to clear when it is absent
+scripts/lib/common.sh	lock_acquire	mtime-read	elif [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then	a lock: a lock directory with no owner for a minute is stale; no output is reused
+scripts/lib/secondary-findings.sh	write_legacy_secondary_findings_opt_out	presence-skip	if [[ -e "$file" || -L "$file" ]]; then	keeps the person's existing secondary-findings preference file; not a step output
+scripts/lib/secondary-findings.sh	secondary_findings_revision	mtime-read	stat -c '%d:%i:%s:%y:%z' "$file" 2>/dev/null || stat -f '%d:%i:%z:%.9Fm:%.9Fc' "$file"	a revision of the person's secondary-findings preference file, compared before a write so a newer choice is never overwritten; not a step output
+scripts/owngenome-view.sh	first_file	presence-skip	if [ -f "$f" ]; then echo "$f"; return 0; fi	picks the first existing file to open in the viewer; no step runs
+scripts/lib/nextflow-watchdog.sh	run_nextflow	nt	{ (( rc != 0 )) && [ -f "$log" ] && [ "$log" -nt "$started" ] &&	a log liveness test: whether this launch has written its Nextflow log yet
+scripts/lib/nextflow-watchdog.sh	stop_nextflow	nt	if [ -f "$log" ] && [ "$log" -nt "$started" ]; then	a log liveness test: whether this launch has written its Nextflow log yet
+scripts/lib/nextflow-watchdog.sh	watch_nextflow	nt	if [ -f "$log" ] && [ "$log" -nt "$started" ] && current=$(nextflow_progress "$log"); then	a log liveness test: whether this launch has written its Nextflow log yet
+rust/crates/og-map/src/genes.rs	abandoned	modified	.and_then(|m| m.modified())	a liveness decision: a build folder untouched for longer than ABANDONED_AFTER is abandoned work to clear; no output is reused
+rust/crates/og-runlog/src/state.rs	read	mtime-order	&& pycompat::mtime::mtime(&pt_path)? < st	a liveness decision: a process-status file older than this launch's start belongs to an earlier launch and is not shown as this one's progress; it feeds no result
+modules/local/cnvpytor/main.nf	CNVPYTOR	mtime-read	OWNER=\$(stat -c %u:%g .)	the owner of the task folder, so the outputs are given back to the caller; reads no time and decides no reuse
+modules/local/mito_variants/main.nf	MITO_VARIANTS	mtime-read	OWNER=\$(stat -c %u:%g .)	the owner of the task folder, so the outputs are given back to the caller; reads no time and decides no reuse

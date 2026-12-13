@@ -1,0 +1,427 @@
+//! `og cache`: the command line the step scripts and Nextflow call.
+
+use crate::action::{Action, Hit, Kind, Sealed};
+use crate::digest::{Memo, digest};
+use std::io::Write;
+use std::path::Path;
+use std::sync::OnceLock;
+
+pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted] [--continues PATH] [--presence] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
+         [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
+         [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH... [--out-opt ROLE=PATH]...
+         [--stage NAME]
+       og cache recipe --recipe N [--image REF]... [--og]
+       og cache digest FILE...
+       og cache id FILE...
+       og cache verify DIGEST FILE [DIGEST FILE]...
+       og cache verify --unchanged
+hit: exit 0 when every output is the one these inputs make, 1 when the step must run; either way it
+     prints the token of the inputs as they are now (each file, each index beside it and each declared
+     absence, with its bytes and its receipt), for seal's --token, and on a hit of legacy outputs
+     (adopted, or made from a legacy input) a second line, legacy.
+token: print hit's token alone, exit 0; a step takes it before it reads anything. It needs no --out: a run
+     may only bind what a later part of the step reads. --presence adds one
+     line per declared file and per index beside one (ROLE#LABEL), \"present ROLE\" or \"absent ROLE\", as
+     the token saw them, plus an extra \"empty ROLE\" line for each zero-byte file.
+     A required input that is absent is printed absent by token; hit and seal refuse it (exit 2).
+     --out-opt: an output the run may leave unwritten; a hit needs it there exactly when the seal recorded it.
+seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
+     input's bytes or receipt changed since. --stage NAME (required unless --adopted): the tool wrote each
+     output into the folder NAME beside its path; seal publishes each one there by a rename, withdraws an
+     output the run did not write with its receipt, and removes the folders (exit 2 when a --out is
+     missing, after withdrawing every output). --adopted only when no output has a receipt yet (exit 1
+     when one has). It reads the outputs in place. Custom resources outside GENOME_DIR and OG_DOWNLOADS
+     lack upgrade evidence, so old outputs need a fresh run. Shipped assets are hashed at upgrade.
+     --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
+     it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
+     legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
+     a second --continues is an error.
+recipe: print the recipe hash of a step, for a reader's --producer.
+verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
+     note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
+Exit 2: the step must not run (inputs that disagree, a prerequisite with no receipt or legacy evidence), with what to do.
+";
+
+static OG_ID: OnceLock<String> = OnceLock::new();
+
+/// og's identity (its tree hash), for steps whose output og computes
+/// (`--og`). The og binary sets it before it calls [`cli`].
+pub fn set_og_id(id: &str) {
+    let _ = OG_ID.set(id.to_owned());
+}
+
+fn is_role(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn role_value<'a>(flag: &str, v: &'a str) -> Result<(&'a str, &'a str), String> {
+    match v.split_once('=') {
+        Some((r, p)) if is_role(r) => Ok((r, p)),
+        _ => Err(format!(
+            "{flag} wants ROLE=VALUE with a role of a-z, 0-9, _ and -: {v:?}"
+        )),
+    }
+}
+
+/// `STEP:OUTPUT:NUMBER:RECIPE`, split from the right so a step name may
+/// hold a colon.
+fn producer(v: &str) -> Result<(&str, &str, u64, &str), String> {
+    let bad = || format!("--producer wants ROLE=STEP:OUTPUT:NUMBER:RECIPE: {v:?}");
+    let mut it = v.rsplitn(4, ':');
+    let recipe = it.next().ok_or_else(bad)?;
+    let number = it.next().ok_or_else(bad)?;
+    let output = it.next().ok_or_else(bad)?;
+    let step = it.next().ok_or_else(bad)?;
+    let number: u64 = number
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| number.parse().ok())
+        .flatten()
+        .ok_or_else(bad)?;
+    if step.is_empty() || !is_role(output) || !crate::digest::is_sha256(recipe) {
+        return Err(bad());
+    }
+    Ok((step, output, number, recipe))
+}
+
+/// The flags of a run.
+struct Built {
+    act: Action,
+    adopted: bool,
+    token: Option<String>,
+    presence: bool,
+    stage: bool,
+    /// How many outputs: a token needs none (a run that only binds what a
+    /// later part reads), a hit and a seal at least one.
+    outs: usize,
+}
+
+fn build(args: &[String]) -> Result<Built, String> {
+    let (mut step, mut recipe) = (None, None);
+    let mut adopted = false;
+    let mut presence = false;
+    let mut token = None;
+    let mut continues: Option<String> = None;
+    let mut group: Option<String> = None;
+    let mut stage: Option<String> = None;
+    let mut ops: Vec<(String, String)> = Vec::new();
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        if flag == "--adopted" {
+            adopted = true;
+            continue;
+        }
+        if flag == "--presence" {
+            presence = true;
+            continue;
+        }
+        if flag == "--og" {
+            ops.push((flag.clone(), String::new()));
+            continue;
+        }
+        let v = it
+            .next()
+            .ok_or_else(|| format!("{flag} needs a value"))?
+            .clone();
+        match flag.as_str() {
+            "--step" => step = Some(v),
+            "--recipe" => recipe = Some(v),
+            "--token" => token = Some(v),
+            "--stage" => {
+                if v.is_empty() || v.contains('/') || v == "." || v == ".." {
+                    return Err(format!("--stage wants a folder name: {v:?}"));
+                }
+                stage = Some(v);
+            }
+            "--continues" => {
+                if continues.is_some() {
+                    return Err("--continues is given twice: a run resumes one workspace".into());
+                }
+                continues = Some(v);
+            }
+            "--image" | "--param" | "--group" | "--in" | "--in-opt" | "--res" | "--res-opt"
+            | "--require" | "--producer" | "--hint" | "--out" | "--out-opt" => {
+                ops.push((flag.clone(), v))
+            }
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let step = step.ok_or("--step is required")?;
+    let recipe = recipe.ok_or("--recipe is required")?;
+    if !recipe.bytes().all(|b| b.is_ascii_digit()) || recipe.is_empty() {
+        return Err(format!(
+            "--recipe wants the step's CACHE_RECIPE number: {recipe:?}"
+        ));
+    }
+    let genome = std::env::var_os("GENOME_DIR")
+        .filter(|g| !g.is_empty())
+        .map(std::path::PathBuf::from);
+    let downloads = std::env::var_os("OG_DOWNLOADS")
+        .filter(|g| !g.is_empty())
+        .map(std::path::PathBuf::from);
+    let mut act = Action::new(&step, &recipe)
+        .memo(Memo::for_host())
+        .genome_dir(genome.as_deref())
+        .downloads_dir(downloads.as_deref())
+        .continues(continues.as_deref().map(Path::new))
+        .stage(stage.as_deref());
+    let mut outs = 0;
+    for (flag, v) in &ops {
+        act = match flag.as_str() {
+            "--og" => {
+                let id = OG_ID
+                    .get()
+                    .ok_or("--og: this og does not know its identity")?;
+                act.og(id)
+            }
+            "--image" => act.image(v),
+            "--param" => {
+                let (k, val) = role_value(flag, v)?;
+                act.param(k, val)
+            }
+            "--group" => {
+                group = match v.as_str() {
+                    "-" => None,
+                    g if is_role(g) => Some(g.to_owned()),
+                    g => return Err(format!("--group wants a-z, 0-9, _ and -, or -: {g:?}")),
+                };
+                act
+            }
+            "--hint" => {
+                let (r, text) = role_value(flag, v)?;
+                act.hint(r, text)
+            }
+            "--producer" => {
+                let (r, spec) = role_value(flag, v)?;
+                let (s, o, n, h) = producer(spec)?;
+                act.producer(r, s, o, n, h)
+            }
+            "--out" | "--out-opt" => {
+                let (r, p) = role_value(flag, v)?;
+                if p.is_empty() {
+                    return Err(format!("{flag} {r}= names no file"));
+                }
+                outs += 1;
+                if flag == "--out" {
+                    act.output(r, Path::new(p))
+                } else {
+                    act.output_opt(r, Path::new(p))
+                }
+            }
+            _ => {
+                let (r, p) = role_value(flag, v)?;
+                let (kind, optional) = match flag.as_str() {
+                    "--in" => (Kind::Input, false),
+                    "--in-opt" => (Kind::Input, true),
+                    "--res" => (Kind::Resource, false),
+                    "--res-opt" => (Kind::Resource, true),
+                    _ => (Kind::Require, false),
+                };
+                if p.is_empty() && !optional {
+                    return Err(format!("{flag} {r}= names no file"));
+                }
+                let path = (!p.is_empty()).then(|| Path::new(p));
+                act.input(kind, r, group.as_deref(), path, optional)
+            }
+        };
+    }
+    Ok(Built {
+        act,
+        adopted,
+        token,
+        presence,
+        stage: stage.is_some(),
+        outs,
+    })
+}
+
+/// `og cache recipe`: the recipe hash of a step.
+fn recipe(args: &[String]) -> Result<String, String> {
+    let (mut number, mut images, mut og) = (None, Vec::new(), None);
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--og" => {
+                og = Some(
+                    OG_ID
+                        .get()
+                        .ok_or("--og: this og does not know its identity")?
+                        .clone(),
+                );
+            }
+            "--recipe" | "--image" => {
+                let v = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+                if flag == "--recipe" {
+                    number = Some(v.clone());
+                } else {
+                    images.push(v.clone());
+                }
+            }
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let number = number.ok_or("--recipe is required")?;
+    let n: u64 = number
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| number.parse().ok())
+        .flatten()
+        .ok_or_else(|| format!("--recipe wants the step's CACHE_RECIPE number: {number:?}"))?;
+    Ok(crate::receipt::recipe_hash(n, &images, og.as_deref()))
+}
+
+fn usage_error(err: &mut dyn Write, msg: &str) -> u8 {
+    let _ = write!(err, "{USAGE}");
+    let _ = writeln!(err, "og cache: error: {msg}");
+    2
+}
+
+/// `og cache ARGS`; returns the exit code.
+pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let verb = args.first().map(String::as_str);
+    let rest = args.get(1..).unwrap_or(&[]);
+    if verb.is_none() {
+        return usage_error(err, "a verb is required");
+    }
+    if matches!(verb, Some("-h" | "--help")) || rest.iter().any(|a| a == "-h" || a == "--help") {
+        let _ = write!(out, "{USAGE}");
+        return 0;
+    }
+    match verb {
+        Some("recipe") => match recipe(rest) {
+            Ok(h) => {
+                if writeln!(out, "{h}").is_err() {
+                    return 1;
+                }
+                0
+            }
+            Err(e) => usage_error(err, &e),
+        },
+        Some("hit" | "token" | "seal") => {
+            let Built {
+                act,
+                adopted,
+                token,
+                presence,
+                stage,
+                outs,
+            } = match build(rest) {
+                Ok(x) => x,
+                Err(e) => return usage_error(err, &e),
+            };
+            if verb != Some("token") && outs == 0 {
+                return usage_error(err, "at least one --out is required");
+            }
+            if verb != Some("seal") && (adopted || token.is_some()) {
+                return usage_error(err, "--adopted and --token are for seal");
+            }
+            if verb != Some("seal") && stage {
+                return usage_error(err, "--stage is for seal");
+            }
+            if presence && verb != Some("token") {
+                return usage_error(err, "--presence is for token");
+            }
+            if verb == Some("token") {
+                return match act.token_listing(presence) {
+                    Ok(text) => {
+                        if out.write_all(text.as_bytes()).is_err() {
+                            return 2;
+                        }
+                        0
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "{e}");
+                        2
+                    }
+                };
+            }
+            if verb == Some("hit") {
+                match act.hit_detail() {
+                    Ok((hit, key, legacy)) => {
+                        if writeln!(out, "{key}").is_err() {
+                            return 2;
+                        }
+                        match hit {
+                            Hit::Hit => {
+                                if legacy && writeln!(out, "legacy").is_err() {
+                                    return 2;
+                                }
+                                0
+                            }
+                            Hit::Miss(why) => {
+                                let _ = writeln!(err, "og cache: run: {why}");
+                                1
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "{e}");
+                        2
+                    }
+                }
+            } else {
+                let Some(token) = token else {
+                    return usage_error(
+                        err,
+                        "seal needs --token, the key hit printed before the tool ran",
+                    );
+                };
+                if !adopted && !stage {
+                    return usage_error(
+                        err,
+                        "seal needs --stage: it publishes only what the tool wrote into the staging folder",
+                    );
+                }
+                match act.seal(&token, adopted) {
+                    Ok(Sealed::Sealed) => 0,
+                    Ok(Sealed::NotAdopted(why)) => {
+                        let _ = writeln!(err, "og cache: not adopted: {why}");
+                        1
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "{e}");
+                        2
+                    }
+                }
+            }
+        }
+        Some(v @ ("digest" | "id")) => {
+            if rest.is_empty() {
+                return usage_error(err, &format!("{v} needs a FILE"));
+            }
+            let memo = Memo::for_host();
+            for f in rest {
+                let p = Path::new(f);
+                let line = if v == "digest" {
+                    digest(p, memo.as_ref()).map(|d| format!("{}\t{}\t{f}", d.sha256, d.size))
+                } else {
+                    crate::action::identify(p, memo.as_ref()).map(|(id, _)| format!("{id}\t{f}"))
+                };
+                match line {
+                    Ok(l) => {
+                        if writeln!(out, "{l}").is_err() {
+                            return 1;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "og cache: {f}: {e}");
+                        return 2;
+                    }
+                }
+            }
+            0
+        }
+        Some("verify") => match crate::verify::cli(rest, Path::new(crate::verify::STATE)) {
+            Ok(()) => 0,
+            Err(crate::verify::Failed::Usage(e)) => usage_error(err, &e),
+            Err(crate::verify::Failed::Changed(e)) => {
+                let _ = writeln!(err, "{e}");
+                2
+            }
+        },
+        Some(other) => usage_error(err, &format!("unknown verb {other:?}")),
+        None => 2,
+    }
+}
