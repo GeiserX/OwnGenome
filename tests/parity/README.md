@@ -86,7 +86,10 @@ scripts/ci/regen-goldens.sh MAIN TIP '#1057=refs/pull/1057/head' '#1694=refs/pul
 
 Run it in a clean checkout of TIP. It builds `og` (or uses `OG`), runs every
 case with `PARITY_REGEN=1` so each differing item's golden takes the new
-result, runs the regenerated cases again, and then runs the claim check,
+result, and runs the regenerated cases again. Where the harness also accepts
+the claimed text described below for og's output, for example where only a
+masked timestamp differs, that text stays the golden. Then it runs the claim
+check,
 `og dev golden-claims`. The check replays each car's own golden diff, from
 its merge base with MAIN to its head, on MAIN's goldens. The regenerated
 goldens must equal the result byte for byte:
