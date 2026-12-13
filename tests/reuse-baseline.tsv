@@ -209,8 +209,6 @@ scripts/23-clinical-filter.sh	main	contract-read:13	mv /genome/${SAMPLE}/vep/${S
 scripts/23-clinical-filter.sh	main	contract-read:30	ANNOTATED_VCF="${GENOME_DIR}/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz"
 scripts/23-clinical-filter.sh	main	index-guard	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
 scripts/23-clinical-filter.sh	main	nt	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
-scripts/23-clinical-filter.sh	main	nt	if [ -s "$ANNOTATED_VCF" ] && { [ -z "$VEP_SRC" ] || [ "$ANNOTATED_VCF" -nt "$VEP_SRC" ]; }; then
-scripts/23-clinical-filter.sh	main	nt	if [ -s "$VEP_VCF" ] && { [ ! -s "$VEP_VCF_GZ" ] || [ "$VEP_VCF" -nt "$VEP_VCF_GZ" ]; }; then
 scripts/25-prs.sh	main	contract-read:03	GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
 scripts/25-prs.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/26-ancestry.sh	main	contract-read:25	OUT="${GENOME_DIR}/${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv"
@@ -219,13 +217,14 @@ scripts/26b-ancestry-fine.sh	main	contract-read:03	GVCF="${S}/vcf/${SAMPLE}.g.vc
 scripts/26b-ancestry-fine.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"
 scripts/26b-ancestry-fine.sh	main	marker	if [ "${ANCESTRY_FINE_DIR:-}" = none ] || [ ! -s "${PANEL}/model/DONE" ]; then
 scripts/27-cpic-lookup.sh	main	contract-read:02	for f in "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "$VCF"; do
+scripts/27-cpic-lookup.sh	main	contract-read:03	GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
 scripts/27-cpic-lookup.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/27-cpic-lookup.sh	main	contract-read:06	CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 scripts/27-cpic-lookup.sh	main	contract-read:32	PYPGX_SUMMARY="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv"
 scripts/27-cpic-lookup.sh	main	contract-read:36	CONSENSUS="${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
 scripts/27-cpic-lookup.sh	main	nt	elif [[ "$FILE" != "$PHARMCAT_JSON" && ! "$PHARMCAT_JSON" -nt "$FILE" ]] \
 scripts/27-cpic-lookup.sh	main	nt	if [ -f "$PYPGX_SUMMARY" ] && [ "$f" -nt "$PYPGX_SUMMARY" ]; then
-scripts/27-cpic-lookup.sh	main	nt	if [[ -f "$VCF" && "$VCF" -nt "$PHARMCAT_JSON" ]]; then
+scripts/27-cpic-lookup.sh	main	nt	if [[ -f "$INPUT" && "$INPUT" -nt "$PHARMCAT_JSON" ]]; then
 scripts/27-cpic-lookup.sh	main	nt	if [[ -z "$PHARMCAT_JSON" || "$FILE" -nt "$PHARMCAT_JSON" ]]; then
 scripts/28-multiqc.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/28-multiqc.sh	main	contract-read:02	samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
@@ -256,6 +255,7 @@ scripts/30-vcfanno.sh	main	nt	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "
 scripts/30-vcfanno.sh	main	nt	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
 scripts/30-vcfanno.sh	main	nt	if [ -s "$VEP_VCF_GZ" ] && { [ ! -f "$VEP_VCF_PLAIN" ] || [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }; then
 scripts/30-vcfanno.sh	main	presence-skip	if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
+scripts/31-slivar.sh	main	contract-read:06	CLINVAR_HITS="${SAMPLE_DIR}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 scripts/31-slivar.sh	main	contract-read:13	-o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp && \
 scripts/31-slivar.sh	main	contract-read:13	CONTAINER_INPUT="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 scripts/31-slivar.sh	main	contract-read:13	VEP_VCF_GZ="${SAMPLE_DIR}/vep/${SAMPLE}_vep.vcf.gz"
@@ -265,8 +265,6 @@ scripts/31-slivar.sh	main	contract-read:30	ANNOTATED_VCF="${SAMPLE_DIR}/vep/${SA
 scripts/31-slivar.sh	main	index-guard	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
 scripts/31-slivar.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
 scripts/31-slivar.sh	main	nt	elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
-scripts/31-slivar.sh	main	nt	if [ -s "$ANNOTATED_VCF" ] && { [ -z "$VEP_SRC" ] || [ "$ANNOTATED_VCF" -nt "$VEP_SRC" ]; }; then
-scripts/31-slivar.sh	main	nt	if [ -s "$VEP_VCF" ] && { [ ! -s "$VEP_VCF_GZ" ] || [ "$VEP_VCF" -nt "$VEP_VCF_GZ" ]; }; then
 scripts/32-pypgx.sh	main	contract-read:02	BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 scripts/32-pypgx.sh	main	contract-read:02	BAM="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 scripts/32-pypgx.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
@@ -333,10 +331,9 @@ scripts/benchmark-variants.sh	main	index-guard	if [ ! -f "${vcf}.tbi" ]; then
 scripts/chip-to-vcf.sh	main	contract-read:03	' _ "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz" "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/chip-to-vcf.sh	main	contract-read:03	bcftools index -t -f "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/chip-to-vcf.sh	main	contract-read:03	bcftools stats "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" 2>/dev/null | \
-scripts/generate-report.sh	main	contract-read:24	--charts-json "$destination/${SAMPLE}_charts.json")
-scripts/generate-report.sh	main	contract-read:24	-o "$destination/${SAMPLE}_report.txt"
 scripts/generate-report.sh	main	contract-read:24	REPORT="${SAMPLE_DIR}/${SAMPLE}_report.txt"
-scripts/generate-report.sh	main	contract-read:24	from+=(--search-index "$destination/${SAMPLE}_search_index.json"
+scripts/lib/clinical-input.sh	select_clinical_input	nt	if [[ -s $ANNOTATED_VCF && ( -z $vep_src || $ANNOTATED_VCF -nt $vep_src ) ]]; then
+scripts/lib/clinical-input.sh	select_clinical_input	nt	if [[ -s $VEP_VCF && ( ! -s $VEP_VCF_GZ || $VEP_VCF -nt $VEP_VCF_GZ ) ]]; then
 scripts/lib/common.sh	input_stamp	input-stamp	[ -f "$f" ] || { echo "ERROR: input_stamp: no file ${f}" >&2; return 1; }
 scripts/lib/common.sh	input_stamp	input-stamp	input_stamp() {
 scripts/lib/common.sh	input_stamp	input-stamp	|| { echo "ERROR: input_stamp: could not checksum ${f}" >&2; return 1; }

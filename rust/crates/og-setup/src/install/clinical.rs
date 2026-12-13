@@ -112,7 +112,7 @@ pub fn pcgr_sha256(r: &Run) -> String {
         .unwrap_or_else(|| r.version("PCGR_DATA_SHA256"))
 }
 
-/// clinical_disk_ok DIR PEAK LABEL [ARCHIVE] with the shell's df and du.
+/// `clinical_disk_ok DIR PEAK LABEL [ARCHIVE]` with the shell's df and du.
 pub fn disk_ok(
     r: &Run,
     dir: &str,

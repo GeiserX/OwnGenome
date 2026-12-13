@@ -67,8 +67,8 @@ workflow {
     )
 }
 NF
-# The stub writes task.container into versions.yml; no engine runs it.
-printf "process.container = 'stub/bcftools:1'\n" > stub.config
+# Use a slash-free stub label in versions.yml so the image check ignores it. No engine runs.
+printf "process.container = 'stub-bcftools:1'\n" > stub.config
 
 # status NAME [-resume]: run the workflow and print CLINVAR_NORM's status
 # (COMPLETED or CACHED) from this run's trace.
@@ -216,9 +216,9 @@ workflow {
     )
 }
 NF
-# The engine is off, so no container runs; the module reads the name.
+# Keep the local label slash-free for the image check. The engine is off.
 cat > "${REAL}/real.config" <<CONF
-process.container = 'stub/bcftools:1'
+process.container = 'stub-bcftools:1'
 params.publish_dir_mode = 'copy'
 params.outdir = '${REAL}/out'
 process.beforeScript = 'if [ -f ${REAL}/swap-before ]; then cp ${REAL}/swap-before ${REAL}/data/clinvar.vcf.gz; rm -f ${REAL}/swap-before; fi'

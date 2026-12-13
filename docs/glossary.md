@@ -8,7 +8,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Allele Frequency (AF)** — How common a variant is in a population. AF=0.01 means 1% of people carry it. Common in gnomAD and ClinVar annotations.
 
-**ALT** — The alternate allele; the version that differs from the reference genome. In a VCF file, `REF=A, ALT=G` means the reference has `A` but this sample has `G`.
+**ALT** — The alternate allele; the version that differs from the reference genome. In a VCF file, ALT lists the alternate allele(s) seen at the site; the sample's genotype (GT) says which alleles it carries: `0` is REF, `1` the first ALT, `2` the second, `.` no call. With `REF=A, ALT=G`, a GT of `0/1` carries one `G`, and `0/0` carries none.
 
 **Autosomal Dominant** — A variant in one copy of a gene is enough to cause the condition. Contrast with autosomal recessive.
 
