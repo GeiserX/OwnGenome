@@ -762,18 +762,20 @@ fn viewer_file(req: &mut Req<'_>, ctype: &str, src: &Path) -> io::Result<()> {
 fn run_config(live: &Live, run: &str, d: &Path) -> Result<(Value, Vec<Option<PathBuf>>), String> {
     let top = realpath(d);
     let root = live.root.clone();
-    let ok = |p: &Path| {
-        let real = realpath(p);
+    let inside = |real: &Path| {
         [&top, &root].iter().all(|t| {
             let mut pre = t.to_string_lossy().trim_end_matches('/').to_owned();
             pre.push('/');
             real.to_string_lossy().starts_with(&pre)
         })
     };
+    let ok = |p: &Path| inside(&realpath(p));
     let sfiles = viewer::sample_files(d, run);
     let keep = |p: Option<PathBuf>| p.filter(|p| ok(p));
     // A VCF's index and marker are checked against the root before the
     // marker check opens them: one that resolves out of it drops the VCF.
+    // The path can still turn into a link out of the root after this
+    // check, so the marker check checks again, on each file it opens.
     let keep_vcf = |p: Option<PathBuf>| {
         keep(p).filter(|p| {
             og_io::owned_index::sidecars(p)
@@ -782,13 +784,13 @@ fn run_config(live: &Live, run: &str, d: &Path) -> Result<(Value, Vec<Option<Pat
         })
     };
     let fasta = live.cfg.viewer_fasta.clone().unwrap_or_default();
-    let cfg = viewer::build_config(
+    let cfg = viewer::build_config_within(
         run,
         &fasta,
         keep(sfiles.reads).as_deref(),
         keep_vcf(sfiles.vcf).as_deref(),
         keep_vcf(sfiles.sv_vcf).as_deref(),
-        None,
+        &inside,
     )?;
     let mut files: Vec<Option<PathBuf>> = cfg
         .files
@@ -981,6 +983,88 @@ mod tests {
             std::fs::rename(&away, &side).unwrap();
         }
         assert_eq!(tracks().len(), 1);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The marker turns into a link out of the root after the root check,
+    /// again and again, while the viewer config is built: the marker out
+    /// of the root is never read. It is the one that vouches for the
+    /// index; the marker in the root vouches for nothing. So a track with
+    /// an index means the marker out of the root was read.
+    #[test]
+    fn a_marker_swapped_for_a_link_out_of_the_root_is_never_read() {
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let base = std::env::temp_dir().join(format!("og-live-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, out) = (base.join("gd"), base.join("out"));
+        let d = root.join("S");
+        std::fs::create_dir_all(d.join("vcf")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let fasta = root.join("ref.fa");
+        std::fs::write(&fasta, ">chr1\nACGT\n").unwrap();
+        std::fs::write(root.join("ref.fa.fai"), "chr1\t4\t6\t4\t5\n").unwrap();
+        let vcf = d.join("vcf/S.vcf.gz");
+        let mut w = og_io::bgzf::Writer::new(
+            std::fs::File::create(&vcf).unwrap(),
+            std::num::NonZero::<usize>::MIN,
+        )
+        .unwrap();
+        w.write_all(
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+              chr1\t2\t.\tC\tT\t60\tPASS\t.\tGT\t0/1\n",
+        )
+        .unwrap();
+        w.finish().unwrap();
+        og_io::owned_index::own(&vcf).unwrap();
+        let mut cfg = crate::server::Config::new(&root);
+        cfg.viewer_fasta = Some(fasta);
+        let access = crate::server::AccessLog::new(&base.join("a.log"), 0.0).unwrap();
+        let live = Live::new(cfg, Vec::new(), access);
+        let indexed = || {
+            let (json, _) = run_config(&live, "S", &d).unwrap();
+            match get(&json, "tracks") {
+                Some(Value::Array(t)) => t.iter().any(|t| get(t, "indexURL").is_some()),
+                other => panic!("tracks: {other:?}"),
+            }
+        };
+        let marker = og_io::owned_index::sidecars(&vcf)[1].clone();
+        let away = out.join("away.og-index");
+        std::fs::rename(&marker, &away).unwrap();
+        std::fs::write(&marker, "inside, vouches for nothing\n").unwrap();
+        assert!(!indexed(), "the marker in the root vouches for nothing");
+        let (file, tmp) = (d.join("file"), d.join("tmp"));
+        std::fs::rename(&marker, &file).unwrap();
+        // From the start, a link out of the root is never read.
+        std::os::unix::fs::symlink(&away, &marker).unwrap();
+        assert!(!indexed(), "a marker linked out of the root");
+        let stop = Arc::new(AtomicBool::new(false));
+        let swapper = {
+            let (stop, marker) = (Arc::clone(&stop), marker.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    // Each rename replaces the marker at once: it is never
+                    // missing, only a file in one moment and a link the next.
+                    std::fs::hard_link(&file, &tmp).unwrap();
+                    std::fs::rename(&tmp, &marker).unwrap();
+                    std::os::unix::fs::symlink(&away, &tmp).unwrap();
+                    std::fs::rename(&tmp, &marker).unwrap();
+                }
+            })
+        };
+        let start = std::time::Instant::now();
+        let (mut builds, mut read) = (0usize, false);
+        while !read && start.elapsed() < std::time::Duration::from_secs(3) {
+            read = indexed();
+            builds += 1;
+        }
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        assert!(
+            !read,
+            "after {builds} builds: the marker out of the root was read"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 

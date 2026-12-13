@@ -290,6 +290,33 @@ pub fn build_config(
     sv_vcf: Option<&Path>,
     locus: Option<&str>,
 ) -> Result<Config, String> {
+    build(sample, fasta, reads, vcf, sv_vcf, locus, None)
+}
+
+/// [`build_config`] for a server that confines reads to a folder, with
+/// no start locus: a VCF's index is used only when the VCF, the index and
+/// its marker, as opened, lie where `allow` accepts
+/// ([`og_io::owned_index::index_path_within`]).
+pub fn build_config_within(
+    sample: &str,
+    fasta: &Path,
+    reads: Option<&Path>,
+    vcf: Option<&Path>,
+    sv_vcf: Option<&Path>,
+    allow: &dyn Fn(&Path) -> bool,
+) -> Result<Config, String> {
+    build(sample, fasta, reads, vcf, sv_vcf, None, Some(allow))
+}
+
+fn build(
+    sample: &str,
+    fasta: &Path,
+    reads: Option<&Path>,
+    vcf: Option<&Path>,
+    sv_vcf: Option<&Path>,
+    locus: Option<&str>,
+    allow: Option<&dyn Fn(&Path) -> bool>,
+) -> Result<Config, String> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut url = |path: &Path| {
         files.push(std::path::absolute(path).unwrap_or_else(|_| path.to_owned()));
@@ -351,7 +378,11 @@ pub fn build_config(
         ];
         // Only an index og built for this very file: any other may lack
         // records the file holds, and the viewer would not show them.
-        match og_io::owned_index::index_path(path) {
+        let idx = match allow {
+            Some(allow) => og_io::owned_index::index_path_within(path, allow),
+            None => og_io::owned_index::index_path(path),
+        };
+        match idx {
             Some(idx) => t.push(("indexURL", url(&idx))),
             None => t.push(("indexed", Value::Bool(false))),
         }
