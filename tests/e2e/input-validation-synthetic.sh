@@ -33,14 +33,22 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
+# reject MESSAGE COMMAND...: COMMAND fails with MESSAGE. The checker's own
+# refusals name the samplesheet row and column a Nextflow task gives it
+# (OG_INPUT_AT), never a sample (TEST, OTHER) or a file.
 reject() {
   local expected=$1
   shift
-  if "$@" > rejected.log 2>&1; then
+  if OG_INPUT_AT='samplesheet row 1, column vcf' "$@" > rejected.log 2>&1; then
     printf 'Expected rejection: %s\n' "$expected" >&2
     exit 1
   fi
   grep -F "$expected" rejected.log
+  if grep '^ERROR:' rejected.log | grep -v '^ERROR: samplesheet row 1, column vcf: ' ||
+     grep '^ERROR:' rejected.log | grep -E 'TEST|OTHER|[A-Za-z0-9_-]+\.(vcf|bam|tsv|fai)'; then
+    printf 'The refusal does not name the row, or names a sample or a file: %s\n' "$expected" >&2
+    exit 1
+  fi
 }
 
 printf 'chr1\t248956422\t6\t60\t61\nchr7\t159345973\t6\t60\t61\nchrM\t16569\t6\t60\t61\n' > ref.fa.fai

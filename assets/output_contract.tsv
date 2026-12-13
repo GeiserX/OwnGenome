@@ -22,6 +22,9 @@
 #   required   tsv and csv: the columns; vcf: the INFO/ and FORMAT/ fields of its header; json: the
 #              top-level keys; comma-separated, - for none. More columns may come; none of these may go.
 kind	name	step	process	legs	format	stability	e2e	required
+file	.owngenome-identity/{sample}	03	IDENTITY_COHORT	nextflow	dir	experimental	-	-
+file	called.receipt	03	DEEPVARIANT	nextflow	tsv	internal	-	-
+file	cohort.tsv	03	IDENTITY_COHORT	nextflow	tsv	internal	-	-
 file	multiqc/multiqc_report.html	28	MULTIQC_COHORT	nextflow	html	stable	-	-
 file	multiqc/multiqc_report_data	28	MULTIQC_COHORT	nextflow	dir	stable	-	-
 file	pipeline_info/software_versions.yml	-	-	nextflow	yml	stable	nextflow	-
@@ -205,10 +208,10 @@ file	{sample}/pypgx/{sample}_cyp2d6_depth_check.tsv	32	PYPGX	both	tsv	stable	bas
 file	{sample}/pypgx/{sample}_pharmcat_comparison.tsv	27	CPIC_LOOKUP	both	tsv	stable	bash	-
 file	{sample}/pypgx/{sample}_pypgx_results	32	PYPGX	nextflow	dir	stable	-	-
 file	{sample}/pypgx/{sample}_pypgx_summary.tsv	32	PYPGX	both	tsv	stable	bash	-
+file	{sample}/qc/{sample}.identity.tsv	03	IDENTITY_COHORT	nextflow	tsv	experimental	-	key,value
 file	{sample}/qc/somalier/{sample}.html	33	SOMALIER_RELATE	both	html	experimental	-	-
 file	{sample}/qc/somalier/{sample}.pairs.tsv	33	SOMALIER_RELATE	both	tsv	experimental	-	-
 file	{sample}/qc/somalier/{sample}.samples.tsv	33	SOMALIER_RELATE	both	tsv	experimental	-	-
-file	{sample}/qc/somalier/{sample}.somalier	33	SOMALIER	nextflow	bin	experimental	-	-
 file	{sample}/qc/somalier/{sample}.somalier_id	33	SOMALIER	nextflow	bin	internal	-	-
 file	{sample}/qc/verifybamid2/{sample}.Ancestry	33	VERIFYBAMID2	nextflow	bin	experimental	-	-
 file	{sample}/qc/verifybamid2/{sample}.log	33	VERIFYBAMID2	both	text	experimental	-	-
@@ -285,6 +288,7 @@ file	{sample}/{sample}_sex_check.tsv	16	INDEXCOV	nextflow	tsv	stable	nextflow	-
 param	input	-	-	-	-	stable	-	-
 param	outdir	-	-	-	-	stable	-	-
 param	allow_unfiltered	-	-	-	-	stable	-	-
+param	allow_unverified_identity	-	-	-	-	experimental	-	-
 param	publish_dir_mode	-	-	-	-	stable	-	-
 param	skip_trim	-	-	-	-	stable	-	-
 param	minimap2_index	-	-	-	-	stable	-	-

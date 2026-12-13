@@ -766,10 +766,15 @@ fn malformed_contracts_are_refused() {
     fs::write(&dup, d.join("\n")).unwrap();
     let (rc, out) = contract(&["--static", "--repo", &s(&repo()), "--contract", &s(&dup)]);
     assert!(rc == 1 && out.contains("listed twice"), "{out}");
+    // The first stable row: the first file row may be experimental.
+    let stable = lines
+        .iter()
+        .position(|l| l.starts_with("file\t") && l.contains("\tstable\t"))
+        .unwrap();
     let bad = tmp.0.join("bad.tsv");
     let mut b = lines.clone();
-    let solid = lines[first].replace("\tstable\t", "\tsolid\t");
-    b[first] = &solid;
+    let solid = lines[stable].replace("\tstable\t", "\tsolid\t");
+    b[stable] = &solid;
     fs::write(&bad, b.join("\n")).unwrap();
     let (rc, out) = contract(&["--static", "--repo", &s(&repo()), "--contract", &s(&bad)]);
     assert!(rc == 1 && out.contains("bad stability solid"), "{out}");

@@ -3,16 +3,13 @@
 include { DEEPVARIANT } from '../../modules/local/deepvariant/main'
 
 workflow {
-    samples = channel.fromPath(params.input, checkIfExists: true)
-        .splitCsv(header: true)
-        .map { row ->
-            [[id: row.sample, sex: row.sex],
-             file(row.bam, checkIfExists: true),
-             file(row.bam_index, checkIfExists: true)]
-        }
+    // A single pinned public fixture, independent of samplesheet intake.
+    def bam = file(params.benchmark_bam, checkIfExists: true)
+    samples = channel.of(tuple([id: 'HG002', sex: 'male'], 1, bam, file("${bam}.bai", checkIfExists: true)))
     reference = file(params.reference, checkIfExists: true)
     index = file("${reference}.fai", checkIfExists: true)
     par = file("${projectDir}/../../assets/par_grch38.bed", checkIfExists: true)
     validator = file("${projectDir}/../lib/input-validation.sh", checkIfExists: true)
-    DEEPVARIANT(samples, reference, index, par, [], validator)
+    writer = file("${projectDir}/../../bin/og-intake-receipt", checkIfExists: true)
+    DEEPVARIANT(samples, reference, index, par, [], validator, writer)
 }

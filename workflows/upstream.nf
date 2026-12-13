@@ -31,6 +31,7 @@ include { DEEPVARIANT    } from '../modules/local/deepvariant/main'
 workflow UPSTREAM {
 
     take:
+    row_number        // caller receipts carry the originating samplesheet row
     ch_fastq          // channel: [meta, fastq_1, fastq_2]  rows to align and call
     ch_bam_call       // channel: [meta, bam, bai]          BAM rows without a VCF: call them
     ch_bam_given      // channel: [meta, bam, bai]          the BAM of a VCF+BAM row
@@ -117,18 +118,19 @@ workflow UPSTREAM {
     ch_call = ch_bam
         .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
         .join(ch_to_call.map { meta, _bam, _bai -> [meta.id, true] })
-        .map { _id, meta, bam, bai, _call -> [meta, bam, bai] }
+        .map { _id, meta, bam, bai, _call -> [meta, row_number[meta.id], bam, bai] }
     ch_capture_bed = Channel.value(params.capture_bed ? file(params.capture_bed, checkIfExists: true) : [])
 
     ch_input_validator = Channel.value(file("${projectDir}/scripts/lib/input-validation.sh", checkIfExists: true))
-    DEEPVARIANT(ch_call, ch_reference, ch_reference_fai, ch_par_bed, ch_capture_bed, ch_input_validator)
+    ch_receipt_writer = channel.value(file("${projectDir}/bin/og-intake-receipt", checkIfExists: true))
+    DEEPVARIANT(ch_call, ch_reference, ch_reference_fai, ch_par_bed, ch_capture_bed, ch_input_validator, ch_receipt_writer)
     ch_versions = ch_versions.mix(DEEPVARIANT.out.versions)
 
     emit:
     bam        = ch_bam                  // [meta, bam, bai]: every BAM, after the sex check (an exome's: none here)
     indexcov   = ch_indexcov             // [meta, indexcov/]: goleft's folder, for the report's sex check (none for an exome)
     read_count = ALIGN_MINIMAP2.out.read_count // [meta, <id>_read_count.tsv]: the FASTQ rows only, for the report
-    vcf        = DEEPVARIANT.out.vcf     // [meta, vcf, tbi]
+    vcf        = DEEPVARIANT.out.vcf     // [meta, vcf, tbi, receipt]
     gvcf       = DEEPVARIANT.out.gvcf    // [meta, g.vcf.gz, tbi]
     versions   = ch_versions
 }

@@ -176,6 +176,7 @@ run-all-launcher-guards	shard	366	-
 run-all-sample-qc-and-stale-index-1-index-times	shard	14	run-all-launcher
 rust-c2b-traits	shard	0	-
 rust-z2e-readers	shard	0	-
+sample-identity-1-trio	shard	420	family-joint-1
 screen-cpsr-sf-switch-1-stub	shard	105	-
 screen-pgs-academic-optin-1-stub	shard	40	-
 setup-gencode-exons-and-nextflow-clip-check-1	shard	48	clinvar-clip-check-1

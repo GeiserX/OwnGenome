@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # identity.sh: tie an input to the sample a step works for
 # (docs/design/sample-identity.md). og identity decides; this file runs the
-# tools it needs around it. It parses under bash 3.2.
+# tools it needs around it. Nextflow's IDENTITY_BIND (modules/local/identity)
+# and IDENTITY_COHORT source it; it parses under bash 3.2.
 #
 #   identity_check SAMPLE ROLE INPUT GENOME_DIR WORK [ROSTER] [HEADER]
 #     og identity format first reads INPUT's format from its bytes and
@@ -68,6 +69,29 @@
 #     Each call is a new attempt (IDENTITY_ATTEMPT): an input of an earlier
 #     try that this one does not stage keeps its record but no longer
 #     counts as the sample's.
+#     PRIOR's records of the other samples in ROSTER are left out: rows of
+#     one run do not wait for each other, and identity_cohort settles them.
+#   identity_cohort GENOME_DIR WORK ROSTER [STATUS_DIR]
+#     Once every row of a Nextflow run is bound: og identity cohort plan
+#     names each pair of ROSTER's samples whose current inputs share a label,
+#     and every other pair whose anchors can be related (with the run's
+#     --sites IDENTITY_SITES, or --no-sites: a pair whose anchors were
+#     sketched on another panel is not related), somalier relate
+#     compares their anchors' sketches (one call per pair, with --sites,
+#     never --unknown), and og identity cohort decide, given the plan's
+#     token, keeps a label two people share and refuses one person under
+#     two rows, with a shared label or not; it refuses too if a record or the sites file changed since
+#     the plan. Without IDENTITY_SITES nothing is compared: decide gets
+#     --no-sites and keeps each shared label as not checked, with a
+#     WARNING. A pair kept under OG_IDENTITY_UNVERIFIED=accept, or kept
+#     with no comparison, marks both samples' status files in STATUS_DIR
+#     (<sample>.identity.tsv, as identity_row writes them)
+#     inconclusive_override or not_checked, unless a file shows the
+#     stronger caveat already, adds a "cohort" row naming the caveat (so a
+#     sample of one input whose pairing was not checked is told apart from
+#     a lone source), and prints a "status<TAB>ROW<TAB>CODE" line for
+#     each (ROW: the sample's samplesheet row, its place in ROSTER). Prints "pairs<TAB>N"; a refusal is og's ERROR line and return
+#     1.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
 # runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
@@ -231,8 +255,8 @@ identity_check() {
 }
 
 identity_row() {
-  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0
-  local anchor i row_at
+  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0 dir other
+  local names="" anchor i row_at columns="" row=""
   local -a rows
   local IDENTITY_ATTEMPT IDENTITY_COLUMN
   IDENTITY_ATTEMPT="${IDENTITY_RUN:-run}-$(date +%s)-$$-${RANDOM}"
@@ -245,7 +269,19 @@ identity_row() {
   fi
   mkdir -p "${genome}/.owngenome-identity" "$work"
   chmod 700 "${genome}/.owngenome-identity" "$work"
-  if [ -d "$prior" ]; then cp -R "${prior}/." "${genome}/.owngenome-identity/"; fi
+  # Earlier runs' records, but not those of this run's other rows: a row
+  # never waits for another, so what it would see of them depends on which
+  # finished first. IDENTITY_COHORT settles the labels the rows share. The
+  # roster is read as og reads it (og identity roster).
+  if [ -n "$roster" ]; then names=$(identity_og identity roster "$roster") || return 1; fi
+  if [ -d "$prior" ]; then
+    for dir in "$prior"/*; do
+      [ -d "$dir" ] || continue
+      other=${dir##*/}
+      if [ "$other" != "$sample" ] && grep -qxF -- "$other" <<<"$names"; then continue; fi
+      cp -R "$dir" "${genome}/.owngenome-identity/"
+    done
+  fi
   anchor=$(identity_og identity anchor-role --genome-dir "$genome" --sample "$sample") || return 1
   if [ -n "$anchor" ]; then
     rows=("$@")
@@ -261,6 +297,7 @@ identity_row() {
     # ROLE:COLUMN: the samplesheet column the file came from, when it is
     # not the role's own (a CRAM row's BAM is bound as a BAM).
     case "$1" in *:*) IDENTITY_COLUMN=${1#*:} ;; *) IDENTITY_COLUMN=$role ;; esac
+    columns="${columns:+${columns} }${IDENTITY_COLUMN}"
     shift 3
     count=$((count + 1))
     # htslib finds an index beside its file under the name it expects.
@@ -274,12 +311,48 @@ identity_row() {
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
     if grep -Fxq $'verdict\tshared-label' <<<"$out"; then shared=yes; fi
   done
-  # Into the status file only, never the log.
+  # Into the status file only, never the log. The row and the columns let
+  # a reader of the file name the place of a problem it finds in it,
+  # never the sample.
+  if [ -n "$names" ]; then row=$(awk -v s="$sample" '$0 == s { print NR; exit }' <<<"$names"); fi
   printf 'key\tvalue\nsample\t%s\n' "$sample" > "$status_file"
+  if [ -n "$row" ]; then printf 'row\t%s\n' "$row" >> "$status_file"; fi
+  printf 'columns\t%s\n' "$columns" >> "$status_file"
   printf 'identity\t%s\ninputs\t%s\nnote\t%s\n' "$status" "$count" \
     "$note" >> "$status_file"
   # A label another sample holds, not settled against it: the row is paired
   # with that sample even with one input, so a not_checked status is warned
   # apart from a lone source's.
   if [ -n "$shared" ]; then printf 'shared\t%s\n' "$shared" >> "$status_file"; fi
+}
+
+identity_cohort() {
+  local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 plan rows
+  local -a pairs policy
+  pairs=()
+  mkdir -p "$work"
+  chmod 700 "$work"
+  if [ -n "${IDENTITY_SITES:-}" ]; then policy=(--sites "$IDENTITY_SITES"); else policy=(--no-sites); fi
+  plan=$(identity_og identity cohort plan --genome-dir "$genome" --roster "$roster" "${policy[@]}") || return 1
+  pairs+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
+  while IFS=$'\t' read -r key a b ska skb method; do
+    [ "$key" = pair ] && [ "$ska" != - ] && [ "$skb" != - ] && [ "$method" != none ] &&
+      [ -n "${IDENTITY_SITES:-}" ] || continue
+    n=$((n + 1))
+    # One call per pair, with --sites and never --unknown: as in
+    # identity_check.
+    if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/cohort-${n}." \
+        "$ska" "$skb" > /dev/null 2>&1; then
+      # The rows by their position in the roster (the samplesheet's order):
+      # the log never names a sample.
+      rows=$(identity_og identity roster "$roster" |
+        awk -v a="$a" -v b="$b" '$0 == a { ra = NR } $0 == b { rb = NR } END { print ra " and " rb }')
+      echo "ERROR: samplesheet rows ${rows}: somalier relate failed, so their inputs could not be compared" >&2
+      return 1
+    fi
+    pairs+=(--pairs "${a}:${b}=${work}/cohort-${n}.pairs.tsv")
+  done <<<"$plan"
+  if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then pairs+=(--allow-unverified); fi
+  [ -z "$status" ] || pairs+=(--status-dir "$status")
+  identity_og identity cohort decide --genome-dir "$genome" --roster "$roster" "${policy[@]}" ${pairs[@]+"${pairs[@]}"}
 }

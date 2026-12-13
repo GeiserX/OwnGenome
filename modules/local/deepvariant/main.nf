@@ -40,18 +40,20 @@ process DEEPVARIANT {
     tag "$meta.id"
     label 'process_high'
 
-    publishDir { "${params.outdir}/${meta.id}/vcf" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/vcf" }, mode: params.publish_dir_mode,
+        saveAs: { name -> name == 'called.receipt' ? null : name }
 
     input:
-    tuple val(meta), path(bam), path(bai)
+    tuple val(meta), val(row), path(bam), path(bai)
     path(reference)
     path(reference_fai)  // staged beside the FASTA
     path(par_bed)
     path(capture_bed)    // --capture_bed with --model_type WES, or []
     path validator
+    path receipt_writer
 
     output:
-    tuple val(meta), path("${meta.id}.vcf.gz"), path("${meta.id}.vcf.gz.tbi"),     emit: vcf
+    tuple val(meta), path("${meta.id}.vcf.gz"), path("${meta.id}.vcf.gz.tbi"), path('called.receipt'), emit: vcf
     tuple val(meta), path("${meta.id}.g.vcf.gz"), path("${meta.id}.g.vcf.gz.tbi"), emit: gvcf
     path "${meta.id}.g.vcf.gz.pair.tsv",                                         emit: provenance
     path "versions.yml",                                                          emit: versions
@@ -80,6 +82,8 @@ process DEEPVARIANT {
         > ${meta.id}.g.vcf.gz.pair.tsv
     rm -rf deepvariant_tmp
 
+    # Only the calling task can attest to this output pair.
+    sh "${receipt_writer}" write ${row} called ${meta.id}.vcf.gz ${meta.id}.vcf.gz.tbi called.receipt
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         deepvariant: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
@@ -94,6 +98,8 @@ process DEEPVARIANT {
     echo | gzip > ${meta.id}.g.vcf.gz
     touch ${meta.id}.vcf.gz.tbi ${meta.id}.g.vcf.gz.tbi ${meta.id}.g.vcf.gz.pair.tsv
 
+    # Only the calling task can attest to this output pair.
+    sh "${receipt_writer}" write ${row} called ${meta.id}.vcf.gz ${meta.id}.vcf.gz.tbi called.receipt
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         deepvariant: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}

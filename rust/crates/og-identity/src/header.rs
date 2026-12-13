@@ -35,9 +35,8 @@ pub enum Format {
     /// or `.` and whose INFO has `END=` (the rule `GVCF_PRECHECK` applies),
     /// among its first [`GVCF_RECORDS`] records. Only records count: a
     /// `##GVCFBlock` header line is a claim a file can keep after its
-    /// blocks were removed, so it never makes a file a gVCF here. (The
-    /// PharmCAT check in `VCF_PRECHECK` still reads it, as a hint that
-    /// refuses; it never gives a file a coverage it lacks.)
+    /// blocks were removed, so it never makes a file a gVCF here, nor in
+    /// `VCF_PRECHECK`'s PharmCAT check.
     Gvcf,
 }
 

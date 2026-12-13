@@ -31,6 +31,12 @@
                     "default": false,
                     "fa_icon": "fas fa-filter"
                 },
+                "allow_unverified_identity": {
+                    "type": "boolean",
+                    "description": "Accept a supplied BAM, VCF or gVCF that somalier's genotypes were compared for but cannot tie to its sample: too few hets, too few shared sites between a gVCF, BAM or CRAM and the anchor, a chip VCF paired with another input, or a shared label whose other sample has no record. Every report then shows the status INCONCLUSIVE, accepted under the override. Without --somalier_sites nothing is compared and nothing needs this override: the inputs are accepted as not checked. A label that names another row of the samplesheet, or an input that is the same person as another row, still stops the run (docs/design/sample-identity.md).",
+                    "default": false,
+                    "fa_icon": "fas fa-user-check"
+                },
                 "publish_dir_mode": {
                     "type": "string",
                     "description": "Method used to save pipeline results to output directory.",

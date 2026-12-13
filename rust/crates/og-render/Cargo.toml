@@ -19,6 +19,7 @@ pycompat.workspace = true
 og-io.workspace = true
 og-lookup.workspace = true
 og-summary.workspace = true
+og-identity.workspace = true
 indexmap.workspace = true
 
 [dev-dependencies]

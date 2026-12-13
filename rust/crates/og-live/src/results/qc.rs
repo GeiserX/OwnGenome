@@ -1,5 +1,6 @@
 use super::*;
 use og_render::sections::qc;
+use og_render::sections::run::InputIdentity;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
 use pycompat::fmt::fixed;
 
@@ -79,6 +80,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     || identity.is_some()
                     || firm.is_some()
                     || possible.is_some();
+            }
+            if let Some((status, words)) = og_render::sections::run::input_identity(summary)? {
+                out.fact("Input identity", words);
+                out.attention |= status.caveat();
             }
             out.lines = qc::karyotype_lines(summary)?;
             out.attention |= !out.lines.is_empty();
@@ -172,6 +177,27 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
 }
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+    // A malformed status already stops the QC card, which names it. Not
+    // checked and the override each get their own title: neither reads as
+    // verified, nor as the other.
+    if let Ok(Some((status, words))) = og_render::sections::run::input_identity(summary) {
+        let title = match status {
+            InputIdentity::NotChecked => Some("Whose data each input is was not checked"),
+            InputIdentity::InconclusiveOverride => {
+                Some("The inputs were not shown to be one person")
+            }
+            InputIdentity::Verified | InputIdentity::SingleSource => None,
+        };
+        if let Some(title) = title {
+            found.push(Finding::new(
+                Level::Trust,
+                "qc",
+                &["input-identity"],
+                title,
+                format!("Input identity: {words}."),
+            ));
+        }
+    }
     let d = data(summary, "sample_qc");
     if string(d, "sex_check") == "mismatch" {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
@@ -512,5 +538,59 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         let t = titles(&summary);
         assert_eq!(t.len(), 1, "{t:?}");
         assert_eq!(t[0].1, "The same person as T (0.99), U (0.95)");
+    }
+
+    #[test]
+    fn live_qc_shows_the_input_identity_and_flags_each_caveat_apart() {
+        let with = |status: &str| {
+            Summary::parse(&format!(
+                r#"{{"run":{{"declared_sex":"female","input_identity":"{status}"}},"sections":{{}}}}"#
+            ))
+            .unwrap()
+        };
+        // Each status shows its own words; only the caveats raise attention.
+        for status in InputIdentity::ALL {
+            let shown = card("qc", &with(status.as_str())).unwrap();
+            assert!(
+                shown
+                    .facts
+                    .contains(&strings(["Input identity", status.words()])),
+                "{status:?}"
+            );
+            assert_eq!(shown.attention, status.caveat(), "{status:?}");
+        }
+        assert!(InputIdentity::Verified.words().starts_with("verified: "));
+        assert!(
+            InputIdentity::NotChecked
+                .words()
+                .starts_with("NOT CHECKED: ")
+        );
+        assert!(
+            InputIdentity::InconclusiveOverride
+                .words()
+                .starts_with("INCONCLUSIVE, accepted under the override: ")
+        );
+        assert!(titles(&with("verified")).is_empty());
+        assert!(titles(&with("single_source")).is_empty());
+        // Not checked and the override: a finding each, never alike.
+        assert_eq!(
+            titles(&with("not_checked")),
+            [(
+                "input-identity".to_owned(),
+                "Whose data each input is was not checked".to_owned()
+            )]
+        );
+        assert_eq!(
+            titles(&with("inconclusive_override")),
+            [(
+                "input-identity".to_owned(),
+                "The inputs were not shown to be one person".to_owned()
+            )]
+        );
+        // An old code is malformed, never shown as a status.
+        assert!(card("qc", &with("checked")).is_err());
+        // A run that did not bind its inputs shows nothing.
+        let none = Summary::parse(r#"{"run":{"declared_sex":null},"sections":{}}"#).unwrap();
+        assert!(!format!("{:?}", card("qc", &none).unwrap().facts).contains("Input identity"));
     }
 }

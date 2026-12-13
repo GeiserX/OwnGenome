@@ -13,3 +13,6 @@
 # Parity differences: an append-only record, so two pull requests that each add rows merge
 # without a conflict (tests/test_parity_known.sh holds its shape).
 tests/parity/known.tsv merge=union
+
+# Empty reads cells require a final tab. og-runlog tests enforce the 11 fields.
+assets/steps.tsv whitespace=-blank-at-eol

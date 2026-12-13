@@ -3,44 +3,142 @@
  * The shared checker is staged so local and container runs use the same code.
  */
 
+process INTAKE_FORMAT {
+    // The intake gate (workflows/intake.nf): every BAM, CRAM, VCF and
+    // gVCF a samplesheet row gives comes here once, before any other task
+    // reads it. og reads the file's bytes and refuses a file whose bytes
+    // are another format than its column claims; a refusal names the
+    // samplesheet row and column only. It emits the role it read, which
+    // every later step routes on, with the row and column for messages,
+    // and a receipt (bin/og-intake-receipt): the row, the column, the role
+    // and the sha256 of the file and its index. Every later intake task
+    // checks the receipt before it reads the file, so a file that reaches
+    // one without passing here stops the run.
+    // The file is staged under a fixed name, and the original goes on as a
+    // value: neither the sample nor the file's name is in the task script,
+    // which Nextflow prints whole when a task fails.
+    tag "row ${row}"
+    label 'process_single'
+
+    input:
+    tuple val(meta), val(row), val(column), val(source), path(input, stageAs: 'in.data'), path(index, stageAs: 'in.index')
+
+    output:
+    tuple val(meta), val(row), val(column), env('ROLE'), val(source), path('in.receipt'), emit: input
+    path "versions.yml", emit: versions
+
+    script:
+    """
+    # og is on every task's PATH from bin/.
+    ROLE=\$(og identity format --role "${column}" --row "${row}" --column "${column}" --input in.data |
+        awk -F'\t' '\$1 == "format" { print \$2 }')
+    [ "\$ROLE" = "${column}" ]
+    og-intake-receipt write "${row}" "\$ROLE" in.data in.index in.receipt
+
+    og_tree=\$(og --tree-hash)
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+        owngenome: \$og_tree
+    END_VERSIONS
+    """
+
+    stub:
+    """
+    ROLE=${column}
+    og-intake-receipt write "${row}" "\$ROLE" in.data in.index in.receipt
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+        owngenome: stub
+    END_VERSIONS
+    """
+}
+
+process CALLED_RECEIPT {
+    // Verify the receipt written alongside the caller's outputs. Never
+    // mint a receipt for an arbitrary pair routed into this process.
+    tag "row ${row}"
+    label 'process_single'
+
+    input:
+    tuple val(meta), val(row), path(vcf, stageAs: 'in.vcf.gz'), path(vcf_index, stageAs: 'in.vcf.gz.idx'),
+          path(receipt, stageAs: 'caller.receipt')
+
+    output:
+    tuple val(meta), path('in.receipt'), emit: receipt
+    path "versions.yml", emit: versions
+
+    script:
+    """
+    og-intake-receipt check "${row}" called in.vcf.gz in.vcf.gz.idx caller.receipt
+    cp caller.receipt in.receipt
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+
+    stub:
+    """
+    og-intake-receipt check "${row}" called in.vcf.gz in.vcf.gz.idx caller.receipt
+    cp caller.receipt in.receipt
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+}
+
 process GVCF_PRECHECK {
-    tag "$meta.id"
+    // A row's VCF and its companion gVCF, staged under fixed names; their
+    // names reach the script only through the environment. Both receipts
+    // are checked first. The VCF copies (stageInMode copy) and the checked
+    // gVCF leave under their own names, with their receipts.
+    tag "samplesheet row ${row}, columns vcf and gvcf"
     label 'process_single'
     stageInMode 'copy'
 
     input:
-    tuple val(meta), path(vcf, stageAs: 'variants/*'), path(vcf_index, stageAs: 'variants/*'),
-          path(gvcf, stageAs: 'companion/*'), path(gvcf_index, stageAs: 'companion/*'), path(provenance)
+    tuple val(meta), val(row), val(names), env('OG_VCF_NAME'), env('OG_GVCF_NAME'),
+          path(vcf, stageAs: 'variants/in.vcf.gz'), path(vcf_index, stageAs: 'variants/in.vcf.gz.idx'), path(vcf_receipt, stageAs: 'in.vcf.receipt'),
+          path(gvcf, stageAs: 'companion/in.g.vcf.gz'), path(gvcf_index, stageAs: 'companion/in.g.vcf.gz.idx'), path(gvcf_receipt, stageAs: 'in.gvcf.receipt'),
+          path(provenance, stageAs: 'in.pair.tsv')
     path reference_fai
     path validator
 
-    // The staged inputs include companion/. Publish the filenames under checked/.
+    // names: the VCF's and the gVCF's file names, and their index types.
     output:
-    tuple val(meta), path("checked/${gvcf.name.tokenize('/').last()}"),
-          path("checked/${gvcf.name.tokenize('/').last()}.${gvcf_index.name.tokenize('.').last()}"), emit: gvcf
-    tuple val(meta), path(vcf, includeInputs: true), path(vcf_index, includeInputs: true), emit: vcf
+    tuple val(meta), path("checked/${names[1]}"), path("checked/${names[1]}.${names[3]}"), path('checked/in.receipt'), emit: gvcf
+    tuple val(meta), path("variants/${names[0]}", includeInputs: true), path("variants/${names[0]}.${names[2]}", includeInputs: true),
+          path('in.vcf.receipt', includeInputs: true), emit: vcf
     path "versions.yml", emit: versions
 
     script:
-    def index_type = gvcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
-    def vcf_index_type = vcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
-    def g = gvcf.name.tokenize('/').last()
-    def v = vcf.name.tokenize('/').last()
     """
-    # The user's indexes are never read (VCF_PRECHECK says why): both are built
-    # here from the data before the checks read the contigs. The pair record
-    # still binds the user's index files, as they were recorded.
+    og-intake-receipt check ${row} vcf variants/in.vcf.gz variants/in.vcf.gz.idx in.vcf.receipt
+    og-intake-receipt check ${row} gvcf companion/in.g.vcf.gz companion/in.g.vcf.gz.idx in.gvcf.receipt
+    export OG_INPUT_AT='samplesheet row ${row}, columns vcf and gvcf'
+    # Receipts and pair provenance bind the original indexes. Read contigs
+    # using fresh indexes built from the checked data before normalization.
     mkdir checked norm fresh
-    ln -s "\$PWD/${vcf}" "fresh/${v}"
-    if [ "${vcf_index_type}" = csi ]; then bcftools index -c "fresh/${v}"; else bcftools index -t "fresh/${v}"; fi
-    ln -s "\$PWD/${gvcf}" "checked/${g}"
-    if [ "${index_type}" = csi ]; then bcftools index -c "checked/${g}"; else bcftools index -t "checked/${g}"; fi
-    bash "${validator}" check-pair "${reference_fai}" "${provenance}" "fresh/${v}" "${vcf_index}" "checked/${g}" "${gvcf_index}"
-    bash "${validator}" normalize "checked/${g}" "${reference_fai}" gVCF "norm/${g}" ${index_type}
-    if [ -e "norm/${g}" ]; then
-        mv -f "norm/${g}" "checked/${g}"
-        mv -f "norm/${g}.${index_type}" "checked/${g}.${index_type}"
+    ln -s "\$PWD/variants/in.vcf.gz" fresh/in.vcf.gz
+    ln -s "\$PWD/companion/in.g.vcf.gz" fresh/in.g.vcf.gz
+    if [ "${names[2]}" = csi ]; then bcftools index -c fresh/in.vcf.gz; else bcftools index -t fresh/in.vcf.gz; fi
+    if [ "${names[3]}" = csi ]; then bcftools index -c fresh/in.g.vcf.gz; else bcftools index -t fresh/in.g.vcf.gz; fi
+    bash "${validator}" check-pair "${reference_fai}" in.pair.tsv fresh/in.vcf.gz variants/in.vcf.gz.idx fresh/in.g.vcf.gz companion/in.g.vcf.gz.idx
+    bash "${validator}" normalize fresh/in.g.vcf.gz "${reference_fai}" gVCF norm/in.g.vcf.gz ${names[3]}
+    if [ -e norm/in.g.vcf.gz ]; then
+        mv norm/in.g.vcf.gz "checked/\$OG_GVCF_NAME"
+        mv norm/in.g.vcf.gz.${names[3]} "checked/\$OG_GVCF_NAME.${names[3]}"
+    else
+        mv fresh/in.g.vcf.gz "checked/\$OG_GVCF_NAME"
+        mv fresh/in.g.vcf.gz.${names[3]} "checked/\$OG_GVCF_NAME.${names[3]}"
     fi
+    og-intake-receipt write ${row} gvcf "checked/\$OG_GVCF_NAME" "checked/\$OG_GVCF_NAME.${names[3]}" checked/in.receipt
+    # The VCF copies leave under the VCF's own name.
+    [ "\$OG_VCF_NAME" = in.vcf.gz ] || mv variants/in.vcf.gz "variants/\$OG_VCF_NAME"
+    mv variants/in.vcf.gz.idx "variants/\$OG_VCF_NAME.${names[2]}"
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -50,8 +148,13 @@ process GVCF_PRECHECK {
 
     stub:
     """
+    og-intake-receipt check ${row} vcf variants/in.vcf.gz variants/in.vcf.gz.idx in.vcf.receipt
+    og-intake-receipt check ${row} gvcf companion/in.g.vcf.gz companion/in.g.vcf.gz.idx in.gvcf.receipt
     mkdir checked
-    touch "checked/${gvcf.name.tokenize('/').last()}" "checked/${gvcf.name.tokenize('/').last()}.${gvcf_index.name.tokenize('.').last()}"
+    touch "checked/\$OG_GVCF_NAME" "checked/\$OG_GVCF_NAME.${names[3]}"
+    og-intake-receipt write ${row} gvcf "checked/\$OG_GVCF_NAME" "checked/\$OG_GVCF_NAME.${names[3]}" checked/in.receipt
+    [ "\$OG_VCF_NAME" = in.vcf.gz ] || mv variants/in.vcf.gz "variants/\$OG_VCF_NAME"
+    mv variants/in.vcf.gz.idx "variants/\$OG_VCF_NAME.${names[2]}"
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
@@ -60,24 +163,34 @@ process GVCF_PRECHECK {
 }
 
 process ALIGNMENT_PRECHECK {
-    tag "$meta.id"
+    // The alignment is staged under a fixed name and checked against its
+    // receipt first; the original goes on as a value.
+    tag "samplesheet row ${row}, column ${role}"
     label 'process_single'
 
     input:
-    tuple val(meta), path(alignment), path(index)
+    tuple val(meta), val(row), val(role), val(source), path(alignment, stageAs: 'in.aln'), path(index, stageAs: 'in.aln.idx'),
+          path(receipt, stageAs: 'in.receipt')
     path reference
     path reference_fai
     path reference_dict
     path validator
 
     output:
-    tuple val(meta), path(alignment, includeInputs: true), path(index, includeInputs: true), emit: alignment
+    tuple val(meta), val(role), val(source), path(receipt, includeInputs: true), emit: alignment
     path "versions.yml", emit: versions
 
     script:
     def dict = reference_dict ?: ''
+    def ext = role == 'cram' ? 'cram' : 'bam'
+    def ix = role == 'cram' ? 'crai' : 'bai'
+    // `role` is the one INTAKE_FORMAT read from the file's bytes.
     """
-    bash "${validator}" alignment "${alignment}" "${reference}" "${reference_fai}" "${dict}"
+    og-intake-receipt check ${row} ${role} in.aln in.aln.idx in.receipt
+    ln -s in.aln in.${ext}
+    ln -s in.aln.idx in.${ext}.${ix}
+    export OG_INPUT_AT='samplesheet row ${row}, column ${role}'
+    bash "${validator}" alignment in.${ext} "${reference}" "${reference_fai}" "${dict}"
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -87,9 +200,15 @@ process ALIGNMENT_PRECHECK {
 
     stub:
     """
+    og-intake-receipt check ${row} ${role} in.aln in.aln.idx in.receipt
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
     END_VERSIONS
     """
+}
+
+// The type of a VCF's index, by its name: csi or tbi.
+def intake_index_kind(index) {
+    return index.name.endsWith('.csi') ? 'csi' : 'tbi'
 }

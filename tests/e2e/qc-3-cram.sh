@@ -12,7 +12,10 @@
 #     16b on it reports the depth it reports on the original;
 #   - Nextflow: CRAM_ARCHIVE fails while the BAM's lock is held; then a
 #     cram,crai row runs mosdepth through CRAM_TO_BAM with the depth of the
-#     BAM row beside it, whose CRAM_ARCHIVE writes a checked CRAM.
+#     BAM row beside it, whose CRAM_ARCHIVE writes a checked CRAM. The CRAM
+#     row's CRAM and VCF are reheadered to a vendor label (kit_cram): under
+#     HG002's own label they would name the other row's sample, which the
+#     identity check refuses as swapped rows.
 . "$(dirname "$0")/lib.sh"
 
 G="$GENOME_DIR"
@@ -147,9 +150,23 @@ if command -v nextflow >/dev/null; then
   D="${CASE_TMP}/nf"
   mkdir -p "$D"
   V="${G}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+  # The CRAM row's copies under kit_cram, in its folder (removed on exit).
+  sam view -H "${C}/aligned/${C}_sorted.cram" \
+    | awk -F'\t' -v OFS='\t' -v s="SM:${SAMPLE}" '/^@RG/ { for (i = 2; i <= NF; i++) if ($i == s) $i = "SM:kit_cram" } { print }' \
+    > "${A}/kit.header.sam"
+  mkdir -p "${G}/${C}/vcf"
+  echo kit_cram > "${G}/${C}/vcf/name.txt"
+  in_genome "$SAMTOOLS_IMAGE" sh -c "set -e
+    samtools reheader ${C}/aligned/kit.header.sam ${C}/aligned/${C}_sorted.cram > ${C}/aligned/${C}_kit.cram
+    samtools index ${C}/aligned/${C}_kit.cram"
+  bcf reheader -s "${C}/vcf/name.txt" -o "${C}/vcf/${C}.vcf.gz" "${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+  bcf index -f -t "${C}/vcf/${C}.vcf.gz"
+  KC="${A}/${C}_kit.cram" KV="${G}/${C}/vcf/${C}.vcf.gz"
+  check_eq "the CRAM row's copy names kit_cram" \
+    "$(sam view -H "${C}/aligned/${C}_kit.cram" 2>/dev/null | awk -F'\t' '/^@RG/ { for (i = 2; i <= NF; i++) if ($i ~ /^SM:/) print substr($i, 4) }' | sort -u)" kit_cram
   {
     echo 'sample,vcf,vcf_index,bam,bam_index,cram,crai,sex'
-    echo "${C},${V},${V}.tbi,,,${CRAM},${CRAM}.crai,female"
+    echo "${C},${KV},${KV}.tbi,,,${KC},${KC}.crai,female"
     echo "${SAMPLE},${V},${V}.tbi,${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam,${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai,,,female"
   } > "${D}/samplesheet.csv"
   cat "${D}/samplesheet.csv"

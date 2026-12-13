@@ -33,9 +33,12 @@
 //!   `pair<TAB>A<TAB>B<TAB>SKETCH_A<TAB>SKETCH_B<TAB>METHOD` line per pair
 //!   (`none` for anchors not sketched on the run's panel): rows that share
 //!   a label, and every other pair whose anchors can be related, to find
-//!   one person's genotypes under two rows. Then a
-//!   `token<TAB>T` line; `decide` takes the token and reads their pairs
-//!   tables (`--pairs A:B=FILE`).
+//!   one person's genotypes under two rows. Then a `token<TAB>T` line;
+//!   `decide` takes the token, reads their pairs tables (`--pairs A:B=FILE`)
+//!   and prints a `status<TAB>ROW<TAB>CODE` line (ROW: the sample's
+//!   samplesheet row, its place in the roster) for each sample of a
+//!   pair kept under the override or without a comparison, whose status
+//!   file in `--status-dir` it marks, and `pairs<TAB>N`.
 //! - `compare` prints the verdict of one `somalier relate` pairs table, as
 //!   [`crate::pair::pair_status`] gives it for two dense inputs.
 //! - `exact-sketch --input VCF --sites FILE --sketch FILE --prefix P` keeps
@@ -99,7 +102,7 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
                         [--pairs SAMPLE=PAIRS.tsv]...
        og identity cohort plan --genome-dir DIR --roster FILE --sites FILE|--no-sites
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
-                        [--allow-unverified]
+                                 [--allow-unverified] [--status-dir DIR]
        og identity compare PAIRS.tsv
        og identity exact-sketch --input VCF --sites FILE --sketch FILE --prefix P [--row N] [--column C]
        og identity cpsr-id NAME
@@ -128,6 +131,7 @@ struct Args {
     allow_unverified: bool,
     no_sites: bool,
     sites: Option<PathBuf>,
+    status_dir: Option<PathBuf>,
     extract_sites: Option<PathBuf>,
     attempt: Option<String>,
 }
@@ -148,6 +152,7 @@ fn takes(verb: &str, flag: &str) -> bool {
         "--prefix" => verb == "exact-sketch",
         "--extract-sites" | "--attempt" => matches!(verb, "plan" | "bind"),
         "--pairs" | "--token" => matches!(verb, "bind" | "cohort decide"),
+        "--status-dir" => verb == "cohort decide",
         "--allow-unverified" => verb != "cohort plan",
         _ => false,
     }
@@ -211,6 +216,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, Refusal> {
             "--allow-unverified" => a.allow_unverified = true,
             "--no-sites" => a.no_sites = true,
             "--sites" => a.sites = Some(v.into()),
+            "--status-dir" => a.status_dir = Some(v.into()),
             _ => unreachable!("takes() lists every flag"),
         }
         i += 1;
@@ -545,11 +551,26 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         ))));
     }
     let main = tables(&a.pairs).map_err(Ok)?;
+    let decided = cohort::decide(&pairs, &main, a.allow_unverified);
+    // Both samples of a pair kept with a caveat show it on every surface:
+    // their status files (--status-dir, the copies the reports read) say
+    // inconclusive_override or not_checked, as a row's own would. The
+    // caveat comes from cohort::marks, built from what cohort::decide kept
+    // from pair_status: nothing else can make one.
+    let marks = cohort::marks(
+        pairs
+            .iter()
+            .zip(&decided)
+            .filter_map(|(p, v)| v.as_ref().ok().map(|k| (p, k))),
+    );
     let mut first_error = None;
-    for v in cohort::decide(&pairs, &main, a.allow_unverified) {
+    for v in decided {
         match v {
-            Ok(notice) if notice.is_empty() => {}
-            Ok(notice) => eprintln!("{notice}"),
+            Ok(kept) => {
+                if !kept.is_empty() {
+                    eprintln!("{kept}");
+                }
+            }
             Err(e) => {
                 if first_error.is_some() {
                     eprintln!("ERROR: {e}");
@@ -559,11 +580,22 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
             }
         }
     }
-    let _ = writeln!(out, "pairs\t{}", pairs.len());
-    match first_error {
-        Some(e) => Err(Ok(e)),
-        None => Ok(()),
+    if let Some(e) = first_error {
+        let _ = writeln!(out, "pairs\t{}", pairs.len());
+        return Err(Ok(e));
     }
+    // One `status` line per such sample gives its samplesheet row (its
+    // place in the roster, never its name) and the status it ends with.
+    for (s, m) in marks {
+        let shown = match &a.status_dir {
+            Some(dir) => cohort::mark(&dir.join(format!("{s}.identity.tsv")), m).map_err(Ok)?,
+            None => m.status(),
+        };
+        let row = roster.iter().position(|r| *r == s).map_or(0, |i| i + 1);
+        let _ = writeln!(out, "status\t{row}\t{}", shown.as_str());
+    }
+    let _ = writeln!(out, "pairs\t{}", pairs.len());
+    Ok(())
 }
 
 /// `og identity VERB ARGS`: the exit code.

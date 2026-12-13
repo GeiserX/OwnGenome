@@ -154,6 +154,7 @@ run-all-launcher-guards	core	Stop stalled tasks, block reports after driver fail
 run-all-sample-qc-and-stale-index-1-index-times	scheduled	Verify published index timestamps after the full launcher sequence they require.
 rust-c2b-traits	core	Check APOE ordering and reject invalid trait inputs with small synthetic controls.
 rust-z2e-readers	core	Reject truncated PharmCAT evidence and ambiguous retry trace paths.
+sample-identity-1-trio	core	Reject a swapped trio input, verify the matching pair and report missing comparison sites.
 screen-cpsr-sf-switch-1-stub	core	Preserve secondary finding opt-outs on resume and invalidate affected cached tasks.
 screen-pgs-academic-optin-1-stub	core	Keep academic-only scores disabled by default and reject malformed opt-ins.
 setup-gencode-exons-and-nextflow-clip-check-1	scheduled	Repeat the planted ClinVar splice check in the Nextflow module with GENCODE setup.
