@@ -13,13 +13,17 @@
 # The steps:
 #  1. Build og at the tip (or use OG, an og built from the tip).
 #  2. Run every parity case with PARITY_REGEN=1, so each case whose output
-#     differs from its golden gets the new output, then run those cases again:
-#     they must now agree.
-#  3. The claim check, og dev golden-claims: replay each car's own golden diff
+#     differs from its golden gets the new output.
+#  3. Collect the goldens a car or the train changed, at MAIN and at each
+#     car's merge base and head.
+#  4. Offer the claimed text (below) as the golden where the harness accepts
+#     it for og's output, for example where only a masked timestamp differs.
+#     Then run the regenerated cases again: they must agree.
+#  5. The claim check, og dev golden-claims: replay each car's own golden diff
 #     (its merge base with MAIN to its head) on MAIN's goldens, and require
 #     the regenerated goldens to equal the result. See
 #     rust/crates/og-dev/src/golden_claims.rs for the rule.
-#  4. On a pass, commit the regenerated goldens on the tip as GeiserX.
+#  6. On a pass, commit the regenerated goldens on the tip as GeiserX.
 #
 # The JSON result goes to stdout, the progress to stderr. Exit 0: the check
 # passed (HEAD is the new commit, or TIP when nothing changed). Exit 1: the
@@ -69,7 +73,7 @@ OG=$(cd "$(dirname "$OG")" && pwd)/$(basename "$OG")
 export OG
 build_s=$((SECONDS - start))
 
-# 2. Regenerate every case whose output differs, then check they agree.
+# 2. Regenerate every case whose output differs.
 start=$SECONDS
 rc=0
 PARITY_REGEN=1 PARITY_WORK="$WORK/parity" scripts/ci/oracle-diff.sh > "$WORK/regen.log" 2>&1 || rc=$?
@@ -77,17 +81,9 @@ PARITY_REGEN=1 PARITY_WORK="$WORK/parity" scripts/ci/oracle-diff.sh > "$WORK/reg
 awk '$1 == "DIFF" { print $2 }' "$WORK/regen.log" | sort -u > "$WORK/regenerated"
 n_regen=$(wc -l < "$WORK/regenerated" | tr -d ' ')
 say "$n_regen cases regenerated"
-if [ "$n_regen" -gt 0 ]; then
-  again=()
-  while IFS= read -r c; do again+=("$c"); done < "$WORK/regenerated"
-  rc=0
-  PARITY_WORK="$WORK/again" scripts/ci/oracle-diff.sh "${again[@]}" > "$WORK/again.log" 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] || { grep -v '^ok ' "$WORK/again.log" >&2; die "the regenerated cases still differ: is the output stable?"; }
-fi
-regen_s=$((SECONDS - start))
 
-# 3. The claim check, on every golden a car changed or the train changed.
-start=$SECONDS
+# 3. The goldens the check covers (every one a car or the train changed),
+# at MAIN and at each car's merge base and head.
 git add -A -- "$GOLDEN"
 {
   for i in "${!HEADS[@]}"; do git diff --no-renames --name-only "${BASES[$i]}" "${HEADS[$i]}" -- "$GOLDEN"; done
@@ -106,18 +102,74 @@ tree() {
   fi
 }
 tree "$MAIN" "$WORK/t/main"
+mkdir -p "$WORK/t/main/$GOLDEN"
 args=()
 for i in "${!HEADS[@]}"; do
   tree "${BASES[$i]}" "$WORK/t/base$i"
   tree "${HEADS[$i]}" "$WORK/t/head$i"
   args+=(--car "${NAMES[$i]}" "$WORK/t/base$i/$GOLDEN" "$WORK/t/head$i/$GOLDEN")
 done
-mkdir -p "$WORK/t/main/$GOLDEN"
+claims() {
+  "$OG" dev golden-claims --main "$WORK/t/main/$GOLDEN" --regen "$ROOT/$GOLDEN" --paths "$WORK/paths" \
+    "${args[@]}" "$@"
+}
+# case_of PATH: TOOL/CASE of a golden path.
+case_of() { printf '%s\n' "$1" | cut -d/ -f1-2; }
+
+# 4. A regenerated golden holds og's whole output, also what its compare
+# kind ignores, such as a timestamp a mask hides. Where the cars' claimed
+# text E differs from it, try E as the golden: the harness keeps it when it
+# accepts E for og's output. Then every regenerated case must agree.
+if [ "$n_regen" -gt 0 ]; then
+  rc=0
+  claims --write-expected "$WORK/expected" > /dev/null 2>&1 || rc=$?
+  [ "$rc" -le 1 ] || die "og dev golden-claims --write-expected failed (exit $rc)"
+  : > "$WORK/swapped"
+  : > "$WORK/refused"
+  while IFS= read -r p; do
+    grep -Fxq "$(case_of "$p")" "$WORK/regenerated" || continue
+    [ -f "$WORK/expected/$p" ] && [ -f "$GOLDEN/$p" ] || continue
+    cmp -s "$WORK/expected/$p" "$GOLDEN/$p" && continue
+    mkdir -p "$(dirname "$WORK/r/$p")"
+    cp "$GOLDEN/$p" "$WORK/r/$p"
+    cp "$WORK/expected/$p" "$GOLDEN/$p"
+    printf '%s\n' "$p" >> "$WORK/swapped"
+  done < "$WORK/paths"
+  again=()
+  while IFS= read -r c; do again+=("$c"); done < "$WORK/regenerated"
+  rc=0
+  PARITY_WORK="$WORK/again" scripts/ci/oracle-diff.sh "${again[@]}" > "$WORK/again.log" 2>&1 || rc=$?
+  [ "$rc" -le 1 ] || { cat "$WORK/again.log" >&2; die "oracle-diff failed (exit $rc)"; }
+  if [ "$rc" -eq 1 ]; then
+    # Put og's output back in each case that refused E; a case that
+    # differs with no claimed text in it gives a different output each run.
+    awk '$1 == "DIFF" { print $2 }' "$WORK/again.log" | sort -u > "$WORK/refused"
+    back=()
+    while IFS= read -r c; do
+      n=0
+      while IFS= read -r p; do
+        [ "$(case_of "$p")" = "$c" ] || continue
+        cp "$WORK/r/$p" "$GOLDEN/$p"
+        n=$((n + 1))
+      done < "$WORK/swapped"
+      [ "$n" -gt 0 ] || { grep -v '^ok ' "$WORK/again.log" >&2; die "case $c still differs after it was regenerated: is its output stable?"; }
+      back+=("$c")
+    done < "$WORK/refused"
+    rc=0
+    PARITY_WORK="$WORK/again2" scripts/ci/oracle-diff.sh "${back[@]}" > "$WORK/again2.log" 2>&1 || rc=$?
+    [ "$rc" -eq 0 ] || { grep -v '^ok ' "$WORK/again2.log" >&2; die "the regenerated cases still differ: is the output stable?"; }
+  fi
+  say "$(wc -l < "$WORK/swapped" | tr -d ' ') goldens offered the claimed text, $(wc -l < "$WORK/refused" | tr -d ' ') cases refused it"
+fi
+regen_s=$((SECONDS - start))
+
+# 5. The claim check on the goldens as they now stand.
+start=$SECONDS
+git add -A -- "$GOLDEN"
 notes=(--note "main=$MAIN" --note "tip=$TIP" --note "build_seconds=$build_s" --note "regen_seconds=$regen_s"
   --note "regenerated=$(paste -sd, "$WORK/regenerated")")
 rc=0
-"$OG" dev golden-claims --main "$WORK/t/main/$GOLDEN" --regen "$ROOT/$GOLDEN" --paths "$WORK/paths" \
-  "${args[@]}" "${notes[@]}" > "$WORK/claims.json" || rc=$?
+claims "${notes[@]}" > "$WORK/claims.json" || rc=$?
 cat "$WORK/claims.json"
 [ "$rc" -le 1 ] || die "og dev golden-claims failed (exit $rc)"
 say "claim check $((SECONDS - start)) s; build ${build_s} s, regenerate ${regen_s} s"
@@ -126,7 +178,7 @@ if [ "$rc" -eq 1 ]; then
   exit 1
 fi
 
-# 4. One commit on the tip, as GeiserX.
+# 6. One commit on the tip, as GeiserX.
 if git diff --cached --quiet -- "$GOLDEN"; then
   say "pass: the tip's goldens were already right; nothing to commit"
   exit 0
