@@ -331,7 +331,7 @@ Convert to GRCh38 VCF (bcftools + liftover, see above)
          |
          +---> Step 25: PRS (polygenic risk scores)
          |
-         +---> Step 6:  ClinVar screen (limited but useful)
+         +---> Step 6:  ClinVar screen (limited; confirm any rare hit)
          |
          +---> Step 11: ROH analysis
          |
