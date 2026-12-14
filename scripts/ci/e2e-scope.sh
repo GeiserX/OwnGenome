@@ -5,6 +5,10 @@
 #        scripts/ci/e2e-scope.sh scope
 #        scripts/ci/e2e-scope.sh rows < DIFF
 #        scripts/ci/e2e-scope.sh select CHANGED [ROWS]
+#        scripts/ci/e2e-scope.sh tip CHANGED [ROWS]
+#
+#   tip      same scope boundary as select. For any in-scope change, pick
+#            only the core cases and their needs, even for shared wiring.
 #
 #   check    exits 1 unless every case of tests/e2e has exactly one row in
 #            e2e-case-paths.tsv, every row names a case, a base case's row is
@@ -45,7 +49,7 @@ export LC_ALL=C
 # The paths the e2e cases exercise. A pull request that changes none of them
 # runs no case. On the nightly run, e2e.yml passes these globs to push-paths.sh.
 SCOPE_DIRS=(scripts modules workflows bin conf assets rust tests/e2e .github/actions)
-SCOPE_FILES=(tests/fixtures/VERSION main.nf nextflow.config nextflow_schema.json versions.env .github/workflows/e2e.yml
+SCOPE_FILES=(tests/fixtures/VERSION tests/fixtures/mirrors.tsv main.nf nextflow.config nextflow_schema.json versions.env .github/workflows/e2e.yml
   # The committed fixtures the cases read (their rows name them too).
   tests/fixtures/annotsv/class45.sh tests/fixtures/consumer_export/sites.tsv.gz
   tests/fixtures/families/stub_families.tsv tests/fixtures/pharmcat/refblocks.g.vcf tests/fixtures/sv/cnvpytor.vcf.in
@@ -57,12 +61,14 @@ SCOPE_FILES=(tests/fixtures/VERSION main.nf nextflow.config nextflow_schema.json
 # Shared wiring: every case runs through these, so a change to one runs every
 # case. The pipeline's entry and config, the shared library and launcher, the
 # step table, the alignment and calling steps whose BAM and VCF every case
-# starts from, the fixture, and the e2e runner and planner themselves.
+# starts from, the fixture with its mirrored downloads, and the e2e runner
+# and planner themselves.
 FULL=(main.nf nextflow.config nextflow_schema.json versions.env assets/steps.tsv
   'workflows/*' 'conf/*' 'scripts/lib/*' scripts/run-all.sh
   scripts/02-alignment.sh scripts/03-deepvariant.sh
   tests/fixtures/VERSION scripts/ci/build-fixture.sh
-  scripts/ci/e2e-run.sh scripts/ci/e2e-shards.sh scripts/ci/e2e-scope.sh
+  tests/fixtures/mirrors.tsv scripts/ci/mirror.sh scripts/ci/fixture-download.sh scripts/ci/e2e-run.sh scripts/ci/e2e-shards.sh scripts/ci/e2e-scope.sh
+  scripts/ci/e2e-tiers.sh scripts/ci/e2e-tiers.tsv
   tests/e2e/lib.sh 'tests/e2e/bin/*' .github/workflows/e2e.yml '.github/actions/*')
 
 # Run on every pull request that runs any case: the bash steps and the
@@ -185,6 +191,11 @@ select_cases() {
     echo "No changed path is in the e2e scope: no case runs." >&2
     return 0
   fi
+  if [ "$cmd" = tip ]; then
+    echo "Batch tip in scope: the core cases and their needs run." >&2
+    "${REPO}/scripts/ci/e2e-tiers.sh" select
+    return
+  fi
   local base; base=$(base_cases)
   if [ -n "$full" ]; then
     echo "${full} is shared wiring: every case runs." >&2
@@ -240,6 +251,6 @@ case "$cmd" in
   check)  check ;;
   scope)  scope ;;
   rows)   rows ;;
-  select) select_cases "${1:?Usage: $0 select CHANGED [ROWS]}" "${2:-}" ;;
+  select|tip) select_cases "${1:?Usage: $0 $cmd CHANGED [ROWS]}" "${2:-}" ;;
   *) sed -n '2,36p' "$0" >&2; exit 2 ;;
 esac

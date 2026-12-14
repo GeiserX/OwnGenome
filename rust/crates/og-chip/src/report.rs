@@ -3,8 +3,9 @@
 //! read-support limit.
 //!
 //! Inputs, written by bcftools (`scripts/49-chip.sh`, `CHIP_ANNOTATE`):
-//! - calls: `CHROM POS REF ALT FILTER BCSQ AD AF DP`, one ALT per line,
-//!   annotated by `bcftools csq --local-csq`;
+//! - calls: `CHROM POS REF ALT FILTER BCSQ AD AF DP AS_FilterStatus
+//!   OG_SPLIT`, one ALT per line, annotated by `bcftools csq --local-csq`
+//!   (the last two columns may be missing, see [`allele_filter`]);
 //! - depth: `CHROM POS DP` from `bcftools mpileup` over the BED; a base with
 //!   no line has depth 0.
 //!
@@ -12,12 +13,16 @@
 //! - `likely_germline`: VAF [`GERMLINE_VAF`] or more (an inherited variant
 //!   sits near 50% or 100%, and a tumour-only call cannot tell it from a
 //!   large clone);
-//! - `filtered`: FilterMutectCalls did not pass it;
+//! - `filtered`: FilterMutectCalls did not pass it, or did not pass this
+//!   allele of a multi-allelic site ([`allele_filter`]);
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
+//! - `artifact_prone`: in the table's classes, but ASXL1 c.1934delG, or
+//!   c.1934dupG under [`ASXL1_DUP_MIN_VAF`] ([`asxl1_slippage`]);
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
-//!   inherited heterozygous variant ([`fits_inherited`]);
+//!   inherited heterozygous variant ([`fits_inherited`]), and a weak-support
+//!   sentence under [`WEAK_ALT_READS`] reads or [`WEAK_DEPTH`];
 //! - `other_change`: a protein change outside them.
 //!
 //! A base counts once per gene, even when the depth file lists it twice.
@@ -72,6 +77,43 @@ pub const GERMLINE_FIT_P: f64 = 0.01;
 /// What a `chip` row's note starts with: the step finds a possible clone,
 /// it does not diagnose CHIP.
 pub const CHIP_LABEL: &str = "possible clonal haematopoiesis (not a diagnosis)";
+/// A `chip` call with fewer reads with the change than this, or a depth
+/// under [`WEAK_DEPTH`], gets the weak-support note: in the curation of
+/// Vlasschaert et al. 2023 (PMID 36652671), calls on 3 or 4 reads were
+/// false more often (5-25% at 3 reads in PCR-free 40x genomes, more with
+/// PCR), and that curation needed a depth of 20.
+pub const WEAK_ALT_READS: i128 = 5;
+/// See [`WEAK_ALT_READS`].
+pub const WEAK_DEPTH: f64 = 20.0;
+
+/// From this VAF ASXL1 c.1934dupG counts (Vlasschaert et al. 2023, PMID
+/// 36652671): under it the calls were mostly sequencing artifacts.
+pub const ASXL1_DUP_MIN_VAF: f64 = 0.10;
+
+/// ASXL1's run of 8 G (c.1927-1934 of its MANE Select transcript
+/// ENST00000375687, GRCh38 chr20:32,434,639-32,434,646) slips in PCR and
+/// sequencing. One G more is c.1934dupG (p.G646Wfs*12), one G less
+/// c.1934delG (p.G645Vfs*58), each left-aligned by `bcftools norm` onto the
+/// A at 32,434,638. Vlasschaert et al. 2023 (PMID 36652671) found the
+/// deletion an artifact at every VAF and the duplication real only from
+/// [`ASXL1_DUP_MIN_VAF`]. Returns the change and the VAF it counts from
+/// (`None`: never), or `None` for any other call.
+pub fn asxl1_slippage(
+    gene: &str,
+    chrom: &str,
+    pos: &str,
+    r: &str,
+    a: &str,
+) -> Option<(&'static str, Option<f64>)> {
+    if gene != "ASXL1" || !matches!(chrom, "chr20" | "20") || pos != "32434638" {
+        return None;
+    }
+    match (r, a) {
+        ("A", "AG") => Some(("c.1934dupG (p.G646Wfs*12)", Some(ASXL1_DUP_MIN_VAF))),
+        ("AG", "A") => Some(("c.1934delG (p.G645Vfs*58)", None)),
+        _ => None,
+    }
+}
 
 /// `P(X <= alt)` for `X ~ Binomial(depth, 0.5)`, summed in log space so a
 /// deep base neither overflows nor underflows. 1 when `alt >= depth`.
@@ -409,11 +451,93 @@ fn float_int(x: f64, what: &str) -> Result<i128, Error> {
     }
 }
 
+/// The FILTER of one allele of a call. FilterMutectCalls passes a
+/// multi-allelic site when any one of its alleles passes, and writes each
+/// allele's own result in `INFO/AS_FilterStatus`: `|` between alleles, `,`
+/// between the filters of one allele, `SITE` for an allele that failed no
+/// allele filter. Step 49 splits the site into one line per allele (`bcftools
+/// norm -m -any`), so every line carries the site's PASS; `--old-rec-tag
+/// OG_SPLIT` writes five `|` fields (`CHROM|POS|REF|ALT|INDEX`) on split
+/// multi-allelic records, and four `|` fields (`CHROM|POS|REF|ALT`, no allele
+/// index) when `bcftools norm` realigns an unsplit biallelic record. A passing
+/// site gives an allele its own entry: `SITE` keeps the site's FILTER, a filter
+/// list replaces it, and an allele whose entry cannot be found (no index on a
+/// split site, a malformed tag, or an index past the list) reads as not passed.
+/// An entry that is neither (`PASS`, or a list with an empty, `.`, `PASS` or
+/// `SITE` item) reads `allele_status_unknown:<entry>`: not passed, the entry
+/// kept. A split line without the status reads as not passed too: its site's
+/// PASS may come from the other allele. A line that was not split and has no
+/// status (a calls table of nine columns, or a VCF without the field) keeps the
+/// site's FILTER.
+pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
+    let missing = |v: &str| v.is_empty() || v == ".";
+    if flt != "PASS" && flt != "." {
+        return flt.to_owned();
+    }
+    let parts: Vec<&str> = split.split('|').collect();
+    let valid_pos = |p: &str| p.parse::<u64>().is_ok_and(|n| n > 0);
+    // bcftools norm --old-rec-tag writes CHROM|POS|REF|ALT (4 fields, no allele
+    // index) when it realigns an unsplit biallelic record, and appends |INDEX
+    // (5 fields) when it splits a multi-allelic record.
+    let unsplit = missing(split)
+        || matches!(
+            parts.as_slice(),
+            [chrom, pos, ref_, alt]
+                if !chrom.is_empty()
+                    && valid_pos(pos)
+                    && !ref_.is_empty()
+                    && !alt.is_empty()
+                    && !alt.contains(',')
+        );
+    if missing(as_status) {
+        return if unsplit {
+            flt.to_owned()
+        } else {
+            "allele_status_unknown".to_owned()
+        };
+    }
+    let entries: Vec<&str> = as_status.split('|').collect();
+    let index = if unsplit {
+        (entries.len() == 1).then_some(1)
+    } else if let [chrom, pos, ref_, alt, idx] = parts.as_slice()
+        && !chrom.is_empty()
+        && valid_pos(pos)
+        && !ref_.is_empty()
+        && !alt.is_empty()
+    {
+        idx.parse::<usize>().ok()
+    } else {
+        None
+    };
+    match index
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| entries.get(i))
+    {
+        Some(&"SITE") => flt.to_owned(),
+        Some(e) if !e.is_empty() && *e != "." => {
+            // Only SITE passes an allele. An entry that is not a list of
+            // filters (PASS, or an empty or "." item) is kept as evidence
+            // but does not pass.
+            let list: Vec<&str> = e.split(',').collect();
+            if list
+                .iter()
+                .any(|f| f.is_empty() || matches!(*f, "." | "PASS" | "SITE"))
+            {
+                format!("allele_status_unknown:{e}")
+            } else {
+                list.join(";")
+            }
+        }
+        _ => "allele_status_unknown".to_owned(),
+    }
+}
+
 /// One row of the calls table, in [`OUT_COLUMNS`] order.
 pub type OutRow = [String; 15];
 
-/// The rows of the calls (`CHROM POS REF ALT FILTER BCSQ AD AF DP`), in
-/// input order: one per call that changes a protein of a table gene.
+/// The rows of the calls (`CHROM POS REF ALT FILTER BCSQ AD AF DP`, then
+/// optionally `AS_FilterStatus OG_SPLIT`), in input order: one per call that
+/// changes a protein of a table gene.
 pub fn classify(
     calls: &[Vec<String>],
     table: &[Row],
@@ -424,8 +548,9 @@ pub fn classify(
     let mut out = Vec::new();
     for c in calls {
         let field = |i: usize| c.get(i).map_or("", String::as_str);
-        let (chrom, pos, flt, ad, af, dp) =
-            (field(0), field(1), field(4), field(6), field(7), field(8));
+        let (chrom, pos, ad, af, dp) = (field(0), field(1), field(6), field(7), field(8));
+        let flt = allele_filter(field(4), field(9), field(10));
+        let flt = flt.as_str();
         for (g, info) in genes {
             let Some(row) = rows.get(g.as_str()) else {
                 continue;
@@ -494,6 +619,21 @@ pub fn classify(
                         fixed(v, 3)
                     ),
                 )
+            } else if let Some((name, from)) = asxl1_slippage(g, chrom, pos, field(2), field(3))
+                .filter(|(_, from)| {
+                    !cls.is_empty() && from.is_none_or(|m| vaf.is_none_or(|v| v < m))
+                })
+            {
+                let at = match from {
+                    Some(m) => format!("under {}% VAF it", fixed(m * 100.0, 0)),
+                    None => "it".to_owned(),
+                };
+                (
+                    "artifact_prone",
+                    format!(
+                        "{name} in ASXL1's run of 8 G: {at} is mostly a PCR or sequencing artifact (Vlasschaert et al. 2023); not counted, a clinical test can confirm it"
+                    ),
+                )
             } else if !cls.is_empty() {
                 let mut note = format!("{CHIP_LABEL}: {why}");
                 // The reads the table shows: alt_reads of the depth column.
@@ -504,6 +644,17 @@ pub fn classify(
                     note.push_str(&format!(
                         "; {alt_reads} of {} reads also fit an inherited heterozygous variant",
                         d as u64
+                    ));
+                }
+                let shallow = depth.is_none_or(|d| d.is_nan() || d < WEAK_DEPTH);
+                if alt_reads < WEAK_ALT_READS || shallow {
+                    let at = match depth.filter(|d| d.is_finite()) {
+                        Some(d) => format!(" at {}x", d as u64),
+                        None => String::new(),
+                    };
+                    note.push_str(&format!(
+                        "; weak support, {alt_reads} reads with the change{at}: calls with fewer than {WEAK_ALT_READS} reads or under {}x are more often sequencing artifacts; a targeted deep test can confirm it",
+                        WEAK_DEPTH as u64
                     ));
                 }
                 ("chip", note)

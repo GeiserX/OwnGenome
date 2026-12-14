@@ -131,8 +131,8 @@ dispatch both again from the protected release tag. The tag's peeled
 commit must be on main.
 
 ```bash
-gh workflow run hg002-accuracy.yml --ref v1.0.0
-gh workflow run e2e.yml --ref v1.0.0 -f job=e2e
+gh workflow run hg002-accuracy.yml --ref v1.0.1
+gh workflow run e2e.yml --ref v1.0.1 -f job=e2e
 ```
 
 In GitHub Actions, wait for those exact runs to succeed: HG002 Accuracy
@@ -141,7 +141,7 @@ ID to `gh run watch` with `--exit-status`. Then dispatch Release from the
 same tag.
 
 ```bash
-gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
+gh workflow run publish-release.yml --ref v1.0.1 -f tag=v1.0.1
 ```
 
 Release requires the latest main-push attempt of each release workflow on
@@ -165,7 +165,7 @@ that change benchmark paths run the accuracy dry run once they carry the
 `hg002-accuracy` label.
 
 Use `publish-release.yml` for releases. The legacy `release.yml` workflow
-is disabled, and release tags are protected against updates and deletions.
+was removed, and release tags are protected against updates and deletions.
 
 ## Published comparisons
 

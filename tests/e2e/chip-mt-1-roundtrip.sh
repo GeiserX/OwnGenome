@@ -52,12 +52,8 @@ check_ge "chrM sites in the 23andMe file" "$N_MT" 200
 # consumer-export-1, and UCSC's chain.
 mkdir -p "${G}/reference_hg19" "${G}/liftover"
 "${REPO}/bin/og" dev fixture sites-fasta "$SITES" "${G}/reference_hg19/human_g1k_v37.fasta"
-if curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${G}/liftover/hg19ToHg38.over.chain.gz" "$CHAIN_URL"; then
-  check_eq "UCSC's hg19ToHg38 chain has the pinned sha256" \
-    "$(sha256sum "${G}/liftover/hg19ToHg38.over.chain.gz" | cut -d' ' -f1)" "$CHAIN_SHA256"
-else
-  fail "could not download ${CHAIN_URL}"
-fi
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else UCSC.
+check "UCSC's hg19ToHg38 chain, with the pinned sha256" pinned_get "$CHAIN_URL" "$CHAIN_SHA256" "${G}/liftover/hg19ToHg38.over.chain.gz"
 bcf query -f '%CHROM\t%POS\t%REF\t%ALT\t%FILTER[\t%GT]\n' "${SAMPLE}/vcf/${SAMPLE}.vcf.gz" 2>/dev/null | awk -F'\t' '$1 == "chrM"' > "${CASE_TMP}/calls.tsv"
 
 # mt_roundtrip NAME TXT: chip-to-vcf.sh on TXT as a 23andMe file of sample

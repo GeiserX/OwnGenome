@@ -37,8 +37,15 @@ check_eq "the fixture: not assessed" "$(metric "$SAMPLE" status)" "not assessed"
 check "the fixture: the message says the BAM has no read over MUC1" has 'no read in the MUC1 region' "$(metric "$SAMPLE" message)"
 
 # --- VNtyper's positive and negative samples on the fixture's header -------------------
-check "VNtyper's two test BAMs download and match their sha256" \
-  retry sh "${REPO}/tests/smoke/vntyper_testdata.sh" "$T" positive.bam negative.bam
+# From the fixture release when the runner put them in its mirror folder
+# (scripts/ci/mirror.sh checked them against the same sha256), else from Zenodo.
+M="${E2E_MIRROR_CACHE:-}/case/vntyper"
+if [ -n "${E2E_MIRROR_CACHE:-}" ] && [ -s "${M}/positive.bam" ] && [ -s "${M}/negative.bam" ]; then
+  check "VNtyper's two test BAMs, from the mirror folder" cp "${M}/positive.bam" "${M}/negative.bam" "$T/"
+else
+  check "VNtyper's two test BAMs download and match their sha256" \
+    retry sh "${REPO}/tests/smoke/vntyper_testdata.sh" "$T" positive.bam negative.bam
+fi
 H="${SAMPLE}muc"
 for s in positive negative; do
   dk "$SAMTOOLS_IMAGE" samtools index "${T}/${s}.bam"

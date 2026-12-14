@@ -990,6 +990,10 @@ case "$1 ${2:-}" in
     [ "${FAKE_ISSUE_LIST:-}" != fail ] || { echo 'HTTP 502' >&2; exit 1; }
     jq -r "$(jq_arg "$@")" "$FAKE_ISSUES" ;;
   "issue view") jq -r "$(jq_arg "$@")" "$FAKE_ISSUE_VIEW" ;;
+  "api --paginate")
+    [[ "$*" == *'runs?branch=main&event=schedule&status=success&per_page=100'* ]] || exit 2
+    [ "${FAKE_HISTORY:-}" != fail ] || exit 1
+    printf '%s\n' "$FAKE_HISTORY" ;;
   "api "*)
     [ "$FAKE_JOBS" != fail ] || { echo 'HTTP 502: jobs' >&2; exit 1; }
     jq -r "$(jq_arg "$@")" "$FAKE_JOBS" ;;
@@ -1013,7 +1017,8 @@ sched_issue() {
   : > "$T/sched-calls.txt"
   sched_rc=0
   FAKE_GH_CALLS="$T/sched-calls.txt" FAKE_ISSUES="$T/sched-issues.json" FAKE_JOBS="${SCHED_JOBS:-$T/sched-jobs.json}" \
-    FAKE_ISSUE_VIEW="$T/sched-view.json" \
+    FAKE_ISSUE_VIEW="$T/sched-view.json" GITHUB_SERVER_URL=https://example.invalid \
+    LAST_GREEN="${SCHED_GREEN-$(printf 'b%.0s' {1..40})}" FAKE_HISTORY="${SCHED_HISTORY:-fail}" \
     FAKE_ISSUE_LIST="${5:-}" GH_TOKEN=x GITHUB_REPOSITORY=o/r GITHUB_SHA="$(printf 'a%.0s' {1..40})" \
     RUN_URL=https://example.invalid/run/5 RUN_ID=5 SCHEDULE='17 2 * * 1-6' \
     E2E="$1" FIXTURE="$2" RUN="$3" bash -e "$T/sched-issue.sh" > "$T/sched-issue.log" 2>&1 || sched_rc=$?
@@ -1029,7 +1034,17 @@ if [ "$sched_rc" = 0 ] && grep -q '^issue create -R o/r --label e2e-main --title
 else
   bad "a red scheduled run did not open the issue right: $(cat "$T/sched-calls.txt" "$T/sched-issue.log")"
 fi
-sched_issue failure success true "$open_issue"
+red_sha=$(printf 'a%.0s' {1..40})
+green_sha=$(printf 'b%.0s' {1..40})
+grep -qF "https://example.invalid/o/r/compare/$green_sha...$red_sha" "$T/sched-calls.txt" || bad "first red omitted the scope base"
+SCHED_GREEN="$red_sha" sched_issue failure success true "$no_issue"
+grep -qF 'No new commits' "$T/sched-calls.txt" || bad "same-commit red blamed a change"
+SCHED_GREEN='' SCHED_HISTORY=fail sched_issue failure success true "$no_issue"
+grep -qF 'No earlier green scheduled commit' "$T/sched-calls.txt" || bad "history failure prevented the issue"
+# A later green must not become the base of an older red rerun.
+history=$(jq -nc --arg sha "$green_sha" '[{workflow_runs:[{id:6,head_sha:"later"}]}, {workflow_runs:[{id:4,head_sha:$sha},{id:2,head_sha:"older"}]}]')
+SCHED_GREEN='' SCHED_HISTORY="$history" sched_issue failure success true "$open_issue"
+grep -qF "https://example.invalid/o/r/compare/$green_sha...$red_sha" "$T/sched-calls.txt" || bad "repeated red missed the preceding green"
 if [ "$sched_rc" = 0 ] && grep -q '^issue comment 7 -R o/r --body ' "$T/sched-calls.txt" \
     && ! grep -q '^issue create' "$T/sched-calls.txt" && ! grep -q '^issue close' "$T/sched-calls.txt"; then
   ok "a red scheduled run comments on the open issue instead of opening a second one"

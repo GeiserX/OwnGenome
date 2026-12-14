@@ -22,6 +22,38 @@ variant_input_index() {
   return 1
 }
 
+# Select a companion gVCF only when it meets the prerequisites required by
+# prepare_variant_inputs: COMPANION_GVCF != none, gVCF file present, index
+# (.tbi or .csi) present, and non-empty .pair.tsv provenance present.
+# Sets SELECTED_GVCF, SELECTED_GVCF_INDEX, and SELECTED_GVCF_PAIR on success.
+# Pass "warn" as the second argument to log why a present gVCF was ignored.
+select_companion_gvcf() {
+  local gvcf=${1:-} warn=${2:-} index proof
+  SELECTED_GVCF=
+  SELECTED_GVCF_INDEX=
+  SELECTED_GVCF_PAIR=
+  if [ "${COMPANION_GVCF:-}" = none ] || [ -z "$gvcf" ] || [ ! -f "$gvcf" ]; then
+    return 1
+  fi
+  proof="${gvcf}.pair.tsv"
+  if ! index=$(variant_input_index "$gvcf"); then
+    if [ "$warn" = warn ]; then
+      printf 'WARNING: ignoring companion %s because its index is missing. Step 03 writes the gVCF and its index.\n' "$gvcf" >&2
+    fi
+    return 1
+  fi
+  if [ ! -s "$proof" ]; then
+    if [ "$warn" = warn ]; then
+      printf 'WARNING: ignoring companion %s because it has no pair provenance. Rerun step 03 or record a verified pair (docs/nextflow.md).\n' "$gvcf" >&2
+    fi
+    return 1
+  fi
+  SELECTED_GVCF=$gvcf
+  SELECTED_GVCF_INDEX=$index
+  SELECTED_GVCF_PAIR=$proof
+  return 0
+}
+
 stage_variant_input() {
   local source=$1 destination=$2
   if [ -e "$destination" ] || [ -L "$destination" ]; then
@@ -29,6 +61,56 @@ stage_variant_input() {
     return 1
   fi
   ln -L "$source" "$destination" 2>/dev/null || cp -p -n "$source" "$destination"
+}
+
+# canonical_vcf INPUT DIR DIR_C KIND RUN_IN_OPTION...: write a bgzip copy of
+# the VCF INPUT into DIR (container path DIR_C), with a KIND index built from
+# its own bytes, and point CHECKED_VCF at it. Any index beside INPUT is never
+# read: bcftools reads a link or copy of INPUT alone in a folder of its own,
+# since htslib adds the contigs of an index beside the file it reads to the
+# header. bcftools reads plain text, plain gzip, bgzip and BCF, and stops on
+# a truncated or corrupt file.
+canonical_vcf() {
+  local input=$1 dir=$2 dir_c=$3 kind=$4 name=${1##*/} source=${1##*/} rc=0
+  shift 4
+  case "$name" in
+    *.vcf.gz) ;;
+    *) name="${name%.*}.vcf.gz" ;;
+  esac
+  mkdir -p "$dir/source" || return
+  stage_variant_input "$input" "$dir/source/$source" || return
+  run_in "$@" "$BCFTOOLS_IMAGE" bcftools view --no-version -Oz -o "$dir_c/$name" "--write-index=$kind" "$dir_c/source/$source" || rc=$?
+  rm -rf "$dir/source"
+  if [ "$rc" -ne 0 ]; then
+    printf 'ERROR: could not read %s to build a private indexed copy. It may be truncated or corrupt.\n' "$input" >&2
+    return 1
+  fi
+  CHECKED_VCF="$dir/$name"
+}
+
+# Steps that read one input directly must keep its original chromosome
+# names and must not select a companion. Their workspace is under GENOME_DIR.
+# A VCF without an index is read as supplied. An index beside it is never
+# read: the step reads a private copy indexed from its own bytes.
+prepare_region_vcf() {
+  local input=$1 parent=$2 index work
+  cpath "$input" > /dev/null || return
+  CHECKED_VCF=$input
+  index=$(variant_input_index "$input") || return 0
+  work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
+  input_validation_dirs+=("$work")
+  canonical_vcf "$input" "$work" "$(cpath "$work")" "${index##*.}" --rw "$work"
+}
+
+# own_vcf_index FILE RUN_IN_OPTION...: og builds the index of FILE, a private
+# copy, and the marker beside it that lets og read through that index
+# (og vcf index --own, rust/crates/og-io/src/owned_index.rs). og reads no other
+# index. Returns non-zero when FILE cannot be indexed; og then reads it whole.
+own_vcf_index() {
+  local file=$1
+  shift
+  run_in "$@" -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 1g "$OG_IMAGE" \
+    /pgp-bin/og vcf index --own "$file" 2>/dev/null
 }
 
 # Prepare the supplied VCF and, when recorded, its indexed companion.
@@ -76,43 +158,49 @@ prepare_variant_inputs() {
   local -a checker=(run_in "${scratch_mount[@]}" "${ref_mount[@]+"${ref_mount[@]}"}"
                     -v "${PGP_ROOT}/scripts/lib/input-validation.sh:$validator:ro"
                     "$BCFTOOLS_IMAGE" bash "$validator")
-  if [ "${COMPANION_GVCF:-}" != none ] && [ -n "$gvcf" ] && [ -f "$gvcf" ]; then
-    proof="${gvcf}.pair.tsv"
-    if ! gvcf_index=$(variant_input_index "$gvcf"); then
-      printf 'WARNING: ignoring companion %s because its index is missing. Step 03 writes the gVCF and its index.\n' "$gvcf" >&2
-    elif [ ! -s "$proof" ]; then
-      printf 'WARNING: ignoring companion %s because it has no pair provenance. Rerun step 03 or record a verified pair (docs/nextflow.md).\n' "$gvcf" >&2
-    else
-      if [ -z "$vcf_index" ]; then
-        printf 'ERROR: companion validation requires the index for %s.\n' "$vcf" >&2
-        return 1
-      fi
-      if [ -z "$ref_index_c" ]; then
-        printf 'ERROR: reference index not found: %s\n' "$ref_index" >&2
-        return 1
-      fi
-      # Stage each pair in a private directory, even when the input names
-      # match. Pin the source files until this step has finished reading.
-      vcf_raw="$work/raw/vcf"
-      gvcf_raw="$work/raw/gvcf"
-      mkdir -p "$vcf_raw" "$gvcf_raw" || return
-      stage_variant_input "$vcf" "$vcf_raw/${vcf##*/}" || return
-      stage_variant_input "$vcf_index" "$vcf_raw/${vcf_index##*/}" || return
-      stage_variant_input "$gvcf" "$gvcf_raw/${gvcf##*/}" || return
-      stage_variant_input "$gvcf_index" "$gvcf_raw/${gvcf_index##*/}" || return
-      CHECKED_VCF="$vcf_raw/${vcf##*/}"
-      CHECKED_GVCF="$gvcf_raw/${gvcf##*/}"
-      vcf_c="$dir_c/raw/vcf/${vcf##*/}"
-      gvcf_c="$dir_c/raw/gvcf/${gvcf##*/}"
-      "${checker[@]}" check-pair "$ref_index_c" "$(cpath "$proof")" \
-        "$vcf_c" "$dir_c/raw/vcf/${vcf_index##*/}" "$gvcf_c" "$dir_c/raw/gvcf/${gvcf_index##*/}" || return
-      "${checker[@]}" normalize "$gvcf_c" "$ref_index_c" gVCF "$dir_c/normalized/gvcf/${gvcf##*/}" "${gvcf_index##*.}" || return
-      if [ -f "$work/normalized/gvcf/${gvcf##*/}" ]; then CHECKED_GVCF="$work/normalized/gvcf/${gvcf##*/}"; fi
+  if select_companion_gvcf "$gvcf" warn; then
+    gvcf_index=$SELECTED_GVCF_INDEX
+    proof=$SELECTED_GVCF_PAIR
+    if [ -z "$vcf_index" ]; then
+      printf 'ERROR: companion validation requires the index for %s.\n' "$vcf" >&2
+      return 1
     fi
+    if [ -z "$ref_index_c" ]; then
+      printf 'ERROR: reference index not found: %s\n' "$ref_index" >&2
+      return 1
+    fi
+    # Stage each pair in a private directory, even when the input names
+    # match. Pin the source files until this step has finished reading.
+    vcf_raw="$work/raw/vcf"
+    gvcf_raw="$work/raw/gvcf"
+    mkdir -p "$vcf_raw" "$gvcf_raw" "$work/supplied/vcf" "$work/supplied/gvcf" || return
+    stage_variant_input "$vcf" "$vcf_raw/${vcf##*/}" || return
+    stage_variant_input "$vcf_index" "$work/supplied/vcf/${vcf_index##*/}" || return
+    stage_variant_input "$gvcf" "$gvcf_raw/${gvcf##*/}" || return
+    stage_variant_input "$gvcf_index" "$work/supplied/gvcf/${gvcf_index##*/}" || return
+    CHECKED_VCF="$vcf_raw/${vcf##*/}"
+    CHECKED_GVCF="$gvcf_raw/${gvcf##*/}"
+    vcf_c="$dir_c/raw/vcf/${vcf##*/}"
+    gvcf_c="$dir_c/raw/gvcf/${gvcf##*/}"
+    # The pair record binds the supplied indexes, even if they were already
+    # stale when recorded. Only fresh indexes belong beside the staged data.
+    run_in "${scratch_mount[@]}" "$BCFTOOLS_IMAGE" bcftools index "--$vcf_index_kind" "$vcf_c" || return
+    run_in "${scratch_mount[@]}" "$BCFTOOLS_IMAGE" bcftools index "--${gvcf_index##*.}" "$gvcf_c" || return
+    "${checker[@]}" check-pair "$ref_index_c" "$(cpath "$proof")" \
+      "$vcf_c" "$dir_c/supplied/vcf/${vcf_index##*/}" "$gvcf_c" "$dir_c/supplied/gvcf/${gvcf_index##*/}" || return
+    "${checker[@]}" normalize "$gvcf_c" "$ref_index_c" gVCF "$dir_c/normalized/gvcf/${gvcf##*/}" "${gvcf_index##*.}" || return
+    if [ -f "$work/normalized/gvcf/${gvcf##*/}" ]; then CHECKED_GVCF="$work/normalized/gvcf/${gvcf##*/}"; fi
   fi
   if [ "$mode" = required ] && [ -z "$CHECKED_GVCF" ]; then
     printf 'ERROR: a validated companion gVCF and index are required for %s. Step 03 writes the gVCF and its index, or record a verified pair (docs/nextflow.md).\n' "$vcf" >&2
     return 1
+  fi
+  # An unpaired VCF can have a valid but incomplete index. Never read it:
+  # every reader below uses a private copy and an index built from its bytes.
+  if [ -z "$CHECKED_GVCF" ] && [ -n "$vcf_index" ]; then
+    mkdir -p "$work/raw/vcf" || return
+    canonical_vcf "$vcf" "$work/raw/vcf" "$dir_c/raw/vcf" "$vcf_index_kind" "${scratch_mount[@]}" || return
+    vcf_c="$dir_c/raw/vcf/${CHECKED_VCF##*/}"
   fi
   if [ -z "$ref_index_c" ]; then
     # A standalone lookup needs chromosome names and lengths for intake.
@@ -121,6 +209,9 @@ prepare_variant_inputs() {
       "${PGP_ROOT}/assets/ownhealth/grch38_refget.tsv" > "$work/grch38.fai" || return
     ref_index_c="$dir_c/grch38.fai"
   fi
+  # normalize lists contigs from the index beside the file it is given, so
+  # it only gets files indexed from their own bytes: the staged pair or the
+  # private copy (tests/test_poisoned_index_routes.sh checks this).
   "${checker[@]}" normalize "$vcf_c" "$ref_index_c" VCF "$dir_c/normalized/vcf/${vcf##*/}" "$vcf_index_kind" || return
   if [ -f "$work/normalized/vcf/${vcf##*/}" ]; then CHECKED_VCF="$work/normalized/vcf/${vcf##*/}"; fi
 }
