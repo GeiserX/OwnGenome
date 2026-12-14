@@ -343,7 +343,7 @@ fn allele_at_with(
                 Some(Seen::Alt)
             } else if bases(last + 1, hi)
                 .is_some_and(|got| Some(got.as_str()) == site.ref_up.get(anchor.len()..))
-                && gap.clone().all(|p| at(p).is_some_and(|i| ins[i].is_none()))
+                && (last + 1..hi - 1).all(|p| at(p).is_some_and(|i| ins[i].is_none()))
             {
                 // REF's own bases, with nothing inserted among them.
                 Some(Seen::Ref)
@@ -713,6 +713,24 @@ pub(crate) mod tests {
         assert_eq!(
             allele_at(&read("n", 1100, "52M2I46M", &inside), &site),
             None
+        );
+        let inside_last = [&g[1100..p + 3], b"TT", &g[p + 3..1198]].concat();
+        assert_eq!(
+            allele_at(&read("m", 1100, "53M2I45M", &inside_last), &site),
+            None
+        );
+        // An insertion after the last REF base is outside the deletion gap.
+        let after = [&g[1100..p + 4], b"TT", &g[p + 4..1198]].concat();
+        assert_eq!(
+            allele_at(&read("f", 1100, "54M2I44M", &after), &site),
+            Some(Seen::Ref)
+        );
+        // Same for a 1-base deletion (empty interior gap between deleted bases).
+        let del1 = Site::new(p as i64, &s(&g[p..p + 2]), &s(&g[p..=p]));
+        let after1 = [&g[1100..p + 2], b"TT", &g[p + 2..1198]].concat();
+        assert_eq!(
+            allele_at(&read("f1", 1100, "52M2I46M", &after1), &del1),
+            Some(Seen::Ref)
         );
         // Another anchor base on an undeleted read is not REF either.
         let mut anchor = g[1100..1200].to_vec();
