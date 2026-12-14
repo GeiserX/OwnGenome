@@ -1,7 +1,8 @@
 //! Random access into a bgzipped, tabix-indexed text file: the lines of a
 //! region, as `tabix FILE seq:beg-end` prints them.
 //!
-//! The index is a `.tbi` or a `.csi` beside the file. A query reads only
+//! The index is a `.tbi` or a `.csi` beside the file. Outside tests, only
+//! [`crate::owned_index`] opens one, and only one og built for the file. A query reads only
 //! the BGZF blocks the index points at, so a lookup in a 100 MB VCF reads a
 //! few kilobytes.
 //!
@@ -23,6 +24,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+#[cfg(test)]
 use std::path::{Path, PathBuf};
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
@@ -165,7 +167,8 @@ fn read_conf(b: &mut Bytes) -> io::Result<(Conf, Vec<String>)> {
 
 impl Index {
     /// Reads a `.tbi` or `.csi` (by its magic, either compressed or not).
-    pub fn read(path: impl AsRef<Path>) -> io::Result<Index> {
+    #[cfg(test)]
+    pub(crate) fn read(path: impl AsRef<Path>) -> io::Result<Index> {
         let path = path.as_ref();
         let mut data = Vec::new();
         crate::open(path)?.read_to_end(&mut data)?;
@@ -173,7 +176,7 @@ impl Index {
     }
 
     /// Parses an inflated `.tbi` or `.csi`.
-    pub fn parse(data: &[u8]) -> io::Result<Index> {
+    pub(crate) fn parse(data: &[u8]) -> io::Result<Index> {
         let mut b = Bytes { data, pos: 0 };
         let magic = b.take(4)?;
         let csi = match magic {
@@ -398,7 +401,8 @@ pub struct Reader {
 
 impl Reader {
     /// Opens `path` with `path.tbi`, or `path.csi` when there is no `.tbi`.
-    pub fn open(path: impl AsRef<Path>) -> io::Result<Reader> {
+    #[cfg(test)]
+    pub(crate) fn open(path: impl AsRef<Path>) -> io::Result<Reader> {
         let path = path.as_ref();
         let beside = |ext: &str| {
             let mut p = path.as_os_str().to_owned();
@@ -417,16 +421,26 @@ impl Reader {
         Reader::with_index(path, index)
     }
 
-    /// Opens `path` with the index at `index`.
-    pub fn with_index(path: impl AsRef<Path>, index: impl AsRef<Path>) -> io::Result<Reader> {
-        Ok(Reader {
-            file: File::open(path)?,
-            index: Index::read(index)?,
+    /// Opens `path` with the index at `index`. Outside tests only
+    /// [`crate::owned_index`] opens a reader, through [`Reader::from_parts`].
+    #[cfg(test)]
+    pub(crate) fn with_index(
+        path: impl AsRef<Path>,
+        index: impl AsRef<Path>,
+    ) -> io::Result<Reader> {
+        Ok(Reader::from_parts(File::open(path)?, Index::read(index)?))
+    }
+
+    /// A reader over the open `file` with its parsed `index`.
+    pub(crate) fn from_parts(file: File, index: Index) -> Reader {
+        Reader {
+            file,
+            index,
             block: None,
             data: Vec::new(),
             pos: 0,
             cdata: Vec::new(),
-        })
+        }
     }
 
     /// The index.

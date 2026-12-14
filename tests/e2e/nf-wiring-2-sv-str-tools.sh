@@ -43,9 +43,11 @@ check_ge "catalog loci on the fixture's contigs" \
 # files are read; the others only have to exist.
 RES="${CASE_TMP}/cnvpytor"
 mkdir -p "$RES"
-BASE=https://github.com/abyzovlab/CNVpytor/raw/v1.3.2/cnvpytor/data
-for f in gc_hg38.pytor mask_hg38.pytor gc_hg19.pytor mask_hg19.pytor gc_chm13v2.0.pytor gc_chm13v1.1.pytor gc_kn99.pytor; do
-  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${RES}/${f}" "${BASE}/${f}" || fail "download of ${f}"
+# The files and sha256 of versions.env's CNVPYTOR_*_PIN lines, from the
+# runner's mirror folder first (tests/fixtures/mirrors.tsv), else GitHub.
+for v in $CNVPYTOR_DATA_FILES; do
+  read -r f _ sum <<< "${!v}"
+  pinned_get "${CNVPYTOR_DATA_BASE_URL}/${f}" "$sum" "${RES}/${f}" || fail "download of ${f} with its pinned sha256"
 done
 for f in gc_hg38.pytor mask_hg38.pytor; do
   check "${f} is an HDF5 file" sh -c "head -c 8 '${RES}/${f}' | od -An -c | tr -d ' ' | grep -q '^211HDF'"

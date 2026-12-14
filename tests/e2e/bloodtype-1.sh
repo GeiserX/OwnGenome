@@ -16,7 +16,7 @@
 #     cannot resolve the A subgroup), and a C>A,G 1/2 at c.803 keeps its one B copy;
 #   - that right-shifted VCF still gives A2/A2 read through a current .tbi,
 #     read from the start in plain gzip with no ##contig line and no index, and
-#     read from the start with a current .tbi beside a stale .csi (htslib loads
+#     privately reindexed with a current .tbi beside a stale .csi (htslib loads
 #     the .csi);
 #   - the Nextflow processes (BLOODTYPE_DEPTH, BLOODTYPE) on a VCF and BAM
 #     write the same three files as the bash step on the same two files.
@@ -215,8 +215,8 @@ check_eq "and ABO A1/B" "$(cell "$M" ABO genotype)" "A1/B"
 # The right-shifted VCF read through a current .tbi (step 03 writes one, so this
 # is the usual path); then read once from the start: in plain gzip (not bgzip)
 # with no ##contig line (bcftools writes no record on an undeclared contig, so
-# step 41 adds the lines, and bcftools reheader refuses plain gzip), and with a current .tbi beside a .csi older than the VCF (htslib loads the .csi
-# first). The samples above have no index, so they are read from the start too.
+# step 41 adds the lines, and bcftools reheader refuses plain gzip), then reindexed with a current .tbi beside a stale .csi
+# (htslib would load the .csi first). The samples above have no index, so they are read from the start too.
 BX="${SAMPLE}btx" BC="${SAMPLE}btc" BI="${SAMPLE}bti"
 sample "$BX" "${T}/${R}.vcf.gz" "${T}/win.bam"
 dk "$BCFTOOLS_IMAGE" bcftools index -f -t "${G}/${BX}/vcf/${BX}.vcf.gz"
@@ -237,9 +237,9 @@ check_eq "plain gzip, no ##contig line and no index: ABO A2/A2" "$(cell "$BC" AB
 sample "$BI" "${T}/${R}.vcf.gz" "${T}/win.bam"
 dk "$BCFTOOLS_IMAGE" bcftools index -f -t "${G}/${BI}/vcf/${BI}.vcf.gz"
 : > "${G}/${BI}/vcf/${BI}.vcf.gz.csi"
-touch -d 2000-01-01 "${G}/${BI}/vcf/${BI}.vcf.gz.csi"
+touch -r "${G}/${BI}/vcf/${BI}.vcf.gz" "${G}/${BI}/vcf/${BI}.vcf.gz.csi"
 step "$BI"
-check "a stale .csi: the step reads from the start" has 'read once from the start' "$(cat "$STEP_LOG")"
+check "a stale .csi: the step reads through the private index" has 'read through its index' "$(cat "$STEP_LOG")"
 check_eq "a current .tbi beside a stale .csi: ABO A2/A2" "$(cell "$BI" ABO phenotype)/$(cell "$BI" ABO genotype)" "A2/A2/A2"
 unset REF_FASTA
 rm -f "$REFBT" "${REFBT}.fai"

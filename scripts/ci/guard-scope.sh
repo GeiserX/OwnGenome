@@ -4,23 +4,36 @@
 #
 # Usage: scripts/ci/guard-scope.sh code < CHANGED
 #        scripts/ci/guard-scope.sh jobs
+#        scripts/ci/guard-scope.sh tip-jobs
 #        scripts/ci/guard-scope.sh reads
 #        scripts/ci/guard-scope.sh sources
+#        scripts/ci/guard-scope.sh helpers < CHANGED
+#        scripts/ci/guard-scope.sh rust-images < CHANGED
 #
 #   code   reads the paths a pull request changed, one per line, and prints
 #          true or false. It prints false only when every path is a page of
-#          the docs: any file under docs/, or a .md file at the top,
+#          the docs: any file under docs/, a .md file at the top, or a
+#          changelog fragment directly under changelog.d/,
 #          and none of them is a page the jobs below read (`reads`). Any other
 #          path, or no path at all, prints true. The reason goes to stderr.
 #   jobs   prints the Guard jobs that skip when `code` says false: every job
 #          whose `if:` in guard.yml reads needs.guard-scope.outputs.code.
 #          ci-ok accepts a skip of these jobs, and of no other job.
+#   tip-jobs  prints the heavy Guard jobs that run only on batch tips, main,
+#          schedules and manual runs: every job whose `if:` in guard.yml reads
+#          needs.guard-scope.outputs.heavy. ci-ok accepts a skip of these jobs
+#          only when guard-scope said heavy=false (a pull request that is not
+#          a batch tip).
 #   reads  prints the docs pages those jobs read, sorted: every page that one
 #          of their test files names, whether or not it is still tracked. When
 #          one of those files names the docs directory itself, it prints "*"
 #          (any page, including a deleted one) and then every tracked page.
 #   sources  prints those test files: the files the skipped jobs run
 #          besides og and the pipeline scripts.
+#   helpers  reads the paths a pull request changed and prints true when
+#          one of them is an input of the helper-binaries job (HELPER_INPUTS
+#          below), or when no path is given; false otherwise. ci-ok accepts a
+#          skip of helper-binaries only when this said false.
 #
 # Why the other jobs stay: a docs page is an input of Guard's rust job (the
 # cargo tests of og dev and og-live read docs/parameters.md, docs/alerts.md
@@ -47,19 +60,23 @@ YML=${GUARD_YML:-${REPO}/.github/workflows/guard.yml}
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 
-# A page of the docs: any file under docs/, or Markdown at the top of the
-# repository.
-is_doc() { [[ $1 == docs/* || ( $1 == *.md && $1 != */* ) ]]; }
+# User-facing docs changes normally include a changelog fragment. Only
+# ordinary fragment names count, never nested paths or the instructions.
+is_doc() {
+  [[ $1 == docs/* || ( $1 == *.md && $1 != */* ) ||
+    ( $1 =~ ^changelog[.]d/[A-Za-z0-9_][A-Za-z0-9._-]*[.]md$ && $1 != changelog.d/README.md ) ]]
+}
 
-tracked() { git -C "$REPO" ls-files "$@"; }
+tracked() { git -C "$REPO" ls-files "$@" || die "cannot list tracked files"; }
 
 # having TEXT GLOB: the tracked files of GLOB that contain TEXT;
 # having_line LINE GLOB: those with LINE as a whole line.
 grep_tracked() {
-  local files
-  mapfile -t files < <(tracked "${@: -1}")
-  [ "${#files[@]}" -gt 0 ] || return 0
-  (cd "$REPO" && grep -l "${@:1:$#-1}" "${files[@]}") || [ $? -eq 1 ]
+  local files paths
+  paths=$(tracked "${@: -1}") || die "cannot list test files"
+  [ -n "$paths" ] || return 0
+  mapfile -t files <<< "$paths"
+  grep_files -l "${@:1:$#-1}" "${files[@]}" || die "cannot scan test files"
 }
 having() { grep_tracked -F -- "$1" "$2"; }
 having_line() { grep_tracked -xF -- "$1" "$2"; }
@@ -68,14 +85,25 @@ having_line() { grep_tracked -xF -- "$1" "$2"; }
 sources() {
   # fake-docker (og-musl runs two of its cases too)
   echo scripts/ci/run-fake-docker-suite.sh
+  tracked scripts/ci/fake-docker
   tracked tests/fake-docker
   # helper-binaries
   echo scripts/ci/check-container-helpers.sh
   echo scripts/ci/check-exec-bits.sh
-  # chrome: the og-browser crate, og-live's targets that call chrome_or_skip
+  # chrome: the og-browser crate and its test targets in tests/browser (with
+  # the gate script one of them includes), og-live's targets that call
+  # chrome_or_skip
+  echo scripts/ci/og-browser-shard.sh
   echo scripts/ci/og-live-test-targets.sh
   tracked rust/crates/og-browser
+  tracked tests/browser
+  echo tests/demo/gate-property.js
   having chrome_or_skip 'rust/crates/og-live/tests/*.rs'
+  # og-musl also checks the task images on matching batch tips.
+  tracked .github/actions/retry-docker
+  echo .github/actions/rust-images/action.yml
+  echo tests/rust/og-in-images.sh
+  echo rust/crates/og-bam/tests/samtools_fetch.sh
   # og-musl: the og-leg tests and the summary schema
   having_line '# og-leg: OG_REQUIRED' 'tests/test_*.sh'
   tracked tests/schema
@@ -94,16 +122,19 @@ DOCS_DIR='[$}/]docs/?([]"'"'"') ]|$)|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-fil
 grep_files() { (cd "$REPO" && grep "$@") || [ $? -eq 1 ]; }
 
 reads() {
-  local files pages f dir
-  mapfile -t files < <(sources | sort -u)
-  [ "${#files[@]}" -gt 0 ] || die "no test files found for the skipped jobs"
+  local files paths pages f dir
+  # A failed listing must not look like a shorter list of readers.
+  paths=$(sources | sort -u) || die "cannot list sources for the skipped jobs"
+  [ -n "$paths" ] || die "no test files found for the skipped jobs"
+  mapfile -t files <<< "$paths"
   for f in "${files[@]}"; do [ -f "${REPO}/${f}" ] || die "${f}, a test file of a skipped job, is missing: fix sources in $0"; done
-  pages=$(tracked | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u)
-  # A file that names the docs directory itself may read any page.
-  dir=$(grep_files -lIE "$DOCS_DIR" -- "${files[@]}")
+  # No skipped job needs fragments. Treat even a mention of changelog.d
+  # as a directory walk, covering generated names and deleted fragments.
+  dir=$(grep_files -lIE "${DOCS_DIR}|changelog[.]d" -- "${files[@]}") || die "cannot scan docs readers"
   if [ -n "$dir" ]; then
-    echo "these test files name the docs directory, so every page counts as read:" >&2
+    echo "these test files name a docs directory, so every page counts as read:" >&2
     echo "$dir" >&2
+    pages=$(tracked | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u)
     # "*" stands for every page, also one this pull request deletes or
     # renames, which the checkout no longer lists.
     { echo '*'; printf '%s\n' "$pages"; } | sed '/^$/d'
@@ -116,43 +147,101 @@ reads() {
     | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u
 }
 
-jobs() {
+# jobs_reading OUTPUT: the jobs whose if: in guard.yml reads guard-scope's OUTPUT.
+jobs_reading() {
   [ -f "$YML" ] || die "no workflow ${YML}"
-  awk '
+  awk -v want="needs.guard-scope.outputs.$1 " '
     /^jobs:/ { in_jobs = 1; next }
     /^[^ #]/ { in_jobs = 0 }
     in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); next }
-    job != "" && /^    if:/ && /needs\.guard-scope\.outputs\.code/ { print job }
+    job != "" && /^    if:/ && index($0, want) { print job }
   ' "$YML" | sort -u
 }
+jobs() { jobs_reading code; }
+tip_jobs() { jobs_reading heavy; }
 
 code() {
-  local path n=0 pages
-  pages=$(reads)
+  local path pages
+  local -a changed=()
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    n=$((n + 1))
     if ! is_doc "$path"; then
       echo "${path} is not a docs page: every Guard job runs" >&2
       echo true; return 0
     fi
+    changed+=("$path")
+  done
+  if [ "${#changed[@]}" -eq 0 ]; then
+    echo "no changed path: every Guard job runs" >&2
+    echo true; return 0
+  fi
+  # Only a candidate for a skip needs the full source scan.
+  pages=$(reads)
+  for path in "${changed[@]}"; do
     if grep -qxF -- '*' <<< "$pages" || grep -qxF -- "$path" <<< "$pages"; then
       echo "${path} is read by a test of a job that would skip: every Guard job runs" >&2
       echo true; return 0
     fi
   done
+  echo "only docs pages changed (${#changed[@]}), and no skipped job reads them: $(jobs | paste -sd' ' -) skip" >&2
+  echo false
+}
+
+# The inputs of the helper-binaries job: the scripts and modules whose
+# container calls it reads (check-container-helpers.sh), the image and
+# selector files, the bin/ helpers and the pipeline files that call them by
+# name (check-exec-bits.sh reads main.nf and workflows/ too), og dev helpers and
+# the og binary that runs it, and the workflow itself.
+HELPER_INPUTS=('scripts/*' 'modules/*' 'workflows/*' main.nf 'bin/*' 'conf/*' versions.env
+  'rust/crates/og-dev/*' 'rust/og/*' rust/Cargo.toml rust/Cargo.lock
+  .github/workflows/guard.yml '.github/actions/retry-docker/*')
+
+# Match the same inputs for batch tips and standalone Rust runs. The paths
+# list contains only literal paths and directory prefixes ending in /**.
+rust_images() {
+  local paths
+  local -a inputs
+  paths=$(yq -er '.on.pull_request.paths[]' "$REPO/.github/workflows/rust.yml")
+  mapfile -t inputs <<< "$paths"
+  matches_inputs rust-images .github/workflows/guard.yml scripts/ci/guard-scope.sh "${inputs[@]}"
+}
+
+matches_inputs() {
+  local job=$1 path g n=0
+  shift
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    n=$((n + 1))
+    # git diff --name-only quotes a path with bytes outside printable ASCII
+    # ("scripts/prob\303\251.sh"), so no glob below would match it. Its
+    # real name is not known here: it counts as an input.
+    if [[ $path == \"* ]]; then
+      echo "${path} is a name git quoted: $job runs" >&2
+      echo true; return 0
+    fi
+    for g in "$@"; do
+      # shellcheck disable=SC2053  # $g is a glob on purpose
+      if [[ $path == $g ]]; then
+        echo "${path} is an input of $job: it runs" >&2
+        echo true; return 0
+      fi
+    done
+  done
   if [ "$n" -eq 0 ]; then
-    echo "no changed path: every Guard job runs" >&2
+    echo "no changed path: $job runs" >&2
     echo true; return 0
   fi
-  echo "only docs pages changed (${n}), and no skipped job reads them: $(jobs | paste -sd' ' -) skip" >&2
+  echo "no input of $job changed (${n} paths): it may skip" >&2
   echo false
 }
 
 case "${1:-}" in
   code) code ;;
   jobs) jobs ;;
+  tip-jobs) tip_jobs ;;
   reads) reads ;;
   sources) sources | sort -u ;;
-  *) die "usage: $0 code|jobs|reads|sources" ;;
+  helpers) matches_inputs helper-binaries "${HELPER_INPUTS[@]}" ;;
+  rust-images) rust_images ;;
+  *) die "usage: $0 code|jobs|tip-jobs|reads|sources|helpers|rust-images" ;;
 esac

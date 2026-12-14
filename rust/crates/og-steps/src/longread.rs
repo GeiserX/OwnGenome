@@ -38,7 +38,7 @@ const USAGE: &str = "usage: og longread clair3-model [--bam BAM] [--basecaller N
 /// `dna_r9.4.1_450bps_sup`) take Clair3's two R9.4.1 models, trained on
 /// Guppy 5 SUP and on Guppy 3.6/4.2 HAC. Fast basecalls, RNA, other pores
 /// and other speeds have no Clair3 model.
-pub fn clair3_model_for(basecaller: &str) -> Option<String> {
+pub(crate) fn clair3_model_for(basecaller: &str) -> Option<String> {
     let name = basecaller.trim();
     let name = name.strip_prefix("dna_").unwrap_or(name);
     let (config, version) = match name.split_once('@') {
@@ -89,7 +89,7 @@ fn version_digits(version: &str) -> Option<String> {
 
 /// The distinct `basecall_model=` values of the header's `@RG` `DS`
 /// fields, sorted, and how many read groups name none.
-pub fn basecallers(header: &str) -> (Vec<String>, usize) {
+pub(crate) fn basecallers(header: &str) -> (Vec<String>, usize) {
     let mut found = BTreeSet::new();
     let mut unnamed = 0;
     for line in header.split('\n').filter(|l| l.starts_with("@RG\t")) {
@@ -118,7 +118,7 @@ pub fn basecallers(header: &str) -> (Vec<String>, usize) {
 /// when no read group names one. Read groups that name different models,
 /// or some that name one and some none, are an error: one Clair3 model
 /// cannot be chosen for the whole BAM from them.
-pub fn bam_basecaller(header: &str) -> Result<Option<String>, String> {
+pub(crate) fn bam_basecaller(header: &str) -> Result<Option<String>, String> {
     let (found, unnamed) = basecallers(header);
     match found.as_slice() {
         [] => Ok(None),
