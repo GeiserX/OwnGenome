@@ -696,13 +696,13 @@ fn sample_section(genome: &Path, sample: &str, extra: &[(&str, &str)]) -> (Strin
         &engine,
         format!(
             r#"#!/usr/bin/env bash
-g='{}'
+g={}
 while [ $# -gt 0 ] && [ "$1" != bcftools ]; do shift; done
 [ "${{1:-}} ${{2:-}} ${{3:-}}" = "bcftools view -h" ] || exit 1
 f=$(realpath "$g${{4#/genome}}" 2>/dev/null) || exit 1
 case "$f" in "$g"/*) grep '^#' "$f" ;; *) exit 1 ;; esac
 "#,
-            g.display()
+            og_setup::install::shell_quote(&g.to_string_lossy())
         ),
     )
     .unwrap();
@@ -863,5 +863,21 @@ fn an_unreadable_vcf_header_counts_as_a_failure() {
         !out.contains("Path C"),
         "an unreadable VCF must not be offered a run: {out}"
     );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The fake container engine quotes GENOME_DIR safely even when the path holds
+/// an apostrophe.
+#[test]
+fn sample_section_handles_apostrophe_in_genome_dir() {
+    let d = scratch("vcf-apostrophe");
+    let g = d.join("o'neil");
+    let vcf_dir = g.join("s1/vcf");
+    std::fs::create_dir_all(&vcf_dir).unwrap();
+    std::fs::write(vcf_dir.join("s1.vcf.gz"), vcf_with_chr1("248956422")).unwrap();
+    std::fs::write(vcf_dir.join("s1.vcf.gz.tbi"), "idx").unwrap();
+    let (out, failures) = sample_section(&g, "s1", &[]);
+    assert!(out.contains("[OK]    VCF genome build: GRCh38"), "{out}");
+    assert_eq!(failures, 0, "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
