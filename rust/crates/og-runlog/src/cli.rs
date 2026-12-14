@@ -224,12 +224,6 @@ fn json_text(v: &Value) -> String {
         + "\n"
 }
 
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut f = og_io::AtomicFile::create(path)?;
-    f.write_all(text.as_bytes())?;
-    f.commit()
-}
-
 /// Runs one `og run` verb with `env`'s clock and zone.
 pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(verb) = args.first() else {
@@ -289,7 +283,7 @@ fn state(p: &Parsed, env: &Env, err: &mut dyn Write) -> u8 {
     let target = p
         .one("out")
         .map_or_else(|| dir.join("run_state.json"), PathBuf::from);
-    if let Err(e) = write_atomic(&target, &json_text(&st.to_json())) {
+    if let Err(e) = og_io::write_atomic(&target, json_text(&st.to_json()).as_bytes()) {
         return fail(err, format!("cannot write {}: {e}", target.display()));
     }
     let _ = writeln!(err, "Run state written: {}", target.display());
@@ -363,7 +357,7 @@ fn eta(p: &Parsed, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let text = json_text(&est.to_json());
     match p.one("out") {
         Some(o) => {
-            if let Err(e) = write_atomic(Path::new(o), &text) {
+            if let Err(e) = og_io::write_atomic(o, text.as_bytes()) {
                 return fail(err, format!("cannot write {o}: {e}"));
             }
         }

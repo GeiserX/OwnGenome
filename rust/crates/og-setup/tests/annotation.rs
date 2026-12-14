@@ -711,7 +711,6 @@ fn wait_until(what: &str, limit: std::time::Duration, mut pred: impl FnMut() -> 
 /// and exiting 128 + signal, matching Bash's `trap 'rm -rf "$stage"' EXIT`.
 #[test]
 fn signal_during_score_stage_removes_staging_directory() {
-    use std::os::unix::fs::PermissionsExt;
     const CHILD_ENV: &str = "OG_TEST_ANNOT_STAGE_SIGNAL_CHILD";
 
     if let Ok(spec) = std::env::var(CHILD_ENV) {
@@ -780,8 +779,7 @@ fn signal_during_score_stage_removes_staging_directory() {
             "#!/bin/sh\nif [ \"$1\" = image ] && [ \"$2\" = inspect ]; then exit 0; fi\nif [ \"$1\" = run ]; then\n  : > '{}'\n  exec sleep 60\nfi\nexit 0\n",
             ready.display()
         );
-        fs::write(&eng, script).unwrap();
-        fs::set_permissions(&eng, fs::Permissions::from_mode(0o755)).unwrap();
+        og_io::write_executable_script(&eng, &script, 0o755).unwrap();
 
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([

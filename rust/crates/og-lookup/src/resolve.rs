@@ -538,6 +538,7 @@ mod tests {
         .unwrap();
         let inp = Inputs {
             gvcf: None,
+            gvcf_name: None,
             annotated: Some(path.to_string_lossy().into_owned()),
             summary: None,
             sites: None,

@@ -164,7 +164,6 @@ for mode in cleanup-failure hang-ps hang-inspect hang-kill; do
   WATCHDOG_FAKE_CASE="$mode" timeout --preserve-status -k 16 14 bash -c '
     export GENOME_DIR=$2
     . "$1/scripts/lib/common.sh"
-    . "$1/scripts/lib/nextflow-launch.sh"
     . "$1/scripts/lib/nextflow-watchdog.sh"
     run_nextflow "$2" 3 "$2" sample 2 run
   ' _ "$REPO" "$work/$mode" > "$work/$mode.log" 2>&1 || rc=$?

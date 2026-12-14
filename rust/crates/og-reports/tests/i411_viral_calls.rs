@@ -7,7 +7,7 @@
 //! then reads the table `report` writes.
 
 use og_reports::viral::{Files, report};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -151,16 +151,23 @@ fn run(tag: &str, c: Case) -> Out {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-    let rows = lines
+    let rows: Vec<HashMap<String, String>> = lines
         .map(|r| {
-            let row: HashMap<String, String> = head
-                .iter()
+            head.iter()
                 .cloned()
                 .zip(r.iter().map(|s| (*s).to_owned()))
-                .collect();
-            (row["accession"].clone(), row)
+                .collect()
         })
         .collect();
+    // One row per genome: an empty or short table must not pass the `all`
+    // checks, and a duplicate row must not hide in the map.
+    assert_eq!(rows.len(), GENOMES.len(), "{table}");
+    let rows: HashMap<String, HashMap<String, String>> = rows
+        .into_iter()
+        .map(|row| (row["accession"].clone(), row))
+        .collect();
+    let accessions: HashSet<&str> = rows.keys().map(String::as_str).collect();
+    assert_eq!(accessions, GENOMES.iter().map(|g| g.0).collect(), "{table}");
     Out { rows, stdout }
 }
 

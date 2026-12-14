@@ -65,6 +65,7 @@ process PYPGX {
     def vcf_genes = pgx_rows.findAll { r -> r[1] == 'vcf' }.collect { r -> r[0] }.join(' ')
     // "GENE:CONTIG" for each bam gene that needs an ALT contig
     def alt_needs = pgx_rows.findAll { r -> r[1] == 'bam' && r[2] == 'no' }.collect { r -> "${r[0]}:${r[3]}" }.join(' ')
+    def writer = file("${projectDir}/scripts/lib/pypgx-writer.sh", checkIfExists: true).text
     def gq_floor = task.ext.gq_floor != null ? task.ext.gq_floor : 20
     """
     # A BAM with ALT or HLA contigs is refused, as scripts/32-pypgx.sh does
@@ -140,6 +141,7 @@ process PYPGX {
       fi
     fi
 
+    ${writer}
     # Phase 3a: BAM-based genes with SV detection
     if [ "\$DOC_OK" = true ]; then
       for GENE in \$BAM_GENES; do

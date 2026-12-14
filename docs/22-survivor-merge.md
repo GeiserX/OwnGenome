@@ -120,7 +120,7 @@ A typical 30X WGS genome produces:
 
 - **Manta**: 7,000-9,000 SVs (see [step 4](04-structural-variants.md))
 - **Delly**: 5,000-15,000 SVs
-- **CNVpytor**: 3,000-4,000 CNVs, 1,500-2,000 of them with e-value < 0.01 (see [interpreting results](interpreting-results.md#cnvpytor-results-step-18))
+- **CNVpytor**: 3,000-4,000 CNVs, 1,500-2,000 of them with e-value < 0.01 (see [interpreting results](results/structural-and-repeats.md#cnvpytor-results-step-18))
 
 An SV two callers report is less likely to be one caller's artefact, but it is not validated: see Why. The count after the merge has not been measured on a real genome with this version of the step.
 

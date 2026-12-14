@@ -2304,6 +2304,91 @@ fn contraindications_require_call_evidence_from_the_hits_file() {
 }
 
 #[test]
+fn contraindications_hold_calls_below_the_call_floor_or_failing_ft() {
+    let work = Scratch::new("contrafloor");
+    let report = pheno_report(Some("2.0"));
+    let base = "##fileformat=VCFv4.2\n";
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let row = "chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic";
+    let legacy =
+        "chrom\tpos\tref\talt\tgenotype\tgq\tdp\tgeneinfo\tclnsig\nchr15\t89300000\tC\tT\t0/1";
+    for (name, specimen, confirmed) in [
+        // Below the default floor (GQ 30, DP 10).
+        (
+            "GQZERO",
+            format!("{base}{header}{row}\tGT:GQ:DP\t0/1:0:35\n"),
+            false,
+        ),
+        (
+            "DPLOW",
+            format!("{base}{header}{row}\tGT:GQ:DP\t0/1:60:2\n"),
+            false,
+        ),
+        (
+            "GQFRACTION",
+            format!("{base}{header}{row}\tGT:GQ:DP\t0/1:29.5:35\n"),
+            false,
+        ),
+        // The sample's genotype filter failed.
+        (
+            "FTFAIL",
+            format!("{base}{header}{row}\tGT:GQ:DP:FT\t0/1:60:35:LowGQ\n"),
+            false,
+        ),
+        (
+            "FTPASS",
+            format!("{base}{header}{row}\tGT:GQ:DP:FT\t0/1:60:35:PASS\n"),
+            true,
+        ),
+        (
+            "FTDOT",
+            format!("{base}{header}{row}\tGT:GQ:DP:FT\t0/1:60:35:.\n"),
+            true,
+        ),
+        // The hits file's own floor wins over the default.
+        (
+            "CUSTOMHIGH",
+            format!("{base}##PGP_CALL_FLOOR=GQ=70,DP=10\n{header}{row}\tGT:GQ:DP\t0/1:60:35\n"),
+            false,
+        ),
+        (
+            "CUSTOMLOW",
+            format!("{base}##PGP_CALL_FLOOR=GQ=0,DP=0\n{header}{row}\tGT:GQ:DP\t0/1:5:3\n"),
+            true,
+        ),
+        // The legacy table has no floor line; the default floor applies.
+        (
+            "LEGACYLOW",
+            format!("{legacy}\t5\t35\tPOLG:5428\tPathogenic\n"),
+            false,
+        ),
+        (
+            "LEGACYOK",
+            format!("{legacy}\t60\t35\tPOLG:5428\tPathogenic\n"),
+            true,
+        ),
+    ] {
+        let got = run_report(
+            &work,
+            name,
+            &report,
+            &contra_opts(contra(), Some(specimen), None),
+        );
+        let text = contra_section(&got.rec);
+        assert_eq!(
+            text.contains("WARNING: valproic acid -- POLG"),
+            confirmed,
+            "{name}: {text}"
+        );
+        assert_eq!(
+            text.contains("need clinical confirmation"),
+            !confirmed,
+            "{name}: {text}"
+        );
+    }
+}
+
+#[test]
 fn contraindications_use_the_named_vcf_sample() {
     let work = Scratch::new("contra-samples");
     let report = pheno_report(Some("2.0"));

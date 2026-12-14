@@ -210,7 +210,7 @@ pub struct Rec {
     pub pos: i128,
     pub ref_: String,
     pub alt: String,
-    /// `PASS` when the ALT passed (see [`allele_filter`]),
+    /// `PASS` when the ALT passed (see `allele_filter`),
     /// [`UNRESOLVED_FILTER`] when its own status is unknown, else the failed
     /// filter.
     pub filter: String,
