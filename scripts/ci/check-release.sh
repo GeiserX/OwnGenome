@@ -180,7 +180,10 @@ check_workflow_contract() {
       || die "could not read the definition of $workflow"
     # The required jobs use literal names or one literal matrix axis. A job
     # that depends on other jobs needs an explicit aggregate condition, since
-    # GitHub otherwise skips it if a dependency fails or is skipped.
+    # GitHub otherwise skips it if a dependency fails or is skipped. A job may
+    # also skip on some pull requests (Docs build (strict) runs only on batch
+    # tips), but only in the one form non_pr_safe accepts, which is true on
+    # every event that is not a pull request.
     jq -er --arg required "$required" --arg trigger "$trigger" '
       def scheduled_dispatch:
         .on | type == "object" and (.schedule | type == "array" and length > 0)
@@ -194,11 +197,27 @@ check_workflow_contract() {
             ((.branches == null and (has("tags") or has("tags-ignore") | not)) or
              (.branches | type == "array" and index("main") != null and all(.[]; startswith("!") | not))))
         else false end;
+      # A condition that is true on every event other than a pull request:
+      #   !cancelled() && (github.event_name != "pull_request" || REST)
+      # or the same with always() first (\u0027 below is the quote of a
+      # GitHub string). REST is free, but its parentheses must stay inside
+      # the group, so no "&& ..." can follow the group. Parentheses inside
+      # string literals are not counted.
+      def non_pr_safe:
+        (capture("^(always[(][)]|!cancelled[(][)])&&[(]github[.]event_name!=\u0027pull_request\u0027[|][|](?<rest>.+)[)]$") // null) as $m
+        | if $m == null then false
+          else $m.rest | gsub("\u0027[^\u0027]*\u0027"; "")
+            | (contains("\u0027") | not) and (explode | reduce .[] as $c ({depth: 0, ok: true};
+                if $c == 40 then .depth += 1
+                elif $c == 41 then (.depth -= 1 | .ok = (.ok and .depth >= 0))
+                else . end) | .ok and .depth == 0)
+          end;
       def eligible:
         (.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
         | .["runs-on"] != null and (
           ($condition == "" and (.needs == null or .needs == []))
-          or $condition == "always()" or $condition == "!cancelled()");
+          or $condition == "always()" or $condition == "!cancelled()"
+          or ($condition | non_pr_safe));
       def names:
         (.value.name // .key) as $name
         | (.value.strategy.matrix // null) as $matrix
