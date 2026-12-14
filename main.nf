@@ -123,6 +123,12 @@ workflow {
     if (!(params.pgs_academic.toString() in ['true', 'false'])) {
         error "--pgs_academic takes no value (or true / false), got '${params.pgs_academic}'."
     }
+    // --exomiser_family false reaches here as the string 'false', which Groovy
+    // reads as true: compare its text, as for the two switches above.
+    if (!(params.exomiser_family.toString() in ['true', 'false'])) {
+        error "--exomiser_family takes no value (or true / false), got '${params.exomiser_family}'."
+    }
+    def exomiser_family = params.exomiser_family.toString() == 'true'
     if (params.reference.endsWith('.gz')) {
         error "--reference ${params.reference} is compressed. The tools here need a plain FASTA with a .fai index: " +
               "decompress it (gunzip, or bgzip -d) and run 'samtools faidx' on the result."
@@ -209,7 +215,7 @@ workflow {
         if (!(params.exomiser_assembly in ['hg38', 'hg19'])) {
             error "--exomiser_assembly must be hg38 or hg19, got '${params.exomiser_assembly}'."
         }
-    } else if (params.exomiser_family || params.exomiser_affected || params.exomiser_unaffected) {
+    } else if (exomiser_family || params.exomiser_affected || params.exomiser_unaffected) {
         log.warn "--exomiser_family, --exomiser_affected and --exomiser_unaffected only shape step 48, which runs " +
                  "when --hpo names the symptoms: this run has no --hpo, so they do nothing."
     }
@@ -1349,7 +1355,7 @@ workflow {
         // against the family VCF.
         def affected_ids   = (params.exomiser_affected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
         def unaffected_ids = (params.exomiser_unaffected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
-        if (!params.exomiser_family) {
+        if (!exomiser_family) {
             if (affected_ids || unaffected_ids) {
                 error "--exomiser_affected and --exomiser_unaffected name family members: add --exomiser_family " +
                       "(with --pedigree), or leave them out."
@@ -1381,7 +1387,7 @@ workflow {
         ch_exomiser_data = Channel.value(file(params.exomiser_data, checkIfExists: true))
         // [meta, VCF, index, pedigree]: the family's joint call and its pedigree.tsv, or the
         // proband's own VCF alone (the index and the pedigree are the empty list)
-        ch_exomiser_input = params.exomiser_family
+        ch_exomiser_input = exomiser_family
             ? FAMILY.out.vcf.combine(FAMILY.out.pedigree).map { vcf, tbi, ped -> [[id: proband], vcf, tbi, ped] }
             : ch_vcf.filter { meta, _vcf, _idx -> meta.id == proband }.map { meta, vcf, _idx -> [meta, vcf, [], []] }
         EXOMISER_PREPARE(
