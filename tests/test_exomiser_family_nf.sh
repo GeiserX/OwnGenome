@@ -3,7 +3,7 @@
 # ranks on the family's joint call, with the members' status, and the report
 # names each member's genotype. Three layers, each with a control:
 #
-#   1. The arguments. Eight wrong combinations stop the run at launch, each with
+#   1. The arguments. Ten wrong combinations stop the run at launch, each with
 #      its own message, before the joint call takes hours.
 #   2. The wiring, in a -stub run of main.nf. With --exomiser_family
 #      EXOMISER_PREPARE gets the family's VCF, its index and pedigree.tsv,
@@ -85,6 +85,12 @@ refused "a member the family does not have, as affected" "names nobody, not a me
   --exomiser_proband stub_fastq --exomiser_family --exomiser_affected nobody
 PEDIGREE=none refused "--exomiser_family with no --pedigree" "give --pedigree" \
   --exomiser_proband stub_fastq --exomiser_family
+# On the command line false arrives as the string 'false', which Groovy reads
+# as true: it must turn the family mode off, so the lists are refused.
+refused "--exomiser_family false is off" "add --exomiser_family" \
+  --exomiser_proband stub_fastq --exomiser_family false --exomiser_affected stub_bam
+refused "--exomiser_family with a value that is not true or false" "--exomiser_family takes no value" \
+  --exomiser_proband stub_fastq --exomiser_family maybe
 
 # --- 2. the wiring, in a stub run --------------------------------------------
 # task_dir PROCESS RUN_WORK: the work directory of the process's task.
