@@ -99,7 +99,7 @@ fn count_cpu_list(list: &str) -> Option<usize> {
 }
 
 /// The short host name: the system's node name up to its first `.`.
-pub fn short_hostname() -> String {
+pub(crate) fn short_hostname() -> String {
     let name = rustix::system::uname();
     let node = name.nodename().to_string_lossy();
     node.split('.').next().unwrap_or("").to_owned()

@@ -11,7 +11,7 @@ This page says how to move an install to a newer release. It has the steps for e
     ```bash
     cd /path/to/OwnGenome
     git fetch --tags origin
-    git checkout v1.0.0   # the release you move to
+    git checkout v1.0.1   # the release you move to
     ```
 
 4. Name your data folder for this shell: `export GENOME_DIR=/path/to/your/data`. `validate-setup.sh` and `run-all.sh` read it from the environment, so it must be exported.
@@ -50,7 +50,7 @@ These steps move an install of 0.8.2, or of any earlier 0.x release, to 1.0.
     cd /path/to/OwnGenome
     git remote set-url origin https://github.com/GeiserX/OwnGenome.git
     git fetch --tags origin
-    git checkout v1.0.0
+    git checkout v1.0.1
     ```
 
 4. Name your data folder for this shell: `export GENOME_DIR=/path/to/your/data`. Setup, `validate-setup.sh` and `run-all.sh` all use it.
@@ -82,7 +82,7 @@ Run `./scripts/setup.sh --consumer-sites "$GENOME_DIR"` once. It builds the tabl
 
 1. Note the commit you run now. It still has the Python server, and it is your way back: `git -C /path/to/OwnGenome rev-parse HEAD`.
 2. Stop the site (`systemctl stop owngenome-live`) and copy what it uses: `cp -a <state dir> <state dir>.before-og` and `cp /etc/systemd/system/owngenome-live.service ~/owngenome-live.service.before-og`. The state folder is `OWNGENOME_LIVE_STATE_DIR`, else `GENOME_DIR/.owngenome-live`. Both servers must use the same one. If yours is another folder, set `Environment=OWNGENOME_LIVE_STATE_DIR=...` in the unit.
-3. Check out the release, as in [Every upgrade](#every-upgrade) step 3: `git fetch --tags origin`, then `git checkout v1.0.0`. Then install `og`: `scripts/setup.sh --og`. On the release tag it downloads the release's binaries and checks them.
+3. Check out the release, as in [Every upgrade](#every-upgrade) step 3: `git fetch --tags origin`, then `git checkout v1.0.1`. Then install `og`: `scripts/setup.sh --og`. On the release tag it downloads the release's binaries and checks them.
 4. Give the state folder to the account in the unit's `User=`, and let no other account write to it: `chown -R genome <state dir>` and `chmod -R go-w <state dir>`. `og live serve` does not start on a state folder that another account owns or may write to.
 5. Remove `--plugin-dir` from `ExecStart` and `plugin_dir=` from the `--config` file. The plugins are part of `og` now, and `og live serve` refuses both. A plugin of your own (`owngenome_live_<name>.py`) does not run under `og`. Port it to `rust/crates/og-live/src/plugins.rs` ([Plugins](https://geiserx.github.io/OwnGenome/live-site/#plugins)), or stay on the Python server until you do. The Run health card and `/metrics` are built in, with the same flags ([Run Alerts](https://geiserx.github.io/OwnGenome/alerts/)).
 6. If `ExecStart` runs `bin/owngenome_live.py` itself, point it at `scripts/owngenome-live.sh` with the same flags. Then run `systemctl daemon-reload` and `systemctl restart owngenome-live`.

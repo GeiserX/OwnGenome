@@ -15,10 +15,10 @@
 //!   per kb of autosome. `<id>_mtdna_copies.tsv`.
 
 use crate::args::{self, Kind, Opt};
+use crate::collect::text::info_map;
 use crate::{
     basename, finish, float, int, is_file, read_text, repr, text_lines, trunc, write_file,
 };
-use og_io::tabix;
 use pycompat::fmt::{repr as float_repr, round};
 use std::collections::HashMap;
 use std::io::Write;
@@ -407,14 +407,6 @@ impl<V: Clone> ByAllele<V> {
     }
 }
 
-/// `{k: v}` of a VCF INFO field; a key without `=` maps to `""`.
-fn info_map(field: &str) -> HashMap<&str, &str> {
-    field
-        .split(';')
-        .map(|kv| kv.split_once('=').unwrap_or((kv, "")))
-        .collect()
-}
-
 /// The split data lines of a VCF, plain or gzip.
 fn vcf_records(path: &str) -> Result<Vec<Vec<String>>, String> {
     let lines = text_lines(path).map_err(|e| format!("{}: {e}", basename(path)))?;
@@ -453,7 +445,9 @@ type Gnomad = [String; 3];
 /// (a few thousand).
 fn clinvar_alleles(path: &str) -> Result<ByAllele<ClinVar>, String> {
     let mut out = ByAllele::new();
-    let mut reader = tabix::Reader::open(path).map_err(|e| format!("{}: {e}", basename(path)))?;
+    // Never the index beside the file: og's own, or one built now.
+    let mut reader = og_io::owned_index::open_or_build(std::path::Path::new(path))
+        .map_err(|e| format!("{}: {e}", basename(path)))?;
     let Some(chrom) = ["chrM", "MT"]
         .into_iter()
         .find(|c| reader.index().names().iter().any(|n| n == c))

@@ -82,6 +82,24 @@ fn panel_stamps_keep_the_published_format() {
         stamp,
         "data=v1 regions=all bcftools=bcf picard=picard masks=masks code=code"
     );
+    assert_eq!(
+        p::archaic_legacy(&stamp),
+        "data=v1 regions=all bcftools=bcf picard=picard masks=masks \
+         code=6bdc4c99a8d80d96179551e37022a3cd5324f650577b9fd64e27d84383e0f1d7"
+    );
+    // The sha256 of the five pins, one per line, newline last.
+    assert_eq!(
+        p::archaic_masks(["s1", "s2", "1:a 2:b", "1:c", "1:d"]),
+        "80445e03bdbf0073828b7cf8fa3ff58c6db89723fb8a229228d77c7fd9af9e32"
+    );
+    assert_eq!(
+        p::fine_maps_stamp("9a9a", "chr21 chr22 "),
+        "map=9a9a chroms=chr21 chr22"
+    );
+    assert_eq!(
+        p::ancient_done("v66.p1", 3, "2026-11-28"),
+        "release\tv66.p1\nsites_grch38\t2\nbuilt\t2026-11-28\n"
+    );
 }
 
 #[test]
@@ -185,12 +203,12 @@ fn fake_checkout(name: &str, og_sh_rc: i32) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     let og_sh = r.join("rust/og.sh");
-    write(&og_sh, format!("#!/bin/sh\nexit {og_sh_rc}\n").as_bytes());
-    fs::set_permissions(&og_sh, fs::Permissions::from_mode(0o755)).unwrap();
+    og_io::write_executable_script(&og_sh, &format!("#!/bin/sh\nexit {og_sh_rc}\n"), 0o755)
+        .unwrap();
     let og = d.join("og");
-    write(
+    og_io::write_executable_script(
         &og,
-        br#"#!/bin/bash
+        r#"#!/bin/bash
 printf '%s\n' "$*" >> "$(dirname "$0")/og.calls"
 [ "${1:-} ${2:-}" = "setup genetic-map" ] || exit 9
 shift 2
@@ -199,8 +217,9 @@ while [ $# -gt 0 ]; do case $1 in --zip) zip=$2; shift 2 ;; --out) out=$2; shift
 [ -s "$zip" ] || exit 3
 for c in "$@"; do printf 'map of %s\n' "$c" > "${out}/${c}.map"; done
 "#,
-    );
-    fs::set_permissions(&og, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    )
+    .unwrap();
     (r, d)
 }
 
@@ -534,9 +553,9 @@ fn fine_panel_retry_clears_stale_staged_tbi() {
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&panel).unwrap();
     let bcftools = bin.join("bcftools");
-    write(
+    og_io::write_executable_script(
         &bcftools,
-        br#"#!/bin/bash
+        r#"#!/bin/bash
 set -euo pipefail
 sub=${1:-}
 shift || true
@@ -581,8 +600,9 @@ case "$sub" in
     ;;
 esac
 "#,
-    );
-    fs::set_permissions(&bcftools, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    )
+    .unwrap();
 
     let in_bcf = d.join("chr22.bcf");
     let keep = d.join("keep.txt");
@@ -746,17 +766,17 @@ fn archaic_sites_index_recovers_truncated_tbi_and_publishes_atomically() {
     ver.push_str(&format!("ARCHAIC_1KG_SITES_MD5=\"{sites_md5}\"\n"));
     ver.push_str(&format!(
         "ARCHAIC_CHAIN_SHA256=\"{}\"\n",
-        p::sha256_of(b"chain\n")
+        install::keep::sha256_of(b"chain\n")
     ));
     ver.push_str(&format!(
         "ARCHAIC_STRICT_MASK_SHA256=\"{}\"\n",
-        p::sha256_of(b"chr22\t0\t10\n")
+        install::keep::sha256_of(b"chr22\t0\t10\n")
     ));
     ver.push_str(&format!(
         "ARCHAIC_SEGDUPS_SHA256=\"{}\"\n",
-        p::sha256_of(b"seg\n")
+        install::keep::sha256_of(b"seg\n")
     ));
-    let md5list_sha = p::sha256_of(b"md5list\n");
+    let md5list_sha = install::keep::sha256_of(b"md5list\n");
     for k in [
         "ARCHAIC_ALTAI_MD5SUMS_SHA256",
         "ARCHAIC_VINDIJA_MD5SUMS_SHA256",
@@ -773,9 +793,9 @@ fn archaic_sites_index_recovers_truncated_tbi_and_publishes_atomically() {
     fs::create_dir_all(&bin).unwrap();
     let fail_flag = d.join("fail-index");
     let fake_bcftools = bin.join("bcftools");
-    write(
+    og_io::write_executable_script(
         &fake_bcftools,
-        format!(
+        &format!(
             r#"#!/bin/bash
 set -euo pipefail
 [ "${{1:-}}" = "index" ] || exit 9
@@ -801,15 +821,15 @@ fi
 printf 'VALID_TBI' > "$dest"
 "#,
             fail_flag = s(&fail_flag),
-        )
-        .as_bytes(),
-    );
-    fs::set_permissions(&fake_bcftools, fs::Permissions::from_mode(0o755)).unwrap();
+        ),
+        0o755,
+    )
+    .unwrap();
 
     let engine = d.join("docker");
-    write(
+    og_io::write_executable_script(
         &engine,
-        format!(
+        &format!(
             r#"#!/bin/bash
 set -euo pipefail
 printf '%s\n' "$*" >> "{calls}"
@@ -854,10 +874,10 @@ exit 0
             calls = s(&d.join("docker.calls")),
             bin = s(&bin),
             g = s(&g),
-        )
-        .as_bytes(),
-    );
-    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        ),
+        0o755,
+    )
+    .unwrap();
 
     let make_run = || {
         let mut vars = BTreeMap::new();
@@ -975,20 +995,20 @@ fn consumer_and_ancient_og_calls_preserve_container_caps() {
     }
     ver.push_str(&format!(
         "CONSUMER_SITES_SHA256=\"{}\"\n",
-        p::sha256_of(b"tpl\n")
+        install::keep::sha256_of(b"tpl\n")
     ));
     ver.push_str(&format!("CONSUMER_DBSNP_MD5=\"{db_md5}\"\n"));
     ver.push_str(&format!(
         "HG19_TO_HG38_CHAIN_SHA256=\"{}\"\n",
-        p::sha256_of(b"chain\n")
+        install::keep::sha256_of(b"chain\n")
     ));
     write(&checkout.join("versions.env"), ver.as_bytes());
 
     let engine = d.join("docker");
     let calls_file = d.join("docker.calls");
-    write(
+    og_io::write_executable_script(
         &engine,
-        format!(
+        &format!(
             r#"#!/bin/bash
 set -euo pipefail
 printf '%s\n' "$*" >> "{calls}"
@@ -1000,10 +1020,10 @@ esac
 exit 0
 "#,
             calls = s(&calls_file),
-        )
-        .as_bytes(),
-    );
-    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        ),
+        0o755,
+    )
+    .unwrap();
 
     // 1. consumer-sites must invoke docker with --cpus 4 --memory 4g and /pgp-bin/og consumer build-sites.
     let mut vars = BTreeMap::new();

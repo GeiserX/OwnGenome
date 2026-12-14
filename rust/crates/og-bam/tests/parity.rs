@@ -94,6 +94,48 @@ fn show(b: &[u8]) -> String {
 }
 
 #[test]
+fn motif_only_counts_reads_without_a_size_flag_and_skips_other_ungraded_loci() {
+    let dir = Scratch::new("og-motif-only");
+    let input = data().join("parity/in");
+    let cat = dir.0.join("catalog.json");
+    let vcf = dir.0.join("calls.vcf");
+    let out = dir.0.join("motif.tsv");
+    fs::write(
+        &cat,
+        r#"[
+        {"LocusId":"FAMEX","ReferenceRegion":"chr4:39350999-39351024",
+         "BenignMotifs":["TTTTA"],"PathogenicMotifs":["TTTCA"],
+         "NoThresholds":"missing benign maximum","MotifOnly":true},
+        {"LocusId":"QUIET","ReferenceRegion":"chr4:999-1010",
+         "PathogenicMotifs":["CAG"],"NoThresholds":"risk association"}
+    ]"#,
+    )
+    .unwrap();
+    fs::write(
+        &vcf,
+        "chr4\t39351000\t.\tA\t<STR40>\t.\tPASS\tEND=39351024;REPID=FAMEX\n\
+         chr4\t1000\t.\tA\t<STR40>\t.\tPASS\tEND=1010;REPID=QUIET\n",
+    )
+    .unwrap();
+    let bam = input.join("two_loci.bam");
+    let args = [
+        "--bam",
+        bam.to_str().unwrap(),
+        "--vcf",
+        vcf.to_str().unwrap(),
+        "--catalog",
+        cat.to_str().unwrap(),
+        "--flagged",
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    assert_eq!(run_og("str-motif", &args.map(str::to_owned)).0, 0);
+    let rows = fs::read_to_string(&out).unwrap();
+    assert_eq!(rows.lines().count(), 2);
+    assert!(rows.contains("\nFAMEX\t") && rows.contains("\tpathogenic_motif\t"));
+}
+
+#[test]
 fn og_writes_what_the_python_wrote() {
     compare("parity", 60);
 }

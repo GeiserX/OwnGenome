@@ -1,0 +1,80 @@
+# assets/clingen_region_dosage.tsv: ClinGen Dosage Sensitivity scores of the ClinGen rows of bin/cn_loci.tsv,
+# read by og-render (sections/cn_intervals.rs) to print with an interval row's deletion or duplication.
+# Source: ClinGen region curation list, GRCh38 (https://ftp.clinicalgenome.org/ClinGen_region_curation_list_GRCh38.tsv),
+# downloaded 2026-12-07 (its header date), under CC0 1.0.
+# A row is matched to the curation whose GRCh38 span covers 95% or more of the row's span and the row 95% or more
+# of the curation's (match: coordinates), or to the curation whose name lists the row's breakpoints
+# (match: name; e.g. "proximal, A-B, A-C, or A-D"). A row with neither has no score here.
+# hi and ts are ClinGen's haploinsufficiency and triplosensitivity scores: 0 no evidence, 1 little evidence,
+# 2 some evidence, 3 sufficient evidence, 30 autosomal recessive, 40 dosage sensitivity unlikely.
+locus	isca_id	hi	ts	last_evaluated	match
+1q21.1_TAR_syndrome_proximal_BP2-BP3	ISCA-37428	0	1	2026-06-01	coordinates
+1q21.1_distal_BP3-BP4	ISCA-37421	3	2	2026-04-30	coordinates
+2p11.2	ISCA-46754	0	0	2024-09-12	coordinates
+2q11.2	ISCA-37495	3	0	2026-08-14	coordinates
+2q13_proximal	ISCA-37405	30	40	2025-07-19	coordinates
+2q13_distal	ISCA-37496	2	1	2025-12-09	coordinates
+2q21.1	ISCA-46288	1	0	2025-08-13	coordinates
+3q29	ISCA-37443	3	1	2026-11-24	coordinates
+5q35_Sotos_syndrome	ISCA-37425	3	3	2025-04-08	coordinates
+7q11.23_Williams-Beuren_syndrome	ISCA-37392	3	3	2026-02-03	coordinates
+7q11.23	ISCA-46291	1	0	2026-08-14	coordinates
+8p23.1	ISCA-37423	3	1	2026-08-14	coordinates
+10q11.2_LCR_C-LCR_D	ISCA-37497	1	1	2026-08-16	coordinates
+10q22.3q23.2	ISCA-37424	3	1	2026-08-19	coordinates
+11q13.2q13.4	ISCA-37498	3	0	2026-06-14	coordinates
+13q12.12	ISCA-46298	1	0	2026-06-16	coordinates
+15q11.2_BP1-BP2	ISCA-37448	3	40	2021-04-12	coordinates
+15q11.2q13_PWS_AS_Class_I_BP1-BP3	ISCA-37478	3	3	2025-08-03	name
+15q11.2q13_PWS_AS_Class_II_BP2-BP3	ISCA-37478	3	3	2025-08-03	coordinates
+15q13_BP3-BP4	ISCA-46285	1	0	2025-08-11	coordinates
+15q13.1q13.3_BP3-BP5	ISCA-37411	3	1	2026-02-11	name
+15q13.3_BP4-BP5	ISCA-37411	3	1	2026-02-11	coordinates
+15q13.3_D-CHRNA7_to_BP5	ISCA-46295	2	40	2026-02-11	coordinates
+15q13.3q14_BP5-BP6	ISCA-46753	1	0	2025-01-09	coordinates
+15q24_LCR_A-LCR_C	ISCA-46296	3	1	2026-05-02	coordinates
+15q24_LCR_A-LCR_D	ISCA-46300	3	0	2026-05-09	name
+15q24_LCR_B-LCR_D	ISCA-46300	3	0	2026-05-09	name
+15q24_LCR_B-LCR_E	ISCA-46300	3	0	2026-05-09	name
+15q24_LCR_C-LCR_D	ISCA-46300	3	0	2026-05-09	coordinates
+15q24_LCR_D-LCR_E	ISCA-46760	0	0	2026-05-01	coordinates
+15q25.2_proximal_LCR_A_B-C	ISCA-37500	3	0	2025-07-17	coordinates
+15q25.2q25.3_distal_LCR_C-D	ISCA-37514	1	0	2025-08-21	coordinates
+16p13.11_BP1-BP3	ISCA-37415	2	2	2026-08-28	name
+16p13.11_BP2-BP3	ISCA-37415	2	2	2026-08-28	coordinates
+16p13.11_BP2-BP4	ISCA-37415	2	2	2026-08-28	name
+16p12.3_BP3-BP4	ISCA-46755	0	0	2025-06-06	coordinates
+16p12.2_distal_BP1-BP2	ISCA-46297	30	40	2025-07-18	coordinates
+16p12.2_proximal_BP2-BP3	ISCA-37409	2	0	2025-09-23	coordinates
+16p11.2_distal_BP1-BP3	ISCA-37486	3	1	2026-03-18	name
+16p11.2_proximal_BP1-BP4	ISCA-37486	3	1	2026-03-18	name
+16p11.2_distal_BP2-BP3	ISCA-37486	3	1	2026-03-18	coordinates
+16p11.2_proximal_BP4-BP5	ISCA-37400	3	3	2026-03-18	coordinates
+17p12_HNPP_CMT1A	ISCA-37436	3	3	2025-09-12	coordinates
+17p11.2_SMS_PLS	ISCA-37418	3	3	2025-10-10	coordinates
+17q11.2_Type_1_REPA-REPC	ISCA-37431	3	1	2026-08-18	name
+17q11.2_Type_2_SUZ12P1-SUZ12	ISCA-37431	3	1	2026-08-18	coordinates
+17q11.2_Type_3_REPB-REPC	ISCA-37431	3	1	2026-08-18	name
+17q12_RCAD_syndrome	ISCA-37432	3	3	2026-05-11	coordinates
+17q21.31	ISCA-37420	3	1	2025-08-02	coordinates
+17q23.1q23.2	ISCA-37501	3	2	2026-06-16	coordinates
+22q11.21_CES	ISCA-37393	1	3	2026-08-14	coordinates
+22q11.2_DGS_proximal_A-B	ISCA-37446	3	3	2025-07-19	name
+22q11.2_DGS_proximal_A-C	ISCA-37446	3	3	2025-07-19	name
+22q11.2_DGS_proximal_A-D	ISCA-37446	3	3	2025-07-19	coordinates
+22q11.2_central_B-D	ISCA-37516	2	1	2026-03-11	coordinates
+22q11.2_central_C-D	ISCA-37516	2	1	2026-03-11	name
+22q11.2_distal_type_I_D-E	ISCA-37397	3	1	2026-03-16	coordinates
+22q11.2_distal_type_I_D-F	ISCA-37397	3	1	2026-03-16	name
+22q11.2_distal_type_III_D-H	ISCA-46294	3	1	2025-12-08	name
+22q11.2_distal_type_III_D-G	ISCA-46294	3	1	2025-12-08	name
+22q11.2_distal_type_II_E-F	ISCA-37488	1	0	2026-03-16	coordinates
+22q11.2_distal_type_III_E-H	ISCA-46294	3	1	2025-12-08	name
+22q11.2_distal_type_III_F-G	ISCA-46294	3	1	2025-12-08	coordinates
+22q11.2_distal_type_III_F-H	ISCA-46294	3	1	2025-12-08	name
+Xp22.31	ISCA-37417	3	40	2021-07-01	coordinates
+Xp11.22p11.23	ISCA-46290	0	3	2017-12-14	coordinates
+Xq28	ISCA-37439	0	3	2016-05-26	coordinates
+Xq28_int22h1_int22h2-flanked	ISCA-37494	3	3	2018-08-30	coordinates
+1p36_terminal	ISCA-37434	3	2	2016-05-31	name
+Xq28_MECP2	ISCA-46304	0	3	2021-02-22	name
