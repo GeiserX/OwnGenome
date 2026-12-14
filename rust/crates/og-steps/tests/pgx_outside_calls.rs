@@ -638,13 +638,16 @@ fn cyp2c19_keeps_passing_marker_evidence_when_the_archive_is_missing() {
             "{CYP2C19_VCF_HEADER}chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/0:45:39,0\n"
         ),
     );
+    // Zero verified A copies leave a failed run nothing to explain: an
+    // ordinary failure that keeps its verified dosage, not a *2 review.
     let reference = cyp2c19_summary(&d, &zero.to_string_lossy(), fx("summary"), None);
     assert_eq!(reference[1], "FAILED");
     assert_eq!(reference[5], "failed");
     assert_eq!(reference[11], "0");
-    assert_eq!(reference[6], "rs4244285-A absent (0 copies)");
-    assert!(reference[2].contains("rs4244285-A needs diplotype review"));
-    assert!(reference[9].contains("no results archive"));
+    assert!(
+        !reference[2].contains("rs4244285-A needs diplotype review"),
+        "{reference:?}"
+    );
 
     let without_a = d.0.join("no-marker-alt.vcf.gz");
     write_indexed_vcf(
@@ -803,6 +806,14 @@ fn cyp2c19_checks_verified_zero_and_keeps_missing_or_conflicting_dosage_unverifi
         "no call",
         "undefined alleles do not explain verified zero"
     );
+    // A no-call has nothing to explain at zero A copies: no *2 review.
+    let no_call = row("Indeterminate");
+    assert_eq!(no_call[1], "Indeterminate");
+    assert!(
+        !no_call[2].contains("rs4244285-A needs diplotype review"),
+        "{no_call:?}"
+    );
+    assert_eq!(no_call[11], "0");
 
     write_indexed_vcf(&vcf, &format!("{CYP2C19_VCF_HEADER}{zero}{alternate}"));
     let conflicting = row("*1/*2");
@@ -832,7 +843,7 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
     )
     .unwrap();
     // Keep the header and first record readable. Corrupt only the separate
-    // block that the CYP2C19 query reads, after indexing the valid file.
+    // block that holds the CYP2C19 marker, after indexing the valid file.
     writeln!(
         writer,
         "{CYP2C19_VCF_HEADER}chr9\t100\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/1:45:20,19"
@@ -854,8 +865,9 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
     bytes[marker_offset] = 0;
     fs::write(&vcf, bytes).unwrap();
 
-    let mut reader = og_steps::pypgx_summary::Vcf::open(&vcf.to_string_lossy()).unwrap();
-    assert!(reader.lookup("10-94781859-G-A", false).is_err());
+    // The index beside the file is not og's, so og builds its own from the
+    // whole file and finds the corrupt block when it opens the VCF.
+    assert!(og_steps::pypgx_summary::Vcf::open(&vcf.to_string_lossy()).is_err());
     let outbase = d.0.join("out");
     results_zip(
         &outbase.join("GSTM1/results.zip"),
@@ -890,7 +902,9 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
         let stdout = og_steps::pypgx_summary::summary(&args, &mut err).unwrap();
         assert_eq!(stdout, want_count);
         assert!(
-            String::from_utf8_lossy(&err).contains("WARNING: could not query CYP2C19 rs4244285")
+            String::from_utf8_lossy(&err).contains("the defining variants are not looked up"),
+            "{}",
+            String::from_utf8_lossy(&err)
         );
         let summary = fs::read_to_string(&out).unwrap();
         let mut rows = summary.lines().skip(1);

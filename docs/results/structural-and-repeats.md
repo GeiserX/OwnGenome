@@ -10,18 +10,18 @@ Unlike SNPs (single letter changes), structural variants are large rearrangement
 - **Deletions (DEL):** A chunk of DNA is missing
 - **Duplications (DUP):** A chunk is copied extra times
 - **Inversions (INV):** A chunk is flipped backwards
-- **Translocations (BND):** A chunk moved to a different chromosome
+- **Breakends (BND):** One side of a new join between two distant parts of the genome. It can be part of a translocation between chromosomes, an inversion or another rearrangement within one chromosome
 - **Insertions (INS):** New DNA inserted
 
 ### A Note About BND (Breakend) Calls
 
-If you run Manta or Delly, you will see many **BND** calls — often hundreds or thousands. BND indicates a "breakend" where one end of a read pair maps to a different chromosome or a distant location. This sounds alarming ("translocation!") but:
+If you run Manta or Delly, you will see many **BND** calls — often hundreds or thousands. BND indicates a "breakend": one side of a new join, seen when one end of a read pair maps to a different chromosome or a distant location. This sounds alarming ("translocation!") but:
 
 - **Most BND calls are artifacts** of repetitive regions, segmental duplications, or mobile elements
 - A typical genome has 1,000-3,000 BND calls from Manta and 5,000+ from Delly
-- **Fewer than 5 are likely real** inter-chromosomal translocations in a healthy genome
-- BND calls require **multi-caller support** (called by both Manta and Delly at overlapping breakpoints) to be considered credible
-- Unless a BND disrupts a known disease gene AND is confirmed by a second caller, it can be safely ignored
+- **Most genomes carry no real translocation.** A balanced translocation is found in about 1 in 500 people
+- Support from both Manta and Delly at overlapping breakpoints makes a BND more credible. A BND from one caller only is lower confidence, not proof that nothing is there
+- A lone BND is low priority unless it fits your symptoms or family history. A real rearrangement can matter without breaking a gene: it can disturb the region that controls a nearby disease gene, and a balanced translocation can cause miscarriage or an unbalanced rearrangement in a child. If a BND near a disease gene fits your symptoms, or you have had repeated miscarriages, show it to a genetics service, which can confirm it with a karyotype or another independent test. A balanced event changes no read depth, and a pair of BND records alone cannot show that it is balanced
 
 ### How Many Is Normal?
 
@@ -79,6 +79,8 @@ The output VCF lists each tested locus with the number of repeats found. Key loc
 
 **FMR1 intermediate zone (45-54 repeats):** Not affected, but repeats may expand in offspring. Carriers should receive genetic counseling. Premutation (55-200) carries risk of FXTAS (males >50) and FXPOI.
 
+**ATXN1 36-38 repeats:** Normal when CAT interruptions are present. Without them, the allele is mutable normal: it does not cause disease but can expand when passed on. Short reads do not show the CAT pattern, so a sized allele of 36-38 is marked intermediate with that note, and 39-44 is marked uncertain. [SCA1 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1184/).
+
 The report prints no all-clear verdict for these loci. It lists every locus in the ExpansionHunter output, the five above first, with its repeat count, Stranger's status and the catalog's normal maximum (`STR_NORMAL_MAX`), and, when step 9b (Stranger) ran, every locus Stranger marks `pre_mutation` or `full_mutation`; without step 9b, compare the counts with the table yourself. It also says:
 
 - **Not sized.** A locus whose call rests on flanking reads only prints "size not determined (flanking reads only)"; one with in-repeat reads only (longer than a read) prints its count as at least the lower end of ExpansionHunter's interval. An allele counts as in-repeat when its `SO` says `INREPEAT`, or when ExpansionHunter found no spanning and no flanking read for it but at least one in-repeat read (`ADSP` and `ADFL` 0, `ADIR` above 0), whatever its `SO` says; one with fewer than 2 spanning reads, or an interval that reaches the catalog's pathogenic minimum, is marked low confidence. Such a locus is listed apart and never shown as normal, because an unsized repeat can hide an expansion.
@@ -117,24 +119,25 @@ CNVpytor detects **copy number variants** using read depth analysis — compleme
 
 **Where to look:** `${SAMPLE}/cnvpytor/${SAMPLE}_cnvs.txt`
 
-**Format:** Each line has: type, region, size, normalized_RD, e-value1, e-value2, e-value3, e-value4, q0
+**Format:** Each line has: type, region, size, normalized_RD, e-value1, e-value2, e-value3, e-value4, q0, pN, dG (all 11 columns are in [step 18](../18-cnvpytor.md#output))
 
 **What to expect:**
 - 3,000-4,000 total CNVs (mostly deletions)
 - 1,500-2,000 significant (e-value < 0.01)
-- Calls at chromosome starts (chr1:1-10000) are telomeric artifacts — ignore them
+- A low-depth call that lies mostly over the N gap at a chromosome start has `pN` (column 10) near 1 and is an artifact. A call that starts at base 1 is not an artifact for that reason alone: a real terminal deletion can start there too. Check `pN`, `q0` and the size before you drop a call at a chromosome end
 
 **Filtering:**
 ```bash
-# Significant CNVs only (e-value < 0.01)
-awk '$5 < 0.01' ${SAMPLE}_cnvs.txt
+# Significant CNVs that pass the read-quality filters (e-value < 0.01, q0 < 0.5, pN < 0.5)
+awk -F'\t' '$5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
 # Large deletions (>100kb, potentially clinically relevant)
-awk '$1 == "deletion" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
+awk -F'\t' '$1 == "deletion" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
 # Large duplications
-awk '$1 == "duplication" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
+awk -F'\t' '$1 == "duplication" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 ```
+The reports also leave out calls that touch a centromere or heterochromatin band, and chrY calls when the declared sex is female. These commands do not, so check those regions by hand ([step 18](../18-cnvpytor.md#filtering) lists the rules).
 
 **Multi-caller overlap:** CNVs found by both Manta AND CNVpytor have lower false-positive rates. Cross-reference by checking if the same genomic region appears in both output files.
 

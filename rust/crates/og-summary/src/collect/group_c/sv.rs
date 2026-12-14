@@ -3,7 +3,7 @@
 //! count, and step 05's class 4 and 5 calls with their support from the
 //! consensus.
 
-use super::util::{Obj, at, base, cells, count, int, lines, number, s, strs, table, vcf_lines};
+use super::util::{Obj, at, base, count, int, lines, number, s, strs, table, vcf_lines};
 use super::{Ctx, Found, Out};
 use crate::secondary_findings::{hides, hides_annotsv_span, no_assigned_genes};
 use og_steps::sv::postfilter::{
@@ -195,9 +195,8 @@ fn consensus_support(rows: &[DictRow], path: Option<&str>) -> Result<Vec<(Value,
 
 /// `{FORMAT key: value}` of the sample column (the column after FORMAT,
 /// unless it is `Annotation_mode`).
-fn sample_format(r: &DictRow, head: &[String]) -> HashMap<String, String> {
+fn sample_format(r: &DictRow) -> HashMap<String, String> {
     let keys: Vec<&str> = r.iter().map(|(k, _)| k).collect();
-    let _ = head;
     let Some(i) = keys.iter().position(|k| *k == "FORMAT").map(|i| i + 1) else {
         return HashMap::new();
     };
@@ -317,7 +316,7 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
             .filter(|g| !g.is_empty())
             .map(str::to_owned)
             .collect();
-        let fmt = sample_format(r, &t.head);
+        let fmt = sample_format(r);
         let fmt_get = |k: &str| {
             fmt.get(k)
                 .filter(|v| !v.is_empty())
@@ -404,7 +403,6 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
         .set("consensus_note", cons_note);
     data.0
         .extend(counts.map(|(key, value)| (key.to_owned(), value)));
-    let _ = cells;
     Ok(Some((p, data.val())))
 }
 

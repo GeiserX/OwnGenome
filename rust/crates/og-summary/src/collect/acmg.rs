@@ -35,14 +35,14 @@
 
 use super::assets::{ACMG_SF_VERSION, Key, Limit, Lof, Rule, acmg_sf_rules, asset_rows};
 use super::clinvar::{
-    COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, obj, opt_int,
-    opt_s,
+    COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, opt_int,
 };
+use super::model::{obj, opt_s};
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule as PhaseRule};
 use super::text::{self, digits, format_map, gt_field, info_map};
 use super::two_hits::{DeletionInputs, locus_records};
 use indexmap::IndexMap;
-use og_vcf::Gt;
+use og_vcf::{Balance, Gt};
 use pycompat::json::Value;
 use pycompat::text::isdigit;
 use std::collections::{HashMap, HashSet};
@@ -245,12 +245,10 @@ pub fn call_check(
     {
         why.push(format!("DP {d} < {}", floor.call.dp));
     }
-    let alleles = f
-        .get("GT")
-        .and_then(|gt| Gt::parse(gt.as_bytes()))
-        .and_then(|gt| gt.called_diploid());
+    let genotype = f.get("GT").and_then(|gt| Gt::parse(gt.as_bytes()));
+    let balance = genotype.as_ref().and_then(Gt::balance);
     let depths: Vec<&str> = ad.split(',').collect();
-    if let Some([a, b]) = alleles
+    if let Some(balance) = balance
         && depths.len() > 1
         && depths.iter().all(|x| isdigit(x))
     {
@@ -259,16 +257,23 @@ pub fn call_check(
         if tot != 0 {
             let ab = n[1..].iter().sum::<i128>() as f64 / tot as f64;
             let (lo, hi) = floor.het_ab;
-            if (a == 0) != (b == 0) && !(lo <= ab && ab <= hi) {
-                why.push(format!(
+            // Name the call as written: one allele, two equal alleles, or two
+            // different alternate alleles (1/2), which is no homozygote.
+            let call = match genotype.as_ref().map(|g| g.alleles.as_slice()) {
+                Some([_]) => "a haploid call",
+                Some([a, b]) if a != b => "an all-alternate call",
+                _ => "a homozygous call",
+            };
+            match balance {
+                Balance::Het if !(lo <= ab && ab <= hi) => why.push(format!(
                     "alt reads {} of the depth on a heterozygote",
                     pycompat::fmt::fixed(ab, 2)
-                ));
-            } else if a == b && b != 0 && ab < floor.hom_ab {
-                why.push(format!(
-                    "alt reads {} of the depth on a homozygous call",
+                )),
+                Balance::AllAlt if ab < floor.hom_ab => why.push(format!(
+                    "alt reads {} of the depth on {call}",
                     pycompat::fmt::fixed(ab, 2)
-                ));
+                )),
+                _ => {}
             }
         }
     }
@@ -905,13 +910,13 @@ impl Phenotype {
     /// The VCF class is aggregated for the variant, with no class attached
     /// to individual conditions. Use the existing phenotype keys and shared
     /// condition IDs so known synonyms do not look like competing diseases.
-    fn ryr1_aggregate_review(&self, conditions: &[Condition]) -> Option<String> {
-        const GENE: &str = "RYR1";
+    fn aggregate_review(&self, gene: &str, conditions: &[Condition]) -> Option<String> {
         let matched: Vec<_> = conditions.iter().filter(|c| self.matches(c)).collect();
         if matched.is_empty() {
-            // RYR1 also causes myopathies. An umbrella condition alone provides
-            // insufficient evidence for an ACMG malignant hyperthermia result.
-            return (!conditions.iter().any(|c| explicit_disease(GENE, c)))
+            // RYR1 also causes myopathies, and CACNA1S periodic paralysis. An
+            // umbrella condition alone provides insufficient evidence for an
+            // ACMG malignant hyperthermia result.
+            return (!conditions.iter().any(|c| explicit_disease(gene, c)))
                 .then(|| format!(
                     "ClinVar's aggregate classification lacks a specific condition for {}. Check the condition-specific classification.",
                     self.name
@@ -920,7 +925,7 @@ impl Phenotype {
         let competing: Vec<_> = conditions
             .iter()
             .filter(|c| {
-                explicit_disease(GENE, c)
+                explicit_disease(gene, c)
                     && !self.matches(c)
                     && !matched
                         .iter()
@@ -937,6 +942,12 @@ impl Phenotype {
         })
     }
 }
+
+/// The genes ACMG lists for malignant hyperthermia. Each also causes other
+/// diseases (RYR1 myopathies, CACNA1S hypokalemic periodic paralysis), so a
+/// ClinVar class aggregated across conditions goes to review unless every
+/// explicit condition is malignant hyperthermia.
+const AGGREGATE_REVIEW: [&str; 2] = ["RYR1", "CACNA1S"];
 
 /// `{gene: phenotype}` of `acmg_sf.tsv`: the genes whose row has keys.
 pub fn phenotypes(assets: &str) -> Result<HashMap<String, Phenotype>, String> {
@@ -1052,11 +1063,12 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         );
                     }
                 }
-                // An aggregate RYR1 P/LP class can reflect myopathy even
-                // when the same allele is VUS for malignant hyperthermia.
+                // An aggregate RYR1 or CACNA1S P/LP class can reflect
+                // myopathy or periodic paralysis even when the same allele
+                // is VUS for malignant hyperthermia.
                 let review = phenotype
-                    .filter(|_| g == "RYR1")
-                    .and_then(|p| p.ryr1_aggregate_review(conditions));
+                    .filter(|_| AGGREGATE_REVIEW.contains(&g))
+                    .and_then(|p| p.aggregate_review(g, conditions));
                 if let Some(reason) = &review {
                     f.insert("rule_condition".into(), Value::Str(reason.clone()));
                 }
@@ -1891,6 +1903,34 @@ mod tests {
         assert_eq!(why, ["alt reads 0.75 of the depth on a homozygous call"]);
         let (weak, ..) = call_check("GT:GQ:DP:AD", "0/1:40:30:15,15", &f);
         assert!(!weak);
+    }
+
+    #[test]
+    fn a_haploid_alt_call_gets_the_same_balance_check_as_pgp_call() {
+        // A male chrX call (ABCD1) from a ploidy-1 caller: GT is a lone `1`.
+        // csq-rank marks AD=24,6 PGP_CALL=weak (AB0.20); the report must too.
+        let f = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:60:30:24,6", &f);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.20 of the depth on a haploid call"]);
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:60:30:2,28", &f);
+        assert!(!weak, "{why:?}");
+    }
+
+    #[test]
+    fn a_two_alt_call_is_not_named_homozygous() {
+        // 1/2 carries two different alternate alleles: weak on balance, as
+        // PGP_CALL says, but the reason must not call it a homozygote.
+        let f = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1/2:60:100:90,5,5", &f);
+        assert!(weak);
+        assert_eq!(
+            why,
+            ["alt reads 0.10 of the depth on an all-alternate call"]
+        );
+        let (weak, why, ..) = call_check("GT:AD", "1|1:5,15", &f);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.75 of the depth on a homozygous call"]);
     }
 
     #[test]

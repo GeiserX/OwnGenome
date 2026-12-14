@@ -155,7 +155,7 @@ fn bloodtype_rows() -> Vec<[String; 5]> {
     out
 }
 
-/// Step 41: the rows of [`bloodtype_rows`], checked against the systems
+/// Step 41: the rows of `bloodtype_rows`, checked against the systems
 /// `og bloodtype systems` names. A platelet or neutrophil antigen the
 /// phenotype lacks gets the marker table's meaning at the head of the
 /// note, as `og bloodtype report` writes it.
@@ -255,7 +255,7 @@ const TRAIT_GAPS: [&str; 2] = ["rs4410790", "rs4481887"];
 /// One site has reads but falls below step 42's genotype-quality floor.
 const LOW_GQ_SITE: &str = "rs10427255";
 
-/// Step 42: [`TRAIT_ALT_COPIES`] at the panel's positions, read by
+/// Step 42: `TRAIT_ALT_COPIES` at the panel's positions, read by
 /// `og traits table`. A panel row the demo gives no genotype and does not
 /// leave out on purpose stops the writer, so a new trait gets a value.
 pub fn traits(ctx: &Ctx, _rng: &mut Rng) -> Result<(), String> {
