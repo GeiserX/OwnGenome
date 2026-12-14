@@ -41,7 +41,7 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 - Each line in the output VCF is a variant in your genome that matches a known ClinVar entry
 - Step 6 intersects against the **pathogenic-only** ClinVar subset (Pathogenic + Likely_pathogenic). Every hit in this output is at a position ClinVar classifies as disease-associated — benign/VUS entries are excluded at the database level
 - The `CLNSIG` field confirms the classification
-- The screen checks alleles ClinVar classifies on their own. A classification given only to a haplotype or a genotype (`CLNSIGINCL` in ClinVar's VCF) and drug-response records are outside it; drug response is in the [pharmacogenomics chapter](pharmacogenomics.md)
+- The screen checks alleles ClinVar classifies on their own. A classification given only to a haplotype or a genotype (`CLNSIGINCL` in ClinVar's VCF) and records classified only as drug response are outside it (records with a pathogenic classification alongside drug response can still appear as hits); drug response is in the [pharmacogenomics chapter](pharmacogenomics.md)
 
 **What to expect:**
 - A handful of pathogenic/likely pathogenic hits is typical for a 30X WGS. This is a rough guide, not a measured range: the count depends on your ancestry, the ClinVar release, read depth and the caller, and step 6 counts records of every review status. Read each hit, not the count
