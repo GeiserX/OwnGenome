@@ -5,8 +5,8 @@
 # Input:  ExpansionHunter VCF produced by step 09 (and the sample's BAM, for RFC1)
 # Output: Annotated VCF in $GENOME_DIR/<sample>/expansion_hunter/, and
 #         <sample>_rfc1_motif.tsv when Stranger flags RFC1 (og str motif),
-#         <sample>_str_motifs.tsv when it flags another locus whose motif the
-#         catalog names (the FAME loci, SCA31, SCA37)
+#         <sample>_str_motifs.tsv for other flagged motif loci and entries
+#         marked MotifOnly (the FAME loci and SCA31)
 # Catalog: STRANGER_REPEATS=FILE, STRANGER_REPEATS=bundled for Stranger's
 # bundled GRCh38 one; by default the catalog step 09 ran on
 # (<sample>_eh_catalog.json, the STRchive one) when it carries Stranger's
@@ -139,7 +139,7 @@ else
 fi
 
 # The other loci whose motif decides (catalog fields PathogenicMotifs): one
-# row per locus Stranger flags, with the catalog's motifs. Only with a
+# row per flagged or MotifOnly locus present in the VCF. Only with a
 # catalog that names motifs, and again whenever Stranger ran; a not_checked
 # table (no BAM last time) is redone, as RFC1's is.
 if [ "${#CAT_ARGS[@]}" -eq 0 ]; then
@@ -157,7 +157,7 @@ elif [ -n "$STRANGER_RAN" ] || [ ! -e "$OTHER_TSV" ] || [ "$OUT_VCF" -nt "$OTHER
     --out "${SAMPLE}_str_motifs.tsv.part" "${MOTIF_ARGS[@]}"
   if [ -e "${OTHER_TSV}.part" ]; then
     mv "${OTHER_TSV}.part" "$OTHER_TSV"
-    echo "Motif count of the other flagged motif loci: ${OTHER_TSV}"
+    echo "Motif counts at other loci: ${OTHER_TSV}"
   else
     rm -f "$OTHER_TSV"
   fi

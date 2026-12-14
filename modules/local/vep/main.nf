@@ -39,8 +39,8 @@ process VEP_NORM {
     P=${meta.id}.vep_norm_pass.tmp.vcf.gz N=${meta.id}.vep_norm_split.tmp.vcf.gz T=${meta.id}.vep_norm_contigs.tmp.tsv
     bcftools view -f PASS,. -Oz -o \$P ${vcf}
     # -T keeps the contigs the reference holds: bcftools norm stops at the
-    # first record whose contig the FASTA lacks. -c w warns on a REF base
-    # that differs.
+    # first record whose contig the FASTA lacks. -c wx warns on a REF base
+    # that differs and leaves the record out, as step 13 does.
     awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > \$T
     OFF_REF=\$(bcftools index -s ${vcf} \\
         | awk -F'\\t' 'NR == FNR {ref[\$1] = 1; next} \$3 > 0 && !(\$1 in ref) {n++} END {print n + 0}' ${reference_fai} -)
@@ -53,7 +53,16 @@ process VEP_NORM {
     # bcftools early and, under pipefail, fail the test.
     HDR=\$(bcftools view -h \$P)
     case "\$HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM="--keep-sum AD" ;; esac
-    bcftools norm -m -any \$KEEP_SUM -c w -f ${reference} -T \$T -Oz -o \$N \$P
+    if ! bcftools norm -m -any \$KEEP_SUM -c wx -f ${reference} -T \$T -Oz -o \$N \$P 2> norm.log; then
+        cat norm.log >&2
+        exit 1
+    fi
+    cat norm.log >&2
+    REF_MISMATCH=\$(grep -c '^REF_MISMATCH' norm.log || true)
+    if [ "\$REF_MISMATCH" -gt 0 ]; then
+        echo "NOTICE: \$REF_MISMATCH records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they are left out of the annotation. The first: \$(awk -F'\\t' '/^REF_MISMATCH/ && n < 5 {printf "%s%s:%s", (n++ ? ", " : ""), \$2, \$3}' norm.log). Check that the VCF was called on this reference."
+    fi
+    rm -f norm.log
     # Keep the observed ALT of a partial GT, leaving its unread copy missing.
     bcftools view -i 'ALT!="." && GT~"[1-9]"' -Oz -o ${meta.id}.norm.vcf.gz \$N
     bcftools index -t ${meta.id}.norm.vcf.gz

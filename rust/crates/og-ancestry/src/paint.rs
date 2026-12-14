@@ -368,7 +368,7 @@ fn spans(pos: &[u32], runs: &[(usize, usize)]) -> Vec<(u64, u64)> {
 
 /// One chromosome's painting as an RFMix `.msp.tsv`: the group codes line,
 /// the column header, then one row per run of sites where neither
-/// haplotype's group changes, the rows touching (see [`spans`]). `sgpos`
+/// haplotype's group changes, the rows touching (see `spans`). `sgpos`
 /// and `egpos` are the cM of the row's first and last site, `n snps` its
 /// sites, and the last two columns each haplotype's group number.
 pub fn msp(

@@ -5,20 +5,12 @@ use pycompat::json::Value;
 
 use crate::model::{
     Card, Cell, HtmlPart, Inline, Layout, Line, Malformed, Section, State, Summary, Table, get,
-    is_str, need, py, truthy,
+    is_str, list, need, py, truthy,
 };
 use crate::notes::EXOMISER_NOTE;
 use crate::{html, text};
 
 const PATH: &str = "sections.exomiser.data";
-
-fn list<'a>(v: Option<&'a Value>, path: &str) -> Result<&'a [Value], Malformed> {
-    match v {
-        None => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Malformed(format!("{path} is not a list"))),
-    }
-}
 
 /// The terms searched, each with its label when it has one; `.` for none.
 pub fn terms(d: &Section<'_>) -> Result<String, Malformed> {

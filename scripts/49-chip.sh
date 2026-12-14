@@ -88,8 +88,10 @@ fi
 run_in --cpus "$THREADS" --memory 8g -e JAVA_TOOL_OPTIONS="$(jvm_opts 8g)" "$GATK_IMAGE" "${M2[@]}"
 run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" "$GATK_IMAGE" gatk LearnReadOrientationModel -I "$(cpath "${P}_f1r2.tar.gz")" \
   -O "$(cpath "${P}_orientation.tar.gz")"
+# --min-reads-per-strand 1: a change needs reads on both strands (filter
+# strict_strand), as in the CHIP curation of Vlasschaert et al. 2023.
 FILTER=(gatk FilterMutectCalls -R "${REF_FASTA_C}" -V "$(cpath "${P}_unfiltered.vcf.gz")"
-  --ob-priors "$(cpath "${P}_orientation.tar.gz")" -O "$(cpath "${P}_filtered.vcf.gz")")
+  --ob-priors "$(cpath "${P}_orientation.tar.gz")" --min-reads-per-strand 1 -O "$(cpath "${P}_filtered.vcf.gz")")
 # Another person's DNA in the sample adds alleles at a low VAF, the VAF of a
 # small clone. CalculateContamination estimates that share from the reads at
 # every site of the common-sites VCF, across the genome: the CHIP exons hold
@@ -116,13 +118,24 @@ run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" "$GATK_IMAGE" 
 echo "[3/4] Naming each change on its transcript (bcftools csq) and counting the depth (bcftools mpileup)..."
 # norm splits multi-allelic records, so AD and AF hold one ALT each; csq
 # --local-csq reads each record alone (a clone's changes need not share a
-# haplotype). mpileup counts what Mutect2 reads by default: mapping quality
+# haplotype). A split allele keeps the site's FILTER, which FilterMutectCalls
+# sets to PASS when any one allele passes; each allele's own result is in
+# INFO/AS_FilterStatus ("|" between alleles). Its header says Number=A, so
+# norm would cut it at the commas inside one allele's list: the new header
+# says Number=. and norm copies it whole, and --old-rec-tag OG_SPLIT names
+# the allele's index, for og chip report to read its own entry. query -u
+# lets a VCF without the AS_FilterStatus header through: og chip report then
+# holds every split allele and keeps the FILTER of a site that was not split.
+# mpileup counts what Mutect2 reads by default: mapping quality
 # 20 and up, base quality 10 and up, duplicates and secondary reads left out.
 # shellcheck disable=SC2016  # $1 to $7 belong to the inner bash
 run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c '
-    bcftools norm -m -any -f "$1" -Ou "$2" \
+    bcftools view -h "$2" | sed "s/<ID=AS_FilterStatus,Number=A,/<ID=AS_FilterStatus,Number=.,/" > "$5.hdr"
+    bcftools reheader -h "$5.hdr" "$2" \
+      | bcftools norm -m -any --old-rec-tag OG_SPLIT -f "$1" -Ou - \
       | bcftools csq -v 0 -f "$1" -g "$3" -s - --local-csq -Ou \
-      | bcftools query -f "%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t%INFO/BCSQ\t[%AD]\t[%AF]\t[%DP]\n" > "$5"
+      | bcftools query -u -f "%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t%INFO/BCSQ\t[%AD]\t[%AF]\t[%DP]\t%INFO/AS_FilterStatus\t%INFO/OG_SPLIT\n" > "$5"
+    rm -f "$5.hdr"
     bcftools mpileup -f "$1" -R "$4" -q 20 -Q 10 -B -d 100000 -a FORMAT/DP -Ou "$6" \
       | bcftools query -f "%CHROM\t%POS\t[%DP]\n" > "$7"' \
   _ "${REF_FASTA_C}" "$(cpath "${P}_filtered.vcf.gz")" "$(cpath "${P}.gff3")" "$(cpath "${P}.bed")" \

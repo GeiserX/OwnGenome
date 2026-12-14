@@ -96,7 +96,7 @@ fn cleanup_cli_child() {
 
 fn bash_cleanup(args: &[&str], dir: &Path, keep: &str) -> (i32, String, String) {
     let wrapper = dir.join("fake-og");
-    fs::write(
+    og_io::write_executable_script(
         &wrapper,
         r#"#!/usr/bin/env bash
 set -eu
@@ -111,9 +111,9 @@ cat "$OG_SETUP_TEST_CLEANUP_OUT"
 rm -f -- "$OG_SETUP_TEST_CLEANUP_OUT"
 exit "$rc"
 "#,
+        0o755,
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
     let script = format!(
         "og_bin() {{ printf '%s' \"$OG\"; }}\n{}\n{}\ndone_with \"$@\"",
         common_fn("og_setup"),

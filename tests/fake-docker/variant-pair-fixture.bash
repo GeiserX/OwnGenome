@@ -35,6 +35,24 @@ fixture_vcf_header() {
   printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$1"
 }
 
+# fake_private_copy ARGS...: answer the call that writes the private copy an
+# unpaired VCF is read from (bcftools view ... -o OUT --write-index=KIND IN):
+# copy IN to OUT and write a stand-in OUT.KIND. Fails for any other call.
+fake_private_copy() {
+  local out="" kind=""
+  [ "${1:-}" = bcftools ] && [ "${2:-}" = view ] || return 1
+  shift 2
+  while [ "$#" -gt 1 ]; do
+    case "$1" in
+      -o) out=$(host_path "$2") || return 1; shift 2 ;;
+      --write-index=*) kind=${1#--write-index=}; shift ;;
+      *) shift ;;
+    esac
+  done
+  [ -n "$out" ] && [ -n "$kind" ] || return 1
+  cp "$(host_path "$1")" "$out" && printf 'fake private index\n' > "${out}.${kind}"
+}
+
 # fake_input_check COMMAND ARGS...: answer the validator invocation behind
 # the fake Docker boundary. The fixture has no aliases, so normalize creates
 # no output. Recompute provenance from the actual mounted files rather than

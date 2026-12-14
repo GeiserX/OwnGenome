@@ -58,7 +58,7 @@ OwnGenome was called Personal-Genome-Pipeline until November 2026.
 - **Clinical screening:** known pathogenic variants from ClinVar, cancer predisposition panels with CPSR, VEP annotation with CADD, SpliceAI, REVEL and AlphaMissense, and slivar prioritisation of rare deleterious variants.
 - **Pharmacogenomics:** PharmCAT and pypgx star alleles (pypgx: 29 genes, 13 of them with copy number from the BAM), CYP2D6 structural alleles with Cyrius, CPIC dosing recommendations.
 - **Ancestry and lineage:** mitochondrial haplogroup and heteroplasmy, runs of homozygosity, ancestry placement against the 1000 Genomes panel (optional download), the Neanderthal and Denisovan segments you carry (optional download), polygenic risk scores for 11 conditions and traits (4 more as an academic research opt-in).
-- **Everything else the reads hold:** clonal haematopoiesis (CHIP) in the blood, with the detection limit at your depth (opt-in), HLA type, repeat expansions at STRchive's 82 disease loci (Huntington's, Fragile X, ALS among them), telomere content, sex-chromosome check, coverage statistics, one HTML report and a MultiQC summary.
+- **Everything else the reads hold:** clonal haematopoiesis (CHIP) in the blood, with the detection limit at your depth (opt-in), HLA type, repeat expansions at the 82 disease loci of STRchive's catalog (Huntington's, Fragile X, ALS among them), of which [step 9b](09b-stranger.md) grades 62 by size and leaves 20 ungraded, telomere content, sex-chromosome check, coverage statistics, one HTML report and a MultiQC summary.
 
 <figure markdown="span">
   ![The step 24 HTML report: a contents list on the left groups the sections into chapters (Quality, Clinical, Carrier, Medicines, Ancestry, Traits and scores); on the right, the report header with the sample, the run and the database dates, the Quality chapter with the quality control, hard-to-read genes and variant calling cards, and the Clinical chapter opening with the ClinVar screen and a bar chart of its hits by review stars, low-confidence calls shown apart](images/demo-html-report.png){ loading=lazy }
@@ -136,6 +136,10 @@ graph LR
 - Something broken: the [Troubleshooting guide](troubleshooting.md) first, then an [issue](https://github.com/GeiserX/OwnGenome/issues) with the step number, the full error text, your platform and your input type.
 - A security problem: follow the [security policy](https://github.com/GeiserX/OwnGenome/blob/main/SECURITY.md), never a public issue.
 - What is planned: the [roadmap on GitHub](https://github.com/GeiserX/OwnGenome/blob/main/ROADMAP.md). Sending a fix or a new step: [CONTRIBUTING.md](https://github.com/GeiserX/OwnGenome/blob/main/CONTRIBUTING.md).
+
+## Useful tools & discounts
+
+Looking for a 30X WGS kit (10% off with code `OWNGENOME` or `SERGIO`), encrypted off-site storage for raw FASTQ/BAM archives, or companion GeiserX tools? See [Tools & Discounts](tools.md).
 
 ## License
 
