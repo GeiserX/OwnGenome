@@ -6,7 +6,7 @@
 .github/workflows/guard.yml	11
 .github/workflows/rust.yml	1
 conf/containers.config	1
-modules/local/cyrius/main.nf	4
+modules/local/cyrius/main.nf	5
 modules/local/mito_variants/main.nf	1
 modules/local/pharmcat/main.nf	1
 rust/crates/og-dev/src/images.rs	6
@@ -35,13 +35,14 @@ rust/og/src/probe.rs	1
 rust/og/tests/port_scaffold.rs	1
 scripts/07-pharmacogenomics.sh	1
 scripts/20-mtoolbox.sh	1
-scripts/21-cyrius.sh	4
+scripts/21-cyrius.sh	3
 scripts/ci/changed-images.sh	17
 scripts/ci/check-images.sh	4
 scripts/ci/gen-containers-config.sh	11
 scripts/ci/image-smoke.sh	4
+scripts/lib/cyrius.sh	1
 scripts/owngenome-view.sh	1
-scripts/run-all.sh	2
+scripts/run-all.sh	1
 tests/e2e/cn-report-1-tables.sh	1
 tests/e2e/consumer-export-1.sh	3
 tests/e2e/followups-cn-1-couple-report.sh	2
@@ -60,6 +61,7 @@ tests/fake-docker/pypgx-cyp2d6-section-cyrius-plan.sh	2
 tests/fake-docker/reports-stale-step.sh	1
 tests/fake-docker/run-all-everything.sh	2
 tests/fake-docker/single-source-run-in.sh	4
+tests/nextflow/pgx_platform.sh	3
 tests/parity/gen/report-corpus.sh	2
 tests/rust/og-in-images.sh	2
 tests/smoke/commands.tsv	2
@@ -70,4 +72,5 @@ tests/smoke/pgsc-pyyaml.sh	1
 tests/smoke/pharmcat.sh	1
 tests/smoke/pypgx.sh	1
 tests/test_owngenome_view.sh	3
+tests/test_pgx_platform.sh	2
 tests/test_prs_memory.sh	3

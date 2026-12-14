@@ -243,7 +243,10 @@ DC="${G}/sample1/pypgx/sample1_cyp2d6_depth_check.tsv"
 # Step 36 passes no CYP2D6 call even when Cyrius and pypgx agree; the same
 # calls with a passed depth check are passed on (the control).
 OUTSIDE="${G}/sample1/pgx_consensus/sample1_outside_calls.tsv"
-printf 'Sample\tGenotype\tFilter\nsample1\t*1/*2\tPASS\n' > "$CY_TSV"
+{
+  printf 'Sample\tGenotype\tFilter\n%s\t' sample1
+  printf '*1/*2\tPASS\n'
+} > "$CY_TSV"
 run_expect 0 consensus-long "${SCRIPTS}/36-pgx-consensus.sh" sample1
 if grep -q '^CYP2D6' "$OUTSIDE" 2>/dev/null; then fail "step 36 passed a CYP2D6 call from a long-read BAM: $(cat "$OUTSIDE")"; fi
 printf 'metric\tvalue\nstatus\tok\nmessage\tfake\n' > "$DC"
