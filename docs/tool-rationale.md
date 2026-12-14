@@ -127,7 +127,7 @@ The pipeline runs up to three SV callers and merges their output (step 22). Each
 | **Output directory** | `manta/` | `delly/` | `cnvpytor/` |
 | **Docker image** | `MANTA_IMAGE` | `DELLY_IMAGE` | `CNVPYTOR_IMAGE` |
 | **Signal types** | Paired-end + split-read | Paired-end + split-read + read-depth | Read-depth only |
-| **Best for** | DEL, DUP, INV, small indels | INV, BND (translocations) | Large CNVs (>1 kb) |
+| **Best for** | DEL, DUP, INV, small indels | INV, BND (translocations) | Large CNVs (spanning many 1,000 bp bins) |
 | **Runtime (30-40x, measured)** | 22-41 min on 8 CPUs | 21 min - 3 h 19 min, on about one core | 14-20 min on 4 CPUs |
 | **Typical call count** | 3,000-5,000 SVs | 5,000-15,000 SVs | 500-2,000 CNVs |
 
