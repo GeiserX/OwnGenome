@@ -27,13 +27,17 @@ started=$SECONDS
 sampler=$!
 
 finish_resources() {
-    # The sampler runs until it is killed here. If it is gone already, it
+    # The sampler runs until it is killed here. If it is gone already, or
+    # exited non-zero as an unreaped zombie (which still accepts kill), it
     # stopped early and the extrema miss the rest of the run.
-    local sampling=complete
+    local sampling=complete wait_rc=0
     if ! kill "$sampler" 2>/dev/null; then
         sampling=incomplete
     fi
-    wait "$sampler" 2>/dev/null || true
+    wait "$sampler" 2>/dev/null || wait_rc=$?
+    if (( wait_rc != 0 && wait_rc != 143 )); then
+        sampling=incomplete
+    fi
     sample_resources >> "$sample" || sampling=incomplete
     awk -v elapsed="$((SECONDS-started))" -v sampling="$sampling" '
         NR == 1 {work_first=work_min=$3; docker_first=docker_min=$4}

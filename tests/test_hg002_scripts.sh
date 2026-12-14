@@ -210,5 +210,24 @@ fi
 resources 3 bash -c 'sleep 4; exit 7'
 if [ "$rc" = 7 ] && [ "$sampling" = incomplete ]; then ok "the benchmark's exit status survives an early sampler exit"; else bad "early sampler exit with a failing benchmark: exit ${rc}, sampling '${sampling}'"; fi
 
+# A sampler that exits 1 and is still an unreaped zombie when finish_resources
+# runs: kill "$sampler" returns 0 on the zombie, so wait's status must catch it.
+RZ="${T}/resources-zombie.sh"
+# shellcheck disable=SC2016 # the replacement is script text, not shell to expand
+sed -e 's/(while sleep 2; do sample_resources >> "\$sample" || exit 1; done)/(exit 1)/' \
+    -e 's/^env "\$@"$/:/' "$R" > "$RZ"
+rm -rf "${T}/report" "${T}/df.count"
+: > "${T}/summary.md"
+rc=0
+# shellcheck disable=SC2031 # the PATH of the fetch subshell is not wanted here
+PATH="${T}/rbin:${PATH}" OG_TEST_MEMINFO="${T}/meminfo" DF_COUNT="${T}/df.count" FAIL_AT=0 \
+  RUNNER_TEMP="$T" GITHUB_STEP_SUMMARY="${T}/summary.md" bash "$RZ" "${T}/report" true > "${T}/out" 2>&1 || rc=$?
+sampling=$(awk -F '\t' '$1 == "resource_sampling" {print $2}' "${T}/report/resources.tsv" 2>/dev/null)
+if [ "$rc" = 0 ] && [ "$sampling" = incomplete ] && grep -qF '::warning::The resource sampler stopped' "${T}/out"; then
+  ok "a zombie sampler that exited 1 is reported incomplete"
+else
+  bad "zombie sampler exit 1: exit ${rc}, sampling '${sampling}': $(cat "${T}/out")"
+fi
+
 if [ "$fails" -gt 0 ]; then echo "${fails} check(s) failed"; exit 1; fi
 echo "All HG002 script checks passed"
