@@ -1,1 +1,0 @@
-- Internal: removed files nothing reads: six empty placeholder files in assets/stub/, a saved local test log in tests/parity/evidence/, and a leftover .gitkeep in assets/live/plugins/.
