@@ -109,6 +109,8 @@ pub enum Mode<'a> {
 
 /// One record that can still pair with a later one.
 struct Part {
+    /// The record's place in the input, to tell a part from its own call.
+    rec: u64,
     pos: i64,
     end: i64,
     ref_: Vec<u8>,
@@ -122,8 +124,13 @@ struct Part {
 
 /// A call with an ALT allele that can lie between two parts.
 struct Call {
+    rec: u64,
     pos: i64,
     end: i64,
+    /// An ALT adds bases after the last reference base (an insertion
+    /// anchored there): they lie between two parts when the first part ends
+    /// on that base.
+    inserts_after: bool,
     hap: Option<Hap>,
     gt: Vec<u8>,
 }
@@ -148,6 +155,15 @@ fn call_end(pos: i64, ref_: &[u8], alt: &[u8], info: &[u8]) -> i64 {
         .filter_map(|l| whole(l.strip_prefix(b"-").unwrap_or(l)))
         .map(|l| pos + l as i64)
         .fold(by_ref, i64::max)
+}
+
+/// Whether an ALT of the call adds bases after its last reference base: a
+/// plain ALT that starts with REF and is longer, or a symbolic `<INS>`.
+fn inserts_after(ref_: &[u8], alt: &[u8]) -> bool {
+    split(alt, b',').iter().any(|a| {
+        a.starts_with(b"<INS")
+            || (plain(a) && a.len() > ref_.len() && upper(&a[..ref_.len()]) == upper(ref_))
+    })
 }
 
 /// The signature of a call between two parts. A phased call with no ALT
@@ -378,6 +394,7 @@ pub fn join(
     let mut parts: Vec<Part> = Vec::new();
     // Every call with an ALT allele that can still lie between two parts.
     let mut calls: Vec<Call> = Vec::new();
+    let mut rec = 0u64;
     let mut pending: BTreeMap<(i64, u64), Pair> = BTreeMap::new();
     let mut found = 0u64;
     // How the header defines FORMAT/GQ and FORMAT/DP.
@@ -433,6 +450,7 @@ pub fn join(
         if f.len() < 10 {
             continue;
         }
+        rec += 1;
         let Some(pos) = whole(f[1]).map(|p| p as i64) else {
             continue;
         };
@@ -451,8 +469,10 @@ pub fn join(
         calls.retain(|m| m.end >= pos - window);
         if carries {
             calls.push(Call {
+                rec,
                 pos,
                 end: call_end(pos, ref_, alt, nth(&f, 8)),
+                inserts_after: inserts_after(ref_, alt),
                 hap: if psl {
                     None
                 } else {
@@ -484,10 +504,13 @@ pub fn join(
             }
             // A call over the bases between the parts, on a copy the pair
             // may be on, means the combined ALT is not what that copy holds.
-            if calls
-                .iter()
-                .any(|m| m.pos < pos && m.end > b.end && may_share(&hap, m.hap.as_ref(), &m.gt))
-            {
+            // So does an insertion anchored on the first part's last base:
+            // its bases go right after that base, so between the parts.
+            if calls.iter().any(|m| {
+                m.pos < pos
+                    && (m.end > b.end || m.end == b.end && m.inserts_after && m.rec != b.rec)
+                    && may_share(&hap, m.hap.as_ref(), &m.gt)
+            }) {
                 continue;
             }
             let (mut fmt, mut smp) = hap.format_columns(
@@ -519,6 +542,7 @@ pub fn join(
         // sorted by POS), then write every pair that starts before them.
         parts.retain(|b| b.end >= pos - window);
         parts.push(Part {
+            rec,
             pos,
             end,
             ref_: ref_.to_vec(),

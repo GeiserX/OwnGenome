@@ -262,3 +262,35 @@ fn a_per_allele_phase_set_list_is_unresolved_phase() {
     );
     assert_eq!(got, Vec::<String>::new(), "{got:?}");
 }
+
+#[test]
+fn an_insertion_anchored_on_the_first_parts_last_base_stops_the_pair() {
+    // TCC at 4 puts CC right after the first part's base, so between the
+    // parts: a copy with it reads A CC G G, not the combined AGG.
+    let het = ("GT:GQ:DP", "0/1:60:40");
+    let got = joined(
+        "ins-at-end",
+        &vcf(&[
+            (4, "T", "A", het.0, het.1),
+            (4, "T", "TCC", het.0, het.1),
+            (6, "T", "G", het.0, het.1),
+        ]),
+    );
+    assert!(!got.iter().any(|j| j == OUTER), "{got:?}");
+    // Anchored one base before the first part, it is not between them.
+    let got = joined(
+        "ins-before",
+        &vcf(&[
+            (3, "C", "CAA", het.0, het.1),
+            (4, "T", "A", het.0, het.1),
+            (6, "T", "G", het.0, het.1),
+        ]),
+    );
+    assert!(got.iter().any(|j| j == OUTER), "{got:?}");
+    // A first part that is itself the insertion still joins.
+    let got = joined(
+        "ins-first",
+        &vcf(&[(4, "T", "TCC", het.0, het.1), (6, "T", "G", het.0, het.1)]),
+    );
+    assert_eq!(got, ["t:4:T:TCC|t:6:T:G"], "{got:?}");
+}
