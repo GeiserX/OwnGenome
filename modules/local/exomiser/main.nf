@@ -105,7 +105,9 @@ process EXOMISER {
             '--entrypoint ""' + (run_options.contains('--net') ? '' : ' --network none')
     }
 
-    publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode,
+    // overwrite: as EXOMISER_REPORT, so a run taken from the cache replaces the
+    // files of another run in the same --outdir
+    publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f.startsWith('results/') ? f.substring(8) : null }
 
     input:
@@ -161,7 +163,9 @@ process EXOMISER_REPORT {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode
+    // overwrite: Nextflow publishes a task taken from the cache (-resume) without
+    // overwriting, so the empty PED below would leave a family run's PED in place
+    publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(variants), path(terms, stageAs: 'searched_terms.tsv'), path(ped, stageAs: 'members.ped')   // the PED only in the family run
@@ -185,6 +189,7 @@ process EXOMISER_REPORT {
     // VCF publishes an empty PED instead: publishDir never removes a file, so
     // with no file the PED of an earlier family run in the same --outdir would
     // stay beside the new ranking, and the reports would read it as a family's.
+    // The publishDir's overwrite makes that hold for a task from the cache too.
     """
     cp ${terms} ${meta.id}_exomiser_terms.tsv
     if [ -e members.ped ]; then cp members.ped ${meta.id}_exomiser.ped; else : > ${meta.id}_exomiser.ped; fi
