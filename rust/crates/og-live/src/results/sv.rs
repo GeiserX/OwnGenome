@@ -1040,6 +1040,19 @@ mod tests {
         let old = findings_of(&call("4", "80", "hotspot R882"));
         assert!(old[0].text.contains("similar read counts"));
         assert!(!old[0].text.contains("more likely acquired"));
+        // No depth: og chip report could not run the fit test, so the
+        // missing sentence rules nothing out.
+        let no_depth = findings_of(&call(
+            "4",
+            "",
+            "possible clonal haematopoiesis (not a diagnosis): hotspot R882",
+        ));
+        assert!(
+            no_depth[0].text.contains("similar read counts"),
+            "{}",
+            no_depth[0].text
+        );
+        assert!(!no_depth[0].text.contains("more likely acquired"));
     }
 
     /// The live card and finding say "no frequency data", tell the
