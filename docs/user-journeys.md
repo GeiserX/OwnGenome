@@ -79,7 +79,7 @@ The first useful result is timed per walk from its first action, so a walk's jou
 
 | Journey | Goal | Surfaces | Outcome per walk | Commit | First useful result |
 | --- | --- | --- | --- | --- | --- |
-| W01-J1 | Install on a fresh Linux server | README, docs, setup | W01c: done with a minor issue. W02g: done with a minor issue. Setup did not finish in either walk: the clinical download was too slow (W01c-0, W02g-0). | a2976c13 | W01c 70 s, W02g 2 min 45 s (requirements installed) |
+| W01-J1 | Install on a fresh Linux server | README, docs, setup | W01c: done with a minor issue, up to the clinical download. W02g: done with a minor issue, up to the clinical download. The install itself was not reached: each walk stopped setup during the clinical download, which estimated 28 to 47 hours (W01c-0, W02g-0). | a2976c13 | W01c 70 s, W02g 2 min 45 s (requirements installed) |
 | W01-J2 | Try a small public sample | docs, run, test data | W01c: done with a minor issue. W02g: done with a minor issue. | a2976c13 | quick test took about 2 min (W01c) and 7 min (W02g) |
 | W01-J3 | Understand the first result | docs, report | W01c: done. W02g: done with a minor issue. | a2976c13 | as J2 |
 | W03-J1 | Which Nebula file, what computer, how long | docs, desktop | W03c2: done with help. W03g: done with a minor issue. W03c (superseded): done with help. | site | W03c2 26 s, W03g 58 s |
@@ -293,8 +293,8 @@ For twice-walked journeys, the cell gives the first walk, then the repeat. Block
 | --- | --- | --- | --- | --- |
 | D01, D02 | N01, docs and README, desktop | done with a minor issue or with help, both walks | none | 18 s, then 16 s |
 | P01, P02 | N02, docs and README, phone | done with help; P02 failed on the repeat | action budget | 20 s, then 11 s |
-| W01 to W05 | N03, demo, desktop | done or done with help; W02 failed on the repeat | a reload resets the replay moment | 37 s, then 29 s |
-| T01 to T05 | N04, demo, phone | done or done with help; T05 failed on the repeat | no save dialog in the test phone browser | 1 min 41 s, then 1 min 30 s |
+| W01 to W05 | N03, demo, desktop | done, done with help or done with a minor issue; W02 failed on the repeat | a reload resets the replay moment | 37 s, then 29 s |
+| T01 to T05 | N04, demo, phone | done with help or done with a minor issue; T05 failed on the repeat | no save dialog in the test phone browser | 1 min 41 s, then 1 min 30 s |
 | I01 to I03 | N05, README install, shell | failed, both walks | M, J | 1 min 56 s, then 3 min 33 s (checks only) |
 | Q01 to Q03 | N06, quick test | failed, both walks | M, W, action budget | 40 s, then 25 s (docs only) |
 | R01 to R06 | A01, public reads | failed | M, J | 4 min 1 s (download only) |
