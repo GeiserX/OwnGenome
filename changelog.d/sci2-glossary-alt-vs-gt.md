@@ -1,1 +1,0 @@
-- The glossary no longer says a VCF's ALT column is the allele the sample has. ALT lists the site's alternate alleles; the sample's genotype (GT) says which it carries.
