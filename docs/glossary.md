@@ -6,7 +6,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Allele** — One of the possible versions of a gene or variant at a specific position. You have two alleles at most positions (one from each parent). Example: at a SNP position, the reference allele might be `A` and the alternate allele `G`.
 
-**Allele Frequency (AF)** — How common a variant is in a population. AF=0.01 means 1% of the copies of that stretch of DNA in the population (alleles, two per person on a non-sex chromosome) carry it. That is about 2% of people with at least one copy, if the population mates at random (Hardy-Weinberg): the share of people is not the AF. Common in gnomAD and ClinVar annotations.
+**Allele Frequency (AF)** — How common a variant is in a population. AF=0.01 means 1% of the copies of that stretch of DNA in the population (alleles, two per person on an autosome) carry it. That is about 2% of people with at least one copy on an autosome, if the population mates at random (Hardy-Weinberg): the share of people is not the AF. Common in gnomAD and ClinVar annotations. On mitochondrial DNA (chrM), reported AF is instead the sample's allele fraction—the share of mtDNA copies carrying the variant—not a population frequency.
 
 **ALT** — The alternate allele; the version that differs from the reference genome. In a VCF file, ALT lists the alternate allele(s) seen at the site; the sample's genotype (GT) says which alleles it carries: `0` is REF, `1` the first ALT, `2` the second, `.` no call. With `REF=A, ALT=G`, a GT of `0/1` carries one `G`, and `0/0` carries none.
 
