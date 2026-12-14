@@ -41,8 +41,7 @@ fi
 BUNDLE="${G}/reference/pypgx-bundle"
 if [ ! -d "$BUNDLE" ]; then
   V="${PYPGX_IMAGE##*:}"
-  clone_shallow_with_retry "${V%%--*}" https://github.com/sbslee/pypgx-bundle.git "$BUNDLE" \
-    || { fail "the pypgx bundle clone"; finish; }
+  pypgx_bundle "${V%%--*}" "$BUNDLE" || { fail "the pypgx bundle download"; finish; }
 fi
 BANDS="${G}/reference/cytoBand.hg38.txt"
 [ -s "$BANDS" ] || bash -c '. "$1/scripts/lib/common.sh" && install_data_file cytoband' _ "$REPO"

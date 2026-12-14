@@ -170,4 +170,31 @@ check_eq "the report summary names the academic-only scores left out" \
 check "MultiQC report is written in the sample's folder" nonempty "${R}/multiqc/multiqc_report.html"
 check "a run of one sample writes no shared multiqc/" test ! -e "${NF_OUT}/multiqc"
 
+# --- the report receives every output the bash report reads -------------------
+# This run had telomere_hunter, mito_variants and hla_typing, so its report
+# fills the Telomere content (relative), Mitochondrial Analysis and HLA Typing
+# cards instead of saying "Not run" (the CPSR card, never run in CI, is the
+# control that the check can see "Not run").
+# section JSON KEY: the state of a section of a summary.json (ok, stale, missing, ...)
+section() { jq -r --arg k "$2" '.sections[$k].state // empty' "$1" 2>/dev/null; }
+# card HTML TITLE: "Not run" when the card titled TITLE says so, "filled" when it
+# is there and does not, "absent" when the report has no such card
+card() {
+  awk -v t="<h2>$2</h2>" '{s = s $0 "\n"}
+    END {
+      i = index(s, t)
+      if (!i) {print "absent"; exit}
+      r = substr(s, i); j = index(r, "<div class=\"card")
+      if (j) r = substr(r, 1, j - 1)
+      print index(r, ">Not run<") ? "Not run" : "filled"
+    }' 2>/dev/null < "$1" || echo absent
+}
+FQ="${G}/${R}"
+for c in "Telomere content (relative):telomere" "Mitochondrial Analysis:mito" "HLA Typing:hla"; do
+  check_eq "the report's ${c%%:*} card is filled" "$(card "${FQ}/${P}_report.html" "${c%%:*}")" filled
+  check_eq "and its summary.json section ${c##*:} is ok" "$(section "${FQ}/summary.json" "${c##*:}")" ok
+done
+check_eq "control: the check sees the CPSR card, which never runs here, as Not run" \
+  "$(card "${FQ}/${P}_report.html" "Cancer Predisposition")" "Not run"
+
 finish

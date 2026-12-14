@@ -43,7 +43,7 @@
 //! traceback, and a sample with an autosome under the phased minimum is not
 //! assessed (the Python assessed it once one site was phased).
 
-use crate::{Error, Outcome};
+use crate::{Error, Outcome, autosome};
 use og_filters::args::Spec;
 use og_io::Utf8;
 use og_tsv::{Options, Quoting};
@@ -96,12 +96,6 @@ const NEED_CALLS: [&str; 14] = [
     "cf",
 ];
 const NEED_STATS: [&str; 5] = ["sample_id", "call_rate", "cov_median", "baf_auto", "n_hets"];
-
-/// chr1 to chr22, with or without the prefix.
-fn autosome(c: &str) -> bool {
-    let n = c.strip_prefix("chr").unwrap_or(c);
-    crate::digits(n) && !n.starts_with('0') && n.parse::<u8>().is_ok_and(|v| (1..=22).contains(&v))
-}
 
 /// MoChA's number: NaN for `nan`, `.`, an empty or a missing cell.
 fn num(x: Option<&str>) -> f64 {
@@ -565,15 +559,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arms_and_autosomes() {
+    fn arm_labels() {
         assert_eq!(
             arms("chr20", Some("N"), Some("T")),
             "20q, to the q telomere"
         );
         assert_eq!(arms("7", Some("C"), Some("Y")), "7p and 7q");
         assert_eq!(arms("chr1", Some("N"), Some("N")), "1 (interstitial)");
-        assert!(autosome("chr22") && autosome("1") && !autosome("chr23") && !autosome("chrX"));
-        assert!(!autosome("chr01") && !autosome("chr0"));
     }
 
     #[test]

@@ -184,8 +184,8 @@ if norm_stale; then
     rm -f "${CLINVAR_NORM}.part.vcf.gz" "${CLINVAR_NORM}.part.vcf.gz.tbi"
     # The normalised copy is shared by every sample, so clinvar/ is writable here.
     run_in --rw "$(dirname "$CLINVAR_NORM")" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
-        | bcftools norm -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "${CLINVAR_NORM}.part.vcf.gz")' -"
+      bash -o pipefail -c "set -e; bcftools view --no-version -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
+        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "${CLINVAR_NORM}.part.vcf.gz")' -"
     bcftools_run --rw "$(dirname "$CLINVAR_NORM")" bcftools index -t "$(cpath "${CLINVAR_NORM}.part.vcf.gz")"
     rm -f "$CLINVAR_NORM"
     mv "${CLINVAR_NORM}.part.vcf.gz.tbi" "${CLINVAR_NORM}.tbi"
@@ -195,6 +195,20 @@ if norm_stale; then
   trap cleanup_input_validation EXIT
   exec 8<&-
 fi
+
+# Step 1b: the ClinVar file must be on this run's build. A GRCh37 file renamed
+# to chr names passes the contig check above, then misses true hits and
+# matches alleles at unrelated loci. og clinvar ref-check refuses it when its
+# ##reference= line names GRCh37 or hg19, or when bcftools norm -c w finds a
+# REF the reference lacks in more than 1 in 100 of its records. The copy is
+# checked on every run, so one built before this check is checked too.
+REFCHECK_LOG="${OUTPUT_DIR}/${SAMPLE}_clinvar_refcheck.log"
+run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+  bash -o pipefail -c "set -e
+    bcftools norm --no-version -c w -f '$(cpath "$REF")' -Ou -o /dev/null '$(cpath "$CLINVAR_NORM")' 2> '$(cpath "$REFCHECK_LOG")' \\
+      || { cat '$(cpath "$REFCHECK_LOG")' >&2; exit 1; }
+    /pgp-bin/og clinvar ref-check --log '$(cpath "$REFCHECK_LOG")' --label '${CLINVAR}' '$(cpath "$CLINVAR_NORM")'"
+rm -f "$REFCHECK_LOG"
 
 # Step 2: filter the sample. Callers that never write PASS (FILTER '.') would lose
 # every record under -f PASS, so fall back to '.,PASS' only when no record is PASS.
@@ -225,12 +239,13 @@ fi
 # hit from such a record (one length of a poly-T tract) must not read as het.
 # -c w warns REF_MISMATCH for a record whose REF is not the reference's and
 # keeps it as written; such a record matches no ClinVar allele, so the
-# summary counts them.
+# summary counts them. --no-version keeps command lines out of the header:
+# the input can be a private copy in a random folder (prepare_variant_inputs).
 PASS_VCF="${OUTPUT_DIR}/${SAMPLE}_pass.vcf.gz"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}_norm.log"
 if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bash -o pipefail -c "set -e; bcftools view -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
-    | bcftools norm -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
+  bash -o pipefail -c "set -e; bcftools view --no-version -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
+    | bcftools norm --no-version -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
     bcftools index -f -t '$(cpath "$PASS_VCF")'" 2> "$NORM_LOG"; then
   cat "$NORM_LOG" >&2
   rm -f "$NORM_LOG"
@@ -260,7 +275,7 @@ JOINED="${OUTPUT_DIR}/${SAMPLE}_joined.vcf.gz"
 CANDIDATES="${OUTPUT_DIR}/${SAMPLE}_candidates.vcf.gz"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -o pipefail -c "set -e
-    bcftools view '$(cpath "$PASS_VCF")' \
+    bcftools view --no-version '$(cpath "$PASS_VCF")' \
       | /pgp-bin/og clinvar join-adjacent --mode build --fasta '$(cpath "$REF")' \
       | bcftools norm --no-version -c w -d exact -f '$(cpath "$REF")' -Oz -o '$(cpath "$JOINED")' -
     bcftools index -f -t '$(cpath "$JOINED")'
@@ -285,7 +300,7 @@ echo "Combined alleles of neighbouring records: $(bcftools_run bcftools index -n
 # later step needs to know which one ClinVar asserted for this allele. Every
 # ClinVar release defines both; a hand-built ClinVar file without them (bcftools
 # annotate stops on a tag the file does not define) gives hits without them.
-CLINVAR_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT$(bcftools_run bcftools view -h "$(cpath "$CLINVAR_NORM")" \
+CLINVAR_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT$(bcftools_run bcftools view --no-version -h "$(cpath "$CLINVAR_NORM")" \
   | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
 case "$CLINVAR_COLS" in
   *CLNDN*CLNDISDB) ;;
@@ -327,21 +342,25 @@ mv "${HITS_TSV}.part" "$HITS_TSV"
 # the same contigs), written to their own table by og clinvar conflicting-hits.
 # Nothing above reads them, so the hits stay exactly what they were.
 if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
-  CONF_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNSIGCONF,INFO/CLNREVSTAT$(bcftools_run bcftools view -h "$(cpath "$CONFLICTING")" \
+  CONF_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNSIGCONF,INFO/CLNREVSTAT$(bcftools_run bcftools view --no-version -h "$(cpath "$CONFLICTING")" \
     | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
   CONF_NORM="${OUTPUT_DIR}/${SAMPLE}_conflicting_norm.vcf.gz"
   CONF_SHARED="${OUTPUT_DIR}/${SAMPLE}_conflicting_shared.vcf.gz"
+  CONF_LOG="${OUTPUT_DIR}/${SAMPLE}_conflicting_norm.log"
+  # The subset must be on this run's build too (Step 1b).
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bash -o pipefail -c "set -e
-      bcftools view -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CONFLICTING")' \\
-        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$CONF_NORM")' -
+      bcftools view --no-version -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CONFLICTING")' \\
+        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$CONF_NORM")' - 2> '$(cpath "$CONF_LOG")' \\
+        || { cat '$(cpath "$CONF_LOG")' >&2; exit 1; }
+      /pgp-bin/og clinvar ref-check --log '$(cpath "$CONF_LOG")' --label '${CONFLICTING}' '$(cpath "$CONF_NORM")'
       bcftools index -f -t '$(cpath "$CONF_NORM")'
       bcftools isec --no-version -n=2 -w1 -Oz -o '$(cpath "$CONF_SHARED")' '$(cpath "$CANDIDATES")' '$(cpath "$CONF_NORM")'
       bcftools index -f -t '$(cpath "$CONF_SHARED")'
       bcftools annotate --no-version -a '$(cpath "$CONF_NORM")' --pair-logic exact -c '${CONF_COLS}' -Ou '$(cpath "$CONF_SHARED")' \\
         | bcftools view --no-version -i 'GT~\"[1-9]\"' -Ov \\
         | /pgp-bin/og clinvar conflicting-hits --min-gq '${MIN_GQ}' --min-dp '${MIN_DP}' > '$(cpath "${CONFLICTING_TSV}.part")'"
-  rm -f "$CONF_NORM" "${CONF_NORM}.tbi" "$CONF_SHARED" "${CONF_SHARED}.tbi"
+  rm -f "$CONF_NORM" "${CONF_NORM}.tbi" "$CONF_SHARED" "${CONF_SHARED}.tbi" "$CONF_LOG"
 else
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
     /pgp-bin/og clinvar conflicting-hits --skip "run setup.sh --refresh clinvar" > "${CONFLICTING_TSV}.part"
@@ -359,7 +378,7 @@ rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_T
 # with '.' for a GQ or DP the file's header does not define.
 query_format() {
   local h gq=. dp=.
-  h=$(bcftools_run bcftools view -h "$(cpath "$1")")
+  h=$(bcftools_run bcftools view --no-version -h "$(cpath "$1")")
   grep -q '^##FORMAT=<ID=GQ,' <<< "$h" && gq='[%GQ]'
   grep -q '^##FORMAT=<ID=DP,' <<< "$h" && dp='[%DP]'
   printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\n' "$gq" "$dp"

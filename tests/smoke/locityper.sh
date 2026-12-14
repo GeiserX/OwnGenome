@@ -26,6 +26,8 @@
 # The loci are those of assets/locityper_loci.bed (HLA-DRB1, HLA-DQB1,
 # CYP2D6); the fixture has no read over FCGR or KIR.
 set -e
+# shellcheck source=tests/smoke/retry.sh
+. /smoke/retry.sh
 T=$(nproc)
 cd /out
 
@@ -40,10 +42,12 @@ rm -f r1.fq.gz r2.fq.gz
 echo "== 2. database"
 printf 'chr6\t32484347\t32593538\tHLA-DRB1\nchr6\t32652603\t32669077\tHLA-DQB1\nchr22\t42122284\t42152960\tCYP2D6\n' > loci.bed
 jellyfish count --canonical --lower-count 2 --out-counter-len 2 --mer-len 25 --threads "$T" --size 400M -o mini.jf mini.fa
-wget -q -O panel.tbi "${LOCITYPER_PANEL_URL}.tbi"
+retry wget -q -O panel.tbi "${LOCITYPER_PANEL_URL}.tbi"
 sha256sum panel.tbi | cut -d' ' -f1 > panel_tbi_sha256.txt
 [ "$(cat panel_tbi_sha256.txt)" = "$LOCITYPER_PANEL_TBI_SHA256" ] || { echo "panel .tbi sha256 $(cat panel_tbi_sha256.txt), want ${LOCITYPER_PANEL_TBI_SHA256}"; exit 1; }
-tabix -h "${LOCITYPER_PANEL_URL}##idx##/out/panel.tbi" chr6:32234347-32919077 chr22:41872284-42402960 | bgzip > panel.vcf.gz
+# shellcheck disable=SC2016  # $1 belongs to the inner sh
+retry sh -c 'tabix -h "$1##idx##/out/panel.tbi" chr6:32234347-32919077 chr22:41872284-42402960 > panel.vcf' _ "$LOCITYPER_PANEL_URL"
+bgzip -f panel.vcf
 tabix -p vcf panel.vcf.gz
 locityper target -d db -r mini.fa -j mini.jf -v panel.vcf.gz -g GRCh38 -L loci.bed -@ "$T" > target.log 2>&1 || { tail -n 30 target.log; exit 1; }
 locityper augment -d db -@ "$T" > augment.log 2>&1 || { tail -n 30 augment.log; exit 1; }
