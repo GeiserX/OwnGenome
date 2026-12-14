@@ -362,7 +362,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 d,
                 &[
                     ("PASS variants on chrM", "pass"),
-                    ("Heteroplasmic sites", "heteroplasmic"),
+                    ("Heteroplasmic alleles", "heteroplasmic"),
                 ],
             );
             let a = val(d, "annotation");

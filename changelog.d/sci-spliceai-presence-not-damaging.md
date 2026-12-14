@@ -1,1 +1,0 @@
-- Step 31's rare MODERATE predictor tier counts SpliceAI only when a delta score is 0.2 or more, as step 23 does. Any SpliceAI value, even all zeros, used to count as a damaging prediction.

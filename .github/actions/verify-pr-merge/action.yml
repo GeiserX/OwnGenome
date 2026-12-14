@@ -1,21 +1,23 @@
 name: Verify PR merge
-description: Check both parents of the checked-out merge against the PR event and the live target.
+description: Check that the checked-out merge tested the PR's live head on a base that is still on the live target.
 runs:
   using: composite
   steps:
     - shell: bash
       env:
-        EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
         BASE_REF: ${{ github.event.pull_request.base.ref }}
         EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         # Depth-one checkouts cannot resolve HEAD^1 or HEAD^2. The same
         # ordered parent IDs are in the commit header even at depth one.
         parents=$(git --no-replace-objects cat-file commit HEAD |
           awk 'NF == 0 { body=1 } !body && $1 == "parent" { printf "%s ", $2 }')
         read -r first second extra <<< "$parents"
-        if [[ -z "$first" || "$first" != "$EXPECTED_BASE" ]]; then
-          echo "stale merge ref: HEAD^1=${first:-missing} expected base $EXPECTED_BASE" >&2
+        if [[ ! "$first" =~ ^[a-f0-9]{40}$ ]]; then
+          echo "stale merge ref: HEAD^1=${first:-missing} is not a commit ID" >&2
           exit 1
         fi
         if [[ -z "$second" || "$second" != "$EXPECTED_HEAD" ]]; then
@@ -27,26 +29,53 @@ runs:
           exit 1
         fi
 
-        # A reopened PR may have both a stale merge and a stale event base.
+        # The tested base need not be the event's base or the live tip: a
+        # PR's evidence is keyed on the tree it tested. It must still be on
+        # the live target, and the PR's live head must still be the head
+        # this run tested. One ls-remote reads both refs.
         ref="refs/heads/$BASE_REF"
+        pull="refs/pull/$PR_NUMBER/head"
         for attempt in 1 2 3; do
-          if result=$(timeout 30 git ls-remote --exit-code --refs origin "$ref" 2>/dev/null); then
+          if result=$(timeout 30 git ls-remote --exit-code --refs origin "$ref" "$pull" 2>/dev/null); then
             break
           else
             rc=$?
           fi
           if [[ $rc == 2 || $attempt == 3 ]]; then
-            echo "stale merge: cannot verify live $ref" >&2
+            echo "stale merge: cannot verify live $ref and $pull" >&2
             exit 1
           fi
           sleep "$attempt"
         done
-        live=${result%%$'\t'*}
-        if [[ ! "$live" =~ ^[a-f0-9]{40}$ || "$result" != "$live"$'\t'"$ref" ]]; then
-          echo "stale merge: cannot verify live $ref" >&2
+        live=$(awk -v r="$ref" '$2 == r { print $1 }' <<< "$result")
+        live_head=$(awk -v r="$pull" '$2 == r { print $1 }' <<< "$result")
+        if [[ "$result" != "$live"$'\t'"$ref"$'\n'"$live_head"$'\t'"$pull" ||
+              ! "$live" =~ ^[a-f0-9]{40}$ || ! "$live_head" =~ ^[a-f0-9]{40}$ ]]; then
+          echo "stale merge: cannot verify live $ref and $pull" >&2
           exit 1
         fi
-        if [[ "$first" != "$live" ]]; then
-          echo "stale merge: HEAD^1=$first live $ref=$live" >&2
+        if [[ "$live_head" != "$EXPECTED_HEAD" ]]; then
+          echo "stale merge: live $pull=$live_head tested head $EXPECTED_HEAD" >&2
+          exit 1
+        fi
+        [[ "$first" == "$live" ]] && exit 0
+
+        # The checkout is depth one, so ask GitHub whether the tested base
+        # is an ancestor of the live target: "ahead" means live is first
+        # plus commits on top. Any other answer means the target no longer
+        # holds the tested base (a rewritten or force-pushed branch).
+        for attempt in 1 2 3; do
+          if status=$(timeout 30 gh api "repos/$REPO/compare/$first...$live" --jq .status 2>/dev/null) &&
+              [[ -n "$status" ]]; then
+            break
+          fi
+          if [[ $attempt == 3 ]]; then
+            echo "stale merge: cannot verify HEAD^1=$first is on live $ref=$live" >&2
+            exit 1
+          fi
+          sleep "$attempt"
+        done
+        if [[ "$status" != ahead ]]; then
+          echo "stale merge: HEAD^1=$first is not on live $ref=$live (compare: $status)" >&2
           exit 1
         fi

@@ -3794,8 +3794,24 @@ fn live_site_genome_viewer() {
         td.join("aligned/T_sorted.bam.bai"),
     )
     .unwrap();
-    fs::copy(sd.join("vcf/S.vcf.gz"), ud.join("vcf/U.vcf.gz")).unwrap();
-    fs::copy(sd.join("vcf/S.vcf.gz.tbi"), work.join("outside.vcf.gz.tbi")).unwrap();
+    // U's VCF gets the index og builds for it, marker included, so the viewer
+    // would serve it; that index is then moved out of GENOME_DIR and linked
+    // back. The marker still vouches for it, so only the out-of-root rule
+    // keeps the track and both files unserved.
+    let u_vcf = ud.join("vcf/U.vcf.gz");
+    fs::copy(sd.join("vcf/S.vcf.gz"), &u_vcf).unwrap();
+    let owned = Command::new(&og)
+        .args(["vcf", "index", "--own"])
+        .arg(&u_vcf)
+        .output()
+        .unwrap();
+    assert!(
+        owned.status.success(),
+        "og vcf index --own: {}",
+        String::from_utf8_lossy(&owned.stderr)
+    );
+    fs::copy(ud.join("vcf/U.vcf.gz.tbi"), work.join("outside.vcf.gz.tbi")).unwrap();
+    fs::remove_file(ud.join("vcf/U.vcf.gz.tbi")).unwrap();
     std::os::unix::fs::symlink(work.join("outside.vcf.gz.tbi"), ud.join("vcf/U.vcf.gz.tbi"))
         .unwrap();
     let odd = gd.join("reference/my ref#1?.fasta");

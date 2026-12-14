@@ -122,7 +122,7 @@ pub type Genotyped = IndexMap<String, Site>;
 /// How the VCF was read, for the log and the tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// Through its `.tbi` or `.csi`.
+    /// Through the index og built for it.
     Index,
     /// One pass over every line.
     Stream,
@@ -748,20 +748,10 @@ fn indexed_records(path: &str, sites: &Genotyped) -> Result<Option<Vec<(i64, Str
     Ok(Some(out))
 }
 
-/// The VCF's index reader, when there is one to trust: a `.tbi` or `.csi`
-/// beside it, for VCF lines, no older than the VCF.
+/// The VCF's index reader, when og built that index for this very file
+/// ([`og_io::owned_index`]). Any other index beside it is never read.
 fn usable_index(path: &str) -> Option<og_io::tabix::Reader> {
-    let vcf_time = std::fs::metadata(path).ok()?.modified().ok()?;
-    let index = [".tbi", ".csi"].into_iter().find_map(|ext| {
-        let p = format!("{path}{ext}");
-        Path::new(&p).is_file().then_some(p)
-    })?;
-    let index_time = std::fs::metadata(&index).ok()?.modified().ok()?;
-    if index_time < vcf_time {
-        return None;
-    }
-    let reader = og_io::tabix::Reader::with_index(path, &index).ok()?;
-    (reader.index().conf().preset == og_io::tabix::Preset::Vcf).then_some(reader)
+    og_io::owned_index::open(Path::new(path))
 }
 
 /// `samtools bedcov` output over the marker sites (name in column 6) and the

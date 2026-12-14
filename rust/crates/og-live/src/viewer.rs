@@ -279,7 +279,8 @@ fn file_name(path: &Path) -> String {
 
 /// The config for `sample`: the reference (`fasta`, with its `.fai`
 /// beside it), the reads (with their index, required), the VCF and the SV
-/// VCF (read in pieces with a `.tbi` or `.csi`, whole without), and the
+/// VCF (read in pieces through an index og built for it, whole without:
+/// [`og_io::owned_index`]), and the
 /// start locus ([`check_locus`]).
 pub fn build_config(
     sample: &str,
@@ -348,7 +349,9 @@ pub fn build_config(
             ("format", s("vcf")),
             ("url", url(path)),
         ];
-        match index_of(&[plus(path, ".tbi"), plus(path, ".csi")]) {
+        // Only an index og built for this very file: any other may lack
+        // records the file holds, and the viewer would not show them.
+        match og_io::owned_index::index_path(path) {
             Some(idx) => t.push(("indexURL", url(&idx))),
             None => t.push(("indexed", Value::Bool(false))),
         }
