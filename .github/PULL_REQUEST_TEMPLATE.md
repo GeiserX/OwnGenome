@@ -1,3 +1,5 @@
+<!-- For now, pull requests from outside the project are closed. Please open an issue instead: https://github.com/GeiserX/OwnGenome/issues/new (see CONTRIBUTING.md). -->
+
 ## Summary
 
 <!-- What does this PR change and why? -->

@@ -50,6 +50,8 @@ use crate::ytree::{MIN_DEPTH, PAR1_END, PAR2_START, TABLES};
 use crate::{Error, Outcome};
 use og_filters::args::{self, Spec};
 use og_io::Utf8;
+use pycompat::path::basename;
+use pycompat::path::join_rel as os_path_join;
 use std::fmt::Write as _;
 use std::io::Write;
 
@@ -518,20 +520,6 @@ fn private_snps(r: &Run<'_>) -> Outcome {
         drops[Gate::OutsideCallable as usize],
         drops[Gate::Public as usize],
     ))
-}
-
-/// `os.path.join(dir, name)` for a relative `name`.
-fn os_path_join(dir: &str, name: &str) -> String {
-    if dir.is_empty() || dir.ends_with('/') {
-        format!("{dir}{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
-/// `os.path.basename`.
-fn basename(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
 }
 
 const SPEC: Spec = Spec {

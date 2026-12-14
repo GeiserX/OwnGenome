@@ -12,12 +12,19 @@
 //!   BGZF writer that compresses on many cores.
 //! - [`tabix`]: the lines of a region of a bgzipped file, through its
 //!   `.tbi` or `.csi` index, as `tabix FILE seq:beg-end` prints them.
+//! - [`owned_index`]: the only way og reads a VCF through an index: one og
+//!   built for that very file, proven by the marker it wrote beside it.
 //! - [`tabix_write`]: `og vcf index`, the `.tbi` htslib 1.24 writes for a
 //!   BGZF VCF.
+//! - [`zip`]: a zip read as Python's `zipfile` reads it, each member
+//!   streamed out with its CRC-32 checked.
 
+pub mod assets;
 pub mod bgzf;
+pub mod owned_index;
 pub mod tabix;
 pub mod tabix_write;
+pub mod zip;
 
 use flate2::bufread::GzDecoder;
 use std::fs::{self, File};
@@ -216,6 +223,7 @@ pub struct AtomicFile {
     tmp: PathBuf,
     target: PathBuf,
     out: Option<BufWriter<File>>,
+    failure: Option<io::Error>,
 }
 
 /// The number in the next temporary name, so two files open in one process
@@ -244,7 +252,11 @@ impl AtomicFile {
         for _ in 0..TMP_TRIES {
             let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
             let mut tmp_name = std::ffi::OsString::from(".");
-            tmp_name.push(name);
+            // Leave space for the suffix even at the 255-byte component
+            // limit. The process and sequence still distinguish open files.
+            if name.len() <= 210 {
+                tmp_name.push(name);
+            }
             tmp_name.push(format!(".tmp-{pid}-{n}"));
             let tmp = target.with_file_name(tmp_name);
             match new_file(&tmp, mode) {
@@ -254,6 +266,7 @@ impl AtomicFile {
                         tmp,
                         target,
                         out: Some(BufWriter::new(f)),
+                        failure: None,
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => taken = Some(e),
@@ -263,9 +276,24 @@ impl AtomicFile {
         Err(taken.expect("at least one name was tried"))
     }
 
-    /// Flushes and renames over the target. On an error the temporary file
+    // A failed direct write leaves nothing in BufWriter for commit to flush.
+    // Interrupted writes are retried by write_all and need not abort the file.
+    fn record_error(&mut self, error: &io::Error) {
+        if error.kind() != io::ErrorKind::Interrupted && self.failure.is_none() {
+            self.failure = Some(match error.raw_os_error() {
+                Some(code) => io::Error::from_raw_os_error(code),
+                None => io::Error::new(error.kind(), error.to_string()),
+            });
+        }
+    }
+
+    /// Flushes and renames over the target. On an error, including a prior
+    /// write or flush failure other than `Interrupted`, the temporary file
     /// is removed and the target is untouched.
     pub fn commit(mut self) -> io::Result<()> {
+        if let Some(error) = self.failure.take() {
+            return Err(error);
+        }
         let out = self.out.take().expect("committed once");
         let done = out
             .into_inner()
@@ -353,10 +381,18 @@ fn new_file(path: &Path, mode: u32) -> io::Result<File> {
 
 impl Write for AtomicFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.out.as_mut().expect("not committed").write(buf)
+        let result = match self.out.as_mut().expect("not committed").write(buf) {
+            Ok(0) if !buf.is_empty() => Err(io::ErrorKind::WriteZero.into()),
+            result => result,
+        };
+        result.inspect_err(|e| self.record_error(e))
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.out.as_mut().expect("not committed").flush()
+        self.out
+            .as_mut()
+            .expect("not committed")
+            .flush()
+            .inspect_err(|e| self.record_error(e))
     }
 }
 
@@ -445,6 +481,47 @@ pub fn sv_genotype(gt: &str, copies: Option<u8>) -> SvGenotype {
         [".", _] | [_, "."] if copies == Some(2) => Partial,
         _ => Unresolved,
     }
+}
+
+/// Test helper: writes an executable script via a short-lived `/bin/sh` child
+/// process so the calling process never opens the target inode for writing.
+///
+/// On Linux, if a test thread creates an executable script with
+/// `std::fs::write` while another thread forks, the forked child inherits the
+/// write descriptor until it execs; executing the script in that window fails
+/// with `ETXTBSY` ("Text file busy"). Creating the file in a single-threaded
+/// child process and waiting for it to exit guarantees no live write
+/// descriptor exists before the caller executes the script.
+#[doc(hidden)]
+#[cfg(unix)]
+pub fn write_executable_script(path: &Path, body: &str, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut child = std::process::Command::new("/bin/sh")
+        .args([
+            "-eu",
+            "-c",
+            "umask 077 && rm -f -- \"$1\" && cat > \"$1\"",
+            "write-script",
+        ])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(body.as_bytes())?;
+    }
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "write_executable_script({}) exited with {status}",
+            path.display()
+        )));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 #[cfg(test)]
@@ -547,6 +624,36 @@ mod tests {
         let mut s = String::new();
         let mut r = reader(io::Cursor::new(junk)).unwrap();
         assert!(r.read_to_string(&mut s).is_err());
+    }
+
+    #[test]
+    fn atomic_commit_rejects_prior_write_and_flush_errors() {
+        let dir = std::env::temp_dir().join(format!("og-io-failure-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("out");
+        fs::write(&target, b"old").unwrap();
+        for capacity in [0, 64] {
+            let mut f = AtomicFile::create(&target).unwrap();
+            f.write_all(b"prefix").unwrap();
+            f.flush().unwrap();
+
+            // Force a direct write or a buffered flush to fail, then restore
+            // the working handle so commit alone would succeed.
+            let read_only = File::open(&target).unwrap();
+            let working = f.out.replace(BufWriter::with_capacity(capacity, read_only));
+            let error = if capacity == 0 {
+                f.write_all(b"suffix").unwrap_err()
+            } else {
+                f.write_all(b"suffix").unwrap();
+                f.flush().unwrap_err()
+            };
+            f.out = working;
+
+            assert_eq!(f.commit().unwrap_err().kind(), error.kind());
+            assert_eq!(fs::read(&target).unwrap(), b"old");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -662,5 +769,38 @@ mod bounded_line_tests {
             );
         }
         assert!(!input.read_line(&mut line).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_script_preserves_bytes_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("og-io-script-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let script = dir.join("sub dir").join("run.sh");
+        let body = "#!/bin/sh\nprintf '%s\\n' \"-n\" \"%s\" \"$(dirname \"$0\")\"\n";
+        write_executable_script(&script, body, 0o700).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), body);
+        assert_eq!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let out = std::process::Command::new(&script).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("-n\n%s\n{}\n", script.parent().unwrap().display())
+        );
+        // Overwriting an existing script replaces its contents and mode.
+        write_executable_script(&script, "#!/bin/sh\necho replaced\n", 0o755).unwrap();
+        assert_eq!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        let out = std::process::Command::new(&script).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"replaced\n");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

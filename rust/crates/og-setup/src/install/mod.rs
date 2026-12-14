@@ -22,7 +22,8 @@
 //! [`Ported::made`]) and answers it in its `run`, so adding one edits no
 //! shared list and no shared test. [`keep`] holds the raw-download helpers
 //! of scripts/lib/common.sh (`adopt`, `done_with`, and `mv`, `rm -rf`,
-//! `mkdir -p` as coreutils does them) for every module.
+//! `mkdir -p` as coreutils does them) and the small shell helpers
+//! (`dirname`, `cat`, `[ A -nt B ]`, a sha256 of bytes) for every module.
 
 pub mod annotation;
 pub mod base;
@@ -787,8 +788,8 @@ impl Run {
         fetch(&r, &knobs, err).is_ok()
     }
 
-    /// `_get URL -` of common.sh with its errors discarded: the body, or
-    /// `None` when the transfer failed.
+    /// One transfer of URL with no retry (`og setup fetch --get URL -`), its
+    /// errors discarded: the body, or `None` when the transfer failed.
     pub fn get_quiet(&self, url: &str) -> Option<Vec<u8>> {
         let knobs = Knobs::from(&self.vars.lookup()).ok()?;
         fetch::get_quiet(url, &knobs)

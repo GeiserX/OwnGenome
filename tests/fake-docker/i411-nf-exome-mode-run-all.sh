@@ -43,7 +43,7 @@ NOT_RUN='skipped (not run: exome)'
 mapfile -t LIST < <(awk '/^def exome_skipped_tools\(\)/ {f = 1; next} f && /^}/ {exit} f' "${REPO_ROOT}/workflows/exome.nf" \
   | grep -oE "'[a-z0-9_]+'" | tr -d "'")
 declare -A STEP=([cnvpytor]=18 [roh]=11 [telomere_hunter]=10 [archaic]=43 [mocha]=51 [viral]=47 [cyrius]=21
-  [parascopy]=35 [locityper]=53 [mei]=50)
+  [parascopy]=35 [locityper]=53 [mei]=50 [duphold]=15)
 [ "${#LIST[@]}" -ge "${#STEP[@]}" ] || fail "read ${#LIST[@]} names from exome_skipped_tools() of workflows/exome.nf: ${LIST[*]}"
 for t in "${LIST[@]}"; do [ -n "${STEP[$t]:-}" ] || fail "workflows/exome.nf leaves out '${t}': add its step number to STEP here"; done
 for t in "${!STEP[@]}"; do [[ " ${LIST[*]} " == *" ${t} "* ]] || fail "workflows/exome.nf no longer lists '${t}': update STEP and this case"; done
@@ -98,11 +98,11 @@ for t in roh telomere_hunter; do [[ ",${TL}," != *",${t},"* ]] || fail "WES, def
 
 # --- 4. the control: a whole genome ----------------------------------------------------------
 printf 'run\tmodel_type\tWES\n' > "$manifest"
-run_expect 0 wgs env TOOLS=roh,telomere_hunter,manta,delly,survivor_merge,mosdepth "${SCRIPTS}/run-all.sh" sample1 male
+run_expect 0 wgs env TOOLS=roh,telomere_hunter,manta,delly,duphold,survivor_merge,mosdepth "${SCRIPTS}/run-all.sh" sample1 male
 require_model 'default WGS after WES' ''
 TL=$(tools_of "$(last_nf)")
-for s in 10 11 16 22; do [ "$(row "$s")" = ok ] || fail "WGS: step ${s} reads '$(row "$s")', want ok"; done
-[ "$TL" = roh,mosdepth,telomere_hunter,manta,delly,survivor_merge ] || fail "WGS: --tools is '${TL}'"
+for s in 10 11 15 16 22; do [ "$(row "$s")" = ok ] || fail "WGS: step ${s} reads '$(row "$s")', want ok"; done
+[ "$TL" = roh,mosdepth,telomere_hunter,manta,delly,duphold,survivor_merge ] || fail "WGS: --tools is '${TL}'"
 [ -z "$(not_run_steps)" ] || fail "WGS: steps read '${NOT_RUN}': $(not_run_steps)"
 output_lacks wgs 'not run: exome'
 # An interval filename can contain text that looks like an option.

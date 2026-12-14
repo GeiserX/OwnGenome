@@ -3,8 +3,9 @@
 use super::acmg::{same_allele, words};
 use super::assets::carrier_genes;
 use super::clinvar::{
-    Floor, Hit, HitRecords, VarKey, condition_fields, names_dominant_condition, obj, opt_int,
+    Floor, Hit, HitRecords, VarKey, condition_fields, names_dominant_condition, opt_int,
 };
+use super::model::obj;
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
 use super::two_hits::{DeletionInputs, locus_records};

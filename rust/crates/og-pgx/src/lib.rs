@@ -25,12 +25,12 @@
 
 mod cli;
 pub mod guidance;
-pub mod pyio;
+mod pyio;
 pub mod report;
 pub mod sections;
-pub mod status;
+mod status;
 pub mod tables;
 
-pub use cli::{CpicArgs, cpic_report, main, step36_outside};
+pub use cli::main;
 pub use report::{GeneCall, Parsed};
 pub use status::{Status, is_non_normal, is_normal};

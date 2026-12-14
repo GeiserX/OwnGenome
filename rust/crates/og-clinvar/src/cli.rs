@@ -6,6 +6,7 @@
 //! og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
 //! og clinvar conflicting-subset [CLINVAR_VCF]
 //! og clinvar conflicting-hits [--min-gq N] [--min-dp N] [--skip WHY | HITS_VCF]
+//! og clinvar ref-check --log NORM_LOG [--label NAME] NORMALISED_VCF
 //! ```
 //!
 //! `join-adjacent`, `hits` and the two `conflicting-` verbs read standard input when the VCF is missing, and
@@ -20,13 +21,14 @@ use std::io::{self, BufRead, BufWriter, Write};
 use og_intervals::fasta::Indexed;
 
 use crate::join::{self, Mode, WINDOW};
-use crate::{CallFloor, conflicting, hits, sites};
+use crate::{CallFloor, conflicting, hits, refcheck, sites};
 
 const USAGE: &str = "usage: og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
        og clinvar hits [--with-call-evidence] [HITS_VCF]
        og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
        og clinvar conflicting-subset [CLINVAR_VCF]
-       og clinvar conflicting-hits [--min-gq N] [--min-dp N] [--skip WHY | HITS_VCF]";
+       og clinvar conflicting-hits [--min-gq N] [--min-dp N] [--skip WHY | HITS_VCF]
+       og clinvar ref-check --log NORM_LOG [--label NAME] NORMALISED_VCF";
 
 /// The usage, then each option's meaning and default: what `--help` prints.
 fn help() -> String {
@@ -41,8 +43,11 @@ fn help() -> String {
   --skip WHY    conflicting-hits: the subset was not checked; write '# not checked: WHY' and the header, no row
   --with-call-evidence  hits: append the clinical confirmation reason as column 14
   --no-gvcf     deep-intronic: there is no gVCF, so a site with no record is a no call
+  --log FILE    ref-check: the standard error of bcftools norm -c w -f REF over the ClinVar file
+  --label NAME  ref-check: the file to name in the messages (default: NORMALISED_VCF)
   join-adjacent, hits, conflicting-subset and conflicting-hits read standard input when the VCF is missing; any VCF given as - is standard input.
   conflicting-subset keeps the records of a ClinVar VCF whose CLNSIG is conflicting and whose CLNSIGCONF counts a Pathogenic or Likely_pathogenic submission.
+  ref-check exits 1 when the ClinVar file is not on the run's reference build: its ##reference= line names GRCh37 or hg19, or more than 1 in 100 of its records have a REF the reference lacks.
 "
     )
 }
@@ -172,6 +177,7 @@ pub fn main(args: &[String]) -> u8 {
             },
         },
         "conflicting-hits" => conflicting_hits(rest, &mut out),
+        "ref-check" => ref_check(rest, &mut out),
         other => return refuse(&format!("unknown clinvar verb '{other}'")),
     };
     match out.flush() {
@@ -294,4 +300,51 @@ fn conflicting_hits(args: &[String], out: &mut impl Write) -> u8 {
         },
     };
     conflicting::table(input, skip, &floor, out).map_or_else(|e| fail(what, &e), |()| 0)
+}
+
+fn ref_check(args: &[String], out: &mut impl Write) -> u8 {
+    let l = match Line::parse(args, &["--log", "--label"], &[]) {
+        Ok(l) => l,
+        Err(e) => return refuse(&e),
+    };
+    let Some(log) = l.get("--log") else {
+        return refuse("the following arguments are required: --log");
+    };
+    let [vcf] = l.files.as_slice() else {
+        return refuse("ref-check reads one normalised ClinVar VCF");
+    };
+    let label = l.get("--label").unwrap_or(vcf);
+    let what = "ref-check";
+    let read = input(Some(vcf))
+        .map_err(|e| format!("{vcf}: {e}"))
+        .and_then(|v| {
+            let g = og_io::open(log).map_err(|e| format!("{log}: {e}"))?;
+            refcheck::read(v, g).map_err(|e| e.to_string())
+        });
+    let c = match read {
+        Ok(c) => c,
+        Err(e) => return fail(what, &e),
+    };
+    match refcheck::verdict(&c) {
+        Ok(()) => writeln!(
+            out,
+            "ClinVar build check of {label}: {} of {} records have a REF the reference lacks{}",
+            c.mismatches,
+            c.records,
+            c.reference
+                .as_deref()
+                .map_or_else(String::new, |r| format!("; ##reference={r}"))
+        )
+        .map_or_else(|e| fail(what, &e), |()| 0),
+        Err(why) => {
+            eprintln!("ERROR: {label} is refused: {why}.");
+            eprintln!(
+                "  Matching its CHROM, POS, REF and ALT would miss true hits and report alleles at other loci."
+            );
+            eprintln!(
+                "  Use the GRCh38 ClinVar that scripts/setup.sh installs (clinvar/clinvar_pathogenic_chr.vcf.gz)."
+            );
+            1
+        }
+    }
 }
