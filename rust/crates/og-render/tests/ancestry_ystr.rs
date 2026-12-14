@@ -720,11 +720,11 @@ fn the_csv_and_the_tsv_follow_the_panel_and_damaged_input_stops() {
         .map(|r| r.marker)
         .collect();
     let o = run(&d, &[("DYS393", good("4"))]);
-    assert_eq!(o.csv[0], ["marker", "value", "confidence"]);
+    assert_eq!(o.csv[0], ["marker", "value", "confidence", "scale"]);
     let csv_names: Vec<&str> = o.csv[1..].iter().map(|r| r[0].as_str()).collect();
     assert_eq!(csv_names, names);
-    assert_eq!(o.csv[1], ["DYS393", "13", "high"]);
-    assert_eq!(o.csv[5], ["DYS385a", "", "not callable"]);
+    assert_eq!(o.csv[1], ["DYS393", "13", "high", "ftdna"]);
+    assert_eq!(o.csv[5], ["DYS385a", "", "not callable", ""]);
     let tsv_names: Vec<&str> = o.rows.iter().map(|r| r["marker"].as_str()).collect();
     assert_eq!(tsv_names, names);
 
