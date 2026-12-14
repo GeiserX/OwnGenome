@@ -77,7 +77,7 @@ HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,f
 In the Nextflow pipeline the family workflow of `--pedigree` makes the joint call, so one run does both:
 
 ```bash
-nextflow run main.nf --input samples.csv --pedigree pedigree.tsv --somalier_sites ... \
+nextflow run main.nf --input samples.csv --reference /path/to/GRCh38.fasta --pedigree pedigree.tsv --somalier_sites ... \
   --hpo HP:0001156,HP:0001363 --exomiser_data ${GENOME_DIR}/reference/exomiser-2602 \
   --exomiser_proband child --exomiser_family --exomiser_unaffected mother,father
 ```
