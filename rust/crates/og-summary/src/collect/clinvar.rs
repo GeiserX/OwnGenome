@@ -604,48 +604,50 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
             (header.map(String::as_str) != Some(og_clinvar::conflicting::COLUMNS))
                 .then(|| "not checked: the table is empty or has no header line".to_owned())
         });
-    let body = lines
-        .iter()
-        .filter(|l| !l.starts_with('#'))
-        .map(|l| Ok::<_, std::io::Error>(l.clone()));
-    let mut rows = Vec::new();
-    for r in pycompat::csv::DictReader::new(body, '\t', pycompat::csv::Quoting::Minimal) {
-        let r = r.map_err(|e| format!("{}: {e}", e.exception()))?;
-        if hide && text::cell(&r, "gene").is_some_and(crate::secondary_findings::hides) {
-            continue;
-        }
-        let Some(pos) = digits(text::cell(&r, "pos")) else {
-            continue;
-        };
-        let s = |k: &str| Value::Str(text::cell_or(&r, k).to_owned());
-        let n = |k: &str| opt_int(digits(text::cell(&r, k)));
-        let dot = |k: &str| text::cell(&r, k).filter(|v| !v.is_empty() && *v != ".");
-        let ids = dot("condition_ids")
-            .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
-            .unwrap_or_default();
-        rows.push(obj([
-            ("chrom", s("chrom")),
-            ("pos", Value::Int(pos)),
-            ("ref", s("ref")),
-            ("alt", s("alt")),
-            ("genotype", s("genotype")),
-            ("gene", s("gene")),
-            ("clinvar_id", s("clinvar_id")),
-            ("stars", n("stars")),
-            ("review_status", s("review_status")),
-            ("submissions", s("submissions")),
-            ("plp_submissions", n("plp_submissions")),
-            ("clinvar_condition", opt_s(dot("condition"))),
-            ("clinvar_condition_ids", Value::Array(ids)),
-            ("dp", n("dp")),
-            ("gq", n("gq")),
-            (
-                "low_confidence",
-                Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
-            ),
-        ]));
-    }
     let checked = note.is_none();
+    let mut rows = Vec::new();
+    if checked {
+        let body = lines
+            .iter()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| Ok::<_, std::io::Error>(l.clone()));
+        for r in pycompat::csv::DictReader::new(body, '\t', pycompat::csv::Quoting::Minimal) {
+            let r = r.map_err(|e| format!("{}: {e}", e.exception()))?;
+            if hide && text::cell(&r, "gene").is_some_and(crate::secondary_findings::hides) {
+                continue;
+            }
+            let Some(pos) = digits(text::cell(&r, "pos")) else {
+                continue;
+            };
+            let s = |k: &str| Value::Str(text::cell_or(&r, k).to_owned());
+            let n = |k: &str| opt_int(digits(text::cell(&r, k)));
+            let dot = |k: &str| text::cell(&r, k).filter(|v| !v.is_empty() && *v != ".");
+            let ids = dot("condition_ids")
+                .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
+                .unwrap_or_default();
+            rows.push(obj([
+                ("chrom", s("chrom")),
+                ("pos", Value::Int(pos)),
+                ("ref", s("ref")),
+                ("alt", s("alt")),
+                ("genotype", s("genotype")),
+                ("gene", s("gene")),
+                ("clinvar_id", s("clinvar_id")),
+                ("stars", n("stars")),
+                ("review_status", s("review_status")),
+                ("submissions", s("submissions")),
+                ("plp_submissions", n("plp_submissions")),
+                ("clinvar_condition", opt_s(dot("condition"))),
+                ("clinvar_condition_ids", Value::Array(ids)),
+                ("dp", n("dp")),
+                ("gq", n("gq")),
+                (
+                    "low_confidence",
+                    Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
+                ),
+            ]));
+        }
+    }
     Ok(obj([
         ("checked", Value::Bool(checked)),
         ("note", opt_s(note.as_deref())),
@@ -1144,19 +1146,30 @@ mod tests {
     #[test]
     fn a_table_that_was_not_checked_is_never_zero() {
         let d = Dir::new("conflicting-skip");
-        let p = d.put(
-            "skip.tsv",
-            format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
-        );
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
-            panic!("not an object")
-        };
-        assert_eq!(v["checked"], Value::Bool(false));
-        assert_eq!(
-            v["note"],
-            Value::Str("not checked: run setup.sh --refresh clinvar".into())
-        );
-        assert_eq!(v["count"], Value::Null);
-        assert_eq!(v["hits"], Value::Array(vec![]));
+        for (name, body) in [
+            (
+                "skip.tsv",
+                format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
+            ),
+            (
+                "skip-with-rows.tsv",
+                format!(
+                    "# not checked: run setup.sh --refresh clinvar\n{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided\tPathogenic(2)\t2\t.\t.\t30\t20\tno\n"
+                ),
+            ),
+        ] {
+            let p = d.put(name, body);
+            let Value::Object(v) = conflicting(&p, false).unwrap() else {
+                panic!("not an object")
+            };
+            assert_eq!(v["checked"], Value::Bool(false), "{name}");
+            assert_eq!(
+                v["note"],
+                Value::Str("not checked: run setup.sh --refresh clinvar".into()),
+                "{name}"
+            );
+            assert_eq!(v["count"], Value::Null, "{name}");
+            assert_eq!(v["hits"], Value::Array(vec![]), "{name}");
+        }
     }
 }
