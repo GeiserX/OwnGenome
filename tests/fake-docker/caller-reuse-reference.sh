@@ -60,7 +60,7 @@ case "$args" in
     exit 0 ;;
   *" configureStrelkaGermlineWorkflow.py "*)
     d=$(host_path "$(opt --runDir)")
-    mkdir -p "$d" && printf '#!/usr/bin/env python\n' > "${d}/runWorkflow.py"
+    mkdir -p "$d" && printf '# stub runWorkflow\n' > "${d}/runWorkflow.py"
     exit 0 ;;
   *"/runWorkflow.py "*)
     d=$(host_path /genome/sample1/vcf_strelka2/results/variants)
