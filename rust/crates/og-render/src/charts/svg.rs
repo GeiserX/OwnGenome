@@ -427,7 +427,7 @@ fn ideogram(sp: &Spec) -> Result<String, Malformed> {
             + &text(
                 x0 + 20.0,
                 (y + 8) as f64,
-                "run of homozygosity, 5 MB or more",
+                "run of homozygosity, 5 Mb or more",
                 &small,
             )?
             + &format!(

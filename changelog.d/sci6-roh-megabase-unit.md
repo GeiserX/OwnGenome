@@ -1,0 +1,1 @@
+- The runs-of-homozygosity lines, chart labels and note in both reports give lengths in Mb (megabases), not MB (megabytes).
