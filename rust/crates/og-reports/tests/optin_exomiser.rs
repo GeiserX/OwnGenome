@@ -642,6 +642,30 @@ fn the_report_keeps_the_top_ranks_and_their_contributing_variants() {
 }
 
 #[test]
+fn the_family_file_follows_the_vcf_sample_order_not_the_pedigree_order() {
+    // Exomiser writes GENOTYPE in the order of the VCF's samples, and the
+    // reports name each genotype by the PED's line order, so the PED must
+    // list the members as the VCF does, whatever order pedigree.tsv uses.
+    let d = Dir::new("family-order");
+    let ped = d.put("pedigree.tsv", PEDIGREE);
+    let out = d.p("fam.ped");
+    let (code, err) = prepare(
+        &d,
+        "HP:0001156",
+        &["DAD", "SIB", "S1"],
+        &["--pedigree", &ped, "--ped", &out],
+        true,
+    );
+    assert_eq!(code, 0, "{err}");
+    let order: Vec<String> = fs::read_to_string(&out)
+        .unwrap()
+        .lines()
+        .map(|l| l.split('\t').nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(order, ["DAD", "SIB", "S1"]);
+}
+
+#[test]
 fn a_family_genotype_names_each_member() {
     let d = Dir::new("famreport");
     d.put(
