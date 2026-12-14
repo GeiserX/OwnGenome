@@ -759,6 +759,8 @@ report-render	cb-nfbad	cb-nfbad.html	#730: The review-star chart gives confirmat
 report-render	cb-notbi	cb-notbi.html	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures.
 report-render	cb-no-assets	cb-no-assets.html	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures.
 report-render	all-nf	all-nf.html	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures.
+report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	m-couple	m-couple.html	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures.
 report-render	m-couple-empty	m-couple-empty.html	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures.
 report-render	m-clinical-stale	m-clinical-stale.html	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures.
@@ -883,38 +885,3 @@ report-render	m-release-empty	m-release-empty.txt	the text report shows unknown 
 lookup-query	indexed	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture indexes are not og's, so each read notes that and streams the file
 lookup-query	no-annotation	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture index is not og's, so each read notes that and streams the file
 lookup-query	plain	stderr	the no-index note names og vcf index --own, the index og reads, instead of bcftools index -t
-report-charts	a-escape	a-escape_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-failed	a-failed_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-full	a-full_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-missing	a-missing_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-no-painting	a-no-painting_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-numbers	a-numbers_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-painting	a-painting_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-partial	a-partial_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-prs-raw	a-prs-raw_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-prs-sex	a-prs-sex_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-since	a-since_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-stale	a-stale_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-unreadable	a-unreadable_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	a-y-calls	a-y-calls_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	all-bad	all-bad_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	c-bad1	c-bad1_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	c-full	c-full_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	c-nf	c-nf_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	m-optin-empty	m-optin-empty_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	m-optin-ok	m-optin-ok_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	m-optin-partial	m-optin-partial_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	m-optin-since	m-optin-since_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	m-optin-stale	m-optin-stale_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-consumer-reasons	s-consumer-reasons_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-consumer-stale	s-consumer-stale_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sexloss-chrx	s-sexloss-chrx_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sexloss-detected	s-sexloss-detected_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sexloss-failed	s-sexloss-failed_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sexloss-gain-stale	s-sexloss-gain-stale_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sexloss-not-estimated	s-sexloss-not-estimated_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sexloss-odd	s-sexloss-odd_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sv-mixed	s-sv-mixed_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-charts	s-sv-stale	s-sv-stale_charts.json	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-render	all-bad	all-bad.html	Lengths of runs of homozygosity read Mb (megabases), not MB.
-report-render	c-bad1	c-bad1.html	Lengths of runs of homozygosity read Mb (megabases), not MB.

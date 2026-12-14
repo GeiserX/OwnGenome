@@ -1,1 +1,0 @@
-- Internal: three shell helpers nothing called any more (fastp_total_reads, vcf_header_samples and _get) are gone from scripts/lib/common.sh, their tests now check the Rust code og setup runs, and comments that still pointed at the retired Bash setup are corrected.

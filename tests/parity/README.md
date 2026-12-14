@@ -12,7 +12,8 @@ goldens that recorded deliberate changes in the Rust ports.
 | `gen/` | Generators that stage inputs. The large synthetic VEP, ClinVar, consumer, and IBD generators use fixed seeds. |
 | `golden/fixtures/` | Small fixture archives captured from the retired generators and historical catalogs. |
 | `golden/TOOL/CASE/` | Expected exit, stdout, stderr, and output files. |
-| `known.tsv` | Record of archived oracle differences and deliberate golden updates. |
+| `known.tsv` | Frozen record of archived oracle differences and deliberate golden updates. It takes no new rows. |
+| `known.d/` | New rows of that record, one `NAME.tsv` file per pull request, with the same four tab-separated columns: tool, case, item, reason. Name the file after the pull request's topic or number. |
 
 Inputs are comma-separated. Use `gen:SCRIPT` for a generator, `fixture:NAME` for
 a frozen input archive, or `-` for an empty input list. Name an in-place edit in
@@ -42,8 +43,11 @@ Set `OG` to the absolute path of a prebuilt binary to use it. Set `PARITY_WORK` 
 an absolute scratch directory to retain the case's files and actual results.
 When a change intentionally alters an expectation, review the case output in
 that directory and update the affected golden in the same pull request. Record
-the changed case, output, and reason in `known.tsv` when the current expectation
-intentionally differs from the archived oracle. To recompute a checksum, pass
+the changed case, output, and reason in a new `known.d/NAME.tsv` file when the current expectation
+intentionally differs from the archived oracle. A pull request adds its own
+file and never edits `known.tsv`: rows added to one shared file put every
+other open pull request in conflict on GitHub. `tests/test_parity_known.sh`
+checks the shape of every file and fails on a row that appears twice. To recompute a checksum, pass
 the comparison kind and the actual filename to
 `og dev parity-compare --canonical` and pipe the result to `sha256sum`.
 
@@ -60,8 +64,8 @@ OG="$PWD/rust/target/release/og" PARITY_WORK="$PARITY_WORK" \
 
 `mktemp -d` gives `PARITY_WORK` an absolute scratch directory. Inspect
 `run/report-render/stale/files` beneath it. Copy intended changes into
-`tests/parity/golden/report-render/stale`. Record the case, output and reason in
-`known.tsv` when the expectation intentionally differs from the archived oracle.
+`tests/parity/golden/report-render/stale`. Record the case, output and reason in a
+`known.d/NAME.tsv` file when the expectation intentionally differs from the archived oracle.
 For another affected report, replace the case selector and paths.
 
 The `cn-engine` goldens come from the per-gene tools at
