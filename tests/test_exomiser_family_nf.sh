@@ -40,6 +40,8 @@ if [ -z "$OG" ]; then
   done
 fi
 { [ -n "$OG" ] && [ -x "$OG" ]; } || need "no og binary (set OG_BIN)"
+# absolute, so the link to it under ${WORK}/bin resolves (a relative OG_BIN would not)
+OG="$(cd "$(dirname "$OG")" && pwd)/$(basename "$OG")"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -303,6 +305,38 @@ if [ -n "$t" ] && passes_pedigree "$(dirname "$t")/.command.sh"; then
   pass "real family run: the same check sees EXOMISER_PREPARE's --pedigree (control)"
 else
   fail "real family run: the check does not see EXOMISER_PREPARE's --pedigree"
+fi
+
+# A run taken from the cache (-resume) publishes without overwriting unless the
+# publishDir says overwrite: the same --outdir gets a one-person run, then a
+# family run, then the first run resumed. Its EXOMISER_REPORT comes from the
+# cache and its empty PED must still replace the family run's.
+cache_run() { # workdir table args...: real scripts, one --outdir for all three runs
+  local w=$1 table=$2; shift 2
+  (cd "${WORK}/in" && EXOMISER_STANDIN_TABLE="${WORK}/in/${table}" PATH="${WORK}/bin:$PATH" \
+     nextflow run "${REPO}/tests/nf/exomiser_real.nf" -ansi-log false -c "${WORK}/real.config" \
+     -work-dir "${WORK}/${w}" --outdir "${WORK}/o-cache" --t_data "${WORK}/data" "$@") > "${WORK}/cache.log" 2>&1
+}
+ped_file="${WORK}/o-cache/S1/exomiser/S1_exomiser.ped"
+if cache_run w-cache1 one.tsv -name one_first --t_sample S1 --t_vcf "${WORK}/in/one.vcf.gz" \
+   && cache_run w-cache2 family.tsv --t_sample S1 --t_vcf "${WORK}/in/fam.vcf.gz" \
+        --t_vcf_index "${WORK}/in/fam.vcf.gz.tbi" --t_pedigree "${WORK}/in/pedigree.tsv" --t_unaffected DAD \
+   && [ -s "$ped_file" ] \
+   && sid=$(cd "${WORK}/in" && nextflow log 2> /dev/null | awk '/one_first/ {for (i = 1; i <= NF; i++) if ($i ~ /^[0-9a-f]{8}-[0-9a-f]{4}-/) print $i}' | head -1) \
+   && [ -n "$sid" ] \
+   && cache_run w-cache1 one.tsv -resume "$sid" --t_sample S1 --t_vcf "${WORK}/in/one.vcf.gz"; then
+  if grep -q 'Cached process > EXOMISER_REPORT' "${WORK}/cache.log"; then
+    pass "resumed one-person run: EXOMISER_REPORT comes from the cache (control)"
+  else
+    fail "resumed one-person run: EXOMISER_REPORT did not come from the cache, so this proves nothing"
+  fi
+  if [ -e "$ped_file" ] && [ ! -s "$ped_file" ]; then
+    pass "resumed one-person run: its empty PED replaces the family run's"
+  else
+    fail "resumed one-person run: the family run's PED is still published"
+  fi
+else
+  tail -20 "${WORK}/cache.log"; fail "the one-person, family, resumed one-person runs did not all run"
 fi
 
 echo
