@@ -15,8 +15,7 @@ planted-page-error = []
 pycompat.workspace = true
 indexmap.workspace = true
 regex.workspace = true
-
-[dev-dependencies]
+# The synthetic module writes BGZF blocks.
 flate2.workspace = true
 
 [lints]
