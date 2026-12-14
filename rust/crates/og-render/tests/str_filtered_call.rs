@@ -143,3 +143,30 @@ fn a_call_with_no_filter_result_is_not_graded_as_passed() {
         assert!(!doc.contains("within the usual size range"), "{doc}");
     }
 }
+
+/// A flagged call ExpansionHunter did not pass is not assessed, so the
+/// flagged count is not "Outside the normal range (Stranger)" in either
+/// report; the same call passed still is.
+#[test]
+fn a_filtered_flag_is_not_counted_outside_the_normal_range() {
+    let passed = reports(
+        "pass-full-badge",
+        &dmpk("PASS", "normal,full_mutation", "5/80", "5-5/78-82"),
+    );
+    for doc in [&passed.0, &passed.1] {
+        assert!(doc.contains("Outside the normal range (Stranger)"), "{doc}");
+    }
+    for (name, filter) in [("lowdepth-full-badge", "LowDepth"), ("dot-full-badge", ".")] {
+        let (txt, page) = reports(
+            name,
+            &dmpk(filter, "normal,full_mutation", "5/80", "5-5/78-82"),
+        );
+        for doc in [&txt, &page] {
+            assert!(
+                !doc.contains("Outside the normal range (Stranger)"),
+                "{doc}"
+            );
+            assert!(doc.contains("Repeat results to review"), "{doc}");
+        }
+    }
+}

@@ -371,11 +371,15 @@ fn shown_flags(d: &Value) -> Result<Vec<&Value>, Malformed> {
     Ok(shown)
 }
 
-fn flagged_label(flagged: &[&Value]) -> &'static str {
-    if flagged
-        .iter()
-        .any(|l| clinical_status(l).is_ok_and(|status| !status.is_empty()))
-    {
+/// A flagged call ExpansionHunter did not pass is not assessed, so it is a
+/// result to review, never a count outside the normal range.
+fn flagged_label(loci: &[Value], flagged: &[&Value]) -> &'static str {
+    if flagged.iter().any(|l| {
+        clinical_status(l).is_ok_and(|status| !status.is_empty())
+            || get(l, "locus", PATH).ok().flatten().is_some_and(|locus| {
+                failed_filter(full_row(loci, l, locus)).is_ok_and(|f| f.is_some())
+            })
+    }) {
         "Repeat results to review"
     } else {
         "Outside the normal range (Stranger)"
@@ -559,8 +563,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     } else if !stranger {
         w.push("  Stranger (step 9b) did not run. No Stranger grades are available.".to_owned());
     } else if !flagged.is_empty() {
-        w.push(format!("  {}: {}", flagged_label(&flagged), flagged.len()));
         let loci = list(d, "loci")?;
+        w.push(format!(
+            "  {}: {}",
+            flagged_label(loci, &flagged),
+            flagged.len()
+        ));
         for &l in &flagged {
             let path = format!("{PATH}.flagged[]");
             let locus = need(l, "locus", &path)?;
@@ -708,7 +716,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 Colour::Yellow
             };
             Line::Stat(
-                flagged_label(&flagged).to_owned(),
+                flagged_label(list(d, "loci")?, &flagged).to_owned(),
                 Inline::Badge(flagged.len().to_string(), colour),
             )
         });
