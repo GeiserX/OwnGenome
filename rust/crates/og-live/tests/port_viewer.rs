@@ -2227,27 +2227,48 @@ fn pinned_igv(dir: &Path) -> PathBuf {
     };
     let (version, sha) = (pin("IGV_JS_VERSION"), pin("IGV_JS_SHA256"));
     let path = dir.join(format!("igv-{version}.min.js"));
+    let sha256 = |p: &Path| {
+        let sum = Command::new("shasum")
+            .args(["-a", "256"])
+            .arg(p)
+            .output()
+            .or_else(|_| Command::new("sha256sum").arg(p).output())
+            .expect("shasum or sha256sum");
+        String::from_utf8_lossy(&sum.stdout)
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
     if !path.is_file() {
+        // Tests share the cache, in threads and in processes: each downloads
+        // to its own file and publishes it only once it has the pinned hash,
+        // so none reads a partial download.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part = dir.join(format!(
+            "igv-{version}.min.js.{}-{n}.part",
+            std::process::id()
+        ));
         let url = format!("https://cdn.jsdelivr.net/npm/igv@{version}/dist/igv.min.js");
         let ok = Command::new("curl")
             .args(["-fsSL", "--retry", "3", "-o"])
-            .arg(&path)
+            .arg(&part)
             .arg(&url)
             .status()
             .is_ok_and(|s| s.success());
-        assert!(ok, "cannot download {url}");
+        if !ok {
+            let _ = fs::remove_file(&part);
+            panic!("cannot download {url}");
+        }
+        let got = sha256(&part);
+        if got != sha {
+            let _ = fs::remove_file(&part);
+            panic!("the downloaded igv.min.js has sha256 {got}, versions.env pins {sha}");
+        }
+        fs::rename(&part, &path).unwrap();
     }
-    let sum = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(&path)
-        .output()
-        .or_else(|_| Command::new("sha256sum").arg(&path).output())
-        .expect("shasum or sha256sum");
-    let got = String::from_utf8_lossy(&sum.stdout)
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_owned();
+    let got = sha256(&path);
     if got != sha {
         let _ = fs::remove_file(&path);
         panic!("igv.min.js has sha256 {got}, versions.env pins {sha}");
