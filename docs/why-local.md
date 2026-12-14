@@ -18,14 +18,15 @@ Your genome is the most permanent piece of personal data you have. Unlike a pass
 
 **This pipeline keeps your data local:**
 
-- No pipeline script sends your reads, alignments or variants anywhere, and the pipeline has no telemetry, analytics or tracking of its own. Every step runs its containers with networking turned off (`--network none`); only `setup.sh` gives a container network, to install data and the opt-in Cyrius.
+- No pipeline script sends your reads, alignments or variants anywhere, and the pipeline has no telemetry, analytics or tracking of its own. With Docker (the single-step scripts and Nextflow's `docker` profile), every step runs its containers with networking turned off (`--network none`); only `setup.sh` gives a container network, to install data and the opt-in Cyrius. The Nextflow `singularity` profile does not cut the network.
 - [Reference setup](00-reference-setup.md) downloads the databases and pulls the images once. After that, a run still makes the network calls below. None of these calls carries sample data.
 
 **Your data leaves the machine only in these ways, and each happens only if you choose to:**
 
 - **Imputation.** [Step 14](14-imputation-prep.md) and the [chip data guide](chip-data-guide.md#optional-imputation) prepare files for an imputation server. Uploading them is a separate step you take or skip.
+- **Genealogy exports.** [Step 40](40-export-consumer.md) builds files for genealogy services (genotypes at up to about 620,000 sites). Uploading one is a separate step you take or skip.
 - **An AI client connected to `og mcp`.** [`og mcp`](mcp.md) lets an AI client answer questions about your runs and your report. The server itself makes no network call. But every answer goes to the AI client, and from there to the client's model provider, which may keep it in its chat history. At the default level, `status`, an answer holds no finding: only run state, step names and the report's state. At the `findings` level an answer holds what your report says, and the server starts at that level only after you add `--acknowledge-disclosure` (or set it in the config file). [What leaves your computer](mcp.md#what-leaves-your-computer) says which results stay closed.
-- **The live site opened to your network.** [`og live serve`](live-site.md) listens on `127.0.0.1` by default. If you [bind it to another address](live-site.md#deploy-it-on-a-server), every browser that logs in gets your results and the report, and the genome viewer sends it your reads. Without TLS they cross the network in clear.
+- **The live site exposed locally or over the network.** [`og live serve`](live-site.md) listens on `127.0.0.1` by default, where other local accounts on the same machine can reach it. An [SSH loopback port forward](live-site.md#deploy-it-on-a-server) leaves the server bound to `127.0.0.1` and can expose results and reads without a site login unless a password is set. If you [bind it to another address](live-site.md#deploy-it-on-a-server), every browser that logs in gets your results and the report, and the genome viewer sends it your reads; without TLS they cross the network in clear.
 
 ### Before you share a result
 
@@ -35,7 +36,7 @@ The pipeline does not anonymise its outputs. A file can hold your sample name, t
 
 A run makes the network calls below, even after setup. None of them carries sample data.
 
-The list was read from the scripts on 2026-10-05. The step containers have no network (`run_in` in `scripts/lib/common.sh`, and `--network none` for every Nextflow task), so these are downloads the scripts make themselves, outside a container.
+The list was read from the scripts on 2026-10-05. With Docker (`run_in` in `scripts/lib/common.sh`, and `--network none` for every Nextflow task under `-profile docker`), the step containers have no network, so these are downloads the scripts make themselves, outside a container. The Nextflow `singularity` profile does not cut the network.
 
 | Where | What it fetches | When |
 |---|---|---|
