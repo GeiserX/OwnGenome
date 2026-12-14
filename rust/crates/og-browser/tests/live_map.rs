@@ -3435,6 +3435,38 @@ impl Viewer<'_> {
         request(self.port, "GET", path, &h, b"")
     }
 
+    /// The config of `run`'s viewer once its reads index is built. The live
+    /// site builds it in the background at start and leaves the reads track
+    /// out, with a `pending` note, until then. Gives up after 180 s.
+    fn ready_config(&self, run: &str) -> (u16, Value) {
+        let t = Instant::now();
+        loop {
+            let r = self.get(&format!("/runs/{run}/viewer/config.json"), &[]);
+            let cfg = if r.code == 200 {
+                loads(&r.text()).unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
+            if r.code != 200
+                || get(&cfg, "pending") == &Value::Null
+                || t.elapsed() > Duration::from_secs(180)
+            {
+                return (r.code, cfg);
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// The path of `run`'s reads, by the generation the config names.
+    fn reads_path(&self, run: &str) -> String {
+        let (_, cfg) = self.ready_config(run);
+        items(get(&cfg, "tracks"))
+            .first()
+            .map_or(format!("/runs/{run}/viewer/data/x"), |t| {
+                format!("/runs/{run}/viewer/{}", st(get(t, "url")))
+            })
+    }
+
     /// Check 2: what the viewer serves to a signed-in browser.
     fn viewer_checks(&self, out: &mut Vec<(String, Vec<String>)>) {
         let mut ck = |d: &str, ok: bool, detail: String| {
@@ -3461,12 +3493,7 @@ impl Viewer<'_> {
                 && js.text().contains("config.json"),
             format!("{} {}", igv.code, js.code),
         );
-        let r = self.get("/runs/S/viewer/config.json", &[]);
-        let cfg = if r.code == 200 {
-            loads(&r.text()).unwrap_or(Value::Null)
-        } else {
-            Value::Null
-        };
+        let (code, cfg) = self.ready_config("S");
         let tracks = items(get(&cfg, "tracks"));
         let names: Vec<String> = tracks
             .iter()
@@ -3484,7 +3511,7 @@ impl Viewer<'_> {
                 && tracks
                     .iter()
                     .all(|t| st(get(t, "url")).starts_with("data/")),
-            format!("{} {names:?}", r.code),
+            format!("{code} {names:?}"),
         );
         let raw = fs::read(self.gd.join("S/aligned/S_sorted.bam")).unwrap();
         let bam = tracks
@@ -3859,11 +3886,12 @@ fn live_site_genome_viewer() {
     for (desc, bad) in out {
         r.check(&desc, bad);
     }
+    let bam = v.reads_path("S");
     for path in [
         "/runs/S/viewer/",
         "/runs/S/viewer/viewer.js",
         "/runs/S/viewer/config.json",
-        "/runs/S/viewer/data/2/S_sorted.bam",
+        bam.as_str(),
     ] {
         let a = request(site.port, "GET", path, &[], b"");
         r.ok(
