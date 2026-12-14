@@ -2094,7 +2094,8 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     let mut seen = Vec::new();
     for _ in 0..6 {
         let changed = touch();
-        std::thread::sleep((mark - d / 2).saturating_sub(changed.elapsed()));
+        // A build longer than 4 s (a loaded machine) starts at once.
+        std::thread::sleep(mark.saturating_sub(d / 2).saturating_sub(changed.elapsed()));
         let before = changed.elapsed();
         let n = builds();
         config();
@@ -2102,8 +2103,10 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
         let one = builds() == n + 1;
         seen.push((before, after, one));
         // The case only when the request went out well before the mark (so
-        // its build started before it), ended after it, and built once.
-        if before + d / 4 > mark || after < mark || !one {
+        // its build started before it), ended after it, and built once. The
+        // margin is a quarter of a build, at most 1 s, so a slow build
+        // (over 8 s on a loaded machine) can still show it.
+        if before + (d / 4).min(Duration::from_secs(1)) > mark || after < mark || !one {
             continue;
         }
         config();
