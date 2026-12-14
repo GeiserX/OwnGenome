@@ -13,7 +13,11 @@
       EXOMISER_REPORT   og exomiser report (bin/og): the top ten ranks with
                         their variants, and the same in words
 
-    The family mode of step 48 (EXOMISER_FAMILY) is bash-only.
+    The family mode of step 48 (EXOMISER_FAMILY in the bash script) is --exomiser_family
+    here: the VCF is the family's joint call (FAMILY, step 38) and EXOMISER_PREPARE
+    also takes the family's pedigree.tsv and the members known to be affected or
+    not. It writes the PED of the members, which Exomiser reads and which
+    EXOMISER_REPORT keeps beside the ranking, so the genotypes are named by member.
 
     Equivalent to: scripts/48-exomiser.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -30,12 +34,15 @@ process EXOMISER_PREPARE {
     // fails would leave the old ranking under the new terms.
 
     input:
-    tuple val(meta), path(vcf)
+    tuple val(meta), path(vcf), path(vcf_index), path(pedigree)  // the proband's VCF with no index and no pedigree, or the family's joint call, its index and pedigree.tsv
     val(hpo)              // --hpo: the terms, comma separated
+    val(affected)         // --exomiser_affected: members with the condition besides the proband, comma separated ('' for none)
+    val(unaffected)       // --exomiser_unaffected: members known not to have it ('' for none)
     path(exomiser_data)   // --exomiser_data: reference/exomiser-<release> (setup.sh --exomiser-data)
 
     output:
-    tuple val(meta), path(vcf), path("${meta.id}_analysis.yml"), emit: analysis
+    tuple val(meta), path("${meta.id}_analysis.yml"),            emit: analysis
+    tuple val(meta), path("${meta.id}_exomiser.ped"), optional: true, emit: ped   // the family run only
     tuple val(meta), path("${meta.id}_exomiser_terms.tsv"),      emit: terms
     path "versions.yml",                                         emit: versions
 
@@ -45,7 +52,10 @@ process EXOMISER_PREPARE {
     script:
     // The HPO ontology of the phenotype data: hp.obo, or phenix/hp.obo in the
     // releases that keep it there. Without one the terms are checked for their
-    // form only, as in step 48.
+    // form only, as in step 48. With a pedigree the VCF is the family's: the
+    // proband and --affected are marked affected, --unaffected are not, and
+    // every other member is unknown, as in the bash script.
+    def family = pedigree.toString() ? "--pedigree '${pedigree}' --ped ${meta.id}_exomiser.ped --affected '${affected}' --unaffected '${unaffected}'" : ''
     """
     obo=""
     for o in ${exomiser_data}/*_phenotype/hp.obo ${exomiser_data}/*_phenotype/phenix/hp.obo; do
@@ -53,7 +63,7 @@ process EXOMISER_PREPARE {
     done
     og exomiser prepare --hpo '${hpo}' \${obo:+--obo "\$obo"} --sample ${meta.id} --vcf "${vcf}" \\
         --assembly ${params.exomiser_assembly} --out-dir results --analysis ${meta.id}_analysis.yml \\
-        --terms ${meta.id}_exomiser_terms.tsv
+        --terms ${meta.id}_exomiser_terms.tsv ${family}
 
     og_tree=\$(og --tree-hash)
     cat <<-END_VERSIONS > versions.yml
@@ -64,8 +74,10 @@ process EXOMISER_PREPARE {
     """
 
     stub:
+    def stub_ped = pedigree.toString() ? "printf 'family\\t${meta.id}\\t0\\t0\\t0\\t2\\n' > ${meta.id}_exomiser.ped" : ''
     """
     printf '{}\\n' > ${meta.id}_analysis.yml
+    ${stub_ped}
     printf 'hpo_id\\tlabel\\tgiven_as\\nHP:0001250\\t\\tHP:0001250\\n' > ${meta.id}_exomiser_terms.tsv
 
     cat <<-END_VERSIONS > versions.yml
@@ -97,7 +109,7 @@ process EXOMISER {
         saveAs: { f -> f.startsWith('results/') ? f.substring(8) : null }
 
     input:
-    tuple val(meta), path(vcf), path(analysis)
+    tuple val(meta), path(vcf), path(vcf_index), path(analysis), path(ped)   // the index and the PED only in the family run
     path(exomiser_data)
 
     output:
@@ -152,12 +164,13 @@ process EXOMISER_REPORT {
     publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode
 
     input:
-    tuple val(meta), path(variants), path(terms, stageAs: 'searched_terms.tsv')
+    tuple val(meta), path(variants), path(terms, stageAs: 'searched_terms.tsv'), path(ped, stageAs: 'members.ped')   // the PED only in the family run
 
     output:
     tuple val(meta), path("${meta.id}_exomiser_top.tsv"), emit: top
     tuple val(meta), path("${meta.id}_exomiser.txt"),     emit: text
     tuple val(meta), path("${meta.id}_exomiser_terms.tsv"), emit: terms
+    tuple val(meta), path("${meta.id}_exomiser.ped"),     emit: ped    // empty on one person's VCF
     path "versions.yml",                                  emit: versions
 
     when:
@@ -166,8 +179,15 @@ process EXOMISER_REPORT {
     script:
     // The terms are copied, not passed on as the staged link: a link
     // published with publish_dir_mode link breaks once work/ is cleaned.
+    // `og exomiser report` reads the members' names from <sample>_exomiser.ped
+    // beside the variants table, so in the family run the PED is copied there
+    // under that name, and published with the ranking. A run on one person's
+    // VCF publishes an empty PED instead: publishDir never removes a file, so
+    // with no file the PED of an earlier family run in the same --outdir would
+    // stay beside the new ranking, and the reports would read it as a family's.
     """
     cp ${terms} ${meta.id}_exomiser_terms.tsv
+    if [ -e members.ped ]; then cp members.ped ${meta.id}_exomiser.ped; else : > ${meta.id}_exomiser.ped; fi
     og exomiser report --sample ${meta.id} --variants ${variants} --terms ${terms} \\
         --out ${meta.id}_exomiser_top.tsv --text ${meta.id}_exomiser.txt
 
@@ -182,6 +202,7 @@ process EXOMISER_REPORT {
     stub:
     """
     cp ${terms} ${meta.id}_exomiser_terms.tsv
+    if [ -e members.ped ]; then cp members.ped ${meta.id}_exomiser.ped; else : > ${meta.id}_exomiser.ped; fi
     printf 'rank\\tgene\\tmoi\\texomiser_score\\tphenotype_score\\tvariant_score\\tp_value\\tvariant\\tgenotype\\tconsequence\\thgvs\\tacmg\\tacmg_evidence\\tdisease\\tclinvar\\tmax_frequency\\n' > ${meta.id}_exomiser_top.tsv
     printf 'Symptoms searched: HP:0001250.\\n' > ${meta.id}_exomiser.txt
 

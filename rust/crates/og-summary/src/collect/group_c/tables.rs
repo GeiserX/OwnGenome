@@ -1576,6 +1576,15 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
             );
         }
     }
+    // A family run (`--exomiser_family`, or EXOMISER_FAMILY of the bash step) leaves the
+    // PED of its members beside the ranking: the genotype of each variant lists
+    // them in that order, and it says who was taken as affected.
+    let pp = crate::join(dir, &format!("{}_exomiser.ped", c.sample));
+    let family = if c.index.is_file(&pp) {
+        exomiser_family(&pp, c.sample)?
+    } else {
+        None
+    };
     let cell = |r: &pycompat::csv::DictRow, k: &str| s(r.get(k).flatten().unwrap_or(""));
     let mut genes: Vec<(String, Obj, Vec<Value>)> = Vec::new();
     for r in &t.rows {
@@ -1601,19 +1610,58 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
             g.2.push(v);
         }
     }
-    let v = Obj::new()
-        .set("terms", Value::Array(terms))
-        .set(
-            "genes",
-            Value::Array(
-                genes
-                    .into_iter()
-                    .map(|(_, o, vs)| o.set("variants", Value::Array(vs)).val())
-                    .collect(),
-            ),
-        )
-        .val();
-    Ok(Some((p, v)))
+    let v = Obj::new().set("terms", Value::Array(terms)).set(
+        "genes",
+        Value::Array(
+            genes
+                .into_iter()
+                .map(|(_, o, vs)| o.set("variants", Value::Array(vs)).val())
+                .collect(),
+        ),
+    );
+    let v = match family {
+        Some(f) => v.set("family", f),
+        None => v,
+    };
+    Ok(Some((p, v.val())))
+}
+
+/// The members of the PED `og exomiser prepare` wrote (family, id, father,
+/// mother, sex, status; status 2 affected, 1 unaffected, anything else not
+/// known), in its line order, which is the order of the genotypes in the
+/// ranking. The proband is the sample the terms describe. An empty PED is what
+/// a run on one person's VCF leaves, to replace the PED of an earlier family run
+/// in the same folder: it is no family.
+fn exomiser_family(path: &str, proband: &str) -> Result<Option<Value>, String> {
+    let mut members = Vec::new();
+    for line in super::util::lines(path)? {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() != 6 {
+            return Err(format!(
+                "{} has a line that does not have six fields",
+                base(path)
+            ));
+        }
+        let status = match f[5] {
+            "2" => "affected",
+            "1" => "unaffected",
+            _ => "unknown",
+        };
+        members.push(Obj::new().set("id", s(f[1])).set("status", s(status)).val());
+    }
+    if members.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        Obj::new()
+            .set("proband", s(proband))
+            .set("members", Value::Array(members))
+            .val(),
+    ))
 }
 
 #[cfg(test)]
@@ -1753,6 +1801,54 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\n",
         let Value::Object(m2) = v2 else { panic!() };
         assert!(!m2.contains_key("path_breadth"));
         assert!(!m2.contains_key("conflict"));
+    }
+
+    #[test]
+    fn an_exomiser_family_run_keeps_its_members_in_the_order_of_the_genotypes() {
+        let d = crate::testutil::Dir::new("exomiser-family");
+        let top = "rank\tgene\tmoi\texomiser_score\tphenotype_score\tvariant\tgenotype\tconsequence\thgvs\tacmg\tdisease\n\
+                   1\tG\tAD\t0.9\t0.8\tchr1:5 A>G\t0/0:0/1:0/1\tmissense_variant\tp.X\tPATHOGENIC\t.\n";
+        d.put("sample/exomiser/S_exomiser_top.tsv", top);
+        d.put(
+            "sample/exomiser/S_exomiser.ped",
+            "family\tS\tF\tM\t1\t2\nfamily\tF\t0\t0\t1\t1\nfamily\tM\t0\t0\t2\t0\n",
+        );
+        let root = d.path("sample");
+        let collect = || {
+            let index = crate::collect::scan::FolderIndex::walk_within(std::path::Path::new(&root))
+                .unwrap();
+            let c = Ctx {
+                sample: "S",
+                dir: &root,
+                assets: "",
+                tables: "",
+                index: &index,
+                secondary_findings: true,
+            };
+            exomiser(&c).unwrap().unwrap().1
+        };
+        let data = collect();
+        let family = text_at(&data, "family").expect("a PED beside the ranking is a family run");
+        assert_eq!(text_at(family, "proband"), Some(&Value::Str("S".into())));
+        let Some(Value::Array(members)) = text_at(family, "members") else {
+            panic!("no members");
+        };
+        let got: Vec<(&Value, &Value)> = members
+            .iter()
+            .map(|m| (text_at(m, "id").unwrap(), text_at(m, "status").unwrap()))
+            .collect();
+        let want: Vec<(Value, Value)> = [("S", "affected"), ("F", "unaffected"), ("M", "unknown")]
+            .iter()
+            .map(|(a, b)| (Value::Str((*a).into()), Value::Str((*b).into())))
+            .collect();
+        assert_eq!(got, want.iter().map(|(a, b)| (a, b)).collect::<Vec<_>>());
+        // The control: with no PED, the section has no family key.
+        std::fs::remove_file(d.path("sample/exomiser/S_exomiser.ped")).unwrap();
+        assert!(text_at(&collect(), "family").is_none());
+        // A run on one person's VCF leaves an empty PED over the one of an
+        // earlier family run in the same folder: that is no family either.
+        d.put("sample/exomiser/S_exomiser.ped", "");
+        assert!(text_at(&collect(), "family").is_none());
     }
 
     #[test]
