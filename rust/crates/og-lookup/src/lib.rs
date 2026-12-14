@@ -8,9 +8,10 @@
 //! - `og lookup resolve` and `og lookup report` are its two halves, with
 //!   the command lines `bin/genome_lookup.py` had.
 //!
-//! A gVCF or annotated VCF with a `.tbi` or `.csi` beside it is read through
-//! the index, region by region ([`og_io::tabix`]); one without is streamed
-//! whole, keeping only the region's records. An rsID the tables do not
+//! A gVCF or annotated VCF is read region by region through an index only
+//! when og built that index for it ([`og_io::owned_index`]: the wrapper
+//! builds one for its private copy); any other is streamed whole, keeping
+//! only the region's records. An rsID the tables do not
 //! place is looked for in the annotated VCF in one pass for every such
 //! rsID of the command line.
 //!
@@ -77,6 +78,9 @@ fn repr(s: &str) -> String {
 #[derive(Debug, Default)]
 pub struct Inputs {
     pub gvcf: Option<String>,
+    /// How messages name the gVCF: the user's file when `gvcf` is a
+    /// private copy of it (`--gvcf-name`).
+    pub gvcf_name: Option<String>,
     pub annotated: Option<String>,
     pub summary: Option<String>,
     pub sites: Option<String>,
@@ -88,7 +92,7 @@ pub struct Inputs {
     pub samples: Vec<String>,
 }
 
-const USAGE: &str = "usage: og lookup query --gvcf GVCF [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--sample NAME] [--sample-alias ID]... [--] QUERY...
+const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--sample NAME] [--sample-alias ID]... [--] QUERY...
        og lookup resolve --query Q [--sites TSV] [--table TSV]... [--genes GTF] [--annotated VCF]
        og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--summary JSON] [--sample NAME] [--sample-alias ID]...
 ";
@@ -178,6 +182,7 @@ impl Args {
     fn inputs(&self) -> Inputs {
         Inputs {
             gvcf: self.path("--gvcf"),
+            gvcf_name: self.path("--gvcf-name"),
             annotated: self.path("--annotated"),
             summary: self.path("--summary"),
             sites: self.path("--sites"),
@@ -212,6 +217,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             rest,
             &[
                 "--gvcf",
+                "--gvcf-name",
                 "--annotated",
                 "--summary",
                 "--sites",
@@ -421,11 +427,12 @@ fn answer(
         end: row.end,
     };
     let gvcf_path = inp.gvcf.as_deref().unwrap_or_default();
-    check_samples(gvcf_path, inp).map_err(|e| (String::new(), e))?;
-    let read = |p: &str, note: &mut dyn Write| vcf::read(p, span, note);
-    let gvcf = read(gvcf_path, note).map_err(|e| (String::new(), e))?;
+    let gvcf_name = inp.gvcf_name.as_deref().unwrap_or(gvcf_path);
+    check_samples(gvcf_path, gvcf_name, inp).map_err(|e| (String::new(), e))?;
+    let read = |p: &str, shown: &str, note: &mut dyn Write| vcf::read(p, shown, span, note);
+    let gvcf = read(gvcf_path, gvcf_name, note).map_err(|e| (String::new(), e))?;
     let ann: Option<Region> = match &inp.annotated {
-        Some(p) => Some(read(p, note).map_err(|e| (String::new(), e))?),
+        Some(p) => Some(read(p, p, note).map_err(|e| (String::new(), e))?),
         None => None,
     };
     let ask = report::Ask {
@@ -448,19 +455,20 @@ fn answer(
 /// `inp.samples` when the caller named any: a lookup prints its answer under
 /// the asked-for sample's name. The annotated VCF also carries genotypes, so
 /// it must name exactly one sample too, the same one.
-fn check_samples(gvcf_path: &str, inp: &Inputs) -> Result<(), Error> {
-    let g = vcf::sole_sample(gvcf_path)?;
+/// `gvcf_name` is how messages name the gVCF (`--gvcf-name`).
+fn check_samples(gvcf_path: &str, gvcf_name: &str, inp: &Inputs) -> Result<(), Error> {
+    let g = vcf::sole_sample(gvcf_path, gvcf_name)?;
     if !inp.samples.is_empty() && !inp.samples.contains(&g) {
         return Err(Error::other(format!(
-            "{gvcf_path} holds sample {g}, not {}; a lookup answers only for the sample it is asked about. If {g} is the same person under the provider's id, name it as an alias (--sample-alias {g}; owngenome-lookup.sh reads LOOKUP_VCF_SAMPLE)",
+            "{gvcf_name} holds sample {g}, not {}; a lookup answers only for the sample it is asked about. If {g} is the same person under the provider's id, name it as an alias (--sample-alias {g}; owngenome-lookup.sh reads LOOKUP_VCF_SAMPLE)",
             inp.samples.join(" or ")
         )));
     }
     if let Some(ann_path) = &inp.annotated {
-        let a = vcf::sole_sample(ann_path)?;
+        let a = vcf::sole_sample(ann_path, ann_path)?;
         if a != g {
             return Err(Error::other(format!(
-                "{gvcf_path} holds sample {g} but {ann_path} holds sample {a}; a lookup reads one person's genotypes, so give it the genotype and annotated VCFs of the same sample"
+                "{gvcf_name} holds sample {g} but {ann_path} holds sample {a}; a lookup reads one person's genotypes, so give it the genotype and annotated VCFs of the same sample"
             )));
         }
     }

@@ -826,12 +826,6 @@ fn read_json(path: &str) -> Result<Value, String> {
     loads(&t).map_err(|e| format!("{path}: {e}"))
 }
 
-fn write(path: &str, body: &str) -> std::io::Result<()> {
-    let mut f = og_io::AtomicFile::create(path)?;
-    f.write_all(body.as_bytes())?;
-    f.commit()
-}
-
 /// `og report index build|query ARGS`: 0 when the index is written or a
 /// query names an rsID or a gene, 2 for a position, a query that is none of
 /// them or a command line it cannot read, 1 when a file cannot be read or
@@ -908,7 +902,7 @@ pub fn cli_using(
                 Ok(b) => b + "\n",
                 Err(e) => return fail(err, format!("{dest}: {e}")),
             };
-            if let Err(e) = write(dest, &body) {
+            if let Err(e) = og_io::write_atomic(dest, body.as_bytes()) {
                 return fail(err, format!("{dest}: {e}"));
             }
             let n = match &idx {

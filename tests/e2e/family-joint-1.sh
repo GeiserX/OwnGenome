@@ -102,8 +102,12 @@ HG001_VCF=https://giab.s3.amazonaws.com/release/NA12878_HG001/NISTv4.2.1/GRCh38/
 AUTO=$(printf '%s\n' "${REGIONS[@]}" | grep -v '^chrX' | paste -sd, -)
 mkdir -p "$(dirname "$SITES")" "${F}/hg001"
 # The whole file (126 MB) and its index, then a local query of the slices
-curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${F}/hg001/hg001.vcf.gz" "$HG001_VCF"
-curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${F}/hg001/hg001.vcf.gz.tbi" "${HG001_VCF}.tbi"
+# (from the runner's mirror folder first, tests/fixtures/mirrors.tsv, else GIAB),
+# each held to its sha256.
+check "HG001's v4.2.1 benchmark VCF, with its pinned sha256" pinned_get "$HG001_VCF" \
+  93bc4c2c696eaf13515ab058caecc064bfed704f85bac7482330ca91bc730daa "${F}/hg001/hg001.vcf.gz"
+check "and its index" pinned_get "${HG001_VCF}.tbi" \
+  68a91b78042e66ed9a53ae4069ac7686abf02ea9a1f88da00e0054a7db06dccc "${F}/hg001/hg001.vcf.gz.tbi"
 bcf view -H -v snps -m2 -M2 -r "$AUTO" hg001/hg001.vcf.gz > "${CASE_TMP}/hg001.vcf" 2> "${CASE_TMP}/hg001.log"
 check_eq "HG001's benchmark SNVs read from GIAB's file" "$?" 0
 cut -f1,2,4,5 "${CASE_TMP}/hg001.vcf" > "${CASE_TMP}/snvs.tsv"

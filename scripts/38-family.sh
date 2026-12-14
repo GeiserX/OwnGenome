@@ -111,9 +111,9 @@ ibd_segments() {
       for c in $(bcftools index -s "$2/family.vcf.gz" | cut -f1); do
         case "$c" in chr[1-9]|chr1[0-9]|chr2[0-2]) ;; *) continue ;; esac
         [ -s "$1/panel/$c.vcf.gz" ] && [ -s "$1/maps/$c.map" ] || continue
-        bcftools isec -n=2 -w1 -r "$c" "$2/family.vcf.gz" "$1/panel/$c.vcf.gz" \
-          | bcftools annotate -x ID,INFO,^FORMAT/GT -Ou \
-          | bcftools +setGT -Oz -o "$3/$c.in.vcf.gz" -- -t . -n . > /dev/null
+        bcftools isec --no-version -n=2 -w1 -r "$c" "$2/family.vcf.gz" "$1/panel/$c.vcf.gz" \
+          | bcftools annotate --no-version -x ID,INFO,^FORMAT/GT -Ou \
+          | bcftools +setGT --no-version -Oz -o "$3/$c.in.vcf.gz" -- -t . -n . > /dev/null
         n=$(bcftools view -H "$3/$c.in.vcf.gz" | wc -l)
         if [ "$n" -ge 100 ]; then echo "$c" >> "$3/chroms.txt"; else rm -f "$3/$c.in.vcf.gz"; fi
         echo "$c: $n of the panel SNVs in the joint call"
@@ -141,7 +141,7 @@ ibd_segments() {
   fi
   run_in --rw "$OUT" --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family ibd --pedigree "${OUT_C}/pedigree.tsv" --chroms "${C}/chroms.txt" \
-      --maps "${P}/maps" --phased "$C" --ibd "$C" --out-dir "$OUT_C" || return 1
+      --maps "${P}/maps" --phased "$C" --ibd "$C" --observed "$C" --out-dir "$OUT_C" || return 1
   echo "Shared segments: ${OUT}/ibd_pairs.tsv, ${OUT}/ibd_segments.tsv"
 }
 

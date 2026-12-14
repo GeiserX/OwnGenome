@@ -9,3 +9,7 @@
 
 # SVG images
 *.svg binary
+
+# Parity differences: an append-only record, so two pull requests that each add rows merge
+# without a conflict (tests/test_parity_known.sh holds its shape).
+tests/parity/known.tsv merge=union

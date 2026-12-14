@@ -9,6 +9,7 @@
 //! 2026-10-05"). `assets/live/plugins/recheck.js` draws them. Release names
 //! and step numbers only: the check holds no result.
 
+use crate::state::get;
 use indexmap::IndexMap;
 use pycompat::json::{self, Value};
 use pycompat::value::{py_str, truthy};
@@ -28,13 +29,6 @@ fn text(v: &Value) -> String {
     match v {
         Value::Str(s) => s.clone(),
         other => py_str(other).unwrap_or_default(),
-    }
-}
-
-fn get<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
-    match v {
-        Value::Object(o) => o.get(key),
-        _ => None,
     }
 }
 

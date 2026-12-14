@@ -115,7 +115,7 @@ pub fn strip_comments(src: &str) -> String {
 /// The index of the `}` that closes the `{` at `open`, counting only braces
 /// outside strings and comments; `None` when the block never closes or
 /// `open` is not a `{`.
-pub fn closing_brace(src: &str, open: usize) -> Option<usize> {
+pub(crate) fn closing_brace(src: &str, open: usize) -> Option<usize> {
     let b = src.as_bytes();
     if b.get(open) != Some(&b'{') {
         return None;

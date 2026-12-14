@@ -110,7 +110,7 @@ process ANCIENT_PCA {
     task.ext.when == null || task.ext.when
 
     script:
-    // The parameters of scripts/44-ancient.sh and setup.sh's ancient_smartpca_par
+    // The parameters of scripts/44-ancient.sh and og setup's smartpca_par (rust/crates/og-setup/src/install/panels.rs)
     """
     printf '%s\\n' "genotypename: ${geno}" "snpname: ${panel}/moderns.snp" "indivname: ${ind}" \\
         "poplistname: ${panel}/poplist.txt" "evecoutname: run.evec" "evaloutname: run.eval" "lsqproject: YES" \\
