@@ -34,6 +34,28 @@ for file in .github/workflows/*.yml; do
   done < "$tmp/steps"
 done
 
+# The step's compare call reads with github.token, so every job that runs
+# it needs contents: read, from its own permissions block or, when it has
+# none, from the workflow's.
+callers=0
+for file in .github/workflows/*.yml; do
+  # shellcheck disable=SC2016  # yq variables
+  yq -r 'explode(.) | .permissions as $wp | .jobs | to_entries[] |
+    select([(.value.steps // [])[] | .uses // ""] | any_c(. == "./.github/actions/verify-pr-merge")) |
+    (.value.permissions // $wp) as $p |
+    [.key, ((($p | tag) == "!!str" and ($p == "read-all" or $p == "write-all")) or
+      (($p | tag) == "!!map" and ($p.contents == "read" or $p.contents == "write")))] | @tsv' "$file" > "$tmp/perms"
+  while IFS=$'\t' read -r job ok; do
+    [[ -n "$job" ]] || continue
+    callers=$((callers + 1))
+    if [[ "$ok" != true ]]; then
+      echo "No contents: read for the PR merge check in $(basename "$file" .yml)/$job" >&2
+      exit 1
+    fi
+  done < "$tmp/perms"
+done
+test "$callers" -gt 0
+
 # The step reads the token from github.token, so it works in every caller
 # with contents: read and needs no pull-requests permission.
 # shellcheck disable=SC2016  # a literal workflow expression
