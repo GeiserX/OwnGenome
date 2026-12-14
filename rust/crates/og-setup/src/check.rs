@@ -2900,7 +2900,8 @@ impl Check {
         // that resolves outside them cannot be read by bcftools or any step.
         // INPUT=fastq or bam does not read the VCF, so it is not judged then.
         let vcf_read = !matches!(self.vars.nonempty("INPUT"), Some("fastq" | "bam"));
-        let outside = |p: &str| outside_mounts(p, g, &sd).filter(|_| vcf_read);
+        let roots = mount_roots(g, &sd, self.vars.nonempty("OG_DOWNLOADS"));
+        let outside = |p: &str| outside_mounts(p, &roots).filter(|_| vcf_read);
         let mut vcf_outside = false;
         if is_file(&vcf) {
             has_vcf = true;
@@ -3238,12 +3239,28 @@ fn is_symlink(p: &str) -> bool {
     std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-/// Where P really is, when that is outside GENOME (mounted at /genome) and
-/// outside SAMPLE_DIR (mounted at /genome/SAMPLE): a container cannot read
-/// it. None when it resolves inside either, or cannot be resolved.
-fn outside_mounts(p: &str, genome: &str, sample_dir: &str) -> Option<String> {
+/// The host folders whose files a container can reach through a sample
+/// link: GENOME (mounted at /genome) and SAMPLE_DIR (at /genome/SAMPLE),
+/// and the downloads folder only when RunIn mounts it at its own host path,
+/// that is when OG_DOWNLOADS is /downloads. A downloads folder elsewhere is
+/// mounted at /downloads too, so an absolute link to its host path does not
+/// resolve in the container.
+fn mount_roots<'a>(
+    genome: &'a str,
+    sample_dir: &'a str,
+    downloads: Option<&'a str>,
+) -> Vec<&'a str> {
+    let mut roots = vec![genome, sample_dir];
+    roots.extend(downloads.filter(|d| d.trim_end_matches('/') == "/downloads"));
+    roots
+}
+
+/// Where P really is, when that is outside every one of ROOTS
+/// ([`mount_roots`]): a container cannot read it. None when it resolves
+/// inside one, or cannot be resolved.
+fn outside_mounts(p: &str, roots: &[&str]) -> Option<String> {
     let target = std::fs::canonicalize(p).ok()?;
-    let inside = [genome, sample_dir]
+    let inside = roots
         .iter()
         .filter_map(|d| std::fs::canonicalize(d).ok())
         .any(|d| target.starts_with(d));
@@ -3551,4 +3568,48 @@ pub fn uncovered_from<'a>(
         out.push(format!("{k}: {t} is read by a check but in no row"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mount_roots, outside_mounts};
+
+    /// RunIn mounts OG_DOWNLOADS at /downloads, so only OG_DOWNLOADS=/downloads
+    /// makes a sample link to a downloads file resolve in the container.
+    #[test]
+    fn a_link_into_downloads_is_readable_only_when_downloads_is_mounted_at_its_own_path() {
+        assert_eq!(
+            mount_roots("/g", "/g/s1", Some("/downloads")),
+            ["/g", "/g/s1", "/downloads"]
+        );
+        assert_eq!(
+            mount_roots("/g", "/g/s1", Some("/downloads/")),
+            ["/g", "/g/s1", "/downloads/"]
+        );
+        assert_eq!(
+            mount_roots("/g", "/g/s1", Some("/data/dl")),
+            ["/g", "/g/s1"]
+        );
+        assert_eq!(mount_roots("/g", "/g/s1", None), ["/g", "/g/s1"]);
+
+        let d = std::env::temp_dir().join(format!("og-check-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (g, dl) = (d.join("genome"), d.join("dl"));
+        std::fs::create_dir_all(g.join("s1/vcf")).expect("genome");
+        std::fs::create_dir_all(&dl).expect("downloads");
+        std::fs::write(dl.join("x.vcf.gz"), "x").expect("vcf");
+        let link = g.join("s1/vcf/s1.vcf.gz");
+        std::os::unix::fs::symlink(dl.join("x.vcf.gz"), &link).expect("link");
+        let (g, sd, dl, link) = (
+            g.to_str().expect("utf-8"),
+            format!("{}/s1", g.display()),
+            dl.to_str().expect("utf-8"),
+            link.to_str().expect("utf-8"),
+        );
+        // A link into a root resolves; one into a folder no mount covers
+        // does not.
+        assert_eq!(outside_mounts(link, &[g, &sd, dl]), None);
+        assert!(outside_mounts(link, &mount_roots(g, &sd, Some(dl))).is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
