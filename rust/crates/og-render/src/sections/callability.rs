@@ -52,6 +52,18 @@ fn owned_gene(g: &D<'_>, min: f64, status: OwnerStatus) -> Result<String, Malfor
     Ok(out)
 }
 
+/// An exon passes on the saved share, so the rest of its bases, splice-site
+/// bases included where the exon table adds them, can have fewer reads.
+fn exon_caveat(d: &D<'_>) -> Result<String, Malformed> {
+    Ok(format!(
+        "An exon passes when {}% of its bases have that many reads, so the rest of its bases can \
+         have fewer, splice-site bases included where the exon table adds them (the default \
+         assets/callability_exons.tsv adds two at each end): a gene read here is not a check of \
+         each base.",
+        format_cutoff(d.at("min_share")?.num()?)
+    ))
+}
+
 /// The share's caveat: it counts introns, so the exon check says what it
 /// adds, or that this run had none.
 fn introns_line(d: &D<'_>) -> Result<String, Malformed> {
@@ -60,8 +72,9 @@ fn introns_line(d: &D<'_>) -> Result<String, Malformed> {
             "This is an exome, so each gene is judged on the {} coding exons of these genes in step \
              16b's exon table, not on its whole body: a capture leaves the introns unread. A gene \
              with no coding exon in that table is listed as not assessed on an exome. An exon \
-             outside the capture kit's targets counts as not read.",
-            d.at("exons_checked")?.text()?
+             outside the capture kit's targets counts as not read. {}",
+            d.at("exons_checked")?.text()?,
+            exon_caveat(d)?
         ));
     }
     let head = "The share counts every base of a gene, introns included, so a gene can pass while a \
@@ -73,10 +86,9 @@ fn introns_line(d: &D<'_>) -> Result<String, Malformed> {
         ),
         Some(n) => format!(
             "{head}: the {} coding exons checked must pass too, and a gene with one that did not \
-             is listed as not read with that exon named. An exon passes on the same share, so up \
-             to a tenth of its bases, the two splice-site bases at each end included, can have \
-             fewer reads: a gene read here is not a check of each base.",
-            n.text()?
+             is listed as not read with that exon named. {}",
+            n.text()?,
+            exon_caveat(d)?
         ),
         None => {
             format!("{head}: this run has no exon table from step 16b, so no exon was checked.")
