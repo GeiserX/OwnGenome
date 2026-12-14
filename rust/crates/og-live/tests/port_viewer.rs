@@ -3338,8 +3338,25 @@ fn the_page_adds_the_reads_when_their_index_is_ready() {
     );
     let gd = scratch.path().join("genome");
     let (fa, _) = make_sample(&gd);
-    // The BAM was just written: the page loads while its index waits.
+    // The BAM keeps changing (its time is set every 0.3 s) until the page
+    // shows the note: each change is a new version, whose build waits 2 s.
     let s = gd.join("S");
+    let bam = s.join("aligned/S_sorted.bam");
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let toucher = {
+        let (busy, bam) = (Arc::clone(&busy), bam.clone());
+        std::thread::spawn(move || {
+            while busy.load(std::sync::atomic::Ordering::SeqCst) {
+                fs::File::options()
+                    .write(true)
+                    .open(&bam)
+                    .unwrap()
+                    .set_modified(std::time::SystemTime::now())
+                    .unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        })
+    };
     let cfg = viewer::build_config(
         "S",
         &fa,
@@ -3367,10 +3384,28 @@ fn the_page_adds_the_reads_when_their_index_is_ready() {
         _ => String::new(),
     };
     let pending = text(pending);
-    assert!(
-        pending.contains("preparing the reads index ("),
-        "the page says the reads are being prepared: {pending:?}"
-    );
+    busy.store(false, std::sync::atomic::Ordering::SeqCst);
+    toucher.join().unwrap();
+    if !pending.contains("preparing the reads index (") {
+        let state = b
+            .eval(
+                "JSON.stringify([document.documentElement.dataset.pgpStatus, \
+                 document.documentElement.dataset.pgpTracks, \
+                 (document.getElementById('notes')||{}).textContent, \
+                 performance.getEntriesByType('resource').map(function(e){return e.name;})])",
+            )
+            .ok();
+        let all = lines.lock().unwrap().join("\n");
+        let (_, _, now) = get(srv.port(), "GET", "/config.json", &[]);
+        let (_, _, js) = get(srv.port(), "GET", "/viewer.js", &[]);
+        panic!(
+            "the page says the reads are being prepared: {pending:?}; page {state:?}; \
+             errors {:?}; js has awaitReads {}; config now {}; requests:\n{all}",
+            b.page_errors(),
+            String::from_utf8_lossy(&js).contains("awaitReads"),
+            String::from_utf8_lossy(&now)
+        );
+    }
     assert_eq!(
         text(Some(
             b.eval("document.documentElement.dataset.pgpTracks || ''")
