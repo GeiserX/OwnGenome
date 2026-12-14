@@ -48,6 +48,8 @@ if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
   exit
 fi
 shift   # the image
+# The private copy of the unpaired VCF is written, not printed.
+if fake_private_copy "$@"; then exit 0; fi
 args=("$@")
 val() { local i; for ((i = 0; i < ${#args[@]} - 1; i++)); do [ "${args[i]}" = "$1" ] && { host_path "${args[i + 1]}"; return; }; done; return 1; }
 case " $* " in

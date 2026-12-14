@@ -6,7 +6,6 @@
 # One line per finding: path, code, then the text of the line with its
 # blanks squeezed, separated by tabs. The text stands in for the line
 # number, so a line keeps matching when lines above it move.
-scripts/12-mito-haplogroup.sh	SC2016	'bcftools view -r chrM "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
 scripts/12-mito-haplogroup.sh	SC2016	'{ echo ">chrM"; dd if="$1" bs=1 skip="$2" count="$3" status=none; } > "$4.ref.fa"
 scripts/12-mito-haplogroup.sh	SC2017	_ "$REF_FASTA_C" "$MOFF" "$((MLEN + (MLEN + MLB - 1) / MLB * (MLW - MLB)))" "$(cpath "$FASTA")" "$KEEP" \
 scripts/14-imputation-prep.sh	SC2016	bash -euo pipefail -c '
@@ -15,7 +14,6 @@ scripts/20-mtoolbox.sh	SC2028	echo " bcftools query -f '%POS\t%REF\t%ALT\t[%AF]\
 scripts/22-survivor-merge.sh	SC2005	echo "$(cpath "${IN_DIR}/${name}.vcf")" >> "${IN_DIR}/sv_files.txt"
 scripts/22-survivor-merge.sh	SC2016	'bcftools sort "$1" -Oz -o "$2.tmp" && mv "$2.tmp" "$2" && bcftools index -f -t "$2"' \
 scripts/22-survivor-merge.sh	SC2016	'bcftools sort "$1" -Oz -o "$2.tmp" && mv "$2.tmp" "$2" && bcftools index -f -t "$2"' \
-scripts/29-mutect2-somatic.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%AF]\n' -i 'FILTER=\"PASS\"' \\"
 scripts/30-vcfanno.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/AM_pathogenicity\t%INFO/AM_class\n' -i 'INFO/AM_class=\"likely_pathogenic\"' ${OUTPUT_FILE} | head"
 scripts/30-vcfanno.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/SpliceAI\n' -i 'INFO/SpliceAI!=\".\"' ${OUTPUT_FILE} | head"
 scripts/32-pypgx.sh	SC2016	VCF_GENES="'"${VCF_GENES}"'"

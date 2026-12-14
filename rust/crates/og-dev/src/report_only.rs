@@ -106,7 +106,7 @@ pub struct Found {
 
 /// Every report-only process of `repo`, by workflow file name, then process
 /// name.
-pub fn report_only_processes(repo: &Path) -> Result<Vec<Found>, String> {
+fn report_only_processes(repo: &Path) -> Result<Vec<Found>, String> {
     let main = og_nf::groovy::strip_comments(&read(&repo.join("main.nf"))?);
     let main_lines: Vec<&str> = main.split('\n').collect();
     let wdir = repo.join("workflows");

@@ -639,12 +639,10 @@ mod tests {
 
     #[test]
     fn reaped_container_cli_cannot_leave_its_container_running() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = std::env::temp_dir().join(format!("og-child-cli-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let engine = dir.join("engine");
-        std::fs::write(
+        og_io::write_executable_script(
             &engine,
             r#"#!/bin/sh
 set -eu
@@ -660,9 +658,9 @@ case "$1" in
   *) exit 1 ;;
 esac
 "#,
+            0o700,
         )
         .unwrap();
-        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
 
         let run = |mode| {
             container_status(
@@ -694,8 +692,6 @@ esac
 
     #[test]
     fn shutdown_waits_for_daemon_side_container_removal() {
-        use std::os::unix::fs::PermissionsExt;
-
         const ROLE: &str = "OG_CHILD_TEST_CONTAINER";
         const TEST: &str = "child::tests::shutdown_waits_for_daemon_side_container_removal";
         if let Some(dir) = std::env::var_os(ROLE) {
@@ -716,7 +712,7 @@ esac
         let dir = std::env::temp_dir().join(format!("og-child-container-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let engine = dir.join("engine");
-        std::fs::write(
+        og_io::write_executable_script(
             &engine,
             r#"#!/bin/sh
 set -eu
@@ -733,9 +729,9 @@ case "$1" in
   *) exit 1 ;;
 esac
 "#,
+            0o700,
         )
         .unwrap();
-        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
             .env(ROLE, &dir)

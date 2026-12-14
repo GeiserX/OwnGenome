@@ -71,10 +71,12 @@ if [ -n "$reference_override" ] && { [ -f "$external_index" ] || [ ! -f "$refere
   reference_index=$external_index
 fi
 prepare_variant_inputs "$VCF" "${S}/vcf/${SAMPLE}.g.vcf.gz" lookup "${TMPDIR:-/tmp}" "$reference_index"
-GVCF=$CHECKED_GVCF
+# GVCF is the file og reads, often a private copy; SHOWN is the user's file,
+# which every message names.
+GVCF=$CHECKED_GVCF SHOWN="${S}/vcf/${SAMPLE}.g.vcf.gz"
 if [ -z "$GVCF" ]; then
-  GVCF=$CHECKED_VCF
-  echo "NOTE: no validated gVCF for ${SAMPLE}; reading ${GVCF}. Reference sites without variant calls read as no calls."
+  GVCF=$CHECKED_VCF SHOWN=$VCF
+  echo "NOTE: no validated gVCF for ${SAMPLE}; reading ${SHOWN}. Reference sites without variant calls read as no calls."
 fi
 ANN=""
 for f in "${S}/vep/${SAMPLE}_annotated.vcf.gz" "${S}/vep/${SAMPLE}_vep.vcf.gz"; do
@@ -88,7 +90,7 @@ GENES="${REF_DIR}/gencode.v${GENCODE_RELEASE}.basic.genes.gtf"
 [ -s "$GENES" ] || GENES=""
 
 echo "=== Genome lookup: ${SAMPLE} ==="
-echo "Genotypes:  ${GVCF}"
+echo "Genotypes:  ${SHOWN}"
 echo "Annotation: ${ANN:-none (step 13 writes vep/${SAMPLE}_vep.vcf.gz)}"
 echo "Reports:    ${SUMMARY:-none (generate-report.sh writes summary.json)}"
 echo ""
@@ -110,12 +112,16 @@ esac
 
 if [[ -n $CHECKED_INPUT_DIR && $GVCF == "$CHECKED_INPUT_DIR/"* ]]; then
   check_abs=$(cd "$CHECKED_INPUT_DIR" && pwd)
-  MOUNTS+=(-v "${check_abs}:${CHECKED_INPUT_CONTAINER}:ro")
   gvcf_c="${CHECKED_INPUT_CONTAINER}/${GVCF#"$CHECKED_INPUT_DIR"/}"
+  # og reads the private copy region by region only through the index it
+  # builds for it here; it reads no other index.
+  own_vcf_index "$gvcf_c" -v "${check_abs}:${CHECKED_INPUT_CONTAINER}" \
+    || echo "NOTE: could not index the private copy of ${SHOWN}; reading it whole."
+  MOUNTS+=(-v "${check_abs}:${CHECKED_INPUT_CONTAINER}:ro")
 else
   gvcf_c=$(cpath "$GVCF")
 fi
-ARGS=(--gvcf "$gvcf_c" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodtype_markers.tsv)
+ARGS=(--gvcf "$gvcf_c" --gvcf-name "$(cpath "$SHOWN")" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodtype_markers.tsv)
 [ -z "$ANN" ] || ARGS+=(--annotated "$(cpath "$ANN")")
 [ -z "$SUMMARY" ] || ARGS+=(--summary "$(cpath "$SUMMARY")")
 [ -z "$SITES" ] || ARGS+=(--sites "$(ref_c "$SITES")")
