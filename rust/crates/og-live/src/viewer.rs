@@ -418,6 +418,26 @@ static BUILDS: Mutex<Vec<(PathBuf, Key, Arc<Build>)>> = Mutex::new(Vec::new());
 /// Held while an index is built, so only one build runs at a time.
 static BUILDING: Mutex<()> = Mutex::new(());
 const CACHED: usize = 8;
+/// How many times each VCF's index was built from its bytes in this
+/// process, by the path the config names: [`index_builds`].
+static BUILT: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+
+/// How many times the index of `vcf` (the absolute path the config names)
+/// was built from its bytes in this process. A request answered from a
+/// kept build adds nothing: the tests tell a kept build from a new one by
+/// it, not by time.
+pub fn index_builds(vcf: &Path) -> u64 {
+    let built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    built.iter().find(|(p, _)| p == vcf).map_or(0, |b| b.1)
+}
+
+fn count_build(vcf: &Path) {
+    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    match built.iter_mut().find(|(p, _)| p == vcf) {
+        Some(b) => b.1 += 1,
+        None => built.push((vcf.to_owned(), 1)),
+    }
+}
 
 /// Drops the kept build `b` of `vcf`: its bytes are no longer the file's.
 fn forget(vcf: &Path, b: &Arc<Build>) {
@@ -447,6 +467,7 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
     // The age when the read starts: a build that ends 2 s after the change
     // may still have read the file in the tick of that change.
     let settled = o.key.age() >= SETTLED;
+    count_build(vcf);
     let s = match snapshot::build(o) {
         Ok(s) => s,
         Err(u) => {

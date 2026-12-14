@@ -1977,11 +1977,11 @@ fn a_vcf_touched_while_its_index_builds_is_not_loaded_whole() {
 #[test]
 fn a_vcf_changed_just_before_its_build_is_built_again() {
     let _alone = timed_alone();
-    // A build is kept only when the VCF's last change was 2 s or more
-    // before the build started. Here the change is about 2 - D/2 s before
-    // the start of a build that takes D s, so the build ends after the
-    // 2 s mark: it must not be kept, and the next request builds again.
-    // A kept build answers in a fraction of the time a build takes.
+    // A build is kept only when the VCF's last change (ctime) was 2 s or
+    // more before the build started. The verdict is the number of builds of
+    // the VCF (viewer::index_builds): a kept build answers the next request
+    // without a build. Times only choose when to ask, and a trial whose
+    // times cannot show the case is tried again.
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-settled");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -1989,58 +1989,93 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     let vcf = gd.join("S/vcf/S.vcf.gz");
     fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
     let live = live_site(&gd, &fa, &igv);
+    let at = std::path::absolute(&vcf).unwrap();
+    let builds = || viewer::index_builds(&at);
     let config = || {
-        let t = std::time::Instant::now();
-        let cfg = served_config(live.port(), "/runs/S/viewer");
-        (t.elapsed(), cfg)
+        served_config(live.port(), "/runs/S/viewer");
     };
     let touch = || {
         let f = fs::OpenOptions::new().write(true).open(&vcf).unwrap();
         f.set_modified(std::time::SystemTime::now()).unwrap();
         std::time::Instant::now()
     };
-    // D: the shortest of two builds of a VCF older than 2 s, grown until
-    // it takes at least 0.6 s.
+    let settle = || {
+        touch();
+        std::thread::sleep(Duration::from_millis(2200));
+    };
+    // Control: a build of a VCF changed more than 2 s before is kept.
+    settle();
+    let n = builds();
+    config();
+    assert_eq!(builds(), n + 1, "control: a settled VCF is built once");
+    config();
+    assert_eq!(builds(), n + 1, "control: and that build is kept");
+
+    // A build that started and ended within 2 s of the change.
+    let mut shown = false;
+    for _ in 0..6 {
+        let changed = touch();
+        let n = builds();
+        config();
+        let after = changed.elapsed();
+        if after >= Duration::from_millis(1900) || builds() != n + 1 {
+            continue;
+        }
+        config();
+        assert!(
+            builds() > n + 1,
+            "a build that ended {after:?} after the change was kept"
+        );
+        shown = true;
+        break;
+    }
+    assert!(shown, "no build ended within 2 s of the change");
+
+    // A build that started before the 2 s mark and ended after it: the age
+    // that counts is the one at the start. D, how long one build takes, is
+    // measured here, back to back, on a VCF grown until D is at least 0.8 s.
     let mut mib = 32;
     let d = loop {
         big_vcf(&vcf, &contigs, mib);
-        let mut d = Duration::MAX;
-        for _ in 0..2 {
-            touch();
-            std::thread::sleep(Duration::from_millis(2200));
-            d = d.min(config().0);
-        }
-        if d >= Duration::from_millis(600) {
+        settle();
+        let n = builds();
+        let t = std::time::Instant::now();
+        config();
+        let d = t.elapsed();
+        assert_eq!(builds(), n + 1, "control: the grown VCF is built once");
+        if d >= Duration::from_millis(800) {
             break d;
         }
         assert!(mib < 1024, "a build of {mib} MiB took only {d:?}");
         mib *= 2;
     };
+    let mark = Duration::from_secs(2);
     let mut seen = Vec::new();
     for _ in 0..6 {
         let changed = touch();
-        let start = Duration::from_secs(2).saturating_sub(d / 2);
-        std::thread::sleep(start.saturating_sub(changed.elapsed()));
-        let (first, _) = config();
-        let (second, _) = config();
-        let (third, _) = config();
-        seen.push((first, second, third));
-        println!(
-            "build {d:?} ({mib} MiB); started {start:?} after the change: {first:?}, then {second:?}, then {third:?}"
-        );
-        // The trial counts when the first build did not wait long for
-        // another test's build, and the third answer came from the kept
-        // build (so the timing tells a kept build from a new one).
-        if first < d * 3 / 2 + Duration::from_millis(300) && third < d / 4 {
-            assert!(
-                second >= d / 2,
-                "a build that started {start:?} after the change was kept: \
-                 the next answer took {second:?}, a build takes {d:?}"
-            );
-            return;
+        std::thread::sleep((mark - d / 2).saturating_sub(changed.elapsed()));
+        let before = changed.elapsed();
+        let n = builds();
+        config();
+        let after = changed.elapsed();
+        let one = builds() == n + 1;
+        seen.push((before, after, one));
+        // The case only when the request went out well before the mark (so
+        // its build started before it), ended after it, and built once.
+        if before + d / 4 > mark || after < mark || !one {
+            continue;
         }
+        config();
+        assert!(
+            builds() > n + 1,
+            "a build of {mib} MiB that started about {before:?} after the change and ended \
+             {after:?} after it was kept (a build takes {d:?})"
+        );
+        return;
     }
-    panic!("no trial could tell a kept build from a new one: {seen:?}, a build takes {d:?}");
+    panic!(
+        "no build started before the 2 s mark and ended after it: {seen:?}, a build takes {d:?}"
+    );
 }
 
 #[test]
