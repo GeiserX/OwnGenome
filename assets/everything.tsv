@@ -92,6 +92,7 @@ input	LOCITYPER_DATA	-	-	another database for step 53
 input	LOCITYPER_BG_REGION	-	-	another background region for step 53
 input	long-read	-	-	scripts 02b, 03e and 04c read ONT or PacBio HiFi reads: run them by hand on long-read data
 input	--pedigree	-	-	the family file of the Nextflow path (FAMILIES on run-all.sh)
+input	--exomiser_family	-	-	step 48 ranks on the family's joint call, with the members' status; only the user knows who is affected
 input	--medications	-	-	the drugs taken, for step 27's phenoconversion
 excluded	EVERYTHING	-	-	this switch
 excluded	TOOLS	-	-	EVERYTHING=true names every tool itself, so it refuses TOOLS
