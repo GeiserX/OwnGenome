@@ -79,7 +79,7 @@ In the Nextflow pipeline the family workflow of `--pedigree` makes the joint cal
 ```bash
 nextflow run main.nf --input samples.csv --reference /path/to/GRCh38.fasta --pedigree pedigree.tsv --somalier_sites ... \
   --hpo HP:0001156,HP:0001363 --exomiser_data ${GENOME_DIR}/reference/exomiser-2602 \
-  --exomiser_proband child --exomiser_family --exomiser_unaffected mother,father
+  --exomiser_proband child --exomiser_family --exomiser_unaffected mother,father -profile docker
 ```
 
 `--exomiser_family` ranks on the family's `family.vcf.gz` instead of the proband's VCF; `--exomiser_proband` must be a member of the pedigree, and `--exomiser_affected` and `--exomiser_unaffected` name the others, as above. The run stops at launch, before the joint call, if a name is not a member of the family, if one is both affected and unaffected, if the proband is unaffected, if `--exomiser_affected` or `--exomiser_unaffected` is given without `--exomiser_family`, or if `--exomiser_family` is given without a pedigree that holds the proband. These checks belong to step 48, which runs when `--hpo` names the symptoms: without `--hpo` the three options only draw a warning and change nothing. The PED is published beside the ranking as `exomiser/${SAMPLE}_exomiser.ped`, as in the bash step. Without `--exomiser_family` the run is the one on the proband's VCF, as before, and it publishes an empty `${SAMPLE}_exomiser.ped`: Nextflow never deletes a published file, so the empty one is what replaces the PED of an earlier family run in the same `--outdir`. An empty PED means no family.
