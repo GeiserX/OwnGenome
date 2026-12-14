@@ -68,16 +68,21 @@ fn nonref(gt: &str) -> bool {
     gt_parts(gt).iter().any(|i| !matches!(*i, "0" | "." | ""))
 }
 
-/// The first letter of allele `i` of `alleles`, as `alleles[int(i)][0]`.
-fn letter(alleles: &[&str], i: &str) -> Result<String, Fail> {
+/// Allele `i` of `alleles`, as `alleles[int(i)]`.
+fn allele<'a>(alleles: &[&'a str], i: &str) -> Result<&'a str, Fail> {
     let k: i64 = cell_int(i)?;
     let n = i64::try_from(alleles.len()).map_err(|_| bad("too many alleles"))?;
     let at = if k < 0 { n + k } else { k };
-    let a = usize::try_from(at)
+    usize::try_from(at)
         .ok()
-        .and_then(|k| alleles.get(k))
-        .ok_or_else(|| bad(format!("allele index '{i}' out of range")))?;
-    a.chars()
+        .and_then(|k| alleles.get(k).copied())
+        .ok_or_else(|| bad(format!("allele index '{i}' out of range")))
+}
+
+/// The first letter of allele `i` of `alleles`, as `alleles[int(i)][0]`.
+fn letter(alleles: &[&str], i: &str) -> Result<String, Fail> {
+    allele(alleles, i)?
+        .chars()
         .next()
         .map(String::from)
         .ok_or_else(|| bad("an empty allele"))
@@ -197,7 +202,16 @@ pub fn expected(args: &[String], out: &mut dyn Write, _err: &mut dyn Write) -> R
                     .iter()
                     .map(|i| letter(&alleles, i))
                     .collect::<Result<Vec<String>, Fail>>()?;
-                if bases.iter().all(|b| "ACGT".contains(b.as_str())) {
+                // As export: the first letter is the base at the site only
+                // for an allele as long as REF or one that starts with the
+                // site's base; a diploid complex replacement of another
+                // length is no call.
+                let complex = idx.len() <= 2
+                    && idx.iter().zip(&bases).try_fold(false, |any, (i, b)| {
+                        let other = allele(&alleles, i)?.chars().count() != r.r.chars().count();
+                        Ok::<bool, Fail>(any || (other && b != ref38))
+                    })?;
+                if !complex && bases.iter().all(|b| "ACGT".contains(b.as_str())) {
                     letters = Some(bases);
                 }
             }
@@ -390,6 +404,9 @@ mod tests {
             "chrX\t1001\t.\tG\t<*>\t.\t.\tEND=1100\tGT:GQ\t0/0:30",
             "chrX\t3000\t.\tT\tC,<*>\t30\tPASS\t.\tGT:GQ\t0/1:30",
             "chrM\t50\t.\tA\tG\t30\tPASS\t.\tGT\t1",
+            "chr1\t300\t.\tACG\tTA\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr1\t310\t.\tC\tCT\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr1\t320\t.\tGA\tTC\t30\tPASS\t.\tGT:GQ\t0/1:30",
         ] {
             g.push_str(l);
             g.push('\n');
@@ -411,6 +428,9 @@ mod tests {
             "rs12\tX\t9\tT\t3000\tT\t+",
             "rs13\tMT\t9\tA\t50\tA\t+",
             "rs14\t1\t9\tA\t100\tT\t+",
+            "rs15\t1\t9\tA\t300\tA\t+",
+            "rs16\t1\t9\tC\t310\tC\t+",
+            "rs17\t1\t9\tG\t320\tG\t+",
         ] {
             s.push_str(l);
             s.push('\n');
@@ -435,7 +455,8 @@ mod tests {
         assert_eq!(
             out,
             "rs1\tAG\nrs2\tCC\nrs3\tGG\nrs4\t--\nrs5\t--\nrs6\t--\nrs7\tGG\nrs8\t--\n\
-rs9\t--\nrs10\tA\nrs11\tG\nrs12\tCT\nrs13\tG\nrs14\t--\n"
+rs9\t--\nrs10\tA\nrs11\tG\nrs12\tCT\nrs13\tG\nrs14\t--\nrs15\t--\nrs16\tCC\n\
+rs17\tGT\n"
         );
     }
 
