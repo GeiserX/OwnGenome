@@ -236,10 +236,14 @@ chmod +x "${WORK}/bin/exomiser"
 cp "${IN}/family.tsv" "${WORK}/in/family.tsv"
 # What Exomiser writes for one person: the same row with one genotype
 sed 's#0/0:0/1:0/1#0/1#' "${IN}/family.tsv" > "${WORK}/in/one.tsv"
+# The tasks run og on Bash, so they take the image versions.env gives og.
+# shellcheck source=../versions.env
+. "${REPO}/versions.env"
+: "${OG_IMAGE:?versions.env sets no OG_IMAGE}"
 cat > "${WORK}/real.config" << EOF
 params.exomiser_assembly = 'hg38'
 params.publish_dir_mode = 'copy'
-process.container = 'ubuntu:24.04'
+process.container = '${OG_IMAGE}'
 process.resourceLimits = [ cpus: 2, memory: '4.GB', time: '1.h' ]
 EOF
 real_run() { # name table args...
