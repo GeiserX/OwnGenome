@@ -10,7 +10,7 @@ Your genomics data can come from many different providers. This guide explains w
 |---|---|---|---|---|---|
 | Nebula / DNA Complete | 30X WGS | FASTQ + VCF | GRCh38 | Path A or C | $495 (30X) |
 | [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
-| Sequencing.com | 30X WGS | FASTQ + gVCF (BAM on request) | GRCh38 | Path A | $399-799 |
+| Sequencing.com | 30X WGS | FASTQ + gVCF (BAM on request) | GRCh38 | Path A, or C after [preparing the gVCF](#sequencingcom) | $399-799 |
 | Novogene / BGI | 30X WGS | FASTQ | GRCh38 | Path A | $200-400 |
 | Illumina DRAGEN (clinical) | 30X WGS | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 |
 | Full Genomes Corporation | 30X WGS | BAM + VCF | GRCh38 | Path B or C | ~$1000 |
