@@ -668,7 +668,7 @@ jobs:
   e2e-base:
     needs: [e2e-scope, e2e-plan]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
-    name: e2e base
+    name: e2e ${{ matrix.job }}
     # The E2E legs (base and shards) use OG_HEAVY_RUNNER, not OG_LINUX_RUNNER:
     # they are the biggest share of the CI queue, so our own runners take them
     # while every other job stays on GitHub-hosted runners. Base and shards
