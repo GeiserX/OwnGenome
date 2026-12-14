@@ -3461,7 +3461,8 @@ impl Viewer<'_> {
     fn reads_path(&self, run: &str) -> String {
         let (_, cfg) = self.ready_config(run);
         items(get(&cfg, "tracks"))
-            .first()
+            .iter()
+            .find(|t| st(get(t, "type")) == "alignment")
             .map_or(format!("/runs/{run}/viewer/data/x"), |t| {
                 format!("/runs/{run}/viewer/{}", st(get(t, "url")))
             })
@@ -3515,7 +3516,8 @@ impl Viewer<'_> {
         );
         let raw = fs::read(self.gd.join("S/aligned/S_sorted.bam")).unwrap();
         let bam = tracks
-            .first()
+            .iter()
+            .find(|t| st(get(t, "type")) == "alignment")
             .map_or("/runs/S/viewer/data/x".to_owned(), |t| {
                 format!("/runs/S/viewer/{}", st(get(t, "url")))
             });

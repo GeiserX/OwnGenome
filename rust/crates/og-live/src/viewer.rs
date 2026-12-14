@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The only address the viewer listens on.
 pub const BIND: &str = "127.0.0.1";
@@ -339,17 +339,47 @@ impl Key {
         self.0[2] as u64
     }
 
-    /// How long ago the file last changed (ctime, to the nanosecond); zero
-    /// for a change dated now or later.
+    /// How long ago the file last changed: the time since its ctime (to
+    /// the nanosecond), and at least the time since this process first saw
+    /// this key. A ctime dated later than now, or one that cannot be read,
+    /// counts as a change when the key was first seen, so such a file
+    /// settles [`SETTLED`] after that instead of when the clock catches up.
+    /// A write after the key was seen gives the file a new ctime, and so a
+    /// new key, from the clock. Never panics.
     fn age(&self) -> Duration {
-        let (Ok(s), Ok(ns)) = (u64::try_from(self.0[5]), u32::try_from(self.0[6])) else {
-            return Duration::ZERO;
+        let first = {
+            let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+            match seen.iter().find(|(k, _)| k == self) {
+                Some((_, t)) => *t,
+                None => {
+                    if seen.len() >= SEEN_KEPT {
+                        seen.remove(0);
+                    }
+                    let now = Instant::now();
+                    seen.push((*self, now));
+                    now
+                }
+            }
         };
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH + Duration::new(s, ns))
-            .unwrap_or(Duration::ZERO)
+        let since_seen = Instant::now().saturating_duration_since(first);
+        let since_change = u64::try_from(self.0[5])
+            .ok()
+            .zip(
+                u32::try_from(self.0[6])
+                    .ok()
+                    .filter(|ns| *ns < 1_000_000_000),
+            )
+            .and_then(|(s, ns)| UNIX_EPOCH.checked_add(Duration::new(s, ns)))
+            .and_then(|at| SystemTime::now().duration_since(at).ok())
+            .unwrap_or(Duration::ZERO);
+        since_change.max(since_seen)
     }
 }
+
+/// When this process first saw each [`Key`] whose age it was asked
+/// ([`Key::age`]), the newest last; at most [`SEEN_KEPT`].
+static SEEN: Mutex<Vec<(Key, Instant)>> = Mutex::new(Vec::new());
+const SEEN_KEPT: usize = 256;
 
 /// A VCF opened for one answer, with the [`Key`] of the open file.
 struct Opened {
@@ -735,7 +765,8 @@ fn open_reads(f: &Served, p: &Path, generation: Option<&str>) -> Result<Body, (u
             reader: Box::new(file),
         });
     }
-    let (k, state) = reads::state(p).map_err(gone)?;
+    // A data request never starts a build: the config request does.
+    let (k, state) = reads::peek(p).map_err(gone)?;
     if generation != Some(reads::generation(&k).as_str()) {
         return Err((409, STALE_READS));
     }
@@ -830,9 +861,12 @@ pub fn build_config(
     build_config_with(sample, fasta, reads, vcf, sv_vcf, locus, true)
 }
 
-/// [`build_config`]; without `index_vcfs` it reads no VCF, for a request
-/// that needs only the slots: they are the same, and each VCF gets a track
-/// with an index and an empty generation, which no request matches.
+/// [`build_config`]; without `index_vcfs` it reads no VCF and looks at no
+/// reads index (no build, no cache folder, no comparison with the file
+/// beside the reads), for a request that needs only the slots: they are
+/// the same, and each VCF gets a track with an index and an empty
+/// generation, which no request matches. The reads get their two slots
+/// and no track.
 pub fn build_config_with(
     sample: &str,
     fasta: &Path,
@@ -881,7 +915,15 @@ pub fn build_config_with(
     ]);
     let mut tracks = Vec::new();
     let mut pending = None;
-    if let Some(reads) = reads {
+    if let Some(reads) = reads
+        && !index_vcfs
+    {
+        // A data request: the same two slots, with an empty generation, and
+        // no build, cache folder or comparison.
+        let at = file(reads).path().to_owned();
+        push(Served::Reads(at.clone()), Some(""));
+        push(Served::ReadsIndex(at), Some(""));
+    } else if let Some(reads) = reads {
         let at = file(reads).path().to_owned();
         let label = format!("{sample} reads");
         let fname = file_name(&at);
@@ -1585,6 +1627,29 @@ mod tests {
     use std::rc::Rc;
 
     type Hook<T> = RefCell<Option<Box<dyn FnMut(T)>>>;
+
+    #[test]
+    fn a_change_time_in_the_future_counts_from_when_it_is_first_seen() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        // A ctime a day ahead, before 1970, and past any clock.
+        let keys: Vec<Key> = [now + 86_400, -1, i64::MAX]
+            .into_iter()
+            .enumerate()
+            .map(|(i, ctime)| Key([0xa6e, i as i64, 1, 0, 0, ctime, 999_999_999]))
+            .collect();
+        for k in &keys {
+            assert!(k.age() < SETTLED, "{k:?} is settled when first seen");
+        }
+        thread::sleep(SETTLED + Duration::from_millis(100));
+        for k in &keys {
+            assert!(k.age() >= SETTLED, "{k:?} never settles");
+        }
+        // A ctime in the past counts from the ctime.
+        let old = Key([0xa6e, 9, 1, 0, 0, now - 3600, 0]);
+        assert!(old.age() >= Duration::from_secs(3500));
+    }
     thread_local! {
         /// Run by a build's read after each read, with the bytes read so far.
         static DURING_BUILD: Hook<u64> = RefCell::new(None);

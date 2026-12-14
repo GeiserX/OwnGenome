@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// The most bytes of indexes the cache folder keeps (1 GiB). An index of a
 /// 30x whole-genome BAM is about 10 MB, of a CRAM about 2 MB.
@@ -208,22 +208,27 @@ pub(super) fn state(reads: &Path) -> io::Result<(Key, State)> {
         Err(why) => return Ok((k, State::Refused(why))),
     };
     let out = dir.join(entry(reads, &k));
-    if out.is_file() {
+    let ready = |out: PathBuf| {
         // The modification time orders the cache for eviction.
         let _ = File::options()
             .write(true)
             .open(&out)
             .and_then(|f| f.set_modified(SystemTime::now()));
-        return Ok((k, State::Ready(out)));
+        Ok((k, State::Ready(out)))
+    };
+    if out.is_file() {
+        return ready(out);
     }
+    #[cfg(test)]
+    tests::after_cache_check(reads, &out);
     let mut jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(j) = jobs.iter().find(|j| j.reads == reads && j.key == k) {
-        if let Some(why) = *j.refused.lock().unwrap_or_else(PoisonError::into_inner) {
-            return Ok((k, State::Refused(why)));
-        }
-        let done = j.done.load(Ordering::SeqCst);
-        let pct = (done.saturating_mul(100) / k.size().max(1)).min(99) as u8;
-        return Ok((k, State::Preparing(pct)));
+    // A build that ended since the check above left the list and the index.
+    if out.is_file() {
+        drop(jobs);
+        return ready(out);
+    }
+    if let Some(s) = job_state(&jobs, reads, &k) {
+        return Ok((k, s));
     }
     // A build of another version of this file is no longer wanted once it
     // ends; drop its refusal now.
@@ -240,6 +245,41 @@ pub(super) fn state(reads: &Path) -> io::Result<(Key, State)> {
     Ok((k, State::Preparing(0)))
 }
 
+/// What the build of version `k` of `reads` in `jobs` says, if there is one.
+fn job_state(jobs: &[Arc<Job>], reads: &Path, k: &Key) -> Option<State> {
+    let j = jobs.iter().find(|j| j.reads == reads && j.key == *k)?;
+    if let Some(why) = *j.refused.lock().unwrap_or_else(PoisonError::into_inner) {
+        return Some(State::Refused(why));
+    }
+    let done = j.done.load(Ordering::SeqCst);
+    Some(State::Preparing(
+        (done.saturating_mul(100) / k.size().max(1)).min(99) as u8,
+    ))
+}
+
+/// [`state`] without a build: for a request of the index itself. With no
+/// index and no build of this version, the answer is
+/// `Preparing(0)`: the page's next config request starts the build.
+pub(super) fn peek(reads: &Path) -> io::Result<(Key, State)> {
+    let k = key(&File::open(reads)?.metadata()?);
+    let dir = match cache_dir() {
+        Ok(d) => d,
+        Err(why) => return Ok((k, State::Refused(why))),
+    };
+    let out = dir.join(entry(reads, &k));
+    if out.is_file() {
+        return Ok((k, State::Ready(out)));
+    }
+    let jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+    if out.is_file() {
+        return Ok((k, State::Ready(out)));
+    }
+    Ok((
+        k,
+        job_state(&jobs, reads, &k).unwrap_or(State::Preparing(0)),
+    ))
+}
+
 fn is_refused(j: &Job) -> bool {
     j.refused
         .lock()
@@ -247,21 +287,69 @@ fn is_refused(j: &Job) -> bool {
         .is_some()
 }
 
+/// Takes a job out of [`JOBS`] when its worker ends, however it ends, a
+/// panic included: a job left behind would say `Preparing` for its
+/// version for as long as the process runs. A refusal stays, on the job.
+struct Leave<'a> {
+    job: &'a Arc<Job>,
+    refused: Option<&'static str>,
+}
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        let mut jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.refused {
+            Some(why) => {
+                *self
+                    .job
+                    .refused
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(why);
+            }
+            None => jobs.retain(|j| !Arc::ptr_eq(j, self.job)),
+        }
+    }
+}
+
 /// Runs `job` and records how it ended: an index at `out`, a refusal kept
 /// in [`JOBS`], or nothing (the file changed: the next request builds the
 /// new version).
 fn run(job: &Arc<Job>, dir: &Path, out: &Path) {
-    while job.key.age() < SETTLED {
-        thread::sleep(SETTLED - job.key.age());
+    let mut leave = Leave { job, refused: None };
+    let still = || {
+        File::open(&job.reads)
+            .and_then(|f| f.metadata())
+            .is_ok_and(|m| key(&m) == job.key)
+    };
+    if !settle(&job.key, still) {
+        return;
     }
     let _one = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
-    let ended = build(job, dir, out);
-    let mut jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
-    match ended {
-        Ended::Refused(why) => {
-            *job.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
+    // Another worker built this version while this one waited.
+    if out.is_file() {
+        return;
+    }
+    #[cfg(test)]
+    tests::before_build(&job.reads);
+    if let Ended::Refused(why) = build(job, dir, out) {
+        leave.refused = Some(why);
+    }
+}
+
+/// Waits until the last change of the version `k` is [`SETTLED`] old
+/// ([`Key::age`], which counts a change time in the future from when the
+/// key was first seen, so the wait ends at most [`SETTLED`] after that).
+/// False as soon as `still` says the file is no longer that version.
+fn settle(k: &Key, still: impl Fn() -> bool) -> bool {
+    loop {
+        let wait = SETTLED.saturating_sub(k.age());
+        if wait.is_zero() {
+            return true;
         }
-        Ended::Built | Ended::Changed => jobs.retain(|j| !Arc::ptr_eq(j, job)),
+        thread::sleep(wait.min(Duration::from_millis(250)));
+        if !still() {
+            return false;
+        }
     }
 }
 
@@ -282,11 +370,15 @@ const CRAM3_EOF: [u8; 38] = [
     0xbd, 0xd9, 0x4f, 0, 0x01, 0, 0x06, 0x06, 0x01, 0, 0x01, 0, 0x01, 0, 0xee, 0x63, 0x01, 0x4b,
 ];
 
-/// Whether the open reads file ends with its end-of-file marker. A CRAM
-/// older than version 3 is not checked.
+/// Whether the open reads file ends with its end-of-file marker. Only a
+/// CRAM 3 has the CRAM marker: a CRAM of another version is not checked.
+/// A file shorter than a CRAM's magic is cut short.
 fn has_end(f: &File, size: u64, cram: bool) -> bool {
     let mut magic = [0u8; 5];
-    if cram && (f.read_exact_at(&mut magic, 0).is_err() || magic[4] < 3) {
+    if size < 5 || f.read_exact_at(&mut magic, 0).is_err() {
+        return false;
+    }
+    if cram && &magic[..4] == b"CRAM" && magic[4] != 3 {
         return true;
     }
     let want: &[u8] = if cram { &CRAM3_EOF } else { &BGZF_EOF };
@@ -509,18 +601,27 @@ pub(crate) fn stale_sidecar(reads: &Path, built: &Path) -> Option<String> {
     let f = File::open(&side).ok()?;
     let m = f.metadata().ok()?;
     let id = (side.clone(), key(&m), built.to_owned());
-    let mut compared = COMPARED.lock().unwrap_or_else(PoisonError::into_inner);
-    let differs = match compared.iter().find(|c| c.0 == id) {
-        Some(c) => c.1,
+    let known = COMPARED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|c| c.0 == id)
+        .map(|c| c.1);
+    let differs = match known {
+        Some(d) => d,
         None => {
+            // The files are read with no lock held.
             let mut theirs = Vec::new();
             let d = m.len() <= SIDECAR_LIMIT
                 && f.take(SIDECAR_LIMIT).read_to_end(&mut theirs).is_ok()
                 && fs::read(built).is_ok_and(|ours| counts_differ(&ours, &theirs));
-            if compared.len() >= 16 {
-                compared.remove(0);
+            let mut compared = COMPARED.lock().unwrap_or_else(PoisonError::into_inner);
+            if !compared.iter().any(|c| c.0 == id) {
+                if compared.len() >= 16 {
+                    compared.remove(0);
+                }
+                compared.push((id, d));
             }
-            compared.push((id, d));
             d
         }
     };
@@ -530,7 +631,131 @@ pub(crate) fn stale_sidecar(reads: &Path, built: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Instant, UNIX_EPOCH};
+
+    /// The reads whose next build panics before it reads a byte ([`run`]).
+    static PANIC_AT: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// The reads whose index [`state`] finds built between its check of the
+    /// cache folder and its look at the builds: the index is written then.
+    static BUILT_BETWEEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    pub(super) fn before_build(reads: &Path) {
+        let mut p = PANIC_AT.lock().unwrap_or_else(PoisonError::into_inner);
+        if p.as_deref() == Some(reads) {
+            *p = None;
+            drop(p);
+            panic!("a planted panic in the build of the reads index");
+        }
+    }
+
+    pub(super) fn after_cache_check(reads: &Path, out: &Path) {
+        let mut p = BUILT_BETWEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if p.as_deref() == Some(reads) {
+            *p = None;
+            fs::write(out, b"built meanwhile").unwrap();
+        }
+    }
+
+    /// This process's cache folder for the tests, and a folder for reads.
+    fn folders(name: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("og-live-reads-{}", std::process::id()));
+        let cache = base.join("cache");
+        set_cache_dir(&cache);
+        let reads = base.join(name);
+        fs::create_dir_all(&reads).unwrap();
+        (cache_dir().unwrap(), reads)
+    }
+
+    fn has_job(reads: &Path) -> bool {
+        JOBS.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|j| j.reads == reads)
+    }
+
+    #[test]
+    fn a_change_time_in_the_future_ends_the_wait_after_settled() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let t = Instant::now();
+        let waits: Vec<_> = [now + 86_400, -1, i64::MAX]
+            .into_iter()
+            .enumerate()
+            .map(|(i, ctime)| {
+                let k = Key([0x5e77, i as i64, 1, 0, 0, ctime, 0]);
+                let (tx, rx) = std::sync::mpsc::channel();
+                thread::spawn(move || tx.send(settle(&k, || true)));
+                (ctime, rx)
+            })
+            .collect();
+        for (ctime, rx) in waits {
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(10)),
+                Ok(true),
+                "the wait for a ctime of {ctime} did not end"
+            );
+        }
+        assert!(t.elapsed() >= SETTLED, "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_build_that_panics_leaves_no_job_behind() {
+        let (_, dir) = folders("panic");
+        let reads = dir.join("S.bam");
+        fs::write(&reads, b"not a BAM").unwrap();
+        *PANIC_AT.lock().unwrap() = Some(reads.clone());
+        assert_eq!(state(&reads).unwrap().1, State::Preparing(0));
+        let t = Instant::now();
+        while has_job(&reads) {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the job of a build that panicked is still listed"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        // The next request starts a new build, which ends.
+        let t = Instant::now();
+        loop {
+            match state(&reads).unwrap().1 {
+                State::Refused(why) => break assert_eq!(why, CUT_SHORT),
+                s => assert!(t.elapsed() < Duration::from_secs(20), "{s:?}"),
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn an_index_built_during_the_lookup_is_not_built_again() {
+        let (cache, dir) = folders("race");
+        let reads = dir.join("S.bam");
+        fs::write(&reads, b"not a BAM").unwrap();
+        *BUILT_BETWEEN.lock().unwrap() = Some(reads.clone());
+        let (k, s) = state(&reads).unwrap();
+        assert_eq!(s, State::Ready(cache.join(entry(&reads, &k))));
+        assert!(!has_job(&reads), "a second build of the same version");
+    }
+
+    #[test]
+    fn a_worker_whose_version_was_built_meanwhile_builds_nothing() {
+        let (cache, dir) = folders("meanwhile");
+        let reads = dir.join("S.bam");
+        fs::write(&reads, b"not a BAM").unwrap();
+        let k = key(&File::open(&reads).unwrap().metadata().unwrap());
+        let out = cache.join(entry(&reads, &k));
+        fs::write(&out, b"kept").unwrap();
+        let job = Arc::new(Job {
+            reads: reads.clone(),
+            key: k,
+            done: AtomicU64::new(0),
+            refused: Mutex::new(None),
+        });
+        JOBS.lock().unwrap().push(Arc::clone(&job));
+        run(&job, &cache, &out);
+        assert_eq!(fs::read(&out).unwrap(), b"kept");
+        assert!(!is_refused(&job), "a build ran");
+        assert!(!has_job(&reads));
+    }
 
     #[test]
     fn the_cache_drops_the_least_recently_used_index_first() {
@@ -618,5 +843,28 @@ mod tests {
             entry(Path::new("/b.bam"), &k)
         );
         assert!(entry(Path::new("/a.cram"), &k).ends_with(".crai"));
+    }
+
+    #[test]
+    fn only_a_cram_3_needs_the_cram_end_marker() {
+        let (_, dir) = folders("ends");
+        let at = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            fs::write(&p, bytes).unwrap();
+            let f = File::open(&p).unwrap();
+            has_end(&f, bytes.len() as u64, is_cram(&p))
+        };
+        assert!(!at("empty.cram", b""));
+        assert!(!at("four.cram", b"CRAM"));
+        assert!(!at("four.bam", b"\x1f\x8b\x08\x04"));
+        assert!(at("v2.cram", b"CRAM\x02\x01 and no marker"));
+        assert!(at("v4.cram", b"CRAM\x04\x00 and no marker"));
+        assert!(!at("v3.cram", b"CRAM\x03\x00 and no marker"));
+        let mut v3 = b"CRAM\x03\x00".to_vec();
+        v3.extend(CRAM3_EOF);
+        assert!(at("v3e.cram", &v3));
+        let mut bam = b"BAM\x01".to_vec();
+        bam.extend(BGZF_EOF);
+        assert!(at("e.bam", &bam));
     }
 }

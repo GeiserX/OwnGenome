@@ -75,6 +75,27 @@
     return open.apply(this, arguments);
   };
 
+  // The config's notes, each shown once, above the others, and listed on
+  // data-pgp-notes. A later config (once the reads index is built) can add some.
+  const shownNotes = [];
+  function showNotes(list) {
+    const fresh = (Array.isArray(list) ? list : []).filter(function (n) {
+      return shownNotes.indexOf(n) < 0;
+    });
+    if (!fresh.length) {
+      return;
+    }
+    const box = document.getElementById("notes");
+    box.prepend(...fresh.map(function (n) {
+      const p = document.createElement("p");
+      p.textContent = n;
+      return p;
+    }));
+    box.hidden = false;
+    shownNotes.push(...fresh);
+    root.dataset.pgpNotes = shownNotes.join(" | ");
+  }
+
   function locusFromHash() {
     try {
       return decodeURIComponent(window.location.hash.slice(1)).trim();
@@ -101,17 +122,7 @@
     });
     // A VCF the server cannot show (no index can be built and it is too large to load whole)
     // is left out of the tracks; the config says why, and the page shows it.
-    const notes = Array.isArray(cfg.notes) ? cfg.notes : [];
-    if (notes.length) {
-      const box = document.getElementById("notes");
-      box.prepend(...notes.map(function (n) {
-        const p = document.createElement("p");
-        p.textContent = n;
-        return p;
-      }));
-      box.hidden = false;
-      root.dataset.pgpNotes = notes.join(" | ");
-    }
+    showNotes(cfg.notes);
     document.getElementById("sample").textContent = cfg.sample;
     document.title = cfg.sample + " - Genome viewer";
     const browser = await igv.createBrowser(document.getElementById("igv"), {
@@ -195,23 +206,23 @@
           reads.visibilityWindow = 50000;
           p.remove();
           delete root.dataset.pgpPending;
+          // Notes that come with the reads, such as a stale index beside them.
+          showNotes(cfg.notes);
           box.hidden = !box.childElementCount;
-          await browser.loadTrack(reads);
-          root.dataset.pgpTracks = String(shown + 1);
+          try {
+            await browser.loadTrack(reads);
+            root.dataset.pgpTracks = String(shown + 1);
+          } catch (e) {
+            trackFailed(0);
+          }
         } else if (typeof cfg.pending === "string") {
           say(cfg.pending);
           again();
         } else {
+          // No reads: the config says why.
           p.remove();
           delete root.dataset.pgpPending;
-          const why = (Array.isArray(cfg.notes) ? cfg.notes : []).find(function (n) {
-            return n.indexOf(" reads are not shown") >= 0;
-          });
-          if (why) {
-            const q = document.createElement("p");
-            q.textContent = why;
-            box.prepend(q);
-          }
+          showNotes(cfg.notes);
           box.hidden = !box.childElementCount;
         }
       }, 5000);

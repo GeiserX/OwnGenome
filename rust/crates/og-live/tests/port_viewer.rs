@@ -3275,7 +3275,14 @@ fn the_reads_index_is_prepared_in_the_background() {
     let gd = scratch.path().join("genome");
     let (fa, _) = make_sample(&gd);
     let bam = gd.join("S/aligned/S_sorted.bam");
-    // The BAM was just written: its build waits until it is 2 s old.
+    // The BAM changes now: its build waits until it is 2 s old, longer
+    // than the checks of the pending state below take.
+    fs::File::options()
+        .write(true)
+        .open(&bam)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now())
+        .unwrap();
     let c = reads_only(&fa, &bam);
     assert!(tracks(&c.json).is_empty(), "no reads track while it builds");
     let p = c
@@ -3324,6 +3331,32 @@ fn the_reads_index_is_prepared_in_the_background() {
 }
 
 #[test]
+fn a_data_request_starts_no_reads_index_build() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-reads-data");
+    let gd = scratch.path().join("genome");
+    let (fa, _) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    // The slots of a data request: no build, no note.
+    let data = viewer::build_config_with("S", &fa, Some(&bam), None, None, None, false).unwrap();
+    assert!(data.pending.is_none() && data.notes.is_empty());
+    let g = viewer::reads::version(&bam).unwrap();
+    let f = Served::ReadsIndex(bam.clone());
+    let preparing = Some((503, viewer::reads::PREPARING));
+    assert_eq!(viewer::open_slot(&f, Some(&g), None).err(), preparing);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(
+        viewer::reads::index_builds(&bam),
+        0,
+        "a data request started a build"
+    );
+    assert_eq!(viewer::open_slot(&f, Some(&g), None).err(), preparing);
+    // The config request starts it.
+    let c = ready(|| reads_only(&fa, &bam));
+    assert_eq!(tracks(&c.json).len(), 1);
+    assert!(viewer::open_slot(&f, Some(&g), None).is_ok());
+}
+
+#[test]
 fn the_live_site_prepares_the_reads_index_at_start() {
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-reads-early");
     let gd = scratch.path().join("genome");
@@ -3351,7 +3384,10 @@ fn the_page_adds_the_reads_when_their_index_is_ready() {
         "viewer-browser-pending",
     );
     let gd = scratch.path().join("genome");
-    let (fa, _) = make_sample(&gd);
+    let (fa, contigs) = make_sample(&gd);
+    // A stale .bai beside the BAM: its note comes only with the config that
+    // has the reads, after the page loaded.
+    stale_bai(&gd, scratch.path(), &contigs);
     // The BAM keeps changing (its time is set every 0.3 s) until the page
     // shows the note: each change is a new version, whose build waits 2 s.
     let s = gd.join("S");
@@ -3454,12 +3490,22 @@ fn the_page_adds_the_reads_when_their_index_is_ready() {
         )
         .unwrap(),
     ));
+    let listed = text(Some(
+        b.eval("document.documentElement.dataset.pgpNotes || ''")
+            .unwrap(),
+    ));
     drop(b);
     drop(srv);
     let log = lines.lock().unwrap().clone();
     let all = log.join("\n");
     assert_eq!(status, "ready", "requests:\n{all}");
-    assert_eq!(notes, "", "the note is gone once the reads show");
+    assert!(
+        notes.starts_with(STALE_NOTE)
+            && notes.matches(STALE_NOTE).count() == 1
+            && !notes.contains("preparing the reads index"),
+        "once the reads show, the page says the .bai beside them is stale, once: {notes:?}"
+    );
+    assert!(listed.starts_with(STALE_NOTE), "data-pgp-notes: {listed:?}");
     assert!(
         log.iter()
             .any(|l| l.contains("/S_sorted.bam.bai HTTP/1.1\" 200"))
