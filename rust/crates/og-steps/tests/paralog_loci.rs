@@ -295,6 +295,14 @@ fn problems(text: &str, models: &HashSet<String>, regions: Option<&Regions>) -> 
     }) {
         out.push("no SMN1.gz row writing the table smn, which the reports read".into());
     }
+    // Two or more SMN1 copies lower the carrier risk; they never rule a
+    // carrier out, as the reports say.
+    if rows[1..].iter().any(|r| {
+        r.first().map(String::as_str) == Some("SMN1.gz")
+            && r.get(3).is_some_and(|x| x.contains("not a carrier"))
+    }) {
+        out.push("the SMN1.gz reading calls two or more copies not a carrier".into());
+    }
     out
 }
 
