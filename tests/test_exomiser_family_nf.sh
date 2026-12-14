@@ -51,11 +51,13 @@ pass() { echo "ok:   $*"; }
 S="${REPO}/assets/stub"
 
 # --- 1. the arguments ---------------------------------------------------------
-stub_run() { # outdir workdir args...  (PEDIGREE=none runs with no --pedigree, TOOLS names the tools)
+stub_run() { # outdir workdir args...  (PEDIGREE=none runs with no --pedigree, TOOLS names the tools, STUB=no drops -stub)
   local out=$1 work=$2; shift 2
   local ped=(--pedigree "${PEDIGREE:-assets/stub/pedigree.tsv}")
   [ "${PEDIGREE:-}" = none ] && ped=()
-  (cd "$REPO" && nextflow -q run main.nf -profile test -stub -ansi-log false -work-dir "$work" --outdir "$out" \
+  local stub=(-stub)
+  [ "${STUB:-}" = no ] && stub=()
+  (cd "$REPO" && nextflow -q run main.nf -profile test "${stub[@]}" -ansi-log false -work-dir "$work" --outdir "$out" \
      "${ped[@]}" --tools "${TOOLS:-exomiser}" --hpo HP:0001250 --exomiser_data "${S}/db" \
      --somalier_sites "${S}/db/somalier_sites.vcf.gz" "$@") 2>&1
 }
@@ -93,6 +95,17 @@ refused "--exomiser_family false is off" "add --exomiser_family" \
   --exomiser_proband stub_fastq --exomiser_family false --exomiser_affected stub_bam
 refused "--exomiser_family with a value that is not true or false" "--exomiser_family takes no value" \
   --exomiser_proband stub_fastq --exomiser_family maybe
+# Outside a stub run, the run's start marks each sample's published report as
+# not ready yet (logs/run_snapshot.json). A launch refused for a family option
+# must not get that far: the samples keep the reports they had.
+rm -rf "${WORK}/o-bad"
+STUB=no refused "a refused launch outside a stub run" "named both in --exomiser_affected and --exomiser_unaffected" \
+  --exomiser_proband stub_fastq --exomiser_family --exomiser_affected stub_bam --exomiser_unaffected stub_bam
+if [ -z "$(ls "${WORK}"/o-bad/*/logs/run_snapshot.json 2> /dev/null)" ]; then
+  pass "a refused launch publishes no run start"
+else
+  fail "a refused launch published a run start: $(ls "${WORK}"/o-bad/*/logs/run_snapshot.json)"
+fi
 
 # --- 2. the wiring, in a stub run --------------------------------------------
 # task_dir PROCESS RUN_WORK: the work directory of the process's task.
