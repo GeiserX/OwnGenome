@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# tests/parity/known.tsv merges with git's union driver (.gitattributes), so two
-# pull requests that each add rows at the same place land without a conflict:
-# git keeps both sides' lines. Union merges line by line and never fails, so
-# this test holds the file to the shape a union merge cannot quietly break:
-#   - it ends with a newline (otherwise a row added after the last line by one
-#     side and another by the other side can join into one line);
+# The parity record of archived oracle differences and deliberate golden updates
+# lives in tests/parity/known.tsv (frozen, no new rows) and in one fragment per
+# pull request, tests/parity/known.d/<name>.tsv. Many open pull requests each
+# added rows to the end of known.tsv, and GitHub reports every such pair as a
+# conflict: its mergeability check ignores custom merge drivers such as union.
+# A file per pull request never conflicts.
+# This test holds every one of those files to the same shape:
+#   - it ends with a newline;
 #   - every row that is not a comment or blank has exactly 4 tab-separated,
-#     non-empty columns: tool, case, item, reason (a joined row has 7);
-#   - no row appears twice (a union merge of the same row added twice).
-# The same (tool, case, item) may repeat with a different reason: the file
-# records each deliberate golden update, and nothing reads it as a lookup.
-# Planted files show each check fails, then two branches that both append rows
-# replay with git cherry-pick, as the lander does: clean with the attribute,
-# a conflict without it.
+#     non-empty columns: tool, case, item, reason;
+#   - no CRLF line ends;
+#   - no row appears twice, in one file or across all of them.
+# And it holds known.tsv frozen: a row past the frozen count fails, naming
+# known.d/ as the place for it. known.d/ holds only .tsv files.
+# The same (tool, case, item) may repeat with a different reason: the record
+# keeps each deliberate golden update, and nothing reads it as a lookup.
+# Planted files and trees show each check fails, then the real tree passes.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-KNOWN="${REPO}/tests/parity/known.tsv"
+PARITY="${REPO}/tests/parity"
+# Data rows in known.tsv when it was frozen. Lower it when rows are removed;
+# never raise it: new rows go in known.d/.
+FROZEN=846
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fails=0
@@ -36,7 +42,40 @@ check() {
   return "$rc"
 }
 
-# --- planted controls -------------------------------------------------------------
+# check_tree DIR FROZEN: checks DIR/known.tsv and every DIR/known.d/*.tsv.
+# Prints one line per problem, exits 1 when there is any.
+check_tree() {
+  local dir=$1 frozen=$2 rc=0 f rows
+  local files=("${dir}/known.tsv")
+  if [ -d "${dir}/known.d" ]; then
+    for f in "${dir}/known.d"/* "${dir}/known.d"/.[!.]*; do
+      [ -e "$f" ] || continue
+      case $f in
+        *.tsv) [ -f "$f" ] && files+=("$f") ;;
+        *) echo "${f}: known.d/ holds only .tsv fragments"; rc=1 ;;
+      esac
+    done
+  fi
+  for f in "${files[@]}"; do check "$f" || rc=1; done
+  awk -F'\t' '
+    /^#/ || /^$/ || /\r/ { next }
+    { where = FILENAME ":" FNR
+      if ($0 in first) { printf "%s: the same row as %s\n", where, first[$0]; rc = 1 } else first[$0] = where }
+    END { exit rc }' "${files[@]}" > "${T}/cross.out" || true
+  # Only rows across two files: check() already names a repeat inside one file.
+  while IFS= read -r line; do
+    a=${line%%:*}; b=${line##*the same row as }; b=${b%%:*}
+    if [ "$a" != "$b" ]; then echo "$line"; rc=1; fi
+  done < "${T}/cross.out"
+  rows=$(awk '!/^#/ && !/^$/' "${dir}/known.tsv" | wc -l | tr -d ' ')
+  if [ "$rows" -gt "$frozen" ]; then
+    echo "${dir}/known.tsv: ${rows} rows, frozen at ${frozen}. known.tsv takes no new rows: put them in tests/parity/known.d/<pr-topic>.tsv instead, one file per pull request (same 4 columns), so pull requests do not conflict"
+    rc=1
+  fi
+  return "$rc"
+}
+
+# --- planted controls: one file -----------------------------------------------------
 printf '# c\n\nt\tc\ti\treason one\nt\tc\ti\treason two\n' > "${T}/good.tsv"
 if out=$(check "${T}/good.tsv"); then ok "a well-formed file passes, the same key with two reasons included"
 else bad "a well-formed file failed: ${out}"; fi
@@ -63,37 +102,49 @@ if out=$(check "${T}/dup.tsv"); then bad "the same row twice passed"
 elif grep -q 'same row as line 1' <<< "$out"; then ok "the same row twice fails: ${out}"
 else bad "the same row twice failed for another reason: ${out}"; fi
 
-# --- the real file and its attribute ------------------------------------------------
-if out=$(check "$KNOWN"); then ok "tests/parity/known.tsv is well formed"
-else bad "tests/parity/known.tsv:"; printf '%s\n' "$out" | sed 's/^/  /'; fi
-attr=$(cd "$REPO" && git check-attr merge -- tests/parity/known.tsv 2>/dev/null)
-if [ "$attr" = "tests/parity/known.tsv: merge: union" ]; then ok "known.tsv merges with the union driver"
-else bad "known.tsv has no merge=union attribute (${attr:-git check-attr gave nothing})"; fi
-
-# --- two branches that both append rows, replayed as the lander does -----------------
-# replay WITH_ATTR: main, then branches a and b each append a row; b is cherry-picked
-# onto a. Prints the result file. Exits 1 on a conflict.
-replay() {
-  local g="${T}/g-$1"
-  rm -rf "$g"; mkdir -p "$g/tests/parity"
-  git -C "$g" init -q
-  git -C "$g" config user.name test; git -C "$g" config user.email test@example.invalid
-  git -C "$g" config commit.gpgsign false; git -C "$g" config core.hooksPath /dev/null
-  if [ "$1" = with ]; then cp "${REPO}/.gitattributes" "$g/.gitattributes"; else : > "$g/.gitattributes"; fi
-  printf '# h\nt\tc\ti\tbase\n' > "$g/tests/parity/known.tsv"
-  git -C "$g" add -A; git -C "$g" commit -qm base
-  git -C "$g" checkout -qb a; printf 'ta\tca\tia\tfrom a\n' >> "$g/tests/parity/known.tsv"; git -C "$g" commit -qam a
-  git -C "$g" checkout -q -b b HEAD~1; printf 'tb\tcb\tib\tfrom b\n' >> "$g/tests/parity/known.tsv"; git -C "$g" commit -qam b
-  git -C "$g" checkout -q a
-  git -C "$g" cherry-pick "$(git -C "$g" rev-parse b)" > /dev/null 2>&1 || return 1
+# --- planted controls: a tree with known.tsv and known.d/ ---------------------------
+# tree NAME: a fresh tree with a 2-row known.tsv and one good fragment.
+tree() {
+  local d="${T}/tree-$1"
+  mkdir -p "$d/known.d"
+  printf '# h\nt\tc\ti\tbase\nt\tc\ti\tbase two\n' > "$d/known.tsv"
+  printf '# fragment\nfa\tca\tia\tfrom a\n' > "$d/known.d/a.tsv"
+  echo "$d"
 }
-# The result is checked as the file on disk: a captured copy would lose a missing final newline.
-got="${T}/g-with/tests/parity/known.tsv"
-if replay with && grep -q 'from a' "$got" && grep -q 'from b' "$got" && check "$got" > /dev/null; then
-  ok "two branches that append rows replay with no conflict and keep both rows"
-else bad "the replay with the attribute did not keep both rows cleanly: $(cat "$got" 2>/dev/null)"; fi
-if replay without > /dev/null; then bad "the replay without the attribute did not conflict: the replay test proves nothing"
-else ok "without the attribute the same replay conflicts (the control)"; fi
+d=$(tree good)
+if out=$(check_tree "$d" 2); then ok "a well-formed tree passes"; else bad "a well-formed tree failed: ${out}"; fi
+d=$(tree nodir); rm -rf "$d/known.d"
+if out=$(check_tree "$d" 2); then ok "a tree with no known.d/ passes"; else bad "a tree with no known.d/ failed: ${out}"; fi
+d=$(tree col); printf 'fb\tcb\tfrom b\n' > "$d/known.d/b.tsv"
+if out=$(check_tree "$d" 2); then bad "a fragment with a missing column passed"
+elif grep -q 'known.d/b.tsv:1: 3 columns' <<< "$out"; then ok "a fragment with a missing column fails: ${out}"
+else bad "a fragment with a missing column failed for another reason: ${out}"; fi
+d=$(tree nonl); printf 'fb\tcb\tib\tfrom b' > "$d/known.d/b.tsv"
+if out=$(check_tree "$d" 2); then bad "a fragment without a final newline passed"
+elif grep -q 'b.tsv: the last line has no newline' <<< "$out"; then ok "a fragment without a final newline fails"
+else bad "a fragment without a final newline failed for another reason: ${out}"; fi
+d=$(tree crossfrag); printf 'fa\tca\tia\tfrom a\n' > "$d/known.d/b.tsv"
+if out=$(check_tree "$d" 2); then bad "the same row in two fragments passed"
+elif grep -q 'known.d/b.tsv:1: the same row as .*known.d/a.tsv:2' <<< "$out"; then ok "the same row in two fragments fails: ${out}"
+else bad "the same row in two fragments failed for another reason: ${out}"; fi
+d=$(tree crossknown); printf 't\tc\ti\tbase\n' > "$d/known.d/b.tsv"
+if out=$(check_tree "$d" 2); then bad "a fragment row already in known.tsv passed"
+elif grep -q 'known.d/b.tsv:1: the same row as .*known.tsv:2' <<< "$out"; then ok "a fragment row already in known.tsv fails: ${out}"
+else bad "a fragment row already in known.tsv failed for another reason: ${out}"; fi
+d=$(tree grow); printf 'tn\tcn\tin\tnew row\n' >> "$d/known.tsv"
+if out=$(check_tree "$d" 2); then bad "a new row in known.tsv past the frozen count passed"
+elif grep -q 'known.tsv takes no new rows: put them in tests/parity/known.d/' <<< "$out"; then ok "a new row in known.tsv fails: ${out}"
+else bad "a new row in known.tsv failed for another reason: ${out}"; fi
+d=$(tree shrink); printf '# h\nt\tc\ti\tbase\n' > "$d/known.tsv"
+if out=$(check_tree "$d" 2); then ok "a row removed from known.tsv passes"; else bad "a row removed from known.tsv failed: ${out}"; fi
+d=$(tree ext); printf 'fb\tcb\tib\tfrom b\n' > "$d/known.d/b.txt"
+if out=$(check_tree "$d" 2); then bad "a fragment not named .tsv passed"
+elif grep -q 'holds only .tsv fragments' <<< "$out"; then ok "a fragment not named .tsv fails"
+else bad "a fragment not named .tsv failed for another reason: ${out}"; fi
+
+# --- the real tree ------------------------------------------------------------------
+if out=$(check_tree "$PARITY" "$FROZEN"); then ok "tests/parity/known.tsv and known.d/ are well formed, known.tsv holds no new rows"
+else bad "tests/parity/known.tsv and known.d/:"; printf '%s\n' "$out" | sed 's/^/  /'; fi
 
 if [ "$fails" -gt 0 ]; then echo "${fails} check(s) failed"; exit 1; fi
-echo "All known.tsv checks passed."
+echo "All known.tsv and known.d/ checks passed."
