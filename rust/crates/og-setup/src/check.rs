@@ -3290,8 +3290,6 @@ fn contig_lengths(l: &str) -> String {
     out.join("\n")
 }
 
-/// `find DIR -maxdepth 1 -name PATTERN | wc -l`: entries of DIR (any kind)
-/// whose name matches.
 /// The entries of DIR whose name M accepts and that are, or link to, a
 /// regular file: a folder named `x.ora` is not an ORA file.
 fn count_in(dir: &str, m: impl Fn(&[u8]) -> bool) -> usize {
