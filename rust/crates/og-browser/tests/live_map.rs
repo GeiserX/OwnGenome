@@ -3557,51 +3557,30 @@ impl Viewer<'_> {
             Value::Null
         };
         // The VCF is in the run; the .tbi beside it is a symlink out of
-        // GENOME_DIR. The viewer builds its own index of the VCF, so the
-        // track is shown, and that .tbi is never sent, at any URL.
+        // GENOME_DIR. The live site keeps its stricter rule: the VCF gets no
+        // track, and neither the VCF nor that .tbi is sent, at any URL.
         let outside = fs::read(self.gd.with_file_name("outside.vcf.gz.tbi")).unwrap_or_default();
-        let tracks = items(get(&cfg, "tracks"));
-        let urls: Vec<String> = tracks
-            .iter()
-            .flat_map(|t| [st(get(t, "url")), st(get(t, "indexURL"))])
-            .collect();
-        let index = self.get(
-            &format!(
-                "/runs/U/viewer/{}",
-                urls.get(1).cloned().unwrap_or_default()
-            ),
-            &[],
-        );
-        let beside: Vec<(u16, bool)> = [
+        let vcf = fs::read(self.gd.join("U/vcf/U.vcf.gz")).unwrap_or_default();
+        let sent: Vec<(u16, bool)> = [
+            "data/2/U.vcf.gz",
             "data/3/U.vcf.gz.tbi",
-            "data/2/U.vcf.gz.tbi",
+            "data/2/0000000000000000/U.vcf.gz",
             "data/3/0000000000000000/U.vcf.gz.tbi",
         ]
         .iter()
         .map(|u| {
             let a = self.get(&format!("/runs/U/viewer/{u}"), &[]);
-            (a.code, !outside.is_empty() && a.body == outside)
+            (a.code, a.body == outside || a.body == vcf)
         })
         .collect();
         ck(
-            "a VCF whose .tbi is symlinked out of GENOME_DIR: shown through the viewer's own index, that .tbi never served",
+            "a VCF whose .tbi is symlinked out of GENOME_DIR: no track, neither file served",
             r.code == 200
                 && !outside.is_empty()
-                && tracks.len() == 1
-                && urls.len() == 2
-                && urls[0].starts_with("data/2/")
-                && urls[0].ends_with("/U.vcf.gz")
-                && urls[1].starts_with("data/3/")
-                && urls[1].ends_with("/U.vcf.gz.tbi")
-                && index.code == 200
-                && index.body != outside
-                && beside.iter().all(|&(c, same)| c != 200 && !same),
-            format!(
-                "{} {} {} {beside:?}",
-                r.code,
-                show(get(&cfg, "tracks")),
-                index.code
-            ),
+                && !vcf.is_empty()
+                && get(&cfg, "tracks") == &Value::Array(vec![])
+                && sent.iter().all(|&(c, same)| c == 404 && !same),
+            format!("{} {} {sent:?}", r.code, show(get(&cfg, "tracks"))),
         );
         let url = st(get(get(&cfg, "reference"), "fastaURL"));
         let r = self.get(&format!("/runs/U/viewer/{url}"), &[("Range", "bytes=0-4")]);

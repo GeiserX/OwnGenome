@@ -2,9 +2,10 @@
 //!
 //! The index, the block digests and the generation all come from one
 //! forward read of the open file through a [`Fused`] reader. It hashes each
-//! byte before the parser can see it, and its first empty read is final: a
-//! later read that finds data (a writer put bytes back after a cut) is an
-//! error, and the build is unsettled. The parser reaches the bytes only
+//! byte before the parser can see it, reads no further than the file's size
+//! at the open, and its first empty read is final: a read that finds data
+//! past that size, or after an empty read (a writer put bytes back after a
+//! cut), is an error, and the build is unsettled. The parser reaches the bytes only
 //! through [`index_of`], which takes a `Fused` by value, so no file reaches
 //! it. The index is then a function of the hashed bytes, and the generation
 //! names those bytes.
@@ -40,36 +41,42 @@ pub(super) struct Unsettled {
 }
 
 const AFTER_END: &str = "the file gave more bytes after its end";
+const GREW: &str = "the file grew while it was read";
 const CHANGED: &str = "it changed while it was read";
 
 /// A forward-only reader of a file from its first byte. It hashes each
 /// [`BLOCK`] of the bytes it gives before it gives them, and it reads by
 /// position, so it never seeks and no other reader of the file moves it.
-/// Its first empty read ends it for good: a later read that finds data is
-/// an error, and so is every read after that.
+/// It reads no further than `limit`, the size at the open; there, one more
+/// real read must find nothing. Its first empty read ends it for good: a
+/// later read that finds data, or one past `limit`, is an error, and so is
+/// every read after that. A writer that appends faster than the parser
+/// reads cannot keep it from ending.
 pub(super) struct Fused<'a> {
     file: &'a File,
+    limit: u64,
     at: u64,
     hasher: Sha256,
     in_block: u64,
     digests: Vec<[u8; 32]>,
     ended: bool,
-    broken: bool,
+    broken: Option<&'static str>,
     /// The bytes it gives are recorded for the harness.
     #[cfg(test)]
     tap: bool,
 }
 
 impl<'a> Fused<'a> {
-    fn new(file: &'a File) -> Self {
+    fn new(file: &'a File, limit: u64) -> Self {
         Fused {
             file,
+            limit,
             at: 0,
             hasher: Sha256::new(),
             in_block: 0,
             digests: Vec::new(),
             ended: false,
-            broken: false,
+            broken: None,
             #[cfg(test)]
             tap: false,
         }
@@ -81,8 +88,8 @@ impl<'a> Fused<'a> {
         if drain {
             io::copy(&mut self, &mut io::sink())?;
         }
-        if self.broken {
-            return Err(io::Error::other(AFTER_END));
+        if let Some(why) = self.broken {
+            return Err(io::Error::other(why));
         }
         if self.in_block > 0 {
             self.digests.push(self.hasher.finalize().into());
@@ -93,16 +100,23 @@ impl<'a> Fused<'a> {
 
 impl Read for Fused<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.broken {
-            return Err(io::Error::other(AFTER_END));
+        if let Some(why) = self.broken {
+            return Err(io::Error::other(why));
         }
         if buf.is_empty() {
             return Ok(0);
         }
-        let n = self.file.read_at(buf, self.at)?;
-        if n > 0 && self.ended {
-            self.broken = true;
-            return Err(io::Error::other(AFTER_END));
+        // Up to the limit; at it, the whole buffer, so a real read tells
+        // the end from more bytes.
+        let cap = match self.limit.checked_sub(self.at) {
+            Some(left) if left > 0 => buf.len().min(usize::try_from(left).unwrap_or(usize::MAX)),
+            _ => buf.len(),
+        };
+        let n = self.file.read_at(&mut buf[..cap], self.at)?;
+        if n > 0 && (self.ended || self.at >= self.limit) {
+            let why = if self.ended { AFTER_END } else { GREW };
+            self.broken = Some(why);
+            return Err(io::Error::other(why));
         }
         self.ended |= n == 0;
         let mut rest = &buf[..n];
@@ -134,7 +148,7 @@ impl Read for Fused<'_> {
 /// the reader back.
 fn index_of(input: Fused<'_>) -> (io::Result<Vec<u8>>, Fused<'_>) {
     let mut input = BufReader::new(input);
-    let built = og_io::tabix_write::build(&mut input).and_then(|idx| {
+    let built = og_io::tabix_write::build_decimal(&mut input).and_then(|idx| {
         let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN)?;
         idx.write_to(&mut w)?;
         w.finish()
@@ -151,7 +165,7 @@ fn index_of(input: Fused<'_>) -> (io::Result<Vec<u8>>, Fused<'_>) {
 pub(super) fn build(o: &Opened) -> Result<Snapshot, Unsettled> {
     let now = || o.file.metadata().map(|m| key(&m));
     #[allow(unused_mut)]
-    let mut fused = Fused::new(&o.file);
+    let mut fused = Fused::new(&o.file, o.key.size());
     #[cfg(test)]
     {
         fused.tap = true;
@@ -183,7 +197,7 @@ pub(super) fn build(o: &Opened) -> Result<Snapshot, Unsettled> {
         {
             // A second read must give the same bytes: a write the key
             // missed may have torn the first.
-            match Fused::new(&o.file).seal(true) {
+            match Fused::new(&o.file, o.key.size()).seal(true) {
                 Ok((again, n, _)) if (&again, n) == (&digests, read) => {
                     Index::Refused(e.to_string())
                 }
@@ -452,6 +466,74 @@ pub(super) mod tests {
             ok > 0 && unsettled > 0,
             "{ok} settled, {unsettled} unsettled"
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn scratch_named(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("og-snap-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A writer that appends at every read cannot keep the read going: it
+    /// stops at the size at the open, finds more there, and is unsettled.
+    #[test]
+    fn a_read_stops_at_the_size_at_the_open() {
+        let dir = scratch_named("grow");
+        let path = dir.join("v.vcf.gz");
+        let whole: Vec<u8> = parts().concat();
+        put(&path, &whole);
+        let more = parts().pop().unwrap();
+        let w = path.clone();
+        let grown = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let g = grown.clone();
+        ACT.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |_| {
+                let mut f = fs::OpenOptions::new().append(true).open(&w).unwrap();
+                f.write_all(&more).unwrap();
+                g.set(g.get() + 1);
+            }))
+        });
+        let (got, read) = snap(&path);
+        ACT.with(|h| *h.borrow_mut() = None);
+        let Err(u) = got else {
+            panic!("a build of a file that grew at every read was kept")
+        };
+        assert_eq!(u.why, GREW);
+        assert_eq!(read, whole, "the read ends at the size at the open");
+        assert!(grown.get() > 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// POS and INFO/END are read in base 10, as igv.js reads them: a
+    /// zero-padded `020000` is 20000, not octal 8192.
+    #[test]
+    fn a_zero_padded_position_is_decimal() {
+        let dir = scratch_named("decimal");
+        let path = dir.join("v.vcf.gz");
+        let text = "##fileformat=VCFv4.2\n##contig=<ID=c1,length=100000>\n\
+                    #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                    c1\t020000\t.\tA\tG\t50\tPASS\tEND=020001\n";
+        let bytes = bgzf(text);
+        put(&path, &bytes);
+        let (got, _) = snap(&path);
+        let Ok(Snapshot {
+            index: Index::Built(built),
+            ..
+        }) = got
+        else {
+            panic!("no index")
+        };
+        let as_tbi = |idx: og_io::tabix_write::Index| {
+            let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN).unwrap();
+            idx.write_to(&mut w).unwrap();
+            w.finish().unwrap()
+        };
+        let decimal = as_tbi(og_io::tabix_write::build_decimal(&bytes[..]).unwrap());
+        let octal = as_tbi(og_io::tabix_write::build(&bytes[..]).unwrap());
+        assert_ne!(decimal, octal, "the control: the bases give other bins");
+        assert_eq!(*built, decimal);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
