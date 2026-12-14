@@ -60,16 +60,12 @@ check_tree() {
     done
   fi
   for f in "${files[@]}"; do check "$f" || rc=1; done
+  # Only rows across two files: check() already names a repeat inside one file.
   awk -F'\t' '
     /^#/ || /^$/ || /\r/ { next }
-    { where = FILENAME ":" FNR
-      if ($0 in first) { printf "%s: the same row as %s\n", where, first[$0]; rc = 1 } else first[$0] = where }
-    END { exit rc }' "${files[@]}" > "${T}/cross.out" || true
-  # Only rows across two files: check() already names a repeat inside one file.
-  while IFS= read -r line; do
-    a=${line%%:*}; b=${line##*the same row as }; b=${b%%:*}
-    if [ "$a" != "$b" ]; then echo "$line"; rc=1; fi
-  done < "${T}/cross.out"
+    $0 in file { if (file[$0] != FILENAME) { printf "%s:%d: the same row as %s:%d\n", FILENAME, FNR, file[$0], line[$0]; rc = 1 }; next }
+    { file[$0] = FILENAME; line[$0] = FNR }
+    END { exit rc }' "${files[@]}" || rc=1
   rows=$(awk '!/^#/ && !/^$/' "${dir}/known.tsv" | wc -l | tr -d ' ')
   if [ "$rows" -gt "$frozen" ]; then
     echo "${dir}/known.tsv: ${rows} rows, frozen at ${frozen}. known.tsv takes no new rows: put them in tests/parity/known.d/<pr-topic>.tsv instead, one file per pull request (same 4 columns), so pull requests do not conflict"
@@ -154,6 +150,11 @@ d=$(tree notfile); mkdir "$d/known.d/b.tsv"; ln -s missing.tsv "$d/known.d/c.tsv
 if out=$(check_tree "$d" 2); then bad "a directory and a dangling symlink named .tsv passed"
 elif grep -q 'known.d/b.tsv: not a regular file' <<< "$out" && grep -q 'known.d/c.tsv: not a regular file' <<< "$out"; then ok "a .tsv entry that is not a regular file fails: ${out}"
 else bad "a .tsv entry that is not a regular file failed for another reason, or only one failed: ${out}"; fi
+
+d=$(tree 'co:lon'); printf 'fa\tca\tia\tfrom a\n' > "$d/known.d/b.tsv"
+if out=$(check_tree "$d" 2); then bad "the same row in two fragments passed under a path with a colon"
+elif grep -q 'known.d/b.tsv:1: the same row as .*known.d/a.tsv:2' <<< "$out"; then ok "the same row in two fragments fails under a path with a colon: ${out}"
+else bad "the same row in two fragments failed for another reason under a path with a colon: ${out}"; fi
 
 # --- the real tree ------------------------------------------------------------------
 if out=$(check_tree "$PARITY" "$FROZEN"); then ok "tests/parity/known.tsv and known.d/ are well formed, known.tsv holds no new rows"
