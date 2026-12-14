@@ -222,6 +222,8 @@ fn write_vcf(
         let mut out = bgzf_block(&tbi);
         out.extend(BGZF_EOF);
         fs::write(format!("{}.tbi", path.display()), out).unwrap();
+        // The viewer serves only an index og built for the file.
+        og_io::owned_index::own(path).unwrap();
     }
 }
 
@@ -447,6 +449,17 @@ fn the_config_names_the_samples_files_and_checks_the_locus() {
         Some(&Value::Bool(false)),
         "the SV VCF without an index loads whole"
     );
+    // An index og did not build for the file is never handed to the viewer.
+    let marker = gd.join("S/vcf/S.vcf.gz.og-index");
+    let kept = fs::read(&marker).unwrap();
+    fs::remove_file(&marker).unwrap();
+    let unowned = sample_config(&gd, &fa, Some("chr1:451"));
+    let Value::Object(vcf) = &tracks(&unowned.json)[1] else {
+        panic!()
+    };
+    assert_eq!(vcf.get("indexed"), Some(&Value::Bool(false)), "{vcf:?}");
+    assert!(vcf.get("indexURL").is_none());
+    fs::write(&marker, kept).unwrap();
     // The same bytes Python's json.dumps(cfg, indent=1) wrote.
     assert!(cfg.to_json().starts_with("{\n \"sample\": \"S\",\n \"locus\": \"chr1:451\",\n \"reference\": {\n  \"id\": \"reference\""));
     assert_eq!(json::loads(&cfg.to_json()).unwrap(), cfg.json);

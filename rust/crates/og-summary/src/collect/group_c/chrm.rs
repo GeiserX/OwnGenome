@@ -13,7 +13,8 @@
 use super::util::{Obj, asset_rows, base, cells, lines, opt_s, pairs, round, s, strs, vcf_lines};
 use super::{Ctx, Found, Out};
 use crate::collect::sections::py_error;
-use crate::mito::{UNRESOLVED_ALLELE_FILTER, allele_filter};
+use crate::collect::text::py_max;
+use crate::mito::{ANNOT_COLS, CN_COLS, UNRESOLVED_ALLELE_FILTER, allele_filter, min_allele};
 use indexmap::IndexMap;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::json::Value;
@@ -29,21 +30,6 @@ const ORIGIN_EDGE: [(i128, i128); 2] = [(1, 500), (16000, 16569)];
 /// the chrM calls it merges: the control region came from Mutect2 on chrM
 /// rotated by 8000 bp, where the origin lies mid-sequence.
 const SHIFTED_MARK: &str = "##og_shifted_pass=";
-const MITO_ANNOT_COLS: [&str; 13] = [
-    "chrom",
-    "pos",
-    "ref",
-    "alt",
-    "filter",
-    "af",
-    "clinvar_id",
-    "clinvar_significance",
-    "clinvar_review",
-    "clinvar_condition",
-    "gnomad_af_hom",
-    "gnomad_af_het",
-    "gnomad_max_hl",
-];
 const CLINVAR_PLP: [&str; 3] = [
     "Pathogenic",
     "Likely_pathogenic",
@@ -57,16 +43,6 @@ const CLINVAR_BENIGN: [&str; 4] = [
 ];
 const MITO_DEL_TOLERANCE: i128 = 50;
 const MITO_DEL_LIST_PCT: f64 = 1.0;
-const MITO_CN_COLS: [&str; 8] = [
-    "status",
-    "reason",
-    "chrm_reads",
-    "chrm_length",
-    "autosomal_reads",
-    "autosomal_length",
-    "depth_ratio",
-    "mtdna_copies",
-];
 const HET_LOW: f64 = 0.05;
 const HET_HIGH: f64 = 0.95;
 /// Under this AF a heteroplasmic call is low level: often somatic or
@@ -107,23 +83,6 @@ fn low_af(af: f64) -> bool {
     af < LOW_AF
 }
 
-/// `(pos, ref, alt)` without the bases both share at the end, then at the
-/// start, one base always kept.
-pub fn min_allele(mut pos: i128, r: &str, a: &str) -> (i128, String, String) {
-    let mut r: Vec<char> = r.chars().collect();
-    let mut a: Vec<char> = a.chars().collect();
-    while r.len() > 1 && a.len() > 1 && r.last() == a.last() {
-        r.pop();
-        a.pop();
-    }
-    let mut i = 0;
-    while r.len() - i > 1 && a.len() - i > 1 && r[i] == a[i] {
-        i += 1;
-        pos += 1;
-    }
-    (pos, r[i..].iter().collect(), a[i..].iter().collect())
-}
-
 fn py_int(x: Option<&str>) -> Result<i128, String> {
     match x {
         None => Err(py_error(
@@ -162,19 +121,6 @@ fn confirmed_fields(k: &DictRow) -> Result<Obj, String> {
         o.put(key, opt_s(col(k, c)?));
     }
     Ok(o)
-}
-
-/// Python's `max` of floats: the first, replaced by each later one that is
-/// greater.
-fn py_max(xs: &[f64]) -> Option<f64> {
-    let mut it = xs.iter().copied();
-    let mut cur = it.next()?;
-    for x in it {
-        if x > cur {
-            cur = x;
-        }
-    }
-    Some(cur)
 }
 
 type Confirmed = (IndexMap<(i128, String, String), DictRow>, Vec<DictRow>);
@@ -311,7 +257,7 @@ fn mito_extended(
             let m: IndexMap<String, String> = pairs(&p.path)?.into_iter().collect();
             out.put(
                 "copies",
-                MITO_CN_COLS
+                CN_COLS
                     .iter()
                     .fold(Obj::new(), |o, k| {
                         o.set(k, opt_s(m.get(*k).map(String::as_str).filter(|v| *v != ".")))
@@ -507,7 +453,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             .filter(|x| !matches!(*x, "" | "."))
             .map(pycompat::num::parse_float)
             .collect();
-        let Some(af) = afs.ok().and_then(|a| py_max(&a)) else {
+        let Some(af) = afs.ok().and_then(py_max) else {
             continue;
         };
         if !(HET_LOW..HET_HIGH).contains(&af) {
@@ -583,7 +529,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             || (!terms.is_empty() && !terms.iter().all(|t| CLINVAR_BENIGN.contains(t)))
         {
             let mut o = Obj::new();
-            for k in MITO_ANNOT_COLS {
+            for k in ANNOT_COLS {
                 if k != "chrom" && k != "filter" {
                     o.put(k, opt_s(r.get(k).flatten()));
                 }
@@ -642,13 +588,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn min_allele_trims_end_then_start() {
-        assert_eq!(min_allele(302, "AC", "ACC"), (302, "A".into(), "AC".into()));
-        assert_eq!(min_allele(10, "ACT", "AGT"), (11, "C".into(), "G".into()));
-        assert_eq!(min_allele(5, "A", "G"), (5, "A".into(), "G".into()));
-    }
-
-    #[test]
     fn polyc_span() {
         assert!(in_polyc(302, "A", "AC"));
         assert!(!in_polyc(300, "A", "G"));
@@ -658,12 +597,6 @@ mod tests {
         assert!(in_polyc(315, "C", "T"));
         assert!(!in_polyc(316, "C", "T"));
         assert!(!in_polyc(302, "A", "G"));
-    }
-
-    #[test]
-    fn python_max_keeps_a_leading_nan() {
-        assert!(py_max(&[f64::NAN, 0.5]).is_some_and(f64::is_nan));
-        assert_eq!(py_max(&[0.5, f64::NAN]), Some(0.5));
     }
 
     const HEAD: &str =

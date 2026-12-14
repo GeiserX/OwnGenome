@@ -36,25 +36,14 @@ pub mod rfc1;
 mod str_extra;
 mod tas2r38;
 
-use super::Mt19937;
+use super::PyRandom;
+use super::common::Fail;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 /// The usage lines of these kinds, one a line.
 pub const USAGE: &str = "       og dev fixture append-n SRC OUT CONTIG LENGTH\n       og dev fixture rfc1 KIND OUT.sam [--samd12 UNIT]\n       og dev fixture str-extra REF.fa HET_NAME HET.sam HOM_NAME HOM.sam\n       og dev fixture tas2r38 REF_DIR GENOME_DIR\n       og dev fixture mito-sam --fasta FA --header SAM --sample S --out OUT [--depth X] [--deletion FIRST-LAST] [--level F]\n       og dev fixture hba-tiles FASTA HEADER SAMPLE OUT\n       og dev fixture cut-haplotype START END FQ NAMES < SAM\n       og dev fixture contains FILE PART\n       og dev fixture parity-vep-500k OUT.vcf\n       og dev fixture parity-consumer GVCF.gz SITES.tsv.gz\n       og dev fixture parity-clinvar FASTA FAI VCF\n       og dev fixture parity-ibd DIRECTORY\n";
-
-/// What a kind ended in: written, a usage error, or a failure.
-pub enum Fail {
-    Usage(String),
-    Run(String),
-}
-
-impl From<io::Error> for Fail {
-    fn from(e: io::Error) -> Self {
-        Fail::Run(e.to_string())
-    }
-}
 
 /// Runs kind `kind` with `args`, or `None` when no kind here has that name.
 pub fn cli(kind: &str, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
@@ -113,39 +102,6 @@ fn create(path: &Path) -> Result<BufWriter<File>, Fail> {
 /// A file to read, whole; the error names the path.
 fn read(path: &Path) -> Result<Vec<u8>, Fail> {
     std::fs::read(path).map_err(|e| Fail::Run(format!("{}: {e}", path.display())))
-}
-
-/// CPython's `random.Random(seed)`, as far as the cases use it.
-pub struct PyRandom(Mt19937);
-
-impl PyRandom {
-    /// `random.Random(seed)` (and `random.seed(seed)`).
-    pub fn new(seed: u32) -> Self {
-        PyRandom(Mt19937::new(seed))
-    }
-
-    /// `randrange(0, n)`, for `0 < n < 2^32`.
-    pub fn below(&mut self, n: usize) -> usize {
-        let n = u32::try_from(n).expect("a range below 2^32");
-        self.0.below(n) as usize
-    }
-
-    /// `choice(seq)`.
-    pub fn choice<T: Copy>(&mut self, seq: &[T]) -> T {
-        seq[self.below(seq.len())]
-    }
-
-    /// `random()`: 53 random bits in [0, 1).
-    pub fn random(&mut self) -> f64 {
-        let a = f64::from(self.0.next_u32() >> 5);
-        let b = f64::from(self.0.next_u32() >> 6);
-        (a * 67_108_864.0 + b) * (1.0 / 9_007_199_254_740_992.0)
-    }
-
-    /// `"".join(choice("ACGT") for _ in range(n))`.
-    pub fn bases(&mut self, n: usize) -> Vec<u8> {
-        (0..n).map(|_| self.choice(b"ACGT")).collect()
-    }
 }
 
 /// The reverse complement over `ACGTN`; other bytes stay as they are.

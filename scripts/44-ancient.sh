@@ -79,8 +79,8 @@ run_in --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" \
     n=$(bcftools query -l "$3" | wc -l | tr -d " ")
     [ "$n" -eq 1 ] || { echo "ERROR: $3 holds $n samples; step 44 reads a one-sample gVCF (keep one with bcftools view -s <sample>)." >&2; exit 1; }
     awk -F"\t" -v OFS="\t" "NR > 1 {print \$2, \$3}" "$2/sites_grch38.tsv" > "$4/sites.tsv"
-    bcftools convert --gvcf2vcf -f "$1" -R "$4/sites.tsv" -Ou "$3" \
-      | bcftools view -f PASS,. -T "$4/sites.tsv" --trim-alt-alleles -i "GT!=\"mis\" && FMT/GQ>=20" -Ou \
+    bcftools convert --no-version --gvcf2vcf -f "$1" -R "$4/sites.tsv" -Ou "$3" \
+      | bcftools view --no-version -f PASS,. -T "$4/sites.tsv" --trim-alt-alleles -i "GT!=\"mis\" && FMT/GQ>=20" -Ou \
       | bcftools query -f "%CHROM\t%POS\t%REF\t%ALT\t[%TGT]\n" > "$4/genotypes.tsv"
     rm -f "$4/sites.tsv"' \
   _ "$REF_FASTA_C" "$P" "$(cpath "$GVCF")" "$W" \
@@ -93,7 +93,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 2g "$OG_IMAGE" \
 { cat "${PANEL}/moderns.ind"; printf '%s\tU\tPerson\n' "$SAMPLE"; } > "${WORK}/merged.ind"
 
 echo "[3/4] smartpca: the present-day axes, ${SAMPLE} projected (lsqproject)..."
-# The parameters of setup.sh's ancient_smartpca_par: axes from the panel's
+# The parameters of og setup's smartpca_par (rust/crates/og-setup/src/install/panels.rs): axes from the panel's
 # present-day groups, the sample projected, no outlier removal.
 printf '%s\n' "genotypename: ${W}/merged.geno" "snpname: ${P}/moderns.snp" "indivname: ${W}/merged.ind" \
   "poplistname: ${P}/poplist.txt" "evecoutname: ${W}/run.evec" "evaloutname: ${W}/run.eval" "lsqproject: YES" \

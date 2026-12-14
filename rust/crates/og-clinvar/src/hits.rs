@@ -15,18 +15,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use crate::text::{is_digits, nth, split};
+use crate::text::{is_digits, nth, split, underscores_as_spaces};
 use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
-
-/// `_` as spaces, or `.` for an empty value.
-fn words(v: &[u8]) -> Vec<u8> {
-    if v.is_empty() {
-        return b".".to_vec();
-    }
-    v.iter()
-        .map(|&c| if c == b'_' { b' ' } else { c })
-        .collect()
-}
 
 /// The row of one hit record, under `floor`.
 pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
@@ -85,8 +75,8 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
         nth(&f, 5),
         &zygosity(gt),
         &gene,
-        &words(clnsig),
-        &words(rev),
+        &underscores_as_spaces(clnsig),
+        &underscores_as_spaces(rev),
         &combined_note(joined, part_of, one, gt),
         dp,
         gq,

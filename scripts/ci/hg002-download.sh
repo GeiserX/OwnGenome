@@ -11,6 +11,7 @@ hg002_fetch() {
         return 1
     fi
     for ((attempt=1; attempt<=10#$tries; attempt++)); do
+        # download-retry: this loop tries FETCH_TRIES times and resumes
         if curl --fail --location --continue-at - --output "$partial" "$url"; then
             return 0
         fi

@@ -13,10 +13,7 @@ use super::{Ctx, Found, Others, Out};
 use crate::collect::sections::{num, py_error};
 use indexmap::IndexMap;
 use pycompat::json::Value;
-
-fn unreadable<T>(msg: String) -> Result<T, String> {
-    Err(msg)
-}
+use pycompat::text::b64encode as b64;
 
 /// Python's `sorted(need)` of a set, as its list repr.
 fn sorted_repr(need: &[&str]) -> String {
@@ -56,24 +53,6 @@ fn first_line(path: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Base64 of a file's bytes (`base64.b64encode`).
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for ch in bytes.chunks(3) {
-        let b = [ch[0], *ch.get(1).unwrap_or(&0), *ch.get(2).unwrap_or(&0)];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= ch.len() {
-                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 /// The base64 of a picture under `limit` bytes, else `null`.
 fn picture(f: Option<Found>, limit: u64) -> Result<Value, String> {
     let Some(f) = f else { return Ok(Value::Null) };
@@ -107,7 +86,7 @@ pub fn couple(c: &Ctx<'_>) -> Out {
         "explanation",
     ];
     if need.iter().any(|k| !t.has(k)) {
-        return unreadable(format!(
+        return Err(format!(
             "{} lacks a column of {}",
             base(&p.path),
             need.join(", ")
@@ -123,7 +102,7 @@ pub fn couple(c: &Ctx<'_>) -> Out {
                 "shared" | "x_linked" | "one_partner"
             );
         if bad {
-            return unreadable(format!(
+            return Err(format!(
                 "{} line {} is not a row of {sample}'s couple table",
                 base(&p.path),
                 i + 2
@@ -310,7 +289,7 @@ pub fn ancestry_fine(c: &Ctx<'_>) -> Out {
     let t = table(&p.path, false)?;
     let need = ["level", "code", "group", "fraction", "se", "low", "high"];
     if !t.first_has(&need) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no rows or lacks a column of {}",
             base(&p.path),
             sorted_repr(&need)
@@ -378,7 +357,7 @@ pub fn ancient(c: &Ctx<'_>) -> Out {
         "rank", "group", "n", "distance", "dates", "country", "locality",
     ];
     if !t.first_has(&need) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no rows or lacks a column of {}",
             base(&p.path),
             sorted_repr(&need)
@@ -584,7 +563,7 @@ pub(super) fn haplocheck(path: &str) -> Result<(String, String), String> {
             .collect()
     });
     let Some(first) = first.filter(|m| m.contains_key("Contamination Status")) else {
-        return unreadable(format!("{} has no Contamination Status column", base(path)));
+        return Err(format!("{} has no Contamination Status column", base(path)));
     };
     let dot = |k: &str| {
         first
@@ -602,7 +581,7 @@ pub fn y_haplogroup(c: &Ctx<'_>) -> Out {
     };
     let t = table(&p.path, false)?;
     let Some(r) = t.rows.first().filter(|_| t.has("Hg")) else {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no Hg column or no sample row",
             base(&p.path)
         ));
@@ -632,7 +611,7 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
     let t = table(&p.path, false)?;
     let need = ["Hg", "Level", "Tree"];
     let Some(r) = t.rows.first().filter(|_| need.iter().all(|k| t.has(k))) else {
-        return unreadable(format!(
+        return Err(format!(
             "{} lacks a column of {}",
             base(&p.path),
             need.join(", ")
@@ -675,7 +654,7 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
     if let Some(lvl) = c.find1(format!("y_haplogroup/{s_}_y_tree_path.tsv")) {
         let pt = table(&lvl.path, false)?;
         if !pt.has("Branch") {
-            return unreadable(format!("{} has no Branch column", base(&lvl.path)));
+            return Err(format!("{} has no Branch column", base(&lvl.path)));
         }
         let keys = [
             "Level",
@@ -713,7 +692,7 @@ pub fn y_str(c: &Ctx<'_>) -> Out {
     let t = table(&p.path, false)?;
     let need = ["order", "panel", "marker", "count", "confidence"];
     if !t.first_has(&need) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no rows or lacks a column of {}",
             base(&p.path),
             need.join(", ")
@@ -730,7 +709,7 @@ pub fn y_str(c: &Ctx<'_>) -> Out {
         .map(|c| keep.iter().filter(|r| r[4] == *c).count())
         .collect();
     if counts.iter().sum::<usize>() != keep.len() {
-        return unreadable(format!(
+        return Err(format!(
             "{} has a confidence other than high, low, no call or not callable",
             base(&p.path)
         ));
@@ -775,7 +754,7 @@ pub fn consumer_export(c: &Ctx<'_>) -> Out {
     let text = |k: &str| data.get(k).cloned().flatten().unwrap_or_default();
     for k in ["sites", "called", "no_call"] {
         if !isdigit(&text(k)) {
-            return unreadable(format!("{} has no whole-number '{k}' row", base(&p.path)));
+            return Err(format!("{} has no whole-number '{k}' row", base(&p.path)));
         }
     }
     let mut reasons = Obj::new();
@@ -783,7 +762,7 @@ pub fn consumer_export(c: &Ctx<'_>) -> Out {
         if let Some(why) = k.strip_prefix("no_call: ") {
             let v = v.clone().unwrap_or_default();
             if !isdigit(&v) {
-                return unreadable(format!(
+                return Err(format!(
                     "{} has a '{k}' row without a whole-number count",
                     base(&p.path)
                 ));
@@ -822,7 +801,7 @@ pub fn bloodtype(c: &Ctx<'_>) -> Out {
     };
     let t = table(&p.path, false)?;
     if !t.first_has(&["system", "phenotype", "confidence"]) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no system, phenotype and confidence columns, or no row",
             base(&p.path)
         ));
@@ -895,7 +874,7 @@ pub fn archaic(c: &Ctx<'_>) -> Out {
     ] {
         let v = data.get(k).map_or("", String::as_str);
         if !all_digits(v) {
-            return unreadable(format!("{} has no whole number for {k}", base(&p.path)));
+            return Err(format!("{} has no whole number for {k}", base(&p.path)));
         }
         out.put(k, Value::Int(int_of(v)?));
     }
@@ -905,7 +884,7 @@ pub fn archaic(c: &Ctx<'_>) -> Out {
             .split_once('.')
             .is_some_and(|(a, b)| all_digits(a) && all_digits(b));
         if !ok {
-            return unreadable(format!("{} has no percentage for {k}", base(&p.path)));
+            return Err(format!("{} has no percentage for {k}", base(&p.path)));
         }
         out.put(k, s(v));
     }
@@ -924,7 +903,7 @@ pub fn lpa(c: &Ctx<'_>) -> Out {
         kv_get(&kv, "status"),
         Some("estimated" | "too little depth" | "not assessed")
     ) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no status row (estimated, too little depth or not assessed)",
             base(&p.path)
         ));
@@ -1003,7 +982,7 @@ pub fn vntyper(c: &Ctx<'_>) -> Out {
     };
     let kv = metric_map(&table(&p.path, false)?, "metric", "value");
     if !kv_get(&kv, "status").is_some_and(|st| VNTYPER_STATUSES.contains(&st)) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no status row ({})",
             base(&p.path),
             VNTYPER_STATUSES.join(", ")
@@ -1051,7 +1030,7 @@ pub fn locityper(c: &Ctx<'_>) -> Out {
     };
     let t = table(&p.path, false)?;
     if !t.first_has(&LOCITYPER_COLUMNS) {
-        return unreadable(format!(
+        return Err(format!(
             "{} lacks a row or one of the columns {}",
             base(&p.path),
             LOCITYPER_COLUMNS.join(", ")
@@ -1214,7 +1193,7 @@ pub fn viral(c: &Ctx<'_>) -> Out {
         "call",
     ];
     if !t.first_has(&need) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no rows or lacks a column of {}",
             base(&p.path),
             need.join(", ")
@@ -1290,7 +1269,7 @@ pub fn chip(c: &Ctx<'_>) -> Out {
     ];
     let head = first_line(&p.path)?;
     if need.iter().any(|k| !head.iter().any(|h| h == k)) {
-        return unreadable(format!(
+        return Err(format!(
             "{} lacks a column of {}",
             base(&p.path),
             need.join(", ")
@@ -1298,7 +1277,7 @@ pub fn chip(c: &Ctx<'_>) -> Out {
     }
     let dneed = ["gene", "mean_depth", "detection_limit_vaf", "status"];
     if !depth.first_has(&dneed) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no gene, mean_depth, detection_limit_vaf and status columns, or no row",
             base(&dp.path)
         ));
@@ -1415,7 +1394,7 @@ pub fn mei(c: &Ctx<'_>) -> Out {
         "call",
     ];
     if !sites.first_has(&need) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no rows or lacks a column of {}",
             base(&p.path),
             need.join(", ")
@@ -1424,14 +1403,14 @@ pub fn mei(c: &Ctx<'_>) -> Out {
     let dir = p.path.rsplit_once('/').map_or("", |x| x.0);
     let cp = crate::join(dir, &format!("{}_mei.tsv", c.sample));
     if !c.index.is_file(&cp) {
-        return unreadable(format!("{} is missing beside {}", base(&cp), base(&p.path)));
+        return Err(format!("{} is missing beside {}", base(&cp), base(&p.path)));
     }
     let calls = table(&cp, false)?;
     if ["chrom", "pos", "element", "copies"]
         .iter()
         .any(|k| !calls.has(k))
     {
-        return unreadable(format!(
+        return Err(format!(
             "{} lacks a column of chrom, pos, element, copies",
             base(&cp)
         ));
@@ -1502,7 +1481,7 @@ pub fn mosaic(c: &Ctx<'_>) -> Out {
     };
     let kv = metric_map(&table(&p.path, false)?, "metric", "value");
     if !matches!(kv_get(&kv, "status"), Some("assessed" | "not assessed")) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no status row (assessed or not assessed)",
             base(&p.path)
         ));
@@ -1511,7 +1490,7 @@ pub fn mosaic(c: &Ctx<'_>) -> Out {
         .iter()
         .fold(Obj::new(), |o, k| o.set(k, s(&kv_dot(&kv, k))));
     let Some(cf) = c.find1(format!("mosaic/{s_}_mocha.tsv")) else {
-        return unreadable(format!(
+        return Err(format!(
             "{} has no {}_mocha.tsv beside it",
             base(&p.path),
             c.sample
@@ -1519,7 +1498,7 @@ pub fn mosaic(c: &Ctx<'_>) -> Out {
     };
     let head = first_line(&cf.path)?;
     if MOCHA_CALL_KEYS.iter().any(|k| !head.iter().any(|h| h == k)) {
-        return unreadable(format!(
+        return Err(format!(
             "{} lacks a column of {}",
             base(&cf.path),
             MOCHA_CALL_KEYS.join(", ")
@@ -1541,7 +1520,7 @@ pub fn mosaic(c: &Ctx<'_>) -> Out {
     );
     let said = kv_dot(&kv, "calls_reported");
     if said != "." && said != n.to_string() {
-        return unreadable(format!(
+        return Err(format!(
             "{} has {n} reported calls, {} says {said}",
             base(&cf.path),
             base(&p.path)
@@ -1572,14 +1551,14 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
         "disease",
     ];
     if need.iter().any(|k| !header.iter().any(|h| h == k)) {
-        return unreadable(format!(
+        return Err(format!(
             "{} lacks a column of {}",
             base(&p.path),
             need.join(", ")
         ));
     }
     if t.rows.iter().any(|r| ragged(r, &need)) {
-        return unreadable(format!(
+        return Err(format!(
             "{} has a line that does not have one field per column",
             base(&p.path)
         ));
@@ -1682,15 +1661,6 @@ mod tests {
                 None
             ]
         );
-    }
-
-    #[test]
-    fn base64_matches_python() {
-        assert_eq!(b64(b""), "");
-        assert_eq!(b64(b"f"), "Zg==");
-        assert_eq!(b64(b"fo"), "Zm8=");
-        assert_eq!(b64(b"foo"), "Zm9v");
-        assert_eq!(b64(b"foob"), "Zm9vYg==");
     }
 
     /// The HHV-6 line of the summary from `og viral report`'s table.

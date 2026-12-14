@@ -7,7 +7,7 @@ Part of [Interpreting Your Results](../interpreting-results.md). Read [Before Yo
 The single biggest source of unnecessary anxiety in personal genomics is **VUS — Variants of Uncertain Significance**. These are variants where:
 
 - There is not enough scientific evidence to classify them as either pathogenic or benign
-- The vast majority will eventually be reclassified as **benign** as more data accumulates
+- Most VUS stay VUS for years. Of those that are later reclassified, most move to benign or likely benign, but some move to pathogenic
 - They are **not actionable** — no clinical decision should be made based on a VUS
 - CPSR may report dozens or hundreds of VUS. This is normal and expected.
 
@@ -44,14 +44,17 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 
 **What to expect:**
 - A handful of pathogenic/likely pathogenic hits is typical for a 30X WGS. This is a rough guide, not a measured range: the count depends on your ancestry, the ClinVar release, read depth and the caller, and step 6 counts records of every review status. Read each hit, not the count
-- Most pathogenic hits are **carrier status** (heterozygous) for recessive conditions — you carry one copy but aren't affected
-- A heterozygous pathogenic variant in a recessive gene (like GJB2 for hearing loss) means you're a **carrier**, not affected
+- Most pathogenic hits are **carrier status** (heterozygous) for recessive conditions — you carry one copy and are usually not affected
+- One heterozygous pathogenic variant in a recessive gene (like GJB2 for hearing loss) usually means you're a **carrier**. This screen can miss a second variant in the same gene (a deletion, a variant not in ClinVar, a region the reads did not cover), and a carrier result matters for a partner and a pregnancy ([carrier status](secondary-findings.md#carrier-status-is-not-disease))
 - A homozygous pathogenic variant, or a heterozygous variant in a dominant gene, needs attention
 
-**When to worry:**
+**Follow up with a clinician or genetic counsellor if** (examples, not a complete list):
 - Pathogenic variant in a **dominant** gene (one copy is enough to cause disease)
-- **Two** pathogenic variants in the same recessive gene (one from each parent)
-- Any variant in cancer predisposition genes (BRCA1, BRCA2, MLH1, MSH2, etc.)
+- **Two** pathogenic variants for the same recessive condition. On different copies of the gene (in trans), they are evidence for the condition that needs clinical confirmation. On the same copy (in cis), they affect one copy only, but this screen can miss a variant on the other copy, so that does not prove you are only a carrier. The genotypes alone do not show which copy each sits on. Step 31 phases some close pairs ([step 31](secondary-findings.md#variant-prioritization-step-31)); for other pairs ask for help to establish the phase, which can need clinical testing (testing the parents, or long-read sequencing)
+- Pathogenic variant on the **X chromosome**: a man has one X, so one variant can cause the condition; a woman with one copy can still have signs for some conditions (for example GLA in Fabry disease, OTC, DMD), and each child has a 50% chance to inherit it
+- Pathogenic **mitochondrial** (chrM) variant: read it with the mitochondrial screen ([step 20](ancestry-and-lineage.md#mitochondrial-variants-step-20)), which measures the share of mtDNA copies that carry it
+- Pathogenic variant in a cancer predisposition gene, high or moderate risk (BRCA1, BRCA2, MLH1, MSH2, CHEK2, ATM, etc.). MUTYH is recessive: the high colorectal cancer risk needs two copies
+- Symptoms or a family history that fit the condition of any hit, a carrier hit included: ask for clinical testing of the whole gene
 
 **When "no hit" means less:** no hit in a gene says nothing when the reads could not see the gene. The Quality chapter lists the hard-to-read genes this genome did not read ([step 16b](../16b-mosdepth.md#gene-callability)). A gene can be on that list even when most of it was read: one of its coding exons had fewer than 90% of its bases at 10 reads of mapping quality 20. The text and HTML reports list it with the other genes not read and name that exon with its own share, as in `GENE (95.0%; exon GENE:exon3 not read, 41.0%)`. `summary.json` marks it `exon not read` and names that exon (`worst_exon`, as `GENE:exonN`). Each share prints at one decimal, so a gene at 89.88% reads 89.9%, never the 90% a gene needs; the share counts every base of the gene, introns included, and the card says whether this run checked the exons. A gene that a step of its own calls (Parascopy, pypgx, the copy-number engine) is listed apart; when that step gave no result in this run, the report says so (`owner step 35 not run`) and counts it, so the gene does not read as answered. A pathogenic variant in that exon could be missed, so a ClinVar screen with no hit there is not a clean result for that gene.
 
@@ -69,25 +72,29 @@ ClinVar calls a record conflicting when labs disagree about it. When at least on
 VEP annotates every variant with:
 - **Consequence type:** missense, nonsense, synonymous, splice site, etc.
 - **SIFT score:** Predicts if amino acid change is tolerated (>0.05) or damaging (<0.05)
-- **PolyPhen score:** Predicts if change is benign (<0.15), possibly damaging (0.15-0.85), or probably damaging (>0.85)
+- **PolyPhen score:** Predicts the effect of a missense change. Read the label VEP writes beside the score (`benign`, `possibly_damaging`, `probably_damaging`). VEP uses PolyPhen-2's HumVar model, whose bands are benign (<= 0.446), possibly damaging (> 0.446 to <= 0.908) and probably damaging (> 0.908). Like SIFT, it is supporting evidence at most.
 - **gnomAD frequencies:** How common this variant is in gnomAD's exomes (`gnomADe_AF`) and genomes (`gnomADg_AF`)
 
 ### gnomAD Frequency: Your Best Sanity Check
 
 The single most useful annotation VEP adds is the **gnomAD allele frequency** — how common a variant is in the general population. Step 13 runs VEP with `--everything`, which turns on both `--af_gnomade` and `--af_gnomadg`, so each variant gets two frequencies: `gnomADe_AF` from gnomAD's exomes and `gnomADg_AF` from its genomes. A non-coding variant outside exome capture regions has no exome frequency but can still have a genome frequency, so check both before calling a variant absent from gnomAD. The recipes below do that.
 
-**Key principle:** A variant that is common in healthy people is almost certainly benign, regardless of what any prediction tool says.
+**Key principle:** For a variant no one has classified, frequency is strong evidence. A variant that is common in healthy people is usually benign, whatever a prediction tool says. Frequency does not override a pathogenic or likely pathogenic ClinVar record from an expert panel, a practice guideline or several agreeing submitters: some well-established disease alleles are common.
+
+VEP's `gnomADe_AF` and `gnomADg_AF` are pooled over all of gnomAD's ancestry groups. A variant can be rare overall and common in one group. The ACMG/AMP stand-alone benign rule (BA1) uses the frequency in the most frequent well-sampled continental group, and ClinGen keeps a list of common variants it does not apply to. The gnomAD browser shows the group frequencies.
+
+For a variant ClinVar has not classified, or calls a VUS:
 
 | gnomAD AF | Interpretation | Action |
 |---|---|---|
-| > 5% (0.05) | Common polymorphism | Benign. Ignore. |
-| 1-5% | Low-frequency variant | Almost certainly benign |
-| 0.1-1% | Uncommon | Probably benign, but check ClinVar |
+| > 5% (0.05) | Common polymorphism | Usually benign (BA1), if the frequency comes from a continental group with at least 2,000 observed alleles, no gene- or variant-specific BA1 rule says otherwise, and the variant is not on ClinGen's BA1 exception list ([Ghosh 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC6188666/)) |
+| 1-5% | Low-frequency variant | Unlikely to cause a severe dominant disease; can still be a recessive or low-penetrance allele |
+| 0.1-1% | Uncommon | No verdict from frequency alone. Compare the frequency in the relevant group with a threshold for the specific disease and inheritance ([Whiffin 2017](https://www.nature.com/articles/gim201726)), then check ClinVar |
 | 0.01-0.1% | Rare | Worth investigating if in a disease gene |
 | < 0.01% | Very rare | Potentially significant. Check ClinVar + literature |
 | Absent | Novel or ultra-rare | Could be significant OR a sequencing artifact. Verify with a second method |
 
-**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** The ClinVar entry may be outdated or wrong. Truly pathogenic variants for severe diseases are almost always rare (< 0.1%) because natural selection removes them from the population.
+**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** do not dismiss it. A frequent pathogenic allele usually means a recessive condition, where carriers are healthy and a person with two disease-causing alleles can develop the condition (not everyone does: GJB2 p.Val37Ile, for example, has incomplete penetrance), or a low-penetrance or milder condition. Examples: CFTR p.Phe508del (cystic fibrosis, about 1.2% in gnomAD v4 exomes), HBB p.Glu7Val (sickle cell disease, about 1.3% in gnomAD v4 genomes and higher in African-ancestry groups), and HFE p.Cys282Tyr and GJB2 p.Val37Ile, both above 5% in some groups and both on the ClinGen BA1 exception list. Check the review status and how the condition is inherited. A high frequency argues against a high-penetrance dominant disease, and against a recessive one when it is above the highest frequency the condition's prevalence can explain. For a 0- or 1-star record with nothing else behind it, it can also mean the classification is out of date.
 
 ### Filtering Strategy
 
@@ -114,15 +121,28 @@ If you ran step 30, your VCF now includes quantitative pathogenicity scores beyo
 
 ### CADD (Combined Annotation Dependent Depletion)
 
-Scores **all** variant types (coding, non-coding, splice, regulatory). Uses a PHRED-like scale where higher = more deleterious.
+Scores **all** variant types (coding, non-coding, splice, regulatory). The PHRED score is a rank: it says how a variant's predicted effect compares with every possible single-base change in the genome, where higher = more deleterious. It is not a classification. The CADD authors advise against one cutoff for benign or pathogenic.
 
-| CADD PHRED | Interpretation | Context |
+| CADD PHRED | Rank among all possible single-base changes | How to use it |
 |---|---|---|
-| < 10 | Likely benign | Bottom 90% of genome variation |
-| 10-20 | Uncertain | Top 10%, but most are still benign |
-| 20-25 | Potentially deleterious | Top 1% — investigate if in a disease gene |
-| 25-30 | Likely deleterious | Top 0.3% — strong candidate for pathogenicity |
-| > 30 | Highly deleterious | Top 0.1% — likely damaging if in a constrained gene |
+| < 10 | Outside the top 10% | Lower priority. Not evidence that the variant is benign |
+| 10-20 | Top 10% to top 1% | Lower priority |
+| 20-25 | Top 1% to top 0.3% | Steps 23 and 31 use 20 as the cutoff for their review lists of rare variants |
+| 25-30 | Top 0.3% to top 0.1% | Higher priority for review |
+| > 30 | Top 0.1% | Highest priority for review |
+
+ClinGen calibrated CADD as PP3/BP4 evidence for missense variants. The intervals come from Table 2 of [Pejaver et al. 2022](https://doi.org/10.1016/j.ajhg.2022.10.013).
+
+| CADD PHRED | ClinGen evidence level |
+|---|---|
+| ≤ 0.15 | BP4_Strong |
+| > 0.15 to ≤ 17.3 | BP4_Moderate |
+| > 17.3 to ≤ 22.7 | BP4_Supporting |
+| > 22.7 to < 25.3 | No evidence |
+| ≥ 25.3 to < 28.1 | PP3_Supporting |
+| ≥ 28.1 | PP3_Moderate |
+
+These thresholds apply to the missense calibration. PP3_Moderate was the highest evidence strength for pathogenicity. The study predates the CADD v1.7 scores the pipeline installs.
 
 **When to use CADD:** Best for non-coding and splice-region variants where SIFT/PolyPhen don't apply. For missense variants, REVEL and AlphaMissense are more specific.
 
@@ -184,7 +204,7 @@ These are per-gene metrics (not per-variant) added to the clinical filter summar
 | pLI >= 0.9 | Loss-of-function intolerant | Same as LOEUF but older metric. LOEUF is preferred. |
 | mis_Z > 3.09 | Constrained for missense | Gene is intolerant to missense mutations — a REVEL-high missense here is more concerning |
 
-**Combining scores:** A rare variant (gnomAD AF < 0.01%) with CADD > 25, in a constrained gene (LOEUF < 0.35), with ClinVar pathogenic classification, is a high-confidence pathogenic finding. Any one of these alone is insufficient.
+**Combining scores:** A rare variant (gnomAD AF < 0.01%) with a high CADD rank, in a constrained gene (LOEUF above), with a ClinVar pathogenic classification, deserves the closest review. Even together they are not a diagnosis: take such a variant to a clinician or a genetic counsellor. Any one of these alone is insufficient.
 
 ---
 
