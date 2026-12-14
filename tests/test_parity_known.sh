@@ -48,7 +48,8 @@ check_tree() {
   local dir=$1 frozen=$2 rc=0 f rows
   local files=("${dir}/known.tsv")
   if [ -d "${dir}/known.d" ]; then
-    for f in "${dir}/known.d"/* "${dir}/known.d"/.[!.]*; do
+    for f in "${dir}/known.d"/* "${dir}/known.d"/.*; do
+      case ${f##*/} in .|..) continue ;; esac
       [ -e "$f" ] || continue
       case $f in
         *.tsv) [ -f "$f" ] && files+=("$f") ;;
@@ -141,6 +142,11 @@ d=$(tree ext); printf 'fb\tcb\tib\tfrom b\n' > "$d/known.d/b.txt"
 if out=$(check_tree "$d" 2); then bad "a fragment not named .tsv passed"
 elif grep -q 'holds only .tsv fragments' <<< "$out"; then ok "a fragment not named .tsv fails"
 else bad "a fragment not named .tsv failed for another reason: ${out}"; fi
+
+d=$(tree twodot); printf 'fb\tcb\tfrom b\n' > "$d/known.d/..b.tsv"
+if out=$(check_tree "$d" 2); then bad "a fragment whose name starts with two dots was not checked"
+elif grep -q 'known.d/..b.tsv:1: 3 columns' <<< "$out"; then ok "a fragment whose name starts with two dots is checked: ${out}"
+else bad "a fragment whose name starts with two dots failed for another reason: ${out}"; fi
 
 # --- the real tree ------------------------------------------------------------------
 if out=$(check_tree "$PARITY" "$FROZEN"); then ok "tests/parity/known.tsv and known.d/ are well formed, known.tsv holds no new rows"
