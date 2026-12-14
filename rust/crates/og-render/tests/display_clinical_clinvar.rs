@@ -63,7 +63,7 @@ fn a_gene_whose_body_passed_names_the_exon_that_did_not() {
         assert!(report.contains("the 812 coding exons checked must pass too"));
         // The exon share can hide unread splice-site bases: the report says so.
         assert!(
-            report.contains("the two splice-site bases at each end included, can have fewer reads"),
+            report.contains(&format!("An exon passes when 90% {EXON_CAVEAT}")),
             "{report}"
         );
     }
@@ -89,6 +89,52 @@ fn an_exome_says_its_genes_were_judged_on_coding_exons() {
         );
         assert!(report.contains("This is an exome"), "{report}");
         assert!(!report.contains("introns included"), "{report}");
+    }
+}
+
+/// The exon caveat: an exon passes on the saved cutoff, not a fixed 90%.
+const EXON_CAVEAT: &str =
+    "of its bases have that many reads, so the rest of its bases can have fewer";
+
+#[test]
+fn the_exon_caveat_follows_the_saved_cutoff() {
+    let section = callability(NEAR, "", r#", "exons_checked": 812"#)
+        .replace(r#""min_share": 0.9,"#, r#""min_share": 0.876,"#);
+    for report in reports(&section) {
+        assert!(
+            report.contains(&format!("An exon passes when 87.6% {EXON_CAVEAT}")),
+            "{report}"
+        );
+        assert!(!report.contains("a tenth"), "{report}");
+    }
+}
+
+#[test]
+fn the_splice_site_bases_are_claimed_only_where_the_exon_table_adds_them() {
+    for report in reports(&callability(NEAR, "", r#", "exons_checked": 812"#)) {
+        assert!(
+            report.contains("splice-site bases included where the exon table adds them"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn an_exome_report_keeps_the_exon_caveat() {
+    for report in reports(&callability(
+        NEAR,
+        "",
+        r#", "exons_checked": 812, "on_exons": true"#,
+    )) {
+        assert!(report.contains("This is an exome"), "{report}");
+        assert!(
+            report.contains(&format!("An exon passes when 90% {EXON_CAVEAT}")),
+            "{report}"
+        );
+        assert!(
+            report.contains("a gene read here is not a check of each base"),
+            "{report}"
+        );
     }
 }
 
