@@ -451,6 +451,19 @@
              "common": {
               "type": "boolean"
              },
+             "group_af": {
+              "type": "number"
+             },
+             "group_af_pop": {
+              "type": "string",
+              "enum": [
+               "AFR",
+               "AMR",
+               "EAS",
+               "NFE",
+               "SAS"
+              ]
+             },
              "clinvar_condition": {
               "$ref": "#/definitions/clinvar_condition"
              },
