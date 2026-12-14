@@ -61,7 +61,7 @@ for f in "$SH" "$NF"; do
     fail "${name}: bcftools consensus does not get the mask"
   fi
   grep -q 'not written (no chrM call' "$f" || fail "${name}: writes a FASTA with no chrM call"
-  grep -qE 'bcftools view -H -i ("[$]5"|\x27[$][{]keep[}]\x27)' "$f" \
+  grep -qE 'bcftools view -H -i ("[$]5"|'\''[$][{]keep[}]'\'')' "$f" \
     || fail "${name}: an empty or no-call-only chrM VCF still gives a FASTA (the check counts every record)"
   grep -q "##source=OwnGenome-chip-to-vcf" "$f" || fail "${name}: a chip (array) VCF still runs the step"
   grep -qE 'FASTA_ID="[$][{](SAMPLE|meta[.]id)[}]_chrM_reference_filled read depth unknown [(]no BAM[)]: ' "$f" \
