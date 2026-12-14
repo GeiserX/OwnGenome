@@ -1,1 +1,1 @@
-- The Cyrius and pypgx pages now say that Cyrius calls the common CYP2D6 hybrids, cite the right study for the Aldy and Cyrius allele figures, and say that PharmCAT 3.4.0 never calls CYP2D6 from a VCF.
+- The Cyrius and pypgx pages now say that Cyrius calls the common CYP2D6 hybrids, cite the right study for the Aldy and Cyrius allele figures, and say that the pipeline's default PharmCAT 3.4.0 run (step 7) does not call CYP2D6 from a VCF. PharmCAT can do so only in its `-research cyp2d6` mode, which step 7 does not enable.
