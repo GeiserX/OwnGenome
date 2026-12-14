@@ -1356,9 +1356,12 @@ fn a_small_vcf_no_index_can_be_built_for_is_read_whole() {
             assert!(!t.contains_key("indexURL"), "{what}, {base:?}: {t:?}");
             for u in urls {
                 let (code, _, body) = get(port, "GET", &format!("{base}/{u}"), &[]);
+                // The VCF itself comes whole, byte for byte.
+                let whole = !u.ends_with("/S.vcf.gz") || body == bytes;
                 assert!(
-                    code == 200 && body != foreign,
-                    "{what}, {base:?}: {u} answered {code}"
+                    code == 200 && body != foreign && whole,
+                    "{what}, {base:?}: {u} answered {code}, {} bytes",
+                    body.len()
                 );
             }
         }
@@ -1867,10 +1870,19 @@ fn a_vcf_replaced_while_it_is_opened_is_opened_again() {
             Err(e) if e == Errno::NXIO => {
                 // The open came after the swap and read B: wait for it, and
                 // let it go if it reached the FIFO after all.
+                let deadline = std::time::Instant::now() + Duration::from_secs(60);
                 loop {
-                    if rx.recv_timeout(Duration::from_millis(50)).is_ok() {
-                        break;
+                    match rx.recv_timeout(Duration::from_millis(50)) {
+                        Ok(_) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            panic!("attempt {attempt}: the viewer's open ended without an answer")
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "attempt {attempt}: the viewer's open gave no answer in 60 s"
+                    );
                     if let Ok(w) = writer() {
                         let _ = rx.recv_timeout(Duration::from_secs(60));
                         drop(w);
@@ -1912,6 +1924,8 @@ fn touched_during<T: Send>(path: &Path, f: impl FnOnce() -> T + Send) -> (T, usi
 
 #[test]
 fn a_vcf_touched_while_its_index_builds_is_not_loaded_whole() {
+    // Its builds are long: the settle trial must not wait behind them.
+    let _alone = timed_alone();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-touched");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);

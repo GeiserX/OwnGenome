@@ -772,6 +772,21 @@ pub fn build_config(
     sv_vcf: Option<&Path>,
     locus: Option<&str>,
 ) -> Result<Config, String> {
+    build_config_with(sample, fasta, reads, vcf, sv_vcf, locus, true)
+}
+
+/// [`build_config`]; without `index_vcfs` it reads no VCF, for a request
+/// that needs only the slots: they are the same, and each VCF gets a track
+/// with an index and an empty generation, which no request matches.
+pub fn build_config_with(
+    sample: &str,
+    fasta: &Path,
+    reads: Option<&Path>,
+    vcf: Option<&Path>,
+    sv_vcf: Option<&Path>,
+    locus: Option<&str>,
+    index_vcfs: bool,
+) -> Result<Config, String> {
     let inputs = Inputs {
         sample: sample.to_owned(),
         fasta: fasta.to_owned(),
@@ -841,7 +856,11 @@ pub fn build_config(
         let at = file(path).path().to_owned();
         let label = format!("{sample} {name}");
         let fname = file_name(&at);
-        let opened = vcf_index(&at);
+        let opened = if index_vcfs {
+            vcf_index(&at)
+        } else {
+            Ok((String::new(), 0, Index::Unsettled(String::new())))
+        };
         let g = opened.as_ref().map(|o| o.0.clone()).unwrap_or_default();
         let vcf_url = push(Served::Vcf(at.clone()), Some(&g));
         let tbi_url = push(Served::PrivateTbi(at), Some(&g));
