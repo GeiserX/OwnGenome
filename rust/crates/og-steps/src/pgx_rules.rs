@@ -805,8 +805,10 @@ pub fn is_call(diplotype: &str) -> bool {
 /// Equal up to the order of the two alleles and the spelling of repeated
 /// copies on one chromosome: pypgx writes a tandem `*36x2+*10`, Cyrius
 /// `*36+*36+*10`, and PharmVar reads both as two `*36` then one `*10`.
-/// An unknown count (`*1xN`, `*1x>=3`) stays as written.
+/// An unknown, zero, or implausibly large count (`*1xN`, `*1x>=3`, `*1x0`)
+/// stays as written.
 pub fn same_diplotype(a: &str, b: &str) -> bool {
+    const MAX_COPIES: usize = 64;
     fn copies(h: &str) -> Vec<String> {
         let mut out = Vec::new();
         for item in h.split('+').map(strip) {
@@ -816,8 +818,12 @@ pub fn same_diplotype(a: &str, b: &str) -> bool {
                         && !n.is_empty()
                         && n.bytes().all(|c| c.is_ascii_digit()) =>
                 {
-                    let n: usize = n.parse().unwrap_or(0);
-                    out.extend(std::iter::repeat_n(name.to_owned(), n));
+                    match n.parse::<usize>() {
+                        Ok(n @ 1..=MAX_COPIES) => {
+                            out.extend(std::iter::repeat_n(name.to_owned(), n));
+                        }
+                        _ => out.push(item.to_owned()),
+                    }
                 }
                 _ => out.push(item.to_owned()),
             }
@@ -1349,6 +1355,20 @@ mod tests {
         // An unknown count is not an exact one.
         assert!(!same_diplotype("*1xN/*4", "*1+*1/*4"));
         assert!(!same_diplotype("*1x>=3/*4", "*1+*1+*1/*4"));
+        // Zero, overflowing, and huge counts stay as written rather than
+        // dropping the allele or allocating unboundedly.
+        assert!(!same_diplotype("*1/*36x0+*10", "*1/*10"));
+        assert!(same_diplotype("*1/*36x0+*10", "*1/*36x0+*10"));
+        assert!(!same_diplotype(
+            "*1/*36x999999999999999999999999999999+*10",
+            "*1/*10"
+        ));
+        assert!(same_diplotype(
+            "*1/*36x999999999999999999999999999999+*10",
+            "*1/*36x999999999999999999999999999999+*10"
+        ));
+        assert!(!same_diplotype("*1x999999999/*4", "*1/*4"));
+        assert!(same_diplotype("*1x999999999/*4", "*4/*1x999999999"));
     }
 
     const T1K: &str = "HLA-A\t2\tHLA-A*02:01:01\t10\t60\tHLA-A*24:02:01\t9\t60\n\
