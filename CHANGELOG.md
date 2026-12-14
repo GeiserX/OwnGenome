@@ -12,7 +12,7 @@ Each release's changes, one `## X.Y.Z` entry per release (a date may follow the 
 
 1.0.1 also fixes the indexes OwnGenome builds for you: they now work for CSI-indexed inputs with records past position 2^29, and they read zero-padded END values in gVCFs correctly.
 
-1. Upgrade to OwnGenome 1.0.1. For each affected file, delete both old index files (`.tbi` and `.csi`, if present). Keep the original data file. Rebuild its index with `bcftools index -t sample.vcf.gz`, substituting your filename. Repeat for the gVCF if you supplied one.
+1. Upgrade to OwnGenome 1.0.1. For each affected file, delete both old index files (`.tbi` and `.csi`, if present). Keep the original data file. Rebuild its index with `bcftools index -t sample.vcf.gz`, substituting your filename. If bcftools refuses with a position beyond 2^29, use `bcftools index -c sample.vcf.gz`. Repeat for the gVCF if you supplied one.
 2. If you used a recorded VCF and gVCF pair, verify the original call records and [regenerate the pair record](docs/nextflow.md) with the new index hashes.
 3. Rerun the affected analyses. For PyPGx, run steps **32, 36, 07 and 27 in that order**. Rerun step 06 for ClinVar, then step 39 if you ran the couple screen. Rerun 14 for imputation, 41 for blood groups and 12 if it used this VCF for mitochondrial calls. Repeat affected genotype lookups and family checks.
 4. Regenerate your report after the reruns.
