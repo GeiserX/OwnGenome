@@ -75,7 +75,7 @@ fn placed(root: &Path, reference: &Reference) -> Placed {
     let stdin = fs::read(data().join("DEMO-005.json")).unwrap();
     let f = facts::parse(&stdin).unwrap();
     assert!(matches!(f.findings, Findings::Read(_)));
-    findings::read(&f.findings, root, "DEMO-005", reference)
+    findings::read(&f.findings, root, "DEMO-005", reference, f.sex)
 }
 
 #[test]

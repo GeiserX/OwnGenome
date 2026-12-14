@@ -184,11 +184,23 @@ pub const SV_GENOTYPE_NOTE: &str = "Genotype: the SV caller's call from short re
     miss or misjudge one of the two copies; confirm it by another method before reading it as \
     one copy or both. The class does not depend on it.";
 
-/// Whether the summary declares the person male.
-fn male(s: &Summary) -> bool {
-    s.get("run")
-        .and_then(|r| D::new(r, "run").get("declared_sex").ok().flatten())
-        .is_some_and(|x| x.is("male"))
+/// The short form of [`SV_GENOTYPE_NOTE`] beside a called SV genotype where
+/// the note itself does not fit: the genome chart's hover title.
+pub const SV_CALLER_CALL: &str = "the SV caller's call from short reads: confirm it";
+
+/// Whether the summary declares the person male (`Some(true)`) or female
+/// (`Some(false)`); `None` when it declares neither.
+fn male(s: &Summary) -> Option<bool> {
+    let sex = s
+        .get("run")
+        .and_then(|r| D::new(r, "run").get("declared_sex").ok().flatten())?;
+    if sex.is("male") {
+        Some(true)
+    } else if sex.is("female") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Whether any row of `rows` carries a genotype key (summary.json since
@@ -197,38 +209,44 @@ fn any_genotype(rows: &[D<'_>]) -> bool {
     rows.iter().any(|x| x.has("gt"))
 }
 
-/// A row's genotype in words, with the caller's GT: "not called" for none
-/// or `./.`, "hemizygous" for a haploid call on X or Y, or for a man's call
-/// on X or Y outside the PARs where both alleles are the alt.
-pub fn genotype_text(x: &D<'_>, male: bool) -> Result<String, Malformed> {
+/// Show the raw caller GT beside the interpretation its span supports.
+pub fn genotype_text(x: &D<'_>, male: Option<bool>) -> Result<String, Malformed> {
+    use og_io::SvGenotype::*;
     let Some(gt) = x.opt("gt")? else {
         return Ok("not called".to_owned());
     };
     let gt = gt.text()?;
-    let alleles: Vec<&str> = gt.split(['/', '|']).collect();
-    if alleles.iter().all(|a| *a == ".") {
-        return Ok("not called".to_owned());
-    }
-    let sv = x.s("sv")?;
-    let (chrom, start) = sv.split_once(':').map_or((sv.as_str(), ""), |(c, r)| {
-        (c, r.split('-').next().unwrap_or(""))
-    });
-    let start = start.parse::<u64>().unwrap_or(0);
-    let sex_chrom = matches!(chrom.strip_prefix("chr").unwrap_or(chrom), "X" | "Y");
-    let one_copy = sex_chrom && og_io::one_copy(chrom.as_bytes(), start);
-    let alt = |a: &str| a != "0" && a != ".";
-    let word = match alleles.as_slice() {
-        [a] if alt(a) && sex_chrom => "hemizygous",
-        [a] if alt(a) => "one allele called",
-        [a, b] if alt(a) && alt(b) && male && one_copy => "hemizygous",
-        [a, b] if alt(a) && a == b => "homozygous",
-        [a, b] if alt(a) && alt(b) => "two different alt alleles",
-        [a, b] if (alt(a) && *b == "0") || (*a == "0" && alt(b)) => "heterozygous",
-        [a, b] if alt(a) || alt(b) => "one alt allele, the other not called",
-        _ if alleles.iter().any(|a| alt(a)) => "alt allele called",
-        _ => "no alt allele called",
+    let word = match og_io::sv_genotype(&gt, sv_copies(&x.s("sv")?, male)) {
+        NotCalled => return Ok("not called".to_owned()),
+        NoAlt => "no alt allele called",
+        Single => "one allele called",
+        Partial => "one alt allele, the other not called",
+        Hemizygous => "hemizygous",
+        Homozygous => "homozygous",
+        Heterozygous => "heterozygous",
+        DifferentAlts => "two different alt alleles",
+        Unresolved => "alt allele called, copy number unresolved",
     };
     Ok(format!("{word} ({gt})"))
+}
+
+/// The copies a person carries over an SV's span, `SV_chrom:SV_start-SV_end`
+/// as AnnotSV writes it ([`og_io::copies`]). SV_start is the VCF POS, the
+/// base before the event, so the event spans SV_start + 1 to SV_end (one
+/// base for an insertion). On chrX and chrY, `None` when the span cannot
+/// be read.
+pub fn sv_copies(sv: &str, male: Option<bool>) -> Option<u8> {
+    let (chrom, span) = sv.split_once(':').unwrap_or((sv, ""));
+    let num = |v: &str| v.trim().parse::<u64>().ok();
+    let (lo, hi) = match span
+        .split_once('-')
+        .and_then(|(a, b)| Some((num(a)?, num(b)?)))
+    {
+        // an empty span (0, 0) when it cannot be read or ends before it starts
+        Some((start, end)) if end >= start && start < u64::MAX => (start + 1, end.max(start + 1)),
+        _ => (0, 0),
+    };
+    og_io::copies(chrom.as_bytes(), lo, hi, male)
 }
 
 /// One SV step 05's rules moved to class 3: where, from which class, and

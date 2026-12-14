@@ -16,7 +16,7 @@
 //! - `zyg` comes from the finding's own `Genotype` evidence, else `unknown`:
 //!   no VCF is read for a label.
 
-use crate::facts::{self, Finding};
+use crate::facts::{self, Finding, Sex};
 use crate::genes;
 use crate::reference::{CHROMS, Reference, chrom_index};
 use crate::veil::{self, Veil};
@@ -38,7 +38,9 @@ pub struct Row {
     pub s: u64,
     /// Exclusive end.
     pub e: u64,
-    /// `het`, `hom`, `hemi` or `unknown`.
+    /// `het`, `hom`, `hemi` or `unknown`; `het-caller`, `hom-caller`,
+    /// `hemi-caller` or `caller` (copy number unresolved) for a caller's
+    /// call to confirm ([`copy_word`]).
     pub zyg: &'static str,
 }
 
@@ -107,6 +109,37 @@ pub fn locus(v: &str) -> Option<(usize, u64, u64, Option<u64>)> {
     }
 }
 
+/// Use the reports' span and genotype rule for SVs. Keep the unconfirmed
+/// caller label even when no single copy count follows from the call.
+pub fn copy_word(f: &Finding, sex: Sex) -> &'static str {
+    use og_io::SvGenotype::*;
+    if !f.genotype_caveat {
+        return zygosity(f.genotype.as_deref());
+    }
+    let copies = f.viewer.as_deref().and_then(|v| sv_copies(v, sex));
+    match og_io::sv_genotype(f.genotype.as_deref().unwrap_or_default(), copies) {
+        Heterozygous => "het-caller",
+        Hemizygous => "hemi-caller",
+        Homozygous => "hom-caller",
+        NotCalled | NoAlt => "unknown",
+        Single | Partial | DifferentAlts | Unresolved => "caller",
+    }
+}
+
+/// The copies a person carries over an SV whose viewer place is
+/// `chrom:SV_start-SV_end`: SV_start is the VCF POS, the base before the
+/// event, so the event spans SV_start + 1 to SV_end.
+fn sv_copies(viewer: &str, sex: Sex) -> Option<u8> {
+    let (chrom, s0, e, _) = locus(viewer)?;
+    let (lo, hi) = (s0 + 2, e.max(s0 + 2));
+    let male = match sex {
+        Sex::Male => Some(true),
+        Sex::Female => Some(false),
+        Sex::Unknown => None,
+    };
+    og_io::copies(CHROMS[chrom].as_bytes(), lo, hi, male)
+}
+
 /// The zygosity word of a genotype as the results body writes it.
 pub fn zygosity(genotype: Option<&str>) -> &'static str {
     let g = genotype.unwrap_or("").trim().to_ascii_lowercase();
@@ -150,7 +183,15 @@ fn gene_spans(root: &Path, names: &HashSet<&str>) -> HashMap<String, (usize, u64
 }
 
 /// Places the findings of the results body on the map.
-pub fn read(findings: &facts::Findings, root: &Path, run: &str, reference: &Reference) -> Placed {
+/// `sex` is the person's, as the map reads it (`facts::sex_file`, else the
+/// results body): it decides the copies over an SV's span.
+pub fn read(
+    findings: &facts::Findings,
+    root: &Path,
+    run: &str,
+    reference: &Reference,
+    sex: Sex,
+) -> Placed {
     let mut layer = Layer::new("24", "Findings");
     layer.caveat = text::FINDINGS_CAVEAT.to_owned();
     layer.source = "{sample}/summary.json".replace("{sample}", run);
@@ -209,7 +250,7 @@ pub fn read(findings: &facts::Findings, root: &Path, run: &str, reference: &Refe
             pos,
             s,
             e,
-            zyg: zygosity(f.genotype.as_deref()),
+            zyg: copy_word(f, sex),
         });
     }
     rows.sort_by_key(|r| (r.chrom, r.s, r.e, r.order));
@@ -255,6 +296,127 @@ mod tests {
             "chr22_KI270879v1_alt:100-900",
         ] {
             assert_eq!(locus(bad), None, "{bad}");
+        }
+    }
+
+    /// A structural variant's genotype carries a caveat in the results body
+    /// (the caller's call from short reads): its copy word says the count
+    /// is unconfirmed. Controls: a no-call stays unknown, and a genotype
+    /// without the caveat keeps its plain word.
+    #[test]
+    fn a_caller_genotype_with_its_caveat_has_an_unconfirmed_copy_word() {
+        let body = r#"{"results":{"findings":[
+            {"id":"sv-het","level":"review","title":"Large DEL","viewer":"chr1:1000-5000",
+             "evidence":[["Genotype","0/1"],["Genotype caveat","Genotype: the SV caller's call from short reads."]]},
+            {"id":"sv-hom","level":"review","title":"Large DEL","viewer":"chr1:1000-5000",
+             "evidence":[["Genotype","1/1"],["Genotype caveat","Genotype: the SV caller's call from short reads."]]},
+            {"id":"sv-none","level":"review","title":"Large DEL","viewer":"chr1:1000-5000",
+             "evidence":[["Genotype","./."],["Genotype caveat",null]]},
+            {"id":"snv","level":"act","title":"T","viewer":"chr13:5",
+             "evidence":[["Genotype","0/1"]]}]}}"#;
+        let facts::Findings::Read(list) = facts::parse(body.as_bytes()).unwrap().findings else {
+            panic!("no findings");
+        };
+        let words: Vec<_> = list.iter().map(|f| copy_word(f, Sex::Unknown)).collect();
+        assert_eq!(words, ["het-caller", "hom-caller", "unknown", "het"]);
+    }
+
+    /// A caller's 1/1 (or haploid) call on chrX reads by the copies over the
+    /// SV's span, as both reports read it: the only copy for a man outside
+    /// the PARs, unresolved across a PAR boundary or with no known sex.
+    /// The viewer is `SV_start-SV_end`, SV_start the base before the event.
+    #[test]
+    fn a_caller_call_on_x_reads_by_the_copies_over_its_span() {
+        let sv = |viewer: &str, gt: &str| Finding {
+            id: "sv".into(),
+            viewer: Some(viewer.into()),
+            genotype: Some(gt.into()),
+            genotype_caveat: true,
+            ..Finding::default()
+        };
+        let word = |viewer: &str, gt: &str, sex: Sex| copy_word(&sv(viewer, gt), sex);
+        // a man, outside the PARs: the only copy, also for a haploid call
+        assert_eq!(
+            word("chrX:100000000-100003000", "1/1", Sex::Male),
+            "hemi-caller"
+        );
+        assert_eq!(
+            word("chrX:100000000-100003000", "1", Sex::Male),
+            "hemi-caller"
+        );
+        // the same start entering PAR2 at 155701383: unresolved
+        assert_eq!(word("chrX:155700000-155703000", "1/1", Sex::Male), "caller");
+        // ending on the base before PAR2, and starting on PAR1's last base
+        // (the deleted bases begin past it): the only copy
+        assert_eq!(
+            word("chrX:155700000-155701382", "1/1", Sex::Male),
+            "hemi-caller"
+        );
+        assert_eq!(
+            word("chrX:2781479-2790000", "1/1", Sex::Male),
+            "hemi-caller"
+        );
+        // inside PAR2: two copies
+        assert_eq!(
+            word("chrX:155701383-155703000", "1/1", Sex::Male),
+            "hom-caller"
+        );
+        // a woman's X: two copies; a haploid call there is unresolved
+        assert_eq!(
+            word("chrX:100000000-100003000", "1/1", Sex::Female),
+            "hom-caller"
+        );
+        assert_eq!(word("chrX:100000000-100003000", "1", Sex::Female), "caller");
+        // no known sex off the PARs: unresolved
+        assert_eq!(
+            word("chrX:100000000-100003000", "1/1", Sex::Unknown),
+            "caller"
+        );
+        // Diploid words need two copies over the entire span.
+        assert_eq!(word("chr1:1000-5000", "1/1", Sex::Male), "hom-caller");
+        for gt in ["0/1", "1|0", "0/2", "1/2", "2|1"] {
+            assert_eq!(word("chrX:100000000-100003000", gt, Sex::Male), "caller");
+            assert_eq!(word("chrX:155700000-155703000", gt, Sex::Male), "caller");
+            assert_eq!(word("chrX:100000000-100003000", gt, Sex::Unknown), "caller");
+        }
+        assert_eq!(
+            word("chrX:100000000-100003000", "0/1", Sex::Female),
+            "het-caller"
+        );
+        assert_eq!(word("chrX:1000000-1005000", "0/1", Sex::Male), "het-caller");
+        assert_eq!(
+            word("chrX:155701382-155703000", "1|0", Sex::Male),
+            "het-caller"
+        );
+    }
+
+    /// The live map's Copy column has a label for every copy word, and each
+    /// caller word says the count is unconfirmed (assets/live/map.js COPY).
+    #[test]
+    fn the_live_map_labels_every_copy_word() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/live/map.js"),
+        )
+        .unwrap();
+        let copy = &js[js.find("var COPY = {").expect("the COPY table")..];
+        let copy = &copy[..copy.find('}').unwrap()];
+        let caller = &copy[copy.find("caller: '").expect("the unresolved caller word")..];
+        assert!(
+            caller.contains("copy number unresolved") && caller.contains("unconfirmed"),
+            "{caller}"
+        );
+        for word in ["het", "hom", "hemi"] {
+            assert!(copy.contains(&format!("{word}: '")), "{word}: {copy}");
+            let caller = format!("'{word}-caller': '");
+            let at = copy
+                .find(&caller)
+                .unwrap_or_else(|| panic!("{caller}: {copy}"));
+            let label = &copy[at + caller.len()..];
+            let label = &label[..label
+                .find("',")
+                .or_else(|| label.find("' "))
+                .unwrap_or(label.len())];
+            assert!(label.ends_with("unconfirmed"), "{word}-caller: {label}");
         }
     }
 

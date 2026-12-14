@@ -175,6 +175,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 if annotsv::shows_evidence_note(&d)? {
                     out.lines.push(annotsv::BENIGN_EVIDENCE_NOTE.to_owned());
                 }
+                // The Genotype column holds the SV caller's call: the
+                // report's caveat goes with it, as both reports give it.
+                if array(a, "rows")?
+                    .iter()
+                    .any(|x| matches!(x, Value::Object(o) if o.contains_key("gt")))
+                {
+                    out.lines.push(annotsv::SV_GENOTYPE_NOTE.to_owned());
+                }
             }
             out.attention = truthy(val(a, "count"));
         }
@@ -576,6 +584,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .event(EventKey::from_parts(str_val(val(x, "type")), str_val(sv)))
                 .evidence("Class", class).evidence("Callers", &s(&annotsv_support(summary, &D::new(x, "AnnotSV row"))?))
                 .evidence("Genotype", &genotype)
+                .evidence(
+                    "Genotype caveat",
+                    &if depth_only || matches!(str_val(gt), "" | "." | "./." | ".|.") {
+                        Value::Null
+                    } else {
+                        s(annotsv::SV_GENOTYPE_NOTE)
+                    },
+                )
                 .evidence("Benign records", &benign_records(x)?)
                 .evidence_fields(x, &[("Same-size benign record at 1% or more", "clinical_common")])
                 .evidence("Benign-set AF", &frequency(x)?)
@@ -1025,7 +1041,10 @@ mod tests {
             "{:?}",
             shown.facts
         );
-        assert_eq!(shown.lines, [annotsv::BENIGN_EVIDENCE_NOTE]);
+        assert_eq!(
+            shown.lines,
+            [annotsv::BENIGN_EVIDENCE_NOTE, annotsv::SV_GENOTYPE_NOTE]
+        );
 
         let found = findings_of(&summary);
         let evidence = |i: usize| {
@@ -1115,6 +1134,50 @@ mod tests {
                 .any(|e| e.starts_with("Benign") || e.starts_with("Same-size")),
             "{evidence:?}"
         );
+    }
+
+    /// The card's Genotype column and each finding's genotype are the SV
+    /// caller's call: both carry the reports' genotype caveat. A row with no
+    /// genotype, and a read-depth call with none, get no caveat.
+    #[test]
+    fn live_sv_genotype_carries_the_reports_caveat() {
+        let row = |sv: &str, gt: &str, caller: &str| {
+            format!(
+                r#"{{"type": "DEL", "sv": "{sv}", {gt}"length": "-4000", "acmg_class": "5",
+                    "genes": ["G1"], "caller": "{caller}", "support": 1, "support_callers": ["{caller}"],
+                    "exon_edge": "no", "population_af": null, "population_source": "no frequency data",
+                    "common": false, "benign_match": "none", "clinical_common": "no"}}"#
+            )
+        };
+        let of = |rows: &[String]| {
+            parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": {}, "consensus": null, "rows": [{}]}}}}"#,
+                rows.len(),
+                rows.join(", ")
+            ))
+        };
+        let caveat =
+            |e: &[String]| e.contains(&format!("Genotype caveat: {}", annotsv::SV_GENOTYPE_NOTE));
+        let called = of(&[row("chr1:1000-5000", r#""gt": "0/1", "#, "manta")]);
+        let shown = card("structural-variants", &called).unwrap();
+        assert!(
+            shown.lines.contains(&annotsv::SV_GENOTYPE_NOTE.to_owned()),
+            "{:?}",
+            shown.lines
+        );
+        assert!(caveat(&evidence_of(&findings_of(&called)[0])));
+        // Control: no genotype key (a summary from before step 05 wrote it).
+        let old = of(&[row("chr1:1000-5000", "", "manta")]);
+        assert!(
+            !card("structural-variants", &old)
+                .unwrap()
+                .lines
+                .contains(&annotsv::SV_GENOTYPE_NOTE.to_owned())
+        );
+        assert!(!caveat(&evidence_of(&findings_of(&old)[0])));
+        // A read-depth call with no genotype: "unresolved", no caveat.
+        let depth = of(&[row("chr1:1000-5000", r#""gt": "./.", "#, "cnvpytor")]);
+        assert!(!caveat(&evidence_of(&findings_of(&depth)[0])));
     }
 
     /// A finding names step 05's Benign_match in words, as the card does:
