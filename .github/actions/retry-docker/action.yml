@@ -1,0 +1,16 @@
+name: Retry transient Docker pulls
+description: Pre-pull missing pinned images without retrying the commands they run.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        dir=$(mktemp -d "${RUNNER_TEMP:?}/docker-retry.XXXXXXXX")
+        ln -s "$(type -P docker)" "$dir/real-docker"
+        cp "${GITHUB_ACTION_PATH:?}/docker" "$dir/docker"
+        # Read literal pins only. Never evaluate shell code from versions.env.
+        awk -F'"' '/^([A-Z0-9_]+_IMAGE|OG_BUILDER)="[a-zA-Z0-9._:@\/-]+"/ { print $2 }' \
+          "${GITHUB_WORKSPACE:?}/versions.env" > "$dir/images"
+        test -s "$dir/images"
+        echo "$dir" >> "${GITHUB_PATH:?}"
+        echo "OG_DOCKER_RETRY_BIN=$dir/docker" >> "${GITHUB_ENV:?}"

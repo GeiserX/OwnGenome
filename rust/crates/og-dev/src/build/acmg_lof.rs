@@ -877,8 +877,6 @@ APOB\tAD\t.\t\t\t.\nDSG2\tAD\t.\t\t\t.\nTTN\tAD\t.\t\t\t.\nGAA\tAR\t.\t\t\t.\n";
         // An exon missing, or out of order.
         let gap = page.replace("titin_exon.php?id=7\">7<", "titin_exon.php?id=7\">8<");
         assert!(matches!(ttn_exons(&gap), Err(BuildError::Input(m)) if m.contains("exon 8")));
-        let short = page.replacen("<tr>\n    <td>", "<tr>\n    <td>x</td><td>", 0);
-        assert!(ttn_exons(&short).is_ok());
         assert!(matches!(
             ttn_exons("<html></html>"),
             Err(BuildError::Input(_))

@@ -766,3 +766,55 @@ fn og_s_own_fixes_in_the_table() {
     ]);
     assert!(rc == 1 && !std::path::Path::new(&cn).exists(), "{rc} {out}");
 }
+
+/// F8: "no inversion or deletion found" only when Paraphase resolved the
+/// copies (total_cn) and every haplotype is a plain int22h1, h2 or h3 copy.
+/// Paraphase 4.1.0 (src/genes/f8.rs) writes an empty sv_called with a null
+/// total_cn when it saw too few copies, and names a junction that fits an
+/// inversion or a duplication int22invorduphap without calling it.
+#[test]
+fn f8_negative_only_when_resolved() {
+    let genes = repo("assets/paraphase_genes.tsv");
+    let f8 = |region: &str| {
+        let mut data = Value::Object(indexmap::IndexMap::new());
+        obj(&mut data).insert("f8".into(), json(region));
+        let rs = cn_table(&data, &genes);
+        assert_eq!(rs.len(), 1, "{rs:?}");
+        rs[0].clone()
+    };
+    let negative = "no intron 22 inversion or h1/h2 deletion found";
+    // Resolved, plain copies only: the negative stays.
+    let x = f8(
+        r#"{"total_cn": 3, "final_haplotypes": {"1": "f8_int22h1hap1", "2": "f8_int22h2hap1", "3": "f8_int22h3hap1"}, "region_specific_info": {"sv_called": {}}}"#,
+    );
+    assert_eq!(
+        (x[2].as_str(), x[3].as_str(), x[4].as_str()),
+        ("3", "called", negative)
+    );
+    // Too few copies: total_cn null, empty sv_called.
+    let x = f8(
+        r#"{"total_cn": null, "final_haplotypes": {"1": "f8_int22h1hap1", "2": "f8_int22h2hap1"}, "region_specific_info": {"sv_called": {}}}"#,
+    );
+    assert_eq!((x[2].as_str(), x[3].as_str()), (".", "no call"), "{x:?}");
+    assert!(!x[4].contains(negative), "{x:?}");
+    assert!(x[4].contains("could not assess"), "{x:?}");
+    // A junction that fits an inversion or a duplication, and an unplaced copy.
+    for hap in ["f8_int22invorduphap1", "f8_unknownhap1", "f8_int22delhap1"] {
+        let x = f8(&format!(
+            r#"{{"total_cn": 3, "final_haplotypes": {{"1": "f8_int22h1hap1", "2": "f8_int22h2hap1", "3": "{hap}"}}, "region_specific_info": {{"sv_called": {{}}}}}}"#
+        ));
+        assert!(!x[4].contains(negative), "{hap}: {x:?}");
+        assert!(
+            x[4].contains("could not be excluded") && x[4].contains(hap),
+            "{hap}: {x:?}"
+        );
+    }
+    // A called inversion is still named.
+    let x = f8(
+        r#"{"total_cn": 3, "final_haplotypes": {"1": "f8_int22h1hap1", "2": "f8_int22invhap1", "3": "f8_int22invorduphap1"}, "region_specific_info": {"sv_called": {"f8_int22invhap1": "inversion"}}}"#,
+    );
+    assert_eq!(
+        (x[3].as_str(), x[4].as_str()),
+        ("called", "inversion (f8_int22invhap1)")
+    );
+}

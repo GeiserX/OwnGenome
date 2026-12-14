@@ -40,16 +40,21 @@ if [ -f "$MUTECT2" ]; then
   # shellcheck disable=SC2016  # The container bash expands $1 and $2.
   run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/scripts/lib/mito-pass-alleles.awk:/mito-pass-alleles.awk:ro" \
     "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
-    'gzip -dc "$1" | awk -f /mito-pass-alleles.awk | bcftools norm -m-any -Ou \
-       | bcftools view -i "INFO/OG_MITO_PASS=1" -Ou \
-       | bcftools annotate -x INFO/OG_MITO_PASS -Oz -o "$2" && bcftools index -f -t "$2"' \
+    'gzip -dc "$1" | awk -f /mito-pass-alleles.awk | bcftools norm --no-version -m-any -Ou \
+       | bcftools view --no-version -i "INFO/OG_MITO_PASS=1" -Ou \
+       | bcftools annotate --no-version -x INFO/OG_MITO_PASS -Oz -o "$2" && bcftools index -f -t "$2"' \
     _ "$(cpath "$MUTECT2")" "$(cpath "$CHRM")"
 elif [ -f "$VCF" ]; then
   SOURCE=DeepVariant
+  # shellcheck source=lib/companion-input.sh
+  . "$(dirname "$0")/lib/companion-input.sh"
+  trap cleanup_input_validation EXIT
+  prepare_region_vcf "$VCF" "$OUTPUT_DIR"
   echo "Input: chrM of the step 03 VCF (${VCF}); run scripts/20-mtoolbox.sh first for Mutect2's chrM calls and the contamination check"
+  # shellcheck disable=SC2016  # The container bash expands $1 and $2.
   run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
-    'bcftools view -r chrM "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
-    _ "$(cpath "$VCF")" "$(cpath "$CHRM")"
+    'bcftools view --no-version -r chrM "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
+    _ "$(cpath "$CHECKED_VCF")" "$(cpath "$CHRM")"
 else
   echo "ERROR: no chrM calls: neither ${MUTECT2} (step 20) nor ${VCF} (step 03)" >&2
   exit 1

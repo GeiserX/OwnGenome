@@ -53,7 +53,6 @@ workflow PGX {
     ch_clinvar_dir = Channel.empty()
     ch_clinvar_pass = Channel.empty()
     ch_clinvar_pass_index = Channel.empty()
-    ch_clinvar_hits = Channel.empty()
     ch_clinvar_cdna = Channel.empty()
     ch_clinvar_scan = Channel.empty()
     ch_clinvar_deep = Channel.empty()
@@ -84,7 +83,6 @@ workflow PGX {
         ch_clinvar_dir = CLINVAR_SCREEN.out.isec_dir
         ch_clinvar_pass = CLINVAR_SCREEN.out.pass_vcf
         ch_clinvar_pass_index = CLINVAR_SCREEN.out.pass_vcf_index
-        ch_clinvar_hits = CLINVAR_SCREEN.out.isec_dir
         ch_clinvar_deep = CLINVAR_SCREEN.out.deep_intronic
         ch_clinvar_conf = CLINVAR_SCREEN.out.conflicting
         ch_versions    = ch_versions.mix(CLINVAR_SCREEN.out.versions)
@@ -238,7 +236,7 @@ workflow PGX {
             .map { meta, json -> [meta.id, meta, json] }
             .join(ch_pypgx_summary.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_consensus.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
-            .join(ch_clinvar_hits.map { meta, vcf -> [meta.id, vcf] }, remainder: true)
+            .join(ch_clinvar_dir.map { meta, dir -> [meta.id, dir] }, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
             .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: []) }
         CPIC_LOOKUP(ch_cpic_input, ch_medications, ch_inhibitors, ch_contraindications)
