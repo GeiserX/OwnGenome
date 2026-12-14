@@ -207,7 +207,7 @@ pub fn write_vcf(
         ));
         let mut out = bgzf_block(&tbi);
         out.extend(BGZF_EOF);
-        fs::write(format!("{}.tbi", path.display()), out).unwrap();
+        fs::write(format!("{}.tbi", path.display()), out).unwrap(); // index-gate: not-an-open
     }
 }
 
