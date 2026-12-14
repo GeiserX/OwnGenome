@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-17 12:52 UTC",
+ "generated_utc": "2026-12-21 11:22 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -12570,7 +12570,8 @@
     "total": 1,
     "pass": 1,
     "snps": 1,
-    "indels": 0
+    "indels": 0,
+    "pass_alt_gt": null
    }
   }
  }
