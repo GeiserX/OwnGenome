@@ -2,7 +2,9 @@
 
 Part of [Interpreting Your Results](../interpreting-results.md). Read [Before You Look](../interpreting-results.md#before-you-look-what-the-pipeline-can-tell-you) first.
 
-## Telomere Length (Step 10)
+<a id="telomere-length-step-10"></a>
+
+## Relative Telomere Content (Step 10)
 
 ### What It Means
 
@@ -19,7 +21,7 @@ Telomeres are protective caps at the ends of chromosomes that shorten with cell 
 
 - **Not a clinical telomere length measurement.** TelomereHunter was developed for cancer genome analysis, not as a validated healthy-population aging assay
 - **Not an age.** Telomere length follows age only across a population. For one person it is a rough estimate, and it is not an established standalone risk marker (Vaiserman and Krasnienkov 2021, Frontiers in Genetics 11:630186, https://doi.org/10.3389/fgene.2020.630186)
-- Short-read WGS systematically underestimates telomere length compared to dedicated assays (TRF, FlowFISH)
+- Step 10 does not measure telomere length. Short-read methods such as TelSeq or Computel estimate a mean length in kilobases, and dedicated assays (TRF, Flow-FISH) measure it; step 10 runs none of them
 - Useful only for **relative comparisons** between samples run on the same platform — not absolute measurements and not individual health predictions
 
 ---

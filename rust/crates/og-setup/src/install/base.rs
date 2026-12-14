@@ -12,6 +12,7 @@ use crate::components::{ANNOTATION_SCORE_TERMS, CYRIUS_TERMS, PRS_ACADEMIC_TERMS
 use crate::disk::{Probe, Shell};
 use crate::engine::{Place, RunIn, cpath};
 use crate::images::{Engine, PullCounts, pipeline_images, pull_images_counts};
+use pycompat::path::basename;
 use std::fs::{self, File, Permissions};
 use std::io::{self, BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -516,10 +517,6 @@ fn download_reference(
         );
     }
     false
-}
-
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 fn gunzip(from: &str, to: &str, err: &mut dyn Write) -> bool {

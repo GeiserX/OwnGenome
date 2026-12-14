@@ -180,17 +180,11 @@ impl RunIn {
     }
 }
 
-#[cfg(unix)]
 fn exit_code(s: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     s.code()
         .or_else(|| s.signal().map(|sig| 128 + sig))
         .unwrap_or(1)
-}
-
-#[cfg(not(unix))]
-fn exit_code(s: std::process::ExitStatus) -> i32 {
-    s.code().unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -254,12 +248,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_preserves_signal_exit_code() {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("og-engine-sig-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let script = d.join("kill.sh");
-        std::fs::write(
+        og_io::write_executable_script(
             &script,
             r#"#!/bin/sh
 case "$1" in
@@ -268,9 +261,9 @@ case "$1" in
     *) exit 2 ;;
 esac
 "#,
+            0o755,
         )
         .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let place = Place {
             genome: d.to_string_lossy().into_owned(),
             downloads: None,

@@ -82,6 +82,16 @@ pub fn need<'a>(d: &'a Value, key: &str, path: &str) -> Result<&'a Value, Malfor
     get(d, key, path)?.ok_or_else(|| Malformed(format!("{path} has no {key}")))
 }
 
+/// The items of a list value: `[]` for a missing key, an error naming
+/// `path` for anything else that is not a list (`null` included).
+pub fn list<'a>(v: Option<&'a Value>, path: &str) -> Result<&'a [Value], Malformed> {
+    match v {
+        None => Ok(&[]),
+        Some(Value::Array(a)) => Ok(a),
+        Some(_) => Err(Malformed(format!("{path} is not a list"))),
+    }
+}
+
 /// A section's state in summary.json.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

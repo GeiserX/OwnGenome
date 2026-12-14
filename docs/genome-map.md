@@ -68,7 +68,7 @@ The search box finds a gene by its name (every GENCODE basic gene, not only the 
 |---|---|---|
 | Bands | `assets/reference/cytoBand.hg38.txt` | the UCSC GRCh38 cytoband table the repository ships |
 | Findings | the results the page shows | placed from each finding's position; a finding that names only a gene sits on that gene's span; a finding with neither stays in its section |
-| Runs of homozygosity | step 11 (`<run>/vcf/<run>_roh.txt`) | runs of 5 Mb or more drawn solid; a run mostly inside a hatched stretch, or on a male's X or Y, is marked as not a real run |
+| Runs of homozygosity | step 11 (`<run>/vcf/<run>_roh.txt`) | runs of 5 Mb or more drawn solid; a run mostly inside a hatched stretch, or on a male's X or Y, is marked as not a real run. "No run of 5 Mb or more" is said of the genome only when the file has sites (`ST` rows) on all 22 autosomes; otherwise the sentence says it covers only what step 11 assessed |
 | Genes | the GENCODE files of setup | names and models from the region level down; without the files the lane says "gene names need step 08's GENCODE file" |
 
 A layer whose file is missing or cannot be read says so in words in its lane and in the layer list, never as a blank lane. "Paint the copies" stays at None on a person's page: which parent each stretch came from needs a family run, and the control says why it is off.

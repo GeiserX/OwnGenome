@@ -27,6 +27,8 @@ mod args;
 
 use pycompat::json::Value;
 use pycompat::num::{self, ParseError};
+pub(crate) use pycompat::path::basename;
+pub(crate) use pycompat::path::join_rel as join;
 use pycompat::value::py_repr;
 use std::io::{self, Write};
 use std::path::Path;
@@ -65,21 +67,6 @@ pub(crate) fn trunc(x: f64) -> Result<i128, String> {
         return Err(format!("{} does not fit 128 bits", pycompat::fmt::repr(x)));
     }
     Ok(t as i128)
-}
-
-/// `os.path.basename(p)`: the text after the last `/`.
-pub(crate) fn basename(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
-}
-
-/// `os.path.join(a, b)`: one `/` between them unless `a` is empty or
-/// already ends with one.
-pub(crate) fn join(a: &str, b: &str) -> String {
-    if a.is_empty() || a.ends_with('/') {
-        format!("{a}{b}")
-    } else {
-        format!("{a}/{b}")
-    }
 }
 
 /// `os.path.isfile(p)`.
@@ -138,12 +125,7 @@ pub(crate) fn read_text(path: &str) -> Result<String, String> {
 
 /// Writes `body` to `path` through a temporary file renamed into place.
 pub(crate) fn write_file(path: &str, body: &[u8]) -> Result<(), String> {
-    let write = || -> io::Result<()> {
-        let mut f = og_io::AtomicFile::create(path)?;
-        f.write_all(body)?;
-        f.commit()
-    };
-    write().map_err(|e| format!("cannot write {path}: {e}"))
+    og_io::write_atomic(path, body).map_err(|e| format!("cannot write {path}: {e}"))
 }
 
 /// The exit code of a step tool: 0, or 1 after `ERROR: <message>`.

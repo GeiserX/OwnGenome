@@ -12,7 +12,7 @@ ClinVar screening (step 6) finds known pathogenic variants, but CPSR applies ACM
 
 ## Docker Image
 - `PCGR_IMAGE`
-- `PYPGX_IMAGE`, where `og cdna check` runs (as in step 6; `og` reads the BAM itself, and CI runs the Python it replaced beside it in this image)
+- `PYPGX_IMAGE`, where `og cdna check` runs (as in step 6; `og` reads the BAM itself)
 
 Pinned in `versions.env`; [Image versions](versions.md) lists the current tag.
 

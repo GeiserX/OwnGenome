@@ -62,14 +62,14 @@ run_in \
     records=$(mktemp)
     trap '\''rm -f "$records" "$3.part" "$3.part.tbi"'\'' EXIT
     if [ "$4" = gvcf ]; then
-      bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o "$records" "$2" &&
-      bcftools convert --gvcf2vcf -f "$1" -R /pharmcat/pharmcat_regions.bed -Ou "$2" \
-        | bcftools view --trim-alt-alleles -i "GT!=\"mis\"" -Ov \
+      bcftools view --no-version -R /pharmcat/pharmcat_regions.bed -Ov -o "$records" "$2" &&
+      bcftools convert --no-version --gvcf2vcf -f "$1" -R /pharmcat/pharmcat_regions.bed -Ou "$2" \
+        | bcftools view --no-version --trim-alt-alleles -i "GT!=\"mis\"" -Ov \
         | /pgp-bin/og pgx refblock-fill /pharmcat/pharmcat_positions.vcf.bgz "$records"
     else
-      bcftools view -Ov "$2" \
+      bcftools view --no-version -Ov "$2" \
         | /pgp-bin/og pgx refblock-fill --input-kind vcf /pharmcat/pharmcat_positions.vcf.bgz "$2"
-    fi | bcftools view -Oz -o "$3.part" --write-index=tbi
+    fi | bcftools view --no-version -Oz -o "$3.part" --write-index=tbi
     mv -f "$3.part" "$3"
     mv -f "$3.part.tbi" "$3.tbi"' \
   _ "${REF_FASTA_C}" "$PGX_SOURCE" "/data/${PGX_INPUT}" "$INPUT_KIND"
