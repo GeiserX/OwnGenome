@@ -60,11 +60,7 @@ impl std::error::Error for StepsError {}
 /// holds `assets/steps.tsv` (`bin/.og/og-linux-*` and
 /// `rust/target/*/og` both sit inside a checkout).
 pub fn default_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .map(|d| d.join("assets").join("steps.tsv"))
-        .find(|p| p.is_file())
+    og_io::assets::beside_exe("steps.tsv").map(|a| a.join("steps.tsv"))
 }
 
 /// Reads the catalogue, in file order. Lines starting with `#` and blank
@@ -147,7 +143,7 @@ pub fn process_steps(steps: &[Step]) -> IndexMap<&str, &str> {
 /// `stopped`: twice the longest step's usual hours, never under 6 h. A run
 /// goes quiet while one long task runs, so less would call a healthy run
 /// stopped.
-pub fn stale_after(steps: &[Step]) -> f64 {
+pub(crate) fn stale_after(steps: &[Step]) -> f64 {
     const FLOOR: f64 = 6.0 * 3600.0;
     crate::util::py_max(
         std::iter::once(FLOOR).chain(

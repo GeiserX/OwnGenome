@@ -1,1 +1,0 @@
-- The CNVpytor step quotes the reference index path inside its container command, so a reference path that contains a space no longer breaks the VCF header step.

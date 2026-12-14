@@ -110,7 +110,7 @@ fn is_str(v: Option<&Value>, want: &str) -> bool {
 }
 
 /// The trait of score `id` in `body`, or None.
-pub fn trait_of(body: &str, id: &str) -> Option<String> {
+fn trait_of(body: &str, id: &str) -> Option<String> {
     let d = loads(body).ok()?;
     if !matches!(d, Value::Object(_)) || !is_str(field(&d, "id"), id) {
         return None;
@@ -137,7 +137,7 @@ fn words(s: &str) -> std::collections::BTreeSet<String> {
 }
 
 /// True when every word of `label` appears in `trait_`.
-pub fn label_matches(label: &str, trait_: &str) -> bool {
+fn label_matches(label: &str, trait_: &str) -> bool {
     let (l, t) = (words(label), words(trait_));
     !l.is_empty() && l.is_subset(&t)
 }
@@ -147,13 +147,7 @@ static EFFECT: LazyLock<Regex> =
 
 /// What the catalog says of an evaluation, and whether it matches. Err is
 /// the reason the answer is not an evaluation with that id.
-pub fn metric(
-    body: &str,
-    id: &str,
-    ppm: &str,
-    anc: &str,
-    eff: &str,
-) -> Result<(String, bool), String> {
+fn metric(body: &str, id: &str, ppm: &str, anc: &str, eff: &str) -> Result<(String, bool), String> {
     let d = loads(body).map_err(|_| "(not JSON)".to_owned())?;
     if !matches!(d, Value::Object(_)) || !is_str(field(&d, "id"), ppm) {
         return Err("(no such evaluation)".into());

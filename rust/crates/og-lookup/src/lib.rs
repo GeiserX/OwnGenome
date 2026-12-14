@@ -8,9 +8,10 @@
 //! - `og lookup resolve` and `og lookup report` are its two halves, with
 //!   the command lines `bin/genome_lookup.py` had.
 //!
-//! A gVCF or annotated VCF with a `.tbi` or `.csi` beside it is read through
-//! the index, region by region ([`og_io::tabix`]); one without is streamed
-//! whole, keeping only the region's records. An rsID the tables do not
+//! A gVCF or annotated VCF is read region by region through an index only
+//! when og built that index for it ([`og_io::owned_index`]: the wrapper
+//! builds one for its private copy); any other is streamed whole, keeping
+//! only the region's records. An rsID the tables do not
 //! place is looked for in the annotated VCF in one pass for every such
 //! rsID of the command line.
 //!
@@ -77,6 +78,9 @@ fn repr(s: &str) -> String {
 #[derive(Debug, Default)]
 pub struct Inputs {
     pub gvcf: Option<String>,
+    /// How messages name the gVCF: the user's file when `gvcf` is a
+    /// private copy of it (`--gvcf-name`).
+    pub gvcf_name: Option<String>,
     pub annotated: Option<String>,
     pub summary: Option<String>,
     pub sites: Option<String>,
@@ -84,7 +88,7 @@ pub struct Inputs {
     pub genes: Option<String>,
 }
 
-const USAGE: &str = "usage: og lookup query --gvcf GVCF [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--] QUERY...
+const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--] QUERY...
        og lookup resolve --query Q [--sites TSV] [--table TSV]... [--genes GTF] [--annotated VCF]
        og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--summary JSON]
 ";
@@ -174,6 +178,7 @@ impl Args {
     fn inputs(&self) -> Inputs {
         Inputs {
             gvcf: self.path("--gvcf"),
+            gvcf_name: self.path("--gvcf-name"),
             annotated: self.path("--annotated"),
             summary: self.path("--summary"),
             sites: self.path("--sites"),
@@ -202,6 +207,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             rest,
             &[
                 "--gvcf",
+                "--gvcf-name",
                 "--annotated",
                 "--summary",
                 "--sites",
@@ -407,10 +413,11 @@ fn answer(
         end: row.end,
     };
     let gvcf_path = inp.gvcf.as_deref().unwrap_or_default();
-    let read = |p: &str, note: &mut dyn Write| vcf::read(p, span, note);
-    let gvcf = read(gvcf_path, note).map_err(|e| (String::new(), e))?;
+    let gvcf_name = inp.gvcf_name.as_deref().unwrap_or(gvcf_path);
+    let read = |p: &str, shown: &str, note: &mut dyn Write| vcf::read(p, shown, span, note);
+    let gvcf = read(gvcf_path, gvcf_name, note).map_err(|e| (String::new(), e))?;
     let ann: Option<Region> = match &inp.annotated {
-        Some(p) => Some(read(p, note).map_err(|e| (String::new(), e))?),
+        Some(p) => Some(read(p, p, note).map_err(|e| (String::new(), e))?),
         None => None,
     };
     let ask = report::Ask {

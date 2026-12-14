@@ -451,13 +451,19 @@ fn diplotype_call(
             CoreEvidence::Absent => false,
             CoreEvidence::Conflict => true,
             CoreEvidence::Dosage(dosage) => {
-                parsed.is_empty()
+                // A complete G/G read shows no A copy, so a no-call leaves
+                // nothing unexplained: it stays an ordinary no-call.
+                let zero = *dosage == (0..=0);
+                (parsed.is_empty() && !zero)
                     || parsed
                         .iter()
                         .enumerate()
                         .any(|(index, (label, _, called))| {
-                            !called
-                                || !explains_cyp2c19_core(dips.get(index).copied(), label, dosage)
+                            if *called {
+                                !explains_cyp2c19_core(dips.get(index).copied(), label, dosage)
+                            } else {
+                                !zero
+                            }
                         })
             }
         };
@@ -833,6 +839,30 @@ mod tests {
                 "{call} with {a1}/{a2}"
             );
         }
+    }
+
+    #[test]
+    fn a_no_call_with_zero_a_copies_is_an_ordinary_no_call() {
+        let flat = |call: &str| {
+            format!(
+                r#"{{"genes": {{"CYP2C19": {}}}}}"#,
+                cyp2c19("Unknown", "Unknown", Some(call))
+            )
+        };
+        let c = cyp2c19_call(&flat("G/G"));
+        assert!(!c.called && !held(&c), "G/G no-call: {c:?}");
+        // An A copy, or a read that leaves one possible, still needs review.
+        for call in ["A/G", "G/.", "A/A"] {
+            assert!(held(&cyp2c19_call(&flat(call))), "{call} no-call");
+        }
+        // Two sources that disagree on the marker still need review.
+        let conflict = format!(
+            r#"{{"genes": {{"CPIC": {{"CYP2C19": {}}}, "DPWG": {{"CYP2C19": {}}}}}}}"#,
+            cyp2c19("Unknown", "Unknown", Some("G/G")),
+            cyp2c19("Unknown", "Unknown", Some("A/G"))
+        );
+        let c = calls(&conflict);
+        assert!(c.iter().any(|c| c.gene == "CYP2C19" && held(c)), "{c:?}");
     }
 
     #[test]

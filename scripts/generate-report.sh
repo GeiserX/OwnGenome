@@ -87,25 +87,48 @@ if [ -n "$run_id" ] && [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
 else
   rm -f "$REPORT"
 fi
-if $reuse; then
-  echo "Rendering from summary.json: step 24 wrote it and nothing it reads has changed since"
-  from=(--summary "/genome/${SAMPLE}/summary.json")
-else
+collect_args() {
   # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
   from=(--assets /pgp-assets --json "$destination/summary.json")
   [ -z "$run_id" ] || from+=(--run-id "$run_id")
+  # A summary collected here replaces the published one, with its search
+  # index, charts and HTML report: render the HTML from it too, or the
+  # publication drops step 24's HTML and the live report has none.
   if [ -n "${stage:-}" ]; then
     from+=(--search-index "$destination/${SAMPLE}_search_index.json"
-      --charts-json "$destination/${SAMPLE}_charts.json")
+      --charts-json "$destination/${SAMPLE}_charts.json"
+      -o "$destination/${SAMPLE}_report.html")
+  fi
+}
+# og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
+render() {
+  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
+    /pgp-bin/og report render \
+      "${from[@]}" \
+      --sample "$SAMPLE" \
+      --sample-dir "/genome/${SAMPLE}" \
+      -o "$destination/${SAMPLE}_report.txt"
+}
+if $reuse; then
+  # og compares the summary with the sample's secondary-findings setting, read
+  # in the container as a collect reads it, and exits 3 when they differ: a
+  # marker removed, or an older copy restored, leaves nothing newer above.
+  from=(--summary "/genome/${SAMPLE}/summary.json")
+  rc=0
+  render || rc=$?
+  if [ "$rc" -eq 3 ]; then
+    echo "Collecting summary.json again: it was collected under another secondary-findings setting"
+    reuse=false
+  elif [ "$rc" -ne 0 ]; then
+    exit "$rc"
+  else
+    echo "Rendered from the saved summary.json: its secondary-findings setting and every file it reads are unchanged since it was collected"
   fi
 fi
-# og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
-run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
-  /pgp-bin/og report render \
-    "${from[@]}" \
-    --sample "$SAMPLE" \
-    --sample-dir "/genome/${SAMPLE}" \
-    -o "$destination/${SAMPLE}_report.txt"
+if ! $reuse; then
+  collect_args
+  render
+fi
 
 if [ -n "${stage:-}" ]; then
   if [ -f "$stage/summary.json" ]; then
