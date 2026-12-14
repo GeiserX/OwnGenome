@@ -142,3 +142,14 @@ pub fn report_using(s: &Summary, writers: WriterFn) -> Result<(String, Vec<Faile
     out.push('\n');
     Ok((out, failed))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_research_only_line_says_what_the_html_report_says() {
+        assert_eq!(
+            super::RESEARCH_ONLY.map(str::trim).join(" "),
+            crate::html::RESEARCH_ONLY
+        );
+    }
+}

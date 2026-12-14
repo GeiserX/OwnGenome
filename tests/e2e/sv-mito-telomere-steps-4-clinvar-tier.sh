@@ -59,7 +59,7 @@ read -r A_CHR A_POS < <(sed -n 1p "${CASE_TMP}/ab.tsv")
 read -r B_CHR B_POS < <(sed -n 2p "${CASE_TMP}/ab.tsv")
 echo "A ${A_CHR}:${A_POS} (ClinVar_CLNSIG Pathogenic), B ${B_CHR}:${B_POS} (CLIN_SIG pathogenic only)"
 
-run_step 23-clinical-filter.sh "$T"
+OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$T"
 check_step_exit 23-clinical-filter.sh
 check "the log names ClinVar_CLNSIG as the tier's source" has 'ClinVar tier: ClinVar_CLNSIG' "$(cat "$STEP_LOG")"
 TIER="${T}/clinical/${T}_clinvar_pathogenic.vcf.gz"

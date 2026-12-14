@@ -25,6 +25,13 @@ NO_CHECKS_REASON=""
 STEP_RC=""
 STEP_LOG="${CASE_TMP}/step.log"
 
+# panel_measure_on: case prs-3 measures the 1000 Genomes panel (and case
+# prs-1 starts its download) only on a run dispatched on a branch: not on
+# main, not on a release tag, not traced; or when PGSC_MEASURE=1. It must
+# agree with E2E_SECONDS in .github/workflows/e2e.yml, which weights the case
+# by the same rule (tests/test_release.sh checks both).
+panel_measure_on() { [ "${PGSC_MEASURE:-}" = 1 ] || { [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ "${GITHUB_REF:-}" != refs/heads/main ] && [[ "${GITHUB_REF:-}" != refs/tags/* ]] && [ "${E2E_TRACE:-false}" != true ]; }; }
+
 pass() { echo "[PASS] $*"; CHECKS=$((CHECKS + 1)); }
 fail() { echo "[FAIL] $*"; CHECKS=$((CHECKS + 1)); FAILS=$((FAILS + 1)); }
 
@@ -43,20 +50,49 @@ check_ge() {
 has()   { grep -Eq -- "$1" <<< "$2"; }
 lacks() { ! grep -Eq -- "$1" <<< "$2"; }
 
-# The destination must be absent. Keep failed clones from seeding later cases.
-clone_shallow_with_retry() {
-  local branch=$1 url=$2 dest=$3 attempt
-  for attempt in 1 2 3; do
-    if GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=60 \
-      git clone -q --branch "$branch" --depth 1 "$url" "$dest"; then
-      return 0
-    fi
-    rm -rf -- "$dest" || return 1
-    if [ "$attempt" -lt 3 ]; then
-      sleep 10
-    fi
-  done
+# pinned_get URL SHA256 OUT: OUT is the file at URL, held to SHA256. On the
+# e2e runner the copy in the mirror folder comes first (a fetch/sha256-SHA256
+# row of tests/fixtures/mirrors.tsv, which scripts/ci/mirror.sh checked and put
+# there for this case), so an outage at URL cannot fail the case; with no
+# copy there URL is downloaded, with retries. Either way a file that does not
+# match SHA256 is removed and the call fails.
+pinned_get() {
+  local url=$1 sha=$2 out=$3 m="${E2E_MIRROR_CACHE:-}/fetch/sha256-${2}" got
+  rm -f "$out"
+  if [ -n "${E2E_MIRROR_CACHE:-}" ] && [ -s "$m" ]; then
+    cp "$m" "$out" && echo "  ${url##*/}: from the mirror folder (sha256 ${sha:0:12})" >&2
+  else
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "$out" "$url"
+  fi
+  got=$( (sha256sum "$out" 2> /dev/null || shasum -a 256 "$out" 2> /dev/null) | cut -d' ' -f1)
+  [ "$got" = "$sha" ] && return 0
+  echo "  ${url}: sha256 ${got:-none}, pinned ${sha}" >&2
+  rm -f "$out"
   return 1
+}
+
+# pypgx_bundle VERSION DEST: PyPGx's resource bundle at tag VERSION, unpacked
+# in DEST: GitHub's archive of the tag, held to its sha256 (pinned_get: the
+# runner's mirror folder first, tests/fixtures/mirrors.tsv). VERSION must be
+# PYPGX_BUNDLE_VERSION: a new one needs its archive's sha256 here and a
+# mirror row. The archive has no .git, and step 32 accepts only a bundle whose
+# `git describe --tags` is PYPGX_BUNDLE_VERSION, so the checked files are
+# committed into a fresh repository tagged VERSION: the tag stands for the
+# sha256 just checked.
+PYPGX_BUNDLE_SHA256=77de07c3da491fe1606491bc1b649201ace3b299c864df5df67c087c1aeb36b4
+pypgx_bundle() {
+  local v=$1 dest=$2 tgz
+  [ "$v" = "$PYPGX_BUNDLE_VERSION" ] || { echo "  the pypgx image wants bundle ${v}, versions.env pins ${PYPGX_BUNDLE_VERSION}: move PYPGX_BUNDLE_VERSION and PYPGX_BUNDLE_SHA256 (tests/e2e/lib.sh)" >&2; return 1; }
+  tgz="${dest}.tar.gz"
+  mkdir -p "$(dirname "$dest")" && rm -rf "$dest" "${dest}.part" || return 1
+  pinned_get "https://github.com/sbslee/pypgx-bundle/archive/refs/tags/${v}.tar.gz" "$PYPGX_BUNDLE_SHA256" "$tgz" || return 1
+  mkdir -p "${dest}.part" && tar -xzf "$tgz" -C "${dest}.part" --strip-components 1 && rm -f "$tgz" || return 1
+  git -C "${dest}.part" -c init.defaultBranch=main init -q \
+    && git -C "${dest}.part" -c core.compression=1 add -A \
+    && git -C "${dest}.part" -c user.name=og-e2e -c user.email=og-e2e@localhost -c commit.gpgsign=false \
+      commit -q -m "pypgx-bundle ${v}, archive sha256 ${PYPGX_BUNDLE_SHA256}" \
+    && git -C "${dest}.part" -c tag.gpgsign=false tag "$v" \
+    && mv "${dest}.part" "$dest"
 }
 
 # run_step <script> [args...]: runs scripts/<script>, output to the case log and
@@ -189,8 +225,14 @@ _sha256() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # against HAPNEST_SHA256; then setup.sh runs with the network blocked. When
 # none has it, setup.sh downloads it from EBI as a user's run does. With E2E_HAPNEST_KEEP=true a
 # panel that matches the pin and did not come from the cache goes into it.
+# With E2E_FETCH_ORDER=live-first (the scheduled runs) a panel not in the
+# cache or installed comes from EBI first, as a user's does, and the mirror
+# is tried only when that download fails, with a ::warning:: that says so.
+# That download gets E2E_EBI_BUDGET seconds (default 1500): an EBI that
+# trickles without stalling would else hold the case to its own timeout and
+# leave the mirror no turn.
 setup_ancestry_panel() {
-  local name=$1 panel=$2 cached="${E2E_DATA_CACHE:-}/hapnest/${1}.tar.zst" from=""
+  local name=$1 panel=$2 cached="${E2E_DATA_CACHE:-}/hapnest/${1}.tar.zst" from="" live=false rc
   if [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_CACHE:-}" ] && [ -s "$cached" ]; then
     if [ "$(_sha256 "$cached")" = "$HAPNEST_SHA256" ]; then
       mkdir -p "${panel%/*}"
@@ -206,7 +248,27 @@ setup_ancestry_panel() {
      && [ "$(_sha256 "$panel")" = "$HAPNEST_SHA256" ]; then
     from="an earlier install"
   fi
-  if [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
+  if [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ] \
+     && [ "${E2E_FETCH_ORDER:-mirror-first}" = live-first ]; then
+    echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: EBI first, the scheduled run's order)"
+    ANCESTRY_PANEL_NAME="$name" timeout -k 30 "${E2E_EBI_BUDGET:-1500}" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
+    rc=${PIPESTATUS[0]}
+    if [ "$rc" -eq 0 ] && [ "$(_sha256 "$panel")" = "$HAPNEST_SHA256" ]; then
+      live=true
+      check_eq "setup.sh --ancestry-panel exits 0" "$rc" 0
+      check_eq "the downloaded panel matches its pin" "$(_sha256 "$panel")" "$HAPNEST_SHA256"
+    else
+      if [ "$rc" -eq 124 ]; then
+        echo "::warning::Ancestry panel: the download from EBI took more than E2E_EBI_BUDGET=${E2E_EBI_BUDGET:-1500} s; trying the mirror ${E2E_DATA_MIRROR}"
+      else
+        echo "::warning::Ancestry panel: the download from EBI failed (setup.sh exit ${rc}, or the panel does not match its pin); trying the mirror ${E2E_DATA_MIRROR}"
+      fi
+      # The sites list setup.sh derived from the rejected archive goes too:
+      # with it left, the offline install below would keep it for the mirror's.
+      rm -f "$panel" "${panel%/*}/${name}_GRCh38_sites.tsv"
+    fi
+  fi
+  if ! $live && [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
     mkdir -p "${panel%/*}"
     # Allow up to 15 minutes including retries, then fall back to EBI.
     if timeout 900 curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
@@ -220,12 +282,15 @@ setup_ancestry_panel() {
       echo "Data cache: ${name} not on the mirror or not matching its pin; setup.sh downloads it from EBI"
     fi
   fi
-  echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: ${from:-EBI, by setup.sh})"
-  if [ -n "$from" ]; then
+  if $live; then
+    from=EBI
+  elif [ -n "$from" ]; then
+    echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: ${from})"
     "${NET_BLOCKED[@]}" ANCESTRY_PANEL_NAME="$name" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
     check_eq "setup.sh --ancestry-panel exits 0 from the panel of ${from}, with EBI unreachable" "${PIPESTATUS[0]}" 0
     check "and downloads nothing" lacks 'Downloading' "$(cat "$STEP_LOG")"
   else
+    echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: EBI, by setup.sh)"
     ANCESTRY_PANEL_NAME="$name" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
     check_eq "setup.sh --ancestry-panel exits 0" "${PIPESTATUS[0]}" 0
     if [ "$name" = GRCh38_HAPNEST_reference ]; then

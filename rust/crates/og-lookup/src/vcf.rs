@@ -1,5 +1,6 @@
-//! The records of one region of a VCF, through its tabix index when it has
-//! one, else by streaming the whole file and keeping only that region.
+//! The records of one region of a VCF, through the index og built for it
+//! when it has one, else by streaming the whole file and keeping only that
+//! region.
 
 use crate::Error;
 use crate::query::norm_chrom;
@@ -287,53 +288,31 @@ pub struct Span<'a> {
 }
 
 /// The records of `path` that overlap `span` (a reference block by its
-/// END, a deletion by its REF), in file order: through the `.tbi` or `.csi`
-/// beside the file when there is one, else by streaming the whole file,
-/// which `note` is told. An index older than the file that does not list
-/// the region's chromosome is not trusted either: the file may have gained
-/// that chromosome after the index was built.
-pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
-    {
-        let index = [".tbi", ".csi"]
-            .iter()
-            .map(|x| format!("{path}{x}"))
-            .find(|p| Path::new(p).is_file());
-        if let Some(index) = index.as_deref() {
-            match read_indexed(path, index, span, older(index, path)) {
-                Ok(Some(r)) => return Ok(r),
-                Ok(None) => {
-                    let _ = writeln!(
-                        note,
-                        "NOTE: the index {index} is older than {path} and does not list {}; reading the whole file (bcftools index -f -t rebuilds it).",
-                        crate::query::contig_name(span.chrom)
-                    );
-                }
-                Err(e) => {
-                    let _ = writeln!(
-                        note,
-                        "NOTE: the index of {path} could not be read for {}:{}-{} ({}); reading the whole file.",
-                        crate::query::contig_name(span.chrom),
-                        span.start,
-                        span.end,
-                        e.msg
-                    );
-                }
-            }
-        } else {
-            let _ = writeln!(
-                note,
-                "NOTE: {path} has no .tbi index; reading the whole file (bcftools index -t makes this fast)."
-            );
-        }
+/// END, a deletion by its REF), in file order: through the index og built
+/// for this very file ([`og_io::owned_index`]) when there is one, else by
+/// streaming the whole file, which `note` is told. Any other index beside
+/// the file is never read: it may describe an older or another file, and a
+/// region it does not cover would read as no call. Messages name the file
+/// as `shown`.
+pub fn read(path: &str, shown: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
+    if let Some(reader) = og_io::owned_index::open(Path::new(path)) {
+        return read_indexed(path, shown, reader, span);
     }
-    read_stream(path, span)
-}
-
-/// Whether `index` was last written before `path`, the way og-bloodtype
-/// judges an index. A time that cannot be read counts as not older.
-fn older(index: &str, path: &str) -> bool {
-    let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    matches!((mtime(index), mtime(path)), (Some(i), Some(v)) if i < v)
+    let beside = [".tbi", ".csi"]
+        .iter()
+        .any(|x| Path::new(&format!("{path}{x}")).is_file());
+    let _ = if beside {
+        writeln!(
+            note,
+            "NOTE: the index beside {shown} was not built by og for this file, so it is not used; reading the whole file."
+        )
+    } else {
+        writeln!(
+            note,
+            "NOTE: {shown} has no .tbi index; reading the whole file (og vcf index --own makes this fast)."
+        )
+    };
+    read_stream(path, shown, span)
 }
 
 /// Keeps `r` when it overlaps `span`.
@@ -342,17 +321,17 @@ fn overlaps(r: &Rec, span: Span) -> bool {
 }
 
 /// The header through the top of the file, then each index sequence that
-/// names the region's chromosome, through the index. `None` when the index
-/// is `stale` (older than the file) and names no such sequence.
-///
-/// Age alone does not condemn an index: Nextflow publishes a VCF and its
-/// index as separate copies, and the small index finishes first, so a fresh
-/// index often has the earlier time.
-fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Option<Region>, Error> {
-    let file = og_io::open(path).map_err(|e| Error::io(&e, path))?;
+/// names the region's chromosome, through the index.
+fn read_indexed(
+    path: &str,
+    shown: &str,
+    mut reader: tabix::Reader,
+    span: Span,
+) -> Result<Region, Error> {
+    let file = og_io::open(path).map_err(|e| Error::io(&e, shown))?;
     let mut header = Vec::new();
     for line in Lines::new(file, Utf8::Replace) {
-        let line = line.map_err(|e| Error::io(&e, path))?;
+        let line = line.map_err(|e| Error::io(&e, shown))?;
         if !line.starts_with('#') {
             break;
         }
@@ -361,7 +340,6 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
         }
     }
     let csq = Csq::from_header(header.iter().map(String::as_str));
-    let mut reader = tabix::Reader::with_index(path, index).map_err(|e| Error::io(&e, path))?;
     let names: Vec<String> = reader
         .index()
         .names()
@@ -369,13 +347,10 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
         .filter(|n| norm_chrom(n) == span.chrom)
         .cloned()
         .collect();
-    if stale && names.is_empty() {
-        return Ok(None);
-    }
     let mut records = Vec::new();
     for name in names {
         for line in reader.query(&name, span.start.saturating_sub(1), span.end) {
-            let line = line.map_err(|e| Error::io(&e, path))?;
+            let line = line.map_err(|e| Error::io(&e, shown))?;
             let text = String::from_utf8_lossy(&line);
             // A lone \r ends a line in Python's text mode.
             for part in text.split('\r') {
@@ -385,7 +360,7 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
             }
         }
     }
-    Ok(Some(Region { csq, records }))
+    Ok(Region { csq, records })
 }
 
 /// A data line of the region, or `None` for one outside it (or too short
@@ -410,15 +385,15 @@ fn region_line(line: &str, span: Span) -> Result<Option<Rec>, Error> {
 }
 
 /// Streams the whole file (plain, gzip or BGZF on several cores).
-fn read_stream(path: &str, span: Span) -> Result<Region, Error> {
-    let file = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(|e| Error::io(&e, path))?;
+fn read_stream(path: &str, shown: &str, span: Span) -> Result<Region, Error> {
+    let file = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(|e| Error::io(&e, shown))?;
     let mut lines = Lines::new(file, Utf8::Replace);
     let mut header = Vec::new();
     let mut records = Vec::new();
     let mut line = String::new();
     while lines
         .read_line(&mut line)
-        .map_err(|e| Error::io(&e, path))?
+        .map_err(|e| Error::io(&e, shown))?
     {
         let l = line.strip_suffix('\n').unwrap_or(&line);
         if l.starts_with("##") {
@@ -475,5 +450,84 @@ mod tests {
             "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"VEP. Format: Allele|SYMBOL\">",
         ]);
         assert_eq!(h.0, ["Allele", "SYMBOL"]);
+    }
+
+    /// An index beside the VCF that lists only chr1, dated before the file,
+    /// at the very same time or after it, never hides the file's chr2
+    /// record: og reads only an index it built for this file.
+    #[test]
+    fn an_index_og_did_not_build_never_hides_a_chromosome() {
+        use std::fs::{self, File};
+        use std::num::NonZero;
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("og-lookup-index-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (gz, tbi) = (dir.join("x.vcf.gz"), dir.join("x.vcf.gz.tbi"));
+        let bgzip = |text: &str| {
+            let mut w = og_io::bgzf::Writer::new(File::create(&gz).unwrap(), NonZero::<usize>::MIN)
+                .unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+            w.finish().unwrap();
+        };
+        let head = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=600000>\n##contig=<ID=chr2,length=600>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tX\n";
+        let chr1 = "chr1\t100\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        let far = "chr1\t500000\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        let chr2 = "chr2\t200\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        bgzip(&format!("{head}{chr1}"));
+        let built = og_io::tabix_write::build(File::open(&gz).unwrap()).unwrap();
+        built.write_tbi(&tbi, true).unwrap();
+        bgzip(&format!("{head}{chr1}{far}{chr2}"));
+        let vcf_time = fs::metadata(&gz).unwrap().modified().unwrap();
+        let gz_s = gz.to_string_lossy().into_owned();
+        for (chrom, pos) in [("2", 200), ("1", 500_000)] {
+            let span = Span {
+                chrom,
+                start: pos,
+                end: pos,
+            };
+            for (age, t) in [
+                ("older", vcf_time - Duration::from_secs(60)),
+                ("equal", vcf_time),
+                ("newer", vcf_time + Duration::from_secs(60)),
+            ] {
+                File::options()
+                    .write(true)
+                    .open(&tbi)
+                    .unwrap()
+                    .set_modified(t)
+                    .unwrap();
+                let mut note = Vec::new();
+                let got = read(&gz_s, "shown.vcf.gz", span, &mut note).unwrap();
+                let found: Vec<(String, u64)> = got
+                    .records
+                    .iter()
+                    .map(|r| (r.chrom.clone(), r.pos))
+                    .collect();
+                assert_eq!(found, [(chrom.to_owned(), pos)], "chr{chrom}, index {age}");
+                let note = String::from_utf8(note).unwrap();
+                assert!(
+                    note.contains("the index beside shown.vcf.gz was not built by og"),
+                    "index {age}: {note}"
+                );
+            }
+        }
+        // The index og builds for the file is read, with no note.
+        og_io::owned_index::own(&gz).unwrap();
+        let mut note = Vec::new();
+        let span = Span {
+            chrom: "2",
+            start: 200,
+            end: 200,
+        };
+        assert_eq!(
+            read(&gz_s, "shown.vcf.gz", span, &mut note)
+                .unwrap()
+                .records
+                .len(),
+            1
+        );
+        assert!(note.is_empty(), "{}", String::from_utf8_lossy(&note));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
