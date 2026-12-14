@@ -258,7 +258,7 @@ Found something interesting? These free tools help you dig deeper:
 
 An important caveat: **different annotation tools may classify the same variant differently**.
 
-VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. Studies have shown that they disagree on consequence predictions for ~5-10% of variants, particularly at splice sites and multi-transcript genes.
+VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. They disagree most on the calls that matter most. In one comparison (McCarthy et al., Genome Medicine 2014), ANNOVAR and VEP on the same Ensembl transcripts agreed on 87% of exonic variants but only 65% of loss-of-function variants. The same tool on RefSeq versus Ensembl transcripts agreed on only 44% of loss-of-function variants. Transcript choice matters as much as the tool: read the consequence on the MANE Select transcript, which step 23 uses first (its `TRANSCRIPT` column says `MANE`), and treat a HIGH call that holds only on another transcript with more doubt.
 
 **What this means for you:**
 - If VEP says a variant is "HIGH impact" but ClinVar says it is benign, **trust ClinVar** (human-reviewed evidence > computational prediction)
@@ -299,6 +299,6 @@ No section has been through clinical validation. CI and the benchmarks check eac
 
 - **This is not a clinical diagnosis.** These tools use the same algorithms as clinical labs, but the pipeline has not been clinically validated.
 - **False positives exist.** Short-read WGS has limitations in repetitive regions, homologous genes (CYP2D6, HLA), and structural variants.
-- **False negatives exist.** Some pathogenic variants are in regions that short reads can't cover (deep intronic, repeat expansions beyond read length, large structural variants).
+- **False negatives exist.** Short reads have trouble in segmental duplications (some duplicated regions can still yield calls, but mapping is difficult and calls need caution), have limited accuracy for repeat expansions longer than a read (ExpansionHunter can estimate some with important limits, and certain loci need a custom catalog; see [step 9](09-str-expansions.md#notes)), and do not always detect large structural variants. Deep intronic variants are different: WGS reads them like the rest of the genome, but their effect on splicing is hard to tell, so filters built around exons pass over them. Step 6 checks a short list of known deep intronic sites ([the always-report list](06-clinvar-screen.md#the-always-report-list)); others are not interpreted.
 - **VUS (Variants of Uncertain Significance)** are not actionable. They may be reclassified in the future as more data accumulates.
 - **ClinVar classifications can change.** A variant classified as pathogenic today may be reclassified as benign (or vice versa) as new evidence emerges. Re-run step 6 periodically with updated ClinVar databases.

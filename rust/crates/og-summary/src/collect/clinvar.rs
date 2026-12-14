@@ -787,8 +787,9 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
     if sorted.is_empty() {
         return Ok(out);
     }
+    // Never the index beside the file: og's own, or one built now.
     let mut reader =
-        og_io::tabix::Reader::with_index(vep, format!("{vep}.tbi")).map_err(|e| e.to_string())?;
+        og_io::owned_index::open_or_build(std::path::Path::new(vep)).map_err(|e| e.to_string())?;
     for key in sorted {
         let (chrom, pos, reference, alt) = key;
         let Ok(p) = u64::try_from(*pos) else { continue };

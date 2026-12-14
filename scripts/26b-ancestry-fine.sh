@@ -95,7 +95,7 @@ else
   INPUT_KIND=vcf
   echo "[1/5] No gVCF beside the VCF: genotyping the panel's SNVs from the VCF (${VCF})..."
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
-  CMD=(bash -euo pipefail -c 'n=$(bcftools query -l "$2" | wc -l | tr -d " "); [ "$n" -eq 1 ] || { echo "ERROR: $2 holds $n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2; exit 1; }; bcftools view -f PASS,. -T "$1" -Ov "$2"' _ "${P}/panel/positions.tsv" "$(cpath "$VCF")")
+  CMD=(bash -euo pipefail -c 'n=$(bcftools query -l "$2" | wc -l | tr -d " "); [ "$n" -eq 1 ] || { echo "ERROR: $2 holds $n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2; exit 1; }; bcftools view --no-version -f PASS,. -T "$1" -Ov "$2"' _ "${P}/panel/positions.tsv" "$(cpath "$VCF")")
 fi
 run_in --cpus 2 --memory 4g -v "${PGP_ROOT}/scripts/lib/gvcf-panel-sites.sh:/gvcf-panel-sites.sh:ro" \
   "$BCFTOOLS_IMAGE" "${CMD[@]}" \
@@ -131,7 +131,7 @@ if [ "$INPUT_KIND" = vcf ] && [ "$(( N_HOMREF * 5 ))" -lt "$N_GENO" ]; then
 fi
 # shellcheck disable=SC2016  # $1 belongs to the inner bash
 run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c \
-  'bcftools view -Oz -o "$1.gz" "$1" && bcftools index -t "$1.gz" && rm -f "$1"' _ "${W}/genotypes.vcf"
+  'bcftools view --no-version -Oz -o "$1.gz" "$1" && bcftools index -t "$1.gz" && rm -f "$1"' _ "${W}/genotypes.vcf"
 # The chromosomes to phase and paint: 100 genotyped SNVs or more spanning
 # 5 cM or more (og ancestry-fine chroms, rust/crates/og-ancestry, says why).
 CHROMS=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \

@@ -1,1 +1,0 @@
-- The OwnHealth export now marks a ClinVar hit that the cDNA read check flags as low confidence, with the reason, and never files it as a carrier fact or part of a combined finding.
