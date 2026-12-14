@@ -348,6 +348,10 @@ fn the_index_and_a_full_pass_read_the_same_sites() {
             parity(&format!("{stem}.vcf.gz.tbi")),
             d.join(format!("{stem}.vcf.gz.tbi")),
         );
+        // The supplied index is not read; the index og builds is.
+        let (_, how) = read_vcf(&gz.to_string_lossy(), read_markers(&markers()).unwrap()).unwrap();
+        assert_eq!(how, Access::Stream, "{stem}");
+        og_io::owned_index::own(&gz).unwrap();
         let (indexed, how) =
             read_vcf(&gz.to_string_lossy(), read_markers(&markers()).unwrap()).unwrap();
         assert_eq!(how, Access::Index, "{stem}");
@@ -365,14 +369,24 @@ fn the_index_and_a_full_pass_read_the_same_sites() {
 }
 
 #[test]
-fn an_index_older_than_its_vcf_is_not_used() {
+fn an_index_og_did_not_build_is_never_used() {
     let d = dir("stale");
     let gz = d.join("abo.vcf.gz");
-    put(parity("abo.vcf.gz.tbi"), d.join("abo.vcf.gz.tbi"));
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    let tbi = d.join("abo.vcf.gz.tbi");
     put(parity("abo.vcf.gz"), &gz);
-    let (_, how) = read_vcf(&gz.to_string_lossy(), read_markers(&markers()).unwrap()).unwrap();
-    assert_eq!(how, Access::Stream);
+    put(parity("abo.vcf.gz.tbi"), &tbi);
+    let t = std::fs::metadata(&gz).unwrap().modified().unwrap();
+    let minute = std::time::Duration::from_secs(60);
+    for at in [t - minute, t, t + minute] {
+        std::fs::File::options()
+            .write(true)
+            .open(&tbi)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+        let (_, how) = read_vcf(&gz.to_string_lossy(), read_markers(&markers()).unwrap()).unwrap();
+        assert_eq!(how, Access::Stream);
+    }
 }
 
 /// A one-sample VCF record line.
@@ -380,9 +394,8 @@ fn line(chrom: &str, pos: i64, r: &str, alt: &str, filt: &str, gt: &str) -> Stri
     format!("{chrom}\t{pos}\t.\t{r}\t{alt}\t50\t{filt}\t.\tGT\t{gt}\n")
 }
 
-/// `records` (sorted, under 64 KiB) as a plain VCF and as a bgzipped VCF
-/// with a `.tbi`: one bin per sequence whose one chunk spans that
-/// sequence's lines, the smallest index the reader takes.
+/// `records` (sorted) as a plain VCF and as a bgzipped VCF with the index
+/// og builds for it.
 fn both_ways(d: &Path, records: &[String]) -> (PathBuf, PathBuf) {
     use std::io::Write;
     let text = format!("{HEAD}{}", records.concat());
@@ -396,33 +409,7 @@ fn both_ways(d: &Path, records: &[String]) -> (PathBuf, PathBuf) {
     .unwrap();
     w.write_all(text.as_bytes()).unwrap();
     w.finish().unwrap();
-    // Each sequence's (first byte, end byte) in the one block's text.
-    let mut seqs: Vec<(String, u64, u64)> = Vec::new();
-    let mut at = HEAD.len() as u64;
-    for r in records {
-        let chrom = r.split('\t').next().unwrap().to_owned();
-        let end = at + r.len() as u64;
-        match seqs.last_mut() {
-            Some(s) if s.0 == chrom => s.2 = end,
-            _ => seqs.push((chrom, at, end)),
-        }
-        at = end;
-    }
-    let names: Vec<u8> = seqs.iter().flat_map(|s| s.0.bytes().chain([0])).collect();
-    let mut tbi: Vec<u8> = b"TBI\x01".to_vec();
-    let i32s = |v: &mut Vec<u8>, xs: &[i32]| xs.iter().for_each(|x| v.extend(x.to_le_bytes()));
-    // n_ref, VCF preset, columns 1 2 0, meta '#', skip 0, names.
-    i32s(&mut tbi, &[seqs.len() as i32, 2, 1, 2, 0, b'#' as i32, 0]);
-    i32s(&mut tbi, &[names.len() as i32]);
-    tbi.extend(&names);
-    for (_, beg, end) in &seqs {
-        // One bin (0, the whole sequence), one chunk, no linear index.
-        i32s(&mut tbi, &[1, 0, 1]);
-        tbi.extend(beg.to_le_bytes());
-        tbi.extend(end.to_le_bytes());
-        i32s(&mut tbi, &[0]);
-    }
-    std::fs::write(d.join("s.vcf.gz.tbi"), tbi).unwrap();
+    og_io::owned_index::own(&gz).unwrap();
     (plain, gz)
 }
 

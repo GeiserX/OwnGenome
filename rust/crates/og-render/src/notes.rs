@@ -73,9 +73,10 @@ pub const VARIANTS_NOTE: &str = "Counts of the calls DeepVariant made against th
 pub const LPA_NOTE: &str = "The KIV-2 repeat count from read depth is a research estimate, not an Lp(a) level: the \
     level is a blood test, and the count explains only part of the difference between \
     people.";
-pub const CDNA_SCAN_NOTE: &str = "A locus with reads that jump from one exon to the next is spliced DNA: cDNA or plasmid \
-    contamination, or a processed copy of the gene the person carries. Check the reads \
-    before trusting a variant call there.";
+pub const CDNA_SCAN_NOTE: &str = "A locus with reads that jump from one exon to the next suggests spliced DNA: cDNA or \
+    plasmid contamination, or a processed copy of the gene the person carries. The scan does \
+    not tie the junctions to one transcript, so a deletion or an alignment artifact can look \
+    the same. Check the reads before trusting a variant call there.";
 pub const DEEP_INTRONIC_NOTE: &str = "Known pathogenic deep intronic sites, reported on every run: they lie far from any \
     exon, so most filters miss them. 'ref' with a GQ is a reference call, 'ref (low \
     confidence)' one below the call floor; 'no call' says nothing either way.";

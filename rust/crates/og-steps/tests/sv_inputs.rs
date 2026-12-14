@@ -903,3 +903,395 @@ fn cnvpytor_requires_native_gap_evidence() {
         .is_err()
     );
 }
+
+// --- 5. Delly's RDCN where the contig end cut its control regions short ---------------------
+
+/// A Delly VCF whose header names the contig lengths when `contigs` is set.
+fn delly_clipped(contigs: bool) -> String {
+    let mut s = String::from("##fileformat=VCFv4.2\n");
+    if contigs {
+        for (c, l) in [
+            ("chr1", 248_956_422),
+            ("chr3", 198_295_559),
+            ("chr4", 190_214_555),
+            ("chr10", 133_797_422),
+            ("chr16", 90_338_345),
+            ("chr17", 83_257_441),
+            ("chr18", 80_373_285),
+            ("chrX", 156_040_895),
+        ] {
+            s += &format!("##contig=<ID={c},length={l}>\n");
+        }
+    }
+    s += "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n";
+    // HG002 calls with the counts Delly wrote: read depth shows no gain.
+    // (chrom, pos, id, kind, end, RCL, RC, RCR, RDCN)
+    for (c, pos, id, kind, end, rcl, rc, rcr, rdcn) in [
+        (
+            "chr1",
+            789_356,
+            "DUP_chr1",
+            "DUP",
+            224_014_703_u64,
+            23_717_u64,
+            28_414_248_u64,
+            3_489_672_u64,
+            16,
+        ),
+        (
+            "chr3",
+            2_238_785,
+            "DUP_chr3a",
+            "DUP",
+            77_030_407,
+            329_270,
+            10_804_664,
+            5_190_188,
+            4,
+        ),
+        (
+            "chr3",
+            114_262_548,
+            "DUP_chr3b",
+            "DUP",
+            191_390_412,
+            5_357_135,
+            11_219_844,
+            959_827,
+            4,
+        ),
+        (
+            "chr4",
+            25_808_787,
+            "DUP_chr4",
+            "DUP",
+            183_405_249,
+            3_566_035,
+            22_539_098,
+            920_208,
+            10,
+        ),
+        (
+            "chr16",
+            29_227_330,
+            "DUP_chr16",
+            "DUP",
+            88_193_005,
+            3_757_011,
+            6_935_450,
+            225_606,
+            3,
+        ),
+        // False gain in HG002 (absent from the GIAB truth set): its left
+        // control holds the 5.3 Mb chr18 centromere, so read-bearing length
+        // brings it from 3 to 2 copies and sets it aside.
+        (
+            "chr18",
+            29_997_107,
+            "DUP_chr18",
+            "DUP",
+            69_940_523,
+            2_095_807,
+            5_797_325,
+            1_420_530,
+            3,
+        ),
+        // Whole controls: as Delly wrote them.
+        (
+            "chr17",
+            45_578_415,
+            "DUP_chr17",
+            "DUP",
+            46_289_349,
+            40_080,
+            107_737,
+            12_926,
+            4,
+        ),
+        (
+            "chr10",
+            133_291_111,
+            "DEL_chr10",
+            "DEL",
+            133_292_703,
+            72,
+            11,
+            57,
+            0,
+        ),
+        // A real 30 Mb deletion 1 Mb from the contig start (the controls are
+        // 1 and 15 Mb): Delly writes RDCN 2, the read density says 1.
+        (
+            "chr1", 1_000_000, "DEL_real", "DEL", 31_000_000, 100_000, 1_500_000, 1_500_000, 2,
+        ),
+        // A male's chrX, no change in depth, 6 Mb from the contig end: Delly
+        // writes 2 (ploidy 1), a gain for him; corrected, 1.
+        (
+            "chrX",
+            100_000_000,
+            "DUP_x_male",
+            "DUP",
+            150_000_000,
+            2_500_000,
+            5_000_000,
+            604_089,
+            2,
+        ),
+    ] {
+        s += &format!(
+            "{c}\t{pos}\t{id}\tN\t<{kind}>\t60\tPASS\tIMPRECISE;SVTYPE={kind};END={end}\t{DELLY_FMT}\t\
+0/1:-10,0,-10:40:PASS:{rcl}:{rc}:{rcr}:{rdcn}:10:10:0:0\n"
+        );
+    }
+    s
+}
+
+#[test]
+fn add_callers_corrects_delly_rdcn_where_the_contig_end_cut_the_controls() {
+    let w = Scratch::new("clipped");
+    let base = w.put("base.vcf", BASE);
+    let added = |contigs: bool, sex: Sex| {
+        let delly = w.put_gz(
+            &format!("delly_clipped_{contigs}.vcf.gz"),
+            &delly_clipped(contigs),
+        );
+        let (out, note) = add(&Opts {
+            delly: Some(delly),
+            sex,
+            ..opts(&base)
+        });
+        let rows: HashMap<String, Vec<String>> = records(&out)
+            .into_iter()
+            .filter(|r| info_of(r, "SVCALLER").as_deref() == Some("delly"))
+            .map(|r| (r[2].clone(), r))
+            .collect();
+        (rows, note, out)
+    };
+    let rdcn_of = |r: &Vec<String>| r[9].split(':').nth(1).map(str::to_owned);
+
+    let (rows, note, out) = added(true, Sex::Unknown);
+    let mut got: Vec<&str> = rows.keys().map(String::as_str).collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        ["DEL_chr10", "DEL_real", "DUP_chr17"],
+        "the six HG002 duplications whose depth shows no gain are set aside; the rest stay: {note}"
+    );
+    // The six HG002 false gains, and the chrX DUP: with no sex 2 copies of
+    // chrX may be a gain, but its corrected RDCN of 1 is not.
+    assert!(
+        note.contains("and 7 PASS calls longer than 1000 bp set aside"),
+        "the note counts them: {note}"
+    );
+    // Corrected: the six duplications, the real deletion and the chrX DUP.
+    assert!(
+        note.contains(
+            "RDCN corrected for 8 PASS calls whose control regions a contig end cut short or whose windows hold reference gaps"
+        ),
+        "the note says how many RDCN values were corrected: {note}"
+    );
+    assert_eq!(
+        rdcn_of(&rows["DEL_real"]).as_deref(),
+        Some("1"),
+        "the corrected RDCN is what step 05 reads"
+    );
+    assert_eq!(
+        info_of(&rows["DEL_real"], "RDCN_DELLY").as_deref(),
+        Some("2"),
+        "a corrected record keeps the value Delly wrote"
+    );
+    assert!(
+        out.contains("##INFO=<ID=RDCN_DELLY,"),
+        "the header declares RDCN_DELLY"
+    );
+    for (id, rdcn) in [("DUP_chr17", "4"), ("DEL_chr10", "0")] {
+        assert_eq!(
+            rdcn_of(&rows[id]).as_deref(),
+            Some(rdcn),
+            "{id} keeps Delly's own RDCN"
+        );
+        assert_eq!(
+            info_of(&rows[id], "RDCN_DELLY"),
+            None,
+            "{id} was not corrected, so it has no RDCN_DELLY"
+        );
+    }
+
+    // A male: Delly's RDCN 2 on his chrX is a gain, so the DUP was added;
+    // corrected to 1, his normal, it is set aside.
+    let (rows, _, _) = added(true, Sex::Male);
+    assert!(
+        !rows.contains_key("DUP_x_male"),
+        "male: the corrected chrX DUP is set aside"
+    );
+    let (rows, _, _) = added(false, Sex::Male);
+    assert!(
+        rows.contains_key("DUP_x_male"),
+        "control: male, no contig lengths: Delly's 2 lets it in"
+    );
+
+    // Control: a Delly VCF with no ##contig lines is read as before, so the
+    // false duplications are added, the real deletion is set aside, and
+    // nothing is marked.
+    let (rows, note, out) = added(false, Sex::Unknown);
+    assert!(
+        !note.contains("RDCN corrected") && !out.contains("RDCN_DELLY"),
+        "no contig lengths: nothing corrected or marked: {note}"
+    );
+    let mut got: Vec<&str> = rows.keys().map(String::as_str).collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            "DEL_chr10",
+            "DUP_chr16",
+            "DUP_chr17",
+            "DUP_chr18",
+            "DUP_chr1",
+            "DUP_chr3a",
+            "DUP_chr3b",
+            "DUP_chr4",
+            "DUP_x_male"
+        ]
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>(),
+        "no contig lengths: nothing is corrected"
+    );
+}
+
+/// Set in a child run of this test binary: the base VCF and the Delly VCF
+/// is read from stdin (`--delly -`).
+const STDIN_CHILD: &str = "OG_SV_INPUTS_STDIN_CHILD";
+
+/// `og sv add-callers --delly -` in a child process, so its stdin is the
+/// Delly VCF. In a normal test run it does nothing.
+#[test]
+fn stdin_child_entry() {
+    let Ok(base) = std::env::var(STDIN_CHILD) else {
+        return;
+    };
+    let mut out = std::io::stdout().lock();
+    let o = Opts {
+        delly: Some("-".to_owned()),
+        ..opts(&base)
+    };
+    if let Err(e) = add_callers::run(&o, &mut out) {
+        eprintln!("ERROR: {e}");
+        std::process::exit(1);
+    }
+    out.flush().unwrap();
+    std::process::exit(0);
+}
+
+#[test]
+fn add_callers_corrects_delly_rdcn_read_from_stdin() {
+    let w = Scratch::new("clipped-stdin");
+    let base = w.put("base.vcf", BASE);
+    let delly = std::fs::File::open(w.put("delly.vcf", &delly_clipped(true))).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "stdin_child_entry",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(STDIN_CHILD, &base)
+        .stdin(delly)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ids: BTreeSet<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && l.contains("SVCALLER=delly"))
+        .filter_map(|l| l.split('\t').nth(2))
+        .collect();
+    assert!(
+        ids.contains("DEL_real"),
+        "the contig lengths come from the one pass over stdin: {ids:?}"
+    );
+    assert!(
+        !ids.contains("DUP_chr1"),
+        "and the chr1 duplication is set aside: {ids:?}"
+    );
+}
+
+#[test]
+fn add_callers_marks_rdcn_delly_only_on_a_corrected_value() {
+    let w = Scratch::new("rdcn-delly-mark");
+    let base = w.put("base.vcf", BASE);
+    // Whole controls on chr17, RDCN written as "04": 4 copies, nothing to
+    // correct, so no RDCN_DELLY however the value was spelt.
+    let vcf = format!(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr17,length=83257441>\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n\
+chr17\t45578415\tDUP_chr17\tN\t<DUP>\t60\tPASS\tIMPRECISE;SVTYPE=DUP;END=46289349\t{DELLY_FMT}\t\
+0/1:-10,0,-10:40:PASS:40080:107737:12926:04:10:10:0:0\n"
+    );
+    let (out, _) = add(&Opts {
+        delly: Some(w.put("delly.vcf", &vcf)),
+        ..opts(&base)
+    });
+    assert!(
+        out.contains("DUP_chr17"),
+        "control: the call is added: {out}"
+    );
+    assert!(
+        !out.contains("RDCN_DELLY"),
+        "an RDCN no correction changed is not marked: {out}"
+    );
+}
+
+#[test]
+fn add_callers_note_does_not_promise_rdcn_delly_it_did_not_write() {
+    let w = Scratch::new("rdcn-note");
+    let base = w.put("base.vcf", BASE);
+    let (out, note) = add(&Opts {
+        delly: Some(w.put("delly.vcf", &delly_clipped(true))),
+        sex: Sex::Male,
+        ..opts(&base)
+    });
+    assert!(
+        note.contains("RDCN corrected for"),
+        "control: calls were corrected: {note}"
+    );
+    assert!(
+        note.contains("; 1 of them added, with the value Delly wrote in INFO RDCN_DELLY"),
+        "the note counts the added calls that carry RDCN_DELLY: {note}"
+    );
+    assert!(
+        out.contains("RDCN_DELLY="),
+        "control: DEL_real is added and marked"
+    );
+
+    // Only the HG002 chr1 duplication: corrected and set aside, so nothing
+    // in the output carries RDCN_DELLY and the note says none was added.
+    let only_dup: String = delly_clipped(true)
+        .lines()
+        .filter(|l| l.starts_with('#') || l.contains("\tDUP_chr1\t"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let (out, note) = add(&Opts {
+        delly: Some(w.put("only_dup.vcf", &only_dup)),
+        ..opts(&base)
+    });
+    assert!(
+        note.contains("RDCN corrected for 1 PASS calls"),
+        "control: the duplication was corrected: {note}"
+    );
+    assert!(
+        note.contains("; 0 of them added"),
+        "the note does not promise RDCN_DELLY it did not write: {note}"
+    );
+    assert!(
+        !out.contains("##INFO=<ID=RDCN_DELLY") && !out.contains("RDCN_DELLY="),
+        "no record or header line carries RDCN_DELLY: {out}"
+    );
+}

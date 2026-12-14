@@ -72,6 +72,7 @@ sam() { in_image "$SAMTOOLS_IMAGE" samtools "$@"; }
 # --- 1. Reads -------------------------------------------------------------------
 echo "=== Fixture ${TAG}: read pairs of ${LOCI[*]} ==="
 deadline=$(( $(date +%s) + 90 * 60 ))
+# download-retry: the until loop tries again for 90 minutes
 until gh release download "$TAG" -R "$GH_REPO" -D "${W}/fixture" --clobber \
         -p HG002_slice.bam -p HG002_slice.bam.bai -p SHA256SUMS 2>/dev/null; do
   if [ "$(date +%s)" -ge "$deadline" ]; then

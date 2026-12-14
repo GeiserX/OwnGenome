@@ -8,7 +8,7 @@
 //! gzip) are Rust here, with the same bytes; og's own panel tools (`og
 //! ancient`, `og archaic`, `og ancestry-fine`, `og consumer build-sites`,
 //! `og setup genetic-map`) run as og on the host instead of inside
-//! OG_IMAGE ([`og_tool`]).
+//! OG_IMAGE (`og_tool`).
 //!
 //! The stamps (`panel/DONE`, `model/DONE`, `maps/DONE`, `chrN.stamp`, the
 //! MoChA and archaic `DONE`, the ancient `DONE`) are built by the
@@ -16,7 +16,8 @@
 //! that changed by one character would rebuild every existing install
 //! (tests/panels.rs compares each with the string setup.sh builds).
 
-use super::{Ported, Run, keep, nonempty, sha256};
+use super::keep::{self, cat, sha256_of};
+use super::{Ported, Run, nonempty, sha256};
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Sources};
 use crate::images::{self, Engine};
@@ -136,22 +137,6 @@ pub const ARCHAIC_GENOTYPES_SH: &str = r#"
           done"#;
 pub const ARCHAIC_LIFTED_SH: &str = r#"bcftools query -i "CHROM==\"chr$2\"" -f "%CHROM\t%POS\t%REF\t%ALT\t%INFO/Altai\t%INFO/Vindija\t%INFO/Denisova\t%INFO/AF_ALL\t%INFO/AF_AFR\t%INFO/AF_AMR\t%INFO/AF_EAS\t%INFO/AF_EUR\t%INFO/AF_SAS\n" "$1" > "$3/lifted.tsv""#;
 
-/// Every program above, for the test that finds each in setup.sh.
-pub const SHELL_PROGRAMS: [&str; 12] = [
-    PGSC_UNPACK_SH,
-    FINE_SAMPLES_SH,
-    FINE_PANEL_SH,
-    FINE_SITES_SH,
-    FINE_MODEL_SH,
-    MOCHA_CUT_SH,
-    ANCIENT_SELECT_LIFT_SH,
-    ANCIENT_EIGENSOFT_SH,
-    ARCHAIC_SITES_INDEX_SH,
-    ARCHAIC_MODERN_SH,
-    ARCHAIC_GENOTYPES_SH,
-    ARCHAIC_LIFTED_SH,
-];
-
 /// Runs KEY when it is one of [`PORTED`]; its exit status.
 pub fn run(key: &str, r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
     let res = match key {
@@ -186,18 +171,6 @@ fn show(p: &Path) -> String {
 fn warn(out: &mut dyn Write, msg: &str) -> u8 {
     let _ = writeln!(out, "{msg}");
     1
-}
-
-/// `$(cat FILE)`: the file without its trailing newlines, "" when it
-/// cannot be read.
-pub fn cat(f: &Path) -> String {
-    fs::read(f)
-        .map(|b| {
-            String::from_utf8_lossy(&b)
-                .trim_end_matches('\n')
-                .to_owned()
-        })
-        .unwrap_or_default()
 }
 
 /// `$(wc -l < FILE | tr -d ' ')`: its newlines, "" when it cannot be read.
@@ -305,13 +278,6 @@ fn has_sha(f: &Path, want: &str) -> bool {
 /// `[ -s F ] && [ "$(_digest md5 F)" = WANT ]`.
 fn has_md5(f: &Path, want: &str) -> bool {
     nonempty(f) && fetch::digest(fetch::Kind::Md5, f).unwrap_or_default() == want
-}
-
-/// The sha256 of TEXT (`_digest sha256 <(printf ...)`).
-pub fn sha256_of(text: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let h = Sha256::digest(text);
-    h.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The names in DIR matching the glob PREFIX*SUFFIX, sorted as bash sorts
@@ -798,7 +764,7 @@ pub fn utc_day(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// ancient_smartpca_par GENO SNP IND POPLIST OUT, with THREADS.
+/// The smartpca parameter file: GENO SNP IND POPLIST OUT, with THREADS.
 pub fn smartpca_par(
     geno: &str,
     snp: &str,

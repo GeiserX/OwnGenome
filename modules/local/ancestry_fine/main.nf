@@ -41,8 +41,12 @@ process ANCESTRY_FINE_GENOTYPE {
 
     script:
     def id = meta.id
+    // As scripts/26b-ancestry-fine.sh: a gVCF goes through the shared
+    // extraction, whose reference blocks count only with GQ >= 20 and
+    // MIN_DP >= 10 (DeepVariant writes 0/0 blocks even at zero coverage).
+    def panel_extract = file("${moduleDir}/../../../scripts/lib/gvcf-panel-sites.sh", checkIfExists: true).text
     def extract = kind == 'gvcf'
-        ? "bcftools convert --gvcf2vcf -f ${reference} -R ${panel}/panel/positions.tsv -Ou ${vcf} | bcftools view -f PASS,. -T ${panel}/panel/positions.tsv --trim-alt-alleles -i 'GT!=\"mis\"' -Ov"
+        ? "bash gvcf-panel-sites.sh ${reference} ${panel}/panel/positions.tsv ${vcf}"
         : "bcftools view -f PASS,. -T ${panel}/panel/positions.tsv -Ov ${vcf}"
     """
     set -euo pipefail
@@ -53,6 +57,9 @@ process ANCESTRY_FINE_GENOTYPE {
         echo "ERROR: Sample '${id}': ${vcf} holds \$n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2
         exit 1
     fi
+    cat > gvcf-panel-sites.sh <<'OG_GVCF_PANEL_SITES'
+${panel_extract}
+OG_GVCF_PANEL_SITES
     # As scripts/26b-ancestry-fine.sh: a record is kept only with the panel's
     # REF and ALT (a 0/0 gets the panel's ALT), and the records are counted
     # per chromosome with the first and the last position.

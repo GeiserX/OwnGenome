@@ -29,7 +29,7 @@ haplotype	APOE	e3	T,C
 haplotype	APOE	e4	C,C
 combination	APOE	e3/e3	e3/e3	e3/e3, the most common pair: the reference group for Alzheimer's risk.
 combination	APOE	e2/e3	e2/e3	e2/e3: odds of Alzheimer's disease about 0.6 times those of e3/e3.
-combination	APOE	e2/e2	e2/e2	e2/e2: odds of Alzheimer's disease about 0.6 times those of e3/e3 (not significant in that study).
+combination	APOE	e2/e2	e2/e2	e2/e2: odds of Alzheimer's disease about 0.6 times those of e3/e3 (not significant in that study). e2/e2 is also the usual genotype behind familial dysbetalipoproteinemia (type III hyperlipoproteinemia), a treatable lipid disorder that develops in about 15% of people with e2/e2, mostly with obesity or insulin resistance (Koopal 2017, PMID 28098593); most people with e2/e2 do not develop it. A blood lipid panel is the first check, and the diagnosis needs that lipid pattern as well as the genotype.
 combination	APOE	e3/e4	e3/e4	One e4: odds of late-onset Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis.
 combination	APOE	e1/e3|e2/e4	e2/e4	e2/e4: odds of Alzheimer's disease about 2.6 times those of e3/e3. Without phase this pair could also be the rare e1/e3. A risk factor, not a diagnosis.
 combination	APOE	e4/e4	e4/e4	Two e4: odds of late-onset Alzheimer's disease about 14.9 times those of e3/e3, the highest. Still a risk factor, not a diagnosis.

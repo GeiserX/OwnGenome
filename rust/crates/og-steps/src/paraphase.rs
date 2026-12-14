@@ -38,7 +38,7 @@ use pycompat::value::{py_str, truthy};
 use crate::pgx_rules::{self, Error, TextLines, strip};
 
 /// The copy-number table's columns.
-pub const CN_HEADER: [&str; 8] = [
+pub(crate) const CN_HEADER: [&str; 8] = [
     "region",
     "gene",
     "copy_number",
@@ -49,7 +49,7 @@ pub const CN_HEADER: [&str; 8] = [
     "genome_depth",
 ];
 /// The variant table's columns.
-pub const VARIANT_HEADER: [&str; 8] = [
+pub(crate) const VARIANT_HEADER: [&str; 8] = [
     "region",
     "chrom",
     "pos",
@@ -60,7 +60,7 @@ pub const VARIANT_HEADER: [&str; 8] = [
     "support",
 ];
 /// The region catalog's columns.
-pub const GENES_COLUMNS: [&str; 5] = ["region", "gene", "field", "reading", "source"];
+pub(crate) const GENES_COLUMNS: [&str; 5] = ["region", "gene", "field", "reading", "source"];
 /// Fields read by code written for one region's JSON, and that region.
 const REGION_FIELDS: [(&str, &str); 2] = [("genotype", "hba"), ("annotated_alleles", "rccx")];
 /// The largest SAM header text a BAM may announce: 1 GiB.
@@ -85,7 +85,7 @@ fn hba_sv(kind: &str) -> &str {
 // --- check-bam ---------------------------------------------------------------
 
 /// The SAM header text of a BAM, non-ASCII bytes read as U+FFFD.
-pub fn bam_header(path: &str) -> Result<String, Error> {
+pub(crate) fn bam_header(path: &str) -> Result<String, Error> {
     let fail = |e: io::Error| Error(format!("{path}: {e}"));
     let mut r = og_io::open(path).map_err(|e| Error(og_filters::os_error(&e, path)))?;
     let mut magic = Vec::with_capacity(4);
@@ -112,7 +112,7 @@ pub fn bam_header(path: &str) -> Result<String, Error> {
 }
 
 /// `(read group ID, PL)` of the header's `@RG` lines; PL empty when absent.
-pub fn platforms(header: &str) -> Vec<(String, String)> {
+pub(crate) fn platforms(header: &str) -> Vec<(String, String)> {
     header
         .split('\n')
         .filter(|l| l.starts_with("@RG"))
@@ -171,12 +171,12 @@ pub fn check_bam(path: &str) -> Result<Result<String, String>, Error> {
 pub type Genes = Vec<(String, Vec<(String, String)>)>;
 
 fn list_repr(items: &[&str]) -> String {
-    let inner: Vec<String> = items.iter().map(|s| og_filters::py_repr(s)).collect();
+    let inner: Vec<String> = items.iter().map(|s| crate::consumer::py_repr(s)).collect();
     format!("[{}]", inner.join(", "))
 }
 
 /// Reads `assets/paraphase_genes.tsv`.
-pub fn load_genes(path: &str) -> Result<Genes, Error> {
+pub(crate) fn load_genes(path: &str) -> Result<Genes, Error> {
     let lines = TextLines::open(path, Utf8::Strict)
         .map_err(|e| Error(format!("the region catalog {path}: {e}")))?;
     let mut rows: Vec<String> = Vec::new();
@@ -232,11 +232,7 @@ pub fn load_genes(path: &str) -> Result<Genes, Error> {
 /// `/pgp-bin/.og/...` beside `/pgp-assets` does not count: the step passes
 /// `--genes`).
 fn default_genes() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .map(|d| d.join("assets").join("paraphase_genes.tsv"))
-        .find(|p| p.is_file())
+    og_io::assets::beside_exe("paraphase_genes.tsv").map(|a| a.join("paraphase_genes.tsv"))
 }
 
 // --- reading Paraphase's JSON ----------------------------------------------------
@@ -614,12 +610,37 @@ fn sv_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
         .into_iter()
         .map(|(hap, kind)| Ok(format!("{} ({hap})", text_of(kind, r.name, "sv_called")?)))
         .collect::<Result<Vec<_>, Error>>()?;
-    let detail = if svs.is_empty() {
-        "no intron 22 inversion or h1/h2 deletion found".to_owned()
-    } else {
+    let total = r.cn("total_cn")?;
+    let detail = if !svs.is_empty() {
         svs.join("; ")
+    } else if !total.some {
+        // Paraphase 4.1.0 writes a null total_cn with an empty sv_called
+        // when it resolved too few copies of the repeat (src/genes/f8.rs).
+        "Paraphase could not assess the intron 22 inversion or h1/h2 deletion: it resolved too few copies of the intron 22 repeat, so neither is excluded".to_owned()
+    } else {
+        // Only plain int22h1, h2 and h3 copies support a negative. A
+        // junction that fits an inversion or a duplication
+        // (int22invorduphap), an uncalled deletion junction (int22delhap)
+        // or a copy Paraphase could not place (unknownhap) leaves it open.
+        let mut odd: Vec<&str> = Vec::new();
+        for h in r.hap_names()? {
+            let plain = ["_int22h1hap", "_int22h2hap", "_int22h3hap"]
+                .iter()
+                .any(|t| h.contains(t));
+            if !plain && !odd.contains(&h) {
+                odd.push(h);
+            }
+        }
+        if odd.is_empty() {
+            "no intron 22 inversion or h1/h2 deletion found".to_owned()
+        } else {
+            format!(
+                "no intron 22 inversion or h1/h2 deletion called, but one could not be excluded: haplotype(s) {} match no plain int22h1, h2 or h3 copy (a junction that fits an inversion or a duplication, an uncalled deletion junction, or a copy Paraphase could not place)",
+                odd.join(", ")
+            )
+        }
     };
-    Ok(GeneRow::new(gene, r.cn("total_cn")?, detail))
+    Ok(GeneRow::new(gene, total, detail))
 }
 
 fn repeat_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
@@ -836,7 +857,7 @@ fn variant_rows(region: &str, path: &Path, out: &mut Vec<[String; 8]>) -> Result
 
 /// The variant table of every `*.vcf` in `dir`, in name order; none
 /// without the folder.
-pub fn variants_table(dir: Option<&str>, sample: &str) -> Result<Vec<[String; 8]>, Error> {
+pub(crate) fn variants_table(dir: Option<&str>, sample: &str) -> Result<Vec<[String; 8]>, Error> {
     let mut out = Vec::new();
     let Some(dir) = dir.filter(|d| !d.is_empty() && Path::new(d).is_dir()) else {
         return Ok(out);
@@ -1216,5 +1237,23 @@ mod tests {
     #[test]
     fn check_bam_help_names_the_paraphase_licence() {
         assert!(help(&["check-bam", "--help"]).contains(NOTICE));
+    }
+
+    #[test]
+    fn a_bad_catalog_header_quotes_latin1_controls_as_python() {
+        // Python's repr escapes the C1 controls, NBSP and the soft hyphen.
+        let d = tmp("c1");
+        let p = d.join("genes.tsv");
+        std::fs::write(&p, "re\u{85}gion\tge\u{a0}ne\tfi\u{ad}eld\n").unwrap();
+        let path = p.display().to_string();
+        let err = load_genes(&path).unwrap_err().0;
+        assert_eq!(
+            err,
+            format!(
+                "{path}: header ['re\\x85gion', 'ge\\xa0ne', 'fi\\xadeld'], \
+                 want ['region', 'gene', 'field', 'reading', 'source']"
+            )
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
 }

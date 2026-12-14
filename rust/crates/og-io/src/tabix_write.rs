@@ -47,10 +47,6 @@ use crate::bgzf;
 /// The `.tbi` scheme: 16 kb windows, five levels of bins below the root.
 const MIN_SHIFT: u32 = 14;
 const N_LVLS: u32 = 5;
-/// The bins of the scheme: the root, then 8, 64, ... 32768 of them.
-const N_BINS: u32 = ((1 << (3 * N_LVLS + 3)) - 1) / 7;
-/// The pseudo-bin holding each sequence's offsets and record count.
-const META_BIN: u32 = N_BINS + 1;
 /// The last position a `.tbi` can hold.
 const MAX_POS: i64 = 1 << (MIN_SHIFT + 3 * N_LVLS);
 /// htslib merges a bin into its parent when its chunks span fewer
@@ -332,7 +328,11 @@ fn svlen_on_ref(alt: &[u8]) -> bool {
 /// The end is the largest of: `INFO/END` when after POS, the REF length,
 /// the largest `|SVLEN|` of a `<DEL>`, `<DUP>`, `<INV>` or `<CNV>` ALT, and
 /// the largest sample `LEN` when an ALT is `<*>` or `<NON_REF>`.
-fn parse<'a>(line: &'a [u8], sv: &mut Vec<bool>) -> Option<(&'a [u8], i64, i64, bool)> {
+fn parse<'a>(
+    line: &'a [u8],
+    sv: &mut Vec<bool>,
+    decimal: bool,
+) -> Option<(&'a [u8], i64, i64, bool)> {
     let (mut name, mut beg, mut end, mut clamped) = (None, -1i64, -1i64, false);
     let (mut reflen, mut svlen, mut fmtlen) = (0i64, 0i64, 0i64);
     // Per allele, REF first: an ALT whose SVLEN counts. The buffer is the
@@ -345,7 +345,7 @@ fn parse<'a>(line: &'a [u8], sv: &mut Vec<bool>) -> Option<(&'a [u8], i64, i64, 
         match i + 1 {
             1 => name = Some(field),
             2 => {
-                beg = strtoll(field, true)?.saturating_sub(1);
+                beg = strtoll(field, !decimal)?.saturating_sub(1);
                 if beg < 0 {
                     beg = 0;
                     clamped = true;
@@ -376,7 +376,7 @@ fn parse<'a>(line: &'a [u8], sv: &mut Vec<bool>) -> Option<(&'a [u8], i64, i64, 
                 if let Some(v) = info_value(field, b"END=")
                     && v.first() != Some(&b'.')
                 {
-                    let e = strtoll(v, true).unwrap_or(0);
+                    let e = strtoll(v, !decimal).unwrap_or(0);
                     if e > beg {
                         end = e;
                     }
@@ -418,13 +418,13 @@ fn parse<'a>(line: &'a [u8], sv: &mut Vec<bool>) -> Option<(&'a [u8], i64, i64, 
     Some((name?, beg, end, clamped))
 }
 
-/// The bin of `[beg, end)`: the smallest one that holds it (htslib's
-/// `hts_reg2bin`).
-fn reg2bin(beg: i64, end: i64) -> u32 {
+/// The bin of `[beg, end)` in a scheme of `depth` levels: the smallest one
+/// that holds it (htslib's `hts_reg2bin`).
+fn reg2bin(beg: i64, end: i64, depth: u32) -> u32 {
     let end = end - 1;
     let mut shift = MIN_SHIFT;
-    let mut first = bin_first(N_LVLS);
-    for level in (1..=N_LVLS).rev() {
+    let mut first = bin_first(depth);
+    for level in (1..=depth).rev() {
         if beg >> shift == end >> shift {
             return first + (beg >> shift) as u32;
         }
@@ -595,18 +595,20 @@ impl BinTable {
         (0..self.slots.len()).filter(|&k| self.slots[k] == Slot::Live)
     }
 
-    /// htslib's `compress_binning`: a bin whose chunks span less than
-    /// [`MIN_MARKER_DIST`] moves into its parent, when the parent exists;
-    /// then chunks that start in the block another one ends in are joined.
-    fn compress(&mut self) {
-        for level in (1..=N_LVLS).rev() {
+    /// htslib's `compress_binning`, in a scheme of `depth` levels: a bin
+    /// whose chunks span less than [`MIN_MARKER_DIST`] moves into its
+    /// parent, when the parent exists; then chunks that start in the block
+    /// another one ends in are joined.
+    fn compress(&mut self, depth: u32) {
+        let n_bins = bin_first(depth + 1);
+        for level in (1..=depth).rev() {
             let start = bin_first(level);
             for k in 0..self.slots.len() {
                 let key = self.keys[k];
-                if self.slots[k] != Slot::Live || key >= N_BINS || key < start {
+                if self.slots[k] != Slot::Live || key >= n_bins || key < start {
                     continue;
                 }
-                if level < N_LVLS {
+                if level < depth {
                     self.vals[k].sort_unstable_by_key(|c| c.0);
                 }
                 let p = &self.vals[k];
@@ -627,7 +629,7 @@ impl BinTable {
             self.vals[root].sort_unstable_by_key(|c| c.0);
         }
         for k in 0..self.slots.len() {
-            if self.slots[k] != Slot::Live || self.keys[k] >= N_BINS {
+            if self.slots[k] != Slot::Live || self.keys[k] >= n_bins {
                 continue;
             }
             let p = &mut self.vals[k];
@@ -670,19 +672,32 @@ struct Builder {
     n_mapped: u64,
     /// The tabix header the index is written with.
     conf: [i32; 6],
+    /// A `.csi` (six levels of bins) instead of a `.tbi` (five).
+    csi: bool,
 }
 
 impl Builder {
     /// `hts_idx_init`: the first record starts at `offset`; `conf` is the
-    /// tabix header.
-    fn new(offset: u64, conf: [i32; 6]) -> Self {
+    /// tabix header; a `.csi` when `csi`.
+    fn new(offset: u64, conf: [i32; 6], csi: bool) -> Self {
         Builder {
             conf,
+            csi,
             save_off: offset,
             last_off: offset,
             off_beg: offset,
             ..Builder::default()
         }
+    }
+
+    /// The levels of bins below the root: `tabix -C` uses six.
+    fn depth(&self) -> u32 {
+        if self.csi { N_LVLS + 1 } else { N_LVLS }
+    }
+
+    /// The pseudo-bin holding each sequence's offsets and record count.
+    fn meta_bin(&self) -> u32 {
+        bin_first(self.depth() + 1) + 1
     }
 
     /// The sequence id of `name`, added when new.
@@ -705,9 +720,13 @@ impl Builder {
     /// at virtual offset `offset`.
     fn push(&mut self, tid: usize, beg: i64, end: i64, offset: u64) -> Result<(), String> {
         let name = || String::from_utf8_lossy(&self.names[tid]).into_owned();
-        if beg > MAX_POS || end > MAX_POS {
+        let (max, kind) = match self.csi {
+            false => (MAX_POS, "tbi"),
+            true => (1 << (MIN_SHIFT + 3 * self.depth()), "csi"),
+        };
+        if beg > max || end > max {
             return Err(format!(
-                "{n}:{beg}-{end} is past position {MAX_POS}, the last a .tbi index can hold",
+                "{n}:{beg}-{end} is past position {max}, the last a .{kind} index can hold",
                 n = name()
             ));
         }
@@ -752,7 +771,8 @@ impl Builder {
                 *o = self.last_off;
             }
         }
-        let bin = reg2bin(beg, end);
+        let bin = reg2bin(beg, end, self.depth());
+        let meta = self.meta_bin();
         if self.last_bin != Some(bin) {
             if let Some(saved) = self.save_bin {
                 self.seqs[self.save_tid]
@@ -760,8 +780,8 @@ impl Builder {
                     .insert(saved, (self.save_off, self.last_off));
                 if self.last_bin.is_none() {
                     let bins = &mut self.seqs[self.save_tid].bins;
-                    bins.insert(META_BIN, (self.off_beg, self.last_off));
-                    bins.insert(META_BIN, (self.n_mapped, 0));
+                    bins.insert(meta, (self.off_beg, self.last_off));
+                    bins.insert(meta, (self.n_mapped, 0));
                     self.n_mapped = 0;
                     self.off_beg = self.last_off;
                 }
@@ -777,28 +797,41 @@ impl Builder {
         Ok(())
     }
 
-    /// `hts_idx_finish`, then the `.tbi` as `hts_idx_save` writes it,
-    /// before compression, into `out`. `end` is the virtual offset of the
-    /// file's end.
+    /// `hts_idx_finish`, then the `.tbi` or `.csi` as `hts_idx_save` writes
+    /// it, before compression, into `out`. `end` is the virtual offset of
+    /// the file's end.
     fn finish(mut self, end: u64, out: &mut impl Write) -> io::Result<()> {
+        let (csi, depth, meta) = (self.csi, self.depth(), self.meta_bin());
         if let Some(saved) = self.save_bin {
             let bins = &mut self.seqs[self.save_tid].bins;
             bins.insert(saved, (self.save_off, end));
-            bins.insert(META_BIN, (self.off_beg, end));
-            bins.insert(META_BIN, (self.n_mapped, 0));
+            bins.insert(meta, (self.off_beg, end));
+            bins.insert(meta, (self.n_mapped, 0));
         }
         let int = |out: &mut dyn Write, v: usize| {
             out.write_all(&i32::try_from(v).unwrap_or(i32::MAX).to_le_bytes())
         };
-        out.write_all(b"TBI\x01")?;
-        int(out, self.seqs.len())?;
+        let l_nm: usize = self.names.iter().map(|n| n.len() + 1).sum();
+        if csi {
+            // The tabix header and names travel as the CSI's auxiliary data.
+            out.write_all(b"CSI\x01")?;
+            out.write_all(&MIN_SHIFT.to_le_bytes())?;
+            out.write_all(&depth.to_le_bytes())?;
+            int(out, 4 * self.conf.len() + 4 + l_nm)?;
+        } else {
+            out.write_all(b"TBI\x01")?;
+            int(out, self.seqs.len())?;
+        }
         for v in self.conf {
             out.write_all(&v.to_le_bytes())?;
         }
-        int(out, self.names.iter().map(|n| n.len() + 1).sum())?;
+        int(out, l_nm)?;
         for n in &self.names {
             out.write_all(n)?;
             out.write_all(&[0])?;
+        }
+        if csi {
+            int(out, self.seqs.len())?;
         }
         for seq in &mut self.seqs {
             // An empty window takes the offset of the next one: the last
@@ -808,20 +841,34 @@ impl Builder {
                     seq.linear[w] = seq.linear[w + 1];
                 }
             }
-            seq.bins.compress();
+            seq.bins.compress(depth);
             let bins = &seq.bins;
             int(out, bins.size)?;
             for k in bins.live() {
-                out.write_all(&bins.keys[k].to_le_bytes())?;
+                let key = bins.keys[k];
+                out.write_all(&key.to_le_bytes())?;
+                if csi {
+                    // A bin's lines start no earlier than the first line
+                    // reaching its first window (htslib's `update_loff`).
+                    let loff = (0..=depth)
+                        .rev()
+                        .find(|&l| key < bin_first(depth + 1) && key >= bin_first(l))
+                        .map(|l| ((key - bin_first(l)) as usize) << (3 * (depth - l)))
+                        .and_then(|w| seq.linear.get(w).copied())
+                        .unwrap_or(0);
+                    out.write_all(&loff.to_le_bytes())?;
+                }
                 int(out, bins.vals[k].len())?;
                 for &(a, b) in &bins.vals[k] {
                     out.write_all(&a.to_le_bytes())?;
                     out.write_all(&b.to_le_bytes())?;
                 }
             }
-            int(out, seq.linear.len())?;
-            for o in &seq.linear {
-                out.write_all(&o.to_le_bytes())?;
+            if !csi {
+                int(out, seq.linear.len())?;
+                for o in &seq.linear {
+                    out.write_all(&o.to_le_bytes())?;
+                }
             }
         }
         // No record without coordinates: htslib writes the count anyway.
@@ -881,14 +928,31 @@ impl Index {
 
 /// Reads the BGZF VCF `input` and builds its index.
 pub fn build(input: impl Read) -> io::Result<Index> {
-    build_as(input, VCF_CONF)
+    build_as(input, VCF_CONF, false, false)
+}
+
+/// [`build`], with POS and `INFO/END` read in base 10, as every VCF reader
+/// reads them ([`crate::tabix`] among them): `0133257521` is 133257521,
+/// never octal. For an index og reads through itself
+/// ([`crate::owned_index`]).
+pub fn build_decimal(input: impl Read) -> io::Result<Index> {
+    build_as(input, VCF_CONF, true, false)
+}
+
+/// [`build_decimal`], as a `.csi` (16 kb windows, six levels, as
+/// `tabix -C` builds one): it holds records up to 2^32, past the 2^29 of a
+/// `.tbi`. Its bin offsets come from the same linear index as a `.tbi`'s,
+/// so its bytes need not be htslib's. For the index og builds in memory
+/// for a VCF that came with a `.csi` ([`crate::owned_index`]).
+pub fn build_decimal_csi(input: impl Read) -> io::Result<Index> {
+    build_as(input, VCF_CONF, true, true)
 }
 
 /// Reads the BGZF tab-separated `input`, one base per line (sequence in
 /// column 1, 1-based position in column 2), and builds the index
 /// `tabix -s1 -b2 -e2` writes for it.
 pub fn build_positions(input: impl Read) -> io::Result<Index> {
-    build_as(input, POSITIONS_CONF)
+    build_as(input, POSITIONS_CONF, false, false)
 }
 
 /// A line's sequence name and 0-based `[beg, end)` under `-s1 -b2 -e2`, by
@@ -903,8 +967,10 @@ fn parse_position(line: &[u8]) -> Option<(&[u8], i64, i64, bool)> {
     Some((name, beg.max(0), pos.max(1), beg < 0))
 }
 
-/// [`build`] with the tabix header `conf`, which also picks the parser.
-fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
+/// [`build`] with the tabix header `conf`, which also picks the parser,
+/// a VCF POS and END read in base 10 when `decimal`, and a `.csi` when
+/// `csi`.
+fn build_as(input: impl Read, conf: [i32; 6], decimal: bool, csi: bool) -> io::Result<Index> {
     let mut lines = Lines::new(input);
     let mut line = Vec::new();
     let mut sv = Vec::new();
@@ -918,9 +984,9 @@ fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
             header_end = lines.tell();
             continue;
         }
-        let b = builder.get_or_insert_with(|| Builder::new(header_end, conf));
+        let b = builder.get_or_insert_with(|| Builder::new(header_end, conf, csi));
         let parsed = if conf == VCF_CONF {
-            parse(&line, &mut sv)
+            parse(&line, &mut sv, decimal)
         } else {
             parse_position(&line)
         };
@@ -936,22 +1002,24 @@ fn build_as(input: impl Read, conf: [i32; 6]) -> io::Result<Index> {
             .map_err(|e| invalid(format!("line {lineno}: {e}")))?;
     }
     Ok(Index {
-        builder: builder.unwrap_or_else(|| Builder::new(header_end, conf)),
+        builder: builder.unwrap_or_else(|| Builder::new(header_end, conf, csi)),
         end: lines.tell(),
         clamped,
     })
 }
 
-const USAGE: &str = "usage: og vcf index [-f] VCF.gz\n";
+const USAGE: &str = "usage: og vcf index [-f] [--own] VCF.gz\n";
 
 /// `og vcf index [-f] VCF.gz`: writes `VCF.gz.tbi`. Exit 0 done, 1 an
-/// error (nothing written), 2 usage.
+/// error (nothing written), 2 usage. With `--own` it writes over any
+/// `VCF.gz.tbi` and adds the marker that lets og read through it
+/// ([`crate::owned_index::own`]).
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut usage = |msg: &str| {
         let _ = writeln!(err, "{USAGE}og vcf index: error: {msg}");
         2
     };
-    let (mut force, mut vcf) = (false, None);
+    let (mut force, mut owned, mut vcf) = (false, false, None);
     for a in args {
         match a.as_str() {
             "-h" | "--help" => {
@@ -959,6 +1027,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 return 0;
             }
             "-f" | "--force" => force = true,
+            "--own" => owned = true,
             s if s.starts_with('-') => return usage(&format!("unrecognized arguments: {s}")),
             s if vcf.is_none() => vcf = Some(PathBuf::from(s)),
             s => return usage(&format!("unrecognized arguments: {s}")),
@@ -967,6 +1036,15 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(vcf) = vcf else {
         return usage("the following arguments are required: VCF.gz");
     };
+    if owned {
+        return match crate::owned_index::own(&vcf) {
+            Ok(()) => 0,
+            Err(e) => {
+                let _ = writeln!(err, "og vcf index: {}: {e}", vcf.display());
+                1
+            }
+        };
+    }
     let mut tbi = vcf.clone().into_os_string();
     tbi.push(".tbi");
     let tbi = PathBuf::from(tbi);
@@ -1140,7 +1218,7 @@ mod tests {
             .filter(|l| !l.is_empty() && l[0] != b'#')
             .map(|l| {
                 let (s, b, e) = crate::tabix::interval(&conf, l).unwrap();
-                let (_, ib, ie, _) = parse(l, &mut Vec::new()).unwrap();
+                let (_, ib, ie, _) = parse(l, &mut Vec::new(), false).unwrap();
                 assert!(ib as u64 == b && ie as u64 >= e, "{l:?}");
                 (l.to_vec(), s.to_vec(), b as i64, e as i64)
             })
@@ -1217,7 +1295,7 @@ mod tests {
             p += 8;
             for c in 0..n {
                 let at = p + 16 * c;
-                if bin < N_BINS as usize {
+                if bin < bin_first(N_LVLS + 1) as usize {
                     let len = u64_at(at + 8) - u64_at(at);
                     count += 1;
                     if len > span {
@@ -1260,7 +1338,7 @@ mod tests {
     #[test]
     fn intervals_follow_tbx_parse1() {
         let p = |l: &str| {
-            parse(l.as_bytes(), &mut Vec::new()).map(|(s, b, e, c)| (s.to_vec(), b, e, c))
+            parse(l.as_bytes(), &mut Vec::new(), false).map(|(s, b, e, c)| (s.to_vec(), b, e, c))
         };
         let c = b"c".to_vec();
         assert_eq!(
@@ -1351,13 +1429,24 @@ mod tests {
     }
 
     #[test]
+    fn a_decimal_build_reads_info_end_in_base_10() {
+        // A gVCF block whose END has a leading zero: decimal it ends at
+        // 36266010; as C reads it (octal, 7957512) it precedes POS and is
+        // ignored, leaving the REF's one base.
+        let line = b"chr22\t36257790\t.\tA\t<NON_REF>\t.\t.\tEND=036266010";
+        let span = |decimal| parse(line, &mut Vec::new(), decimal).map(|(_, b, e, _)| (b, e));
+        assert_eq!(span(true), Some((36257789, 36266010)));
+        assert_eq!(span(false), Some((36257789, 36257790)));
+    }
+
+    #[test]
     fn bins_are_htslibs() {
-        assert_eq!(reg2bin(0, 1), 4681);
-        assert_eq!(reg2bin(16383, 16385), 585);
-        assert_eq!(reg2bin(0, 1 << 29), 0);
-        assert_eq!(reg2bin((1 << 29) - 1, 1 << 29), 4681 + 32767);
+        assert_eq!(reg2bin(0, 1, N_LVLS), 4681);
+        assert_eq!(reg2bin(16383, 16385, N_LVLS), 585);
+        assert_eq!(reg2bin(0, 1 << 29, N_LVLS), 0);
+        assert_eq!(reg2bin((1 << 29) - 1, 1 << 29, N_LVLS), 4681 + 32767);
         // An empty interval at 1 is binned on the base before it.
-        assert_eq!(reg2bin(1, 1), 4681);
+        assert_eq!(reg2bin(1, 1, N_LVLS), 4681);
     }
 
     /// Every VCF in the repository whose committed `.tbi` htslib wrote:
@@ -1411,6 +1500,18 @@ mod tests {
             wrong > 0,
             "a moved chunk start went unseen by the region check"
         );
+    }
+
+    #[test]
+    fn region_queries_through_a_csi_build_equal_a_scan() {
+        let (text, gz) = synthetic(7);
+        let path = temp("synthetic-csi.vcf.gz");
+        std::fs::write(&path, &gz).unwrap();
+        let csi = build_decimal_csi(&gz[..]).unwrap().into_bytes();
+        assert_eq!(&csi[..4], b"CSI\x01");
+        let (wrong, hits) = wrong_regions(&text, &path, &csi, "csi");
+        assert!(hits > 10_000, "the regions found only {hits} lines");
+        assert_eq!(wrong, 0, "{wrong} regions differ from a scan");
     }
 
     #[test]

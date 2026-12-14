@@ -116,6 +116,27 @@ const PHIX: &str = "NC_001422";
 /// HCV: an RNA virus with no DNA stage.
 const RNA_VIRUS: &str = "NC_004102";
 
+/// The note of a blood-borne virus with reads enough for a call: an HBV,
+/// HIV-1 or HTLV-1 infection can pass to others, also without symptoms
+/// (most HTLV-1 infections have none), and HBV and HIV-1 can be treated,
+/// so the reads ask for a clinical test. Reagents and other samples of the
+/// run can carry their DNA too (Moustafa et al. 2017), so they are not a
+/// diagnosis.
+fn blood_borne(base: &str) -> Option<&'static str> {
+    match base {
+        "NC_003977" => Some(
+            "Hepatitis B DNA can come from an infection or from contamination in the lab: not a diagnosis either way. Ask a doctor for a hepatitis B blood test (HBsAg, anti-HBs and total anti-HBc).",
+        ),
+        "NC_001802" => Some(
+            "HIV-1 DNA can come from an infection or from contamination in the lab, such as lab vectors built from HIV: not a diagnosis either way. Ask a doctor for an HIV antigen/antibody test.",
+        ),
+        "NC_001436" => Some(
+            "HTLV-1 DNA can come from an infection or from contamination in the lab: not a diagnosis either way. Ask a doctor for an HTLV-1/2 antibody test.",
+        ),
+        _ => None,
+    }
+}
+
 fn base(acc: &str) -> &str {
     acc.split('.').next().unwrap_or(acc)
 }
@@ -211,23 +232,11 @@ fn read_coverage(path: &str) -> Result<IndexMap<String, Cov>, Error> {
     Ok(rows)
 }
 
-/// chr1 to chr22, with or without the prefix.
-fn autosome(name: &str) -> bool {
-    let n = name.strip_prefix("chr").unwrap_or(name);
-    let b = n.as_bytes();
-    match b {
-        [d] => (b'1'..=b'9').contains(d),
-        [b'1', d] => d.is_ascii_digit(),
-        [b'2', d] => (b'0'..=b'2').contains(d),
-        _ => false,
-    }
-}
-
 /// Mean depth over chr1 to chr22's bases with at least one read.
 fn human_depth(cov: &IndexMap<String, Cov>) -> Option<f64> {
     let (mut total, mut covered) = (0.0f64, 0.0f64);
     for (name, r) in cov {
-        if autosome(name) && r.covbases > 0 {
+        if crate::autosome(name) && r.covbases > 0 {
             total += r.meandepth * r.length as f64;
             covered += r.covbases as f64;
         }
@@ -670,7 +679,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
     } else if b == RNA_VIRUS {
         "An RNA virus with no DNA stage: DNA reads point to a contamination or an integration (Moustafa et al. 2017)."
     } else {
-        ""
+        blood_borne(b).unwrap_or_default()
     };
     let call = if e.counted.covbases * FOUND_BREADTH_DIV >= e.length {
         ViralCall::Found
@@ -889,7 +898,6 @@ mod tests {
         assert_eq!(short_title("Some genomes"), "Some genomes");
         assert_eq!(short_name("NC_001664.4", "x"), "HHV-6A");
         assert_eq!(short_name("NC_1", ", complete genome"), "NC_1");
-        assert!(autosome("chr22") && autosome("7") && !autosome("chr23") && !autosome("chr0"));
     }
 
     #[test]
