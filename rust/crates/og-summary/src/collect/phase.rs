@@ -482,8 +482,9 @@ fn verified_sites(
     if !selected {
         return Err("normalized VCF does not hold the exact sample".into());
     }
+    // Never the index beside the file: og's own, or one built now.
     let mut index =
-        og_io::tabix::Reader::with_index(path, format!("{path}.tbi")).map_err(|e| e.to_string())?;
+        og_io::owned_index::open_or_build(std::path::Path::new(path)).map_err(|e| e.to_string())?;
     let sites: BTreeSet<_> = hits
         .iter()
         .filter_map(|r| Some((r.first()?.as_str(), r.get(1)?.parse::<u64>().ok()?)))

@@ -1,1 +1,0 @@
-- Steps 23 and 31 now stop with an error when they cannot read the annotated VCF's header. They used to go on as if the VCF had no CADD, REVEL, AlphaMissense or SpliceAI scores, which turned every score filter off without a word.

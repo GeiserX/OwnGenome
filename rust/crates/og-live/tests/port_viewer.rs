@@ -949,7 +949,9 @@ fn inflated(dir: &Path, bytes: &[u8]) -> Vec<u8> {
 
 /// The positions of the records of `vcf` in `chrom`:`beg`-`end` that the
 /// index `index` (a `.tbi` or `.csi`, read by its magic) finds, or the
-/// error the reader met.
+/// error the reader met. htslib reads it, as igv.js would, through a link
+/// to `vcf` with the index beside the link: og-io opens no index it did not
+/// build (`og_io::owned_index`).
 fn query(
     dir: &Path,
     vcf: &Path,
@@ -958,19 +960,37 @@ fn query(
     beg: u64,
     end: u64,
 ) -> Result<Vec<String>, String> {
-    let p = dir.join("query.idx");
-    fs::write(&p, index).unwrap();
-    let mut r = og_io::tabix::Reader::with_index(vcf, &p).map_err(|e| e.to_string())?;
-    r.query(chrom, beg, end)
-        .map(|l| {
-            let l = l.map_err(|e| e.to_string())?;
-            Ok(String::from_utf8_lossy(&l)
+    use rust_htslib::tbx::{Read as _, Reader};
+    let link = dir.join("query.vcf.gz");
+    for ext in ["", ".tbi", ".csi"] {
+        let _ = fs::remove_file(format!("{}{ext}", link.display()));
+    }
+    std::os::unix::fs::symlink(std::path::absolute(vcf).unwrap(), &link).unwrap();
+    let mut magic = Vec::new();
+    og_io::open(&{
+        let p = dir.join("query.idx");
+        fs::write(&p, index).unwrap();
+        p
+    })
+    .and_then(|r| r.take(4).read_to_end(&mut magic))
+    .map_err(|e| e.to_string())?;
+    let ext = if magic == b"CSI\x01" { ".csi" } else { ".tbi" };
+    fs::write(format!("{}{ext}", link.display()), index).unwrap();
+    let mut r = Reader::from_path(&link).map_err(|e| e.to_string())?;
+    let tid = r.tid(chrom).map_err(|e| e.to_string())?;
+    r.fetch(tid, beg, end).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for l in r.records() {
+        let l = l.map_err(|e| e.to_string())?;
+        out.push(
+            String::from_utf8_lossy(&l)
                 .split('\t')
                 .nth(1)
                 .unwrap_or_default()
-                .to_owned())
-        })
-        .collect()
+                .to_owned(),
+        );
+    }
+    Ok(out)
 }
 
 /// [`query`] on chr1 that must succeed.

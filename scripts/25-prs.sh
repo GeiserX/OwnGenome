@@ -287,7 +287,7 @@ else
   # the sum, but pgsc_calc would count it toward the score's overlap.
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
   run_in --cpus 1 --memory 4g "${BCFTOOLS_IMAGE}" \
-    bash -euo pipefail -c 'bcftools view -f PASS,. -T "$1" -Ov "$2"' \
+    bash -euo pipefail -c 'bcftools view --no-version -f PASS,. -T "$1" -Ov "$2"' \
     _ "$(cpath "$SITES")" "$(cpath "$VCF")" \
   | awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-called-gt.awk" | gzip -c > "${TARGET}.tmp"
 fi

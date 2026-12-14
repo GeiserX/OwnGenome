@@ -73,7 +73,6 @@ These steps operate on VCF data and do not depend on genome-wide BAM coverage. T
 | **12** | Mito Haplogroup | Works if your capture kit includes mitochondrial targets (most clinical kits do) |
 | **13** | VEP Annotation | Annotates whatever variants you supply |
 | **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.2 genes are coding |
-| **25** | PRS | Matches scoring file variants against your VCF. Expect ~5-15% variant matching (far fewer than from WGS) because most PRS scoring files include non-coding variants |
 
 ### Runs, but Some Answers Are Incomplete
 
@@ -110,6 +109,7 @@ These steps require genome-wide data and produce incorrect or meaningless result
 | **19** | Delly | Relies on discordant read pairs and split reads across the genome. WES read pairs that span capture boundaries look like structural variant evidence to Delly, causing massive false positive rates. |
 | **20** | Mito analysis (GATK Mutect2) | Mutect2 mitochondrial mode expects reads covering the full mtDNA circle. Most exome kits capture few or no mitochondrial regions, so heteroplasmy detection fails. If your kit does capture mtDNA, step 12 (haplogrep3) still works. The mtDNA copy number weighs chrM's reads against the autosomes', which an exome reads only inside its capture. |
 | **21** | Cyrius (CYP2D6) | Cyrius is a whole-genome caller: it calls CYP2D6 copy number from the depth at CYP2D6 and CYP2D7 against the sample's depth elsewhere, and an exome's capture depth gives neither. A wrong call can reach the drug answers through the CYP2D6 consensus. |
+| **25** | PRS | pgsc_calc scores a polygenic score only when at least 75% of its variants match the input (its default minimum overlap, which this pipeline keeps). Most scoring files are genome-wide, and an exome matches only about 5-15% of their variants, so the step writes no score for them. A score built from exome sites can still pass. |
 | **26** | Ancestry projection | pgsc_calc places the sample on a reference panel's principal components from common SNVs spread over the whole genome. An exome covers few of them, and its coding variants are biased toward conserved regions, so the placement is unreliable. |
 | **35** | Parascopy (SMN1/SMN2 and other paralogs) | Parascopy weighs the depth of each duplicated gene against background windows spread across GRCh38, which an exome does not read. The copy numbers, among them SMN1's for spinal muscular atrophy carrier status, would rest on that missing background. |
 | **43** | Archaic ancestry (IBDmix) | IBDmix finds Neanderthal and Denisovan segments from runs of sites along the genome; an exome holds too few of them per segment. |
@@ -117,6 +117,8 @@ These steps require genome-wide data and produce incorrect or meaningless result
 | **50** | Mobile element insertions (MEGAnE) | MEGAnE is made for paired-end whole genomes and its own documentation says it does not support exomes: it calls insertions from reads anywhere in the genome and genotypes them against the genome's depth. |
 | **51** | Mosaic alterations (MoChA) | Reads allele balance along whole chromosome arms, from heterozygous sites spread over the genome. An exome has too few of them to see a mosaic event. |
 | **53** | Hard loci (Locityper) | Locityper is a whole-genome genotyper: `locityper preproc` models the read depth of a background region, and an exome reads the target genes only where the capture has probes. |
+
+`run-all.sh` leaves out on an exome only the steps `workflows/exome.nf` lists. Delly (step 19), PRS (step 25) and the ancestry projection (step 26) are not among them: with `TOOLS` unset, `run-all.sh` runs them whenever their data and input are there. To leave them out, set `TOOLS` to the whole list of steps you want, without `delly`, `prs` and `ancestry`.
 
 ---
 
@@ -167,7 +169,7 @@ The pipeline runs an exome with `--model_type WES` and the capture BED. It needs
 nextflow run main.nf -profile docker \
   --input samplesheet.csv --reference /path/to/GRCh38_no_alt_analysis_set.fasta --outdir ./results \
   --model_type WES --capture_bed "$CAPTURE_BED" \
-  --tools pharmcat,cpic,vcfanno,prs,mito_haplogroup,mosdepth,mito_variants,sample_qc,traits,html_report,multiqc \
+  --tools pharmcat,cpic,vcfanno,mito_haplogroup,mosdepth,mito_variants,sample_qc,traits,html_report,multiqc \
   --somalier_sites "${GENOME_DIR}/reference/somalier/sites.hg38.vcf.gz" \
   --verifybamid2_panel "${GENOME_DIR}/reference/verifybamid2"
 ```
@@ -294,7 +296,7 @@ Most clinical and research WES providers use one of a few standard capture kits.
 
 2. **No telomere or repeat expansion analysis.** These require reads from non-coding regions that WES does not capture.
 
-3. **Reduced PRS accuracy.** Most polygenic risk scoring files include many non-coding variants. WES typically matches only 5-15% of a scoring file's variants, far fewer than WGS. Imputation from exome data does not help much because the target regions are too sparse for accurate imputation of flanking non-coding variants.
+3. **No polygenic scores from genome-wide scoring files.** Most polygenic risk scoring files include many non-coding variants. WES typically matches only 5-15% of a scoring file's variants, under pgsc_calc's minimum overlap of 75%, so step 25 writes no score for such a file. Imputation from exome data does not help much because the target regions are too sparse for accurate imputation of flanking non-coding variants.
 
 4. **No runs of homozygosity.** Exome targets are spread across all chromosomes, but the gaps of megabases between them leave each run, and the share of the genome in runs, resting on a few sites. The pipeline does not run ROH on an exome.
 
