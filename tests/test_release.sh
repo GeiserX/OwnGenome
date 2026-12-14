@@ -389,6 +389,16 @@ CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.ci-ok.if = strenv(C
 expect 1 "a job condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
 cause "expected one main-push job named ci-ok"
 cp "$REPO/.github/workflows/guard.yml" "$contract/guard.yml"
+# A job with no needs runs unconditionally only with no if at all: a YAML
+# boolean false or an empty expression would skip it, or never parse.
+yq -i '.jobs.actionlint.if = false' "$contract/lint.yml"
+expect 1 "if: false on a job with no needs breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+# shellcheck disable=SC2016 # a literal GitHub ${{ }} expression
+CONDITION='${{ }}' yq -i '.jobs.actionlint.if = strenv(CONDITION)' "$contract/lint.yml"
+expect 1 "an empty if expression breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # Docs build (strict) skips on a pull request that is not a batch tip. The
 # contract takes a condition that is true on every other event: always() or
 # !cancelled(), then one group led by github.event_name != 'pull_request'.

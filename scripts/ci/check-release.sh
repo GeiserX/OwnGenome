@@ -212,12 +212,15 @@ check_workflow_contract() {
                 elif $c == 41 then (.depth -= 1 | .ok = (.ok and .depth >= 0))
                 else . end) | .ok and .depth == 0)
           end;
+      # Only an absent if is unconditional. A YAML boolean (if: false) or an
+      # empty expression (${{ }}) is no condition the contract can read.
       def eligible:
-        (.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
+        (.if == null or (.if | type == "string")) and
+        ((.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
         | .["runs-on"] != null and (
-          ($condition == "" and (.needs == null or .needs == []))
+          (.if == null and (.needs == null or .needs == []))
           or $condition == "always()" or $condition == "!cancelled()"
-          or ($condition | non_pr_safe));
+          or ($condition | non_pr_safe)));
       def names:
         (.value.name // .key) as $name
         | (.value.strategy.matrix // null) as $matrix
