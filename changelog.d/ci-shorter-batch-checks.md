@@ -1,1 +1,0 @@
-- Batch tips now check the two Linux binaries from Guard in the task images, avoiding a second build. The image checks publish both binaries in the og-binaries artifact.
