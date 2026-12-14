@@ -31,6 +31,10 @@
 #                full run (pre-pull, all-cases-ran marker). The e2e workflow
 #                gives each of its parallel jobs its list from e2e-shards.sh.
 #      E2E_JOB   the job name written beside each result (default local)
+#      E2E_FEED  a file of case names from E2E_CASES that run here only as
+#                feeder copies (e2e-shards.sh plan): their result rows get a
+#                fifth column "feed", which e2e-shards.sh merge leaves out
+#                when they passed and counts as a failure when they did not
 #      E2E_MIN_FREE_GB  fail before the first case when less is free under
 #                E2E_WORK (default 0)
 #      E2E_BASE_OUT  after the cases, pack every file they wrote or changed
@@ -49,15 +53,23 @@
 #                kept between runs" below); E2E_DATA_KEEP=true keeps it whole
 #      E2E_DATA_MIRROR  a folder URL holding copies of the pinned downloads,
 #                tried before their sources
+#      E2E_FETCH_ORDER  mirror-first (default) or live-first (the scheduled
+#                runs): whether a pinned download is tried at its mirror or
+#                at its source first, for E2E_DATA_MIRROR and for the files
+#                of tests/fixtures/mirrors.tsv (scripts/ci/mirror.sh)
+#      E2E_MIRROR_CACHE  where mirror.sh keeps those files while a case
+#                that reads them is still to run (default E2E_WORK/mirror)
 #      E2E_DATA_BUDGET  the most seconds one data cache fill may take
 #                (default 2400); a fill still running then fails its case
-#      E2E_MIRROR_BUDGET  the most seconds one file may take on the mirror
-#                before its source is tried (default 900, or half of
+#      E2E_MIRROR_BUDGET  the most seconds one file may take at its first
+#                place (the mirror, or its source with live-first) before
+#                the second is tried (default 900, or half of
 #                E2E_DATA_BUDGET when that is less)
 #
 # Every run writes $E2E_WORK/report/results.tsv ("CASE RESULT SECONDS JOB",
-# tab-separated) and report/extra.md (failed checks and notes), which the
-# e2e workflow merges into one table across its jobs.
+# tab-separated, plus "feed" for a case of E2E_FEED) and report/extra.md
+# (failed checks and notes), which the e2e workflow merges into one table
+# across its jobs.
 #
 # What it does:
 #   1. downloads the release named in tests/fixtures/VERSION and checks
@@ -279,6 +291,7 @@ data_ok() {
       local list dir name url
       list=$(catalog_files) || return 1
       while read -r dir name url pin; do
+        [ -z "${E2E_CATALOG_ONLY:-}" ] || [ "$dir" = "$E2E_CATALOG_ONLY" ] || continue
         [ -s "${d}/${dir}/${name}" ] && [ "$(sha256sum "${d}/${dir}/${name}" | cut -d' ' -f1)" = "$pin" ] || return 1
       done <<< "$list" ;;
     *) return 1 ;;
@@ -330,19 +343,37 @@ within() {
   rm -f "$over"
   return "$rc"
 }
-# mfetch URL DEST KIND SUM: fetch from the mirror, then from URL. Called
+# mfetch URL DEST KIND SUM: fetch from the mirror, then from URL (from URL,
+# then the mirror, with E2E_FETCH_ORDER=live-first). Called
 # inside data_fetch, after it sources scripts/lib/common.sh for fetch. The
-# mirror try gets E2E_MIRROR_BUDGET seconds (default 900, or half of
-# E2E_DATA_BUDGET when that is less), so a mirror that trickles leaves the
-# source its turn within the fill's budget.
+# first place gets E2E_MIRROR_BUDGET seconds (default 900, or half of
+# E2E_DATA_BUDGET when that is less), so one that trickles leaves the
+# second its turn within the fill's budget.
 mfetch() {
   local secs=${E2E_MIRROR_BUDGET:-} rc=0
-  if [ -n "${E2E_DATA_MIRROR:-}" ]; then
-    if [ -z "$secs" ]; then
-      secs=$(( ${E2E_DATA_BUDGET:-2400} / 2 ))
-      [ "$secs" -le 900 ] || secs=900
-      [ "$secs" -ge 1 ] || secs=1
+  if [ -n "${E2E_DATA_MIRROR:-}" ] && [ -z "$secs" ]; then
+    secs=$(( ${E2E_DATA_BUDGET:-2400} / 2 ))
+    [ "$secs" -le 900 ] || secs=900
+    [ "$secs" -ge 1 ] || secs=1
+  fi
+  # The scheduled runs (E2E_FETCH_ORDER=live-first) download from the source
+  # first, as a user does, and take the mirror only when that fails. The
+  # source then gets the first place's time, so a source that trickles still
+  # leaves the mirror its turn within the fill's budget.
+  if [ "${E2E_FETCH_ORDER:-mirror-first}" = live-first ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
+    within "$secs" fetch "$@" || rc=$?
+    [ "$rc" -eq 0 ] && { echo "Data cache: ${1##*/} from its source"; return 0; }
+    if [ "$rc" -eq 124 ]; then
+      echo "::warning::Data cache: ${1##*/}: the download from its source took more than ${secs} s; trying the mirror ${E2E_DATA_MIRROR}"
+    else
+      echo "::warning::Data cache: ${1##*/}: the download from its source failed; trying the mirror ${E2E_DATA_MIRROR}"
     fi
+    # fetch resumes DEST.part: bytes the source left there are not the mirror's.
+    rm -f "${2}.part"
+    fetch "${E2E_DATA_MIRROR%/}/${1##*/}" "$2" "$3" "$4"
+    return
+  fi
+  if [ -n "${E2E_DATA_MIRROR:-}" ]; then
     FETCH_TRIES=1 within "$secs" fetch "${E2E_DATA_MIRROR%/}/${1##*/}" "$2" "$3" "$4" 2> /dev/null || rc=$?
     if [ "$rc" -eq 0 ]; then
       echo "Data cache: ${1##*/} from the mirror"
@@ -353,6 +384,7 @@ mfetch() {
     else
       echo "Data cache: ${1##*/} not on the mirror; downloading it from its source"
     fi
+    rm -f "${2}.part"
   fi
   fetch "$@"
 }
@@ -436,6 +468,8 @@ data_fetch() (
     catalogs)
       list=$(catalog_files) || exit 1
       while read -r dir name url sum; do
+        # E2E_CATALOG_ONLY: one builder's folder (a case that reads no other).
+        [ -z "${E2E_CATALOG_ONLY:-}" ] || [ "$dir" = "$E2E_CATALOG_ONLY" ] || continue
         f="${d}/${dir}/${name}"
         [ -s "$f" ] && [ "$(_digest sha256 "$f")" = "$sum" ] && continue
         rm -f "$f"
@@ -470,8 +504,13 @@ data_fill() {
 #     finds them and downloads nothing.
 #   prs-scores-and-run-options-1: the four real PGS Catalog score files
 #     (ftp.ebi.ac.uk); the case copies them from E2E_DATA_CACHE/pgs.
-#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof: the pinned downloads of their builders (CATALOGS above); each case
-#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>.
+#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof,
+#     i411-callability-exons-2-catalog: the pinned downloads of their builders (CATALOGS above); each case
+#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>. The last one reads the entry
+#     too: without a row here it found the entry dropped after callability-1-catalog and downloaded
+#     GENCODE from EBI itself (curl exit 7 on 2026-12-03, run 47085155358). It reads only the
+#     callability folder, so its fourth field fills that folder alone: a slow download of
+#     another builder cannot stop it.
 data_name() {
   # shellcheck source=../../versions.env
   # shellcheck disable=SC2031  # GENOME_DIR is the case's own; data_fetch changes it only in its subshell
@@ -481,6 +520,7 @@ data_name() {
     bash-step-08-hla.sh) echo "hla ${GENOME_DIR} offline" ;;
     prs-scores-and-run-options-1-strand-sex.sh) echo "pgs -" ;;
     callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
+    i411-callability-exons-2-catalog.sh) echo "catalogs - - callability" ;;
   esac
 }
 # data_entries LIST: each entry data_name gives the cases of file LIST (case
@@ -725,9 +765,16 @@ REPORT_DIR="${E2E_WORK}/report"
 JOB=${E2E_JOB:-local}
 TRACE=${E2E_TRACE:-false}
 CASE_LIST=${E2E_CASES:-}
+FEED_LIST=${E2E_FEED:-}
 if [ -n "$CASE_LIST" ]; then
   [ -f "$CASE_LIST" ] || { echo "ERROR: E2E_CASES names no file: ${CASE_LIST}" >&2; exit 1; }
   [ "$PATTERN" = "*" ] || { echo "ERROR: give E2E_CASES or a pattern, not both" >&2; exit 1; }
+fi
+if [ -n "$FEED_LIST" ]; then
+  [ -f "$FEED_LIST" ] || { echo "ERROR: E2E_FEED names no file: ${FEED_LIST}" >&2; exit 1; }
+  [ -n "$CASE_LIST" ] || { echo "ERROR: E2E_FEED needs E2E_CASES" >&2; exit 1; }
+  stray=$(grep -vxF -f "$CASE_LIST" "$FEED_LIST" || true)
+  [ -z "$stray" ] || { echo "ERROR: E2E_FEED lists cases E2E_CASES does not: ${stray//$'\n'/ }" >&2; exit 1; }
 fi
 mkdir -p "$E2E_WORK" "$FIXTURE_DIR" "$LOG_DIR" "$REPORT_DIR"
 : > "$E2E_NOTES"
@@ -745,7 +792,9 @@ until fixture_complete; do
   if gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1; then
     # Inside the condition, so a failed download (assets still uploading, a
     # network error) waits for the next try instead of ending the run.
-    if gh release download "$TAG" -R "$GH_REPO" -D "$FIXTURE_DIR" --clobber && fixture_complete; then
+    # The files SHA256SUMS lists only: the release also holds the mirror
+    # copies (mirror-*, about 4.9 GB) that scripts/ci/mirror.sh fetches.
+    if "${REPO}/scripts/ci/fixture-download.sh" "$TAG" "$FIXTURE_DIR" && fixture_complete; then
       break
     fi
     echo "Release ${TAG} could not be downloaded, is incomplete or its checksums do not match."
@@ -844,10 +893,10 @@ offline_blocked() {
 # counts as failed. Sets CASE_ENV to OFFLINE when the case's entry says "offline"
 # and every file is in place, after a control shows the block holds.
 data_seed() {
-  local n dest flag f t placed=true
+  local n dest flag only f t placed=true
   CASE_ENV=() CASE_CONTROL_FAILED=false CASE_DATA_FAILED=false
   [ -n "$DATA_CACHE" ] || return 0
-  read -r n dest flag <<< "$(data_name "$1")"
+  read -r n dest flag only <<< "$(data_name "$1")"
   [ -n "$n" ] || return 0
   if [ -n "$(find "${DATA_CACHE}/${n}" -type f ! -name '*.part' 2> /dev/null | head -n 1)" ]; then
     echo "Data cache: ${n} restored from the Actions cache"
@@ -855,7 +904,7 @@ data_seed() {
     echo "Data cache: ${n} not in the Actions cache; downloading it"
   fi
   local rc=0
-  data_fill "$n" || rc=$?
+  E2E_CATALOG_ONLY=${only:-} data_fill "$n" || rc=$?
   if [ "$rc" -eq 124 ]; then
     echo "::error::Data cache: filling ${n} took more than E2E_DATA_BUDGET=${E2E_DATA_BUDGET:-2400} s; ${1%.sh} does not run and counts as failed"
     CASE_DATA_FAILED=true
@@ -879,6 +928,7 @@ data_seed() {
   # connect to <host> port 443 via 127.0.0.1" (the 26.04 runners, 2026-11-05).
   # (A variable, not a pipe: under pipefail curl's own failure would fail it.)
   local out
+  # download-retry: none; a probe that must fail at the closed port
   out=$("${OFFLINE[@]}" curl -fsS --max-time 20 -o /dev/null https://raw.githubusercontent.com/ 2>&1 || true)
   if ! offline_blocked "$out"; then
     echo "$out"
@@ -952,16 +1002,35 @@ if [ -n "$CASE_LIST" ]; then
   unknown=$(grep -vxF -f <(printf '%s\n' "${CASES[@]%.sh}") "$CASE_LIST" || true)
   [ -z "$unknown" ] || { echo "ERROR: E2E_CASES lists names that are no case: ${unknown//$'\n'/ }" >&2; exit 1; }
 fi
-names=() results=() times=()
-failed=0
+# The cases this run runs, in order (the mirror folder keeps a file only
+# while a later one of them reads it).
+RUN=()
 for c in "${CASES[@]}"; do
-  name="${c%.sh}"
   if [ -n "$CASE_LIST" ]; then
-    grep -qxF "$name" "$CASE_LIST" || continue
+    grep -qxF "${c%.sh}" "$CASE_LIST" || continue
   else
     # shellcheck disable=SC2053  # PATTERN is a glob on purpose
     [[ "$c" == $PATTERN ]] || continue
   fi
+  RUN+=("${c%.sh}")
+done
+# Downloads tests/fixtures/mirrors.tsv lists: scripts/ci/mirror.sh puts each
+# in place before a case that reads it, from the fixture release first, or
+# from its source first on a scheduled run (E2E_FETCH_ORDER).
+MIRROR_OWNED=false
+if [ -z "${E2E_MIRROR_CACHE:-}" ]; then E2E_MIRROR_CACHE="${E2E_WORK}/mirror" MIRROR_OWNED=true; fi
+# The fetch/ rows: og setup takes a pinned download from there (a copy named
+# KIND-CHECKSUM that passes its check) before it asks the URL, whatever
+# GENOME_DIR the case gives the installer.
+OG_FETCH_CACHE="${E2E_MIRROR_CACHE}/fetch"
+export E2E_MIRROR_CACHE OG_FETCH_CACHE
+names=() results=() times=()
+failed=0
+ri=0
+for c in "${CASES[@]}"; do
+  name="${c%.sh}"
+  [ "$ri" -lt "${#RUN[@]}" ] && [ "${RUN[$ri]}" = "$name" ] || continue
+  ri=$((ri + 1))
   log="${LOG_DIR}/${name}.log"
   # A case may raise its own limit with a line "# case-timeout: SECONDS"
   # (never below CASE_TIMEOUT).
@@ -971,9 +1040,14 @@ for c in "${CASES[@]}"; do
   tstart=$(date +%s.%N)
   echo "::group::${name}"
   data_seed "$c"
+  MIRROR_FAILED=false
+  bash "${REPO}/scripts/ci/mirror.sh" seed "$name" || MIRROR_FAILED=true
   if $CASE_DATA_FAILED; then
     echo "${name}: not run: its data fill ran past E2E_DATA_BUDGET" | tee "$log"
     rc=-2
+  elif $MIRROR_FAILED; then
+    echo "${name}: not run: a download tests/fixtures/mirrors.tsv lists matched its sha256 neither in the fixture release nor at its source" | tee "$log"
+    rc=-4
   else
     set +e
     timeout -k 30 "$ctimeout" "${CASE_ENV[@]}" bash "${REPO}/tests/e2e/${c}" 2>&1 | tee "$log"
@@ -981,6 +1055,7 @@ for c in "${CASES[@]}"; do
     set -e
   fi
   data_drop "$c"
+  bash "${REPO}/scripts/ci/mirror.sh" drop "$name" "${RUN[@]:$ri}" || true
   # A lazy image goes when its case ends, so a leg holds one at a time; a
   # later case that runs it pulls it again (DeepVariant's and PharmCAT's images
   # took 15 GB together in the base leg of run 41960912641).
@@ -998,15 +1073,24 @@ for c in "${CASES[@]}"; do
     -1)  result="FAIL (network-block control)"; failed=$((failed + 1)) ;;
     -3)  result="FAIL (no check ran)"; failed=$((failed + 1)) ;;
     -2)  result="FAIL (data fill over ${E2E_DATA_BUDGET:-2400}s)"; failed=$((failed + 1)) ;;
+    -4)  result="FAIL (mirror fetch)"; failed=$((failed + 1)) ;;
     124) result="FAIL (timeout ${ctimeout}s)"; failed=$((failed + 1)) ;;
     *)   result="FAIL (exit ${rc})"; failed=$((failed + 1)) ;;
   esac
   secs=$(( $(date +%s) - start ))
   names+=("$name"); results+=("$result"); times+=("${secs}s")
-  printf '%s\t%s\t%s\t%s\n' "$name" "$result" "$secs" "$JOB" >> "${REPORT_DIR}/results.tsv"
+  if [ -n "$FEED_LIST" ] && grep -qxF "$name" "$FEED_LIST"; then
+    printf '%s\t%s\t%s\t%s\tfeed\n' "$name" "$result" "$secs" "$JOB" >> "${REPORT_DIR}/results.tsv"
+  else
+    printf '%s\t%s\t%s\t%s\n' "$name" "$result" "$secs" "$JOB" >> "${REPORT_DIR}/results.tsv"
+  fi
   [ "$TRACE" = true ] && trace_case "$name" "$tstart" "$secs"
   echo "${name}: ${result}"
 done
+# What the mirror folder still holds is no case's output: it must not go
+# into the base archive. Only the folder this run made: a caller's own
+# E2E_MIRROR_CACHE is the caller's to keep, wherever it points.
+if $MIRROR_OWNED; then rm -rf "${E2E_MIRROR_CACHE:?}"; fi
 if [ "${#names[@]}" -eq 0 ]; then
   echo "ERROR: no case matches '${PATTERN}'${CASE_LIST:+ or is listed in ${CASE_LIST}}" >&2
   exit 1

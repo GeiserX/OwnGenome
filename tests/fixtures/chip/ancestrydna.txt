@@ -1,6 +1,7 @@
 #AncestryDNA raw data download
 #Synthetic test fixture for tests/test_chip_to_vcf.sh: made-up positions and
 #genotypes on a made-up reference, in the layout of an AncestryDNA export.
+#Columns two and three contain the chromosome and basepair position of the SNP using human reference build 37.1 coordinates.
 #Chromosome codes: 1-22, 23 = X, 24 = Y, 25 = X pseudoautosomal, 26 = MT.
 rsid	chromosome	position	allele1	allele2
 rs9000001	1	101	A	G

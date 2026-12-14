@@ -17,7 +17,7 @@
 
 include { CPSR               } from '../modules/local/cpsr/main'
 // Step 17's call of step 06's read check, under its own name, so the run's
-// process table and run_state.py count it under step 17 (assets/steps.tsv)
+// process table and `og run state` count it under step 17 (assets/steps.tsv)
 include { CLINVAR_CDNA_CHECK as CPSR_CDNA_CHECK } from '../modules/local/clinvar_screen/main'
 include { ROH                } from '../modules/local/roh/main'
 include { PRS_PREPARE        } from '../modules/local/prs/main'

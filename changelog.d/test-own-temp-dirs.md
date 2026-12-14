@@ -1,1 +1,0 @@
-- `og dev steps-check` gives each run its own scratch folder. Parallel checks in one process no longer remove each other's folder, which made the `og-dev` tests fail now and then.

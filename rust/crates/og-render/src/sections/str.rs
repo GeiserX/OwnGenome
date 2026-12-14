@@ -103,6 +103,8 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
     if st.is_none() && at(l, "not_graded")?.is_some_and(truthy) {
         return Ok("not graded".to_owned());
     }
+    // One Stranger status per ALT allele, joined with a comma: all of them
+    // normal is still normal.
     let normal = matches!(st, Some(Value::Str(value)) if all_normal(value));
     if normal && !is_str(at(l, "sizing")?, "sized") && !is_str(at(l, "sizing")?, "unknown") {
         return Ok("not sized".to_owned());

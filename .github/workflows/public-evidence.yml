@@ -141,6 +141,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
       - name: The chromosomes to run
         id: plan
         env:
@@ -194,6 +196,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       - name: Free disk space and pick the work area
         run: |
@@ -371,6 +375,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       - name: Free disk space and pick the work area
         run: |
@@ -678,6 +684,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/retry-docker
+
       - name: Free disk space, add swap and pick the work area
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
@@ -850,6 +858,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/retry-docker
+
       - name: Build og as scripts/setup.sh --og does (og dev evidence)
         run: |
           scripts/setup.sh --og
@@ -988,6 +998,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: ./.github/actions/retry-docker
 
       - name: Build og as scripts/setup.sh --og does (og dev evidence)
         run: |

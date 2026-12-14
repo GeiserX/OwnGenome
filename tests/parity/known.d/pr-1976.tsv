@@ -1,0 +1,4 @@
+# #1976: og str catalog keeps STRchive's short-read detection sentence in the catalog's ShortReadLimit field.
+str-catalog	release-extra	catalog.json	ShortReadLimit holds STRchive's sentence where short reads cannot detect the expansion
+str-catalog	release-no-ranges	catalog.json	ShortReadLimit holds STRchive's sentence where short reads cannot detect the expansion
+str-catalog	release	catalog.json	ShortReadLimit holds STRchive's sentence where short reads cannot detect the expansion

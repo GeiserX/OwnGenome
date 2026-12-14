@@ -80,6 +80,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
 
       - name: Self-test (a tag changed only in versions.env must be caught)
         run: |
@@ -113,6 +115,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
+
+      - uses: ./.github/actions/retry-docker
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -146,8 +152,14 @@ jobs:
 
       # The checks are og dev renovate-check (rust/crates/og-dev/src/renovate.rs),
       # with the non-image pins in scripts/ci/renovate-pins.tsv.
+      # Linux only, and only the arch of this runner (OG_LINUX_RUNNER may name
+      # an aarch64 one): the checks run og here and nothing else. A dependency
+      # update still builds all four targets in Release og-binaries.
       - name: Build og as scripts/setup.sh --og does
         if: ${{ !cancelled() && steps.lookup.outcome == 'success' }}
+        env:
+          OG_ARCHES: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}
+          OG_DARWIN_ARCHES: ''
         run: |
           scripts/setup.sh --og
           rust/og.sh check --required
