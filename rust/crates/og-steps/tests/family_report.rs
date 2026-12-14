@@ -724,6 +724,31 @@ fn check_compares_the_sex_the_reads_show_with_the_pedigree() {
         "{out}"
     );
 
+    // Parents with more than one child name the other parent once, not once per child.
+    let (rc, out) = check_sex(
+        &d2,
+        &m2,
+        &sib_pairs,
+        &[
+            ("son", MALE),
+            ("girl", FEMALE),
+            ("dad", FEMALE),
+            ("mum", MALE),
+        ],
+    );
+    assert!(
+        rc == 1,
+        "parent swap in a two-child family stops the check (exit {rc}): {out}"
+    );
+    assert!(
+        out.contains("dad: declared male, but the reads look female; a sample swap with mum (the other parent)?"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("mum (the other parent) or mum (the other parent)"),
+        "the other parent is listed only once: {out}"
+    );
+
     // What the reads cannot tell is not_checked, never a mismatch.
     let (rc, out) = check_sex(
         &d,

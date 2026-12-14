@@ -166,8 +166,11 @@ fn swap_partners(x: &str, members: &og_pedigree::Members) -> Vec<String> {
         let parents: Vec<&str> = m.parents().collect();
         if parents.contains(&x) {
             for p in parents {
-                if p != x && sequenced(p) && !out.iter().any(|o| o == p) {
-                    out.push(format!("{p} (the other parent)"));
+                if p != x && sequenced(p) {
+                    let entry = format!("{p} (the other parent)");
+                    if !out.contains(&entry) {
+                        out.push(entry);
+                    }
                 }
             }
         }
