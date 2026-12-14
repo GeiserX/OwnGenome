@@ -4,7 +4,7 @@
 Intersects your sample VCF against the ClinVar database of known pathogenic variants, identifying any positions where your genome carries a clinically reported disease variant.
 
 ## Why
-ClinVar is the most widely used public database of clinically reported variants. This screen catches pathogenic SNPs and indels that have been submitted by clinical labs — carrier status and dominant disease risk. It does not screen ClinVar's drug-response records; [step 7](07-pharmacogenomics.md) (PharmCAT) and [step 27](27-cpic-lookup.md) cover drug response. Note that ClinVar entries vary in evidence quality (see star ratings in [interpreting-results.md](interpreting-results.md)).
+ClinVar is the most widely used public database of clinically reported variants. This screen catches pathogenic SNPs and indels that have been submitted by clinical labs — carrier status and dominant disease risk. It excludes ClinVar records classified only as drug response (records with a pathogenic classification alongside drug response can still appear as hits); [step 7](07-pharmacogenomics.md) (PharmCAT) and [step 27](27-cpic-lookup.md) cover drug response. Note that ClinVar entries vary in evidence quality (see star ratings in [interpreting-results.md](interpreting-results.md)).
 
 ## Tool
 - **bcftools norm**, **isec** and **annotate** — split and left-align both files, keep the sample's records whose allele is in ClinVar, and copy ClinVar's gene, significance and review status onto them
