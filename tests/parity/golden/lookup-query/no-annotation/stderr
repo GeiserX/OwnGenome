@@ -1,1 +1,4 @@
 ERROR: rs1001 was not found in the consumer site table, the pipeline's tables, no annotated VCF (step 13). An rsID the sample does not carry is only known through the site table; look it up on dbSNP (https://www.ncbi.nlm.nih.gov/snp/) and ask for its GRCh38 position instead, as chr:pos.
+NOTE: the index beside g.vcf.gz was not built by og for this file, so it is not used; reading the whole file.
+NOTE: the index beside g.vcf.gz was not built by og for this file, so it is not used; reading the whole file.
+NOTE: the index beside g.vcf.gz was not built by og for this file, so it is not used; reading the whole file.
