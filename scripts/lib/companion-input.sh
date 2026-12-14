@@ -88,6 +88,20 @@ canonical_vcf() {
   CHECKED_VCF="$dir/$name"
 }
 
+# Steps that read one input directly must keep its original chromosome
+# names and must not select a companion. Their workspace is under GENOME_DIR.
+# A VCF without an index is read as supplied. An index beside it is never
+# read: the step reads a private copy indexed from its own bytes.
+prepare_region_vcf() {
+  local input=$1 parent=$2 index work
+  cpath "$input" > /dev/null || return
+  CHECKED_VCF=$input
+  index=$(variant_input_index "$input") || return 0
+  work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
+  input_validation_dirs+=("$work")
+  canonical_vcf "$input" "$work" "$(cpath "$work")" "${index##*.}" --rw "$work"
+}
+
 # own_vcf_index FILE RUN_IN_OPTION...: og builds the index of FILE, a private
 # copy, and the marker beside it that lets og read through that index
 # (og vcf index --own, rust/crates/og-io/src/owned_index.rs). og reads no other
