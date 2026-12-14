@@ -43,7 +43,7 @@ A count outside a range is not a finding by itself. Read the findings, not the c
 
 | Finding | Rough typical range | Why It Seems Scary |
 |---|---|---|
-| Total variants | about 4-5 million PASS calls (more in African ancestry; all VCF records, filtered calls included, run higher) | Sounds like millions of "mutations" — but >99.9% are normal human variation |
+| Variants (PASS, genotype with an ALT allele) | about 4-5 million PASS calls (more in African ancestry; all VCF records, RefCall and filtered calls included, run higher) | Sounds like millions of "mutations" — but >99.9% are normal human variation. The VCF record count above it is higher: it also holds RefCall (reference-looking) and filtered records |
 | ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Many hits are one copy in an autosomal recessive gene (carrier status). A hit in a dominant gene, an X-linked hit in a male (one copy is all he has) or in a female for some X-linked conditions, or two hits in one recessive gene can matter; how much depends on the inheritance, genotype, phase and penetrance of each hit |
 | HIGH impact variants (VEP) | from about 150 to a few hundred (a typical genome has 149-182 protein-truncating sites alone, [1000 Genomes 2015](https://doi.org/10.1038/nature15393); VEP's HIGH class also counts start and stop losses and takes the most severe effect on any transcript) | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
 | Structural variants | thousands | Most are in non-coding regions. Your parents had them too. The count depends strongly on the callers you ran. |

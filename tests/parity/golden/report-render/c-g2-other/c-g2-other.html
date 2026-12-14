@@ -220,11 +220,12 @@
   <div class="card">
     <h2>Variant Calling</h2>
     <p class="sec-meta">Step 03 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#variants">link to this section</a></p>
-    <p class="caveat">Counts of the calls DeepVariant made against the reference. A whole genome usually holds 4 to 5 million, most of them common. PASS calls passed the caller&#x27;s filter; a count says nothing about health on its own.</p>
-    <div class="stat"><span class="label">Total variants</span><span class="value">2</span></div>
-    <div class="stat"><span class="label">PASS variants</span><span class="value">1</span></div>
-    <div class="stat"><span class="label">SNPs</span><span class="value">1</span></div>
-    <div class="stat"><span class="label">Indels</span><span class="value">1</span></div>
+    <p class="caveat">The record counts hold every record of the caller&#x27;s VCF, also RefCall records (a site that looks like the reference, 0/0) and other filtered ones, and SNP and indel records are counted by shape. The variants the sample has are the PASS records whose genotype carries an ALT allele: a whole genome usually holds 4 to 5 million, most of them common. A count says nothing about health on its own.</p>
+    <div class="stat"><span class="label">VCF records (PASS and filtered)</span><span class="value">2</span></div>
+    <div class="stat"><span class="label">PASS records</span><span class="value">1</span></div>
+    <div class="stat"><span class="label">Variants (PASS, genotype with an ALT allele)</span><span class="value">1</span></div>
+    <div class="stat"><span class="label">SNP records</span><span class="value">1</span></div>
+    <div class="stat"><span class="label">Indel records</span><span class="value">1</span></div>
   </div>
   </section>
   </div>
