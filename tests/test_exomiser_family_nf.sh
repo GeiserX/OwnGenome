@@ -96,7 +96,8 @@ refused "--exomiser_family with a value that is not true or false" "--exomiser_f
 # task_dir PROCESS RUN_WORK: the work directory of the process's task.
 task_dir() {
   local f
-  f=$(grep -l "### name: .*\b$1\b" "$2"/*/*/.command.run 2> /dev/null | head -1) || true
+  # the name whole: EXOMISER must not match EXOMISER_PREPARE (ERE, so BSD grep agrees)
+  f=$(grep -lE "### name: .*[^A-Za-z0-9_]$1([^A-Za-z0-9_]|\$)" "$2"/*/*/.command.run 2> /dev/null | head -1) || true
   if [ -n "$f" ]; then dirname "$f"; fi
 }
 has() { [ -e "$1/$2" ] || [ -L "$1/$2" ]; }
@@ -163,10 +164,14 @@ fi
 # must not leave the first's PED beside its ranking (the reports read a PED as a
 # family). Control: after the family run the PED holds the members.
 if stub_run "${WORK}/o-same" "${WORK}/w-same1" --exomiser_proband stub_fastq --exomiser_family > /dev/null; then
-  ped="${WORK}/o-same/stub_fastq/exomiser/stub_fastq_exomiser.ped"
-  [ -s "$ped" ] && pass "same outdir: the family run's PED holds the members (control)" || fail "same outdir: the family run left no PED"
+  ped_file="${WORK}/o-same/stub_fastq/exomiser/stub_fastq_exomiser.ped"
+  if [ -s "$ped_file" ]; then
+    pass "same outdir: the family run's PED holds the members (control)"
+  else
+    fail "same outdir: the family run left no PED"
+  fi
   if stub_run "${WORK}/o-same" "${WORK}/w-same2" --exomiser_proband stub_fastq > /dev/null; then
-    if [ -e "$ped" ] && [ ! -s "$ped" ]; then
+    if [ -e "$ped_file" ] && [ ! -s "$ped_file" ]; then
       pass "same outdir: the run on the proband's VCF replaces the PED with an empty one"
     else
       fail "same outdir: the family run's PED is still there after the run on the proband's VCF"
@@ -184,10 +189,14 @@ printf 'sample\tsex\tfather\tmother\tpartner\nstub_sample\tfemale\t.\t.\t.\nstub
 if PEDIGREE="${WORK}/ped2.tsv" TOOLS=exomiser,html_report stub_run "${WORK}/o-html" "${WORK}/w-html" --glnexus_preset DeepVariantWGS \
      --exomiser_proband stub_sample --exomiser_family --exomiser_unaffected stub_fastq > "${WORK}/html.log"; then
   found=0
-  for f in $(grep -l "### name: .*HTML_REPORT" "${WORK}"/w-html/*/*/.command.run); do
-    [ -e "$(dirname "$f")/layout/stub_sample/exomiser/stub_sample_exomiser.ped" ] && found=1
-  done
-  [ "$found" -eq 1 ] && pass "family run: HTML_REPORT's input folder holds the PED" || fail "family run: the PED did not reach HTML_REPORT"
+  while IFS= read -r f; do
+    if [ -e "$(dirname "$f")/layout/stub_sample/exomiser/stub_sample_exomiser.ped" ]; then found=1; fi
+  done < <(grep -l "### name: .*HTML_REPORT" "${WORK}"/w-html/*/*/.command.run 2> /dev/null || true)
+  if [ "$found" -eq 1 ]; then
+    pass "family run: HTML_REPORT's input folder holds the PED"
+  else
+    fail "family run: the PED did not reach HTML_REPORT"
+  fi
 else
   cat "${WORK}/html.log"; fail "the family run with the HTML report exited non-zero"
 fi
@@ -280,12 +289,20 @@ if grep -q "heterozygous" "${out}/S1_exomiser.txt" 2> /dev/null && ! grep -q -E 
 else
   fail "real one-person run: the genotype is missing or members were named"; grep -m2 "chr10" "${out}/S1_exomiser.txt" 2> /dev/null || true
 fi
-# and the script of EXOMISER_PREPARE passed no pedigree
-t=$(grep -l "EXOMISER_PREPARE" "${WORK}"/w-rone/*/*/.command.run | head -1)
-if [ -n "$t" ] && ! grep -q -- "--pedigree\|--ped " "$(dirname "$t")/.command.sh"; then
+# and the script of EXOMISER_PREPARE passed no pedigree. ERE, so BSD grep reads the
+# alternation too; the family run's script, which passes both, is the red control.
+passes_pedigree() { grep -qE -- '--pedigree|--ped ' "$1"; }
+t=$(grep -l "EXOMISER_PREPARE" "${WORK}"/w-rone/*/*/.command.run 2> /dev/null | head -1) || true
+if [ -n "$t" ] && ! passes_pedigree "$(dirname "$t")/.command.sh"; then
   pass "real one-person run: EXOMISER_PREPARE ran with no --pedigree and no --ped"
 else
   fail "real one-person run: EXOMISER_PREPARE was given a pedigree"
+fi
+t=$(grep -l "EXOMISER_PREPARE" "${WORK}"/w-rfam/*/*/.command.run 2> /dev/null | head -1) || true
+if [ -n "$t" ] && passes_pedigree "$(dirname "$t")/.command.sh"; then
+  pass "real family run: the same check sees EXOMISER_PREPARE's --pedigree (control)"
+else
+  fail "real family run: the check does not see EXOMISER_PREPARE's --pedigree"
 fi
 
 echo
