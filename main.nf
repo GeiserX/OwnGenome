@@ -1407,6 +1407,7 @@ workflow {
         EXOMISER_REPORT(
             EXOMISER.out.variants.join(EXOMISER_PREPARE.out.terms)
                 .join(EXOMISER_PREPARE.out.ped, remainder: true)
+                .filter { row -> row[1] != null }   // a PED alone: EXOMISER failed and was ignored
                 .map { meta, variants, terms, ped -> [meta, variants, terms, ped ?: []] }
         )
         ch_exomiser          = EXOMISER_REPORT.out.top
