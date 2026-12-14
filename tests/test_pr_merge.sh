@@ -34,6 +34,10 @@ for file in .github/workflows/*.yml; do
   done < "$tmp/steps"
 done
 
+# The step reads the token from github.token, so it works in every caller
+# with contents: read and needs no pull-requests permission.
+# shellcheck disable=SC2016  # a literal workflow expression
+yq -e '.runs.steps[0].env.GH_TOKEN == "${{ github.token }}"' "$action/action.yml" >/dev/null
 yq -er '.runs.steps[0].run' "$action/action.yml" > "$tmp/check"
 git init -q "$tmp/repo"
 cd "$tmp/repo"
@@ -43,68 +47,129 @@ tree=$(git mktree </dev/null)
 old=$(git commit-tree "$tree" -m old)
 base=$(git commit-tree "$tree" -p "$old" -m base)
 head=$(git commit-tree "$tree" -p "$old" -m head)
-export EXPECTED_BASE="$base" EXPECTED_HEAD="$head"
+side=$(git commit-tree "$tree" -p "$old" -m side)
+export EXPECTED_HEAD="$head" BASE_REF=target PR_NUMBER=7 REPO=owner/repo GH_TOKEN=token
 merge() { git commit-tree "$tree" -p "$1" -p "$2" -m merge; }
-reject() {
+expect_fail() {
   if bash -e -o pipefail "$tmp/check" > "$tmp/error" 2>&1; then
-    echo 'Unexpectedly accepted a stale merge' >&2
+    echo "Unexpectedly accepted: $1" >&2
     exit 1
   fi
   test "$(wc -l < "$tmp/error")" -eq 1
-  grep -Fxq "stale merge ref: $1" "$tmp/error"
+  if ! grep -Fxq "$1" "$tmp/error"; then
+    echo "Expected '$1', got '$(cat "$tmp/error")'" >&2
+    exit 1
+  fi
 }
-export BASE_REF=target
 git remote add origin "$PWD"
 git update-ref refs/heads/target "$base"
-git update-ref HEAD "$(merge "$old" "$head")"
-reject "HEAD^1=$old expected base $base"
-git clone -q --depth 1 "file://$PWD" "$tmp/shallow"
-(cd "$tmp/shallow" && reject "HEAD^1=$old expected base $base")
-git update-ref HEAD "$(merge "$base" "$old")"
-reject "HEAD^2=$old expected head $head"
-git update-ref HEAD "$head"
-reject "HEAD^1=$old expected base $base"
-git update-ref HEAD "$base"
-EXPECTED_BASE="$old" reject "HEAD^2=missing expected head $head"
-git update-ref HEAD "$(git commit-tree "$tree" -p "$base" -p "$head" -p "$old" -m octopus)"
-reject "expected exactly two parents"
-git update-ref HEAD "$(git commit-tree "$tree" -p "$base" -p "$head" -m "parent $old")"
-bash -e -o pipefail "$tmp/check"
-git clone -q --depth 1 "file://$PWD" "$tmp/fresh"
-(cd "$tmp/fresh" && bash -e -o pipefail "$tmp/check")
-# The payload can also be stale. Both event parents match, but main moved.
-next=$(git commit-tree "$tree" -p "$base" -m next)
-git update-ref refs/heads/target "$next"
-reject_live() {
-  if bash -e -o pipefail "$tmp/check" > "$tmp/error" 2>&1; then
-    echo "Unexpectedly accepted an unverified live base" >&2
-    exit 1
-  fi
-  test "$(wc -l < "$tmp/error")" -eq 1
-  grep -Fxq "stale merge: $1" "$tmp/error"
-}
-reject_live "HEAD^1=$base live refs/heads/target=$next"
-(cd "$tmp/fresh" && reject_live "HEAD^1=$base live refs/heads/target=$next")
-git update-ref refs/heads/target "$base"
+git update-ref refs/pull/7/head "$head"
 
-# Only intercept the network operation. A third attempt may recover.
-export REAL_GIT COUNT
+# Answer the compare API from this repository's real history, and count
+# calls. GH_FAILURES makes the first calls fail like an API outage.
+export REAL_GIT COUNT GH_COUNT ORIGIN="$PWD"
 REAL_GIT=$(command -v git)
-COUNT=$tmp/count
+COUNT=$tmp/count GH_COUNT=$tmp/gh-count
+: > "$COUNT"
+: > "$GH_COUNT"
 mkdir "$tmp/bin"
+cat > "$tmp/bin/gh" <<'SH'
+#!/usr/bin/env bash
+echo call >> "$GH_COUNT"
+if [[ $(wc -l < "$GH_COUNT") -le ${GH_FAILURES:-0} ]]; then exit 1; fi
+[[ $1 == api && $3 == --jq && $4 == .status && $GH_TOKEN == token ]] || exit 2
+[[ $2 =~ ^repos/owner/repo/compare/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$ ]] || exit 2
+a=${BASH_REMATCH[1]} b=${BASH_REMATCH[2]}
+cd "$ORIGIN"
+if [[ $a == "$b" ]]; then echo identical
+elif "$REAL_GIT" merge-base --is-ancestor "$a" "$b"; then echo ahead
+elif "$REAL_GIT" merge-base --is-ancestor "$b" "$a"; then echo behind
+else echo diverged
+fi
+SH
+# Only intercept the network operation. A third attempt may recover.
 cat > "$tmp/bin/git" <<'SH'
 #!/usr/bin/env bash
 if [[ $1 == ls-remote ]]; then
   echo attempt >> "$COUNT"
-  if [[ $(wc -l < "$COUNT") -le $FAILURES ]]; then exit 128; fi
+  if [[ $(wc -l < "$COUNT") -le ${FAILURES:-0} ]]; then exit 128; fi
 fi
 exec "$REAL_GIT" "$@"
 SH
-chmod +x "$tmp/bin/git"
+chmod +x "$tmp/bin/gh" "$tmp/bin/git"
 export PATH="$tmp/bin:$PATH"
-FAILURES=3 reject_live 'cannot verify live refs/heads/target'
+calls() {
+  if [[ $(wc -l < "$GH_COUNT") -ne $1 ]]; then
+    echo "Expected $1 compare API calls, got $(wc -l < "$GH_COUNT")" >&2
+    exit 1
+  fi
+  : > "$GH_COUNT"
+  : > "$COUNT"
+}
+
+# Control: tested base equal to live main passes, full and depth one, with
+# no API call.
+git update-ref HEAD "$(git commit-tree "$tree" -p "$base" -p "$head" -m "parent $old")"
+bash -e -o pipefail "$tmp/check"
+git clone -q --depth 1 "file://$PWD" "$tmp/fresh"
+(cd "$tmp/fresh" && bash -e -o pipefail "$tmp/check")
+calls 0
+
+# Control: main moved past the tested base. The base is an ancestor of
+# live main, so the run still counts, full and depth one.
+next=$(git commit-tree "$tree" -p "$base" -m next)
+git update-ref refs/heads/target "$next"
+bash -e -o pipefail "$tmp/check"
+(cd "$tmp/fresh" && bash -e -o pipefail "$tmp/check")
+calls 2
+# A merge on an older base (a reopened PR's stale merge) is also on main.
+git update-ref HEAD "$(merge "$old" "$head")"
+bash -e -o pipefail "$tmp/check"
+calls 1
+
+# Control: the tested base is not on main (a side branch, or a rewritten
+# main that dropped it).
+git update-ref HEAD "$(merge "$side" "$head")"
+expect_fail "stale merge: HEAD^1=$side is not on live refs/heads/target=$next (compare: diverged)"
+git clone -q --depth 1 "file://$PWD" "$tmp/shallow"
+(cd "$tmp/shallow" && expect_fail "stale merge: HEAD^1=$side is not on live refs/heads/target=$next (compare: diverged)")
+git update-ref HEAD "$(merge "$next" "$head")"
+git update-ref refs/heads/target "$base"
+expect_fail "stale merge: HEAD^1=$next is not on live refs/heads/target=$base (compare: behind)"
+calls 3
+
+# Control: the merge tested another head than the event's.
+git update-ref HEAD "$(merge "$base" "$old")"
+expect_fail "stale merge ref: HEAD^2=$old expected head $head"
+git update-ref HEAD "$head"
+expect_fail "stale merge ref: HEAD^2=missing expected head $head"
+git update-ref HEAD "$(git commit-tree "$tree" -p "$base" -p "$head" -p "$old" -m octopus)"
+expect_fail "stale merge ref: expected exactly two parents"
+git update-ref HEAD "$(git commit-tree "$tree" -m root)"
+expect_fail "stale merge ref: HEAD^1=missing is not a commit ID"
+
+# Control: the PR's live head moved since the event, so the run tested a
+# head that is no longer the PR's. A missing pull ref cannot be verified.
+git update-ref HEAD "$(merge "$base" "$head")"
+moved=$(git commit-tree "$tree" -p "$head" -m moved)
+git update-ref refs/pull/7/head "$moved"
+expect_fail "stale merge: live refs/pull/7/head=$moved tested head $head"
+(cd "$tmp/fresh" && expect_fail "stale merge: live refs/pull/7/head=$moved tested head $head")
+git update-ref -d refs/pull/7/head
+expect_fail 'stale merge: cannot verify live refs/heads/target and refs/pull/7/head'
+git update-ref refs/pull/7/head "$head"
+calls 0
+
+# Control: ls-remote and the compare API fail closed after three attempts,
+# and a third attempt may recover.
+FAILURES=3 expect_fail 'stale merge: cannot verify live refs/heads/target and refs/pull/7/head'
 test "$(wc -l < "$COUNT")" -eq 3
 : > "$COUNT"
 FAILURES=2 bash -e -o pipefail "$tmp/check"
 test "$(wc -l < "$COUNT")" -eq 3
+git update-ref refs/heads/target "$next"
+GH_FAILURES=3 expect_fail "stale merge: cannot verify HEAD^1=$base is on live refs/heads/target=$next"
+calls 3
+GH_FAILURES=2 bash -e -o pipefail "$tmp/check"
+calls 3
 echo 'PR merge checks passed.'
