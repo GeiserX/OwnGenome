@@ -11,17 +11,22 @@
 #     non-empty columns: tool, case, item, reason;
 #   - no CRLF line ends;
 #   - no row appears twice, in one file or across all of them.
-# And it holds known.tsv frozen: a row past the frozen count fails, naming
-# known.d/ as the place for it. known.d/ holds only .tsv files.
+# And it holds known.tsv frozen: a row is identified by its (tool, case, item),
+# and the frozen record (tests/parity/known.frozen.sha256) holds the sha256 of that
+# identity for each row known.tsv held when it was frozen. A row whose identity is
+# not in the record, or one more row than the record holds for an identity, fails,
+# naming known.d/ as the place for it. Removing a row, or editing its reason, is
+# fine. known.d/ holds only .tsv files.
 # The same (tool, case, item) may repeat with a different reason: the record
 # keeps each deliberate golden update, and nothing reads it as a lookup.
 # Planted files and trees show each check fails, then the real tree passes.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PARITY="${REPO}/tests/parity"
-# Data rows in known.tsv when it was frozen. Lower it when rows are removed;
-# never raise it: new rows go in known.d/.
-FROZEN=846
+# The sha256 of the (tool, case, item) of each data row known.tsv held when it was
+# frozen, one per row. Never add to it: new rows go in known.d/. Removing a row from
+# known.tsv needs no change here.
+FROZEN="${PARITY}/known.frozen.sha256"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fails=0
@@ -42,10 +47,15 @@ check() {
   return "$rc"
 }
 
-# check_tree DIR FROZEN: checks DIR/known.tsv and every DIR/known.d/*.tsv.
+# row_ids FILE: one line per data row: its line number, a tab, the sha256 of its
+# (tool, case, item).
+row_ids() { perl -MDigest::SHA=sha256_hex -nle 'next if /^#/ || /^$/; my @c = split /\t/, $_, -1; print "$.\t", sha256_hex(join "\t", @c[0 .. 2])' "$1"; }
+
+# check_tree DIR FROZEN: checks DIR/known.tsv and every DIR/known.d/*.tsv, and that
+# every row of DIR/known.tsv is in the frozen record FROZEN.
 # Prints one line per problem, exits 1 when there is any.
 check_tree() {
-  local dir=$1 frozen=$2 rc=0 f rows
+  local dir=$1 frozen=$2 rc=0 f n
   local files=("${dir}/known.tsv")
   if [ -d "${dir}/known.d" ]; then
     for f in "${dir}/known.d"/* "${dir}/known.d"/.*; do
@@ -66,11 +76,11 @@ check_tree() {
     $0 in file { if (file[$0] != FILENAME) { printf "%s:%d: the same row as %s:%d\n", FILENAME, FNR, file[$0], line[$0]; rc = 1 }; next }
     { file[$0] = FILENAME; line[$0] = FNR }
     END { exit rc }' "${files[@]}" || rc=1
-  rows=$(awk '!/^#/ && !/^$/' "${dir}/known.tsv" | wc -l | tr -d ' ')
-  if [ "$rows" -gt "$frozen" ]; then
-    echo "${dir}/known.tsv: ${rows} rows, frozen at ${frozen}. known.tsv takes no new rows: put them in tests/parity/known.d/<pr-topic>.tsv instead, one file per pull request (same 4 columns), so pull requests do not conflict"
+  if [ ! -s "$frozen" ]; then echo "${frozen}: the frozen record is missing or empty"; return 1; fi
+  for n in $(row_ids "${dir}/known.tsv" | awk -F'\t' 'NR == FNR { frozen[$1]++; next } ++seen[$2] > frozen[$2] { print $1 }' "$frozen" -); do
+    echo "${dir}/known.tsv:${n}: a row whose (tool, case, item) is not in the frozen record ${frozen##*/}, or one more row for it than the record holds. known.tsv takes no new rows: put them in tests/parity/known.d/<pr-topic>.tsv instead, one file per pull request (same 4 columns), so pull requests do not conflict"
     rc=1
-  fi
+  done
   return "$rc"
 }
 
@@ -102,59 +112,72 @@ elif grep -q 'same row as line 1' <<< "$out"; then ok "the same row twice fails:
 else bad "the same row twice failed for another reason: ${out}"; fi
 
 # --- planted controls: a tree with known.tsv and known.d/ ---------------------------
-# tree NAME: a fresh tree with a 2-row known.tsv and one good fragment.
+# tree NAME: a fresh tree with a 2-row known.tsv, its frozen record and one good fragment.
 tree() {
   local d="${T}/tree-$1"
   mkdir -p "$d/known.d"
   printf '# h\nt\tc\ti\tbase\nt\tc\ti\tbase two\n' > "$d/known.tsv"
+  row_ids "$d/known.tsv" | cut -f2 > "$d/known.frozen"
   printf '# fragment\nfa\tca\tia\tfrom a\n' > "$d/known.d/a.tsv"
   echo "$d"
 }
 d=$(tree good)
-if out=$(check_tree "$d" 2); then ok "a well-formed tree passes"; else bad "a well-formed tree failed: ${out}"; fi
+if out=$(check_tree "$d" "$d/known.frozen"); then ok "a well-formed tree passes"; else bad "a well-formed tree failed: ${out}"; fi
 d=$(tree nodir); rm -rf "$d/known.d"
-if out=$(check_tree "$d" 2); then ok "a tree with no known.d/ passes"; else bad "a tree with no known.d/ failed: ${out}"; fi
+if out=$(check_tree "$d" "$d/known.frozen"); then ok "a tree with no known.d/ passes"; else bad "a tree with no known.d/ failed: ${out}"; fi
 d=$(tree col); printf 'fb\tcb\tfrom b\n' > "$d/known.d/b.tsv"
-if out=$(check_tree "$d" 2); then bad "a fragment with a missing column passed"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a fragment with a missing column passed"
 elif grep -q 'known.d/b.tsv:1: 3 columns' <<< "$out"; then ok "a fragment with a missing column fails: ${out}"
 else bad "a fragment with a missing column failed for another reason: ${out}"; fi
 d=$(tree nonl); printf 'fb\tcb\tib\tfrom b' > "$d/known.d/b.tsv"
-if out=$(check_tree "$d" 2); then bad "a fragment without a final newline passed"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a fragment without a final newline passed"
 elif grep -q 'b.tsv: the last line has no newline' <<< "$out"; then ok "a fragment without a final newline fails"
 else bad "a fragment without a final newline failed for another reason: ${out}"; fi
 d=$(tree crossfrag); printf 'fa\tca\tia\tfrom a\n' > "$d/known.d/b.tsv"
-if out=$(check_tree "$d" 2); then bad "the same row in two fragments passed"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "the same row in two fragments passed"
 elif grep -q 'known.d/b.tsv:1: the same row as .*known.d/a.tsv:2' <<< "$out"; then ok "the same row in two fragments fails: ${out}"
 else bad "the same row in two fragments failed for another reason: ${out}"; fi
 d=$(tree crossknown); printf 't\tc\ti\tbase\n' > "$d/known.d/b.tsv"
-if out=$(check_tree "$d" 2); then bad "a fragment row already in known.tsv passed"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a fragment row already in known.tsv passed"
 elif grep -q 'known.d/b.tsv:1: the same row as .*known.tsv:2' <<< "$out"; then ok "a fragment row already in known.tsv fails: ${out}"
 else bad "a fragment row already in known.tsv failed for another reason: ${out}"; fi
 d=$(tree grow); printf 'tn\tcn\tin\tnew row\n' >> "$d/known.tsv"
-if out=$(check_tree "$d" 2); then bad "a new row in known.tsv past the frozen count passed"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a new row in known.tsv past the frozen count passed"
 elif grep -q 'known.tsv takes no new rows: put them in tests/parity/known.d/' <<< "$out"; then ok "a new row in known.tsv fails: ${out}"
 else bad "a new row in known.tsv failed for another reason: ${out}"; fi
 d=$(tree shrink); printf '# h\nt\tc\ti\tbase\n' > "$d/known.tsv"
-if out=$(check_tree "$d" 2); then ok "a row removed from known.tsv passes"; else bad "a row removed from known.tsv failed: ${out}"; fi
+if out=$(check_tree "$d" "$d/known.frozen"); then ok "a row removed from known.tsv passes"; else bad "a row removed from known.tsv failed: ${out}"; fi
 d=$(tree ext); printf 'fb\tcb\tib\tfrom b\n' > "$d/known.d/b.txt"
-if out=$(check_tree "$d" 2); then bad "a fragment not named .tsv passed"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a fragment not named .tsv passed"
 elif grep -q 'holds only .tsv fragments' <<< "$out"; then ok "a fragment not named .tsv fails"
 else bad "a fragment not named .tsv failed for another reason: ${out}"; fi
 
 d=$(tree twodot); printf 'fb\tcb\tfrom b\n' > "$d/known.d/..b.tsv"
-if out=$(check_tree "$d" 2); then bad "a fragment whose name starts with two dots was not checked"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a fragment whose name starts with two dots was not checked"
 elif grep -q 'known.d/..b.tsv:1: 3 columns' <<< "$out"; then ok "a fragment whose name starts with two dots is checked: ${out}"
 else bad "a fragment whose name starts with two dots failed for another reason: ${out}"; fi
 
 d=$(tree notfile); mkdir "$d/known.d/b.tsv"; ln -s missing.tsv "$d/known.d/c.tsv"
-if out=$(check_tree "$d" 2); then bad "a directory and a dangling symlink named .tsv passed"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a directory and a dangling symlink named .tsv passed"
 elif grep -q 'known.d/b.tsv: not a regular file' <<< "$out" && grep -q 'known.d/c.tsv: not a regular file' <<< "$out"; then ok "a .tsv entry that is not a regular file fails: ${out}"
 else bad "a .tsv entry that is not a regular file failed for another reason, or only one failed: ${out}"; fi
 
 d=$(tree 'co:lon'); printf 'fa\tca\tia\tfrom a\n' > "$d/known.d/b.tsv"
-if out=$(check_tree "$d" 2); then bad "the same row in two fragments passed under a path with a colon"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "the same row in two fragments passed under a path with a colon"
 elif grep -q 'known.d/b.tsv:1: the same row as .*known.d/a.tsv:2' <<< "$out"; then ok "the same row in two fragments fails under a path with a colon: ${out}"
 else bad "the same row in two fragments failed for another reason under a path with a colon: ${out}"; fi
+
+d=$(tree swap); printf '# h\nt\tc\ti\tbase\ntn\tcn\tin\tnew row\n' > "$d/known.tsv"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "a row removed from known.tsv and a new row added passed"
+elif grep -q 'known.tsv:3: a row whose (tool, case, item) is not in the frozen record.*known.tsv takes no new rows: put them in tests/parity/known.d/' <<< "$out"; then ok "a row removed and a new row added in known.tsv fails: ${out}"
+else bad "a row removed and a new row added in known.tsv failed for another reason: ${out}"; fi
+
+d=$(tree reason); printf '# h\nt\tc\ti\tbase, reworded\nt\tc\ti\tbase two\n' > "$d/known.tsv"
+if out=$(check_tree "$d" "$d/known.frozen"); then ok "a reworded reason in known.tsv passes"; else bad "a reworded reason in known.tsv failed: ${out}"; fi
+d=$(tree third); printf 't\tc\ti\ta third reason\n' >> "$d/known.tsv"
+if out=$(check_tree "$d" "$d/known.frozen"); then bad "one more row for a frozen (tool, case, item) passed"
+elif grep -q 'known.tsv:4: a row whose (tool, case, item) is not in the frozen record' <<< "$out"; then ok "one more row for a frozen (tool, case, item) fails: ${out}"
+else bad "one more row for a frozen (tool, case, item) failed for another reason: ${out}"; fi
 
 # --- the real tree ------------------------------------------------------------------
 if out=$(check_tree "$PARITY" "$FROZEN"); then ok "tests/parity/known.tsv and known.d/ are well formed, known.tsv holds no new rows"
