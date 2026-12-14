@@ -389,6 +389,33 @@ CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.ci-ok.if = strenv(C
 expect 1 "a job condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
 cause "expected one main-push job named ci-ok"
 cp "$REPO/.github/workflows/guard.yml" "$contract/guard.yml"
+# Docs build (strict) skips on a pull request that is not a batch tip. The
+# contract takes a condition that is true on every other event: always() or
+# !cancelled(), then one group led by github.event_name != 'pull_request'.
+# shellcheck disable=SC2016 # a literal GitHub ${{ }} expression
+for condition in '!cancelled()' '${{ always() }}' \
+    "always() && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'lander/'))"; do
+  CONDITION="$condition" yq -i '.jobs.build.if = strenv(CONDITION)' "$contract/docs.yml"
+  expect 0 "the job condition $condition keeps the release contract" --repo "$T/contract" workflow-contract
+done
+sed "s/github.event_name != 'pull_request' ||/github.event_name == 'pull_request' ||/" \
+  "$REPO/.github/workflows/docs.yml" > "$contract/docs.yml"
+if cmp -s "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"; then
+  bad "the docs.yml mutant changed nothing: build (strict) has no batch tip condition"
+else
+  expect 1 "a batch tip condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "expected one main-push job named build (strict)"
+fi
+for condition in \
+    "!cancelled() && (github.event_name != 'push' || startsWith(github.head_ref, 'lander/'))" \
+    "(github.event_name != 'pull_request' || startsWith(github.head_ref, 'lander/'))" \
+    "!cancelled() && (github.event_name != 'pull_request' || true) && (github.event_name == 'pull_request')" \
+    "!cancelled() && (github.event_name != 'pull_request' || contains(github.head_ref, '(')) && (contains(github.head_ref, ')') && false)"; do
+  CONDITION="$condition" yq -i '.jobs.build.if = strenv(CONDITION)' "$contract/docs.yml"
+  expect 1 "the job condition $condition breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "expected one main-push job named build (strict)"
+done
+cp "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"
 # E2E runs on no main push: it must run on a schedule (the nightly and
 # weekly runs on main) and on dispatch (a release's evidence), and its gate
 # e2e must run whatever its needs did.
