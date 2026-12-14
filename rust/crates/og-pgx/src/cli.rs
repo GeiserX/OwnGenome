@@ -16,11 +16,11 @@ use crate::tables::{
     Medication, clinical_clinvar_hits, read_consensus, read_contraindications, read_inhibitors,
     read_medications, read_pypgx_with_marker,
 };
-use og_io::AtomicFile;
+use og_io::write_atomic;
 use pycompat::csv::Writer;
 use pycompat::json::Value;
 use std::collections::HashSet;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outdir DIR
@@ -206,14 +206,6 @@ fn today_utc() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// Writes `body` to `path` atomically, so a killed task leaves no half file
-/// a later `[ -s ]` check would trust.
-fn write_atomic(path: &Path, body: &[u8]) -> io::Result<()> {
-    let mut f = AtomicFile::create(path)?;
-    f.write_all(body)?;
-    f.commit()
-}
-
 /// The rows as Python's `csv.writer(f, delimiter="\t", lineterminator="\n")`.
 fn tsv<R, I>(rows: R) -> Vec<u8>
 where
@@ -247,11 +239,11 @@ fn write_failure(a: &CpicArgs, date: &str, why: &str) -> io::Result<()> {
         a.sample
     );
     write_atomic(
-        &dir.join(format!("{}_cpic_recommendations.txt", a.sample)),
+        dir.join(format!("{}_cpic_recommendations.txt", a.sample)),
         body.as_bytes(),
     )?;
     write_atomic(
-        &dir.join(format!("{}_phenotypes.tsv", a.sample)),
+        dir.join(format!("{}_phenotypes.tsv", a.sample)),
         b"Gene\tDiplotype\tPhenotype\tStatus\n",
     )
 }
@@ -459,7 +451,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             return 1;
         }
     };
-    let guidance = drug_guidance(&data);
+    let mut guidance = drug_guidance(&data);
     let related = related_drugs(&data);
 
     let mut consensus = Vec::new();
@@ -483,6 +475,11 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     } else {
         Vec::new()
     };
+    // A withdrawn outside call also withdraws the guidance PharmCAT chose
+    // with it for another gene (phenytoin under CYP2C9 needs HLA-B).
+    let withdrawn: std::collections::BTreeSet<String> =
+        stale.iter().map(|&i| calls[i].gene.clone()).collect();
+    crate::guidance::withdraw_dependent(&mut guidance, &withdrawn);
     for c in &mut calls {
         if let Some(p) = drug_level_phenotype(c, &guidance) {
             c.phenotype = p;
@@ -509,11 +506,12 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
     }
-    if pypgx_core_dosage.is_some()
-        || pypgx
-            .get("CYP2C19")
-            .is_some_and(|p| p.phenotype == CYP2C19_REVIEW)
-    {
+    let pypgx_review = pypgx
+        .get("CYP2C19")
+        .is_some_and(|p| p.phenotype == CYP2C19_REVIEW);
+    // Zero verified A copies leave nothing for a PharmCAT no-call to explain.
+    let zero_only = !pypgx_review && pypgx_core_dosage == Some(0);
+    if pypgx_core_dosage.is_some() || pypgx_review {
         match calls.iter_mut().find(|call| call.gene == "CYP2C19") {
             // parse_genes already checks that the PharmCAT diplotype
             // accounts for the dosage of its own observed marker.
@@ -522,12 +520,21 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                     && !call.ambiguous()
                     && pypgx_core_dosage
                         .is_some_and(|copies| cyp2c19_core_matches(&data, copies)) => {}
+            Some(call) if zero_only && !call.called => {}
             Some(call) => {
                 let source = std::mem::replace(call, cyp2c19_review_call());
                 if source.called && !source.ambiguous() {
                     held_comparison_call = Some(source);
                 }
             }
+            // No PharmCAT entry: add an ordinary no-call, so pypgx's call
+            // still gets its warning and drug list.
+            None if zero_only => calls.push(GeneCall::single(
+                "CYP2C19".to_owned(),
+                "Unknown/Unknown".to_owned(),
+                "No Result".to_owned(),
+                false,
+            )),
             None => calls.push(cyp2c19_review_call()),
         }
     }

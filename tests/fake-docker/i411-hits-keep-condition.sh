@@ -39,8 +39,8 @@ case "$*" in
   *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
   *"index -n "*) echo 3 ;;
   *"view -H -f PASS "*) echo 1 ;;
-  *"view -h "*clinvar_pathogenic_chr.norm.vcf.gz*) cat "${CASE_WORK}/clinvar-header.txt" ;;
-  *"view -h "*) printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
+  *"view --no-version -h "*clinvar_pathogenic_chr.norm.vcf.gz*) cat "${CASE_WORK}/clinvar-header.txt" ;;
+  *"view --no-version -h "*) printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
 esac
 exit 0
 HOOK

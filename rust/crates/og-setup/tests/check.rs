@@ -181,21 +181,61 @@ fn sample_names_are_refused_as_common_sh_refuses_them() {
 }
 
 #[test]
-fn vcf_samples_are_common_sh_s() {
-    for header in [
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC",
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tone two\tx",
-        "",
+fn vcf_samples_are_the_columns_after_format() {
+    for (header, want) in [
+        (
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+            "S1",
+        ),
+        (
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC",
+            "A\nB\nC",
+        ),
+        (
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+            "",
+        ),
+        (
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tone two\tx",
+            "one two\nx",
+        ),
+        ("", ""),
     ] {
-        let (sh, _) = bash("printf '%s' \"$1\" | vcf_header_samples", &[header]);
+        assert_eq!(vcf_header_samples(header), want, "{header:?}");
+    }
+}
+
+/// fastp's report, laid out as fastp writes it (one key per line, tabs): the
+/// count is summary.after_filtering's, not before_filtering's and not
+/// read1_after_filtering's, on that layout and on one line; no count without
+/// an after_filtering object or in an empty file.
+#[test]
+fn fastp_total_reads_is_the_summary_after_filtering_count() {
+    let d = scratch("fastp");
+    let report = "{\n\t\"summary\": {\n\t\t\"fastp_version\": \"1.4.0\",\n\t\t\"before_filtering\": {\n\t\t\t\"total_reads\":2000,\n\t\t\t\"total_bases\":302000\n\t\t},\n\t\t\"after_filtering\": {\n\t\t\t\"total_reads\":1960,\n\t\t\t\"total_bases\":290000\n\t\t}\n\t},\n\t\"read1_after_filtering\": {\n\t\t\"total_reads\":980\n\t}\n}\n";
+    let one_line: String = report
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\t' | '\n'))
+        .collect();
+    for (name, body, want) in [
+        ("fastp.json", report, Some("1960")),
+        ("oneline.json", one_line.as_str(), Some("1960")),
+        (
+            "nofilter.json",
+            "{\"summary\": {\"before_filtering\": {\"total_reads\":5}}}\n",
+            None,
+        ),
+        ("empty.json", "", None),
+    ] {
+        let p = d.join(name);
+        std::fs::write(&p, body).unwrap();
         assert_eq!(
-            vcf_header_samples(header),
-            sh.trim_end_matches('\n'),
-            "{header:?}"
+            check::fastp_total_reads(p.to_str().unwrap()).as_deref(),
+            want,
+            "{name}"
         );
     }
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -523,33 +563,24 @@ fn a_modules_unchecked_path_is_listed() {
 }
 
 #[test]
-fn checked_root_refuses_non_utf8_before_marker_probe() {
+fn checkout_discovery_refuses_non_utf8_before_reading_the_checkout() {
+    use og_setup::fetch::ConfigSnapshot;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::path::PathBuf;
 
     let raw_exe = PathBuf::from(OsStr::from_bytes(b"/tmp/bad-\xff/bin/.og/og-linux-x86_64"));
-    let mut probes = 0usize;
-    let err = og_setup::fetch::checked_root_with(None, Some(&raw_exe), |_| {
-        probes += 1;
-        true
-    })
-    .unwrap_err();
-    assert_eq!(
-        probes, 0,
-        "marker probe must not run on non-UTF-8 candidate"
-    );
+    let Err(err) = ConfigSnapshot::discover(None, Some(&raw_exe)) else {
+        panic!("a non-UTF-8 checkout path was accepted");
+    };
     assert!(err.contains("is not valid UTF-8"), "got: {err}");
 
-    let ok_exe = PathBuf::from("/tmp/good-checkout/bin/.og/og-linux-x86_64");
-    let mut ok_probes = 0usize;
-    let found = og_setup::fetch::checked_root_with(None, Some(&ok_exe), |_| {
-        ok_probes += 1;
-        true
-    })
-    .unwrap();
-    assert_eq!(ok_probes, 1);
-    assert_eq!(found, PathBuf::from("/tmp/good-checkout"));
+    let d = scratch("discover-checkout");
+    std::fs::write(d.join("versions.env"), "X=1\n").unwrap();
+    let ok_exe = d.join("bin/.og/og-linux-x86_64");
+    let (found, _) = ConfigSnapshot::discover(None, Some(&ok_exe)).unwrap();
+    assert_eq!(found, d);
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]

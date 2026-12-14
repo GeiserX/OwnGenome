@@ -60,7 +60,7 @@ if [ -n "$IMPUTATION_SITES" ]; then
     "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c '
       bash /gvcf-panel-sites.sh "$1" "$2" "$3" \
-        | bcftools view -Oz -o "$4" --write-index=tbi
+        | bcftools view --no-version -Oz -o "$4" --write-index=tbi
       if ! bcftools index -s "$4" | awk '\''$3 > 0 && $1 ~ /^chr([1-9]|1[0-9]|2[0-2]|X)$/ {found=1} END {exit !found}'\''; then
         echo "ERROR: IMPUTATION_SITES selected no usable records on chr1-22 or chrX. Use the normalized chr-named GRCh38 coordinates." >&2
         exit 1
@@ -96,7 +96,7 @@ run_in --cpus 2 --memory 2g \
       echo "MIS-ready ${chr}..."
       part="${out}/${sample}_${chr}.part.vcf.gz"
       final="${out}/${sample}_${chr}.vcf.gz"
-      bcftools view -f PASS,. -r "$chr" -Oz --write-index=tbi -o "$part" "$in"
+      bcftools view --no-version -f PASS,. -r "$chr" -Oz --write-index=tbi -o "$part" "$in"
       rm -f "${final}.tbi"
       mv -f "$part" "$final"
       mv -f "${part}.tbi" "${final}.tbi"

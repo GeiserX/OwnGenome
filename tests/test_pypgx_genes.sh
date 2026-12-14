@@ -57,7 +57,9 @@ PYPGX_VERSION=${PYPGX_IMAGE##*:}
 PYPGX_VERSION=${PYPGX_VERSION%%--*}
 [ "$PYPGX_VERSION" = "$PYPGX_BUNDLE_VERSION" ] || bad "PYPGX_IMAGE is ${PYPGX_VERSION}, PYPGX_BUNDLE_VERSION ${PYPGX_BUNDLE_VERSION}"
 GT="${WORK}/gene-table.csv"
-curl -sS --fail --retry 4 --retry-delay 5 --max-time 60 -o "$GT" \
+# Every error is tried again (--retry-all-errors): a connection reset (curl
+# exit 35) failed this test once on 2026-11-28, and plain --retry skips it.
+curl -sS --fail --retry 4 --retry-delay 5 --retry-all-errors --max-time 60 -o "$GT" \
   "https://raw.githubusercontent.com/sbslee/pypgx/${PYPGX_VERSION}/pypgx/api/data/gene-table.csv"
 
 # check_table TABLE: 0 when the bam rows are exactly pypgx's SV=TRUE genes and
@@ -145,7 +147,9 @@ elif [ "$1" = samtools ] && [ "$2" = view ] && [ "$3" = -H ]; then
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = cn ] && [ "$3" = check-bam ]; then
   [ -z "${FAKE_CHECK_FAIL:-}" ] || exit 3
 elif [ "$1" = bash ] && [ "$2" = -c ]; then
-  PATH="${PYPGX_BIN}:$PATH" bash -c "${3//\/genome\//${GENOME_DIR}/}"
+  # The fake CLI has no installed package. The image smoke exercises the writer.
+  cmd=${3//\/genome\//${GENOME_DIR}/}
+  PATH="${PYPGX_BIN}:$PATH" bash -c "${cmd/. \/pypgx-writer.sh/:}" _ "$(host "$5")"
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = pypgx-summary ]; then
   printf '%s\n' "$*" >> "$SUMMARY_LOG"
   while [ $# -gt 0 ]; do [ "$1" = --out ] && printf 'Gene\n' > "$(host "$2")"; shift; done
@@ -211,6 +215,22 @@ done
 WANT_BAM=$(rows "$CAT" | awk -F'\t' '$2 == "bam" {print $1}' | paste -sd ' ' -)
 WANT_VCF=$(rows "$CAT" | awk -F'\t' '$2 == "vcf" {print $1}' | paste -sd ' ' -)
 run32 "$CAT" alt shipped
+# Both caller modes and the summary must see the very same private VCF.
+private=$(awk '{for (i=1; i<NF; i++) if ($i=="--vcf") print $(i+1)}' "$WORK/shipped.summary")
+if [[ "$private" != /genome/"$S"/pypgx/.input-check.*/"$S".vcf.gz ]]; then
+  bad "summary did not get the private VCF"
+elif awk -v want="${G}${private#/genome}" '
+    $1 == "run-ngs-pipeline" {
+      seen = 0
+      for (i=1; i<NF; i++) if ($i == "--variants" && $(i+1) == want) seen++
+      if (seen != 1) exit 1
+      calls++
+    }
+    END {if (!calls) exit 1}' "$WORK/shipped.pypgx"; then
+  ok "every gene and the summary read the same private VCF"
+else
+  bad "a PyPGx call did not use the private VCF"
+fi
 expect "shipped table, ALT header: BAM-mode calls" "$(bam_calls shipped)" "$WANT_BAM"
 expect "shipped table, ALT header: VCF-only calls" "$(vcf_calls shipped)" "$WANT_VCF"
 expect "shipped table: 13 BAM-mode calls" "$(wc -w <<<"$(bam_calls shipped)" | tr -d ' ')" 13
@@ -279,7 +299,7 @@ report_problems() {
   jq '.sections.cnvpytor = {"title": "Copy number (CNVpytor)", "step": "18", "state": "ok", "source": null,
       "file_date": null, "note": null,
       "data": {"total": 0, "deletions": 0, "duplications": 0, "significant": 0}}' "${d}/collected.json" > "${d}/summary.json"
-  "$OG_BIN" report render --summary "${d}/summary.json" -o "${d}/report.txt" > /dev/null 2>&1 \
+  "$OG_BIN" report render --summary "${d}/summary.json" --detached -o "${d}/report.txt" > /dev/null 2>&1 \
     || { echo "og report render failed"; return; }
   # The block's rows as GENE<TAB>TEXT.
   sed -n '/^## PGx copy number$/,/^$/p' "${d}/report.txt" | sed -n 's/^  \([^ ]*\)  *\(.*\)$/\1\t\2/p' > "${d}/block.tsv"

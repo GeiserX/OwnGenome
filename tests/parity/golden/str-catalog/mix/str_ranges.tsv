@@ -2,9 +2,9 @@
 locus	source_id	normal_max	intermediate_min	intermediate_max	pathogenic_min	no_thresholds
 HTT	HD_HTT	26	27	35	36	
 EIEE1_ARX	EIEE1_ARX	16			20	
-PRTS_ARX	PRTS_ARX	12			20	
-SAMD12	FAME1_SAMD12	1			105	
-RFC1	CANVAS_RFC1	11			400	
+PRTS_ARX	PRTS_ARX					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
+SAMD12	FAME1_SAMD12					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
+RFC1	CANVAS_RFC1					STRchive gives no benign maximum. The reference span cannot establish one for this motif.
 MUC1	MCKD1_MUC1					the reference repeat is 3734 bases, longer than 300: short reads cannot size it
 NOPATH	NOPATH_GENE					STRchive gives no pathogenic size
 GENE2	CONTRACT_GENE2					pathogenic from 8 units, below the benign maximum 12: a contraction, which Stranger does not grade

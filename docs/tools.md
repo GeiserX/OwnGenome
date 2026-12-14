@@ -1,0 +1,22 @@
+# Useful tools & discounts
+
+Tools and discounts that pair well with OwnGenome — from getting 30X whole-genome sequencing data to backing up raw FASTQ/BAM archives safely.
+
+## Sequencing and encrypted storage
+
+| Tool | How it helps | Discount / code |
+|---|---|---|
+| [Dante Labs](https://dantelabs.com?via=owngenome) | 30X whole-genome sequencing (WGS) kits delivered as FASTQ, BAM, and VCF (see the [vendor guide](vendor-guide.md)) | **10% off** with code `OWNGENOME` or `SERGIO` |
+| [pCloud](https://partner.pcloud.com/r/159820) | Off-site storage for an encrypted copy of your raw FASTQ/BAM files before vendor download windows expire (encrypt locally first) | — |
+
+## Hosting and companion projects
+
+- **[Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB)** — **up to 20% off** your first 12+ month plan (code `ZETQINFOOMAB`), if you want a remote box for the read-only [live site](live-site.md) for family (keep raw genome files local — see [Why run locally?](why-local.md)).
+- **[CashPilot](https://github.com/GeiserX/CashPilot)** — another GeiserX project: a self-hosted dashboard for putting idle hardware to work.
+- All curated tools and discounts across GeiserX projects: **[geiserx.github.io/referrals](https://geiserx.github.io/referrals/)**.
+
+## Support
+
+If OwnGenome saved you time or money, you can star the repo on [GitHub](https://github.com/GeiserX/OwnGenome) or back development directly via [GitHub Sponsors](https://github.com/sponsors/geiserx) or [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).
+
+<sub>Some links on this page may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep OwnGenome maintained. Nothing on external sites loads until you click a link, and OwnGenome never sends them your data.</sub>

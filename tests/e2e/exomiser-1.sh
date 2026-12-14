@@ -41,9 +41,16 @@ D="${GENOME_DIR}/${DREL}"
 export EXOMISER_DATA=$DREL EXOMISER_ASSEMBLY=hg19 EXOMISER_MEM=6
 
 # get URL SHA FILE: download, resuming after a dropped connection (the data
-# server closes long ones), until the file has the pinned sha256.
+# server closes long ones), until the file has the pinned sha256. The copy in
+# the runner's mirror folder comes first (a fetch/ row of
+# tests/fixtures/mirrors.tsv), so GitHub's raw host being down costs nothing;
+# it replaces a file already there that fails the sha256 (a partial download
+# of an earlier try). With no mirror copy, a partial file is resumed.
 get() {
-  local i
+  local i m="${E2E_MIRROR_CACHE:-}/fetch/sha256-${2}"
+  if [ -n "${E2E_MIRROR_CACHE:-}" ] && [ -s "$m" ] && ! { [ -s "$3" ] && echo "$2  $3" | sha256sum -c --status; }; then
+    cp "$m" "$3"
+  fi
   for i in 1 2 3 4 5 6 7 8 9 10; do
     if [ -s "$3" ] && echo "$2  $3" | sha256sum -c --status; then return 0; fi
     [ "$i" = 1 ] || echo "download of ${1##*/} broke, resuming (try ${i})"

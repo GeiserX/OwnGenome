@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Installed only in CI. A run/create can exit 125 or print registry errors
+# after starting a workload. Only a separate pull is safe to repeat.
+set -euo pipefail
+dir=${0%/*}
+real=$dir/real-docker
+
+# Match Docker's pull diagnostics, never the container's output or exit code.
+registry='(HTTP status|status code|unexpected status[^:]*):? 50[0234]|50[0234] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)'
+network='Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|context deadline exceeded|connection (reset|timed out)|(: |unexpected )EOF'
+
+retry_pull() (
+  local delay rc tmp quiet=false
+  # Some callers compare combined stdout and stderr to an exact version.
+  # Only a terminal pull failure belongs in a run/create result.
+  if [[ ${args[0]} == run || ${args[0]} == create ]]; then quiet=true; fi
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  for delay in 5 10 20 0; do
+    if "$real" "$@" </dev/null >"$tmp/out" 2>"$tmp/err"; then
+      "$quiet" || cat "$tmp/err" >&2
+      cat "$tmp/out"
+      exit 0
+    else
+      rc=$?
+    fi
+    if [[ $delay == 0 ]] || ! grep -Eiq "$registry|$network" "$tmp/err"; then
+      cat "$tmp/err" >&2
+      cat "$tmp/out"
+      exit "$rc"
+    fi
+    if ! "$quiet"; then
+      cat "$tmp/err" >&2
+      echo "Transient Docker pull failure. Retrying in ${delay}s." >&2
+    fi
+    sleep "$delay"
+  done
+)
+
+# Parse only the Docker options used here. Stop at the image, even if the
+# command or an option value also names an image. Pass unknown forms through.
+args=("$@")
+passthrough() { exec "$real" "${args[@]}"; }
+case ${1-} in
+  pull|run|create) shift ;;
+  image) [[ ${2-} == pull ]] || passthrough; shift 2 ;;
+  *) passthrough ;;
+esac
+platform=()
+while (( $# )); do
+  case $1 in
+    --) shift; break ;;
+    --platform) (( $# > 1 )) || passthrough; platform=(--platform "$2"); shift ;;
+    --platform=?*) platform=(--platform "${1#*=}") ;;
+    --pull=missing) ;;
+    --pull) [[ ${2-} == missing ]] || passthrough; shift ;;
+    # Leave always and never to Docker, including the stub user check.
+    --pull=*) passthrough ;;
+    -q|--quiet|--rm|-i|-t|-it|-d|--init|--read-only) ;;
+    -v|-e|-w|-u|-m|-h|-c|--volume|--env|--workdir|--user|--memory|--memory-swap|--label|\
+    --hostname|--name|--entrypoint|--network|--net|--mount|--env-file|--cpus|--cpu-shares|\
+    --shm-size|--ulimit|--security-opt|--cap-drop|--tmpfs)
+      (( $# > 1 )) || passthrough
+      shift ;;
+    --cpus=*|--cpu-shares=*|--memory=*|--name=*|--entrypoint=*|--network=*|\
+    --user=*|--env=*|--volume=*|--workdir=*|--rm=*) ;;
+    -*) passthrough ;;
+    *) break ;;
+  esac
+  shift
+done
+[[ $# -gt 0 && $1 != *$'\n'* ]] || passthrough
+grep -Fxq -- "$1" "$dir/images" || passthrough
+
+case ${args[0]} in
+  pull|image)
+    (( $# == 1 )) || passthrough
+    retry_pull "${args[@]}" ;;
+  run|create)
+    if ! "$real" image inspect ${platform[@]+"${platform[@]}"} "$1" </dev/null >/dev/null 2>&1; then
+      retry_pull pull -q ${platform[@]+"${platform[@]}"} "$1" >/dev/null
+    fi
+    passthrough ;;
+esac
