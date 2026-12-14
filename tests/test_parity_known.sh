@@ -50,9 +50,11 @@ check_tree() {
   if [ -d "${dir}/known.d" ]; then
     for f in "${dir}/known.d"/* "${dir}/known.d"/.*; do
       case ${f##*/} in .|..) continue ;; esac
-      [ -e "$f" ] || continue
+      [ -e "$f" ] || [ -L "$f" ] || continue
       case $f in
-        *.tsv) [ -f "$f" ] && files+=("$f") ;;
+        *.tsv)
+          if [ -f "$f" ]; then files+=("$f")
+          else echo "${f}: not a regular file: known.d/ holds only regular .tsv fragments"; rc=1; fi ;;
         *) echo "${f}: known.d/ holds only .tsv fragments"; rc=1 ;;
       esac
     done
@@ -147,6 +149,11 @@ d=$(tree twodot); printf 'fb\tcb\tfrom b\n' > "$d/known.d/..b.tsv"
 if out=$(check_tree "$d" 2); then bad "a fragment whose name starts with two dots was not checked"
 elif grep -q 'known.d/..b.tsv:1: 3 columns' <<< "$out"; then ok "a fragment whose name starts with two dots is checked: ${out}"
 else bad "a fragment whose name starts with two dots failed for another reason: ${out}"; fi
+
+d=$(tree notfile); mkdir "$d/known.d/b.tsv"; ln -s missing.tsv "$d/known.d/c.tsv"
+if out=$(check_tree "$d" 2); then bad "a directory and a dangling symlink named .tsv passed"
+elif grep -q 'known.d/b.tsv: not a regular file' <<< "$out" && grep -q 'known.d/c.tsv: not a regular file' <<< "$out"; then ok "a .tsv entry that is not a regular file fails: ${out}"
+else bad "a .tsv entry that is not a regular file failed for another reason, or only one failed: ${out}"; fi
 
 # --- the real tree ------------------------------------------------------------------
 if out=$(check_tree "$PARITY" "$FROZEN"); then ok "tests/parity/known.tsv and known.d/ are well formed, known.tsv holds no new rows"
