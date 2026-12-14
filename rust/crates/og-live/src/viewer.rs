@@ -704,7 +704,7 @@ pub fn slot<'a>(files: &'a [Option<Served>], rest: &str) -> Option<(&'a Served, 
 /// range of the VCF past its end builds nothing: the answer has the VCF's
 /// size and no bytes, so the sender answers 416. The reads, and their
 /// index, answer while the reads are the version the generation names
-/// ([`reads::generation`]); the index answers 503 while it is being built.
+/// (`reads::generation`); the index answers 503 while it is being built.
 /// A plain file is not answered here.
 pub fn open_slot(
     f: &Served,

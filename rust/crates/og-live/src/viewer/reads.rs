@@ -4,11 +4,11 @@
 //! seeks to the wrong places and reads silently go missing from the view.
 //!
 //! One build per version of the reads file. A version is the file's
-//! [`Key`]: device, inode, size, mtime and ctime. Every write moves the
+//! `Key`: device, inode, size, mtime and ctime. Every write moves the
 //! ctime, and no user can set it, so an in-place rewrite of the same size
 //! with its mtime put back is a new version too. The build runs in the
 //! background, one at a time in a process, on a file whose last change is
-//! at least [`SETTLED`] old when the build starts. It reads the file
+//! at least `SETTLED` old when the build starts. It reads the file
 //! through a pipe, so the viewer knows how far it is. The index goes to
 //! the per-user cache folder ([`cache_dir`], mode 0700), under a name made
 //! from the path and the key, and it is kept there across restarts. The
