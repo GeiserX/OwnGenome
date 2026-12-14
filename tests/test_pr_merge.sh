@@ -14,13 +14,15 @@ for file in .github/workflows/*.yml; do
   # shellcheck disable=SC2016  # yq variables
   yq -r 'explode(.) | .jobs | to_entries[] | .key as $job | (.value.steps // []) as $steps |
     $steps | to_entries[] | select(.value.uses == "actions/checkout@*") |
-    [$job, ($steps[.key + 1].uses // "-"), ($steps[.key + 1].if // "-")] | @tsv' "$file" > "$tmp/steps"
+    [$job, ($steps[.key + 1].uses // "-"), ($steps[.key + 1].if // "-"), (.value.if // "-")] | @tsv' "$file" > "$tmp/steps"
   grep -q '[^[:space:]]' "$tmp/steps"
-  while IFS=$'\t' read -r job uses condition; do
+  while IFS=$'\t' read -r job uses condition checkout_if; do
     [[ -n "$job" ]] || continue
     expected="github.event_name == 'pull_request'"
+    # Docs scope: its push checkout reads one script; its PR checkout runs the check.
+    [[ "$workflow/$job/$checkout_if" == "docs/scope/github.event_name == 'push'" ]] && continue
     case "$workflow/$job" in
-      docs/scope|freshness/report|e2e/prs-memory|demo-pictures/retake|publish-release/validate) continue ;;
+      freshness/report|e2e/prs-memory|demo-pictures/retake|publish-release/validate) continue ;;
       e2e/build-fixture)
         yq -e '.jobs.build-fixture.needs == "e2e-scope" and (.jobs.build-fixture.if | contains("github.event_name == '\''pull_request'\'' && needs.e2e-scope.result == '\''success'\''"))' "$file" >/dev/null
         continue ;;
@@ -33,6 +35,10 @@ for file in .github/workflows/*.yml; do
     fi
   done < "$tmp/steps"
 done
+
+# The docs scope job runs first in a docs PR run, so it must run the check too.
+yq -e '[.jobs.scope.steps[] | select(.uses == "./.github/actions/verify-pr-merge")] | length == 1' \
+  .github/workflows/docs.yml >/dev/null || { echo "Missing PR merge check in docs/scope" >&2; exit 1; }
 
 # The step's compare call reads with github.token, so every job that runs
 # it needs contents: read, from its own permissions block or, when it has
