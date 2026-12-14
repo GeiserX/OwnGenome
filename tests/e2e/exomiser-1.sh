@@ -19,8 +19,9 @@
 #     the genotypes are in the VCF's sample order, which is not the PED's, so
 #     the words name the proband as the carrier;
 #   - the three modules in a small Nextflow workflow: the same files as step 48,
-#     byte for byte, for the one person and for the family (an empty PED for
-#     the one person);
+#     for the one person and for the family (an empty PED for the one person),
+#     but for what Exomiser draws or picks afresh on each run (the p-value, and
+#     the disease it names among those of equal score);
 #   - main.nf -stub with --hpo: the tool turns on, its files reach HTML_REPORT;
 #     --tools exomiser without --hpo, and a malformed --hpo, stop the run.
 . "$(dirname "$0")/lib.sh"
@@ -223,6 +224,27 @@ no_pvalue() {
   awk -F'\t' -v OFS='\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "p_value" || $i == "P-VALUE") c = i}
     {o = ""; for (i = 1; i <= NF; i++) if (i != c) o = o (o == "" ? "" : OFS) $i; print o}' "$1"
 }
+# Exomiser 15.1.0 breaks no tie between a gene's diseases (or its best models)
+# of equal score: ModelPhenotypeMatch.compareTo compares the score alone, and
+# findTopDiseaseMatch (AcmgAssignmentCalculator) takes the first after a sort on
+# it, so which one a run names follows an order that changes from run to run.
+# Two runs of step 48 on the same files gave DOCK8 (in the quartet's ranks)
+# ORPHA:217390 once and OMIM:243700 the next. All else matches; these take out
+# only those names.
+# untie FILE VARIANTS: FILE with each EXOMISER_ACMG_DISEASE_ID and _NAME of
+# VARIANTS (the Exomiser variants TSV FILE was made from) as <disease>.
+untie() {
+  awk -F'\t' 'FNR == NR {
+      if (FNR == 1) {for (i = 1; i <= NF; i++) if ($i == "EXOMISER_ACMG_DISEASE_ID" || $i == "EXOMISER_ACMG_DISEASE_NAME") c[i] = 1; next}
+      for (i in c) if ($i != "" && $i != ".") d[$i] = 1; next}
+    {for (k in d) while ((x = index($0, k)) > 0) $0 = substr($0, 1, x - 1) "<disease>" substr($0, x + length(k)); print}' "$2" "$1"
+}
+# genes_untied FILE: Exomiser's genes TSV without the p-value and the
+# *_EVIDENCE columns, the text that names each gene's best model.
+genes_untied() {
+  awk -F'\t' -v OFS='\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "P-VALUE" || $i ~ /_EVIDENCE$/) c[i] = 1}
+    {o = ""; for (i = 1; i <= NF; i++) if (!(i in c)) o = o (o == "" ? "" : OFS) $i; print o}' "$1"
+}
 if command -v nextflow >/dev/null; then
   NP="${CASE_TMP}/project"
   rm -rf "$NP" && mkdir -p "$NP"
@@ -272,15 +294,18 @@ NFCONF
   NF_RC=${PIPESTATUS[0]}
   check_eq "nextflow run exits 0" "$NF_RC" 0
   [ "$NF_RC" = 0 ] || grep -E 'Error executing process|Command exit status|Command error' -A 8 "${CASE_TMP}/.nextflow.log" | head -60
-  for f in "${S}_exomiser.txt" "${S}_exomiser_terms.tsv"; do
-    check "the module's ${f} is step 48's, byte for byte" cmp -s "${CASE_TMP}/bash-out/${f}" "${CASE_TMP}/nf-out/${S}/exomiser/${f}"
-  done
+  BV="${CASE_TMP}/bash-out/${S}_exomiser.variants.tsv" NV="${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.variants.tsv"
+  check "the module's ${S}_exomiser_terms.tsv is step 48's, byte for byte" \
+    cmp -s "${CASE_TMP}/bash-out/${S}_exomiser_terms.tsv" "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_terms.tsv"
+  check "the module's ${S}_exomiser.txt is step 48's but for the tied disease names" \
+    cmp -s <(untie "${CASE_TMP}/bash-out/${S}_exomiser.txt" "$BV") <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.txt" "$NV")
   # Exomiser draws the random scores behind its p-value afresh on every run
   # (CombinedScorePvalueCalculator), so the two tables match without it.
-  for f in "${S}_exomiser_top.tsv" "${S}_exomiser.genes.tsv"; do
-    check "the module's ${f} is step 48's but for the p-value" \
-      cmp -s <(no_pvalue "${CASE_TMP}/bash-out/${f}") <(no_pvalue "${CASE_TMP}/nf-out/${S}/exomiser/${f}")
-  done
+  check "the module's ${S}_exomiser_top.tsv is step 48's but for the p-value and the tied disease names" \
+    cmp -s <(no_pvalue <(untie "${CASE_TMP}/bash-out/${S}_exomiser_top.tsv" "$BV")) \
+      <(no_pvalue <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_top.tsv" "$NV"))
+  check "the module's ${S}_exomiser.genes.tsv is step 48's but for the p-value and the tied models" \
+    cmp -s <(genes_untied "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv") <(genes_untied "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.genes.tsv")
   check "and the p-value column was there to take out" \
     test "$(no_pvalue "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv" | head -n 1 | awk -F'\t' '{print NF}')" \
     -lt "$(head -n 1 "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv" | awk -F'\t' '{print NF}')"
@@ -299,13 +324,18 @@ NFCONF
   check_eq "the family nextflow run exits 0" "$NF_RC" 0
   [ "$NF_RC" = 0 ] || grep -E 'Error executing process|Command exit status|Command error' -A 8 "${CASE_TMP}/.nextflow.log" | head -60
   NFF="${CASE_TMP}/nf-family-out/${P}/exomiser"
-  for f in "${P}_exomiser.txt" "${P}_exomiser_terms.tsv" "${P}_exomiser.ped"; do
-    check "the family run's ${f} is step 48's, byte for byte" cmp -s "${CASE_TMP}/bash-family-out/${f}" "${NFF}/${f}"
+  BFO="${CASE_TMP}/bash-family-out"
+  for f in "${P}_exomiser_terms.tsv" "${P}_exomiser.ped"; do
+    check "the family run's ${f} is step 48's, byte for byte" cmp -s "${BFO}/${f}" "${NFF}/${f}"
   done
-  for f in "${P}_exomiser_top.tsv" "${P}_exomiser.genes.tsv"; do
-    check "the family run's ${f} is step 48's but for the p-value" \
-      cmp -s <(no_pvalue "${CASE_TMP}/bash-family-out/${f}") <(no_pvalue "${NFF}/${f}")
-  done
+  check "the family run's ${P}_exomiser.txt is step 48's but for the tied disease names" \
+    cmp -s <(untie "${BFO}/${P}_exomiser.txt" "${BFO}/${P}_exomiser.variants.tsv") \
+      <(untie "${NFF}/${P}_exomiser.txt" "${NFF}/${P}_exomiser.variants.tsv")
+  check "the family run's ${P}_exomiser_top.tsv is step 48's but for the p-value and the tied disease names" \
+    cmp -s <(no_pvalue <(untie "${BFO}/${P}_exomiser_top.tsv" "${BFO}/${P}_exomiser.variants.tsv")) \
+      <(no_pvalue <(untie "${NFF}/${P}_exomiser_top.tsv" "${NFF}/${P}_exomiser.variants.tsv"))
+  check "the family run's ${P}_exomiser.genes.tsv is step 48's but for the p-value and the tied models" \
+    cmp -s <(genes_untied "${BFO}/${P}_exomiser.genes.tsv") <(genes_untied "${NFF}/${P}_exomiser.genes.tsv")
   check_eq "and Exomiser gave the proband's 0/1 third, in the VCF's order" "$(cell "${NFF}/${P}_exomiser_top.tsv" 1 genotype)" "0/0:0/0:0/1:0/0"
 
   # The EXOMISER task's own containerOptions replace the docker profile's
