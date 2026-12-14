@@ -56,7 +56,17 @@ In a viewport at most 330 px tall, such as the map's reads panel, the viewer hid
 | `REF_FASTA` | as in every step | The reference. Its `.fai` must sit beside it. |
 | `OG` | `bin/og` | The `og` binary to run. |
 
-The script leaves out a file it does not find, and says so. A BAM or CRAM needs its index (`.bai`, `.crai`, or a `.csi` beside a BAM) beside it.
+The script leaves out a file it does not find, and says so.
+
+The reads (a BAM or a CRAM) are read through an index the viewer builds from them. The viewer never sends the `.bai`, `.crai` or `.csi` beside the reads: a stale one makes igv.js seek to the wrong places, and reads silently go missing from the view. It does not change those files.
+
+- **One build per version of the file.** A version is the file's device, inode, size, mtime and ctime. Every write moves the ctime, and no user can set it, so even a rewrite of the same size with its mtime put back is a new version. The viewer starts the build in the background when it starts (`og view serve`, and the live site for each run), one build at a time, once the file's last change is 2 seconds old. htslib builds it, the same code as `samtools index`, from the bytes of the open file. A CRAM's `.crai` needs no reference.
+- **The reads wait; the rest works.** While the build runs, the reads track is left out, and the page says how far the build is ("preparing the reads index (n%)"). The page asks again every 5 seconds and adds the reads when the index is ready. Reads are never shown through a partial or stale index.
+- **What it costs.** On a synthetic BAM of one tenth of a 30x genome (3.3 GB), the build took 35 to 45 seconds with 4 threads, and 216 seconds once when other jobs kept the disk busy. That is about 6 to 8 minutes for a 30x BAM on a quiet machine, once per version of the file. A CRAM build is one read of the file.
+- **Where it is kept.** In the per-user cache folder: `~/Library/Caches/owngenome/reads-index` on macOS, `$XDG_CACHE_HOME/owngenome/reads-index` (else `~/.cache/owngenome/reads-index`) elsewhere. The folder is private (mode 0700), outside the run folder, and keeps at most 1 GiB: the least recently used indexes go first. A later start finds the index there with one `stat`.
+- **When the reads change.** The URLs of the reads and of their index carry a generation, a hash of the version. After a change, both answer 409 and the page says to reload; the reload builds the index of the new version.
+- **What is refused.** Reads no index can be built for (not sorted by coordinate, or not BAM or CRAM) and a file that ends before its end-of-file marker (cut short, or still being written) are left out, and the page says why.
+- **A stale index beside a BAM is named.** When the `.bai` beside a BAM has htslib's per-reference counts and they differ from the build's, the page says the file beside the BAM does not match it. A valid index from another tool can differ byte for byte, so the viewer makes no such claim from the bytes alone.
 
 A VCF is read in pieces through a `.tbi` the viewer builds in memory from that VCF. The viewer never sends the `.tbi` or `.csi` beside a VCF, which may be stale or belong to another file, and it does not change them. A VCF with only a `.csi` beside it gets a built `.tbi` too, when one can be built.
 
@@ -96,7 +106,7 @@ Then open `http://127.0.0.1:8765/` on your computer. The report's links work the
 
 ## From the live site
 
-`scripts/owngenome-live.sh` starts the [live site](live-site.md) with the viewer: each run has it at `/runs/<run>/viewer/`, behind the site's password, and the report the site serves points its Viewer links there. The site's viewer (`rust/crates/og-live/src/viewer.rs`) uses the same page and the files `owngenome-view.sh` picks by default (the run folder's BAM or CRAM with its index, its VCF and its SV VCF with the index the viewer builds for each, and `REF_FASTA`). The `READS`, `VCF`, `SV_VCF`, `ALIGN_DIR` and `VCF_DIR` overrides do not apply there, and a reads track whose file or index is a symlink out of `GENOME_DIR` is left out, as is a VCF that is such a symlink. The `.tbi` or `.csi` beside a VCF is never read, so a symlinked one changes nothing. The first start downloads igv.js the same way. `OWNGENOME_LIVE_VIEWER=off` starts the site without it.
+`scripts/owngenome-live.sh` starts the [live site](live-site.md) with the viewer: each run has it at `/runs/<run>/viewer/`, behind the site's password, and the report the site serves points its Viewer links there. The site's viewer (`rust/crates/og-live/src/viewer.rs`) uses the same page and the files `owngenome-view.sh` picks by default (the run folder's BAM or CRAM, its VCF and its SV VCF, each with the index the viewer builds for it, and `REF_FASTA`). The `READS`, `VCF`, `SV_VCF`, `ALIGN_DIR` and `VCF_DIR` overrides do not apply there, and a reads track whose file is a symlink out of `GENOME_DIR` is left out, as is a VCF that is such a symlink. The `.tbi` or `.csi` beside a VCF is never read, so a symlinked one changes nothing. The first start downloads igv.js the same way. `OWNGENOME_LIVE_VIEWER=off` starts the site without it.
 
 On the genome map, zoom below 50 kb and press **R** or select **See the reads**. The **Reads** gauge opens a 2 kb view. A finding's map card also offers **See the reads**, centred on its position with 50 bases on each side. The panel otherwise starts at the nearest open finding in view, or at the view itself. Moving the map updates the viewer's locus. Alignments are visible up to 50 kb.
 
@@ -125,6 +135,7 @@ The server starts at once. How fast a view loads depends on the disk and the rea
 - the server listens on 127.0.0.1 and not on the machine's other address;
 - it answers byte ranges of the BAM exactly, and refuses unknown paths, a foreign `Host` and a forwarded request;
 - the index of each VCF is built from that VCF: a stale `.tbi`, a `.csi` of another file, or a `.csi` alone beside it is never sent, on `og view serve` and on the live site;
+- the index of the reads is built from them: a stale `.bai` beside a BAM, or a `.crai` beside a CRAM, is never sent, on `og view serve` and on the live site, and htslib finds every read through the index that is sent; a BAM rewritten in place with its size and mtime kept gets a new index, and the old URLs answer 409; a cut-short or unsorted BAM is left out with the reason; while the index builds, the reads are left out with a note and their index answers 503; the live site starts the build when it starts; and only a `.bai` whose htslib counts differ is called stale;
 - a VCF replaced while a page is open is never read through the old index (409), and a reload gets the new VCF and its index;
 - a VCF touched while its index is built is never loaded whole, and the next build is used;
 - a VCF no index can be built for is loaded whole at 16 MiB and left out, with the reason, at one byte more;

@@ -7,9 +7,10 @@
 //!   /igv.min.js       the pinned igv.js release owngenome-view.sh checked by sha256
 //!   /config.json      the reference, the tracks and the start locus (build_config)
 //!   /data/<n>/<name>  the n-th file of the config, its name percent-encoded in
-//!                     the URL: the reference FASTA and its .fai, the BAM or CRAM
-//!                     and its index; for the VCF and the SV VCF, and the .tbi
-//!                     this server builds for each ([`vcf_index`]), the URL is
+//!                     the URL: the reference FASTA and its .fai; for the BAM or
+//!                     CRAM and the index this server builds for it
+//!                     ([`reads`]), the VCF and the SV VCF, and the .tbi it
+//!                     builds for each ([`vcf_index`]), the URL is
 //!                     /data/<n>/<generation>/<name> ([`open_slot`])
 //! ```
 //!
@@ -171,11 +172,6 @@ pub fn check_locus(locus: Option<&str>, contigs: &[(String, u64)]) -> Result<Str
     Ok(locus.to_owned())
 }
 
-/// The first of these files that exists.
-fn index_of(names: &[PathBuf]) -> Option<PathBuf> {
-    names.iter().find(|n| n.is_file()).cloned()
-}
-
 /// `path` with `suffix` added to its name.
 fn plus(path: &Path, suffix: &str) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
@@ -255,43 +251,54 @@ pub fn unquote(text: &str) -> String {
 }
 
 /// A file the viewer may send: one on disk, a VCF, or the `.tbi` it builds
-/// in memory from the VCF at that path ([`vcf_index`]). A `.tbi` or `.csi`
-/// beside a VCF is never sent: it may be stale, or another file's.
+/// in memory from the VCF at that path ([`vcf_index`]); the reads (a BAM or
+/// CRAM), or the index it builds from the reads at that path ([`reads`]).
+/// An index beside a VCF or beside the reads is never sent: it may be
+/// stale, or another file's.
 ///
-/// The URL of a VCF and of its index carries the VCF's generation
-/// (`data/<n>/<generation>/<name>`): both answer only while the VCF is
-/// still the file that generation names, so a page never reads one
-/// version of a VCF through the index of another ([`open_slot`]).
+/// The URL of a VCF or of the reads, and of its index, carries a
+/// generation (`data/<n>/<generation>/<name>`): both answer only while the
+/// file is still the one that generation names, so a page never reads one
+/// version of a file through the index of another ([`open_slot`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Served {
     File(PathBuf),
     Vcf(PathBuf),
     PrivateTbi(PathBuf),
+    Reads(PathBuf),
+    ReadsIndex(PathBuf),
 }
 
 impl Served {
     /// The file on disk: the file itself, or the VCF of a private index.
     pub fn path(&self) -> &Path {
         match self {
-            Served::File(p) | Served::Vcf(p) | Served::PrivateTbi(p) => p,
+            Served::File(p)
+            | Served::Vcf(p)
+            | Served::PrivateTbi(p)
+            | Served::Reads(p)
+            | Served::ReadsIndex(p) => p,
         }
     }
 
     /// The name its URL ends with. A private index is `<VCF name>.tbi`, the
-    /// ending readers expect of a tabix index.
+    /// ending readers expect of a tabix index, or `<reads name>.bai` or
+    /// `.crai` ([`reads::index_name`]).
     pub fn name(&self) -> String {
         match self {
-            Served::File(p) | Served::Vcf(p) => file_name(p),
+            Served::File(p) | Served::Vcf(p) | Served::Reads(p) => file_name(p),
             Served::PrivateTbi(p) => file_name(p) + ".tbi",
+            Served::ReadsIndex(p) => reads::index_name(p),
         }
     }
 
-    /// Whether its URL carries the VCF's generation.
+    /// Whether its URL carries a generation.
     fn has_generation(&self) -> bool {
         !matches!(self, Served::File(_))
     }
 }
 
+pub mod reads;
 mod snapshot;
 
 /// The most bytes of a VCF the viewer sends in one answer, as stored
@@ -520,6 +527,11 @@ pub const NO_INDEX: &str = "no index can be built for this VCF as it is now: rel
 /// ... it is changing, or cannot be read now (503).
 pub const UNSETTLED: &str =
     "this VCF is changing or cannot be read now: reload the page in a moment";
+/// Why the reads, or their index, are not sent: they changed after the
+/// page loaded (409) ...
+pub const STALE_READS: &str = "the reads changed after the page loaded: reload the page";
+/// ... or they cannot be read now (503).
+pub const UNSETTLED_READS: &str = "the reads cannot be read now: reload the page";
 
 /// The bytes of an answer and how many there are.
 pub struct Body {
@@ -658,13 +670,18 @@ pub fn slot<'a>(files: &'a [Option<Served>], rest: &str) -> Option<(&'a Served, 
 /// the `Range` header `range`: bytes of the VCF that match the build the
 /// generation names ([`staged`]), or the index of that build; else the
 /// status and the reason. A request for more than [`WHOLE_LIMIT`] bytes of
-/// a VCF, whole or as a range, is refused (413), whatever its generation. A
-/// plain file is not answered here.
+/// a VCF, whole or as a range, is refused (413), whatever its generation.
+/// The reads, and their index, answer while the reads are the version the
+/// generation names ([`reads::generation`]); the index answers 503 while
+/// it is being built. A plain file is not answered here.
 pub fn open_slot(
     f: &Served,
     generation: Option<&str>,
     range: Option<&str>,
 ) -> Result<Body, (u16, &'static str)> {
+    if let Served::Reads(p) | Served::ReadsIndex(p) = f {
+        return open_reads(f, p, generation);
+    }
     let (Served::Vcf(vcf) | Served::PrivateTbi(vcf)) = f else {
         return Err((404, "not found"));
     };
@@ -701,6 +718,41 @@ pub fn open_slot(
     }
 }
 
+/// [`open_slot`] of the reads `p` or of their index.
+fn open_reads(f: &Served, p: &Path, generation: Option<&str>) -> Result<Body, (u16, &'static str)> {
+    let gone = |e: io::Error| match e.kind() {
+        io::ErrorKind::NotFound => (404, "not found"),
+        _ => (503, UNSETTLED_READS),
+    };
+    if matches!(f, Served::Reads(_)) {
+        let file = File::open(p).map_err(gone)?;
+        let k = key(&file.metadata().map_err(gone)?);
+        if generation != Some(reads::generation(&k).as_str()) {
+            return Err((409, STALE_READS));
+        }
+        return Ok(Body {
+            size: k.size(),
+            reader: Box::new(file),
+        });
+    }
+    let (k, state) = reads::state(p).map_err(gone)?;
+    if generation != Some(reads::generation(&k).as_str()) {
+        return Err((409, STALE_READS));
+    }
+    match state {
+        reads::State::Ready(at) => {
+            let file = File::open(at).map_err(|_| (503, reads::PREPARING))?;
+            let size = file.metadata().map_err(|_| (503, reads::PREPARING))?.len();
+            Ok(Body {
+                size,
+                reader: Box::new(file),
+            })
+        }
+        reads::State::Preparing(_) => Err((503, reads::PREPARING)),
+        reads::State::Refused(why) => Err((409, why)),
+    }
+}
+
 /// What a config is built from, kept so the servers can build it again.
 #[derive(Debug, Clone)]
 struct Inputs {
@@ -722,6 +774,9 @@ pub struct Config {
     pub locus: String,
     pub sample: String,
     pub notes: Vec<String>,
+    /// While the reads index is built: the note that says how far it is.
+    /// The page asks for the config again until it is gone.
+    pub pending: Option<String>,
     inputs: Inputs,
 }
 
@@ -810,31 +865,47 @@ pub fn build_config(
         ("indexURL", url(file(&fai))),
     ]);
     let mut tracks = Vec::new();
+    let mut pending = None;
     if let Some(reads) = reads {
-        let cram = reads.to_string_lossy().ends_with(".cram");
-        let stem = reads.with_extension("");
-        let idx = index_of(&if cram {
-            vec![plus(reads, ".crai"), plus(&stem, ".crai")]
-        } else {
-            vec![
-                plus(reads, ".bai"),
-                plus(&stem, ".bai"),
-                plus(reads, ".csi"),
-            ]
-        })
-        .ok_or_else(|| {
-            format!(
-                "no index beside {}: run samtools index on it",
-                reads.display()
-            )
-        })?;
-        tracks.push(obj(vec![
-            ("name", Value::Str(format!("{sample} reads"))),
-            ("type", s("alignment")),
-            ("format", s(if cram { "cram" } else { "bam" })),
-            ("url", url(file(reads))),
-            ("indexURL", url(file(&idx))),
-        ]));
+        let at = file(reads).path().to_owned();
+        let label = format!("{sample} reads");
+        let fname = file_name(&at);
+        let state = reads::state(&at);
+        let g = state
+            .as_ref()
+            .map(|(k, _)| reads::generation(k))
+            .unwrap_or_default();
+        let reads_url = push(Served::Reads(at.clone()), Some(&g));
+        let index_url = push(Served::ReadsIndex(at.clone()), Some(&g));
+        match state {
+            Err(e) => notes.push(format!(
+                "{label} are not shown: {fname} cannot be read now ({e}). Reload the page to try again."
+            )),
+            Ok((_, reads::State::Preparing(pct))) => {
+                pending = Some(format!(
+                    "{label} are not shown yet: preparing the reads index ({pct}%). The viewer builds \
+                     it once for each version of {fname}; they appear when it is done."
+                ));
+            }
+            Ok((_, reads::State::Refused(why))) => {
+                notes.push(format!("{label} are not shown: {why}."));
+            }
+            Ok((_, reads::State::Ready(built))) => {
+                if let Some(side) = reads::stale_sidecar(&at, &built) {
+                    notes.push(format!(
+                        "The index file beside {fname} ({side}) does not match it (it may be \
+                         stale); OwnGenome built its own."
+                    ));
+                }
+                tracks.push(obj(vec![
+                    ("name", Value::Str(label)),
+                    ("type", s("alignment")),
+                    ("format", s(if reads::is_cram(&at) { "cram" } else { "bam" })),
+                    ("url", reads_url),
+                    ("indexURL", index_url),
+                ]));
+            }
+        }
     }
     for (path, name) in [(vcf, "small variants"), (sv_vcf, "structural variants")] {
         let Some(path) = path else { continue };
@@ -886,12 +957,16 @@ pub fn build_config(
     if !notes.is_empty() {
         json.push(("notes", Value::Array(notes.iter().map(|n| s(n)).collect())));
     }
+    if let Some(p) = &pending {
+        json.push(("pending", s(p)));
+    }
     Ok(Config {
         json: obj(json),
         files,
         locus,
         sample: sample.to_owned(),
         notes,
+        pending,
         inputs,
     })
 }
@@ -1453,7 +1528,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     };
     let bound = listener.local_addr().map_or(port, |a| a.port());
-    for note in &cfg.notes {
+    for note in cfg.notes.iter().chain(&cfg.pending) {
         let _ = writeln!(err, "NOTE: {note}");
     }
     let _ = writeln!(

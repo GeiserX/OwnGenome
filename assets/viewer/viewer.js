@@ -6,7 +6,8 @@
 // The state goes on <html data-pgp-status>: "loading", "ready",
 // "track failed: <status>" or "error: <why>"; a request the
 // Content-Security-Policy blocked is added to data-pgp-blocked, the config's
-// notes (why a VCF is not shown) to data-pgp-notes, and what the page says
+// notes (why a VCF is not shown) to data-pgp-notes, the note on a reads
+// index still being built to data-pgp-pending, and what the page says
 // about a track the server refused to data-pgp-track-errors. rust/crates/og-live/tests/port_viewer.rs reads them from a
 // headless browser.
 "use strict";
@@ -154,6 +155,68 @@
     if (!trackErrors.length) {
       root.dataset.pgpStatus = "ready";
     }
+    if (typeof cfg.pending === "string") {
+      awaitReads(browser, cfg.pending, cfg.tracks.length);
+    }
+  }
+
+  // While the server builds the reads index, the config leaves the reads out
+  // and says how far the build is (cfg.pending). The page shows that note, asks
+  // for the config again every 5 seconds, and adds the reads track when the
+  // config has it. Every other track works meanwhile.
+  function awaitReads(browser, note, shown) {
+    const box = document.getElementById("notes");
+    const p = document.createElement("p");
+    box.prepend(p);
+    box.hidden = false;
+    function say(text) {
+      p.textContent = text;
+      root.dataset.pgpPending = text;
+    }
+    say(note);
+    function again() {
+      window.setTimeout(async function () {
+        let cfg;
+        try {
+          const resp = await fetch("config.json", { cache: "no-store" });
+          if (!resp.ok) {
+            again();
+            return;
+          }
+          cfg = await resp.json();
+        } catch (e) {
+          again();
+          return;
+        }
+        const reads = cfg.tracks.find(function (t) {
+          return t.type === "alignment";
+        });
+        if (reads) {
+          reads.visibilityWindow = 50000;
+          p.remove();
+          delete root.dataset.pgpPending;
+          box.hidden = !box.childElementCount;
+          await browser.loadTrack(reads);
+          root.dataset.pgpTracks = String(shown + 1);
+        } else if (typeof cfg.pending === "string") {
+          say(cfg.pending);
+          again();
+        } else {
+          p.remove();
+          delete root.dataset.pgpPending;
+          const why = (Array.isArray(cfg.notes) ? cfg.notes : []).find(function (n) {
+            return n.indexOf(" reads are not shown") >= 0;
+          });
+          if (why) {
+            const q = document.createElement("p");
+            q.textContent = why;
+            box.prepend(q);
+          }
+          box.hidden = !box.childElementCount;
+        }
+      }, 5000);
+    }
+    again();
   }
 
   start().catch(function (e) {

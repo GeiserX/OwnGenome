@@ -765,25 +765,47 @@ fn viewer_part(
     req.out().flush()
 }
 
-/// `(config, files)` of one run's viewer: the run folder's reads, VCF and SV
-/// VCF that lie inside the run and the root, each track with its index
-/// there too (a VCF's index is built from it, [`viewer::vcf_index`]).
-/// Files 0 and 1 are the reference and its `.fai`, from any folder.
-fn run_config(
-    live: &Live,
-    run: &str,
-    d: &Path,
-) -> Result<(Value, Vec<Option<viewer::Served>>), String> {
+/// Whether a path resolves inside both the run folder `d` and the root.
+fn in_run(live: &Live, d: &Path) -> impl Fn(&Path) -> bool {
     let top = realpath(d);
     let root = live.root.clone();
-    let ok = |p: &Path| {
+    move |p: &Path| {
         let real = realpath(p);
         [&top, &root].iter().all(|t| {
             let mut pre = t.to_string_lossy().trim_end_matches('/').to_owned();
             pre.push('/');
             real.to_string_lossy().starts_with(&pre)
         })
-    };
+    }
+}
+
+/// Starts building the index of each run's reads, in the background, so
+/// the viewer has it ready when a page asks ([`viewer::reads`]): at
+/// server start, when the viewer is set up.
+pub fn prepare_reads(live: &Live) {
+    if viewer_ready(live).is_some() {
+        return;
+    }
+    for (name, run) in live.runs() {
+        let Some(d) = run.dir else { continue };
+        let ok = in_run(live, &d);
+        if let Some(reads) = viewer::sample_files(&d, &name).reads.filter(|p| ok(p)) {
+            let at = std::path::absolute(&reads).unwrap_or(reads);
+            viewer::reads::prepare(&at);
+        }
+    }
+}
+
+/// `(config, files)` of one run's viewer: the run folder's reads, VCF and SV
+/// VCF that lie inside the run and the root, each with the index the
+/// viewer builds for it ([`viewer::reads`], [`viewer::vcf_index`]). Files
+/// 0 and 1 are the reference and its `.fai`, from any folder.
+fn run_config(
+    live: &Live,
+    run: &str,
+    d: &Path,
+) -> Result<(Value, Vec<Option<viewer::Served>>), String> {
+    let ok = in_run(live, d);
     let sfiles = viewer::sample_files(d, run);
     let keep = |p: Option<PathBuf>| p.filter(|p| ok(p));
     // A VCF's index and marker are checked against the root before the

@@ -1191,6 +1191,10 @@ impl Server {
             .collect();
         live.allowed.extend(more);
         let live = Arc::new(live);
+        // The reads indexes of the runs' viewers build in the background
+        // from the start, one at a time.
+        let early = Arc::clone(&live);
+        thread::spawn(move || crate::plugins::prepare_reads(&early));
         let (ingest_addr, ingest) = match ingest_listener {
             Some(l) => (
                 Some(l.local_addr().map_err(|e| e.to_string())?),
