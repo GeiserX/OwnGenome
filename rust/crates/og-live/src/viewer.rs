@@ -2142,7 +2142,8 @@ mod tests {
         // Control: once the file settles, the track and its index are shown.
         let cfg = build_config("S", &fasta, None, Some(&vcf), None, None).unwrap();
         let text = cfg.to_json();
-        assert!(text.contains("secret-name.vcf.gz.tbi"), "{text}");
+        let tbi = Served::PrivateTbi(vcf.clone()).name();
+        assert!(text.contains(&tbi), "{text}");
         assert!(cfg.notes.is_empty(), "{:?}", cfg.notes);
     }
 
