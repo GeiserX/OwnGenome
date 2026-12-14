@@ -656,10 +656,12 @@ pub fn slot<'a>(files: &'a [Option<Served>], rest: &str) -> Option<(&'a Served, 
 
 /// The answer to a request for the VCF or index `f` of `generation`, with
 /// the `Range` header `range`: bytes of the VCF that match the build the
-/// generation names ([`staged`]), or the index of that build; else the
+/// generation names (`staged`), or the index of that build; else the
 /// status and the reason. A request for more than [`WHOLE_LIMIT`] bytes of
 /// a VCF, whole or as a range, is refused (413), whatever its generation. A
-/// plain file is not answered here.
+/// range of the VCF past its end builds nothing: the answer has the VCF's
+/// size and no bytes, so the sender answers 416. A plain file is not
+/// answered here.
 pub fn open_slot(
     f: &Served,
     generation: Option<&str>,
@@ -676,6 +678,14 @@ pub fn open_slot(
     let span = match parse_range(range, size) {
         Range::Whole => size,
         Range::Part(a, b) => b - a + 1,
+        // The sender reads the same range against this size: 416 with
+        // `Content-Range: bytes */<size>`, and no build for it.
+        Range::Bad if matches!(f, Served::Vcf(_)) => {
+            return Ok(Body {
+                reader: Box::new(Cursor::new(Vec::new())),
+                size,
+            });
+        }
         Range::Bad => 0,
     };
     if matches!(f, Served::Vcf(_)) && span > WHOLE_LIMIT {
@@ -877,7 +887,19 @@ pub fn build_config_with(
                 ));
                 continue;
             }
-            Ok((_, _, Index::Built(_) | Index::Unsettled(_))) => t.push(("indexURL", tbi_url)),
+            Ok((_, _, Index::Built(_))) => t.push(("indexURL", tbi_url)),
+            // Without a build the URLs only reserve the slots.
+            Ok((_, _, Index::Unsettled(_))) if !index_vcfs => t.push(("indexURL", tbi_url)),
+            // Every try saw the file change or fail to read: its generation
+            // names no bytes, so no request under it could be answered. The
+            // slots stay reserved, and the note names no file.
+            Ok((_, _, Index::Unsettled(_))) => {
+                notes.push(format!(
+                    "{label} are not shown: the file is changing or cannot be read now. \
+                     Reload the page in a moment."
+                ));
+                continue;
+            }
             Ok((_, size, Index::Refused(_))) if size <= WHOLE_LIMIT => {
                 t.push(("indexed", Value::Bool(false)));
             }
@@ -886,8 +908,8 @@ pub fn build_config_with(
             Ok((_, size, Index::Refused(_))) => {
                 notes.push(format!(
                     "{label} are not shown: no index can be built for {fname}, and at {:.1} MiB \
-                     it is larger than the {} MiB the viewer loads whole. Sort it and compress it with \
-                     bgzip, so the viewer can index it.",
+                     it is larger than the {} MiB the viewer loads whole. docs/viewer.md lists \
+                     what the viewer can index.",
                     size as f64 / f64::from(1 << 20),
                     WHOLE_LIMIT >> 20
                 ));
@@ -2032,6 +2054,96 @@ mod tests {
 
     fn contigs() -> Vec<(String, u64)> {
         vec![("chr1".into(), 3000), ("chr2".into(), 1000)]
+    }
+
+    #[test]
+    fn a_vcf_range_past_the_end_answers_416_and_builds_nothing() {
+        // An unsatisfiable range needs only the size: the sender answers
+        // 416 with the VCF's size, and no index is built for it.
+        let dir = scratch("range-past-end");
+        let vcf = dir.join("S.vcf.gz");
+        let bytes = big_vcf(&vcf);
+        let size = bytes.len() as u64;
+        for range in [format!("bytes={size}-"), format!("bytes={}-", size + 9)] {
+            let b = open_slot(&Served::Vcf(vcf.clone()), Some("0000"), Some(&range))
+                .map_err(|e| e.0)
+                .unwrap_or_else(|code| panic!("{range}: {code}"));
+            assert_eq!(b.size, size, "{range}");
+            assert_eq!(parse_range(Some(&range), b.size), Range::Bad, "{range}");
+            let mut out = Vec::new();
+            let mut reader = b.reader;
+            let code = send_part(&mut out, false, "x", &mut reader, b.size, Some(&range)).unwrap();
+            let head = String::from_utf8_lossy(&out);
+            assert_eq!(code, 416, "{head}");
+            assert!(
+                head.contains(&format!("Content-Range: bytes */{size}")),
+                "{head}"
+            );
+        }
+        assert_eq!(index_builds(&vcf), 0, "a range past the end built an index");
+        // Control: a range inside the file builds the index, and the count
+        // sees it.
+        let (g, _, i) = vcf_index(&vcf).unwrap();
+        assert!(matches!(i, Index::Built(_)), "{i:?}");
+        assert_eq!(answer(&vcf, &g, "bytes=0-9"), Ok(bytes[..10].to_vec()));
+        assert!(index_builds(&vcf) > 0, "the control built no index");
+    }
+
+    #[test]
+    fn a_vcf_that_changes_on_every_try_gets_no_track_and_a_reload_note() {
+        // Every config build sees the file grow: the track is left out and
+        // the note names no file, but its slots stay reserved.
+        let dir = scratch("unsettled-config");
+        let fasta = dir.join("ref.fa");
+        fs::write(&fasta, format!(">chr1\n{}\n", "A".repeat(60))).unwrap();
+        fs::write(plus(&fasta, ".fai"), "chr1\t60\t6\t60\t61\n").unwrap();
+        let vcf = dir.join("secret-name.vcf.gz");
+        let bgzf = |text: &str| {
+            let mut w = og_io::bgzf::Writer::new(Vec::new(), NonZero::<usize>::MIN).unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+            w.finish().unwrap()
+        };
+        let head = bgzf(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=60>\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        );
+        let line = bgzf("chr1\t5\t.\tA\tG\t50\tPASS\t.\n");
+        fs::write(&vcf, &head).unwrap();
+        let w = vcf.clone();
+        AFTER_PARSE.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |()| {
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(&w)
+                    .unwrap()
+                    .write_all(&line)
+                    .unwrap();
+            }));
+        });
+        let cfg = build_config("S", &fasta, None, Some(&vcf), None, None);
+        AFTER_PARSE.with(|h| *h.borrow_mut() = None);
+        let cfg = cfg.unwrap();
+        let text = cfg.to_json();
+        assert!(!text.contains("secret-name"), "{text}");
+        assert!(!text.contains("small variants\""), "{text}");
+        assert_eq!(cfg.notes.len(), 1, "{:?}", cfg.notes);
+        assert!(
+            cfg.notes[0].contains("Reload the page in a moment")
+                && !cfg.notes[0].contains("secret"),
+            "{:?}",
+            cfg.notes
+        );
+        // The reference and its index, then the VCF and its index.
+        assert!(
+            matches!(&cfg.files[2..], [Served::Vcf(_), Served::PrivateTbi(_)]),
+            "{:?}",
+            cfg.files
+        );
+        // Control: once the file settles, the track and its index are shown.
+        let cfg = build_config("S", &fasta, None, Some(&vcf), None, None).unwrap();
+        let text = cfg.to_json();
+        assert!(text.contains("secret-name.vcf.gz.tbi"), "{text}");
+        assert!(cfg.notes.is_empty(), "{:?}", cfg.notes);
     }
 
     #[test]
