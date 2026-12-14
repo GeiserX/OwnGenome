@@ -53,9 +53,9 @@ exit 0
 FAKE
 chmod +x "${T}/bin/df" "${T}/bin/docker"
 export PATH="${T}/bin:${PATH}" FAKE_RM="${T}/rm"
-export E2E_WORK="${T}/work" E2E_LAZY_IMAGES="lazy/deepvariant:1 lazy/pharmcat:2"
+export E2E_WORK="${T}/work" E2E_LAZY_IMAGES="fake-lazy-a fake-lazy-b"
 ROOT="${T}/docker-root"
-BOTH="lazy/deepvariant:1 lazy/pharmcat:2"
+BOTH="fake-lazy-a fake-lazy-b"
 
 # expect WHAT WORK ROOT INFO KEEP_GB WANT: lazy_drop, in a bash of its own
 # under set -euo pipefail (a subshell left of || would run with errexit off),
