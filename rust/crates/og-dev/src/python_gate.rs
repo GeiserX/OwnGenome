@@ -41,28 +41,28 @@ fn decode_escapes(line: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            if bytes[i + 1] == b'x' && i + 3 < bytes.len() {
-                if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4]) {
-                    if let Ok(val) = u8::from_str_radix(hex, 16) {
-                        out.push(char::from(val));
-                        i += 4;
-                        continue;
-                    }
-                }
-            } else if bytes[i + 1] == b'u' && i + 3 < bytes.len() && bytes[i + 2] == b'{' {
-                if let Some(rel_end) = bytes[i + 3..].iter().position(|&b| b == b'}') {
-                    let end = i + 3 + rel_end;
-                    if (1..=6).contains(&rel_end) {
-                        if let Ok(hex) = std::str::from_utf8(&bytes[i + 3..end]) {
-                            if let Ok(val) = u32::from_str_radix(hex, 16) {
-                                if let Some(ch) = char::from_u32(val) {
-                                    out.push(ch);
-                                    i = end + 1;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
+            if bytes[i + 1] == b'x'
+                && i + 3 < bytes.len()
+                && let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4])
+                && let Ok(val) = u8::from_str_radix(hex, 16)
+            {
+                out.push(char::from(val));
+                i += 4;
+                continue;
+            } else if bytes[i + 1] == b'u'
+                && i + 3 < bytes.len()
+                && bytes[i + 2] == b'{'
+                && let Some(rel_end) = bytes[i + 3..].iter().position(|&b| b == b'}')
+                && (1..=6).contains(&rel_end)
+            {
+                let end = i + 3 + rel_end;
+                if let Ok(hex) = std::str::from_utf8(&bytes[i + 3..end])
+                    && let Ok(val) = u32::from_str_radix(hex, 16)
+                    && let Some(ch) = char::from_u32(val)
+                {
+                    out.push(ch);
+                    i = end + 1;
+                    continue;
                 }
             }
         }
@@ -441,12 +441,12 @@ mod tests {
     fn continuations_and_compact_comments_are_scanned_at_their_source_lines() {
         assert_eq!(
             scan_text("script.sh", "printf ok\npython3\\\n    -V\n"),
-            [finding("script.sh", 2, "mention", "python3\\")]
+            [finding("script.sh", 2, "mention", "python3\\", None)]
         );
         for path in ["source.rs", "source.js"] {
             assert_eq!(
                 scan_text(path, "/*python3*/\n"),
-                [finding(path, 1, "mention", "/*python3*/")]
+                [finding(path, 1, "mention", "/*python3*/", None)]
             );
         }
     }
@@ -641,7 +641,9 @@ mod tests {
     }
     #[test]
     fn a_non_utf8_name_cannot_be_silently_ignored() {
-        assert!(matches!(git_path(b"bin/x\xff.sh"), Err(err) if err.contains("not UTF-8")));
+        assert!(
+            matches!(crate::git_files::git_path(b"bin/x\xff.sh"), Err(err) if err.contains("not UTF-8"))
+        );
     }
 
     #[test]
