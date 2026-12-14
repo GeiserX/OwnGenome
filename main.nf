@@ -573,6 +573,58 @@ workflow {
         }
     }
 
+    // Step 48 (--hpo): the proband and the family options, checked at launch,
+    // before the run publishes its start below (which marks every sample's
+    // published report as not ready yet), so a refused launch leaves them as
+    // they were.
+    def proband        = null
+    def affected_ids   = []
+    def unaffected_ids = []
+    if (tools_list.contains('exomiser')) {
+        proband = params.exomiser_proband ?: (seen_samples.size() == 1 ? seen_samples.first() : null)
+        if (!proband) {
+            error "--hpo describes one person and the samplesheet has ${seen_samples.size()} samples: name the one " +
+                  "with --exomiser_proband (${seen_samples.join(', ')})."
+        }
+        if (!seen_samples.contains(proband)) {
+            error "--exomiser_proband ${proband} is not a sample of ${params.input} (${seen_samples.join(', ')})."
+        }
+        // The members named as affected or unaffected, checked here, before the
+        // joint call that takes hours: og exomiser prepare checks them again
+        // against the family VCF.
+        affected_ids   = (params.exomiser_affected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
+        unaffected_ids = (params.exomiser_unaffected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
+        if (!exomiser_family) {
+            if (affected_ids || unaffected_ids) {
+                error "--exomiser_affected and --exomiser_unaffected name family members: add --exomiser_family " +
+                      "(with --pedigree), or leave them out."
+            }
+        } else {
+            if (!family_ids) {
+                error "--exomiser_family ranks on the family's joint call, which --pedigree runs: give --pedigree " +
+                      "(a pedigree naming two or more samples of ${params.input})."
+            }
+            if (!family_ids.contains(proband)) {
+                error "--exomiser_family: the proband ${proband} is not a member of the family ${pedigree} names " +
+                      "among the samples of ${params.input} (${family_ids.join(', ')}). Name a member with --exomiser_proband."
+            }
+            [['--exomiser_affected', affected_ids], ['--exomiser_unaffected', unaffected_ids]].each { label, ids ->
+                def unknown = ids.findAll { !family_ids.contains(it) }
+                if (unknown) {
+                    error "${label} names ${unknown.join(', ')}, not ${unknown.size() > 1 ? 'members' : 'a member'} of the family " +
+                          "(${family_ids.join(', ')})."
+                }
+            }
+            def both = affected_ids.findAll { unaffected_ids.contains(it) }
+            if (both) {
+                error "${both.join(', ')} ${both.size() > 1 ? 'are' : 'is'} named both in --exomiser_affected and --exomiser_unaffected."
+            }
+            if (unaffected_ids.contains(proband)) {
+                error "--exomiser_unaffected names the proband ${proband}, the person the symptoms are of: it cannot be unaffected."
+            }
+        }
+    }
+
     def report_run_id = System.getenv('OWNGENOME_RUN_ID')
     if (report_run_id && !(report_run_id ==~ /[0-9a-f]{32}/)) {
         error 'Invalid run id from run-all.sh'
@@ -1342,48 +1394,6 @@ workflow {
     ch_exomiser_ped      = Channel.empty()
     ch_exomiser_versions = Channel.empty()
     if (tools_list.contains('exomiser')) {
-        def proband = params.exomiser_proband ?: (seen_samples.size() == 1 ? seen_samples.first() : null)
-        if (!proband) {
-            error "--hpo describes one person and the samplesheet has ${seen_samples.size()} samples: name the one " +
-                  "with --exomiser_proband (${seen_samples.join(', ')})."
-        }
-        if (!seen_samples.contains(proband)) {
-            error "--exomiser_proband ${proband} is not a sample of ${params.input} (${seen_samples.join(', ')})."
-        }
-        // The members named as affected or unaffected, checked here, before the
-        // joint call that takes hours: og exomiser prepare checks them again
-        // against the family VCF.
-        def affected_ids   = (params.exomiser_affected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
-        def unaffected_ids = (params.exomiser_unaffected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
-        if (!exomiser_family) {
-            if (affected_ids || unaffected_ids) {
-                error "--exomiser_affected and --exomiser_unaffected name family members: add --exomiser_family " +
-                      "(with --pedigree), or leave them out."
-            }
-        } else {
-            if (!family_ids) {
-                error "--exomiser_family ranks on the family's joint call, which --pedigree runs: give --pedigree " +
-                      "(a pedigree naming two or more samples of ${params.input})."
-            }
-            if (!family_ids.contains(proband)) {
-                error "--exomiser_family: the proband ${proband} is not a member of the family ${pedigree} names " +
-                      "among the samples of ${params.input} (${family_ids.join(', ')}). Name a member with --exomiser_proband."
-            }
-            [['--exomiser_affected', affected_ids], ['--exomiser_unaffected', unaffected_ids]].each { label, ids ->
-                def unknown = ids.findAll { !family_ids.contains(it) }
-                if (unknown) {
-                    error "${label} names ${unknown.join(', ')}, not ${unknown.size() > 1 ? 'members' : 'a member'} of the family " +
-                          "(${family_ids.join(', ')})."
-                }
-            }
-            def both = affected_ids.findAll { unaffected_ids.contains(it) }
-            if (both) {
-                error "${both.join(', ')} ${both.size() > 1 ? 'are' : 'is'} named both in --exomiser_affected and --exomiser_unaffected."
-            }
-            if (unaffected_ids.contains(proband)) {
-                error "--exomiser_unaffected names the proband ${proband}, the person the symptoms are of: it cannot be unaffected."
-            }
-        }
         ch_exomiser_data = Channel.value(file(params.exomiser_data, checkIfExists: true))
         // [meta, VCF, index, pedigree]: the family's joint call and its pedigree.tsv, or the
         // proband's own VCF alone (the index and the pedigree are the empty list)
