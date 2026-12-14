@@ -6,7 +6,9 @@
 //! - a new line that names a `.tbi` or `.csi` file. The lines there today
 //!   check that an index exists, build one, hash one for a manifest or
 //!   name a BAM's `.csi`; none of them reads a VCF through it. A change to
-//!   that count must be reviewed and written into `NAMED` below.
+//!   that count must be reviewed and written into `NAMED` below, or a
+//!   name-only line (such as a fixture writer) can end with the exact
+//!   comment `// index-gate: not-an-open`.
 //!
 //! `OG_INDEX_GATE_ROOT` points the test at another copy of `rust/`, for the
 //! planted-call control.
@@ -77,6 +79,21 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Exact trailing comment marking a line that names `.tbi` or `.csi` without
+/// opening a VCF index.
+const NOT_AN_OPEN: &str = "// index-gate: not-an-open";
+
+fn scan_text(rel: &str, text: &str, bad: &mut Vec<String>, named: &mut BTreeMap<String, usize>) {
+    for (n, line) in text.lines().enumerate() {
+        if let Some(call) = FORBIDDEN.iter().find(|c| line.contains(*c)) {
+            bad.push(format!("{rel}:{}: {call}", n + 1));
+        }
+        if (line.contains(".tbi\"") || line.contains(".csi\"")) && !line.ends_with(NOT_AN_OPEN) {
+            *named.entry(rel.to_owned()).or_insert(0usize) += 1;
+        }
+    }
+}
+
 #[test]
 fn only_og_io_opens_an_index() {
     let root = std::env::var_os("OG_INDEX_GATE_ROOT").map_or_else(
@@ -104,20 +121,13 @@ fn only_og_io_opens_an_index() {
             .to_string_lossy()
             .replace('\\', "/");
         let text = fs::read_to_string(f).unwrap();
-        for (n, line) in text.lines().enumerate() {
-            if let Some(call) = FORBIDDEN.iter().find(|c| line.contains(*c)) {
-                bad.push(format!("{rel}:{}: {call}", n + 1));
-            }
-            if line.contains(".tbi\"") || line.contains(".csi\"") {
-                *named.entry(rel.clone()).or_insert(0usize) += 1;
-            }
-        }
+        scan_text(&rel, &text, &mut bad, &mut named);
     }
     let want: BTreeMap<String, usize> = NAMED.iter().map(|(f, n)| ((*f).to_owned(), *n)).collect();
     for (f, n) in &named {
         if want.get(f) != Some(n) {
             bad.push(format!(
-                "{f}: {n} lines name a .tbi or .csi, {} expected",
+                "{f}: {n} lines name a .tbi or .csi, {} expected (end name-only lines with `{NOT_AN_OPEN}`)",
                 want.get(f).unwrap_or(&0)
             ));
         }
@@ -130,4 +140,53 @@ fn only_og_io_opens_an_index() {
         "read a VCF index only through og_io::owned_index:\n{}",
         bad.join("\n")
     );
+}
+
+#[test]
+fn marked_name_only_line_is_not_counted() {
+    let mut bad = Vec::new();
+    let mut named = BTreeMap::new();
+    scan_text(
+        "crates/og-browser/src/synthetic.rs",
+        "fs::write(format!(\"{}.tbi\", p.display()), out).unwrap(); // index-gate: not-an-open\n",
+        &mut bad,
+        &mut named,
+    );
+    assert!(bad.is_empty(), "{bad:?}");
+    assert!(named.is_empty(), "{named:?}");
+}
+
+#[test]
+fn real_open_still_fails_with_marker_on_adjacent_line() {
+    for src in [
+        "// index-gate: not-an-open\ntabix::Reader::open(\"x.vcf.gz\");\n",
+        "tabix::Reader::open(\"x.vcf.gz\");\n// index-gate: not-an-open\n",
+        "tabix::Reader::open(\"x.vcf.gz\"); // index-gate: not-an-open\n",
+    ] {
+        let mut bad = Vec::new();
+        let mut named = BTreeMap::new();
+        scan_text("crates/example/src/lib.rs", src, &mut bad, &mut named);
+        assert!(
+            bad.iter().any(|b| b.contains("tabix::Reader::open")),
+            "expected forbidden open to fail for:\n{src}"
+        );
+    }
+}
+
+#[test]
+fn marker_in_middle_of_line_does_not_suppress_count() {
+    for src in [
+        "/* // index-gate: not-an-open */ let _ = \"x.tbi\";\n",
+        "let _ = \"x.tbi\"; // index-gate: not-an-open trailing\n",
+    ] {
+        let mut bad = Vec::new();
+        let mut named = BTreeMap::new();
+        scan_text("crates/example/src/lib.rs", src, &mut bad, &mut named);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(
+            named.get("crates/example/src/lib.rs").copied(),
+            Some(1),
+            "expected mid-line marker not to suppress count for:\n{src}"
+        );
+    }
 }
