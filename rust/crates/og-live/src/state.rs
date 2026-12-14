@@ -51,7 +51,7 @@ pub(crate) fn s(text: &str) -> Value {
     Value::Str(text.to_owned())
 }
 
-pub(crate) fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+pub(crate) fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
     Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
@@ -365,12 +365,6 @@ fn positive(v: &Value) -> Result<bool, Malformed> {
 fn or_zero(v: Option<&Value>) -> Value {
     v.filter(|v| truthy(v)).cloned().unwrap_or(Value::Int(0))
 }
-
-/// The keys [`headline`] has a line of its own for.
-pub const HEADLINE_KEYS: [&str; 11] = [
-    "clinvar", "carrier", "couple", "roh", "pypgx", "annotsv", "viral", "archaic", "lpa", "cpsr",
-    "mito",
-];
 
 /// Review disease-associated observations whose origin is unresolved.
 /// The collector marks retained ClinVar P/LP rows and catalog-matching deletions.
@@ -764,12 +758,6 @@ impl Live {
         (st, events)
     }
 
-    /// Run state from the supplied messages.
-    pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> State<'_> {
-        let publication = self.publication(d).ok().flatten();
-        self.base_state_of_at(name, d, events, None, publication.as_ref())
-    }
-
     fn base_state_of_at(
         &self,
         name: &str,
@@ -869,7 +857,9 @@ impl Live {
         let d = run.folder(&self.root);
         let publication = self.publication(&d).ok().flatten();
         let (st, events) = self.published_state(run, publication.as_ref());
-        let mut plugins = crate::plugins::state_hooks(self, run, &d, &st, &Value::Null, &events);
+        let mut plugins = crate::plugins::state_hooks_with(self, &d, || {
+            crate::plugins::ops_hook(self, &d, &st, &events)
+        });
         if let Some(p) = &publication {
             crate::snapshot::published_addons(&mut plugins, p);
         }
@@ -1034,16 +1024,7 @@ impl Live {
             group: Group::All,
             tables: bin_tables(group_c::util::default_tables(), &self.cfg.repo_assets),
         };
-        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            post::collect_within(&input)
-        }));
-        match got {
-            Ok(Ok(v)) => Some(v),
-            Ok(Err(_)) | Err(_) => {
-                eprintln!("og live serve: summary of {sample} not read");
-                None
-            }
-        }
+        summary_or_none(sample, || post::collect_within(&input))
     }
 
     /// The saved summary's overview and its time. The content hash keys the cache.
@@ -1250,6 +1231,23 @@ fn bin_tables(default: String, repo_assets: &Path) -> String {
     }
 }
 
+/// The summary `read` gives, or `None` and a line on stderr when it fails
+/// or panics on this thread, so one folder never ends og live serve. og's
+/// main installs og_render::chapters::abort_outside_guarded, which aborts
+/// on a panic outside og_render::chapters::guarded before a bare
+/// catch_unwind could catch it, so the read runs inside `guarded`. A panic
+/// on a thread the collector spawns (the sample VCF's reader) still ends og
+/// by design: og_summary::collect::group_c::read_all says why.
+fn summary_or_none(sample: &str, read: impl FnOnce() -> Result<Value, String>) -> Option<Value> {
+    match og_render::chapters::guarded(|| read().map_err(Malformed)) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            eprintln!("og live serve: summary of {sample} not read");
+            None
+        }
+    }
+}
+
 pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
     og_summary::collect::secondary_findings_enabled_within(dir).unwrap_or(false)
 }
@@ -1257,6 +1255,55 @@ pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In the child process only (see the test below): installs og's panic
+    /// hook, then reads a summary whose collector panics.
+    const PANIC_CHILD: &str = "OG_TEST_LIVE_COLLECT_PANIC_CHILD";
+
+    #[test]
+    fn collect_panic_child_entry() {
+        if std::env::var_os(PANIC_CHILD).is_none() {
+            return;
+        }
+        og_render::chapters::abort_outside_guarded();
+        let got = summary_or_none("S1", || panic!("planted in the collector"));
+        assert!(got.is_none());
+        println!("the server is still up");
+        std::process::exit(0);
+    }
+
+    #[test]
+    fn a_collector_panic_under_og_s_panic_hook_reads_as_not_read() {
+        let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "state::tests::collect_panic_child_entry",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PANIC_CHILD, "1")
+            .output()
+            .expect("the child runs");
+        let so = String::from_utf8_lossy(&out.stdout);
+        let se = String::from_utf8_lossy(&out.stderr);
+        assert!(se.contains("planted in the collector"), "{so}\n{se}");
+        assert!(
+            out.status.success() && so.contains("the server is still up"),
+            "a panic in the collector must not end og live serve: {:?}\n{so}\n{se}",
+            out.status
+        );
+        assert!(
+            se.contains("og live serve: summary of S1 not read"),
+            "{so}\n{se}"
+        );
+    }
+
+    #[test]
+    fn a_collector_error_reads_as_not_read() {
+        assert_eq!(summary_or_none("S1", || Err("no folder".into())), None);
+        let v = Value::Str("x".into());
+        assert_eq!(summary_or_none("S1", || Ok(v.clone())), Some(v));
+    }
 
     #[test]
     fn the_bin_tables_fall_back_to_the_checkout_of_the_assets() {

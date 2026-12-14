@@ -1,5 +1,15 @@
 use smallvec::SmallVec;
 
+/// The share of alternate reads (AD) a called genotype should show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Balance {
+    /// One reference and one alternate allele: about half.
+    Het,
+    /// Every allele is alternate (`1/1`, `1/2`, or a haploid `1` on chrX or
+    /// chrY of a male from a caller run with ploidy 1): nearly all.
+    AllAlt,
+}
+
 /// A genotype (FORMAT/GT).
 ///
 /// `alleles` holds each allele index, `None` for `.`. `phased` is true when
@@ -54,6 +64,18 @@ impl Gt {
         }
     }
 
+    /// The alt-read share this call should show; `None` when it has no
+    /// alternate allele, is partial, or is neither diploid nor haploid.
+    /// The one rule behind `PGP_CALL` and the report's call check.
+    pub fn balance(&self) -> Option<Balance> {
+        match self.alleles.as_slice() {
+            [Some(a), Some(b)] if (*a == 0) != (*b == 0) => Some(Balance::Het),
+            [Some(a), Some(b)] if *a != 0 && *b != 0 => Some(Balance::AllAlt),
+            [Some(a)] if *a != 0 => Some(Balance::AllAlt),
+            _ => None,
+        }
+    }
+
     /// Alternate copies in a complete diploid genotype at a biallelic site.
     pub fn biallelic_diploid_alt_copies(&self) -> Option<u8> {
         let [a, b] = self.called_diploid()?;
@@ -102,6 +124,29 @@ mod tests {
         assert!(Gt::parse(b"1/.").unwrap().is_partial());
         assert!(!Gt::parse(b"./.").unwrap().is_partial());
         assert!(!Gt::parse(b"/0|1").unwrap().phased);
+    }
+
+    #[test]
+    fn balance_rule_covers_haploid_alt_calls() {
+        for (text, expected) in [
+            ("0/1", Some(Balance::Het)),
+            ("/1|0", Some(Balance::Het)),
+            ("1/1", Some(Balance::AllAlt)),
+            ("1/2", Some(Balance::AllAlt)),
+            ("1", Some(Balance::AllAlt)),
+            ("|2", Some(Balance::AllAlt)),
+            ("0/0", None),
+            ("0", None),
+            ("1/.", None),
+            (".", None),
+            ("0/1/1", None),
+        ] {
+            assert_eq!(
+                Gt::parse(text.as_bytes()).unwrap().balance(),
+                expected,
+                "{text}"
+            );
+        }
     }
 
     #[test]

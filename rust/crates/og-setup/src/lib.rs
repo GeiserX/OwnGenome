@@ -24,9 +24,9 @@
 //! - [`megane_kmers`] (`og setup megane-kmers`): MEGAnE's k-mer index of the
 //!   reference for step 50.
 //!
-//! [`zip`] reads the archives `unzip` and `genetic_map` take. Step 11's
-//! allele-frequency panel needs no tool of its own: `og setup fetch`
-//! downloads and checks it, and setup.sh indexes it with tabix.
+//! [`og_io::zip`] reads the archives `unzip`, `genetic_map` and `revel`
+//! take. Step 11's allele-frequency panel needs no tool of its own: `og setup
+//! fetch` downloads and checks it, and setup.sh indexes it with tabix.
 
 pub mod check;
 pub mod child;
@@ -44,4 +44,3 @@ pub mod prune;
 pub mod revel;
 pub mod strchive;
 pub mod unzip;
-pub mod zip;

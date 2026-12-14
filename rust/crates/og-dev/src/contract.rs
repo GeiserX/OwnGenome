@@ -17,7 +17,7 @@
 //!   top-level keys (json). `--observe` also lists every file under
 //!   `DIR/S` with what it has.
 //! - `--baseline FILE`: the contract of the last release, against this one
-//!   ([`check_baseline`]): every stable row of FILE still has a row here,
+//!   (`check_baseline`): every stable row of FILE still has a row here,
 //!   still stable; a stable file keeps its format, every leg that wrote it
 //!   and every field it required. New rows, and changes to experimental and
 //!   internal rows, are free. Guard's `rust` job runs it against the newest
@@ -42,6 +42,8 @@ use og_io::{Lines, Utf8};
 use og_nf::module::Process;
 use pycompat::json::{self, Value};
 use pycompat::mtime::{fnmatch, glob};
+use pycompat::path::basename;
+use pycompat::path::join_rel as join;
 use pycompat::value::py_repr;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -136,7 +138,7 @@ pub struct Row {
 }
 
 /// The rows of the contract at `path`, or why it is malformed.
-pub fn read_contract(path: &str) -> Result<Vec<Row>, String> {
+fn read_contract(path: &str) -> Result<Vec<Row>, String> {
     let file = fs::File::open(path).map_err(|e| py_os_error(&e, path))?;
     let mut rows = Vec::new();
     let mut header = false;
@@ -255,7 +257,7 @@ static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
 static VCF_FIELD: LazyLock<Regex> = LazyLock::new(|| re(r"^##(INFO|FORMAT|FILTER)=<ID=([^,>]+)"));
 
 /// One level of `{a,b}` alternatives expanded, as Nextflow globs do.
-pub fn braces(pattern: &str) -> Vec<String> {
+fn braces(pattern: &str) -> Vec<String> {
     let Some(c) = BRACES.captures(pattern) else {
         return vec![pattern.to_owned()];
     };
@@ -272,7 +274,7 @@ pub fn braces(pattern: &str) -> Vec<String> {
 }
 
 /// A Nextflow path with `${meta.id}` and the family name filled in.
-pub fn concrete(pattern: &str) -> String {
+fn concrete(pattern: &str) -> String {
     let p = pattern
         .replace("${meta.id}", "SAMPLE")
         .replace("{sample}", "SAMPLE");
@@ -299,7 +301,7 @@ pub enum SaveAs {
 
 /// `x -> x.endsWith('…') ? A : B` (or `startsWith`, or `x == '…'`)
 /// evaluated for `name`; any other closure is [`SaveAs::Rename`].
-pub fn save_as(closure: Option<&str>, name: &str) -> SaveAs {
+fn save_as(closure: Option<&str>, name: &str) -> SaveAs {
     let Some(closure) = closure else {
         return SaveAs::Keep;
     };
@@ -413,10 +415,6 @@ fn published(p: &Proc) -> Vec<(String, bool)> {
     items
 }
 
-fn basename(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
-}
-
 /// Equal as the contract means it: by JSON type (a bool never equals a
 /// number), an int equal to a float of the same value.
 fn same(a: &Value, b: &Value) -> bool {
@@ -505,7 +503,7 @@ type ScriptCache = HashMap<String, (Option<String>, HashSet<String>)>;
 
 /// The step script (`scripts/<step>-*.sh`) that writes this per-sample path
 /// under the same name, the whole path (`x.tsv.gz` is not `x.tsv`).
-pub fn bash_writes(
+fn bash_writes(
     repo: &str,
     step: &str,
     name: &str,
@@ -747,7 +745,7 @@ fn required(r: &Row) -> Vec<&str> {
 /// keeps the format and every required field. The `step`, `process` and
 /// `e2e` cells say where the code and the tests stand, not what is promised,
 /// so they may change.
-pub fn check_baseline(base: &[Row], rows: &[Row]) -> Vec<String> {
+fn check_baseline(base: &[Row], rows: &[Row]) -> Vec<String> {
     let mut problems = Vec::new();
     for b in base.iter().filter(|r| r.stability == Stability::Stable) {
         let k = b.kind.word();
@@ -886,15 +884,6 @@ fn guess_format(name: &str) -> &'static str {
         }
     }
     "-"
-}
-
-/// `os.path.join(a, b)` for a relative `b`.
-fn join(a: &str, b: &str) -> String {
-    if a.is_empty() || a.ends_with('/') {
-        format!("{a}{b}")
-    } else {
-        format!("{a}/{b}")
-    }
 }
 
 /// `os.path.relpath(path, base)` for a path made by `join(base, …)`.

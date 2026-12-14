@@ -85,13 +85,13 @@ output_has first '^\[Family\] partner_x is in family family_b'
 [ -s "$PLAN" ] || fail "no ${PLAN} after the first run"
 grep -q $'^family_b\tjoint_call\tpartner_x,partner_y\twaiting\tpartner_y has no gVCF yet' "$PLAN" \
   || fail "the plan does not wait for partner_y's gVCF: $(cat "$PLAN" 2>/dev/null)"
-status partner_x | grep -q $'^step\t38\tskipped (waiting: partner_y has no gVCF yet' \
+status partner_x | grep $'^step\t38\tskipped (waiting: partner_y has no gVCF yet' > /dev/null \
   || fail "step 38 is not recorded as waiting for partner_y: $(status partner_x)"
-status partner_x | grep -qF $'step\t39\tskipped (waiting: partner_y has no ClinVar hits yet (step 06 writes clinvar/partner_y_clinvar_hits.vcf): run run-all.sh partner_y first)' \
+status partner_x | grep -F $'step\t39\tskipped (waiting: partner_y has no ClinVar hits yet (step 06 writes clinvar/partner_y_clinvar_hits.vcf): run run-all.sh partner_y first)' > /dev/null \
   || fail "step 39 is not recorded as waiting for partner_y's ClinVar hits: $(status partner_x)"
 [ ! -e "$STEPS_LOG" ] || fail "a family script ran while partner_y has no gVCF: $(cat "$STEPS_LOG")"
 # run-all.sh never passes the other members to the pipeline
-grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | grep -q partner_y && fail "partner_y reached the pipeline of partner_x's run"
+grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | grep partner_y > /dev/null && fail "partner_y reached the pipeline of partner_x's run"
 grep -q '^partner_x,' "${G}/partner_x/nextflow/samplesheet.csv" || fail "the samplesheet is not partner_x's"
 [ "$(wc -l < "${G}/partner_x/nextflow/samplesheet.csv")" -eq 2 ] || fail "the samplesheet has more than partner_x's row"
 
@@ -103,9 +103,9 @@ grep -q $'^family_b\tjoint_call\tpartner_x,partner_y\truns\t' "$PLAN" || fail "t
 grep -q $'^family_b\tcouple_carrier\tpartner_x,partner_y\truns\t' "$PLAN" || fail "the plan does not run the couple screen: $(cat "$PLAN")"
 grep -qx "38 family_b ${FAMS}" "$STEPS_LOG" || fail "38-family.sh did not run on family_b with the file: $(cat "$STEPS_LOG" 2>/dev/null)"
 grep -qx "39 family_b ${FAMS}" "$STEPS_LOG" || fail "39-couple.sh did not run on family_b with the file: $(cat "$STEPS_LOG" 2>/dev/null)"
-status partner_y | grep -q $'^step\t38\tok$' || fail "step 38 is not recorded ok: $(status partner_y)"
-status partner_y | grep -q $'^step\t39\tok$' || fail "step 39 is not recorded ok: $(status partner_y)"
-if status partner_y | grep -q $'\tplanned$'; then fail "a planned row is left: $(status partner_y)"; fi
+status partner_y | grep $'^step\t38\tok$' > /dev/null || fail "step 38 is not recorded ok: $(status partner_y)"
+status partner_y | grep $'^step\t39\tok$' > /dev/null || fail "step 39 is not recorded ok: $(status partner_y)"
+if status partner_y | grep $'\tplanned$' > /dev/null; then fail "a planned row is left: $(status partner_y)"; fi
 [ "$(grep -c '' "$STEPS_LOG")" -eq 2 ] || fail "the family scripts ran $(grep -c '' "$STEPS_LOG") times, want 2"
 
 # --- 2b. a plan that fails: the family steps do not run from the older plan -----------------
@@ -117,9 +117,9 @@ chmod 755 "${PLAN%/*}"
 [ "$RC" -eq 1 ] || fail "a failed plan exited ${RC}, expected 1"
 [ "$(grep -c '' "$STEPS_LOG")" -eq 2 ] || fail "a family step ran from the older plan: $(cat "$STEPS_LOG")"
 output_has planfail 'FAILED: og family plan; steps 38 and 39 not run'
-status partner_y | grep -q $'^step\t38\tskipped (og family plan failed)$' \
+status partner_y | grep $'^step\t38\tskipped (og family plan failed)$' > /dev/null \
   || fail "step 38 is not recorded as skipped after the failed plan: $(status partner_y)"
-status partner_y | grep -q $'^step\t39\tskipped (og family plan failed)$' \
+status partner_y | grep $'^step\t39\tskipped (og family plan failed)$' > /dev/null \
   || fail "step 39 is not recorded as skipped after the failed plan: $(status partner_y)"
 
 # --- 3. a sex the file contradicts stops before nextflow -------------------------------------
@@ -143,7 +143,7 @@ docker_log_has '/pgp-bin/og couple screen --pedigree /genome/family_b/pedigree\.
   "og couple screen was not given family_b's own pedigree"
 docker_log_has '--clinvar partner_y=/genome/partner_y/clinvar/partner_y_clinvar_hits\.vcf' \
   "step 39 did not hand partner_y's ClinVar hits over"
-if grep 'og couple screen' "$FAKE_DOCKER_LOG" | grep -q child_a; then fail "step 39 handed family_a's child_a over"; fi
+if grep 'og couple screen' "$FAKE_DOCKER_LOG" | grep child_a > /dev/null; then fail "step 39 handed family_a's child_a over"; fi
 run_expect 2 nofam "${REPO_ROOT}/scripts/39-couple.sh" family_c "$FAMS"
 output_has nofam "has no family 'family_c'; its families are: family_a, family_b"
 

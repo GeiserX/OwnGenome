@@ -13,6 +13,10 @@
 #      frequency-unknown tier, not the rare HIGH one, and in step 31's
 #      prioritized VCF; a SpliceAI value whose second gene scores 0.5 reaches
 #      the splice tier.
+#   4. A step 30-style sample with SpliceAI as its only predictor: step 31's
+#      rare MODERATE predictor tier takes the missense whose second gene has a
+#      delta score of 0.35, not the ones scoring 0.00 or 0.19 (a SpliceAI
+#      value is a prediction, not a hit by being there).
 . "$(dirname "$0")/lib.sh"
 
 SUM23="${GENOME_DIR}/${SAMPLE}/clinical/${SAMPLE}_clinical_summary.tsv"
@@ -35,9 +39,9 @@ awk 'BEGIN {OFS = "\t"; print "gene", "gene_id", "transcript", "canonical", "man
      {n++; print $1, "ENSGX" n, "ENST9" n, "false", "false", "0.99", "0.00", "0.10"
             print $1, "ENSGX" n, "ENST1" n, "true", "true", sprintf("0.%02d", n), "0.95", sprintf("2.%02d", n)}' \
   "${CASE_TMP}/genes.txt" > "$CONSTRAINT"
-run_step 23-clinical-filter.sh "$SAMPLE"
+OG_CLINICAL_INPUT=annotated run_step 23-clinical-filter.sh "$SAMPLE"
 check_step_exit 23-clinical-filter.sh
-run_step 31-slivar.sh "$SAMPLE"
+OG_CLINICAL_INPUT=annotated run_step 31-slivar.sh "$SAMPLE"
 check_step_exit 31-slivar.sh
 col() {  # col FILE GENE_COLUMN VALUE_COLUMN: "gene<TAB>value" per row
   awk -F'\t' -v g="$2" -v v="$3" 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} (g in c) && (v in c) {print $c[g] "\t" $c[v]}' "$1" 2>/dev/null | LC_ALL=C sort -u
@@ -98,7 +102,7 @@ grep -v '^##' "${GENOME_DIR}/FREQEG/vep/FREQEG_vep.vcf"
 
 positions() { bcf query -f '%POS\n' "$1" 2>/dev/null | paste -sd, -; }
 for S in FREQMAX FREQEG; do
-  run_step 23-clinical-filter.sh "$S"
+  OG_CLINICAL_INPUT=vep run_step 23-clinical-filter.sh "$S"
   check_step_exit 23-clinical-filter.sh
   check "${S} step 23: says which frequency it filtered on" has 'Population frequency: (MAX_AF|gnomADe_AF and gnomADg_AF)' "$(cat "$STEP_LOG")"
   MOD=$(positions "${S}/clinical/${S}_rare_moderate.vcf.gz")
@@ -114,11 +118,41 @@ for S in FREQMAX FREQEG; do
     "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["GENE"] == "." {n++} END {print n + 0}' \
         "${GENOME_DIR}/${S}/clinical/${S}_clinical_summary.tsv" 2>/dev/null)" 0
 
-  run_step 31-slivar.sh "$S"
+  OG_CLINICAL_INPUT=vep run_step 31-slivar.sh "$S"
   check_step_exit 31-slivar.sh
   PRI=$(positions "${S}/slivar/${S}_prioritized.vcf.gz")
   echo "${S} step 31: prioritized ${PRI:-none}"
   check_eq "${S} step 31: prioritized are the rare missense and the stop-gain of unknown frequency" "${PRI:-none}" 2000,4000
 done
+
+# --- 4. SpliceAI delta scores in step 31's predictor tier -----------------------
+S=SPLICEMOD
+mkdir -p "${GENOME_DIR}/${S}/vep"
+{
+  printf '##fileformat=VCFv4.2\n##contig=<ID=chr20,length=64444167>\n'
+  printf '##FILTER=<ID=PASS,Description="All filters passed">\n'
+  printf '##INFO=<ID=CSQ,Number=.,Type=String,Description="Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|CANONICAL|Existing_variation|MAX_AF|CLIN_SIG">\n'
+  printf '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="SpliceAI scores">\n'
+  printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+  printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$S"
+  # pos ref alt symbol SpliceAI
+  while read -r pos ref alt sym splice; do
+    printf 'chr20\t%s\t.\t%s\t%s\t50\tPASS\tCSQ=%s|missense_variant|MODERATE|%s|ENSG%s|Transcript|ENST%s|protein_coding|YES|rs%s|0.0001|;SpliceAI=%s\tGT\t0/1\n' \
+      "$pos" "$ref" "$alt" "$alt" "$sym" "$pos" "$pos" "$pos" "$splice"
+  done <<'RECORDS'
+2000 C T GENEY T|GENEY|0.00|0.00|0.00|0.00|1|2|3|4
+2100 G A GENEV A|GENEV|0.00|0.01|0.00|0.00|1|2|3|4,A|GENEU|0.00|0.00|0.35|0.00|1|2|3|4
+2200 A G GENEU G|GENEU|0.19|0.00|0.00|0.00|1|2|3|4
+RECORDS
+} > "${GENOME_DIR}/${S}/vep/${S}_annotated.vcf"
+bcf view -Oz -o "${S}/vep/${S}_annotated.vcf.gz" "${S}/vep/${S}_annotated.vcf"
+rm -f "${GENOME_DIR}/${S}/vep/${S}_annotated.vcf"
+OG_CLINICAL_INPUT=annotated run_step 31-slivar.sh "$S"
+check_step_exit 31-slivar.sh
+DEL=$(positions "${S}/slivar/${S}_rare_moderate_del.vcf.gz")
+echo "${S} step 31: rare MODERATE with a predictor hit ${DEL:-none}"
+check_eq "${S} step 31: only the SpliceAI delta score of 0.2 or more is a predictor hit" "${DEL:-none}" 2100
+check "${S} step 31: the working flag is not left in the tier" lacks 'PGP_SPLICEAI' \
+  "$(bcf view "${S}/slivar/${S}_rare_moderate_del.vcf.gz" 2>/dev/null | grep -v '^##bcftools_')"
 
 finish

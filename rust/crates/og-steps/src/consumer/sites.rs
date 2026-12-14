@@ -397,7 +397,7 @@ fn place(
 }
 
 /// The options of `build-sites`.
-pub struct BuildArgs<'a> {
+pub(crate) struct BuildArgs<'a> {
     pub template: &'a str,
     pub dbsnp: &'a str,
     /// UCSC's hg19ToHg38 chain, which gives each site's strand.
@@ -409,7 +409,10 @@ pub struct BuildArgs<'a> {
 
 /// Builds the table and the dropped list, and returns the summary lines.
 /// Exit 1 (after writing both) when no site is kept.
-pub fn build_sites(a: &BuildArgs, workers: std::num::NonZero<usize>) -> Result<String, Fail> {
+pub(crate) fn build_sites(
+    a: &BuildArgs,
+    workers: std::num::NonZero<usize>,
+) -> Result<String, Fail> {
     let template = read_template(a.template)?;
     let chain = read_chain(a.chain)?;
     let mut want: FxHashMap<Vec<u8>, usize> = FxHashMap::default();

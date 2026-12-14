@@ -10,7 +10,10 @@
     segments, MoChA) have no input to read, and their results would look
     like answers. Cyrius, Locityper and MEGAnE are whole-genome tools by
     their own documentation; Parascopy's background windows lie across
-    GRCh38. They are not run, and the run log says "not run: exome"
+    GRCh38. duphold weighs a call's depth against its flanks and GC-matched
+    bins, with cutoffs set on whole genomes, and an exome's depth stops at
+    the capture edges: AnnotSV takes Manta's calls without it (sv.nf).
+    They are not run, and the run log says "not run: exome"
     (main.nf). survivor_merge goes with them when CNVpytor was one of its
     two callers. docs/wes-guide.md lists them with the reason.
 
@@ -22,7 +25,7 @@
 // The --tools names a whole genome runs and an exome does not
 def exome_skipped_tools() {
     return ['cnvpytor', 'roh', 'telomere_hunter', 'archaic', 'mocha', 'viral',
-            'cyrius', 'parascopy', 'locityper', 'mei']
+            'cyrius', 'parascopy', 'locityper', 'mei', 'duphold']
 }
 
 // The names of TOOLS (a --tools list) this run does not run because it is an exome

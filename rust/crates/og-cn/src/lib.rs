@@ -17,8 +17,8 @@
 //! - [`catalog`]: the catalog, read and checked once per process.
 //! - [`engine`]: the guards and the call ([`engine::assess`]), and the PSV
 //!   sites of a `call psv` row ([`engine::psv_assess`]).
-//! - [`input`]: `samtools bedcov` and `samtools mpileup` tables, BAM headers.
-//! - [`layout`]: each step's `metric<TAB>value` table and the interval table.
+//! - `input`: `samtools bedcov` and `samtools mpileup` tables, BAM headers.
+//! - `layout`: each step's `metric<TAB>value` table and the interval table.
 //! - [`markers`]: the copy-aware markers (LPA KIV-2 4925G>A, SMN1
 //!   g.27134T>G) read from the pileup at every GRCh38 copy of the site.
 //! - [`smn`]: the one rule that reads the SMN1 psCN at exon 7 from step 35's
@@ -31,8 +31,8 @@
 pub mod catalog;
 pub mod cli;
 pub mod engine;
-pub mod input;
-pub mod layout;
+mod input;
+mod layout;
 pub mod markers;
 pub mod smn;
 

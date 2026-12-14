@@ -30,8 +30,9 @@ use crate::components;
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
-use crate::install::keep::{dirname, exists, is_file};
+use crate::install::keep::{cat, dirname, exists, is_file, newer};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
+use pycompat::path::basename as basename_any;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -42,6 +43,11 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The age in days past which a ClinVar copy is stale: NCBI publishes
+/// ClinVar monthly, so an older copy misses the last release. `og fresh`
+/// reads the same limit.
+pub const CLINVAR_MAX_AGE_DAYS: i64 = 35;
 
 /// The paths of the component table no check reads, each with the reason:
 /// (component key, installed template, why). Every other installed path of
@@ -349,10 +355,6 @@ fn mtime_path(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
 }
 
-fn mtime(p: &str) -> Option<SystemTime> {
-    mtime_path(Path::new(p))
-}
-
 fn older_path(a: &Path, b: &Path) -> bool {
     match (mtime_path(a), mtime_path(b)) {
         (Some(x), Some(y)) => x < y,
@@ -366,15 +368,6 @@ pub fn older(a: &str, b: &str) -> bool {
     older_path(Path::new(a), Path::new(b))
 }
 
-/// `[ A -nt B ]`: A is newer than B, or A exists and B does not.
-pub fn newer(a: &str, b: &str) -> bool {
-    match (mtime(a), mtime(b)) {
-        (Some(x), Some(y)) => x > y,
-        (Some(_), None) => true,
-        _ => false,
-    }
-}
-
 /// The lines of TEXT as awk and grep read them: a last line without its
 /// newline counts, the empty string after a final newline does not.
 pub fn lines(text: &str) -> Vec<&str> {
@@ -383,18 +376,6 @@ pub fn lines(text: &str) -> Vec<&str> {
     }
     let t = text.strip_suffix('\n').unwrap_or(text);
     t.split('\n').collect()
-}
-
-/// `$(cat FILE 2>/dev/null)`: the content without its trailing newlines,
-/// "" when it cannot be read.
-fn cat(p: &str) -> String {
-    std::fs::read(p)
-        .map(|b| {
-            String::from_utf8_lossy(&b)
-                .trim_end_matches('\n')
-                .to_owned()
-        })
-        .unwrap_or_default()
 }
 
 fn read_text(p: &str) -> String {
@@ -482,9 +463,10 @@ fn path_dev(dir: &str) -> Option<u64> {
     std::fs::metadata(&d).ok().map(|m| m.dev())
 }
 
-/// fastp_total_reads JSON of common.sh: summary.after_filtering.total_reads,
-/// the first "after_filtering" object of the report with every blank
-/// removed; `None` when the report has none.
+/// summary.after_filtering.total_reads of the fastp report at JSON (the
+/// reads fastp wrote, R1 plus R2 records): the first "after_filtering"
+/// object of the report with every blank removed, since the summary block
+/// comes first; `None` when the report has none.
 pub fn fastp_total_reads(json: &str) -> Option<String> {
     let b = std::fs::read(json).ok()?;
     let t: String = String::from_utf8_lossy(&b)
@@ -571,9 +553,9 @@ pub fn read_count_check(
     (1, msg.join("\n"))
 }
 
-/// vcf_header_samples of common.sh: the columns after FORMAT of every
-/// #CHROM line, one per line, as `$(...)` keeps them (trailing newlines
-/// dropped).
+/// The sample names of a VCF header: the columns after FORMAT of every
+/// #CHROM line, one per line, with no trailing newline. Empty for a
+/// sites-only VCF.
 pub fn vcf_header_samples(header: &str) -> String {
     let mut v: Vec<&str> = Vec::new();
     for l in lines(header) {
@@ -1328,8 +1310,9 @@ impl Check {
     }
 
     /// check_vcf_ref_bases: the REF bases of the VCF's first 1000 records
-    /// against REF_FASTA (bcftools norm -c x).
-    fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) {
+    /// against REF_FASTA (bcftools norm -c x); true when it failed the VCF
+    /// as not GRCh38.
+    fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) -> bool {
         let v = format!("/genome/{0}/vcf/{0}.vcf.gz", self.sample);
         let script = r#"set -e
     bcftools view -h "$1" > /tmp/in.vcf
@@ -1347,7 +1330,7 @@ impl Check {
         ]);
         let counts = if rc == 0 { out } else { String::new() };
         let (n, kept) = vcf_counts(&counts);
-        r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref());
+        r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref())
     }
 
     /// The whole check; its exit status.
@@ -1698,14 +1681,6 @@ impl Check {
     }
 }
 
-/// `nf_last_work_dir LOG`: the work directory the last
-/// "nextflow.Session - Work-dir: PATH [fs]" line of LOG names, "" when none.
-pub fn nf_last_work_dir(log: &str) -> String {
-    nf_last_work_dir_os(Path::new(log))
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// Raw-byte Nextflow work-dir extraction (no lossy UTF-8 replacement).
 fn nf_last_work_dir_os(log: &Path) -> Option<PathBuf> {
     let bytes = std::fs::read(log).ok()?;
@@ -1838,11 +1813,6 @@ fn read_file_word(x: &str) -> bool {
         .any(|e| x.ends_with(e))
 }
 
-/// awk's `sub(/.*\//, "", b)`: the text after the last slash.
-fn basename_any(x: &str) -> &str {
-    x.rsplit('/').next().unwrap_or(x)
-}
-
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -1865,18 +1835,18 @@ fn vcf_counts(counts: &str) -> (Option<String>, Option<String>) {
 
 impl Report<'_> {
     /// The verdict of check_vcf_ref_bases from N records read and KEPT
-    /// records whose REF matched.
-    pub fn vcf_ref_bases_verdict(&mut self, n: Option<&str>, kept: Option<&str>) {
+    /// records whose REF matched; true when it failed the VCF as not GRCh38.
+    pub fn vcf_ref_bases_verdict(&mut self, n: Option<&str>, kept: Option<&str>) -> bool {
         let (Some(n), Some(kept)) = (n.filter(|x| digits(x)), kept.filter(|x| digits(x))) else {
             self.warn("Could not compare the VCF's REF bases with the reference (bcftools norm failed). Check the build yourself:");
             self.say("       docs/vendor-guide.md, Genome Build.");
-            return;
+            return false;
         };
         let n: i64 = n.parse().unwrap_or(0);
         let kept: i64 = kept.parse().unwrap_or(0);
         if n == 0 {
             self.info("VCF has no records to compare with the reference");
-            return;
+            return false;
         }
         let bad = n - kept;
         if bad == 0 {
@@ -1889,11 +1859,13 @@ impl Report<'_> {
             ));
             self.say("       The pipeline needs GRCh38, and every position would be read on the wrong build. Get a GRCh38");
             self.say("       VCF from your provider, or start from the FASTQ (docs/vendor-guide.md, Genome Build).");
+            return true;
         } else {
             self.warn(&format!(
                 "VCF REF bases differ from the reference in {bad} of the first {n} records"
             ));
         }
+        false
     }
 }
 
@@ -2257,7 +2229,9 @@ impl Check {
             let stamp = format!(
                 "{annotsv_dir}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.installed"
             );
-            if cat(&stamp) == format!("gnomAD-SV {sv} sha256 {}", self.v("GNOMAD_SV_SHA256")?) {
+            if cat(Path::new(&stamp))
+                == format!("gnomAD-SV {sv} sha256 {}", self.v("GNOMAD_SV_SHA256")?)
+            {
                 r.pass(&format!(
                     "AnnotSV benign set (step 5): gnomAD-SV {sv} common SVs added"
                 ));
@@ -2267,7 +2241,7 @@ impl Check {
             }
             let mane = self.v("MANE_RELEASE")?;
             if s(&mane_tx)
-                && cat(&mane_release)
+                && cat(Path::new(&mane_release))
                     == format!("MANE {mane} sha256 {}", self.v("MANE_SUMMARY_SHA256")?)
             {
                 let n = std::fs::read(&mane_tx)
@@ -2293,7 +2267,7 @@ impl Check {
         let cv = self.v("CYRIUS_VERSION")?;
         let lock = sha256(&self.root.join("scripts/cyrius-constraints.txt"));
         let py = self.v(Self::image_var("cyrius", "PYTHON_IMAGE"))?;
-        if cat(&cyrius) == format!("python={py} lock={lock}") {
+        if cat(Path::new(&cyrius)) == format!("python={py} lock={lock}") {
             r.pass(&format!(
                 "Cyrius {cv} (opt-in step {}): installed",
                 Self::steps("cyrius")
@@ -2534,7 +2508,7 @@ impl Check {
             let conf_tbi = format!("{conf}.tbi");
             if is_file(&conf)
                 && is_file(&conf_tbi)
-                && !(is_file(&clinvar) && newer(&clinvar, &conf))
+                && !(is_file(&clinvar) && newer(Path::new(&clinvar), Path::new(&conf)))
             {
                 r.pass("ClinVar conflicting subset: present");
             } else if is_file(&path) {
@@ -2547,7 +2521,7 @@ impl Check {
             }
         }
 
-        // NCBI publishes ClinVar monthly; a copy over 35 days old misses the last release.
+        // A copy over CLINVAR_MAX_AGE_DAYS days old misses the last release.
         if is_file(&format!("{g}/clinvar/clinvar.vcf.gz")) {
             let rel_file = format!("{g}/clinvar/RELEASE");
             let release = std::fs::read(&rel_file)
@@ -2558,9 +2532,9 @@ impl Check {
                 .unwrap_or_default();
             if is_date(&release) {
                 match days_since(&release) {
-                    Some(age) if age > 35 => {
+                    Some(age) if age > CLINVAR_MAX_AGE_DAYS => {
                         r.warn(&format!(
-                            "ClinVar release {release} is {age} days old (over 35)."
+                            "ClinVar release {release} is {age} days old (over {CLINVAR_MAX_AGE_DAYS})."
                         ));
                         r.say(&format!("       Replace it with the current release: ./scripts/setup.sh --refresh clinvar {g}"));
                     }
@@ -2826,6 +2800,12 @@ impl Check {
 
     // --- 5. Sample Data ---------------------------------------------------------------------
 
+    /// The sample section with the samtools and bcftools IMAGES, without
+    /// the reference index or the free space of the whole check.
+    pub fn sample_files(&self, r: &mut Report, images: (String, String)) {
+        self.sample_data(r, None, None, Some(images));
+    }
+
     fn sample_data(
         &self,
         r: &mut Report,
@@ -2916,6 +2896,12 @@ impl Check {
 
         let vcf = format!("{sd}/vcf/{sm}.vcf.gz");
         let tbi = format!("{vcf}.tbi");
+        // The containers see GENOME_DIR and the sample folder only: a file
+        // that resolves outside them cannot be read by bcftools or any step.
+        // INPUT=fastq or bam does not read the VCF, so it is not judged then.
+        let vcf_read = !matches!(self.vars.nonempty("INPUT"), Some("fastq" | "bam"));
+        let outside = |p: &str| outside_mounts(p, g, &sd).filter(|_| vcf_read);
+        let mut vcf_outside = false;
         if is_file(&vcf) {
             has_vcf = true;
             let size = std::fs::metadata(&vcf).map_or(0, |m| m.len());
@@ -2923,7 +2909,25 @@ impl Check {
                 "VCF file found: {} MB",
                 fixed(size as f64 / 1_048_576.0, 0)
             ));
-            if is_file(&tbi) {
+            if let Some(target) = outside(&vcf) {
+                vcf_outside = true;
+                r.fail(&format!(
+                    "VCF {vcf} points to {target}, outside GENOME_DIR ({g}): the containers see only GENOME_DIR, so no step can read it"
+                ));
+                r.say(&format!(
+                    "       Copy or move the file into {sd}/vcf/, or make a hard link there if it is on the same disk."
+                ));
+            }
+            if is_file(&tbi)
+                && let Some(target) = outside(&tbi)
+            {
+                r.warn(&format!(
+                    "VCF index {tbi} points to {target}, outside GENOME_DIR ({g}): the containers see only GENOME_DIR, so steps that need the index cannot read it"
+                ));
+                r.say(&format!(
+                    "       Copy or move the file into {sd}/vcf/, or make a hard link there if it is on the same disk."
+                ));
+            } else if is_file(&tbi) {
                 r.pass("VCF index (.tbi) present");
             } else {
                 r.warn("VCF index not found. Create it before running VCF-dependent steps:");
@@ -3033,13 +3037,24 @@ impl Check {
         }
 
         let mut vcf_header = None;
-        if has_vcf && engine {
+        // The VCF's build failed: the suggestion below names the fix, not a run.
+        let mut vcf_wrong_build = false;
+        // The VCF's header could not be read: no run is suggested either.
+        let mut vcf_unreadable = false;
+        if has_vcf && engine && !vcf_outside {
             let vc = format!("/genome/{sm}/vcf/{sm}.vcf.gz");
             let (rc, h) = self.run_in(&[&bcftools, "bcftools", "view", "-h", &vc]);
             if rc == 0 {
                 vcf_header = Some(h);
             } else {
+                vcf_unreadable = true;
                 r.fail("Could not read the VCF header (bcftools view -h failed): the VCF is unreadable or not a VCF");
+                if is_symlink(&vcf) {
+                    r.say("       The VCF is a symbolic link. The containers see GENOME_DIR as /genome, so a link with an");
+                    r.say(&format!(
+                        "       absolute path does not resolve there. Copy or move the file into {sd}/vcf/, or use a relative link."
+                    ));
+                }
             }
         }
 
@@ -3059,6 +3074,7 @@ impl Check {
                 r.pass("VCF genome build: GRCh38");
             } else if chr1 == "249250621" {
                 r.fail("VCF genome build: GRCh37/hg19 — not compatible with this pipeline");
+                vcf_wrong_build = true;
             } else {
                 if !chr1.is_empty() {
                     r.warn(&format!("VCF chr1 length ({chr1}) is neither GRCh38's (248956422) nor GRCh37's (249250621)"));
@@ -3069,7 +3085,7 @@ impl Check {
                         "VCF header has no ##contig lines, so it does not show the genome build",
                     );
                 }
-                self.check_vcf_ref_bases(r, &bcftools);
+                vcf_wrong_build = self.check_vcf_ref_bases(r, &bcftools);
             }
 
             // One sample per run: a joint-called VCF holds one column per person.
@@ -3147,6 +3163,14 @@ impl Check {
             r.say(&format!(
                 "       or step by step, starting with:  ./scripts/03-deepvariant.sh {sm}"
             ));
+        } else if has_vcf && vcf_outside {
+            r.info("Suggested: none yet. Move the VCF into the sample folder (see the [FAIL] above), then run this check again.");
+        } else if has_vcf && vcf_unreadable {
+            r.info("Suggested: none yet. Fix the VCF so its header can be read (see the [FAIL] above), then run this check again.");
+        } else if has_vcf && vcf_wrong_build {
+            r.info("Suggested: none yet. The VCF is not on GRCh38, so the pipeline cannot use it.");
+            r.say("       Get a GRCh38 VCF from your provider, or start from the FASTQ (docs/vendor-guide.md, Genome Build).");
+            r.say("       Then run this check again.");
         } else if has_vcf {
             r.info("Suggested: Path C (VCF already available)");
             r.say(&hint);
@@ -3207,6 +3231,23 @@ impl Check {
             (_, None) => "0".to_owned(),
         }
     }
+}
+
+/// Whether P is itself a symbolic link.
+fn is_symlink(p: &str) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Where P really is, when that is outside GENOME (mounted at /genome) and
+/// outside SAMPLE_DIR (mounted at /genome/SAMPLE): a container cannot read
+/// it. None when it resolves inside either, or cannot be resolved.
+fn outside_mounts(p: &str, genome: &str, sample_dir: &str) -> Option<String> {
+    let target = std::fs::canonicalize(p).ok()?;
+    let inside = [genome, sample_dir]
+        .iter()
+        .filter_map(|d| std::fs::canonicalize(d).ok())
+        .any(|d| target.starts_with(d));
+    (!inside).then(|| target.to_string_lossy().into_owned())
 }
 
 /// `grep -oE '[<,]length=[0-9]+' | cut -d= -f2` of one ##contig line: each

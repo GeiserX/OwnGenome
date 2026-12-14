@@ -2,7 +2,8 @@
 # The data cache entries hla, pgs and catalogs of scripts/ci/e2e-run.sh:
 # --data-check passes a whole entry and fails a changed, missing or partial
 # one (the e2e workflow saves and uses only an entry that passes), and
-# --data-key names the releases; kill_tree stops a parent before its
+# --data-key names the releases; --data-entries gives each case list's
+# entries once; kill_tree stops a parent before its
 # children; a data fill that runs past E2E_DATA_BUDGET stops with its
 # message (a planted slow mirror on 127.0.0.1, the sources blocked); and
 # .github/actions/free-disk names a cleanup that failed in
@@ -69,6 +70,17 @@ if [ -n "$other" ] && [ -n "$pin" ] && [ -n "$gencode" ] \
 else echo "FAIL: the hla key does not match its inputs (${other:-?} ${pin:-?} ${gencode:-?}): ${key}"; failed=1; fi
 if "$RUN" --data-key pgs | grep -qE '^e2e-data-pgs-[0-9a-f]{16}$'; then echo "PASS: the pgs key is a hash"
 else echo "FAIL: the pgs key"; failed=1; fi
+
+# --data-entries: the e2e workflow restores and saves the entries it prints.
+printf '%s\n' consumer-export-1 mocha-1 archaic-ancestry-1 bash-step-08-hla prs-scores-and-run-options-1-strand-sex \
+  callability-1-catalog cn-intervals-1-catalog followups-ci-3-sv-rule-regions i411-sf-mechanism-1-acmg-lof > "${T}/cases.txt"
+got=$("$RUN" --data-entries "${T}/cases.txt" | paste -sd' ' -)
+if [ "$got" = "mocha archaic hla pgs catalogs" ]; then echo "PASS: --data-entries gives each entry of the listed cases once"
+else echo "FAIL: --data-entries gave '${got}'"; failed=1; fi
+echo consumer-export-1 > "${T}/cases.txt"
+got=$("$RUN" --data-entries "${T}/cases.txt")
+if [ -z "$got" ]; then echo "PASS: --data-entries gives nothing for a case that reads no entry"
+else echo "FAIL: --data-entries gave '${got}' for a case that reads no entry"; failed=1; fi
 
 # catalogs: the downloads of the three table builders, each in its folder.
 if "$RUN" --data-key catalogs | grep -qE '^e2e-data-catalogs-[0-9a-f]{16}$'; then echo "PASS: the catalogs key is a hash"
@@ -154,6 +166,37 @@ read -r rc secs <<< "$(fill bad "${SL}/bad" 30 10)"
 if [ "$rc" != 0 ] && [ -z "$(find "${SL}/bad.cache" -name '*.txt.gz' 2> /dev/null)" ] && grep -q 'not on the mirror' "${SL}/bad.log"; then
   echo "PASS: a mirror whose bytes do not match the pins is refused and leaves no score in the entry (exit ${rc})"
 else echo "FAIL: the bad mirror gave exit ${rc}: $(find "${SL}/bad.cache" -type f 2> /dev/null | head -3) $(tail -n 3 "${SL}/bad.log")"; failed=1; fi
+
+# The exon case reads only the callability folder of entry catalogs, so its
+# fill asks for that folder's files alone (data_name's fourth field, passed
+# as E2E_CATALOG_ONLY): a download of another builder that trickles cannot
+# stop it. A 404 mirror with the sources blocked ends each fill at its first
+# file, which names the folder the fill began with; with no filter that is
+# callability's first file (the control).
+fns=$(sed -n '/^data_name() {/,/^}/p' "$RUN")
+only=$(eval "$fns"; data_name i411-callability-exons-2-catalog.sh | awk '{print $4}')
+if [ "$only" = callability ]; then echo "PASS: data_name gives the exon case the callability folder alone"
+else echo "FAIL: data_name gives the exon case '${only}', want callability"; failed=1; fi
+catfill() {  # catfill TAG [ONLY]: --data-fill catalogs; its log in ${SL}/TAG.log
+  local port pid
+  "$OG" dev stub-http '*=404' > "${SL}/port.$1" & pid=$!
+  for _ in $(seq 50); do [ -s "${SL}/port.$1" ] && break; sleep 0.1; done
+  port=$(head -n 1 "${SL}/port.$1")
+  env http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
+    no_proxy=127.0.0.1 NO_PROXY=127.0.0.1 E2E_FETCH_TRIES=1 E2E_FETCH_WAIT=0 E2E_CATALOG_ONLY="${2:-}" \
+    E2E_DATA_CACHE="${SL}/$1.cache" E2E_DATA_MIRROR="http://127.0.0.1:${port}" \
+    timeout 60 "$RUN" --data-fill catalogs > "${SL}/$1.log" 2>&1
+  kill "$pid" 2> /dev/null; wait "$pid" 2> /dev/null
+}
+first_of() { bash "${REPO}/scripts/ci/build-$1.sh" --list | head -n 1 | awk '{ n = $2; sub(/.*\//, "", n); print n }'; }
+cal=$(first_of callability) cn=$(first_of cn-intervals)
+catfill cat-all
+catfill cat-cn cn-intervals
+if grep -qF "Data cache: ${cal} not on the mirror" "${SL}/cat-all.log"; then echo "PASS: control: an unfiltered catalogs fill begins with callability's ${cal}"
+else echo "FAIL: control: the unfiltered fill did not ask for ${cal}: $(tail -n 3 "${SL}/cat-all.log")"; failed=1; fi
+if grep -qF "Data cache: ${cn} not on the mirror" "${SL}/cat-cn.log" && ! grep -qF "$cal" "${SL}/cat-cn.log"; then
+  echo "PASS: E2E_CATALOG_ONLY=cn-intervals fills that folder alone (${cn}, never ${cal})"
+else echo "FAIL: E2E_CATALOG_ONLY=cn-intervals: $(tail -n 3 "${SL}/cat-cn.log")"; failed=1; fi
 
 # --- kill_tree: the parent stops before its children ------------------------
 # A parent that starts its next command when its child dies (mfetch starts
