@@ -643,8 +643,13 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
                 // The first base is the base at POS only for an allele as
                 // long as REF (an SNV or MNP) or one that starts with REF's
                 // base (a padded indel); a complex replacement of another
-                // length does not say which of its bases sits at POS.
-                if allele(i).is_some_and(|a| a.len() != r.ref_.len()) && b != ref38 {
+                // length does not say which of its bases sits at POS. A
+                // genotype of more than two alleles still reaches `finalise`,
+                // which stops the export.
+                if n <= out.len()
+                    && allele(i).is_some_and(|a| a.len() != r.ref_.len())
+                    && b != ref38
+                {
                     return Ok(Call::No(Why::InsideDeletion));
                 }
                 if let Some(slot) = out.get_mut(k) {
@@ -1851,6 +1856,20 @@ mod tests {
         }
         let row = "no_call: inside a deletion or a longer allele\t2";
         assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+    }
+
+    #[test]
+    fn a_complex_replacement_of_three_alleles_still_stops_the_export() {
+        // The diploid replacement is a no-call (above); a genotype of three
+        // alleles is not a chip genotype at all, so the export stops.
+        let text = format!("{HEAD}\tS\nchr20\t100\t.\tACG\tTA\t30\tPASS\t.\tGT:GQ\t0/1/1:30\n");
+        let e = run_text("complex-triploid", &text, "S").unwrap_err();
+        assert_eq!(e.code, 1);
+        assert!(
+            e.msg
+                .contains("rs101 at chr20:100: a genotype of 3 alleles"),
+            "{e:?}"
+        );
     }
 
     #[test]
