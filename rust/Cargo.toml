@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/pycompat", "crates/og-io", "crates/og-vcf", "crates/og-bam", "crates/og-map", "crates/og-tsv", "crates/og-intervals", "crates/og-dev", "crates/og-qc", "crates/og-clinvar", "crates/og-pgx", "crates/og-filters", "crates/og-nf", "crates/og-runlog", "crates/og-steps", "crates/og-setup", "crates/og-chip", "crates/og-cn", "crates/og-bloodtype", "crates/og-ancestry", "crates/og-pedigree", "crates/og-reports", "crates/og-summary", "crates/og-lookup", "crates/og-fresh", "crates/og-recheck", "crates/og-render", "crates/og-live", "crates/og-couple", "crates/og-admix", "crates/og-facts", "crates/og-browser", "crates/og-mcp", "og"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -47,6 +47,8 @@ flate2 = "1"
 memchr = "2"
 smallvec = "1"
 rustc-hash = "2"
+sha2 = "0.11"
+serde_json = "1"
 # The lookups of og dev freshness and og recheck read upstream answers with it.
 regex = "1"
 # og recheck --launch-dir splits a Nextflow command as a shell would.

@@ -212,6 +212,61 @@ mod tests {
         .unwrap()
     }
 
+    /// The folded APOE text gives the genotype rule's odds ratios with the
+    /// rule's note (whose studies, not a lifetime risk), as the HTML report
+    /// does under the reading; a site row keeps its reading alone.
+    #[test]
+    fn the_apoe_rule_keeps_its_note_in_the_folded_text() {
+        let note = "Odds ratios of case-control studies, not a lifetime risk.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections": {{"traits": {{"data": {{"called": 2, "not_covered": 0, "rows": [], "apoe": [
+                {{"gene": "APOE", "trait": "APOE allele (rs429358)", "rsid": "rs429358",
+                 "genotype": "T/C", "status": "called", "reading": "One e4 change.", "note": "Site note"}},
+                {{"gene": "APOE", "trait": "APOE alleles", "rsid": "rs429358+rs7412",
+                 "genotype": "e3/e4", "status": "called", "reading": "Odds ratio about 3.", "note": "{note}"}}
+            ]}}}}}}}}"#
+        ))
+        .unwrap();
+        let traits = card("traits-panel", &summary).unwrap();
+        let hidden = text(val(
+            traits.extra.get("hidden").expect("the folded APOE text"),
+            "text",
+        ));
+        assert!(
+            hidden.ends_with(&format!("Odds ratio about 3. {note}")),
+            "{hidden}"
+        );
+        assert!(!hidden.contains("Site note"), "{hidden}");
+    }
+
+    /// A summary saved before 2026-11-21 holds the older built-in APOE note,
+    /// which names the studies but not the lifetime-risk limit: the folded
+    /// text adds the limit, as both reports do.
+    #[test]
+    fn a_saved_legacy_apoe_note_gets_the_lifetime_risk_limit() {
+        let note = "Odds ratios from a meta-analysis of people of European descent (Farrer 1997); the e4 effect was weaker in African American and Hispanic people and stronger in Japanese people.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections": {{"traits": {{"data": {{"called": 1, "not_covered": 0, "rows": [], "apoe": [
+                {{"gene": "APOE", "trait": "APOE alleles", "rsid": "rs429358+rs7412",
+                 "genotype": "e3/e4", "status": "called", "reading": "Odds about 3.2 times those of e3/e3.",
+                 "note": "{note}"}}
+            ]}}}}}}}}"#
+        ))
+        .unwrap();
+        let traits = card("traits-panel", &summary).unwrap();
+        let hidden = text(val(
+            traits.extra.get("hidden").expect("the folded APOE text"),
+            "text",
+        ));
+        assert!(
+            hidden.ends_with(&format!(
+                "those of e3/e3. {note} {}",
+                og_render::sections::apoe::ODDS_RATIO_LIMIT
+            )),
+            "{hidden}"
+        );
+    }
+
     #[test]
     fn counts_low_quality_trait_calls() {
         let traits = card("traits-panel", &summary()).unwrap();

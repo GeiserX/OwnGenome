@@ -856,6 +856,31 @@ fn system_abo(sites: &Genotyped) -> Row {
         );
     }
     let n_a = non_o - n_b;
+    // B.01 carries both c.796C>A and c.803G>C. A called c.796 that disagrees
+    // with c.803 is the pattern of cis-AB alleles (cisAB.01 and .02 carry
+    // c.803G>C alone; cisAB.04 and .05 c.796C>A alone) and of B(A): such a
+    // person can carry A and B on one allele, so neither A nor B is predicted.
+    let s796 = site(sites, "ABO_796");
+    if let Some(n796) = s796.n
+        && n796 != n_b
+    {
+        let weak: Vec<String> = [s796, need[2]]
+            .iter()
+            .filter(|s| !s.weak.is_empty())
+            .map(|s| format!("{}: weak call ({})", s.row.hgvs, s.weak))
+            .collect();
+        return unknown(
+            "ABO",
+            &[],
+            &join_parts([
+                format!(
+                    "c.796C>A (x{n796}) and c.803G>C (x{n_b}) disagree: a cis-AB or B(A) allele, which can make A and B together, or another rare A or B allele these five markers cannot resolve; serological typing decides"
+                )
+                .as_str(),
+                weak.join("; ").as_str(),
+            ]),
+        );
+    }
     let (mut used, mut extra) = (need.clone(), Vec::new());
     let mut alleles: Vec<&str> = Vec::new();
     let mut a_label = "";
@@ -909,19 +934,10 @@ fn system_abo(sites: &Genotyped) -> Row {
             .chain(rep("O.01", 2 - n_func))
             .chain(rep("O.02", n_o2)),
     );
-    let s796 = site(sites, "ABO_796");
     if s796.n.is_some() {
         used.push(s796);
     }
     let mut low = false;
-    if let Some(n796) = s796.n
-        && n796 != n_b
-    {
-        low = true;
-        extra.push(format!(
-            "c.796C>A (x{n796}) and c.803G>C (x{n_b}) disagree: a rare A or B allele"
-        ));
-    }
     let mut pheno = format!("{a_label}{}", if n_b != 0 { "B" } else { "" });
     if pheno.is_empty() {
         pheno = "O".to_owned();

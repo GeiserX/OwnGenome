@@ -33,7 +33,7 @@ case "$*" in
   *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
   *"index -n "*) echo 3 ;;
   *"view -H -f PASS "*) echo 1 ;;
-  *"view -h "*) printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
+  *"view --no-version -h "*) printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
   *"--multi-overlaps"*)
     if [ -e "${CASE_WORK}/mismatch" ]; then
       printf 'REF_MISMATCH\tchr1\t40\tA\tT\nREF_MISMATCH\tchr1\t150\tGT\tCT\n' >&2

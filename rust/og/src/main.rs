@@ -1,5 +1,4 @@
-//! `og`: OwnGenome's one binary. `og <tool> [args]`; each ported Python
-//! tool becomes a subcommand named after its file in `bin/`.
+//! `og`: OwnGenome's one binary: `og <tool> [verb] [args]`.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -78,7 +77,7 @@ Pipeline helpers (the steps run these):
   og pgx refblock-fill|mito-merge|cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]
   og pgx outside-calls|hla-concordance|pypgx-summary [args]
   og paraphase check-bam|table [args]
-  og clinvar join-adjacent|hits|deep-intronic|conflicting-subset|conflicting-hits [args]
+  og clinvar join-adjacent|hits|deep-intronic|conflicting-subset|conflicting-hits|ref-check [args]
   og str motif|catalog [args]
   og cdna check [args]
   og cdna scan [args]
@@ -136,6 +135,7 @@ Pipeline helpers (the steps run these):
 
 This og:
   og version
+  og --version
   og --tree-hash
 
 Developer and CI tools: og dev --help lists them.
@@ -226,15 +226,9 @@ fn help(raw: &mut [String]) -> Option<ExitCode> {
     if !args.iter().any(|a| *a == "-h" || *a == "--help") {
         return None;
     }
-    // A root option with its own usage line (`og --tree-hash`) is a tool here.
-    let words: Vec<&str> = args
-        .iter()
-        .copied()
-        .enumerate()
-        .take_while(|(i, a)| !a.starts_with('-') || (*i == 0 && *a == "--tree-hash"))
-        .map(|(_, a)| a)
-        .collect();
-    let (tool, verb) = (*words.first()?, words.get(1).copied());
+    // A root option with its own usage line (e.g. --version) is a tool too.
+    let (&tool, rest) = args.split_first()?;
+    let verb = rest.first().copied().filter(|v| !v.starts_with('-'));
     let own = OWN_HELP.iter().any(|e| match e.split_once(' ') {
         None => *e == tool,
         Some((t, vs)) => t == tool && verb.is_some_and(|v| vs.split('|').any(|x| x == v)),
@@ -459,16 +453,9 @@ fn main() -> ExitCode {
         "pgx" => match rest.first().map(String::as_str) {
             Some("refblock-fill") => ExitCode::from(og_filters::refblock::cli(&rest[1..])),
             Some("mito-merge") => ExitCode::from(og_filters::mito::cli(&rest[1..])),
-            Some(verb @ ("outside-calls" | "hla-concordance" | "pypgx-summary")) => {
-                let (out, err) = (&mut std::io::stdout().lock(), &mut std::io::stderr().lock());
-                ExitCode::from(match verb {
-                    "outside-calls" => og_steps::pgx_rules::outside_calls_cli(&rest[1..], out, err),
-                    "hla-concordance" => {
-                        og_steps::pgx_rules::hla_concordance_cli(&rest[1..], out, err)
-                    }
-                    _ => og_steps::pypgx_summary::cli(&rest[1..], out, err),
-                })
-            }
+            Some("outside-calls") => io(og_steps::pgx_rules::outside_calls_cli, &rest[1..]),
+            Some("hla-concordance") => io(og_steps::pgx_rules::hla_concordance_cli, &rest[1..]),
+            Some("pypgx-summary") => io(og_steps::pypgx_summary::cli, &rest[1..]),
             Some(other) => match other.strip_prefix("cyp2d6-") {
                 #[cfg(feature = "bam")]
                 Some(verb) => ExitCode::from(og_bam::cyp2d6::cli(

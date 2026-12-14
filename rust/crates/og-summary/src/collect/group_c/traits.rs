@@ -471,16 +471,23 @@ pub mod apol1 {
         Ok(out)
     }
 
-    /// The records over the G2 span, using tabix when a `.tbi` is there,
-    /// otherwise streaming up to the end of the window.
+    /// The records over the G2 span: through the index og built for this
+    /// file when there is one ([`og_io::owned_index`]), otherwise streaming
+    /// up to the end of the window. Any other index beside the VCF is never
+    /// read: one that lacks the span would read as no call.
     fn window(
         path: &str,
         index: &crate::collect::scan::FolderIndex,
     ) -> Result<Vec<Vec<String>>, String> {
         let tbi = format!("{path}.tbi");
+        let marker = format!("{path}{}", og_io::owned_index::MARKER);
         let mut out = Vec::new();
-        if index.allows(&tbi) && std::path::Path::new(&tbi).exists() {
-            let mut rd = og_io::tabix::Reader::with_index(path, &tbi).map_err(|e| e.to_string())?;
+        // Both sidecars the marker check opens must be regular files the
+        // folder's policy allows; otherwise the VCF is streamed.
+        let owned = (index.is_file(&tbi) && index.is_file(&marker))
+            .then(|| og_io::owned_index::open(std::path::Path::new(path)))
+            .flatten();
+        if let Some(mut rd) = owned {
             for line in rd.query(CHROM, (SPAN.0 - 1) as u64, SPAN.1 as u64) {
                 let line = line.map_err(|e| e.to_string())?;
                 out.push(super::super::util::cells(&line));
@@ -619,6 +626,106 @@ pub mod apol1 {
                     Err("must stop before reading this line".into()),
                 ];
                 assert_eq!(window_records(lines).unwrap(), vec![call.clone()]);
+            }
+        }
+
+        /// A gVCF that gained the G2 call after its index was built: that
+        /// index, older, as old or newer than the file, never hides the
+        /// call. The index og builds for the file is read.
+        #[test]
+        fn an_index_og_did_not_build_never_hides_the_call() {
+            use std::io::Write;
+            let d = crate::testutil::Dir::new("g2-window-index");
+            let path = d.put("S.g.vcf.gz", "");
+            let call = rec(POS, REF, ALT, "0/1", ".");
+            let head =
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+            let chr1 = "chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:40\n";
+            let bgzip = |text: &str| {
+                let mut w = og_io::bgzf::Writer::new(
+                    std::fs::File::create(&path).unwrap(),
+                    std::num::NonZero::<usize>::MIN,
+                )
+                .unwrap();
+                w.write_all(text.as_bytes()).unwrap();
+                w.finish().unwrap();
+            };
+            bgzip(&format!("{head}{chr1}"));
+            let tbi = format!("{path}.tbi");
+            og_io::tabix_write::build(std::fs::File::open(&path).unwrap())
+                .unwrap()
+                .write_tbi(std::path::Path::new(&tbi), true)
+                .unwrap();
+            bgzip(&format!("{head}{chr1}{}\n", call.join("\t")));
+            let folder = crate::collect::scan::FolderIndex::default();
+            let t = std::fs::metadata(&path).unwrap().modified().unwrap();
+            let minute = std::time::Duration::from_secs(60);
+            for at in [t - minute, t, t + minute] {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&tbi)
+                    .unwrap()
+                    .set_modified(at)
+                    .unwrap();
+                assert_eq!(window(&path, &folder).unwrap(), vec![call.clone()]);
+            }
+            og_io::owned_index::own(std::path::Path::new(&path)).unwrap();
+            assert_eq!(window(&path, &folder).unwrap(), vec![call.clone()]);
+        }
+
+        /// A contained collection reads through the index og built only
+        /// when its marker, too, is a regular file inside the sample folder.
+        /// A marker linked out of the folder, or a pipe in it, is never
+        /// opened (a read of a pipe with no writer never returns): the VCF
+        /// is streamed and the call is read.
+        #[test]
+        fn a_marker_out_of_the_folder_or_not_a_file_is_never_read() {
+            use std::io::Write;
+            let d = crate::testutil::Dir::new("g2-window-marker");
+            let out = crate::testutil::Dir::new("g2-window-marker-out");
+            let path = d.put("S/vcf/S.g.vcf.gz", "");
+            let call = rec(POS, REF, ALT, "0/1", ".");
+            let head =
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+            let mut w = og_io::bgzf::Writer::new(
+                std::fs::File::create(&path).unwrap(),
+                std::num::NonZero::<usize>::MIN,
+            )
+            .unwrap();
+            w.write_all(format!("{head}{}\n", call.join("\t")).as_bytes())
+                .unwrap();
+            w.finish().unwrap();
+            og_io::owned_index::own(std::path::Path::new(&path)).unwrap();
+            let marker = format!("{path}{}", og_io::owned_index::MARKER);
+            let mkfifo = |p: &std::path::Path| {
+                assert!(
+                    std::process::Command::new("mkfifo")
+                        .arg(p)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            };
+            let pipe = out.0.join("pipe");
+            mkfifo(&pipe);
+            for inside in [false, true] {
+                std::fs::remove_file(&marker).unwrap();
+                if inside {
+                    mkfifo(std::path::Path::new(&marker));
+                } else {
+                    std::os::unix::fs::symlink(&pipe, &marker).unwrap();
+                }
+                let folder =
+                    crate::collect::scan::FolderIndex::walk_within(&d.0.join("S")).unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                let p = path.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(window(&p, &folder));
+                });
+                let got = rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap_or_else(|_| panic!("inside {inside}: still reading the marker"));
+                assert_eq!(got.unwrap(), vec![call.clone()], "inside {inside}");
             }
         }
 

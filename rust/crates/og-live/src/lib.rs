@@ -5,7 +5,6 @@
 //! [`viewer`]).
 
 pub mod auth;
-pub mod charts;
 pub mod csp;
 pub mod demo;
 pub mod family;

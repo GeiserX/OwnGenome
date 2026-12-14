@@ -273,6 +273,33 @@ fn the_index_and_a_whole_file_read_give_the_same_answer() {
         assert_eq!(plain, tbi, "{q}");
         assert_eq!(plain, csi, "{q}");
     }
+    // Through the index og builds, the answers are the same.
+    let dir = std::env::temp_dir().join(format!("og-lookup-owned-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (g, a) = (dir.join("g.vcf.gz"), dir.join("ann.vcf.gz"));
+    std::fs::copy(p("g.vcf.gz"), &g).unwrap();
+    std::fs::copy(p("ann.vcf.gz"), &a).unwrap();
+    og_io::owned_index::own(&g).unwrap();
+    og_io::owned_index::own(&a).unwrap();
+    let (g, a) = (g.to_string_lossy(), a.to_string_lossy());
+    for (q, kind, chrom, s, e) in [
+        ("rs1001", "site", "chr7", 250, 250),
+        ("GENEA", "gene", "chr7", 90, 700),
+        ("MT-RNR1", "gene", "chrM", 70, 1000),
+    ] {
+        let plain = report(
+            kind,
+            q,
+            chrom,
+            s,
+            e,
+            &["--gvcf", &p("g.vcf"), "--annotated", &p("ann.vcf")],
+        );
+        let owned = report(kind, q, chrom, s, e, &["--gvcf", &g, "--annotated", &a]);
+        assert_eq!(plain, owned, "{q}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -299,8 +326,13 @@ fn query_answers_every_query_and_says_how_it_read() {
         &["rs2002", "rs999", "GENEZ"],
     );
     assert_eq!(rc, 3, "the last failing query's code");
+    // The indexes beside the inputs were not built by og: never read.
+    assert!(err.contains("ERROR: rs999 was not found"), "{err}");
     assert!(
-        err.contains("ERROR: rs999 was not found") && !err.contains("NOTE"),
+        err.contains(&format!(
+            "NOTE: the index beside {} was not built by og for this file, so it is not used; reading the whole file.",
+            p("g.vcf.gz")
+        )),
         "{err}"
     );
     let blocks: Vec<&str> = out.split("\n\n").collect();
