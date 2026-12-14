@@ -87,6 +87,85 @@ fn viewer_of(text: &str) -> Cell {
     }
 }
 
+/// A member of a family run, in the order of the genotypes of the ranking.
+struct Member {
+    id: String,
+    status: String,
+}
+
+/// The members of a family run, from the PED the step kept beside the
+/// ranking; none for a run on one person's VCF.
+fn members(d: &Section<'_>) -> Result<Vec<Member>, Malformed> {
+    let Some(f) = d.get("family")?.filter(|v| truthy(v)) else {
+        return Ok(Vec::new());
+    };
+    let fp = format!("{PATH}.family");
+    let p = format!("{fp}.members[]");
+    let mut out = Vec::new();
+    for m in list(get(f, "members", &fp)?, &format!("{fp}.members"))? {
+        out.push(Member {
+            id: py(need(m, "id", &p)?)?,
+            status: py(need(m, "status", &p)?)?,
+        });
+    }
+    Ok(out)
+}
+
+/// The sentence that says the ranking used the family: who was taken as
+/// affected, who as unaffected, and who was left unknown.
+fn family_line(d: &Section<'_>, members: &[Member]) -> Result<String, Malformed> {
+    let proband = match d
+        .get("family")?
+        .map(|f| get(f, "proband", &format!("{PATH}.family")))
+    {
+        Some(r) => r?.map(py).transpose()?,
+        None => None,
+    };
+    let of = |status: &str| {
+        members
+            .iter()
+            .filter(|m| m.status == status)
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    let mut parts = Vec::new();
+    for (word, status) in [
+        ("affected", "affected"),
+        ("unaffected", "unaffected"),
+        ("status not given", "unknown"),
+    ] {
+        let ids = of(status);
+        if !ids.is_empty() {
+            parts.push(format!("{word}: {}", ids.join(", ")));
+        }
+    }
+    Ok(format!(
+        "ranked on the family's joint call{}; {}; each genotype lists the members in this order: {}",
+        proband.map_or(String::new(), |p| format!(", proband {p}")),
+        parts.join("; "),
+        members
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
+/// A variant's genotype with each member named when the run was a family's
+/// (`S1 0/0, SIB 0/1, DAD 0/1`); as Exomiser wrote it otherwise, or when
+/// the number of genotypes is not the number of members.
+fn named_genotype(genotype: &str, members: &[Member]) -> String {
+    let each: Vec<&str> = genotype.split(':').collect();
+    if members.len() < 2 || each.len() != members.len() {
+        return genotype.to_owned();
+    }
+    each.iter()
+        .zip(members)
+        .map(|(g, m)| format!("{} {g}", m.id))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn genes<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
     list(Some(d.need("genes")?), &format!("{PATH}.genes"))
 }
@@ -106,6 +185,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         let d = s.section("exomiser");
         let sample = py(s.need("sample")?)?;
         w.push(format!("  Symptoms searched: {}", terms(&d)?));
+        let members = members(&d)?;
+        if !members.is_empty() {
+            w.push(format!("  Family: {}", family_line(&d, &members)?));
+        }
         let genes = genes(&d)?;
         if genes.is_empty() {
             w.push(
@@ -136,7 +219,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 w.push(format!(
                     "       {} {} {} {} ACMG {}{disease}",
                     f("variant")?,
-                    f("genotype")?,
+                    named_genotype(&f("genotype")?, &members),
                     f("consequence")?,
                     f("hgvs")?,
                     f("acmg")?
@@ -168,6 +251,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let sample = py(s.need("sample")?)?;
         let gp = format!("{PATH}.genes[]");
         let vp = format!("{gp}.variants[]");
+        let members = members(&d)?;
         let mut rows = Vec::new();
         for g in genes(&d)? {
             for (i, v) in list(Some(need(g, "variants", &gp)?), &vp)?
@@ -185,7 +269,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 };
                 let variant = f("variant")?;
                 row.push(Cell::Sub(
-                    format!("{variant} {}", f("genotype")?),
+                    format!("{variant} {}", named_genotype(&f("genotype")?, &members)),
                     format!("{} {}", f("consequence")?, f("hgvs")?),
                 ));
                 row.push(Cell::Text(f("acmg")?));
@@ -198,6 +282,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             "Symptoms searched".to_owned(),
             Inline::Text(terms(&d)?),
         ));
+        if !members.is_empty() {
+            card.body.push(Line::Stat(
+                "Family".to_owned(),
+                Inline::Text(family_line(&d, &members)?),
+            ));
+        }
         if rows.is_empty() {
             card.body.push(Line::Stat(
                 "Ranked genes".to_owned(),

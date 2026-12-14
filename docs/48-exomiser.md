@@ -64,7 +64,7 @@ An HPO term is an id like `HP:0001250` (Seizure) for one clinical feature. Find 
 
 The step checks every term against the HPO release inside Exomiser's data. A term that is not HP: and seven digits, that the release does not know, or that it marks obsolete stops the step and says which (with the replacement the release names, if any). A term given by an old id that the release lists as an alternative is used under its current id, and the terms file keeps the id you gave. `${SAMPLE}_exomiser_terms.tsv` lists each term with its name, so you can check that the ids say what you meant.
 
-## Family mode (bash only)
+## Family mode
 
 With the genotypes of relatives Exomiser can tell which variants fit the way the condition runs in the family: a variant shared by an unaffected parent is less likely to cause a dominant condition, and a de novo one is more likely. Run step 38 on the family first, then:
 
@@ -72,7 +72,21 @@ With the genotypes of relatives Exomiser can tell which variants fit the way the
 HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,father ./scripts/48-exomiser.sh child
 ```
 
-`EXOMISER_FAMILY` is the step 38 folder (`family.vcf.gz` and `pedigree.tsv`); the sample on the command line is the person the terms describe, marked affected. `EXOMISER_AFFECTED` names other members who have the condition, `EXOMISER_UNAFFECTED` those who do not, and everyone else is unknown, which Exomiser does not filter on. The pedigree of step 38 has no affected column, so the step asks rather than guesses. The PED file it writes is `${SAMPLE}_exomiser.ped`. The Nextflow pipeline runs the single-sample mode only.
+`EXOMISER_FAMILY` is the step 38 folder (`family.vcf.gz` and `pedigree.tsv`); the sample on the command line is the person the terms describe, marked affected. `EXOMISER_AFFECTED` names other members who have the condition, `EXOMISER_UNAFFECTED` those who do not, and everyone else is unknown, which Exomiser does not filter on. The pedigree of step 38 has no affected column, so the step asks rather than guesses. The PED file it writes is `${SAMPLE}_exomiser.ped`.
+
+In the Nextflow pipeline the family workflow of `--pedigree` makes the joint call, so one run does both:
+
+```bash
+nextflow run main.nf --input samples.csv --pedigree pedigree.tsv --somalier_sites ... \
+  --hpo HP:0001156,HP:0001363 --exomiser_data ${GENOME_DIR}/reference/exomiser-2602 \
+  --exomiser_proband child --exomiser_family --exomiser_unaffected mother,father
+```
+
+`--exomiser_family` ranks on the family's `family.vcf.gz` instead of the proband's VCF; `--exomiser_proband` must be a member of the pedigree, and `--exomiser_affected` and `--exomiser_unaffected` name the others, as above. The run stops at launch, before the joint call, if a name is not a member of the family, if one is both affected and unaffected, if the proband is unaffected, if `--exomiser_affected` or `--exomiser_unaffected` is given without `--exomiser_family`, or if `--exomiser_family` is given without a pedigree that holds the proband. These checks belong to step 48, which runs when `--hpo` names the symptoms: without `--hpo` the three options only draw a warning and change nothing. The PED is published beside the ranking as `exomiser/${SAMPLE}_exomiser.ped`, as in the bash step. Without `--exomiser_family` the run is the one on the proband's VCF, as before, and it publishes an empty `${SAMPLE}_exomiser.ped`: Nextflow never deletes a published file, so the empty one is what replaces the PED of an earlier family run in the same `--outdir`. An empty PED means no family.
+
+### In the reports
+
+The ranking table keeps Exomiser's `genotype` as it wrote it. In a family run the text and HTML reports say so in a "Family" line (the proband, who was taken as affected, who as unaffected, who was left without a status, and the order of the genotypes), and show each variant's genotype by member: `S1 0/0, SIB 0/1, DAD 0/1`. They take the members from `${SAMPLE}_exomiser.ped` beside the ranking; a genotype with another count than the PED's members is shown as Exomiser wrote it. A run on one person's VCF (or an empty PED) has no Family line and no names.
 
 ## Output
 
