@@ -791,10 +791,16 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // each call whose reads fit an inherited heterozygous variant.
             // A note in that format without it rules the fit out; a note
             // from before has no answer, so it keeps the neutral sentence.
+            // og chip report runs the fit test only with a depth of 1 or
+            // more, so without one the missing sentence rules nothing out.
             let note = string(c, "note");
+            let tested = text(val(c, "depth"))
+                .trim()
+                .parse::<f64>()
+                .is_ok_and(|d| d.is_finite() && d >= 1.0);
             let origin = if note.contains(CHIP_GERMLINE_FIT) {
                 "Its read counts also fit an inherited variant. A test of another tissue or of a parent tells them apart."
-            } else if note.starts_with(CHIP_NOTE_LABEL) {
+            } else if tested && note.starts_with(CHIP_NOTE_LABEL) {
                 "Its allele fraction is below what an inherited heterozygous variant gives, so it is more likely acquired. Confirmation still needs a clinical test."
             } else {
                 "An inherited variant and an acquired clone can produce similar read counts."
