@@ -73,10 +73,12 @@ side=$(git commit-tree "$tree" -p "$old" -m side)
 export EXPECTED_HEAD="$head" BASE_REF=target PR_NUMBER=7 REPO=owner/repo GH_TOKEN=token
 merge() { git commit-tree "$tree" -p "$1" -p "$2" -m merge; }
 expect_fail() {
-  if bash -e -o pipefail "$tmp/check" > "$tmp/error" 2>&1; then
+  if bash -e -o pipefail "$tmp/check" > "$tmp/out" 2>&1; then
     echo "Unexpectedly accepted: $1" >&2
     exit 1
   fi
+  # The tested_base notice is checked on its own below.
+  grep -Ev '^::notice title=tested_base::[0-9a-f]{40}$' "$tmp/out" > "$tmp/error" || true
   test "$(wc -l < "$tmp/error")" -eq 1
   if ! grep -Fxq "$1" "$tmp/error"; then
     echo "Expected '$1', got '$(cat "$tmp/error")'" >&2
@@ -194,4 +196,27 @@ GH_FAILURES=3 expect_fail "stale merge: cannot verify HEAD^1=$base is on live re
 calls 3
 GH_FAILURES=2 bash -e -o pipefail "$tmp/check"
 calls 3
+
+# The step records the base it tested, once, as a notice annotation: on a
+# pass, on a later failure, and never for a merge with no valid first parent.
+git update-ref HEAD "$(merge "$base" "$head")"
+bash -e -o pipefail "$tmp/check" > "$tmp/out"
+test "$(grep -c '^::notice title=tested_base::' "$tmp/out")" -eq 1
+grep -Fxq "::notice title=tested_base::$base" "$tmp/out"
+git update-ref HEAD "$(merge "$side" "$head")"
+if bash -e -o pipefail "$tmp/check" > "$tmp/out" 2>/dev/null; then
+  echo "Unexpectedly accepted a base that is not on main" >&2
+  exit 1
+fi
+grep -Fxq "::notice title=tested_base::$side" "$tmp/out"
+git update-ref HEAD "$(git commit-tree "$tree" -m root)"
+if bash -e -o pipefail "$tmp/check" > "$tmp/out" 2>/dev/null; then
+  echo "Unexpectedly accepted a merge with no valid first parent" >&2
+  exit 1
+fi
+if grep -q tested_base "$tmp/out"; then
+  echo "A notice for a merge with no valid first parent" >&2
+  exit 1
+fi
+calls 2
 echo 'PR merge checks passed.'
