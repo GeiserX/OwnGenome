@@ -517,8 +517,8 @@ fn counts_are_reference_copies_plus_the_length_difference() {
     );
     assert_eq!(
         cell(&o, "DYS510", "count"),
-        "26",
-        "a span's parts plus its GB"
+        "25.2",
+        "a span's parts' base pairs plus its GB (98 + 4 bp of a 4-base motif)"
     );
     assert_eq!(
         [
