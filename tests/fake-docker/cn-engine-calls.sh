@@ -54,7 +54,11 @@ cat > "${CASE_WORK}/hook" <<'HOOK'
 #!/usr/bin/env bash
 set -euo pipefail
 . "${CASE_WORK:?}/host-path.sh"
+# shellcheck source=variant-pair-fixture.bash
+. "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
 image=$1; shift
+# Step 41 reads a private copy of the indexed VCF; it is written, not printed.
+if fake_private_copy "$@"; then exit 0; fi
 arg() {  # arg FLAG ARGS...: the value after FLAG
   local f=$1 prev=""; shift
   for a in "$@"; do [ "$prev" = "$f" ] && { printf '%s' "$a"; return; }; prev=$a; done

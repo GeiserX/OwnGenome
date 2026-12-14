@@ -234,19 +234,25 @@ fn reader((file, bytes, _): (File, Vec<u8>, PathBuf)) -> Option<tabix::Reader> {
 /// queries through the index og built for it, or else through an index og
 /// builds now, in memory, from the bytes of the open file (one pass). The
 /// file still needs a `.tbi` or `.csi` beside it, as these readers always
-/// did, but that index is never read.
+/// did, but that index is never read. Beside a `.csi` the built index is a
+/// `.csi` too, so records past the 2^29 of a `.tbi` are held.
 pub fn open_or_build(vcf: &Path) -> io::Result<tabix::Reader> {
     if let Some(reader) = open(vcf) {
         return Ok(reader);
     }
-    if ![".tbi", ".csi"].iter().any(|x| plus(vcf, x).is_file()) {
+    let csi = plus(vcf, ".csi").is_file();
+    if !csi && !plus(vcf, ".tbi").is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!("{} has no .tbi or .csi index beside it", vcf.display()),
         ));
     }
     let (file, _) = open_regular(vcf)?;
-    let built = tabix_write::build_decimal(BufReader::with_capacity(1 << 16, &file))?;
+    let input = BufReader::with_capacity(1 << 16, &file);
+    let built = match csi {
+        true => tabix_write::build_decimal_csi(input)?,
+        false => tabix_write::build_decimal(input)?,
+    };
     let index = tabix::Index::parse(&built.into_bytes())?;
     Ok(tabix::Reader::from_parts(file, index))
 }
@@ -519,6 +525,42 @@ mod tests {
         }
         assert_eq!(count(open_within(&vcf, &|_: &Path| false)), None);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn open_or_build_beside_a_csi_holds_records_past_the_tbi_limit() {
+        let d = dir("csi");
+        let vcf = d.join("x.vcf.gz");
+        let far = "chrLong\t600000000\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        bgzip(&vcf, &format!("{HEAD}{CHR1}{CHR2}{far}"));
+        // Beside a .tbi, as a .tbi cannot hold it: refused.
+        fs::write(plus(&vcf, ".tbi"), b"").unwrap();
+        let e = open_or_build(&vcf).err().unwrap();
+        assert!(e.to_string().contains("past position"), "{e}");
+        // Beside a .csi (never read): every record is found.
+        fs::remove_file(plus(&vcf, ".tbi")).unwrap();
+        fs::write(plus(&vcf, ".csi"), b"").unwrap();
+        let mut r = open_or_build(&vcf).unwrap();
+        assert_eq!(r.query("chr1", 99, 100).count(), 1);
+        assert_eq!(r.query("chr2", 199, 200).count(), 1);
+        assert_eq!(r.query("chrLong", 599_999_999, 600_000_000).count(), 1);
+        assert_eq!(r.query("chrLong", 0, 599_999_999).count(), 0);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn open_or_build_reads_info_end_in_base_10() {
+        let d = dir("end");
+        let vcf = d.join("x.vcf.gz");
+        // A gVCF block whose END has a leading zero, then a later record.
+        let block = "chr22\t36257790\t.\tA\t<NON_REF>\t.\t.\tEND=036266010\tGT\t0/0\n";
+        let after = "chr22\t36300000\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        bgzip(&vcf, &format!("{HEAD}{block}{after}"));
+        fs::write(plus(&vcf, ".tbi"), b"").unwrap();
+        let mut r = open_or_build(&vcf).unwrap();
+        // Inside the block, 8 kb past its first base.
+        assert_eq!(r.query("chr22", 36_266_000, 36_266_001).count(), 1);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
