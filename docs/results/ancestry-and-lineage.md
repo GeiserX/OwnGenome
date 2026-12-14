@@ -67,7 +67,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 |---|---|
 | 0.95 or more | Homoplasmic: in nearly all copies. Most are haplogroup markers, but some pathogenic variants are usually homoplasmic, such as the LHON variants m.11778G>A, m.3460G>A and m.14484T>C, and MT-RNR1 m.1555A>G (hearing loss after aminoglycosides) |
 | 0.10 to under 0.95 | Heteroplasmic: in some copies. Whether a level matters depends on the variant and the tissue, not on this range |
-| 0.05 to under 0.10 | Low-level heteroplasmy: often age-related somatic, and the range where reads from nuclear copies of mtDNA (NUMTs) pass as heteroplasmy. The report flags these calls (`low_af`). A site with several passing alleles takes its highest allele fraction: at a site with alleles at 0.06 and 0.20, the chrM chart shows both alleles without the flag and the low-level count leaves the site out, while the 0.06 allele's own row in the annotated list still carries `low_af` |
+| 0.05 to under 0.10 | Low-level heteroplasmy: often age-related somatic, and the range where reads from nuclear copies of mtDNA (NUMTs) pass as heteroplasmy. The report flags these calls (`low_af`). Outside the poly-C tracts, each passing allele of a site is its own call, flagged by its own allele fraction: at a site with alleles at 0.06 and 0.20, the chrM chart and the low-level count include the 0.06 allele as `low_af` and the 0.20 allele without the flag |
 | <0.05 | Near the detection limit: the report does not count these calls as heteroplasmy |
 
 **What to expect:**
