@@ -1783,9 +1783,12 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
         });
         let end_inst = std::time::Instant::now();
         let ended = after_touch.elapsed();
-        let (start_inst, started_age) = started.unwrap_or((end_inst, before_touch.elapsed()));
-        let build_dur = end_inst.saturating_duration_since(start_inst);
-        (started_age, ended, builds().saturating_sub(n), build_dur)
+        // A start the poll did not see has no age and no duration: it is
+        // None, never a build that took no time.
+        let start = started.map(|(start_inst, started_age)| {
+            (started_age, end_inst.saturating_duration_since(start_inst))
+        });
+        (start, ended, builds().saturating_sub(n))
     };
     // Control: a build of a VCF changed more than 2 s before is kept.
     settle();
@@ -1819,17 +1822,28 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     // that counts is the one at the start. D, how long one build takes, is
     // measured here, back to back, on a VCF grown until D is at least 0.8 s.
     let mut mib = 32;
+    let mut unobserved = 0;
     let mut d = loop {
         big_vcf(&vcf, &contigs, mib);
         settle();
         let now = std::time::Instant::now();
-        let (_, _, delta, d) = timed_config(now, now);
+        let (start, _, delta) = timed_config(now, now);
         assert_eq!(delta, 1, "control: the grown VCF is built once");
-        if d >= Duration::from_millis(800) {
-            break d;
+        match calibration(start.map(|(_, d)| d)) {
+            Calibration::Long(d) => break d,
+            // Nothing was measured: measure again at the same size.
+            Calibration::Unobserved => {
+                unobserved += 1;
+                assert!(
+                    unobserved < 6,
+                    "the start of a build of {mib} MiB was never observed"
+                );
+            }
+            Calibration::Short(d) => {
+                assert!(mib < 1024, "a build of {mib} MiB took only {d:?}");
+                mib *= 2;
+            }
         }
-        assert!(mib < 1024, "a build of {mib} MiB took only {d:?}");
-        mib *= 2;
     };
     let mark = Duration::from_secs(2);
     let mut seen = Vec::new();
@@ -1841,9 +1855,13 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
                 .saturating_sub(before_touch.elapsed()),
         );
         let n = builds();
-        let (started, after, delta, build_dur) = timed_config(before_touch, after_touch);
+        let (start, after, delta) = timed_config(before_touch, after_touch);
         let one = delta == 1;
-        seen.push((started, after, one));
+        seen.push((start.map(|(started, _)| started), after, one));
+        // A start the poll did not see tells nothing: try again.
+        let Some((started, build_dur)) = start else {
+            continue;
+        };
         // The case only when the build actually acquired the build lock
         // before the mark (observed via index_builds incrementing right
         // after o.key.age() >= SETTLED), ended at or after the mark, and
@@ -1868,6 +1886,43 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     }
     panic!(
         "no build started before the 2 s mark and ended after it: {seen:?}, a build takes {d:?}"
+    );
+}
+
+/// What one timed build of the grown VCF says about D, how long a build
+/// takes, in [`a_vcf_changed_just_before_its_build_is_built_again`].
+#[derive(Debug, PartialEq)]
+enum Calibration {
+    /// D is long enough to straddle the 2 s mark.
+    Long(Duration),
+    /// The build was seen and was short: grow the VCF.
+    Short(Duration),
+    /// The poll never saw the build start, so nothing was measured.
+    Unobserved,
+}
+
+fn calibration(build: Option<Duration>) -> Calibration {
+    match build {
+        None => Calibration::Unobserved,
+        Some(d) if d >= Duration::from_millis(800) => Calibration::Long(d),
+        Some(d) => Calibration::Short(d),
+    }
+}
+
+#[test]
+fn an_unobserved_build_start_is_measured_again_not_taken_as_short() {
+    assert_eq!(calibration(None), Calibration::Unobserved);
+    assert_eq!(
+        calibration(Some(Duration::ZERO)),
+        Calibration::Short(Duration::ZERO)
+    );
+    assert_eq!(
+        calibration(Some(Duration::from_millis(799))),
+        Calibration::Short(Duration::from_millis(799))
+    );
+    assert_eq!(
+        calibration(Some(Duration::from_millis(800))),
+        Calibration::Long(Duration::from_millis(800))
     );
 }
 
