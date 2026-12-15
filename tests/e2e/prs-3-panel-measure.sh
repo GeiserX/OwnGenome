@@ -112,7 +112,7 @@ if [ "${1:-}" = --download ]; then
   trap 'finish_download "$?"' EXIT
   trap 'stage="interrupted-$stage"; exit 1' TERM INT
   [[ "$max_seconds" =~ ^[1-9][0-9]*$ ]] || exit 1
-  [[ "$reserve_seconds" =~ ^[0-9]+$ ]] || exit 1
+  [[ "$reserve_seconds" =~ ^(0|[1-9][0-9]*)$ ]] || exit 1
   [[ "$min_rate_bps" =~ ^[1-9][0-9]*$ ]] || exit 1
   mkdir -p "$DIR" || exit 1
   scratch=$(mktemp -d "${DIR}/.panel.XXXXXXXX") || exit 1

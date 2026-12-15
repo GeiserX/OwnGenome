@@ -188,6 +188,7 @@ PANEL_DOWNLOAD_MAX_SECONDS=20 download budget-floor size
 [[ ! -e "$T/calls" ]]
 PANEL_DOWNLOAD_MAX_SECONDS=0 download invalid-max setup
 PANEL_DOWNLOAD_MAX_SECONDS=abc download invalid-max setup
+PANEL_DOWNLOAD_RESERVE_SECONDS=0120 download invalid-reserve setup
 PANEL_DOWNLOAD_MAX_SECONDS=119 download budget-reserve budget-range-0-0
 [[ $(wc -l < "$T/calls") -eq 2 ]]
 PANEL_DOWNLOAD_MAX_SECONDS=120 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=4000000 \
