@@ -46,9 +46,10 @@ touchf() { local f; for f in "$@"; do mkdir -p "$(dirname "$f")"; printf 'placeh
 # run SAMPLE: run-all.sh SAMPLE male; its output in WORK/SAMPLE.out. The exit
 # code is not checked: the samplesheet is written before nextflow starts.
 run() {
+  run_rc=0
   env -i PATH="${REPO}/scripts/ci/fake-docker:${PATH}" HOME="$WORK" \
     GENOME_DIR="$G" SKIP_VALIDATION=true FAKE_DOCKER_LOG="${WORK}/docker.log" \
-    bash "$RUN_ALL" "$1" male > "${WORK}/$1.out" 2>&1 || true
+    bash "$RUN_ALL" "$1" male > "${WORK}/$1.out" 2>&1 || run_rc=$?
 }
 sheet() { cat "${G}/$1/nextflow/samplesheet.csv" 2>/dev/null || echo "(no samplesheet)"; }
 # leftover SAMPLE ROW: the samplesheet an earlier run wrote, with ROW's six file columns
@@ -60,6 +61,22 @@ expect() {  # expect SAMPLE WHAT WANT
   if [ "$(sheet "$1")" = "$3" ]; then echo "PASS ${2}"
   else FAILS=$((FAILS + 1)); printf 'FAIL %s\n  want: %s\n  got:  %s\n' "$2" "$3" "$(sheet "$1")"; tail -n 20 "${WORK}/$1.out" | sed 's/^/  | /'; fi
 }
+
+# Incomplete inputs are present, so the error should identify the missing
+# partners without claiming that the files we supplied are absent.
+touchf "$G/partial/aligned/partial_sorted.bam" "$G/partial/vcf/partial.vcf.gz" "$G/partial/fastq/partial_R2.fastq.gz"
+run partial
+if [ "$run_rc" = 1 ] && [ "$(sheet partial)" = "(no samplesheet)" ] &&
+   grep -Fqx "  Missing BAM index: $G/partial/aligned/partial_sorted.bam.bai" "$WORK/partial.out" &&
+   grep -Fqx "  Missing VCF index: $G/partial/vcf/partial.vcf.gz.tbi" "$WORK/partial.out" &&
+   grep -Fqx "  Missing FASTQ mate: $G/partial/fastq/partial_R1.fastq.gz" "$WORK/partial.out" &&
+   ! grep -Fq "Missing FASTQ mate: $G/partial/fastq/partial_R2.fastq.gz" "$WORK/partial.out"; then
+  echo "PASS auto names the missing indexes and mate"
+else
+  echo "FAIL auto did not identify the missing partners"
+  tail -n 15 "$WORK/partial.out"
+  FAILS=$((FAILS + 1))
+fi
 
 # 1. A FASTQ run's row, after that run published the BAM, the VCF and the gVCF
 S="${G}/s1" B="${G}/s1/aligned/s1_sorted.bam" V="${G}/s1/vcf/s1.vcf.gz" GV="${G}/s1/vcf/s1.g.vcf.gz"

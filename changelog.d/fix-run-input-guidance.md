@@ -1,0 +1,1 @@
+- When automatic input selection finds no complete pair, `run-all.sh` now lists the accepted file names and points out missing BAM or VCF indexes and FASTQ mates.
