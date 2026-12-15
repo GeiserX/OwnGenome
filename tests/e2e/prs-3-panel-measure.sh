@@ -18,6 +18,8 @@
 #                  PANEL_DOWNLOAD_RESERVE_SECONDS finalize reserve before cap (default 120)
 #                  PANEL_MIN_RATE_BPS             throughput floor in B/s for external-slow
 #                                                 (default 4000000, ~4.0 MB/s from docs/25-prs.md)
+#                  PANEL_DOWNLOAD_CLOCK_FILE      tests only: a file holding the elapsed seconds the
+#                                                 budget reads instead of the real clock (unset: real clock)
 #   (no option)  waits for that download; setup.sh --ancestry-panel then
 #                writes the panel's site list beside it; pgsc_calc (the
 #                release step 25 installed) runs with --run_ancestry on the

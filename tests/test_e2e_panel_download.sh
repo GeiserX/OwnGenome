@@ -108,6 +108,10 @@ case $kind in
           if (( $(grep -cx "$kind" "$E2E_WORK/calls") <= 5 )); then exit 7; else exit 28; fi
         fi
         ;;
+      range-final-mixed)
+        if (( start == 0 )); then exit 28; fi
+        if (( start == 7 )); then exit 7; fi
+        ;;
       range-low-rate)
         if (( start == 7 )); then /bin/sleep 1; fi
         if (( start == 8 )); then code=200; fi
@@ -129,7 +133,7 @@ download() {
   export scenario=$1 payload=a digest
   local want_stage=${2:-} want_outcome=${3:-fail}
   case $scenario in
-    recover|backoff|slow-ebi|healthy-capped|blip-healthy-capped|run-49410236348|range-final-28|range-low-rate)
+    recover|backoff|slow-ebi|healthy-capped|blip-healthy-capped|run-49410236348|range-final-28|range-final-mixed|range-low-rate)
       payload=abcdefghi ;;
   esac
   digest=$(printf '%s' "$payload" | md5sum | cut -d' ' -f1)
@@ -186,7 +190,7 @@ download corrupt md5
 download corrupt-after-retry md5
 [[ $(grep -cx 0-0 "$T/calls") == 4 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 " ]]
-PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=40 download budget budget-range-0-0
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=40 download budget budget-range-0-0
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
 PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=160 download budget budget-range-0-0
@@ -213,6 +217,11 @@ download run-49410236348 range-8-8 external-slow
 grep -q 'refused 6$' "$status"
 download range-final-28 range-8-8
 [[ $(grep -cx 8-8 "$T/calls") == 6 ]]
+# A final attempt that mixes a timeout (range 0, exit 28) with a refused
+# connection (range 7, exit 7) names the refused range, not the first failure.
+download range-final-mixed range-7-7 external-slow
+[[ $(grep -cx 0-0 "$T/calls") == 6 && $(grep -cx 7-7 "$T/calls") == 6 ]]
+grep -q 'refused 6$' "$status"
 download head-final-28 size
 [[ $(grep -cx head "$T/calls") == 16 ]]
 PANEL_MIN_RATE_BPS=4000000 download range-low-rate range-8-8
