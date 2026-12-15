@@ -464,7 +464,19 @@ if [ "$input_mode" = auto ] && [ -z "$recovery" ]; then
   elif [ -f "${F}1.fastq.gz" ] && [ -f "${F}2.fastq.gz" ]; then first="${F}1.fastq.gz,${F}2.fastq.gz,,,,"
   elif [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,,,${V},${V}.tbi"; fi
   [ -n "$row" ] && { [ -z "$first" ] || [ -z "$ended" ] || [ "$(rank "$row")" -le "$(rank "$first")" ]; } || row=$first
-  [ -n "$row" ] || { echo "ERROR: no input for ${SAMPLE}: no ${B}, no ${F}1/2.fastq.gz and no ${V}, each with its index." >&2; exit 1; }
+  if [ -z "$row" ]; then
+    {
+      echo "ERROR: no input for ${SAMPLE}. Supply one complete pair:"
+      echo "  FASTQ reads: ${F}1.fastq.gz and ${F}2.fastq.gz"
+      echo "  BAM and index: ${B} and ${B}.bai"
+      echo "  VCF and index: ${V} and ${V}.tbi"
+      if [ -f "$B" ]; then echo "  Missing BAM index: ${B}.bai"; fi
+      if [ -f "$V" ]; then echo "  Missing VCF index: ${V}.tbi"; fi
+      if [ -f "${F}1.fastq.gz" ]; then echo "  Missing FASTQ mate: ${F}2.fastq.gz"; fi
+      if [ -f "${F}2.fastq.gz" ]; then echo "  Missing FASTQ mate: ${F}1.fastq.gz"; fi
+    } >&2
+    exit 1
+  fi
 fi
 IFS=, read -r f1 _ fb _ fv _ <<< "$row"; NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
 if [ -n "$f1" ]; then
