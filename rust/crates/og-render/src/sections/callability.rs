@@ -52,15 +52,25 @@ fn owned_gene(g: &D<'_>, min: f64, status: OwnerStatus) -> Result<String, Malfor
     Ok(out)
 }
 
-/// An exon passes on the saved share, so the rest of its bases, splice-site
-/// bases included where the exon table adds them, can have fewer reads.
+/// An exon passes on the saved share: below 100%, the rest of its bases,
+/// splice-site bases included where the exon table adds them, can have fewer
+/// reads; at 100%, every base in the exon table must reach the threshold.
 fn exon_caveat(d: &D<'_>) -> Result<String, Malformed> {
+    let min = d.at("min_share")?.num()?;
+    if min >= 1.0 {
+        return Ok(format!(
+            "An exon passes only when {}% of its bases have that many reads, splice-site bases \
+             included where the exon table adds them (the default assets/callability_exons.tsv \
+             adds two at each end).",
+            format_cutoff(min)
+        ));
+    }
     Ok(format!(
         "An exon passes when {}% of its bases have that many reads, so the rest of its bases can \
          have fewer, splice-site bases included where the exon table adds them (the default \
          assets/callability_exons.tsv adds two at each end): a gene read here is not a check of \
          each base.",
-        format_cutoff(d.at("min_share")?.num()?)
+        format_cutoff(min)
     ))
 }
 
