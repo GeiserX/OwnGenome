@@ -26,7 +26,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::Duration;
 
 const BGZF_EOF: [u8; 28] = [
@@ -447,6 +447,7 @@ fn tracks(v: &Value) -> Vec<Value> {
 
 #[test]
 fn the_config_names_the_samples_files_and_checks_the_locus() {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-config");
     let gd = scratch.path().join("genome");
     let (fa, _) = make_sample(&gd);
@@ -596,6 +597,7 @@ fn other_address() -> Option<String> {
 
 #[test]
 fn the_server_answers_only_what_the_config_names() {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-http");
     let gd = scratch.path().join("genome");
     let (fa, _) = make_sample(&gd);
@@ -1164,6 +1166,7 @@ fn unchanged(files: &[(PathBuf, Vec<u8>, std::time::SystemTime)]) {
 /// `og view serve` or, with `live`, the live site: the viewer serves its own
 /// index, never those files, and leaves them as they were.
 fn index_case(name: &str, case: &str, live: bool) {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -1288,6 +1291,7 @@ fn a_foreign_csi_alone_is_never_served_by_the_live_site() {
 
 #[test]
 fn a_vcf_without_an_index_is_read_through_the_viewers_own() {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-no-index");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -1320,6 +1324,7 @@ fn a_vcf_without_an_index_is_read_through_the_viewers_own() {
 
 #[test]
 fn a_small_vcf_no_index_can_be_built_for_is_read_whole() {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-unindexable");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -1368,14 +1373,23 @@ fn a_small_vcf_no_index_can_be_built_for_is_read_whole() {
     }
 }
 
-/// One index build runs at a time in the process, for every test. Held
-/// by the test that times builds and by the tests that make the most of
-/// them, so the timing never waits behind the others' builds.
-static BUILDS_TIMED: Mutex<()> = Mutex::new(());
+/// One index build runs at a time in the process (`viewer::BUILDING`), and
+/// the build cache (`viewer::BUILDS`) holds 8 entries across all tests.
+/// Light tests hold a read guard so they run in parallel with each other;
+/// the timed settle test and the tests with large VCF builds hold the write
+/// guard so they neither starve `BUILDING` nor evict the settle test's kept
+/// build while it runs.
+static BUILD_TESTS: RwLock<()> = RwLock::new(());
 
-fn timed_alone() -> std::sync::MutexGuard<'static, ()> {
-    BUILDS_TIMED
-        .lock()
+fn shared_builds() -> std::sync::RwLockReadGuard<'static, ()> {
+    BUILD_TESTS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn timed_alone() -> std::sync::RwLockWriteGuard<'static, ()> {
+    BUILD_TESTS
+        .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -1585,6 +1599,7 @@ fn both(gd: &Path, fa: &Path, igv: &Path) -> (Server, og_live::server::Server) {
 
 #[test]
 fn a_replaced_vcf_is_never_read_through_the_old_index() {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-replaced");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -1661,6 +1676,7 @@ fn read_body(body: &mut viewer::Body, start: u64, len: usize, between: impl FnOn
 
 #[test]
 fn a_vcf_written_in_place_after_its_range_is_accepted_sends_the_old_bytes() {
+    let _shared = shared_builds();
     // A tab has A's generation and index. Its range request is accepted;
     // then, before or while the range is sent, A is written over in place
     // with B, of the same size and with another index. What is sent must
@@ -1733,6 +1749,7 @@ fn a_vcf_written_in_place_after_its_range_is_accepted_sends_the_old_bytes() {
 
 #[test]
 fn a_vcf_written_in_place_while_its_range_is_read_is_refused() {
+    let _shared = shared_builds();
     // The bytes are read, then sent only if the open file still has its
     // generation's key. Here another thread writes over the VCF in place
     // while the answer is read: the answer is the old bytes, whole, or a
@@ -1800,6 +1817,7 @@ fn a_vcf_written_in_place_while_its_range_is_read_is_refused() {
 
 #[test]
 fn a_vcf_replaced_while_it_is_opened_is_opened_again() {
+    let _shared = shared_builds();
     // The viewer opens a VCF, then checks that the path still names the
     // file it opened. Here the open waits on a FIFO at the VCF's path (an
     // open for reading waits until a writer opens the FIFO), and the path
@@ -2009,13 +2027,34 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
         served_config(live.port(), "/runs/S/viewer");
     };
     let touch = || {
+        let before = std::time::Instant::now();
         let f = fs::OpenOptions::new().write(true).open(&vcf).unwrap();
         f.set_modified(std::time::SystemTime::now()).unwrap();
-        std::time::Instant::now()
+        (before, std::time::Instant::now())
     };
     let settle = || {
         touch();
         std::thread::sleep(Duration::from_millis(2200));
+    };
+    let timed_config = |before_touch: std::time::Instant, after_touch: std::time::Instant| {
+        let n = builds();
+        let mut started: Option<(std::time::Instant, Duration)> = None;
+        std::thread::scope(|s| {
+            let h = s.spawn(config);
+            while !h.is_finished() {
+                if started.is_none() && builds() > n {
+                    started = Some((std::time::Instant::now(), before_touch.elapsed()));
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            h.join().unwrap();
+        });
+        let end_inst = std::time::Instant::now();
+        let ended = after_touch.elapsed();
+        let (start_inst, started_age) = started.unwrap_or((end_inst, before_touch.elapsed()));
+        let build_dur = end_inst.saturating_duration_since(start_inst);
+        (started_age, ended, builds().saturating_sub(n), build_dur)
     };
     // Control: a build of a VCF changed more than 2 s before is kept.
     settle();
@@ -2028,10 +2067,10 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     // A build that started and ended within 2 s of the change.
     let mut shown = false;
     for _ in 0..6 {
-        let changed = touch();
+        let (before_touch, _) = touch();
         let n = builds();
         config();
-        let after = changed.elapsed();
+        let after = before_touch.elapsed();
         if after >= Duration::from_millis(1900) || builds() != n + 1 {
             continue;
         }
@@ -2049,14 +2088,12 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     // that counts is the one at the start. D, how long one build takes, is
     // measured here, back to back, on a VCF grown until D is at least 0.8 s.
     let mut mib = 32;
-    let d = loop {
+    let mut d = loop {
         big_vcf(&vcf, &contigs, mib);
         settle();
-        let n = builds();
-        let t = std::time::Instant::now();
-        config();
-        let d = t.elapsed();
-        assert_eq!(builds(), n + 1, "control: the grown VCF is built once");
+        let now = std::time::Instant::now();
+        let (_, _, delta, d) = timed_config(now, now);
+        assert_eq!(delta, 1, "control: the grown VCF is built once");
         if d >= Duration::from_millis(800) {
             break d;
         }
@@ -2066,26 +2103,34 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     let mark = Duration::from_secs(2);
     let mut seen = Vec::new();
     for _ in 0..6 {
-        let changed = touch();
+        let (before_touch, after_touch) = touch();
         // A build longer than 4 s (a loaded machine) starts at once.
-        std::thread::sleep(mark.saturating_sub(d / 2).saturating_sub(changed.elapsed()));
-        let before = changed.elapsed();
+        std::thread::sleep(
+            mark.saturating_sub(d / 2)
+                .saturating_sub(before_touch.elapsed()),
+        );
         let n = builds();
-        config();
-        let after = changed.elapsed();
-        let one = builds() == n + 1;
-        seen.push((before, after, one));
-        // The case only when the request went out well before the mark (so
-        // its build started before it), ended after it, and built once. The
-        // margin is a quarter of a build, at most 1 s, so a slow build
-        // (over 8 s on a loaded machine) can still show it.
-        if before + (d / 4).min(Duration::from_secs(1)) > mark || after < mark || !one {
+        let (started, after, delta, build_dur) = timed_config(before_touch, after_touch);
+        let one = delta == 1;
+        seen.push((started, after, one));
+        // The case only when the build actually acquired the build lock
+        // before the mark (observed via index_builds incrementing right
+        // after o.key.age() >= SETTLED), ended at or after the mark, and
+        // built once.
+        if started >= Duration::from_millis(1900) || after < mark || !one {
+            if one && !build_dur.is_zero() {
+                d = build_dur;
+                if d < Duration::from_millis(500) && mib < 1024 {
+                    mib *= 2;
+                    big_vcf(&vcf, &contigs, mib);
+                }
+            }
             continue;
         }
         config();
         assert!(
             builds() > n + 1,
-            "a build of {mib} MiB that started about {before:?} after the change and ended \
+            "a build of {mib} MiB that started by {started:?} after the change and ended \
              {after:?} after it was kept (a build takes {d:?})"
         );
         return;
@@ -2097,6 +2142,7 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
 
 #[test]
 fn each_change_of_the_vcf_gets_its_own_index() {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-index-cache");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -2328,6 +2374,7 @@ fn slot_bytes(f: &Served, generation: &str, range: Option<&str>) -> Result<Vec<u
 
 #[test]
 fn a_mapped_write_is_never_sent_under_the_old_index() {
+    let _shared = shared_builds();
     // A is written over with B through a shared writable mapping that stays
     // open: the file's key does not move. A tab with A's generation must
     // get 409 for B's bytes and for B's index, both when the viewer still
@@ -2478,6 +2525,7 @@ fn a_refused_vcf_repaired_through_a_mapping_shows_on_reload() {
 
 #[test]
 fn an_immutable_vcf_leaves_nothing_beside_it() {
+    let _shared = shared_builds();
     // Answering a VCF reads it and writes nothing: not beside the VCF, even
     // when the VCF cannot be removed (an immutable file keeps any copy made
     // of it).
@@ -2600,6 +2648,7 @@ const NOTES: &str =
 
 #[test]
 fn an_indexed_vcf_answers_413_just_over_16_mib_and_the_page_says_zoom_in() {
+    let _alone = timed_alone();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-big-chunk");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -2667,6 +2716,7 @@ fn an_indexed_vcf_answers_413_just_over_16_mib_and_the_page_says_zoom_in() {
 
 #[test]
 fn a_track_that_fails_says_reload_and_a_reload_recovers() {
+    let _shared = shared_builds();
     let Some(chrome) = chrome_or_skip("load the viewer page") else {
         return;
     };
@@ -2816,6 +2866,7 @@ fn load_page(chrome: &Path, scratch: &Path, name: &str, cfg: &Config, igv: &Path
 
 #[test]
 fn the_page_starts_igv_on_the_config() {
+    let _shared = shared_builds();
     let Some(chrome) = chrome_or_skip("load the viewer page") else {
         return;
     };
