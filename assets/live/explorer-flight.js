@@ -211,7 +211,8 @@
       frame=0;
       if(!renderer)return;
       if(flight){
-        const t=clamp((now-clock)/flight.duration,0,1);
+        // A preference change during a flight should finish it on this frame.
+        const t=reduce.matches?1:clamp((now-clock)/flight.duration,0,1);
         const s=t*t*(3-2*t);
         camera=flight.from+(flight.to-flight.from)*s;
         yaw=angleStart*(1-s)+Math.sin(s*Math.PI)*.51;

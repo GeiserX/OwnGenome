@@ -1,0 +1,1 @@
+- Turning on reduced motion during a 3D flight now takes you straight to the selected view.

@@ -86,6 +86,20 @@ module.exports = async function flight(page,renderer) {
     await aligned();
     await viewer.getByRole('button',{name:'Gene',exact:true}).click();
     assert.equal(await marker.isVisible(),false);
+
+    // Start a multi-second flight, then change the preference while it is
+    // moving. The first reduced-motion frame should land at the chosen stop.
+    const nucleus=viewer.getByRole('button',{name:'Nucleus',exact:true});
+    const status=viewer.locator('.gx-status3');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await nucleus.click();
+    assert.equal(await status.getAttribute('aria-busy'),'true');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
+    assert.equal(await status.getAttribute('aria-busy'),'false');
+    assert.equal(await nucleus.getAttribute('aria-pressed'),'true');
   }else{
     await viewer.getByText(/3D requires WebGL2/).waitFor();
     assert.equal(await viewer.locator('canvas[tabindex]').count(),0);
