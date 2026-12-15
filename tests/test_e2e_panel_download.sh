@@ -53,6 +53,9 @@ fi
 case $kind in
   head)
     [[ $url == */"$archive" ]]
+    if [[ $scenario == head-final-28 ]]; then
+      if (( $(grep -cx head "$E2E_WORK/calls") <= 15 )); then exit 7; else exit 28; fi
+    fi
     if [[ $scenario == offline ]] || { [[ $scenario == recover ]] && (( $(grep -cx head "$E2E_WORK/calls") <= 11 )); }; then exit 7; fi
     printf 'HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\nHTTP/2 200\r\ncontent-length: %s\r\n\r\n' "${#payload}" > "$out"
     ;;
@@ -97,6 +100,11 @@ case $kind in
       run-49410236348)
         if (( start == 8 )); then exit 7; fi
         ;;
+      range-final-28)
+        if (( start == 8 )); then
+          if (( $(grep -cx "$kind" "$E2E_WORK/calls") <= 5 )); then exit 7; else exit 28; fi
+        fi
+        ;;
       range-low-rate)
         if (( start == 7 )); then /bin/sleep 1; fi
         if (( start == 8 )); then code=200; fi
@@ -118,7 +126,7 @@ download() {
   export scenario=$1 payload=a digest
   local want_stage=${2:-} want_outcome=${3:-fail}
   case $scenario in
-    recover|backoff|slow-ebi|healthy-capped|blip-healthy-capped|run-49410236348|range-low-rate)
+    recover|backoff|slow-ebi|healthy-capped|blip-healthy-capped|run-49410236348|range-final-28|range-low-rate)
       payload=abcdefghi ;;
   esac
   digest=$(printf '%s' "$payload" | md5sum | cut -d' ' -f1)
@@ -192,6 +200,10 @@ PANEL_DOWNLOAD_MAX_SECONDS=120 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE
 download run-49410236348 range-8-8 external-slow
 [[ $(grep -cx 8-8 "$T/calls") == 6 ]]
 grep -q 'refused 6$' "$status"
+download range-final-28 range-8-8
+[[ $(grep -cx 8-8 "$T/calls") == 6 ]]
+download head-final-28 size
+[[ $(grep -cx head "$T/calls") == 16 ]]
 PANEL_MIN_RATE_BPS=4000000 download range-low-rate range-8-8
 [[ $(grep -cx 8-8 "$T/calls") == 6 ]]
 download interrupt interrupted-ranges
@@ -227,6 +239,7 @@ cat > "$T/bin/nextflow" <<'SHIM'
 #!/usr/bin/env bash
 mkdir -p results/pipeline_info
 printf 'name\tpeak_rss\trealtime\nTASK1\t100 MB\t1s\n' > results/pipeline_info/execution_trace_1.txt
+exit "${NEXTFLOW_RC:-0}"
 SHIM
 cat > "$T/bin/free" <<'SHIM'
 #!/usr/bin/env bash
@@ -253,6 +266,14 @@ grep -q '^panel_download_rate_mb_s	5\.0$' "$T/logs/pgsc-measure.tsv"
 grep -q '^prs-3-panel-measure: outcome=measured-pass rate=5\.0MB/s bytes=50000000 seconds=10$' "$E2E_NOTES"
 echo "PASS prs-3-measured-pass"
 
+: > "$E2E_NOTES"
+case_rc=0
+NEXTFLOW_RC=1 scenario=measured-pass PGSC_MEASURE=1 bash "$script" > "$T/case-fail.log" 2>&1 || case_rc=$?
+[[ $case_rc == 1 ]]
+grep -q '^outcome	fail$' "$T/logs/pgsc-measure.tsv"
+if grep -q 'measured-pass' "$T/logs/pgsc-measure.tsv" "$E2E_NOTES"; then exit 1; fi
+echo "PASS prs-3-measured-fail"
+
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 printf 'prs-3-panel-measure\n' > "$T/expected.txt"
 printf 'prs-3-panel-measure\texternal-slow\t120\tshard 1\n' > "$T/results.tsv"
@@ -262,3 +283,19 @@ if grep -q '| pass |' <<< "$merge_out"; then exit 1; fi
 grep -q '^EXTERNAL-SLOW: 0 of 1 cases failed or did not run once (1 external-slow, not counted as pass)\.$' <<< "$merge_out"
 grep -q '^::warning::prs-3-panel-measure external-slow: not counted as pass$' "$T/merge.err"
 echo "PASS ci-summary-external-slow"
+
+# Verify scripts/ci/e2e-run.sh puts EXTERNAL-SLOW in the per-shard report heading.
+mkdir -p "$T/report"
+printf '[EXTERNAL-SLOW] the panel download (budget-range-8-8 cap 120 rate 0.0MB/s refused 0)\n' > "$T/logs/prs-3-panel-measure.log"
+: > "$T/summary.md"
+: > "$E2E_NOTES"
+report_block=$(sed -n '/^# --- 5\. Report/,/^# --- 6\. Pack/p' "$repo_root/scripts/ci/e2e-run.sh" | sed '$d')
+(
+  # shellcheck disable=SC2034
+  TAG=v0 failed=0 neutral=1 names=(prs-3-panel-measure) results=(external-slow) times=(120s)
+  # shellcheck disable=SC2034
+  LOG_DIR="$T/logs" REPORT_DIR="$T/report" E2E_NOTES="$E2E_NOTES" SUMMARY="$T/summary.md"
+  eval "$report_block" >/dev/null
+)
+grep -q '^### E2E on fixture v0: EXTERNAL-SLOW: 0 of 1 cases failed (1 external-slow, not counted as pass)$' "$T/summary.md"
+echo "PASS e2e-run-heading-external-slow"
