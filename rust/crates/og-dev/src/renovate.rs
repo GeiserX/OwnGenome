@@ -172,10 +172,17 @@ fn cli_with_summary(
     0
 }
 
-/// Whether `part` holds a `[...]` class: a `[` with a `]` after it. A lone
-/// `[` matches itself, as in Python's `fnmatch`.
+/// Whether `part`, one path component, holds a `[...]` class as Python's
+/// `fnmatch` reads it: a `[`, an optional `!`, then a `]` that is not the
+/// first character of the class. So `[]` and `[!]` match themselves, as
+/// does a lone `[`, and `[]x]` is a class.
 fn has_class(part: &str) -> bool {
-    part.find('[').is_some_and(|i| part[i + 1..].contains(']'))
+    part.match_indices('[').any(|(i, _)| {
+        let class = &part[i + 1..];
+        let class = class.strip_prefix('!').unwrap_or(class);
+        let class = class.strip_prefix(']').unwrap_or(class);
+        class.contains(']')
+    })
 }
 
 /// The files of `pattern` under `repo`, relative and sorted, as Python's
@@ -183,7 +190,7 @@ fn has_class(part: &str) -> bool {
 /// that starts with a dot unless the pattern does.
 fn glob(repo: &Path, pattern: &str) -> Result<Vec<String>, String> {
     let (dir, last) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-    if dir.contains(['*', '?']) || has_class(dir) {
+    if dir.contains(['*', '?']) || dir.split('/').any(has_class) {
         return Err(format!(
             "{pattern}: a wildcard is allowed only in the last part"
         ));
@@ -803,6 +810,36 @@ mod tests {
             Err("[d]ocs/a.txt: a wildcard is allowed only in the last part".to_owned())
         );
         assert_eq!(lone, Ok(vec!["archive[old/a.txt".to_owned()]));
+    }
+
+    /// A directory part is checked one part at a time, with fnmatch's
+    /// class rules: `[]` and `[!]` stay literal, and a `[` in one part does
+    /// not close on a `]` in the next one.
+    #[test]
+    fn a_literal_bracket_in_a_directory_part_is_not_a_class() {
+        let d = std::env::temp_dir().join(format!("og-dev-renovate-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for dir in ["archive[]", "archive[!]", "archive[old/sub]"] {
+            fs::create_dir_all(d.join(dir)).unwrap();
+            fs::write(d.join(dir).join("a.txt"), "x").unwrap();
+        }
+        let empty = glob(&d, "archive[]/a.txt");
+        let bang = glob(&d, "archive[!]/a.txt");
+        let split = glob(&d, "archive[old/sub]/a.txt");
+        let class = glob(&d, "x/[d]ocs/a.txt");
+        let close_first = glob(&d, "[]x]/a.txt");
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(empty, Ok(vec!["archive[]/a.txt".to_owned()]));
+        assert_eq!(bang, Ok(vec!["archive[!]/a.txt".to_owned()]));
+        assert_eq!(split, Ok(vec!["archive[old/sub]/a.txt".to_owned()]));
+        assert_eq!(
+            class,
+            Err("x/[d]ocs/a.txt: a wildcard is allowed only in the last part".to_owned())
+        );
+        assert_eq!(
+            close_first,
+            Err("[]x]/a.txt: a wildcard is allowed only in the last part".to_owned())
+        );
     }
 
     #[test]
