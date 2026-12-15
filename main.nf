@@ -599,8 +599,8 @@ workflow {
                 error "${label} names no member: give the members' sample names, comma separated, or leave it out."
             }
         }
-        affected_ids   = (params.exomiser_affected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
-        unaffected_ids = (params.exomiser_unaffected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
+        affected_ids   = (params.exomiser_affected == null ? '' : params.exomiser_affected).toString().split(/[,\s]+/).findAll { it }.unique()
+        unaffected_ids = (params.exomiser_unaffected == null ? '' : params.exomiser_unaffected).toString().split(/[,\s]+/).findAll { it }.unique()
         if (!exomiser_family) {
             if (affected_ids || unaffected_ids) {
                 error "--exomiser_affected and --exomiser_unaffected name family members: add --exomiser_family " +
@@ -1405,7 +1405,9 @@ workflow {
         // [meta, VCF, index, pedigree]: the family's joint call and its pedigree.tsv, or the
         // proband's own VCF alone (the index and the pedigree are the empty list)
         ch_exomiser_input = exomiser_family
-            ? FAMILY.out.vcf.combine(FAMILY.out.pedigree).map { vcf, tbi, ped -> [[id: proband], vcf, tbi, ped] }
+            ? FAMILY.out.vcf.combine(FAMILY.out.pedigree)
+                .combine(FAMILY.out.relationships)  // wait for FAMILY_CHECK before ranking
+                .map { vcf, tbi, ped, _relationships -> [[id: proband], vcf, tbi, ped] }
             : ch_vcf.filter { meta, _vcf, _idx -> meta.id == proband }.map { meta, vcf, _idx -> [meta, vcf, [], []] }
         EXOMISER_PREPARE(
             ch_exomiser_input,
