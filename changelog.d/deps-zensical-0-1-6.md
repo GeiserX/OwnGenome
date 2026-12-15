@@ -1,0 +1,1 @@
+- Docs: build the site with Zensical 0.1.6, picking up its navigation and missing-image fixes.
