@@ -189,7 +189,7 @@ download corrupt-after-retry md5
 PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=40 download budget budget-range-0-0
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
-PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=160 download budget budget-range-0-0
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=160 download budget budget-range-0-0
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
 grep -q '^0-0 40$' "$T/max-times"
