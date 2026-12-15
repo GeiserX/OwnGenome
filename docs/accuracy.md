@@ -128,7 +128,8 @@ default) from `main` while it points to the release commit. A push to main
 starts no E2E run, so the release commit has E2E evidence only from such a
 dispatch. If the evidence is missing or expired after main advances,
 dispatch both again from the protected release tag. The tag's peeled
-commit must be on main.
+commit must be on main. Before any tag, the release E2E needs one real green
+`prs-3-panel-measure` run; `external-slow` does not count.
 
 ```bash
 gh workflow run hg002-accuracy.yml --ref v1.0.1

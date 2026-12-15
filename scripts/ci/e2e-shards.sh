@@ -418,20 +418,25 @@ merge() {
     }
     END {
       for (i = 1; i <= n; i++) wanted[want[i]] = 1
-      bad = 0
+      bad = 0; neutral = 0
       print "| Case | Result | Time | Job |"
       print "|---|---|---|---|"
       for (i = 1; i <= n; i++) {
         c = want[i]
         if (!(c in rows)) { r = "FAIL (did not run)"; t = "-"; j = "-"; bad++ }
         else if (rows[c] > 1) { r = "FAIL (ran " rows[c] " times)"; t = secs[c] "s"; j = job[c]; bad++ }
-        else { r = res[c]; t = secs[c] "s"; j = job[c]; if (r != "pass") bad++ }
+        else {
+          r = res[c]; t = secs[c] "s"; j = job[c]
+          if (r == "external-slow") neutral++
+          else if (r != "pass") bad++
+        }
         printf "| %s | %s | %s | %s |\n", c, r, t, j
       }
       for (c in rows) if (!(c in wanted)) { printf "| %s | FAIL (not a planned case) | %ss | %s |\n", c, secs[c], job[c]; bad++ }
       for (i = 1; i <= nf; i++) { print fed[i]; bad++ }
       print ""
-      printf "%d of %d cases failed or did not run once.\n", bad, n
+      if (neutral > 0) printf "%d of %d cases failed or did not run once (%d external-slow, not counted as pass).\n", bad, n, neutral
+      else printf "%d of %d cases failed or did not run once.\n", bad, n
       exit (bad > 0)
     }' "$expected" "$@"
 }
