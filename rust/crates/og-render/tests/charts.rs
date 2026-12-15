@@ -945,7 +945,13 @@ fn a_section_state_that_cannot_be_read_fails_neither_verb() {
 
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = og_render::render::cli(
-            &args(&[flag("--summary"), &inp, flag("-o"), &report]),
+            &args(&[
+                flag("--summary"),
+                &inp,
+                flag("--detached"),
+                flag("-o"),
+                &report,
+            ]),
             &mut out,
             &mut err,
         );
