@@ -315,33 +315,60 @@ pub fn data_rows(
 /// The curated PGx table rows (contraindications, inhibitors, pypgx genes)
 /// on planted tables and stubbed answers: (state, upstream) of each, and
 /// the number of errors.
-pub fn pgx_rows(answers: Vec<(&'static str, Option<Body>)>) -> (Vec<(String, String)>, usize) {
-    let stub = Stub::new(answers);
-    let scratch = Scratch::new().expect("a private scratch folder");
-    let d = scratch.path();
+fn write_pgx_fixtures(d: &Path) -> std::io::Result<std::path::PathBuf> {
     let versions = d.join("versions.env");
-    std::fs::write(&versions, "PYPGX_BUNDLE_VERSION=\"0.26.0\"\n").expect("self-test fixture");
-    std::fs::create_dir(d.join("assets")).expect("self-test fixture");
+    std::fs::write(&versions, "PYPGX_BUNDLE_VERSION=\"0.26.0\"\n")?;
+    std::fs::create_dir(d.join("assets"))?;
     std::fs::write(
         d.join("assets/pgx_contraindications.tsv"),
         "# a comment\nGene\tDrug\tNames\tCPIC_level\tNote\tPair_source\tLabel_source\tReport_if\n\
          POLG\tvalproic acid\tvalproic\tA\tn\thttps://api.cpicpgx.org/v1/pair_view?genesymbol=eq.POLG\t\
          https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=08a65cf4-7749-4ceb-6895-8f4805e2b01f\tany\n",
-    )
-        .expect("self-test fixture");
+    )?;
     std::fs::write(
         d.join("assets/pgx_inhibitors.tsv"),
         "Drug\tGene\tStrength\tActivity_score_factor\tClass_source\tRule_source\n\
          bupropion\tCYP2D6\tstrong\t0\tx\tx\n\
          lopinavir\tCYP3A4\tstrong\t-\tx\t-\n",
-    )
-    .expect("self-test fixture");
+    )?;
     std::fs::write(
         d.join("assets/pgx_genes.tsv"),
         "gene\tmode\tcallable_without_alt\talt_contig\tsecond_caller\tpharmcat_outside_call\n\
          CYP2D6\tbam\tyes\t.\tcyrius\tyes\nCYP2C9\tvcf\tyes\t.\tpharmcat\tno\n",
-    )
-    .expect("self-test fixture");
+    )?;
+    Ok(versions)
+}
+
+fn write_live_fixtures(
+    d: &Path,
+) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
+    let (ve, se, o) = (
+        d.join("versions.env"),
+        d.join("data-sources.tsv"),
+        d.join("out.md"),
+    );
+    std::fs::write(
+        &ve,
+        "SAMTOOLS_IMAGE=\"staphb/samtools:1.20\"\n\
+         BOGUS_IMAGE=\"quay.io/biocontainers/pgp-freshness-no-such-image:1.0--h0_0\"\n\
+         BADTAG_IMAGE=\"staphb/samtools:0.0.0-pgp-no-such-tag\"\n",
+    )?;
+    std::fs::write(
+        &se,
+        format!(
+            "{}\nclinvar\tsetup\t06\tclinvar/clinvar.vcf.gz\t\thttps://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/pgp-no-such-file.vcf.gz\t\t\t\t\t-\n",
+            og_setup::fetch::COLUMNS.join("\t")
+        ),
+    )?;
+    Ok((ve, se, o))
+}
+
+pub fn pgx_rows(
+    answers: Vec<(&'static str, Option<Body>)>,
+) -> std::io::Result<(Vec<(String, String)>, usize)> {
+    let stub = Stub::new(answers);
+    let scratch = Scratch::new()?;
+    let versions = write_pgx_fixtures(scratch.path())?;
     let pins = Pins::parse("PYPGX_BUNDLE_VERSION=\"0.26.0\"\n");
     let reg = FakeRegistry {
         tags: |_| vec![],
@@ -371,13 +398,13 @@ pub fn pgx_rows(answers: Vec<(&'static str, Option<Body>)>) -> (Vec<(String, Str
         }
     }
     drop(scratch);
-    (
+    Ok((
         r.db_rows
             .into_iter()
             .map(|x| (x.state, x.upstream))
             .collect(),
         r.errors.len(),
-    )
+    ))
 }
 
 /// The CPIC API's answer for the planted POLG row.
@@ -745,18 +772,28 @@ pub fn run(out: &mut dyn Write) -> u8 {
             ),
         ]
     };
-    let (rows, e) = pgx_rows(agree());
-    check(
-        rows.iter().all(|(st, _)| st == "current")
-            && rows.len() == 3
-            && e == 0
-            && rows[1]
-                .1
-                .starts_with("the FDA table (current as of 2026-05-29): "),
-        &format!(
-            "PGx tables: rows that agree with CPIC, DailyMed, the FDA and pypgx are current ({rows:?})"
-        ),
-    );
+    let said = |rows: &[(String, String)], i: usize, what: &str| {
+        rows.get(i)
+            .is_some_and(|(st, up)| st == "drift" && up.contains(what))
+    };
+    match pgx_rows(agree()) {
+        Ok((rows, e)) => {
+            check(
+                rows.iter().all(|(st, _)| st == "current")
+                    && rows.len() == 3
+                    && e == 0
+                    && rows[1]
+                        .1
+                        .starts_with("the FDA table (current as of 2026-05-29): "),
+                &format!(
+                    "PGx tables: rows that agree with CPIC, DailyMed, the FDA and pypgx are current ({rows:?})"
+                ),
+            );
+        }
+        Err(e) => {
+            check(false, &format!("PGx tables: write self-test fixture ({e})"));
+        }
+    }
     let mut drifted = agree();
     drifted[0].1 = cpic("B", true);
     drifted[4].1 = fda(&[
@@ -766,83 +803,103 @@ pub fn run(out: &mut dyn Write) -> u8 {
     ]);
     drifted[6].1 =
         text("Gene,Target,Exons,SV\nCYP2D6,TRUE,\"1,2\",TRUE\nCYP2C9,TRUE,\"3,4\",TRUE\n");
-    let (rows, e) = pgx_rows(drifted);
-    let said = |rows: &[(String, String)], i: usize, what: &str| {
-        rows.get(i)
-            .is_some_and(|(st, up)| st == "drift" && up.contains(what))
-    };
-    check(
-        said(
-            &rows,
-            0,
-            "POLG valproic acid: CPIC level B, the table says A",
-        ) && e == 0,
-        &format!(
-            "PGx tables: a planted row whose CPIC level moved from A to B is drift ({:?})",
-            rows.first()
-        ),
-    );
-    check(
-        said(
-            &rows,
-            1,
-            "the FDA table (current as of 2026-05-29): 2 difference(s): bupropion CYP2D6: the FDA says moderate, the table says strong",
-        ) && said(
-            &rows,
-            1,
-            "newdrug: the FDA lists a strong CYP2C19 inhibitor",
-        ),
-        &format!(
-            "PGx tables: a reclassified inhibitor and a new one are drift ({:?})",
-            rows.get(1)
-        ),
-    );
-    check(
-        said(
-            &rows,
-            2,
-            "CYP2C9: pypgx 0.27.0 has a copy-number model, but it is not a bam row",
-        ),
-        &format!(
-            "PGx tables: a new pypgx copy-number model is drift ({:?})",
-            rows.get(2)
-        ),
-    );
+    match pgx_rows(drifted) {
+        Ok((rows, e)) => {
+            check(
+                said(
+                    &rows,
+                    0,
+                    "POLG valproic acid: CPIC level B, the table says A",
+                ) && e == 0,
+                &format!(
+                    "PGx tables: a planted row whose CPIC level moved from A to B is drift ({:?})",
+                    rows.first()
+                ),
+            );
+            check(
+                said(
+                    &rows,
+                    1,
+                    "the FDA table (current as of 2026-05-29): 2 difference(s): bupropion CYP2D6: the FDA says moderate, the table says strong",
+                ) && said(
+                    &rows,
+                    1,
+                    "newdrug: the FDA lists a strong CYP2C19 inhibitor",
+                ),
+                &format!(
+                    "PGx tables: a reclassified inhibitor and a new one are drift ({:?})",
+                    rows.get(1)
+                ),
+            );
+            check(
+                said(
+                    &rows,
+                    2,
+                    "CYP2C9: pypgx 0.27.0 has a copy-number model, but it is not a bam row",
+                ),
+                &format!(
+                    "PGx tables: a new pypgx copy-number model is drift ({:?})",
+                    rows.get(2)
+                ),
+            );
+        }
+        Err(e) => {
+            check(false, &format!("PGx tables: write self-test fixture ({e})"));
+        }
+    }
     let mut gone = agree();
     gone[0].1 = cpic("A", false);
     gone[1].1 = dailymed(false);
-    let (rows, _) = pgx_rows(gone);
-    check(
-        said(&rows, 0, "no longer provisional")
-            && said(&rows, 0, "DailyMed no longer publishes label"),
-        &format!(
-            "PGx tables: a pair with a guideline and a withdrawn label are drift ({:?})",
-            rows.first()
-        ),
-    );
+    match pgx_rows(gone) {
+        Ok((rows, _)) => {
+            check(
+                said(&rows, 0, "no longer provisional")
+                    && said(&rows, 0, "DailyMed no longer publishes label"),
+                &format!(
+                    "PGx tables: a pair with a guideline and a withdrawn label are drift ({:?})",
+                    rows.first()
+                ),
+            );
+        }
+        Err(e) => {
+            check(false, &format!("PGx tables: write self-test fixture ({e})"));
+        }
+    }
     let mut broken = agree();
     broken[0].1 = Some(Body::Json(Value::Array(vec![])));
     broken[4].1 = text("<html>no table</html>");
     broken[6].1 = None;
-    let (rows, e) = pgx_rows(broken);
-    check(
-        rows.iter().all(|(st, _)| st == "ERROR") && e == 3,
-        &format!(
-            "PGx tables: an empty CPIC answer, an FDA page without its table and a missing gene table are errors ({rows:?})"
-        ),
-    );
+    match pgx_rows(broken) {
+        Ok((rows, e)) => {
+            check(
+                rows.iter().all(|(st, _)| st == "ERROR") && e == 3,
+                &format!(
+                    "PGx tables: an empty CPIC answer, an FDA page without its table and a missing gene table are errors ({rows:?})"
+                ),
+            );
+        }
+        Err(e) => {
+            check(false, &format!("PGx tables: write self-test fixture ({e})"));
+        }
+    }
     let mut odd = agree();
     odd[1].1 = Some(Body::Json(obj(vec![("data", obj(vec![]))])));
     odd[6].1 = text("Gene,Target,Exons,SV\nCYP2D6,TRUE,\"1,2\",TRUE\nCYP2C9,TRUE,\"3,4\",\n");
-    let (rows, e) = pgx_rows(odd);
-    check(
-        rows.first().is_some_and(|(st, _)| st == "ERROR")
-            && rows.get(2).is_some_and(|(st, _)| st == "ERROR")
-            && e == 2,
-        &format!(
-            "PGx tables: a DailyMed answer without a history and an empty SV value are errors, not drift or current ({rows:?})"
-        ),
-    );
+    match pgx_rows(odd) {
+        Ok((rows, e)) => {
+            check(
+                rows.first().is_some_and(|(st, _)| st == "ERROR")
+                    && rows.get(2).is_some_and(|(st, _)| st == "ERROR")
+                    && e == 2,
+                &format!(
+                    "PGx tables: a DailyMed answer without a history and an empty SV value are errors, not drift or current ({rows:?})"
+                ),
+            );
+        }
+        Err(e) => {
+            check(false, &format!("PGx tables: write self-test fixture ({e})"));
+        }
+    }
     // fda.gov refuses GitHub's runners: the newest Wayback Machine capture
     // stands in, named in the row, unless it is too old.
     let capture = |days_ago: i64| {
@@ -867,25 +924,37 @@ pub fn run(out: &mut dyn Write) -> u8 {
         a[3].1 = a[4].1.take();
         a
     };
-    let (rows, e) = pgx_rows(capture(3));
-    check(
-        rows.get(1).is_some_and(|(st, up)| {
-            st == "current" && up.contains("read from the Wayback Machine capture of")
-        }) && e == 0,
-        &format!(
-            "PGx tables: when fda.gov refuses, a recent Wayback Machine capture is read and named ({:?})",
-            rows.get(1)
-        ),
-    );
-    let (rows, e) = pgx_rows(capture(lookups::FDA_CAPTURE_MAX_AGE_DAYS + 1));
-    check(
-        rows.get(1).is_some_and(|(st, _)| st == "ERROR") && e == 1,
-        &format!(
-            "PGx tables: a Wayback Machine capture older than {} days is an error ({:?})",
-            lookups::FDA_CAPTURE_MAX_AGE_DAYS,
-            rows.get(1)
-        ),
-    );
+    match pgx_rows(capture(3)) {
+        Ok((rows, e)) => {
+            check(
+                rows.get(1).is_some_and(|(st, up)| {
+                    st == "current" && up.contains("read from the Wayback Machine capture of")
+                }) && e == 0,
+                &format!(
+                    "PGx tables: when fda.gov refuses, a recent Wayback Machine capture is read and named ({:?})",
+                    rows.get(1)
+                ),
+            );
+        }
+        Err(e) => {
+            check(false, &format!("PGx tables: write self-test fixture ({e})"));
+        }
+    }
+    match pgx_rows(capture(lookups::FDA_CAPTURE_MAX_AGE_DAYS + 1)) {
+        Ok((rows, e)) => {
+            check(
+                rows.get(1).is_some_and(|(st, _)| st == "ERROR") && e == 1,
+                &format!(
+                    "PGx tables: a Wayback Machine capture older than {} days is an error ({:?})",
+                    lookups::FDA_CAPTURE_MAX_AGE_DAYS,
+                    rows.get(1)
+                ),
+            );
+        }
+        Err(e) => {
+            check(false, &format!("PGx tables: write self-test fixture ({e})"));
+        }
+    }
 
     // 2. A fake server: an empty or truncated 200 must fail, and the issue
     //    logic.
@@ -1025,71 +1094,62 @@ pub fn run(out: &mut dyn Write) -> u8 {
     // 3. Controls on the real registries: a bogus image name, a pinned tag
     //    that does not exist and a bogus ClinVar URL must make the run exit 1,
     //    and the real image beside them must not be an error.
-    let scratch = Scratch::new().expect("a private scratch folder");
-    let d = scratch.path();
-    let (ve, se, o) = (
-        d.join("versions.env"),
-        d.join("data-sources.tsv"),
-        d.join("out.md"),
-    );
-    std::fs::write(
-        &ve,
-        "SAMTOOLS_IMAGE=\"staphb/samtools:1.20\"\n\
-         BOGUS_IMAGE=\"quay.io/biocontainers/pgp-freshness-no-such-image:1.0--h0_0\"\n\
-         BADTAG_IMAGE=\"staphb/samtools:0.0.0-pgp-no-such-tag\"\n",
-    )
-    .expect("self-test fixture");
-    std::fs::write(
-        &se,
-        format!(
-            "{}\nclinvar\tsetup\t06\tclinvar/clinvar.vcf.gz\t\thttps://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/pgp-no-such-file.vcf.gz\t\t\t\t\t-\n",
-            og_setup::fetch::COLUMNS.join("\t")
-        ),
-    )
-        .expect("self-test fixture");
-    let args: Vec<String> = [
-        "--versions",
-        &ve.to_string_lossy(),
-        "--sources",
-        &se.to_string_lossy(),
-        "--sections",
-        "clinvar,images",
-        "--out",
-        &o.to_string_lossy(),
-    ]
-    .iter()
-    .map(|x| (*x).to_owned())
-    .collect();
-    let (mut so, mut se_) = (Vec::new(), Vec::new());
-    let rc = crate::cli::run(&args, &mut so, &mut se_);
-    let report = std::fs::read_to_string(&o).unwrap_or_default();
-    drop(scratch);
-    let shown = String::from_utf8_lossy(&so).into_owned() + &String::from_utf8_lossy(&se_);
-    let mut lines = String::new();
-    for l in shown.lines() {
-        lines += &format!("     | {l}\n");
+    match Scratch::new().and_then(|scratch| {
+        let paths = write_live_fixtures(scratch.path())?;
+        Ok((scratch, paths))
+    }) {
+        Ok((scratch, (ve, se, o))) => {
+            let args: Vec<String> = [
+                "--versions",
+                &ve.to_string_lossy(),
+                "--sources",
+                &se.to_string_lossy(),
+                "--sections",
+                "clinvar,images",
+                "--out",
+                &o.to_string_lossy(),
+            ]
+            .iter()
+            .map(|x| (*x).to_owned())
+            .collect();
+            let (mut so, mut se_) = (Vec::new(), Vec::new());
+            let rc = crate::cli::run(&args, &mut so, &mut se_);
+            let report = std::fs::read_to_string(&o).unwrap_or_default();
+            drop(scratch);
+            let shown = String::from_utf8_lossy(&so).into_owned() + &String::from_utf8_lossy(&se_);
+            let mut lines = String::new();
+            for l in shown.lines() {
+                lines += &format!("     | {l}\n");
+            }
+            check(
+                rc == 1,
+                &format!("the run with a bogus image and a bogus URL exits 1\n{lines}"),
+            );
+            let errors = report.split_once("### Errors").map_or("", |x| x.1);
+            check(
+                errors.contains("BOGUS_IMAGE"),
+                "the bogus image is an error",
+            );
+            check(
+                errors.contains("BADTAG_IMAGE") && errors.contains("pinned tag is not in"),
+                "a missing pinned tag is an error",
+            );
+            check(
+                errors.contains("ClinVar") && errors.contains("HTTP 404"),
+                "the bogus ClinVar URL is an error",
+            );
+            check(
+                !errors.contains("SAMTOOLS_IMAGE") && report.contains("SAMTOOLS_IMAGE"),
+                "the real image is looked up without error",
+            );
+        }
+        Err(e) => {
+            check(
+                false,
+                &format!("live registry control: write self-test fixture ({e})"),
+            );
+        }
     }
-    check(
-        rc == 1,
-        &format!("the run with a bogus image and a bogus URL exits 1\n{lines}"),
-    );
-    let errors = report.split_once("### Errors").map_or("", |x| x.1);
-    check(
-        errors.contains("BOGUS_IMAGE"),
-        "the bogus image is an error",
-    );
-    check(
-        errors.contains("BADTAG_IMAGE") && errors.contains("pinned tag is not in"),
-        "a missing pinned tag is an error",
-    );
-    check(
-        errors.contains("ClinVar") && errors.contains("HTTP 404"),
-        "the bogus ClinVar URL is an error",
-    );
-    check(
-        !errors.contains("SAMTOOLS_IMAGE") && report.contains("SAMTOOLS_IMAGE"),
-        "the real image is looked up without error",
-    );
     let fails = check(true, "every check ran");
     let _ = writeln!(
         out,
@@ -1101,4 +1161,24 @@ pub fn run(out: &mut dyn Write) -> u8 {
         }
     );
     u8::from(fails != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixture_writes_return_error_instead_of_panicking() {
+        let scratch = Scratch::new().expect("scratch");
+        let not_a_dir = scratch.path().join("file");
+        std::fs::write(&not_a_dir, b"x").expect("seed file");
+
+        assert!(write_pgx_fixtures(&not_a_dir).is_err());
+        assert!(write_live_fixtures(&not_a_dir).is_err());
+
+        let blocked_assets = scratch.path().join("blocked");
+        std::fs::create_dir(&blocked_assets).expect("blocked dir");
+        std::fs::write(blocked_assets.join("assets"), b"x").expect("seed assets file");
+        assert!(write_pgx_fixtures(&blocked_assets).is_err());
+    }
 }
