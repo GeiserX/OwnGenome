@@ -92,11 +92,13 @@ case $kind in
         body=X
         ;;
       slow-ebi|healthy-capped)
-        if (( start == 7 )); then /bin/sleep 1; fi
+        if (( start == 7 )); then printf '6\n' > "$PANEL_DOWNLOAD_CLOCK_FILE"; fi
         ;;
       blip-healthy-capped)
-        if (( start == 0 && $(grep -cx "$kind" "$E2E_WORK/calls") == 1 )); then exit 7; fi
-        if (( start == 7 )); then /bin/sleep 1; fi
+        if (( start == 0 )); then
+          if (( $(grep -cx "$kind" "$E2E_WORK/calls") == 1 )); then exit 7; fi
+          printf '6\n' > "$PANEL_DOWNLOAD_CLOCK_FILE"
+        fi
         ;;
       run-49410236348)
         if (( start == 8 )); then exit 7; fi
@@ -134,6 +136,7 @@ download() {
   local rc=0 pid
   rm -f "$status" "$T/calls" "$T/max-times" "$T/sleeps" "$T/bad-curl-args"
   : > "$T/sleeps"
+  printf '0\n' > "$T/clock"
   bash "$script" --download > "$T/log" 2>&1 &
   pid=$!
   bg_pid=$pid
@@ -190,7 +193,7 @@ PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=160 download budge
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
 grep -q '^0-0 40$' "$T/max-times"
-! grep -q '^0-0 120$' "$T/max-times"
+if grep -q '^0-0 120$' "$T/max-times"; then exit 1; fi
 PANEL_DOWNLOAD_MAX_SECONDS=20 download budget-floor size
 [[ ! -e "$T/calls" ]]
 PANEL_DOWNLOAD_MAX_SECONDS=0 download invalid-max setup
@@ -198,12 +201,12 @@ PANEL_DOWNLOAD_MAX_SECONDS=abc download invalid-max setup
 PANEL_DOWNLOAD_RESERVE_SECONDS=0120 download invalid-reserve setup
 PANEL_DOWNLOAD_MAX_SECONDS=119 download budget-reserve budget-range-0-0
 [[ $(wc -l < "$T/calls") -eq 2 ]]
-PANEL_DOWNLOAD_MAX_SECONDS=120 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=4000000 \
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_MAX_SECONDS=146 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=4000000 \
   download slow-ebi budget-range-8-8 external-slow
-grep -q 'cap 120 rate 0\.0MB/s refused 0$' "$status"
-PANEL_DOWNLOAD_MAX_SECONDS=120 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=4 \
+grep -q 'cap 146 rate 0\.0MB/s refused 0$' "$status"
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_MAX_SECONDS=146 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=1 \
   download healthy-capped budget-range-8-8
-PANEL_DOWNLOAD_MAX_SECONDS=120 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=4 \
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_MAX_SECONDS=146 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=1 \
   download blip-healthy-capped budget-range-8-8
 download run-49410236348 range-8-8 external-slow
 [[ $(grep -cx 8-8 "$T/calls") == 6 ]]
