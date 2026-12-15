@@ -1164,8 +1164,7 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
     add_output.commit()?;
     let mut listing = String::new();
     for path in [&removed, &added] {
-        let line = format!("{}  {}\n", file_sha256(path)?, path.display());
-        listing.push_str(&line);
+        listing.push_str(&format_sha256_record(&file_sha256(path)?, path));
     }
     publish(&manifest, listing.as_bytes())?;
     writeln!(out, "Removed {dropped} of {tp} true calls. Added {to_add} false calls to {assessed} assessed calls.").map_err(werr)
@@ -1173,6 +1172,27 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
 
 /// The file `accuracy-controls` writes beside REMOVE.vcf once both controls are in place.
 const ACCURACY_CONTROLS_MANIFEST: &str = "accuracy-controls.sha256";
+
+/// Formats one `sha256sum`-compatible checksum line, escaping `\` and line
+/// breaks with the leading `\` prefix only when needed so ordinary paths stay
+/// byte-identical.
+fn format_sha256_record(digest: &str, path: &Path) -> String {
+    let display = path.display().to_string();
+    if display.contains(['\\', '\n', '\r']) {
+        let mut escaped = String::with_capacity(display.len());
+        for ch in display.chars() {
+            match ch {
+                '\\' => escaped.push_str("\\\\"),
+                '\n' => escaped.push_str("\\n"),
+                '\r' => escaped.push_str("\\r"),
+                _ => escaped.push(ch),
+            }
+        }
+        format!("\\{digest}  {escaped}\n")
+    } else {
+        format!("{digest}  {display}\n")
+    }
+}
 
 fn file_sha256(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
