@@ -75,10 +75,12 @@ tests/test_quarantine.sh          rust:og_setup   a quarantine row that names a 
 scan() {
   local list
   if [ -e "${ROOT}/.git" ]; then
-    # Unquoted UTF-8 names (core.quotePath=false), so the scan opens the
-    # real file; gitlinks (mode 160000, a submodule) are folders, not files.
+    # Raw names (-z: git quotes none of them, not even one with a double
+    # quote), so the scan opens the real file; gitlinks (mode 160000, a
+    # submodule) are folders, not files. A name may hold a tab, so all after
+    # the first tab is the name.
     # shellcheck disable=SC2086  # SCAN splits into paths on purpose
-    list=$(git -C "$ROOT" -c core.quotePath=false ls-files -s -- $SCAN | awk -F'\t' '$1 !~ /^160000 / {print $2}')
+    list=$(git -C "$ROOT" ls-files -s -z -- $SCAN | tr '\0' '\n' | awk '!/^160000 / {sub(/^[^\t]*\t/, ""); print}')
   else
     # shellcheck disable=SC2086
     list=$(cd "$ROOT" && find $SCAN -type f 2>/dev/null || true)
@@ -202,18 +204,22 @@ self_test() {
   expect stale 'conf/containers.config does not match versions.env'
   expect stale 'docs/versions.md is out of date'
 
-  # A git checkout: a tracked file whose name is not ASCII is scanned under
-  # its real name, and a submodule (a gitlink, a folder) is not a file.
+  # A git checkout: a tracked file whose name is not ASCII, or holds a
+  # double quote (which git quotes even with core.quotePath=false), is
+  # scanned under its real name, and a submodule (a gitlink, a folder) is
+  # not a file.
   copy git-names
   (
     cd "${tmp}/git-names"
     git init -q && git add -A
     echo 'docker run staphb/samtools:1.19' > $'docs/caf\303\251.md'
-    git add $'docs/caf\303\251.md'
+    echo 'docker run staphb/bcftools:1.21' > 'docs/q"uote.md'
+    git add $'docs/caf\303\251.md' 'docs/q"uote.md'
     mkdir -p docs/vendor && echo x > docs/vendor/README
     git update-index --add --cacheinfo "160000,$(git hash-object -t blob /dev/null),docs/vendor"
   )
   expect git-names '^FAIL: docs/caf.+\.md:1 names the image staphb/samtools:1\.19;'
+  expect git-names '^FAIL: docs/q"uote\.md:1 names the image staphb/bcftools:1\.21;'
 
   [ "$fail" -eq 0 ] && echo "self-test: OK"
   return "$fail"
