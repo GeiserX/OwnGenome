@@ -130,6 +130,9 @@ PATH="${WORK}/flock-bin:$PATH" bash "${WORK}/reader.sh" "${WORK}/fn.sh" "$G" "$r
 reader=$!
 for _ in $(seq 1 100); do [ -e "$blocking" ] && break; sleep 0.1; done
 [ -e "$blocking" ] || fail "refresh: the reader never made a blocking flock call on ${L}"
+# A reader whose flock stopped blocking would reach $ready a moment after its
+# call; give it that moment, so the check below catches it.
+sleep 1
 grep -qxF "$want" "${WORK}/wait.out" || fail "refresh: the reader never printed the waiting line: $(cat "${WORK}/wait.out" "${WORK}/wait.err")"
 [ ! -e "$ready" ] || fail "refresh: the reader got past ${L} while the refresh still held it"
 : > "$release"
