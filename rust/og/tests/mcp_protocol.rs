@@ -455,11 +455,17 @@ fn a_config_another_account_owns_does_not_start() {
     let mine = std::fs::metadata(&c).unwrap().uid();
     // Root hands the file to another account (65534, nobody). Any other
     // account cannot, so it names a file root owns and others cannot
-    // write, /etc/passwd.
-    let config = if std::os::unix::fs::chown(&c, Some(65534), None).is_ok() {
-        c.clone()
-    } else {
-        PathBuf::from("/etc/passwd")
+    // write, /etc/passwd. A candidate counts only when its real owner
+    // differs from the running account: as 65534 the chown succeeds
+    // without changing the owner.
+    let _ = std::os::unix::fs::chown(&c, Some(65534), None);
+    let Some(config) = [c.clone(), PathBuf::from("/etc/passwd")]
+        .into_iter()
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.uid() != mine))
+    else {
+        eprintln!("skipped: no file owned by another account is available");
+        std::fs::remove_dir_all(&dir).unwrap();
+        return;
     };
     let meta = std::fs::metadata(&config).unwrap();
     assert_ne!(
