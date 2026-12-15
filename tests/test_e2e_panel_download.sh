@@ -294,7 +294,7 @@ report_block=$(sed -n '/^# --- 5\. Report/,/^# --- 6\. Pack/p' "$repo_root/scrip
   # shellcheck disable=SC2034
   TAG=v0 failed=0 neutral=1 names=(prs-3-panel-measure) results=(external-slow) times=(120s)
   # shellcheck disable=SC2034
-  LOG_DIR="$T/logs" REPORT_DIR="$T/report" E2E_NOTES="$E2E_NOTES" SUMMARY="$T/summary.md"
+  LOG_DIR="$T/logs" REPORT_DIR="$T/report" SUMMARY="$T/summary.md"
   eval "$report_block" >/dev/null
 )
 grep -q '^### E2E on fixture v0: EXTERNAL-SLOW: 0 of 1 cases failed (1 external-slow, not counted as pass)$' "$T/summary.md"
