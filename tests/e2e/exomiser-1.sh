@@ -206,6 +206,7 @@ check_eq "Exomiser writes the genotypes in the VCF's order: the proband's 0/1 th
 check "and the words name the proband as the carrier" grep -qF \
   "10:123256215 T>G [ISDBM322015 does not carry it, ISDBM322016 does not carry it, ISDBM322017 heterozygous, ISDBM322018 does not carry it]" \
   "${XF}/${P}_exomiser.txt"
+rm -rf "${CASE_TMP}/bash-family-out"  # a rerun with the same E2E_WORK must not nest the new copy
 cp -R "$XF" "${CASE_TMP}/bash-family-out"
 
 HPO=$HPO_PF EXOMISER_FAMILY=$FAM EXOMISER_AFFECTED=ISDBM322015 EXOMISER_UNAFFECTED=ISDBM322016,ISDBM322018 run_step 48-exomiser.sh "$P"
