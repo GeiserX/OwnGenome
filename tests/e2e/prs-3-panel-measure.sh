@@ -122,19 +122,19 @@ if [ "${1:-}" = --download ]; then
   # while retrying the digest.
   transport=(-fsSL --connect-timeout 10 --speed-limit 16384 --speed-time 20)
   curl_timeout() {
-    local want=$1 rem
-    rem=$((max_seconds - (SECONDS - t0)))
+    local want=$1 reserve=${2:-0} rem
+    rem=$((max_seconds - reserve - (SECONDS - t0)))
     if (( rem <= 20 )); then
-      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s" >&2
+      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s (reserve ${reserve}s)" >&2
       return 1
     fi
     if (( rem < want )); then echo "$rem"; else echo "$want"; fi
   }
   sleep_within_budget() {
-    local delay=$1 rem
-    rem=$((max_seconds - (SECONDS - t0)))
+    local delay=$1 reserve=${2:-0} rem
+    rem=$((max_seconds - reserve - (SECONDS - t0)))
     if (( rem <= delay + 20 )); then
-      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s (needed ${delay}s backoff)"
+      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s (needed ${delay}s backoff, reserve ${reserve}s)"
       return 1
     fi
     sleep "$delay"
@@ -201,7 +201,7 @@ if [ "${1:-}" = --download ]; then
     pending=("${ranges[@]}")
     backoff=5
     for ((attempt=1; attempt<=6; attempt++)); do
-      max=$(curl_timeout 120) || { stage="budget-range-${pending[0]}"; exit 1; }
+      max=$(curl_timeout 120 "$reserve_seconds") || { stage="budget-range-${pending[0]}"; exit 1; }
       pids=()
       for range in "${pending[@]}"; do
         curl "${transport[@]}" --max-time "$max" --max-filesize "${lengths[$range]}" \
@@ -236,7 +236,7 @@ if [ "${1:-}" = --download ]; then
         exit 1
       fi
       pending=("${retry[@]}")
-      sleep_within_budget "$backoff" || { stage="budget-range-${retry[0]}"; exit 1; }
+      sleep_within_budget "$backoff" "$reserve_seconds" || { stage="budget-range-${retry[0]}"; exit 1; }
       backoff=$((backoff * 3))
       (( backoff <= 180 )) || backoff=180
     done

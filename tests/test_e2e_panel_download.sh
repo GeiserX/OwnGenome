@@ -46,6 +46,7 @@ if [[ ${scenario:-} == measured-pass ]]; then
   exit 0
 fi
 echo "$kind" >> "$E2E_WORK/calls"
+echo "$kind $max" >> "$E2E_WORK/max-times"
 if ! (( connect > 0 && max > 0 && max <= ${PANEL_DOWNLOAD_MAX_SECONDS:-120} && max <= 120 && speed > 0 && stall > 0 && stall < max )); then
   echo "bad curl args: connect=$connect max=$max cap=${PANEL_DOWNLOAD_MAX_SECONDS:-120} speed=$speed stall=$stall" >> "$E2E_WORK/bad-curl-args"
   exit 2
@@ -131,7 +132,7 @@ download() {
   esac
   digest=$(printf '%s' "$payload" | md5sum | cut -d' ' -f1)
   local rc=0 pid
-  rm -f "$status" "$T/calls" "$T/sleeps" "$T/bad-curl-args"
+  rm -f "$status" "$T/calls" "$T/max-times" "$T/sleeps" "$T/bad-curl-args"
   : > "$T/sleeps"
   bash "$script" --download > "$T/log" 2>&1 &
   pid=$!
@@ -161,6 +162,7 @@ download recover
 [[ $(grep -cx head "$T/calls") == 12 && $(grep -cx md5 "$T/calls") == 2 ]]
 for i in 0 1 2 3 4 8; do [[ $(grep -cx "$i-$i" "$T/calls") == 2 ]]; done
 for i in 5 6 7; do [[ $(grep -cx "$i-$i" "$T/calls") == 1 ]]; done
+grep -q '^0-0 120$' "$T/max-times"
 grep -q 'assembled .*8/9 bytes' "$T/log"
 download backoff
 [[ $(grep -cx 2-2 "$T/calls") == 5 ]]
@@ -184,6 +186,11 @@ download corrupt-after-retry md5
 PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=40 download budget budget-range-0-0
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
+PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=160 download budget budget-range-0-0
+[[ $(grep -cx 0-0 "$T/calls") == 3 ]]
+[[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
+grep -q '^0-0 40$' "$T/max-times"
+! grep -q '^0-0 120$' "$T/max-times"
 PANEL_DOWNLOAD_MAX_SECONDS=20 download budget-floor size
 [[ ! -e "$T/calls" ]]
 PANEL_DOWNLOAD_MAX_SECONDS=0 download invalid-max setup
