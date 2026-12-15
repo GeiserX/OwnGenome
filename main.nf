@@ -591,7 +591,14 @@ workflow {
         }
         // The members named as affected or unaffected, checked here, before the
         // joint call that takes hours: og exomiser prepare checks them again
-        // against the family VCF.
+        // against the family VCF. A list given but naming nobody is refused:
+        // ',', or '' and no value at all, which Nextflow passes as 'true'.
+        // Left out, it is fine.
+        [['--exomiser_affected', params.exomiser_affected], ['--exomiser_unaffected', params.exomiser_unaffected]].each { label, value ->
+            if (value != null && (value.toString() == 'true' || !value.toString().split(/[,\s]+/).findAll { it })) {
+                error "${label} names no member: give the members' sample names, comma separated, or leave it out."
+            }
+        }
         affected_ids   = (params.exomiser_affected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
         unaffected_ids = (params.exomiser_unaffected ?: '').toString().split(/[,\s]+/).findAll { it }.unique()
         if (!exomiser_family) {

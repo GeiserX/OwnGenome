@@ -95,6 +95,16 @@ refused "--exomiser_family false is off" "add --exomiser_family" \
   --exomiser_proband stub_fastq --exomiser_family false --exomiser_affected stub_bam
 refused "--exomiser_family with a value that is not true or false" "--exomiser_family takes no value" \
   --exomiser_proband stub_fastq --exomiser_family maybe
+# A status list given but naming nobody is a mistake, with or without the
+# family mode; left out, the option is fine (the family run below).
+refused "--exomiser_affected that names no member" "--exomiser_affected names no member" \
+  --exomiser_proband stub_fastq --exomiser_family --exomiser_affected ,
+refused "--exomiser_unaffected that names no member" "--exomiser_unaffected names no member" \
+  --exomiser_proband stub_fastq --exomiser_family --exomiser_unaffected ' , '
+refused "an empty --exomiser_unaffected" "--exomiser_unaffected names no member" \
+  --exomiser_proband stub_fastq --exomiser_family --exomiser_unaffected ''
+refused "an empty --exomiser_affected without --exomiser_family" "--exomiser_affected names no member" \
+  --exomiser_proband stub_fastq --exomiser_affected ''
 # Outside a stub run, the run's start marks each sample's published report as
 # not ready yet (logs/run_snapshot.json). A launch refused for a family option
 # must not get that far: the samples keep the reports they had.
