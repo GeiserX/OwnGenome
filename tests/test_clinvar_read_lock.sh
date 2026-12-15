@@ -108,18 +108,29 @@ mkdir -p "${G}/clinvar"
 acquired="${WORK}/acquired-wait"
 release="${WORK}/release-wait"
 ready="${WORK}/ready-wait"
+blocking="${WORK}/blocking-wait"
+# The reader's flock, test only: it touches $blocking when a blocking call
+# (no -n) starts, then runs the real flock. The test lets the refresh go only
+# after that, so the reader is known to have reached the wait, without a timer.
+real_flock=$(command -v flock)
+mkdir -p "${WORK}/flock-bin"
+cat > "${WORK}/flock-bin/flock" <<FLOCK
+#!/usr/bin/env bash
+case " \$* " in *" -n "*|*" --nonblock "*|*" --nb "*) ;; *) : > "${blocking}" ;; esac
+exec "${real_flock}" "\$@"
+FLOCK
+chmod +x "${WORK}/flock-bin/flock"
 # shellcheck disable=SC2016  # the inner script expands its own arguments
 flock -x "$L" bash -c ': > "$1"; for _ in $(seq 1 600); do [ -e "$2" ] && exit 0; sleep 0.1; done' _ "$acquired" "$release" &
 holder=$!
 for _ in $(seq 1 100); do [ -e "$acquired" ] && break; sleep 0.1; done
 [ -e "$acquired" ] || fail "refresh: the refresh never took ${L}"
 want="Waiting for the ClinVar refresh that holds ${L} to end ..."
-bash "${WORK}/reader.sh" "${WORK}/fn.sh" "$G" "$ready" > "${WORK}/wait.out" 2> "${WORK}/wait.err" &
+PATH="${WORK}/flock-bin:$PATH" bash "${WORK}/reader.sh" "${WORK}/fn.sh" "$G" "$ready" > "${WORK}/wait.out" 2> "${WORK}/wait.err" &
 reader=$!
-for _ in $(seq 1 100); do grep -qxF "$want" "${WORK}/wait.out" && break; sleep 0.1; done
+for _ in $(seq 1 100); do [ -e "$blocking" ] && break; sleep 0.1; done
+[ -e "$blocking" ] || fail "refresh: the reader never made a blocking flock call on ${L}"
 grep -qxF "$want" "${WORK}/wait.out" || fail "refresh: the reader never printed the waiting line: $(cat "${WORK}/wait.out" "${WORK}/wait.err")"
-# A reader that printed the line but did not wait would be past the lock by now.
-sleep 0.5
 [ ! -e "$ready" ] || fail "refresh: the reader got past ${L} while the refresh still held it"
 : > "$release"
 wait "$holder" || true
