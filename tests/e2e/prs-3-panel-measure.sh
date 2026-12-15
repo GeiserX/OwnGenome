@@ -13,6 +13,11 @@
 #                ranges at once: EBI serves one connection at about 1.2 MB/s
 #                to a runner, 100 minutes for the whole file. The parts are
 #                joined and checked against the md5 the PGS Catalog lists.
+#                Environment overrides (honoured in any run):
+#                  PANEL_DOWNLOAD_MAX_SECONDS     hard total cap in seconds (default 1680)
+#                  PANEL_DOWNLOAD_RESERVE_SECONDS finalize reserve before cap (default 120)
+#                  PANEL_MIN_RATE_BPS             throughput floor in B/s for external-slow
+#                                                 (default 4000000, ~4.0 MB/s from docs/25-prs.md)
 #   (no option)  waits for that download; setup.sh --ancestry-panel then
 #                writes the panel's site list beside it; pgsc_calc (the
 #                release step 25 installed) runs with --run_ancestry on the
@@ -42,41 +47,123 @@ MEASURE="${E2E_WORK}/logs/pgsc-measure.tsv"
 # --- background download ----------------------------------------------------------
 if [ "${1:-}" = --download ]; then
   t0=$SECONDS
+  elapsed_seconds() {
+    local now
+    if [ -n "${PANEL_DOWNLOAD_CLOCK_FILE:-}" ] && [ -r "$PANEL_DOWNLOAD_CLOCK_FILE" ] &&
+       IFS= read -r now < "$PANEL_DOWNLOAD_CLOCK_FILE" && [[ "$now" =~ ^(0|[1-9][0-9]*)$ ]]; then
+      echo "$now"
+    else
+      echo $((SECONDS - t0))
+    fi
+  }
+  max_seconds=${PANEL_DOWNLOAD_MAX_SECONDS:-1680}
+  reserve_seconds=${PANEL_DOWNLOAD_RESERVE_SECONDS:-120}
+  # docs/25-prs.md: 7.43 GB takes 8-31 min on a runner (~4.0-15.5 MB/s normal).
+  min_rate_bps=${PANEL_MIN_RATE_BPS:-4000000}
   url="${RES}/${PGSC_PANEL}.tar.zst"
   stage=setup
   scratch=
   pids=()
+  bytes_done=0
+  refused=0
+  last_connect_fail=0
+  is_connect_error() {
+    case "$1" in
+      6|7) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
   finish_download() {
-    local rc=$1 result
+    local rc=$1 result elapsed rate_secs rate_bps rate_mb out_rc=$1
     trap - EXIT TERM INT
     if (( ${#pids[@]} )); then
       kill "${pids[@]}" 2>/dev/null || true
       wait || true
     fi
     if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
+    elapsed=$(elapsed_seconds)
     if (( rc == 0 )); then
-      result="ok $((SECONDS - t0)) $size"
+      result="ok $elapsed $size"
     else
-      result="fail $stage $((SECONDS - t0))"
+      rate_secs=$((elapsed > 0 ? elapsed : 1))
+      rate_bps=$((bytes_done / rate_secs))
+      rate_mb=$(awk -v bps="$rate_bps" 'BEGIN { printf "%.1f", bps / 1000000 }')
+      echo "panel download: measured ${bytes_done} bytes in ${elapsed}s (${rate_bps} B/s, ${rate_mb}MB/s), refused ${refused}"
+      case "$stage" in
+        budget-range-*)
+          if (( bytes_done > 0 && rate_bps < min_rate_bps )); then
+            result="external-slow $stage cap $max_seconds rate ${rate_mb}MB/s refused $refused"
+            out_rc=75
+          else
+            result="fail $stage $elapsed"
+            out_rc=1
+          fi
+          ;;
+        size|md5-list|range-*)
+          if (( last_connect_fail == 1 )); then
+            result="external-slow $stage cap $max_seconds rate ${rate_mb}MB/s refused $refused"
+            out_rc=75
+          else
+            result="fail $stage $elapsed"
+            out_rc=1
+          fi
+          ;;
+        *)
+          result="fail $stage $elapsed"
+          out_rc=1
+          ;;
+      esac
     fi
     echo "panel download: $result"
     echo "$result" > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS" || exit 1
-    exit "$rc"
+    exit "$out_rc"
   }
   trap 'finish_download "$?"' EXIT
   trap 'stage="interrupted-$stage"; exit 1' TERM INT
+  [[ "$max_seconds" =~ ^[1-9][0-9]*$ ]] || exit 1
+  [[ "$reserve_seconds" =~ ^(0|[1-9][0-9]*)$ ]] || exit 1
+  [[ "$min_rate_bps" =~ ^[1-9][0-9]*$ ]] || exit 1
   mkdir -p "$DIR" || exit 1
   scratch=$(mktemp -d "${DIR}/.panel.XXXXXXXX") || exit 1
 
-  # Give a connection outage several minutes to clear, within prs-1's
-  # overall timeout. Keep a successful HEAD while retrying the digest.
+  # Give a connection outage several minutes to clear, within the hard
+  # download budget and prs-1's overall timeout. Keep a successful HEAD
+  # while retrying the digest.
   transport=(-fsSL --connect-timeout 10 --speed-limit 16384 --speed-time 20)
+  curl_timeout() {
+    local want=$1 reserve=${2:-0} now rem
+    now=$(elapsed_seconds)
+    rem=$((max_seconds - reserve - now))
+    if (( rem <= 20 )); then
+      echo "panel download: budget of ${max_seconds}s exhausted at ${now}s (reserve ${reserve}s)" >&2
+      return 1
+    fi
+    if (( rem < want )); then echo "$rem"; else echo "$want"; fi
+  }
+  sleep_within_budget() {
+    local delay=$1 reserve=${2:-0} now rem
+    now=$(elapsed_seconds)
+    rem=$((max_seconds - reserve - now))
+    if (( rem <= delay + 20 )); then
+      echo "panel download: budget of ${max_seconds}s exhausted at ${now}s (needed ${delay}s backoff, reserve ${reserve}s)"
+      return 1
+    fi
+    sleep "$delay"
+  }
   metadata() {
-    local attempt
+    local attempt max rc
     for ((attempt=1; attempt<=16; attempt++)); do
-      echo "panel download: $stage attempt $attempt/16 at $((SECONDS - t0))s"
-      curl "${transport[@]}" --max-time 30 "$@" && return 0
-      (( attempt == 16 )) || sleep 30
+      last_connect_fail=0
+      max=$(curl_timeout 30) || return 1
+      echo "panel download: $stage attempt $attempt/16 at $(elapsed_seconds)s"
+      rc=0
+      curl "${transport[@]}" --max-time "$max" "$@" || rc=$?
+      if (( rc == 0 )); then return 0; fi
+      if is_connect_error "$rc"; then
+        refused=$((refused + 1))
+        last_connect_fail=1
+      fi
+      (( attempt == 16 )) || sleep_within_budget 30 || { last_connect_fail=0; return 1; }
     done
     return 1
   }
@@ -103,8 +190,9 @@ if [ "${1:-}" = --download ]; then
         END { exit !(code == 206 && range == expected) }'
   }
 
-  # About 55 MiB per request for the 7.4 GB panel. Requeue only failed
-  # ranges in each group, keeping the other parts until assembly in order.
+  # About 55 MiB per request for the 7.4 GB panel. Requeue only failed or
+  # short ranges in each group with exponential backoff (5/15/45/135/180 s),
+  # keeping the other parts until assembly in order.
   chunk=$(( (size + 127) / 128 ))
   declare -A lengths
   stage=ranges
@@ -116,35 +204,59 @@ if [ "${1:-}" = --download ]; then
       ranges+=("$a-$b")
       lengths["$a-$b"]=$((b - a + 1))
     done
+    now=$(elapsed_seconds)
+    if (( max_seconds - now < reserve_seconds )); then
+      echo "panel download: stopping before batch ${ranges[0]} at ${now}s (under ${reserve_seconds}s finalize reserve of ${max_seconds}s cap)"
+      stage="budget-range-${ranges[0]}"
+      exit 1
+    fi
     pending=("${ranges[@]}")
+    backoff=5
     for ((attempt=1; attempt<=6; attempt++)); do
+      max=$(curl_timeout 120 "$reserve_seconds") || { stage="budget-range-${pending[0]}"; exit 1; }
+      pids=()
       for range in "${pending[@]}"; do
-        curl "${transport[@]}" --max-time 120 --max-filesize "${lengths[$range]}" \
+        curl "${transport[@]}" --max-time "$max" --max-filesize "${lengths[$range]}" \
           -r "$range" -D "$scratch/$range.headers" -o "$scratch/$range" "$url" &
         pids+=($!)
       done
       retry=()
+      attempt_connect_fail=0
+      connect_fail_range=
       for i in "${!pending[@]}"; do
         range=${pending[i]}
         rc=0
         wait "${pids[i]}" || rc=$?
         unset 'pids[i]'
         if (( rc != 0 )) || ! valid_part "$range" "${lengths[$range]}"; then
-          echo "panel download: failed range $range/$size attempt $attempt/6 at $((SECONDS - t0))s (curl exit $rc)"
+          if (( rc != 0 )) && is_connect_error "$rc"; then
+            refused=$((refused + 1))
+            attempt_connect_fail=1
+            [ -n "$connect_fail_range" ] || connect_fail_range=$range
+          fi
+          echo "panel download: failed range $range/$size attempt $attempt/6 at $(elapsed_seconds)s (curl exit $rc)"
           rm -f "$scratch/$range" "$scratch/$range.headers" || exit 1
           retry+=("$range")
+        else
+          bytes_done=$((bytes_done + lengths[$range]))
         fi
       done
       (( ${#retry[@]} )) || break
-      if (( attempt == 6 )); then stage="range-${retry[0]}"; exit 1; fi
+      if (( attempt == 6 )); then
+        last_connect_fail=$attempt_connect_fail
+        stage="range-${connect_fail_range:-${retry[0]}}"
+        exit 1
+      fi
       pending=("${retry[@]}")
-      sleep "$((attempt * 3))"
+      sleep_within_budget "$backoff" "$reserve_seconds" || { stage="budget-range-${retry[0]}"; exit 1; }
+      backoff=$((backoff * 3))
+      (( backoff <= 180 )) || backoff=180
     done
     stage=assembly
     for range in "${ranges[@]}"; do
       cat "$scratch/$range" >> "$scratch/archive" && rm -f "$scratch/$range" || exit 1
     done
-    echo "panel download: assembled $(wc -c < "$scratch/archive")/$size bytes at $((SECONDS - t0))s"
+    echo "panel download: assembled $(wc -c < "$scratch/archive")/$size bytes at $(elapsed_seconds)s"
     stage=ranges
   done
   stage=md5
@@ -168,11 +280,19 @@ mkdir -p "$(dirname "$MEASURE")"
 deadline=$(( $(date +%s) + 30 * 60 ))
 until [ -s "$STATUS" ] || [ "$(date +%s)" -ge "$deadline" ]; do sleep 20; done
 echo "panel download: $(cat "$STATUS" 2>/dev/null || echo 'not finished after 30 minutes')"
+read -r D_STATE D_REST < "$STATUS" 2>/dev/null || true
+if [ "${D_STATE:-}" = external-slow ]; then
+  echo "[EXTERNAL-SLOW] the panel download (${D_REST})"
+  tail -n 5 "${E2E_WORK}/logs/panel-download.log" 2>/dev/null || true
+  printf 'item\tvalue\noutcome\texternal-slow\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
+  EXTERNAL_SLOW_REASON="outcome=external-slow ${D_REST}"
+  finish
+fi
 read -r D_STATE D_SECONDS D_BYTES < "$STATUS" 2>/dev/null || true
 check_eq "the panel download (up to 8 concurrent ranges, md5 checked)" "${D_STATE:-none}" ok
 if [ "${D_STATE:-}" != ok ]; then
   tail -n 5 "${E2E_WORK}/logs/panel-download.log" 2>/dev/null || true
-  printf 'item\tvalue\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
+  printf 'item\tvalue\noutcome\tfail\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
   finish
 fi
 
@@ -240,11 +360,17 @@ PEAK_MEM=$(awk -F'\t' 'NR == 1 || $2 > m {m = $2} END {print m}' "$SAMPLES")
 MIN_DISK=$(awk -F'\t' 'NR == 1 || $3 < m {m = $3} END {print m}' "$SAMPLES")
 DISK_GB=$(awk -v b="$BASE_DISK" -v m="$MIN_DISK" 'BEGIN {printf "%.1f", (b - m) / 1048576}')
 MEM_GB=$(awk -v b="$BASE_MEM" -v p="$PEAK_MEM" 'BEGIN {printf "%.1f", (p - b) / 1024}')
+check_ge "a task's peak RSS was recorded (MB)" "${PEAK_TASK_MB:-0}" 1
+D_RATE_MB=$(awk -v b="${D_BYTES:-0}" -v s="${D_SECONDS:-0}" 'BEGIN { if (s <= 0) s = 1; printf "%.1f", (b / s) / 1000000 }')
+OUTCOME=measured-pass
+if [ "$FAILS" -gt 0 ]; then OUTCOME=fail; fi
 {
   printf 'item\tvalue\n'
+  printf 'outcome\t%s\n' "$OUTCOME"
   printf 'panel\t%s\n' "$PGSC_PANEL"
   printf 'panel_download_bytes\t%s\n' "$D_BYTES"
   printf 'panel_download_seconds_8_ranges\t%s\n' "$D_SECONDS"
+  printf 'panel_download_rate_mb_s\t%s\n' "$D_RATE_MB"
   printf 'panel_grch38_snvs\t%s\n' "$N_SITES"
   printf 'site_list_seconds\t%s\n' "$T_SITES"
   printf 'genomewide_run\t%s\n' "$RESULT"
@@ -258,9 +384,9 @@ MEM_GB=$(awk -v b="$BASE_MEM" -v p="$PEAK_MEM" 'BEGIN {printf "%.1f", (p - b) / 
 } > "$MEASURE"
 cat "$MEASURE"; echo "tasks with the highest peak RSS (MB, name, time):"; echo "$TOP"
 {
+  printf 'prs-3-panel-measure: outcome=%s rate=%sMB/s bytes=%s seconds=%s\n\n' "$OUTCOME" "$D_RATE_MB" "$D_BYTES" "$D_SECONDS"
   printf '#### pgsc_calc with the 1000 Genomes panel (%s), genome-wide target\n\n```\n' "$PGSC_PANEL"
   cat "$MEASURE"; echo "top tasks by peak RSS (MB, name, time):"; echo "$TOP"
   printf '```\n\n'
 } >> "$E2E_NOTES"
-check_ge "a task's peak RSS was recorded (MB)" "${PEAK_TASK_MB:-0}" 1
 finish

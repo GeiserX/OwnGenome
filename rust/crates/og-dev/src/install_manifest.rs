@@ -1848,9 +1848,10 @@ static GIT_PROGRESS: LazyLock<Regex> = LazyLock::new(|| {
     // A progress row of git clone and checkout (`Receiving objects:  40%
     // (3/7)`, `Updating files:  96% (357/369)`, `remote: Total 391 ...`):
     // how far it got when the terminal was drawn, which two runs of the
-    // same clone print at other points.
+    // same clone print at other points. Enumeration starts with no total,
+    // so its rows are a bare count (`remote: Enumerating objects: 3`).
     Regex::new(
-        r"^(remote: )?((Enumerating|Counting|Compressing|Receiving|Unpacking) objects|Resolving deltas|Updating files):\s+\d{1,3}% |^remote: Total \d+ ",
+        r"^(remote: )?((Enumerating|Counting|Compressing|Receiving|Unpacking) objects|Resolving deltas|Updating files):\s+\d{1,3}% |^remote: Total \d+ |^(remote: )?Enumerating objects: \d+(, done\.)?$",
     )
     .expect("a valid pattern")
 });
@@ -2497,7 +2498,7 @@ Runtime.totalMemory()=100\n";
         // git clone's progress rows come at other points in two runs, and
         // the stage mktemp made has a new name each run.
         let l = masked_log(
-            "Cloning into '/g/reference/.pypgx.oR0S9n/bundle'...\nremote: Total 391 (delta 18), reused 5 (delta 0)\nReceiving objects:  40% (3/7)\rUpdating files:  96% (357/369)\rUpdating files: 100% (369/369), done.\nNote: switching to 'abc'.\n",
+            "Cloning into '/g/reference/.pypgx.oR0S9n/bundle'...\nremote: Enumerating objects: 3\rremote: Enumerating objects: 391, done.\nremote: Total 391 (delta 18), reused 5 (delta 0)\nReceiving objects:  40% (3/7)\rUpdating files:  96% (357/369)\rUpdating files: 100% (369/369), done.\nNote: switching to 'abc'.\n",
         );
         assert_eq!(
             l,
@@ -2508,6 +2509,9 @@ Runtime.totalMemory()=100\n";
         );
         // A stage name is six characters after a hidden folder's name; a
         // longer one, or one under a visible name, is kept.
+        // Only a bare count is progress: other enumeration text is compared.
+        let l = masked_log("remote: Enumerating objects: 3 of 9 failed\n");
+        assert_eq!(l, ["remote: Enumerating objects: 3 of 9 failed"]);
         let l = masked_log("kept /g/.cache.abcdefg/x and /g/pypgx.oR0S9n/x\n");
         assert_eq!(l, ["kept /g/.cache.abcdefg/x and /g/pypgx.oR0S9n/x"]);
     }

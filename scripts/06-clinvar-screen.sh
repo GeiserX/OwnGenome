@@ -79,17 +79,8 @@ done
 
 echo "=== ClinVar Pathogenic Screen: ${SAMPLE} ==="
 
-# bin/og recheck --refresh-clinvar holds this lock while it replaces the ClinVar files every sample
-# shares; the screen holds it shared on fd 7 until it ends, so it waits for a refresh going on and a refresh
-# refuses while it reads. Without flock (macOS: brew install flock) nothing waits here.
-CVLOCK="${GENOME_DIR}/clinvar/.refresh.lock"
-if [ -d "${GENOME_DIR}/clinvar" ] && command -v flock >/dev/null 2>&1; then
-  [ -e "$CVLOCK" ] || : 2>/dev/null >> "$CVLOCK" || true
-  if [ -r "$CVLOCK" ]; then
-    exec 7<"$CVLOCK"
-    flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${CVLOCK} to end ..."; flock -s 7; }
-  fi
-fi
+# The screen holds the ClinVar refresh lock shared on fd 7 until it ends.
+clinvar_read_lock "$GENOME_DIR"
 
 require_clinvar_ready "$GENOME_DIR" || exit 1
 

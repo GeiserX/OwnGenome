@@ -48,6 +48,10 @@
 //!   writes two red controls for the v4.2.1 score. Remove confirmed true SNVs
 //!   for 1% of annotated true calls or add reference-discordant SNVs for 1%
 //!   of assessed calls. Sort and index ADD.vcf before scoring it.
+//!   The two controls are one result: `accuracy-controls.sha256`, beside
+//!   REMOVE.vcf, names both with their SHA-256 and is written only after both
+//!   are in place. A run that fails leaves no such file, so check it with
+//!   `sha256sum --check` before scoring either control.
 //!
 //! The first two stream their VCFs. hg002-gvcf keeps, per chromosome, the merged
 //! spans the GIAB records cover instead of every covered position, and
@@ -1035,14 +1039,28 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
         Ok(parent.join(p.file_name().ok_or("missing output file name")?))
     };
     let (removed, added) = (output_path(removed)?, output_path(added)?);
+    let manifest = removed.with_file_name(ACCURACY_CONTROLS_MANIFEST);
     let fai = format!("{reference}.fai");
     for input in [query.as_str(), annotation, truth, bed, reference, &fai] {
         let path = Path::new(input)
             .canonicalize()
             .map_err(|e| format!("{input}: {e}"))?;
-        if path == removed || path == added || removed == added {
+        if path == removed
+            || path == added
+            || path == manifest
+            || removed == added
+            || added == manifest
+            || removed == manifest
+        {
             return Err("control output paths must differ from each other and all inputs".into());
         }
+    }
+    // The manifest marks a complete pair. Remove the last one before either
+    // control changes, so a run that stops half way leaves none to trust.
+    match fs::remove_file(&manifest) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", manifest.display())),
     }
 
     let (tp_snps, tp, assessed) = accuracy_decisions(annotation)?;
@@ -1144,7 +1162,58 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
     add_writer.flush().map_err(werr)?;
     drop_output.commit()?;
     add_output.commit()?;
+    let mut listing = String::new();
+    for path in [&removed, &added] {
+        listing.push_str(&format_sha256_record(&file_sha256(path)?, path));
+    }
+    publish(&manifest, listing.as_bytes())?;
     writeln!(out, "Removed {dropped} of {tp} true calls. Added {to_add} false calls to {assessed} assessed calls.").map_err(werr)
+}
+
+/// The file `accuracy-controls` writes beside REMOVE.vcf once both controls are in place.
+const ACCURACY_CONTROLS_MANIFEST: &str = "accuracy-controls.sha256";
+
+/// Formats one `sha256sum`-compatible checksum line, escaping `\` and line
+/// breaks with the leading `\` prefix only when needed so ordinary paths stay
+/// byte-identical.
+fn format_sha256_record(digest: &str, path: &Path) -> String {
+    let display = path.display().to_string();
+    if display.contains(['\\', '\n', '\r']) {
+        let mut escaped = String::with_capacity(display.len());
+        for ch in display.chars() {
+            match ch {
+                '\\' => escaped.push_str("\\\\"),
+                '\n' => escaped.push_str("\\n"),
+                '\r' => escaped.push_str("\\r"),
+                _ => escaped.push(ch),
+            }
+        }
+        format!("\\{digest}  {escaped}\n")
+    } else {
+        format!("{digest}  {display}\n")
+    }
+}
+
+fn file_sha256(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 fn hg002_gvcf(

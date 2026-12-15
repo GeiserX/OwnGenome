@@ -1,0 +1,1 @@
+- The WES guide no longer says the steps that work on an exome all read the VCF and work identically: HLA typing (T1K) reads the BAM and depends on the depth the kit gave each HLA gene, and most exome kits target no mitochondrial regions, as the guide says for step 20, so a haplogroup rests on off-target chrM reads.
