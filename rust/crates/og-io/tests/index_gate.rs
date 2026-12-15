@@ -35,7 +35,10 @@ const FORBIDDEN: &[&str] = &[
 const NAMED: &[(&str, usize)] = &[
     ("crates/og-dev/src/install_manifest.rs", 3),
     ("crates/og-facts/src/build.rs", 2),
-    ("crates/og-live/src/viewer.rs", 1),
+    // One line probes for a BAM's .csi; the other is the URL name of the
+    // .tbi the viewer builds in memory from a VCF (Served::name). Neither
+    // opens a VCF index.
+    ("crates/og-live/src/viewer.rs", 2),
     ("crates/og-lookup/src/vcf.rs", 2),
     ("crates/og-recheck/src/lib.rs", 1),
     ("crates/og-recheck/src/tests.rs", 1),

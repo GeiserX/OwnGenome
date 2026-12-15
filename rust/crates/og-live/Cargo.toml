@@ -39,6 +39,8 @@ regex.workspace = true
 # The tests: the synthetic BAM and VCFs (BGZF), and the pages in Chrome.
 flate2.workspace = true
 og-browser.workspace = true
+# The tests: a VCF read through the index the viewer sent, by htslib.
+rust-htslib.workspace = true
 
 [lints]
 workspace = true

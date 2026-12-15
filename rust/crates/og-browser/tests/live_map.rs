@@ -3556,19 +3556,31 @@ impl Viewer<'_> {
         } else {
             Value::Null
         };
-        let c2 = self
-            .get("/runs/U/viewer/data/2/U.vcf.gz", &[("Range", "bytes=0-9")])
-            .code;
-        let c3 = self
-            .get(
-                "/runs/U/viewer/data/3/U.vcf.gz.tbi",
-                &[("Range", "bytes=0-9")],
-            )
-            .code;
+        // The VCF is in the run; the .tbi beside it is a symlink out of
+        // GENOME_DIR. The live site keeps its stricter rule: the VCF gets no
+        // track, and neither the VCF nor that .tbi is sent, at any URL.
+        let outside = fs::read(self.gd.with_file_name("outside.vcf.gz.tbi")).unwrap_or_default();
+        let vcf = fs::read(self.gd.join("U/vcf/U.vcf.gz")).unwrap_or_default();
+        let sent: Vec<(u16, bool)> = [
+            "data/2/U.vcf.gz",
+            "data/3/U.vcf.gz.tbi",
+            "data/2/0000000000000000/U.vcf.gz",
+            "data/3/0000000000000000/U.vcf.gz.tbi",
+        ]
+        .iter()
+        .map(|u| {
+            let a = self.get(&format!("/runs/U/viewer/{u}"), &[]);
+            (a.code, a.body == outside || a.body == vcf)
+        })
+        .collect();
         ck(
-            "a VCF whose index is symlinked out of GENOME_DIR: no track, neither file served",
-            r.code == 200 && get(&cfg, "tracks") == &Value::Array(vec![]) && c2 == 404 && c3 == 404,
-            format!("{} {} {c2} {c3}", r.code, show(get(&cfg, "tracks"))),
+            "a VCF whose .tbi is symlinked out of GENOME_DIR: no track, neither file served",
+            r.code == 200
+                && !outside.is_empty()
+                && !vcf.is_empty()
+                && get(&cfg, "tracks") == &Value::Array(vec![])
+                && sent.iter().all(|&(c, same)| c == 404 && !same),
+            format!("{} {} {sent:?}", r.code, show(get(&cfg, "tracks"))),
         );
         let url = st(get(get(&cfg, "reference"), "fastaURL"));
         let r = self.get(&format!("/runs/U/viewer/{url}"), &[("Range", "bytes=0-4")]);
