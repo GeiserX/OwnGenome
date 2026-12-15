@@ -49,7 +49,7 @@ if [ "${1:-}" = --download ]; then
   t0=$SECONDS
   max_seconds=${PANEL_DOWNLOAD_MAX_SECONDS:-1680}
   reserve_seconds=${PANEL_DOWNLOAD_RESERVE_SECONDS:-120}
-  # docs/25-prs.md: 7.43 GB takes 13-31 min on a runner (~4.0-9.5 MB/s normal).
+  # docs/25-prs.md: 7.43 GB takes 8-31 min on a runner (~4.0-15.5 MB/s normal).
   min_rate_bps=${PANEL_MIN_RATE_BPS:-4000000}
   url="${RES}/${PGSC_PANEL}.tar.zst"
   stage=setup
@@ -210,6 +210,7 @@ if [ "${1:-}" = --download ]; then
       done
       retry=()
       attempt_connect_fail=0
+      connect_fail_range=
       for i in "${!pending[@]}"; do
         range=${pending[i]}
         rc=0
@@ -219,6 +220,7 @@ if [ "${1:-}" = --download ]; then
           if (( rc != 0 )) && is_connect_error "$rc"; then
             refused=$((refused + 1))
             attempt_connect_fail=1
+            [ -n "$connect_fail_range" ] || connect_fail_range=$range
           fi
           echo "panel download: failed range $range/$size attempt $attempt/6 at $((SECONDS - t0))s (curl exit $rc)"
           rm -f "$scratch/$range" "$scratch/$range.headers" || exit 1
@@ -230,7 +232,7 @@ if [ "${1:-}" = --download ]; then
       (( ${#retry[@]} )) || break
       if (( attempt == 6 )); then
         last_connect_fail=$attempt_connect_fail
-        stage="range-${retry[0]}"
+        stage="range-${connect_fail_range:-${retry[0]}}"
         exit 1
       fi
       pending=("${retry[@]}")
