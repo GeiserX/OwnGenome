@@ -11,7 +11,11 @@ dir="$GENOME_DIR/reference/pgsc_calc"
 panel="$dir/$archive"
 status="$T/panel-download.status"
 mkdir -p "$T/bin" "$dir"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/sleep"
+cat > "$T/bin/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+echo "$1" >> "$E2E_WORK/sleeps"
+exit 0
+SLEEP
 cat > "$T/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -eu
@@ -64,6 +68,14 @@ case $kind in
       esac
     fi
     case $scenario in
+      backoff)
+        if (( start == 2 && $(grep -cx "$kind" "$E2E_WORK/calls") <= 4 )); then exit 7; fi
+        ;;
+      corrupt-after-retry)
+        if (( $(grep -cx "$kind" "$E2E_WORK/calls") <= 3 )); then exit 7; fi
+        body=X
+        ;;
+      budget) exit 7 ;;
       corrupt) body=X ;;
       ignored) code=200 ;;
       interrupt) : > "$E2E_WORK/started"; exec /bin/sleep 10 ;;
@@ -77,10 +89,11 @@ chmod +x "$T/bin/curl" "$T/bin/sleep"
 export PATH="$T/bin:$PATH"
 download() {
   export scenario=$1 payload=a digest
-  if [[ $scenario == recover ]]; then payload=abcdefghi; fi
+  if [[ $scenario == recover || $scenario == backoff ]]; then payload=abcdefghi; fi
   digest=$(printf '%s' "$payload" | md5sum | cut -d' ' -f1)
   local rc=0 pid
-  rm -f "$status" "$T/calls"
+  rm -f "$status" "$T/calls" "$T/sleeps"
+  : > "$T/sleeps"
   bash "$script" --download > "$T/log" 2>&1 &
   pid=$!
   if [[ $scenario == interrupt ]]; then
@@ -88,7 +101,7 @@ download() {
     kill -TERM "$pid"
   fi
   wait "$pid" || rc=$?
-  if [[ $scenario == recover ]]; then
+  if [[ $scenario == recover || $scenario == backoff ]]; then
     [[ $rc == 0 && $(cat "$panel") == "$payload" ]]
     grep -Eq "^ok [0-9]+ ${#payload}$" "$status"
   else
@@ -104,6 +117,10 @@ download recover
 for i in 0 1 2 3 4 8; do [[ $(grep -cx "$i-$i" "$T/calls") == 2 ]]; done
 for i in 5 6 7; do [[ $(grep -cx "$i-$i" "$T/calls") == 1 ]]; done
 grep -q 'assembled .*8/9 bytes' "$T/log"
+download backoff
+[[ $(grep -cx 2-2 "$T/calls") == 5 ]]
+for i in 0 1 3 4 5 6 7 8; do [[ $(grep -cx "$i-$i" "$T/calls") == 1 ]]; done
+[[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 135 " ]]
 printf original > "$panel"
 download offline size
 [[ $(wc -l < "$T/calls") -eq 16 ]]
@@ -111,5 +128,12 @@ download missing md5-list
 [[ $(wc -l < "$T/calls") -eq 2 ]]
 download ignored range-0-0
 [[ $(grep -cx 0-0 "$T/calls") == 6 ]]
+[[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 135 180 " ]]
 download corrupt md5
+download corrupt-after-retry md5
+[[ $(grep -cx 0-0 "$T/calls") == 4 ]]
+[[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 " ]]
+PANEL_DOWNLOAD_MAX_SECONDS=40 download budget range-0-0
+[[ $(grep -cx 0-0 "$T/calls") == 3 ]]
+[[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
 download interrupt interrupted-ranges
