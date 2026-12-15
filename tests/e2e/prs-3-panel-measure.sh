@@ -13,6 +13,11 @@
 #                ranges at once: EBI serves one connection at about 1.2 MB/s
 #                to a runner, 100 minutes for the whole file. The parts are
 #                joined and checked against the md5 the PGS Catalog lists.
+#                Environment overrides (honoured in any run):
+#                  PANEL_DOWNLOAD_MAX_SECONDS     hard total cap in seconds (default 1680)
+#                  PANEL_DOWNLOAD_RESERVE_SECONDS finalize reserve before cap (default 120)
+#                  PANEL_MIN_RATE_BPS             throughput floor in B/s for external-slow
+#                                                 (default 4000000, ~4.0 MB/s from docs/25-prs.md)
 #   (no option)  waits for that download; setup.sh --ancestry-panel then
 #                writes the panel's site list beside it; pgsc_calc (the
 #                release step 25 installed) runs with --run_ancestry on the
@@ -52,16 +57,15 @@ if [ "${1:-}" = --download ]; then
   pids=()
   bytes_done=0
   refused=0
-  is_transport_error() {
+  last_connect_fail=0
+  is_connect_error() {
     case "$1" in
-      6|7|18|28|35|52|55|56|92) return 0 ;;
+      6|7) return 0 ;;
       *) return 1 ;;
     esac
   }
-  download_pid=$BASHPID
   finish_download() {
     local rc=$1 result elapsed rate_secs rate_bps rate_mb out_rc=$1
-    [[ "$BASHPID" = "$download_pid" ]] || return "$rc"
     trap - EXIT TERM INT
     if (( ${#pids[@]} )); then
       kill "${pids[@]}" 2>/dev/null || true
@@ -77,8 +81,17 @@ if [ "${1:-}" = --download ]; then
       rate_mb=$(awk -v bps="$rate_bps" 'BEGIN { printf "%.1f", bps / 1000000 }')
       echo "panel download: measured ${bytes_done} bytes in ${elapsed}s (${rate_bps} B/s, ${rate_mb}MB/s), refused ${refused}"
       case "$stage" in
-        size|md5-list|range-*|budget-range-*)
-          if (( refused > 0 )) || { [[ "$stage" == budget-range-* ]] && (( bytes_done > 0 && rate_bps < min_rate_bps )); }; then
+        budget-range-*)
+          if (( bytes_done > 0 && rate_bps < min_rate_bps )); then
+            result="external-slow $stage cap $max_seconds rate ${rate_mb}MB/s refused $refused"
+            out_rc=75
+          else
+            result="fail $stage $elapsed"
+            out_rc=1
+          fi
+          ;;
+        size|md5-list|range-*)
+          if (( last_connect_fail == 1 )); then
             result="external-slow $stage cap $max_seconds rate ${rate_mb}MB/s refused $refused"
             out_rc=75
           else
@@ -129,13 +142,17 @@ if [ "${1:-}" = --download ]; then
   metadata() {
     local attempt max rc
     for ((attempt=1; attempt<=16; attempt++)); do
+      last_connect_fail=0
       max=$(curl_timeout 30) || return 1
       echo "panel download: $stage attempt $attempt/16 at $((SECONDS - t0))s"
       rc=0
       curl "${transport[@]}" --max-time "$max" "$@" || rc=$?
       if (( rc == 0 )); then return 0; fi
-      if is_transport_error "$rc"; then refused=$((refused + 1)); fi
-      (( attempt == 16 )) || sleep_within_budget 30 || return 1
+      if is_connect_error "$rc"; then
+        refused=$((refused + 1))
+        last_connect_fail=1
+      fi
+      (( attempt == 16 )) || sleep_within_budget 30 || { last_connect_fail=0; return 1; }
     done
     return 1
   }
@@ -192,14 +209,16 @@ if [ "${1:-}" = --download ]; then
         pids+=($!)
       done
       retry=()
+      attempt_connect_fail=0
       for i in "${!pending[@]}"; do
         range=${pending[i]}
         rc=0
         wait "${pids[i]}" || rc=$?
         unset 'pids[i]'
         if (( rc != 0 )) || ! valid_part "$range" "${lengths[$range]}"; then
-          if (( rc != 0 )) && is_transport_error "$rc"; then
+          if (( rc != 0 )) && is_connect_error "$rc"; then
             refused=$((refused + 1))
+            attempt_connect_fail=1
           fi
           echo "panel download: failed range $range/$size attempt $attempt/6 at $((SECONDS - t0))s (curl exit $rc)"
           rm -f "$scratch/$range" "$scratch/$range.headers" || exit 1
@@ -209,7 +228,11 @@ if [ "${1:-}" = --download ]; then
         fi
       done
       (( ${#retry[@]} )) || break
-      if (( attempt == 6 )); then stage="range-${retry[0]}"; exit 1; fi
+      if (( attempt == 6 )); then
+        last_connect_fail=$attempt_connect_fail
+        stage="range-${retry[0]}"
+        exit 1
+      fi
       pending=("${retry[@]}")
       sleep_within_budget "$backoff" || { stage="budget-range-${retry[0]}"; exit 1; }
       backoff=$((backoff * 3))
@@ -247,15 +270,15 @@ read -r D_STATE D_REST < "$STATUS" 2>/dev/null || true
 if [ "${D_STATE:-}" = external-slow ]; then
   echo "[EXTERNAL-SLOW] the panel download (${D_REST})"
   tail -n 5 "${E2E_WORK}/logs/panel-download.log" 2>/dev/null || true
-  printf 'item\tvalue\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
-  EXTERNAL_SLOW_REASON="$D_REST"
+  printf 'item\tvalue\noutcome\texternal-slow\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
+  EXTERNAL_SLOW_REASON="outcome=external-slow ${D_REST}"
   finish
 fi
 read -r D_STATE D_SECONDS D_BYTES < "$STATUS" 2>/dev/null || true
 check_eq "the panel download (up to 8 concurrent ranges, md5 checked)" "${D_STATE:-none}" ok
 if [ "${D_STATE:-}" != ok ]; then
   tail -n 5 "${E2E_WORK}/logs/panel-download.log" 2>/dev/null || true
-  printf 'item\tvalue\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
+  printf 'item\tvalue\noutcome\tfail\npanel\t%s\ndownload\t%s\n' "$PGSC_PANEL" "$(cat "$STATUS" 2>/dev/null || echo unfinished)" > "$MEASURE"
   finish
 fi
 
@@ -323,11 +346,17 @@ PEAK_MEM=$(awk -F'\t' 'NR == 1 || $2 > m {m = $2} END {print m}' "$SAMPLES")
 MIN_DISK=$(awk -F'\t' 'NR == 1 || $3 < m {m = $3} END {print m}' "$SAMPLES")
 DISK_GB=$(awk -v b="$BASE_DISK" -v m="$MIN_DISK" 'BEGIN {printf "%.1f", (b - m) / 1048576}')
 MEM_GB=$(awk -v b="$BASE_MEM" -v p="$PEAK_MEM" 'BEGIN {printf "%.1f", (p - b) / 1024}')
+check_ge "a task's peak RSS was recorded (MB)" "${PEAK_TASK_MB:-0}" 1
+D_RATE_MB=$(awk -v b="${D_BYTES:-0}" -v s="${D_SECONDS:-0}" 'BEGIN { if (s <= 0) s = 1; printf "%.1f", (b / s) / 1000000 }')
+OUTCOME=measured-pass
+if [ "$FAILS" -gt 0 ]; then OUTCOME=fail; fi
 {
   printf 'item\tvalue\n'
+  printf 'outcome\t%s\n' "$OUTCOME"
   printf 'panel\t%s\n' "$PGSC_PANEL"
   printf 'panel_download_bytes\t%s\n' "$D_BYTES"
   printf 'panel_download_seconds_8_ranges\t%s\n' "$D_SECONDS"
+  printf 'panel_download_rate_mb_s\t%s\n' "$D_RATE_MB"
   printf 'panel_grch38_snvs\t%s\n' "$N_SITES"
   printf 'site_list_seconds\t%s\n' "$T_SITES"
   printf 'genomewide_run\t%s\n' "$RESULT"
@@ -341,9 +370,9 @@ MEM_GB=$(awk -v b="$BASE_MEM" -v p="$PEAK_MEM" 'BEGIN {printf "%.1f", (p - b) / 
 } > "$MEASURE"
 cat "$MEASURE"; echo "tasks with the highest peak RSS (MB, name, time):"; echo "$TOP"
 {
+  printf 'prs-3-panel-measure: outcome=%s rate=%sMB/s bytes=%s seconds=%s\n\n' "$OUTCOME" "$D_RATE_MB" "$D_BYTES" "$D_SECONDS"
   printf '#### pgsc_calc with the 1000 Genomes panel (%s), genome-wide target\n\n```\n' "$PGSC_PANEL"
   cat "$MEASURE"; echo "top tasks by peak RSS (MB, name, time):"; echo "$TOP"
   printf '```\n\n'
 } >> "$E2E_NOTES"
-check_ge "a task's peak RSS was recorded (MB)" "${PEAK_TASK_MB:-0}" 1
 finish

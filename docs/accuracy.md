@@ -128,8 +128,11 @@ default) from `main` while it points to the release commit. A push to main
 starts no E2E run, so the release commit has E2E evidence only from such a
 dispatch. If the evidence is missing or expired after main advances,
 dispatch both again from the protected release tag. The tag's peeled
-commit must be on main. Before any tag, the release E2E needs one real green
-`prs-3-panel-measure` run; `external-slow` does not count.
+commit must be on main. Before any tag, verify that `pgsc-measure.tsv` in the
+`e2e-logs-<job>` artifact (or the `e2e` job summary) of a full untraced branch
+E2E dispatch at the release commit (or with `PGSC_MEASURE=1`) shows
+`outcome=measured-pass` with the measured download rate. The check colour,
+`external-slow`, and `no checks run` do not count.
 
 ```bash
 gh workflow run hg002-accuracy.yml --ref v1.0.1
