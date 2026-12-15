@@ -79,7 +79,7 @@ The first useful result is timed per walk from its first action, so a walk's jou
 
 | Journey | Goal | Surfaces | Outcome per walk | Commit | First useful result |
 | --- | --- | --- | --- | --- | --- |
-| W01-J1 | Install on a fresh Linux server | README, docs, setup | W01c: done with a minor issue, up to the clinical download. W02g: done with a minor issue, up to the clinical download. The install itself was not reached: each walk stopped setup during the clinical download, which estimated 28 to 47 hours (W01c-0, W02g-0). | a2976c13 | W01c 70 s, W02g 2 min 45 s (requirements installed) |
+| W01-J1 | Start setup on a fresh Linux server (up to the clinical download) | README, docs, setup | W01c: done with a minor issue, up to the clinical download. W02g: done with a minor issue, up to the clinical download. The install itself was not reached: each walk stopped setup during the clinical download, which estimated 28 to 47 hours (W01c-0, W02g-0). | a2976c13 | W01c 70 s, W02g 2 min 45 s (requirements installed) |
 | W01-J2 | Try a small public sample | docs, run, test data | W01c: done with a minor issue. W02g: done with a minor issue. | a2976c13 | quick test took about 2 min (W01c) and 7 min (W02g) |
 | W01-J3 | Understand the first result | docs, report | W01c: done. W02g: done with a minor issue. | a2976c13 | as J2 |
 | W03-J1 | Which Nebula file, what computer, how long | docs, desktop | W03c2: done with help. W03g: done with a minor issue. W03c (superseded): done with help. | site | W03c2 26 s, W03g 58 s |

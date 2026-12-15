@@ -110,6 +110,31 @@ fn the_exon_caveat_follows_the_saved_cutoff() {
 }
 
 #[test]
+fn a_full_cutoff_exon_caveat_never_claims_the_rest_can_have_fewer() {
+    for extra in [
+        r#", "exons_checked": 812"#,
+        r#", "exons_checked": 812, "on_exons": true"#,
+    ] {
+        let section =
+            callability(NEAR, "", extra).replace(r#""min_share": 0.9,"#, r#""min_share": 1.0,"#);
+        for report in reports(&section) {
+            assert!(
+                report.contains(
+                    "An exon passes only when 100% of its bases have that many reads, \
+                     splice-site bases included where the exon table adds them"
+                ),
+                "{report}"
+            );
+            assert!(
+                !report.contains("the rest of its bases can have fewer"),
+                "{report}"
+            );
+            assert!(!report.contains("not a check of each base"), "{report}");
+        }
+    }
+}
+
+#[test]
 fn the_splice_site_bases_are_claimed_only_where_the_exon_table_adds_them() {
     for report in reports(&callability(NEAR, "", r#", "exons_checked": 812"#)) {
         assert!(
