@@ -146,7 +146,7 @@ for missing in tests/e2e/vendor-vcf-intake.inc 'tests/e2e/data/chip-contaminatio
       $2 = kept ? kept : "-"
     }
     { print }' "${REPO}/scripts/ci/e2e-case-paths.tsv" > "${WORK}/unmapped.tsv"
-  if out=$(E2E_PATHS="${WORK}/unmapped.tsv" "$S" check 2>&1); then
+  if out=$(E2E_CASE_DIR="${REPO}/tests/e2e/" E2E_PATHS="${WORK}/unmapped.tsv" "$S" check 2>&1); then
     bad "check accepted an unmapped helper or fixture: $missing"
   elif grep -Fq "no case covers ${missing%\*}" <<< "$out"; then
     ok "check names an unmapped helper or fixture: $missing"

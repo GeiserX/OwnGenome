@@ -155,7 +155,7 @@ check() {
     done
   done < <(rows_of "$PATHS" | awk -F'\t' 'NF == 2')
   # A custom case directory describes a different suite from the tracked tree.
-  if [ "$CASE_DIR" = "$REPO/tests/e2e" ]; then
+  if [[ $CASE_DIR -ef $REPO/tests/e2e ]]; then
     for f in "${files[@]}"; do
       [[ $f == tests/e2e/* ]] || continue
       # Only top-level .sh files are cases. Nested scripts can be helpers.
