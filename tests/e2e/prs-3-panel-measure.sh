@@ -42,6 +42,8 @@ MEASURE="${E2E_WORK}/logs/pgsc-measure.tsv"
 # --- background download ----------------------------------------------------------
 if [ "${1:-}" = --download ]; then
   t0=$SECONDS
+  max_seconds=${PANEL_DOWNLOAD_MAX_SECONDS:-1680}
+  [[ "$max_seconds" =~ ^[1-9][0-9]*$ ]] || exit 1
   url="${RES}/${PGSC_PANEL}.tar.zst"
   stage=setup
   scratch=
@@ -68,15 +70,35 @@ if [ "${1:-}" = --download ]; then
   mkdir -p "$DIR" || exit 1
   scratch=$(mktemp -d "${DIR}/.panel.XXXXXXXX") || exit 1
 
-  # Give a connection outage several minutes to clear, within prs-1's
-  # overall timeout. Keep a successful HEAD while retrying the digest.
+  # Give a connection outage several minutes to clear, within the hard
+  # download budget and prs-1's overall timeout. Keep a successful HEAD
+  # while retrying the digest.
   transport=(-fsSL --connect-timeout 10 --speed-limit 16384 --speed-time 20)
+  curl_timeout() {
+    local want=$1 rem
+    rem=$((max_seconds - (SECONDS - t0)))
+    if (( rem <= 20 )); then
+      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s" >&2
+      return 1
+    fi
+    if (( rem < want )); then echo "$rem"; else echo "$want"; fi
+  }
+  sleep_within_budget() {
+    local delay=$1 rem
+    rem=$((max_seconds - (SECONDS - t0)))
+    if (( rem <= delay + 20 )); then
+      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s (needed ${delay}s backoff)"
+      return 1
+    fi
+    sleep "$delay"
+  }
   metadata() {
-    local attempt
+    local attempt max
     for ((attempt=1; attempt<=16; attempt++)); do
+      max=$(curl_timeout 30) || return 1
       echo "panel download: $stage attempt $attempt/16 at $((SECONDS - t0))s"
-      curl "${transport[@]}" --max-time 30 "$@" && return 0
-      (( attempt == 16 )) || sleep 30
+      curl "${transport[@]}" --max-time "$max" "$@" && return 0
+      (( attempt == 16 )) || sleep_within_budget 30 || return 1
     done
     return 1
   }
@@ -103,8 +125,9 @@ if [ "${1:-}" = --download ]; then
         END { exit !(code == 206 && range == expected) }'
   }
 
-  # About 55 MiB per request for the 7.4 GB panel. Requeue only failed
-  # ranges in each group, keeping the other parts until assembly in order.
+  # About 55 MiB per request for the 7.4 GB panel. Requeue only failed or
+  # short ranges in each group with exponential backoff (5/15/45/135/180 s),
+  # keeping the other parts until assembly in order.
   chunk=$(( (size + 127) / 128 ))
   declare -A lengths
   stage=ranges
@@ -117,9 +140,12 @@ if [ "${1:-}" = --download ]; then
       lengths["$a-$b"]=$((b - a + 1))
     done
     pending=("${ranges[@]}")
+    backoff=5
     for ((attempt=1; attempt<=6; attempt++)); do
+      max=$(curl_timeout 120) || { stage="range-${pending[0]}"; exit 1; }
+      pids=()
       for range in "${pending[@]}"; do
-        curl "${transport[@]}" --max-time 120 --max-filesize "${lengths[$range]}" \
+        curl "${transport[@]}" --max-time "$max" --max-filesize "${lengths[$range]}" \
           -r "$range" -D "$scratch/$range.headers" -o "$scratch/$range" "$url" &
         pids+=($!)
       done
@@ -138,7 +164,9 @@ if [ "${1:-}" = --download ]; then
       (( ${#retry[@]} )) || break
       if (( attempt == 6 )); then stage="range-${retry[0]}"; exit 1; fi
       pending=("${retry[@]}")
-      sleep "$((attempt * 3))"
+      sleep_within_budget "$backoff" || { stage="range-${retry[0]}"; exit 1; }
+      backoff=$((backoff * 3))
+      (( backoff <= 180 )) || backoff=180
     done
     stage=assembly
     for range in "${ranges[@]}"; do
