@@ -250,7 +250,12 @@ fn tmp_name(name: &std::ffi::OsStr, suffix: &str) -> std::ffi::OsString {
         use std::os::unix::ffi::OsStrExt;
         let bytes = name.as_bytes();
         let room = NAME_MAX.saturating_sub(1 + suffix.len());
-        tmp.push(std::ffi::OsStr::from_bytes(&bytes[..bytes.len().min(room)]));
+        let mut cut = bytes.len().min(room);
+        // Move back to the start of a split UTF-8 sequence.
+        while cut > 0 && cut < bytes.len() && (bytes[cut] & 0xC0) == 0x80 {
+            cut -= 1;
+        }
+        tmp.push(std::ffi::OsStr::from_bytes(&bytes[..cut]));
     }
     #[cfg(not(unix))]
     tmp.push(name);
@@ -636,6 +641,32 @@ mod tests {
         assert!(f.commit().is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tmp_name_truncates_multibyte_utf8_on_char_boundary() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let name = format!("{}.tsv", "中".repeat(80));
+        assert_eq!(name.len(), 244);
+        for suffix in [
+            ".tmp-1234-0123456789abcdef-0",
+            ".tmp-12345-0123456789abcdef-0",
+            ".tmp-123456-0123456789abcdef-0",
+        ] {
+            let tmp = tmp_name(std::ffi::OsStr::new(&name), suffix);
+            assert!(
+                tmp.as_bytes().len() <= NAME_MAX,
+                "tmp name too long ({} > {NAME_MAX}) for suffix {suffix}",
+                tmp.as_bytes().len()
+            );
+            let s = tmp
+                .to_str()
+                .expect("truncated tmp name must remain valid UTF-8");
+            assert!(s.starts_with('.'));
+            assert!(s.ends_with(suffix));
+        }
     }
 }
 
