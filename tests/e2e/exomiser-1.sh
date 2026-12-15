@@ -228,16 +228,9 @@ no_pvalue() {
 # of equal score: ModelPhenotypeMatch.compareTo compares the score alone, and
 # findTopDiseaseMatch (AcmgAssignmentCalculator) takes the first after a sort on
 # it, so which one a run names follows an order that changes from run to run.
-# Two runs of step 48 on the same files gave DOCK8 (in the quartet's ranks)
-# ORPHA:217390 once and OMIM:243700 the next. All else matches; these take out
-# only those names.
-# untie FILE VARIANTS: FILE with each EXOMISER_ACMG_DISEASE_ID and _NAME of
-# VARIANTS (the Exomiser variants TSV FILE was made from) as <disease>.
+# Only the documented DOCK8 tie is interchangeable, in both report formats.
 untie() {
-  awk -F'\t' 'FNR == NR {
-      if (FNR == 1) {for (i = 1; i <= NF; i++) if ($i == "EXOMISER_ACMG_DISEASE_ID" || $i == "EXOMISER_ACMG_DISEASE_NAME") c[i] = 1; next}
-      for (i in c) if ($i != "" && $i != ".") d[$i] = 1; next}
-    {for (k in d) while ((x = index($0, k)) > 0) $0 = substr($0, 1, x - 1) "<disease>" substr($0, x + length(k)); print}' "$2" "$1"
+  awk -f "${REPO}/tests/e2e/exomiser-ties.awk" "$1"
 }
 # genes_untied FILE: Exomiser's genes TSV without the p-value and the
 # *_EVIDENCE columns, the text that names each gene's best model.
@@ -294,16 +287,15 @@ NFCONF
   NF_RC=${PIPESTATUS[0]}
   check_eq "nextflow run exits 0" "$NF_RC" 0
   [ "$NF_RC" = 0 ] || grep -E 'Error executing process|Command exit status|Command error' -A 8 "${CASE_TMP}/.nextflow.log" | head -60
-  BV="${CASE_TMP}/bash-out/${S}_exomiser.variants.tsv" NV="${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.variants.tsv"
   check "the module's ${S}_exomiser_terms.tsv is step 48's, byte for byte" \
     cmp -s "${CASE_TMP}/bash-out/${S}_exomiser_terms.tsv" "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_terms.tsv"
   check "the module's ${S}_exomiser.txt is step 48's but for the tied disease names" \
-    cmp -s <(untie "${CASE_TMP}/bash-out/${S}_exomiser.txt" "$BV") <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.txt" "$NV")
+    cmp -s <(untie "${CASE_TMP}/bash-out/${S}_exomiser.txt") <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.txt")
   # Exomiser draws the random scores behind its p-value afresh on every run
   # (CombinedScorePvalueCalculator), so the two tables match without it.
   check "the module's ${S}_exomiser_top.tsv is step 48's but for the p-value and the tied disease names" \
-    cmp -s <(no_pvalue <(untie "${CASE_TMP}/bash-out/${S}_exomiser_top.tsv" "$BV")) \
-      <(no_pvalue <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_top.tsv" "$NV"))
+    cmp -s <(no_pvalue <(untie "${CASE_TMP}/bash-out/${S}_exomiser_top.tsv")) \
+      <(no_pvalue <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_top.tsv"))
   check "the module's ${S}_exomiser.genes.tsv is step 48's but for the p-value and the tied models" \
     cmp -s <(genes_untied "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv") <(genes_untied "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.genes.tsv")
   check "and the p-value column was there to take out" \
@@ -329,11 +321,11 @@ NFCONF
     check "the family run's ${f} is step 48's, byte for byte" cmp -s "${BFO}/${f}" "${NFF}/${f}"
   done
   check "the family run's ${P}_exomiser.txt is step 48's but for the tied disease names" \
-    cmp -s <(untie "${BFO}/${P}_exomiser.txt" "${BFO}/${P}_exomiser.variants.tsv") \
-      <(untie "${NFF}/${P}_exomiser.txt" "${NFF}/${P}_exomiser.variants.tsv")
+    cmp -s <(untie "${BFO}/${P}_exomiser.txt") \
+      <(untie "${NFF}/${P}_exomiser.txt")
   check "the family run's ${P}_exomiser_top.tsv is step 48's but for the p-value and the tied disease names" \
-    cmp -s <(no_pvalue <(untie "${BFO}/${P}_exomiser_top.tsv" "${BFO}/${P}_exomiser.variants.tsv")) \
-      <(no_pvalue <(untie "${NFF}/${P}_exomiser_top.tsv" "${NFF}/${P}_exomiser.variants.tsv"))
+    cmp -s <(no_pvalue <(untie "${BFO}/${P}_exomiser_top.tsv")) \
+      <(no_pvalue <(untie "${NFF}/${P}_exomiser_top.tsv"))
   check "the family run's ${P}_exomiser.genes.tsv is step 48's but for the p-value and the tied models" \
     cmp -s <(genes_untied "${BFO}/${P}_exomiser.genes.tsv") <(genes_untied "${NFF}/${P}_exomiser.genes.tsv")
   check_eq "and Exomiser gave the proband's 0/1 third, in the VCF's order" "$(cell "${NFF}/${P}_exomiser_top.tsv" 1 genotype)" "0/0:0/0:0/1:0/0"
