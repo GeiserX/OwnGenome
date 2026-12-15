@@ -1075,6 +1075,8 @@ for c in "${CASES[@]}"; do
       if grep -q "^${name}: external-slow: " "$log"; then
         result=external-slow
         neutral=$((neutral + 1))
+        reason=$(sed -n "s/^${name}: external-slow: //p" "$log" | tail -n 1)
+        echo "::warning::${name} external-slow: ${reason}"
       else
         result="FAIL (exit 75)"
         failed=$((failed + 1))
@@ -1114,7 +1116,7 @@ docker system df
 # --- 5. Report ----------------------------------------------------------------
 {
   if [ "$neutral" -gt 0 ]; then
-    echo "### E2E on fixture ${TAG}: ${failed} of ${#names[@]} cases failed (${neutral} external-slow, not counted as pass)"
+    echo "### E2E on fixture ${TAG}: EXTERNAL-SLOW: ${failed} of ${#names[@]} cases failed (${neutral} external-slow, not counted as pass)"
   else
     echo "### E2E on fixture ${TAG}: ${failed} of ${#names[@]} cases failed"
   fi

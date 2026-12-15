@@ -1546,6 +1546,12 @@ jobs:
             echo "Logs are in the e2e-logs-<job> artifacts of this run."
             for f in "$dir"/*/extra.md; do [ -s "$f" ] && cat "$f"; done
           } >> "$GITHUB_STEP_SUMMARY"
+          for f in "$dir"/*/extra.md; do
+            [ -s "$f" ] || continue
+            while IFS= read -r line; do
+              echo "::warning::${line%%: external-slow: *} external-slow: ${line#*: external-slow: }"
+            done < <(grep -E '^[^:]+: external-slow: ' "$f" || true)
+          done
           tail -n 1 "$table"
           for p in fastq:nextflow-from-fastq-2-nextflow hardening:nextflow-hardening-2-nf; do
             want=0

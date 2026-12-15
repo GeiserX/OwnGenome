@@ -427,7 +427,7 @@ merge() {
         else if (rows[c] > 1) { r = "FAIL (ran " rows[c] " times)"; t = secs[c] "s"; j = job[c]; bad++ }
         else {
           r = res[c]; t = secs[c] "s"; j = job[c]
-          if (r == "external-slow") neutral++
+          if (r == "external-slow") { neutral++; slow[neutral] = c }
           else if (r != "pass") bad++
         }
         printf "| %s | %s | %s | %s |\n", c, r, t, j
@@ -435,7 +435,10 @@ merge() {
       for (c in rows) if (!(c in wanted)) { printf "| %s | FAIL (not a planned case) | %ss | %s |\n", c, secs[c], job[c]; bad++ }
       for (i = 1; i <= nf; i++) { print fed[i]; bad++ }
       print ""
-      if (neutral > 0) printf "%d of %d cases failed or did not run once (%d external-slow, not counted as pass).\n", bad, n, neutral
+      if (neutral > 0) {
+        for (i = 1; i <= neutral; i++) printf "::warning::%s external-slow: not counted as pass\n", slow[i] > "/dev/stderr"
+        printf "EXTERNAL-SLOW: %d of %d cases failed or did not run once (%d external-slow, not counted as pass).\n", bad, n, neutral
+      }
       else printf "%d of %d cases failed or did not run once.\n", bad, n
       exit (bad > 0)
     }' "$expected" "$@"
