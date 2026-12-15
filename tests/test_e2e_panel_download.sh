@@ -3,7 +3,8 @@
 set -Eeuo pipefail
 script=$(cd "$(dirname "$0")" && pwd)/e2e/prs-3-panel-measure.sh
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+bg_pid=
+trap '[ -n "${bg_pid:-}" ] && kill "$bg_pid" 2>/dev/null || true; rm -rf "$T"' EXIT
 export REPO="$T" E2E_WORK="$T" GENOME_DIR="$T/genome" SAMPLE=test FIXTURE_DIR="$T" E2E_NOTES="$T/notes"
 echo PGSC_PANEL=fixture > "$T/versions.env"
 export archive=fixture.tar.zst
@@ -36,8 +37,8 @@ while (( $# )); do
     *) echo "unexpected argument $1" >&2; exit 2 ;;
   esac
 done
-(( connect > 0 && max > 0 && max <= 120 && speed > 0 && stall > 0 && stall < max ))
 echo "$kind" >> "$E2E_WORK/calls"
+(( connect > 0 && max > 0 && max <= ${PANEL_DOWNLOAD_MAX_SECONDS:-120} && max <= 120 && speed > 0 && stall > 0 && stall < max ))
 case $kind in
   head)
     [[ $url == */"$archive" ]]
@@ -75,6 +76,9 @@ case $kind in
         if (( $(grep -cx "$kind" "$E2E_WORK/calls") <= 3 )); then exit 7; fi
         body=X
         ;;
+      slow-ebi|healthy-capped)
+        if (( start == 7 )); then /bin/sleep 1; fi
+        ;;
       budget) exit 7 ;;
       corrupt) body=X ;;
       ignored) code=200 ;;
@@ -89,24 +93,32 @@ chmod +x "$T/bin/curl" "$T/bin/sleep"
 export PATH="$T/bin:$PATH"
 download() {
   export scenario=$1 payload=a digest
-  if [[ $scenario == recover || $scenario == backoff ]]; then payload=abcdefghi; fi
+  local want_stage=${2:-} want_outcome=${3:-fail}
+  if [[ $scenario == recover || $scenario == backoff || $scenario == slow-ebi || $scenario == healthy-capped ]]; then
+    payload=abcdefghi
+  fi
   digest=$(printf '%s' "$payload" | md5sum | cut -d' ' -f1)
   local rc=0 pid
   rm -f "$status" "$T/calls" "$T/sleeps"
   : > "$T/sleeps"
   bash "$script" --download > "$T/log" 2>&1 &
   pid=$!
+  bg_pid=$pid
   if [[ $scenario == interrupt ]]; then
     for ((i=0; i<200; i++)); do [[ ! -e $T/started ]] || break; /bin/sleep 0.02; done
     kill -TERM "$pid"
   fi
   wait "$pid" || rc=$?
+  bg_pid=
   if [[ $scenario == recover || $scenario == backoff ]]; then
     [[ $rc == 0 && $(cat "$panel") == "$payload" ]]
     grep -Eq "^ok [0-9]+ ${#payload}$" "$status"
+  elif [[ $want_outcome == external-slow ]]; then
+    [[ $rc == 75 && $(cat "$panel") == original ]]
+    grep -Eq "^external-slow ${want_stage} cap [0-9]+ rate [0-9]+\.[0-9]+MB/s refused [0-9]+$" "$status"
   else
-    [[ $rc != 0 && $(cat "$panel") == original ]]
-    grep -Eq "^fail $2 [0-9]+$" "$status"
+    [[ $rc == 1 && $(cat "$panel") == original ]]
+    grep -Eq "^fail ${want_stage} [0-9]+$" "$status"
   fi
   [[ ! -e "$status.tmp" && -z $(find "$dir" -mindepth 1 ! -name "$archive") ]]
   echo "PASS $scenario"
@@ -122,8 +134,9 @@ download backoff
 for i in 0 1 3 4 5 6 7 8; do [[ $(grep -cx "$i-$i" "$T/calls") == 1 ]]; done
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 135 " ]]
 printf original > "$panel"
-download offline size
+download offline size external-slow
 [[ $(wc -l < "$T/calls") -eq 16 ]]
+grep -q 'refused 16$' "$status"
 download missing md5-list
 [[ $(wc -l < "$T/calls") -eq 2 ]]
 download ignored range-0-0
@@ -133,7 +146,43 @@ download corrupt md5
 download corrupt-after-retry md5
 [[ $(grep -cx 0-0 "$T/calls") == 4 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 " ]]
-PANEL_DOWNLOAD_MAX_SECONDS=40 download budget range-0-0
+PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=40 download budget budget-range-0-0 external-slow
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
+grep -q 'cap 40 rate 0\.0MB/s refused 3$' "$status"
+PANEL_DOWNLOAD_MAX_SECONDS=20 download budget-floor size
+[[ ! -e "$T/calls" ]]
+PANEL_DOWNLOAD_MAX_SECONDS=0 download invalid-max setup
+PANEL_DOWNLOAD_MAX_SECONDS=abc download invalid-max setup
+PANEL_DOWNLOAD_MAX_SECONDS=119 download budget-reserve budget-range-0-0
+[[ $(wc -l < "$T/calls") -eq 2 ]]
+PANEL_DOWNLOAD_MAX_SECONDS=120 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=4000000 \
+  download slow-ebi budget-range-8-8 external-slow
+grep -q 'cap 120 rate 0\.0MB/s refused 0$' "$status"
+PANEL_DOWNLOAD_MAX_SECONDS=120 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=4 \
+  download healthy-capped budget-range-8-8
 download interrupt interrupted-ranges
+
+# Verify prs-3-panel-measure itself and CI merge treat external-slow as neutral, never pass.
+echo PGSC_CALC_VERSION=v0 >> "$T/versions.env"
+mkdir -p "$GENOME_DIR/tools/pgsc_calc-v0" "$T/logs"
+: > "$GENOME_DIR/tools/pgsc_calc-v0/main.nf"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/nextflow"
+chmod +x "$T/bin/nextflow"
+echo "external-slow budget-range-8-8 cap 120 rate 0.0MB/s refused 0" > "$status"
+: > "$E2E_NOTES"
+case_rc=0
+PGSC_MEASURE=1 bash "$script" > "$T/case.log" 2>&1 || case_rc=$?
+[[ $case_rc == 75 ]]
+grep -q '^\[EXTERNAL-SLOW\] the panel download (budget-range-8-8 cap 120 rate 0\.0MB/s refused 0)$' "$T/case.log"
+grep -q '^prs-3-panel-measure: external-slow: budget-range-8-8 cap 120 rate 0\.0MB/s refused 0$' "$T/case.log"
+if grep -q 'all .* checks passed' "$T/case.log"; then exit 1; fi
+echo "PASS prs-3-external-slow"
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+printf 'prs-3-panel-measure\n' > "$T/expected.txt"
+printf 'prs-3-panel-measure\texternal-slow\t120\tshard 1\n' > "$T/results.tsv"
+merge_out=$(bash "$repo_root/scripts/ci/e2e-shards.sh" merge "$T/expected.txt" "$T/results.tsv")
+grep -q '^| prs-3-panel-measure | external-slow | 120s | shard 1 |$' <<< "$merge_out"
+if grep -q '| pass |' <<< "$merge_out"; then exit 1; fi
+grep -q '0 of 1 cases failed or did not run once (1 external-slow, not counted as pass)\.' <<< "$merge_out"
+echo "PASS ci-summary-external-slow"
