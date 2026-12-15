@@ -3,7 +3,7 @@
 # ranks on the family's joint call, with the members' status, and the report
 # names each member's genotype. Three layers, each with a control:
 #
-#   1. The arguments. Ten wrong combinations stop the run at launch, each with
+#   1. The arguments. Wrong combinations stop the run at launch, each with
 #      its own message, before the joint call takes hours.
 #   2. The wiring, in a -stub run of main.nf. With --exomiser_family
 #      EXOMISER_PREPARE gets the family's VCF, its index and pedigree.tsv,
@@ -28,6 +28,22 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+# Guard also runs these checks on workers without Nextflow.
+errors=0
+if grep -Eq 'params\.exomiser_(un)?affected[[:space:]]*\?:' "$REPO/main.nf"; then
+  echo "FAIL: a false member name must not fall back to an empty list"
+  errors=1
+fi
+if ! awk '/ch_exomiser_input = exomiser_family/ {family=1; next}
+          family && /: ch_vcf/ {exit}
+          family && /\.combine\(FAMILY\.out\.relationships\)/ {gate=1}
+          END {exit !gate}' "$REPO/main.nf"; then
+  echo "FAIL: family Exomiser must wait for FAMILY_CHECK relationships"
+  errors=1
+fi
+[ "$errors" = 0 ] || exit 1
+echo "ok:   family member defaults and relationship dependency"
+
 need() {
   if [ "${EXOMISER_FAMILY_REQUIRE:-}" = 1 ]; then echo "FAIL: $1 and EXOMISER_FAMILY_REQUIRE=1"; exit 1; fi
   echo "SKIP: $1 (nextflow.yml runs this test)"; exit 0
@@ -81,6 +97,12 @@ refused "a proband outside the pedigree" "is not a member of the family" \
   --exomiser_proband stub_sample --exomiser_family
 refused "a member the family does not have" "names nobody, not a member" \
   --exomiser_proband stub_fastq --exomiser_family --exomiser_unaffected nobody
+# JSON forces a Boolean even on Nextflow versions that parse CLI false as text.
+for option in exomiser_affected exomiser_unaffected; do
+  printf '{"%s":false}\n' "$option" > "${WORK}/false.json"
+  refused "Boolean false in --$option" "--$option names false, not a member" \
+    -params-file "${WORK}/false.json" --exomiser_proband stub_fastq --exomiser_family
+done
 refused "the same member affected and unaffected" "named both in --exomiser_affected and --exomiser_unaffected" \
   --exomiser_proband stub_fastq --exomiser_family --exomiser_affected stub_bam --exomiser_unaffected stub_bam
 refused "the proband unaffected" "it cannot be unaffected" \
