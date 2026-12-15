@@ -1,0 +1,1 @@
+- CI now flags test helpers and fixtures under `tests/e2e/` that no case covers in the path selection table.

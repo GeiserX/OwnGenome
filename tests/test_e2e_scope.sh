@@ -135,6 +135,25 @@ else bad "rows gave: $("$S" rows < "${WORK}/diff.txt" | paste -sd' ' -)"; fi
 unset E2E_CASE_DIR E2E_PATHS E2E_TIMES
 if out=$("$S" check 2>&1); then ok "real table: ${out}"
 else bad "real table: ${out}"; fi
+
+# Keep every case row but remove all references to a tracked helper or fixture.
+# Both mutants used to pass check, leaving only smoke coverage for those paths.
+for missing in tests/e2e/vendor-vcf-intake.inc 'tests/e2e/data/chip-contamination/*'; do
+  awk -v drop="$missing" 'BEGIN { FS = OFS = "\t" }
+    !/^#/ && NF == 2 {
+      n = split($2, paths, " "); kept = ""
+      for (i = 1; i <= n; i++) if (paths[i] != drop) kept = kept (kept ? " " : "") paths[i]
+      $2 = kept ? kept : "-"
+    }
+    { print }' "${REPO}/scripts/ci/e2e-case-paths.tsv" > "${WORK}/unmapped.tsv"
+  if out=$(E2E_PATHS="${WORK}/unmapped.tsv" "$S" check 2>&1); then
+    bad "check accepted an unmapped helper or fixture: $missing"
+  elif grep -Fq "no case covers ${missing%\*}" <<< "$out"; then
+    ok "check names an unmapped helper or fixture: $missing"
+  else
+    bad "wrong failure for $missing: $out"
+  fi
+done
 have=$(awk '/^  push:/ {p = 1; next} p && /^  [a-z_]+:/ {exit}
             p && /^      - / {sub(/^      - /, ""); gsub(/\047/, ""); print}' "${REPO}/.github/workflows/e2e.yml" | sort)
 scope=$("$S" scope)
