@@ -41,7 +41,7 @@ grep -q '\-\- stable_ranges_and_uncased_astral$' "$GUARD" \
 R="${WORK}/repo"
 D="${R}/rust/crates/og-dev/src"
 mkdir -p "$D" "${WORK}/bin"
-git -C "$R" init -q
+git -C "$R" init -q --object-format=sha1
 printf 'OLD scanner\n' > "${D}/personal_data.rs"
 printf 'OLD matcher\n' > "${D}/lookaround.rs"
 git -C "$R" add -A
