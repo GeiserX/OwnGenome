@@ -375,6 +375,95 @@ fn controls_change_one_percent_and_preserve_other_records() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn controls_manifest_escapes_newline_and_backslash_for_sha256sum() {
+    let dir = Scratch::new();
+    let header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT";
+    let mut query = format!("{header}\tHG002\n");
+    let mut annotated = format!("{header}\tTRUTH\tQUERY\n");
+    for i in 1..=200 {
+        let p = i * 100;
+        writeln!(query, "chr20\t{p}\t.\tA\tT\t80\tPASS\t.\tGT\t0/1").unwrap();
+        writeln!(
+            annotated,
+            "chr20\t{p}\t.\tA\tT\t.\t.\t.\tGT:BD\t0/1:TP\t1|0:TP"
+        )
+        .unwrap();
+    }
+
+    let reference = dir.file("ref.fa", &format!(">chr20\n{}\n", "A".repeat(30_000)));
+    dir.file("ref.fa.fai", "chr20\t30000\t7\t30000\t30001\n");
+    let bed = dir.file("regions.bed", "chr20\t0\t30000\n");
+    let query_path = dir.file("query.vcf", &query);
+    let truth = dir.file("truth.vcf", &query);
+    let annotation = dir.file("annotated.vcf", &annotated);
+    let removed = dir.path("removed\nline2.vcf");
+    let added = dir.path("added\\slash.vcf");
+    let args = [
+        &query_path,
+        &annotation,
+        &truth,
+        &bed,
+        &reference,
+        &removed,
+        &added,
+    ];
+    let (code, _, err) = evidence("accuracy-controls", &args.map(String::as_str));
+    assert_eq!(code, 0, "{err}");
+
+    let manifest = dir.path("accuracy-controls.sha256");
+    let manifest_text = fs::read_to_string(&manifest).unwrap();
+    let sha = |p: &str| -> String {
+        Sha256::digest(fs::read(p).unwrap())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let canonical = |p: &str| {
+        let p = std::path::Path::new(p);
+        p.parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join(p.file_name().unwrap())
+            .display()
+            .to_string()
+    };
+    let expected = format!(
+        "\\{}  {}\n\\{}  {}\n",
+        sha(&removed),
+        canonical(&removed)
+            .replace('\\', "\\\\")
+            .replace('\n', "\\n"),
+        sha(&added),
+        canonical(&added).replace('\\', "\\\\").replace('\n', "\\n"),
+    );
+    assert_eq!(manifest_text, expected);
+
+    // Run real GNU sha256sum --check when available (sha256sum on Linux, gsha256sum on macOS).
+    let gnu_sha256sum = ["sha256sum", "gsha256sum"].into_iter().find(|cmd| {
+        std::process::Command::new(cmd)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| {
+                o.status.success() && String::from_utf8_lossy(&o.stdout).contains("GNU coreutils")
+            })
+    });
+    if let Some(cmd) = gnu_sha256sum {
+        let out = std::process::Command::new(cmd)
+            .args(["--check", "--strict", &manifest])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{cmd} --check --strict failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+}
+
 #[test]
 fn release_floors_reject_small_regressions_in_every_row_and_metric() {
     const BASELINE: &str = include_str!("data/hg002-accuracy-baseline.tsv");
