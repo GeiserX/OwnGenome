@@ -222,6 +222,22 @@ self_test() {
   expect git-names '^FAIL: docs/caf.+\.md:1 names the image staphb/samtools:1\.19;'
   expect git-names '^FAIL: docs/q"uote\.md:1 names the image staphb/bcftools:1\.21;'
 
+  # The same with no literal: the check must pass, so a gitlink handed to
+  # the scanner (a failed read, exit 1) is caught.
+  copy git-clean
+  (
+    cd "${tmp}/git-clean"
+    git init -q && git add -A
+    mkdir -p docs/vendor && echo x > docs/vendor/README
+    git update-index --add --cacheinfo "160000,$(git hash-object -t blob /dev/null),docs/vendor"
+  )
+  rc=0; out=$("${tmp}/git-clean/scripts/ci/check-images.sh" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "self-test: the clean git copy with a gitlink exited ${rc}:"; printf '%s\n' "$out"; fail=1
+  else
+    echo "self-test: 'git-clean' passed"
+  fi
+
   [ "$fail" -eq 0 ] && echo "self-test: OK"
   return "$fail"
 }
