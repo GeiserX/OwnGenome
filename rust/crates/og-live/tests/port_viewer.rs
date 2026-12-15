@@ -1829,8 +1829,9 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
         let now = std::time::Instant::now();
         let (start, _, delta) = timed_config(now, now);
         assert_eq!(delta, 1, "control: the grown VCF is built once");
-        match calibration(start.map(|(_, d)| d)) {
-            Calibration::Long(d) => break d,
+        let cal = calibration(start.map(|(_, d)| d));
+        match &cal {
+            Calibration::Long(d) => break *d,
             // Nothing was measured: measure again at the same size.
             Calibration::Unobserved => {
                 unobserved += 1;
@@ -1841,9 +1842,9 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
             }
             Calibration::Short(d) => {
                 assert!(mib < 1024, "a build of {mib} MiB took only {d:?}");
-                mib *= 2;
             }
         }
+        mib = next_mib(mib, &cal);
     };
     let mark = Duration::from_secs(2);
     let mut seen = Vec::new();
@@ -1901,6 +1902,16 @@ enum Calibration {
     Unobserved,
 }
 
+/// The VCF size for the next calibration build: only a build that was seen
+/// and was short grows it. A build whose start was never seen measured
+/// nothing, so the next try keeps the size.
+fn next_mib(mib: u64, cal: &Calibration) -> u64 {
+    match cal {
+        Calibration::Short(_) => mib * 2,
+        Calibration::Long(_) | Calibration::Unobserved => mib,
+    }
+}
+
 fn calibration(build: Option<Duration>) -> Calibration {
     match build {
         None => Calibration::Unobserved,
@@ -1924,6 +1935,11 @@ fn an_unobserved_build_start_is_measured_again_not_taken_as_short() {
         calibration(Some(Duration::from_millis(800))),
         Calibration::Long(Duration::from_millis(800))
     );
+    // The size step the calibration loop takes after each verdict.
+    assert_eq!(next_mib(32, &Calibration::Unobserved), 32);
+    assert_eq!(next_mib(32, &calibration(None)), 32);
+    assert_eq!(next_mib(32, &Calibration::Short(Duration::ZERO)), 64);
+    assert_eq!(next_mib(32, &Calibration::Long(Duration::from_secs(1))), 32);
 }
 
 #[test]
