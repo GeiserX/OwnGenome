@@ -47,6 +47,15 @@ MEASURE="${E2E_WORK}/logs/pgsc-measure.tsv"
 # --- background download ----------------------------------------------------------
 if [ "${1:-}" = --download ]; then
   t0=$SECONDS
+  elapsed_seconds() {
+    local now
+    if [ -n "${PANEL_DOWNLOAD_CLOCK_FILE:-}" ] && [ -r "$PANEL_DOWNLOAD_CLOCK_FILE" ] &&
+       IFS= read -r now < "$PANEL_DOWNLOAD_CLOCK_FILE" && [[ "$now" =~ ^(0|[1-9][0-9]*)$ ]]; then
+      echo "$now"
+    else
+      echo $((SECONDS - t0))
+    fi
+  }
   max_seconds=${PANEL_DOWNLOAD_MAX_SECONDS:-1680}
   reserve_seconds=${PANEL_DOWNLOAD_RESERVE_SECONDS:-120}
   # docs/25-prs.md: 7.43 GB takes 8-31 min on a runner (~4.0-15.5 MB/s normal).
@@ -72,7 +81,7 @@ if [ "${1:-}" = --download ]; then
       wait || true
     fi
     if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
-    elapsed=$((SECONDS - t0))
+    elapsed=$(elapsed_seconds)
     if (( rc == 0 )); then
       result="ok $elapsed $size"
     else
@@ -122,19 +131,21 @@ if [ "${1:-}" = --download ]; then
   # while retrying the digest.
   transport=(-fsSL --connect-timeout 10 --speed-limit 16384 --speed-time 20)
   curl_timeout() {
-    local want=$1 reserve=${2:-0} rem
-    rem=$((max_seconds - reserve - (SECONDS - t0)))
+    local want=$1 reserve=${2:-0} now rem
+    now=$(elapsed_seconds)
+    rem=$((max_seconds - reserve - now))
     if (( rem <= 20 )); then
-      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s (reserve ${reserve}s)" >&2
+      echo "panel download: budget of ${max_seconds}s exhausted at ${now}s (reserve ${reserve}s)" >&2
       return 1
     fi
     if (( rem < want )); then echo "$rem"; else echo "$want"; fi
   }
   sleep_within_budget() {
-    local delay=$1 reserve=${2:-0} rem
-    rem=$((max_seconds - reserve - (SECONDS - t0)))
+    local delay=$1 reserve=${2:-0} now rem
+    now=$(elapsed_seconds)
+    rem=$((max_seconds - reserve - now))
     if (( rem <= delay + 20 )); then
-      echo "panel download: budget of ${max_seconds}s exhausted at $((SECONDS - t0))s (needed ${delay}s backoff, reserve ${reserve}s)"
+      echo "panel download: budget of ${max_seconds}s exhausted at ${now}s (needed ${delay}s backoff, reserve ${reserve}s)"
       return 1
     fi
     sleep "$delay"
@@ -144,7 +155,7 @@ if [ "${1:-}" = --download ]; then
     for ((attempt=1; attempt<=16; attempt++)); do
       last_connect_fail=0
       max=$(curl_timeout 30) || return 1
-      echo "panel download: $stage attempt $attempt/16 at $((SECONDS - t0))s"
+      echo "panel download: $stage attempt $attempt/16 at $(elapsed_seconds)s"
       rc=0
       curl "${transport[@]}" --max-time "$max" "$@" || rc=$?
       if (( rc == 0 )); then return 0; fi
@@ -193,8 +204,9 @@ if [ "${1:-}" = --download ]; then
       ranges+=("$a-$b")
       lengths["$a-$b"]=$((b - a + 1))
     done
-    if (( max_seconds - (SECONDS - t0) < reserve_seconds )); then
-      echo "panel download: stopping before batch ${ranges[0]} at $((SECONDS - t0))s (under ${reserve_seconds}s finalize reserve of ${max_seconds}s cap)"
+    now=$(elapsed_seconds)
+    if (( max_seconds - now < reserve_seconds )); then
+      echo "panel download: stopping before batch ${ranges[0]} at ${now}s (under ${reserve_seconds}s finalize reserve of ${max_seconds}s cap)"
       stage="budget-range-${ranges[0]}"
       exit 1
     fi
@@ -222,7 +234,7 @@ if [ "${1:-}" = --download ]; then
             attempt_connect_fail=1
             [ -n "$connect_fail_range" ] || connect_fail_range=$range
           fi
-          echo "panel download: failed range $range/$size attempt $attempt/6 at $((SECONDS - t0))s (curl exit $rc)"
+          echo "panel download: failed range $range/$size attempt $attempt/6 at $(elapsed_seconds)s (curl exit $rc)"
           rm -f "$scratch/$range" "$scratch/$range.headers" || exit 1
           retry+=("$range")
         else
@@ -244,7 +256,7 @@ if [ "${1:-}" = --download ]; then
     for range in "${ranges[@]}"; do
       cat "$scratch/$range" >> "$scratch/archive" && rm -f "$scratch/$range" || exit 1
     done
-    echo "panel download: assembled $(wc -c < "$scratch/archive")/$size bytes at $((SECONDS - t0))s"
+    echo "panel download: assembled $(wc -c < "$scratch/archive")/$size bytes at $(elapsed_seconds)s"
     stage=ranges
   done
   stage=md5
