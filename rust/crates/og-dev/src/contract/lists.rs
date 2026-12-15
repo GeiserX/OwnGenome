@@ -27,20 +27,32 @@ static SWITCHES_START: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^[ \t]*SWITCHES=\(").expect("a valid pattern"));
 
 /// Every single-quoted name between `def known_tools = [` and the first `]`
-/// after it: the text between each odd quote and the next one. Every name
-/// is kept, whatever its characters, so a name a check does not expect is
-/// reported rather than dropped. A quote that is never closed keeps the
-/// text after it as a name too, so a typo there is reported, not lost.
+/// after it. Outside a name, a `//` or `/* */` comment is skipped, so an
+/// apostrophe in it does not open a name. Every name is kept, whatever its
+/// characters, so a name a check does not expect is reported rather than
+/// dropped. A quote that is never closed keeps the text after it as a name
+/// too, so a typo there is reported, not lost.
 pub fn known_tools(main_nf: &str) -> Result<BTreeSet<String>, Missing> {
     let start = main_nf.find(TOOLS_START).ok_or(Missing::Start)?;
     let rest = &main_nf[start + TOOLS_START.len()..];
     let end = rest.find(']').ok_or(Missing::End)?;
-    Ok(rest[..end]
-        .split('\'')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect())
+    let mut list = &rest[..end];
+    let mut names = BTreeSet::new();
+    loop {
+        if let Some(after) = list.strip_prefix("//") {
+            list = after.find('\n').map_or("", |i| &after[i..]);
+        } else if let Some(after) = list.strip_prefix("/*") {
+            list = after.find("*/").map_or("", |i| &after[i + 2..]);
+        } else if let Some(after) = list.strip_prefix('\'') {
+            let close = after.find('\'').unwrap_or(after.len());
+            names.insert(after[..close].to_owned());
+            list = after.get(close + 1..).unwrap_or("");
+        } else if let Some(c) = list.chars().next() {
+            list = &list[c.len_utf8()..];
+        } else {
+            return Ok(names);
+        }
+    }
 }
 
 /// The words between `SWITCHES=(` at the start of a line (after blanks,
@@ -70,6 +82,20 @@ mod tests {
         assert_eq!(known_tools("def known_tools = ['vep'"), Err(Missing::End));
         let typo = "def known_tools = [\n    'vep',\n    'typo\n]";
         assert_eq!(known_tools(typo), Ok(set(&["vep", "typo\n"])));
+    }
+
+    /// An apostrophe in a Groovy comment is not a quote: the names after
+    /// `// Don't ...` or `/* it's */` are still read, and a name keeps any
+    /// slashes it holds.
+    #[test]
+    fn known_tools_skips_comments() {
+        let nf = "def known_tools = [\n    // Don't remove this tool\n    'pharmcat', 'vep', /* it's */ 'roh',\n    'a//b', 'c/*d',\n]";
+        assert_eq!(
+            known_tools(nf),
+            Ok(set(&["pharmcat", "vep", "roh", "a//b", "c/*d"]))
+        );
+        let typo = "def known_tools = [\n    // Don't\n    'typo\n]";
+        assert_eq!(known_tools(typo), Ok(set(&["typo\n"])));
     }
 
     #[test]
