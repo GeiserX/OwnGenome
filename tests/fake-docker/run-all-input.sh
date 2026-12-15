@@ -100,5 +100,7 @@ rm -rf "${G}/s5/fastq"
 n=$(calls)
 run_expect 1 noindex "${SCRIPTS}/run-all.sh" s5 male
 output_has noindex 'ERROR: no input for s5'
+output_has noindex '^  Missing BAM index: '
+output_has noindex '^  Missing VCF index: '
 [ "$(calls)" -eq "$n" ] || fail "nextflow started on a BAM and a VCF without their indexes"
 echo "The samplesheet follows the inputs, and a rerun from the same input keeps it."

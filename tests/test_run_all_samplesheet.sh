@@ -11,6 +11,7 @@
 # wrote it ended (main.nf's process_status.tsv with no failed, ignored or
 # unfinished task); a stopped or failed run keeps its row so -resume goes on.
 # Cases:
+#   Incomplete BAM, VCF and FASTQ pairs         -> name the missing partners and stop
 #   FASTQ row left over, BAM, VCF and gVCF now,
 #     its run ended                             -> BAM+VCF row with the gVCF
 #   BAM row left over, VCF now, its run ended   -> BAM+VCF row
@@ -43,8 +44,8 @@ mkdir -p "${G}/reference"
 : > "${G}/reference/GRCh38_no_alt_analysis_set.fasta"
 
 touchf() { local f; for f in "$@"; do mkdir -p "$(dirname "$f")"; printf 'placeholder\n' > "$f"; done; }
-# run SAMPLE: run-all.sh SAMPLE male; its output in WORK/SAMPLE.out. The exit
-# code is not checked: the samplesheet is written before nextflow starts.
+# run SAMPLE saves the exit code in run_rc and the output in WORK/SAMPLE.out.
+# A valid samplesheet is written before Nextflow starts.
 run() {
   run_rc=0
   env -i PATH="${REPO}/scripts/ci/fake-docker:${PATH}" HOME="$WORK" \
