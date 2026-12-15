@@ -212,15 +212,18 @@ if [ "$rc" = 7 ] && [ "$sampling" = incomplete ]; then ok "the benchmark's exit 
 
 # A sampler that exits 1 and is still an unreaped zombie when finish_resources
 # runs: kill "$sampler" returns 0 on the zombie, so wait's status must catch it.
+# Synchronize via a FIFO closed by the kernel on exit(1) so cleanup never races
+# the stub and kills it with SIGTERM (143).
 RZ="${T}/resources-zombie.sh"
+mkfifo "${T}/zombie.fifo"
 # shellcheck disable=SC2016 # the replacement is script text, not shell to expand
-sed -e 's/(while sleep 2; do sample_resources >> "\$sample" || exit 1; done)/(exit 1)/' \
-    -e 's/^env "\$@"$/:/' "$R" > "$RZ"
+sed -e 's/(while sleep 2; do sample_resources >> "\$sample" || exit 1; done)/(trap '\'''\'' TERM; exec > "$OG_TEST_ZOMBIE_FIFO"; exit 1)/' \
+    -e 's/^env "\$@"$/read -r _ < "$OG_TEST_ZOMBIE_FIFO" || true/' "$R" > "$RZ"
 rm -rf "${T}/report" "${T}/df.count"
 : > "${T}/summary.md"
 rc=0
 # shellcheck disable=SC2031 # the PATH of the fetch subshell is not wanted here
-PATH="${T}/rbin:${PATH}" OG_TEST_MEMINFO="${T}/meminfo" DF_COUNT="${T}/df.count" FAIL_AT=0 \
+PATH="${T}/rbin:${PATH}" OG_TEST_MEMINFO="${T}/meminfo" OG_TEST_ZOMBIE_FIFO="${T}/zombie.fifo" DF_COUNT="${T}/df.count" FAIL_AT=0 \
   RUNNER_TEMP="$T" GITHUB_STEP_SUMMARY="${T}/summary.md" bash "$RZ" "${T}/report" true > "${T}/out" 2>&1 || rc=$?
 sampling=$(awk -F '\t' '$1 == "resource_sampling" {print $2}' "${T}/report/resources.tsv" 2>/dev/null)
 if [ "$rc" = 0 ] && [ "$sampling" = incomplete ] && grep -qF '::warning::The resource sampler stopped' "${T}/out"; then
