@@ -35,21 +35,25 @@
     return { kind: 'error', term: null, items: [], suggestions: [] };
   }
 
-  // The step states whose sections the index cannot hold: it reads only sections a finished step wrote.
-  var NOT_SEARCHED = ['failed', 'skipped', 'not finished', 'waiting', 'running'];
+  // The step states that leave no completed result in this run. The index can still hold an earlier
+  // run's result for such a step (state stale), so these steps are not called unsearched.
+  var NOT_DONE = ['failed', 'skipped', 'not finished', 'waiting', 'running'];
 
-  // What a search with no hit says. No mention is no negative test: a section whose step did not run or failed
-  // is not in the index, and the reports do not list every variant. `steps` is state.json's step list; the
-  // steps of this run whose sections are not searched are named.
+  // What a search with no hit says. No mention is no negative test: a section whose step did not complete in
+  // this run holds at most an earlier run's result, and the reports do not list every variant. `steps` is
+  // state.json's step list; the steps with no completed result in this run are named.
   function noHit(term, steps) {
-    var out = ['None of the results this page holds mentions ' + term + '. That is not a negative test: sections '
-      + 'that did not run or failed are not searched, and the reports do not list every variant (variants of '
-      + 'uncertain significance, low-confidence calls). For a genotype, run scripts/owngenome-lookup.sh on this '
-      + 'computer.'];
+    var out = ['None of the results this page holds mentions ' + term + '. That is not a negative test: a section '
+      + 'whose step did not complete in this run holds at most what an earlier run wrote, and the reports do not '
+      + 'list every variant (variants of uncertain significance, low-confidence calls). For a genotype, run '
+      + 'scripts/owngenome-lookup.sh on this computer.'];
     var open = (Array.isArray(steps) ? steps : []).filter(function (s) {
-      return s && NOT_SEARCHED.indexOf(s.state) >= 0;
+      return s && NOT_DONE.indexOf(s.state) >= 0;
     }).map(function (s) { return (s.label || 'step ' + s.step) + ' (' + s.state + ')'; });
-    if (open.length) { out.push('Not searched: ' + open.join(', ') + '.'); }
+    if (open.length) {
+      out.push('No completed result in this run: ' + open.join(', ') + '. A result an earlier run wrote for '
+        + 'these steps stays searchable, marked as from an earlier run.');
+    }
     return out;
   }
 
@@ -189,7 +193,7 @@
     var nextFiltered = root.PGPUI.filteredResults(state);
     if (nextFiltered !== filtered) { clear(); }
     filtered = nextFiltered;
-    // A step that fails or ends changes what a search with no hit names as not searched.
+    // A step that fails or ends changes what a search with no hit names as having no completed result in this run.
     steps = state && Array.isArray(state.steps) ? state.steps : [];
     var nextStepsKey = JSON.stringify(noHit('', steps).slice(1));
     if (nextStepsKey !== stepsKey) {
