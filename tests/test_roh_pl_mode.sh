@@ -58,6 +58,7 @@ export WORK
 
 # The mode line and the -G30 flag a block chooses (its last line of output).
 mode() { # mode step|module HAS_PL ROWS
+  # shellcheck disable=SC2016  # $1, $MODE_LINE and $ROH_FLAGS belong to the inner bash
   local code='ROH_FLAGS=(--AF-dflt 0.4); source "$1"; printf "%s|%s" "$MODE_LINE" "${ROH_FLAGS[*]}"'
   if [ "$1" = step ]; then
     HAS_PL=$2 ROWS=$3 BCFTOOLS_IMAGE=IMG GENOME_DIR=/g SAMPLE=S bash -euo pipefail -c "$code" _ "${WORK}/step.sh" | tail -n 1
