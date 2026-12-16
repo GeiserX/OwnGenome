@@ -7,7 +7,7 @@
 #     genotype ("--"), so the ALT call never stands alone;
 #   - one probe called and one not: the called genotype;
 #   - neither called: no genotype.
-# Indel probes (D and I) pass through untouched, and the log counts the pairs.
+# Indel probes (D and I) go to the unsupported-indel sidecar before grouping, and the log counts the pairs.
 # The hook keeps the TSV that bcftools convert reads and fails Picard
 # LiftoverVcf with exit 7, after the conversion. Rows at one position come in
 # sort order, so an i-probe's ID comes first.
@@ -64,7 +64,6 @@ want=$(printf '%s\n' \
   'i40;rs40 1 400 --' \
   'rs50 1 500 TT' \
   'i60;rs60 1 600 --' \
-  'i70 1 700 DI' \
   'i80;rs80 X 800 AA')
 got=$(tr '\t' ' ' < "${CASE_WORK}/converted.tsv")
 if [ "$got" != "$want" ]; then
@@ -74,4 +73,12 @@ ${want}
 ${got}"
 fi
 output_has dup-probes 'Duplicate probes: 6 position\(s\) with more than one probe: 3 agree \(one record, IDs joined\), 2 disagree \(no genotype\), 1 not called'
-output_has dup-probes 'Input: 8 genotyped positions'
+output_has dup-probes 'Input: 7 genotyped positions'
+want_indels=$(printf '%s\n' 'rsid chrom pos call' 'i70 1 700 DI')
+got_indels=$(tr '\t' ' ' < "${G}/chip1/raw/chip1_unsupported_indels.tsv")
+if [ "$got_indels" != "$want_indels" ]; then
+  fail "the unsupported-indel sidecar differs (want, then got):
+${want_indels}
+---
+${got_indels}"
+fi
