@@ -26,15 +26,6 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// only as the `href` of an `<a>` tag in an `.html` file; anywhere else (a
 /// `fetch`, an `<img src>`, a `<link>`) it is a problem like any outside URL.
 pub const TOOLS_PAGE: &str = "https://geiserx.github.io/OwnGenome/tools/";
-/// An `<a>` tag whose `href` is exactly [`TOOLS_PAGE`], double-quoted; group 1
-/// is the URL.
-static TOOLS_LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"<[aA]\s[^>]*?\b[hH][rR][eE][fF]\s*=\s*"({})""#,
-        regex::escape(TOOLS_PAGE)
-    ))
-    .unwrap()
-});
 
 /// (file, problem) for each outside URL in any file (but the SVG namespace,
 /// and [`TOOLS_PAGE`] as a link in an `.html` file), each inline
@@ -45,10 +36,7 @@ pub fn asset_problems(texts: &BTreeMap<String, String>) -> Vec<(String, String)>
     let mut out = Vec::new();
     for (name, t) in texts {
         let links: Vec<usize> = if name.ends_with(".html") {
-            TOOLS_LINK
-                .captures_iter(t)
-                .map(|c| c.get(1).expect("group 1").start())
-                .collect()
+            tools_links(t)
         } else {
             Vec::new()
         };
@@ -73,6 +61,70 @@ pub fn asset_problems(texts: &BTreeMap<String, String>) -> Vec<(String, String)>
         }
     }
     out
+}
+
+/// Where [`TOOLS_PAGE`] starts in `t` each time it is the double-quoted `href`
+/// of an `<a>` tag. Tags are read as a browser reads them: a `<` inside a
+/// quoted attribute value is part of that value. So in
+/// `<link title="<a " href="...">` the tag is a `<link>`, and its `href` does
+/// not count.
+fn tools_links(t: &str) -> Vec<usize> {
+    let want = format!("\"{TOOLS_PAGE}\"");
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(off) = t[i..].find('<') {
+        let start = i + off;
+        if !t[start + 1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            i = start + 1; // `a < b` or `<!--`: not a start tag
+            continue;
+        }
+        let end = tag_end(t, start);
+        let tag = &t[start..end];
+        let name_len = tag[1..]
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(tag.len() - 1);
+        if tag[1..1 + name_len].eq_ignore_ascii_case("a") {
+            let attrs = &tag[1 + name_len..];
+            for c in ATTR.captures_iter(attrs) {
+                let m = c.get(0).expect("whole match");
+                if c[1].eq_ignore_ascii_case("href")
+                    && let Some(q) = m.as_str().find('"')
+                    && m.as_str()[q..] == want
+                {
+                    out.push(start + 1 + name_len + m.start() + q + 1);
+                }
+            }
+        }
+        i = end;
+    }
+    out
+}
+
+/// The end (one past the `>`) of the tag that starts with the `<` at `start`,
+/// or the end of `t`. A `"` or `'` right after an `=` (spaces allowed) opens a
+/// value that runs to the same quote; a `>` inside it does not end the tag.
+fn tag_end(t: &str, start: usize) -> usize {
+    let b = t.as_bytes();
+    let mut i = start + 1;
+    let mut after_eq = false;
+    while i < b.len() {
+        match b[i] {
+            b'>' => return i + 1,
+            q @ (b'"' | b'\'') if after_eq => match t[i + 1..].find(q as char) {
+                Some(k) => {
+                    i += k + 2;
+                    after_eq = false;
+                    continue;
+                }
+                None => return t.len(),
+            },
+            b'=' => after_eq = true,
+            c if c.is_ascii_whitespace() => {}
+            _ => after_eq = false,
+        }
+        i += 1;
+    }
+    t.len()
 }
 
 /// Whether the opening tag `tag` (`<script ...>`) has a `src` attribute, in
@@ -194,9 +246,15 @@ mod tests {
         for bad in [
             format!("<img src=\"{TOOLS_PAGE}\">"),
             format!("<link rel=\"prefetch\" href=\"{TOOLS_PAGE}\">"),
+            // an `<a ` inside another tag's quoted value is text, not a tag
+            format!("<link rel=\"prefetch\" title=\"<a \" href=\"{TOOLS_PAGE}\">"),
+            format!("<link title='<a ' href=\"{TOOLS_PAGE}\">"),
         ] {
             assert_eq!(one("a.html", &bad), named("a.html"), "{bad}");
         }
+        // a real link after a tag whose value holds `<a ` still passes
+        let after = format!("<p title=\"<a \">x</p> {link}");
+        assert!(one("a.html", &after).is_empty(), "{after}");
         let text = format!("<a href=\"/x\">{TOOLS_PAGE}</a>"); // the URL as text, not the href
         assert_eq!(one("a.html", &text).len(), 1);
         assert_eq!(
