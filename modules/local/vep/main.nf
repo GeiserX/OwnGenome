@@ -123,8 +123,11 @@ process VEP_CLINVAR_NORM {
     script:
     """
     awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > clinvar_vep_contigs.tmp.tsv
+    # Sorted after norm: left-alignment can move a record behind one bcftools
+    # norm has already written, and bcftools index refuses an unsorted file.
     bcftools view -T clinvar_vep_contigs.tmp.tsv -Ou ${clinvar} \\
-        | bcftools norm -m -any -c w -f ${reference} -Oz -o clinvar_vep.norm.vcf.gz -
+        | bcftools norm -m -any -c w -f ${reference} -Ou - \\
+        | bcftools sort -Oz -o clinvar_vep.norm.vcf.gz -
     bcftools index -t clinvar_vep.norm.vcf.gz
     rm -f clinvar_vep_contigs.tmp.tsv
 
