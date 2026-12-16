@@ -49,8 +49,8 @@ if [ "$SAMPLE_COUNT" -ne 1 ]; then
 fi
 
 # Auto-detect chip data: if FORMAT/PL is absent, use -G30 (genotype-only mode)
-HAS_PL=$(grep -c '##FORMAT=<ID=PL' <<< "$VCF_HEADER" || true)
-HAS_GT=$(grep -c '##FORMAT=<ID=GT' <<< "$VCF_HEADER" || true)
+HAS_PL=$(grep -c '^##FORMAT=<ID=PL,' <<< "$VCF_HEADER" || true)
+HAS_GT=$(grep -c '^##FORMAT=<ID=GT,' <<< "$VCF_HEADER" || true)
 
 # The allele frequencies. With the panel: its global AF (column 4), or the AF
 # of one continental group when step 26 gives that group a probability of
