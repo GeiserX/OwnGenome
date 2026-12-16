@@ -110,9 +110,9 @@ When several records cover one site, each one is read and their order does not m
 Confidence:
 
 - **high**: required marker genotypes were called and passed the confidence checks
-- **medium**: the system uses a prediction with incomplete null-marker evidence
+- **medium**: the system uses a prediction with incomplete null-marker evidence, or Duffy phase is unresolved and another arrangement of its markers gives a different phenotype (the note names it as a possible alternative)
 - **low**: a site in a region where short reads are unreliable, named in the note (RHCE exon 2 for C/c, which is RHD-like on a C allele; GYPA, GYPB and GYPE, which are near copies), markers that disagree, another allele at a site of a two-antigen pair, a weak call (see [Weak calls](#weak-calls)), or an ABO A allele (no variant shows A: it is a functional allele with neither c.802G>A nor c.803G>C, so a rare O allele that keeps c.261 or a weak A subgroup reads A too)
-- **not determined**: a required genotype was missing, null-marker phase was ambiguous, or RhD had insufficient depth or unresolved pseudogene or hybrid evidence
+- **not determined**: a required genotype was missing, null-marker phase was ambiguous, markers contradict each other (ABO markers that do not add up to two alleles, FCGR3B markers that disagree on HNA-1a or HNA-1b), H- with an unresolved secretor status (the ABO row), or RhD had insufficient depth or unresolved pseudogene or hybrid evidence
 - **not assessed**: no VCF genotype or coverage evidence at any of the system's sites
 
 Row order: first the systems where the genome predicts the person lacks a high-prevalence antigen, then the others in the table's order. The high-prevalence antigens are the ones in the marker table's `high_prevalence` column: ISBT's high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib and Coa, and for platelets HPA-1a and the a antigen of HPA-4 and of HPA-6 to HPA-35 except HPA-15, whose b antigen is a low-prevalence one. Such a row's note ends with `lacks <antigen>, carried by most people (high prevalence)`. A genome with only the reference alleles lacks none of them, so its rows keep the table's order.

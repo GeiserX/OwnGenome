@@ -276,7 +276,7 @@ done
 
 ## Structural Variant Comparison
 
-SVs called by multiple callers in one person have lower false-positive rates. SVs shared between family members add further confidence:
+SVs called by multiple callers in one person have lower false-positive rates. Sharing between family members is weaker evidence than it looks (see below). The commands list the Manta SVs two samples share at exactly the same positions:
 
 ```bash
 source versions.env   # from the repository root
@@ -297,7 +297,7 @@ comm -12 <(sort /tmp/${PARTNER_A}_svs.bed) <(sort /tmp/${PARTNER_B}_svs.bed) | w
 echo "Shared SVs (exact match)"
 ```
 
-**Expected:** Partners (unrelated) share very few SVs at exact positions. Parent-child pairs share ~50% of SVs.
+**What the count means:** there is no expected number to compare it with. Most SVs in any genome are common in the population, so unrelated people share most of their common SVs, and relatives share more. The exact-position match also misses shared events: two calls of the same SV often differ by a few bases at a breakpoint, and the commands ignore the genotype. A shared call is not confirmation on its own: common SVs and recurring caller artefacts are shared by unrelated people too. A shared call adds confidence only together with its population frequency (for example gnomAD-SV), the quality of its evidence (split and paired reads, a second caller), and a genotype in each relative that fits how it was inherited.
 
 ---
 
@@ -305,12 +305,14 @@ echo "Shared SVs (exact match)"
 
 | Relationship | Expected mtDNA Result |
 |---|---|
-| Partners | Different haplogroups (unless same maternal lineage) |
+| Partners | Any haplogroup. Sharing a broad one is common by chance and is weak evidence for a shared maternal line |
 | Siblings | Identical haplogroup (same mother) |
 | Mother-child | Identical haplogroup |
-| Father-child | Different haplogroups (mtDNA is maternal only) |
+| Father-child | Any haplogroup (mtDNA comes from the mother). Sharing a broad one is common by chance and is weak evidence for a shared maternal line |
 
-If siblings have different mitochondrial haplogroups, it may indicate different biological mothers (adoption, etc.) or a very rare paternal mtDNA inheritance event.
+A broad haplogroup is shared by many unrelated people: haplogroup H alone is carried by about 40% of people in much of Europe. A match between partners, or between a father and child, does not show that they are related.
+
+If siblings have different mitochondrial haplogroups, first check the data: that the samples are who you think they are, the chrM coverage, contamination, and whether both calls go to the same depth of the haplogroup tree (one sample called H1, the other only H, is not a difference). Only when all of that holds can a real difference point to different biological mothers. The family run's relationship check above and somalier in [step 33](33-sample-qc.md) test relatedness, not identity: a swapped-in relative of the same degree passes them (a paternal half-sibling in place of a maternal one shares about as much). So confirm each sample against a trusted reference or the sample records before you read a sibling mtDNA difference. Paternal mtDNA inheritance is not a routine explanation: a large trio study traced the apparent cases it found to nuclear copies of mtDNA (NUMTs) passed on by the father.
 
 The Y-chromosome haplogroup ([step 37](37-y-haplogroup.md), male samples) is the paternal counterpart: a father and his sons, and brothers, share it.
 
@@ -320,9 +322,9 @@ The Y-chromosome haplogroup ([step 37](37-y-haplogroup.md), male samples) is the
 
 Relative telomere content (step 10) is most informative when compared between samples of **similar age** sequenced on the **same platform**:
 
-- **Partners of similar age:** Should be roughly similar. Significant differences (>20%) may reflect lifestyle, stress, or genetic factors.
+- **Partners of similar age:** Telomere length varies widely between healthy people of the same age, and this measure also moves with library preparation and sequencing run. A difference between two people does not tell you why it is there, and it cannot be put down to lifestyle or stress.
 - **Parent-child:** Parent will generally have shorter telomeres. The difference correlates loosely with age gap.
-- **Siblings:** Similar telomere content expected. Large differences may be worth investigating with a clinical telomere assay.
+- **Siblings:** Often similar, but a difference between healthy siblings is common and is not a finding. Clinical telomere tests (such as flow-FISH, compared with age-adjusted ranges) are for a doctor who suspects a telomere biology disorder from symptoms. They measure something different from this relative WGS estimate.
 
 **Caution:** TelomereHunter's `tel_content` is a rough estimate. Only use it for relative comparisons between samples processed identically. Do not compare with values from other labs, papers, or sequencing platforms.
 
