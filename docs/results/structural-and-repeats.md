@@ -128,6 +128,9 @@ CNVpytor detects **copy number variants** using read depth analysis — compleme
 
 **Filtering:**
 ```bash
+# Step 18 writes the calls here; the commands below read them from this folder
+cd "${GENOME_DIR}/${SAMPLE}/cnvpytor"
+
 # Significant CNVs that pass the read-quality filters (e-value < 0.01, q0 < 0.5, pN < 0.5)
 awk -F'\t' '$5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
@@ -141,8 +144,11 @@ awk -F'\t' '$1 == "duplication" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 <
 # Significant calls of any size that overlap a gene list. exons.bed holds
 # chrom, start, end, gene (BED, 0-based start), for example the coding exons
 # of the ACMG secondary-finding genes; the gene is added as the last column.
-awk -F'\t' 'NR == FNR {c[NR] = $1; s[NR] = $2; e[NR] = $3; g[NR] = $4; n = NR; next}
-  $5 < 0.01 && $9 < 0.5 && $10 < 0.5 {split($2, r, /[:-]/)
+# The BED must be on GRCh38; its chromosome names may be chr1 or 1, as the
+# leading chr is dropped from both names before they are compared. Give the
+# BED's full path when it is in another folder.
+awk -F'\t' 'NR == FNR {k = $1; sub(/^chr/, "", k); c[NR] = k; s[NR] = $2; e[NR] = $3; g[NR] = $4; n = NR; next}
+  $5 < 0.01 && $9 < 0.5 && $10 < 0.5 {split($2, r, /[:-]/); sub(/^chr/, "", r[1])
     for (i = 1; i <= n; i++) if (r[1] == c[i] && r[2] <= e[i] && r[3] > s[i]) print $0 "\t" g[i]}' \
   exons.bed ${SAMPLE}_cnvs.txt
 ```
