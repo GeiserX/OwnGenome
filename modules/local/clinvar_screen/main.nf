@@ -133,10 +133,12 @@ process CLINVAR_SCREEN {
     comm -23 sample_contigs.txt sample_keep.txt > sample_dropped.txt
 
     # Step 1: ClinVar split and left-aligned. Reuse the copy step 06 (bash) keeps beside
-    # the source file when it is newer than the source; otherwise normalise here.
+    # the source file when it is newer than the source and than the reference's .fai
+    # (a copy made against another reference may lack contigs); otherwise normalise here.
     SRC=\$(readlink -f ${clinvar})
     NORM_BESIDE="\${SRC%.vcf.gz}.norm.vcf.gz"
-    if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ]; then
+    if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ] \\
+        && [ "\${NORM_BESIDE}" -nt "\$(readlink -f ${reference_fai})" ]; then
         CLINVAR_NORM="\${NORM_BESIDE}"
     else
         bcftools view -T clinvar_targets.tsv -Ou ${clinvar} \\
