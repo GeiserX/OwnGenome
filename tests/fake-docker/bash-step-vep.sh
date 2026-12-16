@@ -129,6 +129,21 @@ touch -t 202001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
 run_expect 0 vep-clinvar-stale-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
 [ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
   || fail "a step 06 copy older than ClinVar was read: --custom file=$(custom_file)"
+# A copy newer than ClinVar but older than the reference's .fai: step 06 built
+# it on the reference's contigs, so a changed reference needs a new copy.
+FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+[ -f "$FAI" ] || fail "the seeded reference has no .fai at ${FAI}"
+touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
+touch -t 203101010000 "$FAI"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 vep-clinvar-older-than-reference "${SCRIPTS}/13-vep-annotation.sh" sample1
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
+  || fail "a step 06 copy older than the reference's .fai was read: --custom file=$(custom_file)"
+touch "$FAI"
+# step 13's own copy is sorted before it is indexed.
+# shellcheck disable=SC2016  # the dollar signs are awk's
+awk '/^run image=[^ ]*bcftools/ && index($0, "bcftools norm -m -any -c w ") && index($0, "-Ou -") && index($0, "| bcftools sort -Oz -o ") && index($0, "sample1.clinvar_norm.tmp.vcf.gz") { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG" \
+  || fail "step 13 does not sort its ClinVar copy after bcftools norm"
 rm -rf "$C"
 
 # --- the Nextflow VEP module: the same records, selected with awk -------------------------
@@ -187,7 +202,10 @@ grep -q 'bcftools norm' "${T}/clinvar-norm.sh" || fail "VEP_CLINVAR_NORM has no 
     printf 'bcftools %s\n' "$*" >> calls.log
     local out='' a
     for a in "$@"; do [ "$out" = next ] && out=$a; [ "$a" = -o ] && out=next; done
-    case "$1" in index) : > "${*: -1}.tbi" ;; norm) cat > /dev/null; : > "$out" ;; esac
+    case "$1" in
+      index) : > "${*: -1}.tbi" ;;
+      norm | sort) cat > /dev/null; [ -z "$out" ] || : > "$out" ;;
+    esac
     return 0
   }
   set -euo pipefail
@@ -197,6 +215,8 @@ grep -q 'bcftools norm' "${T}/clinvar-norm.sh" || fail "VEP_CLINVAR_NORM has no 
 cat "${T}/calls.log"
 grep -qx 'bcftools view -T clinvar_vep_contigs.tmp.tsv -Ou clinvar.vcf.gz' "${T}/calls.log" \
   || fail "VEP_CLINVAR_NORM does not read ClinVar on the reference's contigs"
-grep -qx 'bcftools norm -m -any -c w -f ref.fa -Oz -o clinvar_vep.norm.vcf.gz -' "${T}/calls.log" \
+grep -qx 'bcftools norm -m -any -c w -f ref.fa -Ou -' "${T}/calls.log" \
   || fail "VEP_CLINVAR_NORM does not split and left-align ClinVar against the reference"
+grep -qx 'bcftools sort -Oz -o clinvar_vep.norm.vcf.gz -' "${T}/calls.log" \
+  || fail "VEP_CLINVAR_NORM does not sort its copy before indexing it"
 [ -e "${T}/clinvar_vep.norm.vcf.gz.tbi" ] || fail "VEP_CLINVAR_NORM does not index its copy"
