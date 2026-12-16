@@ -107,8 +107,10 @@ process VEP_CLINVAR_NORM {
     label 'process_low'
 
     input:
-    path(clinvar)
-    path(clinvar_index)  // staged beside it
+    // Staged in a folder of their own, so an input named like the output
+    // cannot be the file bcftools sort writes.
+    path(clinvar, stageAs: 'clinvar_in/*')
+    path(clinvar_index, stageAs: 'clinvar_in/*')  // staged beside it
     path(reference)
     path(reference_fai)  // staged beside the FASTA
 
