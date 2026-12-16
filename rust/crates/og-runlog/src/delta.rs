@@ -632,10 +632,11 @@ fn diff_prs(p: &Value, c: &Value) -> R<Vec<Obj>> {
         let (gx, gy) = (group(x)?, group(y)?);
         let regrouped = gx != gy && (px.is_some() || py.is_some());
         if moved || regrouped {
-            // A percentile of 0 is a value: only a missing one reads "none".
+            // A percentile of 0 is a value: only a missing or withheld one
+            // ("" when PRS gives none) reads "none", with no group after it.
             // A known group follows its percentile: "80.0 (EUR)".
             let shown = |v: &Value, g: &str| {
-                if *v == Value::Null {
+                if pct(v).is_none() {
                     s("none")
                 } else if g.is_empty() {
                     v.clone()
@@ -1203,6 +1204,27 @@ mod tests {
         )
         .unwrap();
         assert!(ch.is_empty());
+        // A withheld percentile ("") reads "none", never " (EUR)"; 0 stays a
+        // value.
+        for (before, after, want) in [
+            ("", "70.0", ("none", "70.0 (EUR)")),
+            ("70.0", "", ("70.0 (EUR)", "none")),
+            ("0", "", ("0 (EUR)", "none")),
+        ] {
+            let ch = compare(
+                &at(before, "EUR"),
+                &Manifest::new(),
+                &at(after, "EUR"),
+                &Manifest::new(),
+            )
+            .unwrap();
+            assert_eq!(ch.len(), 1, "{before} -> {after}");
+            assert_eq!(
+                (&ch[0]["before"], &ch[0]["after"]),
+                (&s(want.0), &s(want.1)),
+                "{before} -> {after}"
+            );
+        }
     }
 
     #[test]
