@@ -180,7 +180,7 @@ DPYD       *x/*y               <phenotype>             5-FU
 SLCO1B1    *x/*y               <phenotype>             Statins
 ```
 
-The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer for enzymes such as CYP2C19, and Increased, Normal, Decreased, Possible Decreased or Poor Function for SLCO1B1 ([CPIC statin guideline](https://cpicpgx.org/guidelines/cpic-guideline-for-statins/)). Other genes have their own labels, and a call the genotype cannot settle reads Indeterminate.
+The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer for enzymes such as CYP2C19, and Increased, Normal, Decreased, Possible Decreased or Poor Function for SLCO1B1 ([CPIC statin guideline](https://cpicpgx.org/guidelines/cpic-guideline-for-statins/)). Other genes have their own labels. A call the genotype cannot settle reads Indeterminate, but a definite phenotype can still hide uncertainty: from unphased TPMT data PharmCAT can report `*1/*3A` (Intermediate) while it cannot rule out `*3B/*3C` (Poor). Read the diplotype and any alternatives the report lists.
 
 Typically 18-21 of PharmCAT's 23 genes will have confident calls. CYP2D6 may be "Inconclusive" from short-read WGS (known limitation).
 
