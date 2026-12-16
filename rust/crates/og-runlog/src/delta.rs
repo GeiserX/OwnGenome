@@ -1203,6 +1203,27 @@ mod tests {
         )
         .unwrap();
         assert!(ch.is_empty());
+        // A withheld percentile ("") reads "none", never " (EUR)"; 0 stays a
+        // value.
+        for (before, after, want) in [
+            ("", "70.0", ("none", "70.0 (EUR)")),
+            ("70.0", "", ("70.0 (EUR)", "none")),
+            ("0", "", ("0 (EUR)", "none")),
+        ] {
+            let ch = compare(
+                &at(before, "EUR"),
+                &Manifest::new(),
+                &at(after, "EUR"),
+                &Manifest::new(),
+            )
+            .unwrap();
+            assert_eq!(ch.len(), 1, "{before} -> {after}");
+            assert_eq!(
+                (&ch[0]["before"], &ch[0]["after"]),
+                (&s(want.0), &s(want.1)),
+                "{before} -> {after}"
+            );
+        }
     }
 
     #[test]
