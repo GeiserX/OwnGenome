@@ -48,7 +48,7 @@ printf 'sample1\tsample2' > "${CASE_WORK}/samples"
 run_rc step06-two "${SCRIPTS}/06-clinvar-screen.sh" sample1
 expect_rc step06-two 1
 output_has step06-two 'ERROR: .*sample1\.vcf\.gz holds 2 samples; step 06 screens one person'"'"'s VCF\.'
-output_has step06-two 'bcftools view -s <sample> -a -c 1 '
+output_has step06-two 'bcftools view --no-version -s <sample> -a -c 1 '
 [ ! -e "$HITS" ] || fail "step 06 wrote ${HITS} for a two-sample VCF"
 ! grep -q 'bcftools norm ' "$FAKE_DOCKER_LOG" || fail "step 06 screened a two-sample VCF before it refused it"
 
