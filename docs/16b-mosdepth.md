@@ -72,7 +72,7 @@ total   3088286401  91784821430    29.72   0    312
 
 ### Threshold report
 
-`<sample>.thresholds.bed.gz` holds, for each region (a 500bp window, or a capture region), the number of its bases at or above each depth: a count, not a fraction. For a whole genome, the genome-wide share at a depth is in the `total` rows of `<sample>.mosdepth.global.dist.txt` (depth, then the fraction of bases at or above it). For a capture BED, divide a column's sum by the sum of the region lengths (end minus start) in the same file. These rules apply to those shares:
+`<sample>.thresholds.bed.gz` holds, for each region (a 500bp window, or a capture region), the number of its bases at or above each depth: a count, not a fraction. For a whole genome, the genome-wide share at a depth is in the `total` rows of `<sample>.mosdepth.global.dist.txt` (depth, then the fraction of bases at or above it). For a capture BED, merge overlapping regions first (`bedtools merge`), because mosdepth counts a base once for each region that holds it; then divide a column's sum by the sum of the region lengths (end minus start) in the same file. These rules apply to those shares:
 - **>95% at 10x**: Adequate for most germline variant callers
 - **>90% at 20x**: Good quality WGS
 - **>80% at 30x**: High-quality WGS
