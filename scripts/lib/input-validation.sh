@@ -199,7 +199,9 @@ check_alignment() {
   local input=$1 reference=$2 fai=$3 dict=$4
   samtools view -H --no-PG "$input" > "$work/alignment"
   if grep -Eq $'^@SQ(\t[^\t]*)*\tM5:' "$work/alignment"; then
-    if [ -n "$dict" ]; then
+    # A dictionary older than the FASTA may hold the M5s of bases the FASTA
+    # no longer has, so it is made again from the FASTA.
+    if [ -n "$dict" ] && ! [ "$dict" -ot "$reference" ]; then
       cat "$dict" > "$work/dict"
     else
       samtools dict "$reference" > "$work/dict"
@@ -210,7 +212,8 @@ check_alignment() {
   # The masked and the default GRCh38 share every contig name and length, and
   # minimap2 and BWA write no M5, so only the aligner's @PG command line shows
   # which one a BAM was aligned to (as og-setup's check_bam_masked_reference).
-  awk -F '\t' -v file="$input" -v reference="${reference##*/}" -v q="'" '
+  awk -F '\t' -v file="$input" -v reference="${reference##*/}" -v q="'" \
+    -v long_takes='seed max-chain-skip max-chain-iter min-dp-len end-bonus end-seed-pen max-clip-ratio min-occ-floor lj-min-ratio score-N split-prefix cap-sw-mem cap-kalloc max-qlen junc-bed junc-bonus chain-gap-scale chain-skip-scale alt alt-drop mask-len q-occ-frac bucket-bits mb-size' '
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
       bad = 1
@@ -227,16 +230,33 @@ check_alignment() {
       while (id ~ /\.[0-9]+$/) sub(/\.[0-9]+$/, "", id)
       if (id !~ /^(minimap2|bwa-mem2|bwa)$/ && pn !~ /^(minimap2|bwa-mem2|bwa)$/) next
       if (cl == "") next
-      masked = 0
+      # The reference (or its index) is the first operand of the command
+      # line: the options before it, the values they take (-o, -t, -R ...)
+      # and the bwa subcommand are skipped, so an output or read group name
+      # never counts as the reference. The letters are those that take a
+      # value in the getopt string of each aligner.
+      bwa = id ~ /^bwa/ || pn ~ /^bwa/
+      takes = bwa ? "kcvsrtRABOEUwLdTQDmINofWxGhyKXHFzZ" : "wkKtrfvgGIdTsxpMnzABbOEmNuRFCoeUJj"
       nw = split(cl, w, " ")
-      for (i = 1; i <= nw; i++) {
+      ref = ""; subcommand = 0
+      for (i = 2; i <= nw && ref == ""; i++) {
         x = w[i]
         gsub("^[\"" q "]+|[\"" q "]+$", "", x)
-        if (x ~ /^[-@]/ || x ~ /\.(fastq|fq|bam|cram|sam)(\.gz|\.bz2)?$/) continue
-        sub(/.*\//, "", x)
-        if (index(x, "_maskedGRC")) masked = 1
+        if (x == "") continue
+        if (x ~ /^--/) {
+          if (x !~ /=/ && index(" " long_takes " ", " " substr(x, 3) " ")) i++
+          continue
+        }
+        if (x ~ /^-./) {
+          for (j = 2; j <= length(x); j++)
+            if (index(takes, substr(x, j, 1))) { if (j == length(x)) i++; break }
+          continue
+        }
+        if (bwa && !subcommand && x ~ /^(mem|bwasw|aln|samse|sampe)$/) { subcommand = 1; continue }
+        ref = x
       }
-      if (masked) pg_masked = 1
+      sub(/.*\//, "", ref)
+      if (index(ref, "_maskedGRC")) pg_masked = 1
       else pg_default = 1
       next
     }
