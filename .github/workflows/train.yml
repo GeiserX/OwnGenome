@@ -1,0 +1,29 @@
+name: Train
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # A skipped required job counts as green. Always start this job, even on forks.
+  train-ok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a train tip
+        env:
+          TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
+        run: |
+          if [ "$TIP" != true ]; then
+            echo "::notice::this PR lands as a car of a train; its CI runs on the train's tip"
+            exit 1
+          fi
+      # Only tips reach checkout. The lander needs the actual tested_base annotation.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
