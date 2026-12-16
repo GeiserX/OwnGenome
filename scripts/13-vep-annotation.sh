@@ -176,10 +176,15 @@ run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
 rm -f "$NORM_VCF"
 # ClinVar for --custom, split and left-aligned as the sample is (see the
 # header): step 06's copy when it is current, else a copy of its own, made
-# with step 06's commands on the reference's contigs.
+# with step 06's commands on the reference's contigs. Current means newer
+# than ClinVar and than the reference's .fai: step 06 builds its copy on the
+# reference's contigs, so a reference that gained contigs needs a new copy.
+# The own copy is sorted after norm: left-alignment can move a record behind
+# one bcftools norm has already written, and bcftools index refuses that.
 if $USE_CLINVAR; then
   CLINVAR_NORM="${CLINVAR%.vcf.gz}.norm.vcf.gz"
-  if [ -f "$CLINVAR_NORM" ] && [ -f "${CLINVAR_NORM}.tbi" ] && [ "$CLINVAR_NORM" -nt "$CLINVAR" ]; then
+  if [ -f "$CLINVAR_NORM" ] && [ -f "${CLINVAR_NORM}.tbi" ] && [ "$CLINVAR_NORM" -nt "$CLINVAR" ] \
+    && [ "$CLINVAR_NORM" -nt "${REF_FASTA}.fai" ]; then
     VEP_CLINVAR=$CLINVAR_NORM
     echo "ClinVar for VEP: ${CLINVAR_NORM} (step 06's normalised copy)"
   else
@@ -187,7 +192,8 @@ if $USE_CLINVAR; then
     echo "ClinVar for VEP: ${CLINVAR}, split and left-aligned into a temporary copy"
     run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$REF_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
-        | bcftools norm -m -any -c w -f '${REF_FASTA_C}' -Oz -o '$(cpath "$CLINVAR_TMP")' -
+        | bcftools norm -m -any -c w -f '${REF_FASTA_C}' -Ou - \
+        | bcftools sort -Oz -o '$(cpath "$CLINVAR_TMP")' -
       bcftools index -f -t '$(cpath "$CLINVAR_TMP")'"
   fi
   CUSTOM=(--custom "file=$(cpath "$VEP_CLINVAR"),short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN")
