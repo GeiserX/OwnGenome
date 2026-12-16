@@ -77,10 +77,16 @@ fn n_chars(x: &str) -> i128 {
     x.chars().count() as i128
 }
 
-/// The rCRS positions a chrM allele changes.
+/// The rCRS positions a chrM allele changes. VCF pads a deletion at the
+/// start of a contig with the base after it, as og vcf shift-back writes a
+/// deletion of m.1 to m.k (REF `m.1..m.(k+1)`, ALT `m.(k+1)`): there the
+/// changed bases end before the padding base. Any other indel is padded
+/// with the base before it.
 fn mito_span(pos: i128, r: &str, a: &str) -> (i128, i128) {
     if n_chars(r) == n_chars(a) {
         (pos, pos + n_chars(r) - 1)
+    } else if pos == 1 && n_chars(a) == 1 && n_chars(r) > 1 && r.ends_with(a) && !r.starts_with(a) {
+        (1, n_chars(r) - 1)
     } else {
         (pos + 1, pos + (n_chars(r) - 1).max(1))
     }
@@ -658,6 +664,22 @@ mod tests {
         assert!(in_polyc(315, "C", "T"));
         assert!(!in_polyc(316, "C", "T"));
         assert!(!in_polyc(302, "A", "G"));
+    }
+
+    #[test]
+    fn a_deletion_of_m1_padded_after_it_spans_only_the_deleted_bases() {
+        // A deletion of m.1-302, padded with m.303: REF is 303 bases.
+        let r = format!("G{}C", "A".repeat(301));
+        assert_eq!(mito_span(1, &r, "C"), (1, 302));
+        assert!(!in_polyc(1, &r, "C"));
+        // m.303 is the padding base, so the call counts as heteroplasmic.
+        let body = format!("chrM\t1\t.\t{r}\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n");
+        let d = section(&body, "");
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
+        // Padded before the deleted bases, as everywhere else, it reaches m.303.
+        let left = format!("G{}", "C".repeat(302));
+        assert_eq!(mito_span(1, &left, "G"), (2, 303));
+        assert!(in_polyc(1, &left, "G"));
     }
 
     #[test]
