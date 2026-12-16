@@ -77,7 +77,7 @@ check "the genotypes table has the GQ, FILTER, DP and MIN_DP columns" \
   test "$(awk -F'\t' 'NF != 9' "$GENOS" | wc -l | tr -d ' ')" -eq 0 -a -s "$GENOS"
 want_status() {
   awk -F'\t' -v c="$1" -v p="$2" '$1 == c && $2 == p && length($4) <= 1 {
-      if (($8 ~ /^[0-9.]+$/ && $8 + 0 == 0) || ($9 ~ /^[0-9.]+$/ && $9 + 0 == 0)) { print "not_covered (depth 0)"; exit }
+      if (($8 ~ /^[0-9]+(\.[0-9]+)?$/ && $8 + 0 == 0) || ($9 ~ /^[0-9]+(\.[0-9]+)?$/ && $9 + 0 == 0)) { print "not_covered (depth 0)"; exit }
       weak = ($7 != "." && $7 != "PASS" && $7 != "RefCall") || ($6 ~ /^[0-9]+(\.[0-9]+)?$/ && $6 + 0 < 20)
       print (weak ? "low_gq" : "called") " (GQ " $6 ", FILTER " $7 ")"; exit }' "$GENOS"
 }
