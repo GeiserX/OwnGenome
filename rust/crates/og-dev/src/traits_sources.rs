@@ -276,7 +276,12 @@ fn online_errors(
     };
     let _ = writeln!(out, "  {} PubMed ids looked up", ids.len());
     for r in rows {
-        std::thread::sleep(pause);
+        if !errs
+            .last()
+            .is_some_and(|e| e.contains("waiting limit reached"))
+        {
+            std::thread::sleep(pause);
+        }
         let id = r.rsid.strip_prefix("rs").unwrap_or(&r.rsid);
         match get(&format!("{DBSNP}{id}")) {
             Ok(snp) => errs.extend(dbsnp_error(r, &snp)),
@@ -301,6 +306,8 @@ fn online_errors(
 /// The longest `--online` waits for NCBI over the whole run. A short
 /// outage is waited out; a long one still ends the run in minutes.
 const NCBI_WAIT: Duration = Duration::from_secs(180);
+/// The longest one curl GET may take before timing out.
+const CURL_MAX_TIME: Duration = Duration::from_secs(60);
 /// Tries per request while NCBI answers 429 or 5xx, or does not answer.
 const NCBI_TRIES: u32 = 6;
 /// How each error starts when NCBI stayed unavailable after the retries.
@@ -310,10 +317,12 @@ const UNAVAILABLE: &str = "NCBI unavailable";
 /// error when no HTTP answer came (a timeout, a refused connection).
 type Answer = Result<(u16, Option<u64>, String), String>;
 
-/// GET `url` once with curl. `extra` goes before the URL (tests only).
-fn curl_answer(url: &str, extra: &[&str]) -> Answer {
+/// GET `url` once with curl, capped at `max_time`. `extra` goes before the URL (tests only).
+fn curl_answer(url: &str, max_time: Duration, extra: &[&str]) -> Answer {
+    let secs = max_time.min(CURL_MAX_TIME).as_secs_f64().max(0.001);
+    let timeout = format!("{secs:.3}");
     let o = std::process::Command::new("curl")
-        .args(["-sS", "-D", "-", "--max-time", "60"])
+        .args(["-sS", "-D", "-", "--max-time", &timeout])
         .args(extra)
         .arg(url)
         .output()
@@ -361,20 +370,29 @@ fn split_answer(raw: &str) -> Answer {
 }
 
 /// A JSON fetch that retries `get` on 429, 5xx and no answer, waiting 2,
-/// 4, 8, 16 then 32 s, or the Retry-After seconds, but never more than
-/// `wait` in total across every request it makes. Any other 4xx and a
-/// body that is not JSON fail at once. After the retries the error
-/// starts with [`UNAVAILABLE`] and names the last status and the tries.
+/// 4, 8, 16 then 32 s, or the Retry-After seconds, within one shared
+/// `wait` deadline covering both request time and backoff across every
+/// request it makes. Each request's timeout is capped by the remaining
+/// time; once the deadline expires, no further requests are dispatched.
+/// Any other 4xx and a body that is not JSON fail at once. After the
+/// retries or deadline the error starts with [`UNAVAILABLE`].
 fn retrying<'a>(
-    mut get: impl FnMut(&str) -> Answer + 'a,
+    mut get: impl FnMut(&str, Duration) -> Answer + 'a,
     mut sleep: impl FnMut(Duration) + 'a,
-    mut wait: Duration,
+    mut elapsed: impl FnMut() -> Duration + 'a,
+    wait: Duration,
 ) -> impl FnMut(&str) -> Result<Value, String> + 'a {
     move |url| {
         let mut tries = 0;
         loop {
+            let rem = wait.saturating_sub(elapsed());
+            if rem.is_zero() {
+                return Err(format!(
+                    "{UNAVAILABLE}: waiting limit reached before request ({url})"
+                ));
+            }
             tries += 1;
-            let (why, after) = match get(url) {
+            let (why, after) = match get(url, rem.min(CURL_MAX_TIME)) {
                 Ok((200..=299, _, body)) => {
                     return loads(&body).map_err(|e| format!("{url}: not JSON: {e:?}"));
                 }
@@ -382,14 +400,14 @@ fn retrying<'a>(
                 Ok((code, _, _)) => return Err(format!("{url}: HTTP {code}")),
                 Err(e) => (e, None),
             };
+            let rem = wait.saturating_sub(elapsed());
             let delay = after.map_or(Duration::from_secs(1 << tries), Duration::from_secs);
-            if tries == NCBI_TRIES || delay > wait {
+            if tries == NCBI_TRIES || rem.is_zero() || delay >= rem {
                 return Err(format!(
                     "{UNAVAILABLE}: {why} on {tries} {} ({url})",
                     if tries == 1 { "try" } else { "tries" }
                 ));
             }
-            wait -= delay;
             sleep(delay);
         }
     }
@@ -499,7 +517,13 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     }
     if o.online {
-        let mut get = retrying(|u| curl_answer(u, &[]), std::thread::sleep, NCBI_WAIT);
+        let start = std::time::Instant::now();
+        let mut get = retrying(
+            |u, timeout| curl_answer(u, timeout, &[]),
+            std::thread::sleep,
+            move || start.elapsed(),
+            NCBI_WAIT,
+        );
         let errs = online_errors(&rows, &mut get, Duration::from_millis(400), out);
         check(
             out,
@@ -863,14 +887,19 @@ mod tests {
         wait: Duration,
     ) -> (usize, Vec<u64>, Vec<Result<Value, String>>) {
         let (mut asked, mut slept) = (0, Vec::new());
+        let clock = std::cell::Cell::new(Duration::ZERO);
         let results = {
             let mut next = answers.iter().cloned();
             let mut get = retrying(
-                |_| {
+                |_, _| {
                     asked += 1;
                     next.next().expect("asked more often than scripted")
                 },
-                |d: Duration| slept.push(d.as_secs()),
+                |d: Duration| {
+                    slept.push(d.as_secs());
+                    clock.set(clock.get() + d);
+                },
+                || clock.get(),
                 wait,
             );
             urls.iter().map(|u| get(u)).collect()
@@ -1030,9 +1059,14 @@ mod tests {
                 }
                 served
             });
+            let clock = std::cell::Cell::new(Duration::ZERO);
             let result = retrying(
-                |u| curl_answer(u, &["--noproxy", "*", "--max-time", "5"]),
-                |d: Duration| slept.push(d.as_secs()),
+                |u, timeout| curl_answer(u, timeout, &["--noproxy", "*", "--max-time", "5"]),
+                |d: Duration| {
+                    slept.push(d.as_secs());
+                    clock.set(clock.get() + d);
+                },
+                || clock.get(),
                 NCBI_WAIT,
             )(&url);
             stop.store(true, Ordering::Relaxed);
@@ -1075,5 +1109,98 @@ mod tests {
             Ok((200, None, "{}".to_owned()))
         );
         assert!(split_answer("{}").is_err());
+    }
+
+    #[test]
+    fn ncbi_deadline_counts_request_time_and_stops_dispatching() {
+        let mut asked = 0usize;
+        let start = std::time::Instant::now();
+        let mut get = retrying(
+            |_, _| {
+                asked += 1;
+                std::thread::sleep(Duration::from_millis(40));
+                Err("curl: (28) Operation timed out".into())
+            },
+            |_| {},
+            move || start.elapsed(),
+            Duration::from_millis(30),
+        );
+        let r1 = get("u");
+        let r2 = get("v");
+        assert!(r1.unwrap_err().starts_with(UNAVAILABLE));
+        assert!(r2.unwrap_err().starts_with(UNAVAILABLE));
+        drop(get);
+        assert_eq!(
+            asked, 1,
+            "second request must not be dispatched after deadline"
+        );
+    }
+
+    #[test]
+    fn ncbi_deadline_caps_timeout_and_keeps_earlier_successes() {
+        let clock = std::cell::Cell::new(Duration::ZERO);
+        let mut seen_timeouts = Vec::new();
+        let mut calls = 0usize;
+        let mut get = retrying(
+            |url, timeout| {
+                calls += 1;
+                seen_timeouts.push(timeout);
+                if url.contains("esummary") {
+                    clock.set(clock.get() + Duration::from_secs(10));
+                    http(
+                        200,
+                        None,
+                        r#"{"result": {"uids": ["7647779"], "7647779": {"uid": "7647779", "title": "ok"}}}"#,
+                    )
+                } else {
+                    clock.set(clock.get() + timeout);
+                    Err("curl: (28) Operation timed out".into())
+                }
+            },
+            |d| clock.set(clock.get() + d),
+            || clock.get(),
+            NCBI_WAIT,
+        );
+        let rows = vec![
+            row("chr1", 11_796_321, "G", "A"),
+            Row {
+                chrom: "chr12".into(),
+                pos: 111_803_962,
+                rsid: "rs671".into(),
+                ref_: "G".into(),
+                alt: "A".into(),
+                pmids: "7647779".into(),
+            },
+        ];
+        let errs = online_errors(&rows, &mut get, Duration::ZERO, &mut Vec::new());
+        drop(get);
+        // PubMed succeeded in 10 s (timeout 60 s); first dbSNP timed out across
+        // 60 s (+2 s sleep), 60 s (+4 s sleep), then 44 s capped by remaining
+        // budget (180 - 136 = 44 s), exhausting the 180 s deadline. Second row
+        // was never dispatched.
+        assert_eq!(
+            seen_timeouts,
+            vec![
+                Duration::from_secs(60),
+                Duration::from_secs(60),
+                Duration::from_secs(60),
+                Duration::from_secs(44),
+            ]
+        );
+        assert_eq!(calls, 4);
+        // PubMed error is absent (kept usable); both dbSNP rows are reported unavailable.
+        assert_eq!(errs.len(), 3, "{errs:?}");
+        assert!(
+            errs[0].starts_with("NCBI unavailable: 2 of 3 lookups"),
+            "{errs:?}"
+        );
+        assert!(
+            errs[1].contains("rs1801133") && errs[1].contains(UNAVAILABLE),
+            "{errs:?}"
+        );
+        assert!(
+            errs[2].contains("rs671") && errs[2].contains("waiting limit reached"),
+            "{errs:?}"
+        );
     }
 }
