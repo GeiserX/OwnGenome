@@ -194,9 +194,15 @@ mod tests {
         for bad in [
             format!("<img src=\"{TOOLS_PAGE}\">"),
             format!("<link rel=\"prefetch\" href=\"{TOOLS_PAGE}\">"),
+            // an `<a ` inside another tag's quoted value is text, not a tag
+            format!("<link rel=\"prefetch\" title=\"<a \" href=\"{TOOLS_PAGE}\">"),
+            format!("<link title='<a ' href=\"{TOOLS_PAGE}\">"),
         ] {
             assert_eq!(one("a.html", &bad), named("a.html"), "{bad}");
         }
+        // a real link after a tag whose value holds `<a ` still passes
+        let after = format!("<p title=\"<a \">x</p> {link}");
+        assert!(one("a.html", &after).is_empty(), "{after}");
         let text = format!("<a href=\"/x\">{TOOLS_PAGE}</a>"); // the URL as text, not the href
         assert_eq!(one("a.html", &text).len(), 1);
         assert_eq!(
