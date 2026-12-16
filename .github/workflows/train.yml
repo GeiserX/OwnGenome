@@ -27,3 +27,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/verify-pr-merge
         if: github.event_name == 'pull_request'
+      # With .github/train-only in the tree, train-ok is the one required check
+      # a lane PR can fail. The tip stays red until main requires it.
+      - name: Require train-ok on main before car CI stops
+        env:
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/train-required.sh

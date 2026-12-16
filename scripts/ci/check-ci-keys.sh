@@ -48,3 +48,19 @@ if [ "$tips" -eq 0 ]; then
 fi
 [ "$fail" -eq 0 ] || exit 1
 echo "OK: ${tips} tip key(s) and ${deps} dependency key(s), every branch rule is one of them."
+
+# Pin the failure path too. A green or skipped train-ok would allow a
+# direct car merge when the other required jobs all skip.
+gate="(github.event_name != 'pull_request' || (${TIP_KEY}))"
+verdict=$(cat <<'VERDICT'
+if [ "$TIP" != true ]; then
+  echo "::notice::this PR lands as a car of a train; its CI runs on the train's tip"
+  exit 1
+fi
+VERDICT
+)
+# shellcheck disable=SC2016  # yq expression
+yq -o=json -I=0 '{"file": filename, "wf": explode(.)}' "${files[@]}" |
+  jq -s --arg gate "$gate" --arg tip "$TIP_KEY" --arg verdict "$verdict"$'\n' \
+    -f "$(dirname "$0")/train-jobs.jq"
+echo "OK: train-ok and pull request job gates"

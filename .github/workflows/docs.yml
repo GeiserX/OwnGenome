@@ -6,7 +6,7 @@ name: Docs
 # so the source is "GitHub Actions" and there is no gh-pages branch. Until
 # then the deploy job fails, which is the test that the switch happened.
 #
-# Every pull request into main runs the strict site build and link checks; the
+# Every batch tip into main runs the strict site build and link checks; the
 # required check `build (strict)` that verifies them runs on batch tips only.
 # Every main push has a strict check too. Only pushes that change build inputs
 # rebuild and deploy the site.
@@ -35,6 +35,7 @@ permissions:
 
 jobs:
   scope:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
@@ -78,7 +79,7 @@ jobs:
 
   build-site:
     needs: scope
-    if: needs.scope.outputs.run == 'true'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (needs.scope.outputs.run == 'true') }}
     # Only the static site and screenshots ship. Both Cargo commands
     # can share compiled dependencies without debug symbols.
     env:
@@ -211,7 +212,7 @@ jobs:
 
   deploy:
     # Publish only after a scoped build, on main pushes or dispatches.
-    if: needs.scope.outputs.run == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (needs.scope.outputs.run == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main') }}
     needs: [scope, build]
     # Always GitHub-hosted: the Pages deploy trusts GitHub's runner identity.
     runs-on: ubuntu-latest

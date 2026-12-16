@@ -83,8 +83,11 @@ jq -e --arg action "$action" '
   ($i != null and (.[$i-1].run | contains("./og.sh check --required")) and
     (.[$i].if | contains("lander/") and contains("review/") and contains("rust_images")))
 ' jobs.json > /dev/null
-yq -o=json '.jobs.images' "$repo/.github/workflows/rust.yml" | jq -e --arg action "$action" '
-  (.steps[-1].uses == $action) and (.if | contains("dependabot/") and (contains("lander/") | not))
+# No pull request runs images: batch tips use Guard's binaries, and dependency
+# updates land on a train (docs/testing.md). Inside the train-only gate the
+# condition is "not a pull request".
+yq -o=json '.jobs.images' "$repo/.github/workflows/rust.yml" | jq -e --arg action "$action" --arg tail "&& (github.event_name != 'pull_request') }}" '
+  (.steps[-1].uses == $action) and (.if | endswith($tail) and (contains("dependabot/") | not))
 ' > /dev/null
 yq -o=json '.runs.steps' "$repo/$action/action.yml" | jq -e '
   ([.[] | select(.run) | .shell] == ["bash","bash","bash"]) and

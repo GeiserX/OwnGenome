@@ -9,7 +9,7 @@ on:
         description: 'Tag to release (e.g. v0.3.0)'
         required: true
         type: string
-  # A dry run: a batch tip or a dependency update that changes this file or
+  # A dry run: a batch tip that changes this file or
   # rust/ builds the og binaries, THIRD-PARTY-LICENSES.txt and their
   # SHA256SUMS as an artifact; nothing is released (og-binaries' if: below).
   pull_request:
@@ -33,6 +33,7 @@ concurrency:
 
 jobs:
   resolve:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.source.outputs.tag }}
@@ -73,12 +74,10 @@ jobs:
   # THIRD-PARTY-LICENSES.txt (the notices of every crate and C library they
   # link) and SHA256SUMS over all five.
   # A checkout of the tag downloads them instead of building (rust/og.sh).
-  # On a pull request only for a batch tip or a dependency update (the tip
-  # key and the dependency key, scripts/ci/check-ci-keys.sh); any other pull
-  # request lands only through a batch tip, which runs this.
+  # A tip builds the release artifacts for all the cars it carries.
   og-binaries:
     needs: resolve
-    if: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -130,7 +129,7 @@ jobs:
 
   validate:
     needs: [resolve, og-binaries]
-    if: github.event_name != 'pull_request'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (github.event_name != 'pull_request') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -244,7 +243,7 @@ jobs:
 
   create-release:
     needs: [resolve, validate]
-    if: needs.validate.result == 'success'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (needs.validate.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
