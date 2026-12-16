@@ -157,7 +157,7 @@ const LEAD_KEYS: [&str; 7] = [
 ];
 
 /// One entry as `key=value` pairs, cut at `limit` characters: the
-/// [`LEAD_KEYS`] first, then the rest in order. A nested object of scalars
+/// `LEAD_KEYS` first, then the rest in order. A nested object of scalars
 /// is written without its null and empty members.
 pub fn flat(d: &Value, limit: usize) -> String {
     let Value::Object(o) = d else {
