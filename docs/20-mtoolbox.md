@@ -144,7 +144,7 @@ NuMTs are copies of mitochondrial DNA in the nuclear genome. Their reads can map
 | 0.95 and above | Homoplasmic — effectively fixed variant; not in the heteroplasmic count |
 | 0.10 to under 0.95 | Heteroplasmic — mixed population, clinically significant threshold varies |
 | 0.05 to under 0.10 | Low level — counted as heteroplasmic and flagged `low_af`. In blood genomes these are often NuMT reads or technical artefacts; confirm before reading one as biological, although true low-level heteroplasmy exists |
-| under 0.05 | Not counted as heteroplasmic and not flagged. Sensitivity falls here and NuMT false positives are common. A call of `assets/mito_confirmed.tsv`, or one with a ClinVar class other than benign, is still named with its AF. A call whose allele-specific filter could not be resolved is named only when it is pathogenic or likely pathogenic |
+| under 0.05 | Not counted as heteroplasmic, so not in `heteroplasmic_sites` or `heteroplasmic_low_af`. A call named in the annotation list (below) still carries `low_af` on its row. Sensitivity falls here and NuMT false positives are common. A call of `assets/mito_confirmed.tsv`, or one with a ClinVar class other than benign, is still named with its AF. A call whose allele-specific filter could not be resolved is named only when it is pathogenic or likely pathogenic |
 
 Step 07 reads these calls for the aminoglycoside risk gene MT-RNR1: a PASS allele PharmCAT names (m.1555A>G, m.1494C>T and others) at AF 0.05 or more is passed to PharmCAT, heteroplasmic or not, because CPIC sets no heteroplasmy level at which aminoglycosides are safe ([Pharmacogenomics](07-pharmacogenomics.md#input-the-preprocessor-or-pharmcat-refuses)).
 
