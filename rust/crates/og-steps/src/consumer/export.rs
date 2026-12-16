@@ -2011,7 +2011,9 @@ mod tests {
         for id in ["rs102", "rs103", "rs104", "rs105", "rs106"] {
             assert_eq!(call(&calls, id), "--", "{id} inside the <DEL>");
         }
-        for (id, g) in [("rs107", "GG"), ("rs109", "GG"), ("rs111", "CC")] {
+        let past = ["rs107", "rs109", "rs111"];
+        let want = ["GG", "GG", "CC"];
+        for (id, g) in past.into_iter().zip(want) {
             assert_eq!(call(&calls, id), g, "{id} past the <DEL>");
         }
         // A reference placeholder alone is a block, not a span.
