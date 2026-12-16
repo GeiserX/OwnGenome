@@ -21,7 +21,7 @@ Raw FASTQ reads contain adapter contamination and low-quality bases that can cau
 
 This is particularly important for **BGI/MGI (DNBseq)** and **Nebula Genomics** data, where adapter contamination rates are higher than typical Illumina libraries. Aligners like minimap2 and BWA-MEM2 do **not** detect or remove adapters — they only soft-clip unmapped portions as a side effect of local alignment.
 
-DeepVariant uses base quality as one of its 6 input channels. Adapter bases carry inflated quality scores that DeepVariant cannot distinguish from real sequence.
+DeepVariant reads base quality as one of its input channels (7 for the Illumina WGS and exome models of the pinned DeepVariant 1.10). Adapter bases are sequenced with ordinary quality scores, so a short adapter tail the aligner does not clip aligns as mismatches near the read end, with qualities that look like those of real sequence.
 
 ## Tool
 
@@ -109,7 +109,7 @@ Open `<sample>_fastp.html` in a browser to see:
 - **Base content** — A/T/G/C/N proportions. Human DNA is about 41% GC, so expect roughly 29-30% each of A and T and 20-21% each of G and C, broadly flat across positions after the first 10-15 bases. N (an unknown base) is reported apart and should stay near zero. These are rough expectations, not pass/fail cutoffs
 - **Adapter content** — fraction of reads with detected adapters
 - **Insert size distribution** — fragment length peak (typically 300-500bp for WGS)
-- **Duplication rate** — estimated from the first 1M reads
+- **Duplication rate** — fastp's sequence-based estimate of exact duplicate pairs over all the pairs it reads (before trimming); not the same as samtools markdup's position-based rate on the BAM, which is the one that matters for calling
 
 ### What to look for
 
