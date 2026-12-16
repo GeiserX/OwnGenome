@@ -1,1 +1,1 @@
-- A consensus SV record that step 22's check split now carries the `SVLEN` of the call that gave its `POS`, `END`, `REF` and `ALT`, not the mean of the kept callers' lengths, so its length agrees with its own coordinates.
+- A consensus SV record that step 22's check split now carries the `SVLEN` that the call which gave its `POS`, `END`, `REF` and `ALT` declares (or that call's `END` - `POS` when it states none), not the mean of the kept callers' lengths.
