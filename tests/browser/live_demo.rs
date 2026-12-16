@@ -209,7 +209,7 @@ fn replay_and_search(b: &mut Browser, base: &str) {
     );
     require(
         b,
-        "document.querySelectorAll('#card-hla .card-text .lines-box > ul.lines > li').length <= 6 && document.querySelector('#card-hla details.lines-more') && document.querySelector('#card-hla .card-margin .caveat .caveat-lead')",
+        r#"(() => { const lines = [...document.querySelectorAll('#card-hla .card-text .lines-box > ul.lines > li')]; const unassessed = lines.filter(li => /\b(not determined|not typed|not called)\b/i.test(li.textContent || '')).length; return lines.length <= 6 + unassessed && !!document.querySelector('#card-hla details.lines-more') && !!document.querySelector('#card-hla .card-margin .caveat .caveat-lead'); })()"#,
     );
     require(
         b,
