@@ -28,7 +28,7 @@ case "$*" in
   *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
   *"index -n "*) echo 3 ;;
   *"view -H -f PASS "*) echo 1 ;;
-  *"view -h "*)
+  *"view --no-version -h "*)
     cols=$(cat "${CASE_WORK}/samples")
     printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n'
     printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO%s\n' "${cols:+	FORMAT	${cols}}" ;;

@@ -108,7 +108,7 @@ bcftools_run() {
 # keeps a site where any sample column carries an ALT, and the summary reads
 # the first column's genotype, so another sample's allele would be counted
 # for this one. The Nextflow precheck refuses such a file the same way.
-N_SAMPLES=$(bcftools_run bcftools view -h "$(cpath "$VCF")" | awk -F'\t' '/^#CHROM/ { print (NF > 9 ? NF - 9 : 0) }')
+N_SAMPLES=$(bcftools_run bcftools view --no-version -h "$(cpath "$VCF")" | awk -F'\t' '/^#CHROM/ { print (NF > 9 ? NF - 9 : 0) }')
 if [ "${N_SAMPLES:-0}" != 1 ]; then
   {
     echo "ERROR: ${INPUT_VCF} holds ${N_SAMPLES:-0} samples; step 06 screens one person's VCF."
