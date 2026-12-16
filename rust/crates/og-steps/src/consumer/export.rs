@@ -720,7 +720,12 @@ fn call_from_split_records<'a>(
             return Ok(Call::No(Why::Unreadable));
         }
         ploidy = n;
-        let phase_set = gt.contains(&b'|').then(|| r.phase_set());
+        // Read the phase from the GT as written: `gt` has lost a leading
+        // first-allele indicator (`|1/0`), which still phases the call.
+        let phase_set = r
+            .format(b"GT")
+            .is_some_and(|raw| raw.contains(&b'|'))
+            .then(|| r.phase_set());
         for (copy, allele) in alleles().enumerate() {
             if allele != Some(alt_index) {
                 continue;
