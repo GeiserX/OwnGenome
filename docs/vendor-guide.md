@@ -237,14 +237,26 @@ samtools view -H your_file.bam | grep "^@SQ" | head -3
 
 ### Converting from GRCh37 to GRCh38
 
-**Best approach (recommended):** Extract FASTQ from BAM and re-align to GRCh38:
+**Best approach (recommended):** Extract FASTQ from BAM and re-align to GRCh38. `samtools collate` groups the two reads of each pair, and `samtools fastq` writes them, skipping secondary and supplementary records; reads whose mate is missing go to `/dev/null`, so R1 and R2 stay in step ([Realigning from an existing BAM](realignment.md#from-an-existing-bam) has the details):
 ```bash
 source versions.env   # from the repository root
 # Extract paired-end FASTQ from BAM
-docker run --rm -v ${GENOME_DIR}:/genome "${SAMTOOLS_IMAGE}" \
-  bash -c "samtools sort -n /genome/${SAMPLE}/old_hg19.bam | \
-           samtools fastq -1 /genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
-                          -2 /genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz -"
+docker run --rm --user "$(id -u):$(id -g)" --cpus 4 --memory 8g \
+  -v "${GENOME_DIR}:/genome" \
+  "${SAMTOOLS_IMAGE}" \
+  bash -c "set -euo pipefail
+    samtools collate -u -O -@ 4 /genome/${SAMPLE}/old_hg19.bam /genome/${SAMPLE}/fastq/collate \
+    | samtools fastq -n -@ 4 \
+        -1 /genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
+        -2 /genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz \
+        -0 /dev/null -s /dev/null -"
+
+# Check that no pair was lost: the two numbers must be equal (read pairs in
+# the BAM, then reads in R1). A filtered BAM can give a slightly smaller second
+# number: a read whose mate is not in the BAM is left out.
+docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" "${SAMTOOLS_IMAGE}" \
+  samtools view -c -f 0x40 -F 0x900 /genome/${SAMPLE}/old_hg19.bam
+echo $(( $(gzip -dc "${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz" | wc -l) / 4 ))
 
 # Then run the pipeline from step 2 (alignment to GRCh38)
 ./scripts/02-alignment.sh $SAMPLE
@@ -285,10 +297,24 @@ docker run --rm -v ${GENOME_DIR}:/genome "${SAMTOOLS_IMAGE}" \
   samtools quickcheck /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam \
   && echo "BAM OK" || echo "BAM CORRUPT"
 
-# Check VCF integrity
-docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
-  bcftools view -h /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz > /dev/null \
-  && echo "VCF OK" || echo "VCF CORRUPT"
+# Check VCF integrity. When the vendor gives a checksum, compare it first
+# (for example: sha256sum -c the_vendor_file.sha256). Otherwise read the whole
+# file: gzip -t inflates every block, a complete bgzipped (BGZF) file ends with
+# the 28-byte BGZF end-of-file block, and bcftools view -H parses every record.
+# A plain-gzip VCF has no such block and step 41 still reads it, so the block is
+# required only of a BGZF file (gzip header 1f8b0804 with the BC extra field).
+# (bcftools view -h would read the header only, which a cut download keeps.)
+V="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+EOF_OK=yes
+case "$(head -c 14 "$V" | od -An -v -tx1 | tr -d ' \n')" in
+  1f8b0804????????????????4243)
+    [ "$(tail -c 28 "$V" | od -An -v -tx1 | tr -d ' \n')" = 1f8b08040000000000ff0600424302001b0003000000000000000000 ] \
+      || EOF_OK=no ;;
+esac
+gzip -t "$V" && [ "$EOF_OK" = yes ] \
+  && docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
+       bcftools view -H /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz > /dev/null \
+  && echo "VCF readable to the end" || echo "VCF CORRUPT"
 ```
 
 If any file is corrupt, re-download with `wget -c` (supports resume).

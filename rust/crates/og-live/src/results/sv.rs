@@ -522,7 +522,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Calls reported",
                 get(d, "calls_reported").map_or_else(|| calls.len().to_string(), cell),
             );
-            out.fact("Smallest cell fraction it can see", cell(val(d, "floor")));
+            // The floor is where reporting starts, not what MoChA is sure to
+            // find: its read-sampling part is worked out for a 10 Mb event,
+            // and phasing errors and read bias are not in it.
+            let floor = cell(val(d, "floor"));
+            let floor = if matches!(floor.as_str(), "" | ".") {
+                floor
+            } else {
+                format!(
+                    "{floor}: nothing below it is reported, and an event above it can still be \
+                     missed (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+                )
+            };
+            out.fact("Reporting floor (cell fraction)", floor);
             out.fields_table(
                 &[
                     "Chromosome",
@@ -795,14 +807,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let chrom = val(c, "chrom");
             let start = val(c, "start");
             let fraction = val(c, "cell_fraction");
+            // MoChA's Undetermined: it could not tell the type, so the
+            // sentence names no gain, loss or CN-LOH and says so.
+            let (what, unknown) = if kind == "undetermined" {
+                (
+                    "mosaic change of unknown type".to_owned(),
+                    ", but could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity",
+                )
+            } else {
+                (kind, "")
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
                     "mosaic-mca",
                     &["mca", &text_or_null(chrom), &text_or_null(start)],
-                    format!("A {kind} on {} in some blood cells", text(chrom)),
+                    format!("A {what} on {} in some blood cells", text(chrom)),
                     format!(
-                        "MoChA sees a {kind} of {} Mb on {} in a share of the blood cells ({}).",
+                        "MoChA sees a {what} of {} Mb on {} in a share of the blood cells ({}){unknown}.",
                         text(val(c, "length_mb")),
                         text(chrom),
                         text(fraction)
@@ -1092,6 +1114,41 @@ mod tests {
             .collect()
     }
 
+    /// MoChA's Undetermined type is not a noun: the finding says the
+    /// change is of unknown type and that MoChA could not tell a gain, a
+    /// loss or CN-LOH apart. Control: a loss keeps its word. The calls are
+    /// invented.
+    #[test]
+    fn an_undetermined_mosaic_change_says_its_type_is_unknown() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"calls": [
+                {"type": "undetermined", "chrom": "chr7", "start": 1000000, "end": 13300000,
+                 "length_mb": "12.3", "cell_fraction": "0.05"},
+                {"type": "loss", "chrom": "chr13", "start": 1000000, "end": 3000000,
+                 "length_mb": "2.0", "cell_fraction": "0.12"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        let mca: Vec<_> = found
+            .iter()
+            .filter(|f| f.title.contains("blood cells"))
+            .collect();
+        assert_eq!(mca.len(), 2, "{}", found.len());
+        assert_eq!(
+            mca[0].title,
+            "A mosaic change of unknown type on chr7 in some blood cells"
+        );
+        assert!(!mca[0].text.contains("a undetermined"), "{}", mca[0].text);
+        assert!(
+            mca[0]
+                .text
+                .contains("could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity"),
+            "{}",
+            mca[0].text
+        );
+        assert!(mca[0].text.contains("12.3 Mb"), "{}", mca[0].text);
+        assert_eq!(mca[1].title, "A loss on chr13 in some blood cells");
+    }
+
     #[test]
     fn cnvpytor_class_five_with_unresolved_genotype_stays_review() {
         let summary = parse(
@@ -1187,6 +1244,34 @@ mod tests {
             !shown.lines[0].contains("common count"),
             "{:?}",
             shown.lines
+        );
+    }
+
+    /// The MoChA floor is a reporting cut-off, not a detection limit: the
+    /// card names it so and says that events above it can be missed.
+    #[test]
+    fn live_mocha_floor_is_a_reporting_floor_not_a_detection_limit() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"status": "assessed", "calls": [],
+                "calls_reported": 0, "calls_mocha": 3, "floor": "0.05", "floor_read": "0.021",
+                "floor_min": "0.05", "depth": "30", "het_sites": "2900000",
+                "chromosomes": "chr1-chr22"}}"#,
+        );
+        let shown = card("mosaic-mca", &summary).unwrap();
+        let labels: Vec<String> = shown
+            .facts
+            .iter()
+            .map(|f| text(&list(f)[0]).to_owned())
+            .collect();
+        assert!(!labels.iter().any(|l| l.contains("can see")), "{labels:?}");
+        assert!(
+            shown.facts.contains(&strings([
+                "Reporting floor (cell fraction)",
+                "0.05: nothing below it is reported, and an event above it can still be missed \
+                 (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+            ])),
+            "{:?}",
+            shown.facts
         );
     }
 

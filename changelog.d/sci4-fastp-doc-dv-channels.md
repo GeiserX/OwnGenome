@@ -1,0 +1,1 @@
+- The fastp guide now says DeepVariant 1.10's Illumina models read 7 input channels, not 6, and that an unclipped adapter tail aligns as mismatches near the read end, instead of claiming adapter bases carry inflated quality scores.
