@@ -1,1 +1,1 @@
-- Correct the step 33 page on exomes: a man's exome gets no mosaic loss estimate, but a woman's exome still gets the chrX allele-fraction estimate, without depth to back it, so it reads as a rough estimate.
+- Correct the step 33 page on exomes: a man's exome gets no mosaic loss estimate, but a woman's exome can still get the chrX allele-fraction estimate when at least 100 usable heterozygous chrX sites remain (else `not_estimated`), without depth to back it, so it reads as a rough estimate.
