@@ -375,22 +375,26 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
         let rows = sf_rows(summary, sf)?;
         // No rows means no card to read the marks from (step 23 did not
         // run, or the card is unavailable).
-        let counted = if rows.is_empty() {
-            Vec::new()
+        let (counted, conditions) = if rows.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
-            acmg_sf::counted(sf_record)?
+            (
+                acmg_sf::counted(sf_record)?,
+                acmg_sf::row_conditions(sf_record)?,
+            )
         };
-        rows.into_iter()
+        Ok(rows
+            .into_iter()
             .zip(counted)
-            .map(|(r, counted)| {
-                let condition = acmg_sf::listed_condition(sf_record, &r.0)?;
-                Ok((
+            .zip(conditions)
+            .map(|((r, counted), condition)| {
+                (
                     acmg_sf::lede(&r.0, condition.as_deref(), counted),
                     counted,
                     r,
-                ))
+                )
             })
-            .collect::<Read<Vec<_>>>()
+            .collect::<Vec<_>>())
     };
     match selection_error.cloned().map_or_else(displayed, Err) {
         Ok(rows) => {
@@ -1417,6 +1421,44 @@ mod tests {
             )),
             "{ev:?}"
         );
+    }
+
+    /// Two KCNH2 hits, short QT first, then long QT: each finding opens with
+    /// its own hit's disease, not the first hit's.
+    #[test]
+    fn each_sf_finding_names_its_own_hits_disease() {
+        let hit = |pos: u32, condition: &str, phenotype: &str| {
+            format!(
+                r#"{{"gene": "KCNH2", "variant": "chr7:{pos} G>A", "genotype": "het",
+                "significance": "Pathogenic", "stars": 2, "low_confidence": false,
+                "clinvar_condition": "{condition}", "clinvar_condition_ids": [],
+                "acmg_phenotype": "{phenotype}", "condition_not_acmg": false,
+                "rule": "All P and LP", "rule_note": null, "severity": null}}"#
+            )
+        };
+        let summary = parse(&format!(
+            r#""clinical": {{"state": "ok", "data": {{"variants": 2, "acmg_sf": {{
+            "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact": [],
+            "high_impact_checked": true, "clinvar_hits": [{}, {}]}}}}}}"#,
+            hit(150_950_000, "Short QT syndrome 1", "short QT syndrome"),
+            hit(150_950_100, "Long QT syndrome 2", "long QT syndrome type 2"),
+        ));
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        let text = |pos: u32| {
+            let variant = format!("Variant: chr7:{pos} G>A");
+            found
+                .iter()
+                .find(|f| {
+                    f.title == "Secondary finding in KCNH2" && evidence_of(f).contains(&variant)
+                })
+                .map(|f| f.text.clone())
+                .expect("the SF finding")
+        };
+        let (short, long) = (text(150_950_000), text(150_950_100));
+        assert!(short.contains("(short QT syndrome)"), "{short}");
+        assert!(long.contains("(long QT syndrome type 2)"), "{long}");
+        assert!(!long.contains("short QT"), "{long}");
     }
 
     /// A carrier row below the call floor, and two heterozygous hits of one
