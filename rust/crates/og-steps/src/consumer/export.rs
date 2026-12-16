@@ -1942,6 +1942,9 @@ mod tests {
             ("GT:PS\t1|0:90", "GT:PS\t0|1:.", "CG"),
             ("GT:PS\t1|0:90", "GT:PS\t1/0:90", "CG"),
             ("GT:PS\t1|1:90", "GT:PS\t1|0:95", "--"),
+            // A leading `|` phases the first allele: both ALTs claim copy 1
+            // of set 90.
+            ("GT:PS\t|1/0:90", "GT:PS\t|1/0:90", "--"),
         ]
         .into_iter()
         .enumerate()
