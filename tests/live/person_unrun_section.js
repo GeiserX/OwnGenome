@@ -9,6 +9,9 @@
 //   2. The medicine step failed: section 2 is not assessed and names the failed card.
 //   3. The medicine step ran and found nothing: section 2 says no finding, and names the card.
 //   4. Every clinical step failed: section 1 is not assessed and names the failed card.
+//   5. The ClinVar screen ran and its card moved to section 4 with a review finding: an empty section 1
+//      still says no finding and names the screen.
+//   6. Its card moved to section 1 with a finding to act on: an empty section 4 says the same.
 //
 // Run: node tests/live/person_unrun_section.js [DIR], DIR holding assets/live (default: this repo).
 'use strict';
@@ -115,10 +118,10 @@ function section(win, n) {
 // --- the invented run --------------------------------------------------------------------------------------
 const CLINVAR = { id: 'clinvar', chapter: 'clinical', title: 'ClinVar screen', steps: [23], state: 'ok', headline: 'Invented.' };
 const PGX = (state) => ({ id: 'pgx', chapter: 'medicines', title: 'Medicine genes', steps: [30], state, headline: 'Invented.' });
-function results(pgxState) {
+function results(pgxState, clinvarSection) {
   const journal = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ n, title: 'Section ' + n, cards: [], findings: [] }));
   journal[1].cards = ['pgx'];
-  journal[7].cards = ['clinvar'];
+  journal[(clinvarSection || 8) - 1].cards = ['clinvar'];
   return { chapters: [{ id: 'clinical', title: 'Clinical', sections: [CLINVAR] }, { id: 'medicines', title: 'Medicines', sections: [PGX(pgxState)] }],
     journal, findings: [], levels: {}, lead: [] };
 }
@@ -144,6 +147,16 @@ function results(pgxState) {
   s1 = section(win, 1);
   check('failed clinical step: section 1 does not say no finding', s1 && s1.indexOf(CLEAR) < 0 && /Not assessed in this run/.test(s1), s1);
   check('failed clinical step: section 1 names the failed card', /ClinVar screen failed/.test(s1), s1);
+  // 5. The screen ran; its card sits in section 4, where a review finding moved it.
+  win = await load(results('ok', 4), [[23, 'done'], [30, 'done']]);
+  s1 = section(win, 1);
+  check('ClinVar card moved to section 4: section 1 says no finding and names the screen',
+    s1.indexOf(CLEAR) >= 0 && /Assessed: ClinVar screen/.test(s1) && !/Not assessed/.test(s1), s1);
+  // 6. Its card sits in section 1, where a finding to act on moved it.
+  win = await load(results('ok', 1), [[23, 'done'], [30, 'done']]);
+  const s4 = section(win, 4);
+  check('ClinVar card moved to section 1: section 4 says no finding and names the screen',
+    s4.indexOf(CLEAR) >= 0 && /Assessed: ClinVar screen/.test(s4) && !/Not assessed/.test(s4), s4);
   console.log(fails ? fails + ' check(s) failed' : 'All checks passed.');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });
