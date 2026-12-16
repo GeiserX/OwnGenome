@@ -1,1 +1,1 @@
-- The ClinVar guide no longer says a deep-intronic `no call` means the site was not read: it says the inputs gave no usable genotype there, that `detail` says why, and that a filtered call of the allele means reads for it were seen but did not pass.
+- The ClinVar guide no longer says a deep-intronic `no call` means the site was not read: it says the inputs gave no usable genotype there, that `detail` says why, and that a filtered call means only that the record did not pass its filter, not that reads for the listed allele were seen.
