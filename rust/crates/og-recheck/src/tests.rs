@@ -1682,6 +1682,30 @@ fn rerun_with_nothing_to_redo_says_so_and_starts_nothing() {
     assert!(ran.exists(), "run-all.sh did not run");
     let log = fs::read_to_string(g.sample().join("recheck/log.tsv")).unwrap();
     assert!(log.contains("\trerun-start\t"), "{log}");
+    // A run that left a step failed or not finished is replayed with nothing
+    // newer: a failed replay can already have recorded the new date.
+    for (name, row) in [
+        ("failed", "failed (exit 1)"),
+        ("unfinished", "not finished"),
+    ] {
+        let g = genome(&format!("noop-{name}"), Opt::default());
+        g.add_steps(&[("06", row)]);
+        let ran = g.root.parent().unwrap().join("ran");
+        stub_run_all(&g, &format!("touch '{}'", s(&ran)));
+        let off = answers_file(&format!("noop-{name}-a"), &[]);
+        let (rc, out, err) = cli(&[
+            "--sample",
+            "S1",
+            "--genome-dir",
+            s(&g.root),
+            "--offline",
+            s(&off),
+            "--rerun",
+        ]);
+        assert_eq!(rc, 0, "{name}: {out}{err}");
+        assert!(!out.contains("Not rerunning"), "{name}: {out}");
+        assert!(ran.exists(), "{name}: run-all.sh did not run");
+    }
 }
 
 /// A newer release upstream that is not downloaded here is not "nothing
