@@ -117,8 +117,9 @@ Each region of `INTERVALS` must lie on its contig: a start of 1 or more, an end 
 
 ## Output Interpretation
 - **PASS** variants: high-confidence calls (~4.6M per 30X WGS sample)
-- **RefCall**: site looks like reference (not a variant)
+- **RefCall**: a candidate DeepVariant did not call as a variant. Its GT may be 0/0 or ./., so it is not a confirmed reference genotype
 - **LowQual**: low confidence
+- **NoCall**: DeepVariant gave no genotype (GT ./.). Its VCF header says depth 0, but it also marks low-quality candidates that have reads this way (its own 1.10 test output has a NoCall with DP=44, GQ=3). Read it as "not genotyped", not as "no reads"
 - GQ (Genotype Quality): higher = more confident
 - DP (Read Depth): typical 25-35x for a 30X WGS sample
 

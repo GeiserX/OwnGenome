@@ -22,7 +22,7 @@ use og_nf::time::{ISO_Z, iso, parse_utc};
 use og_nf::units::{blank, duration, memory, time};
 use pycompat::json::Value;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const HISTORY_COLUMNS: [&str; 13] = [
@@ -41,9 +41,9 @@ pub const HISTORY_COLUMNS: [&str; 13] = [
     "box_cpus",
 ];
 /// The runs per step the range looks back on.
-pub const LAST_RUNS: usize = 5;
+pub(crate) const LAST_RUNS: usize = 5;
 /// The threads the catalogue's hours were measured on.
-pub const DOCS_THREADS: f64 = 16.0;
+pub(crate) const DOCS_THREADS: f64 = 16.0;
 
 /// Planted mistakes for the red controls of the live site's tests
 /// (`og-live/tests/ops*.rs`). With the cargo feature
@@ -219,7 +219,7 @@ fn finished(ts: &[&TraceTask]) -> bool {
 
 /// `fmt()` of the history: a float to 3 decimals, trailing zeros and point
 /// dropped (correctly rounded, as Python's `.3f`).
-pub fn fmt_float(v: f64) -> String {
+pub(crate) fn fmt_float(v: f64) -> String {
     let s = pycompat::fmt::fixed(v, 3);
     if s.contains('.') {
         s.trim_end_matches('0').trim_end_matches('.').to_owned()
@@ -439,9 +439,7 @@ pub fn ingest(
         text.push('\n');
     }
     if crate::util::read_text(&path).ok().as_deref() != Some(text.as_str()) {
-        let mut f = og_io::AtomicFile::create(&path)?;
-        f.write_all(text.as_bytes())?;
-        f.commit()?;
+        og_io::write_atomic(&path, text.as_bytes())?;
     }
     Ok(rows)
 }
@@ -457,7 +455,7 @@ fn num(v: &str) -> Option<f64> {
 
 /// The catalogue's hours were measured on 16 threads: fewer cores scale
 /// them up, more never scale them below that.
-pub fn docs_scale(cores: usize) -> f64 {
+pub(crate) fn docs_scale(cores: usize) -> f64 {
     let threads = if fault::on("eta-docs-threads-8") {
         8.0
     } else {
@@ -772,8 +770,8 @@ pub fn live_traces(outdir: &Path) -> IndexSet<String> {
     let pattern = outdir.join("*").join("logs").join("run_status.tsv");
     for p in pycompat::mtime::glob(pattern.as_os_str(), false) {
         let sample_dir = p.parent().and_then(Path::parent).unwrap_or(Path::new("/"));
-        let meta = match crate::files::read_run_status(&p) {
-            Ok(st) => st.unwrap_or_default().meta,
+        let st = match crate::files::read_run_status(&p) {
+            Ok(st) => st.unwrap_or_default(),
             Err(_) => {
                 if !fault::on("eta-unreadable-status-ignored") {
                     out.extend(trace_files(sample_dir, None).iter().map(|t| basename(t)));
@@ -781,13 +779,10 @@ pub fn live_traces(outdir: &Path) -> IndexSet<String> {
                 continue;
             }
         };
-        if meta.contains_key("finished_utc") {
+        if st.meta.contains_key("finished_utc") {
             continue;
         }
-        let Some(started) = meta
-            .get("started_epoch")
-            .and_then(|v| pycompat::num::parse_float(v).ok())
-        else {
+        let Some(started) = st.started() else {
             continue;
         };
         out.extend(

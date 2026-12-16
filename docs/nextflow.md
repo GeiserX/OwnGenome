@@ -6,7 +6,7 @@ The pipeline is a [Nextflow](https://www.nextflow.io/) DSL2 pipeline, `main.nf`.
 - **a BAM or a CRAM** without a VCF: it is called;
 - **a VCF** from any caller (nf-core/sarek, DRAGEN, a provider), with an optional BAM or CRAM.
 
-Every BAM then goes through a sex check (indexcov), and the pipeline runs pharmacogenomics, variant annotation, clinical screening, BAM analyses, structural variant calling and reporting: 8 workflows under `workflows/`, built from the processes under `modules/local/` (one folder per tool). A VCF given in the samplesheet needs FILTER=PASS records and GRCh38 contig names with chr; see [FILTER=PASS required](#filterpass-required) and [Contig names and gVCF input](#contig-names-and-gvcf-input). Starting from a provider's VCF: [Starting from a Vendor VCF](vcf-first.md).
+Every BAM then goes through a sex check (indexcov), and the pipeline runs pharmacogenomics, variant annotation, clinical screening, BAM analyses, structural variant calling and reporting: 9 workflows under `workflows/`, built from the processes under `modules/local/` (one folder per tool). A VCF given in the samplesheet needs FILTER=PASS records and GRCh38 contig names with chr; see [FILTER=PASS required](#filterpass-required) and [Contig names and gVCF input](#contig-names-and-gvcf-input). Starting from a provider's VCF: [Starting from a Vendor VCF](vcf-first.md).
 
 > **Nextflow is the pipeline; the scripts are single steps.** Each numbered script in `scripts/` runs one step on its own and takes its image tags from the same `versions.env` and its helpers from `scripts/lib/common.sh`; `run-all.sh` is a launcher: it writes a one-row samplesheet and starts this pipeline with `-resume`, then runs the few script-only steps you ask for and the reports. CI runs the scripts and the pipeline on the same reads and fails when their results differ (see [Bash vs Nextflow parity](#bash-vs-nextflow-parity)). The Singularity profile is untested (see [Profiles](#profiles)).
 
@@ -47,7 +47,8 @@ nextflow run main.nf \
 # 3. To enable database-requiring tools, add them to --tools with their flags:
 #    --tools '...,vep,slivar,clinical_filter'  + --vep_cache /path/to/vep_cache
 #    --tools '...,cpsr'                        + --pcgr_data + --vep_cache_cpsr
-#    --tools '...,clinvar'                     + --clinvar + --clinvar_index (optional --gencode_exons
+#    --tools '...,clinvar'                     + --clinvar + --clinvar_index (clinvar/clinvar_pathogenic_chr.vcf.gz
+#                                                from setup.sh; only its P/LP records are matched; optional --gencode_exons
 #                                                <reference/gencode.v50.basic.exons.bed>: the cDNA read check
 #                                                of each hit with the sample's BAM, as step 06 does)
 #    --tools '...,expansion_hunter'            + --expansion_catalog (and a sex column)
@@ -74,7 +75,9 @@ nextflow run main.nf \
 #                                                --locityper_bg_region; needs the BAM (docs/53-locityper.md)
 #    --hpo HP:0001250,HP:0001263               + --exomiser_data (setup.sh --exomiser-data): Exomiser ranks the
 #                                                variants against these symptoms; --exomiser_proband names
-#                                                the sample when there are several (docs/48-exomiser.md)
+#                                                the sample when there are several; with --pedigree,
+#                                                --exomiser_family ranks on the family's joint call
+#                                                (docs/48-exomiser.md)
 #    mito_variants (a default tool) takes --mito_clinvar <clinvar/clinvar_chr.vcf.gz, its .tbi beside it>
 #                                                and --gnomad_mito <gnomad_mito/gnomad.genomes.v3.1.sites.chrM.vcf.bgz>
 #                                                (setup.sh installs both): ClinVar and gnomAD for each chrM call,
@@ -98,14 +101,14 @@ nextflow run main.nf \
 
 **Family workflow (opt-in).** `--pedigree` (tab separated: sample, sex, father, mother, partner; [`assets/pedigree.example.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/pedigree.example.tsv)) runs `workflows/family.nf` over the samplesheet rows it names. `--pedigree` may be a families file (a leading family column, [`assets/families.example.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/families.example.tsv)). `--family_name` names the family to run, which a file with more than one family needs, and the folder its results go to (`<outdir>/<name>/` instead of `<outdir>/family/`). The workflow does the same work as step 38: `FAMILY_PREPARE` checks the pedigree and that each member's gVCF names its own sample, `GLNEXUS` and `GLNEXUS_VCF` joint-call the gVCFs (`GLNEXUS` asks for 16 GB and gives GLnexus half of its memory as `--mem-gbytes`), `FAMILY_RELATE` and `FAMILY_CHECK` stop the run when somalier's relatedness of a pair disagrees with the pedigree (a sample swap), `WHATSHAP_PED` phases the children of complete trios by inheritance, and `FAMILY_REPORT` writes each child's allele origin, de novo candidates when both parents are sequenced, and compound heterozygotes among the clinical filter's candidates. With `--ancestry_fine_panel` (the panel folder of step 26b, `setup.sh --ancestry-fine-panel`), four more processes find the DNA each pair shares by descent, once `FAMILY_CHECK` has passed: `FAMILY_IBD_SITES` keeps the joint call's genotypes at the panel's SNVs on each autosome (a chromosome with fewer than 100 is left out), `FAMILY_IBD_PHASE` phases them with Beagle against the panel, `FAMILY_IBD_SEGMENTS` runs hap-ibd (its default 2 cM minimum) with the panel's genetic maps, and `FAMILY_IBD_REPORT` writes `ibd_pairs.tsv`, `ibd_segments.tsv` and `ibd_report.md`. They feed only the report, so a failure of one is logged and the run goes on. Without the panel none of them runs. Each member needs a gVCF: DEEPVARIANT's for a FASTQ or BAM row, the `gvcf` column for a VCF row (the run stops on a VCF row without one). Fewer than two named samples, or no `--somalier_sites`, stops the run at the start. When the pedigree marks two of those samples as each other's partner, `COUPLE_CARRIER` runs the couple carrier screen of step 39 on them ([Couple Carrier Screen](39-couple.md)): it reads each partner's ClinVar hits, so it needs `clinvar` in `--tools` (without it the run logs a warning and skips the screen), uses deletions over an exon only with `--gencode_exons` (the GENCODE exons BED `setup.sh` installs as `reference/gencode.v50.basic.exons.bed`), reads Delly's calls, ExpansionHunter's, and Parascopy's SMN1, interval and CYP21A2 tables when those steps ran, and, when `--annotsv_annotations` holds AnnotSV's benign loss set (`benign_Loss_SV_GRCh38.sorted.bed`, with gnomAD-SV's common deletions merged in by `setup.sh --annotsv-data`), sets aside a Delly deletion that matches a common one there. Without `--pedigree` none of these processes exists and a run is unchanged. What it checks and what the files hold: [Multi-sample comparison](multi-sample.md#family-analysis-step-38-opt-in).
 
-`--reference` is the FASTA the reads are aligned to and the BAMs were aligned to, the GRCh38 no-ALT analysis set that `setup.sh` installs as `reference/GRCh38_no_alt_analysis_set.fasta`. Nextflow checks every supplied BAM or CRAM sequence name, length and order against the reference before reading alignments downstream, including WES and BAM+VCF rows. It compares any `M5` tags against the reference sequence dictionary. Ordered subsets are accepted. [Realigning after a reference change](realignment.md) covers alignments to a different reference.
+`--reference` is the FASTA the reads are aligned to and the BAMs were aligned to, the GRCh38 no-ALT analysis set that `setup.sh` installs as `reference/GRCh38_no_alt_analysis_set.fasta`. Nextflow checks every supplied BAM or CRAM sequence name, length and order against the reference before reading alignments downstream, including WES and BAM+VCF rows. It compares any `M5` tags against the reference sequence dictionary. Ordered subsets are accepted. A BAM or CRAM whose read groups name more than one sample (`@RG` `SM`) is refused, here and in the standalone step 03: the caller would write the reads of every sample in the file as one person's calls. Give it one file per sample. [Realigning after a reference change](realignment.md) covers alignments to a different reference.
 
 ### From reads
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--skip_trim` | false | Align the raw reads, without fastp (`SKIP_TRIM=true` of step 01b) |
-| `--minimap2_index` | `<reference base>.sr.mmi` beside the FASTA | The minimap2 index built with `-x sr`, the file step 02 builds. When it is not there, the run builds one (1-3 minutes for GRCh38 in the measured runs, cached by `-resume`) |
+| `--minimap2_index` | `<reference base>.sr.mmi` beside the FASTA | The minimap2 index built with `-x sr`, the file step 02 builds. When it is not there, the run builds one (1-3 minutes for GRCh38 in the measured runs, cached by `-resume`). The run stops when only one of `--minimap2_index` and `--reference` has `_maskedGRC` in its name: the index was built from the other reference |
 | `--intervals` | whole genome | Space-separated regions DeepVariant calls (`INTERVALS` of step 03) |
 | `--sex_check` | `fail` | When the sex indexcov infers from a BAM differs from the samplesheet's: `fail` stops the run before any BAM step starts, `warn` logs both and goes on with the declared sex. With `sample_qc`, the same applies to the sex somalier infers from the reads |
 
@@ -182,6 +185,8 @@ sample1,results/variant_calling/deepvariant/sample1/sample1.deepvariant.vcf.gz,r
 | `singularity` | Singularity/Apptainer. **Untested.** One module writes inside its image and needs a writable container: `cnvpytor` (copies resources into its `site-packages`). This profile does not cut the network. |
 | `test` | Minimal test with reduced resources |
 | `test_full` | Full-size test with real WGS data |
+| `test_all` | Stub run of every `--tools` name, KIR and OptiType, with empty stub databases under `assets/stub/db` (`conf/test_all.config`). Run it as `nextflow run main.nf -profile test_all -stub`: the profile alone does not turn on stub mode. It does not run Exomiser (that needs `--hpo` and `--exomiser_data`, and `--exomiser_proband` with this multi-sample sheet) or the family workflow (that needs `--pedigree`) |
+| `everything` | The Nextflow part of `EVERYTHING=true` (`conf/everything.config`; pass the databases): every `--tools` name of `assets/everything.tsv`, with `--kir`, `--hla_qc` and `--pgs_academic`. The script-only steps that `EVERYTHING=true` turns on in `run-all.sh` (GRIDSS, TIDDIT, imputation, somatic calling, the extra callers, the benchmark) do not run |
 
 Combine profiles: `-profile docker,test`
 
@@ -256,7 +261,7 @@ results/
 │   ├── hla/                # HLA typing
 │   ├── hla_optitype/       # OptiType's HLA-A and HLA-B, and <sample>_hla_concordance.tsv against T1K (--hla_qc)
 │   ├── expansion_hunter/   # Repeat expansion calls, Stranger's annotation and, when Stranger flags RFC1, its motif count
-│   ├── telomere/           # Telomere length estimation
+│   ├── telomere/           # Relative telomere content
 │   ├── coverage/           # Coverage statistics (mosdepth)
 │   ├── cyrius/             # CYP2D6 star allele (Cyrius, opt-in) and the CYP2D6 depth check
 │   ├── pgx_consensus/      # PharmCAT's outside calls (HLA-A/B, an agreed CYP2D6) and who said what

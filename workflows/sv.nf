@@ -37,6 +37,8 @@ workflow SV {
 
     main:
     ch_versions = Channel.empty()
+    // --tools less what an exome leaves out (workflows/exome.nf)
+    def tools = selected_tools()
 
     // ── Parallel SV callers ─────────────────────────────────────────────
 
@@ -44,7 +46,7 @@ workflow SV {
     // MANTA: paired-end + split-read SV caller
     //
     ch_manta_vcf = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('manta')) {
+    if (tools.contains('manta')) {
         MANTA(ch_bam, ch_reference, ch_reference_fai, ch_manta_call_regions, ch_manta_call_regions_index)
         ch_manta_vcf = MANTA.out.diploid_sv
         ch_versions  = ch_versions.mix(MANTA.out.versions)
@@ -54,7 +56,7 @@ workflow SV {
     // DELLY: paired-end + split-read + read-depth SV caller
     //
     ch_delly_vcf = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('delly')) {
+    if (tools.contains('delly')) {
         DELLY(ch_bam, ch_reference, ch_reference_fai, ch_delly_exclude)
         DELLY_BCF2VCF(DELLY.out.bcf)
         ch_delly_vcf = DELLY_BCF2VCF.out.sv_vcf
@@ -68,7 +70,7 @@ workflow SV {
     ch_cnvpytor_vcf   = Channel.empty()
     // On a whole genome: an exome has read depth only in its capture
     // (workflows/exome.nf)
-    if (selected_tools().contains('cnvpytor')) {
+    if (tools.contains('cnvpytor')) {
         // value channel so the pinned resources broadcast to every sample (not just the first)
         ch_cnvpytor_res   = Channel.value(file(params.cnvpytor_resources, checkIfExists: true))
         CNVPYTOR(ch_bam, ch_cnvpytor_res)
@@ -81,13 +83,18 @@ workflow SV {
     // ── Duphold annotation (Manta -> DUPHOLD) ───────────────────────────
 
     //
-    // DUPHOLD: depth-based SV quality annotation on Manta output
+    // DUPHOLD: depth-based SV quality annotation on Manta output. On a whole
+    // genome only: DHFFC weighs a call's depth against its 1 kb flanks and
+    // DHBFC against GC-matched bins across the chromosome, and the filter's
+    // cutoffs were set on whole genomes. An exome's depth stops at the
+    // capture edges, so those ratios do not measure the call
+    // (workflows/exome.nf).
     //
     ch_duphold_vcf = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('duphold') && !params.tools.split(',').collect{it.trim()}.contains('manta')) {
+    if (tools.contains('duphold') && !tools.contains('manta')) {
         error "Tool 'duphold' requires 'manta' output — add 'manta' to --tools or remove 'duphold'."
     }
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('duphold')) {
+    if (tools.contains('duphold')) {
         // Combine Manta SV VCF with BAM for duphold input
         ch_duphold_input = ch_manta_vcf
             .join(ch_bam)
@@ -106,21 +113,26 @@ workflow SV {
     //
     // ANNOTSV: ACMG pathogenicity classification of duphold-filtered SVs,
     // with the Delly and CNVpytor calls of the same sample when those ran
-    // ([] otherwise)
+    // ([] otherwise). An exome runs no duphold: AnnotSV takes Manta's calls
+    // as they are, and their depth support reads "not checked".
     //
     ch_annotsv_raw     = Channel.empty()
     ch_annotsv_tsv     = Channel.empty()
     ch_annotsv_checked = Channel.empty()   // [meta, <id>_sv_class4_5_checked.tsv]
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('annotsv') && !params.tools.split(',').collect{it.trim()}.contains('duphold')) {
+    def exome_sv = params.model_type == 'WES'
+    if (tools.contains('annotsv') && !exome_sv && !tools.contains('duphold')) {
         error "Tool 'annotsv' requires 'duphold' (and 'manta') output — add both to --tools or remove 'annotsv'."
     }
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('annotsv')) {
+    if (tools.contains('annotsv') && exome_sv && !tools.contains('manta')) {
+        error "Tool 'annotsv' requires 'manta' output — add 'manta' to --tools or remove 'annotsv'."
+    }
+    if (tools.contains('annotsv')) {
         // One value per optional caller keeps the join's remainder tuple fixed.
         ch_cnvpytor_pair = ch_cnvpytor_vcf
             .join(ch_cnvpytor_calls, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
             .map { meta, vcf, calls -> [meta, [vcf: vcf, calls: calls]] }
-        ch_annotsv_input = ch_duphold_vcf
+        ch_annotsv_input = (exome_sv ? ch_manta_vcf : ch_duphold_vcf)
             .join(ch_delly_vcf, remainder: true)
             .join(ch_cnvpytor_pair, remainder: true)
             .filter { row -> row[1] != null }
@@ -145,7 +157,7 @@ workflow SV {
     // record then checked to be one event (og sv consensus-check)
     //
     ch_merged_sv = Channel.empty()
-    if (selected_tools().contains('survivor_merge')) {
+    if (tools.contains('survivor_merge')) {
         SURVIVOR_PREP(
             Channel.empty().mix(
                 ch_manta_vcf.map    { meta, vcf -> [meta, 'manta', vcf] },
@@ -154,7 +166,7 @@ workflow SV {
             )
         )
         // Each sample goes on once every selected caller has given its VCF
-        def sv_callers = ['manta', 'delly', 'cnvpytor'].findAll { c -> selected_tools().contains(c) }
+        def sv_callers = ['manta', 'delly', 'cnvpytor'].findAll { c -> tools.contains(c) }
         SURVIVOR_MERGE(SURVIVOR_PREP.out.vcf.groupTuple(size: sv_callers.size()))
         SURVIVOR_SORT(SURVIVOR_MERGE.out.vcf)
         ch_merged_sv = SURVIVOR_SORT.out.merged_vcf

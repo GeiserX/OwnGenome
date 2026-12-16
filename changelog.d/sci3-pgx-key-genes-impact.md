@@ -1,0 +1,1 @@
+- The pharmacogenomics results page no longer says every CYP2C9 result needs a dose change, and its UGT1A1 row now names the irinotecan and atazanavir risks of poor metabolizers, not only Gilbert syndrome.

@@ -6,7 +6,7 @@
 //!
 //! | plugin  | state.json | routes | run files | report |
 //! |---------|------------|--------|-----------|--------|
-//! | charts  | [`crate::charts`] | | `*_charts.json` | |
+//! | charts  | [`crate::search`] | | `*_charts.json` | |
 //! | family  | [`crate::family`] | `/family/<family>/<file>`, `/runs/<family>/family.json` | | |
 //! | map     | | [`crate::map`] | | |
 //! | ops     | [`crate::ops`] | `/metrics` | | |
@@ -75,22 +75,11 @@ pub fn valid_finding_id(id: &str) -> bool {
 
 // --- state.json ---------------------------------------------------------------------------
 
-/// `plugins` of `state.json`: each plugin's part, in the order of the
-/// plugins' names.
-pub fn state_hooks(
-    live: &Live,
-    _run: &Run,
-    d: &Path,
-    st: &State<'_>,
-    _v: &Value,
-    events: &[Value],
-) -> Value {
-    state_hooks_with(live, d, || ops_hook(live, d, st, events))
-}
-
 /// The plugin keys written to run state, in order of plugin name.
 pub const STATE_HOOK_NAMES: [&str; 5] = ["charts", "family", "ops", "recheck", "search"];
 
+/// `plugins` of `state.json`: each plugin's part, in the order of the
+/// plugins' names; `ops` makes the ops part.
 pub(crate) fn state_hooks_with(live: &Live, d: &Path, ops: impl FnOnce() -> Value) -> Value {
     let show_secondary = crate::state::secondary_findings_enabled(d);
     let sidecar =
@@ -123,7 +112,7 @@ pub fn ops_hook(live: &Live, d: &Path, st: &State<'_>, events: &[Value]) -> Valu
     ops::hook(Some(d), st, events, &live.cfg.ops, &ctx).to_json()
 }
 
-fn folder_name(d: &Path) -> String {
+pub(crate) fn folder_name(d: &Path) -> String {
     d.components()
         .next_back()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -493,9 +482,9 @@ fn metrics(req: &mut Req<'_>) -> io::Result<()> {
             },
         ) {
             ops::OpsState::Ok(o) => cards.push((name, o)),
-            ops::OpsState::Error(_) => {
+            ops::OpsState::Error(e) => {
                 errors += 1;
-                eprintln!("og live serve: {name}: run health not read");
+                eprintln!("og live serve: {name}: run health not read: {e}");
             }
         }
     }
@@ -609,8 +598,8 @@ fn results(req: &mut Req<'_>, name: &str) -> io::Result<()> {
     let (st, events) = live.base_state(&run);
     let v = live.base_json(&st, events.len());
     let summary = live.summary_with_error(name, &d, &st);
-    let out = run_results(live, &run, summary, get(&v, "steps")).unwrap_or_else(|_| {
-        eprintln!("og live serve: results of {} not built", run.name);
+    let out = run_results(live, &run, summary, get(&v, "steps")).unwrap_or_else(|e| {
+        eprintln!("og live serve: results of {} not built: {e}", run.name);
         note(
             &run.name,
             "The results could not be read; the report and the Progress tab still work.",
@@ -723,6 +712,16 @@ fn viewer_send(req: &mut Req<'_>, code: u16, ctype: &str, body: &[u8]) -> io::Re
 fn viewer_file(req: &mut Req<'_>, ctype: &str, src: &Path) -> io::Result<()> {
     let mut f = File::open(src)?;
     let size = f.metadata()?.len();
+    viewer_part(req, ctype, &mut f, size)
+}
+
+/// [`viewer_file`] of the `size` bytes `f` reads.
+fn viewer_part(
+    req: &mut Req<'_>,
+    ctype: &str,
+    f: &mut (impl Read + Seek),
+    size: u64,
+) -> io::Result<()> {
     let rng = viewer::parse_range(req.header("range"), size);
     if rng == viewer::Range::Bad {
         return viewer_head(
@@ -768,9 +767,16 @@ fn viewer_file(req: &mut Req<'_>, ctype: &str, src: &Path) -> io::Result<()> {
 
 /// `(config, files)` of one run's viewer: the run folder's reads, VCF and SV
 /// VCF that lie inside the run and the root, each track with its index
-/// there too. Files 0 and 1 are the reference and its `.fai`, from any
-/// folder.
-fn run_config(live: &Live, run: &str, d: &Path) -> Result<(Value, Vec<Option<PathBuf>>), String> {
+/// there too (a VCF's index is built from it, [`viewer::vcf_index`]).
+/// Files 0 and 1 are the reference and its `.fai`, from any folder.
+/// Without `index_vcfs` no VCF is read: the slots are the same, and only
+/// the config's VCF tracks are not real ([`viewer::build_config_with`]).
+fn run_config(
+    live: &Live,
+    run: &str,
+    d: &Path,
+    index_vcfs: bool,
+) -> Result<(Value, Vec<Option<viewer::Served>>), String> {
     let top = realpath(d);
     let root = live.root.clone();
     let ok = |p: &Path| {
@@ -783,20 +789,30 @@ fn run_config(live: &Live, run: &str, d: &Path) -> Result<(Value, Vec<Option<Pat
     };
     let sfiles = viewer::sample_files(d, run);
     let keep = |p: Option<PathBuf>| p.filter(|p| ok(p));
+    // A VCF's index or marker that resolves out of the root drops the VCF.
+    // The viewer never reads them; the refusal is kept as the stricter rule.
+    let keep_vcf = |p: Option<PathBuf>| {
+        keep(p).filter(|p| {
+            og_io::owned_index::sidecars(p)
+                .iter()
+                .all(|side| fs::symlink_metadata(side).is_err() || ok(side))
+        })
+    };
     let fasta = live.cfg.viewer_fasta.clone().unwrap_or_default();
-    let cfg = viewer::build_config(
+    let cfg = viewer::build_config_with(
         run,
         &fasta,
         keep(sfiles.reads).as_deref(),
-        keep(sfiles.vcf).as_deref(),
-        keep(sfiles.sv_vcf).as_deref(),
+        keep_vcf(sfiles.vcf).as_deref(),
+        keep_vcf(sfiles.sv_vcf).as_deref(),
         None,
+        index_vcfs,
     )?;
-    let mut files: Vec<Option<PathBuf>> = cfg
+    let mut files: Vec<Option<viewer::Served>> = cfg
         .files
         .iter()
         .enumerate()
-        .map(|(n, f)| (n < 2 || ok(f)).then(|| f.clone()))
+        .map(|(n, f)| (n < 2 || ok(f.path())).then(|| f.clone()))
         .collect();
     let mut json = cfg.json;
     let nums = |t: &Value| -> Vec<usize> {
@@ -880,7 +896,10 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
         let igv = live.cfg.viewer_igv_js.clone().unwrap_or_default();
         return viewer_file(req, "text/javascript; charset=utf-8", &igv);
     }
-    let (cfg, files) = match run_config(live, &run, &d) {
+    // A data request needs only the slots: the VCF and index slots build
+    // what they serve themselves (open_slot), so a BAM or reference range
+    // reads no VCF.
+    let (cfg, files) = match run_config(live, &run, &d, rest == "config.json") {
         Ok(x) => x,
         Err(e) => {
             req.log("viewer", &run, "-", 409);
@@ -902,16 +921,16 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
         return viewer_send(req, 200, "application/json", text.as_bytes());
     }
     if let Some(dm) = rest.strip_prefix("data/")
-        && let Some((n, fname)) = dm.split_once('/')
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
-        && !fname.is_empty()
-        && let Ok(n) = n.parse::<usize>()
-        && let Some(Some(f)) = files.get(n)
-        && f.file_name().map(|x| x.to_string_lossy().into_owned()) == Some(unquote(fname))
+        && let Some((f, generation)) = viewer::slot(&files, dm)
     {
-        let f = f.clone();
-        return viewer_file(req, "application/octet-stream", &f);
+        let data = "application/octet-stream";
+        if let viewer::Served::File(p) = f {
+            return viewer_file(req, data, p);
+        }
+        return match viewer::open_slot(f, generation.as_deref(), req.header("range")) {
+            Ok(mut b) => viewer_part(req, data, &mut b.reader, b.size),
+            Err((code, why)) => viewer_send(req, code, TEXT, format!("{why}\n").as_bytes()),
+        };
     }
     req.deny(404, None)
 }
@@ -925,6 +944,92 @@ mod tests {
         assert!(valid_finding_id("clinvar-brca1-1") && valid_finding_id("0"));
         assert!(!valid_finding_id("") && !valid_finding_id("-a") && !valid_finding_id("A"));
         assert!(!valid_finding_id(&"a".repeat(81)) && valid_finding_id(&"a".repeat(80)));
+    }
+
+    /// A VCF whose index or marker resolves out of the root gets no track,
+    /// and neither it nor the sidecar is a slot. A data request reads no
+    /// VCF.
+    #[test]
+    fn a_vcf_with_a_sidecar_out_of_the_root_gets_no_track() {
+        use std::io::Write;
+        let base = std::env::temp_dir().join(format!("og-live-sidecar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, out) = (base.join("gd"), base.join("out"));
+        let d = root.join("S");
+        std::fs::create_dir_all(d.join("vcf")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let fasta = root.join("ref.fa");
+        std::fs::write(&fasta, ">chr1\nACGT\n").unwrap();
+        std::fs::write(root.join("ref.fa.fai"), "chr1\t4\t6\t4\t5\n").unwrap();
+        let vcf = d.join("vcf/S.vcf.gz");
+        let write = |at: &Path, records: &[u8]| {
+            let mut w = og_io::bgzf::Writer::new(
+                std::fs::File::create(at).unwrap(),
+                std::num::NonZero::<usize>::MIN,
+            )
+            .unwrap();
+            w.write_all(
+                b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+            )
+            .unwrap();
+            w.write_all(records).unwrap();
+            w.finish().unwrap();
+        };
+        write(&vcf, b"chr1\t2\t.\tC\tT\t60\tPASS\t.\tGT\t0/1\n");
+        og_io::owned_index::own(&vcf).unwrap();
+        let mut cfg = crate::server::Config::new(&root);
+        cfg.viewer_fasta = Some(fasta);
+        let access = crate::server::AccessLog::new(&base.join("a.log"), 0.0).unwrap();
+        let live = Live::new(cfg, Vec::new(), access);
+        let tracks = || {
+            let (json, files) = run_config(&live, "S", &d, true).unwrap();
+            let t = match get(&json, "tracks") {
+                Some(Value::Array(t)) => t.clone(),
+                other => panic!("tracks: {other:?}"),
+            };
+            (t, files)
+        };
+        let (t, _) = tracks();
+        assert_eq!(t.len(), 1);
+        assert!(get(&t[0], "indexURL").is_some(), "{t:?}");
+        for side in og_io::owned_index::sidecars(&vcf) {
+            let away = out.join(side.file_name().unwrap());
+            std::fs::rename(&side, &away).unwrap();
+            std::os::unix::fs::symlink(&away, &side).unwrap();
+            let (t, files) = tracks();
+            assert_eq!(t, Vec::<Value>::new(), "{} out of the root", side.display());
+            assert!(
+                files.iter().flatten().all(|f| f.path() != vcf.as_path()
+                    && !f.path().starts_with(&out)
+                    && f.path() != side),
+                "{} out of the root: the VCF and the sidecar are never a slot",
+                side.display()
+            );
+            std::fs::remove_file(&side).unwrap();
+            std::fs::rename(&away, &side).unwrap();
+        }
+        // A VCF no index can be built for (unsorted) is read on every
+        // config, never for a data request; the slots are the same.
+        let bad = d.join("vcf/S.vcf.gz");
+        write(
+            &bad,
+            b"chr1\t3\t.\tG\tA\t60\tPASS\t.\tGT\t0/1\nchr1\t2\t.\tC\tT\t60\tPASS\t.\tGT\t0/1\n",
+        );
+        let at = std::path::absolute(&bad).unwrap();
+        let before = viewer::index_builds(&at);
+        let (_, full) = run_config(&live, "S", &d, true).unwrap();
+        let built = viewer::index_builds(&at);
+        assert!(built > before, "the config reads the VCF");
+        for _ in 0..3 {
+            let (_, data) = run_config(&live, "S", &d, false).unwrap();
+            assert_eq!(data, full, "a data request has the same slots");
+        }
+        assert_eq!(
+            viewer::index_builds(&at),
+            built,
+            "a data request reads no VCF"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

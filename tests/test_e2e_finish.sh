@@ -28,4 +28,8 @@ else echo "FAIL: the reason is not in the notes"; failed=1; fi
 expect "a case with one passing check passes" 0 'check_eq "one" 1 1'
 expect "a case with a failed check fails" 1 'check_eq "one" 1 2'
 expect "a failed check fails the case even with a reason set" 1 'NO_CHECKS_REASON=x; check_eq "one" 1 2'
+expect "external-slow exits 75 and records the reason" 75 'check_eq "setup" 1 1; EXTERNAL_SLOW_REASON="cap 1680 rate 1.0MB/s refused 37"'
+if grep -q "external-slow: cap 1680 rate 1.0MB/s refused 37" "${T}/notes.md"; then echo "PASS: external-slow reason is in the notes"
+else echo "FAIL: external-slow reason is not in the notes"; failed=1; fi
+expect "a failed check still fails even with external-slow set" 1 'EXTERNAL_SLOW_REASON="cap 1680 rate 1.0MB/s refused 37"; check_eq "one" 1 2'
 exit "$failed"

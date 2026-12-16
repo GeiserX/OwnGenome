@@ -593,8 +593,12 @@ fn delly_par_endpoint_does_not_make_a_non_par_gene_diploid() {
     let b = format!("B={path}");
     let (rc, log, rows, _) = empty_screen(&f, &t, "par-end", &["--delly", &b, "--exons", &exons]);
     assert_eq!(rc, 0, "{log}");
+    // A Delly 0/1 on a male's X outside the PARs: one copy there, so the
+    // mixed call is flagged, not read as het (diploid) nor hemizygous.
+    let f8 = cell(&rows, "F8", "findings_b");
     assert!(
-        cell(&rows, "F8", "findings_b").contains("hemizygous"),
+        f8.contains("heterozygous call on a male X or Y outside the PARs")
+            && !f8.contains(") het,"),
         "{rows:?}"
     );
 }
@@ -678,6 +682,53 @@ fn read_depth_decides_long_deletions() {
     assert!(md.contains(
         "| B | 0 / 0 | 1 over exons of listed genes; 1 longer than 1000 bp set aside, read depth does not confirm the loss |"
     ));
+}
+
+#[test]
+fn read_depth_counts_the_controls_the_contig_end_cut_short() {
+    let f = Fixture::new();
+    let t = Dir::new("clipdepth");
+    let (gc, gp) = f.mid("GBA1", 0);
+    let exons = t.put(
+        "clip_exons.bed",
+        &format!("{gc}\t{}\t{}\tGBA1\n", gp - 50, gp + 50),
+    );
+    let mb = 5_000_000;
+    let (s, e) = (gp - mb, gp + mb);
+    // A real one-copy loss of 10 Mb around GBA1 (150..160 Mb, with its 5 Mb
+    // left control at 145..150 Mb, all clear of chr1's masked heterochromatin)
+    // and 1 Mb from the end of its contig, modelling uniform reads on unmasked
+    // bases: Delly's controls are 5 and 1 Mb, so its ratio of 2 * 500k / 600k
+    // writes RDCN 2, "no loss", although the read density is half the controls'.
+    let rec = format!(
+        "{gc}\t{s}\tDEL1\tN\t<DEL>\t.\tPASS\tIMPRECISE;SVTYPE=DEL;END={e}\tGT:FT:RCL:RC:RCR:RDCN\t0/1:PASS:500000:500000:100000:2\n"
+    );
+    let head = |contig: &str| {
+        format!(
+            "##fileformat=VCFv4.2\n{contig}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        )
+    };
+    let run = |name: &str, contig: &str| {
+        let a = t.put(&format!("{name}.vcf"), &format!("{}{rec}", head(contig)));
+        let da = format!("A={a}");
+        let (rc, log, rd, _) = empty_screen(&f, &t, name, &["--delly", &da, "--exons", &exons]);
+        assert_eq!(rc, 0, "{log}");
+        rd
+    };
+    let without = run("noncontig", "");
+    assert!(
+        !without.contains_key("GBA1"),
+        "control: with no contig length RDCN 2 sets the 10 Mb deletion aside, as it always did"
+    );
+    let with = run(
+        "withcontig",
+        &format!("##contig=<ID={gc},length={}>\n", e + 1_000_000),
+    );
+    assert_eq!(
+        cell(&with, "GBA1", "result"),
+        "one_partner",
+        "the controls are 5 and 1 Mb: the corrected RDCN is 1 and the loss is reported"
+    );
 }
 
 #[test]
@@ -1505,4 +1556,100 @@ fn genes_rebuilds_the_list() {
         rc == 2 && log.contains("NOSUCH"),
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
+    let unwritable = t.path("no_such_dir/out.tsv");
+    let (rc, log) = og(
+        "genes",
+        &[
+            "--table",
+            &seed,
+            "--orphanet-genes",
+            &p6,
+            "--orphanet-inheritance",
+            &p9,
+            "--gtf",
+            &gtf,
+            "--par-bed",
+            &par,
+            "--out",
+            &unwritable,
+        ],
+    );
+    assert!(
+        rc == 2 && log.contains(&format!("ERROR: cannot write {unwritable}: ")),
+        "an --out that cannot be written says so: {rc} {log}"
+    );
+}
+
+/// AnnotSV writes every dbVar common deletion with the frequency 0.01, a
+/// placeholder for "not given" (AnnotSV-benignsv.tcl, checkdbVar_benignFile).
+/// Such a record is no measured frequency, so it sets nothing aside; a
+/// gnomAD-SV record of 5% at the same place does.
+#[test]
+fn a_dbvar_record_without_a_frequency_sets_nothing_aside() {
+    let f = Fixture::new();
+    let t = Dir::new("dbvar");
+    let m: HashMap<&str, (String, i64)> =
+        ["HEXA", "NPC1"].iter().map(|g| (*g, f.mid(g, 0))).collect();
+    let mut spots: Vec<_> = m.iter().collect();
+    spots.sort();
+    let exons = t.put(
+        "exons.bed",
+        &spots
+            .iter()
+            .map(|(g, (c, p))| format!("{c}\t{}\t{}\t{g}\n", p - 50, p + 50))
+            .collect::<String>(),
+    );
+    let d = |g: &str| {
+        let (c, p) = &m[g];
+        deldepth(c, p - 2500, p + 2500, "1", "0/1", "IMPRECISE")
+    };
+    let a = t.put(
+        "A_dbvar.vcf",
+        &[HEAD.to_owned(), d("HEXA"), d("NPC1")].concat(),
+    );
+    let rec = |g: &str, source: &str, af: &str| {
+        let (c, p) = &m[g];
+        (
+            c[3..].to_owned(),
+            p - 2500,
+            p + 2500,
+            format!("{source}\t{}:{}-{}\t{af}", &c[3..], p - 2500, p + 2500),
+        )
+    };
+    let mut recs = [
+        rec("HEXA", "dbVar", "0.01"),
+        rec("NPC1", "gnomAD-SV_fixture", "0.0500"),
+    ];
+    recs.sort_by(|x, y| (format!("chr{}", x.0), x.1).cmp(&(format!("chr{}", y.0), y.1)));
+    let benign = t.put(
+        "benign_Loss_SV_GRCh38.sorted.bed",
+        &recs
+            .iter()
+            .map(|(c, s, e, rest)| format!("{c}\t{s}\t{e}\t{rest}\n"))
+            .collect::<String>(),
+    );
+    let da = format!("A={a}");
+    let (rc, log, rows, md) = empty_screen(
+        &f,
+        &t,
+        "dbvar",
+        &["--delly", &da, "--exons", &exons, "--benign-sv", &benign],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(
+        cell(&rows, "HEXA", "result"),
+        "one_partner",
+        "a dbVar placeholder of 0.01 is no measured frequency"
+    );
+    assert!(
+        !rows.contains_key("NPC1"),
+        "control: a measured 5% record sets it aside"
+    );
+    assert!(
+        md.contains(
+            "| A | 0 / 0 | 1 over exons of listed genes; 1 set aside as common deletions |"
+        ),
+        "{md}"
+    );
+    assert!(md.contains("(1 record, 50% reciprocal overlap)"), "{md}");
 }

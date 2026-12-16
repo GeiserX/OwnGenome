@@ -283,14 +283,19 @@ if [ -n "$GVCF" ]; then
 else
   INPUT_KIND=vcf
   echo "[3/5] No gVCF beside the VCF: scoring the variant sites only (sites where you match the reference are missing)..."
+  # A record with a missing genotype (./.) is left out: it adds nothing to
+  # the sum, but pgsc_calc would count it toward the score's overlap.
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
   run_in --cpus 1 --memory 4g "${BCFTOOLS_IMAGE}" \
-    bash -euo pipefail -c 'bcftools view -f PASS,. -T "$1" -Ov "$2"' \
-    _ "$(cpath "$SITES")" "$(cpath "$VCF")" | gzip -c > "${TARGET}.tmp"
+    bash -euo pipefail -c 'bcftools view --no-version -f PASS,. -T "$1" -Ov "$2"' \
+    _ "$(cpath "$SITES")" "$(cpath "$VCF")" \
+  | awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-called-gt.awk" | gzip -c > "${TARGET}.tmp"
 fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
-N_TARGET=$({ gzip -dc "$TARGET" | grep -vc '^#'; } || true)
+# A read error (a truncated or corrupt file) stops the step: only grep's own
+# "no line" (exit 1) means zero records (tests/test_prs_zero_matches.sh).
+N_TARGET=$(gzip -dc "$TARGET" | { grep -vc '^#' || [ $? -eq 1 ]; })
 echo "  ${N_TARGET} genotype records for pgsc_calc"
 
 # --- 4. pgsc_calc ------------------------------------------------------------------

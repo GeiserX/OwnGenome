@@ -123,26 +123,42 @@ a Nextflow task trace, and sampled runner memory and disk use. On pull
 requests, a second run narrows the region in the Nextflow caller to 500 kb.
 The workflow requires that the same accuracy check reject its SNP recall.
 
-To prepare a release, dispatch `HG002 Accuracy` from `main` while it points
-to the release commit. If the evidence is missing or expired after main
-advances, dispatch the benchmark again from the protected release tag.
-The tag's peeled commit must be on main.
+To prepare a release, dispatch `HG002 Accuracy` and `E2E` (job `e2e`, the
+default) from `main` while it points to the release commit. A push to main
+starts no E2E run, so the release commit has E2E evidence only from such a
+dispatch. If the evidence is missing or expired after main advances,
+dispatch both again from the protected release tag. The tag's peeled
+commit must be on main. Before any tag, verify that `pgsc-measure.tsv` in the
+`e2e-logs-<job>` artifact (or the `e2e` job summary) of a full untraced branch
+E2E dispatch at the release commit (or with `PGSC_MEASURE=1`) shows
+`outcome=measured-pass` with the measured download rate. The check colour,
+`external-slow`, and `no checks run` do not count.
 
 ```bash
-gh workflow run hg002-accuracy.yml --ref v1.0.0
+gh workflow run hg002-accuracy.yml --ref v1.0.1
+gh workflow run e2e.yml --ref v1.0.1 -f job=e2e
 ```
 
-In GitHub Actions, wait for that exact HG002 Accuracy run to succeed.
-With the CLI, pass its run ID to `gh run watch` with `--exit-status`.
-Then dispatch Release from the same tag.
+In GitHub Actions, wait for those exact runs to succeed: HG002 Accuracy
+takes about 22 minutes, E2E about two hours. With the CLI, pass each run
+ID to `gh run watch` with `--exit-status`. Then dispatch Release from the
+same tag.
 
 ```bash
-gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
+gh workflow run publish-release.yml --ref v1.0.1 -f tag=v1.0.1
 ```
 
 Release requires the latest main-push attempt of each release workflow on
-the tagged commit, including the E2E and strict Docs checks. If a selective
-retry omitted a required job, choose **Re-run all jobs** in that workflow.
+the tagged commit, including the strict Docs check. For E2E it requires
+the newest full E2E dispatch at the tagged commit, on `main` or on the
+tag, with `e2e`, `e2e base` and every `e2e shard` leg successful. A full
+dispatch is one with `job: e2e` and `trace: false`; its run is named
+`E2E dispatch job=e2e trace=false`. A traced dispatch, or a dispatch of
+another E2E job (`build-fixture`, `settle-doubts`, `prs-memory`), at the
+same commit is not read, so it neither counts nor hides a full one. A newer
+full dispatch that failed or is still running does replace an older green
+one. If a selective retry omitted a required job, choose **Re-run all
+jobs** in that workflow.
 
 Release checks the latest qualifying HG002 dispatch on the tagged commit and
 downloads that run attempt's artifact. The validator checks the archived
@@ -153,7 +169,7 @@ that change benchmark paths run the accuracy dry run once they carry the
 `hg002-accuracy` label.
 
 Use `publish-release.yml` for releases. The legacy `release.yml` workflow
-is disabled, and release tags are protected against updates and deletions.
+was removed, and release tags are protected against updates and deletions.
 
 ## Published comparisons
 
@@ -199,7 +215,7 @@ mkdir -p "$EVIDENCE"
 cd "$PIPELINE"
 ```
 
-The download helper uses FETCH_TRIES and FETCH_WAIT from the environment.
+The download helper uses FETCH_TRIES, FETCH_WAIT and FETCH_STALL from the environment. A transfer under 1 KB/s for FETCH_STALL seconds (default 120) fails and is tried again.
 The settings control total attempts and the delay in seconds between them.
 
 In the historical pipeline checkout, use the standard setup command and the optional installers listed in
@@ -292,6 +308,8 @@ reference="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
     "$GENOME_DIR/HG002/vcf/HG002.vcf.gz" "$EVIDENCE/v421.vcf.gz" \
     "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/${v421}_noinconsistent.bed" \
     "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
+# Both controls or neither: the manifest exists only after a complete run.
+sha256sum --check "$EVIDENCE/accuracy-controls.sha256"
 
 source "$SCORER/versions.env"
 

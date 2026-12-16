@@ -7,7 +7,10 @@
 //! FamilyTreeDNA counts. `REFERENCE` holds them: the GRCh38 chrY sequence of
 //! each marker counted by its NIST STRBase repeat structure (the panel's
 //! motif column), which FamilyTreeDNA follows for these markers, and for
-//! Y-GATA-H4 ISOGG's FamilyTreeDNA-NIST conversion (one less than NIST).
+//! Y-GATA-H4 and DYS442 ISOGG's FamilyTreeDNA-NIST conversion (one and five
+//! less than NIST). DYS442 is `[TATC]2 [TGTC]3 [TATC]12` on the reverse
+//! strand: FamilyTreeDNA counts the last block, 12, while HipSTR's region
+//! holds the last 15 units.
 //! For example DYS19 is `[TCTA]12 CCTA [TCTA]3` there: FamilyTreeDNA counts
 //! the TCTA blocks, 15, while HipSTR's region holds 16 repeat units. DYS449
 //! is `[TTTC]15 N50 [TTTC]14`, 29, while HipSTR's two parts hold 36 units.
@@ -22,7 +25,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Marker, FamilyTreeDNA count of the GRCh38 reference.
-const REFERENCE: [(&str, &str); 24] = [
+const REFERENCE: [(&str, &str); 25] = [
     ("DYS393", "12"),
     ("DYS390", "24"),
     ("DYS19", "15"),
@@ -38,6 +41,7 @@ const REFERENCE: [(&str, &str); 24] = [
     ("DYS456", "15"),
     ("DYS576", "17"),
     ("DYS570", "17"),
+    ("DYS442", "12"),
     ("DYS438", "12"),
     ("DYS481", "22"),
     ("DYS505", "12"),
@@ -212,4 +216,19 @@ fn a_change_counts_from_the_familytreedna_reference() {
     assert_eq!(t["Y-GATA-H4"][0], "12");
     // DYS449's two parts each gain a repeat: 29 + 2.
     assert_eq!(t["DYS449"][0], "31");
+}
+
+/// DYS449's count covers both regions, not only the two TTTC blocks: a
+/// deletion a lab counts (the 28.2 allele) can fall outside them, and the
+/// row says so.
+#[test]
+fn dys449_says_its_count_leaves_out_the_flank_a_lab_counts() {
+    let d = tmp("dys449");
+    let t = reference_table(&d.0, "0");
+    let note = &t["DYS449"][2];
+    assert!(
+        note.contains("the count covers both regions, 36 reference units with a fixed -7 offset")
+            && note.contains("a lab's 28.2 can read 29 here"),
+        "{note}"
+    );
 }

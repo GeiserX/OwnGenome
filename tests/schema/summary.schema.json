@@ -1346,6 +1346,31 @@
                 2,
                 null
                ]
+              },
+              "dqa1_05_dose": {
+               "type": [
+                "integer",
+                "null"
+               ],
+               "minimum": 0,
+               "enum": [
+                0,
+                1,
+                2,
+                null
+               ]
+              },
+              "dqa1_05": {
+               "type": [
+                "string",
+                "null"
+               ],
+               "enum": [
+                "present",
+                "absent",
+                "uncertain",
+                null
+               ]
               }
              }
             },
@@ -2147,6 +2172,9 @@
               "items": {
                "type": "string"
               }
+             },
+             "support_note": {
+              "type": "string"
              },
              "exon_edge": {
               "enum": [

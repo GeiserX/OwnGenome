@@ -133,6 +133,7 @@
 
 use flate2::bufread::GzDecoder;
 use flate2::read::MultiGzDecoder;
+use og_setup::install::keep::sha256_of;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -319,12 +320,6 @@ fn hex(h: Sha256) -> String {
         })
 }
 
-pub(crate) fn sha_of(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    hex(h)
-}
-
 /// A full install is hundreds of GB: keep each file out of the page cache
 /// once read, so a manifest taken on a busy machine does not push its
 /// work into swap.
@@ -373,7 +368,7 @@ fn digest_file(
     if len <= SMALL {
         let buf = read_capped(&f, len).map_err(&e)?;
         read = buf.len() as u64;
-        sha = sha_of(&buf);
+        sha = sha256_of(&buf);
         if locityper_log {
             if let Ok(log) = std::str::from_utf8(&buf) {
                 digests.push(("locityper-log", locityper_log_digest(log)));
@@ -970,7 +965,7 @@ fn numeric_digest(buf: &[u8]) -> Option<String> {
         }
         out.push('\n');
     }
-    any.then(|| sha_of(out.as_bytes()))
+    any.then(|| sha256_of(out.as_bytes()))
 }
 
 /// The `index` digest of a .tbi or .csi: its header and names, or
@@ -1853,9 +1848,10 @@ static GIT_PROGRESS: LazyLock<Regex> = LazyLock::new(|| {
     // A progress row of git clone and checkout (`Receiving objects:  40%
     // (3/7)`, `Updating files:  96% (357/369)`, `remote: Total 391 ...`):
     // how far it got when the terminal was drawn, which two runs of the
-    // same clone print at other points.
+    // same clone print at other points. Enumeration starts with no total,
+    // so its rows are a bare count (`remote: Enumerating objects: 3`).
     Regex::new(
-        r"^(remote: )?((Enumerating|Counting|Compressing|Receiving|Unpacking) objects|Resolving deltas|Updating files):\s+\d{1,3}% |^remote: Total \d+ ",
+        r"^(remote: )?((Enumerating|Counting|Compressing|Receiving|Unpacking) objects|Resolving deltas|Updating files):\s+\d{1,3}% |^remote: Total \d+ |^(remote: )?Enumerating objects: \d+(, done\.)?$",
     )
     .expect("a valid pattern")
 });
@@ -1876,7 +1872,7 @@ fn locityper_log_digest(log: &str) -> String {
             .expect("a valid Locityper startup or duration line")
     });
     let log = PREFIX.replace_all(log, "[<time>$1");
-    sha_of(MESSAGE_TIME.replace_all(&log, "${1}<time>").as_bytes())
+    sha256_of(MESSAGE_TIME.replace_all(&log, "${1}<time>").as_bytes())
 }
 
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
@@ -2355,12 +2351,12 @@ mod tests {
         if bytes.starts_with(&[0x1f, 0x8b]) {
             let mut plain = Vec::new();
             MultiGzDecoder::new(bytes).read_to_end(&mut plain).unwrap();
-            d.push(("gzip", format!("gzip:{}", sha_of(&plain))));
+            d.push(("gzip", format!("gzip:{}", sha256_of(&plain))));
             d.push(("vcf", format!("gzip:{}", vcf_digest(&plain[..]).unwrap())));
         } else {
             d.push(("vcf", format!("plain:{}", vcf_digest(bytes).unwrap())));
         }
-        (sha_of(bytes), d)
+        (sha256_of(bytes), d)
     }
 
     #[test]
@@ -2404,7 +2400,7 @@ mod tests {
         bad.extend_from_slice(b"not gzip at all");
         let mut r = Once(&bad, 0);
         let (sha, _, n) = stream_digests(&mut r, &bad[..64]).unwrap();
-        assert_eq!(sha, sha_of(&bad));
+        assert_eq!(sha, sha256_of(&bad));
         assert_eq!(n, bad.len() as u64);
         assert_eq!(r.1, bad.len());
     }
@@ -2502,7 +2498,7 @@ Runtime.totalMemory()=100\n";
         // git clone's progress rows come at other points in two runs, and
         // the stage mktemp made has a new name each run.
         let l = masked_log(
-            "Cloning into '/g/reference/.pypgx.oR0S9n/bundle'...\nremote: Total 391 (delta 18), reused 5 (delta 0)\nReceiving objects:  40% (3/7)\rUpdating files:  96% (357/369)\rUpdating files: 100% (369/369), done.\nNote: switching to 'abc'.\n",
+            "Cloning into '/g/reference/.pypgx.oR0S9n/bundle'...\nremote: Enumerating objects: 3\rremote: Enumerating objects: 391, done.\nremote: Total 391 (delta 18), reused 5 (delta 0)\nReceiving objects:  40% (3/7)\rUpdating files:  96% (357/369)\rUpdating files: 100% (369/369), done.\nNote: switching to 'abc'.\n",
         );
         assert_eq!(
             l,
@@ -2513,6 +2509,9 @@ Runtime.totalMemory()=100\n";
         );
         // A stage name is six characters after a hidden folder's name; a
         // longer one, or one under a visible name, is kept.
+        // Only a bare count is progress: other enumeration text is compared.
+        let l = masked_log("remote: Enumerating objects: 3 of 9 failed\n");
+        assert_eq!(l, ["remote: Enumerating objects: 3 of 9 failed"]);
         let l = masked_log("kept /g/.cache.abcdefg/x and /g/pypgx.oR0S9n/x\n");
         assert_eq!(l, ["kept /g/.cache.abcdefg/x and /g/pypgx.oR0S9n/x"]);
     }

@@ -1,0 +1,1 @@
+- docs/multi-sample.md gives HFE carrier frequencies as about 1 in 10 for C282Y and 1 in 4 for H63D (Northern European), and separates them from the C282Y homozygote rate (about 1 in 156 to 1 in 280).

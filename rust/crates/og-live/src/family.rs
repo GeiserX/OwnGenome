@@ -55,6 +55,8 @@ use og_pedigree::layout::{self, People};
 use pycompat::json::{Dump, Value, dumps, loads};
 use pycompat::value::{get, py_str, truthy};
 
+use crate::state::{obj, s};
+
 const USAGE: &str = "usage: og live family state DIR [--name NAME]\n       \
      og live family page DIR [--name NAME] [--root ROOT] [--input FILE|-]\n       \
      og live family families ROOT\n       \
@@ -334,16 +336,8 @@ fn cell<'a>(r: &'a Row, k: &str) -> Option<&'a str> {
     r.get(k).map(String::as_str)
 }
 
-fn s(v: &str) -> Value {
-    Value::Str(v.to_owned())
-}
-
 fn opt(v: Option<&str>) -> Value {
     v.map_or(Value::Null, s)
-}
-
-fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
-    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 fn keep(r: &Row, keys: &[&str]) -> Value {
@@ -1135,11 +1129,15 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
                 _ => return Err(Malformed),
             }
         }
-        let typed = names.join(" ");
-        let value = if typed.is_empty() {
+        // The report's own text for a locus: each allele with its T1K
+        // quality, "no confident call" for a quality-0 locus with many tied
+        // candidates, the low-confidence and conflicting-rows marks, and
+        // the HLA-HFE label. A bare allele list read as typed.
+        let conflicting = truthy(at(&l, "conflicting_t1k_rows")?);
+        let value = if names.is_empty() && !conflicting {
             s("not typed")
         } else {
-            Value::Str(typed)
+            Value::Str(og_render::sections::hla::hla_text(&l).map_err(|_| Malformed)?)
         };
         out.push((
             "HLA".into(),

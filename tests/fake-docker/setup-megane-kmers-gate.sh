@@ -5,8 +5,9 @@
 #      .Host.MemTotal. An engine of 2 GB must stop the build with the RAM
 #      warning before og runs, not skip the gate.
 #   2. A build killed on the way leaves og's hidden temporary files
-#      (.<name>.mk.tmp-<pid>-<n> and .<name>.mi.tmp-<pid>-<n>). The next
-#      build removes them before it starts, and leaves other files alone.
+#      (.<name>.mk.tmp-<pid>-<nonce>-<n> and
+#      .<name>.mi.tmp-<pid>-<nonce>-<n>). The next build removes them before
+#      it starts, and leaves other files alone.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 

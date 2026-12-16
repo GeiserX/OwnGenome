@@ -1,0 +1,1 @@
+- The ClinVar results guide no longer says one copy of a pathogenic allele in a dominant gene is enough to cause disease: it says one copy can cause disease or raise risk depending on penetrance, and explains ClinVar's low-penetrance classes.

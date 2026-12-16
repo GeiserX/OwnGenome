@@ -11,7 +11,10 @@
 #   - an input VCF without its index is refused before VEP starts;
 #   - vep reads the PASS and '.' records only: a copy bcftools view -f PASS,.
 #     writes, removed afterwards. The Nextflow VEP module's awk filter keeps
-#     the same records of a VCF with PASS, '.', RefCall and LowQual ones.
+#     the same records of a VCF with PASS, '.', RefCall and LowQual ones;
+#   - a record whose REF is not the reference's is left out before VEP
+#     (bcftools norm -c wx), and step 13 and the VEP_NORM module both print
+#     how many, with the first positions.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -37,6 +40,10 @@ args=("$@")
 for i in "${!args[@]}"; do
   [ "${args[$i]}" = --input_file ] && [ "${2:-}" = vep ] && printf '%s\n' "${args[$((i + 1))]}" > "${CASE_WORK}/vep-input"
 done
+# ${CASE_WORK}/mismatch: bcftools norm warns REF_MISMATCH for two records.
+if [ "${2:-} ${3:-}" = "bcftools norm" ] && [ -e "${CASE_WORK}/mismatch" ]; then
+  printf 'REF_MISMATCH\tchr1\t40\tA\tT\nREF_MISMATCH\tchr1\t150\tG\tC\n' >&2
+fi
 if [ "${2:-} ${3:-} ${4:-}" = "bcftools view -f" ]; then
   printf '%s %s %s\n' "$5" "${8:-}" "${9:-}" > "${CASE_WORK}/pass-filter"
 fi
@@ -46,6 +53,9 @@ chmod +x "${CASE_WORK}/vep-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vep-hook"
 
 THREADS=3 run_expect 0 vep "${SCRIPTS}/13-vep-annotation.sh" sample1
+docker_log_has '^run image=.* bcftools norm -m -any .*-c wx ' \
+  "step 13 does not leave out a record whose REF is not the reference's (bcftools norm -c wx)"
+output_lacks vep '^NOTICE: .* REF that is not the reference'
 docker_log_has '^run image=[^ ]*ensembl-vep.* vep .*--fasta /genome/reference/GRCh38_no_alt_analysis_set\.fasta ' \
   "step 13 did not pass the reference FASTA to vep"
 docker_log_has '^run image=[^ ]*ensembl-vep.* --compress_output bgzip ' "step 13 did not ask vep for bgzip output"
@@ -62,6 +72,12 @@ done
 [ "$(cat "${CASE_WORK}/vep-input" 2>/dev/null)" = /genome/sample1/vep/sample1.pass.tmp.vcf.gz ] \
   || fail "vep did not read the PASS records only: --input_file $(cat "${CASE_WORK}/vep-input" 2>/dev/null)"
 [ ! -e "${V}/sample1.pass.tmp.vcf.gz" ] || fail "step 13 left its temporary PASS copy behind"
+
+# Two records whose REF is not the reference's: counted, named, left out.
+touch "${CASE_WORK}/mismatch"
+THREADS=3 run_expect 0 vep-mismatch "${SCRIPTS}/13-vep-annotation.sh" sample1
+output_has vep-mismatch '^NOTICE: 2 records have a REF that is not the reference'"'"'s .*left out of the annotation\. The first: chr1:40, chr1:150\. '
+rm -f "${CASE_WORK}/mismatch"
 
 # A failed rerun keeps the previous result and the files built from it.
 printf 'built from the result above\n' > "${V}/sample1_annotated.vcf.gz"
@@ -80,6 +96,55 @@ output_has vep-no-index 'sample1\.vcf\.gz\.tbi'
 if awk '/^run / && /ensembl-vep/ { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG"; then
   fail "step 13 started VEP on a VCF without its index"
 fi
+
+# --- ClinVar for --custom: split and left-aligned, as the sample is ----------------------
+# --custom type=exact matches an allele only as both files write it, so VEP
+# reads ClinVar normalised: step 06's copy when it is newer than the file,
+# else a copy step 13 makes with step 06's commands and removes after.
+# The index the case above removed.
+: > "${GENOME_DIR}/sample1/vcf/sample1.vcf.gz.tbi"
+C="${GENOME_DIR}/clinvar"
+mkdir -p "$C"
+printf 'clinvar\n' > "${C}/clinvar_pathogenic_chr.vcf.gz"
+printf 'index\n' > "${C}/clinvar_pathogenic_chr.vcf.gz.tbi"
+# The log escapes the comma after the file name (printf %q).
+custom_file() { sed -n 's/^run image=[^ ]*ensembl-vep.* --custom file=\([^,\\]*\)\\*,.*/\1/p' "$FAKE_DOCKER_LOG"; }
+built_copy() { awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/clinvar/clinvar_pathogenic_chr.vcf.gz") && /norm/ && /-any/ { n++ } END { print n + 0 }' "$FAKE_DOCKER_LOG"; }
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 vep-clinvar-own-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
+  || fail "without step 06's copy, vep read ClinVar as written, not normalised: --custom file=$(custom_file)"
+[ "$(built_copy)" -eq 1 ] || fail "step 13 did not split and left-align ClinVar for --custom"
+[ ! -e "${V}/sample1.clinvar_norm.tmp.vcf.gz" ] || fail "step 13 left its normalised ClinVar copy behind"
+printf 'normalised\n' > "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
+printf 'index\n' > "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
+touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz" "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 vep-clinvar-step06-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
+[ "$(custom_file)" = /genome/clinvar/clinvar_pathogenic_chr.norm.vcf.gz ] \
+  || fail "with a current step 06 copy, vep did not read it: --custom file=$(custom_file)"
+[ "$(built_copy)" -eq 0 ] || fail "step 13 normalised ClinVar again beside a current step 06 copy"
+touch -t 202001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 vep-clinvar-stale-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
+  || fail "a step 06 copy older than ClinVar was read: --custom file=$(custom_file)"
+# A copy newer than ClinVar but older than the reference's .fai: step 06 built
+# it on the reference's contigs, so a changed reference needs a new copy.
+FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+[ -f "$FAI" ] || fail "the seeded reference has no .fai at ${FAI}"
+touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
+touch -t 203101010000 "$FAI"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 vep-clinvar-older-than-reference "${SCRIPTS}/13-vep-annotation.sh" sample1
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
+  || fail "a step 06 copy older than the reference's .fai was read: --custom file=$(custom_file)"
+touch "$FAI"
+# step 13's own copy is sorted before it is indexed.
+# shellcheck disable=SC2016  # the dollar signs are awk's
+awk '/^run image=[^ ]*bcftools/ && index($0, "bcftools norm -m -any -c w ") && index($0, "-Ou -") && index($0, "| bcftools sort -Oz -o ") && index($0, "sample1.clinvar_norm.tmp.vcf.gz") { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG" \
+  || fail "step 13 does not sort its ClinVar copy after bcftools norm"
+rm -rf "$C"
 
 # --- the Nextflow VEP module: the same records, selected with awk -------------------------
 # The module's filter line, with the Groovy escapes undone and its own files
@@ -102,3 +167,56 @@ cat "${T}/out.vcf"
 # bcftools view -f PASS,. keeps a record whose FILTER list holds PASS (5).
 [ "$(grep -v '^#' "${T}/out.vcf" | cut -f2 | tr '\n' ' ')" = "1 3 5 " ] \
   || fail "the VEP module's filter did not keep exactly the PASS and '.' records (kept positions: $(grep -v '^#' "${T}/out.vcf" | cut -f2 | tr '\n' ' '))"
+
+# --- the VEP_NORM module: -c wx, and the same count ----------------------------------------
+# Its norm block, Groovy escapes undone, run with a bcftools that warns twice.
+BLOCK=$(awk '/^process VEP_NORM \{/ { on = 1 } on && /if ! bcftools norm / { b = 1 } b { print } b && /rm -f norm.log/ { exit }' "$MOD" \
+  | sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g')
+[ -n "$BLOCK" ] || fail "the VEP_NORM module has no bcftools norm block ending in rm -f norm.log"
+grep -qF -- ' -c wx ' <<<"$BLOCK" || fail "the VEP_NORM module does not leave out a record whose REF is not the reference's (-c wx)"
+# shellcheck disable=SC2016  # the block's text runs in the inner shell
+GOT=$(cd "$T" && bash -c 'set -euo pipefail; bcftools() { printf "REF_MISMATCH\tchr1\t40\tA\tT\nREF_MISMATCH\tchr1\t150\tG\tC\n" >&2; }; KEEP_SUM=; reference=ref.fa; T=t; N=n; P=p; eval "$1"' _ "$BLOCK" 2>/dev/null)
+echo "VEP_NORM module: ${GOT}"
+grep -qE "^NOTICE: 2 records have a REF that is not the reference's .*The first: chr1:40, chr1:150\. " <<<"$GOT" \
+  || fail "the VEP_NORM module does not count and name the records it leaves out: ${GOT:-nothing}"
+
+# --- the Nextflow VEP module: ClinVar normalised for --custom, as step 13 does ----------
+# With --clinvar, VEP reads VEP_CLINVAR_NORM's copy, not the file as given.
+WF="${REPO_ROOT}/workflows/annotation.nf"
+CALL=$(awk '/^ *VEP\($/ { on = 1 } on { print } on && /^ *\)$/ { exit }' "$WF")
+grep -q 'ch_vep_clinvar,' <<<"$CALL" || fail "the VEP call does not read ch_vep_clinvar: ${CALL}"
+grep -q 'ch_vep_clinvar *= *VEP_CLINVAR_NORM\.out\.vcf' "$WF" || fail "ch_vep_clinvar is not VEP_CLINVAR_NORM's output"
+grep -q 'ch_vep_clinvar_index *= *VEP_CLINVAR_NORM\.out\.index' "$WF" || fail "ch_vep_clinvar_index is not VEP_CLINVAR_NORM's index"
+# The process body, with the Groovy escapes undone, run with a bcftools that
+# records its calls: step 06's commands on the reference's contigs.
+# shellcheck disable=SC2016  # the dollar signs are the module's text
+awk '/^process VEP_CLINVAR_NORM \{/ { on = 1 } on && /^    script:/ { p = 1; next } p && /^    """$/ { n++; if (n == 2) exit; next } p && n == 1' "$MOD" \
+  | sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g' -e 's/\${clinvar}/clinvar.vcf.gz/g' -e 's/\${reference_fai}/ref.fa.fai/g' \
+    -e 's/\${reference}/ref.fa/g' -e '/cat <<-END_VERSIONS/,$d' > "${T}/clinvar-norm.sh"
+grep -q 'bcftools norm' "${T}/clinvar-norm.sh" || fail "VEP_CLINVAR_NORM has no bcftools norm"
+(
+  cd "$T"
+  printf 'chr1\t100\t6\t100\t101\n' > ref.fa.fai
+  # shellcheck disable=SC2329  # the sourced body calls it
+  bcftools() {
+    printf 'bcftools %s\n' "$*" >> calls.log
+    local out='' a
+    for a in "$@"; do [ "$out" = next ] && out=$a; [ "$a" = -o ] && out=next; done
+    case "$1" in
+      index) : > "${*: -1}.tbi" ;;
+      norm | sort) cat > /dev/null; [ -z "$out" ] || : > "$out" ;;
+    esac
+    return 0
+  }
+  set -euo pipefail
+  # shellcheck disable=SC1091
+  . ./clinvar-norm.sh
+) || fail "VEP_CLINVAR_NORM's commands failed"
+cat "${T}/calls.log"
+grep -qx 'bcftools view -T clinvar_vep_contigs.tmp.tsv -Ou clinvar.vcf.gz' "${T}/calls.log" \
+  || fail "VEP_CLINVAR_NORM does not read ClinVar on the reference's contigs"
+grep -qx 'bcftools norm -m -any -c w -f ref.fa -Ou -' "${T}/calls.log" \
+  || fail "VEP_CLINVAR_NORM does not split and left-align ClinVar against the reference"
+grep -qx 'bcftools sort -Oz -o clinvar_vep.norm.vcf.gz -' "${T}/calls.log" \
+  || fail "VEP_CLINVAR_NORM does not sort its copy before indexing it"
+[ -e "${T}/clinvar_vep.norm.vcf.gz.tbi" ] || fail "VEP_CLINVAR_NORM does not index its copy"

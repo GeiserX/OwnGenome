@@ -10,7 +10,8 @@
 //! - ClinVar hits added, dropped, reclassified, re-starred or with another
 //!   genotype; CPSR counts per class; CPIC calls; pypgx's CYP2D6 call and
 //!   the CYP2D6 consensus; PRS scores added or dropped, and a percentile
-//!   that moved by 5 points or more, or appeared or went away.
+//!   that moved by 5 points or more, appeared or went away, or now ranks
+//!   the score among another reference group.
 //!
 //! Each result change names the changed inputs that feed its section as a
 //! guess ("likely from changed inputs: ..."), or says that the inputs it
@@ -26,12 +27,11 @@ use pycompat::json::{Dump, Value, dumps};
 use pycompat::text::html_escape;
 use pycompat::value::{py_str, truthy};
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// Percentile points a PRS must move to count as a change.
-pub const PRS_BAND: f64 = 5.0;
+pub(crate) const PRS_BAND: f64 = 5.0;
 
 /// The changed inputs that can explain a change in a section: an input
 /// whose name contains one of these (case-insensitive). The pipeline
@@ -620,21 +620,39 @@ fn diff_prs(p: &Value, c: &Value) -> R<Vec<Obj>> {
             (None, None) => false,
             _ => true,
         };
-        if moved {
-            // A percentile of 0 is a value: only a missing one reads "none".
-            let shown = |v: &Value| {
-                if *v == Value::Null {
+        // Each percentile ranks the score among its reference group: the
+        // same rank among another group is another result.
+        let group = |r: &Value| -> R<String> {
+            Ok(match get_v(r, "group")? {
+                Value::Str(g) => g.clone(),
+                _ => String::new(),
+            })
+        };
+        let (gx, gy) = (group(x)?, group(y)?);
+        let regrouped = gx != gy && (px.is_some() || py.is_some());
+        if moved || regrouped {
+            // A percentile of 0 is a value: only a missing or withheld one
+            // ("" when PRS gives none) reads "none", with no group after it.
+            // A known group follows its percentile: "80.0 (EUR)".
+            let shown = |v: &Value, g: &str| {
+                if pct(v).is_none() {
                     s("none")
-                } else {
+                } else if g.is_empty() {
                     v.clone()
+                } else {
+                    s(format!("{} ({g})", st(v)))
                 }
             };
             out.push(change(
                 s("PRS"),
-                "percentile",
+                if moved {
+                    "percentile"
+                } else {
+                    "reference group"
+                },
                 item,
-                shown(vx),
-                shown(vy),
+                shown(vx, &gx),
+                shown(vy, &gy),
                 None,
             ));
         }
@@ -728,7 +746,7 @@ fn utc14(v: Option<&Value>) -> String {
 /// when it checked an earlier run (the sample's `run_manifest.tsv` was
 /// written after it, so its "newer than the run used" may be what this run
 /// used).
-pub fn read_recheck(path: &Path) -> Option<Obj> {
+pub(crate) fn read_recheck(path: &Path) -> Option<Obj> {
     read_recheck_where(path, |_| true)
 }
 
@@ -864,7 +882,7 @@ fn field<'a>(d: &'a Obj, k: &str) -> &'a Value {
 }
 
 /// The text delta.
-pub fn render_text(d: &Obj) -> String {
+pub(crate) fn render_text(d: &Obj) -> String {
     let sample = st(field(d, "sample"));
     let mut w = vec![
         format!("What changed since the previous run: {sample}"),
@@ -929,7 +947,7 @@ pub fn render_text(d: &Obj) -> String {
 }
 
 /// The HTML delta (dark page, one table).
-pub fn render_html(d: &Obj) -> String {
+pub(crate) fn render_html(d: &Obj) -> String {
     let e = |t: &str| html_escape(t).into_owned();
     let sample = st(field(d, "sample"));
     let mut body = vec![format!(
@@ -1109,12 +1127,7 @@ pub fn run(a: &DeltaArgs<'_>) -> Result<String, DeltaError> {
         + "\n";
     for (ext, body) in [("txt", text.clone()), ("html", html), ("json", json)] {
         let p = format!("{}.{ext}", a.out);
-        let write = || -> std::io::Result<()> {
-            let mut f = og_io::AtomicFile::create(&p)?;
-            f.write_all(body.as_bytes())?;
-            f.commit()
-        };
-        write().map_err(|e| DeltaError::Write(p.clone(), e))?;
+        og_io::write_atomic(&p, body.as_bytes()).map_err(|e| DeltaError::Write(p.clone(), e))?;
     }
     Ok(text)
 }
@@ -1142,6 +1155,70 @@ mod tests {
         let none = summary(r#"{"pgs_id":"PGS1","condition":"x"}"#);
         let ch = compare(&none, &Manifest::new(), &b, &Manifest::new()).unwrap();
         assert_eq!(ch[0]["before"], s("none"));
+    }
+
+    #[test]
+    fn a_change_of_reference_group_is_a_change() {
+        let at = |pct: &str, group: &str| {
+            summary(&format!(
+                r#"{{"pgs_id":"PGS1","condition":"x","percentile":"{pct}","group":"{group}"}}"#
+            ))
+        };
+        // The same rank among another group: not the same result.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("80.0", "AMR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0]["kind"], s("reference group"));
+        assert_eq!(ch[0]["before"], s("80.0 (EUR)"));
+        assert_eq!(ch[0]["after"], s("80.0 (AMR)"));
+        // A move past the band names each value's group.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("60.0", "AMR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert_eq!(ch[0]["kind"], s("percentile"));
+        assert_eq!(
+            (&ch[0]["before"], &ch[0]["after"]),
+            (&s("80.0 (EUR)"), &s("60.0 (AMR)"))
+        );
+        // Within one group a small move stays out.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("82.0", "EUR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert!(ch.is_empty());
+        // A withheld percentile ("") reads "none", never " (EUR)"; 0 stays a
+        // value.
+        for (before, after, want) in [
+            ("", "70.0", ("none", "70.0 (EUR)")),
+            ("70.0", "", ("70.0 (EUR)", "none")),
+            ("0", "", ("0 (EUR)", "none")),
+        ] {
+            let ch = compare(
+                &at(before, "EUR"),
+                &Manifest::new(),
+                &at(after, "EUR"),
+                &Manifest::new(),
+            )
+            .unwrap();
+            assert_eq!(ch.len(), 1, "{before} -> {after}");
+            assert_eq!(
+                (&ch[0]["before"], &ch[0]["after"]),
+                (&s(want.0), &s(want.1)),
+                "{before} -> {after}"
+            );
+        }
     }
 
     #[test]

@@ -1477,7 +1477,7 @@ NUDT2	chr9	34329496	34343713	AR	Orphanet	Intellectual disability-peripheral neur
 MYORG	chr9	34366623	34377150	AR	Orphanet	Bilateral striopallidodentate calcinosis	.	.
 DNAI1	chr9	34457414	34520988	AR	Orphanet	Primary ciliary dyskinesia	.	.
 SIGMAR1	chr9	34631716	34637844	AR	Orphanet	Distal hereditary motor neuropathy, Jerash type; and 1 other	.	.
-GALT	chr9	34637367	34651754	AR	ACMG	Galactosemia	hypomorph chr9:34649445:A:G p.Asn314Asp, the Duarte variant (D1 or D2); hypomorph chr9:34646575:CCAGT:C c.-119_-116del, the Duarte D2 promoter deletion	.
+GALT	chr9	34637367	34651754	AR	ACMG	Galactosemia	hypomorph chr9:34649445:A:G p.Asn314Asp, low GALT activity only on the Duarte D2 haplotype (with c.-119_-116del), benign on the Los Angeles (D1) allele; hypomorph chr9:34646575:CCAGT:C c.-119_-116del, the Duarte D2 promoter deletion	.
 IL11RA	chr9	34651582	34661902	AR	Orphanet	Craniosynostosis-dental anomalies	.	.
 VCP	chr9	35053928	35072725	AR	Orphanet	Amyotrophic lateral sclerosis	.	.
 FANCG	chr9	35073793	35082444	AR	Orphanet	Fanconi anemia	.	.

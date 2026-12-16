@@ -2,6 +2,7 @@ use super::*;
 use crate::widgets;
 use og_render::sections::{ancestry_fine, archaic, haplogroups, roh, y_tree, ystr};
 use pycompat::fmt::fixed;
+use pycompat::text::b64encode as base64;
 
 fn share(v: &Value) -> String {
     num(Some(v)).map_or_else(|| ".".to_owned(), |n| format!("{}%", fixed(n * 100.0, 0)))
@@ -21,32 +22,6 @@ fn explore(d: &Value) -> Read<Value> {
     ))
 }
 
-// Historical summaries may hold raw SVG instead of the base64 used by the collector.
-fn base64(bytes: &[u8]) -> String {
-    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut result = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let first = chunk[0];
-        let second = chunk.get(1).copied().unwrap_or(0);
-        let third = chunk.get(2).copied().unwrap_or(0);
-        result.push(char::from(alphabet[usize::from(first >> 2)]));
-        result.push(char::from(
-            alphabet[usize::from((first & 3) << 4 | second >> 4)],
-        ));
-        result.push(if chunk.len() >= 2 {
-            char::from(alphabet[usize::from((second & 15) << 2 | third >> 6)])
-        } else {
-            '='
-        });
-        result.push(if chunk.len() == 3 {
-            char::from(alphabet[usize::from(third & 63)])
-        } else {
-            '='
-        });
-    }
-    result
-}
-
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -55,16 +30,29 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut rows = Vec::new();
             for (level, label) in ancestry_fine::LEVELS {
                 rows.extend(ancestry_fine::rows(d, level)?.into_iter().map(|r| {
+                    let (low, high) = (val(&r, "low"), val(&r, "high"));
+                    // No bootstrap (ANCESTRY_FINE_BOOTSTRAP=0): one mark, not ". to .".
+                    let range = if num(Some(low)).is_none() && num(Some(high)).is_none() {
+                        ".".to_owned()
+                    } else {
+                        format!("{} to {}", share(low), share(high))
+                    };
                     vec![
                         label.into(),
                         cell(val(&r, "group")),
                         share(val(&r, "fraction")),
-                        format!("{} to {}", share(val(&r, "low")), share(val(&r, "high"))),
+                        range,
                     ]
                 }));
             }
             out.table(&["Level", "Group", "Share", "Bootstrap range"], rows);
             out.fact("Chromosome painting", ancestry_fine::painted(d)?);
+            // A group the panel cannot model is spread over the groups shown:
+            // the reports name it, and so does this card.
+            let left = ancestry_fine::left_out(d)?;
+            if !left.is_empty() {
+                out.lines.push(left);
+            }
         }
         "mt-haplogroup" => {
             let sec = summary.section("haplogroup");
@@ -150,6 +138,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             let svg = string(d, "plot_svg");
             if !svg.trim().is_empty() {
+                // Historical summaries may hold raw SVG, not the collector's base64.
                 let body = if svg.trim_start().starts_with('<') {
                     base64(svg.as_bytes())
                 } else {

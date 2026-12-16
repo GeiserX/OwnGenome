@@ -35,14 +35,14 @@
 
 use super::assets::{ACMG_SF_VERSION, Key, Limit, Lof, Rule, acmg_sf_rules, asset_rows};
 use super::clinvar::{
-    COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, obj, opt_int,
-    opt_s,
+    COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, opt_int,
 };
+use super::model::{obj, opt_s};
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule as PhaseRule};
 use super::text::{self, digits, format_map, gt_field, info_map};
 use super::two_hits::{DeletionInputs, locus_records};
 use indexmap::IndexMap;
-use og_vcf::Gt;
+use og_vcf::{Balance, Gt};
 use pycompat::json::Value;
 use pycompat::text::isdigit;
 use std::collections::{HashMap, HashSet};
@@ -245,12 +245,10 @@ pub fn call_check(
     {
         why.push(format!("DP {d} < {}", floor.call.dp));
     }
-    let alleles = f
-        .get("GT")
-        .and_then(|gt| Gt::parse(gt.as_bytes()))
-        .and_then(|gt| gt.called_diploid());
+    let genotype = f.get("GT").and_then(|gt| Gt::parse(gt.as_bytes()));
+    let balance = genotype.as_ref().and_then(Gt::balance);
     let depths: Vec<&str> = ad.split(',').collect();
-    if let Some([a, b]) = alleles
+    if let Some(balance) = balance
         && depths.len() > 1
         && depths.iter().all(|x| isdigit(x))
     {
@@ -259,16 +257,23 @@ pub fn call_check(
         if tot != 0 {
             let ab = n[1..].iter().sum::<i128>() as f64 / tot as f64;
             let (lo, hi) = floor.het_ab;
-            if (a == 0) != (b == 0) && !(lo <= ab && ab <= hi) {
-                why.push(format!(
+            // Name the call as written: one allele, two equal alleles, or two
+            // different alternate alleles (1/2), which is no homozygote.
+            let call = match genotype.as_ref().map(|g| g.alleles.as_slice()) {
+                Some([_]) => "a haploid call",
+                Some([a, b]) if a != b => "an all-alternate call",
+                _ => "a homozygous call",
+            };
+            match balance {
+                Balance::Het if !(lo <= ab && ab <= hi) => why.push(format!(
                     "alt reads {} of the depth on a heterozygote",
                     pycompat::fmt::fixed(ab, 2)
-                ));
-            } else if a == b && b != 0 && ab < floor.hom_ab {
-                why.push(format!(
-                    "alt reads {} of the depth on a homozygous call",
+                )),
+                Balance::AllAlt if ab < floor.hom_ab => why.push(format!(
+                    "alt reads {} of the depth on {call}",
                     pycompat::fmt::fixed(ab, 2)
-                ));
+                )),
+                _ => {}
             }
         }
     }
@@ -356,8 +361,8 @@ fn gate(
     if high && rule.lof == Lof::No {
         return Err(format!(
             "a predicted loss-of-function call does not count in {gene}: loss of function is not \
-             how {gene} causes the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, from \
-             ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
+             an established cause of the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, \
+             from ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
         ));
     }
     let trunc = consequence.is_some_and(truncating);
@@ -783,10 +788,50 @@ fn umbrella(gene: &str, name: &str) -> bool {
             .is_some_and(|tail| UMBRELLA_TAILS.contains(&tail))
 }
 
-/// A name as the matching reads it: lower case, and every run of
-/// characters other than letters and digits one space.
+/// A Latin letter with a diacritic as its plain letters (é as e, ö as o,
+/// ß as ss), and a combining mark dropped: ClinVar writes "Alstrom" and
+/// "Muir-Torré" where a panel writes "Alström" and "Muir-Torre", the same
+/// disease. `None` keeps the character.
+fn plain(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{0300}'..='\u{036f}' => "",
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
+/// A name as the matching reads it: lower case, accents dropped (`plain`),
+/// and every run of characters other than letters and digits one space.
 pub fn words(s: &str) -> String {
-    s.to_lowercase()
+    let mut folded = String::with_capacity(s.len());
+    for c in s.to_lowercase().chars() {
+        match plain(c) {
+            Some(p) => folded.push_str(p),
+            None => folded.push(c),
+        }
+    }
+    folded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
@@ -842,6 +887,49 @@ fn recessive_condition(gene: &str, phenotype: &Phenotype, conditions: &[Conditio
     supported
         .next()
         .is_some_and(|first| is_recessive(first) && supported.all(is_recessive))
+}
+
+/// The disease a hit is shown under. KCNQ1 and KCNH2 are listed for long QT
+/// syndrome, and ClinGen's SF v3.3 pairs make short QT syndrome reportable
+/// for both. The two change the QT interval in opposite directions, so a hit
+/// whose supported ClinVar conditions are all short QT is shown as short QT,
+/// and a hit that names both is shown as either.
+fn shown_phenotype(gene: &str, phenotype: &Phenotype, conditions: &[Condition]) -> String {
+    const SHORT_PHRASE: &str = "short qt syndrome";
+    let short_ids: &[&str] = match gene {
+        "KCNQ1" => &["MONDO:0000453", "OMIM:609621"],
+        "KCNH2" => &["MONDO:0000453", "OMIM:609620"],
+        _ => return phenotype.name.clone(),
+    };
+    let short = Phenotype {
+        name: String::new(),
+        ids: short_ids.iter().map(|s| (*s).to_owned()).collect(),
+        phrases: vec![SHORT_PHRASE.to_owned()],
+    };
+    let long = Phenotype {
+        name: String::new(),
+        ids: phenotype
+            .ids
+            .iter()
+            .filter(|id| !short_ids.contains(&disease_id(id)))
+            .cloned()
+            .collect(),
+        phrases: phenotype
+            .phrases
+            .iter()
+            .filter(|p| p.as_str() != SHORT_PHRASE)
+            .cloned()
+            .collect(),
+    };
+    let supported: Vec<_> = conditions.iter().filter(|c| phenotype.matches(c)).collect();
+    match (
+        supported.iter().any(|c| long.matches(c)),
+        supported.iter().any(|c| short.matches(c)),
+    ) {
+        (false, true) => "short QT syndrome".to_owned(),
+        (true, true) => format!("{} or short QT syndrome", phenotype.name),
+        _ => phenotype.name.clone(),
+    }
 }
 
 fn matches_phrase<'a>(name: &str, phrases: impl Iterator<Item = &'a str>) -> bool {
@@ -905,13 +993,13 @@ impl Phenotype {
     /// The VCF class is aggregated for the variant, with no class attached
     /// to individual conditions. Use the existing phenotype keys and shared
     /// condition IDs so known synonyms do not look like competing diseases.
-    fn ryr1_aggregate_review(&self, conditions: &[Condition]) -> Option<String> {
-        const GENE: &str = "RYR1";
+    fn aggregate_review(&self, gene: &str, conditions: &[Condition]) -> Option<String> {
         let matched: Vec<_> = conditions.iter().filter(|c| self.matches(c)).collect();
         if matched.is_empty() {
-            // RYR1 also causes myopathies. An umbrella condition alone provides
-            // insufficient evidence for an ACMG malignant hyperthermia result.
-            return (!conditions.iter().any(|c| explicit_disease(GENE, c)))
+            // RYR1 also causes myopathies, and CACNA1S periodic paralysis. An
+            // umbrella condition alone provides insufficient evidence for an
+            // ACMG malignant hyperthermia result.
+            return (!conditions.iter().any(|c| explicit_disease(gene, c)))
                 .then(|| format!(
                     "ClinVar's aggregate classification lacks a specific condition for {}. Check the condition-specific classification.",
                     self.name
@@ -920,7 +1008,7 @@ impl Phenotype {
         let competing: Vec<_> = conditions
             .iter()
             .filter(|c| {
-                explicit_disease(GENE, c)
+                explicit_disease(gene, c)
                     && !self.matches(c)
                     && !matched
                         .iter()
@@ -937,6 +1025,12 @@ impl Phenotype {
         })
     }
 }
+
+/// The genes ACMG lists for malignant hyperthermia. Each also causes other
+/// diseases (RYR1 myopathies, CACNA1S hypokalemic periodic paralysis), so a
+/// ClinVar class aggregated across conditions goes to review unless every
+/// explicit condition is malignant hyperthermia.
+const AGGREGATE_REVIEW: [&str; 2] = ["RYR1", "CACNA1S"];
 
 /// `{gene: phenotype}` of `acmg_sf.tsv`: the genes whose row has keys.
 pub fn phenotypes(assets: &str) -> Result<HashMap<String, Phenotype>, String> {
@@ -1045,18 +1139,22 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         f.insert(k.into(), v);
                     }
                     if let Some(p) = phenotype {
-                        f.insert("acmg_phenotype".into(), Value::Str(p.name.clone()));
+                        f.insert(
+                            "acmg_phenotype".into(),
+                            Value::Str(shown_phenotype(g, p, conditions)),
+                        );
                         f.insert(
                             "condition_not_acmg".into(),
                             Value::Bool(p.other_disease(g, conditions)),
                         );
                     }
                 }
-                // An aggregate RYR1 P/LP class can reflect myopathy even
-                // when the same allele is VUS for malignant hyperthermia.
+                // An aggregate RYR1 or CACNA1S P/LP class can reflect
+                // myopathy or periodic paralysis even when the same allele
+                // is VUS for malignant hyperthermia.
                 let review = phenotype
-                    .filter(|_| g == "RYR1")
-                    .and_then(|p| p.ryr1_aggregate_review(conditions));
+                    .filter(|_| AGGREGATE_REVIEW.contains(&g))
+                    .and_then(|p| p.aggregate_review(g, conditions));
                 if let Some(reason) = &review {
                     f.insert("rule_condition".into(), Value::Str(reason.clone()));
                 }
@@ -1580,6 +1678,29 @@ mod tests {
     }
 
     #[test]
+    fn accents_do_not_part_a_disease_from_its_plain_spelling() {
+        assert_eq!(words("Muir-Torré syndrome"), "muir torre syndrome");
+        assert_eq!(words("Alström syndrome"), "alstrom syndrome");
+        assert_eq!(
+            words("Imerslund-Gräsbeck syndrome"),
+            "imerslund grasbeck syndrome"
+        );
+        // The same letter written as a base letter and a combining mark.
+        assert_eq!(words("Muir-Torre\u{301} syndrome"), "muir torre syndrome");
+        for gene in ["MLH1", "MSH2"] {
+            // Counted: qualifying_sf_row checks the gene and no set-aside mark.
+            qualifying_sf_row(gene, "Muir-Torré syndrome", None);
+            // Muir-Torre's own OMIM id, under a name no key holds.
+            qualifying_sf_row(gene, "Sebaceous neoplasia syndrome", Some("OMIM:158320"));
+        }
+        assert!(super::super::carrier::matches_condition(
+            "ALMS1",
+            "Alström syndrome",
+            "Alstrom syndrome"
+        ));
+    }
+
+    #[test]
     fn hfe_specific_homozygote_has_the_same_witness_when_phased() {
         let report = |gt| {
             reported_sf_row_with_gt(
@@ -1725,15 +1846,14 @@ mod tests {
             }
             reverted.push('\n');
         }
-        let dir = std::env::temp_dir().join(format!("og-sf-clingen-red-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("acmg_sf.tsv"), reverted).unwrap();
+        let dir = crate::testutil::Dir::new("sf-clingen-red");
+        dir.put("acmg_sf.tsv", reverted);
         std::fs::copy(
             format!("{SF_CASE_ASSETS}/par_grch38.bed"),
-            dir.join("par_grch38.bed"),
+            dir.path("par_grch38.bed"),
         )
         .unwrap();
-        let assets = dir.to_str().unwrap();
+        let assets = dir.0.to_str().unwrap();
         for (gene, condition, id, omim, continuing, other) in [
             (
                 "KCNH2",
@@ -1778,7 +1898,50 @@ mod tests {
                 "{gene}: unrelated condition must remain in review"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_qt_hit_is_not_shown_as_long_qt() {
+        let shown = |gene: &str, condition: &str, id: Option<&str>| {
+            let Value::Object(row) = qualifying_sf_row(gene, condition, id) else {
+                unreachable!()
+            };
+            match row.get("acmg_phenotype") {
+                Some(Value::Str(p)) => p.clone(),
+                other => panic!("{gene} {condition}: {other:?}"),
+            }
+        };
+        for (gene, long, short_id) in [
+            ("KCNH2", "long QT syndrome type 2", "OMIM:609620"),
+            ("KCNQ1", "long QT syndrome type 1", "OMIM:609621"),
+        ] {
+            // Short QT alone, by name or by id: shown as short QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome 1", None),
+                "short QT syndrome"
+            );
+            assert_eq!(
+                shown(gene, "alternate submitted label", Some(short_id)),
+                "short QT syndrome"
+            );
+            // Long QT: the listed disease, unchanged.
+            assert_eq!(shown(gene, "Long QT syndrome", None), long);
+            // A panel term beside short QT does not make it long QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|not provided", None),
+                "short QT syndrome"
+            );
+            // Both named: either one.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|Long QT syndrome", None),
+                format!("{long} or short QT syndrome")
+            );
+        }
+        // Other genes keep the listed disease.
+        assert_eq!(
+            shown("SCN5A", "Long QT syndrome", None),
+            phenotypes(SF_CASE_ASSETS).unwrap()["SCN5A"].name
+        );
     }
 
     #[test]
@@ -1894,6 +2057,34 @@ mod tests {
     }
 
     #[test]
+    fn a_haploid_alt_call_gets_the_same_balance_check_as_pgp_call() {
+        // A male chrX call (ABCD1) from a ploidy-1 caller: GT is a lone `1`.
+        // csq-rank marks AD=24,6 PGP_CALL=weak (AB0.20); the report must too.
+        let f = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:60:30:24,6", &f);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.20 of the depth on a haploid call"]);
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:60:30:2,28", &f);
+        assert!(!weak, "{why:?}");
+    }
+
+    #[test]
+    fn a_two_alt_call_is_not_named_homozygous() {
+        // 1/2 carries two different alternate alleles: weak on balance, as
+        // PGP_CALL says, but the reason must not call it a homozygote.
+        let f = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1/2:60:100:90,5,5", &f);
+        assert!(weak);
+        assert_eq!(
+            why,
+            ["alt reads 0.10 of the depth on an all-alternate call"]
+        );
+        let (weak, why, ..) = call_check("GT:AD", "1|1:5,15", &f);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.75 of the depth on a homozygous call"]);
+    }
+
+    #[test]
     fn a_condition_matches_by_id_or_by_a_phrase_at_a_word_start() {
         let p = Phenotype::of(
             Some("MEN2"),
@@ -2005,6 +2196,25 @@ mod tests {
                 Some(true)
             )
             .is_err()
+        );
+        // Little evidence for haploinsufficiency is not evidence against it:
+        // the reason must not say loss of function is not the mechanism.
+        assert_eq!(
+            gate(
+                "PLN",
+                &no,
+                &k("chr6", 5),
+                true,
+                Some("stop_gained"),
+                Some(true)
+            ),
+            Err(
+                "a predicted loss-of-function call does not count in PLN: loss of function is not \
+                 an established cause of the disease ACMG lists it for (lof no in \
+                 assets/acmg_sf.tsv, from ClinGen's haploinsufficiency score); only a ClinVar P/LP \
+                 variant counts"
+                    .to_owned()
+            )
         );
         assert_eq!(
             gate("PCSK9", &no, &k("chr1", 5), false, None, Some(false)),

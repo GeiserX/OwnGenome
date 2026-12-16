@@ -1,0 +1,1 @@
+- Blood groups (step 41): the header of `scripts/41-bloodtype.sh` now lists the whole panel the step reads (Vel, Langereis, Junior, H with Bombay, secretor status, the Kell and Kidd nulls and HPA-7 to -35), not the older, shorter list.

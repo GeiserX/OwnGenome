@@ -7,7 +7,7 @@ Calls mitochondrial DNA variants with heteroplasmy fractions — detecting varia
 The main VCF (step 03) calls chrM as if it were a diploid nuclear contig. This step goes deeper, and step 12 then reads its calls for the haplogroup and the contamination check (run this step first):
 - **Heteroplasmy detection**: Identifies variants present in only a fraction of mtDNA copies (clinically important for mitochondrial diseases)
 - **Dedicated mitochondrial calling**: Mutect2's mitochondrial mode handles the unique properties of mtDNA (high copy number, circular genome, no recombination)
-- **Somatic-grade sensitivity**: Detects variants at allele fractions as low as 1-3%
+- **Low-level calls, within limits**: Mutect2 emits calls down to about 1% allele fraction (AF), but that is not a detection limit. In in-silico mixtures built from cell-line data, the gnomAD mtDNA study found sensitivity of 99% or more only from AF 0.05, and 32% at AF 0.01; those mixtures do not model NuMT misalignment. In its blood genomes it put NuMT misalignment at 43% or more of the calls from AF 0.01 to 0.05, and at about half of the calls at AF 0.01 ([Laricchia et al. 2022](https://doi.org/10.1101/gr.276013.121), Results and Discussion). The report counts heteroplasmy from AF 0.05 and flags calls under 0.10 (below). No detection limit has been validated in this pipeline, and the tissue sequenced (blood, saliva) changes what can be seen
 
 ## Tool
 - **GATK Mutect2** (Broad Institute) in `--mitochondria-mode`
@@ -141,10 +141,10 @@ NuMTs are copies of mitochondrial DNA in the nuclear genome. Their reads can map
 ## Interpreting Heteroplasmy
 | AF Level | Meaning |
 |---|---|
-| >0.95 | Homoplasmic — effectively fixed variant |
-| 0.10-0.95 | Heteroplasmic — mixed population, clinically significant threshold varies |
-| 0.03-0.10 | Low-level heteroplasmy — may be age-related somatic |
-| <0.03 | Near detection limit |
+| 0.95 and above | Homoplasmic — effectively fixed variant; not in the heteroplasmic count |
+| 0.10 to under 0.95 | Heteroplasmic — mixed population, clinically significant threshold varies |
+| 0.05 to under 0.10 | Low level — counted as heteroplasmic and flagged `low_af`. In blood genomes these are often NuMT reads or technical artefacts; confirm before reading one as biological, although true low-level heteroplasmy exists |
+| under 0.05 | Not counted as heteroplasmic and not flagged. Sensitivity falls here and NuMT false positives are common. A call of `assets/mito_confirmed.tsv`, or one with a ClinVar class other than benign, is still named with its AF. A call whose allele-specific filter could not be resolved is named only when it is pathogenic or likely pathogenic |
 
 Step 07 reads these calls for the aminoglycoside risk gene MT-RNR1: a PASS allele PharmCAT names (m.1555A>G, m.1494C>T and others) at AF 0.05 or more is passed to PharmCAT, heteroplasmic or not, because CPIC sets no heteroplasmy level at which aminoglycosides are safe ([Pharmacogenomics](07-pharmacogenomics.md#input-the-preprocessor-or-pharmcat-refuses)).
 
@@ -155,7 +155,7 @@ PASS alone does not make a call reliable, so `summary.json` flags two kinds of h
 - `origin_edge`: the bases the call changes touch m.1-500 or m.16000-16569, the edges above. Only when the calls have no `##og_shifted_pass=` line, so only when the shifted-reference pass did not run: after it, no call sits next to a reference end, and step 20's section of `summary.json` names the pass in `shifted_pass`.
 - `low_af`: the AF is under 0.10, the low-level range above. NuMT reads that the filter missed look like calls in this range.
 
-Each entry of `heteroplasmic_sites` carries both flags, and `heteroplasmic_origin_edge` and `heteroplasmic_low_af` count the flagged ones beside the `heteroplasmic` total. The rows of the annotation list carry the same two flags, so a ClinVar class on a flagged call reads as a class on a less reliable call. On those rows `origin_edge` is set for any listed call, homoplasmic or not, and `low_af` only for a heteroplasmic one. A flag never removes a call: the ClinVar pathogenic count and the confirmed variants still name it. A PASS m.3243A>G at AF 0.07 carries `low_af` and stays in both.
+Each entry of `heteroplasmic_sites` carries both flags, and `heteroplasmic_origin_edge` and `heteroplasmic_low_af` count the flagged ones beside the `heteroplasmic` total. Each entry, and each count, is one passing alternate allele at its own AF: a multiallelic site with alleles at AF 0.90 and 0.08 gives two entries, the second with `low_af`. The poly-C alleles of one site stay one length-heteroplasmy entry. The rows of the annotation list carry the same two flags, so a ClinVar class on a flagged call reads as a class on a less reliable call. On those rows `origin_edge` is set for any listed call, homoplasmic or not, and `low_af` only for a heteroplasmic one. A flag never removes a call: the ClinVar pathogenic count and the confirmed variants still name it. A PASS m.3243A>G at AF 0.07 carries `low_af` and stays in both.
 
 Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193), one C more or less, are found in most people and often read as a mix of lengths. The reports list them as "length heteroplasmy in the D-loop poly-C tracts" and leave them out of the heteroplasmic count. A call counts as in a tract when the bases it changes (an indel: the bases after its anchor base) overlap one.
 
@@ -169,7 +169,7 @@ In the Nextflow pipeline `MITO_DELETIONS` runs stages 7 and 8 on the same BAM, b
 - `--max-mnp-distance 0` prevents merging nearby variants into multi-nucleotide polymorphisms.
 - The GATK Docker image is large (~2.2 GB) but well-maintained and versioned.
 - Disease annotation: ClinVar and gnomAD come with the step (`${SAMPLE}_chrM_annotated.tsv`); [MITOMAP](https://www.mitomap.org/) is a manual lookup in a browser, as it refuses scripted requests.
-- Some mitochondrial diseases require heteroplasmy above a tissue-specific threshold (e.g., m.3243A>G MELAS requires >60% in blood).
+- The heteroplasmy level at which a variant causes disease differs by variant and by tissue, and no fixed blood level sets it. For m.3243A>G (MELAS, maternally inherited diabetes and deafness) the level in blood is often lower than in muscle or urine and falls with age, and it can be undetectable in blood in an affected person. A low blood level therefore does not rule out the disease; a clinician can test urine or another tissue.
 
 ## What is not done, and why
 

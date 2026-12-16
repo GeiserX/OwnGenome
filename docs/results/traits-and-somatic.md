@@ -2,7 +2,9 @@
 
 Part of [Interpreting Your Results](../interpreting-results.md). Read [Before You Look](../interpreting-results.md#before-you-look-what-the-pipeline-can-tell-you) first.
 
-## Telomere Length (Step 10)
+<a id="telomere-length-step-10"></a>
+
+## Relative Telomere Content (Step 10)
 
 ### What It Means
 
@@ -13,13 +15,13 @@ Telomeres are protective caps at the ends of chromosomes that shorten with cell 
 - **Higher `tel_content` = more telomeric reads** (generally correlates with longer telomeres)
 - **Lower `tel_content` = fewer telomeric reads** (generally correlates with shorter telomeres)
 - There is no universal "normal" range — compare between samples of similar age, sequenced on the same platform
-- Typical `tel_content` for 30X WGS: 300-800 (varies by sequencing platform and coverage)
 
 ### Limitations
 
 - **Not a clinical telomere length measurement.** TelomereHunter was developed for cancer genome analysis, not as a validated healthy-population aging assay
 - **Not an age.** Telomere length follows age only across a population. For one person it is a rough estimate, and it is not an established standalone risk marker (Vaiserman and Krasnienkov 2021, Frontiers in Genetics 11:630186, https://doi.org/10.3389/fgene.2020.630186)
-- Short-read WGS systematically underestimates telomere length compared to dedicated assays (TRF, FlowFISH)
+- `tel_content` is a relative content, not a length: it cannot be converted to kilobases or compared with a length from a dedicated assay (TRF, Flow-FISH)
+- Step 10 does not measure telomere length. Short-read methods such as TelSeq or Computel estimate a mean length in kilobases, and dedicated assays (TRF, Flow-FISH) measure it; step 10 runs none of them
 - Useful only for **relative comparisons** between samples run on the same platform — not absolute measurements and not individual health predictions
 
 ---
@@ -57,7 +59,7 @@ The text and HTML reports and the live results card show the low-quality genotyp
 
 ## Blood groups (Step 41)
 
-The ABO markers cover common alleles. RhD can require read depth, and the Duffy prediction can depend on whether the VCF phases its markers together. The reports and live results show the ABO and RhD limits and the Duffy phase when the summary supplies those notes. The original notes are in the step's blood-group TSV. See [Blood Group Genotyping](../41-bloodtype.md).
+The ABO markers cover common alleles. RhD always needs RHD read depth from the BAM, because the common RhD-negative allele deletes the whole RHD gene, which a VCF does not show. The Duffy prediction can depend on whether the VCF phases its markers together. The reports and live results show the ABO and RhD limits and the Duffy phase when the summary supplies those notes. The original notes are in the step's blood-group TSV. See [Blood Group Genotyping](../41-bloodtype.md).
 
 ## Clonal haematopoiesis (Step 49)
 

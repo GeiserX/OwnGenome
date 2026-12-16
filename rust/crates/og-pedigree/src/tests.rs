@@ -163,6 +163,12 @@ fn par_is_bed() {
     let par = Par::read(p.to_str()).unwrap();
     assert!(!par.contains("chrX", 10) && par.contains("chrX", 11) && par.contains("chrX", 20));
     assert!(!par.contains("chrX", 21) && !par.contains("chrY", 15));
+    // A span shares a base with it when it touches positions 11 to 20.
+    assert!(!par.overlaps("chrX", 1, 10) && par.overlaps("chrX", 1, 11));
+    assert!(par.overlaps("chrX", 20, 30) && !par.overlaps("chrX", 21, 30));
+    assert!(par.overlaps("chrX", 1, 100), "a span that crosses it");
+    assert!(!par.overlaps("chrY", 1, 100));
+    assert!(par.lists("chrX") && !par.lists("chrY") && !par.lists("X"));
     assert!(Par::read(None).unwrap().is_empty());
     std::fs::write(&p, "chrX\tten\t20\n").unwrap();
     assert!(Par::read(p.to_str()).is_err());
@@ -194,4 +200,27 @@ fn distantly_related_partners_do_not_say_unrelated() {
         declared_relationship("A", "B", &members, 0.125),
         "partners, third degree"
     );
+}
+
+#[test]
+fn relatives_beyond_third_degree_are_not_declared_unrelated() {
+    // d and e are first cousins once removed (1/16), e and f second
+    // cousins (1/32): below the third-degree bin, still relatives.
+    let (m, errors) = members(
+        "sample\tfather\tmother\tpartner\n\
+         gp\t.\t.\t.\ngm\t.\t.\t.\n\
+         a\tgp\tgm\t.\nb\tgp\tgm\t.\n\
+         c\ta\t.\t.\nd\t.\tb\t.\ne\tc\t.\t.\nf\t.\td\t.\n",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut kin = Kinship::new(&m);
+    for (x, y, want) in [("d", "e", 0.0625), ("e", "f", 0.03125)] {
+        let got = 2.0 * kin.phi(x, y);
+        assert!((got - want).abs() < 1e-9, "{x} {y}: {got}");
+        assert_eq!(
+            declared_relationship(x, y, &m, got),
+            "fourth degree or more distant",
+            "{x} {y}"
+        );
+    }
 }

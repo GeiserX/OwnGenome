@@ -22,7 +22,7 @@ Decide what you want to know before you open the reports. A default run looks fu
     The default `--tools` of a direct `nextflow run` has neither `clinvar` nor `cpsr`, so that run screens no secondary findings. To screen them, add `clinvar` (with `--clinvar` and `--clinvar_index`) and `cpsr` (with `--pcgr_data` and `--vep_cache_cpsr`) to `--tools`, as in the [example with the tools that need databases](getting-started.md#nextflow-directly). `run-all.sh` passes all of these for you.
 - **APOE and Alzheimer's disease.** Step 25 computes a score for late-onset Alzheimer's disease (PGS000334). Its two largest weights are the APOE variants rs429358 and rs7412, which define the ε2, ε3 and ε4 alleles, and the summary report lists that score with the others. The ε4 allele raises the risk; it does not say who will get the disease. Many people choose not to learn their APOE status. Decide before you open the step 25 output.
 - **Your relatives.** A result about you is also information about your family. You share half your DNA with each parent and child, and about half with each brother or sister. Take a pathogenic variant on one copy of a gene on chromosomes 1 to 22. Each of your children has a 50% chance to inherit it. One of your parents most likely carries it too, unless it arose new in you (de novo). If a parent carries it, each brother or sister has a 50% chance to carry it. A variant on chromosome X, or one on both copies of a gene, follows other patterns. Whether a relative who carries the variant is affected depends on the gene. In a dominant gene one copy can cause the disease, though not always. In a recessive gene one copy makes a carrier. Comparing two genomes (see [multi-sample](multi-sample.md)) can also reveal unexpected family relationships.
-- **Insurance.** The rules depend on where you live. In the United States, GINA stops health insurers and employers from using genetic information, but it does not cover life, disability or long-term-care insurance. Elsewhere the rules differ. Some insurers ask whether you have had a genetic test, and a result entered in your medical record can count. Check what applies to you before you act on a finding.
+- **Insurance.** The rules depend on where you live. In the United States, GINA stops covered health plans and most employers from using genetic information. Its employment rules do not apply to employers with fewer than 15 employees or to the US military, which may use genetic information in employment decisions. Its health-insurance protections include the Veterans Health Administration. TRICARE may not use genetic information for coverage, underwriting or premiums, but TRICARE depends on military employment, so a result can still affect access to it. GINA does not cover life, disability or long-term-care insurance. Elsewhere the rules differ. Some insurers ask whether you have had a genetic test, and a result entered in your medical record can count. Check what applies to you before you act on a finding.
 - **Some genes cannot be read well with short reads.** In a gene inside a segmental duplication, over a false duplication of GRCh38 or only on an ALT contig, short reads often fit two places equally and get mapping quality 0, so no caller uses them. A "no finding" in such a gene says nothing. The report's section "Genes this genome could not read reliably" (Quality chapter, from step 16b) lists the genes of `assets/callability_genes.tsv` where fewer than 90% of the bases had 10 or more reads of mapping quality 20 or more, with the share each reached, and the genes the default reference cannot hold at all ("not on this reference": GSTT1, HLA-DRB3, HLA-DRB4, several KIR genes and others). Genes with a step of their own (SMN1 and SMN2 in step 35, the pypgx genes in step 32, HBA1, HBA2, LPA and RHD in the depth engine) are listed apart; read that step's section for them. GSTT1 is not one of them: step 32 cannot call it on the default reference. [Step 16b](16b-mosdepth.md#gene-callability) says where the list comes from.
 - [Turn off secondary findings](results/secondary-findings.md#turn-off-secondary-findings) to hide them in the report, the live site and the OwnHealth handoff. CPSR still reports primary cancer findings.
 
@@ -92,7 +92,7 @@ Each chapter of the report has its own page in this guide. The links below keep 
     - [Ancient Populations (Step 44, opt-in)](results/ancestry-and-lineage.md#ancient-populations-step-44-opt-in){ #ancient-populations-step-44-opt-in }
     - [Polygenic Risk Scores (Step 25)](results/ancestry-and-lineage.md#polygenic-risk-scores-step-25){ #polygenic-risk-scores-step-25 }
 - [Telomeres and Somatic Variants](results/traits-and-somatic.md)
-    - [Telomere Length (Step 10)](results/traits-and-somatic.md#telomere-length-step-10){ #telomere-length-step-10 }: [What It Means](results/traits-and-somatic.md#what-it-means){ #what-it-means }, [How to Interpret](results/traits-and-somatic.md#how-to-interpret){ #how-to-interpret }, [Limitations](results/traits-and-somatic.md#limitations){ #limitations }
+    - [Relative Telomere Content (Step 10)](results/traits-and-somatic.md#relative-telomere-content-step-10){ #telomere-length-step-10 }: [What It Means](results/traits-and-somatic.md#what-it-means){ #what-it-means }, [How to Interpret](results/traits-and-somatic.md#how-to-interpret){ #how-to-interpret }, [Limitations](results/traits-and-somatic.md#limitations){ #limitations }
     - [Somatic Variants (Step 29) [EXPERIMENTAL]](results/traits-and-somatic.md#somatic-variants-step-29-experimental){ #somatic-variants-step-29-experimental }
 - [Data Quality and Reports](results/quality.md)
     - [Reads, Alignment, Variant Calling and Coverage (Steps 1b, 2, 3, 16, 16b)](results/quality.md#reads-alignment-variant-calling-and-coverage-steps-1b-2-3-16-16b){ #reads-alignment-variant-calling-and-coverage-steps-1b-2-3-16-16b }
@@ -103,10 +103,10 @@ Each chapter of the report has its own page in this guide. The links below keep 
 ## What to Do Next
 
 1. **Share your PharmCAT report** with your prescribing physician or pharmacist
-2. **Review ClinVar pathogenic hits** — check if any are in dominant genes or if you're homozygous for recessive genes
+2. **Review ClinVar pathogenic hits** — check if any are in dominant genes, on the X chromosome or in the mitochondrial DNA, or if you carry two copies of a recessive gene's variants ([which hits need follow-up](results/clinvar.md#clinvar-screen-step-6))
 3. **Read the CPSR HTML report** (when step 17 ran) — it's designed for clinical interpretation and will highlight anything that needs attention
 4. **If you find something concerning:** Don't panic. Discuss with a genetic counselor. Many "pathogenic" variants have incomplete penetrance (not everyone with the variant gets the disease)
-5. **For carrier status findings:** Relevant mainly for family planning. If both partners carry the same recessive condition, each child has a 25% chance of being affected
+5. **For carrier status findings:** Relevant mainly for family planning. If both partners carry a pathogenic variant for the same recessive condition, each child has a 25% chance of inheriting both; whether that causes disease depends on the variants and the condition
 
 ---
 
@@ -180,9 +180,9 @@ DPYD       *x/*y               <phenotype>             5-FU
 SLCO1B1    *x/*y               <phenotype>             Statins
 ```
 
-The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer (Normal or Decreased Function for transporters such as SLCO1B1).
+The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer for enzymes such as CYP2C19, and Increased, Normal, Decreased, Possible Decreased or Poor Function for SLCO1B1 ([CPIC statin guideline](https://cpicpgx.org/guidelines/cpic-guideline-for-statins/)). Other genes have their own labels. A call the genotype cannot settle reads Indeterminate, but a definite phenotype can still hide uncertainty: from unphased TPMT data PharmCAT can report `*1/*3A` (Intermediate) while it cannot rule out `*3B/*3C` (Poor). Read the diplotype and any alternatives the report lists.
 
-Typically 18-21 of PharmCAT's 23 genes will have confident calls. CYP2D6 may be "Inconclusive" from short-read WGS (known limitation).
+PharmCAT 3.4.0 reports 23 genes. It matches 19 of them from the VCF. CYP2D6, HLA-A, HLA-B and MT-RNR1 it takes only as calls from other steps: step 36 for HLA-A, HLA-B and CYP2D6, step 20's chrM calls for MT-RNR1. A gene without a call reads "Not called" or "No Result", which is not a normal result. A default run gives PharmCAT no CYP2D6 call: step 36 passes one only when pypgx and the opt-in Cyrius (step 21) give the same diplotype and the depth at CYP2D6 passes its check.
 
 ### ExpansionHunter (Step 9)
 
@@ -225,7 +225,7 @@ NOTE: Centromeric ROH (chr1:125-143MB, chr9:42-60MB, chr18:15-20MB) are technica
 
 No line under the heading means no segment of 5 Mb or more: no evidence of related parents. If there are some, add them up and compare the total with the table in [step 11](11-roh-analysis.md#total-roh-and-parental-relationship).
 
-### Telomere Length (Step 10) { #telomere-length-step-10_1 }
+### Relative Telomere Content (Step 10) { #telomere-length-step-10_1 }
 
 ```
 tel_content: <value>
@@ -248,7 +248,7 @@ Found something interesting? These free tools help you dig deeper:
 ### Database Lookups
 
 - **[ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/)** — Search by rsID, gene name, or genomic position. Check the review status (stars) and submission history.
-- **[gnomAD](https://gnomad.broadinstitute.org/)** — Search any variant to see its population frequency across 800,000+ individuals (v4). If common in gnomAD, almost certainly benign.
+- **[gnomAD](https://gnomad.broadinstitute.org/)** — Search any variant to see its population frequency across 800,000+ individuals (v4). A variant common in gnomAD is usually benign, but some disease alleles are common, mostly recessive or low-penetrance ones: see [gnomAD Frequency](results/clinvar.md#gnomad-frequency-your-best-sanity-check).
 - **[OMIM](https://www.omim.org/)** — The definitive catalog of genetic disorders. Search by gene name to understand what conditions it causes and the inheritance pattern.
 - **[GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1116/)** — Expert-written disease descriptions for genetic conditions. The single best resource for understanding a specific genetic disease.
 
@@ -258,7 +258,7 @@ Found something interesting? These free tools help you dig deeper:
 
 An important caveat: **different annotation tools may classify the same variant differently**.
 
-VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. Studies have shown that they disagree on consequence predictions for ~5-10% of variants, particularly at splice sites and multi-transcript genes.
+VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant annotation tools. They disagree most on the calls that matter most. In one comparison (McCarthy et al., Genome Medicine 2014), ANNOVAR and VEP on the same Ensembl transcripts agreed on 87% of exonic variants but only 65% of loss-of-function variants. The same tool on RefSeq versus Ensembl transcripts agreed on only 44% of loss-of-function variants. Transcript choice matters as much as the tool: read the consequence on the MANE Select transcript, which step 23 uses first (its `TRANSCRIPT` column says `MANE`), and treat a HIGH call that holds only on another transcript with more doubt.
 
 **What this means for you:**
 - If VEP says a variant is "HIGH impact" but ClinVar says it is benign, **trust ClinVar** (human-reviewed evidence > computational prediction)
@@ -277,8 +277,8 @@ A clean result from these steps says nothing about the following. Each needs a d
 - **Copy-number changes in genes with a near-identical copy**, except the loci the opt-in step 35 counts: SMN1/SMN2, GBA1, PMS2, STRC, NCF1, C4A/C4B, the CFH cluster and the rest of its [paralog catalog](35-paralogs.md#the-paralog-catalog), the number of alpha-globin genes, the dosage loci HP, LCE3B/LCE3C and CCL3L1 ([copy number loci](cn-loci.md)), and CYP21A2 deletions and possible gene conversions, read from depth and six sites where CYP21A2 differs from its pseudogene ([the CYP21A2 row](cn-loci.md#the-cyp21a2-row)). For every catalog locus but SMN1, step 35 counts the gene and its paralog together: it can show a copy lost or gained, not which copy. Most alpha-thalassaemia changes (HBA1/HBA2 deletions) sit in regions where short reads cannot tell the gene from its paralog. The CYP21A2 call is a screen: it does not say which chromosome carries a change, and a two-copy result does not rule out two copies on one chromosome and none on the other. The VCF-based screens do not see them, and without step 35 neither is SMA carrier status. Step 35 counts HBA1 and HBA2 together from read depth: it can show a gene lost, not which one or on which chromosome. The count has been checked on one real genome only (HG002, four genes), so a count under four is marked unconfirmed and needs a clinical test. When the estimate is one gene or more, a BAM whose aligner gives no mapping-quality-0 reads over the two genes (novoalign by default) is reported as not assessed, because the reads that fit both genes are missing from it. Step 35 estimates SMN1 copy number but cannot see a "2+0" carrier; SMA carrier status still needs a clinical SMN1 test.
 - **Mobile-element insertions**, unless the opt-in step 50 ran. Manta reports insertions but does not classify them as Alu, LINE-1 or SVA insertions; step 50 (MEGAnE) does, and reads three known disease insertions.
 - **Methylation and phasing from long reads.** The long-read branch stops at alignment, small variants and structural variants; see the [long-read guide](long-read-guide.md).
-- **Mosaic copy-neutral loss of heterozygosity**, present in only some cells (common in blood with age). Step 11 sees runs of homozygosity that are in every cell; it cannot see a change carried by a fraction of them.
-- **Repeat expansions outside STRchive's 82 disease loci** (ExpansionHunter's 31 without `setup.sh`'s STRchive catalog), the seven of them whose repeat short reads cannot size or STRchive gives no threshold for, and accurate sizing of very large expansions.
+- **Mosaic copy-neutral loss of heterozygosity**, present in only some cells (common in blood with age), unless the opt-in [step 51](51-mocha.md) (MoChA) ran and assessed the sample. Step 11 sees runs of homozygosity that are in every cell; it cannot see a change carried by a fraction of them. Step 51 reads the autosomes only and reports a large event only when its share of cells is at or above a floor ([at least 5%](51-mocha.md#how-it-works), higher at lower depth); an event above the floor is not always found, so no call from step 51 does not rule one out.
+- **Repeat expansions outside STRchive's 82 disease loci** (ExpansionHunter's 31 without `setup.sh`'s STRchive catalog) and accurate sizing of very large expansions. Of the 82 STRchive loci, step 9b grades 62 by size. The [other 20](09-str-expansions.md#which-catalog-runs) are genotyped without a size grade.
 
 ## What Each Clinical Section Is Validated For
 
@@ -299,6 +299,6 @@ No section has been through clinical validation. CI and the benchmarks check eac
 
 - **This is not a clinical diagnosis.** These tools use the same algorithms as clinical labs, but the pipeline has not been clinically validated.
 - **False positives exist.** Short-read WGS has limitations in repetitive regions, homologous genes (CYP2D6, HLA), and structural variants.
-- **False negatives exist.** Some pathogenic variants are in regions that short reads can't cover (deep intronic, repeat expansions beyond read length, large structural variants).
+- **False negatives exist.** Short reads have trouble in segmental duplications (some duplicated regions can still yield calls, but mapping is difficult and calls need caution), have limited accuracy for repeat expansions longer than a read (ExpansionHunter can estimate some with important limits, and certain loci need a custom catalog; see [step 9](09-str-expansions.md#notes)), and do not always detect large structural variants. Deep intronic variants are different: WGS reads them like the rest of the genome, but their effect on splicing is hard to tell, so filters built around exons pass over them. Step 6 checks a short list of known deep intronic sites ([the always-report list](06-clinvar-screen.md#the-always-report-list)); others are not interpreted.
 - **VUS (Variants of Uncertain Significance)** are not actionable. They may be reclassified in the future as more data accumulates.
 - **ClinVar classifications can change.** A variant classified as pathogenic today may be reclassified as benign (or vice versa) as new evidence emerges. Re-run step 6 periodically with updated ClinVar databases.

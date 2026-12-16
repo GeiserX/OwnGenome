@@ -232,7 +232,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut rows = Vec::new();
             let mut gauge = Vec::new();
             let mut penetrance = Vec::new();
-            for l in array(d, "loci")? {
+            let mut no_calls = 0;
+            let loci = array(d, "loci")?;
+            for l in loci {
                 object_row(l)?;
                 let taf1 = repeats::taf1_reference_repeat(l)?;
                 let flagged = !taf1 && repeat_flags(repeat_status(l)?).next().is_some();
@@ -241,6 +243,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let clinical = repeats::clinical_status(l)?;
                 let withheld = repeats::withheld_in_saved_summary(d, l)?;
                 let no_call = string(l, "sizing") == "no_call";
+                no_calls += usize::from(no_call);
                 out.attention |= !no_call
                     && !benign_rfc1(l)
                     && !withheld
@@ -293,7 +296,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     penetrance.push(val(l, "penetrance").clone());
                 }
             }
-            out.fact("Loci tested", cell(val(d, "records")));
+            // A record with no genotype is in the output but was not sized.
+            out.fact("Loci in output", cell(val(d, "records")));
+            out.fact("No call", no_calls.to_string());
+            if !loci.is_empty() && no_calls == loci.len() {
+                // Nothing sized is no negative screen: keep the card out of
+                // "Assessed, no finding".
+                out.attention = true;
+                out.lines.push(
+                    "Not assessed: ExpansionHunter sized no repeat at any locus (every locus in \
+                     the output is a no call), so this is not a negative repeat screen."
+                        .to_owned(),
+                );
+            }
             out.fact(
                 "Outside Stranger's \"normal\"",
                 if truthy(val(d, "stranger")) {
@@ -362,7 +377,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 d,
                 &[
                     ("PASS variants on chrM", "pass"),
-                    ("Heteroplasmic sites", "heteroplasmic"),
+                    ("Heteroplasmic alleles", "heteroplasmic"),
                 ],
             );
             let a = val(d, "annotation");
@@ -507,7 +522,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Calls reported",
                 get(d, "calls_reported").map_or_else(|| calls.len().to_string(), cell),
             );
-            out.fact("Smallest cell fraction it can see", cell(val(d, "floor")));
+            // The floor is where reporting starts, not what MoChA is sure to
+            // find: its read-sampling part is worked out for a 10 Mb event,
+            // and phasing errors and read bias are not in it.
+            let floor = cell(val(d, "floor"));
+            let floor = if matches!(floor.as_str(), "" | ".") {
+                floor
+            } else {
+                format!(
+                    "{floor}: nothing below it is reported, and an event above it can still be \
+                     missed (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+                )
+            };
+            out.fact("Reporting floor (cell fraction)", floor);
             out.fields_table(
                 &[
                     "Chromosome",
@@ -780,14 +807,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let chrom = val(c, "chrom");
             let start = val(c, "start");
             let fraction = val(c, "cell_fraction");
+            // MoChA's Undetermined: it could not tell the type, so the
+            // sentence names no gain, loss or CN-LOH and says so.
+            let (what, unknown) = if kind == "undetermined" {
+                (
+                    "mosaic change of unknown type".to_owned(),
+                    ", but could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity",
+                )
+            } else {
+                (kind, "")
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
                     "mosaic-mca",
                     &["mca", &text_or_null(chrom), &text_or_null(start)],
-                    format!("A {kind} on {} in some blood cells", text(chrom)),
+                    format!("A {what} on {} in some blood cells", text(chrom)),
                     format!(
-                        "MoChA sees a {kind} of {} Mb on {} in a share of the blood cells ({}).",
+                        "MoChA sees a {what} of {} Mb on {} in a share of the blood cells ({}){unknown}.",
                         text(val(c, "length_mb")),
                         text(chrom),
                         text(fraction)
@@ -1077,6 +1114,41 @@ mod tests {
             .collect()
     }
 
+    /// MoChA's Undetermined type is not a noun: the finding says the
+    /// change is of unknown type and that MoChA could not tell a gain, a
+    /// loss or CN-LOH apart. Control: a loss keeps its word. The calls are
+    /// invented.
+    #[test]
+    fn an_undetermined_mosaic_change_says_its_type_is_unknown() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"calls": [
+                {"type": "undetermined", "chrom": "chr7", "start": 1000000, "end": 13300000,
+                 "length_mb": "12.3", "cell_fraction": "0.05"},
+                {"type": "loss", "chrom": "chr13", "start": 1000000, "end": 3000000,
+                 "length_mb": "2.0", "cell_fraction": "0.12"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        let mca: Vec<_> = found
+            .iter()
+            .filter(|f| f.title.contains("blood cells"))
+            .collect();
+        assert_eq!(mca.len(), 2, "{}", found.len());
+        assert_eq!(
+            mca[0].title,
+            "A mosaic change of unknown type on chr7 in some blood cells"
+        );
+        assert!(!mca[0].text.contains("a undetermined"), "{}", mca[0].text);
+        assert!(
+            mca[0]
+                .text
+                .contains("could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity"),
+            "{}",
+            mca[0].text
+        );
+        assert!(mca[0].text.contains("12.3 Mb"), "{}", mca[0].text);
+        assert_eq!(mca[1].title, "A loss on chr13 in some blood cells");
+    }
+
     #[test]
     fn cnvpytor_class_five_with_unresolved_genotype_stays_review() {
         let summary = parse(
@@ -1172,6 +1244,34 @@ mod tests {
             !shown.lines[0].contains("common count"),
             "{:?}",
             shown.lines
+        );
+    }
+
+    /// The MoChA floor is a reporting cut-off, not a detection limit: the
+    /// card names it so and says that events above it can be missed.
+    #[test]
+    fn live_mocha_floor_is_a_reporting_floor_not_a_detection_limit() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"status": "assessed", "calls": [],
+                "calls_reported": 0, "calls_mocha": 3, "floor": "0.05", "floor_read": "0.021",
+                "floor_min": "0.05", "depth": "30", "het_sites": "2900000",
+                "chromosomes": "chr1-chr22"}}"#,
+        );
+        let shown = card("mosaic-mca", &summary).unwrap();
+        let labels: Vec<String> = shown
+            .facts
+            .iter()
+            .map(|f| text(&list(f)[0]).to_owned())
+            .collect();
+        assert!(!labels.iter().any(|l| l.contains("can see")), "{labels:?}");
+        assert!(
+            shown.facts.contains(&strings([
+                "Reporting floor (cell fraction)",
+                "0.05: nothing below it is reported, and an event above it can still be missed \
+                 (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+            ])),
+            "{:?}",
+            shown.facts
         );
     }
 
@@ -1302,6 +1402,33 @@ mod tests {
             ));
             assert_eq!(card("expansions", &summary).unwrap().attention, expected);
         }
+    }
+
+    /// A locus STRchive rates only Limited stays a review finding: the
+    /// summary grades its full mutation uncertain, with the note.
+    #[test]
+    fn live_weak_strchive_link_is_reviewed_not_acted_on() {
+        let repeat = |locus: &str, extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "{locus}", "repeat_count": "12/25", "status": "full_mutation",
+                    "normal_max": "15", "pathologic_min": "25", "ci": "12-12/25-25",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let weak = repeat(
+            "TBX1",
+            r#", "clinical_status": "uncertain", "clinical_note": "STRchive rates the evidence for this repeat-disease link as Limited: few reports support it. A count in this range is not an established diagnosis.", "clinical_citation": "https://strchive.org/critria/""#,
+        );
+        let found = findings_of(&weak);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert!(found[0].text.contains("as Limited"));
+        assert!(!found[0].text.contains("See a clinical geneticist"));
+        // Control: the same grade with no clinical note is an action.
+        let plain = findings_of(&repeat("HTT", ""));
+        assert_eq!(plain[0].level, Level::Act);
     }
 
     #[test]
@@ -1571,5 +1698,59 @@ mod tests {
             strings(["KIV-2 repeats", "29.4 (95% interval 23.8 to 35.8)"])
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
+    }
+
+    /// An ExpansionHunter record with no genotype is a locus in the output,
+    /// not a sized one. The card counts the no-calls, and a run where every
+    /// locus is a no-call is not read as a negative repeat screen.
+    #[test]
+    fn live_repeat_card_counts_no_calls_and_flags_an_all_no_call_run() {
+        let page = |loci: &str| {
+            let raw = format!(
+                r#"{{"sections": {{"expansions": {{"state": "ok", "step": "10",
+                    "data": {{"records": 2, "loci": [{loci}]}}}}}}}}"#
+            );
+            crate::results::build("S", &pycompat::json::loads(&raw).unwrap(), None).unwrap()
+        };
+        let card_of = |page: &Value| {
+            rows(val(page, "chapters"))
+                .iter()
+                .flat_map(|ch| rows(val(ch, "sections")))
+                .find(|c| str_val(val(c, "id")) == "expansions")
+                .cloned()
+                .expect("the repeat card")
+        };
+        let fact = |card: &Value, label: &str| {
+            rows(val(card, "facts"))
+                .iter()
+                .map(|f| list(f).iter().map(text).collect::<Vec<_>>())
+                .find(|f| f[0] == label)
+                .map(|f| f[1].clone())
+        };
+        const NO_CALL: &str = r#"{"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"},
+            {"locus": "HTT", "repeat_count": ".", "sizing": "no_call", "status": "normal"}"#;
+        let all = card_of(&page(NO_CALL));
+        assert_eq!(fact(&all, "Loci in output").as_deref(), Some("2"));
+        assert_eq!(fact(&all, "Loci tested"), None);
+        assert_eq!(fact(&all, "No call").as_deref(), Some("2"));
+        assert_eq!(val(&all, "attention"), &Value::Bool(true));
+        assert_ne!(val(&all, "section"), &int(8), "{all:?}");
+        assert!(
+            list(val(&all, "lines"))
+                .iter()
+                .any(|l| text(l).starts_with("Not assessed")),
+            "{all:?}"
+        );
+        const MIXED: &str = r#"{"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"},
+            {"locus": "HTT", "repeat_count": "17/19", "sizing": "sized", "status": "normal"}"#;
+        let mixed = card_of(&page(MIXED));
+        assert_eq!(fact(&mixed, "Loci in output").as_deref(), Some("2"));
+        assert_eq!(fact(&mixed, "No call").as_deref(), Some("1"));
+        assert_eq!(val(&mixed, "attention"), &Value::Bool(false));
+        assert!(
+            !list(val(&mixed, "lines"))
+                .iter()
+                .any(|l| text(l).starts_with("Not assessed"))
+        );
     }
 }

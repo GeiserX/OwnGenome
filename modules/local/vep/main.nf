@@ -39,8 +39,8 @@ process VEP_NORM {
     P=${meta.id}.vep_norm_pass.tmp.vcf.gz N=${meta.id}.vep_norm_split.tmp.vcf.gz T=${meta.id}.vep_norm_contigs.tmp.tsv
     bcftools view -f PASS,. -Oz -o \$P ${vcf}
     # -T keeps the contigs the reference holds: bcftools norm stops at the
-    # first record whose contig the FASTA lacks. -c w warns on a REF base
-    # that differs.
+    # first record whose contig the FASTA lacks. -c wx warns on a REF base
+    # that differs and leaves the record out, as step 13 does.
     awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > \$T
     OFF_REF=\$(bcftools index -s ${vcf} \\
         | awk -F'\\t' 'NR == FNR {ref[\$1] = 1; next} \$3 > 0 && !(\$1 in ref) {n++} END {print n + 0}' ${reference_fai} -)
@@ -53,7 +53,16 @@ process VEP_NORM {
     # bcftools early and, under pipefail, fail the test.
     HDR=\$(bcftools view -h \$P)
     case "\$HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM="--keep-sum AD" ;; esac
-    bcftools norm -m -any \$KEEP_SUM -c w -f ${reference} -T \$T -Oz -o \$N \$P
+    if ! bcftools norm -m -any \$KEEP_SUM -c wx -f ${reference} -T \$T -Oz -o \$N \$P 2> norm.log; then
+        cat norm.log >&2
+        exit 1
+    fi
+    cat norm.log >&2
+    REF_MISMATCH=\$(grep -c '^REF_MISMATCH' norm.log || true)
+    if [ "\$REF_MISMATCH" -gt 0 ]; then
+        echo "NOTICE: \$REF_MISMATCH records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they are left out of the annotation. The first: \$(awk -F'\\t' '/^REF_MISMATCH/ && n < 5 {printf "%s%s:%s", (n++ ? ", " : ""), \$2, \$3}' norm.log). Check that the VCF was called on this reference."
+    fi
+    rm -f norm.log
     # Keep the observed ALT of a partial GT, leaving its unread copy missing.
     bcftools view -i 'ALT!="." && GT~"[1-9]"' -Oz -o ${meta.id}.norm.vcf.gz \$N
     bcftools index -t ${meta.id}.norm.vcf.gz
@@ -78,11 +87,77 @@ process VEP_NORM {
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    VEP_CLINVAR_NORM — the --clinvar file split and left-aligned, for VEP --custom
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    VEP --custom with type=exact matches an allele only as both files write
+    it, and VEP_NORM left-aligns the sample, so ClinVar goes in left-aligned
+    too: an indel ClinVar writes right-shifted in a repeat would otherwise
+    get no ClinVar_CLNSIG. The same commands as the screen's copy
+    (CLINVAR_SCREEN step 1 and scripts/06): the records on the reference's
+    contigs (bcftools norm stops at the first record whose contig the FASTA
+    lacks), multiallelic records split and indels left-aligned against the
+    reference. Runs once per run; every VEP task reads its output.
+
+    Equivalent to: the ClinVar copy scripts/13-vep-annotation.sh gives VEP
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+*/
+
+process VEP_CLINVAR_NORM {
+    tag "clinvar"
+    label 'process_low'
+
+    input:
+    // Staged in a folder of their own, so an input named like the output
+    // cannot be the file bcftools sort writes.
+    path(clinvar, stageAs: 'clinvar_in/*')
+    path(clinvar_index, stageAs: 'clinvar_in/*')  // staged beside it
+    path(reference)
+    path(reference_fai)  // staged beside the FASTA
+
+    output:
+    path("clinvar_vep.norm.vcf.gz"),     emit: vcf
+    path("clinvar_vep.norm.vcf.gz.tbi"), emit: index
+    path "versions.yml",                 emit: versions
+
+    when:
+    task.ext.when == null || task.ext.when
+
+    script:
+    """
+    awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > clinvar_vep_contigs.tmp.tsv
+    # Sorted after norm: left-alignment can move a record behind one bcftools
+    # norm has already written, and bcftools index refuses an unsorted file.
+    bcftools view -T clinvar_vep_contigs.tmp.tsv -Ou ${clinvar} \\
+        | bcftools norm -m -any -c w -f ${reference} -Ou - \\
+        | bcftools sort -Oz -o clinvar_vep.norm.vcf.gz -
+    bcftools index -t clinvar_vep.norm.vcf.gz
+    rm -f clinvar_vep_contigs.tmp.tsv
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+
+    stub:
+    """
+    touch clinvar_vep.norm.vcf.gz clinvar_vep.norm.vcf.gz.tbi
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+}
+
+/*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     VEP — Ensembl Variant Effect Predictor
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Full functional annotation: consequence, SIFT, PolyPhen, gnomAD AF, ClinVar,
     regulatory features, etc. Uses offline cache for reproducibility. With
-    --clinvar, the same ClinVar file the screen reads is added with --custom:
+    --clinvar, the same ClinVar file the screen reads, split and left-aligned
+    by VEP_CLINVAR_NORM as the sample is, is added with --custom:
     its CLNSIG, CLNREVSTAT and CLNDN as ClinVar_CLNSIG, ClinVar_CLNREVSTAT and
     ClinVar_CLNDN, so the clinical filter's ClinVar tier follows a refresh of
     that file instead of the cache release.

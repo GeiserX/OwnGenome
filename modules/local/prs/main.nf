@@ -103,6 +103,7 @@ process PRS_SCORE_SITES {
     def helpers = "${moduleDir}/../../../scripts/lib"
     def panel_extract = file("${helpers}/gvcf-panel-sites.sh", checkIfExists: true).text
     def reference_alleles = file("${helpers}/prs-reference-alleles.awk", checkIfExists: true).text
+    def called_gt = file("${helpers}/prs-called-gt.awk", checkIfExists: true).text
     """
     {
         ${panel}
@@ -115,7 +116,12 @@ process PRS_SCORE_SITES {
     fi
 
     if [ "${input_kind}" = vcf ]; then
-        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} | gzip -c > ${meta.id}_score_sites.vcf.gz
+        # A missing genotype (./.) adds nothing to the sum but would count
+        # toward pgsc_calc's overlap: keep only fully called records.
+        cat > prs-called-gt.awk <<'OG_PRS_CALLED_GT'
+${called_gt}
+OG_PRS_CALLED_GT
+        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} | awk -F '\\t' -f prs-called-gt.awk | gzip -c > ${meta.id}_score_sites.vcf.gz
     else
         cat > gvcf-panel-sites.sh <<'OG_GVCF_PANEL_SITES'
 ${panel_extract}
@@ -291,7 +297,12 @@ process PRS {
     cat images.config
     rc=0
     mkdir -p pgsc_calc
-    if [ "\$(gzip -dc "\$VCF" | grep -vc '^#' || true)" -eq 0 ]; then
+    # >>> score positions in the input (tests/test_prs_zero_matches.sh runs this block)
+    # The records of the input. A read error (a truncated or corrupt file)
+    # fails the task: only grep's own "no line" (exit 1) means zero.
+    N=\$(gzip -dc "\$VCF" | { grep -vc '^#' || [ \$? -eq 1 ]; })
+    # <<< score positions in the input
+    if [ "\$N" -eq 0 ]; then
         # Not one score position is in the input: nothing for pgsc_calc to match.
         echo "None of the score positions is in this input; no score." | tee pgsc_calc/ZERO_MATCHES
         echo "pgsc_calc not run: no score position in the input" > pgsc_calc.log

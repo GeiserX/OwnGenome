@@ -48,9 +48,10 @@ use og_io::{Lines, Utf8};
 use pycompat::csv::{DictReader, Quoting, Reader};
 
 /// The consensus table's columns.
-pub const CONSENSUS_HEADER: [&str; 5] = ["Gene", "Result", "Outside_call", "Reason", "Evidence"];
+pub(crate) const CONSENSUS_HEADER: [&str; 5] =
+    ["Gene", "Result", "Outside_call", "Reason", "Evidence"];
 /// The concordance table's columns.
-pub const CONCORDANCE_HEADER: [&str; 5] = ["Gene", "T1K", "OptiType", "Agree", "Note"];
+pub(crate) const CONCORDANCE_HEADER: [&str; 5] = ["Gene", "T1K", "OptiType", "Agree", "Note"];
 /// The HLA genes step 36 can pass to PharmCAT.
 pub const HLA_GENES: [&str; 2] = ["HLA-A", "HLA-B"];
 /// The class I genes OptiType types.
@@ -70,7 +71,7 @@ pub const NO_CALL: [&str; 9] = [
 /// The pypgx summary checked each CYP2D6 defining ALT in the sample's GT.
 pub const CYP2D6_GT_OK: &str = "ok (defining ALT genotypes verified)";
 /// The reason a lone CYP2D6 caller is not passed on.
-pub const ONE_CALLER: &str =
+pub(crate) const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
 const ONE_HLA_ALLELE: &str = "T1K reports one allele: homozygous or a missing second copy";
 const NO_OPTITYPE: &str = "the second caller was asked for (HLA_QC), but there is no OptiType result: step 08 did not finish it";
@@ -164,7 +165,7 @@ fn no_call(d: &str) -> bool {
 
 /// The HLA alleles PharmCAT acts on, at two fields: its HLA-A and HLA-B
 /// phenotypes say whether each of these is present (`*57:01 positive`).
-pub const PHARMCAT_HLA: [(&str, &str); 4] = [
+pub(crate) const PHARMCAT_HLA: [(&str, &str); 4] = [
     ("HLA-A", "*31:01"),
     ("HLA-B", "*15:02"),
     ("HLA-B", "*57:01"),
@@ -243,7 +244,7 @@ fn and_list(items: &[String]) -> String {
 /// `alleles` are T1K's allele fields (one or two, each possibly a tie).
 ///
 /// PharmCAT reads HLA-A and HLA-B as present or absent per allele of
-/// [`PHARMCAT_HLA`]. Such an allele is certain when one of T1K's alleles
+/// `PHARMCAT_HLA`. Such an allele is certain when one of T1K's alleles
 /// is it and nothing else, and absent when no candidate names it. In
 /// between, a tie that holds it beside another candidate, or a form with
 /// an expression suffix (`*57:01:01N`), PharmCAT's answer would depend on
@@ -326,7 +327,7 @@ pub fn same_t1k_evidence(left: &[Allele], right: &[Allele]) -> bool {
 /// T1K's alleles per gene, for the genes asked for. T1K's genotype TSV:
 /// gene, number of distinct alleles, then allele, abundance, quality twice
 /// (`.` when there is no second allele). A conflicting locus stores `None`.
-pub type T1k = Vec<(String, Option<Vec<Allele>>)>;
+pub(crate) type T1k = Vec<(String, Option<Vec<Allele>>)>;
 
 const CONFLICTING_T1K_ROWS: &str = "T1K reported conflicting rows for this locus";
 
@@ -802,10 +803,36 @@ pub fn is_call(diplotype: &str) -> bool {
         && !pycompat::text::lower(d).contains("indeterminate")
 }
 
-/// Equal up to the order of the two alleles.
+/// Equal up to the order of the two alleles and the spelling of repeated
+/// copies on one chromosome: pypgx writes a tandem `*36x2+*10`, Cyrius
+/// `*36+*36+*10`, and PharmVar reads both as two `*36` then one `*10`.
+/// An unknown, zero, or implausibly large count (`*1xN`, `*1x>=3`, `*1x0`)
+/// stays as written.
 pub fn same_diplotype(a: &str, b: &str) -> bool {
-    fn key(d: &str) -> Vec<&str> {
-        let mut k: Vec<&str> = d.split('/').map(strip).collect();
+    const MAX_COPIES: usize = 64;
+    fn copies(h: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for item in h.split('+').map(strip) {
+            match item.rsplit_once('x') {
+                Some((name, n))
+                    if !name.is_empty()
+                        && !n.is_empty()
+                        && n.bytes().all(|c| c.is_ascii_digit()) =>
+                {
+                    match n.parse::<usize>() {
+                        Ok(n @ 1..=MAX_COPIES) => {
+                            out.extend(std::iter::repeat_n(name.to_owned(), n));
+                        }
+                        _ => out.push(item.to_owned()),
+                    }
+                }
+                _ => out.push(item.to_owned()),
+            }
+        }
+        out
+    }
+    fn key(d: &str) -> Vec<Vec<String>> {
+        let mut k: Vec<Vec<String>> = d.split('/').map(|h| copies(strip(h))).collect();
         k.sort_unstable();
         k
     }
@@ -882,7 +909,7 @@ fn read_depth_check(path: &str) -> Result<(String, String), Error> {
 
 /// The decision for CYP2D6 from the files given (`None`: the step did not
 /// run, or the option was empty).
-pub fn cyp2d6_row(
+pub(crate) fn cyp2d6_row(
     pypgx: Option<&str>,
     cyrius: Option<&str>,
     depth: Option<&str>,
@@ -1004,7 +1031,7 @@ fn csv_table<'a>(header: &[&str], rows: impl IntoIterator<Item = [&'a str; 5]>) 
 
 /// Writes both files whole, or neither: each goes to a temporary file
 /// first, and when the second rename fails the first file is removed.
-pub fn write_both(first: (&str, &[u8]), second: (&str, &[u8])) -> Result<(), Error> {
+pub(crate) fn write_both(first: (&str, &[u8]), second: (&str, &[u8])) -> Result<(), Error> {
     let stage = |(path, body): (&str, &[u8])| {
         let fail = |e: io::Error| Error::io(&e, path);
         let mut f = og_io::AtomicFile::create(path).map_err(fail)?;
@@ -1021,7 +1048,7 @@ pub fn write_both(first: (&str, &[u8]), second: (&str, &[u8])) -> Result<(), Err
 }
 
 /// `og pgx outside-calls`: writes both files and returns the log.
-pub fn outside_calls(
+pub(crate) fn outside_calls(
     inputs: &Inputs,
     calls_path: &str,
     consensus_path: &str,
@@ -1033,8 +1060,8 @@ pub fn outside_calls(
             if dip.is_empty() || dip.contains(['\t', '\n']) {
                 return Err(Error(format!(
                     "refusing to write a malformed call ({}, {})",
-                    og_filters::py_repr(r.gene),
-                    og_filters::py_repr(dip)
+                    crate::consumer::py_repr(r.gene),
+                    crate::consumer::py_repr(dip)
                 )));
             }
             let _ = writeln!(calls, "{}\t{dip}", r.gene);
@@ -1062,10 +1089,7 @@ pub fn hla_concordance(t1k: &str, optitype: &str, out: &str) -> Result<String, E
         &CONCORDANCE_HEADER,
         rows.iter().map(|r| r.each_ref().map(String::as_str)),
     );
-    let fail = |e: io::Error| Error::io(&e, out);
-    let mut f = og_io::AtomicFile::create(out).map_err(fail)?;
-    f.write_all(&table).map_err(fail)?;
-    f.commit().map_err(fail)?;
+    og_io::write_atomic(out, &table).map_err(|e| Error::io(&e, out))?;
     let mut log = String::new();
     for [gene, t, o, agree, note] in &rows {
         let note = if note == "-" {
@@ -1314,6 +1338,35 @@ mod tests {
         assert!(!is_call("*1"));
         assert!(same_diplotype("*2/*1", "*1/ *2"));
         assert!(!same_diplotype("*1/*4", "*1/*2"));
+    }
+
+    #[test]
+    fn a_tandem_spelled_with_x_or_plus_is_one_diplotype() {
+        // pypgx 0.26.0 and Cyrius 1.1.1 spell one *36-*36-*10 tandem.
+        assert!(same_diplotype("*1/*36x2+*10", "*1/*36+*36+*10"));
+        assert!(same_diplotype("*36+*36+*10/*1", "*1/*36x2+*10"));
+        assert!(same_diplotype("*1x2/*4", "*4/*1+*1"));
+        // A different count, another order or another chromosome differs.
+        assert!(!same_diplotype("*1/*36x2+*10", "*1/*36+*10"));
+        assert!(!same_diplotype("*1/*36x2+*10", "*1/*10+*36+*36"));
+        assert!(!same_diplotype("*1/*36x2+*10", "*1+*36/*36+*10"));
+        // An unknown count is not an exact one.
+        assert!(!same_diplotype("*1xN/*4", "*1+*1/*4"));
+        assert!(!same_diplotype("*1x>=3/*4", "*1+*1+*1/*4"));
+        // Zero, overflowing, and huge counts stay as written rather than
+        // dropping the allele or allocating unboundedly.
+        assert!(!same_diplotype("*1/*36x0+*10", "*1/*10"));
+        assert!(same_diplotype("*1/*36x0+*10", "*1/*36x0+*10"));
+        assert!(!same_diplotype(
+            "*1/*36x999999999999999999999999999999+*10",
+            "*1/*10"
+        ));
+        assert!(same_diplotype(
+            "*1/*36x999999999999999999999999999999+*10",
+            "*1/*36x999999999999999999999999999999+*10"
+        ));
+        assert!(!same_diplotype("*1x999999999/*4", "*1/*4"));
+        assert!(same_diplotype("*1x999999999/*4", "*4/*1x999999999"));
     }
 
     const T1K: &str = "HLA-A\t2\tHLA-A*02:01:01\t10\t60\tHLA-A*24:02:01\t9\t60\n\

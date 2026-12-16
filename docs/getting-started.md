@@ -10,7 +10,9 @@ commands supported throughout 1.x. After installing `og`, use
 - You got WGS from **Nebula/DNA Complete, Dante Labs, Sequencing.com, Novogene**, or any other vendor and want to analyze it yourself
 - You have clinical WGS data (Illumina DRAGEN, BAM+VCF from a hospital) and want deeper analysis than the lab report
 - You're a biohacker, researcher, or patient advocate who wants full control over your genomic data
-- You can't afford a $500/hour genetics consultant but you have a computer and curiosity
+- You're curious about your own genome and have a computer that can run the analysis
+
+This is not a clinical test. Take a finding you might act on, such as a disease variant or a drug-response result, to a doctor or genetic counselor, and have it confirmed by a certified clinical laboratory before it changes any care. [Why local](why-local.md) says how the pipeline fits beside them.
 
 > **Only have 23andMe / MyHeritage / AncestryDNA?** You can still run pharmacogenomics, polygenic risk scores, ClinVar screening, and ROH analysis. See the **[chip data guide](chip-data-guide.md)** for step-by-step conversion instructions and which pipeline steps work with ~600K SNP array data.
 
@@ -314,7 +316,7 @@ The launcher adds `vcf/<sample>.g.vcf.gz` to the samplesheet only when the row c
 | `TIDDIT=true`, `GRIDSS=true`, `IMPUTATION=true`, `SOMATIC=true` | run steps 4a, 4b, 14 and 29 as scripts after the pipeline | |
 | `EXTRA_CALLERS=gatk,freebayes,strelka2,octopus` | run the alternative callers 3a to 3d after the pipeline | |
 | `BENCHMARK=true` | runs `benchmark-variants.sh` after them; it needs `EXTRA_CALLERS` or a second caller's VCF from an earlier 3a-3d run, and is skipped without one | |
-| `EVERYTHING=true` | runs every optional step: see [Every optional step](#every-optional-step) | `-profile everything` |
+| `EVERYTHING=true` | runs every optional step: see [Every optional step](#every-optional-step) | `-profile everything` (without the script-only steps) |
 
 GRIDSS is left out of the SV consensus (step 22): it reports every event as a pair of breakends, and nothing in the pipeline turns a pair into one DEL, DUP or INV. Step 4b writes GRIDSS's high-confidence calls to `sv_gridss/<sample>_gridss.high.vcf.gz` beside its raw VCF.
 
@@ -370,7 +372,7 @@ A step whose data is not installed stops the run with exit 2 before Nextflow sta
 
 Some things only you can give, so `EVERYTHING=true` leaves them to you: the symptoms for Exomiser (`HPO`), the families file (`FAMILIES`) and the drugs you take (`--medications`). The long-read scripts (2b, 3e, 4c) read ONT or PacBio HiFi reads, so you run them by hand on such data. One step stays out: `cram_archive` writes a CRAM copy of each BAM, which costs disk and adds no result.
 
-On the Nextflow path, `-profile docker,everything` sets the same tools and switches (`conf/everything.config`). Pass the database of each tool; `main.nf` stops before any task and names the option a tool lacks. CI fails when a new opt-in step, switch, setup flag or optional image has no row in the list (`og dev everything-check`).
+On the Nextflow path, `-profile docker,everything` sets the same tools and the switches that have a Nextflow parameter: `KIR`, `HLA_QC` and `PRS_ACADEMIC` (`conf/everything.config`). The script-only switches (`GRIDSS`, `TIDDIT`, `IMPUTATION`, `SOMATIC`, `EXTRA_CALLERS`, `BENCHMARK`) do not run there. Pass the database of each tool; `main.nf` stops before any task and names the option a tool lacks. Two options are exceptions: the run goes on without them and only warns, so check the log. Without `--pgs_scoring` it skips PRS and the ancestry table that PRS computes (`prs skipped: --pgs_scoring is not set.`). Without `--ancestry_ref` it runs PRS but skips the ancestry table (`ancestry skipped: --ancestry_ref ... is not set.`). CI fails when a new opt-in step, switch, setup flag or optional image has no row in the list (`og dev everything-check`).
 
 ### Path A: I Have FASTQ Files (Raw Reads)
 
@@ -499,21 +501,33 @@ See [docs/vendor-guide.md](vendor-guide.md) for detailed conversion instructions
 
 ## Directory Structure
 
-The pipeline expects this layout (created automatically by the scripts):
+Setup and a full run create this layout. Some folders appear only when their steps run or their data is installed. See [Back up and uninstall OwnGenome](backup-and-uninstall.md) for what to keep and what setup can rebuild.
 
 ```
 ${GENOME_DIR}/
-  reference/
-    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
-    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
-  clinvar/
+  annotations/                         # Optional annotation scores (--annotation-scores)
+  annotsv_annotations/                 # Shared AnnotSV annotation data
+  clinvar/                             # Shared ClinVar database
     clinvar.vcf.gz                     # ClinVar database, as downloaded
     clinvar.vcf.gz.tbi                 # ClinVar index
     clinvar_pathogenic_chr.vcf.gz      # chr-prefixed pathogenic subset that step 6 reads
     clinvar_pathogenic_chr.vcf.gz.tbi  # its index
-  vep_cache/                           # VEP annotation cache (~30 GB)
+  downloads/                           # Archives kept by setup
+  family/                              # Family analysis results (or the --family_name folder)
+  gnomad_mito/                         # gnomAD mitochondrial variant reference
+  hla/                                 # HLA reference files
+  kir/                                 # Optional IPD-KIR database (--kir-data)
   pcgr_data/                           # CPSR/PCGR data bundle (~7 GB)
-  ${SAMPLE}/
+  pipeline_info/                       # Nextflow run reports, traces and tool versions
+  prs_scores/                          # Downloaded scoring files for step 25
+  reference/                           # Reference genome, indexes and shared data
+    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
+    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
+  roh_af/                              # Allele-frequency panel for step 11
+  somatic/                             # Optional GATK somatic data (--somatic-data)
+  tools/                               # Downloaded tools such as pgsc_calc
+  vep_cache/                           # VEP annotation cache (~30 GB)
+  ${SAMPLE}/                           # Inputs and results for one sample
     fastq/                             # Raw FASTQ files (R1 + R2)
     nextflow/                          # run-all.sh: samplesheet.csv, .nextflow.log, work/
     logs/                              # run-all.sh: run_status.tsv, script and report logs

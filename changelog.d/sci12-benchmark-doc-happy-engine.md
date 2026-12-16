@@ -1,0 +1,1 @@
+- The hand-run hap.py commands in the benchmarking guide now pass `--engine=vcfeval` (and cap the RTG Tools heap), as `benchmark-variants.sh` does. Without it hap.py used its default xcmp engine, so the guide's numbers could differ from the script's.

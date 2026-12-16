@@ -123,6 +123,7 @@ workflow FAMILY {
 
     emit:
     vcf           = GLNEXUS_VCF.out.vcf              // [family.vcf.gz, tbi]
+    pedigree      = FAMILY_PREPARE.out.pedigree      // pedigree.tsv: the family's own rows
     relationships = FAMILY_CHECK.out.relationships   // relationships.tsv
     report        = FAMILY_REPORT.out.report         // family_report.md
     couple_tables = COUPLE_CARRIER.out.partner_tables  // <id>_couple_carrier.tsv of each partner (a list per task)

@@ -7,7 +7,8 @@
 //!      away the check fails and names that section;
 //!   2. the same seed writes the same bytes, and another seed other values;
 //!   3. DEMO-003 carries the planted results to act on (the KCNH2 ClinVar
-//!      hit, the class 5 deletion over it, the gene in the symptom ranking)
+//!      hit, the class 5 deletion in KCNH2 clear of it, the gene in the
+//!      symptom ranking)
 //!      and DEMO-001 none of them; DEMO-002 is female, with no chrY and no Y
 //!      files, and carries the FMR1 premutation, the CHIP call and the
 //!      MoChA loss; DEMO-001 has its three runs of homozygosity on chr11;
@@ -221,9 +222,21 @@ fn the_planted_findings_land_on_their_people() {
     );
     let annotsv = read("DEMO-003/annotsv/DEMO-003_sv_class4_5_checked.tsv");
     assert!(
-        annotsv.contains("chr7_150955000_150965000_DEL_1\tMantaDEL:2\tchr7\t150955000\t150965000\t-10000\tDEL\tKCNH2\t5\t"),
+        annotsv.contains("chr7_150966000_150976000_DEL_1\tMantaDEL:2\tchr7\t150966000\t150976000\t-10000\tDEL\tKCNH2\t5\t"),
         "{annotsv}"
     );
+    // The hit is heterozygous with balanced reads, so it cannot sit inside
+    // a heterozygous deletion: that leaves one copy at the site.
+    for row in annotsv.lines().filter(|l| !l.starts_with('#')) {
+        let f: Vec<&str> = row.split('\t').collect();
+        if f.len() > 6 && f[2] == "chr7" && f[6] == "DEL" {
+            let (start, end): (i64, i64) = (f[3].parse().unwrap(), f[4].parse().unwrap());
+            assert!(
+                !(start..=end).contains(&150_960_000),
+                "the planted het hit lies inside a demo deletion: {row}"
+            );
+        }
+    }
     assert!(annotsv.contains("\tG0533\t4\t"), "{annotsv}");
     let ranked = read("DEMO-003/exomiser/DEMO-003_exomiser_top.tsv");
     assert!(

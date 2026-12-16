@@ -30,6 +30,8 @@ All databases are optional. The script detects which files are present and annot
 
 The pipeline uses SpliceAI's **masked** scores, which SpliceAI's authors recommend for variant interpretation. [Reference setup](00-reference-setup.md#spliceai-pre-scored-91-gb) downloads the masked files. The script also accepts the raw files (`spliceai_scores.raw.*`): when both sets are present and indexed it uses the raw ones, and the log names the file in use. The precomputed SpliceAI scores are not open source: they are free for academic and not-for-profit use, and other use needs a commercial license from Illumina.
 
+The precomputed files score only what Illumina computed: every substitution, 1-base insertion and 1-4 base deletion inside a gene. A longer insertion or deletion, a complex indel, or a variant outside a gene gets no SpliceAI value. That means "not scored", not "no splice effect": such a variant cannot enter the splice tier of [step 23](23-clinical-filter.md#rare-cryptic-splice-step-30) or the SpliceAI hits of step 31, whatever its real effect on splicing. A change to the canonical splice site is still caught by VEP's consequence. The step 23 log says this beside the splice-tier count.
+
 The REVEL authors make the scores freely available for non-commercial use. The [Zenodo record](https://doi.org/10.5281/zenodo.7072866) lists ODbL 1.0. For other uses, contact the maintainers through the [REVEL download page](https://sites.google.com/site/revelgenomics/downloads).
 
 ## Chromosome Naming Mismatch
@@ -76,7 +78,7 @@ Not measured here; the end test does not run vcfanno. An estimate is 5-15 minute
 | `SpliceAI` | SpliceAI | Splice impact prediction (delta scores for AG/AL/DG/DL) |
 | `REVEL` | REVEL v1.3 | Ensemble missense pathogenicity score (0-1) |
 | `AM_pathogenicity` | AlphaMissense | Structure-informed missense pathogenicity (0-1) |
-| `AM_class` | AlphaMissense | Classification: benign, ambiguous, or likely_pathogenic |
+| `AM_class` | AlphaMissense | Classification: likely_benign, ambiguous, or likely_pathogenic |
 
 ## Interpretation
 
@@ -85,7 +87,7 @@ See [docs/interpreting-results.md](interpreting-results.md) for score thresholds
 ## Query Examples
 
 ```bash
-# Variants with CADD PHRED >= 20 (top 1% most deleterious)
+# Variants with CADD PHRED >= 20 (top 1% of predicted effects; a rank for review, not a classification)
 bcftools view -i 'INFO/CADD_PHRED>=20' ${SAMPLE}_annotated.vcf.gz | head
 
 # AlphaMissense likely pathogenic variants

@@ -4,3 +4,7 @@ paths:
     # https://github.com/rhysd/actionlint/issues/657
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/e2e.yml:
+    # The same concurrency.queue key, on the build-fixture job.
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

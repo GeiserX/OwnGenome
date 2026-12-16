@@ -1,6 +1,7 @@
 //! The 1.0 allowlist for definitive two-allele wording, and its saved witness.
 
-use super::clinvar::{Condition, Floor, obj};
+use super::clinvar::{Condition, Floor};
+use super::model::obj;
 use super::two_hits::{Deletion, VKey};
 use indexmap::IndexMap;
 use og_bam::comphet::PROVENANCE_COLUMN;
@@ -429,17 +430,27 @@ fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'s
             .parse::<u64>()
             .map_err(|_| "invalid phase read count")
     };
-    let (cis, trans) = (count("CIS_READS")?, count("TRANS_READS")?);
-    cis.checked_add(trans).ok_or("phase read counts overflow")?;
-    let (verdict, _) = og_bam::comphet::verdict(cis, trans);
-    if get("PHASE")? != verdict {
-        return Err("phase verdict disagrees with its read counts");
-    }
-    let link = match verdict {
-        "cis" => PhaseLink::Cis,
-        "trans" => PhaseLink::Trans,
-        _ if cis > 0 && trans > 0 => PhaseLink::Conflicting,
-        _ => PhaseLink::Uninformative,
+    // Step 31 writes a dot in both count columns, with an unknown phase, for
+    // a pair it did not read (a complex allele, two contigs, no BAM). That
+    // pair is unassessed; the table is not malformed.
+    let link = if get("CIS_READS")? == "." && get("TRANS_READS")? == "." {
+        if get("PHASE")? != "unknown" {
+            return Err("phase verdict disagrees with its read counts");
+        }
+        PhaseLink::Uninformative
+    } else {
+        let (cis, trans) = (count("CIS_READS")?, count("TRANS_READS")?);
+        cis.checked_add(trans).ok_or("phase read counts overflow")?;
+        let (verdict, _) = og_bam::comphet::verdict(cis, trans);
+        if get("PHASE")? != verdict {
+            return Err("phase verdict disagrees with its read counts");
+        }
+        match verdict {
+            "cis" => PhaseLink::Cis,
+            "trans" => PhaseLink::Trans,
+            _ if cis > 0 && trans > 0 => PhaseLink::Conflicting,
+            _ => PhaseLink::Uninformative,
+        }
     };
     let a = allele("POS_1", "REF_1", "ALT_1")?;
     let b = allele("POS_2", "REF_2", "ALT_2")?;
@@ -481,8 +492,9 @@ fn verified_sites(
     if !selected {
         return Err("normalized VCF does not hold the exact sample".into());
     }
+    // Never the index beside the file: og's own, or one built now.
     let mut index =
-        og_io::tabix::Reader::with_index(path, format!("{path}.tbi")).map_err(|e| e.to_string())?;
+        og_io::owned_index::open_or_build(std::path::Path::new(path)).map_err(|e| e.to_string())?;
     let sites: BTreeSet<_> = hits
         .iter()
         .filter_map(|r| Some((r.first()?.as_str(), r.get(1)?.parse::<u64>().ok()?)))
@@ -625,11 +637,13 @@ fn dna(allele: &str) -> bool {
             .all(|b| matches!(b, b'A' | b'C' | b'G' | b'T'))
 }
 
+/// An SNV, a substitution of 2 to 49 bases (an MNV), or an indel that
+/// changes the length by under 50 bases.
 fn small(k: &VKey) -> bool {
     dna(&k.2)
         && dna(&k.3)
         && k.2 != k.3
-        && ((k.2.len() == 1 && k.3.len() == 1)
+        && ((k.2.len() == k.3.len() && k.2.len() < 50)
             || (k.2.len().abs_diff(k.3.len()) < 50 && k.2.len() != k.3.len()))
 }
 
@@ -1036,12 +1050,13 @@ pub(super) fn evaluate(
         .map(|(i, c)| {
             let reference = !has_alt(c.gt) && !conflicts[i];
             let has_independent_pair = alternate_candidates.iter().any(|&j| independent(i, j));
-            let hemi = rule == Rule::Hemizygous
-                && matches!(
-                    Gt::parse(c.gt.as_bytes()).as_ref().and_then(indexed_dosage),
-                    Some(HAPLOID_ALT | 2)
-                )
-                && supported(c.quality, 2)
+            // A verified ALT on the one measured non-PAR X is hemizygous in
+            // every gene: the genotype does not depend on the gene's report
+            // rule, which then decides whether it is reported.
+            let hemi = matches!(
+                Gt::parse(c.gt.as_bytes()).as_ref().and_then(indexed_dosage),
+                Some(HAPLOID_ALT | 2)
+            ) && supported(c.quality, 2)
                 && non_par_x_with_copies(&keys[i], ctx, 1.0)
                 && !conflicts[i]
                 && !disputed[i]
@@ -1197,7 +1212,7 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             }
             "hemi"
                 if witness.len() == 1
-                    && get("gene") == Some("ABCD1")
+                    && witness_site(witness[0]).is_some_and(|(contig, _)| contig == "X")
                     && get("variant") == Some(witness[0])
                     && get("genotype") == Some("hemi") =>
             {
@@ -1312,6 +1327,96 @@ mod tests {
     }
 
     #[test]
+    fn every_x_linked_gene_reads_a_verified_single_x_call_as_hemizygous() {
+        let disease = Disease::default();
+        let combined = CombinedAlleles::default();
+        let ctx_for = |key: &VKey, dosage: u8, x_copies: f64| Context {
+            source: SourceSites::Verified(BTreeMap::from([(key.clone(), dosage)])),
+            copies: (Some(x_copies), None),
+            par_x: Some(vec![(10_000, 2_781_479), (155_701_382, 156_030_895)]),
+            evidence: Evidence {
+                tracked: true,
+                ..Evidence::default()
+            },
+            ..Context::default()
+        };
+        fn call<'a>(key: &'a VKey, gt: &'a str, ad: &'a str, disease: &'a Disease) -> Call<'a> {
+            Call {
+                key,
+                gt,
+                quality: Quality {
+                    gq: Some(60),
+                    dp: Some(35),
+                    ad: Some(ad),
+                    ..Quality::default()
+                },
+                disease,
+                excluded: false,
+                predicted: false,
+                specific: false,
+            }
+        }
+        // GLA and OTC (ACMG SF, Single) and DMD (carrier list, Single) in a
+        // male: a verified ALT on the one measured X is hemizygous.
+        for (gene, pos) in [
+            ("GLA", 101_398_000),
+            ("OTC", 38_400_000),
+            ("DMD", 31_500_000),
+        ] {
+            let key = ("X".to_owned(), pos, "C".to_owned(), "T".to_owned());
+            for (gt, dosage) in [("1", HAPLOID_ALT), ("1/1", 2)] {
+                let calls = [call(&key, gt, "0,35", &disease)];
+                let ctx = ctx_for(&key, dosage, 1.0);
+                let result = evaluate(gene, &calls, &[], &ctx, Rule::Single, &combined);
+                assert!(result.rows[0].report, "{gene} {gt}");
+                assert_eq!(result.rows[0].genotype.word(), "hemi", "{gene} {gt}");
+                assert_eq!(
+                    result.rows[0].decision,
+                    Some(Decision::Definitive(Witness::Hemi(label(&key)))),
+                    "{gene} {gt}"
+                );
+            }
+            // A heterozygous female stays heterozygous.
+            let calls = [call(&key, "0/1", "17,18", &disease)];
+            let result = evaluate(
+                gene,
+                &calls,
+                &[],
+                &ctx_for(&key, 1, 2.0),
+                Rule::Single,
+                &combined,
+            );
+            assert_eq!(result.rows[0].genotype.word(), "het", "{gene} female");
+            // A 0/1 on one measured X is no hemizygous call.
+            let result = evaluate(
+                gene,
+                &calls,
+                &[],
+                &ctx_for(&key, 1, 1.0),
+                Rule::Single,
+                &combined,
+            );
+            assert_ne!(result.rows[0].genotype.word(), "hemi", "{gene} one-X 0/1");
+        }
+        // A saved hemizygous witness decodes for any gene on X, and not
+        // for a witness off X.
+        let saved = |gene: &str, variant: &str| {
+            pycompat::json::loads(&format!(
+                r#"{{"gene":"{gene}","variant":"{variant}","genotype":"hemi","clinical_assessment":{{"version":4,"outcome":"hemi","witness":["{variant}"]}}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            interpretation(&saved("GLA", "chrX:101398000 C>T")),
+            Some((HEMI, vec!["chrX:101398000 C>T"]))
+        );
+        assert_eq!(
+            interpretation(&saved("GENE7", "chr7:1000 C>T")),
+            Some((UNCLEAR, Vec::new()))
+        );
+    }
+
+    #[test]
     fn abcd1_reports_hemizygous_alternate_calls_on_the_measured_single_x() {
         let key = ("X".to_owned(), 153_750_000, "C".to_owned(), "T".to_owned());
         let disease = Disease::default();
@@ -1365,6 +1470,62 @@ mod tests {
             assert!(
                 !evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous, &combined).rows[0].report
             );
+        }
+    }
+
+    #[test]
+    fn a_verified_homozygous_or_hemizygous_mnv_is_a_definitive_witness() {
+        // A caller that emits multi-nucleotide substitutions writes one
+        // equal-length record; it is as small a sequence allele as an SNV.
+        let disease = Disease::default();
+        let combined = CombinedAlleles::default();
+        let check = |key: &VKey, gene: &str, rule: Rule, copies: Option<f64>| {
+            let call = Call {
+                key,
+                gt: "1/1",
+                quality: Quality {
+                    gq: Some(60),
+                    dp: Some(35),
+                    ad: Some("0,35"),
+                    ..Quality::default()
+                },
+                disease: &disease,
+                excluded: false,
+                predicted: false,
+                specific: false,
+            };
+            let ctx = Context {
+                source: SourceSites::Verified(BTreeMap::from([(key.clone(), 2)])),
+                copies: (copies, None),
+                par_x: Some(vec![(10_000, 2_781_479), (155_701_382, 156_030_895)]),
+                evidence: Evidence {
+                    tracked: true,
+                    ..Evidence::default()
+                },
+                ..Context::default()
+            };
+            evaluate(gene, &[call], &[], &ctx, rule, &combined).rows[0]
+                .decision
+                .clone()
+        };
+        for (r, a) in [("CA", "TG"), ("GAA", "TTG")] {
+            let key = ("1".to_owned(), 45_331_556, r.to_owned(), a.to_owned());
+            assert_eq!(
+                check(&key, "MUTYH", Rule::Recessive, Some(2.0)),
+                Some(Decision::Definitive(Witness::Hom(label(&key)))),
+                "{r}>{a}"
+            );
+            let key = ("X".to_owned(), 153_750_000, r.to_owned(), a.to_owned());
+            assert_eq!(
+                check(&key, "ABCD1", Rule::Hemizygous, Some(1.0)),
+                Some(Decision::Definitive(Witness::Hemi(label(&key)))),
+                "{r}>{a}"
+            );
+        }
+        // A record that is no substitution of DNA bases stays out.
+        for (r, a) in [("CA", "CA"), ("CN", "TG")] {
+            let key = ("1".to_owned(), 45_331_556, r.to_owned(), a.to_owned());
+            assert!(!small(&key), "{r}>{a}");
         }
     }
 
@@ -1600,6 +1761,42 @@ mod tests {
                     label(&unrelated)
                 ])))
             );
+        }
+    }
+
+    #[test]
+    fn an_unread_pair_keeps_read_backed_trans_pairs_in_other_genes() {
+        let dir = crate::testutil::Dir::new("phase-unread-pair");
+        let header = format!(
+            "{PROVENANCE_COLUMN}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tGENE\tCIS_READS\tTRANS_READS\tPHASE\n"
+        );
+        let trans = "S\tchr1\t45330500\tC\tT\t45331500\tG\tA\tMUTYH\t0\t12\ttrans\n";
+        let unread = "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t.\tunknown\n";
+        let path = dir.put("phase.tsv", format!("{header}{trans}{unread}"));
+        let mut ctx = Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+        ctx.load_phase(&path, "S", "phase.tsv").unwrap();
+        let key: VKey = ("1".into(), 45_330_500, "C".into(), "T".into());
+        assert!(
+            ctx.evidence.complete(&key, true),
+            "{:?}",
+            ctx.evidence.notes(&key, true)
+        );
+        assert_eq!(ctx.phase.len(), 2);
+        assert!(matches!(ctx.phase[0].link, PhaseLink::Trans));
+        assert!(matches!(ctx.phase[1].link, PhaseLink::Uninformative));
+
+        // One dot, a dot under a read verdict, or a non-number stays malformed.
+        for bad in [
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t3\tunknown\n",
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t.\ttrans\n",
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\tx\t.\tunknown\n",
+        ] {
+            let path = dir.put("bad.tsv", format!("{header}{trans}{bad}"));
+            let mut ctx =
+                Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+            ctx.load_phase(&path, "S", "bad.tsv").unwrap();
+            assert!(!ctx.evidence.complete(&key, true), "{bad}");
+            assert_eq!(ctx.phase.len(), 1, "{bad}");
         }
     }
 }

@@ -14,7 +14,7 @@ Most blood group antigens differ by one known variant, so the genome predicts th
 
 ## Tool
 
-- `og bloodtype report` (OwnGenome's Rust binary, `rust/crates/og-bloodtype`), applying the marker table `assets/bloodtype_markers.tsv`. It reads the marker sites through the VCF's `.tbi` or `.csi`; without a usable index (none, or one older than the VCF) it reads the VCF once, line by line, with the same result. `og bloodtype check-markers` checks that the table and the rules agree
+- `og bloodtype report` (OwnGenome's Rust binary, `rust/crates/og-bloodtype`), applying the marker table `assets/bloodtype_markers.tsv`. Standalone step 41 never reads an index supplied beside the VCF: it queries marker regions through an index built from a private copy of the VCF. `og bloodtype report` reads the marker sites through an index og built for that exact VCF (`og vcf index --own`). Without one (no index, or an index og did not build for that file) it reads the VCF once, line by line, with the same result. `og bloodtype check-markers` checks that the table and the rules agree
 - bcftools `norm` to left-align the VCF's records near the marker sites against the reference first (see [Indels written another way](#indels-written-another-way))
 - samtools `bedcov` for the read depth over the marker sites and RHD; the RHD regions are the RHD row of `bin/cn_loci.tsv`, and og cn's engine turns their depth into the copy number (see [Copy number from depth](cn-loci.md))
 
@@ -52,7 +52,7 @@ With `run-all.sh`: `TOOLS=...,bloodtype`. It is opt-in and needs no data, so a r
 
 | System | Variants | Rule |
 |---|---|---|
-| ABO | c.261delG, c.802G>A, c.803G>C, c.796C>A, c.1061delC | GRCh38 carries c.261delG (O.01): each insertion there is a functional allele. c.802G>A makes one of them O.02, c.803G>C makes one B, the rest are A; c.1061delC can mark A2. With one c.261 insertion and one c.1061 deletion, shared phase distinguishes whether c.1061delC sits on A or on a deletional O allele such as ABO*O.01.22. Unresolved phase leaves the A subtype undetermined. A1 with A2 reads A1 |
+| ABO | c.261delG, c.802G>A, c.803G>C, c.796C>A, c.1061delC | GRCh38 carries c.261delG (O.01): each insertion there is a functional allele. c.802G>A makes one of them O.02, c.803G>C makes one B, the rest are A; c.1061delC can mark A2. B.01 carries both c.796C>A and c.803G>C: when c.796C>A is called and its count differs from c.803G>C's, ABO is not determined, because that is the pattern of cis-AB and B(A) alleles, which can make A and B together. With one c.261 insertion and one c.1061 deletion, shared phase distinguishes whether c.1061delC sits on A or on a deletional O allele such as ABO*O.01.22. Unresolved phase leaves the A subtype undetermined. A1 with A2 reads A1 |
 | RhD | read depth over RHD; c.487-19_504dup with c.609G>A | Copies = 2 x RHD depth / depth of the two flanks outside the RHD deletion (0 under 0.5, 1 under 1.5, else 2). The RHD pseudogene (RHD*08N.01) is an inactive copy. When there is an RHD copy, a missing or weak pseudogene marker, or disagreement between the two markers, leaves RhD undetermined. An RHD-RHCE hybrid pattern also leaves RhD undetermined |
 | RhCE | c.307C>T (C/c), c.676G>C (E/e) | one allele per copy of the variant |
 | Kell | c.578C>T (K/k), c.841C>T (Kp), c.1790T>C (Js) | the same |
@@ -86,7 +86,7 @@ The table writes each indel left-aligned, the way `bcftools norm` writes it: ABO
 - A multi-allelic indel is left-aligned as a whole, so its REF can stay longer than the marker's (`TCC TC,T` against `TC T`). Its REF then differs from the table's, and the site is a no call, as the paragraph above says.
 - A record whose REF differs from the reference is kept as it is (`-c w`), with a warning in the log.
 - A record on a contig the reference lacks (a VCF named `1`, `2`, ... against the chr-named reference) cannot be aligned. It goes through unchanged.
-- bcftools reads the VCF through its index when the index htslib loads (the `.csi` if there is one, else the `.tbi`) is not older than the VCF. Otherwise it reads the VCF once from the start. Read that way, a VCF whose header has no `##contig` line for a marker's contig first gets one, because bcftools writes no record on an undeclared contig. That path also reads a VCF in plain gzip, not bgzip.
+- When a VCF comes with an index, step 41 never reads that index. It writes a private bgzip copy of the VCF, in bgzip or plain gzip, and queries marker regions through an index built from that copy. A truncated or corrupt VCF stops the step. Without an index, step 41 reads the VCF once from the start, in bgzip or plain gzip. Read that way, a VCF whose header has no `##contig` line for a marker's contig first gets one, because bcftools writes no record on an undeclared contig.
 - The left-aligned file is a work file: the bash step deletes it after the rules run, and the pipeline does not publish it.
 
 ### Several records at one site
@@ -110,9 +110,9 @@ When several records cover one site, each one is read and their order does not m
 Confidence:
 
 - **high**: required marker genotypes were called and passed the confidence checks
-- **medium**: the system uses a prediction with incomplete null-marker evidence
+- **medium**: the system uses a prediction with incomplete null-marker evidence, or Duffy phase is unresolved and another arrangement of its markers gives a different phenotype (the note names it as a possible alternative)
 - **low**: a site in a region where short reads are unreliable, named in the note (RHCE exon 2 for C/c, which is RHD-like on a C allele; GYPA, GYPB and GYPE, which are near copies), markers that disagree, another allele at a site of a two-antigen pair, a weak call (see [Weak calls](#weak-calls)), or an ABO A allele (no variant shows A: it is a functional allele with neither c.802G>A nor c.803G>C, so a rare O allele that keeps c.261 or a weak A subgroup reads A too)
-- **not determined**: a required genotype was missing, null-marker phase was ambiguous, or RhD had insufficient depth or unresolved pseudogene or hybrid evidence
+- **not determined**: a required genotype was missing, null-marker phase was ambiguous, markers contradict each other (ABO markers that do not add up to two alleles, FCGR3B markers that disagree on HNA-1a or HNA-1b), H- with an unresolved secretor status (the ABO row), or RhD had insufficient depth or unresolved pseudogene or hybrid evidence
 - **not assessed**: no VCF genotype or coverage evidence at any of the system's sites
 
 Row order: first the systems where the genome predicts the person lacks a high-prevalence antigen, then the others in the table's order. The high-prevalence antigens are the ones in the marker table's `high_prevalence` column: ISBT's high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib and Coa, and for platelets HPA-1a and the a antigen of HPA-4 and of HPA-6 to HPA-35 except HPA-15, whose b antigen is a low-prevalence one. Such a row's note ends with `lacks <antigen>, carried by most people (high prevalence)`. A genome with only the reference alleles lacks none of them, so its rows keep the table's order.

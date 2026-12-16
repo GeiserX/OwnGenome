@@ -7,15 +7,15 @@
 | **Variant Calling** | SNPs, indels, structural variants, copy number variants | 3, 4, 4b, 18, 19 |
 | **Clinical Screening** | Pathogenic variants, carrier status, cancer predisposition (CPSR panels), SMN1/SMN2 copy number and the alpha-globin gene count (opt-in), a couple's shared carrier risk (opt-in), the variants that could explain a list of symptoms (HPO terms, opt-in) | 6, 17, 35, 35b, 39, 48 |
 | **Pharmacogenomics** | Drug-gene interactions (23+ genes, CYP2C19, CYP2D6 SV, DPYD, etc.), with HLA-A/B from T1K (and, with `HLA_QC=true`, only when OptiType agrees) and CYP2D6 only when two callers agree | 7, 21, 27, 32, 36 |
-| **Structural Variants** | Deletions, duplications, inversions, translocations (4 callers + consensus) | 4, 4b, 5, 15, 18, 19, 22 |
+| **Structural Variants** | Deletions, duplications, inversions, translocations from Manta, Delly and CNVpytor (`run-all.sh` runs them, CNVpytor once `setup.sh --cnvpytor-data` has installed its files; a direct Nextflow run adds each through `--tools`), with a consensus of the calls 2 or more callers agree on (step 22 run on its own also merges TIDDIT and Sniffles2 calls); GRIDSS is opt-in and reported on its own, outside the consensus | 4, 4b, 5, 15, 18, 19, 22 |
 | **Functional Annotation** | Impact prediction for every variant (VEP + CADD, SpliceAI, REVEL, AlphaMissense) | 13, 30 |
 | **Variant Prioritization** | Rare deleterious variants, compound hets, gene constraint filtering | 31 |
-| **Repeat Expansions** | Huntington's, Fragile X, ALS and the other disorders at STRchive's 82 disease loci | 9, 9b |
-| **Blood Groups** | ABO, RhD, RhCE, Kell, Duffy, Kidd, MNS, Lutheran, Diego, Dombrock, Colton, the platelet antigens HPA-1 to -6 and -15 and the neutrophil antigens HNA-1, -3, -4 and -5, predicted from the genome (opt-in) | 41 |
+| **Repeat Expansions** | Huntington's, Fragile X, ALS and the other disorders at the 82 disease loci of STRchive's catalog, of which [step 9b](09b-stranger.md) grades 62 by size and leaves 20 ungraded | 9, 9b |
+| **Blood Groups** | ABO, RhD, RhCE, Kell, Duffy, Kidd, MNS, Lutheran, Diego, Dombrock, Colton, Vel, Langereis, Junior, H (with Bombay and para-Bombay), secretor status, the platelet antigens HPA-1 to -35 and the neutrophil antigens HNA-1, -3, -4 and -5, predicted from the genome (opt-in; [step 41](41-bloodtype.md) has the full list) | 41 |
 | **MUC1 VNTR (ADTKD-MUC1)** | Frameshifts inside the MUC1 coding repeat, which no standard caller sees, read by VNtyper with its sensitivity at the sample's depth (opt-in; needs the BAM) | 52 |
 | **Lp(a)** | LPA KIV-2 repeat count from read depth and the rs10455872 and rs3798220 markers (opt-in; needs the BAM) | 46 |
 | **Ancestry & Haplogroups** | Mitochondrial haplogroup (with an mtDNA contamination check), Y-chromosome haplogroup and Y-STR repeat counts in FamilyTreeDNA's order (opt-in), consanguinity check, projection onto a 1000 Genomes reference panel, admixture fractions and a chromosome painting against an 80-population panel (opt-in), the nearest ancient populations on a PCA of the AADR (opt-in) | 11, 12, 26, 26b, 37, 44, 45 |
-| **Telomere Length** | Relative telomere content estimation from WGS reads | 10 |
+| **Relative Telomere Content** | Telomeric reads per million GC-matched reads, from WGS reads; not a length | 10 |
 | **Mitochondrial** | Heteroplasmy detection, mitochondrial disease variants | 12, 20 |
 | **Polygenic Risk** | Scores for 15 common conditions and traits (CAD, T2D, cancers, blood pressure, lipids, etc.) with pgsc_calc; a percentile among the most similar ancestry group with the panel installed | 25 |
 | **Quality Control** | Adapter trimming, coverage statistics, aggregated QC report, sex check, sample identity and contamination, SV filtering | 1b, 15, 16, 16b, 28, 33 |
@@ -26,6 +26,7 @@
 | **Viral DNA** | Inherited integrated HHV-6 and the DNA of 23 human viruses (herpesviruses, HPV, HBV, HIV-1, polyomaviruses and others) in the reads that do not map to the human genome, with phiX as the lab control (opt-in) | 47 |
 | **Mobile Elements** | Alu, L1 and SVA insertions absent from the reference, including calls with unresolved dosage. Checks three catalog sites (FKTN, TAF1, BBS1) and reports `nearby call (unconfirmed)`, `call filtered out`, `not seen` or `not assessed` (opt-in, requires the BAM) | 50 |
 | **Mosaic Alterations** | Large gains, losses and copy-neutral loss of heterozygosity on chr1 to chr22 in a share of the blood cells, with the cell fraction (opt-in; mosaic loss of Y and X are step 33's) | 51 |
+| **Hard Loci Second Opinion** | Locityper genotypes HLA-DRB1, HLA-DQB1, the KIR cluster, CYP2D6 and FCGR as a second opinion beside the primary caller (opt-in; needs the BAM) | 53 |
 
 ## Pipeline Overview
 
@@ -119,7 +120,7 @@ graph LR
 | 8 | [HLA Typing](08-hla-typing.md) | T1K (+ OptiType with `HLA_QC=true`) | `T1K_IMAGE` (+ `OPTITYPE_IMAGE`) | Optional |
 | 9 | [STR Expansions](09-str-expansions.md) | ExpansionHunter | `EXPANSIONHUNTER_IMAGE` | Recommended |
 | 9b | [STR Annotation](09b-stranger.md) | Stranger (+ the RFC1 motif count) | `STRANGER_IMAGE` (+ `PYPGX_IMAGE` when Stranger flags RFC1) | If step 9 run |
-| 10 | [Telomere Length](10-telomere-analysis.md) | TelomereHunter | `TELOMEREHUNTER_IMAGE` | Optional |
+| 10 | [Relative Telomere Content](10-telomere-analysis.md) | TelomereHunter | `TELOMEREHUNTER_IMAGE` | Optional |
 | 11 | [ROH Analysis](11-roh-analysis.md) | bcftools roh | `BCFTOOLS_IMAGE` | Recommended |
 | 12 | [Mito Haplogroup](12-mito-haplogroup.md) | haplogrep3 + haplocheck | `HAPLOGREP3_IMAGE` + `HAPLOCHECK_IMAGE` | Optional (reads step 20's calls when they exist) |
 | 13 | [VEP Annotation](13-vep-annotation.md) | VEP | `VEP_IMAGE` | Recommended |
@@ -172,7 +173,7 @@ These run after the core pipeline completes and combine outputs from earlier ste
 | 50 | [Mobile Element Insertions (Alu, L1, SVA)](50-mei.md) | MEGAnE + samtools + og in `OG_IMAGE` (stock Ubuntu) | `MEGANE_IMAGE` + `SAMTOOLS_IMAGE` + `OG_IMAGE` | Opt-in (`TOOLS=...,mei`, after `setup.sh --megane-kmers`; needs the BAM) |
 | 51 | [Mosaic Chromosomal Alterations](51-mocha.md) | MoChA + Beagle + og in `OG_IMAGE` (stock Ubuntu) | `MOCHA_IMAGE` + `BEAGLE_IMAGE` + `OG_IMAGE` | Opt-in (`TOOLS=...,mocha`, after `setup.sh --mocha-data`) |
 | 52 | [MUC1 VNTR Frameshifts (VNtyper)](52-vntyper.md) | VNtyper | `VNTYPER_IMAGE` | Opt-in (`TOOLS=...,vntyper`; needs the BAM) |
-| 53 | [Hard Loci Second Opinion](53-locityper.md) | Locityper + Python | `LOCITYPER_IMAGE` | Opt-in (`TOOLS=...,locityper`, after `setup.sh --locityper-data`; needs the BAM) |
+| 53 | [Hard Loci Second Opinion](53-locityper.md) | Locityper + og | `LOCITYPER_IMAGE` | Opt-in (`TOOLS=...,locityper`, after `setup.sh --locityper-data`; needs the BAM) |
 
 ### What a default run covers
 

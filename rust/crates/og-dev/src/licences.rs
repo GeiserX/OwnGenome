@@ -16,8 +16,9 @@
 //! missing as whole words from the file's opening `#` lines, read as one line
 //! so a phrase may wrap; and a third-party row (a source that does not start
 //! with "OwnGenome") without an entry for its full path in `NOTICE`.
-//! Lint runs it on every push and pull request. The rest of this page is
-//! about `notices`.
+//! A path git lists that is not UTF-8 also fails, naming it: it could match
+//! no row under its real name. Lint runs it on every push and pull request.
+//! The rest of this page is about `notices`.
 //!
 //! The og binaries link about seventy crates statically, and all four also
 //! link htslib and htscodecs (C, built by `hts-sys`). Their licences
@@ -588,7 +589,7 @@ fn collect(dir: &Path, deep: bool, out: &mut BTreeSet<PathBuf>) {
 
 /// Whether an SPDX expression is met by the licences `ok` accepts: `OR`
 /// (or the old `/`) needs one side, `AND` both, `X WITH Y` is one licence.
-pub fn satisfied(expr: &str, ok: &dyn Fn(&str) -> bool) -> Result<bool, String> {
+fn satisfied(expr: &str, ok: &dyn Fn(&str) -> bool) -> Result<bool, String> {
     let spaced = expr
         .replace('(', " ( ")
         .replace(')', " ) ")
@@ -728,7 +729,7 @@ fn placeholder(v: &str) -> bool {
 
 /// The register's rows, or every problem in it. `#` lines and blank lines
 /// are skipped; the first other line names the columns.
-pub fn parse_register(text: &str) -> Result<Vec<Row>, Vec<String>> {
+fn parse_register(text: &str) -> Result<Vec<Row>, Vec<String>> {
     let mut problems = Vec::new();
     let mut rows: Vec<Row> = Vec::new();
     let mut header_seen = false;
@@ -823,7 +824,7 @@ pub fn parse_register(text: &str) -> Result<Vec<Row>, Vec<String>> {
 /// The opening comment of a file: its leading `#` lines, the `#` and the
 /// blanks dropped, joined into one line of words. A phrase can so wrap
 /// across lines; a line after the first non-`#` line is never header.
-pub fn header_text(file: &str) -> String {
+fn header_text(file: &str) -> String {
     let lines: Vec<&str> = file
         .lines()
         .take_while(|l| l.starts_with('#'))
@@ -846,7 +847,7 @@ fn contains_header_phrase(header: &str, phrase: &str) -> bool {
 /// Every problem with the register against the files of the tree.
 /// `files`: every file of the tree, relative to its root; `read`: a file's
 /// text; `notice`: a path on its own line or followed by `: ` and a description.
-pub fn audit(
+fn audit(
     rows: &[Row],
     files: &[String],
     read: &dyn Fn(&str) -> Result<String, String>,
@@ -922,39 +923,6 @@ pub fn audit(
     problems
 }
 
-/// The files of the tree at `root` that git tracks or would add: tracked
-/// ones, and untracked ones that .gitignore does not exclude, so a file
-/// not yet added is checked too.
-pub fn tree_files(root: &Path) -> Result<Vec<String>, String> {
-    let run = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .output()
-        .map_err(|e| format!("git did not start: {e}"))?;
-    if !run.status.success() {
-        return Err(format!(
-            "git ls-files in {} failed: {}",
-            root.display(),
-            String::from_utf8_lossy(&run.stderr).trim()
-        ));
-    }
-    let mut files: Vec<String> = String::from_utf8_lossy(&run.stdout)
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    files.sort();
-    files.dedup();
-    Ok(files)
-}
-
 /// `og dev licences check` on the tree at `root`: Ok(summary) or every
 /// problem.
 pub fn check(root: &Path) -> Result<String, Vec<String>> {
@@ -964,7 +932,7 @@ pub fn check(root: &Path) -> Result<String, Vec<String>> {
     let rows = parse_register(&text)?;
     let notice = std::fs::read_to_string(root.join(NOTICE))
         .map_err(|e| vec![format!("cannot read {NOTICE}: {e}")])?;
-    let files = tree_files(root).map_err(|e| vec![e])?;
+    let files = crate::git_files::listed(root).map_err(|e| vec![e])?;
     let read = |f: &str| -> Result<String, String> {
         std::fs::read(root.join(f))
             .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -1322,5 +1290,40 @@ assets/stub/\tOwnGenome, synthetic\t-\tGPL-3.0-or-later\t-\n";
             2
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A path git lists that is not UTF-8 stops the check, as it stops the
+    /// interpreter gate: decoded with U+FFFD it would be a path that
+    /// names no file, checked under the wrong name or matched by no row.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn check_refuses_a_path_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::env::temp_dir().join(format!("og-licences-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let w = |rel: &str, text: &str| std::fs::write(root.join(rel), text).unwrap();
+        w(
+            "assets/SOURCES.tsv",
+            "path\tsource\tversion\tlicence\theader\nassets/\tOwnGenome\t-\tGPL-3.0-or-later\t-\n",
+        );
+        w("NOTICE", "");
+        let init = Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(init.success());
+        assert!(check(&root).is_ok(), "{:?}", check(&root));
+        let odd = std::ffi::OsStr::from_bytes(b"x\xff.tsv");
+        std::fs::write(root.join("assets").join(odd), "x\n").unwrap();
+        let e = check(&root).expect_err("a path that is not UTF-8 must stop the check");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            e.iter()
+                .any(|p| p.contains("not UTF-8") && p.contains("rename it")),
+            "{e:?}"
+        );
     }
 }

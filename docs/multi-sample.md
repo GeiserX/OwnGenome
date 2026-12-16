@@ -75,8 +75,8 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
 ### What it does
 
 1. **Joint call.** GLnexus (`GLNEXUS_IMAGE`) merges the members' DeepVariant gVCFs into `family.vcf.gz`. The VCF header records the preset in `##GLnexusConfigName`. It uses the other members' reference blocks to distinguish a reference genotype from a missing call. Step 38 gives the container 32 GiB by default. Set `GLNEXUS_MEM` in GiB to change it. The Nextflow `GLNEXUS` task also requests 32 GiB and can retry once at 64 GiB, up to `--max_memory`. Both pass a quarter of the effective container memory to `--mem-gbytes`, rounded down to a whole GiB with a minimum of 1. This gives RocksDB 8 GiB at the default limit and leaves the rest for GLnexus's allele and site tables.
-2. **Relationship check.** somalier extracts each member's genotypes at its sites from the gVCF and `somalier relate` measures the relatedness of every pair: about the share of the genome two people inherited from common ancestors (1 the same person, 0.5 parent and child or full siblings, 0.25 second degree, 0 unrelated). The pedigree gives the expected value. A pair must fall in the same degree as declared (bins at 0.707, 0.354, 0.177 and 0.088); a declared parent and child must also be opposite homozygotes at under 1% of the sites, which siblings are not; a pair declared unrelated or distant must not measure first degree. A pair that disagrees stops the step with exit 1, before any phasing, and `relationships.tsv` says which pair and why: two samples were swapped, or a pedigree line is wrong. A pair compared at fewer than 1,000 sites is reported as not checked. So is a pair somalier gave no relatedness for (`nan` or `inf`), or counts that cannot be counts (negative, or more opposite homozygotes or more identical genotypes than sites): the reason names the value, a `WARNING:` line says it, and the step goes on. Under 1,000 sites the reason stays the number of sites, unless a count is negative.
-3. **Phasing by inheritance.** For each child whose two parents are sequenced, WhatsHap (`WHATSHAP_IMAGE`, `whatshap phase --ped`) phases the family by inheritance alone; no reads are given. A site where the child and both parents are heterozygous stays unphased, because no genotype tells it.
+2. **Relationship check.** somalier extracts each member's genotypes at its sites from the gVCF and `somalier relate` measures the relatedness of every pair: about the share of the genome two people inherited from common ancestors (1 the same person, 0.5 parent and child or full siblings, 0.25 second degree, 0 unrelated). The pedigree gives the expected value. A pair must fall in the same degree as declared (bins at 0.707, 0.354, 0.177 and 0.088); a declared parent and child must also be opposite homozygotes at under 1% of the sites, which siblings are not; a pair declared unrelated or distant must not measure first degree. A pair declared third degree or more distant that measures in a more distant bin than declared gets a warning, not a stop, because relatedness at that distance varies widely. A pair that disagrees stops the step with exit 1, before any phasing, and `relationships.tsv` says which pair and why: two samples were swapped, or a pedigree line is wrong. A pair compared at fewer than 1,000 sites is reported as not checked. So is a pair somalier gave no relatedness for (`nan` or `inf`), or counts that cannot be counts (negative, or more opposite homozygotes or more identical genotypes than sites): the reason names the value, a `WARNING:` line says it, and the step goes on. Under 1,000 sites the reason stays the number of sites, unless a count is negative.
+3. **Phasing by inheritance.** For each child whose two parents are sequenced, WhatsHap (`WHATSHAP_IMAGE`, `whatshap phase --ped`) phases the family by inheritance alone; no reads are given. A site where the child and both parents are heterozygous stays unphased, because no genotype tells it. WhatsHap 2.8 also leaves every record with two or more ALTs unphased, even where the parents' genotypes tell (a `1/2` child of a `1/1` father and a `2/2` mother), so `family.phased.vcf.gz` and the report's count of phased sites cover sites with one ALT only. At a site with two ALTs, the inheritance table (item 4) still gives the allele from each parent where the genotypes tell it; a `1/2` child of two `1/2` parents stays `ambiguous`.
 4. **The report.** For each child with a sequenced parent, `<child>_inheritance.tsv.gz` gives, at every site of the joint VCF where the child and a sequenced parent have a genotype, the allele from the father and the allele from the mother when the genotypes tell (`how` is `genotype`), or `ambiguous` (both parents heterozygous like the child) or `inconsistent` (a genotype error, a deletion or a new mutation). On chrX and chrY outside the pseudoautosomal regions a son's X comes from his mother and his Y from his father; the child's sex must be known there. chrM is left out. With one parent sequenced, the allele the other parent passed on is known wherever the sequenced parent is homozygous or differs from the child: that is the half of the unsequenced parent's genome the child carries, and `family_report.md` gives its share of the sites. The half the child did not inherit is not seen.
 
    De novo candidates (`de_novo.tsv`, a child allele neither parent has) are called only when both parents are sequenced. On chrX and chrY outside the pseudoautosomal regions a son's candidate needs only the parent who passes that chromosome on: the mother for his X, the father for his Y. The other parent may have no call there. A candidate is `pass` when all of these hold; otherwise it is `low`:
@@ -95,7 +95,7 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
 
    `<child>_dnapainter.csv` holds the same segments in the import format of [DNA Painter](https://dnapainter.com/help/import) (`Chr,Start,End,cM,SNPs,Match,Confidence,Group,Side,Notes,Colour,Ancestor`; `Side` is `paternal` or `maternal`; `Group` is the grandparent the segment came from, or the parent when no grandparent is sequenced, so each grandparent is painted as a group of its own; `Ancestor` is `1` when the group names a parent or grandparent, sequenced or not, as DNA Painter's format asks). Positions are GRCh38. DNA Painter's import page names no genome build, and matches imported from testing companies usually carry build 37 positions, so a segment here and a match from such a company are offset by the difference between the builds. `cM` is left empty: no genetic map is used. Importing needs a DNA Painter subscription.
 
-6. **Shared segments.** On each autosome the panel covers, the joint call's genotypes at the panel's SNVs (same position and alleles; the panel keeps at most one common SNV per 2 kb) are phased by Beagle 5.5 (`BEAGLE_IMAGE`; Browning, Zhou and Browning 2018, https://doi.org/10.1016/j.ajhg.2018.07.015) against the panel's phased genotypes. hap-ibd (`HAP_IBD_IMAGE`; Zhou, Browning and Browning 2020, https://doi.org/10.1016/j.ajhg.2020.02.010) then finds the segments each pair of members shares identical by descent, haplotype by haplotype, with its defaults: a segment of 2 cM or more on Beagle's GRCh38 genetic map. `og family ibd` merges a pair's segments into the stretches the two share, one copy or both, as consumer DNA sites show them. A phasing error breaks hap-ibd's segments, and a piece shorter than its 2 cM seed between two breaks is lost. Two people who share a copy are never opposite homozygotes (one 0/0, the other 1/1) bar a genotype error, so two stretches of a pair are joined when the markers between them hold at most one opposite homozygote, and a pair's first and last stretch reach the chromosome's first and last marker on the same test. The Browning lab, which wrote hap-ibd, joins segments by the same test with its `merge-ibd-segments` tool, in gaps under 0.6 cM (https://faculty.washington.edu/browning/refined-ibd.html). Here the gap has no length limit: two unrelated people are opposite homozygotes at several percent of the panel's common SNVs, and the panel holds about 200 of them per cM, so a gap of 1 cM or more with at most one is almost always a stretch they share. A shorter gap passes by chance more easily, but it is only ever a gap between stretches hap-ibd already found, or between one of them and the end of the chromosome. Per pair it gives the number of stretches, the total and longest cM, the cM where both copies are shared (IBD2), and the share of the analysed map (the cM between the first and last phased marker of each chromosome). The relatedness is (IBD1 / 4 + IBD2 / 2) / analysed cM, times 2, binned as KING bins it (0.707, 0.354, 0.177, 0.088, plus 0.044 for a fourth degree). A first-degree pair sharing both copies over 10% or more reads as full siblings, otherwise as parent and child. Unlike the relationship check this estimate does not stop the step: compare its `degree` with the `declared` column.
+6. **Shared segments.** On each autosome the panel covers, the joint call's genotypes at the panel's SNVs (same position and alleles; the panel keeps at most one common SNV per 2 kb) are phased by Beagle 5.5 (`BEAGLE_IMAGE`; Browning, Zhou and Browning 2018, https://doi.org/10.1016/j.ajhg.2018.07.015) against the panel's phased genotypes. hap-ibd (`HAP_IBD_IMAGE`; Zhou, Browning and Browning 2020, https://doi.org/10.1016/j.ajhg.2020.02.010) then finds the segments each pair of members shares identical by descent, haplotype by haplotype, with its defaults: a segment of 2 cM or more on Beagle's GRCh38 genetic map. `og family ibd` merges a pair's segments into the stretches the two share, one copy or both, as consumer DNA sites show them. A phasing error breaks hap-ibd's segments, and a piece shorter than its 2 cM seed between two breaks is lost. Two people who share a copy are never opposite homozygotes (one 0/0, the other 1/1) bar a genotype error, so two stretches of a pair are joined when the markers between them hold at most one opposite homozygote, and a pair's first and last stretch reach the chromosome's first and last marker on the same test. The Browning lab, which wrote hap-ibd, joins segments by the same test with its `merge-ibd-segments` tool, in gaps under 0.6 cM (https://faculty.washington.edu/browning/refined-ibd.html). Here the gap has no length limit: two unrelated people are opposite homozygotes at several percent of the panel's common SNVs, and the panel holds about 200 of them per cM, so a gap of 1 cM or more with at most one is almost always a stretch they share. A shorter gap passes by chance more easily, but it is only ever a gap between stretches hap-ibd already found, or between one of them and the end of the chromosome. Per pair it gives the number of stretches, the total and longest cM, the cM where both copies are shared (IBD2), and the share of the analysed map (the cM between the first and last phased marker of each chromosome). The relatedness is (IBD1 / 4 + IBD2 / 2) / analysed cM, times 2, binned as KING bins it (0.707, 0.354, 0.177, 0.088, plus 0.044 for a fourth degree). A first-degree pair sharing both copies over 10% or more reads as full siblings, otherwise as parent and child. Beagle fills in every genotype the joint call left missing, so the stretches of a pair with few real calls come mostly from the panel. A pair with a call in both members at under 80% of the markers kept for phasing gets no relatedness, and its `degree` says `not assessed` with the share. Unlike the relationship check this estimate does not stop the step: compare its `degree` with the `declared` column.
 
 Two members marked as partners also get the couple carrier screen of [step 39](39-couple.md): `scripts/39-couple.sh`, or in the Nextflow pipeline the `COUPLE_CARRIER` process of the family workflow (with `clinvar` in `--tools`).
 
@@ -144,7 +144,7 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 - The gVCFs must be DeepVariant's: the GLnexus preset reads DeepVariant's fields.
 - `run-all.sh` decides from the files under `GENOME_DIR`, not from whether a member's run succeeded: a member whose gVCF is there counts as ready. Step 38 runs on the members ready at that moment; a member processed later needs step 38 run again (the next member's `run-all.sh` does it, or `38-family.sh` by hand).
 - In the Nextflow pipeline the folder is `family/` unless `--family_name` names it, also when a families file holds one family.
-- No reads are used for phasing, so an all-heterozygous trio site stays unphased, and a duo is phased only where the genotypes tell.
+- No reads are used for phasing, so an all-heterozygous trio site stays unphased, and a duo is phased only where the genotypes tell. WhatsHap does not phase a site with two or more ALTs; the inheritance table gives its parent of origin where the genotypes tell it, and marks it `ambiguous` where they do not (a `1/2` child of two `1/2` parents).
 - somalier's relatedness is one number per pair for the whole genome. The chromosome map covers a child and its parents (and grandparents). Stretches shared by any other pair, such as siblings or cousins, come from the shared segments, which need step 26b's panel.
 - The shared segments see only stretches of 2 cM or more, and only on the chromosomes the panel covers (chr1 to chr22). Phasing errors can split a long stretch into shorter ones, so the count of stretches can be too high and the longest stretch too short. Pairs from one endogamous population share many short stretches by chance. The degree estimate of a pair beyond the third degree is rough, and it is rough for any pair when fewer than the 22 autosomes are analysed.
 - The chromosome map needs informative sites: a crossover is placed only between two of them, and with short reads and no sequenced grandparent nothing tells the parent's two copies apart. No genetic map is used, so lengths are in bases, not centimorgans. Two siblings with no sequenced grandparent are not compared with each other.
@@ -154,7 +154,7 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 
 ## Carrier Screening for Partners
 
-The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If so, each child has a 25% chance of being affected.
+The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If so, each child has a 25% chance of inheriting both variants; whether that causes disease depends on the variants and the condition.
 
 [Step 39](39-couple.md) does this for two partners of a pedigree: the recessive genes where both carry a change, counting ClinVar hits, Delly deletions of 50 bp or more over an exon (a long one only when read depth shows the loss, and none that matches a common deletion of AnnotSV's benign set), SMN1 copy loss and FMR1 and FXN expansions, the X-linked findings, and what the screen does not see. The cross-check below is the same comparison by hand, for ClinVar hits only.
 
@@ -196,17 +196,19 @@ comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
 3. The gene follows **autosomal recessive** inheritance (check OMIM or ClinVar)
 4. Both partners are **heterozygous** (carriers), not homozygous
 
-### Common Carrier Genes (Not Usually a Concern)
+### Common Carrier Genes
 
-These genes frequently show up in ClinVar carrier screens. Being a carrier is very common and only relevant if your partner carries the same gene:
+These genes frequently show up in ClinVar carrier screens. Being a carrier is very common. For your children, it matters when your partner carries a change in the same gene. A single MUTYH change can also matter for your own health (see its row):
 
 | Gene | Condition | Carrier Frequency |
 |---|---|---|
 | CFTR | Cystic fibrosis | 1 in 25 (European) |
 | GJB2 | Hearing loss (DFNB1) | 1 in 30 |
-| HFE | Hemochromatosis | 1 in 10 (H63D), 1 in 150 (C282Y) |
-| MUTYH | Colorectal cancer risk | 1 in 50 |
+| HFE | Hemochromatosis | About 1 in 10 (C282Y) and 1 in 4 (H63D), Northern European |
+| MUTYH | Colorectal cancer risk. A single MUTYH change can matter for your own colon screening if a parent, sibling or child had colorectal cancer: tell your doctor | 1 in 50 |
 | HEXA | Tay-Sachs disease | 1 in 30 (Ashkenazi), 1 in 300 (general) |
+
+The HFE numbers are the share of people with one copy of the variant (Milman et al., Ann Hematol 2004, doi:10.1007/s00277-004-0874-7). Two copies of C282Y is a different number: about 1 in 156 (UK Biobank, Pilling et al., BMJ 2019, doi:10.1136/bmj.k5222) to 1 in 280 (Denmark). Not everyone with two copies develops iron overload: in UK Biobank, 21.7% of the men and 9.8% of the women had a haemochromatosis diagnosis by the end of follow-up. H63D alone rarely causes it (Hanson et al., Am J Epidemiol 2001, doi:10.1093/aje/154.3.193).
 
 Spinal muscular atrophy is not in this table on purpose. Most SMA carriers have one copy of SMN1 instead of two: a copy-number loss, not a small variant. ClinVar screening of a VCF cannot see it, so this check says nothing about SMA carrier status.
 
@@ -226,7 +228,7 @@ PharmCAT results can differ dramatically between partners. Compare the HTML repo
 | Gene | One Partner is Rapid, Other is Poor? | Clinical Impact |
 |---|---|---|
 | CYP2C19 | PPIs, SSRIs, clopidogrel | Different SSRI dosing needed |
-| CYP2D6 | Codeine, tramadol, psych meds | Codeine dangerous for poor metabolizers |
+| CYP2D6 | Codeine, tramadol, psych meds | Codeine and tramadol: risk of serious opioid toxicity for ultrarapid metabolizers; little or no pain relief for poor metabolizers |
 | NAT2 | Isoniazid, hydralazine | Slow acetylators get more side effects at standard doses |
 | CYP2C9 | Warfarin, NSAIDs | Warfarin dosing differs |
 
@@ -274,7 +276,7 @@ done
 
 ## Structural Variant Comparison
 
-SVs called by multiple callers in one person have lower false-positive rates. SVs shared between family members add further confidence:
+SVs called by multiple callers in one person have lower false-positive rates. Sharing between family members is weaker evidence than it looks (see below). The commands list the Manta SVs two samples share at exactly the same positions:
 
 ```bash
 source versions.env   # from the repository root
@@ -295,7 +297,7 @@ comm -12 <(sort /tmp/${PARTNER_A}_svs.bed) <(sort /tmp/${PARTNER_B}_svs.bed) | w
 echo "Shared SVs (exact match)"
 ```
 
-**Expected:** Partners (unrelated) share very few SVs at exact positions. Parent-child pairs share ~50% of SVs.
+**What the count means:** there is no expected number to compare it with. Most SVs in any genome are common in the population, so unrelated people share most of their common SVs, and relatives share more. The exact-position match also misses shared events: two calls of the same SV often differ by a few bases at a breakpoint, and the commands ignore the genotype. A shared call is not confirmation on its own: common SVs and recurring caller artefacts are shared by unrelated people too. A shared call adds confidence only together with its population frequency (for example gnomAD-SV), the quality of its evidence (split and paired reads, a second caller), and a genotype in each relative that fits how it was inherited.
 
 ---
 
@@ -303,24 +305,26 @@ echo "Shared SVs (exact match)"
 
 | Relationship | Expected mtDNA Result |
 |---|---|
-| Partners | Different haplogroups (unless same maternal lineage) |
+| Partners | Any haplogroup. Sharing a broad one is common by chance and is weak evidence for a shared maternal line |
 | Siblings | Identical haplogroup (same mother) |
 | Mother-child | Identical haplogroup |
-| Father-child | Different haplogroups (mtDNA is maternal only) |
+| Father-child | Any haplogroup (mtDNA comes from the mother). Sharing a broad one is common by chance and is weak evidence for a shared maternal line |
 
-If siblings have different mitochondrial haplogroups, it may indicate different biological mothers (adoption, etc.) or a very rare paternal mtDNA inheritance event.
+A broad haplogroup is shared by many unrelated people: haplogroup H alone is carried by about 40% of people in much of Europe. A match between partners, or between a father and child, does not show that they are related.
+
+If siblings have different mitochondrial haplogroups, first check the data: that the samples are who you think they are, the chrM coverage, contamination, and whether both calls go to the same depth of the haplogroup tree (one sample called H1, the other only H, is not a difference). Only when all of that holds can a real difference point to different biological mothers. The family run's relationship check above and somalier in [step 33](33-sample-qc.md) test relatedness, not identity: a swapped-in relative of the same degree passes them (a paternal half-sibling in place of a maternal one shares about as much). So confirm each sample against a trusted reference or the sample records before you read a sibling mtDNA difference. Paternal mtDNA inheritance is not a routine explanation: a large trio study traced the apparent cases it found to nuclear copies of mtDNA (NUMTs) passed on by the father.
 
 The Y-chromosome haplogroup ([step 37](37-y-haplogroup.md), male samples) is the paternal counterpart: a father and his sons, and brothers, share it.
 
 ---
 
-## Telomere Length Comparison
+## Relative Telomere Content Comparison
 
-Telomere length (step 10) is most informative when compared between samples of **similar age** sequenced on the **same platform**:
+Relative telomere content (step 10) is most informative when compared between samples of **similar age** sequenced on the **same platform**:
 
-- **Partners of similar age:** Should be roughly similar. Significant differences (>20%) may reflect lifestyle, stress, or genetic factors.
+- **Partners of similar age:** Telomere length varies widely between healthy people of the same age, and this measure also moves with library preparation and sequencing run. A difference between two people does not tell you why it is there, and it cannot be put down to lifestyle or stress.
 - **Parent-child:** Parent will generally have shorter telomeres. The difference correlates loosely with age gap.
-- **Siblings:** Similar telomere lengths expected. Large differences may be worth investigating with a clinical telomere assay.
+- **Siblings:** Often similar, but a difference between healthy siblings is common and is not a finding. Clinical telomere tests (such as flow-FISH, compared with age-adjusted ranges) are for a doctor who suspects a telomere biology disorder from symptoms. They measure something different from this relative WGS estimate.
 
 **Caution:** TelomereHunter's `tel_content` is a rough estimate. Only use it for relative comparisons between samples processed identically. Do not compare with values from other labs, papers, or sequencing platforms.
 

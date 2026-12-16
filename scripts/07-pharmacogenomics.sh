@@ -62,14 +62,14 @@ run_in \
     records=$(mktemp)
     trap '\''rm -f "$records" "$3.part" "$3.part.tbi"'\'' EXIT
     if [ "$4" = gvcf ]; then
-      bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o "$records" "$2" &&
-      bcftools convert --gvcf2vcf -f "$1" -R /pharmcat/pharmcat_regions.bed -Ou "$2" \
-        | bcftools view --trim-alt-alleles -i "GT!=\"mis\"" -Ov \
+      bcftools view --no-version -R /pharmcat/pharmcat_regions.bed -Ov -o "$records" "$2" &&
+      bcftools convert --no-version --gvcf2vcf -f "$1" -R /pharmcat/pharmcat_regions.bed -Ou "$2" \
+        | bcftools view --no-version --trim-alt-alleles -i "GT!=\"mis\"" -Ov \
         | /pgp-bin/og pgx refblock-fill /pharmcat/pharmcat_positions.vcf.bgz "$records"
     else
-      bcftools view -Ov "$2" \
+      bcftools view --no-version -Ov "$2" \
         | /pgp-bin/og pgx refblock-fill --input-kind vcf /pharmcat/pharmcat_positions.vcf.bgz "$2"
-    fi | bcftools view -Oz -o "$3.part" --write-index=tbi
+    fi | bcftools view --no-version -Oz -o "$3.part" --write-index=tbi
     mv -f "$3.part" "$3"
     mv -f "$3.part.tbi" "$3.tbi"' \
   _ "${REF_FASTA_C}" "$PGX_SOURCE" "/data/${PGX_INPUT}" "$INPUT_KIND"
@@ -87,12 +87,14 @@ run_in --cpus 2 --memory 4g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" -v "$ref_dir:
 # once a PharmCAT release bundles vcf-parser newer than 0.3.1 (the PHARMCAT
 # module in modules/local/pharmcat/main.nf does the same).
 HEADER_FIX='/^##/ { gsub(/\\"/, "\047"); gsub(/\\/, "/") } { print }'
-# shellcheck disable=SC2016  # $1 to $3 belong to the inner sh
+# pipefail: a preprocessed VCF that does not decompress whole stops the step,
+# instead of handing PharmCAT the part gzip read.
+# shellcheck disable=SC2016  # $1 to $3 belong to the inner bash
 run_in \
   --cpus 1 --memory 1g \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
   "${PHARMCAT_IMAGE}" \
-  sh -c 'gzip -dc "$1" | awk "$3" > "$2"' sh \
+  bash -euo pipefail -c 'gzip -dc "$1" | awk "$3" > "$2"' _ \
     "/data/${SAMPLE}.preprocessed.vcf.bgz" "/data/${SAMPLE}.pharmcat_input.vcf" "$HEADER_FIX"
 
 # Step 3: Run PharmCAT on preprocessed VCF. PharmCAT types neither HLA nor

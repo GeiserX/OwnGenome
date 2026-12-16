@@ -141,6 +141,7 @@ fn filtered(r: &Rec) -> bool {
 /// Evidence that prevents a genotype from being used as a call. A missing
 /// depth or quality field is common in imported genotype files.
 fn call_problem(r: &Rec) -> Option<&'static str> {
+    // Depths are integers; GQ may be a float (FreeBayes writes one).
     let value = |key| r.fmt(key).and_then(|v| v.parse::<i64>().ok());
     let depth = if r.is_block() {
         value("MIN_DP").or_else(|| value("DP"))
@@ -149,7 +150,11 @@ fn call_problem(r: &Rec) -> Option<&'static str> {
     };
     if depth == Some(0) {
         Some("zero read depth")
-    } else if value("GQ").is_some_and(|gq| gq < 20) {
+    } else if r
+        .fmt("GQ")
+        .and_then(|v| v.parse::<f64>().ok())
+        .is_some_and(|gq| gq.is_finite() && gq < 20.0)
+    {
         Some("genotype quality below 20")
     } else if filtered(r) {
         Some("record failed the caller's filter")
@@ -195,8 +200,20 @@ fn site_genotype(
     let r = cover
         .iter()
         .find(|r| r.pos == pos && !r.is_block() && usable_alt(r))
-        .or_else(|| cover.iter().find(|r| r.pos == pos && !r.is_block()))
+        // A usable record at the position, then a usable ALT that spans it:
+        // a failed record here (a RefCall or LowQual candidate inside a
+        // called deletion, or one with no genotype) must not hide the
+        // deletion.
+        .or_else(|| {
+            cover.iter().find(|r| {
+                r.pos == pos
+                    && !r.is_block()
+                    && call_problem(r).is_none()
+                    && r.has_call().unwrap_or(false)
+            })
+        })
         .or_else(|| cover.iter().find(|r| !r.is_block() && usable_alt(r)))
+        .or_else(|| cover.iter().find(|r| r.pos == pos && !r.is_block()))
         // A held spanning ALT conflicts with an overlapping reference block.
         .or_else(|| cover.iter().find(|r| !r.is_block() && has_alt(r)))
         .or_else(|| {
@@ -684,6 +701,34 @@ mod tests {
     }
 
     #[test]
+    fn a_fractional_genotype_quality_meets_the_same_floor() {
+        // FreeBayes writes GQ as a float, in variant records and in its
+        // gVCF reference blocks.
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:4.7"),
+                rec("chr7\t110\t.\tA\t<*>\t0\t.\tEND=119\tGT:GQ:MIN_DP\t0/0:3.2:12"),
+                rec("chr7\t120\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:20.1"),
+                rec("chr7\t130\t.\tA\t<*>\t0\t.\tEND=139\tGT:GQ:MIN_DP\t0/0:20.1:12"),
+                rec("chr7\t140\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:nan"),
+            ],
+        };
+        let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
+        assert!(site(100)[0].starts_with("genotype: no usable call (genotype quality below 20"));
+        assert!(site(115)[0].starts_with("genotype: no usable call (genotype quality below 20"));
+        assert!(!site(120)[0].contains("no usable call"), "{:?}", site(120));
+        assert!(!site(135)[0].contains("no usable call"), "{:?}", site(135));
+        assert_eq!(covered(&g, "7", 100, 100).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 110, 119).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 120, 120).unwrap(), 1);
+        assert_eq!(covered(&g, "7", 130, 139).unwrap(), 10);
+        // A GQ that is no finite number is treated as missing, as before.
+        assert!(!site(140)[0].contains("no usable call"), "{:?}", site(140));
+    }
+
+    #[test]
     fn zygosity_names() {
         assert_eq!(zygosity(&[Some("A"), Some("T")]), "heterozygous");
         assert_eq!(zygosity(&[Some("A"), None]), "half call");
@@ -915,5 +960,40 @@ mod tests {
             ),
             "genotype: A (hemizygous reference, inside the reference block chrM:1500-1600)"
         );
+    }
+
+    #[test]
+    fn a_failed_same_position_record_does_not_hide_a_usable_spanning_deletion() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        for failed in [
+            "chr7\t102\t.\tG\tT,<*>\t0\tRefCall\t.\tGT:DP:GQ\t0/0:15:30",
+            "chr7\t102\t.\tG\tT,<*>\t0\tLowQual\t.\tGT:DP:GQ\t./.:15:5",
+            // PASS with good depth and quality but no genotype.
+            "chr7\t102\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t./.:30:50",
+        ] {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![
+                    rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+                    rec(failed),
+                ],
+            };
+            let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
+            assert_eq!(
+                lines[0],
+                "genotype: this position lies inside the variant called at chr7:100 ACGTA>A, genotype ACGTA/A (heterozygous)",
+                "{failed}"
+            );
+        }
+        // A usable ALT at the position itself still comes first.
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+                rec("chr7\t102\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+            ],
+        };
+        let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
+        assert_eq!(lines[0], "genotype: G/T (heterozygous; REF G, ALT T)");
     }
 }

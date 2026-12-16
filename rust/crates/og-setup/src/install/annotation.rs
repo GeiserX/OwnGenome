@@ -23,7 +23,7 @@
 //! The kept downloads, `mv`, `rm -rf` and `mkdir -p` go through
 //! [`super::keep`], as in every other installer og runs.
 
-use super::keep::{self, Check};
+use super::keep::{self, Check, cat};
 use super::{Ported, Run, nonempty, sha256, shell_quote, small};
 use crate::components::{ANNOTATION_SCORE_TERMS, ANNOTSV_TERMS, EXOMISER_TERMS};
 use crate::disk::{self, Probe};
@@ -75,17 +75,6 @@ fn p(s: &str) -> PathBuf {
 fn flush(out: &mut dyn Write, err: &mut dyn Write) {
     let _ = out.flush();
     let _ = err.flush();
-}
-
-/// `$(cat FILE 2>/dev/null)`: the file without its trailing newlines, ""
-/// when it cannot be read.
-fn cat(p: &Path) -> String {
-    let t = fs::read(p).unwrap_or_default();
-    let mut t = String::from_utf8_lossy(&t).into_owned();
-    while t.ends_with('\n') {
-        t.pop();
-    }
-    t
 }
 
 fn file_name(p: &Path) -> String {
@@ -469,55 +458,8 @@ pub const BENIGN: Benign = Benign {
     homalt: 5.0,
 };
 
-/// A field as awk reads it as a number (`$x + 0`): the longest leading
-/// decimal number after blanks (sign, digits, a point, an exponent), 0
-/// when there is none. Like gawk, no hexadecimal and no bare inf or nan.
-pub fn awk_number(s: &[u8]) -> f64 {
-    let mut i = 0;
-    while i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-        i += 1;
-    }
-    let start = i;
-    if i < s.len() && matches!(s[i], b'+' | b'-') {
-        i += 1;
-    }
-    let int_start = i;
-    while i < s.len() && s[i].is_ascii_digit() {
-        i += 1;
-    }
-    let mut digits = i - int_start;
-    if i < s.len() && s[i] == b'.' {
-        let f = i + 1;
-        let mut j = f;
-        while j < s.len() && s[j].is_ascii_digit() {
-            j += 1;
-        }
-        digits += j - f;
-        if digits > 0 {
-            i = j;
-        }
-    }
-    if digits == 0 {
-        return 0.0;
-    }
-    if i < s.len() && matches!(s[i], b'e' | b'E') {
-        let mut j = i + 1;
-        if j < s.len() && matches!(s[j], b'+' | b'-') {
-            j += 1;
-        }
-        let e = j;
-        while j < s.len() && s[j].is_ascii_digit() {
-            j += 1;
-        }
-        if j > e {
-            i = j;
-        }
-    }
-    std::str::from_utf8(&s[start..i])
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or(0.0)
-}
+/// awk's `$x + 0` of a field, shared with the other installers.
+pub use super::keep::awk_number;
 
 /// One line of the sites file, split on tabs as awk -F'\t' splits it.
 fn fields(line: &[u8]) -> Vec<&[u8]> {
