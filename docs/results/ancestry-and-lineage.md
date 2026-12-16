@@ -96,13 +96,13 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 
 **Where to look:** `${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv`: `population`, the most similar of the panel's five continental groups, `population_low_confidence`, and `probability_<POP>` for each group.
 
-The population is a placement among reference groups, not an origin, and the probabilities say how the classifier split its vote, not what share of your genome comes from each group. A top probability under 0.5, or two groups both at 0.2 or more, means you sit between groups, and step 25's percentiles are then less reliable. [Step 26](../26-ancestry.md#interpreting-results) explains the columns.
+The population is a placement among reference groups, not an origin, and the probabilities say how the classifier split its vote, not what share of your genome comes from each group. A top probability under 0.5 means you sit between groups or far from all of them; two groups both at 0.2 or more means you sit between those two. Either way, step 25's percentiles are then less reliable. [Step 26](../26-ancestry.md#interpreting-results) explains the columns.
 
 ## Archaic Ancestry (Step 43, opt-in)
 
 **Where to look:** `${SAMPLE}/archaic/${SAMPLE}_archaic.tsv`, the Neanderthal and Denisovan share of the analysed span with the segment count and the longest segments, and `${SAMPLE}/archaic/${SAMPLE}_archaic_segments.tsv`, every segment.
 
-The percentage is inflated relative to published totals: on public HG002 the Neanderthal total was 2.1 times the median of the published per-person calls, and for one person with released calls it was 3.0 to 3.2 times that person's released figure. So it compares only between runs of this step, not with a consumer test or a published percentage. Part of what any person gets is old shared ancestry, not gene flow. [Step 43](../43-archaic.md#runtime) gives the measurements.
+The Neanderthal percentage is inflated relative to published totals: on public HG002 the Neanderthal total was 2.1 times the median of the published per-person calls, and for one person with released calls it was 3.0 to 3.2 times that person's released figure. The Denisovan share has not been measured against published calls. So compare either share only between runs of this step, not with a consumer test or a published percentage. Part of what any person gets is old shared ancestry, not gene flow. [Step 43](../43-archaic.md#runtime) gives the measurements.
 
 ## Fine-Grained Ancestry (Step 26b, opt-in)
 
