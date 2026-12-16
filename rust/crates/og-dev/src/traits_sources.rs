@@ -14,7 +14,9 @@
 //!   every rsID up in dbSNP (NCBI Variation Services), with curl: an id
 //!   that does not resolve, an rsID that is merged or withdrawn, or one
 //!   whose GRCh38 position, reference base or alleles differ from the row
-//!   is a failure.
+//!   is a failure. A 429, a 5xx or no answer is retried with a backoff
+//!   that honours Retry-After, up to three minutes of waiting per run; if
+//!   NCBI is still unavailable the failure says so, with the status.
 //!
 //! Exit 0 when every check passed, 1 when one failed, 2 for a refused
 //! command line. The table's schema is `og traits check`'s to judge; run it
@@ -282,29 +284,115 @@ fn online_errors(
         }
     }
     let _ = writeln!(out, "  {} rsIDs looked up in dbSNP", rows.len());
+    let down = errs.iter().filter(|e| e.contains(UNAVAILABLE)).count();
+    if down > 0 {
+        errs.insert(
+            0,
+            format!(
+                "{UNAVAILABLE}: {down} of {} lookups got no answer after retries \
+                 (NCBI outage, not a table error); rerun when NCBI answers",
+                rows.len() + 1
+            ),
+        );
+    }
     errs
 }
 
-/// GET `url` with curl, four tries, and parse the answer as JSON.
-fn curl_json(url: &str) -> Result<Value, String> {
-    let mut last = String::new();
-    for t in 0..4u64 {
-        if t > 0 {
-            std::thread::sleep(Duration::from_secs(5 * t));
-        }
-        match std::process::Command::new("curl")
-            .args(["-sS", "--fail", "--max-time", "60", url])
-            .output()
-        {
-            Ok(o) if o.status.success() => match loads(&String::from_utf8_lossy(&o.stdout)) {
-                Ok(v) => return Ok(v),
-                Err(e) => last = format!("not JSON: {e:?}"),
-            },
-            Ok(o) => last = String::from_utf8_lossy(&o.stderr).trim().to_owned(),
-            Err(e) => last = format!("curl: {e}"),
+/// The longest `--online` waits for NCBI over the whole run. A short
+/// outage is waited out; a long one still ends the run in minutes.
+const NCBI_WAIT: Duration = Duration::from_secs(180);
+/// Tries per request while NCBI answers 429 or 5xx, or does not answer.
+const NCBI_TRIES: u32 = 6;
+/// How each error starts when NCBI stayed unavailable after the retries.
+const UNAVAILABLE: &str = "NCBI unavailable";
+
+/// One GET: the HTTP status, the Retry-After seconds and the body, or an
+/// error when no HTTP answer came (a timeout, a refused connection).
+type Answer = Result<(u16, Option<u64>, String), String>;
+
+/// GET `url` once with curl. `extra` goes before the URL (tests only).
+fn curl_answer(url: &str, extra: &[&str]) -> Answer {
+    let o = std::process::Command::new("curl")
+        .args(["-sS", "-D", "-", "--max-time", "60"])
+        .args(extra)
+        .arg(url)
+        .output()
+        .map_err(|e| format!("curl: {e}"))?;
+    if !o.status.success() {
+        let e = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+        return Err(if e.is_empty() {
+            format!("curl: {}", o.status)
+        } else {
+            e
+        });
+    }
+    split_answer(&String::from_utf8_lossy(&o.stdout))
+}
+
+/// Split curl's `-D -` output into the last header block's status and
+/// Retry-After (seconds only), and the body.
+fn split_answer(raw: &str) -> Answer {
+    let (mut head, mut rest) = (None, raw);
+    while rest.starts_with("HTTP/") {
+        let (h, body) = rest
+            .split_once("\r\n\r\n")
+            .or_else(|| rest.split_once("\n\n"))
+            .unwrap_or((rest, ""));
+        (head, rest) = (Some(h), body);
+    }
+    let head = head.ok_or("no HTTP status in curl's answer")?;
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .ok_or_else(|| {
+            format!(
+                "bad HTTP status line: {}",
+                head.lines().next().unwrap_or("")
+            )
+        })?;
+    let retry_after = head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("retry-after")
+            .then(|| v.trim().parse().ok())?
+    });
+    Ok((status, retry_after, rest.to_owned()))
+}
+
+/// A JSON fetch that retries `get` on 429, 5xx and no answer, waiting 2,
+/// 4, 8, 16 then 32 s, or the Retry-After seconds, but never more than
+/// `wait` in total across every request it makes. Any other 4xx and a
+/// body that is not JSON fail at once. After the retries the error
+/// starts with [`UNAVAILABLE`] and names the last status and the tries.
+fn retrying<'a>(
+    mut get: impl FnMut(&str) -> Answer + 'a,
+    mut sleep: impl FnMut(Duration) + 'a,
+    mut wait: Duration,
+) -> impl FnMut(&str) -> Result<Value, String> + 'a {
+    move |url| {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let (why, after) = match get(url) {
+                Ok((200..=299, _, body)) => {
+                    return loads(&body).map_err(|e| format!("{url}: not JSON: {e:?}"));
+                }
+                Ok((code @ (429 | 500..=599), after, _)) => (format!("HTTP {code}"), after),
+                Ok((code, _, _)) => return Err(format!("{url}: HTTP {code}")),
+                Err(e) => (e, None),
+            };
+            let delay = after.map_or(Duration::from_secs(1 << tries), Duration::from_secs);
+            if tries == NCBI_TRIES || delay > wait {
+                return Err(format!(
+                    "{UNAVAILABLE}: {why} on {tries} {} ({url})",
+                    if tries == 1 { "try" } else { "tries" }
+                ));
+            }
+            wait -= delay;
+            sleep(delay);
         }
     }
-    Err(format!("{url}: {last}"))
 }
 
 struct Opts {
@@ -411,7 +499,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     }
     if o.online {
-        let errs = online_errors(&rows, &mut curl_json, Duration::from_millis(400), out);
+        let mut get = retrying(|u| curl_answer(u, &[]), std::thread::sleep, NCBI_WAIT);
+        let errs = online_errors(&rows, &mut get, Duration::from_millis(400), out);
         check(
             out,
             "every PMID resolves and every rsID matches dbSNP's GRCh38 record",
@@ -764,5 +853,227 @@ mod tests {
         assert!(
             out.contains("2 PubMed ids looked up") && out.contains("2 rsIDs looked up in dbSNP")
         );
+    }
+
+    /// `retrying` over scripted answers: the URLs asked, the waits slept
+    /// and the result of each request.
+    fn scripted(
+        answers: &[Answer],
+        urls: &[&str],
+        wait: Duration,
+    ) -> (usize, Vec<u64>, Vec<Result<Value, String>>) {
+        let (mut asked, mut slept) = (0, Vec::new());
+        let results = {
+            let mut next = answers.iter().cloned();
+            let mut get = retrying(
+                |_| {
+                    asked += 1;
+                    next.next().expect("asked more often than scripted")
+                },
+                |d: Duration| slept.push(d.as_secs()),
+                wait,
+            );
+            urls.iter().map(|u| get(u)).collect()
+        };
+        (asked, slept, results)
+    }
+
+    fn http(code: u16, after: Option<u64>, body: &str) -> Answer {
+        Ok((code, after, body.to_owned()))
+    }
+
+    #[test]
+    fn ncbi_502_502_200_waits_and_passes() {
+        let a = [
+            http(502, None, ""),
+            http(502, None, ""),
+            http(200, None, "{\"a\": 1}"),
+        ];
+        let (asked, slept, r) = scripted(&a, &["u"], NCBI_WAIT);
+        assert_eq!((asked, slept), (3, vec![2, 4]));
+        assert!(r[0].is_ok(), "{r:?}");
+    }
+
+    #[test]
+    fn ncbi_always_502_fails_saying_ncbi_was_unavailable() {
+        let a = vec![http(502, None, "<html>Bad Gateway</html>"); 6];
+        let (asked, slept, r) = scripted(&a, &["u"], NCBI_WAIT);
+        assert_eq!((asked, slept), (6, vec![2, 4, 8, 16, 32]));
+        assert_eq!(
+            r[0].as_ref().unwrap_err(),
+            "NCBI unavailable: HTTP 502 on 6 tries (u)"
+        );
+    }
+
+    #[test]
+    fn ncbi_404_and_other_4xx_fail_at_once() {
+        for code in [400, 403, 404, 410] {
+            let (asked, slept, r) = scripted(&[http(code, None, "")], &["u"], NCBI_WAIT);
+            assert_eq!((asked, slept.len()), (1, 0), "HTTP {code}");
+            assert_eq!(r[0].as_ref().unwrap_err(), &format!("u: HTTP {code}"));
+        }
+    }
+
+    #[test]
+    fn ncbi_a_200_that_is_not_json_fails_at_once() {
+        let (asked, _, r) = scripted(&[http(200, None, "<html>")], &["u"], NCBI_WAIT);
+        assert_eq!(asked, 1);
+        assert!(
+            r[0].as_ref().unwrap_err().starts_with("u: not JSON"),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn ncbi_429_and_timeouts_retry_and_retry_after_is_honoured() {
+        let a = [
+            http(429, Some(7), ""),
+            Err("curl: (28) Operation timed out".into()),
+            http(503, Some(0), ""),
+            http(200, None, "{}"),
+        ];
+        let (asked, slept, r) = scripted(&a, &["u"], NCBI_WAIT);
+        assert_eq!((asked, slept), (4, vec![7, 4, 0]));
+        assert!(r[0].is_ok(), "{r:?}");
+    }
+
+    #[test]
+    fn ncbi_waits_at_most_the_budget_across_all_requests() {
+        // A Retry-After past what is left ends the request at once.
+        let (asked, slept, r) = scripted(&[http(503, Some(600), "")], &["u"], NCBI_WAIT);
+        assert_eq!((asked, slept.len()), (1, 0));
+        assert_eq!(
+            r[0].as_ref().unwrap_err(),
+            "NCBI unavailable: HTTP 503 on 1 try (u)"
+        );
+        // 10 s of budget: the first request sleeps 2 and 4, then the 8 s
+        // wait does not fit; the second has 4 s left and stops after 2.
+        let a = vec![http(500, None, ""); 5];
+        let (asked, slept, r) = scripted(&a, &["u", "v"], Duration::from_secs(10));
+        assert_eq!((asked, slept), (5, vec![2, 4, 2]));
+        assert_eq!(
+            r[0].as_ref().unwrap_err(),
+            "NCBI unavailable: HTTP 500 on 3 tries (u)"
+        );
+        assert_eq!(
+            r[1].as_ref().unwrap_err(),
+            "NCBI unavailable: HTTP 500 on 2 tries (v)"
+        );
+    }
+
+    #[test]
+    fn online_names_an_ncbi_outage_first() {
+        let rows = vec![row("chr1", 11_796_321, "G", "A")];
+        let mut get = |_: &str| -> Result<Value, String> {
+            Err(format!("{UNAVAILABLE}: HTTP 502 on 6 tries (x)"))
+        };
+        let errs = online_errors(&rows, &mut get, Duration::ZERO, &mut Vec::new());
+        assert_eq!(
+            errs,
+            [
+                "NCBI unavailable: 2 of 2 lookups got no answer after retries (NCBI outage, not a table error); rerun when NCBI answers",
+                "lookup failed: NCBI unavailable: HTTP 502 on 6 tries (x)",
+                "rs1801133: dbSNP lookup failed: NCBI unavailable: HTTP 502 on 6 tries (x)",
+            ]
+        );
+    }
+
+    /// Real curl against a local server that answers `codes` in turn,
+    /// through `retrying` with recorded (not slept) waits. Returns the
+    /// statuses served, the waits and the result.
+    fn stub(codes: &[u16]) -> (Vec<u16>, Vec<u64>, Result<Value, String>) {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let url = format!(
+            "http://{}/variation/v0/refsnp/4988235",
+            server.local_addr().unwrap()
+        );
+        let (stop, mut slept) = (AtomicBool::new(false), Vec::new());
+        let (served, result) = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                // Past the script every request gets a 599, so a client
+                // that asks too often or too rarely fails, never hangs.
+                let mut served = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let mut stream = match server.accept() {
+                        Ok((stream, _)) => stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(e) => panic!("HTTP stub: {e}"),
+                    };
+                    // macOS: the accepted socket inherits O_NONBLOCK.
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                        line.clear();
+                    }
+                    let code = codes.get(served.len()).copied().unwrap_or(599);
+                    let body = if code == 200 {
+                        "{\"refsnp_id\": \"4988235\"}"
+                    } else {
+                        "<html>Bad Gateway</html>"
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {code} Stub\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                    served.push(code);
+                }
+                served
+            });
+            let result = retrying(
+                |u| curl_answer(u, &["--noproxy", "*", "--max-time", "5"]),
+                |d: Duration| slept.push(d.as_secs()),
+                NCBI_WAIT,
+            )(&url);
+            stop.store(true, Ordering::Relaxed);
+            (worker.join().unwrap(), result)
+        });
+        (served, slept, result.map_err(|e| e.replace(&url, "URL")))
+    }
+
+    #[test]
+    fn curl_stub_502_502_200_passes() {
+        let (served, slept, r) = stub(&[502, 502, 200]);
+        assert_eq!((served, slept), (vec![502, 502, 200], vec![1, 1]));
+        assert_eq!(text(field(&r.unwrap(), "refsnp_id")), "4988235");
+    }
+
+    #[test]
+    fn curl_stub_all_502_fails_saying_ncbi_was_unavailable() {
+        let (served, _, r) = stub(&[502; 6]);
+        assert_eq!(served, [502; 6]);
+        assert_eq!(
+            r.unwrap_err(),
+            "NCBI unavailable: HTTP 502 on 6 tries (URL)"
+        );
+    }
+
+    #[test]
+    fn curl_stub_404_fails_at_once() {
+        let (served, slept, r) = stub(&[404]);
+        assert_eq!((served, slept.len()), (vec![404], 0));
+        assert_eq!(r.unwrap_err(), "URL: HTTP 404");
+    }
+
+    #[test]
+    fn split_answer_reads_the_last_header_block() {
+        let raw =
+            "HTTP/1.1 200 Connection established\r\n\r\nHTTP/2 503\r\nretry-after: 12\r\n\r\n{}";
+        assert_eq!(split_answer(raw), Ok((503, Some(12), "{}".to_owned())));
+        assert_eq!(
+            split_answer("HTTP/2 200\r\nRetry-After: Wed, 21 Oct 2026 07:28:00 GMT\r\n\r\n{}"),
+            Ok((200, None, "{}".to_owned()))
+        );
+        assert!(split_answer("{}").is_err());
     }
 }
