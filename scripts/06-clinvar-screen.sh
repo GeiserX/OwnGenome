@@ -114,7 +114,7 @@ if [ "${N_SAMPLES:-0}" != 1 ]; then
     echo "ERROR: ${INPUT_VCF} holds ${N_SAMPLES:-0} samples; step 06 screens one person's VCF."
     echo "  The screen would count an allele any sample carries for ${SAMPLE}. Keep one sample's"
     echo "  column and index the new file, for example:"
-    echo "    bcftools view -s <sample> -a -c 1 -Oz -o ${SAMPLE}.one.vcf.gz ${INPUT_VCF}"
+    echo "    bcftools view --no-version -s <sample> -a -c 1 -Oz -o ${SAMPLE}.one.vcf.gz ${INPUT_VCF}"
     echo "    bcftools index -t ${SAMPLE}.one.vcf.gz"
     echo "  then put it in place of ${INPUT_VCF} (with its .tbi) and run step 06 again."
   } >&2
