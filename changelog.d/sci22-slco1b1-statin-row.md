@@ -1,1 +1,1 @@
-- The pharmacogenomics results guide now lists all seven statins CPIC 2022 covers for SLCO1B1 and says the muscle-symptom risk applies to Decreased or Poor Function.
+- The pharmacogenomics results guide now lists all seven statins CPIC 2022 covers for SLCO1B1, names Possible Decreased Function beside Decreased and Poor Function, and gives CPIC's advice per statin: a lower starting dose or another statin for some, the desired starting dose for rosuvastatin, pravastatin and fluvastatin with Decreased or Possible Decreased Function.
