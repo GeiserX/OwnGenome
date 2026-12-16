@@ -33,7 +33,7 @@ step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	
 10	TelomereHunter	telomere_hunter	yes	TELOMERE_HUNTER	telomere	02	1.53	measured	1.1833	
 11	ROH	roh	yes	ROH	roh	03	0.01	measured	0.0027	
 12	Mito haplogroup	mito_haplogroup	yes	MITO_EXTRACT_CHRM,MITO_HAPLOGROUP,HAPLOCHECK	haplogroup	03,20	0.01	measured	0.0011	
-13	VEP	vep	yes	VEP_NORM,VEP		03	4.62	measured	4.05	clinvar_file_date,VEP_CACHE_RELEASE
+13	VEP	vep	yes	VEP_NORM,VEP_CLINVAR_NORM,VEP		03	4.62	measured	4.05	clinvar_file_date,VEP_CACHE_RELEASE
 14	Imputation prep		yes			03	0.17	estimate		
 15	duphold	duphold	yes	DUPHOLD,DUPHOLD_FILTER		04	0.07	measured	0.05	
 16	indexcov (sex check)		yes	INDEXCOV	sex_check	02	0.01	measured	0.0002	

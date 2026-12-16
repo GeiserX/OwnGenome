@@ -1,0 +1,1 @@
+- Results guide: RhD always needs RHD read depth from the BAM, because the common RhD-negative allele deletes the whole gene, which a VCF does not show.

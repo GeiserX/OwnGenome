@@ -1,0 +1,1 @@
+- The ACMG SF card no longer says loss of function "is not how" a `lof no` gene such as PLN causes its disease: the reason for setting a predicted loss-of-function call aside now says loss of function is not an established cause.

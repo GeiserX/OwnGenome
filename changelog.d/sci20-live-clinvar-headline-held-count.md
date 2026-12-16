@@ -1,0 +1,1 @@
+- The live page's ClinVar step line no longer reads "Pathogenic/Likely Pathogenic hits: 0" in the neutral colour when every match is held for confirmation (array calls) or falls below the GQ/DP call floor. It now names how many more matches need confirmation or fall below the floor, and asks for attention.

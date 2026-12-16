@@ -419,6 +419,20 @@ jobs:
           PRS_LAUNCH_REQUIRE: '1'
         run: bash tests/test_prs_prepare_launch.sh
 
+      # --exomiser_family: the wrong combinations stop the run at launch, a stub
+      # run wires the family's VCF, index, pedigree and PED through the three
+      # EXOMISER processes, and their real scripts run with og (built above)
+      # and a stand-in for Exomiser that fails without the family files. The
+      # run on one person's VCF is the control in each layer. The Guard
+      # unit-test job has no nextflow and skips the test.
+      - name: Exomiser's family mode (--exomiser_family)
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 15
+        env:
+          EXOMISER_FAMILY_REQUIRE: '1'
+          OG_BIN: ${{ github.workspace }}/rust/target/release/og
+        run: bash tests/test_exomiser_family_nf.sh
+
       # gen-containers-config.sh --check (Guard) proves every process in
       # modules/ has a selector; this proves every one of them ran and got
       # the image versions.env gives it.

@@ -167,7 +167,7 @@ It downloads the new file under `clinvar/.refresh/`, checks the md5, builds both
 
 `validate-setup.sh` prints the release date and warns when it is more than 35 days old.
 
-> **Tip:** Refresh ClinVar monthly for the latest classifications. ClinVar adds ~1000 new pathogenic variants per month. Rerun step 6 afterwards.
+> **Tip:** Refresh ClinVar monthly for the latest classifications. NCBI publishes a new ClinVar VCF every week, and its pathogenic and likely pathogenic records keep growing and being reclassified. Rerun step 6 afterwards.
 
 ## Small pinned data files
 
@@ -471,7 +471,7 @@ docker run --rm --user root \
 
 ### BWA-MEM2 Index
 
-BWA-MEM2 requires its own index files (different from minimap2's `.mmi`). Building them needs a lot of memory: the bwa-mem2 README states 28 GB per Gbp of reference, which is **about 90 GB of RAM** for the 3.2 Gbp GRCh38 FASTA. The finished index is about 10 GB on disk, and aligning with it needs about 10 GB of RAM, so only the one-time build is the problem.
+BWA-MEM2 requires its own index files (different from minimap2's `.mmi`). Building them needs a lot of memory: the bwa-mem2 README states 28 GB per Gbp of reference, which is **about 90 GB of RAM** for the 3.2 Gbp GRCh38 FASTA. The finished index is about 17 GB on disk: about 10 GB for `.bwt.2bit.64`, the size the bwa-mem2 README gives, plus about 6 GB for `.0123`, which holds one byte per base for both strands. Aligning with it needs about 10 GB of RAM, so only the one-time build is the problem.
 
 The practical route is to build the index once on a machine (or a rented cloud instance) with at least 96 GB of RAM, then copy the five index files next to the FASTA on your own machine. With less memory the build is killed (exit code 137).
 

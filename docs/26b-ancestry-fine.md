@@ -12,7 +12,7 @@ Step 26b skipped: no fine-grained ancestry panel at <genome_dir>/reference/ances
 
 ## Why
 
-[Step 26](26-ancestry.md) names the most similar of five continental groups of the 1000 Genomes Project. It gives no fractions and cannot tell a mix of two groups from a person between them. The methods behind the fractions and the painting of commercial ancestry tests are open; what differs is the reference panel. This step uses an open panel of 80 populations and open tools, so you can see the result and also where it stops being supported.
+[Step 26](26-ancestry.md) names the most similar of the five 1000 Genomes super-populations (one of them, AMR, is admixed American, not continental). It gives no fractions and cannot tell a mix of two groups from a person between them. The methods behind the fractions and the painting of commercial ancestry tests are open; what differs is the reference panel. This step uses an open panel of 80 populations and open tools, so you can see the result and also where it stops being supported.
 
 ## Tools
 
@@ -45,7 +45,7 @@ On hgdp1kgp_v2 this leaves out Oceania only: gnomAD flags 29 of its 30 people as
 
 | Continental group | Regional groups (reference populations) |
 |---|---|
-| Africa | West Africa (YRI, ESN, GWD, MSL, Yoruba, Mandenka); East Africa (LWK, BantuKenya); Central African rainforest (Biaka, Mbuti); Southern Africa (San, BantuSouthAfrica) |
+| Africa | West Africa (YRI, ESN, GWD, MSL, Yoruba, Mandenka); East Africa (Bantu-speaking Kenya: LWK, BantuKenya); Central African rainforest (Biaka, Mbuti); Southern Africa (San, BantuSouthAfrica) |
 | West Eurasia (Europe, Middle East, North Africa) | Northwestern Europe (CEU, GBR, Orcadian, French); Northeastern Europe (FIN, Russian); Iberia (IBS, Basque); Italy (TSI, Tuscan, BergamoItalian); Sardinia (Sardinian); Caucasus (Adygei); Levant (Druze, Palestinian); Bedouin (Bedouin); North Africa (Mozabite) |
 | Central and South Asia | Central and South Asia (GIH, PJL, BEB, STU, ITU, Balochi, Brahui, Makrani, Pathan, Sindhi, Burusho, Kalash) |
 | East Asia | East Asia (CHB, CHS, CDX, JPT, KHV, Han, NorthernHan, Japanese, Dai, Daur, Hezhen, Lahu, Miao, Mongolian, Naxi, Oroqen, She, Tu, Tujia, Xibo, Yi, Cambodian); Siberia (Yakut) |
@@ -159,6 +159,8 @@ The step wrote 13 MB. `setup.sh --ancestry-fine-panel` took 73 minutes. It store
 
 The benchmark simulates genomes in five scenarios on chromosomes 9, 15, 16 and 21. It builds them from a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each other group gives four. The held-out people are removed from the phasing panel, the painting map and the frequency model. Both engines paint the same phased genomes with the same references, from a panel capped at 200 per group. The painter was tuned on genomes 1 to 30. The painter and the original floors were fixed before genomes 31 to 40 were generated for the judge run. The table reports the judge results.
 
+These are best-case figures. Every simulated genome, tuning and judge alike, copies haplotypes from the same 19 people. They were chosen because each projects at least 99% to one group, and the other people of their populations stay in the references. The judge seeds are new seeds over those same 19 people, so they are not fully independent of the tuning. Real genomes will do worse, most of all genomes from populations between the groups or missing from the panel. A benchmark that removes whole populations from the panel has not been run.
+
 | Scenario | og accuracy | RFMix accuracy | og dosage R² | RFMix dosage R² | og seconds | RFMix seconds | og peak MiB | RFMix peak MiB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | S0 | 0.9938 | 0.9948 | 0.9954 | 0.9967 | 10 | 508 | 114 | 1269 |
@@ -181,10 +183,11 @@ The painter as first shipped painted one copy of an unadmixed Native American ge
 ## Limitations
 
 - A label such as Iberia is a cluster we name after the reference populations in it, not a nationality or an ethnicity.
-- Continental-level similarity is well supported. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
+- Continental-level similarity is well supported for a genome close to one of the modelled groups: the benchmark tests only such genomes ([Painting accuracy and runtime](#painting-accuracy-and-runtime)). A genome from a population between the groups or missing from the panel is estimated less well. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
 - Splits within Iberia are weak for every method; the panel has IBS (Spanish) and Basque only.
 - Greek and Southern Italian ancestry overlap, and the panel has no Greek population at all: a Greek genome is described with Italy, the Levant and the Caucasus.
 - Groups the panel samples poorly (Native American, North African) are estimated less well. The painting has 70 Native American reference haplotypes, fewer than any other group. Each group is measured on about equal reference counts. But a Native American population with no reference of its own is still painted from more distant ones. In the benchmark, the six unadmixed Native American genomes scored 0.984 to 0.995 on four chromosomes, where RFMix scored 0.994 to 1.000. Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
+- The East Africa group holds two Bantu-speaking Kenyan populations only. The panel has no Horn of Africa (Cushitic, Ethiosemitic, Omotic) or Nilotic population, so the report labels the group "East Africa (Bantu-speaking Kenya)". Ancestry from those groups has no reference of its own and spreads over the groups that are modelled.
 - A population the panel lacks, Ashkenazi Jewish for one, gets no group of its own: its genomes are described with the nearest groups.
 - The panel is small for regional answers. The smallest regional group, Southern Africa, has 12 reference people, and a regional fraction rests on that group's frequencies.
 - The painting uses the continental groups only. It cannot say which part of Europe a segment is most similar to.

@@ -3,9 +3,11 @@
 // after '#', else the one the config names. The report's links set that
 // part, so a click on a finding opens the reads at it.
 //
-// The state goes on <html data-pgp-status>: "loading", "ready" or
-// "error: <why>"; a request the Content-Security-Policy blocked is added to
-// data-pgp-blocked. rust/crates/og-live/tests/port_viewer.rs reads both from a
+// The state goes on <html data-pgp-status>: "loading", "ready",
+// "track failed: <status>" or "error: <why>"; a request the
+// Content-Security-Policy blocked is added to data-pgp-blocked, the config's
+// notes (why a VCF is not shown) to data-pgp-notes, and what the page says
+// about a track the server refused to data-pgp-track-errors. rust/crates/og-live/tests/port_viewer.rs reads them from a
 // headless browser.
 "use strict";
 
@@ -37,6 +39,41 @@
     box.hidden = false;
   }
 
+  // A track whose data request fails: 413 when a view needs more of a VCF
+  // in one read than the server sends (zoom in); any other failure (409 or
+  // 503 when the VCF changed or cannot be read, 404 when a file is gone)
+  // says to reload. igv.js does not try again by itself, so the page says
+  // what to do, beside the notes, and no longer reports "ready".
+  const trackErrors = [];
+  function trackFailed(status) {
+    const msg = status === 413
+      ? "Zoom in to view variants: this view needs more than 16 MiB of the VCF in one read."
+      : "A track's file changed or cannot be read now: reload the page to see it.";
+    root.dataset.pgpStatus = "track failed: " + status;
+    if (trackErrors.indexOf(msg) >= 0) {
+      return;
+    }
+    trackErrors.push(msg);
+    root.dataset.pgpTrackErrors = trackErrors.join(" | ");
+    const box = document.getElementById("notes");
+    const p = document.createElement("p");
+    p.textContent = msg;
+    box.append(p);
+    box.hidden = false;
+  }
+  // igv.js reads every file through XMLHttpRequest.
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    if (/(^|\/)data\//.test(String(url))) {
+      this.addEventListener("loadend", function () {
+        if (this.status >= 400) {
+          trackFailed(this.status);
+        }
+      });
+    }
+    return open.apply(this, arguments);
+  };
+
   function locusFromHash() {
     try {
       return decodeURIComponent(window.location.hash.slice(1)).trim();
@@ -61,6 +98,19 @@
         track.visibilityWindow = 50000;
       }
     });
+    // A VCF the server cannot show (no index can be built and it is too large to load whole)
+    // is left out of the tracks; the config says why, and the page shows it.
+    const notes = Array.isArray(cfg.notes) ? cfg.notes : [];
+    if (notes.length) {
+      const box = document.getElementById("notes");
+      box.prepend(...notes.map(function (n) {
+        const p = document.createElement("p");
+        p.textContent = n;
+        return p;
+      }));
+      box.hidden = false;
+      root.dataset.pgpNotes = notes.join(" | ");
+    }
     document.getElementById("sample").textContent = cfg.sample;
     document.title = cfg.sample + " - Genome viewer";
     const browser = await igv.createBrowser(document.getElementById("igv"), {
@@ -101,7 +151,9 @@
       }, 100);
     });
     root.dataset.pgpTracks = String(cfg.tracks.length);
-    root.dataset.pgpStatus = "ready";
+    if (!trackErrors.length) {
+      root.dataset.pgpStatus = "ready";
+    }
   }
 
   start().catch(function (e) {

@@ -1,0 +1,1 @@
+- The key-thresholds table of the repeat-expansion page now writes the C9ORF72 repeat unit as GGGGCC, the disease motif in gene sense like the other rows, and notes that the reference plus strand reads GGCCCC.

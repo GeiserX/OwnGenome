@@ -436,6 +436,66 @@ fn the_exomiser_section_in_both_reports() {
     );
 }
 
+#[test]
+fn a_family_run_says_so_and_names_each_members_genotype() {
+    let family = r#""family": {"proband": "S1", "members": [{"id": "S1", "status": "affected"},
+        {"id": "SIB", "status": "affected"}, {"id": "DAD", "status": "unaffected"},
+        {"id": "MUM", "status": "unknown"}]}"#;
+    let genes = format!(
+        r#""genes": [{}]"#,
+        gene(
+            "1",
+            "GENEA",
+            &[
+                variant(
+                    "chr10:123256215 T>G",
+                    "0/0:0/1:0/1:0/0",
+                    "LIKELY_PATHOGENIC"
+                ),
+                // another number of genotypes than members: Exomiser's own text
+                variant("chr6:1000 G>A", "0/1:0/1", "UNCERTAIN_SIGNIFICANCE"),
+            ]
+        )
+    );
+    let terms = r#""terms": [{"id": "HP:0001156", "label": "Brachydactyly"}]"#;
+    let run = |data: String| {
+        let json = summary(
+            &[(
+                "exomiser",
+                "Symptom-driven ranking (Exomiser)",
+                "48",
+                "ok",
+                &data,
+            )],
+            "",
+        );
+        both(&json)
+    };
+    let (txt, page) = run(format!("{{{terms}, {family}, {genes}}}"));
+    for want in [
+        "  Family: ranked on the family's joint call, proband S1; affected: S1, SIB; unaffected: DAD; \
+         status not given: MUM; each genotype lists the members in this order: S1, SIB, DAD, MUM",
+        "chr10:123256215 T>G S1 0/0, SIB 0/1, DAD 0/1, MUM 0/0 ",
+        "chr6:1000 G>A 0/1:0/1 ",
+    ] {
+        assert!(txt.contains(want), "{want} not in {txt}");
+    }
+    let card = frame_of(&page, "exomiser");
+    for want in [
+        "Family",
+        "proband S1; affected: S1, SIB; unaffected: DAD",
+        "S1 0/0, SIB 0/1, DAD 0/1, MUM 0/0",
+        "0/1:0/1",
+    ] {
+        assert!(card.contains(want), "{want} not in {card}");
+    }
+    // The control: the same ranking from one person's VCF has no family line
+    // and keeps the genotype as Exomiser wrote it.
+    let (txt, page) = run(format!("{{{terms}, {genes}}}"));
+    assert!(!txt.contains("  Family:") && txt.contains("chr10:123256215 T>G 0/0:0/1:0/1:0/0 "));
+    assert!(!frame_of(&page, "exomiser").contains(">Family<"));
+}
+
 // --- telomere content and runs of homozygosity --------------------------------------
 
 #[test]

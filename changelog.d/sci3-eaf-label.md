@@ -1,0 +1,1 @@
+- The fine ancestry report labels the EAF group "East Africa (Bantu-speaking Kenya)", as it holds only the LWK and BantuKenya references, and the step guide says the panel has no Horn of Africa or Nilotic population.

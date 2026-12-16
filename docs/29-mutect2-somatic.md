@@ -4,7 +4,7 @@
 
 Detects **somatic mutations** -- variants acquired during your lifetime, not inherited from your parents. These include:
 
-- **Clonal hematopoiesis of indeterminate potential (CHIP)**: Age-related mutations in blood cells (common after age 40, clinically relevant for cardiovascular risk and blood cancers)
+- **Clonal hematopoiesis of indeterminate potential (CHIP)**: Age-related mutations in blood cells, linked with cardiovascular risk and blood cancers. Clones at the usual 2% allele fraction are rare before about 50 and become more common with age: about 10% of people in their 70s carried one in the exome sequencing of blood by Jaiswal et al. 2014. Deeper sequencing finds small clones more often.
 - **Mosaic variants**: Mutations present in only a fraction of cells, arising from post-zygotic events
 - **Other acquired mutations**: Environmental damage, replication errors, etc.
 

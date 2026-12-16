@@ -22,6 +22,7 @@ mkdir -p "$CASE_TMP"
 FAILS=0
 CHECKS=0
 NO_CHECKS_REASON=""
+EXTERNAL_SLOW_REASON=""
 STEP_RC=""
 STEP_LOG="${CASE_TMP}/step.log"
 
@@ -312,6 +313,11 @@ finish() {
   if [ "$FAILS" -gt 0 ]; then
     echo "${CASE_NAME}: ${FAILS} check(s) failed"
     exit 1
+  fi
+  if [ -n "$EXTERNAL_SLOW_REASON" ]; then
+    echo "${CASE_NAME}: external-slow: ${EXTERNAL_SLOW_REASON}"
+    echo "${CASE_NAME}: external-slow: ${EXTERNAL_SLOW_REASON}" >> "$E2E_NOTES"
+    exit 75
   fi
   if [ "$CHECKS" -eq 0 ]; then
     if [ -n "$NO_CHECKS_REASON" ]; then

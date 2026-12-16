@@ -1,1 +1,1 @@
-- The Cyrius and pypgx pages now say that Cyrius calls the common CYP2D6 hybrids, cite the right study for the Aldy and Cyrius allele figures, and say that PharmCAT 3.4.0 never calls CYP2D6 from a VCF.
+- The Cyrius page now says that Cyrius calls the common CYP2D6 hybrids and cites the 2025 BCyrius study (separately from Twesigomwe et al. 2020) for the Aldy and Cyrius allele figures.

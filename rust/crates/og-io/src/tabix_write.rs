@@ -719,40 +719,31 @@ impl Builder {
     /// `hts_idx_push`: one record of `tid` over `[beg, end)`, which ends
     /// at virtual offset `offset`.
     fn push(&mut self, tid: usize, beg: i64, end: i64, offset: u64) -> Result<(), String> {
-        let name = || String::from_utf8_lossy(&self.names[tid]).into_owned();
+        // The reasons name no sequence and no position: a record of a
+        // genome is the user's data, and these reach logs and pages.
         let (max, kind) = match self.csi {
             false => (MAX_POS, "tbi"),
             true => (1 << (MIN_SHIFT + 3 * self.depth()), "csi"),
         };
         if beg > max || end > max {
             return Err(format!(
-                "{n}:{beg}-{end} is past position {max}, the last a .{kind} index can hold",
-                n = name()
+                "a position is past {max}, the last a .{kind} index can hold"
             ));
         }
         if self.last_tid != Some(tid) {
             if tid < self.seqs.len() {
-                return Err(format!(
-                    "{n} starts again after another sequence: the records are not sorted",
-                    n = name()
-                ));
+                return Err(
+                    "a sequence starts again after another sequence: the records are not sorted"
+                        .to_owned(),
+                );
             }
             self.last_tid = Some(tid);
             self.last_bin = None;
         } else if self.last_coor > beg {
-            return Err(format!(
-                "positions go back on {n}: {} is followed by {}; the records are not sorted",
-                self.last_coor + 1,
-                beg + 1,
-                n = name()
-            ));
+            return Err("the positions go back: the records are not sorted".to_owned());
         }
         if end < beg {
-            return Err(format!(
-                "the record at {n}:{} ends at {end}, before it begins",
-                beg + 1,
-                n = name()
-            ));
+            return Err("a record ends before it begins".to_owned());
         }
         if tid == self.seqs.len() {
             self.seqs.push(Seq::default());
@@ -990,11 +981,10 @@ fn build_as(input: impl Read, conf: [i32; 6], decimal: bool, csi: bool) -> io::R
         } else {
             parse_position(&line)
         };
+        // The line is never quoted: a record of a genome is the user's data,
+        // and this reason reaches logs and pages.
         let Some((name, beg, end, low)) = parsed else {
-            let shown = String::from_utf8_lossy(&line[..line.len().min(60)]).into_owned();
-            return Err(invalid(format!(
-                "line {lineno} has no position to read: {shown:?}"
-            )));
+            return Err(invalid(format!("line {lineno} has no position to read")));
         };
         clamped += u64::from(low);
         let tid = b.tid(name);
@@ -1059,7 +1049,9 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let index = match File::open(&vcf).and_then(|f| build(BufReader::with_capacity(1 << 16, f))) {
         Ok(i) => i,
         Err(e) => {
-            let _ = writeln!(err, "og vcf index: {}: {e}", vcf.display());
+            // The reason names a line and a fixed category, never a
+            // record: see Builder::push.
+            let _ = writeln!(err, "og vcf index: cannot index the VCF: {e}");
             return 1;
         }
     };
@@ -1552,14 +1544,19 @@ mod tests {
             let gz = bgzip(&[format!("{head}{body}").as_bytes()]);
             build(&gz[..]).unwrap_err().to_string()
         };
+        assert!(err("c\t5\t.\tA\nc\t4\t.\tA\n").contains("line 3: the positions go back"));
         assert!(
-            err("c\t5\t.\tA\nc\t4\t.\tA\n").contains("positions go back on c: 5 is followed by 4")
+            err("a\t5\t.\tA\nb\t4\t.\tA\na\t6\t.\tA\n").contains("line 4: a sequence starts again")
         );
-        assert!(err("a\t5\t.\tA\nb\t4\t.\tA\na\t6\t.\tA\n").contains("a starts again"));
-        assert!(err("c\t1\t.\tA\t.\t.\t.\tEND=536870913\n").contains("past position"));
-        assert!(err("c\t536870913\t.\tA\n").contains("past position"));
+        assert!(err("c\t1\t.\tA\t.\t.\t.\tEND=536870913\n").contains("past"));
+        assert!(err("c\t536870913\t.\tA\n").contains("past"));
         assert!(err("c\t5\t.\tA\n\nc\t9\t.\tA\n").contains("line 3 has no position"));
         assert!(err("c\t5\t.\tA\nc\tx\n").contains("line 3 has no position"));
+        let e = err("c\t5\t.\tA\nc\tOG-MARKER-QX7\t.\tA\n");
+        assert!(
+            e.contains("line 3 has no position") && !e.contains("OG-MARKER-QX7"),
+            "the line is quoted: {e}"
+        );
         // The last base a .tbi holds is fine.
         let gz = bgzip(&[format!("{head}c\t536870912\t.\tA\n").as_bytes()]);
         assert!(build(&gz[..]).is_ok());
@@ -1592,6 +1589,65 @@ mod tests {
             String::from_utf8(out).unwrap(),
             String::from_utf8(err).unwrap(),
         )
+    }
+
+    #[test]
+    fn the_verb_names_no_record_of_a_vcf_it_refuses() {
+        // Each class of refusal, with the marker as the sequence name (and
+        // as the position where a position is unreadable): the verb's
+        // stderr gives the line and the category, never the marker.
+        let head = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+        let m = "OG-MARKER-QX7";
+        let cases = [
+            (
+                "go back",
+                format!("{m}\t5\t.\tA\n{m}\t4\t.\tA\n"),
+                "line 3: the positions go back",
+            ),
+            (
+                "again",
+                format!("{m}\t5\t.\tA\nb\t4\t.\tA\n{m}\t6\t.\tA\n"),
+                "line 4: a sequence starts again",
+            ),
+            (
+                "past pos",
+                format!("{m}\t536870913\t.\tA\n"),
+                "line 2: a position is past",
+            ),
+            (
+                "past end",
+                format!("{m}\t1\t.\tA\t.\t.\t.\tEND=536870913\n"),
+                "line 2: a position is past",
+            ),
+            (
+                "no pos",
+                format!("c\t5\t.\tA\nc\t{m}\t.\tA\n"),
+                "line 3 has no position",
+            ),
+        ];
+        for (what, body, want) in cases {
+            let vcf = temp(&format!("marker-{}.vcf.gz", what.replace(' ', "-")));
+            std::fs::write(&vcf, bgzip(&[format!("{head}{body}").as_bytes()])).unwrap();
+            let (code, _, err) = run(&[vcf.to_str().unwrap()]);
+            assert_eq!(code, 1, "{what}");
+            assert!(err.contains(want), "{what}: {err}");
+            assert!(!err.contains(m), "{what}: the record is quoted: {err}");
+            let _ = std::fs::remove_file(&vcf);
+        }
+        // Not BGZF, and a damaged block: fixed reasons too.
+        let mut plain = format!("{head}{m}\t5\t.\tA\n").into_bytes();
+        let vcf = temp("marker-plain.vcf.gz");
+        std::fs::write(&vcf, &plain).unwrap();
+        let (_, _, err) = run(&[vcf.to_str().unwrap()]);
+        assert!(err.contains("not BGZF") && !err.contains(m), "{err}");
+        plain = bgzip(&[format!("{head}{m}\t5\t.\tA\n").as_bytes()]);
+        let n = plain.len();
+        plain[n / 2] ^= 0xff;
+        std::fs::write(&vcf, &plain).unwrap();
+        let (code, _, err) = run(&[vcf.to_str().unwrap()]);
+        assert_eq!(code, 1, "{err}");
+        assert!(!err.contains(m), "{err}");
+        let _ = std::fs::remove_file(&vcf);
     }
 
     #[test]

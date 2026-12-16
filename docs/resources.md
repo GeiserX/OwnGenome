@@ -90,8 +90,8 @@ bcftools view -r chr22:16000000-17000000 file.vcf.gz
 # Filter to heterozygous variants only
 bcftools view -g het file.vcf.gz
 
-# Filter to homozygous ALT variants only
-bcftools view -g hom file.vcf.gz
+# Filter to homozygous ALT variants only (-g hom also keeps 0/0 calls)
+bcftools view -i 'GT="AA"' file.vcf.gz
 
 # Count variants per chromosome
 bcftools view -f PASS file.vcf.gz | grep -v '^#' | cut -f1 | sort | uniq -c | sort -rn

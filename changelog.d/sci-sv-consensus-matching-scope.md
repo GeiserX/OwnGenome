@@ -1,0 +1,1 @@
+- The SV consensus VCF header and step 22's doc now say what a two-caller vote means: an `INV` record is two callers agreeing on at least one inversion junction (a same-contig breakend counts), not on a whole reciprocal inversion, and insertions match on site and size, not on the inserted sequence.

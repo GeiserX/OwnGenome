@@ -20,6 +20,10 @@ runs:
           echo "stale merge ref: HEAD^1=${first:-missing} is not a commit ID" >&2
           exit 1
         fi
+        # Record the base this job really tested. The lander reads it back
+        # from the check run's annotations and counts a run only when it
+        # tested the main the tip lands on.
+        echo "::notice title=tested_base::$first"
         if [[ -z "$second" || "$second" != "$EXPECTED_HEAD" ]]; then
           echo "stale merge ref: HEAD^2=${second:-missing} expected head $EXPECTED_HEAD" >&2
           exit 1

@@ -141,8 +141,11 @@ jobs:
        (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Scheduled and dispatched runs can overlap, but fixture uploads are serialized.
+    # queue: max keeps every waiting job: a group keeps one by default, so a
+    # third run would cancel the second one's fixture job and its checks.
     concurrency:
       group: e2e-fixture-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+      queue: max
     # VEP --database answers at Ensembl's pace: 20 to 60 minutes so far.
     timeout-minutes: 150
     permissions:
@@ -258,6 +261,10 @@ jobs:
           # request run) is never taken for a finished one.
           files=()
           for f in *; do [ "$f" = MANIFEST.txt ] || files+=("$f"); done
+          # The notes name the commit whose script built the data. "Decide
+          # whether to build" reads it back to tell a comment-only change
+          # from a new script, so a rebuild must name its own commit too.
+          notes="Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md."
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A rebuild in place: drop the old MANIFEST.txt first, or a cut
             # upload would leave it beside half-replaced data.
@@ -267,6 +274,9 @@ jobs:
               gh release delete-asset "$TAG" MANIFEST.txt -R "$GITHUB_REPOSITORY" -y
             fi
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+            # Before MANIFEST.txt: a run cut here leaves no manifest, and the
+            # next run rebuilds.
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes "$notes"
           else
             # A prerelease that is never "latest": the project's real releases
             # stay the ones people see. The tag does not match release.yml's v*.
@@ -275,7 +285,7 @@ jobs:
             # the notes name the commit that built the data.
             gh release create "$TAG" "${files[@]}" -R "$GITHUB_REPOSITORY" \
               --title "Test fixture ${TAG}" \
-              --notes "Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md." \
+              --notes "$notes" \
               --prerelease --latest=false
           fi
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber MANIFEST.txt
@@ -1536,6 +1546,12 @@ jobs:
             echo "Logs are in the e2e-logs-<job> artifacts of this run."
             for f in "$dir"/*/extra.md; do [ -s "$f" ] && cat "$f"; done
           } >> "$GITHUB_STEP_SUMMARY"
+          for f in "$dir"/*/extra.md; do
+            [ -s "$f" ] || continue
+            while IFS= read -r line; do
+              echo "::warning::${line%%: external-slow: *} external-slow: ${line#*: external-slow: }"
+            done < <(grep -E '^[^:]+: external-slow: ' "$f" || true)
+          done
           tail -n 1 "$table"
           for p in fastq:nextflow-from-fastq-2-nextflow hardening:nextflow-hardening-2-nf; do
             want=0

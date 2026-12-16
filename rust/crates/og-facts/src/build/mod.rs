@@ -1,0 +1,521 @@
+//! The facts document of one finished sample folder, from its stable
+//! contract files (docs/output-contract.md): `summary.json`, the ClinVar hits
+//! table, PharmCAT's report, and the calls VCF and gVCF it lists by hash.
+//!
+//! What goes in, and how each field is decided, is in docs/ownhealth.md. In
+//! short: the ClinVar P/LP hits (as `acmg_sf`, `carrier` or
+//! `monogenic_pathogenic`), the PGx calls with their CPIC and DPWG guidance,
+//! the drug-relevant HLA alleles, the polygenic scores, APOE and Lp(a). A
+//! section the run did not produce adds no fact; the coverage map says
+//! `not_assessed` for what it would have covered.
+
+use std::collections::HashSet;
+use std::io::Read;
+use std::path::Path;
+
+use og_summary::callability::load_summary;
+use pycompat::json::{self, Value};
+
+use crate::panels::{Panels, Site};
+use crate::rules::hex;
+use crate::vrs::{self, Bases};
+use og_summary::secondary_findings;
+
+mod apoe_lpa;
+mod clinvar;
+mod coverage;
+mod hla;
+mod pgx;
+mod prs;
+
+use apoe_lpa::{apoe_fact, lpa_fact};
+use clinvar::clinvar_facts;
+use coverage::coverage;
+use hla::hla_facts;
+pub use pgx::pgx_call_state;
+use pgx::pgx_facts;
+use prs::prs_facts;
+
+/// The genome the calls were made on, read for VRS normalisation.
+pub trait Genome {
+    /// The bases `[beg, end)` of `chrom`, 0-based.
+    fn get(&mut self, chrom: &str, beg: u64, end: u64) -> Result<Vec<u8>, String>;
+}
+
+/// One chromosome of a [`Genome`] as VRS reads it.
+struct On<'a> {
+    genome: &'a mut dyn Genome,
+    chrom: &'a str,
+    len: u64,
+}
+
+impl Bases for On<'_> {
+    fn chrom_len(&self) -> u64 {
+        self.len
+    }
+    fn get(&mut self, beg: u64, end: u64) -> Result<Vec<u8>, String> {
+        let mut b = self.genome.get(self.chrom, beg, end)?;
+        b.make_ascii_uppercase();
+        Ok(b)
+    }
+}
+
+/// The document and what was left out of it, one line each.
+pub struct Built {
+    pub doc: Value,
+    pub warnings: Vec<String>,
+}
+
+/// The ACMG SF version the rules of `assets/acmg_sf.tsv` follow.
+pub const ACMG_SF: &str = "acmg_sf_v3.3";
+
+fn s(text: &str) -> Value {
+    Value::Str(text.to_owned())
+}
+
+fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+/// Sets `key` on an object.
+fn put(o: &mut Value, key: &str, v: Value) {
+    if let Value::Object(m) = o {
+        m.insert(key.to_owned(), v);
+    }
+}
+
+fn get<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    path.iter().try_fold(v, |v, k| match v {
+        Value::Object(m) => m.get(*k),
+        _ => None,
+    })
+}
+
+fn text<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
+    match get(v, path) {
+        Some(Value::Str(t)) => Some(t),
+        _ => None,
+    }
+}
+
+/// A number, also from a string ("76.9" in the PRS table).
+fn number(v: Option<&Value>) -> Option<f64> {
+    match v {
+        Some(Value::Int(n)) => Some(*n as f64),
+        Some(Value::Float(x)) if x.is_finite() => Some(*x),
+        Some(Value::Str(t)) => t.trim().parse().ok().filter(|x: &f64| x.is_finite()),
+        _ => None,
+    }
+}
+
+fn int(v: Option<&Value>) -> Option<i128> {
+    match v {
+        Some(Value::Int(n)) => Some(*n),
+        Some(Value::Str(t)) => t.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn list<'a>(v: &'a Value, path: &[&str]) -> &'a [Value] {
+    match get(v, path) {
+        Some(Value::Array(a)) => a,
+        _ => &[],
+    }
+}
+
+/// The data of a section of summary.json when its state is `ok`.
+fn section<'a>(summary: &'a Value, name: &str) -> Option<&'a Value> {
+    let sec = get(summary, &["sections", name])?;
+    (text(sec, &["state"]) == Some("ok")).then(|| get(sec, &["data"]))?
+}
+
+/// `2026-11-16 04:19 UTC` (summary.json) as `2026-11-16T04:19:00Z`.
+pub fn iso_utc(t: &str) -> Option<String> {
+    let t = t.trim().strip_suffix("UTC")?.trim();
+    let (date, time) = t.split_once(' ')?;
+    let ok = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit());
+    let d: Vec<&str> = date.split('-').collect();
+    let h: Vec<&str> = time.split(':').collect();
+    let date_ok = d.len() == 3 && ok(d[0], 4) && ok(d[1], 2) && ok(d[2], 2);
+    let time_ok = (2..=3).contains(&h.len()) && h.iter().all(|p| ok(p, 2));
+    (date_ok && time_ok).then(|| {
+        let sec = h.get(2).copied().unwrap_or("00");
+        format!("{date}T{}:{}:{sec}Z", h[0], h[1])
+    })
+}
+
+/// sha256 and size of a file, read in 1 MiB pieces.
+fn file_sha256(path: &Path) -> Result<(String, u64), String> {
+    use sha2::{Digest, Sha256};
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut n = 0u64;
+    loop {
+        let k = f
+            .read(&mut buf)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if k == 0 {
+            break;
+        }
+        h.update(&buf[..k]);
+        n += k as u64;
+    }
+    Ok((hex(&h.finalize()), n))
+}
+
+/// What the build needs to know as it goes.
+struct Ctx<'a> {
+    panels: &'a Panels,
+    genome: &'a mut dyn Genome,
+    facts: Vec<Value>,
+    ids: HashSet<String>,
+    warnings: Vec<String>,
+    /// vcf_only: the run started from a VCF, so no read-level checks.
+    vcf_only: bool,
+    /// What a finding the build left out does to the coverage map: the
+    /// gene (or `chrom:pos` locus) and a note naming the call.
+    left_out: Vec<(String, String)>,
+}
+
+impl Ctx<'_> {
+    fn push(&mut self, fact: Value) -> bool {
+        let id = text(&fact, &["id"]).unwrap_or_default().to_owned();
+        if !self.ids.insert(id) {
+            return false;
+        }
+        self.facts.push(fact);
+        true
+    }
+
+    fn warn(&mut self, w: String) {
+        self.warnings.push(w);
+    }
+
+    /// A finding the file cannot hold: a warning, and its gene (or locus)
+    /// is `partial` in the coverage map, so "no finding" never stands for
+    /// a call that was made and left out.
+    fn leave_out(&mut self, id: &str, call: &str, why: &str) {
+        self.warn(format!("{call}: left out, {why}"));
+        self.left_out.push((
+            id.to_owned(),
+            format!("{call} was left out of this file: {why}"),
+        ));
+    }
+
+    /// The VRS identifier of `chrom:pos ref>alt` on GRCh38.
+    fn vrs_id(&mut self, chrom: &str, pos: u64, ref_: &str, alt: &str) -> Result<String, String> {
+        let Some((refget, len)) = self.panels.refget.get(chrom).cloned() else {
+            return Err(format!("{chrom} is not a GRCh38 chromosome"));
+        };
+        let mut on = On {
+            genome: &mut *self.genome,
+            chrom,
+            len,
+        };
+        let allele = vrs::normalize(&mut on, pos, ref_, alt)?;
+        Ok(vrs::allele_id(&refget, &allele))
+    }
+}
+
+/// `{step, file}`: the step and the file a section of summary.json read.
+fn origin(summary: &Value, name: &str, step: &str) -> Value {
+    let file = get(summary, &["sections", name])
+        .and_then(|sec| text(sec, &["source"]))
+        .unwrap_or_default();
+    obj([("step", s(step)), ("file", s(file))])
+}
+
+/// `called` with genotype `G/A` at a site of `ref>alt` as a VCF genotype.
+fn site_genotype(site: &Site, status: &str, genotype: &str) -> Value {
+    let state = match status {
+        "called" => {
+            let copies = genotype
+                .split(['/', '|'])
+                .filter(|b| *b == site.alt)
+                .count();
+            if copies == 0 { "ref" } else { "alt" }
+        }
+        "not_covered" | "not covered" => "not_covered",
+        _ => "no_call",
+    };
+    let mut g = obj([("call_state", s(state))]);
+    if status == "called" {
+        let alleles: Vec<&str> = genotype.split(['/', '|']).collect();
+        let copies = alleles.iter().filter(|b| **b == site.alt).count();
+        let gt: Vec<&str> = alleles
+            .iter()
+            .map(|b| if *b == site.alt { "1" } else { "0" })
+            .collect();
+        put(&mut g, "gt", s(&gt.join("/")));
+        let zyg = match (alleles.len(), copies) {
+            (1, 0) | (2, 0) => "ref",
+            (1, _) => "hemi",
+            (_, 1) => "het",
+            _ => "hom",
+        };
+        put(&mut g, "zygosity", s(zyg));
+    }
+    g
+}
+
+/// Two diplotypes name the same pair of alleles, in either order.
+fn same_diplotype(a: &str, b: &str) -> bool {
+    fn pair(d: &str) -> Vec<&str> {
+        let mut v: Vec<&str> = d.split('/').map(str::trim).collect();
+        v.sort_unstable();
+        v
+    }
+    pair(a) == pair(b)
+}
+
+fn site_variant(
+    ctx: &mut Ctx<'_>,
+    site: &Site,
+    status: &str,
+    genotype: &str,
+) -> Result<Value, String> {
+    let vrs_id = ctx.vrs_id(&site.chrom, site.pos, &site.ref_, &site.alt)?;
+    Ok(obj([
+        ("chrom", s(&site.chrom)),
+        ("pos", Value::Int(i128::from(site.pos))),
+        ("ref", s(&site.ref_)),
+        ("alt", s(&site.alt)),
+        ("rsid", s(&site.rsid)),
+        ("vrs_id", s(&vrs_id)),
+        ("genotype", site_genotype(site, status, genotype)),
+    ]))
+}
+
+/// A locus the run did not assess, as a coverage row.
+fn locus(id: &str, why: &str) -> Value {
+    let reason = if why.contains("did not run") {
+        "not_run"
+    } else {
+        "other"
+    };
+    obj([
+        ("scope", s("locus")),
+        ("id", s(id)),
+        ("panel", s("other")),
+        ("state", s("not_assessed")),
+        ("reason", s(reason)),
+        ("note", s(why)),
+    ])
+}
+
+/// The database versions of the run: the manifest's `data` rows, PharmCAT's
+/// version and data version, and the ACMG SF list.
+fn db_versions(summary: &Value, dir: &Path) -> Value {
+    let mut m = obj([]);
+    for row in list(summary, &["manifest"]) {
+        if let Value::Array(c) = row
+            && let [Value::Str(kind), Value::Str(key), Value::Str(val)] = c.as_slice()
+            && kind == "data"
+        {
+            put(&mut m, key, s(val));
+        }
+    }
+    if let Some(Value::Str(c)) = get(&m, &["clinvar_file_date"]).cloned() {
+        put(
+            &mut m,
+            "clinvar",
+            s(c.split_whitespace().next().unwrap_or_default()),
+        );
+    }
+    if let Some(v) = section(summary, "pharmcat").and_then(|d| text(d, &["version"])) {
+        put(&mut m, "pharmcat", s(v));
+    }
+    let report = get(summary, &["sections", "pharmcat", "source"])
+        .and_then(|p| match p {
+            Value::Str(p) => std::fs::read_to_string(dir.join(p)).ok(),
+            _ => None,
+        })
+        .and_then(|t| json::loads(&t).ok());
+    if let Some(dv) = report.as_ref().and_then(|r| text(r, &["dataVersion"])) {
+        put(&mut m, "pharmcat_data", s(dv));
+        // PharmCAT's data release carries the CPIC tables it quotes.
+        put(&mut m, "cpic", s(dv.get(..10).unwrap_or(dv)));
+    }
+    put(&mut m, "acmg_sf", s("v3.3"));
+    m
+}
+
+/// The calls VCF and gVCF with their tabix indexes, by hash.
+fn files(sample: &str, dir: &Path) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for (role, rel) in [
+        ("calls_vcf", format!("vcf/{sample}.vcf.gz")),
+        ("gvcf", format!("vcf/{sample}.g.vcf.gz")),
+    ] {
+        let (path, index) = (dir.join(&rel), dir.join(format!("{rel}.tbi")));
+        if !path.is_file() || !index.is_file() {
+            continue;
+        }
+        let (sha, bytes) = file_sha256(&path)?;
+        let (isha, _) = file_sha256(&index)?;
+        out.push(obj([
+            ("role", s(role)),
+            ("path", s(&rel)),
+            ("sha256", s(&sha)),
+            ("index_path", s(&format!("{rel}.tbi"))),
+            ("index_sha256", s(&isha)),
+            ("bytes", Value::Int(i128::from(bytes))),
+        ]));
+    }
+    Ok(out)
+}
+
+/// The facts document of the sample folder `dir`.
+pub fn build(
+    sample: &str,
+    dir: &Path,
+    panels: &Panels,
+    genome: &mut dyn Genome,
+) -> Result<Built, String> {
+    let path = dir.join("summary.json");
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: {e} (step 24 writes it)", path.display()))?;
+    let summary = load_summary(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+    let hide = secondary_findings::filtered(&summary);
+    if !secondary_findings::enabled(dir).map_err(|e| e.to_string())? && !hide {
+        return Err("secondary findings are off. Generate a filtered summary first.".into());
+    }
+    // The folder's own sample, or the file would carry one person's
+    // findings under another's name.
+    if let Some(named) = text(&summary, &["sample"]).filter(|n| *n != sample) {
+        return Err(format!(
+            "{}: the summary of sample {named}, not {sample}",
+            path.display()
+        ));
+    }
+    // OwnHealth's schema holds a sample id of at most 64 characters, and
+    // the file must carry the folder's own name, never a shortened one.
+    if sample.chars().count() > 64 {
+        return Err(format!(
+            "the sample name {sample} has {} characters; the OwnHealth file holds at most 64",
+            sample.chars().count()
+        ));
+    }
+    let declared = match text(&summary, &["run", "declared_sex"]) {
+        Some("female") => "female",
+        Some("male") => "male",
+        _ => "unknown",
+    };
+    // Reads were there when a section that needs the BAM is: the read
+    // count (alignment), the depth (mosdepth) or the callability catalogue.
+    // A run that starts from a BAM has no read count but has the other two.
+    let reads = ["read_count", "coverage", "callability"]
+        .iter()
+        .any(|k| section(&summary, k).is_some());
+    let mut ctx = Ctx {
+        panels,
+        genome,
+        facts: Vec::new(),
+        ids: HashSet::new(),
+        warnings: Vec::new(),
+        vcf_only: !reads,
+        left_out: Vec::new(),
+    };
+    clinvar_facts(&mut ctx, sample, dir, &summary);
+    pgx_facts(&mut ctx, sample, dir, &summary);
+    hla_facts(&mut ctx, sample, dir, &summary);
+    prs_facts(&mut ctx, &summary);
+    let apoe = apoe_fact(&mut ctx, &summary);
+    let lpa = lpa_fact(&mut ctx, &summary);
+    let mut cover = coverage(&ctx, &summary);
+    if !apoe {
+        cover.push(locus(
+            "APOE",
+            "the traits panel (step 42) did not read both APOE sites",
+        ));
+    }
+    if let Some(why) = lpa {
+        cover.push(locus("LPA", why));
+    }
+    if section(&summary, "prs").is_none() {
+        cover.push(obj([
+            ("scope", s("panel")),
+            ("id", s("prs")),
+            ("panel", s("other")),
+            ("state", s("not_assessed")),
+            ("reason", s("not_run")),
+            ("note", s("polygenic scores (step 25) did not run")),
+        ]));
+    }
+    let generated = text(&summary, &["generated_utc"])
+        .and_then(iso_utc)
+        .ok_or_else(|| {
+            format!(
+                "{}: generated_utc is not 'YYYY-MM-DD HH:MM UTC'",
+                path.display()
+            )
+        })?;
+    let manifest = |key: &str| -> Option<String> {
+        list(&summary, &["manifest"]).iter().find_map(|r| match r {
+            Value::Array(c) => match c.as_slice() {
+                [Value::Str(k), Value::Str(n), Value::Str(v)] if k == "run" && n == key => {
+                    Some(v.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    let mut provenance = obj([
+        ("pipeline", s("OwnGenome")),
+        (
+            "version",
+            s(&manifest("pipeline_version").unwrap_or_else(|| "unknown".to_owned())),
+        ),
+    ]);
+    if let Some(c) = manifest("git_commit") {
+        put(&mut provenance, "commit", s(&c));
+    }
+    put(&mut provenance, "generated_utc", s(&generated));
+    put(&mut provenance, "db_versions", db_versions(&summary, dir));
+    // An exome by og summary's Coverage::read rule: the run manifest says WES
+    // first, else og summary read the mean depth over the capture regions
+    // (`on_target`: mosdepth's regions are a capture). The manifest row alone
+    // counts when no coverage section is ok (mosdepth not in --tools).
+    let exome = manifest("model_type").as_deref() == Some("WES")
+        || section(&summary, "coverage")
+            .is_some_and(|c| matches!(get(c, &["on_target"]), Some(Value::Bool(true))));
+    let mut assay = obj([
+        (
+            "type",
+            s(match (reads, exome) {
+                (false, _) => "vcf_only",
+                (true, true) => "wes",
+                (true, false) => "wgs",
+            }),
+        ),
+        ("build", s("GRCh38")),
+    ]);
+    if let Some(d) = section(&summary, "coverage").and_then(|c| number(get(c, &["mean_depth"]))) {
+        put(&mut assay, "mean_depth", Value::Float(d));
+    }
+    let doc = obj([
+        ("schema", s("ownhealth.genome-facts/v1")),
+        (
+            "subject",
+            obj([("sample_id", s(sample)), ("declared_sex", s(declared))]),
+        ),
+        ("assay", assay),
+        ("provenance", provenance),
+        (
+            "files",
+            Value::Array(if hide {
+                Vec::new()
+            } else {
+                files(sample, dir)?
+            }),
+        ),
+        ("coverage", Value::Array(cover)),
+        ("facts", Value::Array(std::mem::take(&mut ctx.facts))),
+    ]);
+    Ok(Built {
+        doc,
+        warnings: ctx.warnings,
+    })
+}

@@ -93,7 +93,12 @@ if [ "$CNV_MAKE" = true ]; then
     awk -F'\t' '$1 == "deletion" || $1 == "duplication" {
       split($2, a, ":"); split(a[2], b, "-")
       t = ($1 == "duplication") ? "DUP" : "DEL"
-      len = (t == "DEL") ? -(b[2] - b[1]) : b[2] - b[1]
+      # The region is 1-based and closed: chr1:1001-2000 is 1000 bp, the
+      # size CNVpytor prints in column 3. END is its last base. POS stays its
+      # first base, not a padding base before it; SURVIVOR reads POS, END
+      # and SVLEN.
+      len = b[2] - b[1] + 1
+      if (t == "DEL") len = -len
       printf "%s\t%s\t.\tN\t<%s>\t.\tPASS\tSVTYPE=%s;END=%s;SVLEN=%d;pytorP1=%s;pytorQ0=%s;pytorPN=%s\tGT\t./.\n", a[1], b[1], t, t, b[2], len, $5, $9, $10
     }' "$CNV_TXT"
   } > "${IN_DIR}/cnvpytor_txt.vcf"
