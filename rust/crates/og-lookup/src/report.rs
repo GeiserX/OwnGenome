@@ -160,7 +160,14 @@ fn call_problem(r: &Rec) -> Option<&'static str> {
         Some("genotype quality below 20")
     } else if filtered(r) {
         Some("record failed the caller's filter")
-    } else if r.is_block() && r.end > r.pos && value("MIN_DP").is_none() && value("GQ").is_none() {
+    } else if r.is_block()
+        && r.end > r.pos
+        && value("MIN_DP").is_none()
+        && !r
+            .fmt("GQ")
+            .and_then(|v| v.parse::<f64>().ok())
+            .is_some_and(f64::is_finite)
+    {
         // A multi-base block's DP is not a per-base depth (GATK writes the
         // median); without MIN_DP or a block GQ nothing bounds this base.
         Some("depth not verified at this base: the block has no MIN_DP or GQ")
@@ -1068,6 +1075,56 @@ mod tests {
                 "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:MIN_DP\t0/0:25"
             ),
             "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+    }
+
+    #[test]
+    fn site_genotype_keeps_a_multi_base_block_with_a_fractional_gq_and_no_min_dp() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let run_site = |pos: u64, line: &str| {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(line)],
+            };
+            let row = Row {
+                kind: "site",
+                chrom: "chr1".into(),
+                start: pos,
+                end: pos,
+                ref_: "A".into(),
+                source: "position".into(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "q",
+                    row: &row,
+                    gvcf: &g,
+                    ann: None,
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out.lines().nth(1).unwrap().trim().to_owned()
+        };
+
+        // A fractional block GQ bounds the base as an integer one does.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:DP\t0/0:30.5:30"
+            ),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+        // A GQ that is not a finite number bounds nothing.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:DP\t0/0:nan:30"
+            ),
+            "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
         );
     }
 }
