@@ -42,6 +42,7 @@ process ROH {
     """
     # Auto-detect chip data: if FORMAT/PL is absent, use -G30 (genotype-only mode)
     HAS_PL=\$(bcftools view -h ${vcf} | grep -c '##FORMAT=<ID=PL' || true)
+    HAS_GT=\$(bcftools view -h ${vcf} | grep -c '##FORMAT=<ID=GT' || true)
 
     # The allele frequencies, picked and cut as scripts/11-roh-analysis.sh
     # does: the panel's global AF, or one continental group's when step 26
@@ -77,10 +78,14 @@ process ROH {
     # bcftools roh in PL mode skips a marker without PL, with no count (bcftools
     # 1.25 vcfroh.c L897-L902 and L1069): called
     # PASS records without PL run the whole file in -G30 mode, as
-    # scripts/11-roh-analysis.sh does, and the table names the mode.
+    # scripts/11-roh-analysis.sh does, and the table names the mode. The count
+    # reads FMT/GT, which bcftools refuses when the header does not declare it,
+    # so a VCF with PL and no GT stays in PL mode uncounted.
     if [ "\${HAS_PL}" -eq 0 ]; then
         ROH_FLAGS+=(-G30)
         MODE_LINE="# mode: GT-only (no FORMAT/PL in the header)"
+    elif [ "\${HAS_GT}" -eq 0 ]; then
+        MODE_LINE="# mode: PL (no FORMAT/GT in the header)"
     else
         NO_PL=\$(bcftools view -H -f PASS,. -i 'GT!="mis" && FMT/PL="."' ${vcf} | wc -l | tr -d ' ')
         if [ "\${NO_PL:-0}" -gt 0 ]; then

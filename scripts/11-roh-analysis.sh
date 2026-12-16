@@ -50,6 +50,7 @@ fi
 
 # Auto-detect chip data: if FORMAT/PL is absent, use -G30 (genotype-only mode)
 HAS_PL=$(grep -c '##FORMAT=<ID=PL' <<< "$VCF_HEADER" || true)
+HAS_GT=$(grep -c '##FORMAT=<ID=GT' <<< "$VCF_HEADER" || true)
 
 # The allele frequencies. With the panel: its global AF (column 4), or the AF
 # of one continental group when step 26 gives that group a probability of
@@ -100,11 +101,15 @@ echo "  Allele frequencies: ${AF_DESC}"
 # 1.25 vcfroh.c L897-L902 and L1069). A VCF that
 # declares FORMAT/PL can still hold called PASS records without it, so they
 # are counted first: any one runs the whole file in -G30 genotype-only mode.
+# The count reads FMT/GT, which bcftools refuses when the header does not
+# declare it, so a VCF with PL and no GT stays in PL mode uncounted.
 # The table names the mode it ran in. The Nextflow ROH module does the same.
 if [ "${HAS_PL}" -eq 0 ]; then
   echo "  No FORMAT/PL tag detected (chip data) — using -G30 genotype-only mode"
   ROH_FLAGS+=(-G30)
   MODE_LINE="# mode: GT-only (no FORMAT/PL in the header)"
+elif [ "${HAS_GT}" -eq 0 ]; then
+  MODE_LINE="# mode: PL (no FORMAT/GT in the header)"
 else
   NO_PL=$(run_in --cpus 1 --memory 1g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c "bcftools view -H -f PASS,. -i 'GT!=\"mis\" && FMT/PL=\".\"' /data/${SAMPLE}.vcf.gz | wc -l" | tr -d ' ')
