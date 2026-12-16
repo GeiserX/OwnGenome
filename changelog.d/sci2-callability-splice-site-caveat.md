@@ -1,0 +1,1 @@
+- The gene callability section, on a genome and on an exome, says that a coding exon passes on the same saved share as a gene (90% by default), so the rest of its bases can have fewer reads, the splice-site bases the default exon table adds at each end included: a gene read there is not a check of each base.

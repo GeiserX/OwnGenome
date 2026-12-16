@@ -191,6 +191,20 @@ if [ "$(id -u)" -ne 0 ]; then
   expect_rc read-only-input 0
 fi
 
+# A normalised ClinVar newer than its source but older than the reference's
+# .fai was made against another reference: it is rebuilt, not reused.
+FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+printf '##write=old\n' > "$NORM"
+printf '##write=old\n' > "${NORM}.tbi"
+touch -t 203001010000 "$NORM" "${NORM}.tbi"
+touch -t 203101010000 "$FAI"
+rm -rf "${GENOME_DIR}/sample1/clinvar"
+run_rc norm-older-than-reference "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc norm-older-than-reference 0
+[ "$(write_id "$NORM")" != '##write=old' ] || fail "a normalised ClinVar older than the reference's .fai was reused"
+[ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "the rebuild after a newer .fai published a .tbi of another write"
+touch -t 202001010000 "$FAI"
+
 # --- A failed first stage of each nested pipeline fails the step ---------------------
 # name|regex of the first stage's arguments
 for stage in \

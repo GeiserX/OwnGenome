@@ -623,10 +623,10 @@
       '. Until then this page says nothing either way.'));
     return box;
   }
-  // What the clinical steps of section 8 looked at, named in an empty section 1 to 4.
-  function assessedNames() {
-    var s8 = sectionsList().filter(function (s) { return s.n === 8; })[0];
-    return s8 ? s8.cards.map(cardById).filter(function (c) { return c && gate(c) === 'show'; }).map(function (c) { return c.title; }) : [];
+  // The clinical cards, whose steps can add a finding to an empty section 1 or 4, wherever the journal
+  // put them: a card with a finding moves to that finding's section (og-live results), out of section 8.
+  function clinicalCards() {
+    return cards().filter(function (c) { return c.chapter === 'clinical'; });
   }
   function sectionBody(sec) {
     var body = el('div', {});
@@ -643,10 +643,24 @@
         if (w) { add(body, w); } else if (pend) {
           add(body, el('p', { 'class': 'waitnote' }, 'This section stays open until the steps that can add a finding here finish. Until then this page says nothing either way.'));
         } else {
-          var e = el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR);
-          add(body, e);
-          var names = sec.n === 1 || sec.n === 4 ? assessedNames() : cs.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
-          if (names.length) { add(body, el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.')); }
+          // Silence is an all-clear only for what a card that ran assessed: with no such card the section
+          // says it was not assessed, and names the steps that failed.
+          var mine = sec.n === 1 || sec.n === 4 ? clinicalCards() : cs;
+          var names = mine.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
+          if (names.length) {
+            add(body, el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR));
+            // The list of steps folds: every clinical card can name itself in section 1 and 4, and an open
+            // list would lengthen a phone page by lines the reader does not need to see the all-clear.
+            var which = el('details', { 'class': 'lines-more' });
+            add(which, el('summary', {}, names.length === 1 ? 'The step that assessed this' : 'The ' + names.length + ' steps that assessed this'),
+              el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.'));
+            add(body, which);
+          } else {
+            var failed = mine.filter(function (c) { return gate(c) === 'failed'; }).map(function (c) { return c.title; });
+            add(body, el('p', { 'class': 'notassessed' }, 'Not assessed in this run: ' + (failed.length
+              ? 'the step of ' + failed.join(', ') + ' failed, and the step timeline says why.'
+              : 'no step that can add a finding here ran or wrote a result.')));
+          }
         }
       }
     }

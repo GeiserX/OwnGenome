@@ -361,8 +361,8 @@ fn gate(
     if high && rule.lof == Lof::No {
         return Err(format!(
             "a predicted loss-of-function call does not count in {gene}: loss of function is not \
-             how {gene} causes the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, from \
-             ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
+             an established cause of the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, \
+             from ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
         ));
     }
     let trunc = consequence.is_some_and(truncating);
@@ -788,10 +788,50 @@ fn umbrella(gene: &str, name: &str) -> bool {
             .is_some_and(|tail| UMBRELLA_TAILS.contains(&tail))
 }
 
-/// A name as the matching reads it: lower case, and every run of
-/// characters other than letters and digits one space.
+/// A Latin letter with a diacritic as its plain letters (é as e, ö as o,
+/// ß as ss), and a combining mark dropped: ClinVar writes "Alstrom" and
+/// "Muir-Torré" where a panel writes "Alström" and "Muir-Torre", the same
+/// disease. `None` keeps the character.
+fn plain(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{0300}'..='\u{036f}' => "",
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
+/// A name as the matching reads it: lower case, accents dropped (`plain`),
+/// and every run of characters other than letters and digits one space.
 pub fn words(s: &str) -> String {
-    s.to_lowercase()
+    let mut folded = String::with_capacity(s.len());
+    for c in s.to_lowercase().chars() {
+        match plain(c) {
+            Some(p) => folded.push_str(p),
+            None => folded.push(c),
+        }
+    }
+    folded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
@@ -847,6 +887,49 @@ fn recessive_condition(gene: &str, phenotype: &Phenotype, conditions: &[Conditio
     supported
         .next()
         .is_some_and(|first| is_recessive(first) && supported.all(is_recessive))
+}
+
+/// The disease a hit is shown under. KCNQ1 and KCNH2 are listed for long QT
+/// syndrome, and ClinGen's SF v3.3 pairs make short QT syndrome reportable
+/// for both. The two change the QT interval in opposite directions, so a hit
+/// whose supported ClinVar conditions are all short QT is shown as short QT,
+/// and a hit that names both is shown as either.
+fn shown_phenotype(gene: &str, phenotype: &Phenotype, conditions: &[Condition]) -> String {
+    const SHORT_PHRASE: &str = "short qt syndrome";
+    let short_ids: &[&str] = match gene {
+        "KCNQ1" => &["MONDO:0000453", "OMIM:609621"],
+        "KCNH2" => &["MONDO:0000453", "OMIM:609620"],
+        _ => return phenotype.name.clone(),
+    };
+    let short = Phenotype {
+        name: String::new(),
+        ids: short_ids.iter().map(|s| (*s).to_owned()).collect(),
+        phrases: vec![SHORT_PHRASE.to_owned()],
+    };
+    let long = Phenotype {
+        name: String::new(),
+        ids: phenotype
+            .ids
+            .iter()
+            .filter(|id| !short_ids.contains(&disease_id(id)))
+            .cloned()
+            .collect(),
+        phrases: phenotype
+            .phrases
+            .iter()
+            .filter(|p| p.as_str() != SHORT_PHRASE)
+            .cloned()
+            .collect(),
+    };
+    let supported: Vec<_> = conditions.iter().filter(|c| phenotype.matches(c)).collect();
+    match (
+        supported.iter().any(|c| long.matches(c)),
+        supported.iter().any(|c| short.matches(c)),
+    ) {
+        (false, true) => "short QT syndrome".to_owned(),
+        (true, true) => format!("{} or short QT syndrome", phenotype.name),
+        _ => phenotype.name.clone(),
+    }
 }
 
 fn matches_phrase<'a>(name: &str, phrases: impl Iterator<Item = &'a str>) -> bool {
@@ -1056,7 +1139,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         f.insert(k.into(), v);
                     }
                     if let Some(p) = phenotype {
-                        f.insert("acmg_phenotype".into(), Value::Str(p.name.clone()));
+                        f.insert(
+                            "acmg_phenotype".into(),
+                            Value::Str(shown_phenotype(g, p, conditions)),
+                        );
                         f.insert(
                             "condition_not_acmg".into(),
                             Value::Bool(p.other_disease(g, conditions)),
@@ -1592,6 +1678,29 @@ mod tests {
     }
 
     #[test]
+    fn accents_do_not_part_a_disease_from_its_plain_spelling() {
+        assert_eq!(words("Muir-Torré syndrome"), "muir torre syndrome");
+        assert_eq!(words("Alström syndrome"), "alstrom syndrome");
+        assert_eq!(
+            words("Imerslund-Gräsbeck syndrome"),
+            "imerslund grasbeck syndrome"
+        );
+        // The same letter written as a base letter and a combining mark.
+        assert_eq!(words("Muir-Torre\u{301} syndrome"), "muir torre syndrome");
+        for gene in ["MLH1", "MSH2"] {
+            // Counted: qualifying_sf_row checks the gene and no set-aside mark.
+            qualifying_sf_row(gene, "Muir-Torré syndrome", None);
+            // Muir-Torre's own OMIM id, under a name no key holds.
+            qualifying_sf_row(gene, "Sebaceous neoplasia syndrome", Some("OMIM:158320"));
+        }
+        assert!(super::super::carrier::matches_condition(
+            "ALMS1",
+            "Alström syndrome",
+            "Alstrom syndrome"
+        ));
+    }
+
+    #[test]
     fn hfe_specific_homozygote_has_the_same_witness_when_phased() {
         let report = |gt| {
             reported_sf_row_with_gt(
@@ -1737,15 +1846,14 @@ mod tests {
             }
             reverted.push('\n');
         }
-        let dir = std::env::temp_dir().join(format!("og-sf-clingen-red-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("acmg_sf.tsv"), reverted).unwrap();
+        let dir = crate::testutil::Dir::new("sf-clingen-red");
+        dir.put("acmg_sf.tsv", reverted);
         std::fs::copy(
             format!("{SF_CASE_ASSETS}/par_grch38.bed"),
-            dir.join("par_grch38.bed"),
+            dir.path("par_grch38.bed"),
         )
         .unwrap();
-        let assets = dir.to_str().unwrap();
+        let assets = dir.0.to_str().unwrap();
         for (gene, condition, id, omim, continuing, other) in [
             (
                 "KCNH2",
@@ -1790,7 +1898,50 @@ mod tests {
                 "{gene}: unrelated condition must remain in review"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_qt_hit_is_not_shown_as_long_qt() {
+        let shown = |gene: &str, condition: &str, id: Option<&str>| {
+            let Value::Object(row) = qualifying_sf_row(gene, condition, id) else {
+                unreachable!()
+            };
+            match row.get("acmg_phenotype") {
+                Some(Value::Str(p)) => p.clone(),
+                other => panic!("{gene} {condition}: {other:?}"),
+            }
+        };
+        for (gene, long, short_id) in [
+            ("KCNH2", "long QT syndrome type 2", "OMIM:609620"),
+            ("KCNQ1", "long QT syndrome type 1", "OMIM:609621"),
+        ] {
+            // Short QT alone, by name or by id: shown as short QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome 1", None),
+                "short QT syndrome"
+            );
+            assert_eq!(
+                shown(gene, "alternate submitted label", Some(short_id)),
+                "short QT syndrome"
+            );
+            // Long QT: the listed disease, unchanged.
+            assert_eq!(shown(gene, "Long QT syndrome", None), long);
+            // A panel term beside short QT does not make it long QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|not provided", None),
+                "short QT syndrome"
+            );
+            // Both named: either one.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|Long QT syndrome", None),
+                format!("{long} or short QT syndrome")
+            );
+        }
+        // Other genes keep the listed disease.
+        assert_eq!(
+            shown("SCN5A", "Long QT syndrome", None),
+            phenotypes(SF_CASE_ASSETS).unwrap()["SCN5A"].name
+        );
     }
 
     #[test]
@@ -2045,6 +2196,25 @@ mod tests {
                 Some(true)
             )
             .is_err()
+        );
+        // Little evidence for haploinsufficiency is not evidence against it:
+        // the reason must not say loss of function is not the mechanism.
+        assert_eq!(
+            gate(
+                "PLN",
+                &no,
+                &k("chr6", 5),
+                true,
+                Some("stop_gained"),
+                Some(true)
+            ),
+            Err(
+                "a predicted loss-of-function call does not count in PLN: loss of function is not \
+                 an established cause of the disease ACMG lists it for (lof no in \
+                 assets/acmg_sf.tsv, from ClinGen's haploinsufficiency score); only a ClinVar P/LP \
+                 variant counts"
+                    .to_owned()
+            )
         );
         assert_eq!(
             gate("PCSK9", &no, &k("chr1", 5), false, None, Some(false)),

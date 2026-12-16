@@ -1,0 +1,1 @@
+- PRS: a truncated or corrupt genotype file now stops the PRS task (Nextflow) and step 25 (`scripts/25-prs.sh`). It used to pass as zero records and be reported as "None of the score positions is in this input; no score". Only an input with no records gets that note.

@@ -163,6 +163,29 @@ pub fn listed_condition(sf: &D<'_>, gene: &str) -> Result<Option<String>, Malfor
     Ok(None)
 }
 
+/// The disease each row of [`rows`] is shown under, in the same order: a
+/// ClinVar hit's own `acmg_phenotype`, which can differ between two hits in
+/// one gene (short and long QT in KCNH2 or KCNQ1), else
+/// [`listed_condition`] for the row's gene.
+pub fn row_conditions(sf: &D<'_>) -> Result<Vec<Option<String>>, Malformed> {
+    let mut out = Vec::new();
+    for x in sf.at("clinvar_hits")?.items()? {
+        out.push(match x.opt("acmg_phenotype")? {
+            Some(p) => Some(p.text()?),
+            None => listed_condition(sf, &x.s("gene")?)?,
+        });
+    }
+    for x in sf.at("high_impact")?.items()? {
+        out.push(listed_condition(sf, &x.s("gene")?)?);
+    }
+    if let Some(sv) = sf.get("structural")? {
+        for x in sv.items()? {
+            out.push(listed_condition(sf, &x.s("gene")?)?);
+        }
+    }
+    Ok(out)
+}
+
 /// The opening sentence of a secondary finding, in plain words: what the
 /// gene is, why it is reported, and what the result is not. `counted` is
 /// false for a row whose call or frequency needs checking first (see

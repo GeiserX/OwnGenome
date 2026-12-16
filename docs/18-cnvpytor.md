@@ -1,7 +1,7 @@
 # Step 18: Depth-Based CNV Calling with CNVpytor
 
 ## What This Does
-Detects copy number variants (CNVs) using read-depth analysis — complementary to Manta's paired-end/split-read approach. Especially effective for large CNVs (>1 kb) that Manta may miss.
+Detects copy number variants (CNVs) using read-depth analysis — complementary to Manta's paired-end/split-read approach. It reads depth in 1,000 bp bins, so it finds best the large CNVs that span many bins, which Manta may miss; a CNV of only a few kb is found weakly, if at all (see [Bin Size](#bin-size)).
 
 CNVpytor is the maintained Python successor to CNVnator (same lab — Abyzov — and the same read-depth method), replacing the heavy CERN ROOT dependency with a portable HDF5 `.pytor` store.
 
@@ -61,8 +61,8 @@ VIEW
 `scripts/18-cnvpytor.sh` runs all of the above and then normalizes the VCF (reheaders the full contig set from the reference `.fai`, sorts, bgzips, and indexes) so it merges cleanly with the other SV callers in step 22.
 
 ## Bin Size
-The `1000` parameter is the bin size in base pairs (must be divisible by 100). Use:
-- `1000` for 30X WGS (recommended)
+The `1000` parameter is the bin size in base pairs (must be divisible by 100). The pipeline runs 1,000 bp bins only (`scripts/18-cnvpytor.sh` and the Nextflow module). CNVpytor calls a stretch of at least two adjacent bins, so no call is shorter than about 2 kb. Whether it finds a CNV a few bins long depends on the sample's depth and how noisy that depth is: such CNVs are found weakly, and smaller ones rest on Manta (step 4) and Delly (step 19). So no CNVpytor call does not rule out a CNV of a few kb. Smaller bins would resolve smaller CNVs, but the pipeline has not been checked with them.
+- `1000`: what the pipeline runs
 - `10000`/`100000` for coarser, faster genome-wide scans
 - CNVpytor can compute several bin sizes at once: `-his 1000 10000 100000`
 

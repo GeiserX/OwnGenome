@@ -35,10 +35,33 @@
     return { kind: 'error', term: null, items: [], suggestions: [] };
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { match: match }; }
+  // The step states that leave no completed result in this run. The index can still hold an earlier
+  // run's result for such a step (state stale), so these steps are not called unsearched.
+  var NOT_DONE = ['failed', 'skipped', 'not finished', 'waiting', 'running'];
+
+  // What a search with no hit says. No mention is no negative test: a section whose step did not complete in
+  // this run holds at most an earlier run's result, and the reports do not list every variant. `steps` is
+  // state.json's step list; the steps with no completed result in this run are named.
+  function noHit(term, steps) {
+    var out = ['None of the results this page holds mentions ' + term + '. That is not a negative test: a section '
+      + 'whose step did not complete in this run holds at most what an earlier run wrote, and the reports do not '
+      + 'list every variant (variants of uncertain significance, low-confidence calls). For a genotype, run '
+      + 'scripts/owngenome-lookup.sh on this computer.'];
+    var open = (Array.isArray(steps) ? steps : []).filter(function (s) {
+      return s && NOT_DONE.indexOf(s.state) >= 0;
+    }).map(function (s) { return (s.label || 'step ' + s.step) + ' (' + s.state + ')'; });
+    if (open.length) {
+      out.push('No completed result in this run: ' + open.join(', ') + '. A result an earlier run wrote for '
+        + 'these steps stays searchable, marked as from an earlier run.');
+    }
+    return out;
+  }
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { match: match, noHit: noHit }; }
   if (!root || !root.PGP || typeof document === 'undefined') { return; }
 
   var index = null, shownKey = null, request = null, input = null, out = null, status = null;
+  var steps = [], stepsKey = '';
 
   function el(tag, attrs, text) {
     var e = document.createElement(tag);
@@ -128,7 +151,7 @@
       r.items.forEach(function (it) { ul.appendChild(item(it)); });
       out.appendChild(ul);
     } else {
-      out.appendChild(el('p', {}, 'None of these results mentions ' + r.term + '.'));
+      noHit(r.term, steps).forEach(function (t) { out.appendChild(el('p', {}, t)); });
     }
     if (r.suggestions.length) {
       var p = el('p', { 'class': 'suggestions' }, 'Starting with ' + r.term + ': ');
@@ -175,6 +198,13 @@
     var nextFiltered = root.PGPUI.filteredResults(state);
     if (nextFiltered !== filtered) { clear(); }
     filtered = nextFiltered;
+    // A step that fails or ends changes what a search with no hit names as having no completed result in this run.
+    steps = state && Array.isArray(state.steps) ? state.steps : [];
+    var nextStepsKey = JSON.stringify(noHit('', steps).slice(1));
+    if (nextStepsKey !== stepsKey) {
+      stepsKey = nextStepsKey;
+      if (index) { show(); }
+    }
     if (reportPending !== state.report_pending) {
       reportPending = state.report_pending;
       if (index) { show(); }

@@ -13,10 +13,10 @@
 | "No such image" on `docker pull` | Image name/tag changed | Images and tags live in `versions.env` ([Image versions](versions.md)); pull the latest checkout and run `./scripts/setup.sh --pull-only`. |
 | Very slow on macOS | Rosetta 2 emulation overhead | Expected. Consider running on a Linux machine or cloud instance for heavy steps. |
 
-To check the genome build of a BAM, print the chr1 line of its header. GRCh38 has `LN:248956422`, hg19 has `LN:249250621`, and GRCh37 names the contig `1`, so the command prints nothing:
+To check the genome build of a BAM, print the chromosome 1 line of its header and read its length, not its name. The reference picks the name: `chr1`, `1` or an accession such as `NC_000001.11`, on either build. `LN:248956422` is GRCh38, and `LN:249250621` is GRCh37 (hg19). Another length, or no line at all (a partial BAM can lack chromosome 1), leaves the build undetermined by this check; see [troubleshooting](troubleshooting.md#wrong-genome-build-hg19-vs-hg38):
 
 ```bash
-samtools view -H your.bam | grep -w SN:chr1
+samtools view -H your.bam | grep -E 'SN:(chr1|1|NC_000001\.[0-9]+)([[:space:]]|$)'
 ```
 
 For detailed solutions, see:
@@ -31,7 +31,7 @@ For detailed solutions, see:
 $200-$1,000 depending on the vendor. Nebula/DNA Complete: $495 for 30X. Dante Labs: ~$300-600. Sequencing.com: $399. Novogene (research): ~$200-400. The pipeline itself is free.
 
 **Q: I only have 23andMe/AncestryDNA data. Can I use this?**
-Yes, partially. You can convert chip data to VCF and run pharmacogenomics (step 7), PRS (step 25), ClinVar screening (step 6), and ROH analysis (step 11). You cannot run alignment, variant calling, structural variants, repeat expansions, or ancestry analysis. See the **[chip data guide](chip-data-guide.md)** for conversion instructions, which steps work, and what to expect.
+Yes, partially. You can convert chip data to VCF and run pharmacogenomics (step 7), PRS (step 25), ClinVar screening (step 6), and ROH analysis (step 11). A rare pathogenic ClinVar hit from chip data is often a false positive: in a UK Biobank comparison, only 4.2% of the pathogenic BRCA1/BRCA2 calls made by the chip were confirmed by sequencing ([Weedon et al., BMJ 2021](https://www.bmj.com/content/372/bmj.n214)). Confirm such a hit with a clinical test before you act on it. A clean ClinVar screen is not a negative result either: sites the chip did not test are not assessed ([limitations](chip-data-guide.md#limitations-to-keep-in-mind)). You cannot run alignment, variant calling, structural variants, repeat expansions, or ancestry analysis. See the **[chip data guide](chip-data-guide.md)** for conversion instructions, which steps work, and what to expect.
 
 **Q: How long does the full pipeline take?**
 A default run from FASTQ took about 20-21 hours on a 16-thread server, measured on 30-40x genomes; on 8 CPUs plan for more than a day (not measured). DeepVariant is most of it: 8 h 50 min to 13 h 30 min with 8 shards. The Nextflow pipeline that `run-all.sh` starts runs independent steps in parallel as far as the CPUs and memory allow. Run it again after a failure or an interruption and it reuses every step that finished; the step that was running starts over. [Hardware and storage requirements](hardware-requirements.md#runtime-per-step) has the time of each step, and the [pipeline overview](pipeline-overview.md#what-a-default-run-covers) lists which steps a default run includes and which are opt-in.

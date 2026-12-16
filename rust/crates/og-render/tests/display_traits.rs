@@ -138,6 +138,34 @@ fn chip_explains_why_the_whole_gene_has_no_read_support_limit() {
     }
 }
 
+/// U2AF1 with no read-support limit keeps the coverage wording, which is
+/// what applies on a masked reference, and gets a second line for the default
+/// reference: there its reads have mapping quality 0, so the line names the
+/// masked-reference fix. The summary does not say which reference was used.
+#[test]
+fn chip_u2af1_without_a_limit_names_the_reference_not_the_depth() {
+    let data = r#"{"median_depth": 60, "median_limit": 0.09,
+    "genes": [{"gene": "DNMT3A", "assessable_fraction": "0.985"}],
+    "not_covered": ["JAK2", "U2AF1"]}"#;
+    for report in reports("chip", data) {
+        assert!(report.contains(
+            "No read-support limit for the whole gene (too shallow or not on the reference): JAK2, U2AF1."
+        ), "{report}");
+        assert!(report.contains(
+            "U2AF1 on the default GRCh38 reference: a false copy of it on chr21 leaves its reads at mapping quality 0, so more depth does not help; realign to the masked reference (setup.sh --masked-reference) to read it."
+        ), "{report}");
+    }
+    let only = r#"{"median_depth": 60, "median_limit": 0.09,
+    "genes": [{"gene": "DNMT3A", "assessable_fraction": "0.985"}],
+    "not_covered": ["U2AF1"]}"#;
+    for report in reports("chip", only) {
+        assert!(report.contains(
+            "No read-support limit for the whole gene (too shallow or not on the reference): U2AF1."
+        ), "{report}");
+        assert!(report.contains("setup.sh --masked-reference"), "{report}");
+    }
+}
+
 #[test]
 fn ebv_reads_below_threshold_preserve_the_hhv6_headline() {
     let data = r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": [

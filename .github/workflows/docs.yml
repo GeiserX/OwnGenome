@@ -40,6 +40,16 @@ jobs:
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
+      # The first job of a PR run, so a PR run that fails here still records
+      # which main it tested. Only the action is checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: .github/actions/verify-pr-merge
+          persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push'
         with:

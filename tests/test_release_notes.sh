@@ -11,8 +11,9 @@
 #   tag exists. A minor release (X.Y.0) is not a major: it needs no section
 #   and gets no link. "### Upgrading to X.0" is not the section.
 #   Notes over 123,000 characters (GitHub takes 125,000 in a Release body, and
-#   the release job adds its og binaries paragraph) fail; the limit counts
-#   characters, not bytes.
+#   the release job adds its og binaries paragraph and HG002 section) fail; the
+#   limit counts characters, not bytes. Those two additions, run as the
+#   workflow has them, fit the 2,000 characters left.
 #   The real UPGRADING.md has the 1.0 section the 1.0.0 tag needs, and every
 #   "## X.Y.Z" entry of the real CHANGELOG.md at HEAD gives notes that fit, so
 #   the pull request that closes a release entry goes red here before the tag.
@@ -157,9 +158,36 @@ for want in 'scripts/ci/release-notes.sh "$TAG" "$SHA" > "${RUNNER_TEMP}/notes.m
   if grep -qxF -- "$want" <<< "$wf"; then ok "release.yml: ${want}"; else bad "release.yml has no line '${want}'"; fi
 done
 if grep -qE '^draft: *true' <<< "$wf"; then bad "release.yml makes a draft"; else ok "release.yml makes no draft"; fi
-# What the job appends after the notes must fit the 2,000-character reserve.
-added=$(awk '/release-notes\.sh "\$TAG" "\$SHA" > /{on = 1; next} on && /^[[:space:]]*\} >> /{exit} on {sub(/^[[:space:]]+/, ""); n += length + 1} END {print n + 0}' "$WF")
-if [ "$added" -gt 0 ] && [ "$added" -le 2000 ]; then ok "the og binaries paragraph fits the reserve (${added} of 2,000 characters)"; else bad "release.yml appends ${added} characters after the notes, over the 2,000 the limit keeps for it"; fi
+# What the job appends after the notes must fit the 2,000-character reserve:
+# the og binaries paragraph and the HG002 section. Both shell fragments run
+# here as the workflow has them, on fixture inputs as long as real ones, and
+# the whole text they append is measured.
+S="${T}/suffix"
+mkdir -p "${S}/scripts/ci" "${S}/rt"
+cp "${REPO}/scripts/ci/hg002-accuracy-chr20.tsv" "${S}/scripts/ci/"
+printf '#!/usr/bin/env bash\nprintf "999999999999\\t9\\n"\n' > "${S}/scripts/ci/check-release.sh"
+chmod +x "${S}/scripts/ci/check-release.sh"
+# fragment: the binaries paragraph after the release-notes.sh line, then the
+# run block of the step that writes the HG002 section, each dedented.
+awk '
+  function emit(line) { if (indent == "") { match(line, /^[[:space:]]*/); indent = RLENGTH } print substr(line, indent + 1) }
+  /release-notes\.sh "\$TAG" "\$SHA" > / { bin = 1; indent = ""; next }
+  bin { emit($0); if ($0 ~ /^[[:space:]]*\} >> /) bin = 0; next }
+  /name: Select the successful HG002 run for the release SHA/ { step = 1; next }
+  step && /^[[:space:]]*run: \|$/ { match($0, /^[[:space:]]*/); key = RLENGTH; hg = 1; step = 0; indent = ""; next }
+  hg { match($0, /^[[:space:]]*/); if ($0 != "" && RLENGTH <= key) { hg = 0; next } emit($0) }
+' "$WF" > "${S}/suffix.sh"
+: > "${S}/rt/notes.md"
+rc=0
+(cd "$S" && RUNNER_TEMP="${S}/rt" GITHUB_OUTPUT="${S}/out" TAG=v100.100.100 \
+  SHA=0123456789abcdef0123456789abcdef01234567 REPO=GeiserX/OwnGenome bash -euo pipefail suffix.sh) 2> "$E" || rc=$?
+added=$(perl -CSD -0777 -ne 'print length' "${S}/rt/notes.md")
+if [ "$rc" = 0 ] && grep -qxF '## og binaries' "${S}/rt/notes.md" && grep -qxF '## HG002 accuracy' "${S}/rt/notes.md"; then
+  ok "release.yml's appended sections run on fixture inputs (og binaries and HG002 accuracy)"
+else
+  bad "release.yml's appended sections did not both run (exit ${rc}): $(cat "$E")"
+fi
+if [ "$added" -gt 0 ] && [ "$added" -le 2000 ]; then ok "the sections appended after the notes fit the reserve (${added} of 2,000 characters)"; else bad "release.yml appends ${added} characters after the notes, over the 2,000 the limit keeps for it"; fi
 
 # The real page: the 1.0.0 cut needs this section, and its anchor is the one the notes link.
 if grep -qxF "## Upgrading to 1.0" "${REPO}/UPGRADING.md"; then ok "UPGRADING.md has '## Upgrading to 1.0'"; else bad "UPGRADING.md has no '## Upgrading to 1.0' line"; fi

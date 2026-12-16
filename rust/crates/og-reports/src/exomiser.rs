@@ -329,7 +329,14 @@ fn read_pedigree(path: &str) -> Result<HashMap<String, HashMap<String, String>>,
     Ok(rows)
 }
 
-/// The PED file Exomiser reads: one line per member of the VCF.
+/// The PED file Exomiser reads: one line per member of the VCF, in the
+/// VCF's sample order. That order is also the order of the genotypes in
+/// Exomiser's GENOTYPE column, which `report` and the reports name by this
+/// file's lines: Exomiser 15.1.0 joins one genotype per sample in the order
+/// htsjdk reads the `#CHROM` columns (VariantEvaluation.genotypeString,
+/// VariantContextSampleGenotypeConverter.createAlleleSampleGenotypes,
+/// SampleGenotypes keeps a LinkedHashMap), so the order of pedigree.tsv
+/// never matters.
 fn ped_text(
     pedigree: &str,
     members: &[String],

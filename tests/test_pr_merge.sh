@@ -14,13 +14,15 @@ for file in .github/workflows/*.yml; do
   # shellcheck disable=SC2016  # yq variables
   yq -r 'explode(.) | .jobs | to_entries[] | .key as $job | (.value.steps // []) as $steps |
     $steps | to_entries[] | select(.value.uses == "actions/checkout@*") |
-    [$job, ($steps[.key + 1].uses // "-"), ($steps[.key + 1].if // "-")] | @tsv' "$file" > "$tmp/steps"
+    [$job, ($steps[.key + 1].uses // "-"), ($steps[.key + 1].if // "-"), (.value.if // "-")] | @tsv' "$file" > "$tmp/steps"
   grep -q '[^[:space:]]' "$tmp/steps"
-  while IFS=$'\t' read -r job uses condition; do
+  while IFS=$'\t' read -r job uses condition checkout_if; do
     [[ -n "$job" ]] || continue
     expected="github.event_name == 'pull_request'"
+    # Docs scope: its push checkout reads one script; its PR checkout runs the check.
+    [[ "$workflow/$job/$checkout_if" == "docs/scope/github.event_name == 'push'" ]] && continue
     case "$workflow/$job" in
-      docs/scope|freshness/report|e2e/prs-memory|demo-pictures/retake|publish-release/validate) continue ;;
+      freshness/report|e2e/prs-memory|demo-pictures/retake|publish-release/validate) continue ;;
       e2e/build-fixture)
         yq -e '.jobs.build-fixture.needs == "e2e-scope" and (.jobs.build-fixture.if | contains("github.event_name == '\''pull_request'\'' && needs.e2e-scope.result == '\''success'\''"))' "$file" >/dev/null
         continue ;;
@@ -33,6 +35,10 @@ for file in .github/workflows/*.yml; do
     fi
   done < "$tmp/steps"
 done
+
+# The docs scope job runs first in a docs PR run, so it must run the check too.
+yq -e '[.jobs.scope.steps[] | select(.uses == "./.github/actions/verify-pr-merge")] | length == 1' \
+  .github/workflows/docs.yml >/dev/null || { echo "Missing PR merge check in docs/scope" >&2; exit 1; }
 
 # The step's compare call reads with github.token, so every job that runs
 # it needs contents: read, from its own permissions block or, when it has
@@ -73,10 +79,12 @@ side=$(git commit-tree "$tree" -p "$old" -m side)
 export EXPECTED_HEAD="$head" BASE_REF=target PR_NUMBER=7 REPO=owner/repo GH_TOKEN=token
 merge() { git commit-tree "$tree" -p "$1" -p "$2" -m merge; }
 expect_fail() {
-  if bash -e -o pipefail "$tmp/check" > "$tmp/error" 2>&1; then
+  if bash -e -o pipefail "$tmp/check" > "$tmp/out" 2>&1; then
     echo "Unexpectedly accepted: $1" >&2
     exit 1
   fi
+  # The tested_base notice is checked on its own below.
+  grep -Ev '^::notice title=tested_base::[0-9a-f]{40}$' "$tmp/out" > "$tmp/error" || true
   test "$(wc -l < "$tmp/error")" -eq 1
   if ! grep -Fxq "$1" "$tmp/error"; then
     echo "Expected '$1', got '$(cat "$tmp/error")'" >&2
@@ -194,4 +202,27 @@ GH_FAILURES=3 expect_fail "stale merge: cannot verify HEAD^1=$base is on live re
 calls 3
 GH_FAILURES=2 bash -e -o pipefail "$tmp/check"
 calls 3
+
+# The step records the base it tested, once, as a notice annotation: on a
+# pass, on a later failure, and never for a merge with no valid first parent.
+git update-ref HEAD "$(merge "$base" "$head")"
+bash -e -o pipefail "$tmp/check" > "$tmp/out"
+test "$(grep -c '^::notice title=tested_base::' "$tmp/out")" -eq 1
+grep -Fxq "::notice title=tested_base::$base" "$tmp/out"
+git update-ref HEAD "$(merge "$side" "$head")"
+if bash -e -o pipefail "$tmp/check" > "$tmp/out" 2>/dev/null; then
+  echo "Unexpectedly accepted a base that is not on main" >&2
+  exit 1
+fi
+grep -Fxq "::notice title=tested_base::$side" "$tmp/out"
+git update-ref HEAD "$(git commit-tree "$tree" -m root)"
+if bash -e -o pipefail "$tmp/check" > "$tmp/out" 2>/dev/null; then
+  echo "Unexpectedly accepted a merge with no valid first parent" >&2
+  exit 1
+fi
+if grep -q tested_base "$tmp/out"; then
+  echo "A notice for a merge with no valid first parent" >&2
+  exit 1
+fi
+calls 2
 echo 'PR merge checks passed.'

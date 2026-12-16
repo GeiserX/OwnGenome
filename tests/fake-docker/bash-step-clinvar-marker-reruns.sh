@@ -36,6 +36,14 @@ use_output_hook
 MITO="${GENOME_DIR}/sample1/mito"
 V="${GENOME_DIR}/sample1/vep"
 mkdir -p "$MITO" "$V"
+# custom_used MSG: step 13 split and left-aligned clinvar_pathogenic_chr.vcf.gz
+# into its own copy (no step 06 copy is beside it here), and gave VEP that
+# copy with --custom.
+custom_used() {
+  awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/clinvar/clinvar_pathogenic_chr.vcf.gz") && /norm/ && /-m/ && /-any/ { found = 1 }
+    END { exit !found }' "$FAKE_DOCKER_LOG" || fail "$1 (no normalised copy of the custom file)"
+  docker_log_has '^run image=[^ ]*ensembl-vep.* --custom file=/genome/sample1/vep/sample1\.clinvar_norm\.tmp\.vcf\.gz[^ ]*short_name=ClinVar' "$1"
+}
 no_engine() {
   if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "$1 started an engine: $(grep '^run ' "$FAKE_DOCKER_LOG" | head -n 1)"; fi
 }
@@ -201,7 +209,7 @@ cp "${CASE_WORK}/pathogenic.vcf.gz.tbi" "${P}.tbi"
 : > "$FAKE_DOCKER_LOG"
 PATH="${LOOKUP}:${PATH}" LOOKUP_REAL_FIND="$LOOKUP_REAL_FIND" \
   run_expect 0 vep-lookup-ready "${SCRIPTS}/13-vep-annotation.sh" sample1
-docker_log_has '^run image=[^ ]*ensembl-vep.* --custom file=/genome/clinvar/clinvar_pathogenic_chr\.vcf\.gz' \
+custom_used \
   'vep-lookup-ready: a clean marker-free ClinVar pair did not annotate'
 : > "$FAKE_DOCKER_LOG"
 PATH="${LOOKUP}:${PATH}" LOOKUP_REAL_FIND="$LOOKUP_REAL_FIND" LOOKUP_INTERRUPTED="${CASE_WORK}/lookup-interrupted" \
@@ -404,7 +412,7 @@ if $fold; then
   stopped vep-case-marker
 else
   expect_rc vep-case-marker 0
-  docker_log_has '^run image=[^ ]*ensembl-vep.* --custom file=/genome/clinvar/clinvar_pathogenic_chr\.vcf\.gz' \
+  custom_used \
     "vep-case-marker: a .REFRESH-INCOMPLETE that is another file kept the custom file out"
 fi
 rm "${C}/.REFRESH-INCOMPLETE" "$P" "${P}.tbi"
@@ -413,7 +421,7 @@ cp "${CASE_WORK}/pathogenic.vcf.gz" "$UP"; cp "${CASE_WORK}/pathogenic.vcf.gz.tb
 run_expect 0 vep-case-pair "${SCRIPTS}/13-vep-annotation.sh" sample1
 output_lacks vep-case-pair 'refresh is incomplete'
 if $fold; then
-  docker_log_has '^run image=[^ ]*ensembl-vep.* --custom file=/genome/clinvar/clinvar_pathogenic_chr\.vcf\.gz' \
+  custom_used \
     "vep-case-pair: the pair under another case was not used"
 elif grep -q -- '--custom' "$FAKE_DOCKER_LOG"; then
   fail "vep-case-pair: --custom for files that are not the pair"
@@ -430,7 +438,7 @@ mv "${CASE_WORK}/pathogenic.vcf.gz" "${C}/clinvar_pathogenic_chr.vcf.gz"
 mv "${CASE_WORK}/pathogenic.vcf.gz.tbi" "${C}/clinvar_pathogenic_chr.vcf.gz.tbi"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-ready "${SCRIPTS}/13-vep-annotation.sh" sample1
-docker_log_has '^run image=[^ ]*ensembl-vep.* --custom file=/genome/clinvar/clinvar_pathogenic_chr\.vcf\.gz[^ ]*short_name=ClinVar' \
+custom_used \
   "step 13 with a complete ClinVar did not annotate with the custom file"
 output_lacks vep-ready 'refresh is incomplete'
 old_results

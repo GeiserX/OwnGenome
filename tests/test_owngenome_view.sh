@@ -102,7 +102,8 @@ else fail "the SV VCF is not Manta's: $(grep 'SV VCF' "${WORK}/server.log")"; fi
 base="http://127.0.0.1:${PORT}"
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 cfg=$(curl -s "${base}/config.json")
-if grep -q '"url": "data/2/diploidSV.vcf.gz"' <<< "$cfg"; then pass "the config names Manta's SV VCF"; else
+# A VCF's URL carries its generation (16 hex digits) before the name.
+if grep -Eq '"url": "data/2/[0-9a-f]{16}/diploidSV\.vcf\.gz"' <<< "$cfg"; then pass "the config names Manta's SV VCF"; else
   fail "the config: ${cfg}"
 fi
 # status DESC WANT CURL-ARGS...: the request answers WANT.

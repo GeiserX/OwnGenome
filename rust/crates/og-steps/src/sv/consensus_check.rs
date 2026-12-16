@@ -25,7 +25,7 @@ const INS_MIN_RATIO: f64 = 0.5;
 const BND_MAX_DIST: u64 = 1000;
 const MAX_GROUP_COMBINATIONS: usize = 1_000_000;
 
-pub const HEADER: &str = "##og_sv_consensus_check=<Description=\"Each record has two or more caller records verified against the input VCFs: same type and strands, reciprocal overlap >= 0.5; insertions within 1000 bp and size ratio >= 0.5; intercontig breakends agree on both contigs and are within 1000 bp at both ends. Unresolved members do not vote.\">";
+pub const HEADER: &str = "##og_sv_consensus_check=<Description=\"Each record has two or more caller records verified against the input VCFs: same type and strands, reciprocal overlap >= 0.5; insertions within 1000 bp and size ratio >= 0.5; intercontig breakends agree on both contigs and are within 1000 bp at both ends. Unresolved members do not vote. An INV is a junction-level record: two callers agree on at least one inversion junction (a same-contig BND counts), not on a whole reciprocal inversion. Insertions match on site and size, not on the inserted sequence.\">";
 
 const EMPTY: &str = "./.:NaN:0:0,0:--:NaN:NaN:NaN:NAN:NAN:NAN";
 const SURVIVOR_FORMAT: &str = "GT:PSV:LN:DR:ST:QV:TY:ID:RAL:AAL:CO";
@@ -39,7 +39,11 @@ pub(super) struct Member {
     pub chrom2: String,
     pub start: i64,
     pub end: i64,
+    /// The span the grouping compares: END - POS, or an insertion's length.
     pub len: i64,
+    /// The allele length the call states (its SVLEN, unsigned), or `len`
+    /// when it states none: what the rebuilt record writes as SVLEN.
+    pub declared: i64,
     pub id: String,
     pub reference: String,
     pub alt: String,
@@ -237,11 +241,21 @@ fn source_strands(kind: &str, info: &str, mate: Option<(&str, i64, &str)>) -> Op
         return (matches!(pair, "++" | "+-" | "-+" | "--") && pairs.all(|p| p == pair))
             .then(|| pair.to_owned());
     }
+    // Manta's converted inversions carry a flag for the junction they are,
+    // INV3 (3' to 3', ++) or INV5 (5' to 5', --), and no CT or STRANDS.
+    let flag = |name: &str| info.split(';').any(|field| field == name);
     let pair = match info_value(info, "CT") {
         "3to3" | "NtoN" => "++",
         "3to5" => "+-",
         "5to3" => "-+",
         "5to5" => "--",
+        "" | "." if kind == "INV" && flag("INV3") != flag("INV5") => {
+            if flag("INV5") {
+                "--"
+            } else {
+                "++"
+            }
+        }
         "" | "." => match kind {
             "DEL" | "INS" => "+-",
             "DUP" => "-+",
@@ -367,6 +381,13 @@ fn source_member(line: &str, caller: usize) -> Option<(Key, Option<Member>)> {
                 start,
                 end,
                 len,
+                // A caller's SVLEN can differ from END - POS by one (CNVpytor
+                // writes 1001-2000 as -1000); without one, the span is the length.
+                declared: if kind == "INS" || chrom != chrom2 {
+                    len
+                } else {
+                    stated_len.unwrap_or(len)
+                },
                 id: id.to_owned(),
                 reference: reference.to_owned(),
                 alt: alt.to_owned(),
@@ -557,11 +578,14 @@ fn build_record(kept: &[&Member], caller_count: usize) -> String {
         .filter_map(|m| numeric_qual(&m.qual).map(|n| (n, m.qual.as_str())))
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map_or(".", |(_, qual)| qual);
-    let mut svlen =
-        (kept.iter().map(|m| m.len).sum::<i64>() as f64 / kept.len() as f64).round() as i64;
-    if mid.kind == "DEL" {
-        svlen = -svlen;
-    }
+    // SVLEN describes the allele the record carries: the length that the
+    // member which gave POS, END, REF and ALT declares, not a mean of the
+    // callers' lengths nor its span.
+    let svlen = if mid.kind == "DEL" {
+        -mid.declared
+    } else {
+        mid.declared
+    };
 
     let mut bits = vec!['0'; caller_count];
     let mut columns = vec![EMPTY.to_owned(); caller_count];

@@ -10,6 +10,12 @@ use crate::model::{
 use crate::notes::CHIP_NOTE;
 use crate::{html, text};
 
+/// U2AF1 with no read-support limit: on the default GRCh38 reference more
+/// depth does not help (docs/49-chip.md, "U2AF1 on the default reference").
+/// The summary does not say which reference the run used, so this line comes
+/// after the coverage line, which still names U2AF1 for a masked reference.
+pub const U2AF1_NOT_READ: &str = "U2AF1 on the default GRCh38 reference: a false copy of it on chr21 leaves its reads at mapping quality 0, so more depth does not help; realign to the masked reference (setup.sh --masked-reference) to read it. No call at S34 or Q157 does not rule one out.";
+
 const PATH: &str = "sections.chip.data";
 
 fn calls<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
@@ -111,6 +117,11 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
             },
             genes.join(", ")
         ));
+        // On the default reference U2AF1 is not a depth problem: its false
+        // copy on chr21 leaves the reads at mapping quality 0.
+        if genes.iter().any(|g| g == "U2AF1") {
+            out.push(U2AF1_NOT_READ.to_owned());
+        }
     }
     out.push(format!(
         "{} other protein changes listed, not counted: chip/{sample}_chip.tsv.",
