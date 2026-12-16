@@ -81,7 +81,7 @@ static URL: LazyLock<Regex> =
 /// A path to a file, such as modules/local/vep/main.nf:23, is not an image.
 static FILE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\.(nf|sh|md|py|config|ya?ml|json|txt|tsv|csv|vcf|gz|html|css|js|R|r):[0-9]+(-[0-9]+)?$",
+        r"\.(nf|sh|md|py|rs|toml|config|ya?ml|json|txt|tsv|csv|vcf|gvcf|bed|gz|html|css|js|R|r):[0-9]+(-[0-9]+)?$",
     )
     .expect("a valid pattern")
 });
@@ -410,6 +410,26 @@ mod tests {
         ] {
             assert!(found(clean).is_empty(), "{clean}: {:?}", found(clean));
         }
+    }
+
+    #[test]
+    fn a_source_file_and_line_is_not_an_image() {
+        // Docs cite code as path:line, and a path with a slash reads like
+        // ns/name:tag. Each cited extension must stay a file reference.
+        for clean in [
+            "`og-render/src/notes.rs:366` derives it",
+            "(`og-live/src/results/mod.rs:288-301`).",
+            "see conf/pins/tools.toml:12",
+            "tests/fixtures/x/regions.bed:3",
+            "tests/fixtures/x/sample.g.gvcf:40-41",
+        ] {
+            assert!(found(clean).is_empty(), "{clean}: {:?}", found(clean));
+        }
+        // A real image on the same line is still found.
+        assert_eq!(
+            found(&p("og-render/src/notes.rs:366 runs staphb/samtools:~1.19")),
+            [p("staphb/samtools:~1.19")]
+        );
     }
 
     #[test]
