@@ -36,6 +36,7 @@ env:
 
 jobs:
   plan:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
@@ -60,6 +61,7 @@ jobs:
           echo "${TEST}: ${n} runs and the control"
 
   run:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     needs: plan
     name: run ${{ matrix.run }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -113,7 +115,7 @@ jobs:
 
   summary:
     needs: [plan, run]
-    if: always() && needs.plan.result == 'success'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (always() && needs.plan.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
