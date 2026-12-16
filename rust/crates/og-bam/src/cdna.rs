@@ -167,7 +167,12 @@ impl Exons {
 
     /// Whether `from..to` lies within one merged exon region of `contig`.
     fn one_exon(&self, contig: &str, from: i64, to: i64) -> bool {
-        let regions = self.regions.get(contig).map_or(&[][..], Vec::as_slice);
+        let regions = self
+            .regions
+            .get(contig)
+            .or_else(|| self.regions.get(&format!("chr{contig}")))
+            .or_else(|| contig.strip_prefix("chr").and_then(|c| self.regions.get(c)))
+            .map_or(&[][..], Vec::as_slice);
         let i = regions.partition_point(|r| r.1 < to);
         regions.get(i).is_some_and(|r| r.0 <= from && to <= r.1)
     }
@@ -894,14 +899,23 @@ impl Locus {
 /// them is one exon region (one junction's acceptor and the next one's
 /// donor lie in it), or one read (by name, so either mate) crosses both.
 /// Two junctions of two neighbouring genes are none of these.
-fn linked(ex: &Exons, contig: &str, found: &Junctions, j: (i64, i64), k: (i64, i64)) -> bool {
+fn linked(
+    ex: &Exons,
+    contig: &str,
+    names: &FxHashMap<(i64, i64), FxHashSet<&[u8]>>,
+    j: (i64, i64),
+    k: (i64, i64),
+) -> bool {
     let ((_, a), (d, _)) = if j <= k { (j, k) } else { (k, j) };
-    j.0 == k.0
-        || j.1 == k.1
-        || (a < d && ex.one_exon(contig, a, d))
-        || found[&j]
-            .iter()
-            .any(|(name, _)| found[&k].iter().any(|(other, _)| other == name))
+    if j.0 == k.0 || j.1 == k.1 || (a < d && ex.one_exon(contig, a, d)) {
+        return true;
+    }
+    let (small, large) = if names[&j].len() <= names[&k].len() {
+        (&names[&j], &names[&k])
+    } else {
+        (&names[&k], &names[&j])
+    };
+    small.iter().any(|name| large.contains(name))
 }
 
 /// The listed loci of one contig, by position: junctions with
@@ -925,6 +939,14 @@ pub fn loci(ex: &Exons, contig: &str, found: &Junctions) -> Vec<Locus> {
             _ => groups.push((vec![(d, a)], a)),
         }
     }
+    let names: FxHashMap<(i64, i64), FxHashSet<&[u8]>> = groups
+        .iter()
+        .flat_map(|(js, _)| js.iter().copied())
+        .map(|j| {
+            let set = found[&j].iter().map(|(name, _)| name.as_ref()).collect();
+            (j, set)
+        })
+        .collect();
     let mut parts: Vec<Vec<(i64, i64)>> = Vec::new();
     for (js, _) in groups {
         // Join each junction to every earlier part it is linked to.
@@ -932,7 +954,7 @@ pub fn loci(ex: &Exons, contig: &str, found: &Junctions) -> Vec<Locus> {
         for j in js {
             let (joined, rest): (Vec<_>, Vec<_>) = split
                 .into_iter()
-                .partition(|p| p.iter().any(|&k| linked(ex, contig, found, j, k)));
+                .partition(|p| p.iter().any(|&k| linked(ex, contig, &names, j, k)));
             let mut part: Vec<(i64, i64)> = joined.into_iter().flatten().collect();
             part.push(j);
             part.sort_unstable();
@@ -1704,5 +1726,31 @@ mod tests {
         // A read across both junctions links them even with no shared exon.
         let read = junctions(&[((1200, 2000), ["a", "b"]), ((8200, 9000), ["b", "c"])]);
         assert_eq!(loci(&ex, "chrT", &read).len(), 1);
+    }
+
+    #[test]
+    fn loci_indexes_read_names_for_junction_links() {
+        // 30 junctions in one LOCUS_GAP window, each with 400 distinct read names
+        // and no shared exon or read links: nested linear search does ~70M
+        // comparisons; indexed name sets finish in a few milliseconds.
+        let mut ex = Exons::default();
+        ex.regions.insert("chrT".into(), Vec::new());
+        let mut found = Junctions::default();
+        for j in 0..30i64 {
+            let key = (1_000 + j * 100, 1_050 + j * 100);
+            let set = found.entry(key).or_default();
+            for r in 0..400usize {
+                let name = format!("j{j}_r{r}").into_bytes().into_boxed_slice();
+                set.insert((name, true));
+            }
+        }
+        let start = std::time::Instant::now();
+        let got = loci(&ex, "chrT", &found);
+        let elapsed = start.elapsed();
+        assert!(got.is_empty());
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "loci took {elapsed:?} for 30x400 disjoint reads"
+        );
     }
 }
