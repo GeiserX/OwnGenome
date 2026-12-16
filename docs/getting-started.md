@@ -10,7 +10,9 @@ commands supported throughout 1.x. After installing `og`, use
 - You got WGS from **Nebula/DNA Complete, Dante Labs, Sequencing.com, Novogene**, or any other vendor and want to analyze it yourself
 - You have clinical WGS data (Illumina DRAGEN, BAM+VCF from a hospital) and want deeper analysis than the lab report
 - You're a biohacker, researcher, or patient advocate who wants full control over your genomic data
-- You can't afford a $500/hour genetics consultant but you have a computer and curiosity
+- You're curious about your own genome and have a computer that can run the analysis
+
+This is not a clinical test. Take a finding you might act on, such as a disease variant or a drug-response result, to a doctor or genetic counselor, and have it confirmed by a certified clinical laboratory before it changes any care. [Why local](why-local.md) says how the pipeline fits beside them.
 
 > **Only have 23andMe / MyHeritage / AncestryDNA?** You can still run pharmacogenomics, polygenic risk scores, ClinVar screening, and ROH analysis. See the **[chip data guide](chip-data-guide.md)** for step-by-step conversion instructions and which pipeline steps work with ~600K SNP array data.
 
@@ -499,21 +501,33 @@ See [docs/vendor-guide.md](vendor-guide.md) for detailed conversion instructions
 
 ## Directory Structure
 
-The pipeline expects this layout (created automatically by the scripts):
+Setup and a full run create this layout. Some folders appear only when their steps run or their data is installed. See [Back up and uninstall OwnGenome](backup-and-uninstall.md) for what to keep and what setup can rebuild.
 
 ```
 ${GENOME_DIR}/
-  reference/
-    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
-    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
-  clinvar/
+  annotations/                         # Optional annotation scores (--annotation-scores)
+  annotsv_annotations/                 # Shared AnnotSV annotation data
+  clinvar/                             # Shared ClinVar database
     clinvar.vcf.gz                     # ClinVar database, as downloaded
     clinvar.vcf.gz.tbi                 # ClinVar index
     clinvar_pathogenic_chr.vcf.gz      # chr-prefixed pathogenic subset that step 6 reads
     clinvar_pathogenic_chr.vcf.gz.tbi  # its index
-  vep_cache/                           # VEP annotation cache (~30 GB)
+  downloads/                           # Archives kept by setup
+  family/                              # Family analysis results (or the --family_name folder)
+  gnomad_mito/                         # gnomAD mitochondrial variant reference
+  hla/                                 # HLA reference files
+  kir/                                 # Optional IPD-KIR database (--kir-data)
   pcgr_data/                           # CPSR/PCGR data bundle (~7 GB)
-  ${SAMPLE}/
+  pipeline_info/                       # Nextflow run reports, traces and tool versions
+  prs_scores/                          # Downloaded scoring files for step 25
+  reference/                           # Reference genome, indexes and shared data
+    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
+    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
+  roh_af/                              # Allele-frequency panel for step 11
+  somatic/                             # Optional GATK somatic data (--somatic-data)
+  tools/                               # Downloaded tools such as pgsc_calc
+  vep_cache/                           # VEP annotation cache (~30 GB)
+  ${SAMPLE}/                           # Inputs and results for one sample
     fastq/                             # Raw FASTQ files (R1 + R2)
     nextflow/                          # run-all.sh: samplesheet.csv, .nextflow.log, work/
     logs/                              # run-all.sh: run_status.tsv, script and report logs

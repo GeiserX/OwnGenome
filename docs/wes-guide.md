@@ -64,13 +64,13 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 
 ### Works Unchanged
 
-These steps operate on VCF data and do not depend on genome-wide BAM coverage. They work identically for WES and WGS.
+These steps work on exome data as they are: they read the variants or the reads of the captured regions, not genome-wide coverage. How good an answer is still depends on what the kit captured.
 
 | Step | Name | Why It Works |
 |---|---|---|
 | **6** | ClinVar Screen | Checks your variants (whatever you have) against ClinVar |
-| **8** | HLA Typing (T1K) | HLA genes are included in all major exome capture kits |
-| **12** | Mito Haplogroup | Works if your capture kit includes mitochondrial targets (most clinical kits do) |
+| **8** | HLA Typing (T1K) | T1K reads the BAM, not the VCF, and the major exome kits capture the HLA exons. Capture probes can hold back reads of HLA alleles far from the probe sequence, so an allele call rests on the depth the kit gave each HLA gene |
+| **12** | Mito Haplogroup | Most exome kits target no mitochondrial regions (see step 20 below). The haplogroup can still come from chrM reads captured off target; with few of them it rests on few sites |
 | **13** | VEP Annotation | Annotates whatever variants you supply |
 | **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.2 genes are coding |
 
@@ -267,7 +267,7 @@ With WGS, you check for ~30X mean genome-wide coverage. With WES, the key metric
 | **Fraction of targets at 20X** | >95% | <85% | mosdepth thresholds file |
 | **Fraction of targets at 10X** | >98% | <90% | mosdepth thresholds file |
 | **On-target rate** | >70% | <50% | On-target reads / total reads |
-| **Duplication rate** | <20% | >30% | fastp or Picard MarkDuplicates |
+| **Duplication rate** | <20% | >30% | `samtools flagstat` on the step 2 BAM, whose duplicates `samtools markdup` flagged: the `primary duplicates` count divided by the `primary` count. A run that starts from a provider BAM has no step 2 BAM and skips `markdup`: check that the provider marked duplicates (a MarkDuplicates or `markdup` `@PG` line in `samtools view -H`) before you read this rate, because an unmarked BAM reports 0 duplicates |
 
 Low on-target rates mean the capture was inefficient and many reads are wasted on non-target regions. This does not affect variant calling in captured regions but means you paid for sequencing that produced no usable data.
 

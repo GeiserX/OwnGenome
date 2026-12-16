@@ -1,0 +1,2 @@
+- The callability exon caveat now drops the "the rest of its bases can have fewer" wording when `min_share` is `1.0` (100%), saying instead that an exon passes only when 100% of its bases have that many reads.
+- The long-read guide now says the pipeline lacks long-read CYP2D6 star-allele calling rather than all CYP2D6 resolution (step 35b reports CYP2D6 copy number and fusions), and the W01-J1 row in the user journeys table scopes its Goal cell to setup up to the clinical download.

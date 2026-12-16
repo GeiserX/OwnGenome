@@ -1,0 +1,1 @@
+- The clinical-filter guide's "Cross-reference with ClinVar" command now reads `clinvar/clinvar_chr.vcf.gz`. It read NCBI's `clinvar.vcf.gz`, whose chromosomes are named `1, 2 ...`, so it found no overlap with the `chr`-named clinical VCF. The guide also says the output holds every ClinVar class and that indels may need normalising to match.

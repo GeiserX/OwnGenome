@@ -49,7 +49,7 @@ On Nextflow output, which keeps the same per-sample folders, use the output dire
 GENOME_DIR=./results REF_DIR=/path/to/data/reference ./scripts/owngenome-lookup.sh your_name CFTR
 ```
 
-A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
+A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. The chromosome must be one of GRCh38's (1 to 22, X, Y, M or MT) and the position must lie on it; anything else is refused as an invalid query (exit 2), not answered "no call". PLINK and AncestryDNA number X, Y, the X/Y pseudoautosomal region and MT as 23 to 26: `chr23:5000000` is refused with a hint to ask for `chrX:5000000`. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
 
 ## Output
 
@@ -85,6 +85,8 @@ How to read the genotype line:
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
+
+In the reports part, each entry is one line of `key=value` pairs, cut at 300 characters. The entry starts with the `low_confidence` mark, then the locus (`chrom`, `pos`, `ref`, `alt`), then the longer marks that say a call or a variant may not be what it looks like (`call_evidence`, `cdna`), so the cut never removes the marks or the locus. When step 6's cDNA/transgene read check flagged a ClinVar hit, a line `cDNA/transgene read check: flagged` with the check's note comes before the entry: its alt reads are clipped at exon edges, the mark of spliced cDNA, a vector or a processed retrocopy rather than of a plain variant, so check the reads before trusting the call.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
 

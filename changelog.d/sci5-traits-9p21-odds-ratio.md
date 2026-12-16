@@ -1,0 +1,1 @@
+- The 9p21 heart-disease readings now give the genotype-specific case-control odds ratios of Helgadottir 2007 (1.26 for one risk copy, 1.64 for two) as odds against non-carriers, from people of European descent and not a personal probability, instead of calling 1.64 an estimated risk.

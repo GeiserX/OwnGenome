@@ -72,12 +72,31 @@ tests/bench/ancestry-engines.sh   quay.io/biocontainers/admixture:1.3.0--0   the
 tests/test_quarantine.sh          rust:og_setup   a quarantine row that names a Rust test, not an image
 '
 
+# git_names: read `git ls-files -s -z` on stdin and print one name per line.
+# Gitlinks (mode 160000, a submodule) are folders, not files, so they are
+# skipped. A name may hold a tab, so all after the first tab is the name. The
+# scanner reads one name per line, so a name that holds a newline fails here
+# instead of reaching it as two other names.
+git_names() {
+  local entry
+  while IFS= read -r -d '' entry; do
+    case ${entry#*$'\t'} in
+      *$'\n'*)
+        printf 'FAIL: the tracked name %q holds a newline; the scan reads one name per line\n' "${entry#*$'\t'}" >&2
+        return 1 ;;
+    esac
+    [ "${entry%% *}" = 160000 ] || printf '%s\n' "${entry#*$'\t'}"
+  done
+}
+
 # scan: print one line per literal image in the tree at $ROOT; exit 1 if any.
 scan() {
   local list
   if [ -e "${ROOT}/.git" ]; then
+    # Raw names (-z: git quotes none of them, not even one with a double
+    # quote), read NUL by NUL so the scan opens the real file (git_names).
     # shellcheck disable=SC2086  # SCAN splits into paths on purpose
-    list=$(git -C "$ROOT" ls-files -- $SCAN)
+    list=$(git -C "$ROOT" ls-files -s -z -- $SCAN | git_names) || return 1
   else
     # shellcheck disable=SC2086
     list=$(cd "$ROOT" && find $SCAN -type f 2>/dev/null || true)
@@ -200,6 +219,52 @@ self_test() {
   sed -i.bak -E 's|^(MOSDEPTH_IMAGE="[^":]*:)[^"]*"|\19.99"|' "${tmp}/stale/versions.env"
   expect stale 'conf/containers.config does not match versions.env'
   expect stale 'docs/versions.md is out of date'
+
+  # A git checkout: a tracked file whose name is not ASCII, or holds a
+  # double quote (which git quotes even with core.quotePath=false), is
+  # scanned under its real name, and a submodule (a gitlink, a folder) is
+  # not a file.
+  copy git-names
+  (
+    cd "${tmp}/git-names"
+    git init -q && git add -A
+    echo 'docker run staphb/samtools:1.19' > $'docs/caf\303\251.md'
+    echo 'docker run staphb/bcftools:1.21' > 'docs/q"uote.md'
+    git add $'docs/caf\303\251.md' 'docs/q"uote.md'
+    mkdir -p docs/vendor && echo x > docs/vendor/README
+    git update-index --add --cacheinfo "160000,$(git hash-object -t blob /dev/null),docs/vendor"
+  )
+  expect git-names '^FAIL: docs/caf.+\.md:1 names the image staphb/samtools:1\.19;'
+  expect git-names '^FAIL: docs/q"uote\.md:1 names the image staphb/bcftools:1\.21;'
+
+  # The same with no literal: the check must pass, so a gitlink handed to
+  # the scanner (a failed read, exit 1) is caught.
+  copy git-clean
+  (
+    cd "${tmp}/git-clean"
+    git init -q && git add -A
+    mkdir -p docs/vendor && echo x > docs/vendor/README
+    git update-index --add --cacheinfo "160000,$(git hash-object -t blob /dev/null),docs/vendor"
+  )
+  rc=0; out=$("${tmp}/git-clean/scripts/ci/check-images.sh" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "self-test: the clean git copy with a gitlink exited ${rc}:"; printf '%s\n' "$out"; fail=1
+  else
+    echo "self-test: 'git-clean' passed"
+  fi
+
+  # A tracked name that holds a newline: the scan reads one name per line,
+  # so the check must refuse it, never split it into two other names that
+  # exist and drop the real file.
+  copy git-newline
+  (
+    cd "${tmp}/git-newline"
+    git init -q && git add -A
+    echo clean > docs/a && echo clean > b.md
+    echo 'docker run staphb/bcftools:1.21' > $'docs/a\nb.md'
+    git add docs/a b.md $'docs/a\nb.md'
+  )
+  expect git-newline '^FAIL: the tracked name .*holds a newline'
 
   [ "$fail" -eq 0 ] && echo "self-test: OK"
   return "$fail"

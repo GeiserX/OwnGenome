@@ -6,8 +6,9 @@ name: Docs
 # so the source is "GitHub Actions" and there is no gh-pages branch. Until
 # then the deploy job fails, which is the test that the switch happened.
 #
-# Every pull request into main runs the strict site build and link checks. Every
-# main push has a strict check too. Only pushes that change build inputs
+# Every pull request into main runs the strict site build and link checks; the
+# required check `build (strict)` that verifies them runs on batch tips only.
+# Every main push has a strict check too. Only pushes that change build inputs
 # rebuild and deploy the site.
 #
 # The site is published as a Pages artifact: no gh-pages branch, no
@@ -39,6 +40,16 @@ jobs:
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
+      # The first job of a PR run, so a PR run that fails here still records
+      # which main it tested. Only the action is checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: .github/actions/verify-pr-merge
+          persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push'
         with:
@@ -167,10 +178,14 @@ jobs:
         with:
           path: site
 
+  # The required check. It runs on batch tips, main pushes and manual runs.
+  # An ordinary pull request lands only through a batch tip, which runs it on
+  # the combined code, so on the pull request itself it skips (the tip key,
+  # as scripts/ci/check-ci-keys.sh checks it) and frees a runner slot.
   build:
     name: build (strict)
     needs: [scope, build-site]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:

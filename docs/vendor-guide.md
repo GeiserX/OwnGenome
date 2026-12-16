@@ -10,7 +10,7 @@ Your genomics data can come from many different providers. This guide explains w
 |---|---|---|---|---|---|
 | Nebula / DNA Complete | 30X WGS | FASTQ + VCF | GRCh38 | Path A or C | $495 (30X) |
 | [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
-| Sequencing.com | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $399-799 |
+| Sequencing.com | 30X WGS | FASTQ + gVCF (BAM on request) | GRCh38 | Path A | $399-799 |
 | Novogene / BGI | 30X WGS | FASTQ | GRCh38 | Path A | $200-400 |
 | Illumina DRAGEN (clinical) | 30X WGS | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 |
 | Full Genomes Corporation | 30X WGS | BAM + VCF | GRCh38 | Path B or C | ~$1000 |
@@ -38,7 +38,7 @@ Most consumer WGS vendors use Illumina sequencing platforms (NovaSeq 6000, NovaS
 2. **If you have BAM:** Copy to `${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam`. Make sure the BAM index (`.bai`) is present. A vendor BAM is usually aligned to another GRCh38 file (with ALT contigs, decoys or a different contig list), and `validate-setup.sh` then stops with "this BAM was aligned to a different reference". Turn it back into FASTQ and start with step 2, as [Realigning after a reference change](realignment.md#from-an-existing-bam) shows. Only a BAM aligned to the GRCh38 no-ALT analysis set starts at step 3 (variant calling).
 3. **If you have VCF:** Copy to `${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz`. Make sure the index (`.tbi`) is present. Start with step 6 (ClinVar screen).
 
-A provider's VCF often needs fixing before the pipeline can read it: contigs named the Ensembl way (`1`, `MT` instead of `chr1`, `chrM`), gVCF reference blocks (PharmCAT refuses a gVCF, and any file named `.g.vcf`), and header lines that name you. The Nextflow pipeline checks the first two before any analysis and stops with the fix. Bash steps 06, 07, 14, 25, 26b, 38, 40, 42, 43 and 44 rename the primary aliases in a working copy and stop when two names for one chromosome collide. Step 41 does so only when it reads the sample's indexed VCF with its companion gVCF. Given a VCF as its second argument, or a VCF with no companion gVCF or no index, it reads the file as it is, as step 11 (ROH) and the other bash steps always do. On those paths, give the step a copy with one chr-named contig per chromosome ([step 2 of Starting from a Vendor VCF](vcf-first.md#2-rename-contigs-manually-optional)). A gVCF is the better PharmCAT input: when the provider sends a VCF and a gVCF from the same call run, give the gVCF in the samplesheet's `gvcf` column with a call-pair record, and the pipeline expands its blocks. A variants-only VCF leaves about half of PharmCAT's genes Unknown. [Starting from a Vendor VCF](vcf-first.md) has the commands for all three.
+A provider's VCF often needs fixing before the pipeline can read it: contigs named the Ensembl way (`1`, `MT` instead of `chr1`, `chrM`), gVCF reference blocks (PharmCAT refuses a gVCF, and any file named `.g.vcf`), and header lines that name you. The Nextflow pipeline renames primary Ensembl contigs (`1`, `X`, `MT`) to the `chr` names in a working copy, and stops with the fix on a file with two names for one chromosome or with contig lengths that are not GRCh38's. Bash steps 06, 07, 14, 25, 26b, 38, 40, 42, 43 and 44 rename the primary aliases in a working copy and stop when two names for one chromosome collide. Step 41 does so only when it reads the sample's indexed VCF with its companion gVCF. Given a VCF as its second argument, or a VCF with no companion gVCF or no index, it reads the file as it is, as step 11 (ROH) and the other bash steps always do. On those paths, give the step a copy with one chr-named contig per chromosome ([step 2 of Starting from a Vendor VCF](vcf-first.md#2-rename-contigs-manually-optional)). A gVCF is the better PharmCAT input: when the provider sends a VCF and a gVCF from the same call run, give the gVCF in the samplesheet's `gvcf` column with a call-pair record, and the pipeline expands its blocks. A variants-only VCF leaves about half of PharmCAT's genes Unknown. [Starting from a Vendor VCF](vcf-first.md) has the commands for all three.
 
 ---
 
@@ -89,14 +89,15 @@ US-based service offering 30X WGS with a web-based analysis marketplace.
 ### Known Issues
 
 - Data may need to be **unarchived** before download. This can take **24-72 hours** from the time you request it. Plan ahead.
-- The download portal sometimes offers only VCF without BAM/FASTQ unless you specifically request raw data.
+- The standard files are paired FASTQ and a small-variant gVCF (`snp-indel.genome.vcf.gz`). There is no variant-only VCF. The BAM and its index come only on request.
+- The BAM is aligned to the provider's own reference (`1065.fa`): GRCh38 plus extra contigs. Its contig list differs from the no-ALT analysis set, so `validate-setup.sh` stops on it.
 - Analysis marketplace reports are proprietary and not directly usable by this pipeline — you need the raw FASTQ or BAM.
 
 > **Download Window Warning:** If you do not download your data for an extended period, Sequencing.com may archive it to cold storage. Retrieval from cold storage can take **1-3 business days**. If you are planning to run this pipeline, request data unarchiving immediately after receiving results.
 
 ### Entry Point
 
-Any path, depending on what format you download (FASTQ/BAM/VCF).
+Path A: start from the FASTQ and align with step 2. A requested BAM has to go back to FASTQ first ([realignment](realignment.md#from-an-existing-bam)). The gVCF works for Path C after the steps in [Starting from a Vendor VCF](vcf-first.md), which take out its reference blocks. That loses the reference evidence the blocks hold, so PharmCAT then leaves more genes Unknown.
 
 ---
 
@@ -189,7 +190,7 @@ docker run --rm \
   samtools index /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam
 ```
 
-**Important:** CRAM decoding needs the reference the CRAM was encoded against, sequence for sequence. The pipeline's own reference (the GRCh38 no-ALT analysis set) decodes reads on chr1-22, X, Y and M of any GRCh38 CRAM, because those sequences are the same in every GRCh38 file, but not reads on ALT, HLA or decoy contigs. For a CRAM from another GRCh38 file, decode it with the provider's reference (point `-T` at it) and then realign: the BAM keeps the provider's contig list, which `validate-setup.sh` refuses ([realignment](realignment.md#from-an-existing-bam)).
+**Important:** CRAM decoding needs the reference the CRAM was encoded against, sequence for sequence. The pipeline's own reference (the GRCh38 no-ALT analysis set) decodes only a CRAM written against an analysis-set FASTA. It is not the same sequence as every GRCh38 file: NCBI hard-masks the chrY pseudoautosomal regions and duplicate centromere copies on chr5, 14, 19, 21 and 22 to N, and `setup.sh --masked-reference` masks more. A CRAM written against another GRCh38 file (GenBank, Ensembl or UCSC `hg38.fa`) fails its checksum on those chromosomes, because their sequence differs there. Extra ALT, HLA or decoy contigs alone do not: each sequence is checked by its own `M5` digest. The `M5` tags in the CRAM header (`samtools view -H`) show which sequences it was written against. For such a CRAM, decode it with the provider's reference (point `-T` at it) and then realign: the BAM keeps the provider's contig list, which `validate-setup.sh` refuses ([realignment](realignment.md#from-an-existing-bam)).
 
 ---
 

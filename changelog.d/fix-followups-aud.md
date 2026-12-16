@@ -1,0 +1,1 @@
+- Docs: the PRS guide now says that an `external-slow` panel download never counts as a pass, and that only a run with `outcome=measured-pass` is evidence for the measured panel figures.

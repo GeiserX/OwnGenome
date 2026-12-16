@@ -460,9 +460,15 @@ impl Rec<'_> {
         smp.split(|&c| c == b':').nth(i)
     }
 
-    /// The GT value: `.` when the record has none.
+    /// The GT value: `.` when the record has none. VCF 4.5 lets GT open
+    /// with the first allele's phase indicator (`/0/1`, `|0|1`); it adds no
+    /// allele, so one leading `/` or `|` is dropped. A second one is kept and
+    /// reads as a missing allele.
     fn gt(&self) -> Option<&[u8]> {
-        self.format(b"GT")
+        self.format(b"GT").map(|gt| match gt {
+            [b'/' | b'|', rest @ ..] => rest,
+            _ => gt,
+        })
     }
 
     fn phase_set(&self) -> PhaseSet {
@@ -640,6 +646,13 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
             .map(u8::to_ascii_uppercase)
         {
             Some(b @ (b'A' | b'C' | b'G' | b'T')) => {
+                // The first base is the base at POS only for an allele as
+                // long as REF (an SNV or MNP) or one that starts with REF's
+                // base (a padded indel); a complex replacement of another
+                // length does not say which of its bases sits at POS.
+                if allele(i).is_some_and(|a| a.len() != r.ref_.len()) && b != ref38 {
+                    return Ok(Call::No(Why::InsideDeletion));
+                }
                 if let Some(slot) = out.get_mut(k) {
                     *slot = b;
                 }
@@ -718,7 +731,12 @@ fn call_from_split_records<'a>(
             return Ok(Call::No(Why::Unreadable));
         }
         ploidy = n;
-        let phase_set = gt.contains(&b'|').then(|| r.phase_set());
+        // Read the phase from the GT as written: `gt` has lost a leading
+        // first-allele indicator (`|1/0`), which still phases the call.
+        let phase_set = r
+            .format(b"GT")
+            .is_some_and(|raw| raw.contains(&b'|'))
+            .then(|| r.phase_set());
         for (copy, allele) in alleles().enumerate() {
             if allele != Some(alt_index) {
                 continue;
@@ -1627,6 +1645,32 @@ mod tests {
         );
     }
 
+    /// VCF 4.5 lets GT open with the first allele's phase indicator
+    /// (`/0/1`, `|1|1`): it adds no allele, so the call is the same as
+    /// without it. A doubled separator or a missing allele stays a no-call.
+    #[test]
+    fn a_leading_phase_indicator_in_gt_adds_no_allele() {
+        let call = |gt: &str| {
+            let line = format!("chr1\t100\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t{gt}:50");
+            let r = parse_record(line.as_bytes(), 9)
+                .expect("a record")
+                .expect("eight columns");
+            call_from_record(&r, 100, b'C', &mut Tally::default()).expect("a call")
+        };
+        for (prefixed, plain) in [
+            ("/0/1", "0/1"),
+            ("|0|1", "0|1"),
+            ("|1|1", "1|1"),
+            ("/0/0", "0/0"),
+        ] {
+            assert!(matches!(call(plain), Call::Bases { n: 2, .. }), "{plain}");
+            assert_eq!(call(prefixed), call(plain), "{prefixed}");
+        }
+        for gt in ["//0/1", "0/.", "/./1", "/", "."] {
+            assert_eq!(call(gt), Call::No(Why::NoCallInGvcf), "{gt}");
+        }
+    }
+
     #[test]
     fn a_table_off_by_one_or_an_unsorted_gvcf_stops_the_export() {
         let (_, tsv) = run("run.g.vcf.gz", "run-sites.tsv.gz", "").expect("export");
@@ -1823,6 +1867,30 @@ mod tests {
     }
 
     #[test]
+    fn a_record_at_the_site_gives_its_first_base_only_when_that_base_is_defined() {
+        // VCF fixes the base at POS for an allele as long as REF (an SNV or
+        // MNP) or one that starts with REF's base (a padded indel). A
+        // complex replacement of another length says nothing about the
+        // base at POS, so the site is no genotype.
+        let body = [
+            "chr20\t100\t.\tACG\tTA\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t150\t.\tC\tCT\t30\tPASS\t.\tGT:GQ\t1/1:30",
+            "chr20\t160\t.\tGA\tTC\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t170\t.\tT\tAGG\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t180\t.\tAG\tA\t30\tPASS\t.\tGT:GQ\t0/1:30",
+        ];
+        let text = format!("{HEAD}\tS\n{}\n", body.join("\n"));
+        let (calls, tsv) = run_text("complex", &text, "S").expect("export");
+        let ids = (101..=105).map(|n| format!("rs{n}"));
+        let want = ["--", "CC", "GT", "--", "AA"];
+        for (id, g) in ids.zip(want) {
+            assert_eq!(call(&calls, &id), g, "{id}");
+        }
+        let row = "no_call: inside a deletion or a longer allele\t2";
+        assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+    }
+
+    #[test]
     fn a_sparse_wrong_build_or_undeclared_block_cannot_supply_reference_calls() {
         let block = "chr20\t90\t.\tA\t<NON_REF>\t.\tPASS\tEND=120\tGT:GQ\t0/0:30";
         let text = format!("{HEAD}\tS\n{block}\n");
@@ -1879,6 +1947,9 @@ mod tests {
             ("GT:PS\t1|0:90", "GT:PS\t0|1:.", "CG"),
             ("GT:PS\t1|0:90", "GT:PS\t1/0:90", "CG"),
             ("GT:PS\t1|1:90", "GT:PS\t1|0:95", "--"),
+            // A leading `|` phases the first allele: both ALTs claim copy 1
+            // of set 90.
+            ("GT:PS\t|1/0:90", "GT:PS\t|1/0:90", "--"),
         ]
         .into_iter()
         .enumerate()

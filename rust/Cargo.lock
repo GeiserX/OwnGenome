@@ -1069,6 +1069,7 @@ dependencies = [
  "og-summary",
  "pycompat",
  "regex",
+ "rust-htslib",
  "rustix",
  "rustls",
  "sha2",

@@ -96,10 +96,10 @@ These are called from the VCF only. Star alleles are determined from variant cal
 
 | Gene | Key Drugs | CPIC Level | Notes |
 |---|---|---|---|
-| CYP1A2 | Caffeine, clozapine, theophylline | B | |
+| CYP1A2 | Caffeine, clozapine, theophylline | no CPIC pair | CPIC lists no gene-drug pair for CYP1A2 |
 | CYP2C9 | Warfarin, phenytoin, NSAIDs | A | |
 | CYP2C19 | Clopidogrel, SSRIs, PPIs | A | |
-| CYP3A4 | Tacrolimus (with CYP3A5) | B | |
+| CYP3A4 | Tacrolimus (with CYP3A5) | C (tacrolimus, provisional) | CPIC's statin guideline assesses CYP3A4 but makes no genotype-based recommendation for it; the tacrolimus guideline is for CYP3A5 |
 | CYP3A5 | Tacrolimus | A | |
 | DPYD | Fluorouracil, capecitabine | A | |
 | TPMT | Azathioprine, mercaptopurine | A | |

@@ -1,0 +1,1 @@
+- The vendor guide now says what Sequencing.com delivers: paired FASTQ and a small-variant gVCF, with the BAM only on request and aligned to the provider's own GRCh38 reference with extra contigs. It points to the FASTQ as the way in, instead of "any path".

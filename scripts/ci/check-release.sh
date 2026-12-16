@@ -180,8 +180,11 @@ check_workflow_contract() {
       || die "could not read the definition of $workflow"
     # The required jobs use literal names or one literal matrix axis. A job
     # that depends on other jobs needs an explicit aggregate condition, since
-    # GitHub otherwise skips it if a dependency fails or is skipped.
-    jq -er --arg required "$required" --arg trigger "$trigger" '
+    # GitHub otherwise skips it if a dependency fails or is skipped. A job may
+    # also skip on some pull requests (Docs build (strict) runs only on batch
+    # tips), but only in the one form non_pr_safe accepts, which is true on
+    # every event that is not a pull request.
+    jq -er --arg required "$required" --arg trigger "$trigger" --arg workflow "$workflow" '
       def scheduled_dispatch:
         .on | type == "object" and (.schedule | type == "array" and length > 0)
           and has("workflow_dispatch");
@@ -194,30 +197,82 @@ check_workflow_contract() {
             ((.branches == null and (has("tags") or has("tags-ignore") | not)) or
              (.branches | type == "array" and index("main") != null and all(.[]; startswith("!") | not))))
         else false end;
+      # A condition that is true on every event other than a pull request:
+      #   !cancelled() && (github.event_name != "pull_request" || REST)
+      # or the same with always() first (\u0027 below is the quote of a
+      # GitHub string). REST is free, but its parentheses must stay inside
+      # the group, so no "&& ..." can follow the group. Parentheses inside
+      # string literals are not counted.
+      def non_pr_safe:
+        (capture("^(always[(][)]|!cancelled[(][)])&&[(]github[.]event_name!=\u0027pull_request\u0027[|][|](?<rest>.+)[)]$") // null) as $m
+        | if $m == null then false
+          else $m.rest | gsub("\u0027[^\u0027]*\u0027"; "")
+            | (contains("\u0027") | not) and (explode | reduce .[] as $c ({depth: 0, ok: true};
+                if $c == 40 then .depth += 1
+                elif $c == 41 then (.depth -= 1 | .ok = (.ok and .depth >= 0))
+                else . end) | .ok and .depth == 0)
+          end;
+      # Only a missing or null if means "no condition". A YAML boolean
+      # (if: false), an empty expression (${{ }}), or an empty or blank string
+      # is a condition GitHub can skip on.
+      def condition:
+        .if | tostring | gsub("[[:space:]]"; "")
+          | sub("^[$][{][{]"; "") | sub("[}][}]$"; "");
       def eligible:
-        (.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
-        | .["runs-on"] != null and (
-          ($condition == "" and (.needs == null or .needs == []))
-          or $condition == "always()" or $condition == "!cancelled()");
+        .["runs-on"] != null and (
+          (.if == null and (.needs == null or .needs == []))
+          or ((.if | type == "string") and (condition | . == "always()" or . == "!cancelled()" or non_pr_safe)));
+      # names: the name each run of a job reports. A name the contract can
+      # resolve (a literal, or one literal matrix axis) is a string. Any other
+      # name is {pattern}, a regex that stands for every value its
+      # expressions could take, so it can still collide with a required name.
+      # GitHub appends the matrix values in parentheses unless the name
+      # already uses a matrix expression.
+      def expr: "[$][{][{](?s:.*?)[}][}]";
+      def literal: gsub("(?<c>[.^$|?*+()\\[\\]{}\\\\])"; "\\\(.c)");
+      def pattern: {pattern: ("^" + ([splits(expr)] | map(literal) | join(".*")) + "$")};
+      def resolved: if test(expr) then pattern else . end;
       def names:
         (.value.name // .key) as $name
         | (.value.strategy.matrix // null) as $matrix
-        | if $matrix == null then $name
-          elif ($matrix | type == "object" and length == 1) then
-            ($matrix | to_entries[]) as $axis
-            | select($axis.key != "include" and $axis.key != "exclude" and ($axis.value | type == "array"))
+        # Any reference to the matrix context inside an expression counts:
+        # matrix.x, the bracket form, or matrix in a function call, inside
+        # an expression and with or without spaces. Only the
+        # plain ${{ matrix.<axis> }} form resolves below; the rest stays a
+        # pattern and fails closed.
+        | any($name | match(expr; "g").string;
+            test("^[$][{][{](?:.*?[^[:alnum:]_.])?matrix[^[:alnum:]_]")) as $uses_matrix
+        | if $matrix == null then $name | resolved
+          elif ($matrix | type == "object" and length == 1)
+            and ($matrix | to_entries[0] | .key != "include" and .key != "exclude"
+              and (.value | type == "array" and length > 0
+                and all(.[]; type == "string" or type == "number" or type == "boolean"))) then
+            ($matrix | to_entries[0]) as $axis
             | $axis.value[] as $v
-            | $name | gsub("[$][{][{][[:space:]]*matrix[.]" + $axis.key + "[[:space:]]*[}][}]"; ($v | tostring))
-          else empty end;
+            | if $uses_matrix then
+                $name | gsub("[$][{][{][[:space:]]*matrix[.]" + ($axis.key | literal) + "[[:space:]]*[}][}]"; ($v | tostring))
+              else $name + " (" + ($v | tostring) + ")" end
+            | resolved
+          elif $uses_matrix then $name | pattern
+          else $name + " (${{ matrix }})" | pattern end;
+      def reports($name): if type == "string" then . == $name else . as $p | $name | test($p.pattern) end;
       if $trigger == "push" and (main_push | not) then error("the workflow must run on every main push")
       elif $trigger == "dispatch" and (scheduled_dispatch | not) then
         error("the workflow must run on a schedule and on workflow_dispatch")
       else . end
       | [.jobs | to_entries[] | select(.value | eligible) | names] as $names
+      # Every job reports its name in the run, a skipped one too
+      # (conclusion "skipped"), so the name must be unique across all jobs.
+      | [.jobs | to_entries[] | names] as $possible
       | ($required | split("|"))[] as $name
-      | if ($names | map(select(. == $name)) | length) == 1 then "OK: \($name)"
-        elif $trigger == "push" then error("expected one main-push job named \($name)")
-        else error("expected one unconditional job named \($name)") end
+      | if ($names | map(select(. == $name)) | length) != 1 then
+          if $trigger == "push" then error("expected one main-push job named \($name)")
+          else error("expected one unconditional job named \($name)") end
+        elif ($possible | map(select(type != "string" and reports($name))) | length) != 0 then
+          error("a job name in \($workflow) that cannot be resolved may also report as \($name)")
+        elif ($possible | map(select(reports($name))) | length) != 1 then
+          error("another job in \($workflow) can also report as \($name)")
+        else "OK: \($name)" end
     ' <<< "$definition" || die "$workflow does not match the release workflow contract"
   done < <(required_push_jobs | sed 's/^/push|/'; required_dispatch_jobs | sed 's/^/dispatch|/')
 }

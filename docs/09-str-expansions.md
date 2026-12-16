@@ -1,10 +1,10 @@
 # Step 9: Short Tandem Repeat (STR) Expansion Screening
 
 ## What This Does
-Screens for pathogenic repeat expansions — a class of mutations invisible to both DeepVariant and Manta. In these diseases, a short DNA sequence (3-6 bases) gets repeated too many times.
+Screens for pathogenic repeat expansions — a class of mutations invisible to both DeepVariant and Manta. In these diseases, a short DNA sequence gets repeated too many times. The repeated unit is most often 3 to 6 bases, but some loci of the catalog below have longer units: 12 bases at CSTB and VWA1, 24 at PRNP and 60 at MUC1.
 
 ## Why
-STR expansions cause ~40 known neurological/neuromuscular diseases including Huntington's, Fragile X, Friedreich's ataxia, ALS/FTD, myotonic dystrophy, and multiple spinocerebellar ataxias.
+Tandem-repeat expansions cause several dozen known diseases ([Hiatt et al. 2025](https://pubmed.ncbi.nlm.nih.gov/40140942/)), among them Huntington's, Fragile X, Friedreich's ataxia, ALS/FTD, myotonic dystrophy, and multiple spinocerebellar ataxias. Most are neurological or neuromuscular, but some affect the kidney (MUC1), the eye (TCF4, Fuchs corneal dystrophy) or the hands, feet and genital tract (HOXA13).
 
 ## Tool
 - **ExpansionHunter** v5.0.0 (Illumina): multithreaded, with a bundled GRCh38 variant catalog of 31 pathogenic loci
@@ -69,10 +69,12 @@ The thresholds step 9b grades with on the STRchive v2.28.0 catalog, in repeat un
 | Huntington's | HTT | CAG | ≤26 | 27-35 | ≥36 |
 | Fragile X | FMR1 | CGG | ≤44 | 45-200 | ≥201 |
 | Friedreich's Ataxia | FXN | GAA | ≤33 | 34-55 | ≥56 |
-| ALS/FTD | C9ORF72 | GGCCCC | ≤23 | 24-30 | ≥31 |
+| ALS/FTD | C9ORF72 | GGGGCC (GGCCCC on the reference plus strand) | ≤23 | 24-30 | ≥31 |
 | Myotonic Dystrophy 1 | DMPK | CTG | ≤34 | 35-49 | ≥50 |
 | SCA1 | ATXN1 | CAG | ≤35 | 36-38 | ≥39 |
 | SCA2 | ATXN2 | CAG | ≤28 | 29-34 | ≥35 |
+
+The C9ORF72 expansion is a GGGGCC hexanucleotide repeat in the first intron of the gene ([DeJesus-Hernandez et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21944778/); [Renton et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21944779/)). C9ORF72 lies on the minus strand of chr9 ([NCBI Gene 203228](https://www.ncbi.nlm.nih.gov/gene/203228)), so the GRCh38 plus strand reads the same repeat as GGCCCC.
 
 Stranger's pre-mutation band is everything between the two thresholds; it is wider than a clinical intermediate range at some loci. At FMR1 it covers both the gray zone and the premutation below. At HTT, Stranger's full mutation starts at 36, but 36 to 39 is the reduced-penetrance range of GeneReviews: such a count can cause Huntington disease, but not in everyone who carries it. `og summary collect` marks a sized HTT count of 36 to 39 as reduced penetrance in `summary.json`, from `assets/str_penetrance_ranges.tsv`. Both step 24 and the Nextflow report read the same table ([how to read it](results/structural-and-repeats.md#how-to-read-expansionhunter-output)). `setup.sh` also writes `reference/strchive-<version>/str_ranges.tsv`, one row per locus with these two thresholds and STRchive's own intermediate range.
 

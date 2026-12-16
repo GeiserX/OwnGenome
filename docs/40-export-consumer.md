@@ -58,7 +58,8 @@ With `run-all.sh`: `TOOLS=...,consumer_export` (it is opt-in, so a default run l
 |---|---|
 | a confident reference call (`GT 0/0`, a block or a record at the site): `GQ` 20 or more, or no `GQ`, no explicit depth of 0, and `FILTER` `PASS`, `.` or `RefCall` | the reference base twice, for example `AA` |
 | a weak reference call: `GQ` under 20, `DP` 0 at the site or `MIN_DP` 0 on the block, or another `FILTER` such as `LowQual` | `--` |
-| a variant record at the site, `PASS` | its two bases in alphabetical order, for example `AG` |
+| a variant record at the site, `PASS` | its two bases in alphabetical order, for example `AG`: the first base of each called allele, which is the base at the site for an SNV, an MNP or a padded indel (`A>AT` gives `AA`) |
+| a complex replacement at the site whose allele has another length than REF and another first base (`ACG>TA`) | `--`, counted as inside a longer allele |
 | compatible split SNV records at the same position, with all copies called | their combined alternate-allele dosages, for example `CG` for `A>C 1/0` and `A>G 0/1` |
 | conflicting records at one position, or a call with a missing copy (`1/.`) | `--` |
 | a variant record that did not pass its filter, with a non-reference allele | `--` |
@@ -79,7 +80,7 @@ The exporter refuses gVCFs with chromosome lengths that disagree with GRCh38. To
 | `consumer_export/${SAMPLE}_ancestrydna_layout.zip` | the same sites in the AncestryDNA layout: `rsid`, `chromosome` (1-22, 23 X, 24 Y, 25 the X pseudoautosomal regions, 26 MT), `position`, `allele1`, `allele2`; a no-call is `0 0`, a one-letter site has the letter twice |
 | `consumer_export/${SAMPLE}_consumer_export.tsv` | what was written: the site count, how many got a genotype, how many came from reference blocks, and each reason for a `--` with its count |
 
-The header says the file was written by this pipeline from sequencing calls, not by 23andMe or AncestryDNA. Before zipping, the step reads both files back with a strict reader (`og consumer check`): the column header, the column count, an rsID, a chromosome and a position on every row, a genotype of one or two of `A`, `C`, `G`, `T` or `--`, one letter only on X, Y and MT, rows in chromosome and position order, each rsID once, plain ASCII with Unix line ends. A file that fails stops the step and leaves both `.txt` files unzipped in the folder to look at.
+The header says the file was written by this pipeline from sequencing calls, not by 23andMe or AncestryDNA. Before zipping, the step reads both files back with a strict reader (`og consumer check`): the column header, the column count, an rsID, a chromosome and a position on every row, a genotype of one or two of `A`, `C`, `G`, `T` or `--` (in the 23andMe layout: two letters on the autosomes, one or two on X and Y, since a declared female's chrX and a male's PAR sites are two-copy, and only one on MT), rows in chromosome and position order, each rsID once, plain ASCII with Unix line ends. A file that fails stops the step and leaves both `.txt` files unzipped in the folder to look at.
 
 Each zip dates its file with the day of the export (`--date YYYY-MM-DD`, else `SOURCE_DATE_EPOCH`, else today in UTC) at midnight, so the same gVCF, table and day give the same bytes.
 

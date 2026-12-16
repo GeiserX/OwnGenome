@@ -406,6 +406,26 @@ fn the_catalog_and_its_controls() {
 }
 
 #[test]
+fn the_c4_reading_claims_no_c4a_count() {
+    // The C4 count is C4A and C4B together (psCN not reliable), so its
+    // reading must not tie a C4A-specific risk to it.
+    let f = fix();
+    let rows = table_rows(&f.catalog);
+    let c4 = rows.iter().find(|r| r["table"] == "c4").expect("a C4 row");
+    let reading = &c4["reading"];
+    assert_eq!(c4["pscn_reliable"], "no");
+    assert!(
+        reading.contains("cannot tell C4A from C4B")
+            && !reading.contains("more C4A copies go with"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("lupus") && c4["source"].contains("PMID 32499649"),
+        "{reading}"
+    );
+}
+
+#[test]
 fn one_owner_per_locus() {
     let f = fix();
     let rows = table_rows(&f.catalog);
@@ -522,4 +542,28 @@ fn the_cfh_reading_names_the_hybrid_the_same_count_fits() {
         assert!(reading.contains(want), "{want}: {reading}");
     }
     assert!(cfh["source"].contains("PMID 17076561"), "{}", cfh["source"]);
+}
+
+/// NEB's triplicate repeat: one repeat copy more or less than 6 is seen in
+/// healthy people (6 of 60 controls in Kiiski 2016, PMID 26197980); gains of
+/// two or more were found in recessive nemaline myopathy. The reading must
+/// not tie every one-copy change to the disease.
+#[test]
+fn the_neb_reading_says_a_one_copy_change_is_seen_in_healthy_people() {
+    let rows = table_rows(&fix().catalog);
+    let neb = rows
+        .iter()
+        .find(|r| r["model"] == "NEB.gz")
+        .expect("a row for NEB.gz");
+    let reading = &neb["reading"];
+    assert!(
+        reading.contains("5 or 7") && reading.contains("healthy people"),
+        "{reading}"
+    );
+    assert!(reading.contains("2 or more"), "{reading}");
+    assert!(
+        !reading.contains("a gain or loss of a repeat copy is linked"),
+        "{reading}"
+    );
+    assert!(neb["source"].contains("PMID 26197980"), "{}", neb["source"]);
 }

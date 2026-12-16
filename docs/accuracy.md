@@ -128,7 +128,11 @@ default) from `main` while it points to the release commit. A push to main
 starts no E2E run, so the release commit has E2E evidence only from such a
 dispatch. If the evidence is missing or expired after main advances,
 dispatch both again from the protected release tag. The tag's peeled
-commit must be on main.
+commit must be on main. Before any tag, verify that `pgsc-measure.tsv` in the
+`e2e-logs-<job>` artifact (or the `e2e` job summary) of a full untraced branch
+E2E dispatch at the release commit (or with `PGSC_MEASURE=1`) shows
+`outcome=measured-pass` with the measured download rate. The check colour,
+`external-slow`, and `no checks run` do not count.
 
 ```bash
 gh workflow run hg002-accuracy.yml --ref v1.0.1
@@ -211,7 +215,7 @@ mkdir -p "$EVIDENCE"
 cd "$PIPELINE"
 ```
 
-The download helper uses FETCH_TRIES and FETCH_WAIT from the environment.
+The download helper uses FETCH_TRIES, FETCH_WAIT and FETCH_STALL from the environment. A transfer under 1 KB/s for FETCH_STALL seconds (default 120) fails and is tried again.
 The settings control total attempts and the delay in seconds between them.
 
 In the historical pipeline checkout, use the standard setup command and the optional installers listed in
@@ -304,6 +308,8 @@ reference="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
     "$GENOME_DIR/HG002/vcf/HG002.vcf.gz" "$EVIDENCE/v421.vcf.gz" \
     "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/${v421}_noinconsistent.bed" \
     "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
+# Both controls or neither: the manifest exists only after a complete run.
+sha256sum --check "$EVIDENCE/accuracy-controls.sha256"
 
 source "$SCORER/versions.env"
 

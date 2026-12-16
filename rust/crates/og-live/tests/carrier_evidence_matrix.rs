@@ -637,6 +637,20 @@ fn breakend_output(root: &Path, mate: &str) {
     );
 }
 
+/// A distant single breakend (`.ALT`, no mate), as GRIDSS writes one.
+fn single_breakend_output(root: &Path) {
+    put(
+        root,
+        "run_manifest.tsv",
+        "run\ttools\tclinvar slivar manta\n",
+    );
+    put(
+        root,
+        "manta/diploidSV.vcf.gz",
+        &format!("{HEADER}chr2\t100\t.\tN\t.N\t.\tPASS\tSVTYPE=BND\tGT\t0/1\n"),
+    );
+}
+
 fn test_assets(input: &mut Input, root: &Path, omit: &str) {
     let assets = root.join("runtime-assets");
     fs::create_dir(&assets).unwrap();
@@ -665,6 +679,7 @@ fn supplemental_completeness_and_fallback_repros() {
         ),
         ("hba-unassessed-elsewhere", "Auto", "HomSnv", true, "", ""),
         ("breakend-valid", "Auto", "HomSnv", false, "", ""),
+        ("breakend-single", "Auto", "HomSnv", true, "", ""),
         (
             "breakend-invalid",
             "Auto",
@@ -720,6 +735,7 @@ fn supplemental_completeness_and_fallback_repros() {
             }
             "breakend-valid" => breakend_output(&root, "45331560"),
             "breakend-invalid" => breakend_output(&root, "not-a-coordinate"),
+            "breakend-single" => single_breakend_output(&root),
             "par-missing" => test_assets(&mut input, &root, "par_grch38.bed"),
             "clinical-table-only" | "clinical-absent" => {
                 fs::remove_file(root.join("clinical/S_clinical.vcf.gz")).unwrap();

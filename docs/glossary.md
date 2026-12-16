@@ -6,7 +6,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Allele** — One of the possible versions of a gene or variant at a specific position. You have two alleles at most positions (one from each parent). Example: at a SNP position, the reference allele might be `A` and the alternate allele `G`.
 
-**Allele Frequency (AF)** — How common a variant is in a population. AF=0.01 means 1% of people carry it. Common in gnomAD and ClinVar annotations.
+**Allele Frequency (AF)** — How common a variant is in a population. AF=0.01 means 1% of the copies of that stretch of DNA in the population (alleles, two per person on an autosome) carry it. That is about 2% of people with at least one copy on an autosome, if the population mates at random (Hardy-Weinberg): the share of people is not the AF. Common in gnomAD and ClinVar annotations. On mitochondrial DNA (chrM), reported AF is instead the sample's allele fraction—the share of mtDNA copies carrying the variant—not a population frequency.
 
 **ALT** — The alternate allele; the version that differs from the reference genome. In a VCF file, ALT lists the alternate allele(s) seen at the site; the sample's genotype (GT) says which alleles it carries: `0` is REF, `1` the first ALT, `2` the second, `.` no call. With `REF=A, ALT=G`, a GT of `0/1` carries one `G`, and `0/0` carries none.
 
@@ -20,7 +20,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **BND** — Breakend. A structural variant type where read pairs map to unexpected locations (different chromosomes or distant positions). Most are artifacts.
 
-**Carrier** — A person who has one copy of a recessive disease variant (heterozygous). Carriers are typically unaffected but can pass the variant to children.
+**Carrier** — A person who has one copy of a recessive disease variant (heterozygous). Carriers of an autosomal recessive condition are typically unaffected but can pass the variant to children. A woman with one X-linked variant can have signs of the condition (see X-linked).
 
 **chrM** — Chromosome M (mitochondrial). The small circular genome inside mitochondria (~16,569 bp). Inherited maternally.
 
@@ -46,7 +46,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **FASTQ** — A text-based format for storing raw sequencing reads and their quality scores. Paired-end sequencing produces two files (R1 and R2).
 
-**gnomAD** — Genome Aggregation Database. Contains allele frequencies from ~140,000 exomes and ~76,000 genomes. The standard reference for how common a variant is in healthy populations.
+**gnomAD** — Genome Aggregation Database. Version 4.1, which the pipeline uses, holds allele frequencies from 807,162 people: 730,947 exomes and 76,215 genomes. The standard reference for how common a variant is in healthy populations.
 
 **GRCh37 / hg19** — The older human genome reference assembly (2009). Some vendors still deliver data aligned to this build.
 
@@ -112,4 +112,4 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **WGS** — Whole Genome Sequencing. Sequencing the entire ~3.1 billion base pairs of a genome. Produces FASTQ files that are processed through this pipeline.
 
-**X-linked** — A gene located on the X chromosome. Males (XY) have only one copy, so a single pathogenic variant can cause disease. Females (XX) have two copies and may be carriers.
+**X-linked** — A gene located on the X chromosome. Males (XY) have only one copy, so a single pathogenic variant can cause disease. Females (XX) have two copies: often a carrier, but one changed copy can cause signs, mild or full, in some genes (for example Fabry disease, GLA, and OTC deficiency) and causes disease in X-linked dominant conditions. How likely and how severe depends on the condition.

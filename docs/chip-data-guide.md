@@ -8,8 +8,8 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 |---|---|---|
 | **Positions tested** | ~3 billion (entire genome) | ~600,000-700,000 (preselected SNPs) |
 | **Coverage** | 100% of sequenceable genome | ~0.02% |
-| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs and a few selected indels |
-| **Cannot detect** | — | Rare variants, most indels, SVs, STR expansions, CNVs. A chip tests a few indels, written as I/D calls, but `chip-to-vcf.sh` cannot convert them ([indel probes](#indel-probes-are-not-assessed)) |
+| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs reliably and a few selected indels; some rare clinical probes, whose calls are often wrong |
+| **Cannot detect** | — | Rare variants reliably (most are not tested, and a rare call is often a false positive), most indels, SVs, STR expansions, CNVs. A chip tests a few indels, written as I/D calls, but `chip-to-vcf.sh` cannot convert them ([indel probes](#indel-probes-are-not-assessed)) |
 | **Raw data format** | FASTQ (reads) or BAM (aligned reads) | Text file of genotypes (no reads) |
 | **Typical file size** | 60-120 GB | 10-30 MB |
 | **Cost** | $200-1,000 | $79-229 |
@@ -44,7 +44,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 > - **The data.** On GRCh37 almost every heterozygous call carries the reference base at its position. Positions from another build land on unrelated bases, so about half of their heterozygous calls carry neither allele of the reference. When more than 10% of at least 200 heterozygous calls miss the reference base, the conversion stops, whatever the header says.
 > - **A small file.** With fewer than 200 heterozygous calls the homozygous calls decide. At chip sites most people carry the reference allele, so on GRCh37 most homozygous calls are the reference base; on another build about one in four is. When at least half of at least 200 homozygous calls are the reference base, the positions fit GRCh37. Under a third stops the conversion, whatever the header says. Otherwise the data cannot settle the build: the conversion goes on only when the header names build 37, or when you set `CHIP_BUILD=GRCh37` because you know the positions are on GRCh37. The log then says the build was not checked.
 >
-> A file on another build has to be lifted to GRCh37 first, or downloaded again.
+> OwnGenome does not convert a file from another build to GRCh37. For an old 23andMe file on build 36 (NCBI36, hg18), the simplest route is to download your raw data again: current 23andMe downloads are on GRCh37. If you cannot download it again, the file has to be lifted from build 36 to GRCh37 with another tool before `chip-to-vcf.sh` reads it. UCSC publishes a build 36 to GRCh37 chain, [`hg18ToHg19.over.chain.gz`](https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/), under the same terms as the GRCh37 to GRCh38 chain below. This guide gives no command for that step, because OwnGenome has no tested one. A raw file is not a VCF: its positions have to go to an interval format and back, and a site that the chain moves to the other strand needs its alleles complemented. After a liftover, the data check above still runs as a build-level check and stops files whose positions are on the wrong build, though it does not validate every individual lifted position.
 
 ---
 
@@ -255,18 +255,18 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 | Step | Name | Why It Works | Notes |
 |---|---|---|---|
-| **6** | ClinVar screen | Checks your variants against known pathogenic entries | Only sites on the chip can match. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
 | **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). Large ROH (>1 MB) are detectable. |
 
 ### Works with Limitations
 
 | Step | Name | Limitation |
 |---|---|---|
+| **6** | ClinVar screen | Only sites on the chip can match, and a rare pathogenic match can be a chip error. In Weedon et al., sequencing confirmed only 16% of chip heterozygous calls of very rare variants (frequency below 0.001%), and 20 of 21 people with consumer chip data had at least one false-positive rare pathogenic variant. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
 | **7** | PharmCAT | Star alleles only from the drug-response positions your chip tested. It calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions. Expect 888+ missing PGx positions. A gene whose tested positions match the reference can come out normal (\*1/\*1) while an untested allele is present (limitation 3 below). CYP2D6 cannot be called: it needs copy-number evidence from reads. In the Nextflow pipeline a `chip-to-vcf.sh` VCF reaches PharmCAT only with `--allow_unfiltered true`. Always compare with WGS results if available. |
 | **13** | VEP annotation | Runs, but annotating 600K variants is much less useful than annotating 5M. The rare, potentially significant variants are the ones arrays miss. |
 | **17** | CPSR | Runs, but cancer predisposition screening on chip data has very low sensitivity. Most pathogenic variants in cancer genes are rare and not on the chip. A negative CPSR result from chip data does NOT rule out cancer predisposition. |
 | **25** | PRS | pgsc_calc gives a score a sum only when at least 75% of its variants are in your genotypes. A chip holds about 12% of the variants of the large scores (millions of variants), so those get no sum; the small ones (a few hundred variants or fewer, such as PGS000004, PGS000334 and PGS000055) can pass. Imputation (step 14) first gives the large scores a chance. A chip VCF already has your reference calls, so no gVCF is needed. |
-| **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
+| **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Step 26 runs inside step 25's pgsc_calc run, so it also needs a PRS scoring file, and it gives a result only when at least one score passes the 75% match minimum. When every score falls under it, the run writes no ancestry table. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
 | **27** | CPIC lookup | Drug-gene recommendations, only as good as step 7. A gene called with unread defining positions gets `[incomplete: positions not read: ...]` after its phenotype. A non-normal call keeps its non-normal status and its drug list. Any other call, such as a normal-looking \*1/\*1, gets the status `incomplete` and no drug guidance. Confirm any result in a clinical lab before it changes a prescription. |
 
 ### Does Not Work
@@ -296,17 +296,17 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | Analysis | Usefulness | Confidence |
 |---|---|---|
 | **Pharmacogenomics** | Moderate (screening) | Calls many genes, but misses some critical ones (e.g., CYP2C19, VKORC1) depending on chip version and cannot call CYP2D6. A gene can come out normal while an untested allele is present (e.g., CYP3A5). Confirm in a clinical lab before any prescribing decision. |
-| **Carrier screening** | Low-moderate | Only finds carriers for variants on the chip |
+| **Carrier screening** | Low | Only finds carriers for variants on the chip, and a rare carrier call can be a chip error: confirm it in a clinical lab |
 | **Cancer predisposition** | Very low | Most pathogenic variants are rare and NOT on the chip |
 | **Polygenic risk scores** | Low-Moderate | Matches a small share of large scoring files. Raw scores differ substantially from WGS and are not comparable without a matched reference cohort. |
-| **Ancestry** | N/A via pipeline | Use your provider's ancestry tools or HaploGrep for mt haplogroup |
+| **Ancestry** | Limited | Step 26 works with the ancestry panel installed and at least one PRS score that passes the match minimum (see the table above). It places you among five continental groups only. For regional ancestry locally, opt-in [step 26b](26b-ancestry-fine.md) runs on a chip VCF with enough reference calls and its own installed panel, without needing a passing PRS score; otherwise use your provider's tools, and for the mt haplogroup use HaploGrep. |
 
 ### From chip data + imputation
 
 | Analysis | Usefulness | Confidence |
 |---|---|---|
 | **PRS** | High | Comparable to WGS for well-imputed regions |
-| **ClinVar screening** | Moderate | Imputed rare variants have lower confidence (check R2 scores) |
+| **ClinVar screening** | Low | Imputed rare variants are predictions that impute poorly (limitation 4 below): confirm any hit in a clinical lab |
 | **PharmCAT** | Not improved | Run it on the chip VCF, not the imputed one. Imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured. |
 
 ### What you cannot learn regardless of imputation
@@ -331,7 +331,7 @@ Convert to GRCh38 VCF (bcftools + liftover, see above)
          |
          +---> Step 25: PRS (polygenic risk scores)
          |
-         +---> Step 6:  ClinVar screen (limited but useful)
+         +---> Step 6:  ClinVar screen (limited; confirm any rare hit)
          |
          +---> Step 11: ROH analysis
          |

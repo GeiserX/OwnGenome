@@ -1,0 +1,1 @@
+- MoChA (step 51): when Beagle fails, `51-mocha.sh` now exits with Beagle's own status (for example 3), not always 1, so a caller can tell one kind of Beagle failure from another. A successful run is unchanged.

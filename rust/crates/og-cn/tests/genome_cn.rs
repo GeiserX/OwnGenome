@@ -432,8 +432,8 @@ fn broken_rows_are_refused_by_the_reader_and_by_og_cn_bed() {
 // 2. one owner per locus
 
 /// The only rows allowed to overlap a Parascopy model, each for a stated
-/// reason: step 41 runs by default and Parascopy is opt-in, so the RhD
-/// deletion stays a depth row; RHCE's model holds RHD as a paralog copy and
+/// reason: step 41 (opt-in) reads RHD from depth, and Parascopy is opt-in
+/// too, so the RhD deletion stays a depth row; RHCE's model holds RHD as a paralog copy and
 /// is its cross-check. A cross_check in the catalog does not exempt a row.
 const EXEMPT: [(&str, &str); 1] = [("RHD", "RHCE")];
 
@@ -1869,6 +1869,29 @@ fn the_committed_cyp21a2_fixtures_are_the_generators_and_call_right() {
         (b.v("status"), b.copies(), b.total(), b.v("finding")),
         (Some("called"), Some(1), Some(3), Some("deletion"))
     );
+    // A TNXA/TNXB chimera (CAH-X) removes CYP21A2 whole: one module fewer and
+    // one CYP21A2 copy at every site. It gets the same finding, so the reading
+    // names both 30 kb RCCX deletion classes and says short reads cannot tell
+    // them apart.
+    let all: Vec<(&str, f64)> = r.psv.iter().map(|s| (s.name.as_str(), 1.0)).collect();
+    let (bed, pile) = cyp_fixture(&r, 3.0, &all);
+    let whole = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (whole.copies(), whole.total(), whole.v("finding")),
+        (Some(1), Some(3), Some("deletion"))
+    );
+    for x in [b, &whole] {
+        let reading = x.v("reading").unwrap_or_default();
+        assert_eq!(reading, r.reading_word("deletion"));
+        for part in [
+            "a 30 kb RCCX deletion",
+            "a CYP21A1P/CYP21A2 chimera",
+            "a TNXA/TNXB chimera (CAH-X, which also affects the TNXB gene)",
+            "short reads can tell neither which nor where the junction lies",
+        ] {
+            assert!(reading.contains(part), "{part}: {reading}");
+        }
+    }
     let b = &got["conversion"];
     let ratio = b.sites.get("PSV_In2G").map(|x| x.1).unwrap_or(f64::NAN);
     assert!((ratio - 0.5).abs() <= 0.1, "{b:?}");
@@ -2004,4 +2027,33 @@ fn the_cyp21a2_mapq0_guard() {
         ),
         ("called", "none", "0.100", ".")
     );
+}
+
+#[test]
+fn hp_at_0_and_1_copies_reads_as_consistent_with_the_deletion() {
+    let hp = &cat().loci["HP"];
+    let reading = |copies: i64| {
+        let (m, q) = dosage_depths(hp, copies as f64);
+        let b = assess(hp, &m, Some(&q), Sex::Unknown).unwrap();
+        assert_eq!(b.copies, Some(copies));
+        b.reading
+    };
+    let zero = reading(0);
+    for words in [
+        "consistent with no HP gene on either chromosome",
+        "not proof of it",
+        "congenital anhaptoglobinemia",
+        "transfused blood products",
+        "confirm it with a clinical test",
+    ] {
+        assert!(zero.contains(words), "0 copies: {zero}");
+    }
+    let one = reading(1);
+    for words in [
+        "consistent with Hp1",
+        "a carrier of the HP deletion",
+        "confirm it with a clinical test",
+    ] {
+        assert!(one.contains(words), "1 copy: {one}");
+    }
 }

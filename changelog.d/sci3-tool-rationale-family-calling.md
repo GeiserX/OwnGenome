@@ -1,0 +1,1 @@
+- The caller guide now names the pipeline's own family joint call, DeepVariant gVCFs merged by GLnexus (step 38, or `--pedigree` in Nextflow), and calls GATK GVCF joint genotyping an alternative the pipeline does not run.
