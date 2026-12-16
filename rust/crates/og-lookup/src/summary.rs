@@ -440,4 +440,30 @@ mod tests {
         );
         assert!(out[1].ends_with("..."), "{out:?}");
     }
+
+    #[test]
+    fn the_locus_survives_the_cut_before_long_flag_texts() {
+        // A call with no DP or GQ and a flagged cDNA check that names its
+        // construct: the flag texts alone pass 250 characters.
+        let s: Summary = Ok(v(
+            r#"{"sections": {"clinvar": {"title": "ClinVar", "state": "ok", "step": "06",
+            "data": {"hits": [{"stars": 2, "chrom": "chr21", "pos": 25891796, "ref": "C", "alt": "A",
+            "genotype": "0/1", "gene": "APP", "significance": "Pathogenic",
+            "review_status": "criteria_provided,_multiple_submitters,_no_conflicts",
+            "combined_allele": "", "dp": null, "gq": null, "low_confidence": true,
+            "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+            "cdna": {"check": "flagged", "note": "possible cDNA/transgene contamination: check the reads",
+            "alt_reads": 9, "alt_clipped": 8, "ref_reads": 10, "ref_clipped": 0,
+            "construct": "pcDNA3.1(+) mammalian expression vector"}}]}}}}"#,
+        ));
+        let genes = BTreeSet::from(["APP".to_owned()]);
+        let out = lines(Some(&s), &genes, None).unwrap();
+        assert!(
+            out[2].starts_with(
+                "      low_confidence=True, chrom=chr21, pos=25891796, ref=C, alt=A, call_evidence="
+            ),
+            "{out:?}"
+        );
+        assert!(out[2].ends_with("..."), "{out:?}");
+    }
 }
