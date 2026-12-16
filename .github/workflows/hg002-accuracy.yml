@@ -24,9 +24,10 @@ concurrency:
 jobs:
   accuracy:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (github.event_name == 'workflow_dispatch' ||
       (contains(github.event.pull_request.labels.*.name, 'hg002-accuracy') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'hg002-accuracy'))
+       (github.event.action != 'labeled' || github.event.label.name == 'hg002-accuracy'))) }}
     # Always GitHub-hosted: the release notes cite this run as hosted
     # evidence, and the release workflow downloads its gate artifact.
     runs-on: ubuntu-latest

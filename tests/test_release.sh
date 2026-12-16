@@ -398,7 +398,7 @@ cause "expected one main-push job named actionlint"
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # With needs, a missing if means success(): a failed or skipped need skips
 # the job, so a required job with needs must say always() or !cancelled().
-yq -i '.jobs.actionlint.needs = ["shellcheck"]' "$contract/lint.yml"
+yq -i 'del(.jobs.actionlint.if) | .jobs.actionlint.needs = ["shellcheck"]' "$contract/lint.yml"
 expect 1 "a required job with needs and no if breaks the release contract" --repo "$T/contract" workflow-contract
 cause "expected one main-push job named actionlint"
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"

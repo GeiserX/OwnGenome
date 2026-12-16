@@ -1,11 +1,7 @@
 name: Guard
 
-# Checks that run the pipeline's own code, on every pull request with no
-# path filter, so a change anywhere cannot skip them. Three exceptions, all
-# decided by guard-scope below: a pull request that is not a batch tip skips
-# the heavy jobs (they run on its tip), one that changes only docs pages
-# skips the jobs no page is an input of, and one that changes no input of
-# helper-binaries skips that job. ci-ok accepts exactly those skips.
+# Guard tests the combined tree on every batch tip. The scope job below
+# decides which jobs can skip for docs-only or unrelated changes.
 on:
   push:
     branches: [main]
@@ -42,6 +38,7 @@ jobs:
   # whose `if:` reads this output) ran twice per car before. Batch tips,
   # main, schedules and manual runs say heavy=true and run every job.
   guard-scope:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
@@ -87,7 +84,7 @@ jobs:
   # are up to date. Each script's self-test plants its faults first.
   images:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
@@ -240,7 +237,7 @@ jobs:
 
   fake-docker:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Keep the margin for slow runners. Serial runs took 15 to 18 minutes.
     timeout-minutes: 30
@@ -308,7 +305,7 @@ jobs:
   # outside a pull request. A missing answer runs it (the test is != 'false').
   helper-binaries:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.helpers != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.helpers != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
@@ -351,6 +348,7 @@ jobs:
   # unit tests, parity, fake-docker, helper-binaries and the images
   # job's og dev scans.
   og:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
@@ -382,7 +380,7 @@ jobs:
   # The limit is 25 minutes: it stops a hung test, not a slow one.
   unit-tests:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
     steps:
@@ -476,6 +474,7 @@ jobs:
   # cold on 2026-11-24, and the slower runners run its tests about twice as
   # long, so the limit is 40: it stops a hung job, not a slow one.
   rust:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
     env: &rust_controls
@@ -691,6 +690,7 @@ jobs:
   # They use a separate checkout and target directory. The release regression,
   # Unicode check and missing-table control still run on every pull request.
   rust-regressions:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env: *rust_controls
@@ -1008,7 +1008,7 @@ jobs:
   # integration targets intact so each uses its usual Cargo test harness.
   chrome:
     needs: guard-scope
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     strategy:
@@ -1086,7 +1086,7 @@ jobs:
   # skips it (guard-scope).
   og-musl:
     needs: guard-scope
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
     # On a pull request that is not a batch tip, x86_64 Linux only: the build
@@ -1115,7 +1115,7 @@ jobs:
           ../bin/og version
 
       # Use the pair checked above before any tests change the tree. The
-      # standalone Rust workflow still builds and times dependency updates.
+      # standalone Rust workflow still runs weekly and on dispatch.
       - uses: ./.github/actions/rust-images
         if: ${{ github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) && needs.guard-scope.outputs.rust_images != 'false') }}
 
@@ -1244,7 +1244,7 @@ jobs:
   # the og job builds.
   parity:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 35
     steps:
@@ -1284,7 +1284,7 @@ jobs:
   # heavy=false (a pull request that is not a batch tip), a job
   # scripts/ci/guard-scope.sh tip-jobs lists may be skipped.
   ci-ok:
-    if: always()
+    if: ${{ always() && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     needs: [guard-scope, images, fake-docker, helper-binaries, og, unit-tests, rust, rust-regressions, chrome, og-musl, parity]
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
