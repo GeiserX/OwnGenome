@@ -411,13 +411,21 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     let shifted = shifted_pass(&p.path)?;
     // After the shifted pass no call sits next to a reference end, except a
     // linear-pass call the merge kept where a rotated call crossed the origin.
-    let linear_kept: HashSet<i128> = records
+    // Each of its alleles is kept trimmed (`min_allele`), the form the
+    // annotation rows and `at_origin_edge` use, so a padded allele at m.1
+    // and its row at m.2 get the same flag.
+    let linear_kept: HashSet<_> = records
         .iter()
         .filter(|r| r.len() > 7 && r[7].split(';').any(|k| k == LINEAR_PASS))
-        .filter_map(|r| r[1].parse().ok())
+        .filter_map(|r| {
+            let pos: i128 = r[1].parse().ok()?;
+            Some(r[4].split(',').map(move |a| min_allele(pos, &r[3], a)))
+        })
+        .flatten()
         .collect();
     let edge = |pos: i128, r: &str, a: &str| {
-        (shifted.is_none() || linear_kept.contains(&pos)) && at_origin_edge(pos, r, a)
+        (shifted.is_none() || linear_kept.contains(&min_allele(pos, r, a)))
+            && at_origin_edge(pos, r, a)
     };
     let (mut passed, mut het, mut het_edge, mut het_low) = (0usize, 0usize, 0usize, 0usize);
     let (mut polyc, mut sites) = (Vec::new(), Vec::new());
@@ -780,6 +788,24 @@ mod tests {
         let sites = items(at(&d, &["heteroplasmic_sites"]));
         assert_eq!(at(&sites[0], &["origin_edge"]), &Value::Bool(true));
         assert_eq!(at(&sites[1], &["origin_edge"]), &Value::Bool(false));
+        let v = &items(at(&d, &["annotation", "variants"]))[0];
+        assert_eq!(at(v, &["origin_edge"]), &Value::Bool(true));
+    }
+
+    #[test]
+    fn a_padded_linear_call_and_its_trimmed_row_share_the_origin_flag() {
+        // GAT>GACT at m.1 is A>AC at m.2 once trimmed, the form of its row
+        // in the annotation list. Both outputs give it the same flag.
+        let body = "chrM\t1\t.\tGAT\tGACT\t50\tPASS\tOG_LINEAR_PASS\tGT:AF\t0/1:0.12\n";
+        let annot = "chrM\t2\tA\tAC\tPASS\t0.12\t5\tPathogenic\t.\t.\t.\t.\t.\n";
+        let mark = "chrM:16025-16569 and chrM:1-575 from the rotated chrM";
+        let head = format!(
+            "##fileformat=VCFv4.2\n{SHIFTED_MARK}{mark}\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        );
+        let d = section_with(&head, body, annot);
+        let sites = items(at(&d, &["heteroplasmic_sites"]));
+        assert_eq!(at(&sites[0], &["origin_edge"]), &Value::Bool(true));
         let v = &items(at(&d, &["annotation", "variants"]))[0];
         assert_eq!(at(v, &["origin_edge"]), &Value::Bool(true));
     }
