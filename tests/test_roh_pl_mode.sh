@@ -71,6 +71,26 @@ check() { # check NAME WANT GOT
   if [ "$2" = "$3" ]; then echo "ok:   $1"; else echo "FAIL: $1: want $2, got $3"; FAILS=$((FAILS + 1)); fi
 }
 
+# Header detection: each file reads HAS_PL and HAS_GT with the exact FORMAT ID,
+# so GTR or PLX in the header is not GT or PL.
+header_pat() { # header_pat FILE ID: the grep pattern the file's HAS_<ID> line uses
+  sed -n "s/^ *HAS_$2=.*grep -c '\\([^']*\\)'.*/\\1/p" "$1"
+}
+HDR_GTR='##FORMAT=<ID=GTR,Number=1,Type=String,Description="x">'
+HDR_PLX='##FORMAT=<ID=PLX,Number=G,Type=Integer,Description="x">'
+HDR_GT='##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">'
+HDR_PL='##FORMAT=<ID=PL,Number=G,Type=Integer,Description="Phred-scaled likelihoods">'
+for f in "$STEP" "$MODULE"; do
+  name=$(basename "$f")
+  for id in GT PL; do
+    pat=$(header_pat "$f" "$id")
+    [ -n "$pat" ] || { echo "FAIL: ${name}: no HAS_${id} grep line"; FAILS=$((FAILS + 1)); continue; }
+    if [ "$id" = GT ]; then near=$HDR_GTR; exact=$HDR_GT; else near=$HDR_PLX; exact=$HDR_PL; fi
+    check "${name}: HAS_${id} ignores a longer ID" 0 "$(grep -c "$pat" <<< "$near" || true)"
+    check "${name}: HAS_${id} finds the ID" 1 "$(grep -c "$pat" <<< "$exact" || true)"
+  done
+done
+
 for side in step module; do
   : > "${WORK}/args"
   check "$side: no FORMAT/PL in the header: -G30" \
