@@ -284,12 +284,19 @@ docker run --rm -v ${GENOME_DIR}:/genome "${SAMTOOLS_IMAGE}" \
 
 # Check VCF integrity. When the vendor gives a checksum, compare it first
 # (for example: sha256sum -c the_vendor_file.sha256). Otherwise read the whole
-# file: gzip -t inflates every block, a complete bgzipped file ends with the
-# 28-byte BGZF end-of-file block, and bcftools view -H parses every record.
+# file: gzip -t inflates every block, a complete bgzipped (BGZF) file ends with
+# the 28-byte BGZF end-of-file block, and bcftools view -H parses every record.
+# A plain-gzip VCF has no such block and step 41 still reads it, so the block is
+# required only of a BGZF file (gzip header 1f8b0804 with the BC extra field).
 # (bcftools view -h would read the header only, which a cut download keeps.)
 V="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-gzip -t "$V" \
-  && [ "$(tail -c 28 "$V" | od -An -v -tx1 | tr -d ' \n')" = 1f8b08040000000000ff0600424302001b0003000000000000000000 ] \
+EOF_OK=yes
+case "$(head -c 14 "$V" | od -An -v -tx1 | tr -d ' \n')" in
+  1f8b0804????????????????4243)
+    [ "$(tail -c 28 "$V" | od -An -v -tx1 | tr -d ' \n')" = 1f8b08040000000000ff0600424302001b0003000000000000000000 ] \
+      || EOF_OK=no ;;
+esac
+gzip -t "$V" && [ "$EOF_OK" = yes ] \
   && docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
        bcftools view -H /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz > /dev/null \
   && echo "VCF readable to the end" || echo "VCF CORRUPT"
