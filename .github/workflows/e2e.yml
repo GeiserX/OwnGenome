@@ -150,6 +150,8 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: write
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       # On a pull request, the head commit rather than the merge commit: the
       # release notes name the commit whose script built the data.
@@ -241,6 +243,13 @@ jobs:
       # A pull request's head can predate the local retry action.
       - uses: ./.github/actions/retry-docker
         if: steps.need.outputs.build == 'true' && hashFiles('.github/actions/retry-docker/action.yml') != ''
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true' && steps.need.outputs.build == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build the fixture
         if: steps.need.outputs.build == 'true'
@@ -640,6 +649,7 @@ jobs:
     env:
       OG_ARCHES: x86_64
       OG_DARWIN_ARCHES: ''
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -648,6 +658,13 @@ jobs:
         if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build og as scripts/setup.sh --og does
         run: |
@@ -699,6 +716,7 @@ jobs:
       # The cases use the x86_64 binary built by the og job.
       OG_ARCHES: x86_64
       OG_DARWIN_ARCHES: ''
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps: &leg-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -951,6 +969,13 @@ jobs:
           grep -qx nextflow-hardening-2-nf <<< "$canon" && echo "parity_hardening=true" >> "$GITHUB_OUTPUT"
           scripts/ci/e2e-run.sh --data-entries "$list" | sed 's/^/data_/; s/$/=true/' >> "$GITHUB_OUTPUT"
           { echo "list=${list}"; echo "feed=${feed}"; } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Before og and the base outputs, so the pulls overlap the wait for
       # them. The base leg's cases would pull the same images first thing.
@@ -1444,6 +1469,7 @@ jobs:
       JOB: ${{ matrix.job }}
       OG_ARCHES: x86_64
       OG_DARWIN_ARCHES: ''
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps: *leg-steps
 
   # The required check. Green when e2e-scope finds nothing to run; otherwise
@@ -1763,12 +1789,21 @@ jobs:
             prepare_limit_gb: '2'
             threads: '2'
             expect: killed
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Add swap
         if: matrix.swap_gb != 0
