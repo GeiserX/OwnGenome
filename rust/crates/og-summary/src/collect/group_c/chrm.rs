@@ -667,22 +667,6 @@ mod tests {
     }
 
     #[test]
-    fn a_deletion_of_m1_padded_after_it_spans_only_the_deleted_bases() {
-        // A deletion of m.1-302, padded with m.303: REF is 303 bases.
-        let r = format!("G{}C", "A".repeat(301));
-        assert_eq!(mito_span(1, &r, "C"), (1, 302));
-        assert!(!in_polyc(1, &r, "C"));
-        // m.303 is the padding base, so the call counts as heteroplasmic.
-        let body = format!("chrM\t1\t.\t{r}\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n");
-        let d = section(&body, "");
-        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
-        // Padded before the deleted bases, as everywhere else, it reaches m.303.
-        let left = format!("G{}", "C".repeat(302));
-        assert_eq!(mito_span(1, &left, "G"), (2, 303));
-        assert!(in_polyc(1, &left, "G"));
-    }
-
-    #[test]
     fn python_max_keeps_a_leading_nan() {
         assert!(py_max(&[f64::NAN, 0.5]).is_some_and(f64::is_nan));
         assert_eq!(py_max(&[0.5, f64::NAN]), Some(0.5));
@@ -989,5 +973,21 @@ mod tests {
         // A homoplasmic call is never low level.
         assert_eq!(at(&listed[1], &["low_af"]), &f);
         assert_eq!(at(&listed[1], &["origin_edge"]), &f);
+    }
+
+    #[test]
+    fn a_deletion_of_m1_padded_after_it_spans_only_the_deleted_bases() {
+        // A deletion of m.1-302, padded with m.303: REF is 303 bases.
+        let r = format!("G{}C", "A".repeat(301));
+        assert_eq!(mito_span(1, &r, "C"), (1, 302));
+        assert!(!in_polyc(1, &r, "C"));
+        // m.303 is the padding base, so the call counts as heteroplasmic.
+        let body = format!("chrM\t1\t.\t{r}\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n");
+        let d = section(&body, "");
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
+        // Padded before the deleted bases, as everywhere else, it reaches m.303.
+        let left = format!("G{}", "C".repeat(302));
+        assert_eq!(mito_span(1, &left, "G"), (2, 303));
+        assert!(in_polyc(1, &left, "G"));
     }
 }
