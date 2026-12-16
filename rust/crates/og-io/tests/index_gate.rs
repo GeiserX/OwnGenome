@@ -38,7 +38,8 @@ const NAMED: &[(&str, usize)] = &[
     // Test support: writes a synthetic VCF's .tbi beside it, for the viewer
     // checks. It never opens one.
     ("crates/og-browser/src/synthetic.rs", 1),
-    ("crates/og-dev/src/install_manifest.rs", 3),
+    ("crates/og-dev/src/install_manifest/compare.rs", 2),
+    ("crates/og-dev/src/install_manifest/digest.rs", 1),
     ("crates/og-facts/src/build/mod.rs", 2),
     // One line probes for a BAM's .csi; the other is the URL name of the
     // .tbi the viewer builds in memory from a VCF (Served::name). Neither
