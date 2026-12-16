@@ -166,8 +166,9 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 "{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
             );
             // A G6PD Variable result (a woman with one deficient allele) does
-            // not say whether her enzyme activity is normal or low.
-            if name == "G6PD" && phenotype == "Variable" {
+            // not say whether her enzyme activity is normal or low. Step 27
+            // can append a bracketed note (`Variable [incomplete: ...]`).
+            if name == "G6PD" && (phenotype == "Variable" || phenotype.starts_with("Variable [")) {
                 body.push_str(" Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test.");
             }
             Ok(Some(
