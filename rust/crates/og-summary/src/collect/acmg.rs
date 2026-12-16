@@ -821,7 +821,7 @@ fn plain(c: char) -> Option<&'static str> {
     })
 }
 
-/// A name as the matching reads it: lower case, accents dropped ([`plain`]),
+/// A name as the matching reads it: lower case, accents dropped (`plain`),
 /// and every run of characters other than letters and digits one space.
 pub fn words(s: &str) -> String {
     let mut folded = String::with_capacity(s.len());
