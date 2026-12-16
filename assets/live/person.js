@@ -623,10 +623,10 @@
       '. Until then this page says nothing either way.'));
     return box;
   }
-  // The clinical cards of section 8, whose steps can add a finding to an empty section 1 or 4.
+  // The clinical cards, whose steps can add a finding to an empty section 1 or 4, wherever the journal
+  // put them: a card with a finding moves to that finding's section (og-live results), out of section 8.
   function clinicalCards() {
-    var s8 = sectionsList().filter(function (s) { return s.n === 8; })[0];
-    return s8 ? s8.cards.map(cardById).filter(Boolean) : [];
+    return cards().filter(function (c) { return c.chapter === 'clinical'; });
   }
   function sectionBody(sec) {
     var body = el('div', {});
