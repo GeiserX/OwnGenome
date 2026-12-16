@@ -784,7 +784,8 @@ fn search_js_answers_each_query_as_the_rust_rule_does() {
 }
 
 /// A search with no hit is no negative test: search.js says so, and names
-/// the steps of the run whose sections the index cannot hold.
+/// the steps with no completed result in this run. An earlier run's result
+/// stays in the index as stale, so the text must not call those steps unsearched.
 #[test]
 fn search_js_says_no_hit_is_not_a_negative_test() {
     if Command::new("node").arg("--version").output().is_err() {
@@ -837,8 +838,12 @@ fn search_js_says_no_hit_is_not_a_negative_test() {
         with_steps[0].contains("scripts/owngenome-lookup.sh"),
         "{with_steps:?}"
     );
+    assert!(!with_steps[0].contains("not searched"), "{with_steps:?}");
     assert_eq!(
-        with_steps[1], "Not searched: ClinVar screen (failed), CPSR (running).",
+        with_steps[1],
+        "No completed result in this run: ClinVar screen (failed), CPSR (running). \
+         A result an earlier run wrote for these steps stays searchable, marked as \
+         from an earlier run.",
         "{with_steps:?}"
     );
     assert_eq!(with_steps.len(), 2);
