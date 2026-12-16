@@ -57,13 +57,13 @@ export -f bcftools run_in
 export WORK
 
 # The mode line and the -G30 flag a block chooses (its last line of output).
-mode() { # mode step|module HAS_PL ROWS
+mode() { # mode step|module HAS_PL ROWS [HAS_GT]
   # shellcheck disable=SC2016  # $1, $MODE_LINE and $ROH_FLAGS belong to the inner bash
   local code='ROH_FLAGS=(--AF-dflt 0.4); source "$1"; printf "%s|%s" "$MODE_LINE" "${ROH_FLAGS[*]}"'
   if [ "$1" = step ]; then
-    HAS_PL=$2 ROWS=$3 BCFTOOLS_IMAGE=IMG GENOME_DIR=/g SAMPLE=S bash -euo pipefail -c "$code" _ "${WORK}/step.sh" | tail -n 1
+    HAS_PL=$2 ROWS=$3 HAS_GT=${4:-1} BCFTOOLS_IMAGE=IMG GENOME_DIR=/g SAMPLE=S bash -euo pipefail -c "$code" _ "${WORK}/step.sh" | tail -n 1
   else
-    HAS_PL=$2 ROWS=$3 vcf=S.vcf.gz bash -eu -o pipefail -c "$code" _ "${WORK}/module.sh" | tail -n 1
+    HAS_PL=$2 ROWS=$3 HAS_GT=${4:-1} vcf=S.vcf.gz bash -eu -o pipefail -c "$code" _ "${WORK}/module.sh" | tail -n 1
   fi
 }
 
@@ -83,6 +83,9 @@ for side in step module; do
   check "$side: each count reads called PASS records without PL" 2 \
     "$(grep -c -F -- '-f PASS,. -i GT!="mis" && FMT/PL="."' "${WORK}/args")"
   : > "${WORK}/args"
+  check "$side: PL declared, no FORMAT/GT in the header: PL mode" \
+    "# mode: PL (no FORMAT/GT in the header)|--AF-dflt 0.4" "$(mode "$side" 1 3 0 2>/dev/null)"
+  check "$side: no FORMAT/GT in the header: nothing counted" "" "$(cat "${WORK}/args")"
 done
 
 # Both write the mode line into the table.
