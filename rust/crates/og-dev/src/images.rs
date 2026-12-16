@@ -413,6 +413,26 @@ mod tests {
     }
 
     #[test]
+    fn a_source_file_and_line_is_not_an_image() {
+        // Docs cite code as path:line, and a path with a slash reads like
+        // ns/name:tag. Each cited extension must stay a file reference.
+        for clean in [
+            "`og-render/src/notes.rs:366` derives it",
+            "(`og-live/src/results/mod.rs:288-301`).",
+            "see conf/pins/tools.toml:12",
+            "tests/fixtures/x/regions.bed:3",
+            "tests/fixtures/x/sample.g.gvcf:40-41",
+        ] {
+            assert!(found(clean).is_empty(), "{clean}: {:?}", found(clean));
+        }
+        // A real image on the same line is still found.
+        assert_eq!(
+            found(&p("og-render/src/notes.rs:366 runs staphb/samtools:~1.19")),
+            [p("staphb/samtools:~1.19")]
+        );
+    }
+
+    #[test]
     fn a_stale_exemption_fails() {
         let dir = std::env::temp_dir().join(format!("og-dev-images-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
