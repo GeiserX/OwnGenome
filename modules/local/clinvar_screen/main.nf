@@ -149,7 +149,9 @@ process CLINVAR_SCREEN {
     # Every record left is read as a P/LP hit downstream, so a full ClinVar file
     # passed as --clinvar would make benign and uncertain alleles hits. The
     # setup subset passes unchanged. Conflicting records stay out: they have
-    # their own table (--clinvar_conflicting).
+    # their own table (--clinvar_conflicting). The subset is CLINVAR_PLP, and
+    # only the matching reads it: CLINVAR_NORM stays the whole normalised
+    # copy, so the build check reads every record the operator supplied.
     bcftools view --no-version -i 'CLNSIG~"Pathogenic" || CLNSIG~"Likely_pathogenic"' \\
         -Oz -o clinvar_plp.vcf.gz "\${CLINVAR_NORM}"
     bcftools index -t clinvar_plp.vcf.gz
@@ -157,7 +159,7 @@ process CLINVAR_SCREEN {
     if [ "\${NOT_PLP}" -gt 0 ]; then
         echo "NOTICE: \${NOT_PLP} records of ${clinvar} are not Pathogenic or Likely_pathogenic and are left out; --clinvar takes clinvar_pathogenic_chr.vcf.gz from scripts/setup.sh"
     fi
-    CLINVAR_NORM=clinvar_plp.vcf.gz
+    CLINVAR_PLP=clinvar_plp.vcf.gz
 
     # Step 1b: the ClinVar file must be on this run's build, reused copy or not.
     # A GRCh37 file renamed to chr names passes the contig check above, then
@@ -237,9 +239,9 @@ process CLINVAR_SCREEN {
         *CLNDN*CLNDISDB) ;;
         *) echo "NOTICE: \${CLINVAR_NORM} does not define CLNDN and CLNDISDB; the hits carry no ClinVar condition" ;;
     esac
-    bcftools isec --no-version -n=2 -w1 -Oz -o shared.vcf.gz candidates.vcf.gz "\${CLINVAR_NORM}"
+    bcftools isec --no-version -n=2 -w1 -Oz -o shared.vcf.gz candidates.vcf.gz "\${CLINVAR_PLP}"
     bcftools index -t shared.vcf.gz
-    bcftools annotate --no-version -a "\${CLINVAR_NORM}" --pair-logic exact \\
+    bcftools annotate --no-version -a "\${CLINVAR_PLP}" --pair-logic exact \\
         -c "\${clinvar_cols}" -Ou shared.vcf.gz \\
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
     # Keep the record count with the VCF so step 39 can detect a truncated copy.
