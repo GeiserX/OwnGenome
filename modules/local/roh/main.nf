@@ -41,8 +41,8 @@ process ROH {
     def anc     = ancestry ? ancestry.name : ''
     """
     # Auto-detect chip data: if FORMAT/PL is absent, use -G30 (genotype-only mode)
-    HAS_PL=\$(bcftools view -h ${vcf} | grep -c '##FORMAT=<ID=PL' || true)
-    HAS_GT=\$(bcftools view -h ${vcf} | grep -c '##FORMAT=<ID=GT' || true)
+    HAS_PL=\$(bcftools view -h ${vcf} | grep -c '^##FORMAT=<ID=PL,' || true)
+    HAS_GT=\$(bcftools view -h ${vcf} | grep -c '^##FORMAT=<ID=GT,' || true)
 
     # The allele frequencies, picked and cut as scripts/11-roh-analysis.sh
     # does: the panel's global AF, or one continental group's when step 26
