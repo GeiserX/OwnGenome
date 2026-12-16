@@ -59,7 +59,17 @@ gate red   "an image picked, manifest failed"                       success fail
 # No pipe into grep -q: under pipefail, awk killed by SIGPIPE when grep
 # exits at the match would read as a missing gate (it did on a batch tip).
 job=$(awk '/^  pinned-images:$/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j' "$WF")
-if grep -qxF "    if: needs.plan.outputs.pinned != 'false'" <<< "$job"; then
+# The train-only gate (scripts/ci/check-ci-keys.sh) wraps a pull request job's
+# condition as ${{ <gate> && (<condition>) }}; the condition inside must be the
+# same.
+pinned_if=$(grep -m1 '^    if: ' <<< "$job" || true)
+# shellcheck disable=SC2016 # a literal ${{, not an expansion
+case "$pinned_if" in
+  "    if: needs.plan.outputs.pinned != 'false'" | \
+  '    if: ${{ (github.event_name != '\''pull_request'\'' || '*") && (needs.plan.outputs.pinned != 'false') }}") pinned_ok=1 ;;
+  *) pinned_ok=0 ;;
+esac
+if [ "$pinned_ok" -eq 1 ]; then
   echo "PASS pinned-images runs unless plan said pinned=false"
 else
   echo "FAIL pinned-images is not gated on needs.plan.outputs.pinned != 'false'"; fails=$((fails + 1))

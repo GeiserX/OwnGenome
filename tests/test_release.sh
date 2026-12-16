@@ -398,7 +398,7 @@ cause "expected one main-push job named actionlint"
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # With needs, a missing if means success(): a failed or skipped need skips
 # the job, so a required job with needs must say always() or !cancelled().
-yq -i '.jobs.actionlint.needs = ["shellcheck"]' "$contract/lint.yml"
+yq -i 'del(.jobs.actionlint.if) | .jobs.actionlint.needs = ["shellcheck"]' "$contract/lint.yml"
 expect 1 "a required job with needs and no if breaks the release contract" --repo "$T/contract" workflow-contract
 cause "expected one main-push job named actionlint"
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
@@ -1145,6 +1145,12 @@ e2e_wf="$REPO/.github/workflows/e2e.yml"
 sched_clause="github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true'"
 for job in build-fixture settle-doubts; do
   cond=$(JOB="$job" yq -er '.jobs[strenv(JOB)].if' "$e2e_wf" | tr -s ' \n' '  ')
+  # The train-only gate (scripts/ci/check-ci-keys.sh) wraps a pull request
+  # job's condition as ${{ <gate> && (<condition>) }}: check the condition.
+  # shellcheck disable=SC2016 # a literal ${{, not an expansion
+  if [[ "$cond" == '${{ (github.event_name != '\''pull_request'\'' ||'* ]]; then
+    cond=${cond#*') && ('}; cond=${cond%' }}'*}; cond=${cond%')'}
+  fi
   if [[ "$cond" == '!cancelled() &&'* && "$cond" == *"($sched_clause)"* && "$cond" != *always\(\)* ]]; then
     ok "$job runs on a scheduled run only when e2e-scope picked cases, and never on a cancelled run"
   else

@@ -135,10 +135,11 @@ jobs:
   build-fixture:
     needs: e2e-scope
     if: >-
-      !cancelled() &&
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() &&
       ((github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
        (github.event_name == 'pull_request' && needs.e2e-scope.result == 'success') ||
-       (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
+       (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Scheduled and dispatched runs can overlap, but fixture uploads are serialized.
     # queue: max keeps every waiting job: a group keeps one by default, so a
@@ -346,6 +347,7 @@ jobs:
   # Every case runs on the weekly and monthly runs and on e2e dispatch.
   # A missing case row or scope answer turns e2e red.
   e2e-scope:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
@@ -507,20 +509,8 @@ jobs:
             { echo "run=true"; echo "select=$(paste -sd' ' "${RUNNER_TEMP}/selected.txt")"; } >> "$GITHUB_OUTPUT"
           fi
 
-      # On a pull request, only a batch tip (the tip key) and a dependency
-      # update (the dependency key, both from a branch of this repository)
-      # run the legs; the CI diet writes both keys the same way in every
-      # workflow. Every other pull request lands only as a car of a
-      # batch tip, and the tip runs core cases on the combined tree: the
-      # car's own legs had no reader, and cost about 24,500 runner-minutes in
-      # 29 days. Such a pull request keeps the picked cases in the summary
-      # above, runs no plan, og or leg, and the job e2e passes as on a pull
-      # request out of scope, so the required check keeps its name. A
-      # dependency update keeps its legs: it lands on its own run. To run
-      # the legs of any other branch, dispatch this workflow on it (job e2e).
-      # The label e2e-full does not bring them back. This step can only turn
-      # run to false (job outputs above), and tests/test_e2e_tip_legs.sh
-      # holds it to that.
+      # Only batch tips reach this step on pull requests. Keep the existing
+      # scope output and the defensive leg check for a misconfigured caller.
       - name: Leave the legs to the batch tip
         id: legs
         if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.run == 'true' }}
@@ -550,10 +540,11 @@ jobs:
   e2e-plan:
     needs: e2e-scope
     if: >-
-      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
         github.event_name == 'pull_request' ||
         github.event_name == 'schedule' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core'))) }}
+        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     outputs:
@@ -640,10 +631,11 @@ jobs:
   og:
     needs: e2e-scope
     if: >-
-      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
         github.event_name == 'pull_request' ||
         github.event_name == 'schedule' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core'))) }}
+        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     env:
@@ -694,7 +686,7 @@ jobs:
   # which sums them up.
   e2e-base:
     needs: [e2e-scope, e2e-plan]
-    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.e2e-plan.result == 'success') }}
     name: e2e ${{ matrix.job }}
     # The E2E legs (base and shards) use OG_HEAVY_RUNNER, not OG_LINUX_RUNNER:
     # they are the biggest share of the CI queue, so our own runners take them
@@ -1451,7 +1443,7 @@ jobs:
 
   e2e-shards:
     needs: [e2e-scope, e2e-plan, e2e-base]
-    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success') }}
     name: e2e shard ${{ matrix.job }}
     # Same variable as e2e-base: a shard checks the base leg's checkout path.
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_HEAVY_RUNNER || '"ubuntu-latest"') }}
@@ -1483,7 +1475,7 @@ jobs:
   # A cancelled check blocks a merge as a red one does.
   e2e:
     needs: [e2e-scope, e2e-plan, og, e2e-base, e2e-shards]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     permissions:
@@ -1615,7 +1607,7 @@ jobs:
   # run passes. The lander lane that landed the newest batch owns the issue.
   scheduled-issue:
     needs: [build-fixture, e2e-scope, e2e]
-    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && github.event_name == 'schedule') }}
     # The reporters of all runs take turns (a re-run has a run queue of its
     # own), so the second finds the issue the first opened instead of
     # opening another. Never cancelled: a reporter waits for the one ahead.
@@ -1704,11 +1696,12 @@ jobs:
   settle-doubts:
     needs: [build-fixture, e2e-scope]
     if: >-
-      !cancelled() &&
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() &&
       (needs.build-fixture.result == 'success' || needs.build-fixture.result == 'skipped') &&
       ((github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
-       (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))
+       (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 120
     steps:
@@ -1768,7 +1761,7 @@ jobs:
   # pgsc_calc gave it), no swap; FORMAT_SCOREFILES must be killed, which
   # shows the first leg can fail, and PRS_PREPARE (og prs format) must fit.
   prs-memory:
-    if: github.event_name == 'workflow_dispatch' && inputs.job == 'prs-memory'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (github.event_name == 'workflow_dispatch' && inputs.job == 'prs-memory') }}
     # Always GitHub-hosted: the legs measure memory against the 16 GB
     # hosted runner and add swap to it.
     runs-on: ubuntu-latest
