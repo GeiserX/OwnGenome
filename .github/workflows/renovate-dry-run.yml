@@ -121,13 +121,6 @@ jobs:
 
       - uses: ./.github/actions/retry-docker
 
-      - name: Log in to Docker Hub
-        if: env.HAS_DOCKERHUB == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -157,6 +150,16 @@ jobs:
           name: renovate-dry-run-log
           path: ${{ runner.temp }}/renovate.log
           retention-days: 14
+
+      # Log in only here, after Renovate has been installed and has run, so
+      # no third-party package code runs with the Docker Hub credential.
+      # The pull that needs it is the build container that rust/og.sh starts.
+      - name: Log in to Docker Hub
+        if: ${{ !cancelled() && steps.lookup.outcome == 'success' && env.HAS_DOCKERHUB == 'true' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # The checks are og dev renovate-check (rust/crates/og-dev/src/renovate.rs),
       # with the non-image pins in scripts/ci/renovate-pins.tsv.
