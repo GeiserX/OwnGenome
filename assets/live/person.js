@@ -649,7 +649,12 @@
           var names = mine.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
           if (names.length) {
             add(body, el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR));
-            add(body, el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.'));
+            // The list of steps folds: every clinical card can name itself in section 1 and 4, and an open
+            // list would lengthen a phone page by lines the reader does not need to see the all-clear.
+            var which = el('details', { 'class': 'lines-more' });
+            add(which, el('summary', {}, names.length === 1 ? 'The step that assessed this' : 'The ' + names.length + ' steps that assessed this'),
+              el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.'));
+            add(body, which);
           } else {
             var failed = mine.filter(function (c) { return gate(c) === 'failed'; }).map(function (c) { return c.title; });
             add(body, el('p', { 'class': 'notassessed' }, 'Not assessed in this run: ' + (failed.length
