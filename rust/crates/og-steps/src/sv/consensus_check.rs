@@ -39,7 +39,11 @@ pub(super) struct Member {
     pub chrom2: String,
     pub start: i64,
     pub end: i64,
+    /// The span the grouping compares: END - POS, or an insertion's length.
     pub len: i64,
+    /// The allele length the call states (its SVLEN, unsigned), or `len`
+    /// when it states none: what the rebuilt record writes as SVLEN.
+    pub declared: i64,
     pub id: String,
     pub reference: String,
     pub alt: String,
@@ -367,6 +371,13 @@ fn source_member(line: &str, caller: usize) -> Option<(Key, Option<Member>)> {
                 start,
                 end,
                 len,
+                // A caller's SVLEN can differ from END - POS by one (CNVpytor
+                // writes 1001-2000 as -1000); without one, the span is the length.
+                declared: if kind == "INS" || chrom != chrom2 {
+                    len
+                } else {
+                    stated_len.unwrap_or(len)
+                },
                 id: id.to_owned(),
                 reference: reference.to_owned(),
                 alt: alt.to_owned(),
@@ -557,9 +568,14 @@ fn build_record(kept: &[&Member], caller_count: usize) -> String {
         .filter_map(|m| numeric_qual(&m.qual).map(|n| (n, m.qual.as_str())))
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map_or(".", |(_, qual)| qual);
-    // SVLEN describes the allele the record carries: the member that gave
-    // POS, END, REF and ALT, not a mean of the callers' lengths.
-    let svlen = if mid.kind == "DEL" { -mid.len } else { mid.len };
+    // SVLEN describes the allele the record carries: the length that the
+    // member which gave POS, END, REF and ALT declares, not a mean of the
+    // callers' lengths nor its span.
+    let svlen = if mid.kind == "DEL" {
+        -mid.declared
+    } else {
+        mid.declared
+    };
 
     let mut bits = vec!['0'; caller_count];
     let mut columns = vec![EMPTY.to_owned(); caller_count];
