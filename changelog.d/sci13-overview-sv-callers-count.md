@@ -1,1 +1,1 @@
-- The pipeline overview no longer says structural variants come from "4 callers + consensus". A default run uses Manta, Delly and CNVpytor, and GRIDSS is opt-in and outside the consensus.
+- The pipeline overview no longer says structural variants come from "4 callers + consensus". `run-all.sh` runs Manta, Delly and CNVpytor (CNVpytor once `setup.sh --cnvpytor-data` has installed its files), and a direct Nextflow run adds each only through `--tools`. Step 22 run on its own also merges TIDDIT and Sniffles2 calls. GRIDSS is opt-in and outside the consensus.
