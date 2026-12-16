@@ -81,7 +81,7 @@ static URL: LazyLock<Regex> =
 /// A path to a file, such as modules/local/vep/main.nf:23, is not an image.
 static FILE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\.(nf|sh|md|py|rs|toml|config|ya?ml|json|txt|tsv|csv|vcf|gvcf|bed|gz|html|css|js|R|r):[0-9]+(-[0-9]+)?$",
+        r"\.(nf|sh|md|py|rs|toml|config|ya?ml|json|txt|tsv|csv|vcf|gvcf|bed|gz|html|css|js|ts|R|r):[0-9]+(-[0-9]+)?$",
     )
     .expect("a valid pattern")
 });
@@ -422,6 +422,7 @@ mod tests {
             "see conf/pins/tools.toml:12",
             "tests/fixtures/x/regions.bed:3",
             "tests/fixtures/x/sample.g.gvcf:40-41",
+            "web/src/index.ts:42",
         ] {
             assert!(found(clean).is_empty(), "{clean}: {:?}", found(clean));
         }
