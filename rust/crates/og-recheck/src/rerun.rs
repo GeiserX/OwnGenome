@@ -6,7 +6,7 @@
 use crate::files::append_log;
 use crate::{CLINVAR_LOCK, Check, now_epoch, now_utc};
 use indexmap::IndexMap;
-use og_runlog::state::{RunFiles, RunState, Sources, State};
+use og_runlog::state::{RunFiles, RunState, Sources, State, StepState};
 use og_runlog::steps::Step;
 use pycompat::json::Value;
 use std::fs::{File, OpenOptions};
@@ -409,7 +409,8 @@ pub fn rerun(
         ));
     }
     let before = files(sample_dir)?;
-    if state(&before, sample, steps).run == RunState::Running {
+    let last = state(&before, sample, steps);
+    if last.run == RunState::Running {
         return Ok(Rerun::Refused(
             3,
             format!(
@@ -466,10 +467,19 @@ pub fn rerun(
     }
     // After --refresh-clinvar the new file is installed, so it is rerun-ready.
     let predicted = state_.rerun_ready_steps.clone();
-    // Nothing installed here is newer than what the run used: a replay would
-    // redo no step, yet run-all.sh can still take hours. A newer release
-    // upstream changes nothing until it is downloaded.
-    if predicted.is_empty() {
+    // A run that left a step failed or not finished is replayed whatever the
+    // check says: a replay that failed can already have written the new
+    // database date into the manifest, so the check finds nothing newer
+    // while that step's results still come from the old one.
+    let incomplete = last
+        .steps
+        .iter()
+        .any(|s| matches!(s.state, StepState::Failed | StepState::NotFinished));
+    // Nothing installed here is newer than what the run used, and the run
+    // ended with every step done: a replay would redo no step, yet
+    // run-all.sh can still take hours. A newer release upstream changes
+    // nothing until it is downloaded.
+    if predicted.is_empty() && !incomplete {
         let why = if state_.affected_steps.is_empty() {
             "Not rerunning: nothing installed here is newer than what the run used, so a rerun \
              would redo no step. To run it anyway, run the command in logs/run_status.tsv by hand."
