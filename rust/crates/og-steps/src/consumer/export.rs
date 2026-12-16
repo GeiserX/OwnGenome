@@ -603,6 +603,31 @@ fn nonref_gt(r: &Rec) -> bool {
     })
 }
 
+/// Whether a record with a symbolic ALT is a passing call of that allele
+/// by the sample read, so its INFO/END span can mask the sites inside it:
+/// the site FILTER is PASS or `.`, the sample's FORMAT/FT is missing, `.`
+/// or PASS, and a GT index names a symbolic ALT. A sample that carries only
+/// a sequence ALT of the same record, or a call that failed a filter, is no
+/// evidence that the bases up to END are gone.
+fn calls_symbolic_allele(r: &Rec) -> bool {
+    if !matches!(r.filter, b"PASS" | b".")
+        || r.format(b"FT")
+            .is_some_and(|ft| !matches!(ft, b"" | b"." | b"PASS"))
+    {
+        return false;
+    }
+    let symbolic: Vec<bool> = r
+        .alts()
+        .map(|a| a.first() == Some(&b'<') && !is_reference_placeholder(a))
+        .collect();
+    r.gt().is_some_and(|gt| {
+        gt_parts(gt).any(|i| match std::str::from_utf8(i).map(parse_int) {
+            Ok(Ok(k)) => usize::try_from(k - 1).is_ok_and(|i| symbolic.get(i) == Some(&true)),
+            _ => false,
+        })
+    })
+}
+
 /// `call_from_record`: the bases at `pos` from one record, or why none.
 /// It runs once per site, so it reads the genotype in place, allocating
 /// nothing.
@@ -1079,11 +1104,18 @@ fn genotype_all(
         } else {
             slice(l, t4 + 1, if t5 < 0 { full - 1 } else { t5 })
         };
-        if t4 - t3 > 2 || has_symbolic_allele(alt) {
+        let longer_ref = t4 - t3 > 2;
+        if longer_ref || has_symbolic_allele(alt) {
             let r = parse_record(l, col).map_err(bad)?;
+            // A longer REF masks for any non-reference GT, as before; a
+            // one-base REF only for a passing call of its symbolic ALT.
             if let Some(r) = r
                 && !r.is_block()
-                && nonref_gt(&r)
+                && if longer_ref {
+                    nonref_gt(&r)
+                } else {
+                    calls_symbolic_allele(&r)
+                }
             {
                 // Every site left starts at or after `pos`, so a span that
                 // ends before it covers none: drop those now and then, or a
@@ -1988,6 +2020,62 @@ mod tests {
             .replace("0/1:40", "0/0:40");
         let (calls, _) = run_text("symbolic-block", &block, "S").expect("export");
         assert_eq!(call(&calls, "rs102"), "CC");
+    }
+
+    #[test]
+    fn a_symbolic_span_needs_a_passing_call_of_the_symbolic_allele() {
+        // The <DEL> masks only when the sample calls it and the call passes
+        // the site FILTER and the sample FT. Otherwise the block that starts
+        // inside its END reads as if the record had no span.
+        let block = "chr20\t141\t.\tC\t<*>\t0\t.\tEND=260\tGT:GQ\t0/0:30";
+        let ids = ["rs102", "rs103", "rs104", "rs105", "rs106"];
+        let export = |name: &str, line: &str| {
+            let text = format!("{HEAD}\tS\n{line}\n{block}\n");
+            run_text(name, &text, "S").expect("export").0
+        };
+        let plain = export(
+            "symbolic-none",
+            "chr20\t140\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:40",
+        );
+        assert_eq!(call(&plain, "rs102"), "CC");
+        for (name, line) in [
+            // GT calls the sequence ALT T, not the <DEL>.
+            (
+                "symbolic-other-alt",
+                "chr20\t140\t.\tA\tT,<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ\t0/1:40",
+            ),
+            // The site FILTER failed.
+            (
+                "symbolic-filter",
+                "chr20\t140\t.\tA\t<DEL>\t50\tLowQual\tSVTYPE=DEL;END=200\tGT:GQ\t0/1:40",
+            ),
+            // The sample's own genotype filter failed.
+            (
+                "symbolic-ft",
+                "chr20\t140\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ:FT\t0/1:40:LowGQ",
+            ),
+        ] {
+            let calls = export(name, line);
+            for id in ids {
+                assert_eq!(call(&calls, id), call(&plain, id), "{name} {id}");
+            }
+        }
+        // GT names the <DEL> as the second ALT: still masked, FT PASS too.
+        for (name, line) in [
+            (
+                "symbolic-second-alt",
+                "chr20\t140\t.\tA\tT,<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ\t0/2:40",
+            ),
+            (
+                "symbolic-ft-pass",
+                "chr20\t140\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ:FT\t0/1:40:PASS",
+            ),
+        ] {
+            let calls = export(name, line);
+            for id in ids {
+                assert_eq!(call(&calls, id), "--", "{name} {id}");
+            }
+        }
     }
 
     #[test]
