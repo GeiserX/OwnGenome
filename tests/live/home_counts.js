@@ -6,7 +6,10 @@
 //   1. A finished run whose only finding is a data-quality one (a sample swap, contamination) shows
 //      "1 quality" on its tile and never "No finding in what was assessed".
 //   2. A run with a data-quality and a doctor finding shows both counts, the quality one first.
-// Control: the same checks on a home.js with the quality count cut out must fail.
+//   3. The quality count carries the red problem mark (live.css .lv.trust.problem), not the green
+//      check a passing quality section gets; the doctor count carries no problem mark.
+// Controls: the same checks on a home.js with the quality count cut out, and on one that draws the
+// counts with U.level (no problem mark), must fail.
 //
 // Run: node tests/live/home_counts.js [DIR], DIR holding assets/live (default: this repo).
 'use strict';
@@ -74,11 +77,19 @@ function load(home, runs) {
   return win;
 }
 function tick() { return new Promise((r) => setImmediate(r)); }
-async function tileText(home, runs, name) {
+async function tileNode(home, runs, name) {
   const win = load(home, runs);
   for (let i = 0; i < 400 && win.document.documentElement.attrs['data-pgp-status'] !== 'ready'; i++) { await tick(); }
-  const tile = win.document.documentElement.all().filter((n) => n.attrs['data-sample'] === name)[0];
+  return win.document.documentElement.all().filter((n) => n.attrs['data-sample'] === name)[0] || null;
+}
+async function tileText(home, runs, name) {
+  const tile = await tileNode(home, runs, name);
   return tile ? tile.textContent : null;
+}
+// The class of the tile's count mark for level lv, or null.
+function markClass(tile, lv) {
+  const m = tile && tile.all().filter((n) => n.attrs['data-level'] === lv)[0];
+  return m ? m.attrs.class : null;
 }
 
 const run = (name, levels) => ({ name, url: '/runs/' + name + '/', state: 'finished', planned: 10, done: 10, failed: 0, running: 0,
@@ -94,6 +105,10 @@ async function checks(home, label) {
   const both = await tileText(home, BOTH, 'DEMO-002');
   check(label + ': a tile shows the quality count before the doctor count',
     both !== null && both.includes('2 quality') && both.indexOf('2 quality') < both.indexOf('1 doctor'), both);
+  const tile = await tileNode(home, BOTH, 'DEMO-002');
+  const trust = markClass(tile, 'trust'), act = markClass(tile, 'act');
+  check(label + ': the quality count carries the problem mark', trust !== null && /\bproblem\b/.test(trust), trust);
+  check(label + ': the doctor count carries no problem mark', act !== null && !/\bproblem\b/.test(act), act);
   return fails - before;
 }
 
@@ -104,6 +119,12 @@ async function checks(home, label) {
   const cut = await checks(HOME.replace(QUALITY, ''), 'control, quality cut out, must fail');
   fails = failsBefore;
   check('control: the checks fail on a home.js without the quality count', cut > 0, cut + ' failed');
+  const plain = HOME.replace('add(row, U.findingLevel(x[0], ', 'add(row, U.level(x[0], ');
+  check('control: home.js draws the counts with U.findingLevel', plain !== HOME, 'no U.findingLevel count call');
+  const before2 = fails;
+  const noMark = await checks(plain, 'control, counts drawn with U.level, must fail');
+  fails = before2;
+  check('control: the checks fail on a home.js that draws the counts with U.level', noMark > 0, noMark + ' failed');
   console.log(fails ? fails + ' failed' : 'all passed');
   process.exit(fails ? 1 : 0);
 })();
