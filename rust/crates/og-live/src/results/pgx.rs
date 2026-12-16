@@ -218,6 +218,20 @@ mod tests {
             "{}",
             variable.text
         );
+        // Step 27 appends an unread-position note to the phenotype it shows,
+        // and the summary keeps that string; the result is still Variable.
+        let annotated = cpic_finding(
+            "G6PD",
+            "B/A-",
+            "Variable [incomplete: positions not read: c.202G>A]",
+        );
+        assert!(
+            annotated.text.ends_with(
+                "Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test."
+            ),
+            "{}",
+            annotated.text
+        );
         let deficient = cpic_finding("G6PD", "A-", "Deficient");
         assert_eq!(
             deficient.text,
