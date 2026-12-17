@@ -316,6 +316,41 @@ fn the_second_y_placement_and_haplocheck_have_their_own_lines() {
     });
 }
 
+/// haplocheck NO means no second mtDNA haplogroup was seen, not that the
+/// sample is clean: a contributor of the same maternal lineage, or a small
+/// fraction, can go undetected.
+#[test]
+fn a_negative_haplocheck_says_what_it_does_not_rule_out() {
+    let d = Sample::new("report-haplocheck-no", "S");
+    put_lineage(&d);
+    d.put(
+        "mito/S_haplocheck.txt",
+        "\"Sample\"\t\"Contamination Status\"\t\"Contamination Level\"\t\"Distance\"\n\"S\"\t\"NO\"\t\"0.00\"\t\"0\"\n",
+    );
+    let caveat = [
+        "same maternal lineage",
+        "below its detection limit",
+        "step 33 (VerifyBamID2 FREEMIX) checks nuclear DNA",
+    ];
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &["Contamination (haplocheck): no second mtDNA haplogroup detected (level 0.00)"],
+        );
+        has(txt, &caveat);
+        let card = card(html, "Mitochondrial Haplogroup");
+        has(card, &["no second mtDNA haplogroup detected (level 0.00)"]);
+        has(card, &caveat);
+    });
+    // A positive verdict gets no caveat about a negative one.
+    put_lineage(&d);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("same maternal lineage"));
+        }
+    });
+}
+
 #[test]
 fn both_reports_show_ungraded_repeats_and_a_fresh_motif_count() {
     let d = Sample::new("report-repeats", "S");
