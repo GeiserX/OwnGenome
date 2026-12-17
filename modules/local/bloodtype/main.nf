@@ -159,13 +159,13 @@ process BLOODTYPE {
                 break
             fi
         done
-        bcftools query -u "\$region_flag" bt_windows.bed -f '[%GT\\n]' "\$input" > bt_primary_gt.txt
-        if awk -F '[|]' -v phased=0 '/^[0-9]+[|][0-9]+\$/ && \$1 != \$2 {phased = 1} END {exit !phased}' bt_primary_gt.txt; then
-            echo "Using the primary VCF to preserve phased blood-group genotypes."
-        else
-            echo "Using the companion gVCF for blood-group genotype evidence."
-            input="\$companion"
+        bcftools query -u "\$region_flag" bt_windows.bed -f '%CHROM\\t%POS\\t%REF\\t%ALT[\\t%GT\\t%PS]\\n' "\$input" \\
+            | awk -F '\\t' 'NF == 6 && \$5 ~ /^[0-9]+[|][0-9]+\$/ {split(\$5, a, "|"); if (a[1] != a[2]) print}' > bt_phased.tsv
+        echo "Using the companion gVCF for blood-group genotype evidence."
+        if [ -s bt_phased.tsv ]; then
+            echo "Phased genotypes from the primary VCF are kept where the companion has the same record and genotype."
         fi
+        input="\$companion"
     fi
     SEL=-T OVERLAP=--targets-overlap HDR="\$input"
     for x in csi tbi; do
@@ -194,10 +194,30 @@ process BLOODTYPE {
          n = split(\$8, f, ";"); for (i = 1; i <= n; i++) if (f[i] != ".") {k = f[i]; v = sub(/=.*/, "", k); need("INFO=<ID=" k, v ? ",Number=.,Type=String" : ",Number=0,Type=Flag")}
          n = split(\$9, f, ":"); for (i = 1; i <= n; i++) need("FORMAT=<ID=" f[i], f[i] == "GT" ? ",Number=1,Type=String" : ",Number=.,Type=String")}
         END {for (i = 1; i <= nh; i++) print h[i]; for (i = 1; i <= na; i++) print a[i]; if (c != "") print c; for (i = 1; i <= nr; i++) print r[i]}'
+    PHASE='FILENAME == ARGV[1] {p[\$1 SUBSEP \$2 SUBSEP \$3 SUBSEP \$4] = \$5 "\\t" \$6; next}
+        /^##FORMAT=<ID=PS,/ {d = 1}
+        /^#CHROM/ && !d {print "##FORMAT=<ID=PS,Number=1,Type=Integer,Description=" sprintf("%c", 34) "Phase set" sprintf("%c", 34) ">"}
+        /^#/ || NF != 10 {print; next}
+        {alt = \$5; sub(/,<(NON_REF|\\*)>\$/, "", alt); k = \$1 SUBSEP \$2 SUBSEP \$4 SUBSEP alt
+         if (!(k in p)) {print; next}
+         split(p[k], q, "\\t"); nf = split(\$9, f, ":"); nv = split(\$10, v, ":")
+         if (f[1] != "GT" || split(v[1], a, /[\\/|]/) != 2 || split(q[1], b, "|") != 2 \\
+             || !((a[1] == b[1] && a[2] == b[2]) || (a[1] == b[2] && a[2] == b[1]))) {bad++; print; next}
+         v[1] = q[1]; ps = 0
+         for (i = 2; i <= nf; i++) if (f[i] == "PS") ps = i
+         if (!ps && q[2] != ".") {ps = nf + 1; \$9 = \$9 ":PS"}
+         if (ps) {for (i = nv + 1; i < ps; i++) v[i] = "."; if (ps > nv) nv = ps; v[ps] = q[2]}
+         s = v[1]; for (i = 2; i <= nv; i++) s = s ":" v[i]
+         \$10 = s; kept++; print}
+        END {if (kept) print "  Phase from the primary VCF kept at " kept " record(s)." > "/dev/stderr"
+             if (bad) print "  NOTICE: " bad " phased record(s) of the primary VCF disagree with the companion gVCF; the companion call is kept, unphased." > "/dev/stderr"}'
+    phase() {
+        if [ -s bt_phased.tsv ]; then awk -F '\\t' -v OFS='\\t' "\$PHASE" bt_phased.tsv -; else cat; fi
+    }
     pick() {
         if [ ! -s "\$1" ]; then bcftools view -h -Ov "\$HDR"
         elif [ "\$HDR" != "\$input" ]; then { cat "\$HDR"; gzip -cdf "\$input" | awk '!/^#/'; } | bcftools view -T "\$1" --targets-overlap record -Ov -
-        else bcftools view "\$SEL" "\$1" "\$OVERLAP" record -Ov "\$input"; fi | awk -F '\\t' "\$DECLARE"
+        else bcftools view "\$SEL" "\$1" "\$OVERLAP" record -Ov "\$input"; fi | phase | awk -F '\\t' "\$DECLARE"
     }
     pick bt_on_ref.bed | bcftools norm -c w -f ${reference} -Ob -o bt_on_ref.bcf
     pick bt_off_ref.bed | bcftools view -Ob -o bt_off_ref.bcf
