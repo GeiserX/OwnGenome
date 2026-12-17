@@ -2,14 +2,14 @@
 
 ## Why Benchmark Callers?
 
-No single variant caller is universally best. Each tool uses a different algorithm -- deep learning (DeepVariant), local haplotype assembly (GATK HaplotypeCaller), Bayesian haplotype-based calling (FreeBayes), or heuristic scoring (Strelka2) -- and each makes different tradeoffs between precision and recall. A variant found by one caller may be missed by another, and vice versa.
+No single variant caller is universally best. Each tool uses a different algorithm -- deep learning (DeepVariant), local haplotype assembly (GATK HaplotypeCaller), Bayesian haplotype-based calling (FreeBayes), or a probabilistic haplotype model with machine-learned re-scoring (Strelka2) -- and each makes different tradeoffs between precision and recall. A variant found by one caller may be missed by another, and vice versa.
 
 Benchmarking lets you:
 
 1. **Quantify accuracy** against a known truth set (GIAB) -- precision, recall, and F1 for your data and hardware
 2. **Measure concordance** between callers -- understand how much they agree and where they diverge
 3. **Choose the right caller** for your use case -- highest accuracy for a clinical question, broadest sensitivity for research exploration, or fastest runtime for iterative analyses
-4. **Build confidence** in your results -- variants called by two or more independent tools are far more likely to be real
+4. **Find calls to review** -- a call the callers disagree on deserves a look at the reads. Agreement is not independent confirmation: callers that read the same BAM share its alignment, so a mapping artefact in a segmental duplication or a paralog is often called by all of them
 
 For background on caller performance differences, see:
 - [PLOS ONE variant caller comparison (2024)](https://doi.org/10.1371/journal.pone.0339891) -- systematic comparison of DeepVariant, GATK, and FreeBayes on WGS data
@@ -28,7 +28,7 @@ The image each script runs is on [Image versions](versions.md).
 | `scripts/03-deepvariant.sh` | DeepVariant (`DEEPVARIANT_IMAGE`) | `vcf/` | Default caller. Deep learning model, highest precision and F1. |
 | `scripts/03a-gatk-haplotypecaller.sh` | GATK HaplotypeCaller (`GATK_IMAGE`) | `vcf_gatk/` | Widely used in clinical labs, but this script is not their full GATK Best Practices workflow: it calls the duplicate-marked step-02 BAM without base quality score recalibration (BQSR) and writes variants only (`-ERC NONE`), not a GVCF; the pipeline's gVCF is DeepVariant's, from step 03. Good precision/recall balance. |
 | `scripts/03b-freebayes.sh` | FreeBayes (image set in the script) | `vcf_freebayes/` | Bayesian caller. Highest sensitivity, most false positives, single-threaded. |
-| `scripts/03c-strelka2-germline.sh` | Strelka2 (image set in the script) | `vcf_strelka2/` | Fast heuristic caller (SNVs + indels). Best with BWA-MEM2 alignments. |
+| `scripts/03c-strelka2-germline.sh` | Strelka2 (image set in the script) | `vcf_strelka2/` | Fast probabilistic caller (SNVs + indels). Best with BWA-MEM2 alignments. |
 | `scripts/03d-octopus.sh` | Octopus (`OCTOPUS_IMAGE`) | `vcf_octopus/` | Haplotype-based caller. |
 | `scripts/03e-clair3.sh` | Clair3 (`CLAIR3_IMAGE`) | `vcf_clair3/` | Long-read caller (ONT, PacBio HiFi) for a BAM from `scripts/02b-alignment-longread.sh`. |
 
@@ -70,6 +70,9 @@ Compare two or more caller VCFs against each other to measure agreement. This te
 | `Jaccard` | `Shared / (Shared + A_Unique + B_Unique)`: agreement on which alleles are present |
 | `GT_Concordant` | shared sites where the two genotypes are also the same |
 | `GT_Concordance` | `GT_Concordant / Shared`; `N/A` when nothing is shared |
+| `Scope` | the part of the genome the pair was compared on: the `--regions` BED or `INTERVALS` given to the script, `whole files`, or `common contigs <list>` |
+
+Both VCFs of a pair must cover the same part of the genome, or every call outside the narrower one counts as a disagreement. A caller run with `INTERVALS=chr22` holds records on chr22 only. Run the script with the same `INTERVALS` (or `--regions`) as the callers. Without either, the script reads the contigs that hold records in each VCF. When two VCFs differ, it prints a warning and compares that pair on the contigs both hold; a pair with no contig in common is not compared (`N/A`). `summary.txt` and the `Scope` column name the scope of every pair.
 
 A site one caller calls 0/1 and the other 1/1 counts in `Shared` and in the Jaccard index, but not in `GT_Concordant`. Genotypes are compared without phase and with their alleles sorted (`1|0` equals `0/1`), and a homozygous call equals its haploid form (`1/1` equals `1`), so a caller that writes male chrX haploid still agrees with one that writes it diploid. A site with no genotype on either side (`./.`, `.`, or a record with no `GT` field) does not count as concordant.
 
@@ -195,7 +198,7 @@ ${GENOME_DIR}/giab/
 
 [hap.py](https://github.com/Illumina/hap.py) (Illumina) is the standard benchmarking tool for SNP and indel callers. It decomposes complex variants, performs genotype matching, and reports precision/recall/F1 stratified by variant type.
 
-`HAPPY_IMAGE` is a community build of hap.py 0.3.12 with RTG Tools, which `--engine=vcfeval` needs. The Bioconda image (hap.py 0.3.15) has no RTG Tools, so it stops on `--engine=vcfeval` with `rtg: command not found`. With hap.py's own engine (xcmp) the two images give the same counts on a GIAB chr20 truth slice, but the comparison engine is what decides how two spellings of one variant are matched, so the benchmark keeps vcfeval and this image.
+`HAPPY_IMAGE` is a community build of hap.py 0.3.12 with RTG Tools, which `--engine=vcfeval` needs. The Bioconda image (hap.py 0.3.15) has no RTG Tools, so it stops on `--engine=vcfeval` with `rtg: command not found`. With hap.py's own engine (xcmp) the two images give the same counts on a GIAB chr20 truth slice, but the comparison engine is what decides how two spellings of one variant are matched, so the benchmark keeps vcfeval and this image. Every hand-run command below passes `--engine=vcfeval` too, so it compares calls the way the script does; without it hap.py uses xcmp. The counts match the script's only when the inputs and regions match too: the chr22 example restricts hap.py to chr22, while `--giab v4.2.1` uses the full benchmark regions. Like the script, they cap the RTG Tools heap below the container's memory (`RTG_MEM`). These examples use the autosomal v4.2.1 benchmark (chr1-22): an example on chrX or chrY also needs a truth set and regions that cover them and the sample's sex (`--gender`).
 
 ```bash
 REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
@@ -211,6 +214,7 @@ REF="/genome/${REF_FASTA}"
 # Benchmark DeepVariant against truth set
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -219,11 +223,13 @@ docker run --rm \
     -r "$REF" \
     -f "$CONF_BED" \
     -o "/genome/${SAMPLE}/benchmark/deepvariant_vs_truth" \
-    --threads 4
+    --threads 4 \
+    --engine=vcfeval
 
 # Repeat for GATK
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -232,11 +238,13 @@ docker run --rm \
     -r "$REF" \
     -f "$CONF_BED" \
     -o "/genome/${SAMPLE}/benchmark/gatk_vs_truth" \
-    --threads 4
+    --threads 4 \
+    --engine=vcfeval
 
 # Repeat for FreeBayes
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -245,7 +253,8 @@ docker run --rm \
     -r "$REF" \
     -f "$CONF_BED" \
     -o "/genome/${SAMPLE}/benchmark/freebayes_vs_truth" \
-    --threads 4
+    --threads 4 \
+    --engine=vcfeval
 ```
 
 Each hap.py run produces several output files:
@@ -278,23 +287,25 @@ Where:
 
 ### What the Numbers Mean
 
-- **F1 > 0.99**: Excellent. State-of-the-art for SNPs on 30X WGS.
-- **F1 0.95-0.99**: Good. Typical for indels, or SNPs with a less optimal caller.
-- **F1 < 0.95**: Investigate. May indicate alignment issues, low coverage, or caller misconfiguration.
+- **F1 depends on the truth set, the regions, the variant class and the caller.** This pipeline's own HG002 run (below) scored indel F1 0.997 outside difficult regions but 0.920 over all Q100 v5.0q benchmark regions, with the same calls. The measured rows below are a DeepVariant reference, not a threshold for GATK HaplotypeCaller or FreeBayes. Compare a DeepVariant run's F1 with the measured row for the same truth set, region and class.
+- **DeepVariant F1 well below that row**: investigate. It may mean alignment issues, low coverage or caller misconfiguration. Lower F1 from GATK HaplotypeCaller or FreeBayes alone does not imply a configuration or coverage problem.
 - **Jaccard > 0.95**: Two callers agree on the vast majority of calls.
 - **Jaccard 0.85-0.95**: Moderate agreement. Differences are mostly in low-confidence regions or indels.
 - **Jaccard < 0.85**: Significant disagreement. Worth investigating the unique calls from each caller.
 - **GT concordance well below 1 with a high Jaccard**: the callers find the same variants but disagree on zygosity. Look at the depth and allele balance at those sites.
 
-### Typical Results (30X WGS, GRCh38)
+### Measured Results (HG002, GRCh38)
 
-These are representative numbers from published benchmarks and real pipeline runs. Your results will vary depending on coverage, sample quality, and alignment.
+OwnGenome's own whole-genome HG002 run: minimap2 and DeepVariant 1.10.0, PASS calls, PCR-free Illumina reads. [accuracy.md](accuracy.md) gives the input, the pipeline revision and every stratum. Your results will vary with coverage, sample quality and alignment.
 
-| Caller | SNP Precision | SNP Recall | SNP F1 | Indel Precision | Indel Recall | Indel F1 |
-|---|---|---|---|---|---|---|
-| DeepVariant 1.6 | 0.999+ | 0.998+ | 0.999 | 0.995+ | 0.993+ | 0.994 |
-| GATK HC 4.6 | 0.998 | 0.997 | 0.998 | 0.985 | 0.980 | 0.983 |
-| FreeBayes 1.3 | 0.990 | 0.998 | 0.994 | 0.950 | 0.970 | 0.960 |
+| Truth set | Region | SNV Precision | SNV Recall | SNV F1 | Indel Precision | Indel Recall | Indel F1 |
+|---|---|---|---|---|---|---|---|
+| GIAB v4.2.1 (autosomes) | All benchmark regions | 0.9982 | 0.9931 | 0.9956 | 0.9936 | 0.9880 | 0.9908 |
+| Q100 v5.0q (also chrX, chrY) | All benchmark regions | 0.9954 | 0.9839 | 0.9896 | 0.9601 | 0.8834 | 0.9202 |
+| Q100 v5.0q | Difficult regions | 0.9788 | 0.9273 | 0.9524 | 0.9498 | 0.8542 | 0.8995 |
+| Q100 v5.0q | Outside difficult regions | 0.9995 | 0.9991 | 0.9993 | 0.9979 | 0.9961 | 0.9970 |
+
+GATK HaplotypeCaller and FreeBayes have not been benchmarked on this input, so this page gives no accuracy figures for them.
 
 Pairwise concordance (Jaccard similarity, PASS SNPs only):
 
@@ -314,7 +325,7 @@ Key observations:
 
 ## Practical Example: chr22-Only Benchmark
 
-Each caller takes hours on the full genome: DeepVariant 8 h 50 min to 13 h 30 min in the end test ([runtime](hardware-requirements.md#runtime-per-step)), and in one historical run FreeBayes 9.3 h single-threaded, GATK 8.6 h and Strelka2 72 min. For a quick script validation, you can restrict GATK and FreeBayes to chromosome 22 only (~1-2% of the genome; the time per caller has not been measured here), but **full-genome runs are strongly recommended for meaningful benchmarking**.
+Each caller takes hours on the full genome: DeepVariant 8 h 50 min to 13 h 30 min in the end test ([runtime](hardware-requirements.md#runtime-per-step)), and in one historical run FreeBayes 9.3 h single-threaded, GATK 8.6 h and Strelka2 72 min. For a quick script validation, you can restrict the callers to chromosome 22 only (~1-2% of the genome; the time per caller has not been measured here), but **full-genome runs are strongly recommended for meaningful benchmarking**.
 
 ### Step 1: Run Callers on chr22 (GATK + FreeBayes)
 
@@ -322,8 +333,9 @@ Each caller takes hours on the full genome: DeepVariant 8 h 50 min to 13 h 30 mi
 export GENOME_DIR=/path/to/your/data
 export SAMPLE=your_sample
 
-# DeepVariant does not support INTERVALS — use the full VCF and filter afterward
-# (or run on the full genome; it is already fast enough on modern hardware)
+# DeepVariant also takes INTERVALS=chr22, but it writes to vcf/ and would
+# replace a full-genome VCF there (VCF_OUT_DIR names another folder). With a
+# full-genome DeepVariant VCF in vcf/, extract chr22 from it instead (below).
 
 # GATK on chr22 only
 INTERVALS=chr22 ./scripts/03a-gatk-haplotypecaller.sh "$SAMPLE"
@@ -377,6 +389,7 @@ for CALLER_DIR in vcf vcf_gatk vcf_freebayes; do
   LABEL=$(basename "$CALLER_DIR")
   docker run --rm \
     --cpus 4 --memory 16g \
+    -e RTG_MEM=12032m \
     -v "${GENOME_DIR}:/genome" \
     "${HAPPY_IMAGE}" \
     /opt/hap.py/bin/hap.py \
@@ -386,12 +399,14 @@ for CALLER_DIR in vcf vcf_gatk vcf_freebayes; do
       -f /genome/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed \
       -o "/genome/${SAMPLE}/benchmark/${LABEL}_vs_truth_chr22" \
       --threads 4 \
+      --engine=vcfeval \
       -l chr22
 done
 
 # Strelka2 has a different output path structure
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -401,6 +416,7 @@ docker run --rm \
     -f /genome/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed \
     -o "/genome/${SAMPLE}/benchmark/vcf_strelka2_vs_truth_chr22" \
     --threads 4 \
+    --engine=vcfeval \
     -l chr22
 ```
 
@@ -462,7 +478,7 @@ benchmark/
 
 ## Tips
 
-- **PASS filter and normalization are applied automatically.** The `benchmark-variants.sh` script filters to PASS variants and normalizes VCFs with `bcftools norm -m-both` before running `bcftools isec`. This decomposes MNPs and left-aligns indels for fairer comparison. Without this, representation differences between callers (especially FreeBayes) depress Jaccard values.
+- **PASS filter and normalization are applied automatically.** The `benchmark-variants.sh` script filters to PASS variants and normalizes VCFs with `bcftools norm -a -m-both` before running `bcftools isec`. This splits multiallelic records, splits MNPs into SNVs (`-a`) and left-aligns indels for fairer comparison. Without this, representation differences between callers (especially FreeBayes) depress Jaccard values. The pairwise numbers are still an exact overlap of the normalized records: a complex replacement two callers write in different ways counts as a disagreement. For haplotype-aware matching against a truth set, use the hap.py mode.
 - **hap.py handles normalization internally.** It decomposes complex variants and performs genotype-aware matching, so it is more accurate than raw `bcftools isec` for truth set evaluation.
 - **chr22 is representative but not definitive.** It is a good proxy for genome-wide performance on autosomes, but does not test difficult regions (centromeres, segmental duplications, sex chromosomes).
 - **Runtime scales with region size.** hap.py on chr22 alone is far quicker than on the full genome; neither has been timed here.

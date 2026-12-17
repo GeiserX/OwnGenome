@@ -1,0 +1,1 @@
+- The HTML report guide no longer says the Traits card's genotype rules are only the TAS2R38 taster haplotypes; it points to the full rule list of step 42.

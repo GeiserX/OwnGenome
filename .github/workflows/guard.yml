@@ -1,10 +1,7 @@
 name: Guard
 
-# Checks that run the pipeline's own code, on every pull request with no
-# path filter, so a change anywhere cannot skip them. Two exceptions, both
-# decided by guard-scope below: a pull request that changes only docs pages
-# skips the jobs no page is an input of, and one that changes no input of
-# helper-binaries skips that job. ci-ok accepts exactly those skips.
+# Guard tests the combined tree on every batch tip. The scope job below
+# decides which jobs can skip for docs-only or unrelated changes.
 on:
   push:
     branches: [main]
@@ -33,13 +30,22 @@ jobs:
   # a run's 80 job-minutes). The rest read the pages and always run.
   # Outside a pull request the answer is always code=true. A failed or
   # missing answer runs every job (the test is != 'false'), and ci-ok fails.
+  #
+  # heavy=false on a pull request that is not a batch tip (the tip key, as
+  # scripts/ci/check-ci-keys.sh checks it). An ordinary pull request lands
+  # only through a batch tip, and the tip runs every job on the combined
+  # code, so the heavy jobs (scripts/ci/guard-scope.sh tip-jobs: every job
+  # whose `if:` reads this output) ran twice per car before. Batch tips,
+  # main, schedules and manual runs say heavy=true and run every job.
   guard-scope:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
       code: ${{ steps.scope.outputs.code }}
       helpers: ${{ steps.scope.outputs.helpers }}
       rust_images: ${{ steps.scope.outputs.rust_images }}
+      heavy: ${{ steps.scope.outputs.heavy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -60,8 +66,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAVY: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) }}
         run: |
           set -euo pipefail
+          echo "heavy=$HEAVY" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" != pull_request ]; then printf 'code=true\nhelpers=true\n' >> "$GITHUB_OUTPUT"; exit 0; fi
           git diff --name-only --no-renames "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
           cat "${RUNNER_TEMP}/changed.txt"
@@ -75,7 +83,8 @@ jobs:
   # two files generated from it (conf/containers.config, docs/versions.md)
   # are up to date. Each script's self-test plants its faults first.
   images:
-    needs: og
+    needs: [guard-scope, og]
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
@@ -228,7 +237,7 @@ jobs:
 
   fake-docker:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Keep the margin for slow runners. Serial runs took 15 to 18 minutes.
     timeout-minutes: 30
@@ -296,15 +305,24 @@ jobs:
   # outside a pull request. A missing answer runs it (the test is != 'false').
   helper-binaries:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.helpers != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.helpers != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/verify-pr-merge
         if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -339,6 +357,7 @@ jobs:
   # unit tests, parity, fake-docker, helper-binaries and the images
   # job's og dev scans.
   og:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
@@ -369,15 +388,25 @@ jobs:
   # the chrome job, so sharding only cost two runner slots on every head.
   # The limit is 25 minutes: it stops a hung test, not a slow one.
   unit-tests:
-    needs: og
+    needs: [guard-scope, og]
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/verify-pr-merge
         if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -463,6 +492,7 @@ jobs:
   # cold on 2026-11-24, and the slower runners run its tests about twice as
   # long, so the limit is 40: it stops a hung job, not a slow one.
   rust:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
     env: &rust_controls
@@ -473,6 +503,7 @@ jobs:
       # fmt, clippy, the tests, the contract and the release-mode regression
       # run on every pull request.
       CONTROLS: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) }}
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     defaults:
       run:
         working-directory: rust
@@ -482,6 +513,13 @@ jobs:
         if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install the toolchain rust/rust-toolchain.toml pins, with rustfmt and clippy
         run: |
@@ -678,6 +716,7 @@ jobs:
   # They use a separate checkout and target directory. The release regression,
   # Unicode check and missing-table control still run on every pull request.
   rust-regressions:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env: *rust_controls
@@ -688,6 +727,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/verify-pr-merge
         if: github.event_name == 'pull_request'
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - &rust_minimal
         name: Install the toolchain rust/rust-toolchain.toml pins
@@ -865,68 +911,37 @@ jobs:
           trap - EXIT
 
       # Each pinned test-only commit still contains the scanner it attacks.
-      # These controls live in the library. Avoid relinking the integration
-      # tests on every source swap. The workspace run covers them above.
+      # scripts/ci/scanner-red-control.sh puts the scanner back to that
+      # commit, runs the named tests and passes only when each regression
+      # FAILED (and each test after -- passed); the fixed files come back
+      # on exit. tests/test_scanner_red_control.sh checks it goes red.
+      # These controls live in the library, so the script runs only --lib:
+      # it avoids relinking the integration tests on every source swap. The
+      # workspace run covers them above.
       - name: Scanner controls (both rounds must fail against their pre-fix code)
         if: env.CONTROLS == 'true'
         run: |
-          source=crates/og-dev/src/personal_data.rs
-          matcher=crates/og-dev/src/lookaround.rs
-          cp "$source" "${RUNNER_TEMP}/personal-data-fixed.rs"
-          cp "$matcher" "${RUNNER_TEMP}/matcher-fixed.rs"
-          trap 'cp "${RUNNER_TEMP}/personal-data-fixed.rs" "$source"; cp "${RUNNER_TEMP}/matcher-fixed.rs" "$matcher"' EXIT
           # The pre-fix tests of both rounds read their oracle scanner from
           # this commit and fetch it when it is missing. Five tests fetching
           # into one shallow clone at once race on .git/shallow.lock, so four
           # of them fail on the fetch, not on the planted fault, and git's
-          # stderr can land inside a "... FAILED" line the grep below reads.
+          # stderr can land inside a "... FAILED" line the control reads.
           # Fetch it once, before any test runs.
           oracle=4104a93f2121b457413336574b8563fe85291fd7
           git cat-file -e "$oracle^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$oracle"
-          for round in 1 2; do
-            if [ "$round" = 1 ]; then
-              before=80a675eadf73640c2a0f2d63fcfe30e6fdd0deef
-              filter=privacy_
-              tests="report_never_contains_values_or_patterns python_boundaries_differential python_casefold_differential staged_newline_differential fixed_seed_differential_fuzz"
-            else
-              before=fcb7ac4ec4dc547074f5b4e12699ae9ecb1c24ef
-              filter=round2_
-              tests="boundary_backtracking custom_unicode cr_patterns empty_alternative exception_lines"
-            fi
-            git cat-file -e "$before^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$before"
-            git show "$before:rust/$source" > "$source"
-            git show "$before:rust/$matcher" > "$matcher"
-            log="${RUNNER_TEMP}/scanner-red-controls-${round}.log"
-            rc=0
-            cargo test --lib -p og-dev --locked --no-fail-fast "$filter" > "$log" 2>&1 || rc=$?
-            cat "$log"
-            [ "$rc" -ne 0 ] || { echo "ERROR: the pre-fix scanner passed"; exit 1; }
-            for test in $tests; do
-              grep -E "${filter}${test} .*FAILED" "$log" || { echo "ERROR: missing red control $test"; exit 1; }
-            done
-            echo "Control: all five scanner regressions in round ${round} failed, as they must."
-          done
+          bash ../scripts/ci/scanner-red-control.sh 80a675eadf73640c2a0f2d63fcfe30e6fdd0deef privacy_ \
+            report_never_contains_values_or_patterns python_boundaries_differential python_casefold_differential \
+            staged_newline_differential fixed_seed_differential_fuzz
+          echo "Control: all five scanner regressions in round 1 failed, as they must."
+          bash ../scripts/ci/scanner-red-control.sh fcb7ac4ec4dc547074f5b4e12699ae9ecb1c24ef round2_ \
+            boundary_backtracking custom_unicode cr_patterns empty_alternative exception_lines
+          echo "Control: all five scanner regressions in round 2 failed, as they must."
 
       - name: Scanner round-three controls (nullable operands and raw-byte paths must fail before the fix)
         if: env.CONTROLS == 'true'
         run: |
-          source=crates/og-dev/src/personal_data.rs
-          matcher=crates/og-dev/src/lookaround.rs
-          cp "$source" "${RUNNER_TEMP}/round3-personal-fixed.rs"
-          cp "$matcher" "${RUNNER_TEMP}/round3-matcher-fixed.rs"
-          trap 'cp "${RUNNER_TEMP}/round3-personal-fixed.rs" "$source"; cp "${RUNNER_TEMP}/round3-matcher-fixed.rs" "$matcher"' EXIT
-          before=3c2c2f288c5ac516c22ed85b6aa8b04e43e734c6
-          git cat-file -e "$before^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$before"
-          git show "$before:rust/$source" > "$source"
-          git show "$before:rust/$matcher" > "$matcher"
-          log="${RUNNER_TEMP}/scanner-round3-red.log"
-          rc=0
-          cargo test --lib -p og-dev --locked --no-fail-fast round3_ > "$log" 2>&1 || rc=$?
-          cat "$log"
-          [ "$rc" -ne 0 ]
-          for test in nullable_atoms_are_refused nullable_repetitions_fail_closed raw_byte_paths_fail_closed; do
-            grep -E "round3_${test} .*FAILED" "$log" || { echo "ERROR: missing round-three red control"; exit 1; }
-          done
+          bash ../scripts/ci/scanner-red-control.sh 3c2c2f288c5ac516c22ed85b6aa8b04e43e734c6 round3_ \
+            nullable_atoms_are_refused nullable_repetitions_fail_closed raw_byte_paths_fail_closed
           echo "Control: nullable operands and raw-byte paths failed before the fix."
 
       - name: Unicode guard regenerates from pinned official data
@@ -935,90 +950,30 @@ jobs:
       - name: Scanner round-four controls (Unicode versions and symlink targets fail before the fix)
         if: env.CONTROLS == 'true'
         run: |
-          source=crates/og-dev/src/personal_data.rs
-          matcher=crates/og-dev/src/lookaround.rs
-          cp "$source" "${RUNNER_TEMP}/round4-personal-fixed.rs"
-          cp "$matcher" "${RUNNER_TEMP}/round4-matcher-fixed.rs"
-          trap 'cp "${RUNNER_TEMP}/round4-personal-fixed.rs" "$source"; cp "${RUNNER_TEMP}/round4-matcher-fixed.rs" "$matcher"' EXIT
-          before=ac030e631afa5550f2c128a0998d2cb95dee14db
-          git cat-file -e "$before^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$before"
-          git show "$before:rust/$source" > "$source"
-          git show "$before:rust/$matcher" > "$matcher"
-          log="${RUNNER_TEMP}/scanner-round4-red.log"
-          rc=0
-          cargo test --lib -p og-dev --locked --no-fail-fast round4_ > "$log" 2>&1 || rc=$?
-          cat "$log"
-          [ "$rc" -ne 0 ]
-          for test in unicode_versions_fail_closed symlink_targets_fail_closed; do
-            grep -E "round4_${test} .*FAILED" "$log" || { echo "ERROR: missing round-four red control"; exit 1; }
-          done
+          bash ../scripts/ci/scanner-red-control.sh ac030e631afa5550f2c128a0998d2cb95dee14db round4_ \
+            unicode_versions_fail_closed symlink_targets_fail_closed
           echo "Control: all 24 Unicode and four symlink scenarios failed before the fix."
 
       - name: Scanner round-five controls (all five findings must fail before the fix)
         if: env.CONTROLS == 'true'
         run: |
-          source=crates/og-dev/src/personal_data.rs
-          matcher=crates/og-dev/src/lookaround.rs
-          cp "$source" "${RUNNER_TEMP}/round5-personal-fixed.rs"
-          cp "$matcher" "${RUNNER_TEMP}/round5-matcher-fixed.rs"
-          trap 'cp "${RUNNER_TEMP}/round5-personal-fixed.rs" "$source"; cp "${RUNNER_TEMP}/round5-matcher-fixed.rs" "$matcher"' EXIT
-          before=f155efd343e82ebf8b53a563ee4b2c5b6f4dbf85
-          git cat-file -e "$before^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$before"
-          git show "$before:rust/$source" > "$source"
-          git show "$before:rust/$matcher" > "$matcher"
-          log="${RUNNER_TEMP}/scanner-round5-red.log"
-          rc=0
-          cargo test --lib -p og-dev --locked --no-fail-fast round5_ > "$log" 2>&1 || rc=$?
-          cat "$log"
-          [ "$rc" -ne 0 ]
-          for test in regex_case_relations stable_case_scalars_pass gitlinks_fail_closed guard_filenames every_symlink_hop; do
-            grep -E "round5_${test} .*FAILED" "$log" || { echo "ERROR: missing round-five red control"; exit 1; }
-          done
+          bash ../scripts/ci/scanner-red-control.sh f155efd343e82ebf8b53a563ee4b2c5b6f4dbf85 round5_ \
+            regex_case_relations stable_case_scalars_pass gitlinks_fail_closed guard_filenames every_symlink_hop
           echo "Control: all five round-five regressions failed before the fix."
 
       - name: Scanner round-six controls (astral cases, range interiors and symlink names fail before the fix)
         if: env.CONTROLS == 'true'
         run: |
-          source=crates/og-dev/src/personal_data.rs
-          matcher=crates/og-dev/src/lookaround.rs
-          cp "$source" "${RUNNER_TEMP}/round6-personal-fixed.rs"
-          cp "$matcher" "${RUNNER_TEMP}/round6-matcher-fixed.rs"
-          trap 'cp "${RUNNER_TEMP}/round6-personal-fixed.rs" "$source"; cp "${RUNNER_TEMP}/round6-matcher-fixed.rs" "$matcher"' EXIT
-          before=152bf7860e95951dc585259dcf9f4c66869e36db
-          git cat-file -e "$before^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$before"
-          git show "$before:rust/$source" > "$source"
-          git show "$before:rust/$matcher" > "$matcher"
-          log="${RUNNER_TEMP}/scanner-round6-red.log"
-          rc=0
-          cargo test --lib -p og-dev --locked --no-fail-fast round6_ > "$log" 2>&1 || rc=$?
-          cat "$log"
-          [ "$rc" -ne 0 ]
-          for test in astral_composite_cases guarded_range_interiors symlink_unicode_names; do
-            grep -E "round6_${test} .*FAILED" "$log" || { echo "ERROR: missing round-six red control"; exit 1; }
-          done
-          grep -E 'round6_stable_ranges_and_uncased_astral .*ok' "$log"
+          bash ../scripts/ci/scanner-red-control.sh 152bf7860e95951dc585259dcf9f4c66869e36db round6_ \
+            astral_composite_cases guarded_range_interiors symlink_unicode_names \
+            -- stable_ranges_and_uncased_astral
           echo "Control: all three regressions failed; stable ranges and uncased astral text passed."
 
       - name: Scanner round-seven controls against the pre-fix scanner
         if: env.CONTROLS == 'true'
         run: |
-          source=crates/og-dev/src/personal_data.rs
-          matcher=crates/og-dev/src/lookaround.rs
-          cp "$source" "${RUNNER_TEMP}/round7-personal-fixed.rs"
-          cp "$matcher" "${RUNNER_TEMP}/round7-matcher-fixed.rs"
-          trap 'cp "${RUNNER_TEMP}/round7-personal-fixed.rs" "$source"; cp "${RUNNER_TEMP}/round7-matcher-fixed.rs" "$matcher"' EXIT
-          before=0c881620fe1bee894d6a868ab5d7f06f055bbad3
-          git cat-file -e "$before^{commit}" 2>/dev/null || git fetch origin "$before"
-          git show "$before:rust/$source" > "$source"
-          git show "$before:rust/$matcher" > "$matcher"
-          log="${RUNNER_TEMP}/scanner-round7-red.log"
-          rc=0
-          cargo test --lib -p og-dev --locked --no-fail-fast round7_ > "$log" 2>&1 || rc=$?
-          cat "$log"
-          [ "$rc" -ne 0 ]
-          for test in ordinary_cyrillic pattern_case_scope cached_target_before_skip required_interpreters_fail_closed; do
-            grep -E "round7_${test} .*FAILED" "$log" || { echo "ERROR: missing round-seven red control"; exit 1; }
-          done
+          bash ../scripts/ci/scanner-red-control.sh 0c881620fe1bee894d6a868ab5d7f06f055bbad3 round7_ \
+            ordinary_cyrillic pattern_case_scope cached_target_before_skip required_interpreters_fail_closed
           echo "Control: Cyrillic text, pattern scope, indexed targets and required oracles all failed before the fix."
 
       - name: Regex relation verifier rejects a missing table
@@ -1086,7 +1041,7 @@ jobs:
   # integration targets intact so each uses its usual Cargo test harness.
   chrome:
     needs: guard-scope
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     strategy:
@@ -1164,7 +1119,7 @@ jobs:
   # skips it (guard-scope).
   og-musl:
     needs: guard-scope
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
     # On a pull request that is not a batch tip, x86_64 Linux only: the build
@@ -1175,6 +1130,7 @@ jobs:
     env:
       OG_ARCHES: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && 'x86_64 aarch64' || 'x86_64' }}
       OG_DARWIN_ARCHES: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && 'arm64 x86_64' || '' }}
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     defaults:
       run:
         working-directory: rust
@@ -1185,6 +1141,13 @@ jobs:
 
       - uses: ./.github/actions/retry-docker
 
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: The og builds OG_ARCHES and OG_DARWIN_ARCHES name, as scripts/setup.sh --og makes them in OG_BUILDER
         run: |
           ../scripts/setup.sh --og
@@ -1193,7 +1156,7 @@ jobs:
           ../bin/og version
 
       # Use the pair checked above before any tests change the tree. The
-      # standalone Rust workflow still builds and times dependency updates.
+      # standalone Rust workflow still runs weekly and on dispatch.
       - uses: ./.github/actions/rust-images
         if: ${{ github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) && needs.guard-scope.outputs.rust_images != 'false') }}
 
@@ -1322,7 +1285,7 @@ jobs:
   # the og job builds.
   parity:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.og.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 35
     steps:
@@ -1358,9 +1321,11 @@ jobs:
   # job above failed or was skipped, and fails unless every one succeeded.
   # The exceptions: when guard-scope said code=false (only docs pages
   # changed), a job scripts/ci/guard-scope.sh jobs lists may be skipped;
-  # when it said helpers=false, helper-binaries may be skipped.
+  # when it said helpers=false, helper-binaries may be skipped; when it said
+  # heavy=false (a pull request that is not a batch tip), a job
+  # scripts/ci/guard-scope.sh tip-jobs lists may be skipped.
   ci-ok:
-    if: always()
+    if: ${{ always() && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     needs: [guard-scope, images, fake-docker, helper-binaries, og, unit-tests, rust, rust-regressions, chrome, og-musl, parity]
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
@@ -1374,6 +1339,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           CODE: ${{ needs.guard-scope.outputs.code }}
           HELPERS: ${{ needs.guard-scope.outputs.helpers }}
+          HEAVY: ${{ needs.guard-scope.outputs.heavy }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           may_skip='[]'
@@ -1383,6 +1349,11 @@ jobs:
           elif [ "$HELPERS" = false ]; then
             may_skip='["helper-binaries"]'
             echo "No input of helper-binaries changed: it may skip."
+          fi
+          if [ "$HEAVY" = false ]; then
+            tip=$(scripts/ci/guard-scope.sh tip-jobs | jq -R . | jq -sc .)
+            may_skip=$(jq -nc --argjson a "$may_skip" --argjson b "$tip" '$a + $b | unique')
+            echo "Not a batch tip: the heavy jobs run on the tip and may skip here: ${tip}"
           fi
           bad=$(echo "$RESULTS" | jq -r --argjson skip "$may_skip" '[to_entries[]
             | select(.value.result != "success" and (.value.result != "skipped" or (.key | IN($skip[]) | not)))

@@ -188,13 +188,14 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools index -f -t "$RANKED"
 RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
 
 # --- Filter 1: rare_high ---
-# PASS + HIGH VEP impact + rare
-echo "  [a] rare_high: PASS + HIGH impact + ${FREQ_NAME:-no frequency filter}..."
+# PASS + HIGH VEP impact on the MANE Select transcript (else the canonical
+# one, PGP_IMPACT, as step 23's HIGH tier) + rare. A HIGH consequence only on
+# another transcript (NMD, retained intron, non-coding) does not count: VEP
+# gives HIGH by consequence alone, whatever the transcript.
+echo "  [a] rare_high: PASS + HIGH impact on the MANE/canonical transcript + ${FREQ_NAME:-no frequency filter}..."
 run_in --cpus 2 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
-  bash -o pipefail -c "bcftools +split-vep ${RANKED} -c IMPACT -s worst \
-      -i 'IMPACT=\"HIGH\"' | \
-    bcftools view -i '${RARE_FREQ}' \
+  bash -o pipefail -c "bcftools view -i 'INFO/PGP_IMPACT=\"HIGH\" && ${RARE_FREQ}' ${RANKED} \
       -Oz -o /genome/${SAMPLE}/slivar/${SAMPLE}_rare_high.vcf.gz && \
     bcftools index -f -t /genome/${SAMPLE}/slivar/${SAMPLE}_rare_high.vcf.gz"
 
@@ -208,8 +209,10 @@ echo "      Found: ${RARE_HIGH_COUNT} variants"
 # PASS + MODERATE impact + gnomAD AF < 0.01 + at least one deleterious predictor
 echo "  [b] rare_moderate_deleterious: PASS + MODERATE + rare + deleterious predictors..."
 
-# The rare MODERATE records; the predictors below narrow them.
-MODERATE_SEL="bcftools +split-vep ${RANKED} -c IMPACT -s worst -i 'IMPACT=\"MODERATE\"' | bcftools view -i '${RARE_FREQ}'"
+# The rare MODERATE records; the predictors below narrow them. MODERATE as the
+# worst consequence, or on the MANE/canonical transcript: a missense there
+# whose worst consequence is HIGH on another transcript is not rare_high.
+MODERATE_SEL="bcftools +split-vep ${RANKED} -c IMPACT -s worst | bcftools view -i '(INFO/IMPACT=\"MODERATE\" || INFO/PGP_IMPACT=\"MODERATE\") && ${RARE_FREQ}'"
 
 # If vcfanno annotations are available, add predictor thresholds as a second pass
 if [ "$HAS_VCFANNO" -eq 1 ]; then

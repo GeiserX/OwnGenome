@@ -58,6 +58,15 @@ MEGAnE output. [Step 50 benchmark and E2E case](50-mei.md)
 | GIAB v4.2.1 | Tandem repeats | Indel | 0.989010 | 0.977141 | 0.983039 |
 | Q100 v5.0q | All | SV | 0.876108 | 0.231196 | 0.365848 |
 
+DeepVariant's WGS model was trained on reads from several GIAB samples,
+HG002 among them, with chromosomes 20 to 22 held out. The whole-genome
+SNV and indel rows above include chromosomes the model learned from, so
+they can be higher than the accuracy on a genome the model has not seen.
+The hosted chr20 scores below come from a held-out chromosome and are the
+better guide for a new genome. The published comparisons at the end of
+this page are descriptive only: they use other data and other runs.
+[DeepVariant training data](https://github.com/google/deepvariant/blob/r1.10/docs/deepvariant-details-training-data.md)
+
 ## Whole-genome comparison floors
 
 The offline comparison uses 51 floors across the 17 rows scored on
@@ -128,11 +137,15 @@ default) from `main` while it points to the release commit. A push to main
 starts no E2E run, so the release commit has E2E evidence only from such a
 dispatch. If the evidence is missing or expired after main advances,
 dispatch both again from the protected release tag. The tag's peeled
-commit must be on main.
+commit must be on main. Before any tag, verify that `pgsc-measure.tsv` in the
+`e2e-logs-<job>` artifact (or the `e2e` job summary) of a full untraced branch
+E2E dispatch at the release commit (or with `PGSC_MEASURE=1`) shows
+`outcome=measured-pass` with the measured download rate. The check colour,
+`external-slow`, and `no checks run` do not count.
 
 ```bash
-gh workflow run hg002-accuracy.yml --ref v1.0.0
-gh workflow run e2e.yml --ref v1.0.0 -f job=e2e
+gh workflow run hg002-accuracy.yml --ref v1.0.1
+gh workflow run e2e.yml --ref v1.0.1 -f job=e2e
 ```
 
 In GitHub Actions, wait for those exact runs to succeed: HG002 Accuracy
@@ -141,7 +154,7 @@ ID to `gh run watch` with `--exit-status`. Then dispatch Release from the
 same tag.
 
 ```bash
-gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
+gh workflow run publish-release.yml --ref v1.0.1 -f tag=v1.0.1
 ```
 
 Release requires the latest main-push attempt of each release workflow on
@@ -211,7 +224,7 @@ mkdir -p "$EVIDENCE"
 cd "$PIPELINE"
 ```
 
-The download helper uses FETCH_TRIES and FETCH_WAIT from the environment.
+The download helper uses FETCH_TRIES, FETCH_WAIT and FETCH_STALL from the environment. A transfer under 1 KB/s for FETCH_STALL seconds (default 120) fails and is tried again.
 The settings control total attempts and the delay in seconds between them.
 
 In the historical pipeline checkout, use the standard setup command and the optional installers listed in
@@ -304,6 +317,8 @@ reference="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
     "$GENOME_DIR/HG002/vcf/HG002.vcf.gz" "$EVIDENCE/v421.vcf.gz" \
     "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/${v421}_noinconsistent.bed" \
     "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
+# Both controls or neither: the manifest exists only after a complete run.
+sha256sum --check "$EVIDENCE/accuracy-controls.sha256"
 
 source "$SCORER/versions.env"
 

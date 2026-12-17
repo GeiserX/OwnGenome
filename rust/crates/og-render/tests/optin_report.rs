@@ -152,6 +152,29 @@ fn the_viral_lines() {
     );
 }
 
+/// Red first: HHV-6 far above one copy per cell is not called inherited, and
+/// both reports give its note (what it can be; inheritance not assessed).
+#[test]
+fn hhv6_above_the_inherited_level_shows_its_note() {
+    let note = "Depth over the genome at 3.00 of the human depth, above the 1.30 an inherited integration explains.";
+    let data = format!(
+        r#"{{"hhv6": "HHV-6B DNA above the inherited level (inheritance not assessed)", "human_depth": "30.00", "genomes": 5, "found": [
+      {{"virus": "HHV-6B", "call": "HHV-6 DNA above the inherited level", "reads": "4000", "breadth": "1.0000",
+       "relative_depth": "3.000", "copies_per_cell": "6.0000", "note": "{note}"}}]}}"#
+    );
+    let s = parse(&viral_summary(&data));
+    let lines = viral::lines(&s.section("viral")).unwrap();
+    assert_eq!(
+        lines[0],
+        "HHV-6: HHV-6B DNA above the inherited level (inheritance not assessed)"
+    );
+    assert!(lines.contains(&format!("HHV-6B: {note}")), "{lines:?}");
+    let (txt, page) = both(&viral_summary(&data));
+    assert!(!txt.contains("inherited integrated"), "{txt}");
+    assert!(frame_of(&page, "viral").contains("inheritance not assessed"));
+    assert!(frame_of(&page, "viral").contains("above the 1.30 an inherited integration explains"));
+}
+
 /// Follow-up 454: a BAM with no unplaced unmapped read had nothing to look
 /// in, so the report says the genomes were not assessed, never that none
 /// had a read, in both reports.
@@ -434,6 +457,66 @@ fn the_exomiser_section_in_both_reports() {
         exomiser::locus_span("chr6:2000 C>T + chr6:900 A>C"),
         Some(("chr6".to_owned(), 900, 2000))
     );
+}
+
+#[test]
+fn a_family_run_says_so_and_names_each_members_genotype() {
+    let family = r#""family": {"proband": "S1", "members": [{"id": "S1", "status": "affected"},
+        {"id": "SIB", "status": "affected"}, {"id": "DAD", "status": "unaffected"},
+        {"id": "MUM", "status": "unknown"}]}"#;
+    let genes = format!(
+        r#""genes": [{}]"#,
+        gene(
+            "1",
+            "GENEA",
+            &[
+                variant(
+                    "chr10:123256215 T>G",
+                    "0/0:0/1:0/1:0/0",
+                    "LIKELY_PATHOGENIC"
+                ),
+                // another number of genotypes than members: Exomiser's own text
+                variant("chr6:1000 G>A", "0/1:0/1", "UNCERTAIN_SIGNIFICANCE"),
+            ]
+        )
+    );
+    let terms = r#""terms": [{"id": "HP:0001156", "label": "Brachydactyly"}]"#;
+    let run = |data: String| {
+        let json = summary(
+            &[(
+                "exomiser",
+                "Symptom-driven ranking (Exomiser)",
+                "48",
+                "ok",
+                &data,
+            )],
+            "",
+        );
+        both(&json)
+    };
+    let (txt, page) = run(format!("{{{terms}, {family}, {genes}}}"));
+    for want in [
+        "  Family: ranked on the family's joint call, proband S1; affected: S1, SIB; unaffected: DAD; \
+         status not given: MUM; each genotype lists the members in this order: S1, SIB, DAD, MUM",
+        "chr10:123256215 T>G S1 0/0, SIB 0/1, DAD 0/1, MUM 0/0 ",
+        "chr6:1000 G>A 0/1:0/1 ",
+    ] {
+        assert!(txt.contains(want), "{want} not in {txt}");
+    }
+    let card = frame_of(&page, "exomiser");
+    for want in [
+        "Family",
+        "proband S1; affected: S1, SIB; unaffected: DAD",
+        "S1 0/0, SIB 0/1, DAD 0/1, MUM 0/0",
+        "0/1:0/1",
+    ] {
+        assert!(card.contains(want), "{want} not in {card}");
+    }
+    // The control: the same ranking from one person's VCF has no family line
+    // and keeps the genotype as Exomiser wrote it.
+    let (txt, page) = run(format!("{{{terms}, {genes}}}"));
+    assert!(!txt.contains("  Family:") && txt.contains("chr10:123256215 T>G 0/0:0/1:0/1:0/0 "));
+    assert!(!frame_of(&page, "exomiser").contains(">Family<"));
 }
 
 // --- telomere content and runs of homozygosity --------------------------------------

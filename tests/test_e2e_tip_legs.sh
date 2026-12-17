@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# e2e.yml runs the E2E legs on a pull request only for a batch tip or a
-# dependency update; on any other pull request the legs are skipped and the
-# required check e2e passes, as it does out of scope.
+# On a PR only a same-repository tip starts e2e-scope and the e2e
+# aggregator. Below that outer guard, exercise the existing leg selector
+# and its fallback for each kind of input, including unreachable car inputs.
 #   The step legs of e2e-scope reads the tip key and the dependency key,
 #   written exactly as every workflow writes them, runs only on a pull
 #   request in scope, and the job output run takes its answer first; the
@@ -37,6 +37,7 @@ command -v yq > /dev/null || { echo "FAIL yq (Mike Farah's v4) is needed"; exit 
 SAME="github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
 TIP_KEY="${SAME} && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))"
 DEP_KEY="${SAME} && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))"
+GATE="(github.event_name != 'pull_request' || (${TIP_KEY}))"
 LEGS_IF="\${{ github.event_name == 'pull_request' && steps.scope.outputs.run == 'true' }}"
 RUN_OUT="\${{ steps.legs.outputs.run || steps.scope.outputs.run }}"
 
@@ -121,10 +122,11 @@ check() {
   [ "$v" = "\${{ needs.e2e-scope.outputs.deferred }}" ] || say "the job e2e reads DEFERRED as '${v}', not needs.e2e-scope.outputs.deferred"
   v=$(yq -r '.jobs.e2e.steps[] | select(.id == "scope") | .env.RUN' "$f")
   [ "$v" = "\${{ needs.e2e-scope.outputs.run }}" ] || say "the job e2e reads RUN as '${v}', not needs.e2e-scope.outputs.run"
-  # The required check must run when every leg is skipped: success() would
-  # skip it, and a skipped required check blocks the merge.
+  # A tip must still aggregate skipped legs. A car must start neither job.
+  v=$(yq -r '.jobs."e2e-scope".if' "$f")
+  [ "$v" = "\${{ ${GATE} }}" ] || say "the job e2e-scope runs on '${v}' without the train gate"
   v=$(yq -r '.jobs.e2e.if' "$f")
-  [ "$v" = '${{ !cancelled() }}' ] || say "the job e2e runs on '${v}', not \${{ !cancelled() }}"
+  [ "$v" = "\${{ !cancelled() && ${GATE} }}" ] || say "the job e2e runs on '${v}' without the train gate"
 
   # Every leg (a job on OG_HEAVY_RUNNER) and og wait on e2e-plan or on the
   # scope's run output, so no leg can start when run is false.
@@ -204,7 +206,7 @@ check() {
 }
 
 if out=$(check "$WF" 2>&1); then
-  ok "e2e.yml: legs only on batch tips and dependency updates; e2e passes elsewhere"
+  ok "e2e.yml: only tips start PR jobs and the leg selector passes its controls"
 else
   bad "e2e.yml breaks the rules:"$'\n'"${out}"
 fi
@@ -253,6 +255,7 @@ plant "og does not wait on the scope's answer" "the job og does not wait" \
   '.jobs.og.if = "${{ !cancelled() }}"'
 plant "a shard leg does not wait on the plan" "the leg e2e-shards does not wait" \
   '.jobs."e2e-shards".if = "${{ !cancelled() && needs.e2e-base.result == '"'success'"' }}"'
+plant "scope runs on cars" "the job e2e-scope runs on" 'del(.jobs."e2e-scope".if)'
 plant "the required check skipped when the legs are" "the job e2e runs on" \
   'del(.jobs.e2e.if)'
 plant "output deferred not wired" "output deferred is" \

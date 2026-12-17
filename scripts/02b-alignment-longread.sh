@@ -197,13 +197,16 @@ echo "[1/2] Aligning long reads with minimap2 (preset: ${MM2_PRESET})..."
 echo "       This takes 1-3 hours for 30X long-read WGS."
 if [[ "$INPUT_RELPATH" == *.bam ]]; then
   # minimap2 reads FASTA/FASTQ only. An unaligned BAM (the usual PacBio HiFi
-  # delivery) is streamed through samtools fastq; -T MM,ML puts the base
+  # delivery) is streamed through samtools fastq; -T MM,ML,MN puts the base
   # modification tags in the read comment and minimap2 -y copies them back.
-  echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML tags kept)."
+  # MN is the read length MM and ML were written for: it lets a reader tell
+  # stale offsets, and modkit needs it to use supplementary records. -Y keeps
+  # every record's full sequence, so the original MN stays true.
+  echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML/MN tags kept)."
   run_in \
     --cpus 2 --memory 4g \
     "$SAMTOOLS_IMAGE" \
-    samtools fastq -T MM,ML "/genome/${INPUT_RELPATH}" \
+    samtools fastq -T MM,ML,MN "/genome/${INPUT_RELPATH}" \
   | _align_and_sort - -y
 else
   _align_and_sort "/genome/${INPUT_RELPATH}"
@@ -232,4 +235,17 @@ echo ""
 echo "Next steps:"
 echo "  - Variant calling: PLATFORM=${PLATFORM} ./scripts/03e-clair3.sh ${SAMPLE} [male|female]"
 echo "  - SV calling:      ALIGN_DIR=aligned_longread ./scripts/04c-sniffles2.sh ${SAMPLE}"
-echo "  - Or DeepVariant: ALIGN_DIR=aligned_longread MODEL_TYPE=$([ "$PLATFORM" = "ont" ] && echo "ONT_R104" || echo "PACBIO") ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]"
+# DeepVariant's only ONT model is trained on R10.4 reads and it has none for
+# R9 chemistry, so suggest it only when the basecaller allows it.
+if [ "$PLATFORM" != ont ]; then
+  echo "  - Or DeepVariant: ALIGN_DIR=aligned_longread MODEL_TYPE=PACBIO ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]"
+else
+  case "$BASECALLER" in
+    *r9.[0-9]*|*r9[0-9][0-9]*)
+      echo "  - Not DeepVariant: it has no model for R9 reads (${BASECALLER}). Step 03e needs CLAIR3_MODEL set to a Clair3 R9.4.1 model; the pinned image holds none." ;;
+    *r10.4*)
+      echo "  - Or DeepVariant: ALIGN_DIR=aligned_longread MODEL_TYPE=ONT_R104 ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]" ;;
+    *)
+      echo "  - Or DeepVariant, for R10.4 reads only (it has no model for R9.4.1): ALIGN_DIR=aligned_longread MODEL_TYPE=ONT_R104 ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]" ;;
+  esac
+fi

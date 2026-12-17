@@ -1,1 +1,0 @@
-- The Nextflow run now stops when --minimap2_index and --reference disagree on the masked reference (_maskedGRC in one name only), so reads are not aligned with an index built from the other GRCh38.

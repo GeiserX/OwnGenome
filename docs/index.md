@@ -56,7 +56,7 @@ OwnGenome was called Personal-Genome-Pipeline until November 2026.
 
 - **Small variants:** SNPs and indels with DeepVariant; structural and copy-number variants with Manta, Delly and CNVpytor merged into one consensus set.
 - **Clinical screening:** known pathogenic variants from ClinVar, cancer predisposition panels with CPSR, VEP annotation with CADD, SpliceAI, REVEL and AlphaMissense, and slivar prioritisation of rare deleterious variants.
-- **Pharmacogenomics:** PharmCAT and pypgx star alleles (pypgx: 29 genes, 13 of them with copy number from the BAM), CYP2D6 structural alleles with Cyrius, CPIC dosing recommendations.
+- **Pharmacogenomics:** PharmCAT and pypgx star alleles (pypgx: 29 genes listed, 28 callable on the default reference, 12 of them with copy number from the BAM; GSTT1 needs an ALT contig the reference does not have), CYP2D6 structural alleles with Cyrius (opt-in, non-commercial licence; without it PharmCAT gets no CYP2D6 call and the CYP2D6 consensus reads indeterminate; the reports can still show a probable call from pypgx alone), CPIC dosing recommendations.
 - **Ancestry and lineage:** mitochondrial haplogroup and heteroplasmy, runs of homozygosity, ancestry placement against the 1000 Genomes panel (optional download), the Neanderthal and Denisovan segments you carry (optional download), polygenic risk scores for 11 conditions and traits (4 more as an academic research opt-in).
 - **Everything else the reads hold:** clonal haematopoiesis (CHIP) in the blood, with the detection limit at your depth (opt-in), HLA type, repeat expansions at the 82 disease loci of STRchive's catalog (Huntington's, Fragile X, ALS among them), of which [step 9b](09b-stranger.md) grades 62 by size and leaves 20 ungraded, telomere content, sex-chromosome check, coverage statistics, one HTML report and a MultiQC summary.
 
@@ -112,6 +112,8 @@ graph LR
 ## Privacy
 
 - Your reads, alignments and variants stay in `GENOME_DIR` on your disk. No script uploads data. A run still pulls images and fetches a few public files; [Why run locally?](why-local.md#network-calls-during-a-run) lists each one and what the HTML reports load when you open them.
+- Data leaves your machine only if you choose to: when you upload files to an imputation server or genealogy service ([step 40](40-export-consumer.md) exports genotypes at up to about 620,000 sites), connect an AI client to `og mcp`, or expose the live site. [Why run locally?](why-local.md#privacy-and-security) says what each one sends.
+- The outputs are not anonymised: they can hold your sample name and the paths of your machine. Read [Before you share outputs](nextflow.md#before-you-share-outputs) before you send a file to anyone.
 - The example outputs on these pages are invented or use placeholders. No page shows a real person's genotype, haplogroup, HLA type, score or sample name.
 - [Why run locally?](why-local.md) compares the cost and the exposure of the alternatives.
 
@@ -121,6 +123,7 @@ graph LR
 - [What the pipeline does not report](not-reported.md): the results left out on purpose and what short reads cannot see, each with its source. A missing result there is not a normal one.
 - [Genome viewer](viewer.md): open any finding in igv.js with your own reads, served from your computer only.
 - [Look up a variant, an rsID or a gene](lookup.md): your genotype at one site or every variant in one gene, with what the reports say about it.
+- [Use your results from an AI client](mcp.md): ask Claude, Codex or another MCP client about your runs and report, and what that shares (experimental).
 - [Multi-sample comparison](multi-sample.md): partners, siblings, parents; carrier overlap and shared variants.
 - [Long-read sequencing](long-read-guide.md): Nanopore and PacBio HiFi entry paths and which steps change.
 - [Whole exome sequencing](wes-guide.md): what an exome can and cannot feed into the pipeline.

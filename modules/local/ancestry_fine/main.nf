@@ -47,7 +47,7 @@ process ANCESTRY_FINE_GENOTYPE {
     def panel_extract = file("${moduleDir}/../../../scripts/lib/gvcf-panel-sites.sh", checkIfExists: true).text
     def extract = kind == 'gvcf'
         ? "bash gvcf-panel-sites.sh ${reference} ${panel}/panel/positions.tsv ${vcf}"
-        : "bcftools view -f PASS,. -T ${panel}/panel/positions.tsv -Ov ${vcf}"
+        : "bcftools view -f PASS,. -T ${panel}/panel/positions.tsv --trim-alt-alleles -Ov ${vcf}"
     """
     set -euo pipefail
     # As scripts/26b-ancestry-fine.sh: the awk reads the first sample column

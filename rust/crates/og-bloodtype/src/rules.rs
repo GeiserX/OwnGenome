@@ -18,6 +18,10 @@ pub const RHD_HYBRID_EXONS: [i64; 5] = [3, 4, 5, 6, 7];
 pub const NOT_DETERMINED: &str = "not determined";
 pub const NOT_ASSESSED: &str = "not assessed";
 
+/// The note of a null system whose null variants phase leaves on one copy
+/// or on both.
+const POSSIBLE_LOSS: &str = "possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both";
+
 /// The note of a system read from null rows, while the antigen reads present.
 const NULL_LIMIT: &str = "a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen";
 
@@ -488,7 +492,7 @@ fn null_copies<'a>(nulls: &[&'a Site]) -> NullCopies<'a> {
                 extra.push("phase places the null variants on the same chromosome".to_owned());
             } else {
                 ambiguous_phase = true;
-                extra.push("possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both".to_owned());
+                extra.push(POSSIBLE_LOSS.to_owned());
             }
         }
     }
@@ -559,19 +563,36 @@ fn with_lacks(mut row: Row, lacks: &[String], used: &[&Site]) -> Row {
     row
 }
 
+/// What lacking HPA-1a means beyond the shared platelet text: only an
+/// HPA-1a-negative person can make anti-HPA-1a, so an HPA-1a/1a person who
+/// lacks HPA-1b never gets it.
+const HPA1A_MEANING: &str = "HPA-1a is the platelet antigen most often behind FNAIT in white populations: an HPA-1a-negative (HPA-1b/1b) mother can make anti-HPA-1a against an HPA-1a-positive baby";
+
 /// The table's meaning column for the antigens the person lacks, as a note
 /// part: `lacks HPA-1a: <meaning>`. Only rows with a meaning (HPA, HNA) give one.
+/// HNA-5b is left out: ISBT defines HNA-5a (ITGAL*01) as the HNA-5 antigen,
+/// and no antibody against the c.2372C allele's product is established, so
+/// lacking it carries no antibody risk to name.
 fn meaning(system: &str, lacks: &[String], used: &[&Site]) -> Vec<String> {
     let text = used
         .iter()
         .map(|s| s.row.meaning.as_str())
         .find(|m| !m.is_empty())
         .unwrap_or_default();
+    let lacks: Vec<&String> = lacks
+        .iter()
+        .filter(|a| !(system == "HNA-5" && a.as_str() == "5b"))
+        .collect();
     if text.is_empty() || lacks.is_empty() {
         return Vec::new();
     }
     let prefix = format!("{}-", system.split('-').next().unwrap_or_default());
     let names: Vec<String> = lacks.iter().map(|a| format!("{prefix}{a}")).collect();
+    let text = if system == "HPA-1" && lacks.iter().any(|a| a.as_str() == "1a") {
+        format!("{HPA1A_MEANING}; {text}")
+    } else {
+        text.to_owned()
+    };
     vec![format!("lacks {}: {text}", names.join(", "))]
 }
 
@@ -921,6 +942,14 @@ fn system_abo(sites: &Genotyped) -> Row {
                 if let Some(n_a2) = a2 {
                     alleles.extend(rep("A1", n_a - n_a2).chain(rep("A2", n_a2)));
                     a_label = if n_a > n_a2 { "A1" } else { "A2" };
+                    if n_a > n_a2 {
+                        // c.1061delC marks the common A2 allele (A2.01) only:
+                        // the ISBT table lists rarer A2 alleles without it.
+                        extra.push(format!(
+                            "A1 is read from the absence of {}, so a rarer A2 allele without it also reads A1",
+                            s1061.row.hgvs
+                        ));
+                    }
                 } else {
                     alleles.extend(rep("A", n_a));
                     a_label = "A";
@@ -938,6 +967,16 @@ fn system_abo(sites: &Genotyped) -> Row {
         used.push(s796);
     }
     let mut low = false;
+    // c.796C>A is B's second marker: without it the c.796/c.803 check
+    // cannot run, so a B rests on c.803G>C alone.
+    let b_alone = n_b != 0 && s796.n.is_none();
+    if b_alone {
+        extra.push(format!(
+            "{}: {}: B read from c.803G>C alone",
+            s796.row.hgvs,
+            s796.status.as_str()
+        ));
+    }
     let mut pheno = format!("{a_label}{}", if n_b != 0 { "B" } else { "" });
     if pheno.is_empty() {
         pheno = "O".to_owned();
@@ -951,11 +990,22 @@ fn system_abo(sites: &Genotyped) -> Row {
                 .to_owned(),
         );
     }
+    if n_o2 != 0 {
+        // ISBT lists c.802G>A on ABO*AW.08 too: its other variants
+        // (c.220C>T, c.488C>T among them) are not in the table.
+        extra.push(
+            "c.802G>A is also carried by ABO*AW.08, a rare weak A allele these variants cannot tell from O.02"
+                .to_owned(),
+        );
+    }
     extra.push(
         "ABO alleles outside these five variants (weak A and B subgroups, cis-AB, O alleles other than O.01 and O.02) are not assessed"
             .to_owned(),
     );
-    let conf = if low { "low" } else { level_of(&used) };
+    let conf = match if low { "low" } else { level_of(&used) } {
+        "high" if b_alone => "medium",
+        c => c,
+    };
     if n_b != 0 && n_a != 0 {
         extra.push("A and B on different chromosomes assumed (no phase)".to_owned());
     }
@@ -1351,6 +1401,18 @@ fn bombay(rows: &mut [Row]) {
         null_system("H").expect("H"),
         null_system("Secretor").expect("Secretor"),
     );
+    if rows[h].phenotype == NOT_DETERMINED {
+        // Red-cell A and B are made on H: an ABO phenotype read while H is
+        // not determined does not exclude Bombay or para-Bombay.
+        if rows[abo].phenotype != NOT_DETERMINED && rows[abo].phenotype != NOT_ASSESSED {
+            rows[abo].add_note(if rows[h].note.contains(POSSIBLE_LOSS) {
+                "H (FUT1) status not determined: two or more FUT1 null variants were found and phase does not show whether they are on one chromosome or both; red-cell A and B expression needs H, so Bombay or para-Bombay is not excluded"
+            } else {
+                "H (FUT1) status not determined: red-cell A and B expression needs H, so Bombay or para-Bombay is not excluded"
+            });
+        }
+        return;
+    }
     if rows[h].phenotype != hs.minus {
         return;
     }
@@ -1483,6 +1545,15 @@ pub fn predict(sites: &Genotyped, rhd: &RhdDepth, rhd_row: &Locus) -> Result<Vec
             "weak secretor alleles (such as FUT2 c.418A>T, also written c.385A>T) and a deletion of the whole FUT2 gene are not assessed",
         );
     }
+    // C- is read from RHCE c.307 alone: an RHD-CE-D hybrid at the RHD locus
+    // can still put a partial C on the red cells.
+    if let Some(rhce) = rows.iter_mut().find(|r| r.system == "RhCE")
+        && rhce.phenotype.starts_with("C-")
+    {
+        rhce.add_note(
+            "C- is read from RHCE alone: partial C from an RHD-CE-D hybrid gene (such as RHD*DIIIa-CE(4-7)-D) is not assessed",
+        );
+    }
     bombay(&mut rows);
     let (mut first, rest): (Vec<Row>, Vec<Row>) =
         rows.into_iter().partition(|r| !r.lacks_high.is_empty());
@@ -1595,6 +1666,44 @@ mod tests {
                 assert_eq!(rows[2].confidence, confidence);
             }
         }
+    }
+
+    /// An ABO phenotype read while H is not determined says Bombay is not
+    /// excluded, and names unresolved FUT1 null phase when that is why; a
+    /// determined H adds nothing.
+    #[test]
+    fn abo_says_bombay_is_not_excluded_when_h_is_not_determined() {
+        let h = null_system("H").unwrap();
+        let secretor = null_system("Secretor").unwrap();
+        let rows = |h_row: Row, abo: &str| {
+            let mut rows = [
+                h_row,
+                Row::new("Secretor", secretor.plus, ".", "high", ""),
+                Row::new("ABO", abo, "O.01/O.01", "high", "abo note"),
+            ];
+            bombay(&mut rows);
+            rows
+        };
+        let phase = Row::not_determined("H", format!("null alleles: a x1, b x1; {POSSIBLE_LOSS}"));
+        let r = rows(phase, "O");
+        assert_eq!((&r[2].phenotype[..], r[2].confidence), ("O", "high"));
+        assert_eq!(
+            r[2].note,
+            "abo note; H (FUT1) status not determined: two or more FUT1 null variants were found \
+             and phase does not show whether they are on one chromosome or both; red-cell A and B \
+             expression needs H, so Bombay or para-Bombay is not excluded"
+        );
+        let r = rows(Row::not_determined("H", "FUT1 c.1051G>T: no call"), "A");
+        assert_eq!(
+            r[2].note,
+            "abo note; H (FUT1) status not determined: red-cell A and B expression needs H, so \
+             Bombay or para-Bombay is not excluded"
+        );
+        let r = rows(Row::new("H", h.plus, "H/H", "high", ""), "O");
+        assert_eq!(r[2].note, "abo note");
+        // An ABO row that is not read itself gets no note.
+        let r = rows(Row::not_determined("H", ""), NOT_DETERMINED);
+        assert_eq!(r[2].note, "abo note");
     }
 
     #[test]

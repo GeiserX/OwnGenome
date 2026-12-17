@@ -8,8 +8,8 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 |---|---|---|
 | **Positions tested** | ~3 billion (entire genome) | ~600,000-700,000 (preselected SNPs) |
 | **Coverage** | 100% of sequenceable genome | ~0.02% |
-| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs and a few selected indels |
-| **Cannot detect** | — | Rare variants, most indels, SVs, STR expansions, CNVs. A chip tests a few indels, written as I/D calls, but `chip-to-vcf.sh` cannot convert them ([indel probes](#indel-probes-are-not-assessed)) |
+| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs reliably and a few selected indels; some rare clinical probes, whose calls are often wrong |
+| **Cannot detect** | — | Rare variants reliably (most are not tested, and a rare call is often a false positive), most indels, SVs, STR expansions, CNVs. A chip tests a few indels, written as I/D calls, but `chip-to-vcf.sh` cannot convert them ([indel probes](#indel-probes-are-not-assessed)) |
 | **Raw data format** | FASTQ (reads) or BAM (aligned reads) | Text file of genotypes (no reads) |
 | **Typical file size** | 60-120 GB | 10-30 MB |
 | **Cost** | $200-1,000 | $79-229 |
@@ -44,7 +44,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 > - **The data.** On GRCh37 almost every heterozygous call carries the reference base at its position. Positions from another build land on unrelated bases, so about half of their heterozygous calls carry neither allele of the reference. When more than 10% of at least 200 heterozygous calls miss the reference base, the conversion stops, whatever the header says.
 > - **A small file.** With fewer than 200 heterozygous calls the homozygous calls decide. At chip sites most people carry the reference allele, so on GRCh37 most homozygous calls are the reference base; on another build about one in four is. When at least half of at least 200 homozygous calls are the reference base, the positions fit GRCh37. Under a third stops the conversion, whatever the header says. Otherwise the data cannot settle the build: the conversion goes on only when the header names build 37, or when you set `CHIP_BUILD=GRCh37` because you know the positions are on GRCh37. The log then says the build was not checked.
 >
-> A file on another build has to be lifted to GRCh37 first, or downloaded again.
+> OwnGenome does not convert a file from another build to GRCh37. For an old 23andMe file on build 36 (NCBI36, hg18), the simplest route is to download your raw data again: current 23andMe downloads are on GRCh37. If you cannot download it again, the file has to be lifted from build 36 to GRCh37 with another tool before `chip-to-vcf.sh` reads it. UCSC publishes a build 36 to GRCh37 chain, [`hg18ToHg19.over.chain.gz`](https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/), under the same terms as the GRCh37 to GRCh38 chain below. This guide gives no command for that step, because OwnGenome has no tested one. A raw file is not a VCF: its positions have to go to an interval format and back, and a site that the chain moves to the other strand needs its alleles complemented. After a liftover, the data check above still runs as a build-level check and stops files whose positions are on the wrong build, though it does not validate every individual lifted position.
 
 ---
 
@@ -99,6 +99,7 @@ A ready-to-use script is provided at `scripts/chip-to-vcf.sh`. It detects the fo
 export GENOME_DIR=/path/to/your/data
 ./scripts/chip-to-vcf.sh your_name            # auto-detect
 ./scripts/chip-to-vcf.sh your_name ancestrydna
+./scripts/chip-to-vcf.sh your_name auto male  # read as XY: one copy of X outside the PARs
 ```
 
 You can also run the steps manually:
@@ -139,6 +140,12 @@ tr -d '\r' < "${RAW}/${SAMPLE}_raw.txt" | awk -F'\t' -v OFS='\t' '/^#/ || NF == 
 # input order, and the index needs each chromosome in one block (AncestryDNA
 # lists its X pseudoautosomal rows after Y).
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$TSV" -o "$TSV"
+
+# Autosomes only. bcftools convert --tsv2vcf writes two letters as a two-copy
+# GT, which is wrong for MT, Y and a male's X outside the PARs, and it does
+# not join a locus given on both X and Y. chip-to-vcf.sh applies those copy
+# number and PAR rules: run it for X, Y and MT.
+awk -F'\t' '$2 ~ /^([1-9]|1[0-9]|2[0-2])$/' "$TSV" > "${TSV}.autosomes" && mv "${TSV}.autosomes" "$TSV"
 
 # --- Stage 1: Import genotypes + fix ref/alt (single step) ---
 #
@@ -229,9 +236,11 @@ At those sites Picard rejects a record as a reference mismatch unless `RECOVER_S
 
 The VCF identifies the converter in its header and leaves both nuclear and mitochondrial probes unfiltered (FILTER `.`). The ClinVar screen can check both sets of probes. Confirm array findings with clinical testing before using them to make health decisions.
 
-> **X/Y/MT chromosomes:** All chromosomes are converted. MT is renamed to chrM to match GRCh38 convention and keeps its positions: GRCh37's MT and GRCh38's chrM are both the rCRS, so it is not lifted (the hg19 chain maps hg19's own chrM, the Yoruba sequence, and would move m.1555 to 1553). MyHeritage and AncestryDNA MT positions are read as rCRS positions, as the GRCh37 build they name. 23andMe numbers its MT sites on hg19's chrM instead (its v5 site list puts m.3243 at 3244), so for a 23andMe file `chip-to-vcf.sh` first moves each MT position to the rCRS through the chrM block of `hg19ToHg38.over.chain.gz`, and drops a site that falls in one of that chain's gaps, printing how many it moved and dropped. The 23andMe-layout file of [step 40](40-export-consumer.md) writes rCRS MT positions, unlike 23andMe: `chip-to-vcf.sh` knows it by its first line (`# This data file was generated by OwnGenome`) and keeps those positions. Chip arrays cover very few mtDNA positions, so for mitochondrial haplogroup estimation, dedicated tools like [HaploGrep](https://haplogrep.i-med.ac.at/) that accept raw 23andMe files directly will give better results.
+Some chips test one base with two or more probes (the 23andMe v5 list has about 2,400 such positions). `chip-to-vcf.sh` writes one record per position. When the called probes agree, the record has their genotype and their IDs joined with `;`. When they disagree, for example one says the reference base and the other an ALT, the record has no genotype: one of the probes failed, and the ALT call alone would look surer than it is. The log counts both kinds.
 
-> **23andMe / AncestryDNA:** Place your file at `${GENOME_DIR}/${SAMPLE}/raw/${SAMPLE}_raw.txt`. Both are tab-separated but not in the same layout: AncestryDNA needs its own pre-step above (two allele columns, numeric chromosome codes), which `chip-to-vcf.sh` runs for you. AncestryDNA reports two alleles on X, Y and MT, so its genotypes there are diploid; 23andMe reports one allele there for a male.
+> **X/Y/MT chromosomes:** `chip-to-vcf.sh` converts all chromosomes; the manual steps above keep the autosomes only. MT is renamed to chrM to match GRCh38 convention and keeps its positions: GRCh37's MT and GRCh38's chrM are both the rCRS, so it is not lifted (the hg19 chain maps hg19's own chrM, the Yoruba sequence, and would move m.1555 to 1553). MyHeritage and AncestryDNA MT positions are read as rCRS positions, as the GRCh37 build they name. 23andMe numbers its MT sites on hg19's chrM instead (its v5 site list puts m.3243 at 3244), so for a 23andMe file `chip-to-vcf.sh` first moves each MT position to the rCRS through the chrM block of `hg19ToHg38.over.chain.gz`, and drops a site that falls in one of that chain's gaps, printing how many it moved and dropped. The 23andMe-layout file of [step 40](40-export-consumer.md) writes rCRS MT positions, unlike 23andMe: `chip-to-vcf.sh` knows it by its first line (`# This data file was generated by OwnGenome`) and keeps those positions. Chip arrays cover very few mtDNA positions, so for mitochondrial haplogroup estimation, dedicated tools like [HaploGrep](https://haplogrep.i-med.ac.at/) that accept raw 23andMe files directly will give better results.
+
+> **23andMe / AncestryDNA:** Place your file at `${GENOME_DIR}/${SAMPLE}/raw/${SAMPLE}_raw.txt`. Both are tab-separated but not in the same layout: AncestryDNA needs its own pre-step above (two allele columns, numeric chromosome codes), which `chip-to-vcf.sh` runs for you. AncestryDNA (and MyHeritage) write two allele letters on X, Y and MT even where there is one copy; 23andMe writes one letter there for a male. Two letters are not two copies, so `chip-to-vcf.sh` writes two equal letters on Y and MT as one copy, and two different letters there as a no-call. X outside the pseudoautosomal regions (PARs) is one copy in an XY sample, but the file does not say the sex: give it as the third argument (`male` or `female`). The script reads the sex as a ploidy assumption, `male` as XY and `female` as XX. Sex alone does not establish the chromosomes: a female can be 46,XY ([Rocha et al. 2011](https://pubmed.ncbi.nlm.nih.gov/21982289/) found 10 of 29 females with complete gonadal dysgenesis to be 46,XY), and the sex given or the sample can be wrong. With `male`, X outside the PARs is read like Y; without a sex, X calls outside the PARs stay as the file gives them and the log says so (X PAR rows are still joined with their Y rows and checked). With `female`, a call on Y outside the PARs conflicts with the XX assumption: it is written as a no-call, not assessed, and the log warns. To keep those Y calls, run the script again without the sex argument: Y outside the PARs is then written as one-copy calls, and X as the file gives it. The PARs are two copies in typical XX and XY samples. GRCh37 holds their sequence on both X and Y, so a row on a Y PAR is read at its X position. When the file also has that X row, the locus is written once: with the call when the other row is a no-call, and as a no-call when the two calls differ. A PAR row with one letter cannot say which two bases are there, so it is a no-call (not assessed).
 
 #### Indel probes are not assessed
 
@@ -239,11 +248,11 @@ The VCF identifies the converter in its header and leaves both nuclear and mitoc
 
 ### Optional: Imputation
 
-Imputation can expand your 600K chip variants to ~40M by predicting untyped genotypes from population reference panels. This significantly improves PRS variant matching.
+Imputation predicts untyped genotypes from a population reference panel, so far more sites than your 600K chip variants come back. This significantly improves PRS variant matching. The panel sizes differ: HRC r1.1 has about 39 million sites, TOPMed r2 about 300 million. How many sites a job returns, and how many are left after the R2 filter, depends on the panel version, the chromosomes, the job options and the filter. Most TOPMed sites are rare, and one array imputes them poorly.
 
 1. Prepare per-chromosome VCFs from the hg19 data
 2. Upload to the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) — accepts single-sample submissions and outputs GRCh38 natively. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
-3. Download the imputed VCF, filter to R2 > 0.3, and use it as the input for PRS (step 25). Keep running PharmCAT (step 7) on the chip VCF: imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured
+3. Download the imputed VCF, filter to R2 > 0.3, and use it as the input of [step 25](25-prs.md) (PRS) only. Do not use it for the ClinVar screen or other clinical steps: R2 is an estimate of how well a marker imputes across the whole batch, not the chance that your own predicted genotype is right, and it can overstate accuracy for ancestries the reference panel covers poorly. An imputed rare allele needs clinical confirmation before it guides anything (Limitation 4 below). Keep running PharmCAT (step 7) on the chip VCF: imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured
 
 > **Note on Michigan Imputation Server:** MIS may require multiple samples per job (see [step 14 docs](14-imputation-prep.md)). TOPMed is generally more accessible for single-sample chip data. Check each server's current policies before uploading.
 
@@ -255,18 +264,18 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 | Step | Name | Why It Works | Notes |
 |---|---|---|---|
-| **6** | ClinVar screen | Checks your variants against known pathogenic entries | Only sites on the chip can match. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
-| **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). Large ROH (>1 MB) are detectable. |
+| **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). The report lists autosomal runs of 5 Mb or more outside the centromere and heterochromatin bands; shorter runs are only in `vcf/${SAMPLE}_roh.txt` (bash) or `roh/${SAMPLE}_roh.txt` (Nextflow). |
 
 ### Works with Limitations
 
 | Step | Name | Limitation |
 |---|---|---|
+| **6** | ClinVar screen | Only sites on the chip can match, and a rare pathogenic match can be a chip error. In Weedon et al., sequencing confirmed only 16% of chip heterozygous calls of very rare variants (frequency below 0.001%), and 20 of 21 people with consumer chip data had at least one false-positive rare pathogenic variant. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
 | **7** | PharmCAT | Star alleles only from the drug-response positions your chip tested. It calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions. Expect 888+ missing PGx positions. A gene whose tested positions match the reference can come out normal (\*1/\*1) while an untested allele is present (limitation 3 below). CYP2D6 cannot be called: it needs copy-number evidence from reads. In the Nextflow pipeline a `chip-to-vcf.sh` VCF reaches PharmCAT only with `--allow_unfiltered true`. Always compare with WGS results if available. |
 | **13** | VEP annotation | Runs, but annotating 600K variants is much less useful than annotating 5M. The rare, potentially significant variants are the ones arrays miss. |
 | **17** | CPSR | Runs, but cancer predisposition screening on chip data has very low sensitivity. Most pathogenic variants in cancer genes are rare and not on the chip. A negative CPSR result from chip data does NOT rule out cancer predisposition. |
 | **25** | PRS | pgsc_calc gives a score a sum only when at least 75% of its variants are in your genotypes. A chip holds about 12% of the variants of the large scores (millions of variants), so those get no sum; the small ones (a few hundred variants or fewer, such as PGS000004, PGS000334 and PGS000055) can pass. Imputation (step 14) first gives the large scores a chance. A chip VCF already has your reference calls, so no gVCF is needed. |
-| **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
+| **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Step 26 runs inside step 25's pgsc_calc run, so it also needs a PRS scoring file, and it gives a result only when at least one score passes the 75% match minimum. When every score falls under it, the run writes no ancestry table. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
 | **27** | CPIC lookup | Drug-gene recommendations, only as good as step 7. A gene called with unread defining positions gets `[incomplete: positions not read: ...]` after its phenotype. A non-normal call keeps its non-normal status and its drug list. Any other call, such as a normal-looking \*1/\*1, gets the status `incomplete` and no drug guidance. Confirm any result in a clinical lab before it changes a prescription. |
 
 ### Does Not Work
@@ -296,17 +305,17 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | Analysis | Usefulness | Confidence |
 |---|---|---|
 | **Pharmacogenomics** | Moderate (screening) | Calls many genes, but misses some critical ones (e.g., CYP2C19, VKORC1) depending on chip version and cannot call CYP2D6. A gene can come out normal while an untested allele is present (e.g., CYP3A5). Confirm in a clinical lab before any prescribing decision. |
-| **Carrier screening** | Low-moderate | Only finds carriers for variants on the chip |
+| **Carrier screening** | Low | Only finds carriers for variants on the chip, and a rare carrier call can be a chip error: confirm it in a clinical lab |
 | **Cancer predisposition** | Very low | Most pathogenic variants are rare and NOT on the chip |
 | **Polygenic risk scores** | Low-Moderate | Matches a small share of large scoring files. Raw scores differ substantially from WGS and are not comparable without a matched reference cohort. |
-| **Ancestry** | N/A via pipeline | Use your provider's ancestry tools or HaploGrep for mt haplogroup |
+| **Ancestry** | Limited | Step 26 works with the ancestry panel installed and at least one PRS score that passes the match minimum (see the table above). It places you among five continental groups only. For regional ancestry locally, opt-in [step 26b](26b-ancestry-fine.md) runs on a chip VCF with enough reference calls and its own installed panel, without needing a passing PRS score; otherwise use your provider's tools, and for the mt haplogroup use HaploGrep. |
 
 ### From chip data + imputation
 
 | Analysis | Usefulness | Confidence |
 |---|---|---|
 | **PRS** | High | Comparable to WGS for well-imputed regions |
-| **ClinVar screening** | Moderate | Imputed rare variants have lower confidence (check R2 scores) |
+| **ClinVar screening** | Not recommended | Imputed rare variants are predictions that impute poorly, and an R2 score cannot confirm one person's genotype (limitation 4 below): confirm any hit in a clinical lab |
 | **PharmCAT** | Not improved | Run it on the chip VCF, not the imputed one. Imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured. |
 
 ### What you cannot learn regardless of imputation
@@ -331,7 +340,7 @@ Convert to GRCh38 VCF (bcftools + liftover, see above)
          |
          +---> Step 25: PRS (polygenic risk scores)
          |
-         +---> Step 6:  ClinVar screen (limited but useful)
+         +---> Step 6:  ClinVar screen (limited; confirm any rare hit)
          |
          +---> Step 11: ROH analysis
          |
@@ -361,16 +370,18 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 
 4. **Imputed genotypes are predictions, not observations.** Imputation accuracy varies by ancestry and local linkage disequilibrium. Common variants (MAF > 5%) impute well. Rare variants (MAF < 1%) impute poorly and should not be used for clinical decisions.
 
-5. **If you find something concerning, get WGS.** Chip data is a screening tool. Any significant finding should be confirmed with either WGS or targeted Sanger sequencing through a clinical lab.
+5. **If you find something concerning, get a clinical confirmatory test.** Chip data is a screening tool. Any significant finding must be confirmed by a clinically accredited laboratory (CLIA/CAP or ISO 15189), usually targeted sequencing of that variant, ordered through a doctor or genetic counsellor. Consumer WGS run through this pipeline is a research result and does not confirm or rule out a chip finding.
 
 ---
 
 ## Cost Comparison: Getting More from Your Data
 
+These options are for broader personal exploration, not clinical confirmation: none of them confirms a chip finding (see limitation 5 above).
+
 | Approach | Cost | Variants | Best For |
 |---|---|---|---|
 | Chip alone | $0 (already have data) | ~600K | PharmCAT, basic PRS |
-| Chip + imputation | $0 (free servers) | ~40M (imputed) | Better PRS |
+| Chip + imputation | $0 (free servers) | Millions imputed (depends on panel and R2 filter) | Better PRS |
 | Budget WGS (Novogene) | $200-400 | ~5M (observed) | Full pipeline |
 | Standard WGS (Nebula, Dante) | $300-600 | ~5M (observed) | Full pipeline + data retention |
 

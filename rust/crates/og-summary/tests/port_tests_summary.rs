@@ -922,6 +922,22 @@ fn telomere_counts_require_enough_reads_at_the_observed_depth() {
     assert!(matches!(telomere, Value::Object(o) if !o.contains_key("low_reads")));
 }
 
+/// A shallow BAM: 20 million 150 bp reads are about 1x, where the
+/// depth-scaled floor is 65 reads. 80 reads are too few to be stable, so the
+/// floor stays at 500.
+#[test]
+fn telomere_floor_has_a_minimum_on_a_shallow_bam() {
+    let d = Sample::new("telomere-shallow", "S");
+    for (count, low) in [(80, "true"), (499, "true"), (500, "false")] {
+        d.put(TELOMERE, format!("PID\tsample\ttotal_reads\tread_lengths\tintratel_reads\ttotal_reads_with_tel_gc\ttel_content\nS\ttumor\t20000000\t150\t{count}\t5000000\t16\n"));
+        let summary = d.collect();
+        let telomere = data(&summary, "telomere");
+        expect(telomere, "depth", "1.0");
+        expect(telomere, "read_floor", "500");
+        expect(telomere, "low_reads", low);
+    }
+}
+
 #[test]
 fn the_readers_agree_on_clinvar_stars() {
     let statuses = [
@@ -1174,11 +1190,17 @@ fn repeat_sizing_uses_flanking_spanning_and_in_repeat_evidence() {
     };
     expect(locus("HTT"), "normal_max", r#""26""#);
     expect(locus("HTT"), "zone", r#""27-35""#);
-    assert!(string(locus("HTT"), "zone_label").contains("may expand in offspring"));
+    assert!(string(locus("HTT"), "zone_label").contains("mostly when passed on by the father"));
     assert!(string(locus("HTT"), "zone_citation").contains("NBK1305"));
     expect(locus("FMR1"), "zone", r#""""#);
     expect(locus("ATXN1"), "zone", r#""""#);
     expect(locus("DMPK"), "zone", r#""35-49""#);
+    // ACMG's 2024 DM1 standard calls 35-49 a variable allele; the label
+    // gives that term beside GeneReviews' premutation (mutable normal).
+    let dmpk = string(locus("DMPK"), "zone_label");
+    assert!(dmpk.starts_with("variable allele (ACMG 2024"), "{dmpk}");
+    assert!(dmpk.contains("premutation"), "{dmpk}");
+    assert!(dmpk.contains("may expand in offspring"), "{dmpk}");
     expect(locus("LOCUS_FL"), "sizing", r#""flanking_only""#);
     expect(locus("LOCUS_SP"), "sizing", r#""sized""#);
     expect(
@@ -1774,8 +1796,19 @@ fn mito_polyc_and_allele_specific_annotation_keep_distinct_readings() {
             .all(|item| !matches!(string(item, "pos"), "73" | "9000"))
     );
 
+    // Without a ClinVar file no allele was looked up: the summary gives no
+    // count, not a count of 0, and says why.
     annotate_mito(&d, false);
-    expect(data(&d.collect(), "mito"), "annotation.clinvar_plp", "0");
+    let summary = d.collect();
+    let annotation = at(data(&summary, "mito"), "annotation");
+    assert!(
+        string(annotation, "clinvar").starts_with("not annotated"),
+        "{annotation:?}"
+    );
+    assert!(
+        matches!(annotation, Value::Object(fields) if !fields.contains_key("clinvar_plp")),
+        "{annotation:?}"
+    );
 }
 
 #[test]

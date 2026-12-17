@@ -234,7 +234,9 @@ fn sca8_uses_same_copy_combined_repeats_when_phase_is_immaterial() {
     let ctg_het = sca8_record("ATXN8OS", "45/60", "45-45/60-60", "full_mutation");
     let ls = loci("unphased-sca8", &format!("{cta_het}{ctg_het}"));
     let row = locus(&ls, "ATXN8OS");
-    assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+    // 53/76 or 61/68: both pairings reach 54, so the locus is for review.
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    assert!(text(at(row, &["clinical_note"])).contains("53/76 or 61/68"));
     assert!(text(at(row, &["clinical_note"])).contains("do not resolve"));
 
     let ctg_short = sca8_record("ATXN8OS", "15/20", "15-15/20-20", "normal");
@@ -257,6 +259,47 @@ fn sca8_uses_same_copy_combined_repeats_when_phase_is_immaterial() {
         assert_eq!(text(at(row, &["clinical_status"])), "normal");
         assert!(text(at(row, &["clinical_note"])).contains("25/30"));
     }
+}
+
+#[test]
+fn sca8_grades_both_pairings_when_both_tracts_differ() {
+    // CTA 8/16 with CTG 39/40 pairs as 47/56 or 48/55. Stranger grades the
+    // CTG tract normal, yet both pairings reach the review range.
+    let cta = sca8_record("ATXN8OS_CTA", "8/16", "8-8/16-16", ".");
+    let ctg = sca8_record("ATXN8OS", "39/40", "39-39/40-40", "normal");
+    let sec = section(
+        "both-pairings-sca8",
+        &format!("{cta}{ctg}"),
+        Some(ASSETS),
+        None,
+    );
+    let row = locus(&named_loci(&sec), "ATXN8OS").clone();
+    assert_eq!(text(at(&row, &["clinical_status"])), "review");
+    assert!(text(at(&row, &["clinical_note"])).contains("47/56 or 48/55"));
+    let Value::Array(flagged) = at(&sec, &["data", "flagged"]) else {
+        panic!("flagged is not a list")
+    };
+    assert!(
+        flagged
+            .iter()
+            .any(|f| get(f, "locus").map(text) == Some("ATXN8OS")),
+        "SCA8 is flagged"
+    );
+
+    // CTA 8/30 with CTG 20/30 pairs as 28/60 or 38/50: only one pairing
+    // reaches 54, so the size range is uncertain, not review and not normal.
+    let cta = sca8_record("ATXN8OS_CTA", "8/30", "8-8/30-30", ".");
+    let ctg = sca8_record("ATXN8OS", "20/30", "20-20/30-30", "normal");
+    let ls = loci("one-pairing-sca8", &format!("{cta}{ctg}"));
+    let row = locus(&ls, "ATXN8OS");
+    assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+
+    // CTA 8/10 with CTG 20/30: 28/40 or 38/30, both within 15-50.
+    let cta = sca8_record("ATXN8OS_CTA", "8/10", "8-8/10-10", ".");
+    let ctg = sca8_record("ATXN8OS", "20/30", "20-20/30-30", "normal");
+    let ls = loci("usual-pairings-sca8", &format!("{cta}{ctg}"));
+    let row = locus(&ls, "ATXN8OS");
+    assert_eq!(text(at(row, &["clinical_status"])), "normal");
 }
 
 #[test]
@@ -406,6 +449,47 @@ fn locus_specific_intermediate_results_use_penetrance_and_sequence_caveats() {
         let row = locus(&ls, gene);
         assert_eq!(text(at(row, &["clinical_status"])), "review");
         assert!(text(at(row, &["clinical_note"])).contains(note), "{row:?}");
+    }
+}
+
+#[test]
+fn sca6_19_and_20_repeats_carry_the_disputed_range_note() {
+    for (n, bounds, want, note) in [
+        (19, "19-19", "review", "Sources differ on 19 CAG repeats"),
+        (20, "20-20", "review", "20 CAG repeats have been reported"),
+        // An interval across 19 and 20 does not resolve which note applies.
+        (20, "19-20", "uncertain", "does not resolve"),
+        (22, "21-23", "action", "spinocerebellar ataxia type 6"),
+    ] {
+        let row = rec(
+            "CACNA1A",
+            SPAN2,
+            &format!("13/{n}"),
+            &format!("13-13/{bounds}"),
+            ["12/12", "0/0", "0/0"],
+            if n > 20 {
+                "full_mutation"
+            } else {
+                "pre_mutation"
+            },
+        );
+        let ls = loci(&format!("sca6-{bounds}"), &row);
+        let row = locus(&ls, "CACNA1A");
+        assert_eq!(text(at(row, &["clinical_status"])), want, "{row:?}");
+        assert!(text(at(row, &["clinical_note"])).contains(note), "{row:?}");
+    }
+    // 18 repeats is in the normal range: no locus note.
+    let row = rec(
+        "CACNA1A",
+        SPAN2,
+        "13/18",
+        "13-13/18-18",
+        ["12/12", "0/0", "0/0"],
+        "normal",
+    );
+    let ls = loci("sca6-18", &row);
+    if let Some((_, row)) = ls.iter().find(|(k, _)| k == "CACNA1A") {
+        assert!(get(row, "clinical_note").is_none(), "{row:?}");
     }
 }
 
@@ -642,4 +726,85 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
         Value::Array(xs) => assert!(get(&xs[0], "penetrance").is_none(), "{sec:?}"),
         other => panic!("{other:?}"),
     }
+}
+
+/// AR 36-37 CAG is a range of reduced penetrance for SBMA (GeneReviews:
+/// Spinal and Bulbar Muscular Atrophy); full penetrance starts at 38. Under
+/// STRchive's thresholds (normal 34, pathogenic 38) Stranger reads it as
+/// plain `pre_mutation`. AR is on the X, so ExpansionHunter sizes one copy
+/// for a male and two for a female: one copy of 36 reads as a possible
+/// cause of SBMA, two copies with a 36 read as a carried allele. A count of
+/// 35 keeps Stranger's grade alone. The counts are invented.
+#[test]
+fn ar_names_its_reduced_penetrance_range_by_copy_count() {
+    let ar = |gt: &str, so: &str, cn: &str, ci: &str, ad: [&str; 3]| {
+        rec("AR", so, cn, ci, ad, "pre_mutation")
+            .replace(
+                "STR_NORMAL_MAX=26;STR_PATHOLOGIC_MIN=36",
+                "STR_NORMAL_MAX=34;STR_PATHOLOGIC_MIN=38",
+            )
+            .replace("\t0/1:", &format!("\t{gt}:"))
+    };
+    let one = ar("1", "SPANNING", "36", "36-36", ["12", "0", "0"]);
+    let ls = loci("ar-one-copy", &one);
+    let row = locus(&ls, "AR");
+    assert_eq!(text(at(row, &["penetrance"])), "36-37");
+    assert!(text(at(row, &["penetrance_citation"])).contains("NBK1333"));
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("one AR copy (as in a male)"), "{note}");
+    assert!(note.contains("may or may not cause"), "{note}");
+    assert!(note.contains("full penetrance starts at 38"), "{note}");
+    assert!(text(at(row, &["clinical_citation"])).contains("NBK1333"));
+
+    let two = ar(
+        "0/1",
+        "SPANNING/SPANNING",
+        "22/36",
+        "22-22/36-36",
+        ["12/12", "0/0", "0/0"],
+    );
+    let ls = loci("ar-two-copies", &two);
+    let row = locus(&ls, "AR");
+    assert_eq!(text(at(row, &["penetrance"])), "36-37");
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("two AR copies (as in a female)"), "{note}");
+    assert!(note.contains("usually not affected"), "{note}");
+    assert!(!note.contains("as in a male"), "{note}");
+
+    let below = ar("1", "SPANNING", "35", "35-35", ["12", "0", "0"]);
+    let ls = loci("ar-35", &below);
+    let row = locus(&ls, "AR");
+    assert!(get(row, "penetrance").is_none(), "{row:?}");
+    assert!(get(row, "clinical_status").is_none(), "{row:?}");
+    assert_eq!(text(at(row, &["status"])), "pre_mutation");
+}
+
+#[test]
+fn ar_preserves_higher_range_companion_over_reduced_penetrance() {
+    let ar = |gt: &str, so: &str, cn: &str, ci: &str, ad: [&str; 3], st: &str| {
+        rec("AR", so, cn, ci, ad, st)
+            .replace(
+                "STR_NORMAL_MAX=26;STR_PATHOLOGIC_MIN=36",
+                "STR_NORMAL_MAX=34;STR_PATHOLOGIC_MIN=38",
+            )
+            .replace("\t0/1:", &format!("\t{gt}:"))
+    };
+    let higher = ar(
+        "1/2",
+        "SPANNING/SPANNING",
+        "36/40",
+        "36-36/40-40",
+        ["12/12", "0/0", "0/0"],
+        "full_mutation",
+    );
+    let ls = loci("ar-36-40", &higher);
+    let row = locus(&ls, "AR");
+    assert_eq!(text(at(row, &["clinical_status"])), "action");
+    assert_eq!(text(at(row, &["clinical_allele_status"])), "review/action");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("40 repeats"), "{note}");
+    assert!(note.contains("above the 36–37 range"), "{note}");
+    assert!(text(at(row, &["clinical_citation"])).contains("NBK1333"));
 }

@@ -1,0 +1,1 @@
+- Nextflow refuses a BAM or CRAM row without a VCF when a read group says `PL:PACBIO` or `PL:ONT`. Such a row would be called by DeepVariant's short-read model, which gives wrong calls on long reads. Give the row a VCF from a long-read caller beside the BAM (`docs/35-paralogs.md`).

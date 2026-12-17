@@ -86,13 +86,13 @@ A haplogroup is a branch of the maternal family tree. The routes below are free 
 | Decoding Us Navigator, `https://decoding-us.com/download` | free | nothing: the app runs on your computer and reads your BAM or CRAM | haplogroup placement and coverage metrics; you choose later whether to publish anonymised summaries | an alpha (v0.1.0-beta.1, 2026-09-03); its mtDNA tree is on T2T-CHM13 coordinates, not the rCRS names haplogrep3 uses; we have not run it on a GRCh38 BAM |
 | YFull mtDNA analysis | free after a paid YFull Y analysis (step 37) | the FASTA above | your branch on the MTree, your mutations against the rCRS and the RSRS | YFull's FAQ says it analyses FASTA files of the full mtDNA sequence; its order page says the free mtDNA analysis opens only after payment for the Y. We found no mtDNA-only order on its site |
 
-Names differ between trees. haplogrep3 uses PhyloTree 17 names (`phylotree-fu-rcrs@1.2`); FamilyTreeDNA Discover uses its own Mitotree (release 2026.10.07 on the day we checked), and YFull its MTree, which started from PhyloTree 17. If a link shows no page, type the haplogroup into the service's search: Discover offers the nearest branch it has.
+Names differ between trees. haplogrep3 uses the names of PhyloTree 17 Forensic Update (`phylotree-fu-rcrs@1.2`; [Dür et al. 2021](https://doi.org/10.3390/ijms22115747)), which keeps PhyloTree 17's names and adds subclades; FamilyTreeDNA Discover uses its own Mitotree (release 2026.10.07 on the day we checked), and YFull its MTree, which started from PhyloTree 17. If a link shows no page, type the haplogroup into the service's search: Discover offers the nearest branch it has.
 
 ## Runtime
 4 to 22 seconds for the chrM extraction, haplogrep3 and haplocheck together, measured in three 30-40x WGS runs ([runtime](hardware-requirements.md#runtime-per-step)).
 
 ## Interpretation
 - Common European haplogroups: H, U, J, T, K, V, W, X
-- Output includes quality score (0-1): >0.9 = high confidence
+- Output includes a quality score (0-1): how well your variants fit the named branch. Above 0.9 is Haplogrep's green tier (0.8 to 0.9 is a warning, 0.8 or less an error). It does not rule out a second branch that fits as well: the step asks for one hit, so a tie between two branches is not shown
 - Discordant variants alone do not establish heteroplasmy. Read step 20's allele fractions and haplocheck's contamination report alongside the haplogroup.
 - Contamination `YES` with a level of a few percent: compare with step 33's VerifyBamID2 estimate, which reads the nuclear genome. The two can differ when the mtDNA copy number differs between the two people's cells.

@@ -1,0 +1,1 @@
+- The glossary now defines allele frequency as a share of gene copies, not of people (an AF of 1% is about 2% of people with a copy), and gives gnomAD v4.1's sample counts. The live page's frequency strip says the same.

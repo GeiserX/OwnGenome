@@ -159,7 +159,8 @@ if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok 'a failing grep exits 2 with no ans
 # The workflow reads each answer where it should.
 has() { if grep -qF -- "$2" "$YML"; then ok "freshness.yml: $1"; else bad "freshness.yml: $1 (missing: $2)"; fi; }
 has 'the scope job runs the script' 'scope=$(FRESHNESS_HEAD="$HEAD_SHA" scripts/ci/freshness-scope.sh "$BASE")'
-has 'self-tests runs when og must be built' "if: \${{ !cancelled() && needs.freshness-scope.outputs.build != 'false' }}"
+# Inside the train-only gate (scripts/ci/check-ci-keys.sh): \${{ <gate> && (<condition>) }}.
+has 'self-tests runs when og must be built' "&& (!cancelled() && needs.freshness-scope.outputs.build != 'false') }}"
 has 'pull-request runs on its scope' "needs.freshness-scope.outputs.pull_request != 'false'"
 has 'pull-request needs the scope job' 'needs: [freshness-scope, self-tests]'
 has 'the link step reads links' "if: steps.changed.outputs.links == 'true'"

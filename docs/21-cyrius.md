@@ -8,7 +8,7 @@ Calls CYP2D6 star alleles (diplotypes) from your WGS BAM using Illumina's Cyrius
 
 ## Why
 
-PharmCAT (step 7) calls no CYP2D6 from a VCF. Cyrius was purpose-built by Illumina to resolve CYP2D6 using read-depth patterns across the CYP2D6/CYP2D7 region. It is the second CYP2D6 caller beside pypgx (step 32): [step 36](36-pgx-consensus.md) passes a CYP2D6 call to PharmCAT only when the two agree. Without Cyrius, no CYP2D6 call reaches PharmCAT, because one depth-based caller alone is not enough to steer drug guidance.
+PharmCAT (step 7) calls no CYP2D6 from a VCF. Cyrius was purpose-built by Illumina to resolve CYP2D6 using read-depth patterns across the CYP2D6/CYP2D7 region. It is the second CYP2D6 caller beside pypgx (step 32): [step 36](36-pgx-consensus.md) passes a CYP2D6 call to PharmCAT only when the two agree. They are distinct callers, but both read copy number from the depth of the same alignment, so an alignment artefact can make them agree. Without Cyrius, no CYP2D6 call reaches PharmCAT, because one depth-based caller alone is not enough to steer drug guidance.
 
 ## Tool
 
@@ -80,7 +80,7 @@ Common results and what they mean:
 - `*1/*2` -- Normal metabolizer (*2 is also functional)
 - `*1/*4` -- Intermediate metabolizer (*4 is non-functional)
 - `*4/*4` -- Poor metabolizer (no functional copies)
-- `*1/*1xN` -- Ultrarapid metabolizer (gene duplication, N extra copies)
+- `*1/*1x2` -- Ultrarapid metabolizer (gene duplication: `x2` means two copies of `*1` on that chromosome, so three functional copies in all; a literal `xN` means the number of copies is not known)
 - `*5/*5` -- Poor metabolizer (whole gene deletion)
 
 Look up your specific diplotype at [PharmGKB CYP2D6](https://www.pharmgkb.org/gene/PA128) for the corresponding metabolizer phenotype and drug implications.
@@ -92,13 +92,13 @@ Codeine, tramadol, oxycodone, tamoxifen, ondansetron, atomoxetine, most tricycli
 ## Limitations
 
 - Cyrius works best with 30X+ WGS data. Lower coverage may produce uncertain calls.
-- Rare hybrid alleles (e.g., *36, *68) may not be resolved.
+- Cyrius was built to call the common CYP2D6/CYP2D7 hybrids, such as *36+*10 and *68+*4 (Chen et al. 2021, PMID 33462347). Rarer hybrids, and star alleles added to PharmVar after 2021, may be miscalled or not called (see the BCyrius study below).
 - Cyrius only calls CYP2D6. For other pharmacogenes, rely on PharmCAT (step 7).
 - **Cyrius has not been updated since May 2021** (v1.1.1). A 2025 study (BCyrius, PMID 39901590) found Cyrius fails to call or miscalls 50/360 simulated samples (13.9%) due to its outdated star allele database. Consider Aldy as an alternative (see below).
 
 ## Recommended Alternative: Aldy
 
-[Aldy](https://github.com/0xTCG/aldy) v4.8.3 is a leading CYP2D6 caller for short-read WGS data. A systematic comparison (Twesigomwe et al. 2020, PMID 32789024) found Aldy was "the best performing algorithm in calling CYP2D6 structural variants." It identifies 92.2% of currently defined minor star alleles (vs 85.6% for Cyrius) and is actively maintained with the current PharmVar database.
+[Aldy](https://github.com/0xTCG/aldy) v4.8.3 is a leading CYP2D6 caller for short-read WGS data. A systematic comparison of Aldy v2.2.3, Astrolabe and Stargazer (Twesigomwe et al. 2020, PMID 32789024) found Aldy was "the best performing algorithm in calling CYP2D6 structural variants." In the 2025 BCyrius study, which simulated all known CYP2D6 haplotypes (PMID 39901590), Aldy v4.6 identified 92.2% of the defined minor star alleles and Cyrius 85.6%. Aldy is actively maintained with the current PharmVar database.
 
 Aldy also calls 37 additional pharmacogenes (CYP2C19, CYP2B6, UGT1A1, NAT2, DPYD, SLCO1B1, etc.), which can supplement PharmCAT results.
 
@@ -133,5 +133,5 @@ docker run --rm --user root \
 - [Aldy GitHub](https://github.com/0xTCG/aldy) — recommended alternative
 - [PharmGKB CYP2D6](https://www.pharmgkb.org/gene/PA128)
 - [CPIC CYP2D6 guidelines](https://cpicpgx.org/genes-drugs/)
-- [Chen et al. 2021 (Cyrius paper)](https://doi.org/10.1038/s41397-021-00244-y)
+- [Chen et al. 2021 (Cyrius paper)](https://doi.org/10.1038/s41397-020-00205-5)
 - [Twesigomwe et al. 2020 (CYP2D6 caller comparison)](https://doi.org/10.1038/s41525-020-0135-2)

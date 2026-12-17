@@ -157,6 +157,19 @@ reject 'chr1 length 249250621 is incompatible' bash "$checker" alignment grch37.
 printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n' | samtools view -b -o subset.bam
 bash "$checker" alignment subset.bam ref.fa ref.fa.fai ""
 
+# A row without a VCF is called with DeepVariant's short-read model (the fifth
+# argument): a PacBio or ONT read group is refused; with a VCF it passes.
+printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n@RG\tID:hifi\tSM:S\tPL:PACBIO\n' |
+  samtools view -b -o hifi.bam
+reject 'a read group says PL:PACBIO' bash "$checker" alignment hifi.bam ref.fa ref.fa.fai "" WGS
+bash "$checker" alignment hifi.bam ref.fa ref.fa.fai "" ""
+printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n@RG\tID:a\tSM:S\tPL:ILLUMINA\n@RG\tID:b\tSM:S\tPL:ont\n' |
+  samtools view -b -o ont.bam
+reject 'a read group says PL:ONT' bash "$checker" alignment ont.bam ref.fa ref.fa.fai "" WES
+printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n@RG\tID:a\tSM:S\tPL:ILLUMINA\n' |
+  samtools view -b -o illumina.bam
+bash "$checker" alignment illumina.bam ref.fa ref.fa.fai "" WGS
+
 printf '>chr1\nACGT\n' > tiny.fa
 samtools faidx tiny.fa
 samtools dict tiny.fa > tiny.dict
@@ -172,4 +185,23 @@ reject 'has M5 00000000000000000000000000000000' \
 printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:4\n' |
   samtools view -C -T tiny.fa -o tiny.cram
 bash "$checker" alignment tiny.cram tiny.fa tiny.fa.fai tiny.dict
+
+# The caller writes every read under one sample name, so read groups of two
+# samples stop the run; several read groups of one sample, or none with SM,
+# go on.
+tiny_header() { printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:4\n%b' "$1"; }
+tiny_header '@RG\tID:a\tSM:ALPHA\n@RG\tID:b\tSM:BETA\n' |
+  samtools view -b -o two-samples.bam
+reject 'read groups name 2 samples (ALPHA, BETA)' \
+  bash "$checker" alignment two-samples.bam tiny.fa tiny.fa.fai tiny.dict
+tiny_header '@RG\tID:a\tSM:ALPHA\n@RG\tID:b\tSM:BETA\n' |
+  samtools view -C -T tiny.fa -o two-samples.cram
+reject 'read groups name 2 samples (ALPHA, BETA)' \
+  bash "$checker" alignment two-samples.cram tiny.fa tiny.fa.fai tiny.dict
+tiny_header '@RG\tID:a\tSM:ALPHA\n@RG\tID:b\tSM:ALPHA\n' |
+  samtools view -b -o one-sample.bam
+bash "$checker" alignment one-sample.bam tiny.fa tiny.fa.fai tiny.dict > one-sample.log
+grep -F 'its read groups name sample ALPHA' one-sample.log
+tiny_header '@RG\tID:a\tPL:ILLUMINA\n' | samtools view -b -o no-sm.bam
+bash "$checker" alignment no-sm.bam tiny.fa tiny.fa.fai tiny.dict
 printf 'Synthetic input validation checks passed.\n'

@@ -432,8 +432,8 @@ fn broken_rows_are_refused_by_the_reader_and_by_og_cn_bed() {
 // 2. one owner per locus
 
 /// The only rows allowed to overlap a Parascopy model, each for a stated
-/// reason: step 41 runs by default and Parascopy is opt-in, so the RhD
-/// deletion stays a depth row; RHCE's model holds RHD as a paralog copy and
+/// reason: step 41 (opt-in) reads RHD from depth, and Parascopy is opt-in
+/// too, so the RhD deletion stays a depth row; RHCE's model holds RHD as a paralog copy and
 /// is its cross-check. A cross_check in the catalog does not exempt a row.
 const EXEMPT: [(&str, &str); 1] = [("RHD", "RHCE")];
 
@@ -1244,6 +1244,24 @@ fn no_ccl3l1_reading_names_a_disease() {
     );
 }
 
+/// Two copies of the duplicated HP exons are Hp1-1 or Hp2 with Hp-del on
+/// the other chromosome. Hp-del is not rare in East and Southeast Asian
+/// samples, so the reading names both and calls neither rare.
+#[test]
+fn the_hp_two_copy_reading_names_hp_del_without_calling_it_rare() {
+    let c = cat();
+    let two = &c.loci["HP"].readings["2"];
+    for want in [
+        "Hp1-1",
+        "Hp-del",
+        "East and Southeast Asian",
+        "depth cannot tell them apart",
+    ] {
+        assert!(two.contains(want), "{want}: {two}");
+    }
+    assert!(!two.contains("rare"), "{two}");
+}
+
 #[test]
 fn a_dosage_row_shifted_by_1_kb_refuses_its_fixture() {
     let w = Scratch::new("shift");
@@ -1869,6 +1887,29 @@ fn the_committed_cyp21a2_fixtures_are_the_generators_and_call_right() {
         (b.v("status"), b.copies(), b.total(), b.v("finding")),
         (Some("called"), Some(1), Some(3), Some("deletion"))
     );
+    // A TNXA/TNXB chimera (CAH-X) removes CYP21A2 whole: one module fewer and
+    // one CYP21A2 copy at every site. It gets the same finding, so the reading
+    // names both 30 kb RCCX deletion classes and says short reads cannot tell
+    // them apart.
+    let all: Vec<(&str, f64)> = r.psv.iter().map(|s| (s.name.as_str(), 1.0)).collect();
+    let (bed, pile) = cyp_fixture(&r, 3.0, &all);
+    let whole = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (whole.copies(), whole.total(), whole.v("finding")),
+        (Some(1), Some(3), Some("deletion"))
+    );
+    for x in [b, &whole] {
+        let reading = x.v("reading").unwrap_or_default();
+        assert_eq!(reading, r.reading_word("deletion"));
+        for part in [
+            "a 30 kb RCCX deletion",
+            "a CYP21A1P/CYP21A2 chimera",
+            "a TNXA/TNXB chimera (CAH-X, which also affects the TNXB gene)",
+            "short reads can tell neither which nor where the junction lies",
+        ] {
+            assert!(reading.contains(part), "{part}: {reading}");
+        }
+    }
     let b = &got["conversion"];
     let ratio = b.sites.get("PSV_In2G").map(|x| x.1).unwrap_or(f64::NAN);
     assert!((ratio - 0.5).abs() <= 0.1, "{b:?}");
@@ -1881,6 +1922,40 @@ fn the_committed_cyp21a2_fixtures_are_the_generators_and_call_right() {
         reading.contains("c.293-13A/C>G (In2G") && reading.contains("possible conversion"),
         "{reading}"
     );
+}
+
+/// A low c.713 site is one base: its reading names the base in NM_000500.9
+/// HGVS with the legacy name marked, and never as the whole three-base
+/// exon 6 cluster (EMQN 2020, PMC7609334). Every coding site's label gives
+/// its HGVS protein name first, counted from the first methionine.
+#[test]
+fn a_low_c713_site_reads_as_one_hgvs_base_not_the_exon_6_cluster() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_V237E", 1.0)]);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (b.v("finding"), b.conversion_sites()),
+        (Some("conversion"), vec!["PSV_V237E"])
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("PSV_V237E (c.713T>A (p.Val238Glu, legacy V237E, exon 6, one of the three sites of the exon 6 cluster, the other two not read))"),
+        "{reading}"
+    );
+    assert!(!reading.contains("p.V237E"), "{reading}");
+    for (site, hgvs) in [
+        ("PSV_I172N", "c.518T>A (p.Ile173Asn, legacy I172N, exon 4)"),
+        ("PSV_V281L", "c.844G>T (p.Val282Leu, legacy V281L, exon 7)"),
+        ("PSV_Q318X", "c.955C>T (p.Gln319Ter, legacy Q318X, exon 8)"),
+        ("PSV_R356W", "c.1069C>T (p.Arg357Trp, legacy R356W, exon 8)"),
+    ] {
+        let text = r
+            .psv
+            .iter()
+            .find(|p| p.name == site)
+            .map(|p| p.text.as_str());
+        assert_eq!(text, Some(hgvs), "{site}");
+    }
 }
 
 #[test]
@@ -2004,4 +2079,33 @@ fn the_cyp21a2_mapq0_guard() {
         ),
         ("called", "none", "0.100", ".")
     );
+}
+
+#[test]
+fn hp_at_0_and_1_copies_reads_as_consistent_with_the_deletion() {
+    let hp = &cat().loci["HP"];
+    let reading = |copies: i64| {
+        let (m, q) = dosage_depths(hp, copies as f64);
+        let b = assess(hp, &m, Some(&q), Sex::Unknown).unwrap();
+        assert_eq!(b.copies, Some(copies));
+        b.reading
+    };
+    let zero = reading(0);
+    for words in [
+        "consistent with no HP gene on either chromosome",
+        "not proof of it",
+        "congenital anhaptoglobinemia",
+        "transfused blood products",
+        "confirm it with a clinical test",
+    ] {
+        assert!(zero.contains(words), "0 copies: {zero}");
+    }
+    let one = reading(1);
+    for words in [
+        "consistent with Hp1",
+        "a carrier of the HP deletion",
+        "confirm it with a clinical test",
+    ] {
+        assert!(one.contains(words), "1 copy: {one}");
+    }
 }

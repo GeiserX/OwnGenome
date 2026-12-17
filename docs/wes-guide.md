@@ -23,7 +23,7 @@ Whole exome sequencing targets the **exons** of your genome -- the ~22,000 prote
 | **Relative telomere content** | Yes | No |
 | **CNV calling (genome-wide)** | Yes | No |
 
-**Bottom line:** WES is optimized for finding coding variants -- the mutations most likely to directly affect protein function. It has higher per-base depth in exonic regions than typical WGS, which can mean better sensitivity for rare coding variants. But it is completely blind to non-coding regions, structural variants, telomeres, and most repeat expansions.
+**Bottom line:** WES is optimized for finding coding variants -- the mutations most likely to directly affect protein function. It has higher per-base depth in exonic regions than typical WGS, but the capture is uneven: some coding exons get little or no coverage, so an exome misses some coding variants that WGS finds. But it is completely blind to non-coding regions, structural variants, telomeres, and most repeat expansions.
 
 ---
 
@@ -64,15 +64,15 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 
 ### Works Unchanged
 
-These steps operate on VCF data and do not depend on genome-wide BAM coverage. They work identically for WES and WGS.
+These steps work on exome data as they are: they read the variants or the reads of the captured regions, not genome-wide coverage. They run the same way for WES and WGS, but they see only what the exome captured and called: a variant in an exon the kit missed or covered poorly is not seen.
 
 | Step | Name | Why It Works |
 |---|---|---|
 | **6** | ClinVar Screen | Checks your variants (whatever you have) against ClinVar |
-| **8** | HLA Typing (T1K) | HLA genes are included in all major exome capture kits |
-| **12** | Mito Haplogroup | Works if your capture kit includes mitochondrial targets (most clinical kits do) |
+| **8** | HLA Typing (T1K) | T1K reads the BAM, not the VCF, and the major exome kits capture the HLA exons. Capture probes can hold back reads of HLA alleles far from the probe sequence, so an allele call rests on the depth the kit gave each HLA gene |
+| **12** | Mito Haplogroup | Most exome kits target no mitochondrial regions (see step 20 below). The haplogroup can still come from chrM reads captured off target; with few of them it rests on few sites |
 | **13** | VEP Annotation | Annotates whatever variants you supply |
-| **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.2 genes are coding |
+| **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.3 genes are protein-coding, but a variant outside the captured exons is not seen |
 
 ### Runs, but Some Answers Are Incomplete
 
@@ -89,9 +89,9 @@ These steps require different parameters when processing WES data.
 
 | Step | Name | What Changes | Why |
 |---|---|---|---|
-| **3** | DeepVariant | `MODEL_TYPE=WES ./scripts/03-deepvariant.sh sample` | DeepVariant has separate trained models for WGS and WES. The WES model is calibrated for the higher depth, sharper coverage boundaries, and different error profiles of exome data. Using the WGS model on WES data inflates false positive rates at capture region boundaries. |
+| **3** | DeepVariant | `MODEL_TYPE=WES ./scripts/03-deepvariant.sh sample <sex>`, the sex being `male` or `female` | DeepVariant has separate trained models for WGS and WES. The WES model is calibrated for the higher depth, sharper coverage boundaries, and different error profiles of exome data. Using the WGS model on WES data inflates false positive rates at capture region boundaries. |
 | **4** | Manta (SVs) | Add `--exome` flag to `configManta.py` (the pipeline does, with `--model_type WES`) | Without `--exome`, Manta applies its whole-genome depth filters, which drop calls in the deep coverage of the capture regions. The `--exome` flag turns those depth filters off. It does not restrict calls to the capture regions; `--manta_call_regions` does that, with a bgzipped, indexed BED, and `--model_type WES` does not set it. |
-| **9** | ExpansionHunter | Limited to captured loci only | ExpansionHunter estimates repeat lengths from reads spanning the repeat region. For WES, only loci that fall within capture regions have sufficient coverage. Most clinically important repeat expansions (Huntington's HTT, Fragile X FMR1, ALS C9orf72) are in UTRs or introns and are **not captured** by standard exome kits. Expect very few usable results. |
+| **9** | ExpansionHunter | Limited to captured loci only | ExpansionHunter estimates repeat lengths from reads spanning the repeat region. For WES, only loci that fall within capture regions have sufficient coverage. The Fragile X repeat (FMR1, 5' UTR) and the ALS repeat (C9orf72, intron 1) are **not captured** by standard exome kits. The Huntington's repeat (HTT) and the other polyglutamine repeats (ATXN1, ATXN2, ATXN3, CACNA1A, AR, ATN1) are in coding exons and can be captured, but exome coverage over these GC-rich repeats is uneven and depends on the kit. Expect few usable results, and confirm any exome repeat size with a clinical test. |
 | **16b** | mosdepth | `--by ${CAPTURE_BED}` instead of genome-wide | Calculates on-target coverage (mean depth within capture regions) rather than genome-wide coverage. Without the BED file, mosdepth reports ~2X mean coverage across the whole genome, which is technically correct but completely misleading for WES. |
 
 ### Skip These Steps
@@ -135,7 +135,7 @@ If you have run WGS before, the variant counts from WES will look very different
 | PharmCAT gene calls | 20+ genes | 20+ genes, some without a defining position ([see below](#drug-gene-answers-on-an-exome)) |
 | VEP HIGH impact | 100-200 | 80-150 |
 
-The coding variant counts are nearly identical because WES specifically targets those regions. Where WES differs is the total count: you are missing ~99% of variants, almost all of which are in non-coding regions. For clinical interpretation of coding mutations, WES and WGS produce comparable results.
+The coding variant counts are nearly identical because WES specifically targets those regions. Where WES differs is the total count: you are missing ~99% of variants, almost all of which are in non-coding regions. Inside well-covered exons the two agree closely. But an exome covers some coding exons poorly or not at all, so it misses some coding variants that WGS finds, indels more often than SNVs ([Belkadi et al., PNAS 2015](https://doi.org/10.1073/pnas.1418631112)). A negative result for a gene holds only where the capture covered its bases at adequate depth. Before you read a gene as clean, check it in step 16b's gene and coding-exon callability tables (`mosdepth/<sample>_callability.bed.gz` and `mosdepth/<sample>_callability_exons.bed.gz`).
 
 ---
 
@@ -200,7 +200,7 @@ Alignment works identically for WES and WGS data. minimap2 does not need differe
 ### 4. Call Variants
 
 ```bash
-MODEL_TYPE=WES ./scripts/03-deepvariant.sh $SAMPLE
+MODEL_TYPE=WES ./scripts/03-deepvariant.sh $SAMPLE male   # or female: sets the chrX/chrY ploidy
 ```
 
 ### 5. Run VCF-Based Analysis
@@ -250,10 +250,11 @@ These are the PharmCAT 3.4.0 positions that a capture of the coding exons with 5
 | IFNL3 | rs12979860 | in IFNL4, about 3.2 kb from IFNL3's coding exons | the variant allele (T) | the gene has no call |
 | CFTR | rs75039782 (3849+10kbC>T) | deep intron | an ivacaftor-responsive variant | a carrier of this variant reads as having none |
 | F2 | rs1799963 (20210G>A) | 3' UTR, 97 bases after the stop codon | prothrombin 20210A | the gene has no call, unless the kit targets the UTRs |
+| none (CYP2C cluster) | rs12777823 (chr10:94645745) | between genes, about 290 kb from CYP2C9's coding exons | the A allele, which CPIC's warfarin guideline reads in African American patients whose CYP2C9 \*5, \*6, \*8 and \*11 genotypes are known | the warfarin recommendation loses this input: an A/G or A/A carrier, for whom CPIC advises a 10-25% lower calculated dose, is not seen |
 
-Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
+Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. rs12777823, the one PharmCAT position of no gene, is not among them: warfarin dosing for an African American reader is incomplete on an exome even when CYP2C9, CYP4F2 and VKORC1 are called. CPIC reads this position in African American patients only, and the data behind it come from African Americans, who are largely of West African descent; whether the same association holds in people from other parts of Africa is not known, and CPIC says not to use the position in people who are not African American. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
 
-Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
+Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes or positions above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
 
 ---
 
@@ -267,7 +268,7 @@ With WGS, you check for ~30X mean genome-wide coverage. With WES, the key metric
 | **Fraction of targets at 20X** | >95% | <85% | mosdepth thresholds file |
 | **Fraction of targets at 10X** | >98% | <90% | mosdepth thresholds file |
 | **On-target rate** | >70% | <50% | On-target reads / total reads |
-| **Duplication rate** | <20% | >30% | fastp or Picard MarkDuplicates |
+| **Duplication rate** | <20% | >30% | `samtools flagstat` on the step 2 BAM, whose duplicates `samtools markdup` flagged: the `primary duplicates` count divided by the `primary` count. A run that starts from a provider BAM has no step 2 BAM and skips `markdup`: check that the provider marked duplicates (a MarkDuplicates or `markdup` `@PG` line in `samtools view -H`) before you read this rate, because an unmarked BAM reports 0 duplicates |
 
 Low on-target rates mean the capture was inefficient and many reads are wasted on non-target regions. This does not affect variant calling in captured regions but means you paid for sequencing that produced no usable data.
 
@@ -316,7 +317,7 @@ If you are choosing between the two:
 |---|---|---|
 | **Cost** | Cheaper ($100-500) | More comprehensive ($200-1,000) |
 | **Storage** | Smaller files (5-15 GB BAM) | Much larger (80-120 GB BAM) |
-| **Coding variant detection** | Higher per-base depth in exons | Same variants, slightly lower depth |
+| **Coding variant detection** | Higher per-base depth in exons | More even coverage; finds some coding variants an exome misses |
 | **Non-coding variants** | None | Full coverage |
 | **Structural variants** | Very limited | Comprehensive |
 | **Pharmacogenomics** | Misses defining variants in promoters and introns (CYP2C19 \*17, CYP3A5 \*3, UGT1A1 \*28 and others) | Reads them |
@@ -324,6 +325,6 @@ If you are choosing between the two:
 | **ClinVar screening** | ~90% of ClinVar pathogenic variants are coding | Catches the other ~10% too |
 | **Future reanalysis value** | Limited to exons | Full genome for future discoveries |
 
-**If you already have WES data:** This pipeline extracts substantial value from it. Run the compatible steps and you will get ClinVar screening, cancer predisposition and functional annotation that is comparable to WGS for coding regions, and drug-gene answers with the gaps listed in [Drug-Gene Answers on an Exome](#drug-gene-answers-on-an-exome).
+**If you already have WES data:** This pipeline extracts substantial value from it. Run the compatible steps and you will get ClinVar screening, cancer predisposition and functional annotation that is comparable to WGS in the coding exons your kit covers well, and drug-gene answers with the gaps listed in [Drug-Gene Answers on an Exome](#drug-gene-answers-on-an-exome).
 
 **If you are ordering new sequencing:** WGS is generally recommended because the price difference has shrunk dramatically while WGS captures everything WES does plus non-coding regions, structural variants, and repeat expansions. The extra data storage is the main downside.

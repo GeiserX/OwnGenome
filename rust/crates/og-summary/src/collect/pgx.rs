@@ -278,14 +278,27 @@ impl Cpic {
                 status: get_default(r, "Status"),
             })
             .collect();
-        let (mut warnings, mut failed) = (Vec::new(), false);
+        let (mut warnings, mut failed) = (Vec::<String>::new(), false);
+        // Step 27 writes the drug a warning concerns on the lines indented
+        // below it: they belong to that warning.
+        let mut open: Option<usize> = None;
         for line in recommendations {
             if line.contains("PARSING FAILED") {
                 failed = true;
             }
             let t = strip(line, None);
+            let indent = line.len() - line.trim_start().len();
             if let Some(w) = t.strip_prefix("WARNING:") {
                 warnings.push(strip(w, None).to_owned());
+                open = Some(indent);
+            } else if let (Some(at), Some(last)) = (open, warnings.last_mut())
+                && !t.is_empty()
+                && indent > at
+            {
+                last.push(' ');
+                last.push_str(t);
+            } else {
+                open = None;
             }
         }
         let parse_failed = failed || genes.is_empty();
@@ -947,6 +960,35 @@ mod tests {
         let verified = ev("PASS", CYP2D6_GT_OK);
         assert!(probable("*2x2/*41", verified.as_ref(), None, None).is_none());
         assert!(probable("None", verified.as_ref(), None, Some("ok")).is_none());
+    }
+
+    /// A step 27 warning names its drug on the indented lines below it; the
+    /// summary keeps them with the warning, and stops at the next entry.
+    #[test]
+    fn a_warning_keeps_the_drug_lines_indented_below_it() {
+        let rec: Vec<String> = [
+            "Single-Position Fallback (not a PharmCAT call):\n",
+            "\n",
+            "  WARNING: PharmCAT has no result for VKORC1; single-position fallback, not a PharmCAT call: rs9923231 reads C/T, -1639 GA.\n",
+            "    Warfarin (CPIC): each A allele lowers the expected dose.\n",
+            "    See the CPIC warfarin guideline.\n",
+            "  WARNING: PharmCAT has no result for CYP2C19, but pypgx (step 32) called *2/*2 (Poor Metabolizer). The medications above do not cover CYP2C19.\n",
+            "    Drugs affected by CYP2C19: clopidogrel, citalopram\n",
+            "  CYP3A5 -- not called\n",
+            "    an indented line under a non-warning entry\n",
+            "\n",
+            "    an indented line after a blank line\n",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let c = Cpic::from_outputs(&[], &rec);
+        assert_eq!(
+            c.warnings,
+            [
+                "PharmCAT has no result for VKORC1; single-position fallback, not a PharmCAT call: rs9923231 reads C/T, -1639 GA. Warfarin (CPIC): each A allele lowers the expected dose. See the CPIC warfarin guideline.",
+                "PharmCAT has no result for CYP2C19, but pypgx (step 32) called *2/*2 (Poor Metabolizer). The medications above do not cover CYP2C19. Drugs affected by CYP2C19: clopidogrel, citalopram",
+            ]
+        );
     }
 
     /// Step 27's phenotypes table with these rows, read as the summary reads

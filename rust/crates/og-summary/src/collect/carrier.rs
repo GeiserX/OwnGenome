@@ -246,6 +246,10 @@ impl Carrier {
         let (mut carriers, mut both, mut set_aside, mut uncertain) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (raw, (_, mut row)) in items.into_iter().zip(rows) {
+            // The carrier list keeps a 1/1 of unresolved copy number unknown.
+            if row.genotype == Genotype::HomAsCalled {
+                row.genotype = Genotype::Unknown;
+            }
             if !raw.aside
                 && row.genotype == Genotype::Het
                 && context.verified_one_copy_x_het(&raw.key)
@@ -275,8 +279,18 @@ impl Carrier {
             } else {
                 match row.genotype {
                     Genotype::Hom | Genotype::Hemi => both.push(item),
+                    // Two pathogenic alleles that reads place on opposite
+                    // copies leave no unchanged copy, as a homozygote does.
+                    Genotype::Het
+                        if matches!(
+                            row.decision,
+                            Some(Decision::Definitive(phase::Witness::Trans(_)))
+                        ) =>
+                    {
+                        both.push(item);
+                    }
                     Genotype::Het => carriers.push(item),
-                    Genotype::Unknown | Genotype::Reference => {}
+                    Genotype::Unknown | Genotype::Reference | Genotype::HomAsCalled => {}
                 }
             }
         }
@@ -365,7 +379,14 @@ mod tests {
         let Value::Object(fields) = &result else {
             panic!("{result:?}");
         };
-        let Some(Value::Array(rows)) = fields.get("carriers") else {
+        // Two pathogenic alleles on opposite copies leave no unchanged copy:
+        // the pair is listed apart, never counted as a carrier.
+        assert_eq!(
+            fields.get("carriers"),
+            Some(&Value::Array(Vec::new())),
+            "{result:?}"
+        );
+        let Some(Value::Array(rows)) = fields.get("hom_or_hemizygous") else {
             panic!("{result:?}");
         };
         assert_eq!(rows.len(), 2, "{result:?}");
@@ -375,6 +396,11 @@ mod tests {
                 if witness == ["chr13:20189400 A>T", "chr13:20189500 G>A"]),
                 "{row:?}"
             );
+            // Each site keeps its own heterozygous genotype.
+            let Value::Object(row) = row else {
+                panic!("{row:?}");
+            };
+            assert_eq!(row.get("genotype"), Some(&Value::Str("het".into())));
         }
     }
 }

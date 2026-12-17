@@ -1,0 +1,1 @@
+- The Exomiser guide now lists the frequency maxima the run sets for each mode of inheritance: 0.1% under a dominant mode or for a homozygous variant under a recessive mode, 0.2% for the mitochondrial mode, and 2% only for compound-heterozygous pairs. It gave only the overall 2% ceiling.

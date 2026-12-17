@@ -1,0 +1,1 @@
+- The step 29 doc no longer says clonal haematopoiesis is common after age 40. It says clones at the usual 2% allele fraction are rare before about 50 and that about 10% of people in their 70s carried one in Jaiswal et al. 2014.

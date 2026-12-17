@@ -843,7 +843,7 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
     )
     .unwrap();
     // Keep the header and first record readable. Corrupt only the separate
-    // block that the CYP2C19 query reads, after indexing the valid file.
+    // block that holds the CYP2C19 marker, after indexing the valid file.
     writeln!(
         writer,
         "{CYP2C19_VCF_HEADER}chr9\t100\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/1:45:20,19"
@@ -865,8 +865,9 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
     bytes[marker_offset] = 0;
     fs::write(&vcf, bytes).unwrap();
 
-    let mut reader = og_steps::pypgx_summary::Vcf::open(&vcf.to_string_lossy()).unwrap();
-    assert!(reader.lookup("10-94781859-G-A", false).is_err());
+    // The index beside the file is not og's, so og builds its own from the
+    // whole file and finds the corrupt block when it opens the VCF.
+    assert!(og_steps::pypgx_summary::Vcf::open(&vcf.to_string_lossy()).is_err());
     let outbase = d.0.join("out");
     results_zip(
         &outbase.join("GSTM1/results.zip"),
@@ -901,7 +902,9 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
         let stdout = og_steps::pypgx_summary::summary(&args, &mut err).unwrap();
         assert_eq!(stdout, want_count);
         assert!(
-            String::from_utf8_lossy(&err).contains("WARNING: could not query CYP2C19 rs4244285")
+            String::from_utf8_lossy(&err).contains("the defining variants are not looked up"),
+            "{}",
+            String::from_utf8_lossy(&err)
         );
         let summary = fs::read_to_string(&out).unwrap();
         let mut rows = summary.lines().skip(1);

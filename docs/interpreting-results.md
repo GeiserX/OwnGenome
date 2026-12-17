@@ -22,8 +22,8 @@ Decide what you want to know before you open the reports. A default run looks fu
     The default `--tools` of a direct `nextflow run` has neither `clinvar` nor `cpsr`, so that run screens no secondary findings. To screen them, add `clinvar` (with `--clinvar` and `--clinvar_index`) and `cpsr` (with `--pcgr_data` and `--vep_cache_cpsr`) to `--tools`, as in the [example with the tools that need databases](getting-started.md#nextflow-directly). `run-all.sh` passes all of these for you.
 - **APOE and Alzheimer's disease.** Step 25 computes a score for late-onset Alzheimer's disease (PGS000334). Its two largest weights are the APOE variants rs429358 and rs7412, which define the ε2, ε3 and ε4 alleles, and the summary report lists that score with the others. The ε4 allele raises the risk; it does not say who will get the disease. Many people choose not to learn their APOE status. Decide before you open the step 25 output.
 - **Your relatives.** A result about you is also information about your family. You share half your DNA with each parent and child, and about half with each brother or sister. Take a pathogenic variant on one copy of a gene on chromosomes 1 to 22. Each of your children has a 50% chance to inherit it. One of your parents most likely carries it too, unless it arose new in you (de novo). If a parent carries it, each brother or sister has a 50% chance to carry it. A variant on chromosome X, or one on both copies of a gene, follows other patterns. Whether a relative who carries the variant is affected depends on the gene. In a dominant gene one copy can cause the disease, though not always. In a recessive gene one copy makes a carrier. Comparing two genomes (see [multi-sample](multi-sample.md)) can also reveal unexpected family relationships.
-- **Insurance.** The rules depend on where you live. In the United States, GINA stops health insurers and employers from using genetic information, but it does not cover life, disability or long-term-care insurance. Elsewhere the rules differ. Some insurers ask whether you have had a genetic test, and a result entered in your medical record can count. Check what applies to you before you act on a finding.
-- **Some genes cannot be read well with short reads.** In a gene inside a segmental duplication, over a false duplication of GRCh38 or only on an ALT contig, short reads often fit two places equally and get mapping quality 0, so no caller uses them. A "no finding" in such a gene says nothing. The report's section "Genes this genome could not read reliably" (Quality chapter, from step 16b) lists the genes of `assets/callability_genes.tsv` where fewer than 90% of the bases had 10 or more reads of mapping quality 20 or more, with the share each reached, and the genes the default reference cannot hold at all ("not on this reference": GSTT1, HLA-DRB3, HLA-DRB4, several KIR genes and others). Genes with a step of their own (SMN1 and SMN2 in step 35, the pypgx genes in step 32, HBA1, HBA2, LPA and RHD in the depth engine) are listed apart; read that step's section for them. GSTT1 is not one of them: step 32 cannot call it on the default reference. [Step 16b](16b-mosdepth.md#gene-callability) says where the list comes from.
+- **Insurance.** The rules depend on where you live. In the United States, GINA stops covered health plans and most employers from using genetic information. Its employment rules do not apply to employers with fewer than 15 employees or to the US military, which may use genetic information in employment decisions. Its health-insurance protections include the Veterans Health Administration. TRICARE may not use genetic information for coverage, underwriting or premiums, but TRICARE depends on military employment, so a result can still affect access to it. GINA does not cover life, disability or long-term-care insurance. Elsewhere the rules differ. Some insurers ask whether you have had a genetic test, and a result entered in your medical record can count. Check what applies to you before you act on a finding.
+- **Some genes cannot be read well with short reads.** In a gene inside a segmental duplication, over a false duplication of GRCh38 or only on an ALT contig, short reads often fit two places equally and get mapping quality 0, so no caller uses them. A "no finding" in such a gene says nothing. The report's section "Genes this genome could not read reliably" (Quality chapter, from step 16b) lists the genes of `assets/callability_genes.tsv` where fewer than 90% of the bases, or of the bases of any one coding exon, had 10 or more reads of mapping quality 20 or more, with the share each reached (a gene listed for one exon names that exon, so it can show a share above 90%: ["When no hit means less"](results/clinvar.md#clinvar-screen-step-6)), and the genes the default reference cannot hold at all ("not on this reference": GSTT1, HLA-DRB3, HLA-DRB4, several KIR genes and others). Genes with a step of their own (SMN1 and SMN2 in step 35, the pypgx genes in step 32, HBA1, HBA2, LPA and RHD in the depth engine) are listed apart; read that step's section for them. GSTT1 is not one of them: step 32 cannot call it on the default reference. [Step 16b](16b-mosdepth.md#gene-callability) says where the list comes from.
 - [Turn off secondary findings](results/secondary-findings.md#turn-off-secondary-findings) to hide them in the report, the live site and the OwnHealth handoff. CPSR still reports primary cancer findings.
 
 ---
@@ -43,9 +43,9 @@ A count outside a range is not a finding by itself. Read the findings, not the c
 
 | Finding | Rough typical range | Why It Seems Scary |
 |---|---|---|
-| Total variants | about 4.5-5.5 million | Sounds like millions of "mutations" — but >99.9% are normal human variation |
+| Total variants | about 4-5 million PASS calls (more in African ancestry; all VCF records, filtered calls included, run higher) | Sounds like millions of "mutations" — but >99.9% are normal human variation |
 | ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Most hits are recessive carriers — you need TWO copies to be affected |
-| HIGH impact variants (VEP) | about 100-150 | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
+| HIGH impact variants (VEP) | from about 150 to a few hundred (a typical genome has 149-182 protein-truncating sites alone, [1000 Genomes 2015](https://doi.org/10.1038/nature15393); VEP's HIGH class also counts start and stop losses and takes the most severe effect on any transcript) | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
 | Structural variants | thousands | Most are in non-coding regions. Your parents had them too. The count depends strongly on the callers you ran. |
 | Low-level heteroplasmic mitochondrial variants | from none to dozens | The count depends on read depth on chrM and on the caller's allele-fraction floor. Low-level heteroplasmy is common and often age-related. |
 | VUS (Variants of Uncertain Significance) | 20-200+ | "Uncertain" means **not enough data yet**, not "probably bad" |
@@ -86,7 +86,7 @@ Each chapter of the report has its own page in this guide. The links below keep 
     - [Lp(a) and the LPA KIV-2 Count (Step 46, opt-in)](results/structural-and-repeats.md#lpa-and-the-lpa-kiv-2-count-step-46-opt-in){ #lpa-and-the-lpa-kiv-2-count-step-46-opt-in }
     - [Mobile Element Insertions (Step 50, opt-in)](results/structural-and-repeats.md#mobile-element-insertions-step-50-opt-in){ #mobile-element-insertions-step-50-opt-in }
 - [Ancestry, Lineage and Polygenic Scores](results/ancestry-and-lineage.md)
-    - [ROH Analysis (Step 11)](results/ancestry-and-lineage.md#roh-analysis-step-11){ #roh-analysis-step-11 }: [What It Means](results/ancestry-and-lineage.md#what-it-means){ #what-it-means_1 }, [How to Read](results/ancestry-and-lineage.md#how-to-read){ #how-to-read }, [Centromeric Artifacts](results/ancestry-and-lineage.md#centromeric-artifacts){ #centromeric-artifacts }
+    - [ROH Analysis (Step 11)](results/ancestry-and-lineage.md#roh-analysis-step-11){ #roh-analysis-step-11 }: [What It Means](results/ancestry-and-lineage.md#what-it-means){ #what-it-means_1 }, [How to Read](results/ancestry-and-lineage.md#how-to-read){ #how-to-read }, [Centromeres and Heterochromatin](results/ancestry-and-lineage.md#centromeric-artifacts){ #centromeric-artifacts }
     - [Mitochondrial Haplogroup (Step 12)](results/ancestry-and-lineage.md#mitochondrial-haplogroup-step-12){ #mitochondrial-haplogroup-step-12 }: [What It Means](results/ancestry-and-lineage.md#what-it-means_1){ #what-it-means_2 }, [Common European Haplogroups](results/ancestry-and-lineage.md#common-european-haplogroups){ #common-european-haplogroups }, [Medical Relevance](results/ancestry-and-lineage.md#medical-relevance){ #medical-relevance }, [Exploring Your Branch](results/ancestry-and-lineage.md#exploring-your-branch){ #exploring-your-branch }
     - [Mitochondrial Variants (Step 20)](results/ancestry-and-lineage.md#mitochondrial-variants-step-20){ #mitochondrial-variants-step-20 }
     - [Ancient Populations (Step 44, opt-in)](results/ancestry-and-lineage.md#ancient-populations-step-44-opt-in){ #ancient-populations-step-44-opt-in }
@@ -125,7 +125,7 @@ Genomic databases are updated continuously. Variants classified as VUS today may
 
 ### Recommended Re-analysis Schedule
 
-- **Every 6 months:** Re-run steps 6 (ClinVar) and 17 (CPSR) with updated databases. These are quick steps (about 20-40 minutes together, measured; CPSR is most of it) and the most likely to have new classifications.
+- **Every 6 months:** Refresh ClinVar and rerun what reads it: `./scripts/setup.sh --refresh clinvar <genome_dir>`, then the same `run-all.sh` command (or `bin/og recheck --rerun`), as [When to rerun](delta-report.md#when-to-rerun) says. This reruns the ClinVar screen (step 6) and the steps that read the same file (VEP's ClinVar fields, step 13; the mitochondrial annotation, step 20), then the clinical filter (step 23) and the couple screen (step 39), and rebuilds the reports, so every card shows the new release. VEP makes it a run of hours, not minutes (4 h 3 min to 4 h 37 min measured, [runtime](hardware-requirements.md#runtime-per-step)). Rerunning steps 6 and 17 by hand leaves the clinical filter and both reports on the old release. CPSR (step 17) reads the ClinVar release bundled with its PCGR data, so it changes when that bundle is updated.
 - **Every 12 months:** Re-run step 13 (VEP) with updated cache for new gnomAD frequencies and consequence predictions.
 - **After major database releases:** ClinVar periodically reclassifies large batches of variants. Follow [@ClinVarUpdates](https://twitter.com/ClinVarUpdates) or check the NCBI blog for announcements.
 
@@ -157,15 +157,25 @@ SN  0  number of multiallelic sites:  45000
 
 ### ClinVar Screen (Step 6)
 
-```
-Pathogenic/Likely Pathogenic hits: 3
+The text report shows step 6's hits like this (some lines appear only when they apply):
 
-  chr<N>:<pos> <REF>><ALT> (rs<id>)   — <GENE> carrier (<condition>, recessive)
-  chr<N>:<pos> <REF>><ALT> (rs<id>)   — <GENE> carrier (<condition>, recessive)
-  chr<N>:<pos> <REF>><ALT> (rs<id>)   — <GENE> carrier (<condition>, recessive)
+```
+## ClinVar Pathogenic Screen
+---
+  Pathogenic/Likely Pathogenic hits: 3
+  ClinVar file date: <YYYY-MM-DD>
+  By review status: 4 stars 0, 3 stars 1, 2 stars 2, 1 star 0, 0 stars 0
+
+  Hits (best-reviewed first, up to 50): gene, position, genotype, significance [review status] stars
+    <GENE>     chr<N>:<pos> <REF>><ALT>  het  Pathogenic [reviewed by expert panel] 3*
+               frequency: gnomAD AF <af>
+    <GENE>     chr<N>:<pos> <REF>><ALT>  het  Pathogenic [criteria provided, multiple submitters, no conflicts] 2*
+               frequency: gnomAD AF <af>
+    <GENE>     chr<N>:<pos> <REF>><ALT>  het  Likely pathogenic [criteria provided, multiple submitters, no conflicts] 2*
+               frequency: gnomAD AF <af>
 ```
 
-A handful of heterozygous (0/1) hits in recessive genes is the usual result and means carrier status only.
+The screen does not state inheritance: look the gene's condition up in ClinVar or OMIM before reading a heterozygous hit as carrier status. A handful of heterozygous hits in genes for recessive conditions is the usual result.
 
 ### PharmCAT (Step 7)
 
@@ -180,7 +190,7 @@ DPYD       *x/*y               <phenotype>             5-FU
 SLCO1B1    *x/*y               <phenotype>             Statins
 ```
 
-The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer (Normal or Decreased Function for transporters such as SLCO1B1).
+The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer for enzymes such as CYP2C19, and Increased, Normal, Decreased, Possible Decreased or Poor Function for SLCO1B1 ([CPIC statin guideline](https://cpicpgx.org/guidelines/cpic-guideline-for-statins/)). Other genes have their own labels. A call the genotype cannot settle reads Indeterminate, but a definite phenotype can still hide uncertainty: from unphased TPMT data PharmCAT can report `*1/*3A` (Intermediate) while it cannot rule out `*3B/*3C` (Poor). Read the diplotype and any alternatives the report lists.
 
 PharmCAT 3.4.0 reports 23 genes. It matches 19 of them from the VCF. CYP2D6, HLA-A, HLA-B and MT-RNR1 it takes only as calls from other steps: step 36 for HLA-A, HLA-B and CYP2D6, step 20's chrM calls for MT-RNR1. A gene without a call reads "Not called" or "No Result", which is not a normal result. A default run gives PharmCAT no CYP2D6 call: step 36 passes one only when pypgx and the opt-in Cyrius (step 21) give the same diplotype and the depth at CYP2D6 passes its check.
 
@@ -213,17 +223,18 @@ Benign:                    <n> variants
 Secondary findings:          0 variants
 ```
 
-No Pathogenic or Likely pathogenic variant, in the cancer panel or in the secondary findings, means nothing actionable was found in those genes. The VUS count varies widely (20-200+) and is not cause for concern.
+No Pathogenic or Likely pathogenic variant, in the cancer panel or in the secondary findings, means CPSR found no actionable small variant (SNV or short indel) among the calls in those genes. It does not rule out a large deletion or duplication, a variant in a region the short reads could not cover, a variant the caller missed, or a risk shown by family history, which can still call for a clinical evaluation. The VUS count varies widely (20-200+) and is not cause for concern.
 
 ### ROH (Step 11)
 
 ```
-Autosomal ROH >5MB (potential consanguinity signal):
+Autosomal ROH of 5 Mb or more outside centromere and heterochromatin bands (potential consanguinity signal):
 
-NOTE: Centromeric ROH (chr1:125-143MB, chr9:42-60MB, chr18:15-20MB) are technical artifacts, not real.
+NOTE: allele frequencies: <source>. Only the panel's
+      sites were used. The long segments are the signal; segment edges and the short segments are estimates.
 ```
 
-No line under the heading means no segment of 5 Mb or more: no evidence of related parents. If there are some, add them up and compare the total with the table in [step 11](11-roh-analysis.md#total-roh-and-parental-relationship).
+No line under the heading means no segment of 5 Mb or more: no evidence of related parents. If there are some, add them up (their lengths already leave out the bands, so subtract nothing) and compare the total with the table in [step 11](11-roh-analysis.md#total-roh-and-parental-relationship).
 
 ### Relative Telomere Content (Step 10) { #telomere-length-step-10_1 }
 
@@ -262,9 +273,9 @@ VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant ann
 
 **What this means for you:**
 - If VEP says a variant is "HIGH impact" but ClinVar says it is benign, **trust ClinVar** (human-reviewed evidence > computational prediction)
-- If VEP and ClinVar agree on pathogenicity, this strengthens the interpretation
+- If VEP's ClinVar fields agree with step 6, that is not a second opinion. VEP makes no pathogenicity call of its own: its `ClinVar_CLNSIG` is copied from the same ClinVar file step 6 screens, and its `CLIN_SIG` from an older ClinVar import in its cache. A match is ClinVar agreeing with itself
 - If you find a potentially significant variant using VEP that is NOT in ClinVar, search gnomAD for its population frequency before drawing conclusions
-- For the most important findings, consider running a second annotation tool as validation
+- For the most important findings, a second annotation tool can cross-check the transcript and the predicted consequence. It reads the same genotype call, so it cannot confirm the call or its clinical meaning: confirm those with clinical testing
 
 The pipeline uses VEP because it is the most widely used and well-maintained tool, with direct gnomAD frequency integration. But no single tool is perfect.
 
@@ -277,7 +288,7 @@ A clean result from these steps says nothing about the following. Each needs a d
 - **Copy-number changes in genes with a near-identical copy**, except the loci the opt-in step 35 counts: SMN1/SMN2, GBA1, PMS2, STRC, NCF1, C4A/C4B, the CFH cluster and the rest of its [paralog catalog](35-paralogs.md#the-paralog-catalog), the number of alpha-globin genes, the dosage loci HP, LCE3B/LCE3C and CCL3L1 ([copy number loci](cn-loci.md)), and CYP21A2 deletions and possible gene conversions, read from depth and six sites where CYP21A2 differs from its pseudogene ([the CYP21A2 row](cn-loci.md#the-cyp21a2-row)). For every catalog locus but SMN1, step 35 counts the gene and its paralog together: it can show a copy lost or gained, not which copy. Most alpha-thalassaemia changes (HBA1/HBA2 deletions) sit in regions where short reads cannot tell the gene from its paralog. The CYP21A2 call is a screen: it does not say which chromosome carries a change, and a two-copy result does not rule out two copies on one chromosome and none on the other. The VCF-based screens do not see them, and without step 35 neither is SMA carrier status. Step 35 counts HBA1 and HBA2 together from read depth: it can show a gene lost, not which one or on which chromosome. The count has been checked on one real genome only (HG002, four genes), so a count under four is marked unconfirmed and needs a clinical test. When the estimate is one gene or more, a BAM whose aligner gives no mapping-quality-0 reads over the two genes (novoalign by default) is reported as not assessed, because the reads that fit both genes are missing from it. Step 35 estimates SMN1 copy number but cannot see a "2+0" carrier; SMA carrier status still needs a clinical SMN1 test.
 - **Mobile-element insertions**, unless the opt-in step 50 ran. Manta reports insertions but does not classify them as Alu, LINE-1 or SVA insertions; step 50 (MEGAnE) does, and reads three known disease insertions.
 - **Methylation and phasing from long reads.** The long-read branch stops at alignment, small variants and structural variants; see the [long-read guide](long-read-guide.md).
-- **Mosaic copy-neutral loss of heterozygosity**, present in only some cells (common in blood with age). Step 11 sees runs of homozygosity that are in every cell; it cannot see a change carried by a fraction of them.
+- **Mosaic copy-neutral loss of heterozygosity**, present in only some cells (common in blood with age), unless the opt-in [step 51](51-mocha.md) (MoChA) ran and assessed the sample. Step 11 sees runs of homozygosity that are in every cell; it cannot see a change carried by a fraction of them. Step 51 reads the autosomes only and reports a large event only when its share of cells is at or above a floor ([at least 5%](51-mocha.md#how-it-works), higher at lower depth); an event above the floor is not always found, so no call from step 51 does not rule one out.
 - **Repeat expansions outside STRchive's 82 disease loci** (ExpansionHunter's 31 without `setup.sh`'s STRchive catalog) and accurate sizing of very large expansions. Of the 82 STRchive loci, step 9b grades 62 by size. The [other 20](09-str-expansions.md#which-catalog-runs) are genotyped without a size grade.
 
 ## What Each Clinical Section Is Validated For
@@ -286,19 +297,19 @@ No section has been through clinical validation. CI and the benchmarks check eac
 
 | Section | What has been checked | What has not |
 |---|---|---|
-| Small variants (steps 2 and 3) | DeepVariant's SNV recall and precision on HG002's chr20 slice, against both GIAB truth sets (at least 0.9 each). [Benchmarking](benchmarking.md) says how to score a whole HG002 run. | Accuracy on your genome, and on regions outside GIAB's benchmark regions, where the truth is unknown |
+| Small variants (steps 2 and 3) | DeepVariant's SNV recall and precision on HG002's chr20 slice, against both GIAB truth sets (at least 0.9 each). On one whole HG002 run, against the Q100 v5.0q benchmark regions: SNV recall 0.98 and precision 0.995, indel recall 0.88 and precision 0.96; in GIAB's difficult regions SNV recall 0.93 and indel recall 0.85 ([accuracy](accuracy.md)). [Benchmarking](benchmarking.md) says how to score a whole HG002 run. | Accuracy on your genome, and on regions outside GIAB's benchmark regions, where the truth is unknown |
 | ClinVar screen (step 6) | That the step finds a planted ClinVar record and matches a variant written as two records as one combined allele ([step 6](06-clinvar-screen.md)) | How many of your disease variants it finds. A variant the caller misses, or one in a gene short reads cannot read, gives no hit. |
 | Secondary findings (the report's card and step 17) | That the card applies each gene's ACMG rule as written in `assets/acmg_sf.tsv`. For CPSR, only its image and its command line: CI never runs real CPSR ([testing](testing.md)). | CPSR's classifications, and agreement of either with a clinical laboratory's calls on real genomes |
 | Pharmacogenomics (steps 7, 32 and 36) | That the steps run on HG002's slices of the PGx genes and keep their rules (reference blocks, depth checks, outside calls) | Calls on your genome for prescribing. PharmCAT is a research tool, not a clinically validated test ([step 7](07-pharmacogenomics.md)). Confirm a result with a certified laboratory first. |
 | HLA (step 8) | HG002's published HLA-A pair, and agreement of the two callers on the fixture ([step 8](08-hla-typing.md#second-caller-optitype-opt-in)) | How often the two callers agree on a full-depth genome. Agreement is not clinical validation. |
 | Copy number of SMN1, SMN2, HBA1 and HBA2 (step 35) | The HBA1 and HBA2 count on one real genome (HG002) | Other genomes. SMN1 "2+0" carriers cannot be seen from copy number alone. Both need a clinical test. |
-| Structural variants (steps 4, 5 and 22) | That each step runs on the fixture and keeps its rules (AnnotSV's inputs, the caller votes of the merge) | How many of your SVs the callers find, and the count after the merge on a real genome. A call from two callers is caller agreement, not validation ([step 22](22-survivor-merge.md)). |
+| Structural variants (steps 4, 5 and 22) | That each step runs on the fixture and keeps its rules (AnnotSV's inputs, the caller votes of the merge). Manta's PASS SVs of 50 bp or more on one whole HG002 run, against the Q100 v5.0q benchmark: recall 0.23, precision 0.88, so about three in four benchmark SVs were not called ([accuracy](accuracy.md)). Standalone breakends, the other callers and the merge were not scored. | How many of your SVs the callers find, and the count after the merge on a real genome. A call from two callers is caller agreement, not validation ([step 22](22-survivor-merge.md)). |
 | Mobile-element insertions (step 50, opt-in) | Alu calls on HG002's chr20, scored against GIAB's insertions ([step 50](50-mei.md#validation)) | L1 and SVA calls |
 
 ## Important Caveats
 
 - **This is not a clinical diagnosis.** These tools use the same algorithms as clinical labs, but the pipeline has not been clinically validated.
 - **False positives exist.** Short-read WGS has limitations in repetitive regions, homologous genes (CYP2D6, HLA), and structural variants.
-- **False negatives exist.** Some pathogenic variants are in regions that short reads can't cover (deep intronic, repeat expansions beyond read length, large structural variants).
+- **False negatives exist.** Short reads have trouble in segmental duplications (some duplicated regions can still yield calls, but mapping is difficult and calls need caution), have limited accuracy for repeat expansions longer than a read (ExpansionHunter can estimate some with important limits, and certain loci need a custom catalog; see [step 9](09-str-expansions.md#notes)), and do not always detect large structural variants. Deep intronic variants are different: WGS reads them like the rest of the genome, but their effect on splicing is hard to tell, so filters built around exons pass over them. Step 6 checks a short list of known deep intronic sites ([the always-report list](06-clinvar-screen.md#the-always-report-list)); others are not interpreted.
 - **VUS (Variants of Uncertain Significance)** are not actionable. They may be reclassified in the future as more data accumulates.
 - **ClinVar classifications can change.** A variant classified as pathogenic today may be reclassified as benign (or vice versa) as new evidence emerges. Re-run step 6 periodically with updated ClinVar databases.

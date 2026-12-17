@@ -127,7 +127,7 @@ def report_layout(meta) {
             ${id}_vntyper.tsv)                            place vntyper "\$f" ;;
             ${id}_locityper.tsv)                          place locityper "\$f" ;;
             ${id}_viral.tsv)                              place viral "\$f" ;;
-            ${id}_exomiser_top.tsv|${id}_exomiser_terms.tsv) place exomiser "\$f" ;;
+            ${id}_exomiser_top.tsv|${id}_exomiser_terms.tsv|${id}_exomiser.ped) place exomiser "\$f" ;;
             ${id}_chip.tsv|${id}_chip_depth.tsv)          place chip "\$f" ;;
             ${id}_mei.tsv|${id}_mei_sites.tsv|${id}_megane.vcf)            place mei "\$f" ;;
             ${id}_mocha.tsv|${id}_mocha_summary.tsv)      place mosaic "\$f" ;;

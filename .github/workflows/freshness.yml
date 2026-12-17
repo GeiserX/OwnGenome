@@ -108,6 +108,7 @@ jobs:
   # runs the checks anyway (the tests are != 'false'), so a broken scope job
   # can never skip them.
   freshness-scope:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
@@ -147,7 +148,7 @@ jobs:
   # when their inputs changed.
   self-tests:
     needs: freshness-scope
-    if: ${{ !cancelled() && needs.freshness-scope.outputs.build != 'false' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.freshness-scope.outputs.build != 'false') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
@@ -211,7 +212,7 @@ jobs:
   # the report dry run reads (freshness-scope's pull_request); otherwise it
   # is skipped, which counts as passed.
   pull-request:
-    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && needs.freshness-scope.outputs.pull_request != 'false') || inputs.pr_base != '') && needs.self-tests.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && ((github.event_name == 'pull_request' && needs.freshness-scope.outputs.pull_request != 'false') || inputs.pr_base != '') && needs.self-tests.result == 'success') }}
     needs: [freshness-scope, self-tests]
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
@@ -299,7 +300,7 @@ jobs:
   # replace the report with that branch's results. The report runs separately
   # from self-tests so a failed control cannot hide the scheduled report.
   report:
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     permissions:
@@ -410,7 +411,7 @@ jobs:
   # Fallback for the 60-day rule described at the top of this file. No `needs`:
   # it runs even when an upstream outage fails the checks.
   keepalive:
-    if: github.event_name != 'pull_request' && inputs.pr_base == ''
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (github.event_name != 'pull_request' && inputs.pr_base == '') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:

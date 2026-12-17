@@ -1,0 +1,1 @@
+- docs: the MEI guide no longer says general SV callers never report the inserted sequence; Manta can assemble it but does not name the mobile element.

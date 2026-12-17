@@ -1,0 +1,1 @@
+- The HLA section now lists HLA-B\*15:08, \*15:11 and \*15:21 when T1K calls them, as alleles CPIC reports with carbamazepine Stevens-Johnson syndrome on limited evidence, beside the B\*15:02 line.

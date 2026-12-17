@@ -122,7 +122,7 @@ pub type Genotyped = IndexMap<String, Site>;
 /// How the VCF was read, for the log and the tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// Through its `.tbi` or `.csi`.
+    /// Through the index og built for it.
     Index,
     /// One pass over every line.
     Stream,
@@ -139,21 +139,29 @@ pub fn norm_chrom(c: &str) -> String {
     }
 }
 
-/// The sites at each (chrom, pos), in table order.
-struct ByPos(HashMap<String, BTreeMap<i64, Vec<usize>>>);
+/// The sites at each (chrom, pos), in table order, and the longest marker
+/// REF (a record can start inside a marker that far back).
+struct ByPos(HashMap<String, BTreeMap<i64, Vec<usize>>>, i64);
 
 impl ByPos {
     fn new(sites: &Genotyped) -> ByPos {
         let mut m: HashMap<String, BTreeMap<i64, Vec<usize>>> = HashMap::new();
+        let mut longest = 1;
         for (i, s) in sites.values().enumerate() {
             m.entry(s.row.chrom.clone())
                 .or_default()
                 .entry(s.row.pos)
                 .or_default()
                 .push(i);
+            longest = longest.max(ref_len(&s.row));
         }
-        ByPos(m)
+        ByPos(m, longest)
     }
+}
+
+/// The number of reference bases a marker spans (at least one).
+fn ref_len(m: &Marker) -> i64 {
+    i64::try_from(m.ref_.len().max(1)).unwrap_or(1)
 }
 
 /// `int(s)` as Python reads a POS.
@@ -233,6 +241,11 @@ struct Quality {
     phased: bool,
     /// `PS`, when given and not `.`.
     ps: Option<String>,
+    /// Why the record holds no genotype evidence for the site, when it gives
+    /// an explicit depth of 0. `DP 0`: no read at the call. A block's
+    /// `MIN_DP 0` is its minimum: no read at one or more of its positions,
+    /// which does not establish coverage at the marker.
+    zero_depth: Option<String>,
 }
 
 impl Quality {
@@ -258,6 +271,18 @@ impl Quality {
             dp: num("MIN_DP").or_else(|| num("DP")),
             phased: gt.contains('|') && !gt.contains('/'),
             ps: get("PS").map(str::to_owned),
+            zero_depth: ["MIN_DP", "DP"].into_iter().find_map(|k| {
+                num(k).filter(|(_, x)| *x == 0.0).map(|(raw, _)| {
+                    if k == "MIN_DP" {
+                        format!(
+                            "MIN_DP {raw}: the block has no read at one or more of its positions, \
+                             so it does not establish coverage at this marker"
+                        )
+                    } else {
+                        format!("no reads (DP {raw})")
+                    }
+                })
+            }),
         }
     }
 
@@ -287,6 +312,10 @@ struct Evidence {
     others: Vec<String>,
     /// The first upstream record that changes the site's base.
     span: Option<String>,
+    /// The first such record with an explicit depth of 0: no read backs its
+    /// allele, so it vetoes nothing and is the site's note only when no
+    /// record at the site's position says anything.
+    unsupported_span: Option<String>,
     /// One dosage per called marker ALT, bounded by the marker's ALT list.
     alts: BTreeMap<String, i64>,
     /// Different calls of one ALT disagree about its dosage.
@@ -295,6 +324,9 @@ struct Evidence {
     phase_conflict: bool,
     /// Why the first weak call of a marker ALT is weak.
     alt_weak: Option<String>,
+    /// The parts of a multi-base marker's REF span that reference blocks
+    /// and 0/0 records read, inclusive, each with its quality.
+    tiles: Vec<(i64, i64, Quality)>,
 }
 
 impl Evidence {
@@ -335,8 +367,49 @@ impl Evidence {
         }
     }
 
+    /// A reference call when no record read the marker on its own but
+    /// reference blocks and 0/0 records together read every base of its REF
+    /// span (a gVCF splits blocks where the GQ bin changes), with the
+    /// weakest GQ and depth among them.
+    fn tiled(&self, m: &Marker) -> Option<Reading> {
+        let (first, last) = (m.pos, m.pos + ref_len(m) - 1);
+        let mut tiles: Vec<&(i64, i64, Quality)> = self.tiles.iter().collect();
+        tiles.sort_by_key(|t| t.0);
+        let mut next = first;
+        let mut worst = Quality::default();
+        let low = |a: &Option<(String, f64)>, b: &Option<(String, f64)>| match (a, b) {
+            (Some(x), Some(y)) => Some(if y.1 < x.1 { y.clone() } else { x.clone() }),
+            (x, y) => x.clone().or_else(|| y.clone()),
+        };
+        for (from, to, q) in tiles {
+            if *from > next || next > last {
+                break;
+            }
+            if *to >= next {
+                next = to + 1;
+            }
+            worst.gq = low(&worst.gq, &q.gq);
+            worst.dp = low(&worst.dp, &q.dp);
+        }
+        (next > last).then(|| Reading {
+            weight: Weight::Reference,
+            status: Status::Called,
+            n: Some(0),
+            note: String::new(),
+            alts: BTreeMap::new(),
+            weak: worst.weak(),
+            phase: None,
+        })
+    }
+
     /// The site as the records leave it; `Absent` when none said anything.
-    fn settle(self, site: &mut Site) {
+    fn settle(mut self, site: &mut Site) {
+        if self.span.is_none()
+            && self.best.as_ref().is_none_or(|b| b.weight == Weight::Other)
+            && let Some(tiled) = self.tiled(&site.row)
+        {
+            self.best = Some(tiled);
+        }
         if let Some(note) = self.span {
             site.status = Status::NoCall;
             site.n = None;
@@ -379,6 +452,10 @@ impl Evidence {
             } else {
                 b.note
             };
+        } else if let Some(note) = self.unsupported_span {
+            site.status = Status::NoCall;
+            site.n = None;
+            site.note = note;
         }
     }
 }
@@ -412,6 +489,9 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
     if alleles.len() != 2 || !alleles.iter().all(|a| *a == "0") {
         return Reading::no_call(Weight::Other, format!("genotype {}", alleles.join("/")));
     }
+    if let Some(zero) = &quality.zero_depth {
+        return Reading::no_call(Weight::Other, zero.clone());
+    }
     Reading {
         weight: Weight::Reference,
         status: Status::Called,
@@ -421,6 +501,34 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
         weak: quality.weak(),
         phase: None,
     }
+}
+
+/// Why a reference tile holds no genotype evidence when it gives an explicit
+/// depth of 0 (`MIN_DP 0` or `DP 0`).
+fn tile_zero_depth(fmt: &[&str], smp: &[&str]) -> Option<String> {
+    ["MIN_DP", "DP"].into_iter().find_map(|k| {
+        fmt.iter()
+            .position(|f| *f == k)
+            .and_then(|i| smp.get(i))
+            .copied()
+            .filter(|v| !v.is_empty() && *v != ".")
+            .and_then(|v| {
+                pycompat::num::parse_float(v)
+                    .ok()
+                    .filter(|x| x.is_finite() && *x == 0.0)
+                    .map(|_| v)
+            })
+            .map(|raw| {
+                if k == "MIN_DP" {
+                    format!(
+                        "MIN_DP {raw}: the block has no read at one or more of its positions, \
+                         so it does not establish coverage at this marker"
+                    )
+                } else {
+                    format!("no reads (DP {raw})")
+                }
+            })
+    })
 }
 
 /// Applies one record line (no line ending) to the sites it covers: those
@@ -461,11 +569,20 @@ fn apply_record(
         }
     };
     let span = block_end.map_or(span, |e| span.max(e - p + 1));
+    let reach = p.saturating_add(span) - 1;
+    // The multi-base markers whose REF span the record reads part of, from
+    // one that starts up to the longest marker REF before it.
+    let partial: Vec<(i64, usize)> = here
+        .range(p.saturating_sub(by_pos.1 - 1)..=reach)
+        .filter(|(at, _)| only.is_none_or(|o| o == **at))
+        .flat_map(|(at, names)| names.iter().map(move |&i| (*at, i)))
+        .filter(|&(at, i)| ref_len(&sites[i].row) > 1 && at + ref_len(&sites[i].row) > p)
+        .collect();
     let mut hits = here
         .range(p..p.saturating_add(span))
         .filter(|(at, _)| only.is_none_or(|o| o == **at))
         .peekable();
-    if hits.peek().is_none() {
+    if hits.peek().is_none() && partial.is_empty() {
         return;
     }
     let f: Vec<&str> = line.split('\t').collect();
@@ -483,6 +600,25 @@ fn apply_record(
         .unwrap_or(".");
     let alleles: Vec<&str> = gt.split(['/', '|']).collect();
     let quality = Quality::of(&fmt, &smp, gt);
+    // A reference block or a 0/0 record reads the reference at every base
+    // it reaches, unless it gives an explicit depth of 0 (no read backs it).
+    if matches!(filt, "PASS" | "." | "RefCall")
+        && alleles.len() == 2
+        && alleles.iter().all(|a| *a == "0")
+    {
+        if let Some(zero) = tile_zero_depth(&fmt, &smp) {
+            for &(_, i) in &partial {
+                ev[i].add(Reading::no_call(Weight::Other, zero.clone()));
+            }
+        } else {
+            for &(at, i) in &partial {
+                let last = at + ref_len(&sites[i].row) - 1;
+                ev[i]
+                    .tiles
+                    .push((p.max(at), reach.min(last), quality.clone()));
+            }
+        }
+    }
     // A block covers a marker when it reaches the marker's last REF base.
     let covers = |i: usize, at: i64| {
         block_end.is_some_and(|e| {
@@ -512,16 +648,21 @@ fn apply_record(
         }
         let offset = usize::try_from(at - p).unwrap_or(0);
         if changes_base(rf, &alts, &alleles, offset) {
+            let what = format!(
+                "a record at {}:{} ({rf}>{}, genotype {}) spans this site",
+                f[0],
+                f[1],
+                f[4],
+                alleles.join("/")
+            );
             for &i in names {
-                ev[i].span.get_or_insert_with(|| {
-                    format!(
-                        "a record at {}:{} ({rf}>{}, genotype {}) spans this site",
-                        f[0],
-                        f[1],
-                        f[4],
-                        alleles.join("/")
-                    )
-                });
+                if let Some(zero) = &quality.zero_depth {
+                    ev[i]
+                        .unsupported_span
+                        .get_or_insert_with(|| format!("{what}, with {zero}"));
+                } else {
+                    ev[i].span.get_or_insert_with(|| what.clone());
+                }
             }
         }
     }
@@ -591,6 +732,9 @@ fn read_record(
     }
     if !(matches!(filt, "PASS" | ".") || (all_ref && filt == "RefCall")) {
         return Some(Reading::no_call(doubt, format!("FILTER {filt}")));
+    }
+    if let Some(zero) = &quality.zero_depth {
+        return Some(Reading::no_call(doubt, zero.clone()));
     }
     let n = alleles
         .iter()
@@ -722,18 +866,21 @@ fn indexed_records(path: &str, sites: &Genotyped) -> Result<Option<Vec<(i64, Str
     drop(lines);
     // Each marker position once, in table order; the index's names that
     // read as its chromosome, in file order.
-    let mut wanted: IndexMap<(String, i64), ()> = IndexMap::new();
+    // Each marker position once with its longest REF, so a record that
+    // starts inside a multi-base marker is read too.
+    let mut wanted: IndexMap<(String, i64), i64> = IndexMap::new();
     for s in sites.values() {
-        wanted.insert((s.row.chrom.clone(), s.row.pos), ());
+        let len = wanted.entry((s.row.chrom.clone(), s.row.pos)).or_insert(1);
+        *len = (*len).max(ref_len(&s.row));
     }
     let names: Vec<String> = reader.index().names().to_vec();
     let mut out = Vec::new();
-    for (chrom, pos) in wanted.keys() {
-        let Ok(beg) = u64::try_from(*pos - 1) else {
+    for ((chrom, pos), len) in &wanted {
+        let (Ok(beg), Ok(len)) = (u64::try_from(*pos - 1), u64::try_from(*len)) else {
             continue;
         };
         for name in names.iter().filter(|n| norm_chrom(n) == *chrom) {
-            for got in reader.query(name, beg, beg + 1) {
+            for got in reader.query(name, beg, beg + len) {
                 let Ok(raw) = got else {
                     return Ok(None);
                 };
@@ -748,20 +895,10 @@ fn indexed_records(path: &str, sites: &Genotyped) -> Result<Option<Vec<(i64, Str
     Ok(Some(out))
 }
 
-/// The VCF's index reader, when there is one to trust: a `.tbi` or `.csi`
-/// beside it, for VCF lines, no older than the VCF.
+/// The VCF's index reader, when og built that index for this very file
+/// ([`og_io::owned_index`]). Any other index beside it is never read.
 fn usable_index(path: &str) -> Option<og_io::tabix::Reader> {
-    let vcf_time = std::fs::metadata(path).ok()?.modified().ok()?;
-    let index = [".tbi", ".csi"].into_iter().find_map(|ext| {
-        let p = format!("{path}{ext}");
-        Path::new(&p).is_file().then_some(p)
-    })?;
-    let index_time = std::fs::metadata(&index).ok()?.modified().ok()?;
-    if index_time < vcf_time {
-        return None;
-    }
-    let reader = og_io::tabix::Reader::with_index(path, &index).ok()?;
-    (reader.index().conf().preset == og_io::tabix::Preset::Vcf).then_some(reader)
+    og_io::owned_index::open(Path::new(path))
 }
 
 /// `samtools bedcov` output over the marker sites (name in column 6) and the

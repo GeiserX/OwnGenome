@@ -44,14 +44,16 @@ process VIRAL_READS {
     // The same commands as scripts/47-viral.sh: the unmapped reads (a read
     // unmapped beside a mapped mate too), the mapped reads on chrEBV, each
     // read once (samtools fastq leaves out secondary and supplementary
-    // records); both coverages count duplicates, so the two depths match.
+    // records), and no QC-failed read (-F 0x200: FASTQ keeps no flag, so the
+    // realignment would count it); both coverages count duplicates, so the
+    // two depths match.
     // idxstats counts the unplaced unmapped reads; the viral alignments let
     // og viral report count only unique, mappable reads.
     def p = meta.id
     """
-    samtools view -@ ${task.cpus} -u -f 4 ${bam} | samtools fastq - > ${p}_unmapped.fq
+    samtools view -@ ${task.cpus} -u -f 4 -F 0x200 ${bam} | samtools fastq - > ${p}_unmapped.fq
     if samtools view -H ${bam} | awk -F '\\t' '\$1 == "@SQ" && \$2 == "SN:chrEBV" {f = 1} END {exit !f}'; then
-        samtools view -@ ${task.cpus} -u -F 4 ${bam} chrEBV | samtools fastq - >> ${p}_unmapped.fq
+        samtools view -@ ${task.cpus} -u -F 0x204 ${bam} chrEBV | samtools fastq - >> ${p}_unmapped.fq
     fi
     samtools coverage --ff UNMAP,SECONDARY,QCFAIL ${bam} > ${p}_human_coverage.tsv
     samtools idxstats ${bam} > ${p}_bam_idxstats.tsv

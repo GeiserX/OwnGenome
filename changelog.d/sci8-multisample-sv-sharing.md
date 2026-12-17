@@ -1,0 +1,1 @@
+- Correct the family SV comparison: drop the claims that partners share very few SVs and a parent and child about half. Unrelated people share most common SVs, an exact-position match misses shared events, and a shared call adds confidence only with its population frequency, evidence quality and a genotype that fits inheritance.

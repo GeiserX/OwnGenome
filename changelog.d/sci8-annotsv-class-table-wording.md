@@ -1,0 +1,1 @@
+- docs/05-annotsv.md and the structural results guide now call AnnotSV's class its automatic score category, made without symptoms or family data. Class 4 and 5 ask for a review of the call and a clinical test, not "known disease-causing SV", and classes 1 and 2 are "usually lower review priority", not "Ignore".

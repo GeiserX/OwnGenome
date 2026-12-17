@@ -9,12 +9,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let d = summary.section("traits").data;
             let rows = array(d, "rows")?
                 .iter()
-                .filter(|r| {
-                    matches!(string(r, "status"), "called" | "low_gq")
-                        && !string(r, "gene").eq_ignore_ascii_case("APOE")
-                })
+                .filter(|r| !string(r, "gene").eq_ignore_ascii_case("APOE"))
                 .map(|r| {
-                    if string(r, "status") == "low_gq" {
+                    // A site with no genotype, a low-quality call or an
+                    // allele the table does not describe stays as a row
+                    // with its "not read" reading, as in the HTML report:
+                    // left out, a missing marker would read like a reading.
+                    if string(r, "status") != "called" {
                         return vec![
                             cell(val(r, "gene")),
                             cell(val(r, "trait")),
@@ -49,6 +50,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 &[
                     ("Rows read", "called"),
                     ("No genotype at the position", "not_covered"),
+                    ("Other allele", "other_allele"),
                 ],
             );
             if let Some(count) = low_gq_count(d) {
@@ -291,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_only_the_abo_rhd_and_duffy_notes() {
+    fn shows_the_note_of_every_system_that_has_one() {
         let bloodtype = card("bloodtype", &summary()).unwrap();
         assert_eq!(
             bloodtype.lines,
@@ -299,6 +301,7 @@ mod tests {
                 "ABO: Rare ABO alleles are outside this panel",
                 "RhD: RhD needs read depth",
                 "Duffy: Duffy phase was unknown",
+                "Kell: Kell study note",
             ]
         );
     }

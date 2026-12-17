@@ -46,7 +46,7 @@ At least two of the following (the script uses every one it finds):
 | TIDDIT (script 4a) | `${GENOME_DIR}/${SAMPLE}/sv_tiddit/${SAMPLE}_sv.vcf.gz` |
 | Sniffles2 (script 4c, long reads) | `${GENOME_DIR}/${SAMPLE}/sv_sniffles/${SAMPLE}_sv.vcf.gz` |
 
-GRIDSS (step 4b) is left out of the SV consensus, and the script says so when its VCF exists. GRIDSS reports every event as a pair of breakends (`SVTYPE=BND`), and nothing here turns a pair into one DEL, DUP or INV. SURVIVOR 1.0.7 counts BND as the same type as INV and TRA, so a GRIDSS breakend would pair with another caller's inversion or translocation and count as a vote for an event GRIDSS never typed. Step 4b writes GRIDSS's own high-confidence calls to `sv_gridss/<sample>_gridss.high.vcf.gz`.
+GRIDSS (step 4b) is left out of the SV consensus, and the script says so when its VCF exists. GRIDSS reports its events as breakends (`SVTYPE=BND`): pairs, plus single breakends with no partner, and nothing here turns them into one DEL, DUP or INV. SURVIVOR 1.0.7 counts BND as the same type as INV and TRA, so a GRIDSS breakend would pair with another caller's inversion or translocation and count as a vote for an event GRIDSS never typed. Step 4b writes GRIDSS's own high-confidence calls, paired breakpoints only, to `sv_gridss/<sample>_gridss.high.vcf.gz`; single breakends stay in the raw VCF.
 
 The Nextflow pipeline (`survivor_merge` in `--tools`, with at least two of `manta`, `delly`, `cnvpytor`) merges the callers it ran.
 
@@ -58,7 +58,7 @@ The Nextflow pipeline (`survivor_merge` in `--tools`, with at least two of `mant
 
 ## What the Script Does Internally
 
-1. Turns CNVpytor's table into a VCF when step 18 left no VCF, or when the VCF there has no `pytorP1` (an earlier version of this step made it from the table without the e-value). Each record carries the table's e-value, `q0` and `pN` under the INFO names CNVpytor's own VCF uses (`pytorP1`, `pytorQ0`, `pytorPN`)
+1. Turns CNVpytor's table into a VCF when step 18 left no VCF, or when the VCF there has no `pytorP1` (an earlier version of this step made it from the table without the e-value). Each record carries the table's e-value, `q0` and `pN` under the INFO names CNVpytor's own VCF uses (`pytorP1`, `pytorQ0`, `pytorPN`). The table's regions are 1-based and closed, so `END` is the region's last base and `SVLEN` its size, `end - start + 1` (negative for a deletion), as CNVpytor's own size column gives it
 2. Writes the records each caller votes with (below) as plain VCF under `sv_merged/inputs/`, with one sample column named after the caller (`og sv survivor-prep --caller NAME IN OUT`, which prints how many records it left out and why). SURVIVOR names its output columns after the input samples, so three inputs that all name the sample would give one name three times
 3. Runs `SURVIVOR merge inputs/sv_files.txt 1000 2 1 1 0 50`: maximum breakpoint distance 1,000 bp, support from 2 callers, same type, same strands, no size-scaled distance, minimum size 50 bp
 4. Checks that SURVIVOR wrote a VCF (it exits 0 when it cannot open an input)
@@ -87,16 +87,18 @@ Delly genotypes every site it reports, so a PASS Delly record with `0/0` is comm
 
 | Calls | Rule |
 |---|---|
-| All calls | Same type and orientation. A same-contig `BND` matches `INV`. An intercontig `BND` matches `TRA`. |
+| All calls | Same type and orientation. A same-contig `BND` matches `INV`. An intercontig `BND` matches `TRA`. Orientation comes from `STRANDS`, Delly's `CT`, or Manta's inversion flags: `INV3` is `++` and `INV5` is `--`, the same junctions as Delly's `CT=3to3` and `CT=5to5`. |
 | Deletions, duplications, inversions | Reciprocal overlap of at least 0.5. The overlap covers at least half of the longer call. |
-| Insertions | Starts within 1,000 bp and the shorter call at least half the length of the longer call. |
+| Insertions | Starts within 1,000 bp and the shorter call at least half the length of the longer call. The inserted sequence is not compared: two insertions of similar size at one site match even when their sequences differ. |
 | Intercontig breakends | Same pair of contigs in the same order and both breakpoints within 1,000 bp. |
 
 The checker selects the largest group in which every pair agrees and each caller votes once. It breaks ties by caller column order and then by the order of the caller's `CO` entries. It removes the selected members and repeats until no group has two callers. Above one million possible combinations, including the option to skip each caller, it visits members once in the same order and assigns each to the first compatible group with room for that caller. The log counts clusters that use this greedy pass. A cluster with exactly one verified member for each voting caller and one compatible group passes through unchanged.
 
-A split record takes `POS`, `END`, `REF`, and `ALT` from the lower middle member when ordered by start and end. For an intercontig group, the checker uses a retained bracketed allele and its coordinates if the middle member used a symbolic allele and another member supplies a bracketed allele. The record takes its `ID` from the member that supplied the alleles. If that member is unnamed, the first named retained member in caller order supplies the ID. It takes `QUAL` from the highest retained quality and rebuilds `SUPP`, `SUPP_VEC`, `SVTYPE`, `SVLEN`, `CHR2`, `CIPOS`, `CIEND`, and `STRANDS` from the selected calls. The caller columns name only the retained source IDs. An unnamed source call gets `.` in `FORMAT/ID`.
+A split record takes `POS`, `END`, `REF`, and `ALT` from the lower middle member when ordered by start and end. For an intercontig group, the checker uses a retained bracketed allele and its coordinates if the middle member used a symbolic allele and another member supplies a bracketed allele. The record takes its `ID` from the member that supplied the alleles. If that member is unnamed, the first named retained member in caller order supplies the ID. `SVLEN` is the length that member declares (its own `SVLEN`, or `END` - `POS` when it states none), so it describes the allele the record carries; the other callers' lengths stay in their `FORMAT/LN`. It takes `QUAL` from the highest retained quality and rebuilds `SUPP`, `SUPP_VEC`, `SVTYPE`, `CHR2`, `CIPOS`, `CIEND`, and `STRANDS` from the selected calls. The caller columns name only the retained source IDs. An unnamed source call gets `.` in `FORMAT/ID`.
 
-The checker drops an unmatched or ambiguous member, or a member whose insertion length is missing. The log counts each unresolved vote. It also counts and drops records with malformed `SUPP` or `SUPP_VEC`. Every output record has at least two verified callers.
+The checker drops an unmatched or ambiguous member, or a member whose insertion length is missing. The log counts each unresolved vote.
+
+An insertion has no orientation. Delly writes `CT=NtoN` on its insertions, which SURVIVOR reads as `++` strands, and Manta writes no `CT`, which SURVIVOR reads as `+-`. So `og sv survivor-prep` drops `CT=NtoN` from insertions, and the checker gives every insertion the same orientation: the same insertion from Manta and Delly can agree. A Manta insertion that was not fully assembled (`<INS>` with `LEFT_SVINSSEQ` and `RIGHT_SVINSSEQ` but no `SVLEN`) has no length, so it cannot vote; most insertions longer than a read, mobile elements among them, are of this kind. It also counts and drops records with malformed `SUPP` or `SUPP_VEC`. Every output record has at least two verified callers.
 
 ## Output
 
@@ -124,7 +126,7 @@ A typical 30X WGS genome produces:
 
 An SV two callers report is less likely to be one caller's artefact, but it is not validated: see Why. The count after the merge has not been measured on a real genome with this version of the step.
 
-SV types in the output: **DEL** (deletion), **DUP** (duplication), **INV** (inversion), **INS** (insertion), **TRA** (a translocation, SURVIVOR's name for a breakend pair between two chromosomes).
+SV types in the output: **DEL** (deletion), **DUP** (duplication), **INV** (inversion: two callers agree on at least one inversion junction, not on a whole reciprocal inversion), **INS** (insertion: site and size agree, the sequence is not compared), **TRA** (a translocation, SURVIVOR's name for a breakend pair between two chromosomes).
 
 ### Quick inspection
 

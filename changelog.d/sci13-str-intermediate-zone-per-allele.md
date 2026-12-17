@@ -1,0 +1,1 @@
+- A repeat locus's intermediate range (HTT 27-35, FMR1 45-54, DMPK 35-49) now names the allele in it in both reports and the live view, and leaves out "not disease-causing" or "no symptoms" when the other allele is above the range or not sized.

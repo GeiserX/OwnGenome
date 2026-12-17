@@ -56,16 +56,18 @@ B=$(cpath "$BAM") O=$(cpath "$P") V=$(cpath "$VREF")
 # secondary and supplementary records, so each read is realigned once; a read
 # unmapped next to a mapped mate is taken too (an integration junction). The
 # reads mapped to chrEBV are taken mapped (-F 4): the unmapped ones are in the
-# first set already. Both coverages count duplicates (--ff without DUP), so the
-# viral and the human depth are measured alike. samtools idxstats counts the
-# unplaced unmapped reads: none means the BAM was cut to regions or filtered,
-# and og viral report then says "not assessed" instead of "not found".
+# first set already. Neither set takes a QC-failed read (0x200): FASTQ keeps no
+# flag, so the realignment would count it as an ordinary read. Both coverages
+# count duplicates (--ff without DUP), so the viral and the human depth are
+# measured alike. samtools idxstats counts the unplaced unmapped reads: none
+# means the BAM was cut to regions or filtered, and og viral report then says
+# "not assessed" instead of "not found".
 echo "[1/4] Unmapped reads and chrEBV reads (samtools), and the human depth (samtools coverage)..."
 # shellcheck disable=SC2016  # $1 to $3 belong to the inner bash
 run_in --cpus "$THREADS" --memory 4g "$SAMTOOLS_IMAGE" bash -euo pipefail -c '
-    samtools view -@ "$3" -u -f 4 "$1" | samtools fastq - > "$2_unmapped.fq"
+    samtools view -@ "$3" -u -f 4 -F 0x200 "$1" | samtools fastq - > "$2_unmapped.fq"
     if samtools view -H "$1" | awk -F "\t" "\$1 == \"@SQ\" && \$2 == \"SN:chrEBV\" {f = 1} END {exit !f}"; then
-      samtools view -@ "$3" -u -F 4 "$1" chrEBV | samtools fastq - >> "$2_unmapped.fq"
+      samtools view -@ "$3" -u -F 0x204 "$1" chrEBV | samtools fastq - >> "$2_unmapped.fq"
     fi
     samtools coverage --ff UNMAP,SECONDARY,QCFAIL "$1" > "$2_human_coverage.tsv"
     samtools idxstats "$1" > "$2_bam_idxstats.tsv"' _ "$B" "$O" "$THREADS"

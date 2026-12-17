@@ -1,5 +1,6 @@
-//! The records of one region of a VCF, through its tabix index when it has
-//! one, else by streaming the whole file and keeping only that region.
+//! The records of one region of a VCF, through the index og built for it
+//! when it has one, else by streaming the whole file and keeping only that
+//! region.
 
 use crate::Error;
 use crate::query::norm_chrom;
@@ -10,27 +11,36 @@ use std::path::Path;
 /// Alleles that stand for "any other allele", not a variant.
 const SYMBOLIC: [&str; 3] = ["<*>", "<NON_REF>", "*"];
 
-/// The CSQ field names of VEP's header line, in order.
+/// The CSQ field names of VEP's header line, in order, and whether VEP's
+/// `ClinVar` custom source is the pipeline's P/LP-only subset
+/// (`clinvar_pathogenic_chr.vcf.gz`, which setup builds with only the
+/// Pathogenic and Likely_pathogenic records).
 #[derive(Debug, Clone, Default)]
-pub struct Csq(pub Vec<String>);
+pub struct Csq(pub Vec<String>, pub bool);
 
 impl Csq {
-    /// The names from the `##INFO=<ID=CSQ,...Format: a|b|c">` line among
-    /// `header`, or none.
+    /// The names from the first `##INFO=<ID=CSQ,...Format: a|b|c">` line
+    /// among `header`, or none; and whether a `ClinVar` custom field's
+    /// header names the P/LP subset (VEP writes the source file's name in
+    /// it, "... field from [PATH]/clinvar_pathogenic_chr.vcf.gz").
     pub fn from_header<'a>(header: impl IntoIterator<Item = &'a str>) -> Csq {
+        let mut names = None;
+        let mut plp_only = false;
         for h in header {
-            if let Some(rest) = h.strip_prefix("##INFO=<ID=CSQ,")
+            if names.is_none()
+                && let Some(rest) = h.strip_prefix("##INFO=<ID=CSQ,")
                 && let Some(at) = rest.find("Format: ")
             {
                 let tail = &rest[at + "Format: ".len()..];
                 // `[^"]+"`: at least one character, then a quote.
                 if let Some(q) = tail.find('"').filter(|&q| q > 0) {
-                    let names = pycompat::text::strip(&tail[..q], None);
-                    return Csq(names.split('|').map(str::to_owned).collect());
+                    let n = pycompat::text::strip(&tail[..q], None);
+                    names = Some(n.split('|').map(str::to_owned).collect());
                 }
             }
+            plp_only |= h.starts_with("##INFO=<ID=ClinVar") && h.contains("clinvar_pathogenic");
         }
-        Csq(Vec::new())
+        Csq(names.unwrap_or_default(), plp_only)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -75,6 +85,8 @@ pub struct Rec {
     fmt: Vec<(String, String)>,
     /// The last base: INFO/END when it is a number, else the last base of REF.
     pub end: u64,
+    /// Whether GT may open with a phase indicator (VCF 4.4 and later).
+    pub leading_phase: bool,
 }
 
 impl Rec {
@@ -119,6 +131,7 @@ impl Rec {
             info,
             fmt,
             end: 0,
+            leading_phase: false,
         };
         r.end = match r.info_str("END") {
             Some(e) if !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()) => {
@@ -162,8 +175,16 @@ impl Rec {
     }
 
     /// GT's allele indexes (`None` for `.`), and whether it is phased.
+    /// From VCF 4.4 on, GT may open with a phase indicator for the first
+    /// allele (`/0/1`, `|0|1`): it names no allele, and a leading `/` marks
+    /// the first allele unphased, so such a GT does not read as phased.
     pub fn gt(&self) -> Result<(Vec<Option<i128>>, bool), Error> {
         let g = self.fmt("GT").unwrap_or("");
+        let (g, first_unphased) = match g.strip_prefix('/') {
+            Some(rest) if self.leading_phase => (rest, true),
+            _ if self.leading_phase => (g.strip_prefix('|').unwrap_or(g), false),
+            _ => (g, false),
+        };
         if g.is_empty() {
             return Ok((Vec::new(), false));
         }
@@ -171,7 +192,7 @@ impl Rec {
             .split(['/', '|'])
             .map(|a| if a == "." { Ok(None) } else { int(a).map(Some) })
             .collect::<Result<_, _>>()?;
-        Ok((idx, g.contains('|')))
+        Ok((idx, g.contains('|') && !first_unphased && !g.contains('/')))
     }
 
     fn allele(&self, index: i128) -> Option<&str> {
@@ -287,53 +308,31 @@ pub struct Span<'a> {
 }
 
 /// The records of `path` that overlap `span` (a reference block by its
-/// END, a deletion by its REF), in file order: through the `.tbi` or `.csi`
-/// beside the file when there is one, else by streaming the whole file,
-/// which `note` is told. An index older than the file that does not list
-/// the region's chromosome is not trusted either: the file may have gained
-/// that chromosome after the index was built.
-pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
-    {
-        let index = [".tbi", ".csi"]
-            .iter()
-            .map(|x| format!("{path}{x}"))
-            .find(|p| Path::new(p).is_file());
-        if let Some(index) = index.as_deref() {
-            match read_indexed(path, index, span, older(index, path)) {
-                Ok(Some(r)) => return Ok(r),
-                Ok(None) => {
-                    let _ = writeln!(
-                        note,
-                        "NOTE: the index {index} is older than {path} and does not list {}; reading the whole file (bcftools index -f -t rebuilds it).",
-                        crate::query::contig_name(span.chrom)
-                    );
-                }
-                Err(e) => {
-                    let _ = writeln!(
-                        note,
-                        "NOTE: the index of {path} could not be read for {}:{}-{} ({}); reading the whole file.",
-                        crate::query::contig_name(span.chrom),
-                        span.start,
-                        span.end,
-                        e.msg
-                    );
-                }
-            }
-        } else {
-            let _ = writeln!(
-                note,
-                "NOTE: {path} has no .tbi index; reading the whole file (bcftools index -t makes this fast)."
-            );
-        }
+/// END, a deletion by its REF), in file order: through the index og built
+/// for this very file ([`og_io::owned_index`]) when there is one, else by
+/// streaming the whole file, which `note` is told. Any other index beside
+/// the file is never read: it may describe an older or another file, and a
+/// region it does not cover would read as no call. Messages name the file
+/// as `shown`.
+pub fn read(path: &str, shown: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
+    if let Some(reader) = og_io::owned_index::open(Path::new(path)) {
+        return read_indexed(path, shown, reader, span);
     }
-    read_stream(path, span)
-}
-
-/// Whether `index` was last written before `path`, the way og-bloodtype
-/// judges an index. A time that cannot be read counts as not older.
-fn older(index: &str, path: &str) -> bool {
-    let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    matches!((mtime(index), mtime(path)), (Some(i), Some(v)) if i < v)
+    let beside = [".tbi", ".csi"]
+        .iter()
+        .any(|x| Path::new(&format!("{path}{x}")).is_file());
+    let _ = if beside {
+        writeln!(
+            note,
+            "NOTE: the index beside {shown} was not built by og for this file, so it is not used; reading the whole file."
+        )
+    } else {
+        writeln!(
+            note,
+            "NOTE: {shown} has no .tbi index; reading the whole file (og vcf index --own makes this fast)."
+        )
+    };
+    read_stream(path, shown, span)
 }
 
 /// Keeps `r` when it overlaps `span`.
@@ -342,17 +341,17 @@ fn overlaps(r: &Rec, span: Span) -> bool {
 }
 
 /// The header through the top of the file, then each index sequence that
-/// names the region's chromosome, through the index. `None` when the index
-/// is `stale` (older than the file) and names no such sequence.
-///
-/// Age alone does not condemn an index: Nextflow publishes a VCF and its
-/// index as separate copies, and the small index finishes first, so a fresh
-/// index often has the earlier time.
-fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Option<Region>, Error> {
-    let file = og_io::open(path).map_err(|e| Error::io(&e, path))?;
+/// names the region's chromosome, through the index.
+fn read_indexed(
+    path: &str,
+    shown: &str,
+    mut reader: tabix::Reader,
+    span: Span,
+) -> Result<Region, Error> {
+    let file = og_io::open(path).map_err(|e| Error::io(&e, shown))?;
     let mut header = Vec::new();
     for line in Lines::new(file, Utf8::Replace) {
-        let line = line.map_err(|e| Error::io(&e, path))?;
+        let line = line.map_err(|e| Error::io(&e, shown))?;
         if !line.starts_with('#') {
             break;
         }
@@ -361,7 +360,7 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
         }
     }
     let csq = Csq::from_header(header.iter().map(String::as_str));
-    let mut reader = tabix::Reader::with_index(path, index).map_err(|e| Error::io(&e, path))?;
+    let leading = header.iter().any(|l| leading_phase(l));
     let names: Vec<String> = reader
         .index()
         .names()
@@ -369,28 +368,32 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
         .filter(|n| norm_chrom(n) == span.chrom)
         .cloned()
         .collect();
-    if stale && names.is_empty() {
-        return Ok(None);
-    }
     let mut records = Vec::new();
     for name in names {
         for line in reader.query(&name, span.start.saturating_sub(1), span.end) {
-            let line = line.map_err(|e| Error::io(&e, path))?;
+            let line = line.map_err(|e| Error::io(&e, shown))?;
             let text = String::from_utf8_lossy(&line);
             // A lone \r ends a line in Python's text mode.
             for part in text.split('\r') {
-                if let Some(r) = region_line(part, span)? {
+                if let Some(r) = region_line(part, span, leading)? {
                     records.push(r);
                 }
             }
         }
     }
-    Ok(Some(Region { csq, records }))
+    Ok(Region { csq, records })
+}
+
+/// Whether a header line declares VCF 4.4 or later, whose GT may open with
+/// a phase indicator.
+fn leading_phase(line: &str) -> bool {
+    line.strip_prefix("##fileformat=VCFv4.")
+        .is_some_and(|minor| minor.trim_end().parse::<u32>().is_ok_and(|m| m >= 4))
 }
 
 /// A data line of the region, or `None` for one outside it (or too short
-/// to be a record).
-fn region_line(line: &str, span: Span) -> Result<Option<Rec>, Error> {
+/// to be a record). `leading`: the file is VCF 4.4 or later.
+fn region_line(line: &str, span: Span, leading: bool) -> Result<Option<Rec>, Error> {
     if line.starts_with('#') {
         return Ok(None);
     }
@@ -405,26 +408,29 @@ fn region_line(line: &str, span: Span) -> Result<Option<Rec>, Error> {
     {
         return Ok(None);
     }
-    let r = Rec::parse(&c)?;
+    let mut r = Rec::parse(&c)?;
+    r.leading_phase = leading;
     Ok(overlaps(&r, span).then_some(r))
 }
 
 /// Streams the whole file (plain, gzip or BGZF on several cores).
-fn read_stream(path: &str, span: Span) -> Result<Region, Error> {
-    let file = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(|e| Error::io(&e, path))?;
+fn read_stream(path: &str, shown: &str, span: Span) -> Result<Region, Error> {
+    let file = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(|e| Error::io(&e, shown))?;
     let mut lines = Lines::new(file, Utf8::Replace);
     let mut header = Vec::new();
     let mut records = Vec::new();
+    let mut leading = false;
     let mut line = String::new();
     while lines
         .read_line(&mut line)
-        .map_err(|e| Error::io(&e, path))?
+        .map_err(|e| Error::io(&e, shown))?
     {
         let l = line.strip_suffix('\n').unwrap_or(&line);
         if l.starts_with("##") {
+            leading |= leading_phase(l);
             header.push(l.to_owned());
         } else if !l.starts_with('#')
-            && let Some(r) = region_line(l, span)?
+            && let Some(r) = region_line(l, span, leading)?
         {
             records.push(r);
         }
@@ -434,7 +440,7 @@ fn read_stream(path: &str, span: Span) -> Result<Region, Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn rec(line: &str) -> Rec {
@@ -446,6 +452,68 @@ mod tests {
         assert_eq!(rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT\t0/0").end, 200);
         assert_eq!(rec("chr7\t500\t.\tACGT\tA\t0\t.\t.\tGT\t0/1").end, 503);
         assert_eq!(rec("chr7\t500\t.\tA\tG\t0\t.\tEND=x\tGT\t0/1").end, 500);
+    }
+
+    /// The records of chr7:1-1000 of a VCF of `version` with `body`.
+    pub(crate) fn file_records(tag: &str, version: &str, body: &str) -> Vec<Rec> {
+        let dir = std::env::temp_dir().join(format!("og-lookup-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("g.vcf");
+        std::fs::write(
+            &path,
+            format!(
+                "##fileformat=VCFv{version}\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{body}"
+            ),
+        )
+        .unwrap();
+        let span = Span {
+            chrom: "7",
+            start: 1,
+            end: 1000,
+        };
+        let path = path.to_string_lossy();
+        let r = read(&path, &path, span, &mut Vec::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+        r.unwrap().records
+    }
+
+    #[test]
+    fn a_vcf44_gt_may_open_with_a_phase_indicator() {
+        let body = "chr7\t10\t.\tC\tT\t50\tPASS\t.\tGT\t/0/1\n\
+                    chr7\t20\t.\tC\tT\t50\tPASS\t.\tGT\t|0|1\n\
+                    chr7\t30\t.\tC\tT\t50\tPASS\t.\tGT\t/0|1\n\
+                    chr7\t40\t.\tC\tT\t50\tPASS\t.\tGT\t|0/1\n\
+                    chr7\t50\t.\tC\tT\t50\tPASS\t.\tGT\t/1\n";
+        for version in ["4.4", "4.5"] {
+            let recs = file_records("leading-phase", version, body);
+            let read: Vec<_> = recs.iter().map(|r| r.bases().unwrap()).collect();
+            let het = vec![Some("C"), Some("T")];
+            assert_eq!(read[0], (het.clone(), false), "/0/1");
+            assert_eq!(read[1], (het.clone(), true), "|0|1");
+            // A leading / leaves the first allele unphased.
+            assert_eq!(read[2], (het.clone(), false), "/0|1");
+            assert_eq!(read[3], (het, false), "|0/1");
+            assert_eq!(read[4], (vec![Some("T")], false), "/1");
+        }
+        // Before VCF 4.4 a leading separator is no GT.
+        let old = file_records("leading-phase-42", "4.2", body);
+        assert_eq!(old[0].gt().unwrap_err().code, 2);
+    }
+
+    #[test]
+    fn partially_phased_gt_is_not_reported_as_fully_phased() {
+        let body = "chr7\t10\t.\tC\tT,G\t50\tPASS\t.\tGT\t|0|1|2\n\
+                    chr7\t20\t.\tC\tT,G\t50\tPASS\t.\tGT\t|0/1|2\n\
+                    chr7\t30\t.\tC\tT,G\t50\tPASS\t.\tGT\t|0|1/2\n\
+                    chr7\t40\t.\tC\tT,G\t50\tPASS\t.\tGT\t0|1/2\n";
+        let recs = file_records("mixed-phase", "4.4", body);
+        let tri = vec![Some("C"), Some("T"), Some("G")];
+        assert_eq!(recs[0].bases().unwrap(), (tri.clone(), true), "|0|1|2");
+        assert_eq!(recs[1].bases().unwrap(), (tri.clone(), false), "|0/1|2");
+        assert_eq!(recs[2].bases().unwrap(), (tri.clone(), false), "|0|1/2");
+        assert_eq!(recs[3].bases().unwrap(), (tri, false), "0|1/2");
     }
 
     #[test]
@@ -466,7 +534,7 @@ mod tests {
 
     #[test]
     fn csq_fields_read_like_a_dict_of_a_zip() {
-        let f = Csq(vec!["A".into(), "B".into(), "A".into()]);
+        let f = Csq(vec!["A".into(), "B".into(), "A".into()], false);
         let r = rec("chr7\t1\t.\tC\tT\t.\t.\tCSQ=x|y|z,p|q\tGT\t0/1");
         let e = r.csq(&f);
         assert_eq!((e[0].get("A"), e[0].get("B")), ("z", "y"));
@@ -475,5 +543,91 @@ mod tests {
             "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"VEP. Format: Allele|SYMBOL\">",
         ]);
         assert_eq!(h.0, ["Allele", "SYMBOL"]);
+        assert!(!h.1);
+        let h = Csq::from_header([
+            "##INFO=<ID=ClinVar_CLNSIG,Number=.,Type=String,Description=\"CLNSIG. CLNSIG field from [PATH]/clinvar_pathogenic_chr.vcf.gz\">",
+            "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"VEP. Format: Allele|ClinVar_CLNSIG\">",
+        ]);
+        assert_eq!(h.0, ["Allele", "ClinVar_CLNSIG"]);
+        assert!(h.1);
+    }
+
+    /// An index beside the VCF that lists only chr1, dated before the file,
+    /// at the very same time or after it, never hides the file's chr2
+    /// record: og reads only an index it built for this file.
+    #[test]
+    fn an_index_og_did_not_build_never_hides_a_chromosome() {
+        use std::fs::{self, File};
+        use std::num::NonZero;
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("og-lookup-index-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (gz, tbi) = (dir.join("x.vcf.gz"), dir.join("x.vcf.gz.tbi"));
+        let bgzip = |text: &str| {
+            let mut w = og_io::bgzf::Writer::new(File::create(&gz).unwrap(), NonZero::<usize>::MIN)
+                .unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+            w.finish().unwrap();
+        };
+        let head = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=600000>\n##contig=<ID=chr2,length=600>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tX\n";
+        let chr1 = "chr1\t100\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        let far = "chr1\t500000\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        let chr2 = "chr2\t200\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n";
+        bgzip(&format!("{head}{chr1}"));
+        let built = og_io::tabix_write::build(File::open(&gz).unwrap()).unwrap();
+        built.write_tbi(&tbi, true).unwrap();
+        bgzip(&format!("{head}{chr1}{far}{chr2}"));
+        let vcf_time = fs::metadata(&gz).unwrap().modified().unwrap();
+        let gz_s = gz.to_string_lossy().into_owned();
+        for (chrom, pos) in [("2", 200), ("1", 500_000)] {
+            let span = Span {
+                chrom,
+                start: pos,
+                end: pos,
+            };
+            for (age, t) in [
+                ("older", vcf_time - Duration::from_secs(60)),
+                ("equal", vcf_time),
+                ("newer", vcf_time + Duration::from_secs(60)),
+            ] {
+                File::options()
+                    .write(true)
+                    .open(&tbi)
+                    .unwrap()
+                    .set_modified(t)
+                    .unwrap();
+                let mut note = Vec::new();
+                let got = read(&gz_s, "shown.vcf.gz", span, &mut note).unwrap();
+                let found: Vec<(String, u64)> = got
+                    .records
+                    .iter()
+                    .map(|r| (r.chrom.clone(), r.pos))
+                    .collect();
+                assert_eq!(found, [(chrom.to_owned(), pos)], "chr{chrom}, index {age}");
+                let note = String::from_utf8(note).unwrap();
+                assert!(
+                    note.contains("the index beside shown.vcf.gz was not built by og"),
+                    "index {age}: {note}"
+                );
+            }
+        }
+        // The index og builds for the file is read, with no note.
+        og_io::owned_index::own(&gz).unwrap();
+        let mut note = Vec::new();
+        let span = Span {
+            chrom: "2",
+            start: 200,
+            end: 200,
+        };
+        assert_eq!(
+            read(&gz_s, "shown.vcf.gz", span, &mut note)
+                .unwrap()
+                .records
+                .len(),
+            1
+        );
+        assert!(note.is_empty(), "{}", String::from_utf8_lossy(&note));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

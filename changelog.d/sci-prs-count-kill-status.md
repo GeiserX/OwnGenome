@@ -1,0 +1,1 @@
+- PRS: when the record count of the genotype file is killed (exit 137, such as for memory), the PRS task (Nextflow) and step 25 (`scripts/25-prs.sh`) now exit 137, so the memory retry runs. They used to exit 1, which is not retried.

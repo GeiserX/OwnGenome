@@ -138,13 +138,13 @@ callers() {
 cmp_row() { sed -n 2p "${G}/sample1/benchmark/comparison.tsv" 2>/dev/null; }
 callers vcf vcf_gatk
 run_expect 0 bench-gt env TOOLS=pharmcat BENCHMARK=true FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/isec-hook" "${SCRIPTS}/run-all.sh" sample1 male
-[ "$(cmp_row)" = $'DeepVariant\tGATK\t3\t0\t0\t1.0000\t1\t0.3333' ] \
+[ "$(cmp_row)" = $'DeepVariant\tGATK\t3\t0\t0\t1.0000\t1\t0.3333\twhole files' ] \
   || fail "0/1 against 1/1, or no genotype on both sides, counted as a genotype match in comparison.tsv: $(cmp_row)"
 # Clair3 (step 03e) and a VCF in a directory of one's own: run-all.sh queues
 # the step for them, and the step compares them instead of exiting 1.
 callers vcf vcf_clair3 vcf_mine
 run_expect 0 bench-clair3 env TOOLS=pharmcat BENCHMARK=true FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/isec-hook" "${SCRIPTS}/run-all.sh" sample1 male
-grep -qE $'^DeepVariant\tClair3\t3\t0\t0\t1.0000\t1\t0.3333$' "${G}/sample1/benchmark/comparison.tsv" \
+grep -qE $'^DeepVariant\tClair3\t3\t0\t0\t1.0000\t1\t0.3333\twhole files$' "${G}/sample1/benchmark/comparison.tsv" \
   || fail "DeepVariant and Clair3 were not compared: $(cat "${G}/sample1/benchmark/comparison.tsv" 2>/dev/null)"
 grep -qE $'^Clair3\tmine\t' "${G}/sample1/benchmark/comparison.tsv" || fail "vcf_mine/ was not compared"
 # A hand-placed vcf_strelka2/<sample>.vcf.gz also queues the step, so it is

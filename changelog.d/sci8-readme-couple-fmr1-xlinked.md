@@ -1,0 +1,1 @@
+- The README's couple-screen line now lists FMR1 repeats with the X-linked findings, not with the recessive genes where both partners must carry a change. A fragile X risk for a child depends on one parent's FMR1 repeat, and step 39 reports it with the X-linked findings.

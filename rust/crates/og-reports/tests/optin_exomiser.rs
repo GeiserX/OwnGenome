@@ -641,6 +641,45 @@ fn the_report_keeps_the_top_ranks_and_their_contributing_variants() {
     assert!(!words.contains("GENED"), "rank 4 is past the top 3");
 }
 
+/// Exomiser's TSV writes P-VALUE with four decimals, so a positive
+/// estimate below 0.00005 reads 0.0000. The table says it is below that
+/// precision rather than copying a zero.
+#[test]
+fn a_p_value_rounded_to_zero_reads_as_below_the_tables_precision() {
+    let d = Dir::new("pvalue");
+    let mut v = rows();
+    v[0].insert("P-VALUE", "0.0000".into());
+    let (code, err) = report(&d, &tsv(&v, &HEADER));
+    assert_eq!(code, 0, "{err}");
+    let top = read_rows(&d.p("top.tsv"));
+    assert_eq!(top[0]["p_value"], "<0.0001");
+    assert_eq!(top[1]["p_value"], "0.0010");
+}
+
+#[test]
+fn the_family_file_follows_the_vcf_sample_order_not_the_pedigree_order() {
+    // Exomiser writes GENOTYPE in the order of the VCF's samples, and the
+    // reports name each genotype by the PED's line order, so the PED must
+    // list the members as the VCF does, whatever order pedigree.tsv uses.
+    let d = Dir::new("family-order");
+    let ped = d.put("pedigree.tsv", PEDIGREE);
+    let out = d.p("fam.ped");
+    let (code, err) = prepare(
+        &d,
+        "HP:0001156",
+        &["DAD", "SIB", "S1"],
+        &["--pedigree", &ped, "--ped", &out],
+        true,
+    );
+    assert_eq!(code, 0, "{err}");
+    let order: Vec<String> = fs::read_to_string(&out)
+        .unwrap()
+        .lines()
+        .map(|l| l.split('\t').nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(order, ["DAD", "SIB", "S1"]);
+}
+
 #[test]
 fn a_family_genotype_names_each_member() {
     let d = Dir::new("famreport");
