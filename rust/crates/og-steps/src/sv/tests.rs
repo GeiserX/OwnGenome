@@ -475,6 +475,7 @@ fn postfilter_table(
     let out = d.join("checked.tsv").to_string_lossy().into_owned();
     let o = postfilter::Opts {
         class45: c45,
+        status: None,
         genes: None,
         rules: None,
         consensus,
@@ -1028,6 +1029,7 @@ fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
         let out = d.join("checked.tsv").to_string_lossy().into_owned();
         postfilter::run(&postfilter::Opts {
             class45: c45,
+            status: None,
             genes: None,
             rules: None,
             consensus: None,
@@ -1373,6 +1375,7 @@ fn a_missing_table_is_a_message() {
     let d = scratch("pfmissing");
     let o = postfilter::Opts {
         class45: d.join("none.tsv").to_string_lossy().into_owned(),
+        status: None,
         genes: None,
         rules: None,
         consensus: None,

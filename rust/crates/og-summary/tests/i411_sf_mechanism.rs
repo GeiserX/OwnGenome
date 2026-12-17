@@ -110,6 +110,7 @@ fn tier_with_assets(assets: &str, hits: Vec<Vec<String>>, records: Option<&[Stri
     let c = records.map(clinical);
     let d = DeletionInputs {
         annotsv: Ok(None),
+        annotsv_unclassified: None,
         step35: Ok(None),
     };
     acmg_sf(&Inputs {

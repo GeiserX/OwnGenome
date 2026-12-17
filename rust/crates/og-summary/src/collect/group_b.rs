@@ -17,6 +17,7 @@ use super::carrier::Carrier;
 use super::clinical::{Clinical, Slivar};
 use super::clinvar::{ClinVar, Floor, HitsVcf, has_array_header};
 use super::cpsr::{self, Cpsr};
+use super::group_c;
 use super::model::{Section, Spec, Summary};
 use super::pgx::{Cpic, Cyp2d6, Cyrius, PgxFileStamp, PharmCat, Pypgx, read_pharmcat_report};
 use super::phase::{Context, Scope};
@@ -514,8 +515,29 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                 rows,
             )
         });
+    // No AnnotSV classification, or none that can be shown
+    // (group_c::annotsv_screen), is unread evidence, not zero deletions.
+    // A run that classified only some SVs keeps its class 4 and 5 rows, and
+    // the SVs it gave no class are carried beside them.
+    let mut annotsv_unclassified = None;
+    let annotsv = match annotsv {
+        Ok(Some(rows)) => match one(checked_file.clone())
+            .map(|(path, _)| group_c::annotsv_screen(&path, &input.sample))
+            .transpose()
+        {
+            Err(e) => Err(e),
+            Ok(Some((_, Some(why)))) => Err(why),
+            Ok(Some((status, None))) => {
+                annotsv_unclassified = status.and_then(|st| st.unclassified());
+                Ok(Some(rows))
+            }
+            Ok(None) => Ok(Some(rows)),
+        },
+        other => other,
+    };
     let deletions = DeletionInputs {
         annotsv,
+        annotsv_unclassified,
         step35: two_hits::read_step35(
             d,
             raw,
@@ -1085,6 +1107,7 @@ mod tests {
         let mut context = super::super::phase::Context::production(&input.assets);
         let deletions = DeletionInputs {
             annotsv: Ok(None),
+            annotsv_unclassified: None,
             step35: Ok(None),
         };
         read_structural_evidence(

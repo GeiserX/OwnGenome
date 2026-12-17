@@ -278,15 +278,198 @@ fn deletion_start_is_inclusive(projected: Option<bool>, kind: &str) -> bool {
     projected.unwrap_or_else(|| kind.eq_ignore_ascii_case("DEL"))
 }
 
+/// Step 05's `<sample>_annotsv_status.tsv` (`bin/annotsv-status`): whether
+/// AnnotSV classified its input, and the SV counts.
+pub struct AnnotsvStatus {
+    pub status: String,
+    pub input_svs: Option<i128>,
+    pub annotated_svs: Option<i128>,
+    pub unannotated_svs: Option<i128>,
+    /// The full rows with a class 1 to 5; `None` in a status file written
+    /// before the column existed.
+    pub classified_svs: Option<i128>,
+}
+
+impl AnnotsvStatus {
+    /// AnnotSV classified the SVs, or had none to classify: an empty
+    /// class 4 and 5 table is then a real zero.
+    pub fn classified(&self) -> bool {
+        matches!(self.status.as_str(), "classified" | "no_input")
+    }
+
+    /// The input SVs a run that classified others gave no class, when there
+    /// are any, in the words of the AnnotSV card (og-render
+    /// `sections::annotsv::unannotated_line`): those AnnotSV left
+    /// unannotated and, when the status counts the classified ones, those it
+    /// annotated without a class (ACMG_class NA).
+    pub fn unclassified(&self) -> Option<String> {
+        let input = self.input_svs?;
+        let left = self.unannotated_svs.unwrap_or(0);
+        let Some(classified) = self.classified_svs else {
+            return (left > 0)
+                .then(|| format!("AnnotSV left {left} of {input} SVs unannotated, with no class"));
+        };
+        let none = input - classified;
+        (none > 0).then(|| {
+            let unranked = (input - left - classified).max(0);
+            format!(
+                "AnnotSV gave no class to {none} of {input} SVs ({unranked} annotated without a \
+                 class, {left} unannotated)"
+            )
+        })
+    }
+
+    /// Why there is no class 4 and 5 count.
+    pub fn why_unavailable(status: Option<&Self>) -> String {
+        let annotated = status.and_then(|st| st.annotated_svs).filter(|a| *a > 0);
+        match (status.and_then(|st| st.input_svs), annotated) {
+            // AnnotSV wrote full rows, all with ACMG_class NA (unranked)
+            (Some(n), Some(a)) => format!(
+                "AnnotSV produced no classification of {n} SVs: it annotated {a} but gave none a class"
+            ),
+            (Some(n), None) => format!("AnnotSV produced no classification of {n} SVs"),
+            (None, _) => "AnnotSV produced no classification table".to_owned(),
+        }
+    }
+}
+
+/// Reads step 05's AnnotSV status table.
+pub fn annotsv_status(path: &str) -> Result<AnnotsvStatus, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| crate::os_error(&e, path))?;
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let row: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let cell = |name: &str| {
+        head.iter()
+            .position(|h| *h == name)
+            .and_then(|i| row.get(i).copied())
+            .filter(|v| !v.is_empty())
+    };
+    let number = |name: &str| cell(name).and_then(|v| pycompat::num::parse_int(v).ok());
+    let Some(status) = cell("status") else {
+        return Err(format!("{} has no status", base(path)));
+    };
+    Ok(AnnotsvStatus {
+        status: status.to_owned(),
+        input_svs: number("input_svs"),
+        annotated_svs: number("annotated_svs"),
+        unannotated_svs: number("unannotated_svs"),
+        classified_svs: number("classified_svs"),
+    })
+}
+
+/// The status `bin/annotsv-status` would give, worked out from the AnnotSV
+/// input and table a run kept in `dir`, for a run from before step 05
+/// wrote a status file. `None` without the input. A table older than the
+/// input is an earlier run's (step 05 did not yet delete it before AnnotSV
+/// ran), so it counts as no table.
+fn annotsv_status_from_run(dir: &str, sample: &str) -> Option<AnnotsvStatus> {
+    let input = crate::join(dir, &format!("{sample}_annotsv_input.vcf"));
+    let input_time = std::fs::metadata(&input).ok()?.modified().ok();
+    let input_svs = std::fs::read_to_string(&input)
+        .ok()?
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .count();
+    let table = crate::join(dir, &format!("{sample}_sv_annotated.tsv"));
+    let current = std::fs::metadata(&table).is_ok_and(|m| {
+        m.len() > 0
+            && m.modified()
+                .ok()
+                .zip(input_time)
+                .is_none_or(|(t, i)| t >= i)
+    });
+    let text = if current {
+        std::fs::read_to_string(&table).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let column = |name: &str| head.iter().position(|h| *h == name);
+    let (mode, class) = (column("Annotation_mode"), column("ACMG_class"));
+    let (mut annotated, mut classified) = (0, 0);
+    for line in lines {
+        let cells: Vec<&str> = line.split('\t').collect();
+        if mode.and_then(|i| cells.get(i)) == Some(&"full") {
+            annotated += 1;
+            let value = class
+                .and_then(|i| cells.get(i))
+                .copied()
+                .unwrap_or_default();
+            if matches!(value, "1" | "2" | "3" | "4" | "5") {
+                classified += 1;
+            }
+        }
+    }
+    let status = if input_svs == 0 {
+        "no_input"
+    } else if mode.is_none() || class.is_none() || classified == 0 {
+        "unavailable"
+    } else {
+        "classified"
+    };
+    let n = |v: usize| i128::try_from(v).ok();
+    Some(AnnotsvStatus {
+        status: status.to_owned(),
+        input_svs: n(input_svs),
+        annotated_svs: n(annotated),
+        unannotated_svs: n(input_svs.saturating_sub(annotated)),
+        classified_svs: n(classified),
+    })
+}
+
+/// How step 05's checked class 4 and 5 table at `checked` reads: AnnotSV's
+/// status, from the status file beside it or, for a run from before that
+/// file, from the run's AnnotSV input and table; and, when the table is no
+/// class 4 and 5 screen, why. It is none when the status says AnnotSV
+/// classified nothing, or when no status can be found and the table holds
+/// no row: og sv postfilter wrote its header alone when AnnotSV wrote no
+/// table, so a header-only table shows no classification.
+pub fn annotsv_screen(
+    checked: &str,
+    sample: &str,
+) -> Result<(Option<AnnotsvStatus>, Option<String>), String> {
+    let dir = checked.rsplit_once('/').map_or("", |x| x.0);
+    let file = crate::join(dir, &format!("{sample}_annotsv_status.tsv"));
+    let status = if std::path::Path::new(&file).is_file() {
+        Some(annotsv_status(&file)?)
+    } else {
+        annotsv_status_from_run(dir, sample)
+    };
+    let why = match &status {
+        Some(st) if st.classified() => None,
+        Some(st) => Some(AnnotsvStatus::why_unavailable(Some(st))),
+        None => {
+            let text = std::fs::read_to_string(checked).unwrap_or_default();
+            if text.is_empty() {
+                Some(AnnotsvStatus::why_unavailable(None))
+            } else if text.lines().skip(1).all(str::is_empty) {
+                Some(NO_STATUS.to_owned())
+            } else {
+                None
+            }
+        }
+    };
+    Ok((status, why))
+}
+
+/// Why a header-only class 4 and 5 table without a status is no screen.
+pub const NO_STATUS: &str = "AnnotSV's classification cannot be checked: this run kept no AnnotSV status, input or table, and its class 4-5 table holds only a header";
+
 /// Step 05's class 4 and 5 SVs, each with the callers that support it from
 /// step 22's consensus; a call step 05's rules moved to class 3 listed
-/// apart.
+/// apart. When AnnotSV produced no classification, or none can be shown
+/// ([`annotsv_screen`]), the count is `null` and `unavailable` says why: an
+/// absent result is not a screen that found no class 4 or 5 SV.
 pub fn annotsv(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("annotsv/{}_sv_class4_5_checked.tsv", c.s())) else {
         return Ok(None);
     };
     let size = std::fs::metadata(&p.path).map_or(0, |m| m.len());
-    let mut t = if size > 0 {
+    let (status, why) = annotsv_screen(&p.path, c.sample)?;
+    let unavailable = why.is_some();
+    let mut t = if size > 0 && !unavailable {
         table(&p.path, false)?
     } else {
         super::util::Table {
@@ -454,13 +637,31 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
     }
     let counts = annotsv_counts(&keep);
     let mut data = Obj::new()
-        .set("count", count(keep.len()))
+        .set(
+            "count",
+            if unavailable {
+                Value::Null
+            } else {
+                count(keep.len())
+            },
+        )
         .set("rows", Value::Array(keep))
         .set("downgraded", Value::Array(moved))
         .set("consensus", cons.map_or(Value::Null, |f| s(&f.rel)))
         .set("consensus_note", cons_note);
     data.0
         .extend(counts.map(|(key, value)| (key.to_owned(), value)));
+    if let Some(st) = &status {
+        let n = |v: Option<i128>| v.map_or(Value::Null, int);
+        data = data
+            .set("annotsv_status", s(&st.status))
+            .set("input_svs", n(st.input_svs))
+            .set("unannotated_svs", n(st.unannotated_svs))
+            .set("classified_svs", n(st.classified_svs));
+    }
+    if let Some(why) = &why {
+        data = data.set("unavailable", s(why));
+    }
     Ok(Some((p, data.val())))
 }
 

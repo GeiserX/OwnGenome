@@ -60,6 +60,7 @@ fn hit(
 fn no_deletions() -> DeletionInputs {
     DeletionInputs {
         annotsv: Ok(None),
+        annotsv_unclassified: None,
         step35: Ok(None),
     }
 }

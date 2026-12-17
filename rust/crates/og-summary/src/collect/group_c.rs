@@ -25,7 +25,10 @@ mod traits;
 pub mod util;
 
 pub use optin::normalize_mei_site_status;
-pub use sv::{prune_saved_annotsv, saved_annotsv_has_withheld_spans};
+pub use sv::{
+    AnnotsvStatus, NO_STATUS, annotsv_screen, annotsv_status, prune_saved_annotsv,
+    saved_annotsv_has_withheld_spans,
+};
 
 use super::model::{Spec, State};
 
