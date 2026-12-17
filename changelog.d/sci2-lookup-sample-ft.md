@@ -1,0 +1,1 @@
+- `og lookup` no longer shows a genotype that failed its own sample filter (`FORMAT/FT`) as a call. On a passing site it now reads "no usable call (sample genotype failed its filter (FT=...))", the gene count leaves it out, and both the gene's variant list and the site's annotated variant line show its raw GT as no usable call instead of a zygosity.

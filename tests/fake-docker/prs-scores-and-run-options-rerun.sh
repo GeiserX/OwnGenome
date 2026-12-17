@@ -9,7 +9,8 @@
 #     it neither gets the flag;
 #   - PRS_KEEP_AMBIGUOUS=true without the gVCF stops before any container
 #     (WGS only), and a value other than true or false is refused;
-#   - the declared sex reaches og prs table (--sex female).
+#   - the declared sex reaches og prs table (--sex female);
+#   - pgsc_calc gets --keep_multiallelic, so a called 1/2 record is scored.
 # Control: a copy of step 25 with the "previous run" block cut out must lose
 # the earlier summary and folder, so the checks above can fail.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -48,6 +49,8 @@ if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
   exit
 fi
 shift   # the image
+# The private copy of the unpaired VCF is written, not printed.
+if fake_private_copy "$@"; then exit 0; fi
 args=("$@")
 val() { local i; for ((i = 0; i < ${#args[@]} - 1; i++)); do [ "${args[i]}" = "$1" ] && { host_path "${args[i + 1]}"; return; }; done; return 1; }
 case " $* " in
@@ -84,6 +87,7 @@ docker_log_has 'og prs table .*--sex female' "the declared sex did not reach og 
 awk '/og prs format/ && /keep-ambiguous/ {f = 1} END {exit f}' "$FAKE_DOCKER_LOG" || fail "og prs format got --keep-ambiguous without PRS_KEEP_AMBIGUOUS"
 awk '/^nextflow / && /keep_ambiguous/ {f = 1} END {exit f}' "$FAKE_DOCKER_LOG" || fail "pgsc_calc got --keep_ambiguous without PRS_KEEP_AMBIGUOUS"
 docker_log_has '^nextflow .*run .*pgsc_calc' "step 25 did not start pgsc_calc"
+docker_log_has '^nextflow .*run .*--keep_multiallelic' "pgsc_calc did not get --keep_multiallelic: a called 1/2 record would be dropped"
 echo first > "${D}/pgsc_calc/marker"
 # Back-date the first run so the second gets another minute.
 touch -t 202601010101 "${D}/sample1_prs_summary.tsv" "$FIRST_DATED"

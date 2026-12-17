@@ -22,6 +22,7 @@ mkdir -p "$CASE_TMP"
 FAILS=0
 CHECKS=0
 NO_CHECKS_REASON=""
+EXTERNAL_SLOW_REASON=""
 STEP_RC=""
 STEP_LOG="${CASE_TMP}/step.log"
 
@@ -306,12 +307,46 @@ setup_ancestry_panel() {
   echo "${CASE_NAME}: ancestry panel from ${from:-EBI}" >> "$E2E_NOTES"
 }
 
+# keep_task_evidence DIR LABEL: once a check of this case has failed, keep
+# how each nested Nextflow task under DIR ended, before the case removes DIR:
+# its .command.err, .exitcode and pgsc_calc logs (pgsc_calc.log,
+# pgsc_calc.nextflow.log; the last 64 KiB of each, at most 400 files; never
+# a VCF, a score file or any other task input or output), and the runner's
+# memory, disk and kernel log at that moment, which show an out-of-memory
+# kill. They go to evidence/<case>/LABEL/ under E2E_WORK, which e2e.yml
+# uploads only when the leg fails. The leading dot is dropped
+# (.command.err -> command.err), because upload-artifact skips hidden files.
+# A capture tool that is missing or refused never fails the case.
+keep_task_evidence() {
+  [ "$FAILS" -gt 0 ] || return 0
+  local dir=$1 dest="${E2E_WORK}/evidence/${CASE_NAME}/$2" f
+  mkdir -p "$dest" || return 0
+  (cd "$dir" 2>/dev/null && find . -type f \( -name .command.err -o -name .exitcode -o -name 'pgsc_calc*.log' \)) \
+    | head -n 400 | while IFS= read -r f; do
+      mkdir -p "${dest}/${f%/*}" || true
+      tail -c 65536 "${dir}/${f}" > "${dest}/${f%/*}/$(basename "$f" | sed 's/^\.//')" || true
+    done
+  {
+    echo "== free -m"; free -m || true
+    echo "== df -h"; df -h || true
+    echo "== kernel log (OOM lines, last 50)"
+    # Hosted runners need sudo for the kernel log.
+    { sudo -n dmesg 2>/dev/null || sudo -n journalctl -k -n 50 --no-pager 2>/dev/null || dmesg 2>/dev/null; } | grep -iE 'oom|killed process|out of memory' | tail -n 50 || true
+  } > "${dest}/runner.txt" 2>&1 || true
+  echo "${CASE_NAME}: kept the task evidence of ${2} in evidence/${CASE_NAME}/${2}"
+}
+
 # finish: exit 1 when a check failed, or when no check ran and the case gave
 # no NO_CHECKS_REASON; scripts/ci/e2e-run.sh reads the last line it prints.
 finish() {
   if [ "$FAILS" -gt 0 ]; then
     echo "${CASE_NAME}: ${FAILS} check(s) failed"
     exit 1
+  fi
+  if [ -n "$EXTERNAL_SLOW_REASON" ]; then
+    echo "${CASE_NAME}: external-slow: ${EXTERNAL_SLOW_REASON}"
+    echo "${CASE_NAME}: external-slow: ${EXTERNAL_SLOW_REASON}" >> "$E2E_NOTES"
+    exit 75
   fi
   if [ "$CHECKS" -eq 0 ]; then
     if [ -n "$NO_CHECKS_REASON" ]; then

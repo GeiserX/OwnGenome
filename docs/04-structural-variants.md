@@ -4,7 +4,7 @@
 Detects large DNA changes (>50bp) that DeepVariant misses: deletions, duplications, inversions, translocations, and insertions.
 
 ## Why
-Structural variants cause ~25% of all genetic disease but are invisible to standard SNP/indel callers.
+Structural variants, such as large deletions and duplications, cause many genetic diseases; they make up about a quarter of the rare gene-truncating variants in a typical genome ([gnomAD-SV, Collins et al. 2020](https://doi.org/10.1038/s41586-020-2287-8)), and many of them need a dedicated caller because standard SNP and indel callers miss them.
 
 ## Tool
 - **Manta** (Illumina) — structural variant and indel caller
@@ -59,7 +59,7 @@ docker run --rm \
     "$L/tabix" -f -p vcf diploidSV.vcf.gz' \
   _ "/genome/${REF_FASTA}" "/genome/${SAMPLE}/manta/results/variants"
 
-# Output: diploidSV.vcf.gz (~7-9K structural variants)
+# Output: diploidSV.vcf.gz (the structural variant calls)
 ```
 
 `scripts/04-manta.sh` runs the same three steps. It reads the CPU count from `THREADS` (default 8) and the BAM from `${SAMPLE}/${ALIGN_DIR}/` (default `aligned`). With `MANTA_CALL_REGIONS` set to a bgzipped BED under `GENOME_DIR` (its `.tbi` beside it), Manta calls only those regions (`configManta.py --callRegions`), for example chr1-22, X and Y without the unplaced scaffolds and `chrEBV`. When Manta reported no inversion, the script copies `diploidSV.raw.vcf.gz` to `diploidSV.vcf.gz` instead of starting a container, and says so. Run on a folder that holds Manta's results from before the inversion step, it converts them without calling again.
@@ -68,20 +68,19 @@ docker run --rm \
 
 Manta writes each inversion junction as two breakend records, flagged `INV3` or `INV5`. A balanced inversion has two junctions, one of each. `convertInversion.py` turns every pair into an `SVTYPE=INV` record from `POS` to `END`, a lone junction too, so a junction whose breakends lie 150 Mb apart became a 150 Mb inversion, and AnnotSV (step 5) annotated it over hundreds of genes. `og sv inv-filter` now reads Manta's file and the converted one and:
 
-- marks an inversion `INV_JUNCTIONS=2` when the opposite junction is there too (an `INV5` record for an `INV3` one, with `POS` and `END` each within 1,000 bp, or both in one Manta `EVENT`);
+- marks an inversion `INV_JUNCTIONS=2` when the opposite junction is there too (an `INV5` record for an `INV3` one in the same Manta `EVENT`; failing that, one with `POS` and `END` each within 1,000 bp that has no partner of its own and no different `EVENT`, the nearest first, so each junction pairs with one other at most);
 - marks one without it `INV_JUNCTIONS=1`. When it spans 1 Mb or more, it puts the two breakend records of Manta's file back in its place (each `INV_JUNCTIONS=1`), so no step reads it as a whole-span inversion;
 - marks a lone junction shorter than 1,000 bp `INVDUP_CANDIDATE`: two breakends that close are more likely an inverted insertion or duplication than an inversion.
 
 The step prints one line with the count of each kind (`Inversion check: ...`). A record it cannot read (fewer than 8 columns, or a `POS` that is not a whole number) stops it with exit 2, naming the file and line. The Nextflow `MANTA` process runs the same filter.
 
 ## Output
-- `results/variants/diploidSV.vcf.gz` — main output (all SV calls), with each inversion junction as one `SVTYPE=INV` record, except a lone junction of 1 Mb or more, which stays its two breakend records (see above); steps 15 and 22 read this file. Step 05 (AnnotSV) reads step 15's duphold-filtered calls (`duphold/<sample>_sv_filtered.vcf.gz`) first, and this file only when those are missing, have no `.tbi` or are older than it
+- `results/variants/diploidSV.vcf.gz` — main output: every SV call Manta scored and genotyped under its diploid model, with its FILTER (`PASS`, or the filters it failed, such as `MinQUAL`, `MinGQ`, `Ploidy`, `MaxDepth`, `NoPairSupport`), and with each inversion junction as one `SVTYPE=INV` record, except a lone junction of 1 Mb or more, which stays its two breakend records (see above); steps 15 and 22 read this file. Step 05 (AnnotSV) reads step 15's duphold-filtered calls (`duphold/<sample>_sv_filtered.vcf.gz`) first, and this file only when those are missing, have no `.tbi` or are older than it
 - `results/variants/diploidSV.raw.vcf.gz` — the same calls as Manta wrote them, where each inversion junction is a pair of breakend (`SVTYPE=BND`) records
-- `results/variants/candidateSV.vcf.gz` — unfiltered candidates
-- `results/variants/candidateSmallIndels.vcf.gz` — small indels
+- `results/variants/candidateSV.vcf.gz` — unscored candidates, with no genotype: Manta neither scores nor filters them
+- `results/variants/candidateSmallIndels.vcf.gz` — unscored, ungenotyped indel candidates (8-49 bp at Manta's default settings), meant as input to a small-variant caller such as Strelka2 (`--indelCandidates`); they are not variant calls, and no step reads them
 
 ## Important Notes
-- Raw Manta output is UNFILTERED — most calls are benign
+- `diploidSV.vcf.gz` is scored and filtered by Manta: read FILTER and use the `PASS` records (step 22 merges only records whose FILTER is `PASS` or `.`). Most `PASS` calls are still benign polymorphisms
 - **Must run AnnotSV (step 5)** to classify pathogenicity
-- SVs >5MB in short-read WGS are usually artifacts from segmental duplications
-- Typical results: 7,000-9,000 SVs per 30X WGS sample
+- Do not judge a call by its size alone. Large deletions and duplications are real in short-read genomes: gnomAD-SV found a rare SV of 1 Mb or more in about 4% of people (Collins 2020, PMID 32461652), and a larger copy change holds more genes, which makes it more likely to matter, not less (Riggs 2020, PMID 31690835). Check a deletion or duplication by its read depth: duphold ([step 15](15-duphold.md)) and CNVpytor ([step 18](18-cnvpytor.md)) show whether the depth falls or rises over it, and [step 35](35-paralogs.md) counts the copies of the loci in its catalog. An inversion or translocation does not change the depth: it needs both of its breakpoints (see the inversion check above) or another method. Confirm a large deletion or duplication that matters with a clinical test, such as a chromosomal microarray. A microarray does not see a balanced inversion or translocation: confirm one with a karyotype or FISH

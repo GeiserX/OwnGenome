@@ -451,6 +451,19 @@
              "common": {
               "type": "boolean"
              },
+             "group_af": {
+              "type": "number"
+             },
+             "group_af_pop": {
+              "type": "string",
+              "enum": [
+               "AFR",
+               "AMR",
+               "EAS",
+               "NFE",
+               "SAS"
+              ]
+             },
              "clinvar_condition": {
               "$ref": "#/definitions/clinvar_condition"
              },
@@ -988,6 +1001,9 @@
               "null"
              ]
             },
+            "numt": {
+             "type": "string"
+            },
             "clinvar_plp": {
              "type": "integer",
              "minimum": 0
@@ -1395,6 +1411,7 @@
                 "type": "string",
                 "enum": [
                  "drug",
+                 "drug-limited",
                  "disease"
                 ]
                },
@@ -2173,6 +2190,9 @@
                "type": "string"
               }
              },
+             "support_note": {
+              "type": "string"
+             },
              "exon_edge": {
               "enum": [
                "yes",
@@ -2317,6 +2337,12 @@
             "properties": {
              "gene": {
               "type": "string"
+             },
+             "reasons": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
              },
              "share": {
               "type": [

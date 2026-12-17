@@ -405,6 +405,53 @@ fn the_catalog_and_its_controls() {
     );
 }
 
+/// Pachyonychia congenita (KRT6A/B/C) and monilethrix (KRT86) come from
+/// dominant missense or small in-frame variants, not from a change in copy
+/// number. Their readings say copy number cannot see those variants and
+/// that a change in the count is not a sign of the disease.
+#[test]
+fn the_keratin_readings_do_not_read_a_copy_change_as_their_disease() {
+    let rows = table_rows(&fix().catalog);
+    for (model, disease) in [
+        ("KRT6C.gz", "pachyonychia congenita"),
+        ("KRT86.gz", "monilethrix"),
+    ] {
+        let r = rows
+            .iter()
+            .find(|r| r["model"] == model)
+            .unwrap_or_else(|| panic!("a {model} row"));
+        let reading = &r["reading"];
+        for want in [
+            disease,
+            "dominant missense",
+            "which copy number cannot see",
+            "a change in this count is not a sign of it",
+        ] {
+            assert!(reading.contains(want), "{model}: {want}: {reading}");
+        }
+    }
+}
+
+#[test]
+fn the_c4_reading_claims_no_c4a_count() {
+    // The C4 count is C4A and C4B together (psCN not reliable), so its
+    // reading must not tie a C4A-specific risk to it.
+    let f = fix();
+    let rows = table_rows(&f.catalog);
+    let c4 = rows.iter().find(|r| r["table"] == "c4").expect("a C4 row");
+    let reading = &c4["reading"];
+    assert_eq!(c4["pscn_reliable"], "no");
+    assert!(
+        reading.contains("cannot tell C4A from C4B")
+            && !reading.contains("more C4A copies go with"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("lupus") && c4["source"].contains("PMID 32499649"),
+        "{reading}"
+    );
+}
+
 #[test]
 fn one_owner_per_locus() {
     let f = fix();
@@ -522,4 +569,60 @@ fn the_cfh_reading_names_the_hybrid_the_same_count_fits() {
         assert!(reading.contains(want), "{want}: {reading}");
     }
     assert!(cfh["source"].contains("PMID 17076561"), "{}", cfh["source"]);
+}
+
+/// NEB's triplicate repeat: one repeat copy more or less than 6 is seen in
+/// healthy people (6 of 60 controls in Kiiski 2016, PMID 26197980); gains of
+/// two or more were found in recessive nemaline myopathy. The reading must
+/// not tie every one-copy change to the disease.
+#[test]
+fn the_neb_reading_says_a_one_copy_change_is_seen_in_healthy_people() {
+    let rows = table_rows(&fix().catalog);
+    let neb = rows
+        .iter()
+        .find(|r| r["model"] == "NEB.gz")
+        .expect("a row for NEB.gz");
+    let reading = &neb["reading"];
+    assert!(
+        reading.contains("5 or 7") && reading.contains("healthy people"),
+        "{reading}"
+    );
+    assert!(reading.contains("2 or more"), "{reading}");
+    assert!(
+        !reading.contains("a gain or loss of a repeat copy is linked"),
+        "{reading}"
+    );
+    assert!(neb["source"].contains("PMID 26197980"), "{}", neb["source"]);
+}
+
+/// ABCC6P1 matches ABCC6 exons 1-9 but ABCC6P2 only exons 1-4 (Pulkkinen
+/// 2001, PMID 11702217): in the model, the copy near 14.8 Mb is shorter than
+/// the main region. So the normal agCN is 6 over part of the region and 4
+/// over the rest, and the reading must not give one baseline of 6.
+#[test]
+fn the_abcc6_reading_gives_both_baselines() {
+    let f = fix();
+    let regions = &f.regions["ABCC6.gz"];
+    let len = |r: &(String, i64, i64, String)| r.2 - r.1 + 1;
+    let main = regions.iter().find(|r| r.3 == "main").unwrap();
+    let p2: i64 = regions
+        .iter()
+        .filter(|r| r.3 == "copy" && r.1 < 15_000_000)
+        .map(len)
+        .sum();
+    assert!(
+        p2 < len(main),
+        "control: the ABCC6P2 copy covers only part of the main region"
+    );
+    let rows = table_rows(&f.catalog);
+    let abcc6 = rows.iter().find(|r| r["table"] == "abcc6").unwrap();
+    let reading = &abcc6["reading"];
+    assert!(!reading.contains("under 6 means a deletion"), "{reading}");
+    assert!(reading.contains("6 over exons 1-4"), "{reading}");
+    assert!(reading.contains("4 over exons 5-9"), "{reading}");
+    assert!(reading.contains("cannot tell apart"), "{reading}");
+    assert!(
+        reading.contains("exon 23-29 deletion, is outside"),
+        "{reading}"
+    );
 }

@@ -1,0 +1,1 @@
+- The benchmarking guide no longer calls Strelka2 a heuristic caller: it scores candidate haplotypes with a probabilistic model and re-scores its calls with a trained model.

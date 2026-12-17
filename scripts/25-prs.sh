@@ -287,13 +287,15 @@ else
   # the sum, but pgsc_calc would count it toward the score's overlap.
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
   run_in --cpus 1 --memory 4g "${BCFTOOLS_IMAGE}" \
-    bash -euo pipefail -c 'bcftools view -f PASS,. -T "$1" -Ov "$2"' \
+    bash -euo pipefail -c 'bcftools view --no-version -f PASS,. -T "$1" -Ov "$2"' \
     _ "$(cpath "$SITES")" "$(cpath "$VCF")" \
   | awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-called-gt.awk" | gzip -c > "${TARGET}.tmp"
 fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
-N_TARGET=$({ gzip -dc "$TARGET" | grep -vc '^#'; } || true)
+# A read error (a truncated or corrupt file) stops the step: only grep's own
+# "no line" (exit 1) means zero records (tests/test_prs_zero_matches.sh).
+N_TARGET=$(gzip -dc "$TARGET" | { grep -vc '^#' || { grc=$?; [ "$grc" -eq 1 ] || exit "$grc"; }; })
 echo "  ${N_TARGET} genotype records for pgsc_calc"
 
 # --- 4. pgsc_calc ------------------------------------------------------------------
@@ -391,8 +393,10 @@ OWN_LINE=$(bash "${PGP_ROOT}/modules/local/prs/pgsc_error_override.sh" "$PGSC_CA
   echo 'docker.runOptions = '"'"'-u $(id -u):$(id -g) --network none'"${MOUNT}'"
 } > "${WORK}/images.config"
 printf 'sampleset,path_prefix,chrom,format\n%s,%s,,vcf\n' "$SAMPLESET" "${WORK}/target" > "${WORK}/samplesheet.csv"
-PGSC_ARGS=()
-if $USE_PANEL; then PGSC_ARGS=(--run_ancestry "$PANEL"); fi
+# --keep_multiallelic: a called record with two ALTs (GT 1/2) stays whole.
+# pgsc_calc's default drops it, losing the effect allele copies it holds.
+PGSC_ARGS=(--keep_multiallelic)
+if $USE_PANEL; then PGSC_ARGS+=(--run_ancestry "$PANEL"); fi
 if $KEEP_AMBIGUOUS; then PGSC_ARGS+=(--keep_ambiguous); fi
 LOG="${WORK}/pgsc_calc.log"
 rc=0

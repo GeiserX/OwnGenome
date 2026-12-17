@@ -33,14 +33,14 @@ export GENOME_DIR=/path/to/your/data
 
 "Rare" is the rule step 23 uses (`og vcf csq-rank`): VEP's `MAX_AF` (highest frequency in any 1000 Genomes or gnomAD exome/genome population) below 1%; without `MAX_AF`, the values of `gnomADe_AF` and `gnomADg_AF` below 1%. Exome frequency alone would call a variant that is common in genomes but absent from exomes rare. A variant with no frequency value at all is not rare: VEP found no gnomAD allele that matches it, which happens to common indels written differently from gnomAD. HIGH and MODERATE variants of unknown frequency go into their own tier, `freq_unknown`. With none of these fields the tiers are not filtered by frequency and the step prints a notice.
 
-The tiers take the impact of the most severe consequence over every transcript (`bcftools +split-vep -s worst`). Step 23 ranks on the MANE Select transcript instead; the TSVs here show that consequence beside the worst one.
+Tier 1 takes the impact on the MANE Select transcript, else the canonical one, as step 23 does (`PGP_IMPACT` of `og vcf csq-rank`). VEP gives HIGH by the consequence alone, whatever the transcript, so a HIGH consequence only on a non-coding, retained-intron or nonsense-mediated-decay transcript does not count. The other tiers take the impact of the most severe consequence over every transcript (`bcftools +split-vep -s worst`); the TSVs show that worst consequence beside the MANE Select one.
 
 ### Tier 1: rare_high
-- PASS variants with HIGH VEP impact (stop-gain, frameshift, splice donor/acceptor)
+- PASS variants with HIGH VEP impact (stop-gain, frameshift, splice donor/acceptor) on the MANE Select transcript, else the canonical one
 - Rare
 
 ### Tier 2: rare_moderate_deleterious
-- PASS variants with MODERATE VEP impact (missense, in-frame indel)
+- PASS variants with MODERATE VEP impact (missense, in-frame indel), as the worst consequence or on the MANE Select (else canonical) transcript
 - Rare
 - At least one deleterious predictor hit (if vcfanno annotations available):
   - CADD PHRED >= 20 (SNV and/or indel tags, whichever are present)
@@ -71,7 +71,7 @@ The command outputs VCF to stdout with `INFO/slivar_comphet` annotations linking
 
 Two variants in one gene hit both copies of the gene only when they sit on different copies (in trans). On the same copy (in cis) the other copy is intact, which for a recessive gene usually means no disease. The genotypes of one sample do not tell the two apart, but the reads can: a read, or a read and its mate, that covers both positions shows both alt alleles together in cis, and one without the other in trans.
 
-`og comphet phase` does this for every pair slivar lists, from the sample's BAM. Each variant's reads are read once. It counts the reads and read pairs that show an allele at both positions. A read pair counts once, with what its two mates show together; a pair whose mates disagree at a position is not counted. Reads that count are mapped, primary, not duplicates, not QC-failed, with known mapping quality of 20 or more. Every base used to assign an allele needs a recorded base quality of 20 or more. A reference skip in the alignment is not evidence of a deletion. The verdict is `trans` or `cis` when at least 2 reads or read pairs cover both positions and at least 80% of them agree; otherwise `unknown`, with the reason. SNVs, MNVs and indels that share their first base with the reference are phased; a complex allele is not.
+`og comphet phase` does this for every pair slivar lists, from the sample's BAM. Each variant's reads are read once. It counts the reads and read pairs that show an allele at both positions. A proper read pair (SAM flags 0x1 and 0x2 set by the aligner) counts once, with what its two mates show together; a pair whose mates disagree at a position is not counted. The mates of a discordant pair (0x2 not set: unexpected orientation or distance, as with chimeric fragments) count as separate reads, so they never link two positions that one of them does not cover on its own. Reads that count are mapped, primary, not duplicates, not QC-failed, with known mapping quality of 20 or more. Every base used to assign an allele needs a recorded base quality of 20 or more. A reference skip in the alignment is not evidence of a deletion. The verdict is `trans` or `cis` when at least 2 reads or read pairs cover both positions and at least 80% of them agree; otherwise `unknown`, with the reason. SNVs, MNVs and indels that share their first base with the reference are phased; a complex allele is not.
 
 Two positions further apart than a read pair spans (about 500 bp for short reads) are never covered by one fragment, so the pair stays `unknown`. For those, a parent's genome (step 38, [family analysis](multi-sample.md#family-analysis-step-38-opt-in)) or long reads can phase the pair; this step does not run WhatsHap over whole genes.
 
@@ -79,7 +79,7 @@ The step writes `${SAMPLE}_compound_het_pairs.tsv`, one row per pair: GENE, CHRO
 
 In a Nextflow run the `COMPHET_PHASE` process does the same (same script, `PYPGX_IMAGE`) after `SLIVAR`, on its compound-het VCF and the sample's BAM; a sample without a BAM gets every pair `unknown`. It publishes `slivar/<id>_compound_het_pairs.tsv`. `HTML_REPORT` gets the table, so the Nextflow report shows the pairs by phase too.
 
-**Important:** `cis` and `unknown` pairs are not two-hit findings. A `trans` pair is a candidate worth a look in a gene that fits your health history, and confirming it still needs a clinical test.
+**Important:** `cis` and `unknown` pairs are not two-hit findings. A `trans` pair only says the two variants sit on different copies. When both are classified pathogenic or likely pathogenic for the same recessive condition, take the pair to a clinician even without symptoms or family history. Otherwise a `trans` pair is a candidate worth a look in a gene that fits your health history. Confirming any pair still needs a clinical test.
 
 ## Gene Constraint Enrichment
 
@@ -117,7 +117,7 @@ Variants in constrained genes are more likely to be pathogenic -- these genes ar
 ## Interpretation
 
 A typical 30X WGS sample produces:
-- **rare_high:** 50-200 variants (loss-of-function in rare alleles)
+- **rare_high:** 50-200 variants (rare HIGH impact on the MANE Select or canonical transcript: candidate loss of function, not confirmed)
 - **rare_moderate_deleterious:** 200-1,000 variants (depends on predictor availability)
 - **clinvar_pathogenic:** 0-10 variants (most are heterozygous carriers)
 - **compound het candidates:** 1,000-2,000 pairs across 100-200 genes (combinatorial: N variants in a gene = N*(N-1)/2 pairs). Most variants of a gene lie further apart than a read pair spans, so most pairs read `unknown`

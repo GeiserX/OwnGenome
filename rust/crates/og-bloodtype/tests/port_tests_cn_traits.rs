@@ -560,6 +560,19 @@ fn s02_nothing_planted() {
         r.cf("RhCE").as_str(),
         "low",
     );
+    c.eq(
+        "RhCE C-: the note says partial C from an RHD-CE-D hybrid is not assessed",
+        has(&r.note("RhCE"), "RHD*DIIIa-CE(4-7)-D"),
+        true,
+    );
+    c.eq(
+        "RhCE C+: no partial C note",
+        has(
+            &run(&[vl("RHCE_307", "0/1")], &rhd(2.0)).note("RhCE"),
+            "RHD*DIIIa-CE(4-7)-D",
+        ),
+        false,
+    );
     c.eq("Kell high", r.cf("Kell").as_str(), "high");
     let nobam = T(report(&[], NO_BAM));
     c.eq(
@@ -584,16 +597,27 @@ fn s02_nothing_planted() {
 fn s03_abo() {
     let mut c = Checks::default();
     let d2 = rhd(2.0);
+    let a1 = run(&[vl("ABO_261", "0/1"), vl("ABO_1061", "0/0")], &d2);
+    c.eq("A1/O: one c.261 insertion", a1.ph("ABO").as_str(), "A1");
+    // A1 rests on c.1061delC being absent; rarer A2 alleles lack it too.
     c.eq(
-        "A1/O: one c.261 insertion",
-        run(&[vl("ABO_261", "0/1")], &d2).ph("ABO").as_str(),
-        "A1",
+        "A1 says a rarer A2 allele also reads A1",
+        has(
+            &a1.note("ABO"),
+            "A1 is read from the absence of ABO c.1061delC, so a rarer A2 allele without it also reads A1",
+        ),
+        true,
     );
     let a2 = run(&[vl("ABO_261", "1/1"), vl("ABO_1061", "1/1")], &d2);
     c.eq(
         "A2/A2: c.1061delC on both",
         (a2.ph("ABO"), a2.gt("ABO")),
         ("A2".into(), "A2/A2".into()),
+    );
+    c.eq(
+        "A2/A2 has no A1 note",
+        has(&a2.note("ABO"), "also reads A1"),
+        false,
     );
     c.eq(
         "A1/A2 reads A1",
@@ -638,6 +662,19 @@ fn s03_abo() {
         "O.01/O.02 is O",
         (o2.ph("ABO"), o2.gt("ABO")),
         ("O".into(), "O.01/O.02".into()),
+    );
+    c.eq(
+        "and the note says c.802G>A is also on the weak A allele ABO*AW.08",
+        has(
+            &o2.note("ABO"),
+            "c.802G>A is also carried by ABO*AW.08, a rare weak A allele",
+        ),
+        true,
+    );
+    c.eq(
+        "control: no c.802G>A, no ABO*AW.08 note",
+        has(&b.note("ABO"), "ABO*AW.08"),
+        false,
     );
     c.eq(
         "two B markers on one functional allele: not determined",
@@ -1877,6 +1914,35 @@ fn s16_each_two_allele_antigen_at_0_0_0_1_and_1_1() {
     c.done();
 }
 
+/// HNA-5: only HNA-5a is an ISBT-defined antigen, and only anti-HNA-5a has
+/// been tied to neonatal alloimmune neutropenia. The common G/G (HNA-5a, no
+/// c.2372C) gets no antibody note; C/C, which lacks HNA-5a, keeps it.
+#[test]
+fn hna5_names_a_risk_only_for_lacking_hna5a() {
+    let mut c = Checks::default();
+    let gg = run30(&[]);
+    let gc = run30(&[vl("HNA5_2372", "0/1")]);
+    let cc = run30(&[vl("HNA5_2372", "1/1")]);
+    c.eq("G/G phenotype", gg.ph("HNA-5"), "HNA-5(a+b-)".to_owned());
+    c.eq(
+        "G/G: no lacks note, no TRALI or neutropenia claim",
+        (
+            has(&gg.note("HNA-5"), "lacks"),
+            has(&gg.note("HNA-5"), "TRALI"),
+            has(&gg.note("HNA-5"), "neutropenia"),
+        ),
+        (false, false, false),
+    );
+    c.eq("G/C: no lacks note", has(&gc.note("HNA-5"), "lacks"), false);
+    c.eq("C/C phenotype", cc.ph("HNA-5"), "HNA-5(a-b+)".to_owned());
+    c.eq(
+        "C/C lacks HNA-5a and keeps the meaning",
+        cc.note("HNA-5").starts_with("lacks HNA-5a: ") && has(&cc.note("HNA-5"), "neutropenia"),
+        true,
+    );
+    c.done();
+}
+
 #[test]
 fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
     let mut c = Checks::default();
@@ -1898,6 +1964,35 @@ fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
         none.note("HPA-1").starts_with("lacks HPA-1b: "),
         true,
     );
+    // Only an HPA-1a-negative person can make anti-HPA-1a: the HPA-1a/1a
+    // note keeps the general platelet text and leaves the HPA-1a sentence out.
+    let common = none.note("HPA-1");
+    c.eq(
+        "HPA-1a/1a: no anti-HPA-1a sentence, the general platelet text stays",
+        (
+            has(&common, "anti-HPA-1a"),
+            has(&common, "HPA-1a-negative"),
+            has(
+                &common,
+                "a platelet antigen a person lacks can raise antibodies",
+            ),
+        ),
+        (false, false, true),
+    );
+    c.eq(
+        "HPA-1b/1b: the HPA-1a sentence and the general text",
+        (
+            has(
+                &note,
+                "HPA-1a-negative (HPA-1b/1b) mother can make anti-HPA-1a",
+            ),
+            has(
+                &note,
+                "a platelet antigen a person lacks can raise antibodies",
+            ),
+        ),
+        (true, true),
+    );
     let hna3 = none.note("HNA-3");
     c.eq(
         "GRCh38 carries HNA-3b: no record lacks HNA-3a, with the neutrophil meaning",
@@ -1907,9 +2002,51 @@ fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
         ),
         (true, true),
     );
+    // TRALI comes from the antibodies in donated blood or plasma and harms
+    // the recipient, not the person who makes them.
+    c.eq(
+        "the HNA meaning puts TRALI in a recipient of donated blood",
+        (
+            has(&hna3, "in a baby who carries the antigen"),
+            has(&hna3, "in donated blood or plasma"),
+            has(&hna3, "(TRALI) in a recipient who carries it"),
+            has(&hna3, "such antibodies cause"),
+        ),
+        (true, true, true, false),
+    );
     c.eq(
         "a red cell system never gets a meaning",
         has(&mum.note("Kidd"), "lacks "),
+        false,
+    );
+    // HPA-1a, -2a and -5a are each carried by most people: a genome that
+    // lacks one lists that system first, with the high-prevalence note.
+    for (name, system, antigen) in [
+        ("HPA1_176", "HPA-1", "HPA-1a"),
+        ("HPA2_482", "HPA-2", "HPA-2a"),
+        ("HPA5_1600", "HPA-5", "HPA-5a"),
+    ] {
+        let t = run30(&[vl(name, "1/1")]);
+        c.eq(
+            &format!(
+                "{name} 1/1 lacks {antigen}, a high-prevalence antigen, so {system} comes first"
+            ),
+            (
+                t.order().first().cloned().unwrap_or_default(),
+                has(
+                    &t.note(system),
+                    &format!("lacks {antigen}, carried by most people (high prevalence)"),
+                ),
+            ),
+            (system.to_owned(), true),
+        );
+    }
+    // HPA-3a is carried by about four in five people: lacking it is not
+    // rare, so it is not a high-prevalence antigen.
+    let h3 = run30(&[vl("HPA3_2621", "1/1")]);
+    c.eq(
+        "HPA3_2621 1/1 lacks HPA-3a, which is not high prevalence",
+        has(&h3.note("HPA-3"), "(high prevalence)"),
         false,
     );
     c.done();

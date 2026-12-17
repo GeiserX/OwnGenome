@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use og_pedigree::{Die, Kinship, cell, declared_relationship, degree, read_members, read_table};
+use og_pedigree::{
+    DISTANT, Die, Kinship, cell, declared_relationship, degree, read_members, read_table,
+};
 use pycompat::fmt::fixed;
 
 use super::args::{Args, Kind, Spec};
@@ -65,6 +67,17 @@ fn verdict(
             );
         }
         return ("ok", format!("{got}, as declared"));
+    }
+    // Related beyond third degree: somalier cannot tell such a pair from
+    // unrelated people, so a low value agrees but is no "unrelated, as declared".
+    if declared == DISTANT && got == "unrelated" {
+        return (
+            "ok",
+            format!(
+                "below third degree, as expected for {declared}: somalier cannot tell relatives \
+                 beyond third degree from unrelated people"
+            ),
+        );
     }
     if rel >= 0.354 {
         return (
@@ -175,10 +188,20 @@ pub fn run(a: &Args) -> Result<()> {
                 (float("relatedness")?, int("ibs0")?, int("ibs2")?, int("n")?);
             let rate = if n != 0 { ibs0 as f64 / n as f64 } else { 0.0 };
             let rel_text = cell(r, "relatedness", pairs_path)?;
-            let (v, why) = match unmeasured(rel_text, rel, ibs0, ibs2, n) {
+            let (v, mut why) = match unmeasured(rel_text, rel, ibs0, ibs2, n) {
                 Some(why) => ("not_checked", why),
                 None => verdict(&d, e, rel, rate, n),
             };
+            // "half siblings" here means one parent in common is named; with
+            // the other parent left out, full siblings are not ruled out
+            let unnamed = |s: &str| members.get(s).is_some_and(|m| m.parents().count() < 2);
+            if v == "mismatch" && d == "half siblings" && rel > e && (unnamed(x) || unnamed(y)) {
+                why.push_str(
+                    ": they share one named parent and the other parent is not recorded, so they may \
+                     be full siblings; if so, name that parent for both in the pedigree (it need not be \
+                     sequenced)",
+                );
+            }
             if v == "mismatch" {
                 bad.push(format!("{x} and {y}: {why}"));
             } else if v != "ok" {

@@ -1,0 +1,126 @@
+use pycompat::json::Value;
+
+use super::{Ctx, get, list, number, obj, origin, put, s, section, text};
+use crate::rules::{clean_text, fact_id};
+
+/// The polygenic scores of step 25.
+pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
+    let Some(prs) = section(summary, "prs") else {
+        return;
+    };
+    for row in list(prs, &["scores"]) {
+        let (Some(pgs), Some(pct)) = (text(row, &["pgs_id"]), number(get(row, &["percentile"])))
+        else {
+            continue;
+        };
+        if !pgs.starts_with("PGS") {
+            continue;
+        }
+        let condition = text(row, &["condition"]).unwrap_or_default();
+        let group = text(row, &["group"]).unwrap_or("reference");
+        // Step 25's `evaluated_in` holds only the groups whose published odds
+        // or hazard ratio the report prints (assets/pgs_scores.tsv), not every
+        // group the PGS Catalog evaluated the score in: a score evaluated by
+        // R2 or AUC alone has none. So the basis and `effect_evaluated_in` say
+        // what the list is, and `evaluated_in` keeps its v1 name with the same
+        // value.
+        let evaluated: Vec<Value> = list(row, &["evaluated_in"]).to_vec();
+        let effect_shown = evaluated.iter().any(|e| e == &s(group));
+        let matched = match (number(get(row, &["matched"])), number(get(row, &["total"]))) {
+            (Some(m), Some(t)) if t > 0.0 => Some((m / t * 1000.0).round() / 10.0),
+            _ => None,
+        };
+        let conf = if matched.is_some_and(|m| m >= 90.0) && effect_shown {
+            "medium"
+        } else {
+            "low"
+        };
+        let basis = format!(
+            "matched {} of the score's variants; {group}: a published OR/HR for this group is {}",
+            matched.map_or("an unknown share".to_owned(), |m| format!("{m}%")),
+            if effect_shown { "shown" } else { "not shown" }
+        );
+        let mut value = obj([
+            ("condition", s(&clean_text(condition))),
+            ("pgs_id", s(pgs)),
+            ("percentile", Value::Float(pct)),
+            ("most_similar_pop", s(group)),
+            ("effect_evaluated_in", Value::Array(evaluated.clone())),
+            ("evaluated_in", Value::Array(evaluated)),
+        ]);
+        if let Some(m) = matched {
+            put(&mut value, "matched_pct", Value::Float(m));
+        }
+        let mut limitations = vec![s(&format!(
+            "A percentile within the {group} reference group, not an absolute risk."
+        ))];
+        // A score built for one sex, and the chrX rows left out of it, as
+        // the reports show them (og prs table's Applies_To, Sex_Check, ChrX).
+        let applies_to = text(row, &["applies_to"]).filter(|a| matches!(*a, "female" | "male"));
+        if let Some(a) = applies_to {
+            put(&mut value, "applies_to", s(a));
+        }
+        let sex_check = text(row, &["sex_check"]).filter(|c| !matches!(*c, "" | "."));
+        if let Some(c) = sex_check {
+            put(&mut value, "sex_check", s(c));
+        }
+        if let (Some(a), Some(og_summary::prs::SEX_NOT_DECLARED)) = (applies_to, sex_check) {
+            let who = if a == "female" { "women" } else { "men" };
+            limitations.push(s(&format!(
+                "This score was built for {who} only. No sex was declared for this sample, so the percentile is shown whatever the sample's sex."
+            )));
+        }
+        if let Some(x) = text(row, &["chrx"]).filter(|x| x.contains("left out")) {
+            let text = if x.contains("scored") {
+                format!(
+                    "Some variants of this score on chrX were not scored ({x}), so the omitted chrX variants did not contribute to the percentile."
+                )
+            } else {
+                format!(
+                    "Variants of this score on chrX were not scored ({x}), so the percentile rests on the other variants only."
+                )
+            };
+            limitations.push(s(&clean_text(&text)));
+        }
+        let adult = condition.to_lowercase().contains("alzheimer");
+        let pct_text = pycompat::fmt::repr(pct);
+        let mut fact = obj([
+            ("id", s(&fact_id("prs", "", pgs))),
+            ("category", s("prs")),
+            ("value", value),
+            (
+                "summary",
+                s(&clean_text(&format!(
+                    "{condition}: higher than {pct_text}% of the {group} reference group for this score."
+                ))),
+            ),
+            (
+                "evidence",
+                obj([
+                    ("level", s("E3")),
+                    ("native", s(&format!("PGS Catalog score {pgs}"))),
+                    ("tools", Value::Array(vec![s("pgsc_calc")])),
+                ]),
+            ),
+            (
+                "confidence",
+                obj([("level", s(conf)), ("basis", s(&basis))]),
+            ),
+            ("limitations", Value::Array(limitations)),
+        ]);
+        put(
+            &mut fact,
+            "sensitivity",
+            if adult {
+                obj([
+                    ("level", s("adult_onset")),
+                    ("reason", s("Alzheimer's disease score")),
+                ])
+            } else {
+                obj([("level", s("normal"))])
+            },
+        );
+        put(&mut fact, "origin", origin(summary, "prs", "25"));
+        ctx.push(fact);
+    }
+}

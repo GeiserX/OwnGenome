@@ -8,8 +8,8 @@ use crate::report::{
 };
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
-    contraindication_lines, fallback_lines, hit_genes, is_plp, phenoconversion, pypgx_warnings,
-    stale_lines, unconfirm_outside,
+    contraindication_lines, fallback_lines, hit_genes, is_plp, passed_not_in_report,
+    phenoconversion, pypgx_warnings, stale_lines, unconfirm_outside,
 };
 use crate::status::Status;
 use crate::tables::{
@@ -786,13 +786,34 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
 
     lines.extend(["Uncallable Genes:".to_owned(), rule(), String::new()]);
     let uncalled: Vec<&GeneCall> = by_status(Status::NotCalled).collect();
+    let missing = passed_not_in_report(&consensus, &calls);
+    let mut missing_shown: Vec<&str> = Vec::new();
     for c in &uncalled {
+        if missing.contains(&c.gene.as_str()) {
+            if !missing_shown.contains(&c.gene.as_str()) {
+                lines.push(format!(
+                    "  {} -- passed by step 36 but missing from this PharmCAT report: rerun step 07; no guidance shown",
+                    c.gene
+                ));
+                missing_shown.push(c.gene.as_str());
+            }
+            continue;
+        }
         lines.push(format!(
             "  {} -- {} (not callable from available data)",
             c.gene, c.phenotype
         ));
     }
-    if uncalled.is_empty() {
+    for gene in &missing {
+        if missing_shown.contains(gene) || calls.iter().any(|c| c.gene == *gene && c.called) {
+            continue;
+        }
+        lines.push(format!(
+            "  {gene} -- passed by step 36 but missing from this PharmCAT report: rerun step 07; no guidance shown"
+        ));
+        missing_shown.push(gene);
+    }
+    if uncalled.is_empty() && missing_shown.is_empty() {
         lines.push("  None -- all genes were successfully called.".to_owned());
     }
     if uncalled.iter().any(|c| c.phenotype == CYP2C19_REVIEW) {

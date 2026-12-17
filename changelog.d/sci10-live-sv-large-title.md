@@ -1,0 +1,1 @@
+- The live page no longer titles every AnnotSV class 4 or 5 structural variant "Large": a class sets no minimum size, so a 120-base deletion in one exon read "Large deletion". The title now gives the size ("DEL over GENE (120 bp)"), and the text says short-read calls can misplace the ends of a structural change or misjudge its size.

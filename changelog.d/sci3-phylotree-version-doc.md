@@ -1,0 +1,1 @@
+- The mitochondrial haplogroup guide now names the tree step 12 uses as PhyloTree 17 Forensic Update (`phylotree-fu-rcrs@1.2`), not plain PhyloTree 17.

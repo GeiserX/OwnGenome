@@ -1,0 +1,1 @@
+- Step 40's consumer export now reads the sample's own genotype filter (`FORMAT/FT`). A genotype whose `FT` failed, under a site `FILTER` of `PASS`, is written as a no-call (`--`, `0 0`) and counted as filtered, instead of as two letters a chip would report as a call. This covers exact records, reference blocks and split SNV records.

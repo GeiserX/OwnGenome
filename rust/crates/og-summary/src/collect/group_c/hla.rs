@@ -313,6 +313,11 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
             Some(Match::Mixed) => "uncertain",
             None => "not_determined",
         };
+        // An allele on limited evidence (the other HLA-B75 alleles with
+        // carbamazepine) is listed only when T1K may have called it.
+        if cell("kind")? == "drug-limited" && !matches!(state, "present" | "uncertain") {
+            continue;
+        }
         alleles.push(
             Obj::new()
                 .set("allele", s(&allele))
@@ -407,13 +412,21 @@ fn kir(c: &Ctx<'_>) -> Result<Option<Value>, String> {
         if a.is_empty() {
             not_called.push(c[0].to_owned());
         } else {
-            typed.push(
-                Obj::new()
-                    .set("gene", s(c[0]))
-                    .set("alleles", strs(&a))
-                    .set("quality", strs(&q))
-                    .val(),
-            );
+            // The HLA rule: an allele of quality 0 or below is not a
+            // confident call, and its long candidate list is capped.
+            let l = locus(c[0], a, q, "");
+            let mut row = Obj::new()
+                .set("gene", s(c[0]))
+                .set("alleles", strs(&l.alleles))
+                .set("quality", strs(&l.quality));
+            if l.low_confidence {
+                row.put("low_confidence", Value::Bool(true));
+                row.put(
+                    "candidates",
+                    Value::Array(l.candidates.iter().map(|n| count(*n)).collect()),
+                );
+            }
+            typed.push(row.val());
         }
     }
     let reason = if !typed.is_empty() || !not_called.is_empty() {
@@ -645,6 +658,42 @@ mod tests {
         );
     }
 
+    /// KIR rows follow the HLA confidence rule: an allele of quality 0 or
+    /// below marks the gene low confidence, and its long candidate list is
+    /// capped with the count kept; a confident gene is written as before.
+    #[test]
+    fn a_quality_0_kir_allele_is_low_confidence_and_capped() {
+        let d = Dir::new("kir-quality");
+        d.put(
+            "S/kir_t1k/S_kir_genotype.tsv",
+            "KIR2DL1\t2\tKIR2DL1*001\t30\t40\tKIR2DL1*002\t20\t35\n\
+             KIR3DL2\t1\tKIR3DL2*001,KIR3DL2*002,KIR3DL2*003,KIR3DL2*004,KIR3DL2*005\t5\t0\t.\t0\t-1\n",
+        );
+        let sec = hla(&d, "HLA-B\t1\tHLA-B*07:02:01\t10\t60\t.\t.\t.\n");
+        let typed = list(get(get(get(&sec, "data"), "kir"), "typed"));
+        let gene = |name: &str| {
+            typed
+                .iter()
+                .find(|g| get(g, "gene") == &super::s(name))
+                .unwrap()
+                .clone()
+        };
+        let Value::Object(sure) = gene("KIR2DL1") else {
+            panic!("not an object")
+        };
+        assert!(!sure.contains_key("low_confidence"), "{sure:?}");
+        let weak = gene("KIR3DL2");
+        assert_eq!(get(&weak, "low_confidence"), &Value::Bool(true));
+        assert_eq!(
+            get(&weak, "alleles"),
+            &Value::Array(vec![super::s("KIR3DL2*001,KIR3DL2*002,KIR3DL2*003")])
+        );
+        assert_eq!(
+            get(&weak, "candidates"),
+            &Value::Array(vec![super::count(5)])
+        );
+    }
+
     #[test]
     fn hla_records_the_consensus_snapshot() {
         let d = Dir::new("hla-consensus");
@@ -691,6 +740,47 @@ mod tests {
         let (b5701, withheld) = state(&sec, "B*57:01");
         assert_eq!(b5701, Value::Str("present".into()));
         assert_eq!(withheld, Value::Bool(false));
+    }
+
+    /// CPIC names B*15:08, *15:11 and *15:21, the other HLA-B75 alleles, as
+    /// reported with carbamazepine SJS/TEN on limited evidence. A call of
+    /// one is listed with that wording; B*15:02 stays absent; without one
+    /// no such line is written.
+    #[test]
+    fn another_b75_allele_is_listed_with_its_limited_evidence() {
+        let d = Dir::new("hla-b75");
+        let sec = hla(
+            &d,
+            "HLA-B\t2\tHLA-B*15:11:01\t10\t60\tHLA-B*07:02:01\t9\t60\n",
+        );
+        assert_eq!(state(&sec, "B*15:11").0, Value::Str("present".into()));
+        assert_eq!(state(&sec, "B*15:02").0, Value::Str("absent".into()));
+        let rows = list(get(get(get(&sec, "data"), "derived"), "alleles"));
+        let b1511 = rows
+            .iter()
+            .find(|r| get(r, "allele") == &super::s("B*15:11"))
+            .unwrap();
+        let Value::Str(assoc) = get(b1511, "association") else {
+            panic!("no association")
+        };
+        assert!(
+            assoc.contains("carbamazepine") && assoc.contains("limited evidence"),
+            "{assoc}"
+        );
+        let names = |sec: &Value| -> Vec<Value> {
+            list(get(get(get(sec, "data"), "derived"), "alleles"))
+                .iter()
+                .map(|r| get(r, "allele").clone())
+                .collect()
+        };
+        assert!(!names(&sec).contains(&super::s("B*15:21")));
+        let sec = hla(
+            &d,
+            "HLA-B\t2\tHLA-B*08:01:01\t10\t60\tHLA-B*07:02:01\t9\t60\n",
+        );
+        for a in ["B*15:08", "B*15:11", "B*15:21"] {
+            assert!(!names(&sec).contains(&super::s(a)), "{a}");
+        }
     }
 
     #[test]

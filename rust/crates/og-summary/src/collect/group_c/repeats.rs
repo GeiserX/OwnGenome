@@ -31,6 +31,11 @@ const LRP12_REVIEW_MIN: i128 = 50;
 const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
 const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
+const AR_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1333/";
+/// AR is on the X: ExpansionHunter sizes one copy for a male and two for a
+/// female, so the reading of a 36-37 CAG allele follows the copy count.
+const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG repeats are a reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA): it may or may not cause the disease; full penetrance starts at 38. A clinical test can confirm the size.";
+const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -323,6 +328,10 @@ struct ClinicalBand {
     citation: &'static str,
 }
 
+/// Hatano et al. 2025: 19–20 CAG repeats are an intermediate zone in which
+/// SCA6 can manifest, and the other allele's length matters.
+const SCA6_CITATION: &str = "https://doi.org/10.1212/NXG.0000000000200245";
+
 fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
     let (status, note, citation) = match locus {
         "LRP12" if (46..LRP12_REVIEW_MIN).contains(&n) => (
@@ -395,6 +404,16 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "34–36 repeats have reduced penetrance for spinocerebellar ataxia type 7. Clinical testing can confirm the size.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
         ),
+        "CACNA1A" if n == 19 => (
+            "review",
+            "Sources differ on 19 CAG repeats for spinocerebellar ataxia type 6: some count them as disease-causing, others as an allele of variable effect. A second allele of 19–20 likely increases the risk. A clinical test can confirm the size.",
+            SCA6_CITATION,
+        ),
+        "CACNA1A" if n == 20 => (
+            "review",
+            "20 CAG repeats have been reported in people with spinocerebellar ataxia type 6, and some sources count 20 as disease-causing, though the catalog's disease range starts at 21. A second allele of 19–20 likely increases the risk. A clinical test can confirm the size.",
+            SCA6_CITATION,
+        ),
         "TBP" if (41..=48).contains(&n) => (
             "review",
             "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17. The repeat result needs clinical context.",
@@ -420,6 +439,7 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "The estimate suggests five or more additional octapeptides relative to the four-unit reference tract, but the evidence does not resolve the insertion. Confirm the repeat sequence and size with a clinical PRNP test.",
             PRNP_CITATION,
         ),
+        "AR" if (36..=37).contains(&n) => ("review", AR_ONE_COPY_NOTE, AR_CITATION),
         "ZFHX3" if (27..=41).contains(&n) => (
             "intermediate",
             "The estimate is in the catalog's intermediate ZFHX3 size band. The clinical significance depends on the repeat sequence and clinical context.",
@@ -483,10 +503,20 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 7. Confirm the repeat size clinically.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
         ),
+        "CACNA1A" => (
+            21,
+            "This is in the size range associated with spinocerebellar ataxia type 6. Confirm the repeat size clinically.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1140/",
+        ),
         "TBP" => (
             49,
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 17. Confirm the repeat size clinically.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
+        ),
+        "AR" => (
+            38,
+            "This is above the 36–37 range of reduced penetrance for spinal and bulbar muscular atrophy (SBMA). Confirm the repeat size clinically.",
+            AR_CITATION,
         ),
         "PRNP" => (
             9,
@@ -591,6 +621,9 @@ fn apply_clinical_policy(
                 _ => only_uncertain,
             };
         }
+        if locus == "AR" && alleles.len() == 2 && band.note == AR_ONE_COPY_NOTE {
+            band.note = AR_TWO_COPIES_NOTE;
+        }
         allele_status.push(band.status);
         if !notes.contains(&band.note) {
             notes.push(band.note);
@@ -690,7 +723,8 @@ fn sca8_component_matches_catalog(
 }
 
 /// SCA8 ranges use CTA + CTG on each allele. ExpansionHunter emits unphased
-/// genotypes, so pairing is only determined if one tract has equal counts.
+/// genotypes, so pairing is only determined if one tract has equal counts;
+/// otherwise both pairings are graded, and a grade both share stands.
 fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'static str, String) {
     let unresolved = || {
         (
@@ -706,7 +740,7 @@ fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'s
     } else if b[0].0 == b[1].0 {
         (b, a)
     } else {
-        return unresolved();
+        return sca8_both_pairings(a, b);
     };
     // The two interval estimates of the equal-count tract need not be the
     // same. Use their outer bounds for each possible assignment.
@@ -732,6 +766,47 @@ fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'s
     (
         status,
         format!("Estimated combined CTA + CTG lengths are {a}/{b} repeats. {meaning}"),
+    )
+}
+
+/// Both tracts differ between the copies, so which CTA copy sits with which
+/// CTG copy is not known. Each pairing gives two combined intervals; a
+/// review or normal grade needs both pairings to agree, else uncertain.
+fn sca8_both_pairings(a: RepeatPair, b: RepeatPair) -> (&'static str, String) {
+    let total = |x: (u64, u64, u64), y: (u64, u64, u64)| (x.0 + y.0, x.1 + y.1, x.2 + y.2);
+    let pairings = [
+        [total(a[0], b[0]), total(a[1], b[1])],
+        [total(a[0], b[1]), total(a[1], b[0])],
+    ];
+    let named = pairings
+        .iter()
+        .map(|p| format!("{}/{}", p[0].0.min(p[1].0), p[0].0.max(p[1].0)))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let (status, meaning) = if pairings.iter().all(|p| p.iter().any(|t| t.1 >= 54)) {
+        (
+            "review",
+            "In both pairings a combined size is in a range reported in people with SCA8. Penetrance varies and clinical testing can confirm the result.",
+        )
+    } else if pairings
+        .iter()
+        .all(|p| p.iter().all(|t| t.1 >= 15 && t.2 <= 50))
+    {
+        (
+            "normal",
+            "In both pairings the estimated intervals lie within the usual 15–50 combined repeat range.",
+        )
+    } else {
+        (
+            "uncertain",
+            "The two pairings do not give the same SCA8 size range, so the combined sizes are not graded.",
+        )
+    };
+    (
+        status,
+        format!(
+            "Estimated combined CTA + CTG lengths are {named} repeats: the component calls do not resolve which CTA and CTG copies share a chromosome. {meaning}"
+        ),
     )
 }
 
@@ -1022,11 +1097,13 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "C9ORF72"
                     | "ATXN2"
                     | "ATXN7"
+                    | "CACNA1A"
                     | "TBP"
                     | "FGF14"
                     | "LRP12"
                     | "PRNP"
                     | "ZFHX3"
+                    | "AR"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.

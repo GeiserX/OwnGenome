@@ -112,7 +112,14 @@ pub(super) enum Genotype {
     Het,
     Hom,
     Hemi,
+    /// A 1/1 call a single-allele rule counts while the evidence that
+    /// would tell two copies from one copy beside a deletion is missing.
+    HomAsCalled,
 }
+
+/// How a counted 1/1 call with unresolved copy number is saved and shown:
+/// the caller's genotype, labelled, never "hom".
+pub const HOM_AS_CALLED: &str = "1/1 as called (one or two copies)";
 
 impl Genotype {
     pub(super) fn word(self) -> &'static str {
@@ -121,6 +128,7 @@ impl Genotype {
             Self::Het => "het",
             Self::Hom => "hom",
             Self::Hemi => "hemi",
+            Self::HomAsCalled => HOM_AS_CALLED,
         }
     }
 }
@@ -269,7 +277,7 @@ impl Evidence {
         }
     }
 
-    fn complete(&self, key: &VKey, trans: bool) -> bool {
+    pub(super) fn complete(&self, key: &VKey, trans: bool) -> bool {
         self.tracked
             && !self
                 .gaps
@@ -430,17 +438,27 @@ fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'s
             .parse::<u64>()
             .map_err(|_| "invalid phase read count")
     };
-    let (cis, trans) = (count("CIS_READS")?, count("TRANS_READS")?);
-    cis.checked_add(trans).ok_or("phase read counts overflow")?;
-    let (verdict, _) = og_bam::comphet::verdict(cis, trans);
-    if get("PHASE")? != verdict {
-        return Err("phase verdict disagrees with its read counts");
-    }
-    let link = match verdict {
-        "cis" => PhaseLink::Cis,
-        "trans" => PhaseLink::Trans,
-        _ if cis > 0 && trans > 0 => PhaseLink::Conflicting,
-        _ => PhaseLink::Uninformative,
+    // Step 31 writes a dot in both count columns, with an unknown phase, for
+    // a pair it did not read (a complex allele, two contigs, no BAM). That
+    // pair is unassessed; the table is not malformed.
+    let link = if get("CIS_READS")? == "." && get("TRANS_READS")? == "." {
+        if get("PHASE")? != "unknown" {
+            return Err("phase verdict disagrees with its read counts");
+        }
+        PhaseLink::Uninformative
+    } else {
+        let (cis, trans) = (count("CIS_READS")?, count("TRANS_READS")?);
+        cis.checked_add(trans).ok_or("phase read counts overflow")?;
+        let (verdict, _) = og_bam::comphet::verdict(cis, trans);
+        if get("PHASE")? != verdict {
+            return Err("phase verdict disagrees with its read counts");
+        }
+        match verdict {
+            "cis" => PhaseLink::Cis,
+            "trans" => PhaseLink::Trans,
+            _ if cis > 0 && trans > 0 => PhaseLink::Conflicting,
+            _ => PhaseLink::Uninformative,
+        }
     };
     let a = allele("POS_1", "REF_1", "ALT_1")?;
     let b = allele("POS_2", "REF_2", "ALT_2")?;
@@ -482,8 +500,9 @@ fn verified_sites(
     if !selected {
         return Err("normalized VCF does not hold the exact sample".into());
     }
+    // Never the index beside the file: og's own, or one built now.
     let mut index =
-        og_io::tabix::Reader::with_index(path, format!("{path}.tbi")).map_err(|e| e.to_string())?;
+        og_io::owned_index::open_or_build(std::path::Path::new(path)).map_err(|e| e.to_string())?;
     let sites: BTreeSet<_> = hits
         .iter()
         .filter_map(|r| Some((r.first()?.as_str(), r.get(1)?.parse::<u64>().ok()?)))
@@ -760,6 +779,10 @@ impl CombinedAlleles {
             || parts_a.zip(parts_b).is_some_and(|(a, b)| !a.is_disjoint(b))
     }
 }
+
+/// The note on a 1/1 call a single-allele rule counts without the evidence
+/// that would tell two copies from one.
+pub(super) const SINGLE_HOM_NOTE: &str = "Both copies were called with this allele, but the evidence here cannot tell that from one copy with the allele and the other deleted; either way the allele is present";
 
 /// The sole inference rule. Copy-number and structural records only veto
 /// a witness. Only read-backed links establish phase between calls.
@@ -1082,6 +1105,13 @@ pub(super) fn evaluate(
                         .then_some(Decision::Unclear)
                 })
             };
+            // One allele is all a single-allele rule needs. A supported 1/1
+            // keeps its genotype when missing evidence leaves 1/1 against
+            // one copy over a deletion open: either way the allele is there.
+            let single_hom = rule == Rule::Single
+                && known[i] == Some(2)
+                && eligible[i]
+                && matches!(decision, Some(Decision::Unclear));
             let genotype = if reference {
                 Genotype::Reference
             } else if conflicts[i] || disputed[i] {
@@ -1090,6 +1120,8 @@ pub(super) fn evaluate(
                 Genotype::Hemi
             } else if known[i] == Some(1) {
                 Genotype::Het
+            } else if single_hom {
+                Genotype::HomAsCalled
             } else if matches!(decision, Some(Decision::Definitive(Witness::Hom(_)))) {
                 Genotype::Hom
             } else {
@@ -1109,8 +1141,13 @@ pub(super) fn evaluate(
                     && !c.predicted
                     && !c.excluded
                 {
-                    ctx.evidence
-                        .notes(&keys[i], known[i] == Some(1) && has_independent_pair)
+                    let mut notes = ctx
+                        .evidence
+                        .notes(&keys[i], known[i] == Some(1) && has_independent_pair);
+                    if single_hom {
+                        notes.push(SINGLE_HOM_NOTE.to_owned());
+                    }
+                    notes
                 } else {
                     Vec::new()
                 };
@@ -1519,6 +1556,70 @@ mod tests {
     }
 
     #[test]
+    fn a_supported_homozygous_call_counts_under_a_single_allele_rule_without_full_evidence() {
+        // LDLR is reported on one P/LP allele. Missing copy-number evidence
+        // leaves 1/1 against one copy over a deletion open, but either way
+        // the allele is there.
+        let key = ("19".to_owned(), 11_100_000, "C".to_owned(), "T".to_owned());
+        let disease = Disease::default();
+        let combined = CombinedAlleles::default();
+        let call = Call {
+            key: &key,
+            gt: "1/1",
+            quality: Quality {
+                gq: Some(60),
+                dp: Some(35),
+                ad: Some("0,35"),
+                ..Quality::default()
+            },
+            disease: &disease,
+            excluded: false,
+            predicted: false,
+            specific: false,
+        };
+        let mut ctx = Context {
+            source: SourceSites::Verified(BTreeMap::from([(key.clone(), 2)])),
+            evidence: Evidence {
+                tracked: true,
+                ..Evidence::default()
+            },
+            ..Context::default()
+        };
+        ctx.evidence.gap(
+            Scope::All,
+            "AnnotSV",
+            "annotsv/S.tsv",
+            "expected output is missing",
+        );
+        let calls = [call];
+        let row = &evaluate("LDLR", &calls, &[], &ctx, Rule::Single, &combined).rows[0];
+        assert!(row.report);
+        // Counted with the caller's genotype labelled, never as "hom".
+        assert!(row.genotype == Genotype::HomAsCalled);
+        assert_eq!(row.genotype.word(), HOM_AS_CALLED);
+        assert_eq!(row.decision, Some(Decision::Unclear));
+        assert!(
+            row.evidence_notes.iter().any(|n| n == SINGLE_HOM_NOTE),
+            "{:?}",
+            row.evidence_notes
+        );
+        // A recessive gene still needs the evidence for two copies.
+        let row = &evaluate("MUTYH", &calls, &[], &ctx, Rule::Recessive, &combined).rows[0];
+        assert_eq!(row.genotype.word(), "unknown");
+        // With complete evidence the call is a definitive homozygote.
+        ctx.evidence = Evidence {
+            tracked: true,
+            ..Evidence::default()
+        };
+        let row = &evaluate("LDLR", &calls, &[], &ctx, Rule::Single, &combined).rows[0];
+        assert_eq!(
+            row.decision,
+            Some(Decision::Definitive(Witness::Hom(label(&key))))
+        );
+        assert!(row.evidence_notes.is_empty());
+    }
+
+    #[test]
     fn composite_identity_detects_shared_components_at_both_start_positions() {
         let record = |start: &str, ref_: &str, alt: &str, info: &str| {
             ["chr1", start, ".", ref_, alt, ".", "PASS", info]
@@ -1750,6 +1851,42 @@ mod tests {
                     label(&unrelated)
                 ])))
             );
+        }
+    }
+
+    #[test]
+    fn an_unread_pair_keeps_read_backed_trans_pairs_in_other_genes() {
+        let dir = crate::testutil::Dir::new("phase-unread-pair");
+        let header = format!(
+            "{PROVENANCE_COLUMN}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tGENE\tCIS_READS\tTRANS_READS\tPHASE\n"
+        );
+        let trans = "S\tchr1\t45330500\tC\tT\t45331500\tG\tA\tMUTYH\t0\t12\ttrans\n";
+        let unread = "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t.\tunknown\n";
+        let path = dir.put("phase.tsv", format!("{header}{trans}{unread}"));
+        let mut ctx = Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+        ctx.load_phase(&path, "S", "phase.tsv").unwrap();
+        let key: VKey = ("1".into(), 45_330_500, "C".into(), "T".into());
+        assert!(
+            ctx.evidence.complete(&key, true),
+            "{:?}",
+            ctx.evidence.notes(&key, true)
+        );
+        assert_eq!(ctx.phase.len(), 2);
+        assert!(matches!(ctx.phase[0].link, PhaseLink::Trans));
+        assert!(matches!(ctx.phase[1].link, PhaseLink::Uninformative));
+
+        // One dot, a dot under a read verdict, or a non-number stays malformed.
+        for bad in [
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t3\tunknown\n",
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t.\ttrans\n",
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\tx\t.\tunknown\n",
+        ] {
+            let path = dir.put("bad.tsv", format!("{header}{trans}{bad}"));
+            let mut ctx =
+                Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+            ctx.load_phase(&path, "S", "bad.tsv").unwrap();
+            assert!(!ctx.evidence.complete(&key, true), "{bad}");
+            assert_eq!(ctx.phase.len(), 1, "{bad}");
         }
     }
 }

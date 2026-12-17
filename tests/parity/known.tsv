@@ -882,3 +882,6 @@ report-render	s-sv-stale	s-sv-stale.txt	the coeliac block also counts DQA1*05, t
 report-render	s-sv-mixed	s-sv-mixed.html	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	s-sv-mixed	s-sv-mixed.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	m-release-empty	m-release-empty.txt	the text report shows unknown for an empty git_commit in the run manifest, matching the HTML report
+lookup-query	indexed	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture indexes are not og's, so each read notes that and streams the file
+lookup-query	no-annotation	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture index is not og's, so each read notes that and streams the file
+lookup-query	plain	stderr	the no-index note names og vcf index --own, the index og reads, instead of bcftools index -t

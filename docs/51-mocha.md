@@ -13,7 +13,7 @@ mCAs in blood become more common with age. [Loh et al. 2018](https://pubmed.ncbi
 ## Tool
 
 - [MoChA](https://github.com/freeseek/mocha) (`bcftools +mocha` and `bcftools +mochatools`, MIT licence), the authors' implementation of that method, version `MOCHA_VERSION` (2025-08-19, commit `MOCHA_COMMIT`)
-- Beagle to phase the VCF against the 1000 Genomes high-coverage panel, as the MoChA README does
+- Beagle to phase the VCF against the 1000 Genomes high-coverage panel. The MoChA README phases with SHAPEIT5 `phase_common`, plus `phase_rare` for WGS; this step uses Beagle with the panel's biallelic SNVs seen twice or more only, so a heterozygous site the panel lacks (a private or singleton variant, or a site that is multiallelic in the panel, for example) stays unphased. A rare biallelic SNV seen twice or more in the panel is in it, and the sample's genotype there is phased when it passes the depth and quality filters (10 reads, GQ 20)
 - `og mocha report` (OwnGenome's Rust binary, [og](rust.md)) for the floor and the calls reported
 
 ## Docker Image
@@ -34,9 +34,9 @@ The 22 downloads come to about 30 GB (29.8 GB by the server's sizes on 2026-10-2
 
 ## Input
 
-- `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` with its `.tbi`, with GT, AD, DP and GQ (DeepVariant writes all four)
+- `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` with its `.tbi`, with GT, AD, DP and GQ (DeepVariant writes all four), from a whole genome only; an exome VCF is not supported. The step stops on an exome: with `MODEL_TYPE=WES`, with `CAPTURE_BED` set, or when the sample's `run_manifest.tsv` records `model_type` `WES`
 - the panel above
-- `MOCHA_PHASED_VCF=<file inside GENOME_DIR>`: a VCF already phased (GT with `|`), read instead; no Beagle run and no panel needed. The bash step only (`scripts/51-mocha.sh`); the Nextflow processes always phase with Beagle. Without the panel folder's `cnps.bed`, MoChA then runs with no `--cnp` list and says so. A VCF with several samples (a trio phased together) must have a column named as the sample: only that column is read, and a file without one stops the step with its sample names. A single-sample VCF is read whatever its column is named
+- `MOCHA_PHASED_VCF=<file inside GENOME_DIR>`: a VCF already phased (GT with `|`), read instead; no Beagle run, so of the panel folder only its `cnps.bed` is needed (`MOCHA_DATA` may name a folder that holds only that file). The bash step only (`scripts/51-mocha.sh`); the Nextflow processes always phase with Beagle. Without `cnps.bed` the step stops in both modes: with no `--cnp` list a short common inherited CNV can be reported as mosaic. A VCF with several samples (a trio phased together) must have a column named as the sample: only that column is read, and a file without one stops the step with its sample names. A single-sample VCF is read whatever its column is named
 
 ## Command
 
@@ -65,7 +65,7 @@ A call is reported when all of these hold:
 - 0.05. This one is our choice: below a cell fraction of 0.05 the pipeline reports nothing, whatever the depth.
 - the read-sampling floor at the sample's depth, `6 / sqrt(D x H)`, with `D` MoChA's median depth and `H` the heterozygous sites per 10 Mb. This is the cell fraction at which a 10 Mb loss or gain of one copy moves the allele balance by three standard errors of read sampling alone. A loss or gain of one copy in a fraction `c` of the cells moves the balance by about `c / 4`; CN-LOH moves it by `c / 2`, so its signal shows at half that floor. A CN-LOH is still reported only at or above the same floor as a loss or gain.
 
-At 30x with about 3,000 heterozygous sites per 10 Mb the read-sampling floor is about 0.02, so the floor is 0.05. At 5x with 300 sites per 10 Mb it is about 0.15. The floor is a lower bound: phasing errors and read bias are not in it, so an event above it is not always found.
+At 30x with about 3,000 heterozygous sites per 10 Mb the read-sampling floor is about 0.02, so the floor is 0.05. At 5x with 300 sites per 10 Mb it is about 0.15. The floor is a lower bound: phasing errors and read bias are not in it, so an event above it is not always found. With Beagle, a heterozygous site the panel lacks keeps the genotype it came in with: one unphased in the input stays unphased and adds nothing to MoChA's phased model, while the README's WGS recipe phases such sites too (`phase_rare`). The Beagle path therefore sees fewer phased sites than that recipe, and finds less at a low cell fraction. A `MOCHA_PHASED_VCF` does not go through the panel, but it goes through the same depth and quality filters: a phased site that passes them (10 reads, GQ 20) reaches MoChA with its phase, whether the panel holds it or not, and one that fails them is set missing.
 
 The sample is **not assessed** when MoChA's sample filter of the same README fails (a call rate under 0.97, or a phased BAF autocorrelation over 0.03), when MoChA gives no value for one of the two, when MoChA gives no median depth (so no floor can be set), when no heterozygous site on chr1 to chr22 reached MoChA, or when an autosome has under 0.80 of its heterozygous sites phased. Then no call is reported, and the reports say why. The message names each autosome under the minimum, with its phased and heterozygous sites.
 
@@ -105,7 +105,7 @@ We measured that share on two public genomes, with step 1's filters (biallelic P
 
 Over the whole genome the share is 0.967 (HG002) and 0.968 (HG005). The lowest share on one autosome is 0.933 (HG002, chr21). The minimum is that lowest share less 0.10, rounded down to a multiple of 0.05: 0.80. The 0.10 margin is for a genome whose ancestry the panel holds fewer people of, which has more variants the panel lacks, and for a caller with more false heterozygous calls. A whole genome phased against the full panel stays well above it; a chromosome that the phasing left mostly unphased falls far below it.
 
-Below the minimum, MoChA's unphased model can still see a large event, but the step reports no call, the same as when nothing is phased. The check counts genotypes written with `|`. A VCF phased only in short read-backed blocks (WhatsHap, for example) passes it, but MoChA needs phase along the whole chromosome: give `MOCHA_PHASED_VCF` phase from a population panel or a trio.
+Below the minimum, MoChA's unphased model can still see a large event, but the step reports no call, the same as when nothing is phased. The check counts genotypes written with `|`. A VCF phased only in short read-backed blocks (WhatsHap, for example) passes it, but MoChA needs phase along the whole chromosome: the blocks' orientation to each other is not known, so an allele shift flips sign from one block to the next. So for `MOCHA_PHASED_VCF` the step also reads FORMAT/PS: when an autosome's phased sites lie in more than one phase set, the sample is not assessed, and the message names each such autosome with its number of phase sets. The sites table has the count as a seventh column. A VCF with no PS, or PS `.`, is phased along the chromosome. Give `MOCHA_PHASED_VCF` phase from a population panel or a trio.
 
 ## Output
 

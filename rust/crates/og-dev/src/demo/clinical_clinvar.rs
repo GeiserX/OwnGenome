@@ -10,8 +10,10 @@ pub const CONFLICTING: (&str, &str, i64) = ("DEMOD", "chr5", 31_400_123);
 
 /// The son's results to act on (DEMO-003, finding "act"): a pathogenic
 /// ClinVar hit in KCNH2, an ACMG secondary-findings gene that is on no
-/// carrier list, and an AnnotSV class 5 deletion over it. Public gene name,
-/// invented positions and alleles. The live-site tests check that his page
+/// carrier list, and an AnnotSV class 5 deletion elsewhere in KCNH2. The
+/// deletion stays clear of the hit: the hit is heterozygous with balanced
+/// reads, which a heterozygous deletion over it would make impossible.
+/// Public gene name, invented positions and alleles. The live-site tests check that his page
 /// names neither until each is opened on purpose, and that the family page
 /// keeps his places closed with them, the compound-het pairs of
 /// `tests/fixtures/live/demo/DEMO-FAMILY` too.
@@ -26,7 +28,7 @@ pub struct Planted {
 pub const PLANTED: Planted = Planted {
     gene: "KCNH2",
     hit: ("chr7", 150_960_000, "C", "T"),
-    sv: ("chr7", 150_955_000, 150_965_000),
+    sv: ("chr7", 150_966_000, 150_976_000),
 };
 
 /// Invented ClinVar genes and the chromosome of each hit.

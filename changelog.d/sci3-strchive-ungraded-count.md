@@ -1,1 +1,0 @@
-- The results guide now explains that 20 of STRchive's 82 loci have no size grade and links to the reasons for each.

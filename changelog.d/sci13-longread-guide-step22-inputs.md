@@ -1,0 +1,1 @@
+- Long-read guide: step 22 (SURVIVOR merge) no longer sits under "Works As-Is". It reads only Manta, Delly, CNVpytor, TIDDIT and Sniffles2 calls and needs two of them, so on long reads alone, where only Sniffles2 runs, it stops. The guide now says so and points to the hybrid run with Manta.

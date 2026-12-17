@@ -260,8 +260,10 @@ case "$(val sex_check)" in
     echo "" >&2
     echo "!!! SEX CHECK MISMATCH: declared ${DECLARED_SEX}, somalier infers $(val inferred_sex) from the reads" >&2
     echo "!!! (chrX sites $(val x_sites): $(val x_het) heterozygous, $(val x_hom_alt) homozygous ALT; chrY depth ratio $(val y_depth_ratio))." >&2
-    echo "!!! Either the sample is not who you think it is, the declared sex is wrong, or the" >&2
-    echo "!!! sample has a sex-chromosome aneuploidy. Steps that use the sex (DeepVariant, ExpansionHunter) would get the wrong value." >&2
+    echo "!!! Either the sample is not who you think it is, the declared sex is wrong, or the chromosomes" >&2
+    echo "!!! really differ from the declared sex: 45,X, or a 46,XY or 46,XX difference of sex development." >&2
+    echo "!!! If the sample and the declared sex are right, discuss it with a clinician; a karyotype confirms it." >&2
+    echo "!!! Steps that use the sex (DeepVariant, ExpansionHunter) would get the wrong value." >&2
     if [ "$SEX_CHECK" = warn ]; then
       echo "!!! SEX_CHECK=warn: continuing." >&2
     else

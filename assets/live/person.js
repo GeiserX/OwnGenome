@@ -437,27 +437,35 @@
     return art;
   }
   // A card's lines. Up to LINES_SHOWN show as they are. A longer list keeps the lines that say something
-  // in view and folds the rest (an allele absent, a call not determined) behind one line that counts them;
-  // every line stays in the page, so a search or a reader still finds it.
+  // in view and folds the rest (an allele absent) behind one line that counts them; every line stays in
+  // the page, so a search or a reader still finds it. A call that was not made (not determined, typed or
+  // called) is a gap, not an absence: it always stays in view.
   var LINES_SHOWN = 6;
-  var QUIET_LINE = /\b(absent|not determined|not typed|not called|not found)\b/i;
+  var QUIET_LINE = /\b(absent|not found)\b/i;
+  var UNASSESSED_LINE = /\b(not determined|not typed|not called)\b/i;
   function lineList(lines) {
     if (!lines || !lines.length) { return null; }
     var keep = lines, rest = [];
     if (lines.length > LINES_SHOWN) {
-      keep = lines.filter(function (l) { return !QUIET_LINE.test(l); });
-      rest = lines.filter(function (l) { return QUIET_LINE.test(l); });
-      if (keep.length > LINES_SHOWN) { rest = keep.slice(LINES_SHOWN).concat(rest); keep = keep.slice(0, LINES_SHOWN); }
+      var said = 0;
+      var open = lines.map(function (l) {
+        if (UNASSESSED_LINE.test(l)) { return true; }
+        if (QUIET_LINE.test(l)) { return false; }
+        said += 1;
+        return said <= LINES_SHOWN;
+      });
+      keep = lines.filter(function (l, i) { return open[i]; });
+      rest = lines.filter(function (l, i) { return !open[i]; });
     }
     var box = el('div', { 'class': 'lines-box' });
     var ul = el('ul', { 'class': 'lines' });
     keep.forEach(function (l) { add(ul, el('li', {}, l)); });
     if (keep.length) { add(box, ul); }
     if (rest.length) {
-      var quiet = rest.filter(function (l) { return QUIET_LINE.test(l); }).length;
+      var quiet = rest.filter(function (l) { return QUIET_LINE.test(l) && !UNASSESSED_LINE.test(l); }).length;
       var d = el('details', { 'class': 'lines-more' });
       add(d, el('summary', {}, (keep.length ? 'The other ' + rest.length + ' of ' + lines.length + ' lines' : 'All ' + lines.length + ' lines') +
-        (quiet === rest.length ? ': absent or not determined' : quiet ? ' (' + quiet + ' absent or not determined)' : '')));
+        (quiet === rest.length ? ': absent or not found' : quiet ? ' (' + quiet + ' absent or not found)' : '')));
       var ul2 = el('ul', { 'class': 'lines' });
       rest.forEach(function (l) { add(ul2, el('li', {}, l)); });
       add(d, ul2);
@@ -623,10 +631,10 @@
       '. Until then this page says nothing either way.'));
     return box;
   }
-  // What the clinical steps of section 8 looked at, named in an empty section 1 to 4.
-  function assessedNames() {
-    var s8 = sectionsList().filter(function (s) { return s.n === 8; })[0];
-    return s8 ? s8.cards.map(cardById).filter(function (c) { return c && gate(c) === 'show'; }).map(function (c) { return c.title; }) : [];
+  // The clinical cards, whose steps can add a finding to an empty section 1 or 4, wherever the journal
+  // put them: a card with a finding moves to that finding's section (og-live results), out of section 8.
+  function clinicalCards() {
+    return cards().filter(function (c) { return c.chapter === 'clinical'; });
   }
   function sectionBody(sec) {
     var body = el('div', {});
@@ -643,10 +651,24 @@
         if (w) { add(body, w); } else if (pend) {
           add(body, el('p', { 'class': 'waitnote' }, 'This section stays open until the steps that can add a finding here finish. Until then this page says nothing either way.'));
         } else {
-          var e = el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR);
-          add(body, e);
-          var names = sec.n === 1 || sec.n === 4 ? assessedNames() : cs.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
-          if (names.length) { add(body, el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.')); }
+          // Silence is an all-clear only for what a card that ran assessed: with no such card the section
+          // says it was not assessed, and names the steps that failed.
+          var mine = sec.n === 1 || sec.n === 4 ? clinicalCards() : cs;
+          var names = mine.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
+          if (names.length) {
+            add(body, el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR));
+            // The list of steps folds: every clinical card can name itself in section 1 and 4, and an open
+            // list would lengthen a phone page by lines the reader does not need to see the all-clear.
+            var which = el('details', { 'class': 'lines-more' });
+            add(which, el('summary', {}, names.length === 1 ? 'The step that assessed this' : 'The ' + names.length + ' steps that assessed this'),
+              el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.'));
+            add(body, which);
+          } else {
+            var failed = mine.filter(function (c) { return gate(c) === 'failed'; }).map(function (c) { return c.title; });
+            add(body, el('p', { 'class': 'notassessed' }, 'Not assessed in this run: ' + (failed.length
+              ? 'the step of ' + failed.join(', ') + ' failed, and the step timeline says why.'
+              : 'no step that can add a finding here ran or wrote a result.')));
+          }
         }
       }
     }
@@ -817,7 +839,7 @@
       add(a, U.level(x[0], { act: 'Take to a doctor', medicine: 'Prescriber', review: 'Worth a look', carrier: 'Family planning', info: 'Information' }[x[0]]));
       add(a, el('span', { 'class': 'n' }, String(n[x[0]])));
       var words = x[0] === 'info' ? 'Origins, traits, scores' :
-        fs.filter(function (f) { return f.level === x[0]; }).slice(0, 2).map(function (f) { return f.gene || f.title; }).join(', ') ||
+        U.findingNames(fs.filter(function (f) { return f.level === x[0]; }), 2) ||
         (fs.some(function (f) { return f.level === x[0]; }) ? 'Closed until opened' : 'None in what was assessed');
       add(a, el('span', { 'class': 'w' }, words));
       add(led, a);

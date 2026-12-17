@@ -145,6 +145,12 @@ rm -f "${OUTPUT_DIR}/depth_of_coverage.zip" "${OUTPUT_DIR}/control_statistics.zi
 GQ_FLOOR=${PYPGX_GQ_FLOOR:-20}
 [[ "$GQ_FLOOR" =~ ^[0-9]+$ ]] || { echo "ERROR: PYPGX_GQ_FLOOR must be a whole number, got '${GQ_FLOOR}'" >&2; exit 1; }
 
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
+prepare_region_vcf "$VCF" "$OUTPUT_DIR"
+VCF=$CHECKED_VCF
+
 # CYP2D6 depth check: mosdepth over CYP2D6 and its flanks, all reads and
 # MAPQ >= 1, judged by og pgx cyp2d6-check (the regions come from
 # og pgx cyp2d6-bed). Beside the verdict, og pgx cyp2d6-measure counts the
@@ -225,10 +231,11 @@ echo ""
 # Run all genes in a single Docker container to avoid repeated startup overhead.
 # pypgx requires a two-phase setup before calling genes:
 #   1. prepare-depth-of-coverage — compute read depth from BAM for SV genes
-#   2. compute-control-statistics — normalize read depth using a control gene (VDR)
+#   2. compute-control-statistics — normalize read depth using a control gene (VDR);
+#      pypgx calls no copy number without it, so a failure here fails the SV genes
 # Then per-gene calling:
-#   - SV genes: --depth-of-coverage + --control-statistics (no --variants to avoid
-#     pseudogene-confounded VCF calls in CYP2D6/CYP2D7 region)
+#   - SV genes: --variants + --depth-of-coverage + --control-statistics, as
+#     pypgx's WGS pipeline takes them (copy number from depth, star alleles from both)
 #   - VCF genes: --variants only
 # Individual gene failures are logged but do not stop the loop. Each gene is
 # called into <gene>.part, renamed to <gene> only when pypgx exits 0.
@@ -243,7 +250,7 @@ run_in --cpus 4 --memory 8g \
     VCF_GENES="'"${VCF_GENES}"'"
     OUTBASE="/genome/${SAMPLE}/pypgx"
     BAM="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
-    VCF="/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+    VCF=$1
     DOC="${OUTBASE}/depth_of_coverage.zip"
     CTRL="${OUTBASE}/control_statistics.zip"
     FAILED=""
@@ -266,8 +273,11 @@ run_in --cpus 4 --memory 8g \
       echo "--- Computing control statistics (VDR) ---"
       if ! pypgx compute-control-statistics \
         VDR "$CTRL" "$BAM" --assembly GRCh38 2>&1; then
-        echo "WARNING: compute-control-statistics failed; SV calling proceeds without normalization"
-        CTRL=""
+        # pypgx stops a copy-number call that has no control statistics, so
+        # no BAM-based gene can be called: mark them failed, run none.
+        echo "ERROR: compute-control-statistics failed: pypgx cannot call copy number without it, so the BAM-based genes are not called"
+        for GENE in $BAM_GENES; do FAILED="${FAILED} ${GENE}"; done
+        DOC=""
       fi
     fi
 
@@ -313,7 +323,7 @@ run_in --cpus 4 --memory 8g \
     fi
     # Exit non-zero if ALL genes failed
     [ "$SUCCEEDED" -gt 0 ] || exit 1
-  '
+  ' _ "$(cpath "$VCF")"
 
 echo ""
 echo "Extracting results and building summary..."

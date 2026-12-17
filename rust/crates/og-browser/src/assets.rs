@@ -22,25 +22,29 @@ static EVAL: LazyLock<Regex> =
 /// The SVG namespace name: a URL in the text, never fetched.
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// The project's tools and discounts page, linked from the live site's colophon:
-/// a link the reader may follow, never fetched by the page. Only this exact URL
-/// is let through; any other outside URL is still a problem.
+/// a link the reader may follow, never fetched by the page. It is let through
+/// only as the `href` of an `<a>` tag in an `.html` file; anywhere else (a
+/// `fetch`, an `<img src>`, a `<link>`) it is a problem like any outside URL.
 pub const TOOLS_PAGE: &str = "https://geiserx.github.io/OwnGenome/tools/";
 
-/// (file, problem) for each outside URL in any file (but the SVG namespace
-/// and [`TOOLS_PAGE`]), each inline
+/// (file, problem) for each outside URL in any file (but the SVG namespace,
+/// and [`TOOLS_PAGE`] as a link in an `.html` file), each inline
 /// `<script>` (one without `src=`) and `on*=` attribute in an `.html` file,
 /// and each `eval(` or `new Function(` in a `.js` file. `texts` maps a
 /// file's name to its text; the result follows the names' order.
 pub fn asset_problems(texts: &BTreeMap<String, String>) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, t) in texts {
+        let links: Vec<usize> = if name.ends_with(".html") {
+            tools_links(t)
+        } else {
+            Vec::new()
+        };
         let mut add = |p: &str| out.push((name.clone(), p.to_string()));
-        for u in URL
-            .find_iter(t)
-            .map(|m| m.as_str())
-            .filter(|u| *u != SVG_NS && *u != TOOLS_PAGE)
-        {
-            add(u);
+        for m in URL.find_iter(t).filter(|m| {
+            m.as_str() != SVG_NS && !(m.as_str() == TOOLS_PAGE && links.contains(&m.start()))
+        }) {
+            add(m.as_str());
         }
         if name.ends_with(".html") {
             for tag in SCRIPT_TAG.find_iter(t).map(|m| m.as_str()) {
@@ -57,6 +61,70 @@ pub fn asset_problems(texts: &BTreeMap<String, String>) -> Vec<(String, String)>
         }
     }
     out
+}
+
+/// Where [`TOOLS_PAGE`] starts in `t` each time it is the double-quoted `href`
+/// of an `<a>` tag. Tags are read as a browser reads them: a `<` inside a
+/// quoted attribute value is part of that value. So in
+/// `<link title="<a " href="...">` the tag is a `<link>`, and its `href` does
+/// not count.
+fn tools_links(t: &str) -> Vec<usize> {
+    let want = format!("\"{TOOLS_PAGE}\"");
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(off) = t[i..].find('<') {
+        let start = i + off;
+        if !t[start + 1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            i = start + 1; // `a < b` or `<!--`: not a start tag
+            continue;
+        }
+        let end = tag_end(t, start);
+        let tag = &t[start..end];
+        let name_len = tag[1..]
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(tag.len() - 1);
+        if tag[1..1 + name_len].eq_ignore_ascii_case("a") {
+            let attrs = &tag[1 + name_len..];
+            for c in ATTR.captures_iter(attrs) {
+                let m = c.get(0).expect("whole match");
+                if c[1].eq_ignore_ascii_case("href")
+                    && let Some(q) = m.as_str().find('"')
+                    && m.as_str()[q..] == want
+                {
+                    out.push(start + 1 + name_len + m.start() + q + 1);
+                }
+            }
+        }
+        i = end;
+    }
+    out
+}
+
+/// The end (one past the `>`) of the tag that starts with the `<` at `start`,
+/// or the end of `t`. A `"` or `'` right after an `=` (spaces allowed) opens a
+/// value that runs to the same quote; a `>` inside it does not end the tag.
+fn tag_end(t: &str, start: usize) -> usize {
+    let b = t.as_bytes();
+    let mut i = start + 1;
+    let mut after_eq = false;
+    while i < b.len() {
+        match b[i] {
+            b'>' => return i + 1,
+            q @ (b'"' | b'\'') if after_eq => match t[i + 1..].find(q as char) {
+                Some(k) => {
+                    i += k + 2;
+                    after_eq = false;
+                    continue;
+                }
+                None => return t.len(),
+            },
+            b'=' => after_eq = true,
+            c if c.is_ascii_whitespace() => {}
+            _ => after_eq = false,
+        }
+        i += 1;
+    }
+    t.len()
 }
 
 /// Whether the opening tag `tag` (`<script ...>`) has a `src` attribute, in
@@ -167,6 +235,39 @@ mod tests {
             .is_empty()
         );
         assert!(one("a.js", "fetch('/state.json'); var u = 'a//b';").is_empty());
+    }
+
+    #[test]
+    fn the_tools_page_passes_only_as_a_link() {
+        let link = format!("<a class=\"tools\" href=\"{TOOLS_PAGE}\" target=\"_blank\">");
+        assert!(one("a.html", &link).is_empty());
+        assert!(one("a.html", &format!("<A HREF=\"{TOOLS_PAGE}\">")).is_empty());
+        let named = |f: &str| vec![(f.to_string(), TOOLS_PAGE.to_string())];
+        for bad in [
+            format!("<img src=\"{TOOLS_PAGE}\">"),
+            format!("<link rel=\"prefetch\" href=\"{TOOLS_PAGE}\">"),
+            // an `<a ` inside another tag's quoted value is text, not a tag
+            format!("<link rel=\"prefetch\" title=\"<a \" href=\"{TOOLS_PAGE}\">"),
+            format!("<link title='<a ' href=\"{TOOLS_PAGE}\">"),
+        ] {
+            assert_eq!(one("a.html", &bad), named("a.html"), "{bad}");
+        }
+        // a real link after a tag whose value holds `<a ` still passes
+        let after = format!("<p title=\"<a \">x</p> {link}");
+        assert!(one("a.html", &after).is_empty(), "{after}");
+        let text = format!("<a href=\"/x\">{TOOLS_PAGE}</a>"); // the URL as text, not the href
+        assert_eq!(one("a.html", &text).len(), 1);
+        assert_eq!(
+            one("live.js", &format!("fetch('{TOOLS_PAGE}');")),
+            named("live.js")
+        );
+        assert_eq!(
+            one(
+                "live.js",
+                &format!("el.innerHTML = '<a href=\"{TOOLS_PAGE}\">';")
+            ),
+            named("live.js")
+        );
     }
 
     #[test]

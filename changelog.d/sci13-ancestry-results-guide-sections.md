@@ -1,0 +1,1 @@
+- docs: the ancestry results guide now says where to find and how to read steps 26 and 43, including that step 43's share runs above published totals and compares only between runs of the step, and links step 45.

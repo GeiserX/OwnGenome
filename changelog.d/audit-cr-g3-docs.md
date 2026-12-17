@@ -1,0 +1,1 @@
+- Docs: clarify the ancestry benchmark lower-weight S3/S4 table prose (0.15 measured, 0.1 not run), fix the reversed genome 33/34 accuracies in `ROADMAP.md`, and distinguish host-run from container-run `og` panel tools in `og-setup`'s `panels` module doc comment.

@@ -25,6 +25,10 @@ const CSQ_SHOW: [(&str, &str); 12] = [
     ("MAX_AF", "highest population AF"),
 ];
 
+/// The pipeline's ClinVar line for a record its P/LP-only file does not hold.
+const CLINVAR_NOT_PLP: &str = "not listed as pathogenic or likely pathogenic in this release \
+     (the file holds P/LP records only; a benign, uncertain or conflicting class is not shown here)";
+
 /// What one region's answer reads.
 pub struct Ask<'a> {
     /// The query as given.
@@ -138,9 +142,40 @@ fn filtered(r: &Rec) -> bool {
     !matches!(r.filter.as_str(), "PASS" | "." | "")
 }
 
+/// The sample's own filter (FORMAT/FT) when it did not pass. FILTER judges
+/// the site; FT judges this genotype and can fail on a passing site.
+fn sample_filter(r: &Rec) -> Option<&str> {
+    r.fmt("FT").filter(|v| !matches!(*v, "PASS" | "." | ""))
+}
+
+/// The flag of a listed variant whose record failed the caller's filter.
+fn filter_flag(r: &Rec) -> String {
+    if filtered(r) {
+        format!(", filter {}", r.filter)
+    } else {
+        String::new()
+    }
+}
+
+/// The genotype and its label for a listed variant. A genotype that failed
+/// its own filter (FORMAT/FT) is no usable call: its raw VCF GT is shown with
+/// that label, never an allele pair and a zygosity.
+fn listed_call(r: &Rec, bases: &[Option<&str>], phased: bool) -> (String, String) {
+    match sample_filter(r) {
+        Some(ft) => (
+            format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
+            format!("no usable call: sample genotype failed its filter (FT={ft})"),
+        ),
+        None => (fmt_gt(bases, phased), zygosity(bases).to_owned()),
+    }
+}
+
 /// Evidence that prevents a genotype from being used as a call. A missing
-/// depth or quality field is common in imported genotype files.
-fn call_problem(r: &Rec) -> Option<&'static str> {
+/// depth or quality field is common in imported genotype files, so one
+/// missing field does not hold a call. A multi-base reference block with
+/// neither MIN_DP nor GQ does: nothing bounds the depth at the queried base.
+fn call_problem(r: &Rec) -> Option<String> {
+    // Depths are integers; GQ may be a float (FreeBayes writes one).
     let value = |key| r.fmt(key).and_then(|v| v.parse::<i64>().ok());
     let depth = if r.is_block() {
         value("MIN_DP").or_else(|| value("DP"))
@@ -148,13 +183,28 @@ fn call_problem(r: &Rec) -> Option<&'static str> {
         value("DP")
     };
     if depth == Some(0) {
-        Some("zero read depth")
-    } else if value("GQ").is_some_and(|gq| gq < 20) {
-        Some("genotype quality below 20")
+        Some("zero read depth".into())
+    } else if r
+        .fmt("GQ")
+        .and_then(|v| v.parse::<f64>().ok())
+        .is_some_and(|gq| gq.is_finite() && gq < 20.0)
+    {
+        Some("genotype quality below 20".into())
     } else if filtered(r) {
-        Some("record failed the caller's filter")
+        Some("record failed the caller's filter".into())
+    } else if r.is_block()
+        && r.end > r.pos
+        && value("MIN_DP").is_none()
+        && !r
+            .fmt("GQ")
+            .and_then(|v| v.parse::<f64>().ok())
+            .is_some_and(f64::is_finite)
+    {
+        // A multi-base block's DP is not a per-base depth (GATK writes the
+        // median); without MIN_DP or a block GQ nothing bounds this base.
+        Some("depth not verified at this base: the block has no MIN_DP or GQ".into())
     } else {
-        None
+        sample_filter(r).map(|ft| format!("sample genotype failed its filter (FT={ft})"))
     }
 }
 
@@ -344,6 +394,13 @@ fn annotation_lines(
         out.push(format!("{indent}gene: {sym}"));
     }
     for (k, label) in CSQ_SHOW {
+        // The pipeline's ClinVar file holds P/LP records only: no value
+        // there is no current P/LP record, not "ClinVar does not list it",
+        // and the VEP-cache class below may be older than the release.
+        if k == "ClinVar_CLNSIG" && fields.1 && e.is_some() && !hide_clinvar && get(k).is_empty() {
+            out.push(format!("{indent}{label}: {CLINVAR_NOT_PLP}"));
+            continue;
+        }
         let v = get(k);
         let v = if k.starts_with("ClinVar_") || k == "CLIN_SIG" {
             if hide_clinvar {
@@ -387,7 +444,31 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
             contig_name(&chrom)
         ),
     );
-    for line in site_genotype(a.gvcf, &chrom, pos, &a.row.ref_, a.summary)? {
+    let mut genotype = site_genotype(a.gvcf, &chrom, pos, &a.row.ref_, a.summary)?;
+    // Step 13 left-aligns indels before annotation and the gVCF keeps the
+    // caller's own anchor, so in a repeat the two files can write one indel
+    // at different positions. A reference block here then says nothing
+    // about the allele the annotated VCF calls at this position.
+    let covers = |r: &&Rec| r.chrom == chrom && r.pos <= pos && pos <= r.end;
+    let alt_call = |r: &Rec| !r.is_block() && r.has_alt_call().unwrap_or(false);
+    let annotated_alt = a
+        .ann
+        .is_some_and(|ann| ann.records.iter().filter(covers).any(alt_call));
+    let gvcf_block_only = a.gvcf.records.iter().filter(covers).any(|r| r.is_block())
+        && !a.gvcf.records.iter().filter(covers).any(alt_call);
+    if annotated_alt && gvcf_block_only && !genotype.is_empty() {
+        let reading = genotype[0]
+            .strip_prefix("genotype: ")
+            .unwrap_or(&genotype[0])
+            .to_owned();
+        genotype[0] = "genotype: not resolved (the annotated VCF calls a variant at this \
+                       position but the gVCF has a reference block here; an indel in a repeat \
+                       can be written at another position in each file, so read the variant \
+                       line below and check the reads)"
+            .to_owned();
+        genotype.insert(1, format!("gVCF reading: {reading}"));
+    }
+    for line in genotype {
         push(out, format!("  {line}"));
     }
     let mut genes = BTreeSet::new();
@@ -412,16 +493,15 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             for r in recs {
                 let (bases, phased) = r.bases()?;
+                let (gt, label) = listed_call(r, &bases, phased);
                 push(
                     out,
                     format!(
-                        "  variant: {}:{} {}>{} {} ({})",
+                        "  variant: {}:{} {}>{} {gt} ({label})",
                         contig_name(&r.chrom),
                         r.pos,
                         r.ref_,
                         r.alts.join(","),
-                        fmt_gt(&bases, phased),
-                        zygosity(&bases)
                     ),
                 );
                 for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
@@ -540,21 +620,16 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             let (bases, phased) = r.bases()?;
             let ids = r.ids(&ann.csq).join(",");
-            let flag = if filtered(r) {
-                format!(", filter {}", r.filter)
-            } else {
-                String::new()
-            };
+            let flag = filter_flag(r);
+            let (gt, label) = listed_call(r, &bases, phased);
             push(
                 out,
                 format!(
-                    "  - {}:{} {}>{} {} ({}; {}; {}{flag})",
+                    "  - {}:{} {}>{} {gt} ({label}; {}; {}{flag})",
                     contig_name(&r.chrom),
                     r.pos,
                     r.ref_,
                     r.alts.join(","),
-                    fmt_gt(&bases, phased),
-                    zygosity(&bases),
                     if ids.is_empty() { "no rsID" } else { &ids },
                     depth_text(r)
                 ),
@@ -574,21 +649,16 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
                 continue;
             }
             let (bases, phased) = r.bases()?;
-            let flag = if filtered(r) {
-                format!(", filter {}", r.filter)
-            } else {
-                String::new()
-            };
+            let flag = filter_flag(r);
+            let (gt, label) = listed_call(r, &bases, phased);
             push(
                 out,
                 format!(
-                    "  - {}:{} {}>{} {} ({}; {}{flag})",
+                    "  - {}:{} {}>{} {gt} ({label}; {}{flag})",
                     contig_name(&r.chrom),
                     r.pos,
                     r.ref_,
                     r.real_alts().join(","),
-                    fmt_gt(&bases, phased),
-                    zygosity(&bases),
                     depth_text(r)
                 ),
             );
@@ -619,6 +689,170 @@ mod tests {
         assert_eq!(clinvar_text("a , b,c "), "a, b, c");
         assert_eq!(clinvar_text("a, ,b"), "a, , b");
         assert_eq!(clinvar_text(""), "");
+    }
+
+    #[test]
+    fn a_genotype_that_failed_its_own_filter_is_not_a_usable_call() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![rec(
+                "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:FailAB",
+            )],
+        };
+        let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
+        assert_eq!(
+            lines[0],
+            "genotype: no usable call (sample genotype failed its filter (FT=FailAB); VCF GT 0/1)"
+        );
+        assert_eq!(covered(&g, "7", 100, 100).unwrap(), 0);
+        let r = &g.records[0];
+        assert_eq!(filter_flag(r), "");
+        // A passing, missing or empty FT changes nothing.
+        for ft in ["PASS", ".", ""] {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(&format!(
+                    "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:{ft}"
+                ))],
+            };
+            let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
+            assert!(lines[0].starts_with("genotype: A/T"), "{ft}: {lines:?}");
+            assert_eq!(covered(&g, "7", 100, 100).unwrap(), 1);
+            assert_eq!(filter_flag(&g.records[0]), "");
+        }
+    }
+
+    /// A complete site answer with an annotated row whose site passed and
+    /// whose genotype failed its own filter: neither the genotype line nor
+    /// the annotated variant line reads it as a heterozygous call.
+    #[test]
+    fn a_site_answer_never_prints_an_ft_failed_genotype_as_a_call() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let line =
+            |ft: &str| format!("chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:{ft}");
+        let answer = |ft: &str| {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(&line(ft))],
+            };
+            let ann = Region {
+                csq: Csq::default(),
+                records: vec![rec(&line(ft))],
+            };
+            let row = Row {
+                kind: "site",
+                chrom: "7".into(),
+                start: 100,
+                end: 100,
+                ref_: "A".into(),
+                source: "position".into(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "chr7:100",
+                    row: &row,
+                    gvcf: &g,
+                    ann: Some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        let out = answer("FailAB");
+        assert!(
+            out.contains("genotype: no usable call (sample genotype failed its filter (FT=FailAB); VCF GT 0/1)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("variant: chr7:100 A>T VCF GT 0/1 (no usable call: sample genotype failed its filter (FT=FailAB))"),
+            "{out}"
+        );
+        assert!(!out.contains("heterozygous"), "{out}");
+        // FT=PASS, `.` or empty supplies no failed-filter evidence.
+        for ft in ["PASS", ".", ""] {
+            let out = answer(ft);
+            assert!(
+                out.contains("variant: chr7:100 A>T A/T (heterozygous)\n"),
+                "{ft}: {out}"
+            );
+        }
+    }
+
+    /// A complete gene answer, with and without the annotated VCF, whose
+    /// variant row passed its site filter and failed its own genotype filter:
+    /// neither list reads it as a heterozygous call.
+    #[test]
+    fn a_gene_answer_never_lists_an_ft_failed_genotype_as_a_call() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let line =
+            |ft: &str| format!("chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:{ft}");
+        let answer = |ft: &str, annotated: bool| {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(&line(ft))],
+            };
+            let ann = Region {
+                csq: Csq::default(),
+                records: vec![rec(&line(ft))],
+            };
+            let row = Row {
+                kind: "gene",
+                chrom: "7".into(),
+                start: 100,
+                end: 100,
+                ref_: ".".into(),
+                source: String::new(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "GENE1",
+                    row: &row,
+                    gvcf: &g,
+                    ann: annotated.then_some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        for annotated in [true, false] {
+            let out = answer("FailAB", annotated);
+            assert!(
+                out.contains(
+                    "  - chr7:100 A>T VCF GT 0/1 (no usable call: sample genotype failed its filter (FT=FailAB); "
+                ),
+                "annotated={annotated}: {out}"
+            );
+            assert!(
+                !out.contains("heterozygous"),
+                "annotated={annotated}: {out}"
+            );
+            assert!(!out.contains("A/T"), "annotated={annotated}: {out}");
+            assert!(
+                out.contains("gVCF: 0 of 1 bases have a usable genotype call"),
+                "annotated={annotated}: {out}"
+            );
+            // FT=PASS, `.` or empty supplies no failed-filter evidence.
+            for ft in ["PASS", ".", ""] {
+                let out = answer(ft, annotated);
+                assert!(
+                    out.contains("  - chr7:100 A>T A/T (heterozygous; "),
+                    "annotated={annotated} {ft}: {out}"
+                );
+                assert!(
+                    !out.contains("no usable call"),
+                    "annotated={annotated} {ft}: {out}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -693,6 +927,51 @@ mod tests {
         assert!(site(150)[0].contains("zero read depth"));
         assert_eq!(covered(&g, "7", 100, 109).unwrap(), 0);
         assert_eq!(covered(&g, "7", 100, 150).unwrap(), 10);
+    }
+
+    #[test]
+    fn a_fractional_genotype_quality_meets_the_same_floor() {
+        // FreeBayes writes GQ as a float, in variant records and in its
+        // gVCF reference blocks.
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:4.7"),
+                rec("chr7\t110\t.\tA\t<*>\t0\t.\tEND=119\tGT:GQ:MIN_DP\t0/0:3.2:12"),
+                rec("chr7\t120\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:20.1"),
+                rec("chr7\t130\t.\tA\t<*>\t0\t.\tEND=139\tGT:GQ:MIN_DP\t0/0:20.1:12"),
+                rec("chr7\t140\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:nan"),
+            ],
+        };
+        let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
+        assert!(site(100)[0].starts_with("genotype: no usable call (genotype quality below 20"));
+        assert!(site(115)[0].starts_with("genotype: no usable call (genotype quality below 20"));
+        assert!(!site(120)[0].contains("no usable call"), "{:?}", site(120));
+        assert!(!site(135)[0].contains("no usable call"), "{:?}", site(135));
+        assert_eq!(covered(&g, "7", 100, 100).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 110, 119).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 120, 120).unwrap(), 1);
+        assert_eq!(covered(&g, "7", 130, 139).unwrap(), 10);
+        // A GQ that is no finite number is treated as missing, as before.
+        assert!(!site(140)[0].contains("no usable call"), "{:?}", site(140));
+    }
+
+    #[test]
+    fn a_vcf44_leading_phase_indicator_reads_as_the_genotype() {
+        let g = Region {
+            csq: Csq::default(),
+            records: crate::vcf::tests::file_records(
+                "leading-phase-report",
+                "4.4",
+                "chr7\t10\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP\t/0/1:50:30\n",
+            ),
+        };
+        assert_eq!(
+            site_genotype(&g, "7", 10, "C", None).unwrap()[0],
+            "genotype: C/T (heterozygous; REF C, ALT T)"
+        );
+        assert_eq!(covered(&g, "7", 1, 100).unwrap(), 1);
     }
 
     #[test]
@@ -962,5 +1241,123 @@ mod tests {
         };
         let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
         assert_eq!(lines[0], "genotype: G/T (heterozygous; REF G, ALT T)");
+    }
+
+    #[test]
+    fn site_genotype_holds_a_multi_base_block_without_min_dp_or_gq() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let run_site = |pos: u64, line: &str| {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(line)],
+            };
+            let row = Row {
+                kind: "site",
+                chrom: "chr1".into(),
+                start: pos,
+                end: pos,
+                ref_: "A".into(),
+                source: "position".into(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "q",
+                    row: &row,
+                    gvcf: &g,
+                    ann: None,
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out.lines().nth(1).unwrap().trim().to_owned()
+        };
+
+        // A block-level DP is not the depth at an interior base.
+        assert_eq!(
+            run_site(150, "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:DP\t0/0:30"),
+            "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
+        );
+        assert_eq!(
+            run_site(150, "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT\t0/0"),
+            "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
+        );
+        // The block's GQ is its minimum over the block, so it still bounds the base.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:DP\t0/0:30:30"
+            ),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+        // A single-base reference record's DP is the depth at that base.
+        assert_eq!(
+            run_site(150, "chr1\t150\t.\tA\t.\t0\tRefCall\t.\tGT:DP\t0/0:30"),
+            "genotype: no usable call (record failed the caller's filter; VCF GT 0/0)"
+        );
+        assert_eq!(
+            run_site(150, "chr1\t150\t.\tA\t<*>\t0\t.\tEND=150\tGT:DP\t0/0:30"),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:150-150)"
+        );
+        // Unchanged: a block with MIN_DP and no GQ.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:MIN_DP\t0/0:25"
+            ),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+    }
+
+    #[test]
+    fn site_genotype_keeps_a_multi_base_block_with_a_fractional_gq_and_no_min_dp() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let run_site = |pos: u64, line: &str| {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(line)],
+            };
+            let row = Row {
+                kind: "site",
+                chrom: "chr1".into(),
+                start: pos,
+                end: pos,
+                ref_: "A".into(),
+                source: "position".into(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "q",
+                    row: &row,
+                    gvcf: &g,
+                    ann: None,
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out.lines().nth(1).unwrap().trim().to_owned()
+        };
+
+        // A fractional block GQ bounds the base as an integer one does.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:DP\t0/0:30.5:30"
+            ),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+        // A GQ that is not a finite number bounds nothing.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:DP\t0/0:nan:30"
+            ),
+            "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
+        );
     }
 }

@@ -25,7 +25,7 @@ check "step 20's Mutect2 calls are there (case 36)" test -s "${M}/${SAMPLE}_chrM
 run_step 12-mito-haplogroup.sh "$SAMPLE"
 check_step_exit 12-mito-haplogroup.sh
 FA="${M}/${SAMPLE}_chrM.fasta"
-check "the log names the FASTA" has "^mtDNA sequence for YFull or FamilyTreeDNA Discover: .*${SAMPLE}_chrM.fasta" "$(cat "$STEP_LOG")"
+check "the log names the FASTA" has "^mtDNA sequence for YFull's mtDNA analysis: .*${SAMPLE}_chrM.fasta" "$(cat "$STEP_LOG")"
 check_eq "FASTA records" "$(grep -c '^>' "$FA" 2>/dev/null || true)" 1
 check_eq "the record is named" "$(head -n 1 "$FA" 2>/dev/null)" ">${SAMPLE}_chrM"
 SEQLEN=$(grep -v '^>' "$FA" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ')

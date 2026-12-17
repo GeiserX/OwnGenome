@@ -103,6 +103,13 @@ if [ "$RC" -eq 0 ] && grep -q 'SEX CHECK MISMATCH' <<<"$OUT"; then
 else
   fail "SEX_CHECK=warn: rc=${RC}"
 fi
+# A real difference is named beside a swap: an aneuploidy, or a 46,XY or
+# 46,XX difference of sex development, with a clinician and a karyotype.
+if grep -q '46,XY or 46,XX difference' <<<"$OUT" && grep -q 'karyotype confirms it' <<<"$OUT"; then
+  pass "the mismatch names a difference of sex development and a karyotype"
+else
+  fail "the mismatch does not name 46,XY or 46,XX differences: ${OUT}"
+fi
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

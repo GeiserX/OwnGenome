@@ -737,6 +737,43 @@ fn a_sample_between_two_groups_is_told_the_percentile_ranks_it_among_one() {
 }
 
 #[test]
+fn an_uncertain_placement_qualifies_the_effect_in_that_group() {
+    // A sample between two groups, or one pgsc_calc calls low-confidence,
+    // keeps the study's group and PPM, but the effect may not apply to it.
+    for (afr, eur, low, qualified) in [
+        ("0.45", "0.55", "False", true),
+        ("0.3", "0.6", "True", true),
+        ("0.05", "0.95", "False", false),
+    ] {
+        let d = Dir::new("prs-effect-placement");
+        let pgs = two_scores(&d);
+        results(&d, "adj", true);
+        d.put_gz(
+            "adj/sample/score/sample_popsimilarity.txt.gz",
+            &format!(
+                "sampleset\tFID\tIID\tPC1\tRF_P_AFR\tRF_P_EUR\tMostSimilarPop\tMostSimilarPop_LowConfidence\tREFERENCE\n\
+                 reference\tR1\tR1\t-1\t0.9\t0.1\tAFR\tFalse\tTrue\n\
+                 sample\tHG\tHG\t0.012\t{afr}\t{eur}\tEUR\t{low}\tFalse\n"
+            ),
+        );
+        let res = d.path("adj");
+        let (code, stdout, _, rows) =
+            go(&d, &["--results", &res, "--scores", &pgs, "--panel", "p"]);
+        assert_eq!(code, 0);
+        let want = if qualified {
+            "HR 1.53 (EUR, PPM000591); placement low-confidence: the effect may not apply"
+        } else {
+            "HR 1.53 (EUR, PPM000591)"
+        };
+        assert_eq!(cell(&rows, 1, "Effect"), want, "{afr}/{eur}/{low}");
+        assert!(
+            stdout.contains(&format!("effect in that group {want}")),
+            "{afr}/{eur}/{low}: {stdout}"
+        );
+    }
+}
+
+#[test]
 fn no_percentile_no_ancestry_note() {
     // A score for the other sex has no percentile, so nothing is ranked.
     let d = Dir::new("prs-mixed-none");
@@ -1042,4 +1079,74 @@ fn comment_only_scoring_file_does_not_report_negative_total() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][4], "0", "Variants_Total must not be negative");
     assert_eq!(rows[0][5], "0.0", "Matched_Pct must not be negative");
+}
+
+/// A failed strand check leaves a score's ambiguous rows out of the file
+/// given to pgsc_calc. They still count in Variants_Total, as in a default
+/// run where pgsc_calc counts them unmatched: 3 of 4 formatted rows plus 3
+/// left out is 3 of 7 (42.9%), not 3 of 4 (75.0%). Ambiguous rows that were
+/// written (dropped or kept) are already in the file's count.
+#[test]
+fn ambiguous_rows_a_failed_strand_check_left_out_stay_in_the_total() {
+    for (fate, total, pct) in [
+        ("dropped, strand check failed", "7", "42.9"),
+        ("dropped", "4", "75.0"),
+        ("kept", "4", "75.0"),
+    ] {
+        let d = Dir::new("prs-strand-failed");
+        let pgs = two_scores(&d);
+        d.put(
+            "pgs/score_notes.tsv",
+            format!("pgs_id\tapplies_to\tambiguous_rows\tambiguous\nPGS000001\t\t3\t{fate}\n"),
+        );
+        results(&d, "raw", false);
+        let res = d.path("raw");
+        let (code, stdout, stderr, rows) = go(&d, &["--results", &res, "--scores", &pgs]);
+        assert_eq!((code, stderr.as_str()), (0, ""), "{fate}");
+        assert_eq!(
+            (
+                &rows[1][1][..],
+                &rows[1][3][..],
+                &rows[1][4][..],
+                &rows[1][5][..]
+            ),
+            ("PGS000001", "3", total, pct),
+            "{fate}"
+        );
+        assert_eq!(rows[1][9], format!("3 {fate}"));
+        assert!(
+            stdout.contains(&format!("3 of {total} variants matched ({pct}%)")),
+            "{fate}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn below_threshold_percentage_rebases_to_catalog_total_when_strand_check_omits_rows() {
+    let d = Dir::new("prs-below-strand-failed");
+    let pgs = two_scores(&d);
+    d.put(
+        "pgs/score_notes.tsv",
+        "pgs_id\tapplies_to\tambiguous_rows\tambiguous\nPGS000001\t\t3\tdropped, strand check failed\n",
+    );
+    let log = d.put(
+        "below.log",
+        "ERROR Score PGS000001 fails minimum matching threshold (50.00% variants match)\n",
+    );
+    let none = d.path("none");
+    let (code, stdout, stderr, rows) = go(
+        &d,
+        &[
+            "--results",
+            &none,
+            "--scores",
+            &pgs,
+            "--below-threshold",
+            &log,
+        ],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    assert_eq!(rows[1][1], "PGS000001");
+    assert_eq!(rows[1][2..6], ["NA", "NA", "7", "28.6"]);
+    assert!(stdout.contains("(28.6% of 7 variants matched)"), "{stdout}");
 }

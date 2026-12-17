@@ -6,6 +6,12 @@ use og_render::sections::{
 };
 use pycompat::fmt::fixed;
 
+/// What `og chip report` starts each counted call's note with, and the
+/// sentence it adds when the reads also fit an inherited heterozygous
+/// variant (og-chip `CHIP_LABEL` and `fits_inherited`).
+const CHIP_NOTE_LABEL: &str = "possible clonal haematopoiesis (not a diagnosis)";
+const CHIP_GERMLINE_FIT: &str = "also fit an inherited heterozygous variant";
+
 /// A class 4-5 row's benign-set AF for its finding: "no frequency data"
 /// when step 05 says AnnotSV gave none, never blank, which would read as
 /// rare. Null (no evidence line) for a row from before step 05 wrote its
@@ -232,7 +238,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut rows = Vec::new();
             let mut gauge = Vec::new();
             let mut penetrance = Vec::new();
-            for l in array(d, "loci")? {
+            let mut no_calls = 0;
+            let loci = array(d, "loci")?;
+            for l in loci {
                 object_row(l)?;
                 let taf1 = repeats::taf1_reference_repeat(l)?;
                 let flagged = !taf1 && repeat_flags(repeat_status(l)?).next().is_some();
@@ -241,6 +249,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let clinical = repeats::clinical_status(l)?;
                 let withheld = repeats::withheld_in_saved_summary(d, l)?;
                 let no_call = string(l, "sizing") == "no_call";
+                no_calls += usize::from(no_call);
                 out.attention |= !no_call
                     && !benign_rfc1(l)
                     && !withheld
@@ -283,7 +292,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 }
                 r.extend(row(l, &["ci", "sizing"]));
                 r.push(if truthy(zone) {
-                    format!("{} ({})", text(val(l, "zone_label")), text(zone))
+                    repeats::zone_text(l)?.unwrap_or_else(|| ".".into())
                 } else {
                     ".".into()
                 });
@@ -293,7 +302,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     penetrance.push(val(l, "penetrance").clone());
                 }
             }
-            out.fact("Loci tested", cell(val(d, "records")));
+            // A record with no genotype is in the output but was not sized.
+            out.fact("Loci in output", cell(val(d, "records")));
+            out.fact("No call", no_calls.to_string());
+            if !loci.is_empty() && no_calls == loci.len() {
+                // Nothing sized is no negative screen: keep the card out of
+                // "Assessed, no finding".
+                out.attention = true;
+                out.lines.push(
+                    "Not assessed: ExpansionHunter sized no repeat at any locus (every locus in \
+                     the output is a no call), so this is not a negative repeat screen."
+                        .to_owned(),
+                );
+            }
             out.fact(
                 "Outside Stranger's \"normal\"",
                 if truthy(val(d, "stranger")) {
@@ -362,11 +383,17 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 d,
                 &[
                     ("PASS variants on chrM", "pass"),
-                    ("Heteroplasmic sites", "heteroplasmic"),
+                    ("Heteroplasmic alleles", "heteroplasmic"),
                 ],
             );
             let a = val(d, "annotation");
-            if let Some(n) = get(a, "clinvar_plp") {
+            // Without a ClinVar file step 20 looked nothing up: no count.
+            if string(a, "clinvar").starts_with("not annotated") {
+                out.fact(
+                    "ClinVar pathogenic or likely pathogenic",
+                    "not assessed (no ClinVar file)",
+                );
+            } else if let Some(n) = get(a, "clinvar_plp") {
                 out.fact("ClinVar pathogenic or likely pathogenic", cell(n));
             }
             let unresolved_filter = get(a, "clinvar_plp_unresolved_filter")
@@ -382,9 +409,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let rows = sites
                 .iter()
                 .map(|x| {
+                    // VCF-style, as the static report prints it: the raw REF
+                    // and ALT are not HGVS for an indel or a multi-allelic site.
                     let mut row = vec![
                         format!(
-                            "m.{}{}>{}",
+                            "chrM:{} {}>{}",
                             text(val(x, "pos")),
                             text(val(x, "ref")),
                             text(val(x, "alt"))
@@ -507,7 +536,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Calls reported",
                 get(d, "calls_reported").map_or_else(|| calls.len().to_string(), cell),
             );
-            out.fact("Smallest cell fraction it can see", cell(val(d, "floor")));
+            // The floor is where reporting starts, not what MoChA is sure to
+            // find: its read-sampling part is worked out for a 10 Mb event,
+            // and phasing errors and read bias are not in it.
+            let floor = cell(val(d, "floor"));
+            let floor = if matches!(floor.as_str(), "" | ".") {
+                floor
+            } else {
+                format!(
+                    "{floor}: nothing below it is reported, and an event above it can still be \
+                     missed (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+                )
+            };
+            out.fact("Reporting floor (cell fraction)", floor);
             out.fields_table(
                 &[
                     "Chromosome",
@@ -565,11 +606,23 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .filter(|n| n.is_finite())
                 .unwrap_or(0.0)
                 .abs() as i128;
+            // Class 4 or 5 sets no minimum size: an SV can be 50 bases in
+            // one exon, so the title gives the size, not "Large".
+            let size = if length > 0 {
+                format!(" ({} bp)", pycompat::fmt::int_grouped(length))
+            } else {
+                String::new()
+            };
             let length = pycompat::fmt::int_grouped(length);
             let summary_genes = if genes.is_empty() { "no gene" } else { &genes };
+            let mut first = kind.chars();
+            let title_kind: String = first
+                .next()
+                .map(|c| c.to_uppercase().chain(first).collect())
+                .unwrap_or_default();
             Ok(Some(Finding::new(if text(class) == "5" && !depth_only { Level::Act } else { Level::Review },
-                "structural-variants", &["sv", &text_or_null(sv)], format!("Large {kind} over {summary_genes}"),
-                format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short reads can misplace large changes: confirm it.", text(class)))
+                "structural-variants", &["sv", &text_or_null(sv)], format!("{title_kind} over {summary_genes}{size}"),
+                format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short-read calls can misplace the ends of a structural change or misjudge its size: confirm it.", text(class)))
                 .gene(gene)
                 .genes(&all)
                 .detail(text_or(sv, ""))
@@ -607,7 +660,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 Some("pre_mutation") => "catalog intermediate size band".to_owned(),
                 Some("full_mutation") => "full-mutation range".to_owned(),
                 Some(s) => s.replace('_', " "),
-                None => format!("{} range", text_or(val(l, "zone_label"), "intermediate")),
+                // The class only: the label's reassurance (not disease-causing)
+                // is about one allele, and the zone column names that allele.
+                None => {
+                    let label = text_or(val(l, "zone_label"), "intermediate");
+                    format!("{} range", label.split(" (").next().unwrap_or(&label))
+                }
             };
             let count = if truthy(val(l, "repeat_count")) {
                 repeats::count(l)?
@@ -754,6 +812,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             object_row(c)?;
             let gene = val(c, "gene");
             let change = val(c, "protein_change");
+            // og chip report adds the germline-fit sentence to the note of
+            // each call whose reads fit an inherited heterozygous variant.
+            // A note in that format without it rules the fit out; a note
+            // from before has no answer, so it keeps the neutral sentence.
+            // og chip report runs the fit test only with a depth of 1 or
+            // more, so without one the missing sentence rules nothing out.
+            let note = string(c, "note");
+            let tested = text(val(c, "depth"))
+                .trim()
+                .parse::<f64>()
+                .is_ok_and(|d| d.is_finite() && d >= 1.0);
+            let origin = if note.contains(CHIP_GERMLINE_FIT) {
+                "Its read counts also fit an inherited variant. A test of another tissue or of a parent tells them apart."
+            } else if tested && note.starts_with(CHIP_NOTE_LABEL) {
+                "Its allele fraction is below what an inherited heterozygous variant gives, so it is more likely acquired. Confirmation still needs a clinical test."
+            } else {
+                "An inherited variant and an acquired clone can produce similar read counts."
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
@@ -761,7 +837,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     &["chip", &text_or_null(gene), &text_or_null(change)],
                     format!("Possible CHIP finding in {}", text(gene)),
                     format!(
-                        "The {} {} variant was detected in the sampled DNA. An inherited variant and an acquired clone can produce similar read counts. A CHIP diagnosis requires clinical assessment.",
+                        "The {} {} variant was detected in the sampled DNA. {origin} A CHIP diagnosis requires clinical assessment.",
                         text(gene),
                         text_or(change, "")
                     ),
@@ -780,14 +856,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let chrom = val(c, "chrom");
             let start = val(c, "start");
             let fraction = val(c, "cell_fraction");
+            // MoChA's Undetermined: it could not tell the type, so the
+            // sentence names no gain, loss or CN-LOH and says so.
+            let (what, unknown) = if kind == "undetermined" {
+                (
+                    "mosaic change of unknown type".to_owned(),
+                    ", but could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity",
+                )
+            } else {
+                (kind, "")
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
                     "mosaic-mca",
                     &["mca", &text_or_null(chrom), &text_or_null(start)],
-                    format!("A {kind} on {} in some blood cells", text(chrom)),
+                    format!("A {what} on {} in some blood cells", text(chrom)),
                     format!(
-                        "MoChA sees a {kind} of {} Mb on {} in a share of the blood cells ({}).",
+                        "MoChA sees a {what} of {} Mb on {} in a share of the blood cells ({}){unknown}.",
                         text(val(c, "length_mb")),
                         text(chrom),
                         text(fraction)
@@ -962,6 +1048,18 @@ mod tests {
     }
 
     #[test]
+    fn mito_without_a_clinvar_file_shows_no_count() {
+        let (shown, _) = mito_review_card(
+            r#""annotation":{"source":"VEP","clinvar":"not annotated: no ClinVar file given",
+                "clinvar_plp":0,"variants":[]}"#,
+        );
+        assert!(shown.facts.contains(&strings([
+            "ClinVar pathogenic or likely pathogenic",
+            "not assessed (no ClinVar file)",
+        ])));
+    }
+
+    #[test]
     fn possible_chip_keeps_the_inherited_variant_evidence() {
         let summary = parse(
             r#""chip":{"state":"ok","data":{"calls":[
@@ -981,6 +1079,60 @@ mod tests {
                 .any(|line| line
                     .contains("9 of 30 reads also fit an inherited heterozygous variant"))
         );
+    }
+
+    /// The sentence on where a CHIP call comes from follows og chip
+    /// report's germline-fit test, as its note records it.
+    #[test]
+    fn possible_chip_origin_sentence_follows_the_germline_fit() {
+        let call = |alt: &str, depth: &str, note: &str| {
+            parse(&format!(
+                r#""chip":{{"state":"ok","data":{{"calls":[
+                  {{"gene":"DNMT3A","protein_change":"R882H","vaf":"0.050","alt_reads":"{alt}","depth":"{depth}",
+                   "note":"{note}"}}
+                ]}}}}"#
+            ))
+        };
+        let low = findings_of(&call(
+            "4",
+            "80",
+            "possible clonal haematopoiesis (not a diagnosis): hotspot R882",
+        ));
+        assert!(
+            low[0].text.contains("more likely acquired"),
+            "{}",
+            low[0].text
+        );
+        assert!(!low[0].text.contains("similar read counts"));
+        assert!(
+            low[0]
+                .text
+                .contains("A CHIP diagnosis requires clinical assessment.")
+        );
+        let fits = findings_of(&call(
+            "13",
+            "40",
+            "possible clonal haematopoiesis (not a diagnosis): hotspot R882; 13 of 40 reads also fit an inherited heterozygous variant",
+        ));
+        assert!(fits[0].text.contains("also fit an inherited variant"));
+        assert!(!fits[0].text.contains("more likely acquired"));
+        // A note from before the fit test says nothing either way.
+        let old = findings_of(&call("4", "80", "hotspot R882"));
+        assert!(old[0].text.contains("similar read counts"));
+        assert!(!old[0].text.contains("more likely acquired"));
+        // No depth: og chip report could not run the fit test, so the
+        // missing sentence rules nothing out.
+        let no_depth = findings_of(&call(
+            "4",
+            "",
+            "possible clonal haematopoiesis (not a diagnosis): hotspot R882",
+        ));
+        assert!(
+            no_depth[0].text.contains("similar read counts"),
+            "{}",
+            no_depth[0].text
+        );
+        assert!(!no_depth[0].text.contains("more likely acquired"));
     }
 
     /// The live card and finding say "no frequency data", tell the
@@ -1075,6 +1227,60 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    /// MoChA's Undetermined type is not a noun: the finding says the
+    /// change is of unknown type and that MoChA could not tell a gain, a
+    /// loss or CN-LOH apart. Control: a loss keeps its word. The calls are
+    /// invented.
+    #[test]
+    fn an_undetermined_mosaic_change_says_its_type_is_unknown() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"calls": [
+                {"type": "undetermined", "chrom": "chr7", "start": 1000000, "end": 13300000,
+                 "length_mb": "12.3", "cell_fraction": "0.05"},
+                {"type": "loss", "chrom": "chr13", "start": 1000000, "end": 3000000,
+                 "length_mb": "2.0", "cell_fraction": "0.12"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        let mca: Vec<_> = found
+            .iter()
+            .filter(|f| f.title.contains("blood cells"))
+            .collect();
+        assert_eq!(mca.len(), 2, "{}", found.len());
+        assert_eq!(
+            mca[0].title,
+            "A mosaic change of unknown type on chr7 in some blood cells"
+        );
+        assert!(!mca[0].text.contains("a undetermined"), "{}", mca[0].text);
+        assert!(
+            mca[0]
+                .text
+                .contains("could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity"),
+            "{}",
+            mca[0].text
+        );
+        assert!(mca[0].text.contains("12.3 Mb"), "{}", mca[0].text);
+        assert_eq!(mca[1].title, "A loss on chr13 in some blood cells");
+    }
+
+    /// Class 4 or 5 sets no minimum size, so a 120-base class 5 deletion
+    /// in one gene is not titled "Large": the title gives its size. A row
+    /// with no length keeps a title without one. The rows are invented.
+    #[test]
+    fn a_class_five_sv_title_gives_its_size_not_large() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": 2, "consensus": null, "rows": [
+                {"type": "DEL", "sv": "chr1:1000-1120", "acmg_class": "5", "length": -120,
+                 "genes": ["G1"], "caller": "manta", "support": 1, "gt": "0/1"},
+                {"type": "DUP", "sv": "chr2:1000-5000", "acmg_class": "4",
+                 "genes": [], "caller": "manta", "support": 1, "gt": "0/1"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found[0].title, "DEL over G1 (120 bp)");
+        assert!(!found[0].text.contains("arge"), "{}", found[0].text);
+        assert!(found[0].text.contains("120 bases"), "{}", found[0].text);
+        assert_eq!(found[1].title, "DUP over no gene");
     }
 
     #[test]
@@ -1172,6 +1378,34 @@ mod tests {
             !shown.lines[0].contains("common count"),
             "{:?}",
             shown.lines
+        );
+    }
+
+    /// The MoChA floor is a reporting cut-off, not a detection limit: the
+    /// card names it so and says that events above it can be missed.
+    #[test]
+    fn live_mocha_floor_is_a_reporting_floor_not_a_detection_limit() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"status": "assessed", "calls": [],
+                "calls_reported": 0, "calls_mocha": 3, "floor": "0.05", "floor_read": "0.021",
+                "floor_min": "0.05", "depth": "30", "het_sites": "2900000",
+                "chromosomes": "chr1-chr22"}}"#,
+        );
+        let shown = card("mosaic-mca", &summary).unwrap();
+        let labels: Vec<String> = shown
+            .facts
+            .iter()
+            .map(|f| text(&list(f)[0]).to_owned())
+            .collect();
+        assert!(!labels.iter().any(|l| l.contains("can see")), "{labels:?}");
+        assert!(
+            shown.facts.contains(&strings([
+                "Reporting floor (cell fraction)",
+                "0.05: nothing below it is reported, and an event above it can still be missed \
+                 (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+            ])),
+            "{:?}",
+            shown.facts
         );
     }
 
@@ -1598,5 +1832,59 @@ mod tests {
             strings(["KIV-2 repeats", "29.4 (95% interval 23.8 to 35.8)"])
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
+    }
+
+    /// An ExpansionHunter record with no genotype is a locus in the output,
+    /// not a sized one. The card counts the no-calls, and a run where every
+    /// locus is a no-call is not read as a negative repeat screen.
+    #[test]
+    fn live_repeat_card_counts_no_calls_and_flags_an_all_no_call_run() {
+        let page = |loci: &str| {
+            let raw = format!(
+                r#"{{"sections": {{"expansions": {{"state": "ok", "step": "10",
+                    "data": {{"records": 2, "loci": [{loci}]}}}}}}}}"#
+            );
+            crate::results::build("S", &pycompat::json::loads(&raw).unwrap(), None).unwrap()
+        };
+        let card_of = |page: &Value| {
+            rows(val(page, "chapters"))
+                .iter()
+                .flat_map(|ch| rows(val(ch, "sections")))
+                .find(|c| str_val(val(c, "id")) == "expansions")
+                .cloned()
+                .expect("the repeat card")
+        };
+        let fact = |card: &Value, label: &str| {
+            rows(val(card, "facts"))
+                .iter()
+                .map(|f| list(f).iter().map(text).collect::<Vec<_>>())
+                .find(|f| f[0] == label)
+                .map(|f| f[1].clone())
+        };
+        const NO_CALL: &str = r#"{"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"},
+            {"locus": "HTT", "repeat_count": ".", "sizing": "no_call", "status": "normal"}"#;
+        let all = card_of(&page(NO_CALL));
+        assert_eq!(fact(&all, "Loci in output").as_deref(), Some("2"));
+        assert_eq!(fact(&all, "Loci tested"), None);
+        assert_eq!(fact(&all, "No call").as_deref(), Some("2"));
+        assert_eq!(val(&all, "attention"), &Value::Bool(true));
+        assert_ne!(val(&all, "section"), &int(8), "{all:?}");
+        assert!(
+            list(val(&all, "lines"))
+                .iter()
+                .any(|l| text(l).starts_with("Not assessed")),
+            "{all:?}"
+        );
+        const MIXED: &str = r#"{"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"},
+            {"locus": "HTT", "repeat_count": "17/19", "sizing": "sized", "status": "normal"}"#;
+        let mixed = card_of(&page(MIXED));
+        assert_eq!(fact(&mixed, "Loci in output").as_deref(), Some("2"));
+        assert_eq!(fact(&mixed, "No call").as_deref(), Some("1"));
+        assert_eq!(val(&mixed, "attention"), &Value::Bool(false));
+        assert!(
+            !list(val(&mixed, "lines"))
+                .iter()
+                .any(|l| text(l).starts_with("Not assessed"))
+        );
     }
 }

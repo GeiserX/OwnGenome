@@ -1,0 +1,1 @@
+- Chip data guide: an imputed chip VCF is now recommended for polygenic risk scores (step 25) only. The guide no longer rates ClinVar screening on imputed data as "Moderate"; it is "Not recommended", because an imputation R2 score cannot confirm one person's predicted genotype, and an imputed rare allele needs clinical confirmation before it guides anything.

@@ -1,0 +1,1 @@
+- Step 35: the ABCC6 reading now gives the two normal counts of its region, 6 over exons 1-4 and 4 over exons 5-9 (ABCC6P2 matches exons 1-4 only), says a lower count can be a pseudogene deletion that agCN cannot tell from an ABCC6 one, and says the recurrent exon 23-29 deletion lies outside the region. It said "usually 6; under 6 means a deletion".

@@ -27,6 +27,11 @@ pub const COMMON_OVERLAP_PERCENT: i64 = 50;
 /// A Delly deletion longer than this needs read depth to show the loss
 /// (`og_steps::sv::depth_contradicts`).
 pub const DEPTH_MIN: i64 = DEPTH_MIN_SIZE;
+
+/// How far, in bases, a short deletion's ends may sit from an exon end and
+/// the next exon start and still match that intron: the exon BED's padding
+/// and a few bases of breakpoint uncertainty.
+pub const INTRON_SLACK: i64 = 10;
 /// The repeat loci of the list: the smallest repeat count counted as a
 /// carrier finding, and the repeat unit.
 const REPEATS: [(&str, i64, &str); 2] = [("FMR1", 55, "CGG"), ("FXN", 66, "GAA")];
@@ -110,6 +115,11 @@ pub enum Zygosity {
     Het,
     Hom,
     Hemizygous,
+    /// A call with a reference allele and an alt one on a male's chrX or
+    /// chrY outside the PARs, where he has one copy: mismapping from a
+    /// homologous segment, mosaicism, an extra sex chromosome or a sex
+    /// mix-up, never evidence of a hemizygous change. Never modeled.
+    MaleSexChromHet,
 }
 
 impl Zygosity {
@@ -118,12 +128,20 @@ impl Zygosity {
             Zygosity::Het => "het",
             Zygosity::Hom => "hom",
             Zygosity::Hemizygous => "hemizygous",
+            Zygosity::MaleSexChromHet => {
+                "heterozygous call on a male X or Y outside the PARs (unexpected for one copy: \
+                 check the call or the sex chromosomes)"
+            }
         }
     }
 
-    /// The copies a finding of this zygosity is on.
+    /// The copies a finding of this zygosity is on. A male's mixed call on
+    /// his one X or Y is one alt allele seen, not two copies.
     pub fn copies(self) -> u8 {
-        if self == Zygosity::Het { 1 } else { 2 }
+        match self {
+            Zygosity::Het | Zygosity::MaleSexChromHet => 1,
+            Zygosity::Hom | Zygosity::Hemizygous => 2,
+        }
     }
 }
 
@@ -144,7 +162,13 @@ pub fn zygosity(gt: &str, chrom: &str, sex: Option<&str>, in_par: bool) -> Optio
         return None;
     }
     if sex_chrom(chrom) && sex == Some("male") && !in_par {
-        return Some(Zygosity::Hemizygous);
+        // Hemizygous only when every called allele is alt; a reference
+        // allele beside an alt one is not what one copy can give.
+        return Some(if alleles.contains(&"0") {
+            Zygosity::MaleSexChromHet
+        } else {
+            Zygosity::Hemizygous
+        });
     }
     if alleles.len() == 1 {
         return Some(if sex_chrom(chrom) && !in_par {
@@ -241,6 +265,9 @@ pub struct Clinvar {
     /// Evidence that cannot establish carrier status on its own, including
     /// low-function alleles, pseudodeficiency alleles, and unassigned Q318X.
     pub aside: Vec<String>,
+    /// The file declares genotyping array data (chip-to-vcf): only the
+    /// array's preselected sites were tested, hit or no hit.
+    pub array: bool,
 }
 
 /// Step 06's hits in listed genes. Preserve uncertain and low-function
@@ -256,6 +283,7 @@ pub fn clinvar(
         findings: Vec::new(),
         total: 0,
         aside: Vec::new(),
+        array: false,
     };
     let mut held_genes = HashSet::new();
     let floor = Cell::new(Floor::default());
@@ -321,6 +349,7 @@ pub fn clinvar(
                 Zygosity::Het => matches!(gt, "0/1" | "1/0" | "0|1" | "1|0"),
                 Zygosity::Hom => matches!(gt, "1/1" | "1|1"),
                 Zygosity::Hemizygous => sex == Some("male") && matches!(gt, "1" | "1/1" | "1|1"),
+                Zygosity::MaleSexChromHet => false,
             };
         let variant = format!("{}:{} {}>{}", h.chrom, h.pos, h.reference, h.alt);
         let low = if h.low_confidence {
@@ -433,6 +462,7 @@ pub fn clinvar(
         Ok(())
     };
     sample_vcf(path, sample, false, metadata, record)?;
+    out.array = array.get();
     // A held alternate can leave the supported genotype insufficient for
     // a transmission model, even though the supported finding still counts.
     for finding in &mut out.findings {
@@ -515,6 +545,22 @@ impl Exons {
         !self.spans.is_empty()
     }
 
+    /// Whether the half-open [s0, e0) is one intron of this gene: it starts
+    /// within `slack` bases of the end of one merged exon and ends within
+    /// `slack` bases of the start of the next.
+    pub fn intron_match(&self, chrom: &str, gene: &str, s0: i64, e0: i64, slack: i64) -> bool {
+        let Some((starts, ends)) = self
+            .spans
+            .get(plain_chrom(chrom))
+            .and_then(|by| by.get(gene))
+        else {
+            return false;
+        };
+        ends.iter()
+            .zip(starts.iter().skip(1))
+            .any(|(&e, &s)| (s0 - e).abs() <= slack && (e0 - s).abs() <= slack)
+    }
+
     /// How many merged exons for this gene overlap the half-open [s0, e0).
     pub fn hit(&self, chrom: &str, gene: &str, s0: i64, e0: i64) -> usize {
         let Some((starts, ends)) = self
@@ -543,7 +589,10 @@ pub struct Benign {
 
 impl Benign {
     /// Reads the BED (chrom, start, end, source, coordinates, AF). A record
-    /// without a numeric frequency is not taken as common.
+    /// without a numeric frequency is not taken as common. Nor is a dbVar
+    /// record: AnnotSV gives each one the frequency 0.01 because dbVar gives
+    /// none (AnnotSV-benignsv.tcl, checkdbVar_benignFile), a placeholder
+    /// and not a measured frequency.
     pub fn read(path: &str) -> Result<Benign, Die> {
         let mut by: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
         let mut count = 0;
@@ -555,6 +604,9 @@ impl Benign {
                 || !is_digits(c[1])
                 || !is_digits(c[2])
             {
+                return Ok(());
+            }
+            if c[3] == "dbVar" {
                 return Ok(());
             }
             let Ok(af) = pycompat::num::parse_float(c[5]) else {
@@ -604,6 +656,9 @@ pub struct DellySkips {
     pub no_loss: usize,
     /// Matching a common deletion of the benign set.
     pub common: usize,
+    /// Counted but flagged: a short deletion that matches one intron of the
+    /// gene, the signature of a processed pseudogene or cDNA.
+    pub intron: usize,
 }
 
 /// `re.search(r"(?:^|;)KEY=(VALUE)", info)`: the first `KEY=` segment
@@ -728,13 +783,31 @@ pub fn delly(
             } else {
                 format!("{size} bp")
             };
+            // Reads of an intronless copy of the gene (a processed
+            // pseudogene, or cDNA) split at each exon junction, and Delly
+            // calls the intron they skip a deletion (ten Berk de Boer 2023).
+            // Read depth does not check one this short. Kept, but flagged
+            // and never modeled.
+            let intron =
+                size <= DEPTH_MIN_SIZE && exons.intron_match(chrom, g, pos, end, INTRON_SLACK);
             let text = format!(
-                "deletion {chrom}:{}-{end} ({span}) {}, {n} exon{} of the gene (Delly candidate)",
+                "deletion {chrom}:{}-{end} ({span}) {}, {n} exon{} of the gene (Delly candidate){}",
                 pos + 1,
                 z.word(),
-                if n == 1 { "" } else { "s" }
+                if n == 1 { "" } else { "s" },
+                if intron {
+                    "; it matches one intron of the gene exactly: possible processed-pseudogene \
+                     or cDNA artefact, review"
+                } else {
+                    ""
+                }
             );
-            out.push(Finding::new(g, text, z.copies()));
+            let mut f = Finding::new(g, text, z.copies());
+            if intron {
+                f.low = true;
+                skip.intron += 1;
+            }
+            out.push(f);
         }
         Ok(())
     };
@@ -1072,6 +1145,23 @@ mod tests {
             Some(Zygosity::Het)
         );
         assert_eq!(z("./1", "chrX", Some("male")), Some(Zygosity::Hemizygous));
+        // A male outside the PARs: all-alt calls are hemizygous, a mixed
+        // call is flagged, never hemizygous; in a PAR a 0/1 stays het.
+        assert_eq!(z("1/1", "chrX", Some("male")), Some(Zygosity::Hemizygous));
+        assert_eq!(z("1", "chrY", Some("male")), Some(Zygosity::Hemizygous));
+        for gt in ["0/1", "1/0", "0|1", "1|0"] {
+            assert_eq!(z(gt, "chrX", Some("male")), Some(Zygosity::MaleSexChromHet));
+        }
+        assert_eq!(
+            z("0/1", "chrY", Some("male")),
+            Some(Zygosity::MaleSexChromHet)
+        );
+        assert_eq!(Zygosity::MaleSexChromHet.copies(), 1);
+        assert_eq!(
+            zygosity("0/1", "chrX", Some("male"), true),
+            Some(Zygosity::Het)
+        );
+        assert_eq!(z("0/1", "chrX", Some("female")), Some(Zygosity::Het));
         assert_eq!(z("./.", "chr7", Some("female")), None);
         assert_eq!(z("./0", "chr7", Some("female")), None);
         assert_eq!(z("", "chr7", None), None);

@@ -2,7 +2,7 @@
 
 ## What This Does
 
-Pharmacogenomic star allele calling for 29 genes, 13 of them with structural variation (SV) detection from BAM read depth: gene deletions, duplications and hybrids. Complements PharmCAT (step 7) by covering genes that VCF-only callers miss entirely, including gene deletions and duplications. See Limitations before trusting a CYP2D6 copy-number call.
+Pharmacogenomic star allele calling for 29 listed genes, 28 of them callable on the default reference, 12 of those with structural variation (SV) detection from BAM read depth: gene deletions, duplications and hybrids. GSTT1 needs an ALT contig the default reference does not have (see Limitations). Complements PharmCAT (step 7) by covering genes that VCF-only callers miss entirely, including gene deletions and duplications. See Limitations before trusting a CYP2D6 copy-number call.
 
 ## Why
 
@@ -10,7 +10,7 @@ PharmCAT (step 7, version 3.4.0) matches 19 genes from VCF data alone. This work
 
 Cyrius (step 21) was designed specifically for CYP2D6 but can fail on some WGS samples due to CYP2D7 pseudogene homology. pypgx calls copy number from read depth, a different method; neither tool settles CYP2D6 alone (see Limitations).
 
-pypgx also calls genes absent from PharmCAT entirely, among them COMT, MTHFR, ABCB1, GSTM1, GSTT1, UGT2B17 and SULT1A1.
+pypgx also calls genes absent from PharmCAT entirely, among them COMT, MTHFR, ABCB1, GSTM1, UGT2B17 and SULT1A1.
 
 ## Tool
 
@@ -96,10 +96,10 @@ These are called from the VCF only. Star alleles are determined from variant cal
 
 | Gene | Key Drugs | CPIC Level | Notes |
 |---|---|---|---|
-| CYP1A2 | Caffeine, clozapine, theophylline | B | |
+| CYP1A2 | Caffeine, clozapine, theophylline | no CPIC pair | CPIC lists no gene-drug pair for CYP1A2 |
 | CYP2C9 | Warfarin, phenytoin, NSAIDs | A | |
 | CYP2C19 | Clopidogrel, SSRIs, PPIs | A | |
-| CYP3A4 | Tacrolimus (with CYP3A5) | B | |
+| CYP3A4 | Tacrolimus (with CYP3A5) | C (tacrolimus, provisional) | CPIC's statin guideline assesses CYP3A4 but makes no genotype-based recommendation for it; the tacrolimus guideline is for CYP3A5 |
 | CYP3A5 | Tacrolimus | A | |
 | DPYD | Fluorouracil, capecitabine | A | |
 | TPMT | Azathioprine, mercaptopurine | A | |

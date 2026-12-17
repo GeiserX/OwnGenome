@@ -257,7 +257,7 @@ fn read_error(e: ReadError) -> ToolError {
             "The report changed while it was read; it is probably being written.",
             &["Try again in a minute."],
         ),
-        ReadError::Unreadable => ToolError::new(
+        ReadError::Unreadable | ReadError::Malformed => ToolError::new(
             "not_ready",
             "The report cannot be read right now.",
             &["Call og_status to see where its run stands."],

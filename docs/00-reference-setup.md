@@ -39,7 +39,7 @@ Setup keeps every raw download, the archive or file as the server sent it, in on
 - **Bring your own file**: copy it into the downloads folder under its name in the table (`bin/og setup source <id> path` prints the full path). Setup checks it like a download.
 - **A cut transfer** resumes from `<name>.part`. A failed try is tried again `FETCH_TRIES` times (default 3), `FETCH_WAIT` seconds apart (default 5, then 10, ...). A transfer under 1 KB/s for `FETCH_STALL` seconds (default 120) counts as failed. curl, or wget when there is no curl, comes from `PATH`. Two setups that share the folder take turns on the same file: the second one waits, then uses the file the first one checked.
 - **The cost**: the kept raw files take about 69 GB for a plain setup and about 344 GB for `--everything` (the 150 GB of archaic genomes are most of it). `bin/og setup plan` prints the figure for your options.
-- **To keep less**: `setup.sh --no-keep-downloads` (or `SETUP_KEEP_DOWNLOADS=false`) deletes each raw download once it is installed. `bin/og setup prune` deletes the kept downloads later, and nothing else. It refuses a file whose folder resolves outside the downloads folder (a subfolder moved away and linked back).
+- **To keep less**: `setup.sh --no-keep-downloads` (or `SETUP_KEEP_DOWNLOADS=false`) deletes each raw download once it is installed. `bin/og setup prune` deletes the kept downloads later, and nothing else. It lists the files first and asks before it deletes them; with no terminal it deletes nothing unless you add `--yes` (`--dry-run` only lists). It refuses a file whose folder resolves outside the downloads folder (a subfolder moved away and linked back).
 
 ## Install data for an everything run
 
@@ -103,7 +103,7 @@ Two other references were considered and are not the default:
 
 ### The masked reference (optional)
 
-GRCh38 holds some stretches twice where people have one copy: false duplications, errors of the assembly (Aganezov et al., Science 2022, PMID 35357935). The largest are five stretches of chr21's short arm, about 0.77 Mb, which repeat parts of the long arm: KCNE1, CBS, U2AF1 and CRYAA among them. A read from the real gene fits both copies equally well, gets mapping quality 0 and is skipped by the callers, so on the default reference those genes are not read at all. Behera et al. (FixItFelix, Genome Biol 2023, PMID 36810122) showed that masking the false copy brings their reads and calls back, without changing any coordinate.
+GRCh38 holds some stretches twice where people have one copy: false duplications, errors of the assembly (Aganezov et al., Science 2022, PMID 35357935). The largest are five stretches of chr21's short arm, about 0.77 Mb, which repeat parts of the long arm: KCNE1, CBS, U2AF1 and CRYAA among them. A read from the real gene fits both copies equally well, gets mapping quality 0 and is skipped by the callers, so on the default reference most variants in those genes are missed (on HG002, 0 to 16% of the benchmark variants in KCNE1, CBS and CRYAA were found: [measured](realignment.md#the-masked-reference)), and step 16b's gene callability shows per sample whether they could be read. Behera et al. (FixItFelix, Genome Biol 2023, PMID 36810122) showed that masking the false copy brings most of their reads and calls back in KCNE1, CBS and CRYAA, without changing any coordinate.
 
 ```bash
 ./scripts/setup.sh --masked-reference ${GENOME_DIR}
@@ -140,7 +140,7 @@ export REF_FASTA_URL=https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/GC
 ### Why GRCh38?
 
 This pipeline uses **GRCh38** (also called hg38) exclusively. It's the current standard genome build with:
-- Corrected mitochondrial sequence (rCRS). Step 20 also calls the chrM control region on chrM rotated by 8000 bp; it writes that rotated copy from this reference in each run (`og setup chrm-shift`), so setup installs no extra file for it ([step 20](20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region))
+- The revised Cambridge Reference Sequence (rCRS, 16,569 bp) as chrM. GRCh37 (b37) uses the rCRS too; only UCSC's original hg19 chrM is the older Yoruba sequence (16,571 bp), whose positions differ from the rCRS. Step 20 also calls the chrM control region on chrM rotated by 8000 bp; it writes that rotated copy from this reference in each run (`og setup chrm-shift`), so setup installs no extra file for it ([step 20](20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region))
 - Better representation of centromeres and telomeres
 - `chr` prefix naming (chr1, chr2, ..., chrX, chrY, chrM)
 
@@ -167,7 +167,7 @@ It downloads the new file under `clinvar/.refresh/`, checks the md5, builds both
 
 `validate-setup.sh` prints the release date and warns when it is more than 35 days old.
 
-> **Tip:** Refresh ClinVar monthly for the latest classifications. ClinVar adds ~1000 new pathogenic variants per month. Rerun step 6 afterwards.
+> **Tip:** Refresh ClinVar monthly for the latest classifications. NCBI publishes a new ClinVar VCF every week, and its pathogenic and likely pathogenic records keep growing and being reclassified. Rerun step 6 afterwards.
 
 ## Small pinned data files
 
@@ -367,7 +367,7 @@ The most widely used deleteriousness metric. Scores all possible SNVs genome-wid
 
 > **License:** Free for non-commercial/academic use. Commercial use requires a license from the University of Washington. The pipeline does not redistribute CADD data — users download directly from the source.
 
-> **Note:** CADD TSVs use chromosome names without `chr` prefix (1, 2, 3...). vcfanno handles this via column mapping in the TOML config — no manual renaming needed.
+> **Note:** CADD TSVs use chromosome names without `chr` prefix (1, 2, 3...). Step 30 handles this itself, with no manual renaming: the script annotates CADD in a pass with the `chr` prefix stripped and then restored, and the Nextflow module relies on vcfanno's tabix reader, which retries a region with the other naming ([details](30-vcfanno.md#chromosome-naming-mismatch)).
 
 ### SpliceAI Pre-scored — ~91 GB
 
@@ -471,7 +471,7 @@ docker run --rm --user root \
 
 ### BWA-MEM2 Index
 
-BWA-MEM2 requires its own index files (different from minimap2's `.mmi`). Building them needs a lot of memory: the bwa-mem2 README states 28 GB per Gbp of reference, which is **about 90 GB of RAM** for the 3.2 Gbp GRCh38 FASTA. The finished index is about 10 GB on disk, and aligning with it needs about 10 GB of RAM, so only the one-time build is the problem.
+BWA-MEM2 requires its own index files (different from minimap2's `.mmi`). Building them needs a lot of memory: the bwa-mem2 README states 28 GB per Gbp of reference, which is **about 90 GB of RAM** for the 3.2 Gbp GRCh38 FASTA. The finished index is about 17 GB on disk: about 10 GB for `.bwt.2bit.64`, the size the bwa-mem2 README gives, plus about 6 GB for `.0123`, which holds one byte per base for both strands. Aligning with it needs about 10 GB of RAM, so only the one-time build is the problem.
 
 The practical route is to build the index once on a machine (or a rented cloud instance) with at least 96 GB of RAM, then copy the five index files next to the FASTA on your own machine. With less memory the build is killed (exit code 137).
 
@@ -485,6 +485,8 @@ docker run --rm --user root \
   bwa-mem2 index "/genome/${REF_FASTA}"
 # Creates: .0123, .amb, .ann, .bwt.2bit.64, .pac alongside the FASTA
 ```
+
+Step 02a binds the index to the FASTA it was built from. bwa-mem2 reads the bases from the index files, not from the FASTA, and the BAM header holds only contig names and lengths, so an index built from other bases (the stock and masked GRCh38 have the same contigs) would go unnoticed. When step 02a builds the index it writes the FASTA's md5 beside it, as `<FASTA>.bwa-mem2.md5`, and on every later run it stops if the FASTA's md5 differs. An index you copy in has no such file: step 02a checks that its `.ann` names the FASTA's contigs with the FASTA's lengths, warns that it cannot check the bases, and writes the file. Copy the `.bwa-mem2.md5` along with the five index files when you build the index on another machine with step 02a, or write it there with `md5sum "$REF_FASTA" | cut -d' ' -f1 > "${REF_FASTA}.bwa-mem2.md5"`.
 
 GRIDSS (step 4b) needs the classic BWA index instead (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`); the two are not interchangeable. Run `./scripts/setup.sh --bwa-index "$GENOME_DIR"` to build it. See [GRIDSS prerequisites](04b-gridss.md#prerequisites).
 

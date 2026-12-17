@@ -1,0 +1,1 @@
+- The LPA G/G reading at rs10455872 now gives the coronary-disease association the A/G reading already gave, as an odds ratio for each G copy.

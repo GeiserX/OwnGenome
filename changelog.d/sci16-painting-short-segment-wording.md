@@ -1,0 +1,1 @@
+- Docs: the chromosome painting guide (step 26b and the ancestry results page) now says what a short painted segment can and cannot show. A recent ancestor from another group usually leaves long segments, tens of cM, but segment length varies; a short segment is weak evidence on its own, whether it comes from a recent ancestor, older ancestry or a painting error.

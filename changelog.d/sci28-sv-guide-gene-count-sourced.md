@@ -1,0 +1,1 @@
+- Structural-variant guide: "How Many Is Normal?" now gives gnomAD's sourced counts (about 7,000-12,000 SVs per genome, about 180-220 genes altered by an SV, about 10 by a rare SV) instead of the unsourced "5-20 may affect genes" and "0-2 may be clinically significant".

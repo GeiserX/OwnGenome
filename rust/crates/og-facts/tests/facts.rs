@@ -411,6 +411,50 @@ fn a_hit_the_cdna_check_flags_is_low_and_never_a_carrier_fact() {
     );
 }
 
+/// The evidence levels docs/ownhealth.md names: a ClinVar hit with 0
+/// review stars (no assertion criteria) is E3, and a PharmCAT call in a
+/// gene with no CPIC guideline (CYP3A4) is E2.
+#[test]
+fn a_zero_star_hit_is_e3_and_a_non_cpic_pgx_call_is_e2() {
+    let one_star = hit(
+        "chr7",
+        117_300_004,
+        "CFTR",
+        "hom",
+        "Likely pathogenic",
+        1,
+        None,
+    );
+    let zero_star = hit(
+        "chr7",
+        117_300_004,
+        "CFTR",
+        "hom",
+        "Likely pathogenic",
+        0,
+        None,
+    );
+    let raw = full_sections().replacen(&one_star, &zero_star, 1);
+    assert_ne!(raw, full_sections());
+    let (b, _) = run("levels", &raw);
+    let hom = fact(&b, "monogenic_pathogenic", "CFTR");
+    assert_eq!(hom.len(), 1);
+    assert_eq!(st(hom[0], &["evidence", "level"]), "E3", "0 stars");
+    let cyp3a4 = fact(&b, "pgx", "CYP3A4");
+    assert_eq!(cyp3a4.len(), 1);
+    assert_eq!(
+        st(cyp3a4[0], &["evidence", "level"]),
+        "E2",
+        "no CPIC guideline"
+    );
+    let doc = std::fs::read_to_string(repo().join("docs/ownhealth.md")).unwrap();
+    assert!(
+        doc.contains("E3 is a ClinVar hit with 0 review stars")
+            && doc.contains("E2 also covers a PharmCAT call in a gene without a CPIC guideline"),
+        "docs/ownhealth.md names both cases"
+    );
+}
+
 #[test]
 fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     let het = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
@@ -554,8 +598,49 @@ fn hla_prs_and_lpa() {
     );
     assert_eq!(st(cad, &["confidence", "level"]), "medium");
     assert_eq!(
+        st(cad, &["confidence", "basis"]),
+        "matched 95% of the score's variants; EUR: a published OR/HR for this group is shown"
+    );
+    assert_eq!(
+        get(cad, &["value", "effect_evaluated_in"]),
+        get(cad, &["value", "evaluated_in"])
+    );
+    assert_eq!(
         st(fact(&b, "risk_marker", "LPA")[0], &["evidence", "level"]),
         "E2"
+    );
+}
+
+/// Step 25's `evaluated_in` lists only the groups with a published OR/HR
+/// the report prints. A score with none for the person's group (one the
+/// PGS Catalog evaluated by R2 or AUC alone) is no score that was never
+/// evaluated there: the basis says what was tested.
+#[test]
+fn a_score_with_no_published_or_hr_is_not_called_unevaluated() {
+    let row = r#""percentile":"40.2","group":"EUR","evaluated_in":["EUR"]"#;
+    let sections = full_sections();
+    assert_eq!(sections.matches(row).count(), 1);
+    let (b, _) = run(
+        "prs-effect",
+        &sections.replace(
+            row,
+            r#""percentile":"40.2","group":"EUR","evaluated_in":[]"#,
+        ),
+    );
+    let ad = facts(&b)
+        .iter()
+        .find(|f| st(f, &["value", "pgs_id"]) == "PGS000334")
+        .unwrap();
+    let basis = st(ad, &["confidence", "basis"]);
+    assert_eq!(
+        basis,
+        "matched 80% of the score's variants; EUR: a published OR/HR for this group is not shown"
+    );
+    assert!(!basis.contains("evaluated in"), "{basis}");
+    assert_eq!(st(ad, &["confidence", "level"]), "low");
+    assert_eq!(
+        get(ad, &["value", "effect_evaluated_in"]),
+        Some(&Value::Array(Vec::new()))
     );
 }
 
@@ -1270,6 +1355,56 @@ fn a_hypomorph_on_the_carrier_list_is_never_a_carrier_finding_on_its_own() {
     let row = coverage(&b, "RBM8A")[0];
     assert_eq!(st(row, &["state"]), "partial", "{row:?}");
     assert!(st(row, &["note"]).contains("hypomorph"), "{row:?}");
+}
+
+#[test]
+fn a_homozygous_hypomorph_or_pseudodeficiency_allele_is_set_aside_too() {
+    // carrier_genes.tsv: RBM8A chr1:145927447:C:T is a hypomorph (TAR
+    // syndrome needs a null allele on the other copy); HEXA
+    // chr15:72350584:G:A (p.Arg247Trp) a pseudodeficiency allele.
+    // Synthetic genotypes.
+    for (name, gene, chrom, pos, r, a, why) in [
+        (
+            "hom-hypomorph",
+            "RBM8A",
+            "chr1",
+            145_927_447_u64,
+            "C",
+            "T",
+            "hypomorph",
+        ),
+        (
+            "hom-pseudo",
+            "HEXA",
+            "chr15",
+            72_350_584,
+            "G",
+            "A",
+            "pseudodeficiency",
+        ),
+    ] {
+        let row = format!(
+            r#"{{"stars":2,"chrom":"{chrom}","pos":{pos},"ref":"{r}","alt":"{a}","genotype":"hom","gene":"{gene}",
+            "significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false}}"#
+        );
+        let sections = full_sections().replacen("\"hits\":[", &format!("\"hits\":[{row},"), 1);
+        let dir = folder(name, &sections);
+        let mut g = genome();
+        g.0.insert((chrom.to_owned(), pos - 1), r.as_bytes()[0]);
+        let b = build(SAMPLE, &dir, &panels(), &mut g).expect("builds");
+        let at = pos.to_string();
+        assert!(
+            facts(&b).iter().all(|f| !format!("{f:?}").contains(&at)),
+            "{name}: {:?}",
+            facts(&b)
+                .iter()
+                .filter(|f| st(f, &["gene"]) == gene)
+                .collect::<Vec<_>>()
+        );
+        let cover = coverage(&b, gene)[0];
+        assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+        assert!(st(cover, &["note"]).contains(why), "{name}: {cover:?}");
+    }
 }
 
 #[test]
@@ -2563,6 +2698,56 @@ fn the_consensus_confirms_only_the_cyp2d6_call_it_agrees_with() {
     assert!(!format!("{:?}", get(d6, &["evidence", "tools"])).contains("Cyrius"));
 }
 
+/// The sections of a run from a VCF alone: no read count, depth or callability.
+fn vcf_only_sections() -> String {
+    swap("callability", "")
+        .replace(r#""read_count":{"state":"ok","data":{}},"#, "")
+        .replace(
+            r#""coverage":{"state":"ok","data":{"mean_depth":31.5}},"#,
+            "",
+        )
+}
+
+#[test]
+fn a_chip_vcf_is_assay_type_chip() {
+    // chip-to-vcf.sh marks its VCF `##source=OwnGenome-chip-to-vcf`, the header
+    // og summary reads as an array: OwnHealth's schema has `chip` for it.
+    const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let dir = folder("chip", &vcf_only_sections());
+    std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "chip");
+    let schema_text =
+        std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+    let schema = json::loads(&schema_text).unwrap();
+    let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    // The cap of a VCF-only run stays: an array call is no better evidence.
+    let cftr = fact(&b, "carrier", "CFTR")[0];
+    assert_eq!(st(cftr, &["confidence", "level"]), "medium");
+    // A Nextflow results folder has no input VCF; step 06's hits VCF keeps its header.
+    let dir = folder("chip-hits", &vcf_only_sections());
+    std::fs::remove_file(dir.join(format!("vcf/{SAMPLE}.vcf.gz"))).unwrap();
+    std::fs::write(dir.join(format!("clinvar/{SAMPLE}_clinvar_hits.vcf")), CHIP).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "chip");
+    // A sequencing VCF given alone stays vcf_only.
+    let dir = folder("seq-vcf", &vcf_only_sections());
+    std::fs::write(
+        dir.join(format!("vcf/{SAMPLE}.vcf.gz")),
+        CHIP.replace("OwnGenome-chip-to-vcf", "DeepVariant"),
+    )
+    .unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "vcf_only");
+    // Reads make it a sequenced run whatever the VCF header says.
+    let dir = folder("chip-header-reads", &full_sections());
+    std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
+}
+
 #[test]
 fn an_exome_is_assay_type_wes() {
     // og summary marks an exome's coverage section `on_target` (the run
@@ -3356,6 +3541,157 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
 
+/// GQ and DP do not say whether reads came from the gene or from a
+/// near-identical copy. A hit in a gene the coverage map marks paralog
+/// (PMS2 here: step 16b could not read it, reasons segdup) stays at medium
+/// confidence and says why; a hit in a gene without one stays high.
+#[test]
+fn a_hit_in_a_paralog_gene_is_never_high_confidence() {
+    use og_summary::collect::sections::{Callability, CatalogRow, Data};
+
+    // PMS2 is owned by parascopy in assets/callability_genes.tsv, so the
+    // summary producer places it in callability.not_read_owned.
+    let catalog = [CatalogRow {
+        gene: "PMS2".into(),
+        hgnc_id: "HGNC:9122".into(),
+        chrom: "chr7".into(),
+        start: "5970924".into(),
+        reasons: "segdup".into(),
+        owner: "parascopy".into(),
+        table: None,
+    }];
+    let dir = folder("paralog-confidence-table", &full_sections());
+    let table = dir.join("callability.tsv");
+    std::fs::write(
+        &table,
+        "#chrom\tstart\tend\tregion\t10X\nchr7\t5970924\t6009130\tPMS2\t30947\n",
+    )
+    .unwrap();
+    let collected = Callability::read(&catalog, table.to_str().unwrap()).unwrap();
+    let callability = Data::Callability(collected).to_json();
+    assert!(arr(&callability, "not_read").is_empty());
+    assert_eq!(arr(&callability, "not_read_owned").len(), 1);
+    let data = pycompat::json::dumps(&callability, &pycompat::json::Dump::default()).unwrap();
+
+    let brca2 = hit("chr13", 32_320_000, "BRCA2", "het", "Pathogenic", 2, None);
+    let pms2 = hit("chr7", 5_990_000, "PMS2", "het", "Pathogenic", 2, None);
+    let sections = swap(
+        "callability",
+        &format!(r#""callability":{{"state":"ok","data":{data}}}"#),
+    )
+    .replacen(&brca2, &format!("{brca2},{pms2}"), 1);
+    let (b, _) = run("paralog-confidence", &sections);
+    let f = facts(&b)
+        .iter()
+        .find(|f| st(f, &["gene"]) == "PMS2")
+        .expect("a PMS2 fact");
+    assert_eq!(st(f, &["confidence", "level"]), "medium");
+    let basis = st(f, &["confidence", "basis"]);
+    assert!(
+        basis.starts_with("GQ 60, DP 35; PMS2 has a near-identical copy elsewhere"),
+        "{basis}"
+    );
+    assert!(
+        st(f, &["summary"]).contains("PMS2 has a near-identical copy elsewhere in the genome"),
+        "{}",
+        st(f, &["summary"])
+    );
+    let control = facts(&b)
+        .iter()
+        .find(|f| st(f, &["gene"]) == "BRCA2")
+        .expect("a BRCA2 fact");
+    assert_eq!(st(control, &["confidence", "level"]), "high");
+    assert_eq!(st(control, &["confidence", "basis"]), "GQ 60, DP 35");
+}
+
+#[test]
+fn a_sex_specific_prs_says_who_it_was_built_for_and_what_chrx_lost() {
+    // No sex declared: og prs table keeps both one-sex scores' percentiles
+    // and leaves the prostate score's 8 chrX rows out.
+    let scores = r#""prs":{"state":"ok","source":"prs/x.tsv","data":{"scores":[
+        {"condition":"Breast cancer","pgs_id":"PGS000004","matched":"300","total":"313","percentile":"70.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"female","sex_check":"no sex declared","chrx":"0"},
+        {"condition":"Prostate cancer","pgs_id":"PGS000662","matched":"260","total":"269","percentile":"55.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"male","sex_check":"no sex declared","chrx":"8 left out"},
+        {"condition":"Coronary artery disease","pgs_id":"PGS000018","matched":"1900","total":"2000","percentile":"86.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"","sex_check":"","chrx":"0"}]}}"#;
+    let (b, _) = run("prs-sex", &swap("prs", scores));
+    let by_id = |id: &str| {
+        *facts(&b)
+            .iter()
+            .filter(|f| st(f, &["category"]) == "prs")
+            .collect::<Vec<_>>()
+            .iter()
+            .find(|f| st(f, &["value", "pgs_id"]) == id)
+            .unwrap_or_else(|| panic!("{id}: {:?}", facts(&b)))
+    };
+    let limits = |f: &Value| -> Vec<String> {
+        arr(f, "limitations")
+            .iter()
+            .map(|l| match l {
+                Value::Str(t) => t.clone(),
+                _ => String::new(),
+            })
+            .collect()
+    };
+    let breast = by_id("PGS000004");
+    assert_eq!(st(breast, &["value", "applies_to"]), "female");
+    assert_eq!(st(breast, &["value", "sex_check"]), "no sex declared");
+    assert!(
+        limits(breast)
+            .iter()
+            .any(|l| l.contains("built for women only")),
+        "{breast:?}"
+    );
+    let prostate = by_id("PGS000662");
+    assert_eq!(st(prostate, &["value", "applies_to"]), "male");
+    let l = limits(prostate);
+    assert!(l.iter().any(|l| l.contains("built for men only")), "{l:?}");
+    assert!(
+        l.iter()
+            .any(|l| l.contains("chrX were not scored (8 left out)")),
+        "{l:?}"
+    );
+    // A score for both sexes says neither.
+    let cad = by_id("PGS000018");
+    assert!(get(cad, &["value", "applies_to"]).is_none(), "{cad:?}");
+    assert_eq!(limits(cad).len(), 1, "{cad:?}");
+}
+
+#[test]
+fn a_rare_apoe_e1_pair_keeps_its_genotype_without_an_effect_size_claim() {
+    let common =
+        r#"{"rsid":"rs429358+rs7412","genotype":"e3/e4","status":"called","reading":"One e4."}"#;
+    let sections = full_sections();
+    assert!(sections.contains(common));
+    let rare = sections.replace(
+        common,
+        r#"{"rsid":"rs429358+rs7412","genotype":"e1/e4","status":"called","reading":"A pair with the rare e1 allele: not read."}"#,
+    );
+    let (b, _) = run("apoe-e1", &rare);
+    let apoe = fact(&b, "risk_marker", "APOE");
+    assert_eq!(apoe.len(), 1, "{:?}", facts(&b));
+    let apoe = apoe[0];
+    assert_eq!(st(apoe, &["value", "haplotype"]), "e1/e4");
+    assert_eq!(st(apoe, &["value", "alzheimer_risk"]), "not interpreted");
+    assert_eq!(st(apoe, &["evidence", "level"]), "E4", "{apoe:?}");
+    assert!(get(apoe, &["evidence", "pmids"]).is_none(), "{apoe:?}");
+    assert!(!st(apoe, &["evidence", "native"]).contains("effect size"));
+
+    // A pair the studies evaluated keeps its cited evidence.
+    let (b, _) = run("apoe-e3e4", &sections);
+    let apoe = fact(&b, "risk_marker", "APOE")[0];
+    assert_eq!(st(apoe, &["evidence", "level"]), "E2");
+    assert_eq!(
+        get(apoe, &["evidence", "pmids"]),
+        Some(&Value::Array(vec![
+            Value::Int(8346443),
+            Value::Int(9343467)
+        ]))
+    );
+    assert!(get(apoe, &["value", "alzheimer_risk"]).is_none());
+}
+
 #[test]
 fn an_unconfirmed_outside_call_withdraws_joint_guidance_from_the_other_gene() {
     // The report's phenytoin recommendation names CYP2C9 and its outside
@@ -3451,5 +3787,115 @@ fn apoe_keeps_its_studies_and_their_limits_beside_the_odds_ratio() {
     assert_eq!(
         st(apoe, &["summary"]),
         "APOE e3/e4. One e4. It is not a diagnosis."
+    );
+}
+
+/// Two eligible GBA1 variants with a supported trans assessment: the combined
+/// finding keeps medium confidence and normal publication, and carries the
+/// paralog (wrong-copy) warning and copy-specific confirmation advice into
+/// both `summary` and `confidence.basis`.
+#[test]
+fn a_trans_pair_in_a_paralog_gene_keeps_the_wrong_copy_warning() {
+    let sites = [155_235_700, 155_235_800];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr1:{pos} {reference}>{alternate}")
+    });
+    let hits = sites
+        .into_iter()
+        .map(|pos| hit("chr1", pos, "GBA1", "het", "Pathogenic", 2, None))
+        .collect::<Vec<_>>()
+        .join(",");
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"GBA1","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let (b, _) = run(
+        "trans-paralog-gba1",
+        &format!(
+            r#""callability":{{"state":"ok","data":{{"not_read":[
+                {{"gene":"GBA1","reasons":["segdup"],"share":0.72,"status":"not read"}}
+            ],"not_read_owned":[]}}}},
+            "clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+        ),
+    );
+    let facts = fact(&b, "monogenic_pathogenic", "GBA1");
+    assert_eq!(facts.len(), 1, "{facts:?}");
+    let combined = facts[0];
+    assert_eq!(arr(combined, "variants").len(), 2);
+    assert_eq!(st(combined, &["confidence", "level"]), "medium");
+    assert_eq!(
+        get(combined, &["confirm_clinically"]),
+        Some(&Value::Bool(true))
+    );
+    let summary = st(combined, &["summary"]);
+    assert!(
+        summary.contains("GBA1 has a near-identical copy elsewhere in the genome"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("wrong copy") && summary.contains("tells the copies apart"),
+        "{summary}"
+    );
+    let basis = st(combined, &["confidence", "basis"]);
+    assert!(
+        basis.contains("The carrier assessment supports the phase."),
+        "{basis}"
+    );
+    assert!(
+        basis.contains("GBA1 has a near-identical copy elsewhere in the genome")
+            && basis.contains("wrong copy"),
+        "{basis}"
+    );
+    assert!(
+        basis.contains("Confirm both variants with a clinical test that tells the copies apart."),
+        "{basis}"
+    );
+}
+
+/// Partial chrX omission ("3 scored, 5 left out ...") says the omitted chrX
+/// variants did not contribute; complete omission ("8 left out ...") keeps the
+/// complete-omission text.
+#[test]
+fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
+    let scores = r#""prs":{"state":"ok","source":"prs/x.tsv","data":{"scores":[
+        {"condition":"Partial X trait","pgs_id":"PGS000901","matched":"250","total":"260","percentile":"62.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"","sex_check":"","chrx":"3 scored, 5 left out (not matched in the panel run)"},
+        {"condition":"Complete X trait","pgs_id":"PGS000902","matched":"250","total":"260","percentile":"58.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"","sex_check":"","chrx":"8 left out (not matched in the panel run)"}]}}"#;
+    let (b, _) = run("prs-chrx-partial", &swap("prs", scores));
+    let by_id = |id: &str| {
+        facts(&b)
+            .iter()
+            .find(|f| st(f, &["category"]) == "prs" && st(f, &["value", "pgs_id"]) == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
+    let partial = by_id("PGS000901");
+    let partial_limits = limits(partial);
+    assert!(
+        partial_limits.iter().any(|l| {
+            l.contains("3 scored, 5 left out (not matched in the panel run)")
+                && l.contains("omitted chrX variants did not contribute")
+                && !l.contains("rests on the other variants only")
+        }),
+        "{partial_limits:?}"
+    );
+    let complete = by_id("PGS000902");
+    let complete_limits = limits(complete);
+    assert!(
+        complete_limits.iter().any(|l| {
+            l.contains("8 left out (not matched in the panel run)")
+                && l.contains("Variants of this score on chrX were not scored")
+                && l.contains("rests on the other variants only")
+        }),
+        "{complete_limits:?}"
     );
 }
