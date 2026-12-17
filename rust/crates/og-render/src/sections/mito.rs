@@ -37,6 +37,16 @@ fn val(x: Option<&Value>) -> Result<String, Malformed> {
     }
 }
 
+/// The heading of the listed chrM calls. A ClinVar record with no
+/// classification (`not_provided`) is not benign: it is listed when it names
+/// a condition.
+const MITO_LISTED_HEADING: &str = "Heteroplasmic, or in ClinVar with a class other than benign \
+     or with no class but a named condition:";
+/// ClinVar's CLNSIG when the submitter gave no classification.
+const CLINVAR_NO_CLASS: &str = "not_provided";
+/// How a report writes [`CLINVAR_NO_CLASS`].
+const NO_CLASS_TEXT: &str = "no classification provided";
+
 /// One annotated chrM call as a line.
 pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.annotation.variants[]";
@@ -44,6 +54,11 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     let cv = val(g("clinvar_significance")?)?;
     let cv = if cv == "." {
         "not in ClinVar".to_owned()
+    } else if cv == CLINVAR_NO_CLASS {
+        format!(
+            "ClinVar {NO_CLASS_TEXT} (condition: {})",
+            val(g("clinvar_condition")?)?
+        )
     } else {
         format!(
             "ClinVar {cv} ({}; {})",
@@ -166,9 +181,7 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             }
             let vs = get(a, "variants", ap)?.filter(|v| truthy(v));
             if vs.is_some() {
-                lines.push(
-                    "Heteroplasmic, or in ClinVar with a class other than benign:".to_owned(),
-                );
+                lines.push(MITO_LISTED_HEADING.to_owned());
                 for v in items(vs, ap)? {
                     lines.push(format!("  {}", mito_variant_text(v)?));
                 }
@@ -472,7 +485,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                         py(need(v, "alt", vp)?)?
                     )),
                     g("af")?,
-                    g("clinvar_significance")?,
+                    if is_str(get(v, "clinvar_significance", vp)?, CLINVAR_NO_CLASS) {
+                        Cell::Text(NO_CLASS_TEXT.to_owned())
+                    } else {
+                        g("clinvar_significance")?
+                    },
                     g("clinvar_review")?,
                     g("clinvar_condition")?,
                     g("gnomad_af_hom")?,
