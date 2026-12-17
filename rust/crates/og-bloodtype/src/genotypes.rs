@@ -383,8 +383,11 @@ impl Evidence {
 
     /// The site as the records leave it; `Absent` when none said anything.
     fn settle(mut self, site: &mut Site) {
-        if self.span.is_none() && self.best.is_none() {
-            self.best = self.tiled(&site.row);
+        if self.span.is_none()
+            && self.best.as_ref().is_none_or(|b| b.weight == Weight::Other)
+            && let Some(tiled) = self.tiled(&site.row)
+        {
+            self.best = Some(tiled);
         }
         if let Some(note) = self.span {
             site.status = Status::NoCall;
@@ -472,6 +475,34 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
     }
 }
 
+/// Why a reference tile holds no genotype evidence when it gives an explicit
+/// depth of 0 (`MIN_DP 0` or `DP 0`).
+fn tile_zero_depth(fmt: &[&str], smp: &[&str]) -> Option<String> {
+    ["MIN_DP", "DP"].into_iter().find_map(|k| {
+        fmt.iter()
+            .position(|f| *f == k)
+            .and_then(|i| smp.get(i))
+            .copied()
+            .filter(|v| !v.is_empty() && *v != ".")
+            .and_then(|v| {
+                pycompat::num::parse_float(v)
+                    .ok()
+                    .filter(|x| x.is_finite() && *x == 0.0)
+                    .map(|_| v)
+            })
+            .map(|raw| {
+                if k == "MIN_DP" {
+                    format!(
+                        "MIN_DP {raw}: the block has no read at one or more of its positions, \
+                         so it does not establish coverage at this marker"
+                    )
+                } else {
+                    format!("no reads (DP {raw})")
+                }
+            })
+    })
+}
+
 /// Applies one record line (no line ending) to the sites it covers: those
 /// at its position, those its REF spans, and those a reference block covers
 /// to its `INFO/END`. `only` keeps the sites at one position (the index
@@ -542,16 +573,22 @@ fn apply_record(
     let alleles: Vec<&str> = gt.split(['/', '|']).collect();
     let quality = Quality::of(&fmt, &smp, gt);
     // A reference block or a 0/0 record reads the reference at every base
-    // it reaches.
+    // it reaches, unless it gives an explicit depth of 0 (no read backs it).
     if matches!(filt, "PASS" | "." | "RefCall")
         && alleles.len() == 2
         && alleles.iter().all(|a| *a == "0")
     {
-        for &(at, i) in &partial {
-            let last = at + ref_len(&sites[i].row) - 1;
-            ev[i]
-                .tiles
-                .push((p.max(at), reach.min(last), quality.clone()));
+        if let Some(zero) = tile_zero_depth(&fmt, &smp) {
+            for &(_, i) in &partial {
+                ev[i].add(Reading::no_call(Weight::Other, zero.clone()));
+            }
+        } else {
+            for &(at, i) in &partial {
+                let last = at + ref_len(&sites[i].row) - 1;
+                ev[i]
+                    .tiles
+                    .push((p.max(at), reach.min(last), quality.clone()));
+            }
         }
     }
     // A block covers a marker when it reaches the marker's last REF base.
