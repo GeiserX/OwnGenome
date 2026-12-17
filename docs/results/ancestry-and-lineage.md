@@ -21,7 +21,7 @@ Add up the autosomal segments of 5 Mb or more and compare the total with the tab
 
 ### Centromeres and Heterochromatin { #centromeric-artifacts }
 
-The step already removes the part of a run that lies in a centromere or heterochromatin band, where few markers map and runs are artefacts. The length the report gives is the part outside the bands, and it is real: do not subtract anything by hand. A run next to a centromere can matter, for example near the imprinted 15q11-q13 region beside the chromosome 15 centromere ([step 11](../11-roh-analysis.md#centromere-and-heterochromatin-bands)).
+The step already removes the part of a run that lies in a centromere or heterochromatin band, where few markers map and runs are artefacts. The length the report gives is the part outside the bands. That part is what the step reports, not proof that the run is real: with sparse markers a chromosome can lack coverage, and segment edges are estimates. Do not subtract anything by hand. A run next to a centromere can matter, for example near the imprinted 15q11-q13 region beside the chromosome 15 centromere ([step 11](../11-roh-analysis.md#centromere-and-heterochromatin-bands)).
 
 ---
 
