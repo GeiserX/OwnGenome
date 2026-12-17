@@ -1,0 +1,1 @@
+- The Lp(a) section, the summary flag and the live finding now say that the rs10455872 association comes from studies of people of European descent and that its size may differ in other populations, beside any G copy. With no G copy they say this does not rule out a raised Lp(a). Before, only rs3798220 had a study-population note.
