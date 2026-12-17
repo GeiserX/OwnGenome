@@ -101,7 +101,7 @@ if [ "$MODEL_TYPE" = ONT_R104 ]; then
   DV_BASECALLERS=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
     /pgp-bin/og longread clair3-model --all-basecallers --bam "$(cpath "$BAM")") || DV_RC=$?
   if [ "$DV_RC" -eq 2 ] || [ "$DV_RC" -eq 126 ] || [ "$DV_RC" -eq 127 ]; then
-    echo "ERROR: ${PGP_ROOT}/bin/og could not run 'longread clair3-model --all-basecallers' (exit ${DV_RC}). Rebuild or update bin/og (scripts/install-og.sh) before running MODEL_TYPE=ONT_R104 so R9 reads are not passed to DeepVariant." >&2
+    echo "ERROR: ${PGP_ROOT}/bin/og could not run 'longread clair3-model --all-basecallers' (exit ${DV_RC}). Rebuild or update bin/og (scripts/setup.sh --og) before running MODEL_TYPE=ONT_R104 so R9 reads are not passed to DeepVariant." >&2
     exit 1
   elif [ "$DV_RC" -ne 0 ]; then
     echo "WARNING: the basecaller model in the BAM header could not be read (see above)." >&2
