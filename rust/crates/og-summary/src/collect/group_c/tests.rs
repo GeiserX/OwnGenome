@@ -266,7 +266,7 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
             let d = Dir::new("repeat-policy");
             d.put(
                 "S/expansion_hunter/S_eh_stranger.vcf",
-                format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={gene};STR_STATUS={raw};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathologic}\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
+                format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={gene};RU=GCN;REF=10;STR_STATUS={raw};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathologic}\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
             );
             let v = summary(&d, None);
             let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
@@ -948,4 +948,146 @@ fn cnvpytor_ignores_nan_evalue_calls() {
     assert_eq!(at(data, &["total"]), &Value::Int(2));
     assert_eq!(at(data, &["significant"]), &Value::Int(1));
     assert_eq!(at(data, &["significant_filtered"]), &Value::Int(1));
+}
+
+/// ExpansionHunter's bundled catalog sizes PABPN1 as the pure GCG run (6 units
+/// on GRCh38), while Stranger's bundled catalog and the clinical bands count
+/// every GCN codon (10 units). A count on one scale is never graded with the
+/// other's thresholds.
+#[test]
+fn a_count_sized_in_other_units_than_its_thresholds_never_reads_normal() {
+    let record = |gene: &str, ru: &str, reference: u32, n: u32, raw: &str| {
+        format!(
+            concat!(
+                "chr14\t23321471\t.\tG\t<STR{n}>\t.\tPASS\t",
+                "END=23321490;REF={reference};RL=18;RU={ru};REPID={gene};VARID={gene};STR_STATUS={raw};STR_NORMAL_MAX=10;STR_PATHOLOGIC_MIN=11\t",
+                "GT:REPCN:REPCI:SO:ADSP\t",
+                "0/1:6/{n}:6-6/{n}-{n}:SPANNING/SPANNING:8/8\n"
+            ),
+            n = n,
+            reference = reference,
+            ru = ru,
+            gene = gene,
+            raw = raw
+        )
+    };
+    // (GCG)9(GCA)3GCG, a GCN-13 OPMD allele, sized in GCG units: Stranger
+    // reads 9 as normal on its GCN scale.
+    let d = Dir::new("repeat-unit-mismatch");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        record("PABPN1", "GCG", 6, 9, "normal"),
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let locus = at(card, &["loci", "0"]);
+    assert_eq!(text(at(locus, &["clinical_status"])), "uncertain");
+    assert!(text(at(locus, &["clinical_note"])).contains("GCG units"));
+    assert!(text(at(locus, &["clinical_note"])).contains("clinical test"));
+    assert_eq!(text(at(card, &["flagged", "0", "locus"])), "PABPN1");
+
+    // The reference GCG run on both alleles: no grade either way.
+    let d = Dir::new("repeat-unit-mismatch-reference");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        record("PABPN1", "GCG", 6, 6, "normal"),
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let locus = at(card, &["loci", "0"]);
+    assert_eq!(text(at(locus, &["clinical_status"])), "not_graded");
+    assert!(text(at(card, &["not_graded", "PABPN1"])).contains("GCN units"));
+    assert_eq!(at(card, &["flagged"]), &Value::Array(Vec::new()));
+
+    // The same record when step 9 ran a catalog that carries the thresholds:
+    // sizing and grading then share one definition.
+    let d = Dir::new("repeat-unit-match");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        record("PABPN1", "GCN", 10, 11, "pre_mutation"),
+    );
+    let v = summary(&d, None);
+    let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+    assert_eq!(text(at(locus, &["clinical_status"])), "review");
+
+    // A VCF step 9b recorded and held (og str scale): the hold stands even
+    // beside a catalog copy with thresholds left from another run, and the
+    // thresholds of the other scale are not shown beside the count.
+    let header = |sizing: &str, grading: &str| {
+        format!(
+            "##fileformat=VCFv4.1\n##og_str_sizing={sizing}\n##og_str_grading={grading}\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        )
+    };
+    let d = Dir::new("repeat-unit-recorded-held");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        header("bundled", "bundled")
+            + &record("PABPN1", "GCG", 6, 9, "normal")
+                .replace("STR_STATUS=normal", "STR_STATUS_UNSCALED=normal")
+                .replace(
+                    "STR_PATHOLOGIC_MIN=11",
+                    "STR_PATHOLOGIC_MIN=11;STR_SCALE_MISMATCH",
+                ),
+    );
+    d.put(
+        "S/expansion_hunter/S_eh_catalog.json",
+        r#"[{"LocusId": "PABPN1", "LocusStructure": "(GCN)*", "NormalMax": 10, "PathologicMin": 11}]"#,
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let locus = at(card, &["loci", "0"]);
+    assert_eq!(text(at(locus, &["clinical_status"])), "uncertain");
+    let note = text(at(locus, &["clinical_note"]));
+    assert!(
+        note.contains("GCG units") && !note.contains("does not record"),
+        "{note}"
+    );
+    for k in ["status", "normal_max", "pathologic_min"] {
+        assert_eq!(text(at(locus, &[k])), "", "{k}");
+    }
+    // The legacy VCF (no record) says so, and its thresholds are not shown
+    // either.
+    let d = Dir::new("repeat-unit-unrecorded");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        record("PABPN1", "GCG", 6, 9, "normal"),
+    );
+    let v = summary(&d, None);
+    let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+    assert!(
+        text(at(locus, &["clinical_note"])).contains("does not record which thresholds graded it")
+    );
+    assert_eq!(text(at(locus, &["normal_max"])), "");
+    assert_eq!(text(at(locus, &["status"])), "");
+
+    // File-source labels alone did not establish a common scale.
+    for grading in ["catalog", "bundled"] {
+        let d = Dir::new("repeat-unit-extracted");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            header("catalog", grading) + &record("PABPN1", "GCG", 6, 9, "normal"),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        assert_eq!(text(at(locus, &["clinical_status"])), "uncertain");
+        assert_eq!(text(at(locus, &["normal_max"])), "");
+    }
+
+    // A VCF with a verified per-locus match: the grade stands.
+    let d = Dir::new("repeat-unit-recorded-catalog");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        header("catalog", "catalog")
+            + &record("ATN1", "CAG", 19, 40, "pre_mutation")
+                .replace("RU=CAG", "RU=CAG;STR_SCALE_VERIFIED"),
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let Value::Object(locus) = at(card, &["loci", "0"]) else {
+        panic!("expected locus object")
+    };
+    assert!(!locus.contains_key("not_graded"));
+    assert!(!locus.contains_key("clinical_status"));
+    assert_eq!(text(at(card, &["loci", "0", "normal_max"])), "10");
+    assert_eq!(text(at(card, &["flagged", "0", "locus"])), "ATN1");
 }

@@ -65,6 +65,11 @@ case "${EH_CATALOG:-}" in
     CATALOG=$EH_CATALOG
     echo "Variant catalog: ${EH_CATALOG} (EH_CATALOG)" ;;
 esac
+if [ -z "$CATALOG" ]; then
+  # The bundled catalog sizes these loci over another repeat unit or span than
+  # Stranger's bundled thresholds (step 9b) assume, so the reports grade none.
+  echo "  Not graded (sized and graded in different units): AFF2, ATN1, ATXN1, ATXN3, PABPN1, TBP"
+fi
 if [ -n "$CATALOG" ]; then
   CATALOG_C=$(cpath "$CATALOG") || exit 2
   # og str catalog leaves Stranger's thresholds off a locus whose
