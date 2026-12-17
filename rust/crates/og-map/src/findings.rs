@@ -21,8 +21,13 @@ use crate::genes;
 use crate::reference::{CHROMS, Reference, chrom_index};
 use crate::veil::{self, Veil};
 use crate::{Layer, State, text};
+use pycompat::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+/// The run's summary, whose `scope.intervals` (from the `run intervals` row
+/// of `run_manifest.tsv`) says which regions the run was limited to.
+pub const SUMMARY_PATH: &str = "{sample}/summary.json";
 
 /// One finding on the map.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +110,57 @@ pub fn locus(v: &str) -> Option<(usize, u64, u64, Option<u64>)> {
             Some((chrom, p - 1, p, Some(p)))
         }
     }
+}
+
+/// The intervals a run was limited to, from its `scope.intervals`: the
+/// regions as DeepVariant's `--regions` takes them, separated by spaces
+/// (`chr17`, `chr17:7,661,779-7,687,538`, 1-based and inclusive). `None`
+/// when the summary is missing or unreadable, when it records no intervals
+/// (a whole-genome run), or when one region is not a chromosome of the map
+/// or a span on one (a BED file, another contig): then the map cannot tell
+/// which stretches were called. The mitochondrion is left out, as it has no
+/// row on the map.
+pub fn intervals(root: &Path, run: &str, reference: &Reference) -> Option<Vec<(usize, u64, u64)>> {
+    let path = root.join(SUMMARY_PATH.replace("{sample}", run));
+    let text = std::fs::read_to_string(path).ok()?;
+    let Value::Object(top) = json::loads(&text).ok()? else {
+        return None;
+    };
+    let Some(Value::Object(scope)) = top.get("scope") else {
+        return None;
+    };
+    let Some(Value::Str(list)) = scope.get("intervals") else {
+        return None;
+    };
+    parse_intervals(list, reference)
+}
+
+/// The regions of a `--regions` value on the map, or `None` when one of
+/// them is not a chromosome of the map or a span on one, or there are none.
+pub fn parse_intervals(list: &str, reference: &Reference) -> Option<Vec<(usize, u64, u64)>> {
+    let mut out = Vec::new();
+    for region in list.split_whitespace() {
+        let bare = region.trim_start_matches("chr");
+        if matches!(bare, "M" | "MT") {
+            continue;
+        }
+        let (c, s, e) = if region.contains(':') {
+            let (c, s, e, _) = locus(region)?;
+            (c, s, e)
+        } else {
+            (chrom_index(&format!("chr{bare}"))?, 0, u64::MAX)
+        };
+        let len = reference.chroms.get(c)?.len;
+        if s >= len {
+            return None;
+        }
+        out.push((c, s, e.min(len)));
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.sort_unstable();
+    Some(out)
 }
 
 /// The zygosity word of a genotype as the results body writes it.
@@ -227,6 +283,10 @@ pub fn read(findings: &facts::Findings, root: &Path, run: &str, reference: &Refe
     layer.count = kept;
     layer.totals = Some((kept + open_unplaced, kept));
     layer.empty = Some(text::FINDINGS_EMPTY.to_owned());
+    layer.intervals = intervals(root, run, reference);
+    if layer.intervals.is_some() {
+        layer.outside = Some(text::FINDINGS_OUTSIDE.to_owned());
+    }
     if open_unplaced > 0 {
         layer.note = Some(text::findings_unplaced(open_unplaced));
     }
@@ -255,6 +315,33 @@ mod tests {
             "chr22_KI270879v1_alt:100-900",
         ] {
             assert_eq!(locus(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn run_intervals() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets");
+        let r = Reference::load(&assets).unwrap();
+        let c = |n: &str| chrom_index(n).unwrap();
+        assert_eq!(
+            parse_intervals("chr17:100-200  17:50-60 chrMT", &r),
+            Some(vec![(c("chr17"), 49, 60), (c("chr17"), 99, 200)])
+        );
+        // A span past the end is cut at the chromosome's end.
+        assert_eq!(
+            parse_intervals("chr21:46000001-99000000", &r),
+            Some(vec![(c("chr21"), 46_000_000, r.chroms[c("chr21")].len)])
+        );
+        // Nothing the map can place, or one region it cannot read: no answer.
+        for unknown in [
+            "",
+            "chrM",
+            "/data/panel.bed",
+            "chr17 chr22_KI270879v1_alt",
+            "chr1:900000000-900000100",
+            "chr1:0-5",
+        ] {
+            assert_eq!(parse_intervals(unknown, &r), None, "{unknown:?}");
         }
     }
 
