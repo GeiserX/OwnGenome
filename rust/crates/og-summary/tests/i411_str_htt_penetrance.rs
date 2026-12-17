@@ -780,3 +780,31 @@ fn ar_names_its_reduced_penetrance_range_by_copy_count() {
     assert!(get(row, "clinical_status").is_none(), "{row:?}");
     assert_eq!(text(at(row, &["status"])), "pre_mutation");
 }
+
+#[test]
+fn ar_preserves_higher_range_companion_over_reduced_penetrance() {
+    let ar = |gt: &str, so: &str, cn: &str, ci: &str, ad: [&str; 3], st: &str| {
+        rec("AR", so, cn, ci, ad, st)
+            .replace(
+                "STR_NORMAL_MAX=26;STR_PATHOLOGIC_MIN=36",
+                "STR_NORMAL_MAX=34;STR_PATHOLOGIC_MIN=38",
+            )
+            .replace("\t0/1:", &format!("\t{gt}:"))
+    };
+    let higher = ar(
+        "1/2",
+        "SPANNING/SPANNING",
+        "36/40",
+        "36-36/40-40",
+        ["12/12", "0/0", "0/0"],
+        "full_mutation",
+    );
+    let ls = loci("ar-36-40", &higher);
+    let row = locus(&ls, "AR");
+    assert_eq!(text(at(row, &["clinical_status"])), "action");
+    assert_eq!(text(at(row, &["clinical_allele_status"])), "review/action");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("40 repeats"), "{note}");
+    assert!(note.contains("above the 36–37 range"), "{note}");
+    assert!(text(at(row, &["clinical_citation"])).contains("NBK1333"));
+}
