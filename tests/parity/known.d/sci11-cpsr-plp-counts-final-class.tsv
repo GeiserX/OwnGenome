@@ -1,0 +1,1 @@
+summary-collect	all,all-history,cb-full,cb-quoted-smn,cb-quoted-interval,cb-quoted-dosage,cb-unicode-contig,cb-no-assets	*.json	cpsr.plp holds final P/LP rows only: the MSH2 row whose final class is VUS (ClinVar B) and only CPSR's own class is LP stays in disagreements, not in plp
