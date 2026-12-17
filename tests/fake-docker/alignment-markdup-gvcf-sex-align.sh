@@ -207,6 +207,23 @@ printf '248956422 1 11\n0 chr1 (null)\n0 248956422 0\n' > "${IDX}.ann"
 run_expect 0 bwamem2-old-index env THREADS=2 "${SCRIPTS}/02a-alignment-bwamem2.sh" sample1
 output_has bwamem2-old-index 'WARNING: no GRCh38_no_alt_analysis_set\.fasta\.bwa-mem2\.md5'
 [ -s "$DIGEST" ] || fail "step 02a did not record the md5 of an index whose contigs match"
+[ -z "$(find "$(dirname "$DIGEST")" -maxdepth 1 -name "$(basename "$DIGEST").tmp.*" 2>/dev/null)" ] \
+  || fail "step 02a left temporary digest files beside ${DIGEST}"
+
+# If an existing digest is present and a rebuild is killed, the old digest stays
+# intact and no empty or temporary digest file is left behind.
+printf 'keep-this-old-digest\n' > "$DIGEST"
+for e in 0123 amb ann pac bwt.2bit.64; do rm -f "${IDX}.${e}"; done
+run_rc bwamem2-oom-keeps-digest env FAKE_INDEX=fail "${SCRIPTS}/02a-alignment-bwamem2.sh" sample1
+[ "$RC" -ne 0 ] || fail "step 02a exited 0 after the index build was killed"
+[ "$(cat "$DIGEST")" = "keep-this-old-digest" ] || fail "step 02a clobbered existing ${DIGEST##*/} on failed rebuild"
+[ -z "$(find "$(dirname "$DIGEST")" -maxdepth 1 -name "$(basename "$DIGEST").tmp.*" 2>/dev/null)" ] \
+  || fail "step 02a left temporary digest files after failed rebuild"
+# Static guard: 02a never redirects directly into $BWA_DIGEST (must write to a temp file and mv).
+# shellcheck disable=SC2016  # literal $BWA_DIGEST in the script
+if grep -Eq '>[[:space:]]*"\$BWA_DIGEST"' "${SCRIPTS}/02a-alignment-bwamem2.sh"; then
+  fail "step 02a redirects directly into BWA_DIGEST instead of atomic temp+mv"
+fi
 
 # --- step 02b: long reads -------------------------------------------------------
 A="${GENOME_DIR}/sample1/aligned_longread"

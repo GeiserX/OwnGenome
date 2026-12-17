@@ -72,6 +72,7 @@ SORT_TMP="${OUTPUT_DIR}/${SAMPLE}.sort_tmp"
 # bwa-mem2 index -p writes these five files; .bwt.2bit.64 is the one this
 # script tests for, so it is renamed last.
 IDX_TMP="${REF}.tmp.$$"
+DIGEST_TMP="${BWA_DIGEST}.tmp.$$"
 IDX_EXTS=(0123 amb ann pac bwt.2bit.64)
 COUNTS="${SAMPLE_DIR}/qc/${SAMPLE}_bwamem2_read_count.tsv"
 COUNT_PIDS=()
@@ -82,6 +83,7 @@ cleanup() {
   for p in ${COUNT_PIDS[@]+"${COUNT_PIDS[@]}"}; do kill "$p" 2>/dev/null || true; done
   rm -rf "$TMP_BAM" "${TMP_BAM}.bai" "$SORT_TMP" "${COUNTS}.tmp"
   for e in "${IDX_EXTS[@]}"; do rm -f "${IDX_TMP}.${e}"; done
+  rm -f "$DIGEST_TMP"
 }
 trap cleanup EXIT
 
@@ -89,6 +91,10 @@ trap cleanup EXIT
 # temporary prefix: an interrupted build leaves no .bwt.2bit.64 to trust.
 if [ ! -f "$BWA_INDEX" ]; then
   echo "=== Building BWA-MEM2 index (one-time, ~1 hour, about 90 GB of RAM for GRCh38) ==="
+  # Hash the FASTA before indexing so the recorded digest matches the input
+  # that bwa-mem2 actually indexed, and write it via a temp file so an
+  # interrupted hash or build never leaves an empty digest or clobbers an old one.
+  FASTA_MD5=$(_digest md5 "$REF")
   # The index files go next to the FASTA, so reference/ is writable here.
   rc=0
   run_in --rw "$(dirname "$REF_FASTA")" \
@@ -105,9 +111,9 @@ if [ ! -f "$BWA_INDEX" ]; then
     echo "ERROR: bwa-mem2 index failed (exit ${rc})." >&2
     exit "$rc"
   fi
-  rm -f "$BWA_DIGEST"
+  printf '%s\n' "$FASTA_MD5" > "$DIGEST_TMP"
   for e in "${IDX_EXTS[@]}"; do mv -f "${IDX_TMP}.${e}" "${REF}.${e}"; done
-  _digest md5 "$REF" > "$BWA_DIGEST"
+  mv -f "$DIGEST_TMP" "$BWA_DIGEST"
   echo "BWA-MEM2 index built."
 else
   echo "BWA-MEM2 index found: checking it was built from ${REF##*/}..."
@@ -139,7 +145,8 @@ else
     echo "WARNING: no ${BWA_DIGEST##*/} beside the BWA-MEM2 index. Its contig names and lengths match the FASTA," >&2
     echo "  but the bases cannot be checked (the stock and masked GRCh38 differ in bases only). It is taken as built from" >&2
     echo "  this FASTA and ${BWA_DIGEST##*/} is written now; if it may come from another FASTA, remove the index files to rebuild." >&2
-    printf '%s\n' "$FASTA_MD5" > "$BWA_DIGEST"
+    printf '%s\n' "$FASTA_MD5" > "$DIGEST_TMP"
+    mv -f "$DIGEST_TMP" "$BWA_DIGEST"
   fi
   echo "BWA-MEM2 index matches ${REF##*/} (md5 ${FASTA_MD5})."
 fi
