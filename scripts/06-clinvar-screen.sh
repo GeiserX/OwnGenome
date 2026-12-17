@@ -289,7 +289,7 @@ fi
 # as ClinVar's. The candidates lose their ID and the ClinVar tags their header
 # defines (naming an undefined tag would warn on every run), so everything the
 # hits and the conflicting table carry comes from the ClinVar file.
-STALE_TAGS="ID$(bcftools_run bcftools view -h "$(cpath "$PASS_VCF")" | awk '
+STALE_TAGS="ID$(bcftools_run bcftools view --no-version -h "$(cpath "$PASS_VCF")" | awk '
   BEGIN { n = split("GENEINFO CLNSIG CLNSIGCONF CLNREVSTAT CLNDN CLNDISDB", t, " ") }
   /^##INFO=<ID=/ { for (i = 1; i <= n; i++) if (index($0, "##INFO=<ID=" t[i] ",") == 1) s = s ",INFO/" t[i] }
   END { printf "%s", s }')"
