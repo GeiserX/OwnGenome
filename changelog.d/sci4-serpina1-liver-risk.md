@@ -1,0 +1,1 @@
+- Traits: the SERPINA1 PiSZ reading names a raised risk of liver fibrosis and cirrhosis, and PiMZ a modest added liver risk (more with heavy alcohol use, obesity or diabetes), from UK Biobank (Fromme 2022).
