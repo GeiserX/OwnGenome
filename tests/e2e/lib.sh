@@ -329,9 +329,9 @@ keep_task_evidence() {
   {
     echo "== free -m"; free -m || true
     echo "== df -h"; df -h || true
-    echo "== kernel log (last 50 lines)"
+    echo "== kernel log (OOM lines, last 50)"
     # Hosted runners need sudo for the kernel log.
-    { sudo -n dmesg 2>/dev/null || sudo -n journalctl -k -n 50 --no-pager 2>/dev/null || dmesg 2>/dev/null; } | tail -n 50 || true
+    { sudo -n dmesg 2>/dev/null || sudo -n journalctl -k -n 50 --no-pager 2>/dev/null || dmesg 2>/dev/null; } | grep -iE 'oom|killed process|out of memory' | tail -n 50 || true
   } > "${dest}/runner.txt" 2>&1 || true
   echo "${CASE_NAME}: kept the task evidence of ${2} in evidence/${CASE_NAME}/${2}"
 }

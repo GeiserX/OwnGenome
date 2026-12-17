@@ -240,8 +240,15 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
         let Some(path) = o.bam.as_deref() else {
             return Err("--all-basecallers needs --bam".to_owned());
         };
-        let (found, _) = basecallers(&bam_header(path).map_err(|e| format!("{bam}: {}", e.0))?);
-        return Ok((!found.is_empty()).then(|| found.join("\n")));
+        let (mut found, unnamed) =
+            basecallers(&bam_header(path).map_err(|e| format!("{bam}: {}", e.0))?);
+        if found.is_empty() {
+            return Ok(None);
+        }
+        if unnamed > 0 {
+            found.push(format!("unnamed {unnamed}"));
+        }
+        return Ok(Some(found.join("\n")));
     }
     let models_dir = o.models_dir.as_deref().unwrap_or("/opt/models");
     let available = || {
@@ -572,7 +579,7 @@ mod tests {
         );
         let (code, out, err) = cli(&["--bam", &partial, "--all-basecallers"]);
         assert_eq!((code, err.as_str()), (0, ""));
-        assert_eq!(out, "dna_r9.4.1_e8_hac@v3.3\n");
+        assert_eq!(out, "dna_r9.4.1_e8_hac@v3.3\nunnamed 1\n");
 
         let two_r9 = bam(
             &d,

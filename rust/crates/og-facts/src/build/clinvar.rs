@@ -167,15 +167,23 @@ fn trans_fact(
     let mut basis =
         "The carrier assessment supports the phase. Confirm the research result clinically."
             .to_owned();
-    for (index, note) in notes.into_iter().enumerate() {
-        if let Some(note) = note {
-            basis = format!("{basis} Variant {} is at {note}.", index + 1);
-        }
-    }
     if paralog_gene {
         basis.push_str(&format!(
             " {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position). Confirm both variants with a clinical test that tells the copies apart."
         ));
+    }
+    const MAX_CONSTRUCT_NOTE: usize = 200;
+    for (index, note) in notes.into_iter().enumerate() {
+        if let Some(note) = note {
+            let bounded: String = if note.chars().count() > MAX_CONSTRUCT_NOTE {
+                let mut t: String = note.chars().take(MAX_CONSTRUCT_NOTE).collect();
+                t.push_str("...");
+                t
+            } else {
+                note.to_owned()
+            };
+            basis = format!("{basis} Variant {} is at {bounded}.", index + 1);
+        }
     }
     put(
         &mut combined,
@@ -755,6 +763,39 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
 #[cfg(test)]
 mod trans_id_tests {
     use super::*;
+
+    #[test]
+    fn paralog_warning_survives_long_construct_notes() {
+        let variant = |vrs: &str| {
+            obj([
+                ("category", s("carrier")),
+                ("variants", Value::Array(vec![obj([("vrs_id", s(vrs))])])),
+                ("evidence", obj([("level", s("E2")), ("clinvar_stars", Value::Int(2))])),
+            ])
+        };
+        let left = variant("ga4gh:VA.111");
+        let right = variant("ga4gh:VA.222");
+        let long_a = "c.100A>G ".repeat(120);
+        let long_b = "c.200C>T ".repeat(120);
+        let fact = trans_fact(
+            "GBA1",
+            &left,
+            &right,
+            [Some(long_a.as_str()), Some(long_b.as_str())],
+            true,
+        )
+        .expect("trans_fact should produce a combined fact");
+        let basis = text(&fact, &["confidence", "basis"]).expect("confidence.basis");
+        assert!(
+            basis.contains("GBA1 has a near-identical copy elsewhere in the genome"),
+            "paralog warning was truncated from confidence.basis: {basis}"
+        );
+        assert!(
+            basis.contains("tells the copies apart"),
+            "copy-specific confirmation advice was truncated: {basis}"
+        );
+        assert!(crate::rules::text_ok(basis), "basis must obey MAX_TEXT");
+    }
 
     #[test]
     fn reassigns_a_cited_id_when_only_an_earlier_pair_has_a_free_endpoint() {

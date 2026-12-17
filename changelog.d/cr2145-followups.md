@@ -1,0 +1,6 @@
+- Docs: clarified step 16b capture-BED rerun steps and read-less contig handling in mosdepth 0.3.14, AnnotSV overlap rules in step 18, the Nextflow ROH output path in the chip data guide, callable gene wording for step 32 in the pharmacogenomics guide, and GRCh38 no-ALT BAM and VCF-only build checks in the vendor guide.
+- Facts: ClinVar paralog trans findings now put the wrong-copy warning before bounded construct notes in `confidence.basis`, so long construct notes cannot truncate it.
+- Lookup: partially phased VCF genotypes such as `|0/1|2` are no longer reported as fully phased.
+- Setup: `og setup prune` now rechecks download-folder containment for every target after confirmation and before removing any file.
+- DeepVariant: step 03 now warns when some ONT read groups lack `basecall_model` even if another read group names an R10.4 model, and stops with an error if `bin/og` lacks the basecaller check command.
+- CI: E2E failure evidence in `tests/e2e/lib.sh` now filters kernel log output to OOM lines only.
