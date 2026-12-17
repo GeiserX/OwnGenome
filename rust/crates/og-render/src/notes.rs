@@ -28,10 +28,11 @@ pub const ANCESTRY_FINE_NOTE: &str = "Each name is a group of reference populati
 pub const TRAITS_NOTE: &str = "Each reading is what the cited studies found on average in the people they studied, not \
     a diagnosis. A row marked ancestry reads differently in other populations; its note \
     says how.";
-pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a \
-    rare, likely damaging variant in a gene linked to symptoms like these, not that it \
-    causes them, and an empty or low list does not rule a genetic cause out. Coding and \
-    splice variants only (docs/48-exomiser.md).";
+pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the \
+    gene ranks high on these symptoms together with its variants' scores, not that its \
+    variant is damaging or causes them (read the variant score and ACMG class), and an \
+    empty or low list does not rule a genetic cause out. Coding and splice variants only \
+    (docs/48-exomiser.md).";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
     group shares ancestry with it and does not descend from those people. qpAdm models are \
     not part of step 44; docs/44-ancient.md says how to read the plot.";
