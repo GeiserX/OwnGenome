@@ -1,0 +1,1 @@
+- The pipeline overview now says a default run scores 11 conditions and traits, with 4 more (type 2 diabetes and atrial fibrillation among them) as an academic-research opt-in, as the home page and the step 25 page already say.
