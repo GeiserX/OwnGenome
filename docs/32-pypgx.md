@@ -149,6 +149,15 @@ Why the share of uniquely mapped reads, not the ratio of CYP2D6 to flank depth: 
 
 [Step 36](36-pgx-consensus.md) reads the check: with `unreliable`, no CYP2D6 call reaches PharmCAT, whatever the callers say. The summary is written as `${SAMPLE}_pypgx_summary.tsv.partial` and renamed only after the check's verdict is applied, so a run that stops in between leaves no unchecked CYP2D6 call.
 
+## Depth check of the other BAM-based genes
+
+pypgx calls the copy number of every BAM-based gene from depth, not only CYP2D6's, and reads it against the depth of a control gene, VDR. Before pypgx runs, `og pgx pypgx-depth` measures, from the BAM, the mean depth over each other BAM-based gene's region and over VDR's (the `GRCh38Region` of pypgx 0.26.0's gene table), for all reads and for MAPQ >= 1, leaving out the reads mosdepth leaves out and counting the two mates of a pair once where they overlap. It judges each gene with the CYP2D6 rule above, VDR in the place of the flanks:
+
+- **unreliable** when VDR has under 10x at MAPQ >= 1, or when more than 40% of the reads at VDR, or at the gene (if it has at least 15% of VDR's depth), have MAPQ 0;
+- **ok** otherwise. The depth floor is on VDR, not on the gene: a real whole-gene deletion (GSTM1, UGT2B17) empties the gene's own region.
+
+A gene the check does not call `ok`, or does not list because the check did not run, is `Indeterminate` in the summary: Phenotype `Indeterminate (depth check)`, CNV_call `N/A (depth check)`, Status `no call (depth check)`, and pypgx's own call stays in `<gene>/results.zip`. Its copy-number row in the reports reads `not called: its depth check failed`; a gene that passed reads `(pypgx, read depth; depth checked)`. The thresholds are CYP2D6's and are not yet calibrated per gene on real genomes.
+
 ## Output
 
 For CYP2D6, `Defining_filter` reports `not in the VCF` for an absent variant or a listed ALT that is missing from the sample's complete genotype, such as a `0/0` call.
@@ -160,6 +169,7 @@ All output is written to `${GENOME_DIR}/${SAMPLE}/pypgx/`.
 | `<gene>/results.zip` | Per-gene pypgx archive with genotype data. It is there only when pypgx succeeded on the gene in this run: the step removes each gene's results of an earlier run before pypgx starts, and writes each gene to `<gene>.part`, renamed to `<gene>` only when pypgx exits 0 |
 | `${SAMPLE}_pypgx_summary.tsv` | Consolidated: gene, diplotype, phenotype, pypgx's copy-number call, source |
 | `${SAMPLE}_cyp2d6_depth_check.tsv` | The CYP2D6 depth check: status (`ok` or `unreliable`), its message, the four depths and the MAPQ shares (see the depth check above) |
+| `${SAMPLE}_pypgx_depth_check.tsv` | The depth check of the other BAM-based genes: one row per gene with its status (`ok`, `unreliable` or `not measured`), its message, and the depths of the gene and of VDR, all reads and MAPQ >= 1 |
 | `cyp2d6_depth/` | mosdepth's region files the check read, and `mapq_shares.tsv`, the depths `measure` counted |
 | `${SAMPLE}_pharmcat_comparison.tsv` | Side-by-side comparison with PharmCAT. Step 27 (CPIC lookup) writes it here when steps 7 and 32 have both run; rerunning step 32 alone keeps it |
 

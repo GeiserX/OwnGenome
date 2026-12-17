@@ -1170,6 +1170,12 @@
            "additionalProperties": {
             "type": "string"
            }
+          },
+          "gene_depth_check": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           }
           }
          }
         }
