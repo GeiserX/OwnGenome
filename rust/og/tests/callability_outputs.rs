@@ -189,8 +189,16 @@ fn callability_displays_the_shared_format_at_every_output_boundary() {
 
 #[test]
 fn all_outputs_distinguish_saved_and_unknown_caller_status() {
+    // No fact of these genes names PyPGx: the file holds no result of
+    // theirs, and a caller that ran adds no evidence of its own.
+    let away = "not part of this file: read the HTML report or ask for a clinical test";
     let cases = [
-        ("RAN", r#","owner_status":"ran""#, "ran", "ran"),
+        (
+            "RAN",
+            r#","owner_status":"ran""#,
+            "ran",
+            "ran, but its result is not part of this file: read the HTML report or ask for a clinical test",
+        ),
         (
             "ABSENT",
             r#","owner_status":"not run""#,
@@ -201,7 +209,7 @@ fn all_outputs_distinguish_saved_and_unknown_caller_status() {
             "EARLIER",
             r#","owner_status":"from an earlier run""#,
             "from an earlier run",
-            "has a result from an earlier run",
+            "has a result from an earlier run, which is not part of this file: read the HTML report or ask for a clinical test",
         ),
         ("LEGACY", "", "unknown", "is unknown"),
         ("NULL", r#","owner_status":null"#, "unknown", "is unknown"),
@@ -251,11 +259,12 @@ fn all_outputs_distinguish_saved_and_unknown_caller_status() {
             let own = out.coverage(&gene);
             let note = string(field(own, "note"));
             assert!(note.ends_with(note_status), "{gene}: {note}");
-            let state = if tag == "RAN" || i == 1 {
-                "partial"
-            } else {
-                "not_assessed"
-            };
+            assert_eq!(
+                note.contains(away),
+                matches!(tag, "RAN" | "EARLIER"),
+                "{gene}: {note}"
+            );
+            let state = if i == 1 { "partial" } else { "not_assessed" };
             assert_eq!(string(field(own, "state")), state, "{gene}");
         }
     }

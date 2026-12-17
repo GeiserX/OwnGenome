@@ -44,18 +44,52 @@ fn unread_exon_note(e: &Value, min_share: f64, limit: usize) -> Option<String> {
     Some(format!("Exon {name}{suffix}"))
 }
 
-fn dedicated_caller_note(e: &Value) -> Option<String> {
+/// Whether this file holds the result of the dedicated caller that owns an
+/// unread gene, read from the facts built: a PGx fact of the gene that
+/// names PyPGx among its tools, or the LPA fact with its KIV-2 count. A
+/// PyPGx call of another gene, a held CYP2D6 call, and the copy numbers of
+/// Parascopy and the other step 35 loci (SMN1, HBA1/HBA2, CYP21A2, STRC,
+/// ...) have no fact here: they stay in the HTML report.
+fn owner_result_exported(facts: &[Value], e: &Value) -> bool {
+    let (Some(owner), Some(gene)) = (text(e, &["owner"]), text(e, &["gene"])) else {
+        return false;
+    };
+    facts.iter().any(|f| {
+        text(f, &["gene"]) == Some(gene)
+            && match owner {
+                "pypgx" => {
+                    text(f, &["category"]) == Some("pgx")
+                        && list(f, &["evidence", "tools"])
+                            .iter()
+                            .any(|t| matches!(t, Value::Str(x) if x == "pypgx"))
+                }
+                "cn_loci:LPA_KIV2" => number(get(f, &["value", "kiv2_copies"])).is_some(),
+                _ => false,
+            }
+    })
+}
+
+fn dedicated_caller_note(e: &Value, exported: bool) -> Option<String> {
     let owner = text(e, &["owner"])?;
     let caller = match text(e, &["owner_step"]) {
         Some(step) => format!("{owner}, step {step}"),
         None => owner.to_owned(),
     };
+    // A caller that ran is no finding: say when its result is not here.
     let (prefix, suffix) = match OwnerStatus::from_row(e) {
-        OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
+        OwnerStatus::Ran if exported => ("the dedicated caller (", ") ran"),
+        OwnerStatus::Ran => (
+            "the dedicated caller (",
+            ") ran, but its result is not part of this file: read the HTML report or ask for a clinical test",
+        ),
         OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
-        OwnerStatus::Earlier => (
+        OwnerStatus::Earlier if exported => (
             "the dedicated caller (",
             ") has a result from an earlier run",
+        ),
+        OwnerStatus::Earlier => (
+            "the dedicated caller (",
+            ") has a result from an earlier run, which is not part of this file: read the HTML report or ask for a clinical test",
         ),
         OwnerStatus::Unknown => ("run status of the dedicated caller (", ") is unknown"),
     };
@@ -89,7 +123,16 @@ pub(super) fn paralog_genes(summary: &Value) -> std::collections::HashSet<String
 
 /// The callability catalogue's verdict on a gene short reads did not read.
 /// `on_exons`: an exome, whose genes step 16b judged on their coding exons.
-fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: bool) -> Value {
+/// `exported` says this file holds the result of the gene's dedicated
+/// caller (`owner_result_exported`).
+fn callability_row(
+    id: &str,
+    panel: &str,
+    e: &Value,
+    min_share: f64,
+    on_exons: bool,
+    exported: bool,
+) -> Value {
     let share = number(get(e, &["share"]));
     let reasons: Vec<&str> = list(e, &["reasons"])
         .iter()
@@ -98,9 +141,12 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
             _ => None,
         })
         .collect();
-    let current_owner_run =
-        text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
-    let state = if share.is_some_and(has_callable_bases) || current_owner_run {
+    // Sequence read, or a current result of its caller that this file
+    // holds. A caller that ran with no result here adds no evidence: its
+    // note says the result is elsewhere.
+    let current_owner_result =
+        exported && text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
+    let state = if share.is_some_and(has_callable_bases) || current_owner_result {
         "partial"
     } else {
         "not_assessed"
@@ -117,6 +163,11 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
         "paralog"
     } else if reasons.contains(&"ALT-only") {
         "other"
+    } else if reasons.is_empty() && text(e, &["owner"]).is_some() {
+        // A dedicated caller owns only genes in a near copy (segdup or
+        // collapsed in the catalogue); an assets folder without the
+        // catalogue gives the row no reasons, which is no sign of depth.
+        "paralog"
     } else {
         "low_depth"
     };
@@ -138,17 +189,33 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
 /// then every catalogue gene the run could not read.
 pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let call = section(summary, "callability");
+    // The summary gives no reasons for a gene a dedicated caller owns; the
+    // catalogue's own reasons say a paralog is why reads miss it, not depth.
+    let owned: Vec<Value> = call
+        .map(|c| list(c, &["not_read_owned"]))
+        .unwrap_or_default()
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            if get(&e, &["reasons"]).is_none()
+                && let Some(reasons) =
+                    text(&e, &["gene"]).and_then(|g| ctx.panels.callability_reasons.get(g))
+            {
+                let reasons = reasons.iter().map(|r| s(r)).collect();
+                put(&mut e, "reasons", Value::Array(reasons));
+            }
+            e
+        })
+        .collect();
     let mut unread: BTreeMap<String, &Value> = BTreeMap::new();
     if let Some(c) = call {
-        for e in list(c, &["not_read"])
-            .iter()
-            .chain(list(c, &["not_read_owned"]))
-        {
+        for e in list(c, &["not_read"]).iter().chain(&owned) {
             if let Some(g) = text(e, &["gene"]) {
                 unread.insert(g.to_owned(), e);
             }
         }
     }
+    let exported = |e: &Value| owner_result_exported(&ctx.facts, e);
     let min_share = call
         .and_then(|c| number(get(c, &["min_share"])))
         .unwrap_or(CALLABLE_SHARE);
@@ -194,7 +261,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             );
         }
         match (unread.get(gene), &unproven) {
-            (Some(e), _) => callability_row(gene, panel, e, min_share, on_exons),
+            (Some(e), _) => callability_row(gene, panel, e, min_share, on_exons, exported(e)),
             (None, Some((reason, note))) => cov(
                 gene,
                 panel,
@@ -301,7 +368,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         } else {
             unread
                 .get(gene)
-                .map(|e| callability_row(gene, "cpic", e, min_share, on_exons))
+                .map(|e| callability_row(gene, "cpic", e, min_share, on_exons, exported(e)))
         };
         let rest = rest.filter(|r| text(r, &["state"]) != Some("assessed"));
         let mut row = row;
@@ -356,7 +423,14 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     }
     for (gene, e) in &unread {
         if seen.insert(gene.clone()) {
-            rows.push(callability_row(gene, "callability", e, min_share, on_exons));
+            rows.push(callability_row(
+                gene,
+                "callability",
+                e,
+                min_share,
+                on_exons,
+                exported(e),
+            ));
         }
     }
     // A gene with a PGx or HLA call that no panel names (CYP3A4 has DPWG
@@ -450,7 +524,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         let Some(e) = text(row, &["id"]).and_then(|gene| unread.get(gene)) else {
             continue;
         };
-        let caller = dedicated_caller_note(e);
+        let caller = dedicated_caller_note(e, exported(e));
         let caller_len = caller.as_ref().map_or(0, |note| note.chars().count() + 2);
         let exon = unread_exon_note(e, min_share, MAX_TEXT - caller_len);
         let evidence = [caller, exon]
