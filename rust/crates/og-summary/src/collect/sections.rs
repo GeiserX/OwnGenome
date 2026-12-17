@@ -790,14 +790,10 @@ impl Callability {
                             m.push(("owner_step", opt_s(run.map(|r| r.step))));
                             m.push(("owner_status", opt_s(run.map(|r| r.status.word()))));
                         }
-                        if !owned {
-                            m.push((
-                                "reasons",
-                                Value::Array(
-                                    g.reasons.iter().map(|r| Value::Str(r.clone())).collect(),
-                                ),
-                            ));
-                        }
+                        m.push((
+                            "reasons",
+                            Value::Array(g.reasons.iter().map(|r| Value::Str(r.clone())).collect()),
+                        ));
                         m.push(("share", g.reading.share()));
                         m.push(("status", Value::Str(g.reading.word().into())));
                         if let Some(w) = &g.worst_exon {

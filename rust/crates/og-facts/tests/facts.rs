@@ -3456,9 +3456,39 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
 /// confidence and says why; a hit in a gene without one stays high.
 #[test]
 fn a_hit_in_a_paralog_gene_is_never_high_confidence() {
+    use og_summary::collect::sections::{Callability, CatalogRow, Data};
+
+    // PMS2 is owned by parascopy in assets/callability_genes.tsv, so the
+    // summary producer places it in callability.not_read_owned.
+    let catalog = [CatalogRow {
+        gene: "PMS2".into(),
+        hgnc_id: "HGNC:9122".into(),
+        chrom: "chr7".into(),
+        start: "5970924".into(),
+        reasons: "segdup".into(),
+        owner: "parascopy".into(),
+        table: None,
+    }];
+    let dir = folder("paralog-confidence-table", &full_sections());
+    let table = dir.join("callability.tsv");
+    std::fs::write(
+        &table,
+        "#chrom\tstart\tend\tregion\t10X\nchr7\t5970924\t6009130\tPMS2\t30947\n",
+    )
+    .unwrap();
+    let collected = Callability::read(&catalog, table.to_str().unwrap()).unwrap();
+    let callability = Data::Callability(collected).to_json();
+    assert!(arr(&callability, "not_read").is_empty());
+    assert_eq!(arr(&callability, "not_read_owned").len(), 1);
+    let data = pycompat::json::dumps(&callability, &pycompat::json::Dump::default()).unwrap();
+
     let brca2 = hit("chr13", 32_320_000, "BRCA2", "het", "Pathogenic", 2, None);
     let pms2 = hit("chr7", 5_990_000, "PMS2", "het", "Pathogenic", 2, None);
-    let sections = full_sections().replacen(&brca2, &format!("{brca2},{pms2}"), 1);
+    let sections = swap(
+        "callability",
+        &format!(r#""callability":{{"state":"ok","data":{data}}}"#),
+    )
+    .replacen(&brca2, &format!("{brca2},{pms2}"), 1);
     let (b, _) = run("paralog-confidence", &sections);
     let f = facts(&b)
         .iter()
