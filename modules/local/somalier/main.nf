@@ -26,14 +26,15 @@
     --freemix_warn (uncertain on a skipped marker check or fewer than 5,000
     markers), and the other samples somalier finds to be the same person
     (identity uncertain below 1,000 informative sites, not checked with no
-    other sample in the run). workflows/bam_analysis.nf stops the run on a
-    sex mismatch (--sex_check warn logs it), the check INDEXCOV makes from
-    the BAM index, made again from the reads. Then og qc sex-loss (rust/)
+    other sample in the run). workflows/bam_analysis.nf logs a sex mismatch
+    (the default --sex_check warn) or stops the run on it (--sex_check
+    fail): the check INDEXCOV makes from the BAM index, made again from the
+    reads. Then og qc sex-loss (rust/)
     adds the mosaic_* rows: the share of cells that lost the Y (or one X),
     from MOSDEPTH's windows (when mosdepth runs) and, for a woman, the
     VCF's chrX allele fractions. SAMPLE_QC waits for the VCF, so on a FASTQ
     row somalier's sex check reports after DEEPVARIANT; INDEXCOV's check
-    still stops the run before it.
+    still comes before it.
 
     Equivalent to: scripts/33-sample-qc.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

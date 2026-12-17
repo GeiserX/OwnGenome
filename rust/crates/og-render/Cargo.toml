@@ -28,6 +28,8 @@ og-dev.workspace = true
 # verb, then collect and render its result, as the run does.
 og-ancestry.workspace = true
 og-reports.workspace = true
+# vcf_sex_inference.rs runs og qc infer-sex, then collects and renders.
+og-qc.workspace = true
 flate2.workspace = true
 
 [lints]
