@@ -174,7 +174,7 @@ fn trans_fact(
     }
     if paralog_gene {
         basis.push_str(&format!(
-            "; {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position)"
+            " {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position). Confirm both variants with a clinical test that tells the copies apart."
         ));
     }
     put(
