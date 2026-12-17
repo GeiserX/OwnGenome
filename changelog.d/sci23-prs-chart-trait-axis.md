@@ -1,0 +1,1 @@
+- The polygenic score chart no longer calls its axis a risk. It is titled "Polygenic score percentiles among the reference group", and a score for a measurement (BMI, blood pressure, LDL and HDL cholesterol, triglycerides, height) is labelled "Predicted ..." with a note that a higher percentile predicts a higher value of that trait, not a higher risk.
