@@ -494,6 +494,11 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 17. Confirm the repeat size clinically.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
         ),
+        "AR" => (
+            38,
+            "This is above the 36–37 range of reduced penetrance for spinal and bulbar muscular atrophy (SBMA). Confirm the repeat size clinically.",
+            AR_CITATION,
+        ),
         "PRNP" => (
             9,
             "This is at least five additional octapeptides relative to the four-unit reference tract, excluding the adjacent nonapeptide. Insertions of this size are associated with inherited prion disease. Confirm the repeat sequence and size with a clinical PRNP test.",

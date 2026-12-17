@@ -10,6 +10,9 @@ use crate::model::{Malformed, get, is_str, py};
 /// chromosome.
 pub const FOUR_GENES: &str = "four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded";
 pub const THREE_GENES: &str = "three alpha-globin genes in total, one fewer than four (phase not read: most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier; but two genes lost on one chromosome with a triplication on the other, --/aaa, also total three, and that carrier can pass on the double deletion)";
+pub const MORE_GENES_SUFFIX: &str = " alpha-globin genes: an estimated copy gain, compatible with a triplication (as aaa/aa) or another configuration; no effect alone, but with a beta-thalassaemia variant it can make the anaemia worse (variable); the configuration and which chromosome carries it need a clinical test";
+const LEGACY_MORE_GENES_SUFFIX: &str =
+    " alpha-globin genes: more than four, a triplication (as aaa/aa)";
 
 /// What older step 35 tables say for four and for three genes. They name a
 /// genotype (aa/aa, -a/aa) that a depth total cannot give, so a record
@@ -28,10 +31,19 @@ const LEGACY: [(&str, &str); 2] = [
 /// The stored message, with an older reading of four or three genes
 /// replaced by today's; the rest (the "unconfirmed" note) stays.
 fn current(message: String) -> String {
-    LEGACY
+    if let Some(updated) = LEGACY
         .iter()
         .find_map(|(old, new)| message.strip_prefix(old).map(|rest| format!("{new}{rest}")))
-        .unwrap_or(message)
+    {
+        return updated;
+    }
+    if let Some((count, rest)) = message.split_once(LEGACY_MORE_GENES_SUFFIX)
+        && !count.is_empty()
+        && count.bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("{count}{MORE_GENES_SUFFIX}{rest}");
+    }
+    message
 }
 
 /// `HBA1 and HBA2 together (alpha-globin genes, from depth): ...`.
@@ -63,5 +75,32 @@ mod tests {
         let catalog = std::fs::read_to_string(path).unwrap();
         assert!(catalog.contains(&format!("|4={FOUR_GENES}|")));
         assert!(catalog.contains(&format!("|3={THREE_GENES}; unconfirmed: ")));
+        assert!(catalog.contains(&format!("|more={{n}}{MORE_GENES_SUFFIX}\t")));
+    }
+
+    #[test]
+    fn legacy_gain_message_updates_and_preserves_copy_count() {
+        let saved = pycompat::json::loads(
+            r#"{"status":"called","alpha_globin_genes":"5","estimate":"5.1","message":"5 alpha-globin genes: more than four, a triplication (as aaa/aa)"}"#,
+        )
+        .unwrap();
+        let line = hba_line(&saved).unwrap();
+        assert!(
+            line.contains("5 alpha-globin genes: an estimated copy gain"),
+            "{line}"
+        );
+        assert!(line.contains("beta-thalassaemia"), "{line}");
+        assert!(line.contains("need a clinical test"), "{line}");
+        assert!(!line.contains("more than four"), "{line}");
+
+        let six = pycompat::json::loads(
+            r#"{"status":"called","alpha_globin_genes":"6","estimate":"6.0","message":"6 alpha-globin genes: more than four, a triplication (as aaa/aa)"}"#,
+        )
+        .unwrap();
+        let line6 = hba_line(&six).unwrap();
+        assert!(
+            line6.contains("6 alpha-globin genes: an estimated copy gain"),
+            "{line6}"
+        );
     }
 }
