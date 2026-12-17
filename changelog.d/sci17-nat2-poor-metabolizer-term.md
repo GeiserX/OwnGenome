@@ -1,0 +1,1 @@
+- Docs: step 07's key-genes table now names the NAT2 phenotype "Poor Metabolizer (slow acetylator)", the CPIC term PharmCAT prints, so the report's word appears in the docs.
