@@ -1,0 +1,1 @@
+- The `og facts` Lp(a) finding now carries the rs10455872 caveat the report gives: with a G copy, that the association comes from studies of people of European descent and may differ in other populations; with no G copy, that this does not rule out a raised Lp(a).
