@@ -677,7 +677,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
             "No human depth (no read on chr1 to chr22): integration is not assessed."
         }
     } else if b == RNA_VIRUS {
-        "An RNA virus with no DNA stage: DNA reads point to a contamination or an integration (Moustafa et al. 2017)."
+        "An RNA virus with no DNA stage: DNA reads that match it most likely come from contamination. Moustafa et al. 2017 only proposed an HCV integration, from one person's reads with no read across a human-virus junction, and this step cannot show an integration or an infection. A current infection needs an HCV RNA test."
     } else {
         blood_borne(b).unwrap_or_default()
     };
@@ -741,13 +741,22 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
             length: c.length,
             relative,
         };
-        let (call, note) = if assessed {
-            call_row(acc, &e)
-        } else {
-            (
+        // A BAM with no unplaced unmapped read was cut or filtered: a
+        // negative there rules nothing out, but reads it still gave (on
+        // chrEBV, or unmapped beside a mapped mate) are evidence.
+        let (call, note) = match call_row(acc, &e) {
+            row if assessed => row,
+            (ViralCall::NotFound | ViralCall::BelowThreshold, _) => (
                 ViralCall::NotAssessed,
                 "The BAM holds no unplaced unmapped read (cut to regions or filtered): nothing could be found, so nothing is ruled out.".into(),
-            )
+            ),
+            (call, note) => (
+                call,
+                format!(
+                    "{note}{}The BAM holds no unplaced unmapped read (cut to regions or filtered): these are only the reads it kept, so the counts are a floor.",
+                    if note.is_empty() { "" } else { " " }
+                ),
+            ),
         };
         let virus = short_name(acc, title);
         rows.push(Row {
@@ -805,15 +814,9 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
         w.write_row(cells).map_err(io)?;
     }
     crate::write_atomic(f.out, &w.into_inner())?;
-    if !assessed {
-        return Ok(format!(
-            "{sample}: {} viral genomes; not assessed: the BAM has no unplaced unmapped read\n",
-            rows.len()
-        ));
-    }
     let found: Vec<String> = rows
         .iter()
-        .filter(|r| r.call != ViralCall::NotFound)
+        .filter(|r| r.call != ViralCall::NotFound && r.call != ViralCall::NotAssessed)
         .map(|r| match r.call {
             ViralCall::BelowThreshold => {
                 format!("{} (below threshold, {} reads)", r.virus, r.reads)
@@ -821,6 +824,17 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
             _ => format!("{} ({})", r.virus, r.call.text()),
         })
         .collect();
+    if !assessed {
+        return Ok(format!(
+            "{sample}: {} viral genomes; {}not assessed: the BAM has no unplaced unmapped read\n",
+            rows.len(),
+            if found.is_empty() {
+                String::new()
+            } else {
+                format!("{}; the rest ", found.join("; "))
+            }
+        ));
+    }
     Ok(format!(
         "{sample}: {} viral genomes; {}\n",
         rows.len(),

@@ -1,0 +1,1 @@
+- The glossary and the result guides no longer treat VEP's HIGH impact as the same thing as loss of function. HIGH also holds stop-lost, start-lost and transcript amplification, and the secondary-findings guide now says the ACMG card counts those too.

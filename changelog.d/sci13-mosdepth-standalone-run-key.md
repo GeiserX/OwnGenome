@@ -1,0 +1,1 @@
+- Step 16b (mosdepth) no longer reuses coverage made from another BAM. It records the BAM, the capture BED and the callability tables it measured, and measures again when `ALIGN_DIR`, `CAPTURE_BED` or the BAM itself changes, or redoes only the gene pass when a gene or exon table changes. Before, a rerun on another alignment kept the first BAM's depth and gene callability.

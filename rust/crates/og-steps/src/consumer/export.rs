@@ -425,6 +425,14 @@ fn is_reference_placeholder(alt: &[u8]) -> bool {
     SYMBOLIC.iter().any(|s| alt.eq_ignore_ascii_case(s))
 }
 
+/// Whether an ALT column holds a symbolic allele (`<DEL>`, `<DUP>`, `<CNV>`
+/// and the like) other than a reference placeholder. Such a record covers
+/// the bases up to its INFO/END, whatever the length of its REF.
+fn has_symbolic_allele(alts: &[u8]) -> bool {
+    alts.split(|&c| c == b',')
+        .any(|a| a.first() == Some(&b'<') && !is_reference_placeholder(a))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PhaseSet {
     Implicit,
@@ -460,9 +468,15 @@ impl Rec<'_> {
         smp.split(|&c| c == b':').nth(i)
     }
 
-    /// The GT value: `.` when the record has none.
+    /// The GT value: `.` when the record has none. VCF 4.5 lets GT open
+    /// with the first allele's phase indicator (`/0/1`, `|0|1`); it adds no
+    /// allele, so one leading `/` or `|` is dropped. A second one is kept and
+    /// reads as a missing allele.
     fn gt(&self) -> Option<&[u8]> {
-        self.format(b"GT")
+        self.format(b"GT").map(|gt| match gt {
+            [b'/' | b'|', rest @ ..] => rest,
+            _ => gt,
+        })
     }
 
     fn phase_set(&self) -> PhaseSet {
@@ -480,13 +494,23 @@ impl Rec<'_> {
             .map_or(PhaseSet::Unknown, PhaseSet::Explicit)
     }
 
+    /// Whether the sample's own genotype filter, FORMAT/FT (VCF 4.3,
+    /// 1.6.2), failed: a value other than missing, `.` or PASS. The site
+    /// FILTER can say PASS while the sample's genotype did not.
+    fn sample_filtered(&self) -> bool {
+        self.format(b"FT")
+            .is_some_and(|ft| !matches!(ft, b"" | b"." | b"PASS"))
+    }
+
     /// Why a reference answer from this record is not confident: a FILTER
     /// other than PASS, `.` or DeepVariant's `RefCall` (its label for a
-    /// candidate it called reference), a GQ below [`MIN_GQ`], or an explicit
-    /// depth of 0 (`DP` at a site, `MIN_DP` over a reference block): no read
-    /// is behind it. A GQ or depth that is missing or `.` stays readable (D10).
+    /// candidate it called reference), a failed sample FT, a GQ below
+    /// [`MIN_GQ`], or an explicit depth of 0 (`DP` at a site, `MIN_DP` over a
+    /// reference block): no read is behind it. A GQ or depth that is missing
+    /// or `.` stays readable (D10).
     fn weak_reference(&self) -> bool {
         !matches!(self.filter, b"PASS" | b"." | b"RefCall")
+            || self.sample_filtered()
             || self
                 .format(b"GQ")
                 .and_then(int)
@@ -579,6 +603,31 @@ fn nonref_gt(r: &Rec) -> bool {
     })
 }
 
+/// Whether a record with a symbolic ALT is a passing call of that allele
+/// by the sample read, so its INFO/END span can mask the sites inside it:
+/// the site FILTER is PASS or `.`, the sample's FORMAT/FT is missing, `.`
+/// or PASS, and a GT index names a symbolic ALT. A sample that carries only
+/// a sequence ALT of the same record, or a call that failed a filter, is no
+/// evidence that the bases up to END are gone.
+fn calls_symbolic_allele(r: &Rec) -> bool {
+    if !matches!(r.filter, b"PASS" | b".")
+        || r.format(b"FT")
+            .is_some_and(|ft| !matches!(ft, b"" | b"." | b"PASS"))
+    {
+        return false;
+    }
+    let symbolic: Vec<bool> = r
+        .alts()
+        .map(|a| a.first() == Some(&b'<') && !is_reference_placeholder(a))
+        .collect();
+    r.gt().is_some_and(|gt| {
+        gt_parts(gt).any(|i| match std::str::from_utf8(i).map(parse_int) {
+            Ok(Ok(k)) => usize::try_from(k - 1).is_ok_and(|i| symbolic.get(i) == Some(&true)),
+            _ => false,
+        })
+    })
+}
+
 /// `call_from_record`: the bases at `pos` from one record, or why none.
 /// It runs once per site, so it reads the genotype in place, allocating
 /// nothing.
@@ -627,7 +676,9 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
         return Ok(Call::No(Why::RefMismatch));
     }
     tally.reference_checked += 1;
-    if !matches!(r.filter, b"PASS" | b".") && gt_parts(gt).any(|i| i != b"0") {
+    if (!matches!(r.filter, b"PASS" | b".") || r.sample_filtered())
+        && gt_parts(gt).any(|i| i != b"0")
+    {
         return Ok(Call::No(Why::Filtered));
     }
     if gt_parts(gt).all(|i| i == b"0") && r.weak_reference() {
@@ -640,6 +691,13 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
             .map(u8::to_ascii_uppercase)
         {
             Some(b @ (b'A' | b'C' | b'G' | b'T')) => {
+                // The first base is the base at POS only for an allele as
+                // long as REF (an SNV or MNP) or one that starts with REF's
+                // base (a padded indel); a complex replacement of another
+                // length does not say which of its bases sits at POS.
+                if allele(i).is_some_and(|a| a.len() != r.ref_.len()) && b != ref38 {
+                    return Ok(Call::No(Why::InsideDeletion));
+                }
                 if let Some(slot) = out.get_mut(k) {
                     *slot = b;
                 }
@@ -704,7 +762,7 @@ fn call_from_split_records<'a>(
             return Ok(Call::No(Why::Unreadable));
         }
         let has_alt = alleles().any(|i| i == Some(alt_index));
-        if has_alt && !matches!(r.filter, b"PASS" | b".") {
+        if has_alt && (!matches!(r.filter, b"PASS" | b".") || r.sample_filtered()) {
             return Ok(Call::No(Why::Filtered));
         }
         if !has_alt && r.weak_reference() {
@@ -718,7 +776,12 @@ fn call_from_split_records<'a>(
             return Ok(Call::No(Why::Unreadable));
         }
         ploidy = n;
-        let phase_set = gt.contains(&b'|').then(|| r.phase_set());
+        // Read the phase from the GT as written: `gt` has lost a leading
+        // first-allele indicator (`|1/0`), which still phases the call.
+        let phase_set = r
+            .format(b"GT")
+            .is_some_and(|raw| raw.contains(&b'|'))
+            .then(|| r.phase_set());
         for (copy, allele) in alleles().enumerate() {
             if allele != Some(alt_index) {
                 continue;
@@ -911,8 +974,8 @@ fn validate_contig_length(header: &[u8]) -> Result<Option<u8>, String> {
 /// A site's call comes from the records that start last at or before it: a
 /// record starting at the site (a variant before a block), else a reference
 /// block that covers it. A site inside the span of a variant whose genotype
-/// carries a longer allele (a deletion, an MNV) is `--` whatever blocks
-/// cover it: DeepVariant starts its next block one base after the variant,
+/// carries a longer allele (a deletion, an MNV) or a symbolic allele up to
+/// its INFO/END (a `<DEL>`) is `--` whatever blocks cover it: DeepVariant starts its next block one base after the variant,
 /// inside the deleted bases. Only lines near a site are parsed. The
 /// genotype is read from the sample column [`sample_column`] picks.
 fn genotype_all(
@@ -1033,11 +1096,26 @@ fn genotype_all(
         w.push_pending(l);
         let t3 = find(l, b'\t', t2 + 1);
         let t4 = find(l, b'\t', t3 + 1);
-        if t4 - t3 > 2 {
+        // A REF longer than one base, or a symbolic ALT such as <DEL>: its
+        // REF is one padding base and INFO/END gives the span it covers.
+        let t5 = find(l, b'\t', t4 + 1);
+        let alt = if t4 < 0 {
+            &[][..]
+        } else {
+            slice(l, t4 + 1, if t5 < 0 { full - 1 } else { t5 })
+        };
+        let longer_ref = t4 - t3 > 2;
+        if longer_ref || has_symbolic_allele(alt) {
             let r = parse_record(l, col).map_err(bad)?;
+            // A longer REF masks for any non-reference GT, as before; a
+            // one-base REF only for a passing call of its symbolic ALT.
             if let Some(r) = r
                 && !r.is_block()
-                && nonref_gt(&r)
+                && if longer_ref {
+                    nonref_gt(&r)
+                } else {
+                    calls_symbolic_allele(&r)
+                }
             {
                 // Every site left starts at or after `pos`, so a span that
                 // ends before it covers none: drop those now and then, or a
@@ -1627,6 +1705,32 @@ mod tests {
         );
     }
 
+    /// VCF 4.5 lets GT open with the first allele's phase indicator
+    /// (`/0/1`, `|1|1`): it adds no allele, so the call is the same as
+    /// without it. A doubled separator or a missing allele stays a no-call.
+    #[test]
+    fn a_leading_phase_indicator_in_gt_adds_no_allele() {
+        let call = |gt: &str| {
+            let line = format!("chr1\t100\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t{gt}:50");
+            let r = parse_record(line.as_bytes(), 9)
+                .expect("a record")
+                .expect("eight columns");
+            call_from_record(&r, 100, b'C', &mut Tally::default()).expect("a call")
+        };
+        for (prefixed, plain) in [
+            ("/0/1", "0/1"),
+            ("|0|1", "0|1"),
+            ("|1|1", "1|1"),
+            ("/0/0", "0/0"),
+        ] {
+            assert!(matches!(call(plain), Call::Bases { n: 2, .. }), "{plain}");
+            assert_eq!(call(prefixed), call(plain), "{prefixed}");
+        }
+        for gt in ["//0/1", "0/.", "/./1", "/", "."] {
+            assert_eq!(call(gt), Call::No(Why::NoCallInGvcf), "{gt}");
+        }
+    }
+
     #[test]
     fn a_table_off_by_one_or_an_unsorted_gvcf_stops_the_export() {
         let (_, tsv) = run("run.g.vcf.gz", "run-sites.tsv.gz", "").expect("export");
@@ -1823,6 +1927,160 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_sample_genotype_filter_is_no_genotype() {
+        // FORMAT/FT is the sample's own genotype filter (VCF 4.3, 1.6.2).
+        // A value other than missing, `.` or PASS makes a variant call
+        // filtered and a reference answer weak, in a reference block, at an
+        // exact record and in split SNV records, even under FILTER PASS.
+        // S passes every FT; T fails four of them.
+        let body = [
+            "chr20\t90\t.\tA\t<*>\t0\tPASS\tEND=120\tGT:GQ:FT\t0/0:30:PASS\t0/0:30:LowGQ",
+            "chr20\t150\t.\tC\tT,<*>\t30\tPASS\t.\tGT:GQ:FT\t0/1:60:PASS\t0/1:60:LowAlleleBalance",
+            "chr20\t160\t.\tG\tA,<*>\t30\tPASS\t.\tGT:GQ:FT\t0/0:30:PASS\t0/0:30:LowDP",
+            "chr20\t170\t.\tT\tC,<*>\t30\tPASS\t.\tGT:GQ:FT\t1/1:60:.\t1/1:60:.",
+            "chr20\t180\t.\tA\tC\t30\tPASS\t.\tGT:FT\t1/0:PASS\t1/0:PASS",
+            "chr20\t180\t.\tA\tG\t30\tPASS\t.\tGT:FT\t0/1:PASS\t0/1:LowGQ",
+        ];
+        let text = format!("{HEAD}\tS\tT\n{}\n", body.join("\n"));
+        // Ids and genotypes apart, so no line pairs an rsID with letters.
+        let ids = ["rs101", "rs102", "rs103", "rs104", "rs105"];
+        for (sample, want, filtered, weak) in [
+            ("S", ["AA", "CT", "GG", "CC", "CG"], 0, 0),
+            ("T", ["--", "--", "--", "CC", "--"], 2, 2),
+        ] {
+            let (calls, tsv) = run_text("sample-ft", &text, sample).expect("export");
+            for (id, g) in ids.iter().zip(want) {
+                assert_eq!(call(&calls, id), g, "{sample} {id}");
+            }
+            // The weak-call label lists its causes ("GQ below 20, ...,
+            // or filtered"), so it is matched by its start and its end.
+            for (label, end, n) in [
+                ("filtered call", "", filtered),
+                ("weak reference call (GQ below 20", "or filtered)", weak),
+            ] {
+                let key = format!("no_call: {label}");
+                let rows: Vec<&str> = tsv
+                    .lines()
+                    .filter(|l| l.starts_with(&key) && l.split('\t').next().unwrap().ends_with(end))
+                    .collect();
+                let got: Vec<&str> = rows.iter().filter_map(|l| l.split('\t').nth(1)).collect();
+                let n = n.to_string();
+                assert!(
+                    got == [n.as_str()] || (n == "0" && got.is_empty()),
+                    "{sample}: {key}... {n} in {tsv}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_record_at_the_site_gives_its_first_base_only_when_that_base_is_defined() {
+        // VCF fixes the base at POS for an allele as long as REF (an SNV or
+        // MNP) or one that starts with REF's base (a padded indel). A
+        // complex replacement of another length says nothing about the
+        // base at POS, so the site is no genotype.
+        let body = [
+            "chr20\t100\t.\tACG\tTA\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t150\t.\tC\tCT\t30\tPASS\t.\tGT:GQ\t1/1:30",
+            "chr20\t160\t.\tGA\tTC\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t170\t.\tT\tAGG\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t180\t.\tAG\tA\t30\tPASS\t.\tGT:GQ\t0/1:30",
+        ];
+        let text = format!("{HEAD}\tS\n{}\n", body.join("\n"));
+        let (calls, tsv) = run_text("complex", &text, "S").expect("export");
+        let ids = (101..=105).map(|n| format!("rs{n}"));
+        let want = ["--", "CC", "GT", "--", "AA"];
+        for (id, g) in ids.zip(want) {
+            assert_eq!(call(&calls, &id), g, "{id}");
+        }
+        let row = "no_call: inside a deletion or a longer allele\t2";
+        assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+    }
+
+    #[test]
+    fn a_called_symbolic_deletion_masks_the_block_that_starts_inside_it() {
+        // A <DEL> has a one-base padding REF and its span in INFO/END. A
+        // reference block that starts inside the span gives no reference
+        // call there; past END the block reads again.
+        let body = [
+            "chr20\t140\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ\t0/1:40",
+            "chr20\t141\t.\tC\t<*>\t0\t.\tEND=260\tGT:GQ\t0/0:30",
+        ];
+        let text = format!("{HEAD}\tS\n{}\n", body.join("\n"));
+        let (calls, _) = run_text("symbolic-del", &text, "S").expect("export");
+        for id in ["rs102", "rs103", "rs104", "rs105", "rs106"] {
+            assert_eq!(call(&calls, id), "--", "{id} inside the <DEL>");
+        }
+        let past = ["rs107", "rs109", "rs111"];
+        let want = ["GG", "GG", "CC"];
+        for (id, g) in past.into_iter().zip(want) {
+            assert_eq!(call(&calls, id), g, "{id} past the <DEL>");
+        }
+        // A reference placeholder alone is a block, not a span.
+        let block = text
+            .replace("<DEL>", "<NON_REF>")
+            .replace("0/1:40", "0/0:40");
+        let (calls, _) = run_text("symbolic-block", &block, "S").expect("export");
+        assert_eq!(call(&calls, "rs102"), "CC");
+    }
+
+    #[test]
+    fn a_symbolic_span_needs_a_passing_call_of_the_symbolic_allele() {
+        // The <DEL> masks only when the sample calls it and the call passes
+        // the site FILTER and the sample FT. Otherwise the block that starts
+        // inside its END reads as if the record had no span.
+        let block = "chr20\t141\t.\tC\t<*>\t0\t.\tEND=260\tGT:GQ\t0/0:30";
+        let ids = ["rs102", "rs103", "rs104", "rs105", "rs106"];
+        let export = |name: &str, line: &str| {
+            let text = format!("{HEAD}\tS\n{line}\n{block}\n");
+            run_text(name, &text, "S").expect("export").0
+        };
+        let plain = export(
+            "symbolic-none",
+            "chr20\t140\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:40",
+        );
+        assert_eq!(call(&plain, "rs102"), "CC");
+        for (name, line) in [
+            // GT calls the sequence ALT T, not the <DEL>.
+            (
+                "symbolic-other-alt",
+                "chr20\t140\t.\tA\tT,<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ\t0/1:40",
+            ),
+            // The site FILTER failed.
+            (
+                "symbolic-filter",
+                "chr20\t140\t.\tA\t<DEL>\t50\tLowQual\tSVTYPE=DEL;END=200\tGT:GQ\t0/1:40",
+            ),
+            // The sample's own genotype filter failed.
+            (
+                "symbolic-ft",
+                "chr20\t140\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ:FT\t0/1:40:LowGQ",
+            ),
+        ] {
+            let calls = export(name, line);
+            for id in ids {
+                assert_eq!(call(&calls, id), call(&plain, id), "{name} {id}");
+            }
+        }
+        // GT names the <DEL> as the second ALT: still masked, FT PASS too.
+        for (name, line) in [
+            (
+                "symbolic-second-alt",
+                "chr20\t140\t.\tA\tT,<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ\t0/2:40",
+            ),
+            (
+                "symbolic-ft-pass",
+                "chr20\t140\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ:FT\t0/1:40:PASS",
+            ),
+        ] {
+            let calls = export(name, line);
+            for id in ids {
+                assert_eq!(call(&calls, id), "--", "{name} {id}");
+            }
+        }
+    }
+
+    #[test]
     fn a_sparse_wrong_build_or_undeclared_block_cannot_supply_reference_calls() {
         let block = "chr20\t90\t.\tA\t<NON_REF>\t.\tPASS\tEND=120\tGT:GQ\t0/0:30";
         let text = format!("{HEAD}\tS\n{block}\n");
@@ -1879,6 +2137,9 @@ mod tests {
             ("GT:PS\t1|0:90", "GT:PS\t0|1:.", "CG"),
             ("GT:PS\t1|0:90", "GT:PS\t1/0:90", "CG"),
             ("GT:PS\t1|1:90", "GT:PS\t1|0:95", "--"),
+            // A leading `|` phases the first allele: both ALTs claim copy 1
+            // of set 90.
+            ("GT:PS\t|1/0:90", "GT:PS\t|1/0:90", "--"),
         ]
         .into_iter()
         .enumerate()

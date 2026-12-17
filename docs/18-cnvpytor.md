@@ -1,7 +1,7 @@
 # Step 18: Depth-Based CNV Calling with CNVpytor
 
 ## What This Does
-Detects copy number variants (CNVs) using read-depth analysis — complementary to Manta's paired-end/split-read approach. Especially effective for large CNVs (>1 kb) that Manta may miss.
+Detects copy number variants (CNVs) using read-depth analysis — complementary to Manta's paired-end/split-read approach. It reads depth in 1,000 bp bins, so it finds best the large CNVs that span many bins, which Manta may miss; a CNV of only a few kb is found weakly, if at all (see [Bin Size](#bin-size)).
 
 CNVpytor is the maintained Python successor to CNVnator (same lab — Abyzov — and the same read-depth method), replacing the heavy CERN ROOT dependency with a portable HDF5 `.pytor` store.
 
@@ -61,8 +61,8 @@ VIEW
 `scripts/18-cnvpytor.sh` runs all of the above and then normalizes the VCF (reheaders the full contig set from the reference `.fai`, sorts, bgzips, and indexes) so it merges cleanly with the other SV callers in step 22.
 
 ## Bin Size
-The `1000` parameter is the bin size in base pairs (must be divisible by 100). Use:
-- `1000` for 30X WGS (recommended)
+The `1000` parameter is the bin size in base pairs (must be divisible by 100). The pipeline runs 1,000 bp bins only (`scripts/18-cnvpytor.sh` and the Nextflow module). CNVpytor calls a stretch of at least two adjacent bins, so no call is shorter than about 2 kb. Whether it finds a CNV a few bins long depends on the sample's depth and how noisy that depth is: such CNVs are found weakly, and smaller ones rest on Manta (step 4) and Delly (step 19). So no CNVpytor call does not rule out a CNV of a few kb. Smaller bins would resolve smaller CNVs, but the pipeline has not been checked with them.
+- `1000`: what the pipeline runs
 - `10000`/`100000` for coarser, faster genome-wide scans
 - CNVpytor can compute several bin sizes at once: `-his 1000 10000 100000`
 
@@ -98,6 +98,6 @@ The reports give two counts. **Significant (e-val < 0.01)** is every call with c
 - CNVpytor and Manta overlap on the majority of true large CNVs; variants called by both have lower false-positive rates than single-caller calls.
 - No CERN ROOT dependency — the `.pytor` store is standard HDF5, so the container is small and reproducible.
 - Reproducibility: the GC/mask resources are pinned to the CNVpytor v1.3.2 tag and mounted offline; no network access is needed at run time (see [00-reference-setup.md](00-reference-setup.md)).
-- For maximum sensitivity, intersect CNVpytor calls with Manta and Delly (step 19) for a consensus call set (step 22).
+- Step 22 builds a consensus call set: it keeps only the calls that at least two callers agree on (Manta, Delly and CNVpytor in Nextflow; standalone runs also include TIDDIT and Sniffles2 when present). That set favours calls with support from a second caller, not sensitivity: a real CNV that only CNVpytor finds is left out, and CNVpytor's coarse breakpoints often keep its call from pairing with the others ([step 22](22-survivor-merge.md#limitations)). To miss less, review each caller's own calls and AnnotSV's table from [step 5](05-annotsv.md), which also holds the CNVpytor and Delly deletions and duplications that pass their checks. No measured sensitivity or precision is claimed for either set.
 - CNVpytor can also model B-allele frequency (`-snp`/`-baf`) for allele-specific CNV/LOH; this pipeline uses the read-depth path.
 - Read-depth import is restricted to the canonical chromosomes (`chr1`–`chr22`, `chrX`, `chrY`). The default no-ALT reference still has unplaced and unlocalized scaffolds and `chrEBV`, and a BAM aligned to a full GRCh38 reference (through `REF_FASTA`) hundreds of ALT/HLA/decoy contigs. The GC-correction data covers none of them; without this restriction `-rd` chokes on them and produces no calls.

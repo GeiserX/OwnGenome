@@ -6,7 +6,7 @@ dir=${0%/*}
 real=$dir/real-docker
 
 # Match Docker's pull diagnostics, never the container's output or exit code.
-registry='(HTTP status|status code|unexpected status[^:]*):? 50[0234]|50[0234] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)'
+registry='(HTTP status|status code|unexpected status[^:]*):? 50[0234]|50[0234] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)|toomanyrequests: too many failed login attempts|authentication required'
 network='Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|context deadline exceeded|connection (reset|timed out)|(: |unexpected )EOF'
 
 retry_pull() (

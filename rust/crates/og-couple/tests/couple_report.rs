@@ -593,8 +593,12 @@ fn delly_par_endpoint_does_not_make_a_non_par_gene_diploid() {
     let b = format!("B={path}");
     let (rc, log, rows, _) = empty_screen(&f, &t, "par-end", &["--delly", &b, "--exons", &exons]);
     assert_eq!(rc, 0, "{log}");
+    // A Delly 0/1 on a male's X outside the PARs: one copy there, so the
+    // mixed call is flagged, not read as het (diploid) nor hemizygous.
+    let f8 = cell(&rows, "F8", "findings_b");
     assert!(
-        cell(&rows, "F8", "findings_b").contains("hemizygous"),
+        f8.contains("heterozygous call on a male X or Y outside the PARs")
+            && !f8.contains(") het,"),
         "{rows:?}"
     );
 }
@@ -1662,5 +1666,172 @@ fn genes_rebuilds_the_list() {
     assert!(
         rc == 2 && log.contains(&format!("ERROR: cannot write {unwritable}: ")),
         "an --out that cannot be written says so: {rc} {log}"
+    );
+}
+
+/// AnnotSV writes every dbVar common deletion with the frequency 0.01, a
+/// placeholder for "not given" (AnnotSV-benignsv.tcl, checkdbVar_benignFile).
+/// Such a record is no measured frequency, so it sets nothing aside; a
+/// gnomAD-SV record of 5% at the same place does.
+#[test]
+fn a_dbvar_record_without_a_frequency_sets_nothing_aside() {
+    let f = Fixture::new();
+    let t = Dir::new("dbvar");
+    let m: HashMap<&str, (String, i64)> =
+        ["HEXA", "NPC1"].iter().map(|g| (*g, f.mid(g, 0))).collect();
+    let mut spots: Vec<_> = m.iter().collect();
+    spots.sort();
+    let exons = t.put(
+        "exons.bed",
+        &spots
+            .iter()
+            .map(|(g, (c, p))| format!("{c}\t{}\t{}\t{g}\n", p - 50, p + 50))
+            .collect::<String>(),
+    );
+    let d = |g: &str| {
+        let (c, p) = &m[g];
+        deldepth(c, p - 2500, p + 2500, "1", "0/1", "IMPRECISE")
+    };
+    let a = t.put(
+        "A_dbvar.vcf",
+        &[HEAD.to_owned(), d("HEXA"), d("NPC1")].concat(),
+    );
+    let rec = |g: &str, source: &str, af: &str| {
+        let (c, p) = &m[g];
+        (
+            c[3..].to_owned(),
+            p - 2500,
+            p + 2500,
+            format!("{source}\t{}:{}-{}\t{af}", &c[3..], p - 2500, p + 2500),
+        )
+    };
+    let mut recs = [
+        rec("HEXA", "dbVar", "0.01"),
+        rec("NPC1", "gnomAD-SV_fixture", "0.0500"),
+    ];
+    recs.sort_by(|x, y| (format!("chr{}", x.0), x.1).cmp(&(format!("chr{}", y.0), y.1)));
+    let benign = t.put(
+        "benign_Loss_SV_GRCh38.sorted.bed",
+        &recs
+            .iter()
+            .map(|(c, s, e, rest)| format!("{c}\t{s}\t{e}\t{rest}\n"))
+            .collect::<String>(),
+    );
+    let da = format!("A={a}");
+    let (rc, log, rows, md) = empty_screen(
+        &f,
+        &t,
+        "dbvar",
+        &["--delly", &da, "--exons", &exons, "--benign-sv", &benign],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(
+        cell(&rows, "HEXA", "result"),
+        "one_partner",
+        "a dbVar placeholder of 0.01 is no measured frequency"
+    );
+    assert!(
+        !rows.contains_key("NPC1"),
+        "control: a measured 5% record sets it aside"
+    );
+    assert!(
+        md.contains(
+            "| A | 0 / 0 | 1 over exons of listed genes; 1 set aside as common deletions |"
+        ),
+        "{md}"
+    );
+    assert!(md.contains("(1 record, 50% reciprocal overlap)"), "{md}");
+}
+
+/// Reads of an intronless copy of a gene (a processed pseudogene, or cDNA)
+/// split at each exon junction, and Delly calls the skipped intron a short
+/// deletion that can reach a few bases into the exons beside it. Such a
+/// call is kept but flagged and counted; a true exon loss and a deletion
+/// with only one end at an exon edge are not flagged.
+#[test]
+fn a_short_deletion_matching_one_intron_is_flagged() {
+    let f = Fixture::new();
+    let t = Dir::new("intron");
+    let (cc, cp) = f.mid("CFTR", 0);
+    let (pc, pp) = f.mid("PAH", 0);
+    let (gc, gp) = f.mid("GBA1", 0);
+    // Three exons per gene (BED, 0-based half-open), around its middle.
+    let three = |c: &str, p: i64, g: &str| {
+        format!(
+            "{c}\t{}\t{}\t{g}\n{c}\t{}\t{}\t{g}\n{c}\t{}\t{}\t{g}\n",
+            p - 1000,
+            p - 900,
+            p - 500,
+            p - 400,
+            p + 500,
+            p + 600
+        )
+    };
+    let mut beds = [
+        (cc.clone(), cp, "CFTR"),
+        (pc.clone(), pp, "PAH"),
+        (gc.clone(), gp, "GBA1"),
+    ];
+    beds.sort();
+    let exons = t.put(
+        "exons.bed",
+        &beds
+            .iter()
+            .map(|(c, p, g)| three(c, *p, g))
+            .collect::<String>(),
+    );
+    // The deleted bases are the 0-based [POS, END).
+    let a = t.put(
+        "A_intron.vcf",
+        &[
+            HEAD.to_owned(),
+            // CFTR: intron 1 with 3 bases of each exon beside it
+            deldepth(&cc, cp - 903, cp - 497, "2", "0/1", "PRECISE"),
+            // PAH: a true loss of exon 3
+            deldepth(&pc, pp + 450, pp + 650, "2", "0/1", "PRECISE"),
+        ]
+        .concat(),
+    );
+    let b = t.put(
+        "B_intron.vcf",
+        &[
+            HEAD.to_owned(),
+            // GBA1: starts at the end of exon 2, ends inside exon 3
+            deldepth(&gc, gp - 398, gp + 550, "2", "0/1", "PRECISE"),
+        ]
+        .concat(),
+    );
+    let (da, db) = (format!("A={a}"), format!("B={b}"));
+    let (rc, log, rows, md) = empty_screen(
+        &f,
+        &t,
+        "intron",
+        &["--delly", &da, "--delly", &db, "--exons", &exons],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let flag = "it matches one intron of the gene exactly: possible processed-pseudogene or cDNA \
+                artefact, review";
+    let cftr = cell(&rows, "CFTR", "findings_a");
+    assert!(
+        cftr.contains("(406 bp) het, 2 exons of the gene"),
+        "{rows:?}"
+    );
+    assert!(cftr.contains(flag), "{cftr}");
+    let pah = cell(&rows, "PAH", "findings_a");
+    assert!(pah.contains("(200 bp) het, 1 exon of the gene"), "{rows:?}");
+    assert!(!pah.contains("intron"), "{pah}");
+    let gba = cell(&rows, "GBA1", "findings_b");
+    assert!(gba.contains("1 exon of the gene"), "{rows:?}");
+    assert!(!gba.contains("intron"), "{gba}");
+    assert!(
+        md.contains(
+            "| A | 0 / 0 | 2 over exons of listed genes; 1 matching one intron exactly, flagged as a \
+             possible processed-pseudogene or cDNA artefact |"
+        ),
+        "{md}"
+    );
+    assert!(
+        md.contains("| B | 0 / 0 | 1 over exons of listed genes |"),
+        "{md}"
     );
 }

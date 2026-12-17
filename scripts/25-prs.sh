@@ -293,7 +293,9 @@ else
 fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
-N_TARGET=$({ gzip -dc "$TARGET" | grep -vc '^#'; } || true)
+# A read error (a truncated or corrupt file) stops the step: only grep's own
+# "no line" (exit 1) means zero records (tests/test_prs_zero_matches.sh).
+N_TARGET=$(gzip -dc "$TARGET" | { grep -vc '^#' || { grc=$?; [ "$grc" -eq 1 ] || exit "$grc"; }; })
 echo "  ${N_TARGET} genotype records for pgsc_calc"
 
 # --- 4. pgsc_calc ------------------------------------------------------------------

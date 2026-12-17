@@ -1,0 +1,1 @@
+- The FAQ answer on 23andMe and AncestryDNA data now says that a rare pathogenic ClinVar hit from chip data is often a false positive (4.2% of pathogenic BRCA1/BRCA2 chip calls confirmed in a UK Biobank comparison, Weedon et al. 2021), that such a hit needs a clinical test before anyone acts on it, and that sites the chip did not test are not assessed.

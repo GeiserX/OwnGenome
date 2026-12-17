@@ -30,6 +30,9 @@ const ORIGIN_EDGE: [(i128, i128); 2] = [(1, 500), (16000, 16569)];
 /// the chrM calls it merges: the control region came from Mutect2 on chrM
 /// rotated by 8000 bp, where the origin lies mid-sequence.
 const SHIFTED_MARK: &str = "##og_shifted_pass=";
+/// The INFO flag (og-vcf's `shift::LINEAR_PASS`) on a linear-pass call that
+/// shift-back keeps in the control region: its edge caveat still holds.
+const LINEAR_PASS: &str = "OG_LINEAR_PASS";
 const CLINVAR_PLP: [&str; 3] = [
     "Pathogenic",
     "Likely_pathogenic",
@@ -53,10 +56,16 @@ fn n_chars(x: &str) -> i128 {
     x.chars().count() as i128
 }
 
-/// The rCRS positions a chrM allele changes.
+/// The rCRS positions a chrM allele changes. VCF pads a deletion at the
+/// start of a contig with the base after it, as og vcf shift-back writes a
+/// deletion of m.1 to m.k (REF `m.1..m.(k+1)`, ALT `m.(k+1)`): there the
+/// changed bases end before the padding base. Any other indel is padded
+/// with the base before it.
 fn mito_span(pos: i128, r: &str, a: &str) -> (i128, i128) {
     if n_chars(r) == n_chars(a) {
         (pos, pos + n_chars(r) - 1)
+    } else if pos == 1 && n_chars(a) == 1 && n_chars(r) > 1 && r.ends_with(a) && !r.starts_with(a) {
+        (1, n_chars(r) - 1)
     } else {
         (pos + 1, pos + (n_chars(r) - 1).max(1))
     }
@@ -406,8 +415,24 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let shifted = shifted_pass(&p.path)?;
-    // After the shifted pass no call sits next to a reference end.
-    let edge = |pos: i128, r: &str, a: &str| shifted.is_none() && at_origin_edge(pos, r, a);
+    // After the shifted pass no call sits next to a reference end, except a
+    // linear-pass call the merge kept where a rotated call crossed the origin.
+    // Each of its alleles is kept trimmed (`min_allele`), the form the
+    // annotation rows and `at_origin_edge` use, so a padded allele at m.1
+    // and its row at m.2 get the same flag.
+    let linear_kept: HashSet<_> = records
+        .iter()
+        .filter(|r| r.len() > 7 && r[7].split(';').any(|k| k == LINEAR_PASS))
+        .filter_map(|r| {
+            let pos: i128 = r[1].parse().ok()?;
+            Some(r[4].split(',').map(move |a| min_allele(pos, &r[3], a)))
+        })
+        .flatten()
+        .collect();
+    let edge = |pos: i128, r: &str, a: &str| {
+        (shifted.is_none() || linear_kept.contains(&min_allele(pos, r, a)))
+            && at_origin_edge(pos, r, a)
+    };
     let (mut passed, mut het, mut het_edge, mut het_low) = (0usize, 0usize, 0usize, 0usize);
     let (mut polyc, mut sites) = (Vec::new(), Vec::new());
     let mut rejected = HashSet::new();
@@ -447,35 +472,29 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             continue;
         };
         let fractions: Vec<_> = val[i].split(',').collect();
-        let afs: Result<Vec<f64>, _> = passing_alts
-            .iter()
-            .filter_map(|(i, _, _)| fractions.get(*i).copied())
-            .filter(|x| !matches!(*x, "" | "."))
-            .map(pycompat::num::parse_float)
-            .collect();
-        let Some(af) = afs.ok().and_then(py_max) else {
-            continue;
-        };
-        if !(HET_LOW..HET_HIGH).contains(&af) {
-            continue;
-        }
         let pos = py_int(Some(&r[1]))?;
-        let alt = passing_alts
-            .iter()
-            .map(|(_, a, _)| *a)
-            .collect::<Vec<_>>()
-            .join(",");
-        if passing_alts.iter().any(|(_, a, _)| in_polyc(pos, &r[3], a)) {
-            polyc.push(
-                Obj::new()
-                    .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
-                    .set("af", round(af, 3))
-                    .val(),
-            );
-        } else {
+        // Each passing alternate at its own fraction: a multiallelic site can
+        // hold a major and a minor allele, and the minor one is its own call.
+        // The poly-C alleles of a site stay one length-heteroplasmy entry.
+        let mut polyc_alts: Vec<(&str, f64)> = Vec::new();
+        for (j, a, _) in &passing_alts {
+            let Some(af) = fractions
+                .get(*j)
+                .filter(|x| !matches!(**x, "" | "."))
+                .and_then(|x| pycompat::num::parse_float(x).ok())
+            else {
+                continue;
+            };
+            if !(HET_LOW..HET_HIGH).contains(&af) {
+                continue;
+            }
+            if in_polyc(pos, &r[3], a) {
+                polyc_alts.push((a, af));
+                continue;
+            }
             // Flagged calls stay counted: the flags say why one is less
             // reliable, they never hide it.
-            let at_edge = passing_alts.iter().any(|(_, a, _)| edge(pos, &r[3], a));
+            let at_edge = edge(pos, &r[3], a);
             let low = low_af(af);
             het += 1;
             het_edge += usize::from(at_edge);
@@ -484,10 +503,23 @@ pub fn mito(c: &Ctx<'_>) -> Out {
                 Obj::new()
                     .set("pos", Value::Int(pos))
                     .set("ref", s(&r[3]))
-                    .set("alt", s(&alt))
+                    .set("alt", s(a))
                     .set("af", round(af, 3))
                     .set("origin_edge", Value::Bool(at_edge))
                     .set("low_af", Value::Bool(low))
+                    .val(),
+            );
+        }
+        if let Some(af) = py_max(polyc_alts.iter().map(|(_, af)| *af)) {
+            let alt = polyc_alts
+                .iter()
+                .map(|(a, _)| *a)
+                .collect::<Vec<_>>()
+                .join(",");
+            polyc.push(
+                Obj::new()
+                    .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
+                    .set("af", round(af, 3))
                     .val(),
             );
         }
@@ -542,9 +574,10 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             }
             o.put("polyc", Value::Bool(in_polyc(pos, rf, al)));
             o.put("origin_edge", Value::Bool(edge(pos, rf, al)));
-            // Low level only when heteroplasmic: a homoplasmic or absent AF
-            // is not a low-level call.
-            o.put("low_af", Value::Bool(het_row && af.is_some_and(low_af)));
+            // Low level from the AF alone: a P/LP call under the 5% floor of
+            // the heteroplasmy count is less reliable than one at 7%, not
+            // more. A homoplasmic or absent AF is not a low-level call.
+            o.put("low_af", Value::Bool(af.is_some_and(low_af)));
             listed.push(o.val());
         }
     }
@@ -685,6 +718,40 @@ mod tests {
         }
     }
 
+    /// Each passing alternate of a multiallelic site is read at its own
+    /// fraction: a minor 0.08 allele beside a 0.90 one is its own low-AF row,
+    /// and a 0.06 allele beside a near-homoplasmic 0.96 one is not lost.
+    #[test]
+    fn each_alternate_of_a_multiallelic_site_keeps_its_own_fraction() {
+        let d = section(
+            "chrM\t8000\t.\tC\tT,A\t50\tPASS\t.\tGT:AF\t0/1/2:0.90,0.08\n\
+             chrM\t9000\t.\tG\tA,C\t50\tPASS\t.\tGT:AF\t0/1/2:0.96,0.06\n",
+            "",
+        );
+        let rows: Vec<(&Value, &Value, &Value, &Value)> = items(at(&d, &["heteroplasmic_sites"]))
+            .iter()
+            .map(|x| {
+                (
+                    at(x, &["pos"]),
+                    at(x, &["alt"]),
+                    at(x, &["af"]),
+                    at(x, &["low_af"]),
+                )
+            })
+            .collect();
+        let (t, f) = (Value::Bool(true), Value::Bool(false));
+        assert_eq!(
+            rows,
+            [
+                (&Value::Int(8000), &s("T"), &Value::Float(0.9), &f),
+                (&Value::Int(8000), &s("A"), &Value::Float(0.08), &t),
+                (&Value::Int(9000), &s("C"), &Value::Float(0.06), &t),
+            ]
+        );
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(3));
+        assert_eq!(at(&d, &["heteroplasmic_low_af"]), &Value::Int(2));
+    }
+
     #[test]
     fn origin_edge_call_is_flagged_and_stays_counted() {
         let d = section(
@@ -749,6 +816,46 @@ mod tests {
             Value::Object(m) => assert!(!m.contains_key("shifted_pass")),
             _ => panic!("not an object"),
         }
+    }
+
+    #[test]
+    fn a_linear_call_kept_by_the_shifted_merge_keeps_its_origin_flag() {
+        // shift-back keeps a linear call where a rotated call across the
+        // origin was dropped; that call never had the rotated alignment.
+        let body = "chrM\t16\t.\tA\tT\t50\tPASS\tOG_LINEAR_PASS\tGT:AF\t0/1:0.12\n\
+             chrM\t16050\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.30\n";
+        let annot = "chrM\t16\tA\tT\tPASS\t0.12\t5\tPathogenic\t.\t.\t.\t.\t.\n";
+        let mark = "chrM:16025-16569 and chrM:1-575 from the rotated chrM";
+        let head = format!(
+            "##fileformat=VCFv4.2\n{SHIFTED_MARK}{mark}\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        );
+        let d = section_with(&head, body, annot);
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(2));
+        assert_eq!(at(&d, &["heteroplasmic_origin_edge"]), &Value::Int(1));
+        let sites = items(at(&d, &["heteroplasmic_sites"]));
+        assert_eq!(at(&sites[0], &["origin_edge"]), &Value::Bool(true));
+        assert_eq!(at(&sites[1], &["origin_edge"]), &Value::Bool(false));
+        let v = &items(at(&d, &["annotation", "variants"]))[0];
+        assert_eq!(at(v, &["origin_edge"]), &Value::Bool(true));
+    }
+
+    #[test]
+    fn a_padded_linear_call_and_its_trimmed_row_share_the_origin_flag() {
+        // GAT>GACT at m.1 is A>AC at m.2 once trimmed, the form of its row
+        // in the annotation list. Both outputs give it the same flag.
+        let body = "chrM\t1\t.\tGAT\tGACT\t50\tPASS\tOG_LINEAR_PASS\tGT:AF\t0/1:0.12\n";
+        let annot = "chrM\t2\tA\tAC\tPASS\t0.12\t5\tPathogenic\t.\t.\t.\t.\t.\n";
+        let mark = "chrM:16025-16569 and chrM:1-575 from the rotated chrM";
+        let head = format!(
+            "##fileformat=VCFv4.2\n{SHIFTED_MARK}{mark}\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        );
+        let d = section_with(&head, body, annot);
+        let sites = items(at(&d, &["heteroplasmic_sites"]));
+        assert_eq!(at(&sites[0], &["origin_edge"]), &Value::Bool(true));
+        let v = &items(at(&d, &["annotation", "variants"]))[0];
+        assert_eq!(at(v, &["origin_edge"]), &Value::Bool(true));
     }
 
     #[test]
@@ -870,6 +977,21 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_call_under_the_heteroplasmy_floor_is_flagged_low_af() {
+        // 3% is under the 5% floor of the heteroplasmy count, but a PASS
+        // ClinVar P/LP call is listed at any AF: it carries the flag.
+        let d = section(
+            "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.03\n",
+            "chrM\t3243\tA\tG\tPASS\t0.03\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0\n",
+        );
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(0));
+        assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
+        let listed = items(at(&d, &["annotation", "variants"]));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(at(&listed[0], &["low_af"]), &Value::Bool(true));
+    }
+
+    #[test]
     fn low_level_m3243_is_flagged_and_keeps_attention() {
         let d = section(
             "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.07\n\
@@ -900,5 +1022,21 @@ mod tests {
         // A homoplasmic call is never low level.
         assert_eq!(at(&listed[1], &["low_af"]), &f);
         assert_eq!(at(&listed[1], &["origin_edge"]), &f);
+    }
+
+    #[test]
+    fn a_deletion_of_m1_padded_after_it_spans_only_the_deleted_bases() {
+        // A deletion of m.1-302, padded with m.303: REF is 303 bases.
+        let r = format!("G{}C", "A".repeat(301));
+        assert_eq!(mito_span(1, &r, "C"), (1, 302));
+        assert!(!in_polyc(1, &r, "C"));
+        // m.303 is the padding base, so the call counts as heteroplasmic.
+        let body = format!("chrM\t1\t.\t{r}\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n");
+        let d = section(&body, "");
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
+        // Padded before the deleted bases, as everywhere else, it reaches m.303.
+        let left = format!("G{}", "C".repeat(302));
+        assert_eq!(mito_span(1, &left, "G"), (2, 303));
+        assert!(in_polyc(1, &left, "G"));
     }
 }

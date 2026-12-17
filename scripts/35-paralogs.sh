@@ -92,6 +92,9 @@ POP=${PARASCOPY_POPULATION:-EUR}
 MODELS="${DATA}/models_GRCh38_1KGP/${POP}"
 TABLE="${DATA}/homology_table/GRCh38.bed.gz"
 LOCI=${PARALOG_LOCI:-${PGP_ROOT}/assets/paralog_loci.tsv}
+# SMN2's copy of SMN1 exon 7 c.840 (the catalog's SMN1 position, chr5:70951946):
+# the precheck of the SMN1 row counts reads there too.
+SMN2_EXON7=chr5:70076526-70076526
 # The sex of the chrX and chrY interval rows: the declared sex (the argument)
 # only, as in Nextflow, so both give the same table; none means unknown.
 case "$SEX" in
@@ -194,17 +197,22 @@ for spec in $SPECS; do
   # no read over its region (a BAM of part of the genome), or when Parascopy
   # fails on it; the other rows still run.
   reason="" reads=x
+  # SMN1 exon 7: with no SMN1 copy left, the reads there carry SMN2's base
+  # and align to SMN2's exon 7, and Parascopy reads both copies together.
+  # So the row has input when either copy has a read.
+  count_at=("$region") where=$region
+  if [ "$model" = SMN1.gz ]; then count_at+=("$SMN2_EXON7") where="${region} or ${SMN2_EXON7}"; fi
   if [ -f "${MODELS}/${model}" ]; then
     # primary alignments only: no unmapped (0x4), secondary or supplementary
     reads=$(run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-      samtools view -c -F 0x904 "$(cpath "$BAM")" "$region") || reads=x
+      samtools view -c -F 0x904 "$(cpath "$BAM")" "${count_at[@]}") || reads=x
   fi
   if [ ! -f "${MODELS}/${model}" ]; then
     reason="no model ${model} in the installed Parascopy data (${POP})"
   elif ! [[ "$reads" =~ ^[0-9]+$ ]]; then
     reason="could not count reads over ${region} (samtools failed)"
   elif [ "$reads" -eq 0 ]; then
-    reason="no read over ${region}"
+    reason="no read over ${where}"
   elif run_in --cpus "${THREADS}" --memory 8g "${PARASCOPY_IMAGE}" \
          parascopy cn-using "$(cpath "${MODELS}/${model}")" \
            -i "$(cpath "$BAM")::${SAMPLE}" \

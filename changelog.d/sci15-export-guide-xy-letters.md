@@ -1,0 +1,1 @@
+- The consumer export guide now describes the strict reader's genotype rule as it is: in the 23andMe layout two letters on the autosomes, one or two on X and Y, and only one on MT (it said one letter only on X, Y and MT).

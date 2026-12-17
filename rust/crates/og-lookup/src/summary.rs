@@ -141,13 +141,32 @@ fn s(v: &Value) -> String {
     py_str(v).unwrap_or_default()
 }
 
-/// One entry as `key=value` pairs, cut at `limit` characters.
+/// The keys that lead an entry, so the cut at `limit` never removes them:
+/// the short flag that a call may not be what it looks like, then the
+/// locus, then the longer flag texts (why the call is unverified, step 06's
+/// cDNA read check). The locus comes before the long texts, so a hit never
+/// loses its position and alleles to them.
+const LEAD_KEYS: [&str; 7] = [
+    "low_confidence",
+    "chrom",
+    "pos",
+    "ref",
+    "alt",
+    "call_evidence",
+    "cdna",
+];
+
+/// One entry as `key=value` pairs, cut at `limit` characters: the
+/// `LEAD_KEYS` first, then the rest in order. A nested object of scalars
+/// is written without its null and empty members.
 pub fn flat(d: &Value, limit: usize) -> String {
     let Value::Object(o) = d else {
         return String::new();
     };
+    let flags = LEAD_KEYS.iter().filter_map(|k| o.get_key_value(*k));
+    let rest = o.iter().filter(|(k, _)| !LEAD_KEYS.contains(&k.as_str()));
     let mut parts = Vec::new();
-    for (k, v) in o {
+    for (k, v) in flags.chain(rest) {
         match v {
             Value::Str(x) if x.is_empty() => {}
             v if scalar(v) => parts.push(format!("{k}={}", s(v))),
@@ -157,9 +176,15 @@ pub fn flat(d: &Value, limit: usize) -> String {
                     a.iter().map(s).collect::<Vec<_>>().join(",")
                 ));
             }
-            Value::Object(m) if !m.is_empty() && m.values().all(scalar) => {
-                let items: Vec<String> = m.iter().map(|(a, b)| format!("{a}: {}", s(b))).collect();
-                parts.push(format!("{k}={}", items.join("; ")));
+            Value::Object(m) if m.values().all(|b| scalar(b) || matches!(b, Value::Null)) => {
+                let items: Vec<String> = m
+                    .iter()
+                    .filter(|(_, b)| scalar(b) && !matches!(b, Value::Str(x) if x.is_empty()))
+                    .map(|(a, b)| format!("{a}: {}", s(b)))
+                    .collect();
+                if !items.is_empty() {
+                    parts.push(format!("{k}={}", items.join("; ")));
+                }
             }
             _ => {}
         }
@@ -172,6 +197,29 @@ pub fn flat(d: &Value, limit: usize) -> String {
         cut.push_str("...");
         cut
     }
+}
+
+/// Step 06's cDNA/transgene read check of an entry, in words, when it
+/// flagged the variant: its alt reads are clipped at exon edges, the mark
+/// of spliced cDNA or a vector, not of a germline variant.
+fn cdna_flagged(h: &Value) -> Option<String> {
+    let Value::Object(o) = h else {
+        return None;
+    };
+    let Some(Value::Object(c)) = o.get("cdna") else {
+        return None;
+    };
+    if !matches!(c.get("check"), Some(Value::Str(x)) if x == "flagged") {
+        return None;
+    }
+    let mut line = "cDNA/transgene read check: flagged".to_owned();
+    if let Some(Value::Str(note)) = c.get("note").filter(|v| truthy(v)) {
+        line += &format!(" - {note}");
+    }
+    if let Some(Value::Str(construct)) = c.get("construct").filter(|v| truthy(v)) {
+        line += &format!(" (construct: {construct})");
+    }
+    Some(line)
 }
 
 /// The sample's inferred sex from `summary.json` (`sex_check` or `sample_qc`),
@@ -268,7 +316,12 @@ pub fn lines(
         };
         out.push(format!("  {title} (step {step}){stale}:"));
         for h in hits.iter().take(20) {
-            out.push(format!("    - {}", flat(h, 300)));
+            if let Some(flagged) = cdna_flagged(h) {
+                out.push(format!("    - {flagged}"));
+                out.push(format!("      {}", flat(h, 300)));
+            } else {
+                out.push(format!("    - {}", flat(h, 300)));
+            }
         }
         if hits.len() > 20 {
             let source = match sec_o.get("source") {
@@ -334,5 +387,94 @@ mod tests {
         );
         assert_eq!(flat(&d, 300), "b=True, c=1.0, d=1,x,False, f=k: 2");
         assert_eq!(flat(&v(r#"{"a": "ééééé"}"#), 6), "a=é...");
+    }
+
+    /// A summary whose ClinVar section has one hit in GENEA with `cdna`.
+    fn clinvar_hit(cdna: &str, extra: &str) -> Summary {
+        Ok(v(&format!(
+            r#"{{"sections": {{"clinvar": {{"title": "ClinVar", "state": "ok", "step": "06",
+            "data": {{"hits": [{{"gene": "GENEA", "variant": "chr7:250 C>T", "genotype": "0/1",
+            "significance": "Pathogenic"{extra}, "cdna": {cdna}}}]}}}}}}}}"#
+        )))
+    }
+
+    fn genea(s: &Summary) -> Vec<String> {
+        let genes = BTreeSet::from(["GENEA".to_owned()]);
+        lines(Some(s), &genes, None).unwrap()
+    }
+
+    #[test]
+    fn a_flagged_cdna_check_gets_its_own_line() {
+        let s = clinvar_hit(
+            r#"{"check": "flagged", "note": "possible cDNA/transgene contamination: check the reads",
+            "alt_reads": 9, "alt_clipped": 8, "ref_reads": 10, "ref_clipped": 0, "construct": null}"#,
+            "",
+        );
+        let out = genea(&s);
+        assert_eq!(
+            out[1],
+            "    - cDNA/transgene read check: flagged - possible cDNA/transgene contamination: check the reads"
+        );
+        assert!(
+            out[2].starts_with(
+                "      cdna=check: flagged; note: possible cDNA/transgene contamination: check the reads; \
+                 alt_reads: 9; alt_clipped: 8; ref_reads: 10; ref_clipped: 0, gene=GENEA"
+            ),
+            "{out:?}"
+        );
+        let s = clinvar_hit(
+            r#"{"check": "flagged", "note": "", "construct": "a vector"}"#,
+            "",
+        );
+        assert_eq!(
+            genea(&s)[1],
+            "    - cDNA/transgene read check: flagged (construct: a vector)"
+        );
+    }
+
+    #[test]
+    fn a_clear_cdna_check_adds_no_line_and_flags_survive_the_cut() {
+        let s = clinvar_hit(
+            r#"{"check": "clear", "note": "", "alt_reads": 9, "construct": null}"#,
+            &format!(
+                r#", "comment": "{}", "low_confidence": true"#,
+                "x".repeat(400)
+            ),
+        );
+        let out = genea(&s);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(
+            out[1].starts_with(
+                "    - low_confidence=True, cdna=check: clear; alt_reads: 9, gene=GENEA"
+            ),
+            "{out:?}"
+        );
+        assert!(out[1].ends_with("..."), "{out:?}");
+    }
+
+    #[test]
+    fn the_locus_survives_the_cut_before_long_flag_texts() {
+        // A call with no DP or GQ and a flagged cDNA check that names its
+        // construct: the flag texts alone pass 250 characters.
+        let s: Summary = Ok(v(
+            r#"{"sections": {"clinvar": {"title": "ClinVar", "state": "ok", "step": "06",
+            "data": {"hits": [{"stars": 2, "chrom": "chr21", "pos": 25891796, "ref": "C", "alt": "A",
+            "genotype": "0/1", "gene": "APP", "significance": "Pathogenic",
+            "review_status": "criteria_provided,_multiple_submitters,_no_conflicts",
+            "combined_allele": "", "dp": null, "gq": null, "low_confidence": true,
+            "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+            "cdna": {"check": "flagged", "note": "possible cDNA/transgene contamination: check the reads",
+            "alt_reads": 9, "alt_clipped": 8, "ref_reads": 10, "ref_clipped": 0,
+            "construct": "pcDNA3.1(+) mammalian expression vector"}}]}}}}"#,
+        ));
+        let genes = BTreeSet::from(["APP".to_owned()]);
+        let out = lines(Some(&s), &genes, None).unwrap();
+        assert!(
+            out[2].starts_with(
+                "      low_confidence=True, chrom=chr21, pos=25891796, ref=C, alt=A, call_evidence="
+            ),
+            "{out:?}"
+        );
+        assert!(out[2].ends_with("..."), "{out:?}");
     }
 }

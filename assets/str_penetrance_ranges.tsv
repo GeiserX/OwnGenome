@@ -10,4 +10,5 @@
 # locus: the ExpansionHunter locus id (REPID). min, max: the range, in repeat units, both ends included.
 # label: what the summary says beside a count in the range. citation: the GeneReviews chapter that defines the range.
 locus	min	max	label	citation
+AR	36	37	reduced penetrance (may or may not cause spinal and bulbar muscular atrophy in a male, who has one AR copy; full penetrance from 38)	GeneReviews: Spinal and Bulbar Muscular Atrophy, https://www.ncbi.nlm.nih.gov/books/NBK1333/
 HTT	36	39	reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)	GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/

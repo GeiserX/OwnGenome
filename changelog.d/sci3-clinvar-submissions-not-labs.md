@@ -1,0 +1,1 @@
+- The conflicting ClinVar list now says its counts are ClinVar submissions, not labs: the HTML column reads "ClinVar submissions by class", and the note under the list says one lab can submit more than once, for example for different conditions, and that the ClinVar record names each submitter and its condition.

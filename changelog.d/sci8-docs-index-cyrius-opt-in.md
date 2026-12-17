@@ -1,0 +1,1 @@
+- The docs home page now says Cyrius is opt-in under a non-commercial licence, and that without it PharmCAT gets no CYP2D6 consensus call.

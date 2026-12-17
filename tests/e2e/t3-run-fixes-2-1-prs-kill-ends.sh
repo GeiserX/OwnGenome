@@ -151,6 +151,8 @@ NFCONF
     case "$(readlink "${p}/cwd" 2>/dev/null)" in "${T}"/*) left=$((left + 1)) ;; esac
   done
   check_eq "${killed}: no task of the run is still running after it ends" "$left" 0
+  # A red run keeps how its tasks ended and the runner's state (#2138).
+  keep_task_evidence "$T" "$killed"
   rm -rf "$T"
 }
 

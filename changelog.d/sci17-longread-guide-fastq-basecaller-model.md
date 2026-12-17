@@ -1,0 +1,1 @@
+- The long-read guide no longer says an ONT FASTQ does not carry the basecaller model. MinKNOW and Dorado FASTQ headers usually name it; the guide now shows how to read it and says step 02b does not read it from a FASTQ, so `BASECALL_MODEL` must be set from there.

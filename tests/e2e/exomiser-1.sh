@@ -16,8 +16,12 @@
 #     38 leaves it, parents and sibling unaffected: FGFR2 (de novo) at rank 1;
 #     the sibling, who lacks the variant, named affected: FGFR2 drops out of
 #     the dominant ranks;
+#     the genotypes are in the VCF's sample order, which is not the PED's, so
+#     the words name the proband as the carrier;
 #   - the three modules in a small Nextflow workflow: the same files as step 48,
-#     byte for byte;
+#     for the one person and for the family (an empty PED for the one person),
+#     but for what Exomiser draws or picks afresh on each run (the p-value, and
+#     the disease it names among those of equal score);
 #   - main.nf -stub with --hpo: the tool turns on, its files reach HTML_REPORT;
 #     --tools exomiser without --hpo, and a malformed --hpo, stop the run.
 . "$(dirname "$0")/lib.sh"
@@ -190,6 +194,20 @@ check_eq "with the de novo variant" "$(cell "${XF}/${P}_exomiser_top.tsv" 1 vari
 check "the PED gives the proband status 2 and the others 1" \
   awk -F'\t' -v p="$P" '{s[$2] = $6} END {exit !(s[p] == 2 && s["ISDBM322015"] == 1 && s["ISDBM322016"] == 1 && s["ISDBM322018"] == 1)}' "${XF}/${P}_exomiser.ped"
 check "and the parents of the proband" awk -F'\t' -v p="$P" '$2 == p && $3 == "ISDBM322016" && $4 == "ISDBM322018" {f = 1} END {exit !f}' "${XF}/${P}_exomiser.ped"
+# The order of Exomiser's GENOTYPE: the VCF's samples (ISDBM322015, 16, 17, 18),
+# not the order of Exomiser's own PED or of pedigree.tsv (16, 18, 15, 17). Only
+# the proband carries the planted variant, so a genotype list in any other
+# order puts the 0/1 elsewhere and names someone else as the carrier.
+check_eq "the quartet VCF lists the samples 15, 16, 17, 18" \
+  "$(bcf query -l "${FAM}/family.vcf.gz" | tr '\n' ' ')" "ISDBM322015 ISDBM322016 ISDBM322017 ISDBM322018 "
+check_eq "the PED follows the VCF's order" "$(cut -f2 "${XF}/${P}_exomiser.ped" | tr '\n' ' ')" "ISDBM322015 ISDBM322016 ISDBM322017 ISDBM322018 "
+check_eq "Exomiser writes the genotypes in the VCF's order: the proband's 0/1 third" \
+  "$(cell "${XF}/${P}_exomiser_top.tsv" 1 genotype)" "0/0:0/0:0/1:0/0"
+check "and the words name the proband as the carrier" grep -qF \
+  "10:123256215 T>G [ISDBM322015 does not carry it, ISDBM322016 does not carry it, ISDBM322017 heterozygous, ISDBM322018 does not carry it]" \
+  "${XF}/${P}_exomiser.txt"
+rm -rf "${CASE_TMP}/bash-family-out"  # a rerun with the same E2E_WORK must not nest the new copy
+cp -R "$XF" "${CASE_TMP}/bash-family-out"
 
 HPO=$HPO_PF EXOMISER_FAMILY=$FAM EXOMISER_AFFECTED=ISDBM322015 EXOMISER_UNAFFECTED=ISDBM322016,ISDBM322018 run_step 48-exomiser.sh "$P"
 check_step_exit 48-exomiser.sh
@@ -207,6 +225,20 @@ no_pvalue() {
   awk -F'\t' -v OFS='\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "p_value" || $i == "P-VALUE") c = i}
     {o = ""; for (i = 1; i <= NF; i++) if (i != c) o = o (o == "" ? "" : OFS) $i; print o}' "$1"
 }
+# Exomiser 15.1.0 breaks no tie between a gene's diseases (or its best models)
+# of equal score: ModelPhenotypeMatch.compareTo compares the score alone, and
+# findTopDiseaseMatch (AcmgAssignmentCalculator) takes the first after a sort on
+# it, so which one a run names follows an order that changes from run to run.
+# Only the documented DOCK8 tie is interchangeable, in both report formats.
+untie() {
+  awk -f "${REPO}/tests/e2e/exomiser-ties.awk" "$1"
+}
+# genes_untied FILE: Exomiser's genes TSV without the p-value and the
+# *_EVIDENCE columns, the text that names each gene's best model.
+genes_untied() {
+  awk -F'\t' -v OFS='\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "P-VALUE" || $i ~ /_EVIDENCE$/) c[i] = 1}
+    {o = ""; for (i = 1; i <= NF; i++) if (!(i in c)) o = o (o == "" ? "" : OFS) $i; print o}' "$1"
+}
 if command -v nextflow >/dev/null; then
   NP="${CASE_TMP}/project"
   rm -rf "$NP" && mkdir -p "$NP"
@@ -214,15 +246,36 @@ if command -v nextflow >/dev/null; then
   cat > "${NP}/main.nf" <<NF
 include { EXOMISER_PREPARE; EXOMISER; EXOMISER_REPORT } from '${REPO}/modules/local/exomiser/main'
 
+// The channels main.nf builds: one person's VCF with no index and no
+// pedigree, or (--pedigree) the family's joint call, its index and pedigree.tsv.
 workflow {
     data = channel.value(file('${D}'))
-    EXOMISER_PREPARE(channel.of([[id: '${S}'], file('${GENOME_DIR}/${S}/vcf/${S}.vcf.gz')]), '${HPO_PF}', data)
-    EXOMISER(EXOMISER_PREPARE.out.analysis, data)
-    EXOMISER_REPORT(EXOMISER.out.variants.join(EXOMISER_PREPARE.out.terms))
+    def fam = params.pedigree as boolean
+    input = channel.of([[id: params.sample], file(params.vcf),
+                        fam ? file(params.vcf + '.tbi') : [], fam ? file(params.pedigree) : []])
+    EXOMISER_PREPARE(input, '${HPO_PF}', params.affected ?: '', params.unaffected ?: '', data)
+    EXOMISER(
+        input.map { m, v, t, _p -> [m, v, t] }
+            .join(EXOMISER_PREPARE.out.analysis)
+            .join(EXOMISER_PREPARE.out.ped, remainder: true)
+            .map { m, v, t, a, p -> [m, v, t, a, p ?: []] },
+        data
+    )
+    EXOMISER_REPORT(
+        EXOMISER.out.variants.join(EXOMISER_PREPARE.out.terms)
+            .join(EXOMISER_PREPARE.out.ped, remainder: true)
+            .filter { row -> row[1] != null }   // a PED alone: EXOMISER failed and was ignored
+            .map { m, v, t, p -> [m, v, t, p ?: []] }
+    )
 }
 NF
   cat > "${NP}/nextflow.config" <<NFCONF
 params.outdir = '${CASE_TMP}/nf-out'
+params.sample = '${S}'
+params.vcf = '${GENOME_DIR}/${S}/vcf/${S}.vcf.gz'
+params.pedigree = null
+params.affected = null
+params.unaffected = null
 params.publish_dir_mode = 'copy'
 params.exomiser_assembly = 'hg19'
 process.resourceLimits = [ cpus: 4, memory: '8.GB' ]
@@ -235,19 +288,48 @@ NFCONF
   NF_RC=${PIPESTATUS[0]}
   check_eq "nextflow run exits 0" "$NF_RC" 0
   [ "$NF_RC" = 0 ] || grep -E 'Error executing process|Command exit status|Command error' -A 8 "${CASE_TMP}/.nextflow.log" | head -60
-  for f in "${S}_exomiser.txt" "${S}_exomiser_terms.tsv"; do
-    check "the module's ${f} is step 48's, byte for byte" cmp -s "${CASE_TMP}/bash-out/${f}" "${CASE_TMP}/nf-out/${S}/exomiser/${f}"
-  done
+  check "the module's ${S}_exomiser_terms.tsv is step 48's, byte for byte" \
+    cmp -s "${CASE_TMP}/bash-out/${S}_exomiser_terms.tsv" "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_terms.tsv"
+  check "the module's ${S}_exomiser.txt is step 48's but for the tied disease names" \
+    cmp -s <(untie "${CASE_TMP}/bash-out/${S}_exomiser.txt") <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.txt")
   # Exomiser draws the random scores behind its p-value afresh on every run
   # (CombinedScorePvalueCalculator), so the two tables match without it.
-  for f in "${S}_exomiser_top.tsv" "${S}_exomiser.genes.tsv"; do
-    check "the module's ${f} is step 48's but for the p-value" \
-      cmp -s <(no_pvalue "${CASE_TMP}/bash-out/${f}") <(no_pvalue "${CASE_TMP}/nf-out/${S}/exomiser/${f}")
-  done
+  check "the module's ${S}_exomiser_top.tsv is step 48's but for the p-value and the tied disease names" \
+    cmp -s <(no_pvalue <(untie "${CASE_TMP}/bash-out/${S}_exomiser_top.tsv")) \
+      <(no_pvalue <(untie "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser_top.tsv"))
+  check "the module's ${S}_exomiser.genes.tsv is step 48's but for the p-value and the tied models" \
+    cmp -s <(genes_untied "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv") <(genes_untied "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.genes.tsv")
   check "and the p-value column was there to take out" \
     test "$(no_pvalue "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv" | head -n 1 | awk -F'\t' '{print NF}')" \
     -lt "$(head -n 1 "${CASE_TMP}/bash-out/${S}_exomiser.genes.tsv" | awk -F'\t' '{print NF}')"
   check "the module publishes Exomiser's HTML" test -s "${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.html"
+  check "and an empty PED, for one person's VCF" \
+    sh -c "test -e '${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.ped' && test ! -s '${CASE_TMP}/nf-out/${S}/exomiser/${S}_exomiser.ped'"
+
+  # The family run (--exomiser_family in main.nf) on the quartet of section 3,
+  # parents and sibling unaffected: the same files as step 48's family run.
+  echo "+ nextflow run (the three modules, family run on ${P})"
+  ( cd "$CASE_TMP" && nextflow run "${NP}/main.nf" -ansi-log false -c "${REPO}/conf/containers.config" \
+      -work-dir "${CASE_TMP}/work-family" --outdir "${CASE_TMP}/nf-family-out" --sample "$P" \
+      --vcf "${GENOME_DIR}/${FAM}/family.vcf.gz" --pedigree "${GENOME_DIR}/${FAM}/pedigree.tsv" \
+      --unaffected ISDBM322015,ISDBM322016,ISDBM322018 ) 2>&1 | tee "$STEP_LOG"
+  NF_RC=${PIPESTATUS[0]}
+  check_eq "the family nextflow run exits 0" "$NF_RC" 0
+  [ "$NF_RC" = 0 ] || grep -E 'Error executing process|Command exit status|Command error' -A 8 "${CASE_TMP}/.nextflow.log" | head -60
+  NFF="${CASE_TMP}/nf-family-out/${P}/exomiser"
+  BFO="${CASE_TMP}/bash-family-out"
+  for f in "${P}_exomiser_terms.tsv" "${P}_exomiser.ped"; do
+    check "the family run's ${f} is step 48's, byte for byte" cmp -s "${BFO}/${f}" "${NFF}/${f}"
+  done
+  check "the family run's ${P}_exomiser.txt is step 48's but for the tied disease names" \
+    cmp -s <(untie "${BFO}/${P}_exomiser.txt") \
+      <(untie "${NFF}/${P}_exomiser.txt")
+  check "the family run's ${P}_exomiser_top.tsv is step 48's but for the p-value and the tied disease names" \
+    cmp -s <(no_pvalue <(untie "${BFO}/${P}_exomiser_top.tsv")) \
+      <(no_pvalue <(untie "${NFF}/${P}_exomiser_top.tsv"))
+  check "the family run's ${P}_exomiser.genes.tsv is step 48's but for the p-value and the tied models" \
+    cmp -s <(genes_untied "${BFO}/${P}_exomiser.genes.tsv") <(genes_untied "${NFF}/${P}_exomiser.genes.tsv")
+  check_eq "and Exomiser gave the proband's 0/1 third, in the VCF's order" "$(cell "${NFF}/${P}_exomiser_top.tsv" 1 genotype)" "0/0:0/0:0/1:0/0"
 
   # The EXOMISER task's own containerOptions replace the docker profile's
   # --network none: the module adds it back, once. Docker refuses the flag
@@ -310,5 +392,5 @@ if command -v nextflow >/dev/null; then
 fi
 
 # 4.7 GB of data and the work folders: no later case reads them.
-rm -rf "${GENOME_DIR:?}/${FAM}" "${GENOME_DIR:?}/${P}" "${D:?}" "${CASE_TMP}/work" "${CASE_TMP}/work-plain" "${CASE_TMP}"/stub-*/work
+rm -rf "${GENOME_DIR:?}/${FAM}" "${GENOME_DIR:?}/${P}" "${D:?}" "${CASE_TMP}/work" "${CASE_TMP}/work-family" "${CASE_TMP}/work-plain" "${CASE_TMP}"/stub-*/work
 finish

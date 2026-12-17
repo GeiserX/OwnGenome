@@ -1,0 +1,1 @@
+- The live repeat expansion card calls its total "Loci in output", as the text report does, and adds a "No call" count. When every locus is a no call, the card says the repeats were not assessed and is flagged for review, instead of sitting under "Assessed, no finding".

@@ -1,0 +1,1 @@
+- HLA typing (step 8) docs now say T1K writes up to two alleles per locus, with a `. 0 -1` placeholder for a homozygote or an unresolved second copy, that DRB3, DRB4 and DRB5 are present on only some haplotypes, and that T1K reports allele series rather than a fixed 4-digit resolution.

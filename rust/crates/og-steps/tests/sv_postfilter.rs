@@ -869,6 +869,62 @@ fn region_rules_and_the_depth_check() {
 }
 
 #[test]
+fn ig_tr_rule_leaves_copy_gains_alone() {
+    // V(D)J recombination cuts DNA out of the receptor loci; it never adds
+    // copies. A duplication inside TRB (here over PRSS1 and PRSS2) keeps
+    // AnnotSV's class, while a deletion of the same span is still moved.
+    let w = Scratch::new("igtr_gain");
+    let rows: [R7; 2] = [
+        (
+            "TRB_DUP",
+            "chr7",
+            142700000,
+            142800000,
+            "DUP",
+            4,
+            "manta",
+            "PRSS1;PRSS2",
+            "GT:DHBFC",
+            "0/1:1.5",
+        ),
+        (
+            "TRB_DEL",
+            "chr7",
+            142700000,
+            142800000,
+            "DEL",
+            4,
+            "manta",
+            "PRSS1;PRSS2",
+            "GT:DHFFC",
+            "0/1:0.5",
+        ),
+    ];
+    let c45 = w.put("igtr.tsv", &table7(&HEAD7, &rows));
+    let o = Opts {
+        rules: Some(asset("sv_rule_regions.tsv")),
+        ..opts(&c45, &w.path("igtr_checked.tsv"))
+    };
+    let (got, _) = run(&o, "ID");
+    assert_eq!(
+        (
+            col(&got, "TRB_DUP", "ACMG_class"),
+            col(&got, "TRB_DUP", "Rule")
+        ),
+        ("4", ""),
+        "a duplication inside TRB keeps AnnotSV's class 4: V(D)J makes no gains"
+    );
+    assert_eq!(
+        (
+            col(&got, "TRB_DEL", "ACMG_class"),
+            col(&got, "TRB_DEL", "Rule")
+        ),
+        ("3", "ig_tr_locus"),
+        "a deletion inside TRB is still moved to class 3 (V(D)J)"
+    );
+}
+
+#[test]
 fn delly_depth_by_sex_and_par() {
     let w = Scratch::new("sex");
     let par = asset("par_grch38.bed");

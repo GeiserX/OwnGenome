@@ -49,7 +49,7 @@ On Nextflow output, which keeps the same per-sample folders, use the output dire
 GENOME_DIR=./results REF_DIR=/path/to/data/reference ./scripts/owngenome-lookup.sh your_name CFTR
 ```
 
-A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
+A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. The chromosome must be one of GRCh38's (1 to 22, X, Y, M or MT) and the position must lie on it; anything else is refused as an invalid query (exit 2), not answered "no call". PLINK and AncestryDNA number X, Y, the X/Y pseudoautosomal region and MT as 23 to 26: `chr23:5000000` is refused with a hint to ask for `chrX:5000000`. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
 
 ## Output
 
@@ -76,17 +76,27 @@ How to read the genotype line:
 | Genotype line | Meaning |
 |---|---|
 | `A/A (homozygous reference, inside the reference block ...)` | you match the reference here; the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
-| `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
+| `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field. A VCF 4.4 or later GT can open with a phase mark (examples under this table); it names no allele. A leading slash marks the first allele unphased, a leading vertical bar phased |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
-| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
+| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, a failed caller filter, or a reference block of more than one base that records neither its lowest depth (MIN_DP) nor a genotype quality. The original GT and available depth and quality are shown |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
+| `not resolved (the annotated VCF calls a variant at this position but the gVCF has a reference block here ...)` | step 13 left-aligns indels and the gVCF keeps the caller's position, so in a repeat one indel can sit at different positions in the two files. The `gVCF reading:` line below shows what the block says; read the `variant:` line and check the reads |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
-For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
+A VCF 4.4 or later GT that opens with a phase mark, unphased and phased:
 
-Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
+```text
+/0/1
+|0|1
+```
+
+For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. A block's DP is not the depth at each of its bases, so a block of more than one base with no minimum depth counts only when it has a genotype quality. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
+
+In the reports part, each entry is one line of `key=value` pairs, cut at 300 characters. The entry starts with the `low_confidence` mark, then the locus (`chrom`, `pos`, `ref`, `alt`), then the longer marks that say a call or a variant may not be what it looks like (`call_evidence`, `cdna`), so the cut never removes the marks or the locus. When step 6's cDNA/transgene read check flagged a ClinVar hit, a line `cDNA/transgene read check: flagged` with the check's note comes before the entry: its alt reads are clipped at exon edges, the mark of spliced cDNA, a vector or a processed retrocopy rather than of a plain variant, so check the reads before trusting the call.
+
+Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. That file holds only the Pathogenic and Likely pathogenic records, so the line shows a class only for a variant that release calls P/LP. For any other annotated variant it reads `not listed as pathogenic or likely pathogenic in this release`: a benign, uncertain or conflicting class in the current release is not shown, and neither is a variant ClinVar does not list. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first. A variant that the cache still calls pathogenic but the current release has downgraded shows the cache's class under the `not listed` line.
 
 ## Runtime
 

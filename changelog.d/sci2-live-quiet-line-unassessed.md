@@ -1,0 +1,1 @@
+- A long card on the live page no longer folds a "not determined", "not typed" or "not called" line together with the absent ones. Such a line, for example an HLA drug-safety allele that was not typed, now always stays in view.

@@ -79,17 +79,8 @@ done
 
 echo "=== ClinVar Pathogenic Screen: ${SAMPLE} ==="
 
-# bin/og recheck --refresh-clinvar holds this lock while it replaces the ClinVar files every sample
-# shares; the screen holds it shared on fd 7 until it ends, so it waits for a refresh going on and a refresh
-# refuses while it reads. Without flock (macOS: brew install flock) nothing waits here.
-CVLOCK="${GENOME_DIR}/clinvar/.refresh.lock"
-if [ -d "${GENOME_DIR}/clinvar" ] && command -v flock >/dev/null 2>&1; then
-  [ -e "$CVLOCK" ] || : 2>/dev/null >> "$CVLOCK" || true
-  if [ -r "$CVLOCK" ]; then
-    exec 7<"$CVLOCK"
-    flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${CVLOCK} to end ..."; flock -s 7; }
-  fi
-fi
+# The screen holds the ClinVar refresh lock shared on fd 7 until it ends.
+clinvar_read_lock "$GENOME_DIR"
 
 require_clinvar_ready "$GENOME_DIR" || exit 1
 
@@ -101,6 +92,7 @@ for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$S
 done
 
 mkdir -p "$OUTPUT_DIR"
+INPUT_VCF=$VCF
 prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
 VCF=$CHECKED_VCF
 GVCF=$CHECKED_GVCF
@@ -112,19 +104,48 @@ bcftools_run() {
   run_in ${opt[@]+"${opt[@]}"} --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" "$@"
 }
 
-# Step 0: the contigs both files hold records on, that the reference has too.
-# bcftools norm stops at the first record whose contig the reference lacks (a
-# vendor scaffold, ClinVar's NT_ contigs), and a record on a contig the other
-# file lacks cannot match anyway. No contig in common would give zero hits that
-# look clean, so the step stops and says which file is named the other way.
+# One person per screen, with or without a companion gVCF. The hit filter
+# keeps a site where any sample column carries an ALT, and the summary reads
+# the first column's genotype, so another sample's allele would be counted
+# for this one. The Nextflow precheck refuses such a file the same way.
+N_SAMPLES=$(bcftools_run bcftools view --no-version -h "$(cpath "$VCF")" | awk -F'\t' '/^#CHROM/ { print (NF > 9 ? NF - 9 : 0) }')
+if [ "${N_SAMPLES:-0}" != 1 ]; then
+  {
+    echo "ERROR: ${INPUT_VCF} holds ${N_SAMPLES:-0} samples; step 06 screens one person's VCF."
+    echo "  The screen would count an allele any sample carries for ${SAMPLE}. Keep one sample's"
+    echo "  column and index the new file, for example:"
+    echo "    bcftools view --no-version -s <sample> -a -c 1 -Oz -o ${SAMPLE}.one.vcf.gz ${INPUT_VCF}"
+    echo "    bcftools index -t ${SAMPLE}.one.vcf.gz"
+    echo "  then put it in place of ${INPUT_VCF} (with its .tbi) and run step 06 again."
+  } >&2
+  exit 1
+fi
+
+# Step 0: the contigs the sample and a ClinVar file both hold records on, that
+# the reference has too. bcftools norm stops at the first record whose contig
+# the reference lacks (a vendor scaffold, ClinVar's NT_ contigs), and a record
+# on a contig neither ClinVar file has cannot match anyway. No contig in common
+# with the P/LP file would give zero hits that look clean, so the step stops and
+# says which file is named the other way.
 REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
 SAMPLE_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$VCF")" | awk '$3 > 0 {print $1}' | sort -u)
 CLINVAR_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
-# ClinVar's side depends on the reference only, so the normalised copy below
-# stays valid for every sample.
-CLINVAR_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
+# ClinVar's side depends on the reference and the ClinVar files only, so the
+# normalised copy below stays valid for every sample.
+PLP_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
+SAMPLE_PLP=$(comm -12 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$PLP_KEEP") | grep . || true)
+# The conflicting subset (step 3c) is screened on its own contigs too: a contig
+# the P/LP file holds no record on can still hold a conflicting record that a
+# lab calls pathogenic. The extra contigs hold no P/LP record, so the hits stay
+# the same.
+CONF_KEEP=''
+if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
+  CONF_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CONFLICTING")" | awk '$3 > 0 {print $1}' | sort -u)
+  CONF_KEEP=$(comm -12 <(printf '%s\n' "$CONF_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
+fi
+CLINVAR_KEEP=$(printf '%s\n' "$PLP_KEEP" "$CONF_KEEP" | grep . | sort -u || true)
 SAMPLE_KEEP=$(comm -12 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$CLINVAR_KEEP") | grep . || true)
-if [ -z "$SAMPLE_KEEP" ]; then
+if [ -z "$SAMPLE_PLP" ]; then
   echo "ERROR: ${VCF} and ${CLINVAR} have no contig name in common." >&2
   echo "  Sample contigs:  $(printf '%s\n' "$SAMPLE_CONTIGS" | head -3 | tr '\n' ' ')..." >&2
   echo "  ClinVar contigs: $(printf '%s\n' "$CLINVAR_CONTIGS" | head -3 | tr '\n' ' ')..." >&2
@@ -157,7 +178,10 @@ SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$S
 # beside it, even when a run stops halfway.
 # Each pipeline below runs in bash with pipefail: under sh a failed first
 # bcftools would go unnoticed when the second one exits 0.
-norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ]; }
+# A copy older than the reference's .fai was made against another reference: it
+# may lack the records on contigs that reference did not have.
+norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ] \
+  || [ "${REF}.fai" -nt "$CLINVAR_NORM" ]; }
 if norm_stale; then
   if [ ! -w "${GENOME_DIR}/clinvar" ]; then
     echo "ERROR: ${CLINVAR_NORM} must be rebuilt, but ${GENOME_DIR}/clinvar is not writable by you." >&2
@@ -212,8 +236,11 @@ rm -f "$REFCHECK_LOG"
 
 # Step 2: filter the sample. Callers that never write PASS (FILTER '.') would lose
 # every record under -f PASS, so fall back to '.,PASS' only when no record is PASS.
+# pipefail: a failed bcftools must stop the step, not read as "no PASS record".
+# awk reads to the end, so bcftools never dies of SIGPIPE as it would under head.
+# shellcheck disable=SC2016  # $1 is bash -c's own argument, expanded in the container
 HAS_PASS=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  sh -c "bcftools view -H -f PASS '$(cpath "$VCF")' | head -n 1 | wc -l")
+  bash -o pipefail -c 'bcftools view -H -f PASS -G "$1" | awk "END { print (NR > 0) }"' _ "$(cpath "$VCF")")
 if [ "$HAS_PASS" -gt 0 ]; then
   FILTER="PASS"
   echo "Filter mode: PASS records only"
@@ -268,6 +295,22 @@ fi
 # the allele from the first part's start to the second part's end, with the
 # reference bases between the parts read from the reference, left-aligned the
 # way ClinVar is. The candidates matched below are the split calls plus these.
+# A sample VCF annotated before (SnpSift, a vendor) can carry its own ClinVar
+# tags. bcftools annotate leaves a tag in place when the matched ClinVar record
+# has no value for it, so the sample's old condition or significance would read
+# as ClinVar's. The candidates lose their ID and the ClinVar tags their header
+# defines (naming an undefined tag would warn on every run), so everything the
+# hits and the conflicting table carry comes from the ClinVar file.
+STALE_TAGS="ID$(bcftools_run bcftools view --no-version -h "$(cpath "$PASS_VCF")" | awk '
+  BEGIN { n = split("GENEINFO CLNSIG CLNSIGCONF CLNREVSTAT CLNDN CLNDISDB", t, " "); for (i = 1; i <= n; i++) want[t[i]] = 1 }
+  /^##INFO=</ {
+    line = $0; gsub(/"[^"]*"/, "", line)
+    if (match(line, /(^##INFO=<|,)ID=[^,>]+/)) {
+      id = substr(line, RSTART, RLENGTH); sub(/^.*ID=/, "", id)
+      if (id in want && !seen[id]++) s = s ",INFO/" id
+    }
+  }
+  END { printf "%s", s }')"
 JOINED="${OUTPUT_DIR}/${SAMPLE}_joined.vcf.gz"
 CANDIDATES="${OUTPUT_DIR}/${SAMPLE}_candidates.vcf.gz"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
@@ -276,7 +319,8 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       | /pgp-bin/og clinvar join-adjacent --mode build --fasta '$(cpath "$REF")' \
       | bcftools norm --no-version -c w -d exact -f '$(cpath "$REF")' -Oz -o '$(cpath "$JOINED")' -
     bcftools index -f -t '$(cpath "$JOINED")'
-    bcftools concat --no-version -a -Oz -o '$(cpath "$CANDIDATES")' '$(cpath "$PASS_VCF")' '$(cpath "$JOINED")'
+    bcftools concat --no-version -a -Ou '$(cpath "$PASS_VCF")' '$(cpath "$JOINED")' \
+      | bcftools annotate --no-version -x '${STALE_TAGS}' -Oz -o '$(cpath "$CANDIDATES")'
     bcftools index -f -t '$(cpath "$CANDIDATES")'"
 echo "Combined alleles of neighbouring records: $(bcftools_run bcftools index -n "$(cpath "$JOINED")")"
 

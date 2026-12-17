@@ -55,7 +55,7 @@ docker run --rm \
 
 ## Output
 - `${SAMPLE}/hla_t1k/${SAMPLE}_hla_genotype.tsv` — HLA allele calls per locus (A, B, C, DRB1, DQB1, etc.)
-- Two alleles per locus (one per chromosome)
+- Up to two alleles per locus. A homozygote or an unresolved second copy is written once: T1K writes the placeholder `. 0 -1` in the second slot and does not tell the two cases apart. DRB3, DRB4 and DRB5 are carried on only some DR haplotypes, so zero, one or two copies of them are normal. T1K reports each allele at its allele-series level, not at a fixed resolution; step 36 cuts HLA-A and HLA-B to two fields
 - `${SAMPLE}/hla_t1k/database_release.txt` — the IPD-IMGT/HLA release the calls come from (read from `hla.dat`), the T1K version and the GENCODE release of the gene positions
 
 HLA-A and HLA-B go on to PharmCAT: [step 36](36-pgx-consensus.md) cuts them to two fields (`*57:01`) and writes them as PharmCAT's outside calls, so step 7 gives the drug guidance for them (abacavir, allopurinol, carbamazepine, oxcarbazepine, phenytoin and others) and step 27 lists it. When either allele of HLA-A or HLA-B has a T1K quality of 0 or below, step 36 passes neither allele of that gene: the whole gene is withheld from PharmCAT. The report shows each allele's quality, marks such a gene low confidence and says it was not passed to PharmCAT. When T1K ties candidates for one allele, or calls an allele with an expression suffix (`N` for null), and that leaves open whether HLA-A\*31:01, HLA-B\*15:02, \*57:01 or \*58:01 is there, step 36 holds the gene back as ambiguous, whatever order T1K printed the tie in; see [step 36](36-pgx-consensus.md) for the rule.
@@ -75,7 +75,7 @@ The index is built once per T1K version, IPD-KIR release and GENCODE release (`t
 - `${SAMPLE}_kir_genotype.tsv` — the KIR genotypes in T1K's layout; when the BAM has too few reads at the KIR genes to type any of them, one line that says so instead;
 - `database_release.txt` — the IPD-KIR release (read from `kir.dat`), the T1K version and the GENCODE release.
 
-With Nextflow: `--kir true --kir_dat ${GENOME_DIR}/kir/IPD-KIR_2.15.0/kir.dat` with `hla_typing` in `--tools` (processes `KIR_BUILD` and `KIR_TYPING`); with `run-all.sh`: `KIR=true`. No step interprets the KIR genotypes yet: they matter for transplant matching and some immune conditions, not for drug guidance. The HTML and text reports list them in the HLA section, bash and Nextflow alike: each gene T1K gave an allele, with its alleles and qualities, the genes it gave none (absent, or too few reads; T1K does not tell the two apart), or the line that says too few reads, and that caveat.
+With Nextflow: `--kir true --kir_dat ${GENOME_DIR}/kir/IPD-KIR_2.15.0/kir.dat` with `hla_typing` in `--tools` (processes `KIR_BUILD` and `KIR_TYPING`); with `run-all.sh`: `KIR=true`. No step interprets the KIR genotypes yet: they matter for transplant matching and some immune conditions, not for drug guidance. The HTML and text reports list them in the HLA section, bash and Nextflow alike: each gene T1K gave an allele, with its alleles and qualities (as for HLA, an allele of quality 0 or below marks the gene low confidence, and one with more than three tied candidates reads `no confident call`), the genes it gave none (absent, or too few reads; T1K does not tell the two apart), or the line that says too few reads, and that caveat.
 
 ## Second Caller: OptiType (opt-in)
 
@@ -143,13 +143,14 @@ The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disea
 | HLA-B\*15:02 | drug | carbamazepine Stevens-Johnson syndrome in Han Chinese | Chung 2004, PMID 15057820 |
 | HLA-B\*57:01 | drug | abacavir hypersensitivity; flucloxacillin liver injury | Mallal 2008, PMID 18256392; Daly 2009, PMID 19483685 |
 | HLA-B\*58:01 | drug | allopurinol severe skin reactions | Hung 2005, PMID 15743917 |
+| HLA-B\*15:08, \*15:11, \*15:21 | drug-limited | carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B\*15:02); limited evidence, no CPIC prescribing recommendation | Phillips 2018 (CPIC), PMID 29392710; Kaniwa 2010, PMID 21204807 (\*15:11); Jaruthamsophon 2017, PMID 28358139 (\*15:21) |
 | HLA-B\*27 | disease | ankylosing spondylitis | Brewerton 1973, PMID 4123836; Schlosstein 1973, PMID 4688372 |
 | HLA-C\*06:02 | disease | psoriasis | Nair 2006, PMID 16642438 |
 | HLA-DQB1\*06:02 | disease | narcolepsy with cataplexy | Mignot 2001, PMID 11179016 |
 | HLA-DRB1\*15:01 | disease | multiple sclerosis | Barcellos 2003, PMID 12557126 |
 | HLA-DRB1\*01:01, \*04:01, \*04:04, \*04:05, \*04:08, \*14:02 | disease | rheumatoid arthritis, shared epitope alleles | Gregersen 1987, PMID 2446635 |
 
-Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing or low confidence). This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
+Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing or low confidence). A `drug-limited` row is listed only when it reads present or uncertain. This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
 
 **Rows the report shortens or labels.**
 
@@ -158,7 +159,7 @@ Each row reads present, absent, uncertain (the second allele is unresolved, some
 
 ## Important Notes
 - HLA typing from WGS is **approximate** — clinical HLA typing for transplant or critical drug decisions uses dedicated high-resolution panels (sequence-based typing)
-- WGS-based HLA is sufficient for pharmacogenomic screening (presence/absence of risk alleles)
+- WGS-based HLA typing is a preliminary research call: it can flag a risk allele for clinical follow-up. An absent call does not replace a clinical HLA test before prescribing carbamazepine, abacavir or allopurinol (HLA-A\*31:01, HLA-B\*15:02, \*57:01, \*58:01): two callers can agree on a false homozygote, and how often T1K misses these alleles on a full-depth genome is not measured here
 - `scripts/08-hla-typing.sh` runs `t1k-build.pl` itself when the index for its T1K version and database release is missing (a few minutes). The gene positions come from GENCODE's annotation, not from the FASTA: built from the FASTA or its `.fai`, every gene gets `-1 -1` coordinates and T1K extracts no reads. The step stops when one of the six typed genes has no coordinates
 - Running both T1K and HLA-LA and comparing results increases confidence in the calls
 - HLA region is the most polymorphic in the human genome — ambiguous calls are expected for rare alleles

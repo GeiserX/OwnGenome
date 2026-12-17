@@ -144,7 +144,7 @@ check_eq "keep: pgsc_calc matched all 16" "$(col "$SUMMARY" PGS000018 Variants_M
 check "keep: the sum grew by 2 x (1024 + 2048 + 4096) = 14336 (${SUM1:-none} to ${SUM2:-none})" \
   awk -v a="${SUM1:-x}" -v b="${SUM2:-x}" 'BEGIN { if (a !~ /^-?[0-9.e+-]+$/ || b !~ /^-?[0-9.e+-]+$/) exit 1; d = b - a - 14336; exit !(d < 1e-6 && d > -1e-6) }'
 check_eq "keep: PGS000055, with a flipped row, refuses the flag" "$(col "$SUMMARY" PGS000055 Ambiguous)" "3 dropped, strand check failed"
-check_eq "keep: PGS000055's ambiguous rows are out of its file (17 - 3)" "$(col "$SUMMARY" PGS000055 Variants_Total)" 14
+check_eq "keep: PGS000055's ambiguous rows left out of its file still count in its total (17)" "$(col "$SUMMARY" PGS000055 Variants_Total)" 17
 check "keep: pgsc_calc ran with --keep_ambiguous" grep -q -- '--keep_ambiguous' "${D}/prs/pgsc_calc/nextflow.log"
 check "control: the default run's pgsc_calc had no --keep_ambiguous" bash -c '! grep -q -- --keep_ambiguous "$1"' _ "${D}/prs/pgsc_calc.${STAMP1}/nextflow.log"
 check "rerun: the first run's pgsc_calc folder is kept as pgsc_calc.${STAMP1}" test -s "${D}/prs/pgsc_calc.${STAMP1}/results/sample/match/sample_summary.csv"

@@ -13,6 +13,11 @@ seed_reference "$GENOME_DIR"
 mkdir -p "${GENOME_DIR}/sample1/vcf"
 : > "${GENOME_DIR}/sample1/vcf/trio.vcf.gz"
 : > "${GENOME_DIR}/sample1/vcf/trio.vcf.gz.tbi"
+# Step 51 needs the panel's common germline CNVs (cnps.bed); with a phased VCF
+# that file alone is enough.
+mkdir -p "${GENOME_DIR}/reference/mocha-panel"
+printf 'chr20\t0\t1000\n' > "${GENOME_DIR}/reference/mocha-panel/cnps.bed"
+export MOCHA_DATA=reference/mocha-panel
 
 use_output_hook
 cat > "${CASE_WORK}/tools-hook" <<'HOOK'
@@ -44,6 +49,8 @@ HOOK
 chmod +x "${CASE_WORK}/tools-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
 
+# Step 1's arguments end with the chromosomes, the sample to select and the
+# FORMAT fields it keeps.
 step1() { awk '/\+mochatools/' "$FAKE_DOCKER_LOG" | tail -n 1; }
 export MOCHA_PHASED_VCF=sample1/vcf/trio.vcf.gz
 
@@ -52,7 +59,7 @@ printf 'mother\nsample1\n' > "${CASE_WORK}/names"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 trio "${SCRIPTS}/51-mocha.sh" sample1
 L=$(step1)
-grep -qE -- 'chr22 sample1 *$' <<<"$L" || fail "step 1 was not given sample1 to select: ${L}"
+grep -qE -- 'chr22 sample1 [^ ]+ *$' <<<"$L" || fail "step 1 was not given sample1 to select: ${L}"
 grep -qF -- 'sel=(-s' <<<"$L" || fail "step 1 does not select a sample: ${L}"
 output_has trio "reading sample1's column only"
 
@@ -68,5 +75,5 @@ printf 'NA0001\n' > "${CASE_WORK}/names"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 single "${SCRIPTS}/51-mocha.sh" sample1
 L=$(step1)
-grep -qE -- "chr22 '' *$" <<<"$L" || fail "a single-sample VCF got a sample to select: ${L}"
+grep -qE -- "chr22 '' [^ ]+ *$" <<<"$L" || fail "a single-sample VCF got a sample to select: ${L}"
 output_lacks single "column only"

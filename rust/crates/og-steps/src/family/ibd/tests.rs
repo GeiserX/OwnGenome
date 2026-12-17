@@ -101,17 +101,35 @@ fn stitch_does_not_reach_an_end_across_two() {
 
 #[test]
 fn degree_tells_siblings_from_parent_and_child() {
-    assert_eq!(degree(0.5, 0.0, 1), "first degree (parent-child)");
-    assert_eq!(degree(0.5, 0.09, 1), "first degree (parent-child)");
-    assert_eq!(degree(0.625, 0.25, 3), "first degree (full siblings)");
-    assert_eq!(degree(0.5, 0.10, 3), "first degree (full siblings)");
-    assert_eq!(degree(0.8, 0.9, 1), "same person or identical twins");
-    assert_eq!(degree(0.05, 0.0, 1), "fourth degree");
+    assert_eq!(degree(0.5, 0.0, 1, 90.0), "first degree (parent-child)");
+    assert_eq!(degree(0.5, 0.09, 1, 90.0), "first degree (parent-child)");
+    assert_eq!(degree(0.625, 0.25, 3, 90.0), "first degree (full siblings)");
+    assert_eq!(degree(0.5, 0.10, 3, 90.0), "first degree (full siblings)");
+    assert_eq!(degree(0.8, 0.9, 1, 90.0), "same person or identical twins");
+    assert_eq!(degree(0.05, 0.0, 1, 30.0), "fourth degree");
     assert_eq!(
-        degree(0.01, 0.0, 1),
+        degree(0.01, 0.0, 1, 4.0),
         "distant or unrelated (short segments only)"
     );
-    assert_eq!(degree(0.0, 0.0, 0), "no shared segment");
+    assert_eq!(degree(0.0, 0.0, 0, 0.0), "no shared segment");
+}
+
+#[test]
+fn a_long_segment_below_the_last_bin_is_not_called_unrelated() {
+    // A second cousin: relatedness about 0.031, below the fourth-degree
+    // bin, with a 25 cM stretch. Only all-short stretches read unrelated.
+    assert_eq!(
+        degree(0.03, 0.0, 6, 25.0),
+        "below the fourth-degree threshold"
+    );
+    assert_eq!(
+        degree(0.03, 0.0, 6, SHORT_SEGMENT_CM),
+        "below the fourth-degree threshold"
+    );
+    assert_eq!(
+        degree(0.03, 0.0, 6, 6.99),
+        "distant or unrelated (short segments only)"
+    );
 }
 
 #[test]

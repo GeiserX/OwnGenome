@@ -72,10 +72,18 @@ input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
 # Flags:
 #   --detect_adapter_for_pe  Enable PE overlap-based adapter detection (off by default for PE)
 #   --qualified_quality_phred 20  Mark bases below Q20 as unqualified
-#   --cut_front / --cut_tail  Sliding window quality trimming from both ends
+#   --cut_tail               Sliding window quality trimming from the 3' end. No
+#                            --cut_front: trimming the 5' end moves where a read
+#                            starts, so copies of one fragment can escape step 02's
+#                            duplicate marking, which groups reads by start.
 #   --cut_mean_quality 20    Window mean quality threshold
 #   --length_required 36     Discard reads shorter than 36bp after trimming
-#   -g / --trim_poly_g       Enable polyG tail trimming (NovaSeq/NextSeq two-color chemistry)
+#   -g / --trim_poly_g       Force polyG tail trimming on every read, whatever the instrument.
+#                            fastp turns it on by itself only for reads named with a NovaSeq or
+#                            NextSeq instrument ID (two-colour chemistry calls a dark cycle G),
+#                            and many FASTQs carry no instrument ID. It cuts a 3' run of 10 or
+#                            more G (a few mismatches allowed) without reading base quality, so a
+#                            read that ends inside a real G run loses that tail too.
 #   -R                       Report title (used by MultiQC for sample naming)
 #   -w                       Worker threads (default 3, max 16 effective for I/O-bound work)
 echo "Running fastp (adapter trimming + quality filtering)..."
@@ -88,7 +96,6 @@ run_in --cpus "${THREADS}" --memory 4g \
     -O "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R2.fastq.gz" \
     --detect_adapter_for_pe \
     --qualified_quality_phred 20 \
-    --cut_front \
     --cut_tail \
     --cut_mean_quality 20 \
     --length_required 36 \

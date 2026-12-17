@@ -26,14 +26,14 @@ Free resources for understanding your genomic data, organized from most accessib
 ### Variant Interpretation
 
 - **[ClinGen](https://www.clinicalgenome.org/)** — The Clinical Genome Resource. Maintains gene-disease validity assessments and variant interpretation standards. Useful for understanding how variants are classified.
-- **[ACMG SF v3.3 Gene List](https://doi.org/10.1016/j.gim.2025.101454)** — The 84 genes that ACMG recommends reporting incidental findings for (Lee et al., Genet Med 2025;27(8):101454, doi:10.1016/j.gim.2025.101454). This is the list the pipeline's secondary-findings section applies (`assets/acmg_sf.tsv`). Note: CPSR uses its own cancer-focused panels (Genomics England PanelApp), not the ACMG SF list — CPSR covers 500+ cancer genes but omits non-cancer ACMG genes (cardiac, metabolic). A negative CPSR result does not constitute a complete ACMG incidental-findings screen.
+- **[ACMG SF v3.3 Gene List](https://doi.org/10.1016/j.gim.2025.101454)** — The 84 genes that ACMG recommends reporting incidental findings for (Lee et al., Genet Med 2025;27(8):101454, doi:10.1016/j.gim.2025.101454). This is the list the pipeline's secondary-findings section applies (`assets/acmg_sf.tsv`). Note: CPSR's own panels are cancer-focused (Genomics England PanelApp). Step 17 also turns on CPSR's secondary findings by default, which adds the ACMG SF genes outside those panels (cardiac, metabolic and others, from the list version in CPSR's data bundle), unless `CPSR_SECONDARY_FINDINGS=false`. Either way, CPSR classifies only the small variants (SNVs and short indels) called in those genes: a negative CPSR result does not constitute a complete ACMG incidental-findings screen.
 - **[MitoMap](https://www.mitomap.org/)** — The human mitochondrial genome database, with the curated disease status of mtDNA variants. Step 20 already puts ClinVar's record and gnomAD v3.1's frequency beside each call; MITOMAP is a manual lookup in a browser, as it answers scripted requests with a 403.
 - **[GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1116/)** — Expert-authored, peer-reviewed descriptions of genetic conditions. If you find a pathogenic variant, the GeneReviews entry for the associated condition is the best single resource for understanding it.
 
 ### Structural Variants and CNVs
 
 - **[DECIPHER](https://www.deciphergenomics.org/)** — Database of genomic variation and associated phenotype. Useful for checking if a CNV or SV overlaps with known pathogenic regions.
-- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Catalog of structural variants found in healthy populations. If your SV is in DGV, it is likely benign.
+- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Catalog of structural variants seen in control cohorts. Being listed in DGV alone does not make a variant benign: DGV also holds rare variants, carrier deletions and calls with imprecise breakpoints. A common CNV that matches yours well can support benign. Compare the locus, the breakpoints and the genes covered, as well as the copy-number type: a variant of similar size can still be a different event. Curated sets such as DGV Gold Standard and gnomAD-SV make the better comparison. The ACMG/ClinGen CNV standards (criterion 4O) can count such a match below 1% too. In the pipeline a 1% cut sets three things: AnnotSV's benign score for a loss (criterion 2F/4O) and its aggregate `Common` flag ([step 5](05-annotsv.md)), and the pipeline's own same-size check, in [Structural variants and repeats](results/structural-and-repeats.md). These are the tools' cuts, not a limit on what you may count as benign evidence.
 - **[ClinGen Dosage Sensitivity](https://dosage.clinicalgenome.org/)** — Which genes are sensitive to having too few copies (haploinsufficiency) or too many copies (triplosensitivity). Essential for interpreting CNV results.
 
 ---
@@ -90,8 +90,8 @@ bcftools view -r chr22:16000000-17000000 file.vcf.gz
 # Filter to heterozygous variants only
 bcftools view -g het file.vcf.gz
 
-# Filter to homozygous ALT variants only
-bcftools view -g hom file.vcf.gz
+# Filter to homozygous ALT variants only (-g hom also keeps 0/0 calls)
+bcftools view -i 'GT="AA"' file.vcf.gz
 
 # Count variants per chromosome
 bcftools view -f PASS file.vcf.gz | grep -v '^#' | cut -f1 | sort | uniq -c | sort -rn

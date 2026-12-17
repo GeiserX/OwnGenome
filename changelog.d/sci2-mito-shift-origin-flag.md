@@ -1,0 +1,1 @@
+- Keep the chrM origin-edge flag on a linear-pass call that `og vcf shift-back` keeps where a rotated call across the origin was dropped: the merge now tags such a call `OG_LINEAR_PASS` in INFO, and the summary flags it, since it never had the rotated alignment.

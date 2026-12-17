@@ -95,7 +95,7 @@ The alternative callers (03a GATK, 03b FreeBayes, 03c Strelka2, 03d Octopus) tak
 | 03c Strelka2 | `--ploidy` with `<sample>.ploidy.vcf.gz` in `vcf_strelka2/`: one `CN=1` record per stretch outside the PARs, its column named after the BAM's read group sample (`@RG SM`) |
 | 03d Octopus | Octopus sets ploidy per contig, so the parts outside run in a second Octopus run with `--contig-ploidies chrX=1 chrY=1`, and the two VCFs are joined. The first run passes `--contig-ploidies MT=1 chrM=1`, Octopus' default without its `chrY=1`, so chrY's PARs are diploid like chrX's |
 
-`female` calls every contig diploid (Octopus keeps its default: chrY and chrM haploid). With no second argument, the steps take the sex `run-all.sh` was given for the sample, which it writes as `declared_sex` in `logs/run_status.tsv` before any step runs, and print a note saying so. `run-all.sh` starts the `EXTRA_CALLERS` steps with the sample name only, so that is how they get the sex. With no sex in either place they call as before and print a note. A male run records `sex=male` in the step's run record, so a result called with the other ploidy is called again; female and no sex call the same way and share a record. None of these steps has a Nextflow module: they run only as these scripts. Clair3 (03e, long reads) takes the same `male` or `female` argument (`--gender`).
+`female` calls every contig diploid (Octopus keeps its default: chrY and chrM haploid). With no second argument, the steps take the sex `run-all.sh` was given for the sample, which it writes as `declared_sex` in `logs/run_status.tsv` before any step runs, and print a note saying so. `run-all.sh` starts the `EXTRA_CALLERS` steps with the sample name only, so that is how they get the sex. With no sex in either place they call as before and print a note. A male run records `sex=male` in the step's run record, so a result called with the other ploidy is called again; female and no sex call the same way and share a record. None of these steps has a Nextflow module: they run only as these scripts. Clair3 (03e, long reads) takes the same `male` or `female` argument (`--gender`). With `male` Clair3 uses its haploid precise mode outside the PARs: a 1/1 call becomes haploid 1 and a 0/1 call is dropped from the VCF, not re-genotyped as hemizygous as DeepVariant does on the short-read path.
 
 ## Alternative callers: scatter
 
@@ -117,8 +117,9 @@ Each region of `INTERVALS` must lie on its contig: a start of 1 or more, an end 
 
 ## Output Interpretation
 - **PASS** variants: high-confidence calls (~4.6M per 30X WGS sample)
-- **RefCall**: site looks like reference (not a variant)
+- **RefCall**: a candidate DeepVariant did not call as a variant. Its GT may be 0/0 or ./., so it is not a confirmed reference genotype
 - **LowQual**: low confidence
+- **NoCall**: DeepVariant gave no genotype (GT ./.). Its VCF header says depth 0, but it also marks low-quality candidates that have reads this way (its own 1.10 test output has a NoCall with DP=44, GQ=3). Read it as "not genotyped", not as "no reads"
 - GQ (Genotype Quality): higher = more confident
 - DP (Read Depth): typical 25-35x for a 30X WGS sample
 

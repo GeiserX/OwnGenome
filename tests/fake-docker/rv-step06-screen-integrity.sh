@@ -3,9 +3,10 @@
 # mismatched ClinVar screen:
 #   - a failed first bcftools of a nested pipeline (view | norm when ClinVar
 #     is normalised, view | norm when the sample is filtered, annotate | view
-#     when the hits are written) fails the step and leaves no hits file. The
-#     container's sh has no pipefail, so each pipeline must run in bash with
-#     pipefail;
+#     when the hits are written), or of the probe for PASS records, fails the
+#     step and leaves no hits file. The container's sh has no pipefail, so each
+#     pipeline must run in bash with pipefail; a failed probe read as "no PASS
+#     record" would switch the filter to '.,PASS';
 #   - two samples screened at the same time against a normalised ClinVar
 #     older than its source build it once, and the published VCF and its
 #     .tbi come from that one write (with flock, which every Linux runner
@@ -191,12 +192,27 @@ if [ "$(id -u)" -ne 0 ]; then
   expect_rc read-only-input 0
 fi
 
+# A normalised ClinVar newer than its source but older than the reference's
+# .fai was made against another reference: it is rebuilt, not reused.
+FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+printf '##write=old\n' > "$NORM"
+printf '##write=old\n' > "${NORM}.tbi"
+touch -t 203001010000 "$NORM" "${NORM}.tbi"
+touch -t 203101010000 "$FAI"
+rm -rf "${GENOME_DIR}/sample1/clinvar"
+run_rc norm-older-than-reference "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc norm-older-than-reference 0
+[ "$(write_id "$NORM")" != '##write=old' ] || fail "a normalised ClinVar older than the reference's .fai was reused"
+[ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "the rebuild after a newer .fai published a .tbi of another write"
+touch -t 202001010000 "$FAI"
+
 # --- A failed first stage of each nested pipeline fails the step ---------------------
 # name|regex of the first stage's arguments
 for stage in \
   "clinvar-view|^view --no-version -T .*/clinvar/clinvar_pathogenic_chr\.vcf\.gz$" \
   "sample-view|^view --no-version -f .*/sample1\.vcf\.gz$" \
-  "hits-annotate|^annotate "; do
+  "hits-annotate|^annotate " \
+  "pass-probe|^view -H -f PASS "; do
   name=${stage%%|*}
   rm -rf "${GENOME_DIR}/sample1/clinvar" "$NORM" "${NORM}.tbi"
   : > "$FAKE_TOOL_LOG"

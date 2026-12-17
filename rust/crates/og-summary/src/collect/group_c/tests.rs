@@ -152,7 +152,7 @@ fn locityper_reads_pypgx_and_cyrius_from_group_b() {
         cyrius: Some((super::State::Ok, Some("*1/*2".into()), None)),
         ..Others::default()
     };
-    super::tables::locityper_post(&mut v, super::State::Missing, None, &others);
+    super::optin::locityper_post(&mut v, super::State::Missing, None, &others);
     assert_eq!(
         text(at(&v, &["loci", "0", "primary"])),
         "pypgx (step 32): *1/*4 (stale: from an earlier run); Cyrius (step 21): *1/*2 (not usable: Filter missing)"

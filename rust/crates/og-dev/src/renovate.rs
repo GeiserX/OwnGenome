@@ -19,9 +19,10 @@
 //!   skipped dependencies are the ones a rule in `renovate.json` disables.
 //!
 //! The pins table has three tab-separated columns: the dependency, a file
-//! or a glob of files (relative to the repository; `*` and `?` in the last
-//! part), and a regular expression for one pin of it in that text, read
-//! with `^` and `$` at line ends. A file that is missing, or a glob that
+//! or a glob of files (relative to the repository; `*`, `?` and `[...]` in
+//! the last part, matched as Python's `fnmatch`; a `[` with no `]` after it
+//! is a plain character), and a regular expression for one pin of it in
+//! that text, read with `^` and `$` at line ends. A file that is missing, or a glob that
 //! matches nothing, is an error (exit 2): a pin counted in no file could
 //! never fail.
 //!
@@ -34,6 +35,7 @@
 
 use indexmap::IndexMap;
 use pycompat::json::{self, Value};
+use pycompat::mtime::fnmatch;
 use pycompat::value::{py_repr, py_str, truthy};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -119,7 +121,7 @@ fn cli_with_summary(
             return 2;
         }
     };
-    let env_text = match crate::evidence::read_text(&repo.join(ENV)) {
+    let env_text = match crate::output::read_text(&repo.join(ENV)) {
         Ok(t) => t,
         Err(e) => {
             let _ = writeln!(err, "og dev renovate-check: {ENV}: {e}");
@@ -137,7 +139,7 @@ fn cli_with_summary(
     let _ = writeln!(out, "{table}");
     if let Some(path) = summary_path {
         let appended = (|| -> Result<(), String> {
-            let (pending, mut file) = crate::evidence::PendingOutput::new(path)?;
+            let (pending, mut file) = crate::output::PendingOutput::new(path)?;
             match fs::File::open(path) {
                 Ok(mut old) => {
                     std::io::copy(&mut old, &mut file).map_err(|e| e.to_string())?;
@@ -170,14 +172,17 @@ fn cli_with_summary(
     0
 }
 
-/// `fnmatch` for `*` and `?`, case-sensitive.
-fn fnmatch(pat: &[u8], name: &[u8]) -> bool {
-    match pat.split_first() {
-        None => name.is_empty(),
-        Some((b'*', rest)) => (0..=name.len()).any(|i| fnmatch(rest, &name[i..])),
-        Some((b'?', rest)) => !name.is_empty() && fnmatch(rest, &name[1..]),
-        Some((c, rest)) => name.first() == Some(c) && fnmatch(rest, &name[1..]),
-    }
+/// Whether `part`, one path component, holds a `[...]` class as Python's
+/// `fnmatch` reads it: a `[`, an optional `!`, then a `]` that is not the
+/// first character of the class. So `[]` and `[!]` match themselves, as
+/// does a lone `[`, and `[]x]` is a class.
+fn has_class(part: &str) -> bool {
+    part.match_indices('[').any(|(i, _)| {
+        let class = &part[i + 1..];
+        let class = class.strip_prefix('!').unwrap_or(class);
+        let class = class.strip_prefix(']').unwrap_or(class);
+        class.contains(']')
+    })
 }
 
 /// The files of `pattern` under `repo`, relative and sorted, as Python's
@@ -185,12 +190,12 @@ fn fnmatch(pat: &[u8], name: &[u8]) -> bool {
 /// that starts with a dot unless the pattern does.
 fn glob(repo: &Path, pattern: &str) -> Result<Vec<String>, String> {
     let (dir, last) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-    if dir.contains(['*', '?']) {
+    if dir.contains(['*', '?']) || dir.split('/').any(has_class) {
         return Err(format!(
             "{pattern}: a wildcard is allowed only in the last part"
         ));
     }
-    if !last.contains(['*', '?']) {
+    if !last.contains(['*', '?', '[']) {
         return if repo.join(pattern).is_file() {
             Ok(vec![pattern.to_owned()])
         } else {
@@ -203,9 +208,7 @@ fn glob(repo: &Path, pattern: &str) -> Result<Vec<String>, String> {
     for e in entries {
         let name = e.map_err(|e| format!("{pattern}: {e}"))?.file_name();
         let name = name.to_string_lossy();
-        if (name.starts_with('.') && !last.starts_with('.'))
-            || !fnmatch(last.as_bytes(), name.as_bytes())
-        {
+        if (name.starts_with('.') && !last.starts_with('.')) || !fnmatch(&*name, last) {
             continue;
         }
         out.push(if dir.is_empty() {
@@ -222,7 +225,7 @@ fn glob(repo: &Path, pattern: &str) -> Result<Vec<String>, String> {
 }
 
 fn read_pins(repo: &Path, path: &Path) -> Result<Pins, String> {
-    let text = crate::evidence::read_text(path)?;
+    let text = crate::output::read_text(path)?;
     let mut pins = Pins {
         want: BTreeMap::new(),
         files: HashMap::new(),
@@ -247,7 +250,7 @@ fn read_pins(repo: &Path, path: &Path) -> Result<Pins, String> {
         }
         for f in glob(repo, files).map_err(|e| at(&e))? {
             if !texts.contains_key(&f) {
-                let t = crate::evidence::read_text(&repo.join(&f)).map_err(|e| at(&e))?;
+                let t = crate::output::read_text(&repo.join(&f)).map_err(|e| at(&e))?;
                 texts.insert(f.clone(), t);
             }
             let n = re.find_iter(&texts[&f]).count();
@@ -263,7 +266,7 @@ fn read_pins(repo: &Path, path: &Path) -> Result<Pins, String> {
 /// Every dependency of the log's last `packageFiles with updates` record.
 fn load(log: &str) -> Result<Vec<Dep>, String> {
     let mut files = None;
-    crate::evidence::lines(log, |line| {
+    crate::output::lines(log, |line| {
         let value = match json::loads(std::str::from_utf8(line).expect("strict reader")) {
             Ok(value) => value,
             // TooDeep has a distinct kind. The reader still encodes its two
@@ -775,12 +778,68 @@ mod tests {
     #[test]
     fn fnmatch_and_env_images() {
         assert!(
-            fnmatch(b"*.yml", b"e2e.yml")
-                && !fnmatch(b"*.yml", b"e2e.yaml")
-                && fnmatch(b"a?c", b"abc")
+            fnmatch("e2e.yml", "*.yml") && !fnmatch("e2e.yaml", "*.yml") && fnmatch("abc", "a?c")
         );
+        assert!(fnmatch("b.txt", "[ab].txt") && !fnmatch("c.txt", "[ab].txt"));
         let env = "A_IMAGE=\"x/y:1.2@sha256:ab\"\nB_IMAGE=\"z@sha256:cd\"\nC_IMAGE=\"host:5000/w:3\"\nD=\"1\"\n";
         assert_eq!(env_images(env), ["x/y", "z", "host:5000/w"]);
+    }
+
+    /// A bracket is a wildcard, as in Python's glob: `[ab].txt` lists the
+    /// files it matches instead of naming one file called that.
+    #[test]
+    fn a_bracket_in_the_last_part_is_a_wildcard() {
+        let d = std::env::temp_dir().join(format!("og-dev-renovate-glob-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("docs")).unwrap();
+        fs::create_dir_all(d.join("archive[old")).unwrap();
+        fs::write(d.join("archive[old/a.txt"), "x").unwrap();
+        for f in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(d.join("docs").join(f), "x").unwrap();
+        }
+        let got = glob(&d, "docs/[ab].txt");
+        let in_dir = glob(&d, "[d]ocs/a.txt");
+        let lone = glob(&d, "archive[old/a.txt");
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(
+            got,
+            Ok(vec!["docs/a.txt".to_owned(), "docs/b.txt".to_owned()])
+        );
+        assert_eq!(
+            in_dir,
+            Err("[d]ocs/a.txt: a wildcard is allowed only in the last part".to_owned())
+        );
+        assert_eq!(lone, Ok(vec!["archive[old/a.txt".to_owned()]));
+    }
+
+    /// A directory part is checked one part at a time, with fnmatch's
+    /// class rules: `[]` and `[!]` stay literal, and a `[` in one part does
+    /// not close on a `]` in the next one.
+    #[test]
+    fn a_literal_bracket_in_a_directory_part_is_not_a_class() {
+        let d = std::env::temp_dir().join(format!("og-dev-renovate-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for dir in ["archive[]", "archive[!]", "archive[old/sub]"] {
+            fs::create_dir_all(d.join(dir)).unwrap();
+            fs::write(d.join(dir).join("a.txt"), "x").unwrap();
+        }
+        let empty = glob(&d, "archive[]/a.txt");
+        let bang = glob(&d, "archive[!]/a.txt");
+        let split = glob(&d, "archive[old/sub]/a.txt");
+        let class = glob(&d, "x/[d]ocs/a.txt");
+        let close_first = glob(&d, "[]x]/a.txt");
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(empty, Ok(vec!["archive[]/a.txt".to_owned()]));
+        assert_eq!(bang, Ok(vec!["archive[!]/a.txt".to_owned()]));
+        assert_eq!(split, Ok(vec!["archive[old/sub]/a.txt".to_owned()]));
+        assert_eq!(
+            class,
+            Err("x/[d]ocs/a.txt: a wildcard is allowed only in the last part".to_owned())
+        );
+        assert_eq!(
+            close_first,
+            Err("[]x]/a.txt: a wildcard is allowed only in the last part".to_owned())
+        );
     }
 
     #[test]

@@ -36,6 +36,8 @@ pub struct SinglePosition {
     /// The genotype in words, from the number of variant alleles.
     pub spell: fn(usize) -> String,
     pub rule: &'static str,
+    /// What a genotype with no variant allele means for the rule.
+    pub no_variant: &'static str,
 }
 
 /// CYP4F2 *3 and VKORC1 -1639. rs9923231 is VKORC1 -1639G>A; the gene is on
@@ -51,6 +53,7 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
             format!("{copies} of the *3 variant (T, p.V433M)")
         },
         rule: "the CPIC warfarin dosing algorithm for patients not of African ancestry adds 5-10% to the dose of a CYP4F2 *3 carrier.",
+        no_variant: "The CPIC warfarin rule for this position does not apply.",
     },
     SinglePosition {
         gene: "VKORC1",
@@ -59,6 +62,8 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
         variant: "T",
         spell: |n| format!("-1639 {}{}", "G".repeat(2 - n), "A".repeat(n)),
         rule: "the CPIC warfarin guideline doses by a pharmacogenetic algorithm that takes VKORC1 -1639G>A with CYP2C9; each A allele lowers the expected dose.",
+        // GG is an input to the dosing algorithm, not a genotype it skips.
+        no_variant: "This is the reference input to the CPIC warfarin dosing algorithm: no VKORC1 dose reduction, and the algorithm still uses it with CYP2C9.",
     },
 ];
 
@@ -125,9 +130,7 @@ pub fn fallback_lines(calls: &[GeneCall], data: &Value) -> Vec<String> {
             lines.push(format!("    Warfarin (CPIC): {}", sp.rule));
             lines.push(format!("    {WARFARIN_GUIDELINE}"));
         } else {
-            lines.push(format!(
-                "  {head} The CPIC warfarin rule for this position does not apply."
-            ));
+            lines.push(format!("  {head} {}", sp.no_variant));
         }
     }
     lines
@@ -431,6 +434,17 @@ pub fn stale_lines(stale: &[&GeneCall], guidance: &GuidanceMap, related: &Relate
     lines
 }
 
+/// The genes step 36 passed to PharmCAT that PharmCAT's report has no
+/// outside call for at all (an outside call with another diplotype is
+/// [`unconfirm_outside`]'s case). PharmCAT ran without the call, so the gene
+/// has no result here.
+pub fn passed_not_in_report<'a>(rows: &'a [ConsensusRow], calls: &[GeneCall]) -> Vec<&'a str> {
+    rows.iter()
+        .filter(|r| r.passed && !calls.iter().any(|c| c.gene == r.gene && c.outside))
+        .map(|r| r.gene.as_str())
+        .collect()
+}
+
 /// What other tools gave PharmCAT and what was held back.
 pub fn consensus_lines(
     rows: &[ConsensusRow],
@@ -458,6 +472,22 @@ pub fn consensus_lines(
                 "           {}",
                 r.evidence.as_deref().unwrap_or("")
             ));
+            if passed_not_in_report(std::slice::from_ref(r), calls).contains(&gene.as_str()) {
+                // One line: only WARNING lines reach the summary and reports.
+                let names = gene_drugs(gene, guidance, related);
+                let has_call = calls.iter().any(|c| c.gene == *gene && c.called);
+                if has_call {
+                    lines.push(format!(
+                        "  WARNING: Step 36 passed {gene} {result} to PharmCAT, but PharmCAT's report has no outside call for {gene}: it ran without it (showing PharmCAT's own call instead). Rerun step 07, then this step.{}",
+                        affected(gene, &names)
+                    ));
+                } else {
+                    lines.push(format!(
+                        "  WARNING: Step 36 passed {gene} {result} to PharmCAT, but PharmCAT's report has no outside call for {gene}: it ran without it. Rerun step 07, then this step. No drug guidance is given for {gene} here.{}",
+                        affected(gene, &names)
+                    ));
+                }
+            }
             continue;
         }
         lines.push(format!(

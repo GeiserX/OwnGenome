@@ -10,7 +10,8 @@
 //! - ClinVar hits added, dropped, reclassified, re-starred or with another
 //!   genotype; CPSR counts per class; CPIC calls; pypgx's CYP2D6 call and
 //!   the CYP2D6 consensus; PRS scores added or dropped, and a percentile
-//!   that moved by 5 points or more, or appeared or went away.
+//!   that moved by 5 points or more, appeared or went away, or now ranks
+//!   the score among another reference group.
 //!
 //! Each result change names the changed inputs that feed its section as a
 //! guess ("likely from changed inputs: ..."), or says that the inputs it
@@ -347,6 +348,42 @@ fn data_list<'a>(
     items(get_or(data, key, empty_list)?, key)
 }
 
+/// The side of a ClinVar change where the allele is not among the P/LP hits.
+/// A ClinVar downgrade and a call the run no longer makes both read this
+/// way, so it never says "absent".
+const NOT_PLP: &str = "not in the P/LP hits (reclassified in ClinVar or not called: check)";
+
+/// Step 06's conflicting records some labs call pathogenic, indexed by
+/// allele, when the run checked them; `None` when it did not or the summary
+/// predates them, so a missing record there says nothing.
+fn conflicting_index<'a>(sec: &'a Value, key: impl Fn(&Value) -> R<Value>) -> R<Option<Index<'a>>> {
+    let Some(data) = get(sec, "data")?.filter(|d| matches!(d, Value::Object(_))) else {
+        return Ok(None);
+    };
+    let Some(cf) = get(data, "conflicting")?.filter(|c| matches!(c, Value::Object(_))) else {
+        return Ok(None);
+    };
+    if !matches!(get(cf, "checked")?, Some(Value::Bool(true))) {
+        return Ok(None);
+    }
+    let Some(list) = get(cf, "hits")? else {
+        return Ok(None);
+    };
+    Ok(Some(index_by(
+        items(list, "clinvar.conflicting.hits")?,
+        key,
+    )?))
+}
+
+/// A conflicting record as a delta value.
+fn conflicting_text(h: &Value) -> R<Value> {
+    Ok(s(format!(
+        "Conflicting classifications ({} P/LP submissions), {} stars",
+        st(get_v(h, "plp_submissions")?),
+        st(get_v(h, "stars")?)
+    )))
+}
+
 fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
     let (a, b) = (section(p, "clinvar")?, section(c, "clinvar")?);
     if !(has_data(a)? && has_data(b)?) {
@@ -364,6 +401,10 @@ fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
     };
     let ha = index_by(data_list(a, "hits", &eo, &el)?, key)?;
     let hb = index_by(data_list(b, "hits", &eo, &el)?, key)?;
+    let (ca, cb) = (conflicting_index(a, key)?, conflicting_index(b, key)?);
+    let in_conflicting = |idx: &Option<Index<'_>>, k: &Value| -> Option<Value> {
+        idx.as_ref().and_then(|i| lookup(i, k)).cloned()
+    };
     let mut out = Vec::new();
     let dot = s(".");
     for k in union_keys(&ha, &hb) {
@@ -388,22 +429,30 @@ fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
             )))
         };
         match (x, y) {
-            (None, Some(y)) => out.push(change(
-                s("ClinVar"),
-                "added",
-                item,
-                s("absent"),
-                called(y)?,
-                None,
-            )),
-            (Some(x), None) => out.push(change(
-                s("ClinVar"),
-                "dropped",
-                item,
-                called(x)?,
-                s("absent"),
-                None,
-            )),
+            // The same allele in the other run's conflicting records: ClinVar
+            // reclassified it between P/LP and conflicting.
+            (None, Some(y)) => out.push(match in_conflicting(&ca, &k) {
+                Some(cx) => change(
+                    s("ClinVar"),
+                    "reclassified",
+                    item,
+                    conflicting_text(&cx)?,
+                    called(y)?,
+                    None,
+                ),
+                None => change(s("ClinVar"), "added", item, s(NOT_PLP), called(y)?, None),
+            }),
+            (Some(x), None) => out.push(match in_conflicting(&cb, &k) {
+                Some(cy) => change(
+                    s("ClinVar"),
+                    "reclassified",
+                    item,
+                    called(x)?,
+                    conflicting_text(&cy)?,
+                    None,
+                ),
+                None => change(s("ClinVar"), "dropped", item, called(x)?, s(NOT_PLP), None),
+            }),
             (Some(x), Some(y)) => {
                 let (sx, sy) = (get_v(x, "significance")?, get_v(y, "significance")?);
                 if !py_eq(sx, sy) {
@@ -448,6 +497,39 @@ fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
                 }
             }
             (None, None) => {}
+        }
+    }
+    // The conflicting records themselves, when both runs checked them: one
+    // that is a P/LP hit in either run was reported above.
+    if let (Some(ca), Some(cb)) = (&ca, &cb) {
+        for k in union_keys(ca, cb) {
+            if lookup(&ha, &k).is_some() || lookup(&hb, &k).is_some() {
+                continue;
+            }
+            let (x, y) = (lookup(ca, &k), lookup(cb, &k));
+            let gene = |h: &Value| -> R<Value> {
+                Ok(s(format!("{} ({})", st(&k), st(get_or(h, "gene", &dot)?))))
+            };
+            const NOT_CONFLICTING: &str = "not in the conflicting records";
+            match (x, y) {
+                (None, Some(y)) => out.push(change(
+                    s("ClinVar"),
+                    "added",
+                    gene(y)?,
+                    s(NOT_CONFLICTING),
+                    conflicting_text(y)?,
+                    None,
+                )),
+                (Some(x), None) => out.push(change(
+                    s("ClinVar"),
+                    "dropped",
+                    gene(x)?,
+                    conflicting_text(x)?,
+                    s(NOT_CONFLICTING),
+                    None,
+                )),
+                _ => {}
+            }
         }
     }
     Ok(out)
@@ -619,21 +701,39 @@ fn diff_prs(p: &Value, c: &Value) -> R<Vec<Obj>> {
             (None, None) => false,
             _ => true,
         };
-        if moved {
-            // A percentile of 0 is a value: only a missing one reads "none".
-            let shown = |v: &Value| {
-                if *v == Value::Null {
+        // Each percentile ranks the score among its reference group: the
+        // same rank among another group is another result.
+        let group = |r: &Value| -> R<String> {
+            Ok(match get_v(r, "group")? {
+                Value::Str(g) => g.clone(),
+                _ => String::new(),
+            })
+        };
+        let (gx, gy) = (group(x)?, group(y)?);
+        let regrouped = gx != gy && (px.is_some() || py.is_some());
+        if moved || regrouped {
+            // A percentile of 0 is a value: only a missing or withheld one
+            // ("" when PRS gives none) reads "none", with no group after it.
+            // A known group follows its percentile: "80.0 (EUR)".
+            let shown = |v: &Value, g: &str| {
+                if pct(v).is_none() {
                     s("none")
-                } else {
+                } else if g.is_empty() {
                     v.clone()
+                } else {
+                    s(format!("{} ({g})", st(v)))
                 }
             };
             out.push(change(
                 s("PRS"),
-                "percentile",
+                if moved {
+                    "percentile"
+                } else {
+                    "reference group"
+                },
                 item,
-                shown(vx),
-                shown(vy),
+                shown(vx, &gx),
+                shown(vy, &gy),
                 None,
             ));
         }
@@ -1136,6 +1236,70 @@ mod tests {
         let none = summary(r#"{"pgs_id":"PGS1","condition":"x"}"#);
         let ch = compare(&none, &Manifest::new(), &b, &Manifest::new()).unwrap();
         assert_eq!(ch[0]["before"], s("none"));
+    }
+
+    #[test]
+    fn a_change_of_reference_group_is_a_change() {
+        let at = |pct: &str, group: &str| {
+            summary(&format!(
+                r#"{{"pgs_id":"PGS1","condition":"x","percentile":"{pct}","group":"{group}"}}"#
+            ))
+        };
+        // The same rank among another group: not the same result.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("80.0", "AMR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0]["kind"], s("reference group"));
+        assert_eq!(ch[0]["before"], s("80.0 (EUR)"));
+        assert_eq!(ch[0]["after"], s("80.0 (AMR)"));
+        // A move past the band names each value's group.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("60.0", "AMR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert_eq!(ch[0]["kind"], s("percentile"));
+        assert_eq!(
+            (&ch[0]["before"], &ch[0]["after"]),
+            (&s("80.0 (EUR)"), &s("60.0 (AMR)"))
+        );
+        // Within one group a small move stays out.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("82.0", "EUR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert!(ch.is_empty());
+        // A withheld percentile ("") reads "none", never " (EUR)"; 0 stays a
+        // value.
+        for (before, after, want) in [
+            ("", "70.0", ("none", "70.0 (EUR)")),
+            ("70.0", "", ("70.0 (EUR)", "none")),
+            ("0", "", ("0 (EUR)", "none")),
+        ] {
+            let ch = compare(
+                &at(before, "EUR"),
+                &Manifest::new(),
+                &at(after, "EUR"),
+                &Manifest::new(),
+            )
+            .unwrap();
+            assert_eq!(ch.len(), 1, "{before} -> {after}");
+            assert_eq!(
+                (&ch[0]["before"], &ch[0]["after"]),
+                (&s(want.0), &s(want.1)),
+                "{before} -> {after}"
+            );
+        }
     }
 
     #[test]

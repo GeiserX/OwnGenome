@@ -26,14 +26,12 @@ fn systems(v: &Value) -> Result<&[Value], Malformed> {
     }
 }
 
-/// The call's note for a system whose limits or phase affect the prediction.
+/// The call's note, for every system that has one: weak calls, unresolved
+/// phase, paralog limits and what lacking an antigen means are all in it.
 pub fn system_note(row: &Value) -> Result<Option<(&str, &str)>, Malformed> {
     let Value::Str(system) = need(row, "system", PATH)? else {
         return Ok(None);
     };
-    if !matches!(system.as_str(), "ABO" | "RhD" | "Duffy") {
-        return Ok(None);
-    }
     Ok(match get(row, "note", PATH)? {
         Some(Value::Str(note)) if !matches!(note.trim(), "" | ".") => Some((system, note)),
         _ => None,

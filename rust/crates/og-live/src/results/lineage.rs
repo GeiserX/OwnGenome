@@ -30,16 +30,29 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut rows = Vec::new();
             for (level, label) in ancestry_fine::LEVELS {
                 rows.extend(ancestry_fine::rows(d, level)?.into_iter().map(|r| {
+                    let (low, high) = (val(&r, "low"), val(&r, "high"));
+                    // No bootstrap (ANCESTRY_FINE_BOOTSTRAP=0): one mark, not ". to .".
+                    let range = if num(Some(low)).is_none() && num(Some(high)).is_none() {
+                        ".".to_owned()
+                    } else {
+                        format!("{} to {}", share(low), share(high))
+                    };
                     vec![
                         label.into(),
                         cell(val(&r, "group")),
                         share(val(&r, "fraction")),
-                        format!("{} to {}", share(val(&r, "low")), share(val(&r, "high"))),
+                        range,
                     ]
                 }));
             }
             out.table(&["Level", "Group", "Share", "Bootstrap range"], rows);
             out.fact("Chromosome painting", ancestry_fine::painted(d)?);
+            // A group the panel cannot model is spread over the groups shown:
+            // the reports name it, and so does this card.
+            let left = ancestry_fine::left_out(d)?;
+            if !left.is_empty() {
+                out.lines.push(left);
+            }
         }
         "mt-haplogroup" => {
             let sec = summary.section("haplogroup");
@@ -74,10 +87,32 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 if let Some(cf) = y_tree::conflict_text(t)? {
                     out.fact("Conflict", cf);
                 }
+                // The named contradictions, as the reports show them: the
+                // counts alone do not say which SNPs to check.
+                for (label, key) in y_tree::ANCESTRAL {
+                    let v = string(t, key);
+                    if !v.is_empty() && v != "." {
+                        out.fact(label, v);
+                    }
+                }
                 out.fields_table(
-                    &["Level", "Branch", "Derived", "Ancestral", "No call"],
+                    &[
+                        "Level",
+                        "Branch",
+                        "Derived",
+                        "Ancestral",
+                        "No call",
+                        "Ancestral SNPs",
+                    ],
                     array(t, "path")?,
-                    &["Level", "Branch", "Derived", "Ancestral", "No_call"],
+                    &[
+                        "Level",
+                        "Branch",
+                        "Derived",
+                        "Ancestral",
+                        "No_call",
+                        "Ancestral_SNPs",
+                    ],
                 );
                 out.extra("widget", widgets::y_path(t));
             }
@@ -110,10 +145,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         "ancient" => {
             let d = summary.section("ancient").data;
             let nearest = array(d, "nearest")?;
+            // A group of one or two people has a noisy mean: show how many.
             out.fields_table(
-                &["Rank", "Group", "Dates", "Country", "Distance"],
+                &["Rank", "Group", "Dates", "Country", "People", "Distance"],
                 &nearest[..nearest.len().min(10)],
-                &["rank", "group", "dates", "country", "distance"],
+                &["rank", "group", "dates", "country", "n", "distance"],
             );
             out.fact(
                 "Sites used",

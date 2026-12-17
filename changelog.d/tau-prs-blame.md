@@ -1,0 +1,1 @@
+- `run-all.sh` no longer blames a skipped step when the pipeline stopped for another reason. When no step's task stopped the run, it says so, quotes the first error in `.nextflow.log`, and does not suggest leaving a step out of `TOOLS`. It names a step as failed only when `.nextflow.log` shows that step's task failing.

@@ -108,15 +108,25 @@ process CLINVAR_SCREEN {
     """
     set -euo pipefail
 
-    # Step 0: the contigs both files hold records on, that the reference has too.
-    # No contig in common would give zero hits that look clean, so stop and say
-    # which file is named the other way.
+    # Step 0: the contigs the sample and a ClinVar file both hold records on, that
+    # the reference has too. No contig in common with the P/LP file would give
+    # zero hits that look clean, so stop and say which file is named the other way.
     cut -f1 ${reference_fai} | sort -u > ref_contigs.txt
     bcftools index -s ${vcf} | awk '\$3 > 0 { print \$1 }' | sort -u > sample_contigs.txt
     bcftools index -s ${clinvar} | awk '\$3 > 0 { print \$1 }' | sort -u > clinvar_contigs.txt
-    comm -12 clinvar_contigs.txt ref_contigs.txt > clinvar_keep.txt
+    comm -12 clinvar_contigs.txt ref_contigs.txt > plp_keep.txt
+    comm -12 sample_contigs.txt plp_keep.txt > sample_plp.txt
+    # The conflicting subset (step 3c) is screened on its own contigs too: a contig
+    # the P/LP file holds no record on can still hold a conflicting record that a
+    # lab calls pathogenic. The extra contigs hold no P/LP record, so the hits stay
+    # the same.
+    cp plp_keep.txt clinvar_keep.txt
+    if [ "${has_conflicting}" = yes ]; then
+        bcftools index -s clinvar_conflicting_plp.vcf.gz | awk '\$3 > 0 { print \$1 }' | sort -u \
+            | comm -12 - ref_contigs.txt | sort -u - plp_keep.txt > clinvar_keep.txt
+    fi
     comm -12 sample_contigs.txt clinvar_keep.txt > sample_keep.txt
-    if [ ! -s sample_keep.txt ]; then
+    if [ ! -s sample_plp.txt ]; then
         echo "ERROR: ${vcf} and ${clinvar} have no contig name in common." >&2
         echo "  Sample contigs:  \$(awk 'NR <= 3' sample_contigs.txt | paste -sd' ' -) ..." >&2
         echo "  ClinVar contigs: \$(awk 'NR <= 3' clinvar_contigs.txt | paste -sd' ' -) ..." >&2
@@ -133,10 +143,12 @@ process CLINVAR_SCREEN {
     comm -23 sample_contigs.txt sample_keep.txt > sample_dropped.txt
 
     # Step 1: ClinVar split and left-aligned. Reuse the copy step 06 (bash) keeps beside
-    # the source file when it is newer than the source; otherwise normalise here.
+    # the source file when it is newer than the source and than the reference's .fai
+    # (a copy made against another reference may lack contigs); otherwise normalise here.
     SRC=\$(readlink -f ${clinvar})
     NORM_BESIDE="\${SRC%.vcf.gz}.norm.vcf.gz"
-    if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ]; then
+    if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ] \\
+        && [ "\${NORM_BESIDE}" -nt "\$(readlink -f ${reference_fai})" ]; then
         CLINVAR_NORM="\${NORM_BESIDE}"
     else
         bcftools view -T clinvar_targets.tsv -Ou ${clinvar} \\
@@ -144,6 +156,22 @@ process CLINVAR_SCREEN {
         bcftools index -t clinvar_norm.vcf.gz
         CLINVAR_NORM=clinvar_norm.vcf.gz
     fi
+    # Step 1b: only the Pathogenic and Likely_pathogenic records, by setup's own
+    # rule for clinvar_pathogenic_chr.vcf.gz (og-setup install/base/clinvar.rs).
+    # Every record left is read as a P/LP hit downstream, so a full ClinVar file
+    # passed as --clinvar would make benign and uncertain alleles hits. The
+    # setup subset passes unchanged. Conflicting records stay out: they have
+    # their own table (--clinvar_conflicting). The subset is CLINVAR_PLP, and
+    # only the matching reads it: CLINVAR_NORM stays the whole normalised
+    # copy, so the build check reads every record the operator supplied.
+    bcftools view --no-version -i 'CLNSIG~"Pathogenic" || CLNSIG~"Likely_pathogenic"' \\
+        -Oz -o clinvar_plp.vcf.gz "\${CLINVAR_NORM}"
+    bcftools index -t clinvar_plp.vcf.gz
+    NOT_PLP=\$(( \$(bcftools index -n "\${CLINVAR_NORM}") - \$(bcftools index -n clinvar_plp.vcf.gz) ))
+    if [ "\${NOT_PLP}" -gt 0 ]; then
+        echo "NOTICE: \${NOT_PLP} records of ${clinvar} are not Pathogenic or Likely_pathogenic and are left out; --clinvar takes clinvar_pathogenic_chr.vcf.gz from scripts/setup.sh"
+    fi
+    CLINVAR_PLP=clinvar_plp.vcf.gz
 
     # Step 1b: the ClinVar file must be on this run's build, reused copy or not.
     # A GRCh37 file renamed to chr names passes the contig check above, then
@@ -156,7 +184,9 @@ process CLINVAR_SCREEN {
     og clinvar ref-check --log clinvar_refcheck.log --label ${clinvar} "\${CLINVAR_NORM}"
 
     # Step 2: PASS records, or '.,PASS' when the caller never writes PASS
-    HAS_PASS=\$( (bcftools view -H -f PASS ${vcf} || true) | head -n 1 | wc -l)
+    # A failed bcftools fails the task (bash -o pipefail), never reads as "no
+    # PASS record"; awk reads to the end, so bcftools never dies of SIGPIPE.
+    HAS_PASS=\$(bcftools view -H -f PASS -G ${vcf} | awk 'END { print (NR > 0) }')
     if [ "\${HAS_PASS}" -gt 0 ]; then
         FILTER=PASS
     else
@@ -197,7 +227,22 @@ process CLINVAR_SCREEN {
         | og clinvar join-adjacent --mode build --fasta ${reference} \\
         | bcftools norm --no-version -c w -d exact -f ${reference} -Oz -o joined.vcf.gz -
     bcftools index -t joined.vcf.gz
-    bcftools concat --no-version -a -Oz -o candidates.vcf.gz ${meta.id}_pass.vcf.gz joined.vcf.gz
+    # The candidates lose their ID and the ClinVar tags their header defines, as
+    # scripts/06 does: bcftools annotate leaves a tag in place when the matched
+    # ClinVar record has no value for it, so a sample VCF annotated before would
+    # pass its own old condition or significance off as ClinVar's.
+    stale_tags="ID\$(bcftools view -h ${meta.id}_pass.vcf.gz | awk '
+        BEGIN { n = split("GENEINFO CLNSIG CLNSIGCONF CLNREVSTAT CLNDN CLNDISDB", t, " "); for (i = 1; i <= n; i++) want[t[i]] = 1 }
+        /^##INFO=</ {
+            line = \$0; gsub(/"[^"]*"/, "", line)
+            if (match(line, /(^##INFO=<|,)ID=[^,>]+/)) {
+                id = substr(line, RSTART, RLENGTH); sub(/^.*ID=/, "", id)
+                if (id in want && !seen[id]++) s = s ",INFO/" id
+            }
+        }
+        END { printf "%s", s }')"
+    bcftools concat --no-version -a -Ou ${meta.id}_pass.vcf.gz joined.vcf.gz \\
+        | bcftools annotate --no-version -x "\${stale_tags}" -Oz -o candidates.vcf.gz
     bcftools index -t candidates.vcf.gz
     echo "Combined alleles of neighbouring records: \$(bcftools index -n joined.vcf.gz)"
 
@@ -223,9 +268,9 @@ process CLINVAR_SCREEN {
         *CLNDN*CLNDISDB) ;;
         *) echo "NOTICE: \${CLINVAR_NORM} does not define CLNDN and CLNDISDB; the hits carry no ClinVar condition" ;;
     esac
-    bcftools isec --no-version -n=2 -w1 -Oz -o shared.vcf.gz candidates.vcf.gz "\${CLINVAR_NORM}"
+    bcftools isec --no-version -n=2 -w1 -Oz -o shared.vcf.gz candidates.vcf.gz "\${CLINVAR_PLP}"
     bcftools index -t shared.vcf.gz
-    bcftools annotate --no-version -a "\${CLINVAR_NORM}" --pair-logic exact \\
+    bcftools annotate --no-version -a "\${CLINVAR_PLP}" --pair-logic exact \\
         -c "\${clinvar_cols}" -Ou shared.vcf.gz \\
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
     # Keep the record count with the VCF so step 39 can detect a truncated copy.

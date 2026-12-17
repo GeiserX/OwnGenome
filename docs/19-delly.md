@@ -27,7 +27,7 @@ export GENOME_DIR=/path/to/your/data
 
 The script passes Delly's GRCh38 exclude map (`-x`): telomeres, centromeres and every contig beyond chr1-22, X, Y and M (on the default no-ALT reference, the unplaced scaffolds and `chrEBV`; the map also names the ALT and decoy contigs of a full reference). `setup.sh` installs it from a pinned commit of the Delly repository as `reference/delly_human.hg38.excl.tsv` (see [reference setup](00-reference-setup.md#small-pinned-data-files)). Without it Delly spends hours in those regions and calls artefacts there; the script then runs without `-x` and says so.
 
-What the script runs. Delly 2.3.0 renamed the short-read caller from `delly call` to `delly sr`; the pinned 2.7.0 answers `Unrecognized command` to `delly call`. Since 2.7.0 Delly genotypes chrX and chrY calls by sex (haploid in a male outside the pseudoautosomal regions) and takes the sex as `--sex`. The step hands it the declared sex: the second argument of the script, or the samplesheet's `sex` column in the Nextflow pipeline, the same sex DeepVariant gets. With no sex given it passes `--sex auto`, Delly's own default, and Delly infers the sex from coverage; compare that verdict with the sex check in [step 16](16-indexcov.md) when a chrX or chrY call matters. The step never passes `--sex none`, which turns the sex-aware genotyping off.
+What the script runs. Delly 2.3.0 renamed the short-read caller from `delly call` to `delly sr`; the pinned version (`DELLY_IMAGE` in `versions.env`) answers `Unrecognized command` to `delly call`. Since 2.7.0 Delly genotypes chrX and chrY calls by sex (haploid in a male outside the pseudoautosomal regions) and takes the sex as `--sex`. The step hands it the declared sex: the second argument of the script, or the samplesheet's `sex` column in the Nextflow pipeline, the same sex DeepVariant gets. With no sex given it passes `--sex auto`, Delly's own default, and Delly infers the sex from coverage; compare that verdict with the sex check in [step 16](16-indexcov.md) when a chrX or chrY call matters. The step never passes `--sex none`, which turns the sex-aware genotyping off.
 
 ```bash
 source versions.env   # from the repository root
@@ -97,7 +97,7 @@ bcftools view -i 'INFO/SVTYPE="INV"' ${SAMPLE}_sv.vcf.gz
 
 ## Notes
 - Delly outputs BCF by default (not VCF). Convert with `bcftools view` for compatibility.
-- For consensus SV calling, use SURVIVOR or bcftools to merge calls from Manta + Delly + CNVpytor.
+- Step 22 merges the Manta, Delly and CNVpytor calls with SURVIVOR and keeps only the calls two callers agree on ([step 22](22-survivor-merge.md)). That set favours calls with support from a second caller over sensitivity: a real SV that only Delly finds is left out. To miss less, review Delly's own VCF and AnnotSV's table from [step 5](05-annotsv.md) as well.
 - Delly is the most accurate caller for inversions and balanced translocations.
 - The `delly cnv` mode is optional if you already run CNVpytor — it provides similar depth-based CNV calls.
 - Can be run in parallel with Manta and CNVpytor (all independent after alignment).

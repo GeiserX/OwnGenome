@@ -155,14 +155,14 @@ fn calls_the_sample_carries() {
 #[test]
 fn reciprocal_overlap_is_measured_on_the_longer_call() {
     let mut ix = OverlapIndex::default();
-    ix.add("chr1", SvKind::Del, 10_000, 20_000);
+    ix.add("chr1", SvKind::Del, 10_000, 20_000, "a");
     // Red-first control: 4 kb inside 10 kb is 40% of the longer call.
     assert!(!ix.covers("chr1", SvKind::Del, 10_000, 14_000, 0.5));
     assert!(ix.covers("chr1", SvKind::Del, 10_000, 16_000, 0.5));
     assert!(!ix.covers("chr1", SvKind::Dup, 10_000, 20_000, 0.5));
     assert!(!ix.covers("chr2", SvKind::Del, 10_000, 20_000, 0.5));
     // A long call far left still reaches a query through max_len.
-    ix.add("chr1", SvKind::Del, 1_000, 100_000);
+    ix.add("chr1", SvKind::Del, 1_000, 100_000, "b");
     assert!(ix.covers("chr1", SvKind::Del, 40_000, 100_000, 0.5));
 }
 
@@ -260,6 +260,99 @@ fn delly_admission_uses_sample_ft_and_both_par_breakpoints() {
             .any(|id| matches!(id.as_str(), "FAILED_FT" | "NEUTRAL_DUP" | "NON_PAR_DEL"))
     );
     assert!(vcf.contains("\tGT:RDCN\t0|1:1\n"), "{vcf}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_delly_call_that_reaches_past_the_call_covering_it_is_added_too() {
+    let d = scratch("add-reach");
+    // M1: an intronic Manta deletion. Each Delly call overlaps it by half
+    // the longer call or more.
+    let base = put(
+        &d,
+        "base.vcf",
+        &format!("{HEAD}chr1\t10000\tM1\tN\t<DEL>\t50\tPASS\tEND=20000;SVTYPE=DEL\tGT\t0/1\n"),
+    );
+    let mut o = opts(&base);
+    o.delly = Some(put(
+        &d,
+        "delly.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tD_REACH\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=25000\tGT:RDCN\t0/1:1\n\
+             chr1\t10050\tD_INSIDE\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=19950\tGT:RDCN\t0/1:1\n"
+        ),
+    ));
+    o.cnvpytor = Some(put(
+        &d,
+        "calls_cnvs.vcf",
+        &format!(
+            "{HEAD}chr1\t10001\tC_REACH\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=27000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n"
+        ),
+    ));
+    put(
+        &d,
+        "calls_cnvs.txt",
+        "deletion\tchr1:10001-27000\t17000\t0.5\t0.001\t0\t0\t0\t0\t0\n",
+    );
+    let (vcf, _) = add_callers::run_text(&o).unwrap();
+    assert_eq!(
+        ids(&vcf),
+        ["M1", "D_REACH"],
+        "only the Delly call that runs 5 kb past M1 is added; one inside M1, one within its breakpoint interval and a bin-rounded CNVpytor call are not: {vcf}"
+    );
+    assert!(
+        vcf.contains("\tEND=25000;SVTYPE=DEL;SVCALLER=delly;OVERLAPS=M1\tGT:RDCN\t0/1:1\n"),
+        "{vcf}"
+    );
+    assert!(
+        vcf.contains("\n##INFO=<ID=OVERLAPS,Number=.,Type=String,"),
+        "{vcf}"
+    );
+    // Isolate D_WOBBLE against M1 alone so D_REACH cannot mask CI handling:
+    // D_WOBBLE extends 400 bp past M1 (> 100 bp REACH_BP), so ignoring CIEND
+    // would admit it, while honoring CIEND=-500,500 excludes it.
+    let mut ow = opts(&base);
+    ow.delly = Some(put(
+        &d,
+        "delly_wobble.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tD_WOBBLE\tN\t<DEL>\t60\tPASS\tIMPRECISE;SVTYPE=DEL;END=20400;CIPOS=-500,500;CIEND=-500,500\tGT:RDCN\t0/1:1\n"
+        ),
+    ));
+    let (wobble_vcf, _) = add_callers::run_text(&ow).unwrap();
+    assert_eq!(
+        ids(&wobble_vcf),
+        ["M1"],
+        "D_WOBBLE lies within its CIEND margin past M1 and must be excluded: {wobble_vcf}"
+    );
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn overlaps_splits_semicolon_id_lists_and_encodes_info_reserved_chars() {
+    let d = scratch("overlaps-ids");
+    let base = put(
+        &d,
+        "base.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tM1;M2,a=b%1\tN\t<DEL>\t50\tPASS\tEND=20000;SVTYPE=DEL\tGT\t0/1\n"
+        ),
+    );
+    let mut o = opts(&base);
+    o.delly = Some(put(
+        &d,
+        "delly.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tD_REACH\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=25000\tGT:RDCN\t0/1:1\n"
+        ),
+    ));
+    let (vcf, _) = add_callers::run_text(&o).unwrap();
+    assert!(
+        vcf.contains(
+            "\tEND=25000;SVTYPE=DEL;SVCALLER=delly;OVERLAPS=M1,M2%2Ca%3Db%251\tGT:RDCN\t0/1:1\n"
+        ),
+        "{vcf}"
+    );
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -1588,6 +1681,7 @@ fn member(kind: &str, strands: &str, start: i64, end: i64, len: i64) -> Member {
         start,
         end,
         len,
+        declared: len,
         id: ".".to_owned(),
         reference: "N".to_owned(),
         alt: format!("<{kind}>"),
@@ -1654,6 +1748,45 @@ fn delly_shaped_insertions_need_a_like_size() {
     assert_eq!(consensus_check::apart(&a, &near), None);
 }
 
+/// A Manta inversion junction (`INV3` or `INV5`, no CT) and a Delly one
+/// (`CT`) of one inversion, as SURVIVOR merged them with `strands`.
+fn cc_manta_delly_inv(manta_flag: &str, delly_ct: &str, strands: &str) -> (String, [String; 3]) {
+    let record = format!(
+        "chr20\t3000000\tm3\tN\t<INV>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN=5000;SVTYPE=INV;SVMETHOD=SURVIVOR1.0.7;CHR2=chr20;END=3005000;CIPOS=0,100;CIEND=0,100;STRANDS={strands}\t{CC_FORMAT}\t0/1:NA:5000:0,0:{strands}:60:INV:m3:NA:NA:chr20_3000000-chr20_3005000\t0/1:NA:5000:0,0:{strands}:60:INV:d3:NA:NA:chr20_3000100-chr20_3005100\t{CC_EMPTY}"
+    );
+    let mut sources = cc_sources();
+    sources[0] = sources[0].replace(
+        "SVTYPE=INV;END=3005000;SVLEN=5000",
+        &format!("SVTYPE=INV;END=3005000;SVLEN=5000;{manta_flag}"),
+    );
+    sources[1] = sources[1].replace(
+        "chr20\t3000100\td3\tN\tN]chr20:3005100]\t60\tPASS\tSVTYPE=BND\tGT\t0/1",
+        &format!(
+            "chr20\t3000100\td3\tN\t<INV>\t60\tPASS\tSVTYPE=INV;END=3005100;SVLEN=5000;CT={delly_ct}\tGT\t0/1"
+        ),
+    );
+    (record, sources)
+}
+
+#[test]
+fn manta_inv5_is_a_5_to_5_junction() {
+    // Manta INV5 and Delly CT=5to5: the same junction, kept.
+    let (rec, sources) = cc_manta_delly_inv("INV5", "5to5", "--");
+    let (out, c) = cc_text_from(&[&rec], &sources.each_ref().map(String::as_str));
+    assert_eq!(cc_records(&out), [rec.as_str()], "{out}");
+    assert_eq!((c.records, c.kept), (1, 1), "{out}");
+    // Manta INV5 and Delly CT=3to3: the two junctions of one inversion,
+    // not one junction seen twice; dropped.
+    let (rec, sources) = cc_manta_delly_inv("INV5", "3to3", "++");
+    let (out, c) = cc_text_from(&[&rec], &sources.each_ref().map(String::as_str));
+    assert!(cc_records(&out).is_empty(), "{out}");
+    assert_eq!((c.records, c.kept), (1, 0), "{out}");
+    // Control: Manta INV3 and Delly CT=3to3 agree.
+    let (rec, sources) = cc_manta_delly_inv("INV3", "3to3", "++");
+    let (out, _) = cc_text_from(&[&rec], &sources.each_ref().map(String::as_str));
+    assert_eq!(cc_records(&out), [rec.as_str()], "{out}");
+}
+
 #[test]
 fn a_breakend_pair_of_an_inversion_and_a_translocation_stay() {
     // A same-contig BND matches INV. An intercontig BND matches TRA.
@@ -1700,6 +1833,14 @@ fn a_merge_of_one_event_is_written_as_survivor_wrote_it() {
     let head: Vec<&str> = out.lines().filter(|l| l.starts_with('#')).collect();
     assert_eq!(head.len(), 4, "{out}");
     assert_eq!(head[2], consensus_check::HEADER);
+    // What a vote means: one inversion junction, an insertion's site and size.
+    assert!(
+        head[2].contains("An INV is a junction-level record")
+            && head[2].contains("not on a whole reciprocal inversion")
+            && head[2].contains("Insertions match on site and size, not on the inserted sequence."),
+        "{}",
+        head[2]
+    );
     assert!(head[3].starts_with("#CHROM\t"));
     assert_eq!(
         c.to_string(),
@@ -1729,6 +1870,62 @@ fn a_caller_keeps_only_its_calls_of_the_event() {
     );
     assert_eq!(cc_records(&out), [want.as_str()]);
     assert_eq!((c.split, c.from_split), (1, 1));
+}
+
+#[test]
+fn a_split_record_takes_svlen_from_the_member_that_gives_its_alleles() {
+    // Manta's 2,000 bp deletion and Delly's 2,400 bp one are one event;
+    // Delly's 100 bp call inside them is not. The record keeps Manta's
+    // POS and END, so its SVLEN is Manta's -2000, not the mean -2200.
+    let rec = CC_TWO_FROM_ONE
+        .replace("chr20_6000900-chr20_6001900", "chr20_6000900-chr20_6001000")
+        .replace("chr20_6000050-chr20_6002050", "chr20_6000050-chr20_6002450");
+    let mut sources = cc_sources();
+    sources[1] = sources[1].replace(
+        "6000050\td6a\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=6002050;SVLEN=2000",
+        "6000050\td6a\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=6002450;SVLEN=2400",
+    );
+    let (out, c) = cc_text_from(&[&rec], &sources.each_ref().map(String::as_str));
+    let records = cc_records(&out);
+    assert_eq!(records.len(), 1, "{out}");
+    assert_eq!((c.split, c.from_split), (1, 1), "{out}");
+    let r = records[0];
+    assert!(r.starts_with("chr20\t6000000\tm6\t"), "{r}");
+    assert!(
+        r.contains(";SVLEN=-2000;") && r.contains(";END=6002000;"),
+        "{r}"
+    );
+    assert!(r.contains("DEL:d6a:"), "both callers are kept: {r}");
+}
+
+#[test]
+fn a_split_record_keeps_the_svlen_its_member_declares() {
+    // CNVpytor writes a deletion of 1001-2000 as SVLEN=-1000, one more than
+    // END - POS. Here Manta's call declares -2001 for 6000000-6002000; the
+    // record keeps Manta's POS and END, so its SVLEN is that -2001, not the
+    // span -2000.
+    let rec = CC_TWO_FROM_ONE
+        .replace("chr20_6000900-chr20_6001900", "chr20_6000900-chr20_6001000")
+        .replace("chr20_6000050-chr20_6002050", "chr20_6000050-chr20_6002450");
+    let mut sources = cc_sources();
+    sources[0] = sources[0].replace(
+        "6000000\tm6\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=6002000;SVLEN=2000",
+        "6000000\tm6\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=6002000;SVLEN=-2001",
+    );
+    sources[1] = sources[1].replace(
+        "6000050\td6a\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=6002050;SVLEN=2000",
+        "6000050\td6a\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=6002450;SVLEN=2400",
+    );
+    let (out, c) = cc_text_from(&[&rec], &sources.each_ref().map(String::as_str));
+    let records = cc_records(&out);
+    assert_eq!(records.len(), 1, "{out}");
+    assert_eq!((c.split, c.from_split), (1, 1), "{out}");
+    let r = records[0];
+    assert!(r.starts_with("chr20\t6000000\tm6\t"), "{r}");
+    assert!(
+        r.contains(";SVLEN=-2001;") && r.contains(";END=6002000;"),
+        "{r}"
+    );
 }
 
 #[test]

@@ -61,6 +61,11 @@ fn a_gene_whose_body_passed_names_the_exon_that_did_not() {
             "{report}"
         );
         assert!(report.contains("the 812 coding exons checked must pass too"));
+        // The exon share can hide unread splice-site bases: the report says so.
+        assert!(
+            report.contains(&format!("An exon passes when 90% {EXON_CAVEAT}")),
+            "{report}"
+        );
     }
     assert!(text.contains("introns included"));
 }
@@ -84,6 +89,77 @@ fn an_exome_says_its_genes_were_judged_on_coding_exons() {
         );
         assert!(report.contains("This is an exome"), "{report}");
         assert!(!report.contains("introns included"), "{report}");
+    }
+}
+
+/// The exon caveat: an exon passes on the saved cutoff, not a fixed 90%.
+const EXON_CAVEAT: &str =
+    "of its bases have that many reads, so the rest of its bases can have fewer";
+
+#[test]
+fn the_exon_caveat_follows_the_saved_cutoff() {
+    let section = callability(NEAR, "", r#", "exons_checked": 812"#)
+        .replace(r#""min_share": 0.9,"#, r#""min_share": 0.876,"#);
+    for report in reports(&section) {
+        assert!(
+            report.contains(&format!("An exon passes when 87.6% {EXON_CAVEAT}")),
+            "{report}"
+        );
+        assert!(!report.contains("a tenth"), "{report}");
+    }
+}
+
+#[test]
+fn a_full_cutoff_exon_caveat_never_claims_the_rest_can_have_fewer() {
+    for extra in [
+        r#", "exons_checked": 812"#,
+        r#", "exons_checked": 812, "on_exons": true"#,
+    ] {
+        let section =
+            callability(NEAR, "", extra).replace(r#""min_share": 0.9,"#, r#""min_share": 1.0,"#);
+        for report in reports(&section) {
+            assert!(
+                report.contains(
+                    "An exon passes only when 100% of its bases have that many reads, \
+                     splice-site bases included where the exon table adds them"
+                ),
+                "{report}"
+            );
+            assert!(
+                !report.contains("the rest of its bases can have fewer"),
+                "{report}"
+            );
+            assert!(!report.contains("not a check of each base"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn the_splice_site_bases_are_claimed_only_where_the_exon_table_adds_them() {
+    for report in reports(&callability(NEAR, "", r#", "exons_checked": 812"#)) {
+        assert!(
+            report.contains("splice-site bases included where the exon table adds them"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn an_exome_report_keeps_the_exon_caveat() {
+    for report in reports(&callability(
+        NEAR,
+        "",
+        r#", "exons_checked": 812, "on_exons": true"#,
+    )) {
+        assert!(report.contains("This is an exome"), "{report}");
+        assert!(
+            report.contains(&format!("An exon passes when 90% {EXON_CAVEAT}")),
+            "{report}"
+        );
+        assert!(
+            report.contains("a gene read here is not a check of each base"),
+            "{report}"
+        );
     }
 }
 
@@ -161,6 +237,24 @@ fn the_conflicting_records_get_a_review_list_of_their_own() {
     assert!(html.contains("<td>Pathogenic(2), Uncertain_significance(1)</td>"));
     for report in [&text, &html] {
         assert!(report.contains("They are not in the P/LP count"));
+    }
+}
+
+#[test]
+fn the_conflicting_counts_are_submissions_never_labs() {
+    let [text, html] = reports(&clinvar(Some(CONFLICTING)));
+    assert!(
+        html.contains("<th>ClinVar submissions by class</th>"),
+        "{html}"
+    );
+    for report in [&text, &html] {
+        assert!(
+            report.contains("The counts are ClinVar submissions, not labs"),
+            "{report}"
+        );
+        assert!(report.contains("names each submitter and its condition"));
+        assert!(!report.contains("Lab classifications"), "{report}");
+        assert!(!report.contains("another lab"), "{report}");
     }
 }
 

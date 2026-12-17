@@ -310,6 +310,14 @@ else bad "twice-run case not shown: ${out}"; fi
 sed "s/^e1${TAB}pass/e1${TAB}FAIL (exit 1)/" "${WORK}/r-all.tsv" > "${WORK}/r-fail.tsv"
 if "$S" merge "${WORK}/all.txt" "${WORK}/r-fail.tsv" > /dev/null; then bad "merge passed with e1 failed"
 else ok "a failed case is red"; fi
+sed "s/^e1${TAB}pass/e1${TAB}external-slow/" "${WORK}/r-all.tsv" > "${WORK}/r-slow.tsv"
+if out=$("$S" merge "${WORK}/all.txt" "${WORK}/r-slow.tsv" 2>"${WORK}/r-slow.err") \
+   && grep -q '| e1 | external-slow |' <<< "$out" \
+   && [ "$(grep -c '| pass |' <<< "$out")" = 8 ] \
+   && grep -q '^EXTERNAL-SLOW: 0 of 9 cases failed or did not run once (1 external-slow, not counted as pass)\.$' <<< "$out" \
+   && grep -q '^::warning::e1 external-slow: not counted as pass$' "${WORK}/r-slow.err"; then
+  ok "merge keeps external-slow neutral, warns on stderr, and puts EXTERNAL-SLOW in the heading"
+else bad "merge with external-slow gave: ${out} (err: $(cat "${WORK}/r-slow.err"))"; fi
 { cat "${WORK}/r-all.tsv"; res stray pass 1 "shard 1"; } > "${WORK}/r-stray.tsv"
 if "$S" merge "${WORK}/all.txt" "${WORK}/r-stray.tsv" > /dev/null; then bad "merge passed with a case nobody planned"
 else ok "an unplanned result is red"; fi

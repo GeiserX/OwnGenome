@@ -1,0 +1,1 @@
+- The couple screen's X-linked recessive explanation now says that females with one changed copy can have signs of some X-linked conditions, and to ask a clinician, for a carrier mother and for the daughters of a male partner. It used to name only the risk to sons.
