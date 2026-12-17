@@ -1130,7 +1130,7 @@ mod tests {
         let index = og_io::tabix_write::build(bytes.as_slice()).unwrap();
         std::fs::write(&vep, &bytes).unwrap();
         index
-            .write_tbi(&dir.join("S_vep.vcf.gz.tbi"), false)
+            .write_tbi(&dir.join("S_vep.vcf.gz.tbi"), false) // index-gate: not-an-open
             .unwrap();
         let key =
             |pos: i128, r: &str, a: &str| ("chr1".to_owned(), pos, r.to_owned(), a.to_owned());
