@@ -1,0 +1,1 @@
+- Traits: two APOL1 G1 copies now read G1/G1, the high-risk genotype, when G2 was not read, as two G2 copies already read G2/G2 without G1; the reports no longer show "2 G1 copies" and an unresolved combined genotype for them.
