@@ -95,9 +95,9 @@ if bash_step0 sample_chr2.vcf conflicting.vcf 2> "${WORK}/err"; then
 fi
 grep -q 'no contig name in common' "${WORK}/err" || fail "step 06: wrong error: $(cat "${WORK}/err")"
 
-grep -Eq "bcftools view -T '\\\$\(cpath \"\\\$CLINVAR_TARGETS\"\)' -Ou '\\\$\(cpath \"\\\$CONFLICTING\"\)'" "$SCRIPT" \
+grep -Eq "bcftools view --no-version -T '\\\$\(cpath \"\\\$CLINVAR_TARGETS\"\)' -Ou '\\\$\(cpath \"\\\$CONFLICTING\"\)'" "$SCRIPT" \
   || fail "step 06: step 3c does not normalise the conflicting file on the ClinVar targets"
-grep -Eq "bcftools view -f '\\\$\{FILTER\}' -T '\\\$\(cpath \"\\\$SAMPLE_TARGETS\"\)' -Ou '\\\$\(cpath \"\\\$VCF\"\)'" "$SCRIPT" \
+grep -Eq "bcftools view --no-version -f '\\\$\{FILTER\}' -T '\\\$\(cpath \"\\\$SAMPLE_TARGETS\"\)' -Ou '\\\$\(cpath \"\\\$VCF\"\)'" "$SCRIPT" \
   || fail "step 06: step 2 does not filter the sample on the sample targets"
 
 # --- modules/local/clinvar_screen/main.nf ---------------------------------------------
