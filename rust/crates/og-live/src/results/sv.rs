@@ -403,9 +403,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             }
             let sites = array(d, "heteroplasmic_sites")?;
             let flagged = |x: &Value, key: &str| truthy(val(x, key));
-            let has_flags = sites
-                .iter()
-                .any(|x| flagged(x, "origin_edge") || flagged(x, "low_af"));
+            let has_flags = sites.iter().any(|x| {
+                flagged(x, "origin_edge") || flagged(x, "low_af") || flagged(x, "artifact_prone")
+            });
             let rows = sites
                 .iter()
                 .map(|x| {
@@ -429,6 +429,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         }
                         if flagged(x, "low_af") {
                             flags.push("low AF (<10%)");
+                        }
+                        if flagged(x, "artifact_prone") {
+                            flags.push("artifact-prone site");
                         }
                         row.push(flags.join("; "));
                     }
