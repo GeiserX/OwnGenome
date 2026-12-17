@@ -60,6 +60,29 @@ pub fn contamination_text(sec: &Section<'_>) -> Result<String, Malformed> {
     Ok(format!("{word} (level {level})"))
 }
 
+/// The tree both step 12 paths classify on (`--tree`).
+pub const MT_TREE: &str = "phylotree-fu-rcrs@1.2";
+
+/// HaploGrep's Quality, the fit of the variants to the branch on
+/// [`MT_TREE`] (a Kulczynski score, not a probability), with HaploGrep's
+/// own bands: over 0.90 fine, 0.80 to 0.90 moderate, 0.80 or less low. A
+/// moderate or low fit makes the haplogroup tentative. A summary without
+/// it (an older or shorter report) says it was not recorded.
+pub fn quality_text(sec: &Section<'_>) -> Result<String, Malformed> {
+    let q = get_text(sec.data, "quality", ".", &path(sec))?;
+    let Ok(x) = pycompat::num::parse_float(&q) else {
+        return Ok(format!("not recorded (tree {MT_TREE})"));
+    };
+    let band = if x > 0.90 {
+        ""
+    } else if x > 0.80 {
+        ": moderate, so the haplogroup is tentative"
+    } else {
+        ": low, so the haplogroup is tentative"
+    };
+    Ok(format!("{q} on {MT_TREE}{band}"))
+}
+
 /// The text report's mitochondrial block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "haplogroup", Some("Mitochondrial Haplogroup"))? else {
@@ -72,6 +95,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         w.push(format!(
             "  Haplogroup: {}",
             need_text(sec.data, "haplogroup", &p)?
+        ));
+        w.push(format!(
+            "  Fit to the tree (HaploGrep quality): {}",
+            quality_text(&sec)?
         ));
         w.push(format!(
             "  Contamination (haplocheck): {}",
@@ -102,6 +129,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Line::Stat(
                 "Haplogroup".to_owned(),
                 Inline::Text(get_text(sec.data, "haplogroup", ".", &p)?),
+            ),
+            Line::Stat(
+                "Fit to the tree (HaploGrep quality)".to_owned(),
+                Inline::Text(quality_text(&sec)?),
             ),
             Line::Stat(
                 "Contamination (haplocheck)".to_owned(),
