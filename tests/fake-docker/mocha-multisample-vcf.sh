@@ -13,6 +13,11 @@ seed_reference "$GENOME_DIR"
 mkdir -p "${GENOME_DIR}/sample1/vcf"
 : > "${GENOME_DIR}/sample1/vcf/trio.vcf.gz"
 : > "${GENOME_DIR}/sample1/vcf/trio.vcf.gz.tbi"
+# Step 51 needs the panel's common germline CNVs (cnps.bed); with a phased VCF
+# that file alone is enough.
+mkdir -p "${GENOME_DIR}/reference/mocha-panel"
+printf 'chr20\t0\t1000\n' > "${GENOME_DIR}/reference/mocha-panel/cnps.bed"
+export MOCHA_DATA=reference/mocha-panel
 
 use_output_hook
 cat > "${CASE_WORK}/tools-hook" <<'HOOK'
