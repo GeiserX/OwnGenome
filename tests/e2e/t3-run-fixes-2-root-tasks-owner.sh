@@ -23,7 +23,9 @@ T="${CASE_TMP}/nf"
 NP="${T}/project"
 rm -rf "$T"
 mkdir -p "${NP}/bin" "${T}/res" "${T}/pcgr" "${T}/vep115" "${T}/ref"
-cp "${REPO}/bin/cpsr_sample_id" "${NP}/bin/"
+# cpsr_sample_id asks og for the id (og identity cpsr-id), so og and its
+# builds go with it.
+cp -R "${REPO}/bin/cpsr_sample_id" "${REPO}/bin/og" "${REPO}/bin/.og" "${NP}/bin/"
 
 cat > "${NP}/bin/cpsr" <<'STANDIN'
 #!/bin/bash

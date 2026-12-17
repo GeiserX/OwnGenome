@@ -4,20 +4,18 @@
 #
 # CPSR (PCGR 2.3.2) stops on a --sample_id shorter than 3 or longer than 40
 # characters (pcgr/pcgr_vars.py SAMPLE_ID_MIN_LENGTH and SAMPLE_ID_MAX_LENGTH,
-# checked in pcgr/arg_checker.py verify_required_args). An ID inside that
-# range is printed unchanged; a shorter one gets "_cpsr" added (S1 -> S1_cpsr);
-# a longer one is cut to its first 40 characters. CPSR names its files after
-# --sample_id, so both entry points (scripts/17-cpsr.sh and
-# modules/local/cpsr/main.nf) then rename <that id>.cpsr.* to <ID>.cpsr.*.
+# checked in pcgr/arg_checker.py verify_required_args). The id comes from
+# `og identity cpsr-id`, the rule the output check reads CPSR's files by
+# (og-identity evidence::cpsr_id): an ID inside that range is printed
+# unchanged; a shorter one gets "_cpsr" added (S1 -> S1_cpsr); a longer one is
+# cut to its first 40 characters. CPSR names its files after --sample_id, so
+# both entry points (scripts/17-cpsr.sh and modules/local/cpsr/main.nf) then
+# rename <that id>.cpsr.* to <ID>.cpsr.*. og is $OG when set, else bin/og
+# beside this script.
 set -eu
+here=$(cd "$(dirname "$0")" && pwd)
 cpsr_id() {
-  if [ "${#1}" -lt 3 ]; then
-    printf '%s_cpsr\n' "$1"
-  elif [ "${#1}" -gt 40 ]; then
-    printf '%s\n' "$1" | cut -c1-40
-  else
-    printf '%s\n' "$1"
-  fi
+  "${OG:-${here}/og}" identity cpsr-id "$1"
 }
 if [ "${1:-}" = --rename ]; then
   dir=${2:?usage: cpsr_sample_id --rename DIR ID} id=${3:?usage: cpsr_sample_id --rename DIR ID}

@@ -29,7 +29,10 @@ T="${CASE_TMP}/nf"
 NP="${T}/project"
 rm -rf "$T"
 mkdir -p "${NP}/bin" "${T}/marks" "${T}/db/db" "${T}/pcgr" "${T}/vep115"
-cp "${REPO}/bin/cpsr_sample_id" "${NP}/bin/"
+# cpsr_sample_id asks og for the id (og identity cpsr-id): the real og sits
+# beside the stand-in as og-real, with the builds it runs.
+cp -R "${REPO}/bin/cpsr_sample_id" "${REPO}/bin/.og" "${NP}/bin/"
+cp "${REPO}/bin/og" "${NP}/bin/og-real"
 
 # --- stand-ins ----------------------------------------------------------------
 # locityper: preproc passes; genotype is killed as the sample (the BAM's name) says.
@@ -48,9 +51,11 @@ if [ "\$cmd" = genotype ]; then
 fi
 mkdir -p "\$out"
 STANDIN
-# og locityper report: one line with the exit code it was given.
+# og locityper report: one line with the exit code it was given. The CPSR
+# id comes from the real og.
 cat > "${NP}/bin/og" <<'STANDIN'
 #!/bin/bash
+[ "$1 $2" = "identity cpsr-id" ] && exec "$(dirname "$0")/og-real" "$@"
 [ "$1 $2" = "locityper report" ] || { echo "unexpected og $*" >&2; exit 2; }
 shift 2; rc="" out=""
 while [ $# -gt 0 ]; do case "$1" in --exit-code) rc=$2; shift ;; --out) out=$2; shift ;; esac; shift; done

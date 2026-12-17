@@ -33,6 +33,7 @@ og-recheck.workspace = true
 og-render.workspace = true
 og-live.workspace = true
 og-couple.workspace = true
+og-identity.workspace = true
 og-facts.workspace = true
 og-mcp.workspace = true
 
@@ -54,6 +55,8 @@ mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 [dev-dependencies]
 # tests/mcp_protocol.rs reads og mcp's JSON-RPC frames.
 serde_json.workspace = true
+# tests/identity_cli.rs writes gzipped VCFs.
+flate2.workspace = true
 
 [lints]
 workspace = true

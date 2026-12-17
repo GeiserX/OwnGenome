@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# og-leg: OG_REQUIRED
 # CPSR (PCGR 2.3.2) stops on a --sample_id shorter than 3 or longer than 40
 # characters (pcgr/pcgr_vars.py SAMPLE_ID_MIN_LENGTH and SAMPLE_ID_MAX_LENGTH,
 # checked in pcgr/arg_checker.py). A sample called S1 made the step, and so the
@@ -13,9 +14,25 @@
 # characters (unchanged when already inside), and leave
 # <id>.cpsr.grch38.html and <id>.cpsr.grch38.classification.tsv.gz, and no
 # file under the other name.
+#
+# The id comes from og (og identity cpsr-id), the one rule the output check
+# reads CPSR's files by. A fake og shows that bin/cpsr_sample_id prints what
+# og says and keeps no rule of its own. Needs og built for this machine
+# (scripts/setup.sh --og, or OG=path/to/og). Without it the test is skipped
+# with a note; with OG_REQUIRED set, the skip is a failure.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+OG_BIN=${OG:-${REPO}/bin/og}
+if ! "$OG_BIN" --tree-hash >/dev/null 2>&1; then
+  if [ -n "${OG_REQUIRED:-}" ]; then
+    echo "FAIL: og is not built (scripts/setup.sh --og), and OG_REQUIRED is set"
+    exit 1
+  fi
+  echo "SKIP: og is not built (scripts/setup.sh --og)"
+  exit 0
+fi
+export OG="$OG_BIN"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -37,7 +54,19 @@ for id in "${IDS[@]}"; do
   got=$(sh "${REPO}/bin/cpsr_sample_id" "$id" 2>&1) || got="(exit $?) ${got}"
   if [ "$got" = "$(want_id "$id")" ]; then pass "cpsr_sample_id: ${#id} characters -> ${got}"
   else fail "cpsr_sample_id ${id} printed '${got}', want '$(want_id "$id")'"; fi
+  got=$("$OG_BIN" identity cpsr-id "$id" 2>&1) || got="(exit $?) ${got}"
+  if [ "$got" = "$(want_id "$id")" ]; then pass "og identity cpsr-id: ${#id} characters -> ${got}"
+  else fail "og identity cpsr-id ${id} printed '${got}', want '$(want_id "$id")'"; fi
 done
+# One rule: the helper prints og's id, whatever og says.
+cat > "${WORK}/fake-og" <<'FAKE'
+#!/bin/sh
+[ "$1 $2" = "identity cpsr-id" ] && echo "og-said-$3"
+FAKE
+chmod +x "${WORK}/fake-og"
+got=$(OG="${WORK}/fake-og" sh "${REPO}/bin/cpsr_sample_id" S1 2>&1) || got="(exit $?) ${got}"
+if [ "$got" = og-said-S1 ]; then pass "cpsr_sample_id prints og identity cpsr-id's id"
+else fail "cpsr_sample_id printed '${got}', not og identity cpsr-id's id: it keeps a rule of its own"; fi
 
 # --- a fake cpsr: records its argv, writes what CPSR writes ------------------------
 mkdir -p "${WORK}/bin"

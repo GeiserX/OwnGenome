@@ -841,6 +841,7 @@ dependencies = [
 name = "og"
 version = "1.0.1"
 dependencies = [
+ "flate2",
  "mimalloc",
  "og-ancestry",
  "og-bam",
@@ -853,6 +854,7 @@ dependencies = [
  "og-facts",
  "og-filters",
  "og-fresh",
+ "og-identity",
  "og-intervals",
  "og-io",
  "og-live",
@@ -1032,6 +1034,17 @@ dependencies = [
  "og-setup",
  "pycompat",
  "regex",
+]
+
+[[package]]
+name = "og-identity"
+version = "1.0.0"
+dependencies = [
+ "flate2",
+ "og-io",
+ "rust-htslib",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1257,6 +1270,7 @@ dependencies = [
  "og-chip",
  "og-clinvar",
  "og-cn",
+ "og-identity",
  "og-io",
  "og-runlog",
  "og-steps",
