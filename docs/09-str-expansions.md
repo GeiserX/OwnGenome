@@ -87,7 +87,7 @@ FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-
 | Zone | Repeats | Clinical Significance |
 |---|---|---|
 | Normal | <45 | In the normal CGG repeat size range. |
-| Intermediate (gray zone) | 45-54 | Not affected. The repeat can lengthen when a mother passes it on, but is not known to reach a full mutation in one generation. Genetic counseling recommended for carriers. |
+| Intermediate (gray zone) | 45-54 | Not affected. Expansion to a full mutation (>200 repeats) happens only on maternal transmission, and the chance from a gray-zone allele in one generation is very low. A gray-zone or premutation allele can also lengthen slightly when passed on by a father (who passes his X only to daughters). Genetic counseling recommended for carriers. |
 | Premutation | 55-200 | Risk of FXTAS (tremor/ataxia, males >50), FXPOI (premature ovarian insufficiency). Offspring at risk of full expansion. |
 | Full-mutation size range | >200 | Clinical testing can confirm the size and assess methylation, interruption patterns and mosaicism. |
 
