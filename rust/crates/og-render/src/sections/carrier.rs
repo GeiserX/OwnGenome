@@ -14,6 +14,65 @@ use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
 
+/// Said under the heterozygous calls in X-linked dominant genes, which are
+/// not counted as carrier findings.
+pub const X_DOMINANT_NOTE: &str = "X-linked dominant (XLD): one changed copy of an X-linked dominant gene \
+    can cause the condition in a female, so these are not counted as carrier findings and what \
+    the list says about carriers being usually healthy does not apply to them. How much depends \
+    on the variant and the condition: review with a clinician.";
+
+/// Whether `row` is a heterozygous call in a gene the list marks X-linked
+/// dominant, by its inheritance or its dominant column. The collector files
+/// such a call under `x_dominant_het`. A summary written before that group
+/// holds it in `carriers`, so every reader takes it out with this test.
+pub fn x_dominant_het(row: &Value) -> bool {
+    let is = |key: &str, word: &str| matches!(row, Value::Object(f) if matches!(f.get(key), Some(Value::Str(v)) if v == word));
+    (is("inheritance", "XLD") || is("dominant", "XLD")) && is("genotype", "het")
+}
+
+/// The list's carrier rows, then its heterozygous calls in X-linked dominant
+/// genes: the `x_dominant_het` group, plus any such call a summary written
+/// before that group still holds in `carriers`.
+pub fn split<'a>(c: &D<'a>) -> Result<(Vec<D<'a>>, Vec<D<'a>>), Malformed> {
+    let (old, carriers): (Vec<_>, Vec<_>) = c
+        .at("carriers")?
+        .items()?
+        .into_iter()
+        .partition(|x| x_dominant_het(x.v));
+    let mut x_dominant = match c.opt("x_dominant_het")? {
+        Some(rows) => rows.items()?,
+        None => Vec::new(),
+    };
+    x_dominant.extend(old);
+    Ok((carriers, x_dominant))
+}
+
+/// The row's inheritance, with the list's X-linked dominant mark when its
+/// dominant column has one.
+fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
+    let mut out = x.s("inheritance")?;
+    if let Some(d) = x.opt("dominant")?
+        && d.text()? == "XLD"
+        && out != "XLD"
+    {
+        out += ", XLD";
+    }
+    Ok(out)
+}
+
+fn row(x: &D<'_>) -> Result<String, Malformed> {
+    Ok(format!(
+        "{} ({}; {}): {} {}, ClinVar {}{}",
+        x.s("gene")?,
+        x.s("condition")?,
+        inheritance(x)?,
+        x.s("variant")?,
+        x.s("genotype")?,
+        x.s("significance")?,
+        marks(x)?
+    ))
+}
+
 /// A condition mismatch requires review independently of the genotype and phase.
 pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
@@ -60,7 +119,7 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
             c.s("unavailable")?
         )]);
     }
-    let carriers = c.at("carriers")?.items()?;
+    let (carriers, x_dominant) = split(c)?;
     // Homozygous or hemizygous: no unchanged copy, so listed apart and never
     // counted as a carrier. A summary written before the list has none.
     let both = match c.opt("hom_or_hemizygous")? {
@@ -77,6 +136,9 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         c.s("genes_on_list")?,
         carriers.len()
     );
+    if !x_dominant.is_empty() {
+        head += &format!(", {} in an X-linked dominant gene", x_dominant.len());
+    }
     if !both.is_empty() {
         head += &format!(", {} listed separately", both.len());
     }
@@ -91,21 +153,17 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     for (i, x) in carriers.iter().chain(&uncertain).chain(&both).enumerate() {
         // A row with no unchanged copy is a possible diagnosis, not carrier
         // status.
-        let affected = if i >= listed_before {
-            "; possibly affected: confirm with clinical testing"
-        } else {
-            ""
-        };
-        out.push(format!(
-            "{} ({}; {}): {} {}, ClinVar {}{}{affected}",
-            x.s("gene")?,
-            x.s("condition")?,
-            x.s("inheritance")?,
-            x.s("variant")?,
-            x.s("genotype")?,
-            x.s("significance")?,
-            marks(x)?
-        ));
+        let mut line = row(x)?;
+        if i >= listed_before {
+            line.push_str("; possibly affected: confirm with clinical testing");
+        }
+        out.push(line);
+    }
+    for x in &x_dominant {
+        out.push(row(x)?);
+    }
+    if !x_dominant.is_empty() {
+        out.push(X_DOMINANT_NOTE.to_owned());
     }
     for x in set_aside.items()? {
         out.push(format!(
