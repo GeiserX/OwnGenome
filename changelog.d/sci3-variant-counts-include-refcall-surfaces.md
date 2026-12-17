@@ -1,0 +1,1 @@
+- Step 03 no longer calls its count of VCF records "Total variants": it now says "VCF records (PASS and filtered)", as the report does, and prints the report's note that the count holds RefCall (0/0) and filtered records too.
