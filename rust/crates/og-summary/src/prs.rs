@@ -303,7 +303,7 @@ fn totals(scores: &str) -> Result<BTreeMap<String, (i64, Option<String>)>, Strin
 
 /// `Score X fails minimum matching threshold (N% variants match)` of
 /// pgscatalog-match's log: PGS id to the rate with one decimal.
-fn below_rates(text: &str) -> Result<HashMap<String, String>, String> {
+fn below_rates(text: &str) -> Result<HashMap<String, f64>, String> {
     const HEAD: &str = "Score ";
     const MID: &str = " fails minimum matching threshold (";
     const TAIL: &str = "% variants match)";
@@ -337,7 +337,7 @@ fn below_rates(text: &str) -> Result<HashMap<String, String>, String> {
             });
         match matched {
             Some((rate, end)) => {
-                out.insert(pgs_id_of(&text[start..after]), fixed(float(rate)?, 1));
+                out.insert(pgs_id_of(&text[start..after]), float(rate)?);
                 from = end;
             }
             None => from += k + 1,
@@ -618,8 +618,9 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
     });
     let variants_only = i.genotypes.is_some_and(|g| !g.lists_reference());
     let mut rows = Vec::with_capacity(totals.len());
-    for (pid, (t, label)) in &totals {
-        let t = &(*t + left_out.get(pid).copied().unwrap_or(0));
+    for (pid, (formatted_total, label)) in &totals {
+        let omitted = left_out.get(pid).copied().unwrap_or(0);
+        let t = &(*formatted_total + omitted);
         let m = matched.get(pid).copied().unwrap_or(0);
         let a = applies.get(pid).map_or("", String::as_str);
         let check = if a.is_empty() {
@@ -678,7 +679,16 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                 "NA".into(),
                 "NA".into(),
                 t.to_string(),
-                rate.get(pid).cloned().unwrap_or_else(|| "NA".into()),
+                rate.get(pid)
+                    .map(|&r| {
+                        let pct = if omitted > 0 && *t > 0 {
+                            r * (*formatted_total as f64) / (*t as f64)
+                        } else {
+                            r
+                        };
+                        fixed(pct, 1)
+                    })
+                    .unwrap_or_else(|| "NA".into()),
                 "NA".into(),
                 "NA".into(),
             ]

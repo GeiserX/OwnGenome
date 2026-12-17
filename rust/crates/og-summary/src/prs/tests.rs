@@ -1120,3 +1120,33 @@ fn ambiguous_rows_a_failed_strand_check_left_out_stay_in_the_total() {
         );
     }
 }
+
+#[test]
+fn below_threshold_percentage_rebases_to_catalog_total_when_strand_check_omits_rows() {
+    let d = Dir::new("prs-below-strand-failed");
+    let pgs = two_scores(&d);
+    d.put(
+        "pgs/score_notes.tsv",
+        "pgs_id\tapplies_to\tambiguous_rows\tambiguous\nPGS000001\t\t3\tdropped, strand check failed\n",
+    );
+    let log = d.put(
+        "below.log",
+        "ERROR Score PGS000001 fails minimum matching threshold (50.00% variants match)\n",
+    );
+    let none = d.path("none");
+    let (code, stdout, stderr, rows) = go(
+        &d,
+        &[
+            "--results",
+            &none,
+            "--scores",
+            &pgs,
+            "--below-threshold",
+            &log,
+        ],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    assert_eq!(rows[1][1], "PGS000001");
+    assert_eq!(rows[1][2..6], ["NA", "NA", "7", "28.6"]);
+    assert!(stdout.contains("(28.6% of 7 variants matched)"), "{stdout}");
+}

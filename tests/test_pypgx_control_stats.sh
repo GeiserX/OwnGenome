@@ -38,7 +38,15 @@ for ((i = 0; i < ${#args[@]}; i++)); do
         script=${args[i + 1]//\/genome\//${GENOME_DIR}/}
         # The real PyPGx writer patch needs an installed PyPGx; the fake has none.
         script=${script/. \/pypgx-writer.sh/:}
-        PATH="${FAKE_TOOLS}:${PATH}" exec "$BASH" -c "$script"
+        tail=()
+        for ((j = i + 2; j < ${#args[@]}; j++)); do
+          a=${args[j]}
+          case "$a" in
+            /genome/*) a=$(host "$a") ;;
+          esac
+          tail+=("$a")
+        done
+        PATH="${FAKE_TOOLS}:${PATH}" exec "$BASH" -c "$script" "${tail[@]}"
       fi ;;
     --out) out=$(host "${args[i + 1]}"); mkdir -p "$(dirname "$out")"; : > "$out" ;;
   esac
@@ -54,6 +62,16 @@ case "$1" in
     [ "$FAKE_CTRL" = works ] || { echo "planted failure" >&2; exit 1; }
     : > "$3" ;;
   run-ngs-pipeline)
+    variants=""
+    prev=""
+    for a in "$@"; do
+      if [ "$prev" = "--variants" ]; then
+        variants=$a
+        break
+      fi
+      prev=$a
+    done
+    [ -n "$variants" ] && [[ "$variants" != -* ]] || { echo "ERROR: --variants missing or empty: '${variants}'" >&2; exit 1; }
     case " $* " in
       *" --depth-of-coverage "*)
         case " $* " in
