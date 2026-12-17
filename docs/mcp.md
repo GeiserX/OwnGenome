@@ -119,7 +119,7 @@ Then the args name only the alias: `"genome-server"` in place of `"you@genome-se
 ## Answers in detail
 
 - `og_findings` takes `sample`, `level`, `gene` (an HGNC symbol in upper case), `limit` (1 to 50, default 10) and `offset`. Counts per level and the lists of what the run did not assess come with the first page only.
-- Each `og_findings` answer carries `basis`: when the report was written, its ClinVar release and the og version. A new report between two pages shows there. `og_status` has no `basis`. For each sample it gives when the report was written (`report.generated_utc`) and the ClinVar release (`databases.clinvar`), but not the og version.
+- Each `og_findings` answer carries `basis`: when the report was written, its ClinVar release and the og version. A new report between two pages shows there. `og_status` has no `basis`. For each sample with a readable report it gives when the report was written (`report.generated_utc`) and the ClinVar release (`databases.clinvar`), but not the og version. A sample with no readable report (`report.state` is `missing`, for example) has neither field, so a client checks that they are there.
 - An answer is at most 64 KiB. A page that would be larger holds fewer findings and says `truncated: true`.
 - Errors come back as `{code, message, next_steps}`: `unknown_sample`, `no_sample_selected`, `not_ready`, `updating`, `too_large`, `invalid_argument` and `audit_unavailable`.
 
