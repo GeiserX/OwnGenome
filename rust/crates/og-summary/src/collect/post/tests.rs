@@ -107,6 +107,8 @@ fn an_empty_folder_lists_every_step_and_every_line() {
     expected.extend([
         PRS_NOT_ADJUSTED,
         HBA_NOT_ASSESSED,
+        SMN1_NOT_ASSESSED,
+        CYP21A2_NOT_ASSESSED,
         MEI_NOT_ASSESSED,
         VNTYPER_NOT_ASSESSED,
         MCA_NOT_ASSESSED,
@@ -236,6 +238,56 @@ fn paraphase_needs_both_hba_genes_called() {
     assert!(!not_assessed(&[paralogs(both)]).contains(&HBA_NOT_ASSESSED));
     assert!(not_assessed(&[paralogs(one)]).contains(&HBA_NOT_ASSESSED));
     assert!(not_assessed(&[paralogs(odd)]).contains(&HBA_NOT_ASSESSED));
+}
+
+/// SMN1 and CYP21A2 are listed as not assessed unless step 35 or step 35b
+/// made a usable call: a no call or a missing table still lists them.
+#[test]
+fn smn1_and_cyp21a2_need_a_usable_call_from_step_35_or_35b() {
+    let section = |key: &str, data: &str| {
+        let mut s = Section::new(
+            GROUP_C.iter().copied().find(|s| s.key == key).unwrap(),
+            Ok(None),
+            None,
+        );
+        s.state = State::Ok;
+        s.data = Some(Data::Json(loads(data).unwrap()));
+        s
+    };
+    let both = [SMN1_NOT_ASSESSED, CYP21A2_NOT_ASSESSED];
+    let has = |secs: &[Section]| {
+        let l = not_assessed(secs);
+        both.map(|x| l.contains(&x))
+    };
+    // Neither step ran.
+    assert_eq!(has(&[]), [true, true]);
+    // Step 35 resolved SMN1 exon 7 and called CYP21A2.
+    let parascopy = section(
+        "parascopy",
+        r#"{"smn1": {"cn": 2, "text": "2"}, "cyp21a2": {"status": "called"}}"#,
+    );
+    assert_eq!(has(&[parascopy]), [false, false]);
+    // Step 35 with SMN1 not resolved and CYP21A2 not assessed.
+    let parascopy = section(
+        "parascopy",
+        r#"{"smn1": {"cn": null, "text": "not resolved"}, "cyp21a2": {"status": "not assessed"}}"#,
+    );
+    assert_eq!(has(&[parascopy]), [true, true]);
+    // Step 35b only: SMN1 called, the RCCX region a no call.
+    let paralogs = section(
+        "paralogs",
+        r#"{"genes": [{"region": "smn1", "gene": "SMN1", "status": "called"},
+                      {"region": "smn1", "gene": "SMN2", "status": "called"},
+                      {"region": "rccx", "gene": "CYP21A2 (RCCX)", "status": "no call"}]}"#,
+    );
+    assert_eq!(has(&[paralogs]), [false, true]);
+    // SMN2 alone is not SMN1; the RCCX region called covers CYP21A2.
+    let paralogs = section(
+        "paralogs",
+        r#"{"genes": [{"region": "smn1", "gene": "SMN2", "status": "called"},
+                      {"region": "rccx", "gene": "CYP21A2 (RCCX)", "status": "called"}]}"#,
+    );
+    assert_eq!(has(&[paralogs]), [true, false]);
 }
 
 #[test]
