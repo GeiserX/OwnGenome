@@ -9,8 +9,8 @@
 #
 # A fake `docker` on PATH stands in for the containers: the in-container
 # `bash -c` script of step 32 runs on the host with /genome rewritten to the
-# test's genome folder and a fake `pypgx` on PATH that behaves like pypgx
-# 0.26.0 on a missing control-statistics file. Every other container call
+# test's genome folder, the PyPGx writer patch skipped, and a fake `pypgx` on
+# PATH that behaves like pypgx 0.26.0 on a missing control-statistics file. Every other container call
 # succeeds; the summary call writes an empty summary.
 #
 # Control: with compute-control-statistics working, the BAM genes are called
@@ -36,6 +36,8 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     -c)
       if [ "${args[i - 1]}" = bash ]; then
         script=${args[i + 1]//\/genome\//${GENOME_DIR}/}
+        # The real PyPGx writer patch needs an installed PyPGx; the fake has none.
+        script=${script/. \/pypgx-writer.sh/:}
         PATH="${FAKE_TOOLS}:${PATH}" exec "$BASH" -c "$script"
       fi ;;
     --out) out=$(host "${args[i + 1]}"); mkdir -p "$(dirname "$out")"; : > "$out" ;;
