@@ -63,3 +63,25 @@ fn control_a_planted_bad_row_fails_og_traits_check() {
     assert_eq!(check(&p.to_string_lossy()), 1);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// -13915G is common in Saudi Arabia and other Middle East populations
+/// (Enattah et al. 2008, PMID 18179885) and also found in East Africa
+/// (Tishkoff et al. 2007): its row no longer calls it an African allele.
+#[test]
+fn the_13915g_row_names_the_middle_east_and_east_africa() {
+    let text = std::fs::read_to_string(table()).unwrap();
+    let row = rows(&text)
+        .into_iter()
+        .find(|l| l.split('\t').nth(2) == Some("rs41380347"))
+        .expect("the -13915G row rs41380347");
+    assert!(
+        !row.contains("an African lactase persistence allele"),
+        "{row}"
+    );
+    assert!(
+        row.contains("Saudi Arabia") && row.contains("East Africa"),
+        "{row}"
+    );
+    let pmids = row.split('\t').next_back().unwrap();
+    assert!(pmids.split(',').any(|p| p == "18179885"), "{row}");
+}

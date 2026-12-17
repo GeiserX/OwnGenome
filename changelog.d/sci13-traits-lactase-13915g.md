@@ -1,0 +1,1 @@
+- The traits panel's -13915G lactase row no longer calls it an African allele: it now says the allele is common in Saudi Arabia and other Middle East populations and is also found in East Africa, citing Enattah et al. 2008 beside Tishkoff et al. 2007.

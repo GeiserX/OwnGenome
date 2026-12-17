@@ -50,7 +50,7 @@ Both reports have a Traits section: every row with its genotype, reading, note a
 
 | Trait | Variants | Papers (PubMed) |
 |---|---|---|
-| Lactase persistence | rs4988235 (-13910), rs182549 (-22018), rs145946881 (-14010), rs41380347 (-13915), rs41525747 (-13907), rs869051967 (-14009) | 11788828, 17159977, 23993196 |
+| Lactase persistence | rs4988235 (-13910), rs182549 (-22018), rs145946881 (-14010), rs41380347 (-13915), rs41525747 (-13907), rs869051967 (-14009) | 11788828, 17159977, 18179885, 23993196 |
 | Alcohol flush, alcohol metabolism | rs671 (ALDH2*2), rs1229984 (ADH1B*2) | 2562960, 2014795 |
 | Caffeine and coffee | rs762551 (CYP1A2), rs2472297 (CYP1A1-CYP1A2), rs4410790 (AHR) | 10233211, 21357676, 21490707 |
 | Bitter taste (PTC, PROP) | rs713598, rs1726866, rs10246939 (TAS2R38) | 12595690, 15723792 |
@@ -144,7 +144,7 @@ Seconds: bcftools reads the gVCF at the table's positions through its index (37 
 ## Notes
 
 - A reading is what the cited studies found on average in the people they studied. It is not a diagnosis, and for most traits it says little about one person.
-- Rows marked `ancestry` read differently in other populations; their note says how. Lactase persistence is the clearest case: -13910T explains it in Europeans, and the three African alleles and the Ethiopian -14009G have their own rows. These are the main known persistence alleles, not every one, so a genotype with none of them does not prove lactose intolerance; the -22018 marker travels with -13910T, is not counted as a persistence allele, and is worth reading only when the -13910 row has no genotype.
+- Rows marked `ancestry` read differently in other populations; their note says how. Lactase persistence is the clearest case: -13910T explains it in Europeans, and the East African -14010C and -13907G, the -13915G common in Saudi Arabia and other Middle East populations and also found in East Africa, and the Ethiopian -14009G have their own rows. These are the main known persistence alleles, not every one, so a genotype with none of them does not prove lactose intolerance; the -22018 marker travels with -13910T, is not counted as a persistence allele, and is worth reading only when the -13910 row has no genotype.
 - Each traits table row is read alone. The genotype rules read several sites together: APOE, the TAS2R38 taster haplotype with read-backed phase, and the six rules of the table above, which use read-backed phase when it covers their heterozygous sites. Two different MC1R red-hair variants on the same or on different copies are still read one by one; their note says so.
 - SNVs only; the table has no indel and no chrX, chrY or chrM row.
 - Positions with no genotype (no reads, or a no-call) are listed as not read. On the e2e fixture, a small slice of the HG002 genome, only the table positions inside its slices are read, and the e2e case checks their genotypes against the GIAB truth.
