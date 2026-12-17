@@ -115,22 +115,28 @@ process VEP_CLINVAR_NORM {
     path(reference_fai)  // staged beside the FASTA
 
     output:
-    path("clinvar_vep.norm.vcf.gz"),     emit: vcf
-    path("clinvar_vep.norm.vcf.gz.tbi"), emit: index
-    path "versions.yml",                 emit: versions
+    path("clinvar*_vep.norm.vcf.gz"),     emit: vcf
+    path("clinvar*_vep.norm.vcf.gz.tbi"), emit: index
+    path "versions.yml",                  emit: versions
 
     when:
     task.ext.when == null || task.ext.when
 
     script:
     """
+    # Preserve the P/LP-subset marker in the normalized filename so og lookup
+    # still recognizes the subset while keeping full-ClinVar inputs distinct.
+    case "${clinvar}" in
+        *clinvar_pathogenic*) OUT=clinvar_pathogenic_vep.norm.vcf.gz ;;
+        *)                    OUT=clinvar_vep.norm.vcf.gz ;;
+    esac
     awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > clinvar_vep_contigs.tmp.tsv
     # Sorted after norm: left-alignment can move a record behind one bcftools
     # norm has already written, and bcftools index refuses an unsorted file.
     bcftools view -T clinvar_vep_contigs.tmp.tsv -Ou ${clinvar} \\
         | bcftools norm -m -any -c w -f ${reference} -Ou - \\
-        | bcftools sort -Oz -o clinvar_vep.norm.vcf.gz -
-    bcftools index -t clinvar_vep.norm.vcf.gz
+        | bcftools sort -Oz -o "\${OUT}" -
+    bcftools index -t "\${OUT}"
     rm -f clinvar_vep_contigs.tmp.tsv
 
     cat <<-END_VERSIONS > versions.yml
@@ -140,8 +146,9 @@ process VEP_CLINVAR_NORM {
     """
 
     stub:
+    def out = clinvar.name.contains('clinvar_pathogenic') ? 'clinvar_pathogenic_vep.norm.vcf.gz' : 'clinvar_vep.norm.vcf.gz'
     """
-    touch clinvar_vep.norm.vcf.gz clinvar_vep.norm.vcf.gz.tbi
+    touch ${out} ${out}.tbi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
