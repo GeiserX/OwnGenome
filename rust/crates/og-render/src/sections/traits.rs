@@ -112,8 +112,13 @@ pub fn text_lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malforme
         ));
         for r in rules {
             let f = |k: &str| need(r, k, RULES).and_then(py);
+            let mark = if ancestry(r, RULES)? {
+                " [ancestry]"
+            } else {
+                ""
+            };
             out.push(format!(
-                "    {} ({} {}): {}. {} (PMID {})",
+                "    {} ({} {}): {}{mark}. {} (PMID {})",
                 f("trait")?,
                 f("gene")?,
                 f("rsids")?.replace(',', ", "),
