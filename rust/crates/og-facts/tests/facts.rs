@@ -3730,6 +3730,10 @@ fn a_trans_pair_in_a_paralog_gene_keeps_the_wrong_copy_warning() {
             && basis.contains("wrong copy"),
         "{basis}"
     );
+    assert!(
+        basis.contains("Confirm both variants with a clinical test that tells the copies apart."),
+        "{basis}"
+    );
 }
 
 /// Partial chrX omission ("3 scored, 5 left out ...") says the omitted chrX
