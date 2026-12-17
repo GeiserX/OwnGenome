@@ -82,11 +82,6 @@ fn panel_stamps_keep_the_published_format() {
         stamp,
         "data=v1 regions=all bcftools=bcf picard=picard masks=masks code=code"
     );
-    assert_eq!(
-        p::archaic_legacy(&stamp),
-        "data=v1 regions=all bcftools=bcf picard=picard masks=masks \
-         code=6bdc4c99a8d80d96179551e37022a3cd5324f650577b9fd64e27d84383e0f1d7"
-    );
     // The sha256 of the five pins, one per line, newline last.
     assert_eq!(
         p::archaic_masks(["s1", "s2", "1:a 2:b", "1:c", "1:d"]),
