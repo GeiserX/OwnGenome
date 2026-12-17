@@ -770,7 +770,10 @@ mod trans_id_tests {
             obj([
                 ("category", s("carrier")),
                 ("variants", Value::Array(vec![obj([("vrs_id", s(vrs))])])),
-                ("evidence", obj([("level", s("E2")), ("clinvar_stars", Value::Int(2))])),
+                (
+                    "evidence",
+                    obj([("level", s("E2")), ("clinvar_stars", Value::Int(2))]),
+                ),
             ])
         };
         let left = variant("ga4gh:VA.111");
