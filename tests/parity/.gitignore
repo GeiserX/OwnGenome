@@ -5,3 +5,8 @@
 # The consumer cases read small synthetic VCFs and gVCFs, which the top .gitignore leaves out too.
 !inputs/**/*.vcf
 !inputs/**/*.vcf.gz
+# Every golden is tracked, whatever its name: the top .gitignore leaves out
+# names such as *.vcf, *.log and *.tmp, and an ignored golden would drop out
+# of scripts/ci/regen-goldens.sh's claim check. Only macOS litter stays out.
+!golden/**
+golden/**/.DS_Store
