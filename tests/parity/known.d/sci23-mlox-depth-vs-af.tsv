@@ -1,0 +1,6 @@
+summary-collect	bad-a	bad-a.json	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+summary-collect	all-bad	all-bad.json	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	bad-a	bad-a.txt	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	bad-a	bad-a.html	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	all-bad	all-bad.txt	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	all-bad	all-bad.html	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
