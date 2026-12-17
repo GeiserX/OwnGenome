@@ -638,6 +638,21 @@ fn the_report_keeps_the_top_ranks_and_their_contributing_variants() {
     ] {
         assert!(words.contains(want), "{want} not in {words}");
     }
+    // GENEB's two heterozygous variants under AR: their phase is not read.
+    // GENEA (AD) and GENEC (one hemizygous variant, XR) carry no such words.
+    let line = |rank: &str| {
+        words
+            .lines()
+            .find(|l| l.starts_with(&format!("{rank}. ")))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let unphased = "Two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.";
+    assert!(line("2").ends_with(unphased), "{words}");
+    assert!(
+        !line("1").contains("in trans") && !line("3").contains("in trans"),
+        "{words}"
+    );
     assert!(!words.contains("GENED"), "rank 4 is past the top 3");
 }
 
