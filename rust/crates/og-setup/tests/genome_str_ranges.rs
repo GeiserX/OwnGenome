@@ -633,20 +633,27 @@ fn fmr1_gray_zone_does_not_claim_only_maternal_lengthening() {
         .lines()
         .find(|l| l.starts_with("FMR1\t"))
         .expect("FMR1 row in str_intermediate_ranges.tsv");
-    for part in [
-        "full mutation",
-        "very low",
-        "daughters",
-        "longer",
-    ] {
-        assert!(fmr1_row.contains(part), "FMR1 row missing {part:?}: {fmr1_row}");
+    for part in ["full mutation", "very low", "daughters", "longer"] {
+        assert!(
+            fmr1_row.contains(part),
+            "FMR1 row missing {part:?}: {fmr1_row}"
+        );
     }
-    let doc = std::fs::read_to_string(repo().join("docs/results/structural-and-repeats.md")).unwrap();
+    let doc =
+        std::fs::read_to_string(repo().join("docs/results/structural-and-repeats.md")).unwrap();
     let fmr1_doc = doc
         .lines()
         .find(|l| l.starts_with("**FMR1 intermediate zone"))
         .expect("FMR1 intermediate zone paragraph");
-    for part in ["PMC2710706", "very low", "daughters", "maternal transmission"] {
-        assert!(fmr1_doc.contains(part), "FMR1 doc missing {part:?}: {fmr1_doc}");
+    for part in [
+        "PMC2710706",
+        "very low",
+        "daughters",
+        "maternal transmission",
+    ] {
+        assert!(
+            fmr1_doc.contains(part),
+            "FMR1 doc missing {part:?}: {fmr1_doc}"
+        );
     }
 }

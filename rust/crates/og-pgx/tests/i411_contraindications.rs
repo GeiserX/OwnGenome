@@ -243,7 +243,8 @@ fn two_heterozygous_hprt1_variants_do_not_rule_out_deficiency_in_cis() {
         "must keep WARNING header and clinician-review line:\n{body}"
     );
     assert!(
-        body.contains("skewed X inactivation") && body.contains("Phase and X inactivation are not known"),
+        body.contains("skewed X inactivation")
+            && body.contains("Phase and X inactivation are not known"),
         "must explain that genotype alone cannot settle it due to unknown phase and skewed X inactivation:\n{body}"
     );
 }
