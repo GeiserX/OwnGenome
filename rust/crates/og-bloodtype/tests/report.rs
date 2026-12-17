@@ -1035,6 +1035,126 @@ fn adjacent_reference_blocks_together_cover_a_deletion_marker() {
 }
 
 #[test]
+fn zero_depth_reference_tile_does_not_call_vel_positive() {
+    let d = dir("block-tiles-zero-depth");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let split = m.pos + 7;
+    let block = |from: i64, end: i64, gq: i64, min_dp: i64| {
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\t.\tEND={end}\tGT:GQ:MIN_DP\t0/0:{gq}:{min_dp}\n",
+            m.chrom
+        )
+    };
+    // Mixed-depth adjacent 0/0 blocks: MIN_DP 20 on the first, MIN_DP 0 on the second.
+    // The zero-depth tile must be excluded so VEL_01N01 is not called and Vel stays undetermined.
+    let mixed = [
+        block(m.pos - 10, split, 50, 20),
+        block(split + 1, last + 20, 0, 0),
+    ];
+    let (status, n, note) = site_both_ways(&d, &mixed, "VEL_01N01");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(
+        note.contains("MIN_DP 0: the block has no read at one or more of its positions"),
+        "{note}"
+    );
+    assert_eq!(run(&d, &mixed, None)["Vel"][0], "not determined");
+    // A DP 0 tile is excluded the same way.
+    let dp_zero = [
+        block(m.pos - 10, split, 50, 20),
+        format!(
+            "{}\t{}\t.\tA\t<*>\t0\t.\tEND={}\tGT:GQ:DP\t0/0:0:0\n",
+            m.chrom,
+            split + 1,
+            last + 20
+        ),
+    ];
+    let (status, n, note) = site_both_ways(&d, &dp_zero, "VEL_01N01");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(note.contains("no reads (DP 0)"), "{note}");
+    assert_eq!(run(&d, &dp_zero, None)["Vel"][0], "not determined");
+    // Adjacent positive-depth tiles stay eligible (even if a zero-depth block also overlaps).
+    let positive_overlap = [
+        block(m.pos - 10, split, 50, 20),
+        block(split + 1, last + 20, 0, 0),
+        block(split + 1, last + 20, 45, 1),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &positive_overlap, "VEL_01N01"),
+        ("called".to_owned(), Some(0), String::new())
+    );
+}
+
+#[test]
+fn complete_reference_tiles_replace_other_no_call_but_not_doubt_or_alt() {
+    let d = dir("block-tiles-other-nocall");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let split = m.pos + 7;
+    let block = |from: i64, end: i64| {
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\t.\tEND={end}\tGT:GQ:MIN_DP\t0/0:50:20\n",
+            m.chrom
+        )
+    };
+    let own_other = format!(
+        "{}\t{}\t.\t{}\t.\t0\tPASS\t.\tGT\t./.\n",
+        m.chrom,
+        m.pos,
+        &m.ref_[..1]
+    );
+    // Two covering reference blocks plus an own-position ./. ALT=. record:
+    // complete tiling replaces the Other no-call with a reference call.
+    let covered = [
+        block(m.pos - 10, split),
+        own_other.clone(),
+        block(split + 1, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &covered, "VEL_01N01"),
+        ("called".to_owned(), Some(0), String::new())
+    );
+    // Without complete tile coverage, the existing Other reading stays.
+    let gapped = [
+        block(m.pos - 10, split),
+        own_other,
+        block(split + 2, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &gapped, "VEL_01N01"),
+        ("no call".to_owned(), None, "genotype ./.".to_owned())
+    );
+    // An own-position Doubt reading (names the marker ALT with ./.) still takes precedence.
+    let own_doubt = format!(
+        "{}\t{}\t.\t{}\t{}\t0\tPASS\t.\tGT\t./.\n",
+        m.chrom, m.pos, m.ref_, m.alt
+    );
+    let with_doubt = [
+        block(m.pos - 10, split),
+        own_doubt,
+        block(split + 1, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &with_doubt, "VEL_01N01"),
+        ("no call".to_owned(), None, "genotype ./.".to_owned())
+    );
+    // An own-position Alt reading still takes precedence over reference tiles.
+    let own_alt = format!(
+        "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n",
+        m.chrom, m.pos, m.ref_, m.alt
+    );
+    let with_alt = [
+        block(m.pos - 10, split),
+        own_alt,
+        block(split + 1, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &with_alt, "VEL_01N01"),
+        ("called".to_owned(), Some(1), String::new())
+    );
+}
+
+#[test]
 fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_markers() {
     let d = dir("abo-1061-bombay");
     let reads = || Some(depth(&d, 2.0, &HashMap::new()));
