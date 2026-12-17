@@ -38,6 +38,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Write};
 
+/// The caveat on the `og bloodtype report` header line: a predicted group
+/// is not a clinical blood type. `og`'s report checks forbid any advice on
+/// blood use in the step's output, and they let through this exact phrase,
+/// and no other wording, because it says the opposite of such advice. Keep
+/// the phrase on one line so the check finds it in the source as well.
+pub const LAB_TYPE_CAVEAT: &str =
+    "not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type";
+
 /// The table's columns.
 pub const TABLE_HEADER: [&str; 5] = ["system", "phenotype", "genotype", "confidence", "note"];
 /// The evidence table's columns.
@@ -367,7 +375,8 @@ pub fn cli(verb: &str, rest: &[String], out: &mut dyn Write, err: &mut dyn Write
             };
             report(&files).and_then(|(rows, _)| {
                 let mut text = format!(
-                    "Blood groups of {}, predicted from the genome (not a serological typing):\n",
+                    "Blood groups of {}, predicted from the genome (not a serological typing; \
+                     {LAB_TYPE_CAVEAT}):\n",
                     opt("--sample")
                 );
                 for r in &rows {
