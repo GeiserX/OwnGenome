@@ -1,0 +1,1 @@
+- The HLA typing guide no longer recommends HLA-LA as a second opinion that raises confidence, since the same page says its pinned image crashes here; it points to OptiType (`HLA_QC=true`), notes that both callers share T1K's extracted reads, and says a drug decision needs a clinical HLA test.
