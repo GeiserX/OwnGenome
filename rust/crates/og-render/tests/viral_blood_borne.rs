@@ -53,6 +53,50 @@ fn red_first_an_hiv_row_shows_its_clinical_test_prompt_in_both_reports() {
     );
 }
 
+const FLOOR_NOTE: &str = "The BAM holds no unplaced unmapped read (cut to regions or filtered): these are only the reads it kept, so the counts are a floor.";
+
+#[test]
+fn a_retained_ebv_call_shows_its_floor_note_in_text_report() {
+    let row = format!(
+        r#"{{"virus": "Human gammaherpesvirus 4", "accession": "NC_007605.1", "call": "viral DNA found",
+            "reads": "30", "breadth": "0.5000", "relative_depth": "0.010", "copies_per_cell": "0.0200",
+            "human_depth": "30.00", "note": "{FLOOR_NOTE}"}}"#
+    );
+    let (txt, _) = both(&row);
+    assert!(
+        txt.contains(&format!("  Human gammaherpesvirus 4: {FLOOR_NOTE}")),
+        "{txt}"
+    );
+}
+
+#[test]
+fn a_retained_ebv_call_shows_its_floor_note_in_html_report() {
+    let row = format!(
+        r#"{{"virus": "Human gammaherpesvirus 4", "accession": "NC_007605.1", "call": "viral DNA found",
+            "reads": "30", "breadth": "0.5000", "relative_depth": "0.010", "copies_per_cell": "0.0200",
+            "human_depth": "30.00", "note": "{FLOOR_NOTE}"}}"#
+    );
+    let (_, page) = both(&row);
+    assert!(
+        page.contains(&format!("Human gammaherpesvirus 4: {FLOOR_NOTE}")),
+        "the HTML report has no retained-read floor note"
+    );
+}
+
+#[test]
+fn a_retained_hiv_call_shows_confirmation_and_floor_note_once() {
+    let note = format!("{HIV_NOTE} {FLOOR_NOTE}");
+    let row = format!(
+        r#"{{"virus": "Human immunodeficiency virus 1", "accession": "NC_001802.1", "call": "viral DNA found",
+            "reads": "30", "breadth": "0.5000", "relative_depth": "0.010", "copies_per_cell": "0.0200",
+            "human_depth": "30.00", "note": "{note}"}}"#
+    );
+    let (txt, page) = both(&row);
+    let expected = format!("Human immunodeficiency virus 1: {note}");
+    assert_eq!(txt.matches(&expected).count(), 1, "{txt}");
+    assert_eq!(page.matches(&expected).count(), 1);
+}
+
 #[test]
 fn a_herpesvirus_row_note_is_not_shown_as_a_prompt() {
     let row = r#"{"virus": "Human gammaherpesvirus 4", "accession": "NC_007605.1", "call": "viral DNA found",
