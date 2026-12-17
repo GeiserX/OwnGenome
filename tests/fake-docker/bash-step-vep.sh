@@ -112,10 +112,10 @@ custom_file() { sed -n 's/^run image=[^ ]*ensembl-vep.* --custom file=\([^,\\]*\
 built_copy() { awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/clinvar/clinvar_pathogenic_chr.vcf.gz") && /norm/ && /-any/ { n++ } END { print n + 0 }' "$FAKE_DOCKER_LOG"; }
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-clinvar-own-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
-[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz ] \
   || fail "without step 06's copy, vep read ClinVar as written, not normalised: --custom file=$(custom_file)"
 [ "$(built_copy)" -eq 1 ] || fail "step 13 did not split and left-align ClinVar for --custom"
-[ ! -e "${V}/sample1.clinvar_norm.tmp.vcf.gz" ] || fail "step 13 left its normalised ClinVar copy behind"
+[ ! -e "${V}/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz" ] || fail "step 13 left its normalised ClinVar copy behind"
 printf 'normalised\n' > "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
 printf 'index\n' > "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
 touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz" "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
@@ -127,7 +127,7 @@ run_expect 0 vep-clinvar-step06-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
 touch -t 202001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-clinvar-stale-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
-[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz ] \
   || fail "a step 06 copy older than ClinVar was read: --custom file=$(custom_file)"
 # A copy newer than ClinVar but older than the reference's .fai: step 06 built
 # it on the reference's contigs, so a changed reference needs a new copy.
@@ -137,12 +137,12 @@ touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
 touch -t 203101010000 "$FAI"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-clinvar-older-than-reference "${SCRIPTS}/13-vep-annotation.sh" sample1
-[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_norm.tmp.vcf.gz ] \
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz ] \
   || fail "a step 06 copy older than the reference's .fai was read: --custom file=$(custom_file)"
 touch "$FAI"
 # step 13's own copy is sorted before it is indexed.
 # shellcheck disable=SC2016  # the dollar signs are awk's
-awk '/^run image=[^ ]*bcftools/ && index($0, "bcftools norm -m -any -c w ") && index($0, "-Ou -") && index($0, "| bcftools sort -Oz -o ") && index($0, "sample1.clinvar_norm.tmp.vcf.gz") { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG" \
+awk '/^run image=[^ ]*bcftools/ && index($0, "bcftools norm -m -any -c w ") && index($0, "-Ou -") && index($0, "| bcftools sort -Oz -o ") && index($0, "sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz") { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG" \
   || fail "step 13 does not sort its ClinVar copy after bcftools norm"
 rm -rf "$C"
 
@@ -220,3 +220,38 @@ grep -qx 'bcftools norm -m -any -c w -f ref.fa -Ou -' "${T}/calls.log" \
 grep -qx 'bcftools sort -Oz -o clinvar_vep.norm.vcf.gz -' "${T}/calls.log" \
   || fail "VEP_CLINVAR_NORM does not sort its copy before indexing it"
 [ -e "${T}/clinvar_vep.norm.vcf.gz.tbi" ] || fail "VEP_CLINVAR_NORM does not index its copy"
+
+# A P/LP-subset input preserves clinvar_pathogenic in the normalized output name
+# so og lookup still recognizes the P/LP subset, while full ClinVar stays distinct.
+rm -f "${T}/calls.log" "${T}/clinvar_pathogenic_vep.norm.vcf.gz" "${T}/clinvar_pathogenic_vep.norm.vcf.gz.tbi"
+sed -e 's/clinvar\.vcf\.gz/clinvar_in\/clinvar_pathogenic_chr.vcf.gz/g' "${T}/clinvar-norm.sh" > "${T}/clinvar-norm-plp.sh"
+(
+  cd "$T"
+  # shellcheck disable=SC2329
+  bcftools() {
+    printf 'bcftools %s\n' "$*" >> calls.log
+    local out='' a
+    for a in "$@"; do [ "$out" = next ] && out=$a; [ "$a" = -o ] && out=next; done
+    case "$1" in
+      index) : > "${*: -1}.tbi" ;;
+      norm | sort) cat > /dev/null; [ -z "$out" ] || : > "$out" ;;
+    esac
+    return 0
+  }
+  set -euo pipefail
+  # shellcheck disable=SC1091
+  . ./clinvar-norm-plp.sh
+) || fail "VEP_CLINVAR_NORM failed on P/LP subset input"
+grep -qx 'bcftools sort -Oz -o clinvar_pathogenic_vep.norm.vcf.gz -' "${T}/calls.log" \
+  || fail "VEP_CLINVAR_NORM dropped clinvar_pathogenic from the P/LP subset output name"
+[ -e "${T}/clinvar_pathogenic_vep.norm.vcf.gz.tbi" ] || fail "VEP_CLINVAR_NORM did not index the P/LP subset copy"
+
+# Step 13 shell fallback temp name preserves clinvar_pathogenic when CLINVAR is the P/LP subset.
+STEP13_TMP=$(CLINVAR="/genome/clinvar/clinvar_pathogenic_chr.vcf.gz" OUTPUT_DIR="/tmp" SAMPLE="S1" bash -c '
+  eval "$(grep -E "^CLINVAR_TMP=" "$1" | head -n 1)"
+  printf "%s\n" "$CLINVAR_TMP"
+' _ "${REPO_ROOT}/scripts/13-vep-annotation.sh")
+case "$STEP13_TMP" in
+  *clinvar_pathogenic*) ;;
+  *) fail "step 13 CLINVAR_TMP dropped clinvar_pathogenic provenance: ${STEP13_TMP}" ;;
+esac

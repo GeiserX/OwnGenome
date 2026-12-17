@@ -136,7 +136,7 @@ PASS_VCF="${OUTPUT_DIR}/${SAMPLE}.pass.tmp.vcf.gz"
 NORM_VCF="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.vcf.gz"
 REF_TARGETS="${OUTPUT_DIR}/${SAMPLE}.ref_contigs.tmp.tsv"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.log"
-CLINVAR_TMP="${OUTPUT_DIR}/${SAMPLE}.clinvar_norm.tmp.vcf.gz"
+CLINVAR_TMP="${OUTPUT_DIR}/${SAMPLE}.$(basename "${CLINVAR%.vcf.gz}").norm.tmp.vcf.gz"
 trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS" "$NORM_LOG" "$CLINVAR_TMP" "${CLINVAR_TMP}.tbi"' EXIT
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools view -f PASS,. -Oz -o "$(cpath "$PASS_VCF")" "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz"
