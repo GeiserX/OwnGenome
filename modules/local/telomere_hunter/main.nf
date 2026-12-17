@@ -6,6 +6,10 @@
     higher value means more telomeric sequence. It is a relative research
     measure for comparing samples from one platform, not an age.
 
+    Short reads only: a BAM whose read groups say PL:PACBIO or PL:ONT
+    (og longread platform) gets no run, and <id>/<id>_telomere_not_run.txt
+    instead, which the report reads.
+
     WARNING: Reads the entire BAM (~30-40 GB). Takes 30-60 minutes.
 
     Equivalent to: scripts/10-telomere-hunter.sh
@@ -39,15 +43,25 @@ process TELOMERE_HUNTER {
     // --plotNone: nothing in the pipeline reads its plots.
     // It has no --version: its own version is the "TelomereHunter2 <v>" line
     // of --help.
+    // Short reads only (step 10 does the same): it counts the telomeric
+    // repeats per read and scales by the reads with 48-52% GC, both measured
+    // on short reads, so a long-read tel_content is on another scale.
     """
-    ulimit -n "\$(ulimit -Hn)" 2>/dev/null || true
-    telomerehunter2 \\
-        -ibt ${bam} \\
-        -o ./ \\
-        -p ${meta.id} \\
-        -c ${task.cpus} \\
-        --plotNone \\
-        -b ${cytoband}
+    long_reads=\$(og longread platform ${bam})
+    if [ -n "\$long_reads" ]; then
+        mkdir -p ${meta.id}
+        echo "not run: long reads (PL:\${long_reads// /, PL:}); TelomereHunter measures telomere content on short reads" > ${meta.id}/${meta.id}_telomere_not_run.txt
+        cat ${meta.id}/${meta.id}_telomere_not_run.txt
+    else
+        ulimit -n "\$(ulimit -Hn)" 2>/dev/null || true
+        telomerehunter2 \\
+            -ibt ${bam} \\
+            -o ./ \\
+            -p ${meta.id} \\
+            -c ${task.cpus} \\
+            --plotNone \\
+            -b ${cytoband}
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

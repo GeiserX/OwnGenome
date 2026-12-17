@@ -19,6 +19,8 @@
 //!   AnnotSV and the checks of its class 4 and 5 calls.
 //! - [`longread`]: `og longread clair3-model`, the Clair3 model for the
 //!   basecaller.
+//! - [`read_platform`]: `og longread platform`, the long-read platforms of
+//!   a BAM's read groups, for the short-read steps 09 and 10.
 
 pub mod constraint;
 pub mod consumer;
@@ -28,6 +30,7 @@ pub mod paraphase;
 pub mod pgx_rules;
 pub mod prs;
 pub mod pypgx_summary;
+pub mod read_platform;
 pub mod sv;
 
 /// Step 42 traits and genotype rules.
