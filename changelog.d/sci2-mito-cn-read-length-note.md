@@ -1,0 +1,1 @@
+- Mitochondrial report: the mtDNA copy-number note now says the number is a read-count proxy for depth, which holds only when chrM and autosomal reads have about the same aligned length, and that it is not valid for a long-read BAM.
