@@ -6,9 +6,10 @@ name: Rust
 # builds and the stale-binary guard). This workflow holds the slow one
 # (docs/rust.md):
 #
-#   images   on a pull request that touches the Rust code, the shim or the
-#            images: times cold and cached builds of both Linux targets with
-#            scripts/setup.sh --og, then runs og by bare name
+#   images   weekly on main and by hand (no pull request runs it; batch
+#            tips use Guard's binaries): times cold and cached builds of
+#            both Linux targets with scripts/setup.sh --og, then runs og by
+#            bare name
 #            in OG_IMAGE, PYTHON_IMAGE, BCFTOOLS_IMAGE, MANTA_IMAGE and
 #            PARASCOPY_IMAGE on every platform each one publishes (arm64 under
 #            QEMU). A second run with a planted wrong-arch binary must fail. The
