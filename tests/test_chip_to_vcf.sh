@@ -322,7 +322,8 @@ for par_sex in male female none; do
     pass "par-${par_sex}: the log counts the one-letter PAR rows made no-calls"
   else fail "par-${par_sex}: no count of the one-letter PAR rows"; fi
 done
-if grep -q '^WARNING: 1 call(s) on Y outside the pseudoautosomal regions in a sample given as female' "${WORK}/par-female.log"; then
+# Three Y calls outside the PARs: Y:10000, and both probes of Y:9999.
+if grep -q '^WARNING: 3 call(s) on Y outside the pseudoautosomal regions in a sample given as female' "${WORK}/par-female.log"; then
   pass "par-female: a Y call outside the PARs warns that it conflicts with the sex given"
 else fail "par-female: no warning for a Y call outside the PARs"; fi
 # The warning names the XX assumption, says that sex alone does not establish
