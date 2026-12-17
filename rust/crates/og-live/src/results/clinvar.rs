@@ -84,6 +84,13 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         "ClinVar file date",
         text_or(val(dbs, "clinvar_release"), "unknown"),
     );
+    // The run's scope, when the summary marks the screen (an exome).
+    let sections = summary.get("sections").unwrap_or(&Value::Null);
+    if let Value::Str(mark) = val(val(sections, "clinvar"), "partial")
+        && !mark.is_empty()
+    {
+        out.fact("Scope", mark.clone());
+    }
     let (held, below) = clinvar::call_quality_counts(&D::of(&sec))?;
     if held > 0 {
         out.fact(clinvar::CONFIRMATION_COUNT_LABEL, held.to_string());
@@ -325,6 +332,83 @@ mod tests {
             a.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
             b.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
         );
+    }
+
+    /// An exome's screen carries the summary's scope mark, so its count
+    /// does not read as a whole-genome screen; a whole genome has none.
+    #[test]
+    fn an_exome_screen_shows_its_capture_scope() {
+        let marked = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok",
+              "partial":"partial: exome, limited to the capture targets",
+              "data":{"count":0,"by_stars":{},"hits":[]}}}}"#,
+        )
+        .unwrap();
+        let facts = card(&marked).unwrap().facts;
+        assert!(
+            facts.contains(&strings([
+                "Scope",
+                "partial: exome, limited to the capture targets"
+            ])),
+            "{facts:?}"
+        );
+        let facts = card(&summary("")).unwrap().facts;
+        assert!(
+            !facts.iter().any(|f| format!("{f:?}").contains("Scope")),
+            "{facts:?}"
+        );
+    }
+
+    /// The same mark on a summary collected from an exome's run manifest
+    /// and ClinVar hits file alone: no sample VCF, so the contigs are not
+    /// known, but the capture scope is. The whole-genome control has none.
+    #[test]
+    fn an_exome_screen_collected_without_its_sample_vcf_shows_its_capture_scope() {
+        let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let dir = std::env::temp_dir().join(format!(
+            "og-live-clinvar-exome-novcf-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("clinvar")).unwrap();
+        std::fs::write(
+            dir.join("clinvar/S_clinvar_hits.vcf"),
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        )
+        .unwrap();
+        let scope_of = |model: &str| {
+            std::fs::write(
+                dir.join("run_manifest.tsv"),
+                format!("run\tmodel_type\t{model}\n"),
+            )
+            .unwrap();
+            let v = og_summary::collect::post::collect(&og_summary::collect::Input {
+                sample: "S".into(),
+                sample_dir: dir.to_string_lossy().into_owned(),
+                declared_sex: None,
+                assets: format!("{repo}/assets"),
+                group: og_summary::collect::Group::All,
+                tables: format!("{repo}/bin"),
+            })
+            .unwrap();
+            let text = pycompat::json::dumps(&v, &pycompat::json::Dump::default()).unwrap();
+            card(&Summary::parse(&text).unwrap())
+                .unwrap()
+                .facts
+                .into_iter()
+                .find(|f| format!("{f:?}").contains("Scope"))
+        };
+        let exome = scope_of("WES");
+        let genome = scope_of("WGS");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            exome,
+            Some(strings([
+                "Scope",
+                "partial: exome, limited to the capture targets"
+            ]))
+        );
+        assert_eq!(genome, None);
     }
 
     #[test]

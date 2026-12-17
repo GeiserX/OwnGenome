@@ -30,7 +30,7 @@ mod prs;
 
 use apoe_lpa::{apoe_fact, lpa_fact};
 use clinvar::clinvar_facts;
-use coverage::coverage;
+use coverage::{clinvar_scope_note, coverage};
 use hla::hla_facts;
 pub use pgx::pgx_call_state;
 use pgx::pgx_facts;
@@ -442,7 +442,15 @@ pub fn build(
         vcf_only: !reads,
         left_out: Vec::new(),
     };
+    let first_clinvar = ctx.facts.len();
     clinvar_facts(&mut ctx, sample, dir, &summary);
+    if let Some(note) = clinvar_scope_note(&summary) {
+        for fact in &mut ctx.facts[first_clinvar..] {
+            let mut limits = list(fact, &["limitations"]).to_vec();
+            limits.push(s(&note));
+            put(fact, "limitations", Value::Array(limits));
+        }
+    }
     pgx_facts(&mut ctx, sample, dir, &summary);
     hla_facts(&mut ctx, sample, dir, &summary);
     prs_facts(&mut ctx, &summary);
