@@ -1,0 +1,1 @@
+- Nextflow: the PharmCAT positions file the preprocessor could not read (`<sample>.missing_pgx_var.vcf`) is now published in `<outdir>/<sample>/pharmcat/`, where the CPIC report and the step 07 and WES pages send the reader. It stayed in the task's work directory before.
