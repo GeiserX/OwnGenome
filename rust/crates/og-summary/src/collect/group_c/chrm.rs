@@ -337,13 +337,15 @@ fn mito_annotation(c: &Ctx<'_>, vcf: &Found) -> Result<(Obj, Vec<DictRow>), Stri
         })
         .collect();
     let src = |k: &str| opt_s(sources.get(k).map(String::as_str));
-    Ok((
-        Obj::new()
-            .set("source", s(&p.rel))
-            .set("clinvar", src("clinvar"))
-            .set("gnomad", src("gnomad")),
-        rows,
-    ))
+    let mut annotation = Obj::new()
+        .set("source", s(&p.rel))
+        .set("clinvar", src("clinvar"))
+        .set("gnomad", src("gnomad"));
+    // The NuMT filter marked nothing (no or zero autosomal depth).
+    if let Some(numt) = sources.get("numt") {
+        annotation.put("numt", s(numt));
+    }
+    Ok((annotation, rows))
 }
 
 fn clinvar_terms(sig: Option<&str>) -> Vec<&str> {
@@ -583,7 +585,13 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     }
     if ann.0.contains_key("source") {
         ann.put("variants", Value::Array(listed));
-        ann.put("clinvar_plp", Value::Int(plp));
+        // Without a ClinVar file no allele was looked up, so a count of 0
+        // would claim a search that did not happen: no count then.
+        let looked_up =
+            !matches!(ann.0.get("clinvar"), Some(Value::Str(v)) if v.starts_with("not annotated"));
+        if looked_up {
+            ann.put("clinvar_plp", Value::Int(plp));
+        }
         if unresolved_plp > 0 {
             ann.put("clinvar_plp_unresolved_filter", Value::Int(unresolved_plp));
         }
@@ -752,6 +760,26 @@ mod tests {
         assert_eq!(at(&d, &["heteroplasmic_low_af"]), &Value::Int(2));
     }
 
+    /// The annotation table's `# numt` line reaches the summary; without it
+    /// there is no `numt` key.
+    #[test]
+    fn an_inactive_numt_filter_reaches_the_summary() {
+        let call = "chrM\t8000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n";
+        let d = section(call, &format!("{}\n", crate::mito::NUMT_DEFAULT));
+        assert_eq!(
+            at(&d, &["annotation", "numt"]),
+            &s(
+                "NuMT filter used a default depth (no median autosomal depth was given, so it \
+                ran at depth 0 and marked no call as a possible NuMT)"
+            )
+        );
+        let d = section(call, "");
+        let Value::Object(a) = at(&d, &["annotation"]) else {
+            panic!("annotation is not an object")
+        };
+        assert!(!a.contains_key("numt"));
+    }
+
     #[test]
     fn origin_edge_call_is_flagged_and_stays_counted() {
         let d = section(
@@ -856,6 +884,45 @@ mod tests {
         assert_eq!(at(&sites[0], &["origin_edge"]), &Value::Bool(true));
         let v = &items(at(&d, &["annotation", "variants"]))[0];
         assert_eq!(at(v, &["origin_edge"]), &Value::Bool(true));
+    }
+
+    #[test]
+    fn no_clinvar_file_means_no_clinvar_count() {
+        let annot = "chrM\t3243\tA\tG\tPASS\t0.3\t.\t.\t.\t.\t0\t0\t0\n";
+        let calls = "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.3\n";
+        for (clinvar, counted) in [
+            ("# clinvar\tnot annotated\tno ClinVar file given\n", false),
+            ("# clinvar\t2026-10-01\t-\n", true),
+        ] {
+            let d = crate::testutil::Dir::new("chrm-no-clinvar");
+            d.put_gz("mito/S_chrM_filtered.vcf.gz", &format!("{HEAD}{calls}"));
+            d.put("mito/S_haplocheck.txt", CHECK_NO);
+            d.put(
+                "mito/S_chrM_annotated.tsv",
+                format!(
+                    "{clinvar}{}{annot}",
+                    &ANNOT_HEAD[ANNOT_HEAD.find("# gnomad").unwrap()..]
+                ),
+            );
+            let index = crate::collect::scan::FolderIndex::walk(&d.0);
+            let dir = d.0.display().to_string();
+            let c = Ctx {
+                sample: "S",
+                dir: &dir,
+                assets: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"),
+                tables: "",
+                index: &index,
+                secondary_findings: true,
+            };
+            let v = mito(&c).unwrap().expect("a mito section").1;
+            let Value::Object(a) = at(&v, &["annotation"]) else {
+                panic!("no annotation")
+            };
+            assert_eq!(a.contains_key("clinvar_plp"), counted, "{clinvar}: {a:?}");
+            if counted {
+                assert_eq!(a.get("clinvar_plp"), Some(&Value::Int(0)));
+            }
+        }
     }
 
     #[test]

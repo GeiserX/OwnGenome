@@ -800,7 +800,7 @@ fn repeat_reports_show_the_sizing_limits_and_extra_tract_readings() {
         has(
             report_row(txt, "HTT"),
             &[
-                "27-35: intermediate (not disease-causing; may expand in offspring)",
+                "27-35: intermediate (not disease-causing; can expand into the HD range in children, mostly when passed on by the father)",
                 "https://www.ncbi.nlm.nih.gov/books/NBK1305/",
             ],
         );
@@ -931,15 +931,56 @@ fn mito_reports_show_polyc_and_annotation_status() {
         has(html, &["<td>MELAS</td>"]);
     });
     annotate_mito(&d, false);
-    with_reports(&d, |txt, _| {
+    with_reports(&d, |txt, html| {
         has(
             txt,
-            &["ClinVar not annotated: no ", "gnomAD not annotated: no "],
-        )
+            &[
+                "ClinVar not annotated: no ",
+                "gnomAD not annotated: no ",
+                "ClinVar pathogenic or likely pathogenic: not assessed (no ClinVar file)",
+            ],
+        );
+        // No ClinVar file, no lookup: never a count of 0.
+        assert!(
+            !txt.contains("ClinVar pathogenic or likely pathogenic: 0"),
+            "{txt}"
+        );
+        has(html, &["not assessed (no ClinVar file)"]);
     });
     d.date(MITO_ANNOTATION, STARTED - 120);
     with_reports(&d, |txt, _| {
         has(txt, &["older than the chrM calls: rerun step 20"])
+    });
+}
+
+/// An annotation table whose NuMT filter marked nothing says so in both
+/// reports, beside the annotation; a table without the line says nothing.
+#[test]
+fn mito_reports_warn_when_the_numt_filter_marked_nothing() {
+    let d = Sample::new("report-mito-numt", "S");
+    put_mito_calls(&d);
+    put_mito_databases(&d);
+    annotate_mito(&d, true);
+    let warning = "NuMT filter: NuMT filter used a default depth";
+    with_reports(&d, |txt, html| {
+        assert!(!txt.contains(warning) && !html.contains(warning));
+    });
+    let path = d.path(MITO_ANNOTATION);
+    let table = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!("{}\n{table}", og_summary::mito::NUMT_DEFAULT),
+    )
+    .unwrap();
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                warning,
+                "low-level heteroplasmy here can come from nuclear copies of mtDNA",
+            ],
+        );
+        has(html, &[warning]);
     });
 }
 

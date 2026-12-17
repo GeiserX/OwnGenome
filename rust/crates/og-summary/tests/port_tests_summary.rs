@@ -1190,7 +1190,7 @@ fn repeat_sizing_uses_flanking_spanning_and_in_repeat_evidence() {
     };
     expect(locus("HTT"), "normal_max", r#""26""#);
     expect(locus("HTT"), "zone", r#""27-35""#);
-    assert!(string(locus("HTT"), "zone_label").contains("may expand in offspring"));
+    assert!(string(locus("HTT"), "zone_label").contains("mostly when passed on by the father"));
     assert!(string(locus("HTT"), "zone_citation").contains("NBK1305"));
     expect(locus("FMR1"), "zone", r#""""#);
     expect(locus("ATXN1"), "zone", r#""""#);
@@ -1796,8 +1796,19 @@ fn mito_polyc_and_allele_specific_annotation_keep_distinct_readings() {
             .all(|item| !matches!(string(item, "pos"), "73" | "9000"))
     );
 
+    // Without a ClinVar file no allele was looked up: the summary gives no
+    // count, not a count of 0, and says why.
     annotate_mito(&d, false);
-    expect(data(&d.collect(), "mito"), "annotation.clinvar_plp", "0");
+    let summary = d.collect();
+    let annotation = at(data(&summary, "mito"), "annotation");
+    assert!(
+        string(annotation, "clinvar").starts_with("not annotated"),
+        "{annotation:?}"
+    );
+    assert!(
+        matches!(annotation, Value::Object(fields) if !fields.contains_key("clinvar_plp")),
+        "{annotation:?}"
+    );
 }
 
 #[test]

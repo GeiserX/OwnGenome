@@ -1,0 +1,1 @@
+- The pedigree drawing (`og live family svg` and the live family page) no longer shades the symbols of sequenced people, because in a clinical pedigree a shaded symbol means an affected person. The drawing now labels a sequenced person `sequenced` under the name, and the family page keeps its dashed outline for people who are not sequenced.

@@ -399,3 +399,56 @@ fn annotate_says_when_the_numt_filter_had_no_depth() {
     assert_eq!(code, 0);
     assert!(!d.read("a.tsv").contains("# numt"));
 }
+
+/// MITO_VCF with the command-line header NuMTFilterTool writes, at `depth`.
+fn numt_vcf(depth: &str) -> String {
+    MITO_VCF.replacen(
+        "##fileformat=VCFv4.2\n",
+        &format!(
+            "##fileformat=VCFv4.2\n##GATKCommandLine=<ID=NuMTFilterTool,CommandLine=\"NuMTFilterTool \
+             --autosomal-coverage {depth} --output S_chrM_filtered.vcf.gz --variant in.vcf.gz\",Version=\"4.6\">\n"
+        ),
+        1,
+    )
+}
+
+/// A median autosomal depth that was measured as 0 (an exome with mosdepth)
+/// also leaves the NuMT filter marking nothing: the table says so. A real
+/// depth adds no line.
+#[test]
+fn annotate_says_when_the_numt_filter_ran_at_depth_zero() {
+    let d = Dir::new("mito-numt-zero");
+    let out = d.path("a.tsv");
+    let head = |vcf: &str| -> Vec<String> {
+        let (code, _, err) = run(cli_of("annotate"), &["--vcf", vcf, "--out", &out]);
+        assert_eq!(code, 0, "{err}");
+        d.read("a.tsv")
+            .lines()
+            .take_while(|l| l.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    };
+    let zero = d.put_gz("zero.vcf.gz", &numt_vcf("0.0"));
+    let h = head(&zero);
+    assert_eq!(
+        h[2],
+        "# numt\tNuMT filter ran at depth 0.0\tthe median autosomal depth was 0.0 (an exome has \
+         depth only inside its capture), so it marked no call as a possible NuMT"
+    );
+    let wgs = d.put_gz("wgs.vcf.gz", &numt_vcf("31.0"));
+    assert!(!head(&wgs).iter().any(|l| l.starts_with("# numt")));
+}
+
+/// The NuMT header scan must not change the message for a missing VCF: the
+/// record reader names the file first, as before the scan existed.
+#[test]
+fn annotate_missing_vcf_names_the_file() {
+    let d = Dir::new("mito-missing-vcf");
+    let out = d.path("m.tsv");
+    let (code, _, err) = run(
+        cli_of("annotate"),
+        &["--vcf", "nowhere.vcf.gz", "--out", &out],
+    );
+    assert_ne!(code, 0);
+    assert!(err.starts_with("ERROR: nowhere.vcf.gz: [Errno 2]"), "{err}");
+}
