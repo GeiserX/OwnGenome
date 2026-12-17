@@ -144,7 +144,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     )];
     if d.has("frequency_unknown") {
         body.push(Line::Stat(
-            "Frequency unknown (not rare)".to_owned(),
+            "No population frequency (may be very rare; not counted as rare)".to_owned(),
             Inline::Text(d.s("frequency_unknown")?),
         ));
     }
