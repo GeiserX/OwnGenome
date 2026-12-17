@@ -252,7 +252,16 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
         )
     };
     let mut out = format!("{span}  level {}%", py(need(r, "level_pct", p)?)?);
-    if let Some(k) = get(r, "known", p)?.filter(|v| truthy(v)) {
+    let known = get(r, "known", p)?.filter(|v| truthy(v));
+    if let Some(k) = known.filter(|k| !same_deletion(r, k)) {
+        // A summary written before the junction test may name a deletion
+        // that is not the listed one (5,077 bp, within 50 bp of both ends).
+        let kp = "sections.mito.data.deletions.listed[].known";
+        out += &format!(
+            "  named {} by an older summary, but its reported breakpoints do not establish a match to it (another length or position): the catalog assigns it no ClinVar ID; collect the summary again, and confirm the breakpoints",
+            py(need(k, "hgvs", kp)?)?
+        );
+    } else if let Some(k) = known {
         let kp = "sections.mito.data.deletions.listed[].known";
         let pmids = text_of(need(k, "pmids", kp)?, "a deletion's PubMed ids")?;
         out += &format!(
@@ -261,6 +270,15 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
             py(need(k, "clinvar_id", kp)?)?,
             py(need(k, "hgvs", kp)?)?,
             pmids.replace(';', ", ")
+        );
+    }
+    if let Some(n) = get(r, "near_known", p)?.filter(|v| truthy(v)) {
+        // Close to a listed deletion, but its breakpoints do not match it:
+        // the catalog gives it no ClinVar ID. Breakpoints from short reads
+        // can be imprecise, so the text asks to confirm them.
+        out += &format!(
+            "  near the listed deletion {}, but its reported breakpoints do not establish a match to it (another length or position): the catalog assigns it no ClinVar ID; confirm the breakpoints",
+            py(n)?
         );
     }
     if get(r, "origin_unresolved", p)?.is_some_and(truthy) {
@@ -290,7 +308,65 @@ pub fn mito_copies_text(c: &Value) -> Result<String, Malformed> {
     Ok(format!("mtDNA copy number: not assessed ({why})"))
 }
 
-/// The listed deletions and how many of them the confirmed list names.
+/// The common deletion's left-aligned first deleted base: between its two
+/// 13 bp direct repeats (Schon 1989, PMID 2711184) ClinVar 430680's
+/// right-aligned m.8483_13459del can be written from 8470 to 8483. A known
+/// row without its own `pos` (a summary written before it carried one) is
+/// given this bound only for that allele.
+const COMMON_DELETION: (&str, &str, i64) = ("430680", "m.8483_13459del", 8470);
+
+/// Whether a listed deletion is the one its `known` names, by the test
+/// `og summary collect` applies: the same length as the listed deletion
+/// (`known.hgvs`, ClinVar's right-aligned `m.START_ENDdel`), with its first
+/// deleted base from the allele's left-aligned start (`known.pos`) to START.
+/// A row without `pos` gets the common deletion's bound for that allele and
+/// START alone for any other, so only the exact HGVS coordinates match. A
+/// summary written before that test may carry `known` for a deletion that
+/// fails it.
+pub fn same_deletion(r: &Value, k: &Value) -> bool {
+    fn field<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+        match v {
+            Value::Object(m) => m.get(key),
+            _ => None,
+        }
+    }
+    let n = |v: Option<&Value>| match v {
+        Some(Value::Int(i)) => i64::try_from(*i).ok(),
+        Some(Value::Float(f)) if f.fract() == 0.0 => Some(*f as i64),
+        _ => None,
+    };
+    let (Some(b5), Some(b3)) = (n(field(r, "bkp5")), n(field(r, "bkp3"))) else {
+        return false;
+    };
+    let Some(Value::Str(hgvs)) = field(k, "hgvs") else {
+        return false;
+    };
+    let Some((start, end)) = hgvs
+        .strip_prefix("m.")
+        .and_then(|h| h.strip_suffix("del"))
+        .and_then(|h| h.split_once('_'))
+        .and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)))
+    else {
+        return false;
+    };
+    let left = match n(field(k, "pos")) {
+        Some(pos) if pos <= start => pos,
+        Some(_) => return false,
+        None => match field(k, "clinvar_id") {
+            Some(Value::Str(id))
+                if (id.as_str(), hgvs.as_str()) == (COMMON_DELETION.0, COMMON_DELETION.1) =>
+            {
+                COMMON_DELETION.2
+            }
+            _ => start,
+        },
+    };
+    let (ds, de) = (b5 + 1, b3 - 1);
+    de - ds == end - start && (left..=start).contains(&ds)
+}
+
+/// The listed deletions and how many of them the confirmed list names
+/// (only those that pass [`same_deletion`]).
 fn listed(dl: &Value) -> Result<(&[Value], usize), Malformed> {
     let rows = items(
         Some(need(dl, "listed", "sections.mito.data.deletions")?),
@@ -298,7 +374,10 @@ fn listed(dl: &Value) -> Result<(&[Value], usize), Malformed> {
     )?;
     let mut named = 0;
     for r in rows {
-        if get(r, "known", "sections.mito.data.deletions.listed[]")?.is_some_and(truthy) {
+        if get(r, "known", "sections.mito.data.deletions.listed[]")?
+            .filter(|k| truthy(k))
+            .is_some_and(|k| same_deletion(r, k))
+        {
             named += 1;
         }
     }
@@ -330,7 +409,7 @@ pub fn mito_extended_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         let dp = "sections.mito.data.deletions";
         lines.push(format!(
             "Large deletions (eKLIPse): {}, of them {named} named in assets/mito_confirmed.tsv; listed: named \
-             ones and any at {}% or more",
+             ones, unnamed ones near a listed deletion (no ClinVar ID) and any at {}% or more",
             py(need(dl, "total", dp)?)?,
             py(need(dl, "list_floor_pct", dp)?)?
         ));

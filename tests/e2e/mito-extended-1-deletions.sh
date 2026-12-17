@@ -102,8 +102,13 @@ check_ge "soft-clipped junction reads in the deletion BAM" \
 check_eq "no soft-clipped read in the control BAM" \
   "$(dk "$SAMTOOLS_IMAGE" samtools view "${G}/${WT}/aligned/${WT}_sorted.bam" | awk '$6 ~ /S/' | wc -l | tr -d ' ')" 0
 
-# near N: deletions of N's table within 50 bp of the common deletion's breakpoints.
-near() { awk -F'\t' 'NR > 1 && ($1 - 8469) ^ 2 <= 2500 && ($2 - 13447) ^ 2 <= 2500' "${G}/$1/mito/$1_chrM_deletions.tsv" 2>/dev/null | wc -l | tr -d ' '; }
+# COMMON: the rule the summary names the common deletion by: 4,977 deleted
+# bases (bkp5 and bkp3 are the kept bases around them), the first one at a
+# shift of 0 to 13 along the direct repeat (m.8470_13446 to m.8483_13459).
+# shellcheck disable=SC2016  # awk program
+COMMON='NR > 1 && $2 - $1 - 1 == 4977 && $1 + 1 >= 8470 && $1 + 1 <= 8483'
+# near N: deletions of N's table that are the common deletion.
+near() { awk -F'\t' "$COMMON" "${G}/$1/mito/$1_chrM_deletions.tsv" 2>/dev/null | wc -l | tr -d ' '; }
 # summary_text N: the text report generate-report.sh writes for N.
 summary_text() {
   run_step generate-report.sh "$1" > /dev/null
@@ -116,8 +121,8 @@ for N in "$DEL" "$WT"; do
   check "${N}: step 20 wrote the copy-number table" nonempty "${N}/mito/${N}_mtdna_copies.tsv"
   cat "${G}/${N}/mito/${N}_chrM_deletions.tsv" 2>/dev/null
 done
-check_eq "one deletion within 50 bp of both breakpoints, with 10% of the molecules deleted" "$(near "$DEL")" 1
-LEVEL=$(awk -F'\t' 'NR > 1 && ($1 - 8469) ^ 2 <= 2500 && ($2 - 13447) ^ 2 <= 2500 {print $4}' \
+check_eq "one deletion that is the common deletion (4977 bp along its repeat), with 10% of the molecules deleted" "$(near "$DEL")" 1
+LEVEL=$(awk -F'\t' "$COMMON {print \$4}" \
   "${G}/${DEL}/mito/${DEL}_chrM_deletions.tsv" 2>/dev/null | head -n 1)
 # shellcheck disable=SC2016  # awk program
 check "its level is above 0 and at most 20% (${LEVEL:-none})" \
