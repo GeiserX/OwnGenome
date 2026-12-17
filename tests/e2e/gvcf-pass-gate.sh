@@ -98,7 +98,10 @@ while IFS=$'\t' read -r source kind command; do
   printf '\n'
 done < commands.tsv
 while IFS=$'\t' read -r source kind command; do
-  case "$source:$kind" in *26b-ancestry-fine.sh:vcf | *ancestry_fine/main.nf:vcf) ;; *) continue ;; esac
+  # Source and kind are matched apart: scripts/ci/check-images.sh reads a
+  # module path joined to its kind by a colon as an image name.
+  [ "$kind" = vcf ] || continue
+  case "$source" in *26b-ancestry-fine.sh | *ancestry_fine/main.nf) ;; *) continue ;; esac
   printf 'MULTI\t%s\t' "$source"
   bash -euo pipefail -c "$command" < multi.vcf \
     | bcftools query -f '%POS:%REF:%ALT:[%GT],' | tr -d '\n'
