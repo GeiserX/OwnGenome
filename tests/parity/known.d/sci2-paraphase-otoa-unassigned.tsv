@@ -1,0 +1,4 @@
+paraphase-table	old8	cn.tsv	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.
+paraphase-table	old8	stdout	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.
+paraphase-table	regions	cn.tsv	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.
+paraphase-table	regions	stdout	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.
