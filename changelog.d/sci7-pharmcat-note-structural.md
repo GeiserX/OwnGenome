@@ -1,0 +1,1 @@
+- The PharmCAT note in both reports no longer suggests that PharmCAT sees CYP2D6 deletions, duplications or hybrid genes. It now says PharmCAT reads only the positions in the VCF, sees no whole-gene deletion, duplication or hybrid, treats an unread position as missing evidence, and gets CYP2D6, HLA-A and HLA-B only as outside calls from step 36.
