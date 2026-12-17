@@ -222,8 +222,14 @@ process CLINVAR_SCREEN {
     # ClinVar record has no value for it, so a sample VCF annotated before would
     # pass its own old condition or significance off as ClinVar's.
     stale_tags="ID\$(bcftools view -h ${meta.id}_pass.vcf.gz | awk '
-        BEGIN { n = split("GENEINFO CLNSIG CLNSIGCONF CLNREVSTAT CLNDN CLNDISDB", t, " ") }
-        /^##INFO=<ID=/ { for (i = 1; i <= n; i++) if (index(\$0, "##INFO=<ID=" t[i] ",") == 1) s = s ",INFO/" t[i] }
+        BEGIN { n = split("GENEINFO CLNSIG CLNSIGCONF CLNREVSTAT CLNDN CLNDISDB", t, " "); for (i = 1; i <= n; i++) want[t[i]] = 1 }
+        /^##INFO=</ {
+            line = \$0; gsub(/"[^"]*"/, "", line)
+            if (match(line, /(^##INFO=<|,)ID=[^,>]+/)) {
+                id = substr(line, RSTART, RLENGTH); sub(/^.*ID=/, "", id)
+                if (id in want && !seen[id]++) s = s ",INFO/" id
+            }
+        }
         END { printf "%s", s }')"
     bcftools concat --no-version -a -Ou ${meta.id}_pass.vcf.gz joined.vcf.gz \\
         | bcftools annotate --no-version -x "\${stale_tags}" -Oz -o candidates.vcf.gz
