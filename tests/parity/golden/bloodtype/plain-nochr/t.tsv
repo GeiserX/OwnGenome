@@ -4,7 +4,7 @@ RhD	not determined	RHD copies by read depth 2.00	not determined	RHD pseudogene (
 RhCE	not determined	.	not determined	RHCE c.307C>T: covered (no VCF genotype; BAM depth alone gives no allele call); RHCE c.676G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Kell	not determined	.	not determined	KEL c.578C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.841C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.1790T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Duffy	not determined	.	not determined	ACKR1 c.-67T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
-Kidd	Jk(a-b+)	Jkb/Jkb	medium	40 null rows not determined (SLC14A1 c.27_50del: covered; SLC14A1 c.118G>A: covered; SLC14A1 c.151+1G>C: covered; ...); a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen
+Kidd	Jk(a-b+)	Jkb/Jkb	medium	40 null rows not determined (SLC14A1 c.27_50del: covered; SLC14A1 c.118G>A: covered; SLC14A1 c.151+1G>C: covered; ...); a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen; SLC14A1 c.130G>A (weak Jka or Jkb) not determined (no call): a weak antigen is not ruled out
 MNS	not determined	.	not determined	GYPA c.59T>C: covered (no VCF genotype; BAM depth alone gives no allele call); GYPB c.143C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Lutheran	not determined	.	not determined	BCAM c.230G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 Diego	not determined	.	not determined	SLC4A1 c.2561C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
