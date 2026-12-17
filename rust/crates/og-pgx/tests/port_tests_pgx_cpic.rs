@@ -547,25 +547,64 @@ fn the_example_report_has_three_non_normal_and_seven_unclassified_genes() {
         ),
         "example CYP2D6 *1/*3 (Intermediate): codeine's recommendation for that diplotype"
     );
+}
 
-    let mut ga = example;
-    let first = match at(at(at(&mut ga, "genes"), "VKORC1"), "sourceDiplotypes") {
-        Value::Array(v) => &mut v[0],
-        other => panic!("{other:?}"),
-    };
-    *at(first, "label") = s("rs9923231 reference (C)/rs9923231 variant (T)");
-    *at(first, "phenotypes") = a(vec![s("-1639 GA")]);
-    let r = plain(&work, "EXAMPLE_GA", &ga);
-    assert_eq!(
-        cell(&r.rows, "VKORC1", 3),
-        "non-normal",
-        "example with VKORC1 -1639 GA: VKORC1 counts as non-normal"
-    );
-    let b = block(&r.rec, "VKORC1");
-    assert!(
-        r.rc == 0 && b.contains("    Drugs") && b.contains("warfarin"),
-        "example with VKORC1 -1639 GA: its drug list names warfarin: {b}"
-    );
+/// PharmCAT 3.4.0 writes `phenotypes: []` for every VKORC1 call (its
+/// VKORC1 phenotype file went in 3.3.0). Step 27 reads the -1639 genotype
+/// from the called alleles, so an A allele still reaches the warfarin
+/// guidance (CPIC warfarin guideline, Johnson et al. 2017).
+#[test]
+fn a_pharmcat_3_4_vkorc1_call_without_a_phenotype_reads_its_genotype() {
+    let work = Scratch::new("vkorc1-3.4.0");
+    let base = fixture("pharmcat-3.4.0-vkorc1-cyp4f2.json");
+    let reference = "rs9923231 reference (C)";
+    let variant = "rs9923231 variant (T)";
+    for (a1, a2, genotype, status) in [
+        (reference, variant, "-1639 GA", "non-normal"),
+        (variant, variant, "-1639 AA", "non-normal"),
+        (reference, reference, "-1639 GG", "unclassified"),
+    ] {
+        let mut data = base.clone();
+        let first = match at(at(at(&mut data, "genes"), "VKORC1"), "sourceDiplotypes") {
+            Value::Array(v) => &mut v[0],
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            at(first, "phenotypes"),
+            &a(vec![]),
+            "the fixture keeps PharmCAT 3.4.0's empty VKORC1 phenotype"
+        );
+        *at(first, "label") = s(&format!("{a1}/{a2}"));
+        *at(at(first, "allele1"), "name") = s(a1);
+        *at(at(first, "allele2"), "name") = s(a2);
+        let name = genotype.replace(' ', "");
+        let r = plain(&work, &name, &data);
+        assert_eq!(r.rc, 0, "{genotype}: exit 0");
+        assert_eq!(cell(&r.rows, "VKORC1", 3), status, "{genotype}: status");
+        let phenotype = cell(&r.rows, "VKORC1", 2);
+        assert!(
+            phenotype.starts_with(genotype)
+                && phenotype.contains("PharmCAT 3.3 and later assign VKORC1 no phenotype"),
+            "{genotype}: the phenotype says it was derived: {phenotype}"
+        );
+        let b = block(&r.rec, "VKORC1");
+        let meds = between(
+            &r.rec,
+            "Affected Medications:",
+            "Called Genes Without a Function Phenotype:",
+        );
+        if status == "non-normal" {
+            assert!(
+                b.contains("    Drugs") && b.contains("warfarin") && meds.contains("VKORC1"),
+                "{genotype}: VKORC1 is under Affected Medications with warfarin: {b}"
+            );
+        } else {
+            assert!(
+                !meds.contains("VKORC1") && r.rec.contains("  VKORC1 -- -1639 GG ["),
+                "{genotype}: listed without a drug list"
+            );
+        }
+    }
 }
 
 #[test]
