@@ -1,0 +1,8 @@
+report-render	m-release	m-release.html	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
+report-render	m-optin-ok	m-optin-ok.html	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
+report-render	m-optin-stale	m-optin-stale.html	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
+report-render	m-optin-since	m-optin-since.html	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
+report-render	m-optin-partial	m-optin-partial.html	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
+report-render	m-genome-ok	m-genome-ok.html	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
+report-render	m-genome-ok	m-genome-ok.txt	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
+report-render	m-genome-stale	m-genome-stale.txt	Say when step 31 phases a pair from the reads, and that any pair needs a clinical test, instead of calling every pair unconfirmed.
