@@ -41,9 +41,9 @@ NF_PROG=$(prog "$MOD" 'stale_tags="ID\$(' | sed 's/\\\(.\)/\1/g')
 
 cat > "${WORK}/annotated.h" <<'EOF'
 ##fileformat=VCFv4.2
-##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">
-##INFO=<ID=CLNDN,Number=.,Type=String,Description="An old ClinVar condition">
-##INFO=<ID=CLNSIG,Number=.,Type=String,Description="An old ClinVar significance">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth, not ,ID=CLNREVSTAT,">
+##INFO=<Number=.,Type=String,Description="An old ClinVar condition",ID=CLNDN>
+##INFO=<Number=.,ID=CLNSIG,Type=String,Description="An old ClinVar significance">
 ##INFO=<ID=GENEINFO,Number=1,Type=String,Description="An old gene">
 ##INFO=<ID=CLNDNINCL,Number=.,Type=String,Description="Not a tag the screen copies">
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">

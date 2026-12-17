@@ -279,8 +279,7 @@ fn a_delly_call_that_reaches_past_the_call_covering_it_is_added_too() {
         "delly.vcf",
         &format!(
             "{HEAD}chr1\t10000\tD_REACH\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=25000\tGT:RDCN\t0/1:1\n\
-             chr1\t10050\tD_INSIDE\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=19950\tGT:RDCN\t0/1:1\n\
-             chr1\t10000\tD_WOBBLE\tN\t<DEL>\t60\tPASS\tIMPRECISE;SVTYPE=DEL;END=20400;CIPOS=-500,500;CIEND=-500,500\tGT:RDCN\t0/1:1\n"
+             chr1\t10050\tD_INSIDE\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=19950\tGT:RDCN\t0/1:1\n"
         ),
     ));
     o.cnvpytor = Some(put(
@@ -307,6 +306,51 @@ fn a_delly_call_that_reaches_past_the_call_covering_it_is_added_too() {
     );
     assert!(
         vcf.contains("\n##INFO=<ID=OVERLAPS,Number=.,Type=String,"),
+        "{vcf}"
+    );
+    // Isolate D_WOBBLE against M1 alone so D_REACH cannot mask CI handling:
+    // D_WOBBLE extends 400 bp past M1 (> 100 bp REACH_BP), so ignoring CIEND
+    // would admit it, while honoring CIEND=-500,500 excludes it.
+    let mut ow = opts(&base);
+    ow.delly = Some(put(
+        &d,
+        "delly_wobble.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tD_WOBBLE\tN\t<DEL>\t60\tPASS\tIMPRECISE;SVTYPE=DEL;END=20400;CIPOS=-500,500;CIEND=-500,500\tGT:RDCN\t0/1:1\n"
+        ),
+    ));
+    let (wobble_vcf, _) = add_callers::run_text(&ow).unwrap();
+    assert_eq!(
+        ids(&wobble_vcf),
+        ["M1"],
+        "D_WOBBLE lies within its CIEND margin past M1 and must be excluded: {wobble_vcf}"
+    );
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn overlaps_splits_semicolon_id_lists_and_encodes_info_reserved_chars() {
+    let d = scratch("overlaps-ids");
+    let base = put(
+        &d,
+        "base.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tM1;M2,a=b%1\tN\t<DEL>\t50\tPASS\tEND=20000;SVTYPE=DEL\tGT\t0/1\n"
+        ),
+    );
+    let mut o = opts(&base);
+    o.delly = Some(put(
+        &d,
+        "delly.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tD_REACH\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=25000\tGT:RDCN\t0/1:1\n"
+        ),
+    ));
+    let (vcf, _) = add_callers::run_text(&o).unwrap();
+    assert!(
+        vcf.contains(
+            "\tEND=25000;SVTYPE=DEL;SVCALLER=delly;OVERLAPS=M1,M2%2Ca%3Db%251\tGT:RDCN\t0/1:1\n"
+        ),
         "{vcf}"
     );
     std::fs::remove_dir_all(d).unwrap();
