@@ -878,7 +878,7 @@ pub fn contraindication_lines(
                                 "  WARNING: {head}, {m} variants in {gene} (phase not known){on}."
                             ));
                             lines.push(format!(
-                                "    {m} pathogenic variants in {gene}: possible HGPRT deficiency if they sit on different X copies, none if they share one. Phase and X inactivation are not known here; confirm with a clinician before acting on it."
+                                "    {m} pathogenic variants in {gene} (X-linked recessive): possible HGPRT deficiency if they sit on different X copies, and genotype alone cannot settle it even if they share one because a heterozygous female can have symptoms through skewed X inactivation. Phase and X inactivation are not known here; confirm with a clinician before acting on it."
                             ));
                         } else {
                             lines.push(format!("  NOTE: {head}{on}."));
