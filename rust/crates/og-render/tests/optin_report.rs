@@ -183,6 +183,22 @@ fn no_unplaced_reads_is_not_assessed_not_no_read() {
     assert!(frame_of(&page, "viral").contains("No read on any viral genome."));
 }
 
+/// Consumer genomes are often made from saliva or a cheek swab, so the viral
+/// caveat says that herpesvirus DNA can then come from the mouth and that
+/// blood figures do not apply, on the text report and the HTML card.
+#[test]
+fn the_viral_caveat_names_oral_samples() {
+    let data = r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": [
+      {"virus": "Human betaherpesvirus 7", "call": "viral DNA found", "reads": "40", "breadth": "0.3000",
+       "relative_depth": "0.010", "copies_per_cell": "0.0200"}]}"#;
+    let want = "From saliva or a cheek swab, herpesvirus DNA can come from virus shed in the \
+                mouth, common in healthy adults; figures from blood studies do not apply to such \
+                a sample.";
+    let (txt, page) = both(&viral_summary(data));
+    assert!(txt.contains(want), "{txt}");
+    assert!(frame_of(&page, "viral").contains(want));
+}
+
 // --- step 50, MEI -------------------------------------------------------------------
 
 const MEI_DATA: &str = r#"{"calls": 2, "by_element": {"Alu": 1, "SVA": 1}, "sites": [
