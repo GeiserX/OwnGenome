@@ -564,3 +564,60 @@ fn a_left_aligned_indel_is_not_read_as_homozygous_reference() {
     assert!(out.contains("genotype: not resolved"), "{out}");
     assert!(out.contains("gVCF reading: "), "{out}");
 }
+
+/// Both pipeline-normalized P/LP-subset filenames (Nextflow VEP_CLINVAR_NORM
+/// and step 13's shell fallback) trigger the P/LP-subset warning on records
+/// absent from ClinVar_CLNSIG, while full-ClinVar normalized filenames stay
+/// distinct and emit no subset warning.
+#[test]
+fn normalized_clinvar_filenames_preserve_plp_subset_provenance() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-plp-norm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let header = "##fileformat=VCFv4.2\n\
+                  ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+                  #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n";
+    let gvcf = dir.join("g.vcf");
+    std::fs::write(
+        &gvcf,
+        format!("{header}chr1\t101\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n"),
+    )
+    .unwrap();
+    let body = "chr1\t101\t.\tA\tT\t.\tPASS\tCSQ=T|DEMOA|HIGH||pathogenic\tGT\t0/1\n";
+    let csq =
+        "##INFO=<ID=CSQ,Description=\"Format: Allele|SYMBOL|IMPACT|ClinVar_CLNSIG|CLIN_SIG\">\n";
+    let note = "ClinVar (pipeline's ClinVar file): not listed as pathogenic or likely pathogenic";
+    let cases = [
+        ("nf-plp.vcf", "clinvar_pathogenic_vep.norm.vcf.gz", true),
+        (
+            "sh-plp.vcf",
+            "S1.clinvar_pathogenic_chr.norm.tmp.vcf.gz",
+            true,
+        ),
+        ("nf-full.vcf", "clinvar_vep.norm.vcf.gz", false),
+        ("sh-full.vcf", "S1.clinvar_chr.norm.tmp.vcf.gz", false),
+    ];
+    for (file, source_name, expect_warning) in cases {
+        let annotated = dir.join(file);
+        let custom = format!(
+            "##INFO=<ID=ClinVar_CLNSIG,Number=.,Type=String,\
+             Description=\"CLNSIG. CLNSIG field from [PATH]/{source_name}\">\n"
+        );
+        std::fs::write(&annotated, format!("{custom}{csq}{header}{body}")).unwrap();
+        let (rc, out, err) = og(&[
+            "query",
+            "--gvcf",
+            gvcf.to_str().unwrap(),
+            "--annotated",
+            annotated.to_str().unwrap(),
+            "chr1:101",
+        ]);
+        assert_eq!(rc, 0, "{file}: {err}");
+        assert_eq!(
+            out.contains(note),
+            expect_warning,
+            "{file} ({source_name}): {out}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
