@@ -114,7 +114,13 @@ fn clinvar_review_stars(stars: i128) -> String {
 
 /// Combine two distinct, export-checked variants from a saved trans witness.
 /// `notes` are the construct-site notes of the two hits, kept in the basis.
-fn trans_fact(gene: &str, left: &Value, right: &Value, notes: [Option<&str>; 2]) -> Option<Value> {
+fn trans_fact(
+    gene: &str,
+    left: &Value,
+    right: &Value,
+    notes: [Option<&str>; 2],
+    paralog_gene: bool,
+) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
     if text(&variants[0], &["vrs_id"]) == text(&variants[1], &["vrs_id"]) {
         return None;
@@ -148,13 +154,15 @@ fn trans_fact(gene: &str, left: &Value, right: &Value, notes: [Option<&str>; 2])
     };
     let evidence = obj([("level", s(weaker_evidence)), ("native", s(&native))]);
     put(&mut combined, "variants", Value::Array(variants.into()));
-    put(
-        &mut combined,
-        "summary",
-        s(&format!(
-            "The carrier assessment supports two {gene} variants on separate copies. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
-        )),
+    let mut summary = format!(
+        "The carrier assessment supports two {gene} variants on separate copies. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
     );
+    if paralog_gene {
+        summary.push_str(&format!(
+            " {gene} has a near-identical copy elsewhere in the genome. Short reads can place a variant in the wrong copy, so confirm both variants with a clinical test that tells the copies apart."
+        ));
+    }
+    put(&mut combined, "summary", s(&clean_text(&summary)));
     put(&mut combined, "evidence", evidence);
     let mut basis =
         "The carrier assessment supports the phase. Confirm the research result clinically."
@@ -163,6 +171,11 @@ fn trans_fact(gene: &str, left: &Value, right: &Value, notes: [Option<&str>; 2])
         if let Some(note) = note {
             basis = format!("{basis} Variant {} is at {note}.", index + 1);
         }
+    }
+    if paralog_gene {
+        basis.push_str(&format!(
+            "; {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position)"
+        ));
     }
     put(
         &mut combined,
@@ -692,6 +705,8 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     left,
                     right,
                     [left_note, right_note].map(Option::as_deref),
+                    paralog.contains(gene)
+                        || text(left, &["gene"]).is_some_and(|g| paralog.contains(g)),
                 )
             {
                 candidates.push(combined);

@@ -64,9 +64,16 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             )));
         }
         if let Some(x) = text(row, &["chrx"]).filter(|x| x.contains("left out")) {
-            limitations.push(s(&clean_text(&format!(
-                "Variants of this score on chrX were not scored ({x}), so the percentile rests on the other variants only."
-            ))));
+            let text = if x.contains("scored") {
+                format!(
+                    "Some variants of this score on chrX were not scored ({x}), so the omitted chrX variants did not contribute to the percentile."
+                )
+            } else {
+                format!(
+                    "Variants of this score on chrX were not scored ({x}), so the percentile rests on the other variants only."
+                )
+            };
+            limitations.push(s(&clean_text(&text)));
         }
         let adult = condition.to_lowercase().contains("alzheimer");
         let pct_text = pycompat::fmt::repr(pct);

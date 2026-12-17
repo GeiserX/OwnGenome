@@ -56,20 +56,39 @@ pub fn locus_text(x: &Value) -> Result<String, Malformed> {
 /// nor a fail.
 pub const UNCALIBRATED: &str = "uncalibrated";
 
-/// How many loci read [`UNCALIBRATED`]: (outside HLA and KIR, at HLA or KIR).
+/// The start of the reason of a locus outside the calibrated HLA and KIR targets.
+const UNCALIBRATED_TARGET: &str = "the authors calibrated this filter on HLA and KIR loci only";
+
+/// The shipped HLA and KIR targets the authors calibrated their filter on.
+const CALIBRATED_LOCI: &[(&str, &str)] = &[
+    ("HLA-DRB1", "chr6:32484348-32593538"),
+    ("HLA-DQB1", "chr6:32652604-32669077"),
+    ("KIR", "chr19:54723154-54868521"),
+];
+
+/// How many loci read [`UNCALIBRATED`]: (outside the calibrated HLA and KIR
+/// targets, at a calibrated target on another distance).
 fn uncalibrated(loci: &[Value]) -> Result<(usize, usize), Malformed> {
-    let (mut outside, mut hla_kir) = (0, 0);
+    let (mut outside, mut other_distance) = (0, 0);
     for x in loci {
         if is_str(Some(need(x, "filter", PATH)?), UNCALIBRATED) {
-            let locus = py(need(x, "locus", PATH)?)?;
-            if locus.starts_with("HLA-") || locus.starts_with("KIR") {
-                hla_kir += 1;
-            } else {
+            let reason = py(need(x, "reason", PATH)?)?;
+            if reason.starts_with(UNCALIBRATED_TARGET) {
                 outside += 1;
+            } else if reason != "." {
+                other_distance += 1;
+            } else {
+                let locus = py(need(x, "locus", PATH)?)?;
+                let region = py(need(x, "region", PATH)?)?;
+                if CALIBRATED_LOCI.contains(&(locus.as_str(), region.as_str())) {
+                    other_distance += 1;
+                } else {
+                    outside += 1;
+                }
             }
         }
     }
-    Ok((outside, hla_kir))
+    Ok((outside, other_distance))
 }
 
 /// `x.get("primary", ".")`.
