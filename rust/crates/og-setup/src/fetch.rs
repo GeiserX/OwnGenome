@@ -806,6 +806,20 @@ fn fetch_impl(
                         "  {} is not the pinned file ({why}): downloading it again.",
                         r.dest.display()
                     );
+                    // Free the mismatched file's disk space before downloading its
+                    // replacement so preflight size-only accounting cannot run short.
+                    // A wrong pin now deletes the old file before the download, which
+                    // is the accepted cost of freeing the space first.
+                    if let Err(e) = fs::remove_file(r.dest)
+                        && e.kind() != io::ErrorKind::NotFound
+                    {
+                        let _ = writeln!(
+                            err,
+                            "ERROR: could not remove mismatched {} before replacing it: {e}",
+                            r.dest.display()
+                        );
+                        return Err(());
+                    }
                 }
                 OnWrong::Refuse => {
                     let how = match r.prune {

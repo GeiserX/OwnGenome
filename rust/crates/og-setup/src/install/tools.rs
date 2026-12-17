@@ -771,24 +771,44 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         ),
         ("callable_mask_chrY.fasta.gz", mask_url, mask_sha),
     ];
-    // Hard-link files that still match their own pins, so replacing the
-    // tree directory keeps them even if the download cannot be repeated.
+    // Hard-link regular files that still match their own pins (and copy
+    // symlink targets into regular files so removing tree_dir never leaves
+    // a dangling link), keeping them even if the download cannot be repeated.
     let mut retained = Vec::new();
+    let mut retained_symlinks = Vec::new();
     for (file, _, pin) in &auxiliary {
         let from = tree_dir.join(file);
         if !from.is_file() || sha256(&from) != *pin {
             continue;
         }
         let to = staging_dir.join(file);
-        if let Err(e) = std::fs::hard_link(&from, &to) {
+        let is_symlink = std::fs::symlink_metadata(&from).is_ok_and(|m| m.file_type().is_symlink());
+        let staged = if is_symlink {
+            std::fs::copy(&from, &to).map(|_| ())
+        } else {
+            std::fs::hard_link(&from, &to)
+        };
+        if let Err(e) = staged {
+            let (cmd, verb) = if is_symlink {
+                ("cp", "copy")
+            } else {
+                ("ln", "link")
+            };
             let _ = writeln!(
                 err,
-                "ln: cannot link '{}' to '{}': {}",
+                "{cmd}: cannot {verb} '{}' to '{}': {}",
                 show(&from),
                 show(&to),
                 os(&e)
             );
             return 1;
+        }
+        if is_symlink {
+            if sha256(&to) != *pin {
+                let _ = remove_file(&to, err);
+                continue;
+            }
+            retained_symlinks.push(*file);
         }
         retained.push(*file);
     }
@@ -808,6 +828,16 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             out,
             "[WARN] Could not download the current Y tree ({label}); step 37 will place the sample on Yleaf's tree only. Run this again to retry."
         );
+        // Replace any retained symlink with its staged regular copy before
+        // deleting staging_dir and tree_dir's non-retained entries (which may
+        // include the symlink's target directory, e.g. releases/).
+        for file in &retained_symlinks {
+            let staged = staging_dir.join(file);
+            let live = tree_dir.join(file);
+            if !mv(&staged, &live, err) {
+                retained.retain(|f| f != file);
+            }
+        }
         rm_rf(&staging_dir, err);
         if let Ok(entries) = std::fs::read_dir(&tree_dir) {
             for entry in entries.filter_map(Result::ok) {

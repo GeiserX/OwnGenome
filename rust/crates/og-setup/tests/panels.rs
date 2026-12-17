@@ -792,6 +792,7 @@ fn archaic_sites_index_recovers_truncated_tbi_and_publishes_atomically() {
     let bin = d.join("fake-bin");
     fs::create_dir_all(&bin).unwrap();
     let fail_flag = d.join("fail-index");
+    let staged_outs = d.join("staged.outs");
     let fake_bcftools = bin.join("bcftools");
     og_io::write_executable_script(
         &fake_bcftools,
@@ -814,6 +815,7 @@ if [ "$check" = 1 ]; then
   exit $?
 fi
 dest=${{out:-${{target}}.tbi}}
+printf '%s\n' "$dest" >> "{staged_outs}"
 if [ -f "{fail_flag}" ]; then
   printf 'PARTIAL' > "$dest"
   exit 1
@@ -821,6 +823,7 @@ fi
 printf 'VALID_TBI' > "$dest"
 "#,
             fail_flag = s(&fail_flag),
+            staged_outs = s(&staged_outs),
         ),
         0o755,
     )
@@ -832,7 +835,7 @@ printf 'VALID_TBI' > "$dest"
         &format!(
             r#"#!/bin/bash
 set -euo pipefail
-printf '%s\n' "$*" >> "{calls}"
+printf '%s\n' "${{*//$'\n'/ }}" >> "{calls}"
 if [ "${{1:-}}" = "image" ] && [ "${{2:-}}" = "inspect" ]; then exit 0; fi
 [ "${{1:-}}" = "run" ] || exit 0
 shift
@@ -912,6 +915,21 @@ exit 0
         "interrupted archaic indexing left final .tbi behind: {:?}",
         fs::read_to_string(&sites_tbi).ok()
     );
+    let stray_parts: Vec<String> = fs::read_dir(&adl)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("1kg_sites.vcf.gz.tbi."))
+        .collect();
+    assert!(
+        stray_parts.is_empty(),
+        "interrupted archaic indexing left staged temp file(s) behind: {stray_parts:?}"
+    );
+    assert!(
+        p::ARCHAIC_SITES_INDEX_SH.contains("mktemp") && !p::ARCHAIC_SITES_INDEX_SH.contains("$$"),
+        "ARCHAIC_SITES_INDEX_SH must use mktemp rather than $$ (PID 1 in containers): {}",
+        p::ARCHAIC_SITES_INDEX_SH
+    );
 
     // 2. A pre-existing nonempty truncated .tbi must be detected and atomically replaced.
     write(&sites_tbi, b"TRUNCATED");
@@ -922,6 +940,25 @@ exit 0
         cat(&sites_tbi),
         "VALID_TBI",
         "pre-existing truncated .tbi was not validated and rebuilt"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&sites_tbi).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o644,
+            "published .tbi should be world-readable (0644), got {mode:o}"
+        );
+    }
+    let outs: Vec<String> = cat(&staged_outs).lines().map(str::to_owned).collect();
+    assert_eq!(
+        outs.len(),
+        2,
+        "expected two staged index invocations, got {outs:?}"
+    );
+    assert_ne!(
+        outs[0], outs[1],
+        "separate index runs must use distinct staging names: {outs:?}"
     );
     assert!(
         !sites_part.exists(),
@@ -1011,7 +1048,7 @@ fn consumer_and_ancient_og_calls_preserve_container_caps() {
         &format!(
             r#"#!/bin/bash
 set -euo pipefail
-printf '%s\n' "$*" >> "{calls}"
+printf '%s\n' "${{*//$'\n'/ }}" >> "{calls}"
 if [ "${{1:-}}" = "image" ] && [ "${{2:-}}" = "inspect" ]; then exit 0; fi
 case "$*" in
   *"consumer build-sites"*) exit 1 ;;
@@ -1069,11 +1106,10 @@ exit 0
         "consumer-sites did not run in container with --cpus 4 --memory 4g:\n{logged}"
     );
     assert!(
-        logged.contains("--cpus 1 --memory 4g")
-            && logged.contains("/pgp-bin/og ancient select")
-            && logged.contains("/pgp-bin/og ancient lift"),
-        "ancient select/lift did not run in container with --cpus 1 --memory 4g:
-{logged}"
+        logged.lines().any(|l| l.contains("--cpus 1 --memory 4g")
+            && l.contains("/pgp-bin/og ancient select")
+            && l.contains("/pgp-bin/og ancient lift")),
+        "ancient select/lift did not run in container with --cpus 1 --memory 4g:\n{logged}"
     );
     assert!(
         logged
@@ -1081,5 +1117,32 @@ exit 0
             .any(|l| l.contains("--cpus 1 --memory 2g") && l.contains("/pgp-bin/og ancient align")),
         "ancient align did not run in container with --cpus 1 --memory 2g:
 {logged}"
+    );
+}
+
+#[test]
+fn fine_pin_line_parses_combined_x_goog_hash_in_either_order() {
+    let crc_first = "HTTP/1.1 200 OK\nx-goog-hash: crc32c=n03x6A==,md5=rL0Y20zC+Fzt72VPzMSk2A==\ncontent-length: 1234\n";
+    assert_eq!(
+        p::fine_pin_line("chr22", crc_first).as_deref(),
+        Some("chr22\tn03x6A==\t1234")
+    );
+
+    let md5_first = "HTTP/1.1 200 OK\nx-goog-hash: md5=rL0Y20zC+Fzt72VPzMSk2A==,crc32c=n03x6A==\ncontent-length: 1234\n";
+    assert_eq!(
+        p::fine_pin_line("chr22", md5_first).as_deref(),
+        Some("chr22\tn03x6A==\t1234")
+    );
+
+    let md5_first_spaced = "HTTP/1.1 200 OK\nx-goog-hash: md5=rL0Y20zC+Fzt72VPzMSk2A==, crc32c=n03x6A==\ncontent-length: 1234\n";
+    assert_eq!(
+        p::fine_pin_line("chr22", md5_first_spaced).as_deref(),
+        Some("chr22\tn03x6A==\t1234")
+    );
+
+    let redirected = "HTTP/1.1 302 Found\nx-goog-hash: crc32c=OLD==\ncontent-length: 99\n\nHTTP/1.1 200 OK\nx-goog-hash: md5=abc==,crc32c=NEW==\ncontent-length: 567\n";
+    assert_eq!(
+        p::fine_pin_line("chr1", redirected).as_deref(),
+        Some("chr1\tNEW==\t567")
     );
 }
