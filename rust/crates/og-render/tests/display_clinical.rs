@@ -423,3 +423,144 @@ fn a_legacy_deletion_pair_is_provisional_in_both_reports() {
         }
     }
 }
+
+// --- results other chapters hold that are also ones to take to a doctor ---
+
+/// The Clinical chapter of each report: the text between its banner and the
+/// next one, and the HTML between its section tag and the next chapter's.
+fn clinical_chapter(s: &Summary) -> (String, String) {
+    let (txt, page) = reports(s);
+    let t = txt
+        .split("CLINICAL: Is there anything to take to a doctor?")
+        .nth(1)
+        .map(|r| r.split("\n####").nth(1).unwrap_or(""))
+        .unwrap_or("")
+        .to_owned();
+    let h = page
+        .split("<section class=\"chapter\" id=\"ch-clinical\">")
+        .nth(1)
+        .map(|r| r.split("<section class=\"chapter\"").next().unwrap_or(""))
+        .unwrap_or("")
+        .to_owned();
+    (t, h)
+}
+
+/// Step 11's block with `relationship` (JSON) and `upd_flag` (JSON).
+fn roh(relationship: &str, upd_flag: &str) -> String {
+    section(
+        "roh",
+        "Runs of Homozygosity",
+        "11",
+        "ok",
+        &format!(
+            r#"{{"segments": 8, "total_mb": 34.0, "largest_mb": 26.0,
+                "autosomal_over_5mb": [{{"region": "chr15:20000000-46000000", "mb": 26.0}}],
+                "masked_mb": 0.0, "sex_chromosome_segments": 0,
+                "long_mb": 26.0, "f_roh": 0.07, "relationship": {relationship},
+                "upd_flag": {upd_flag}}}"#
+        ),
+    )
+}
+
+const UPD15: &str = r#"{"chrom": "chr15", "mb": 26.0, "share": 1.0,
+    "imprinted": [{"region": "15q11-q13", "maternal_upd": "-", "paternal_upd": "-", "pmid": "37532735"}]}"#;
+
+#[test]
+fn a_possible_isodisomy_is_pointed_to_from_the_clinical_chapter() {
+    let (t, h) = clinical_chapter(&summary(&roh("null", UPD15)));
+    let line = "chr15: possible uniparental isodisomy (both copies may come from one parent), \
+                over a listed imprinted region";
+    assert!(
+        t.contains(&format!(
+            "## Results from other chapters to discuss with a doctor\n---\n  {line}. \
+             See Runs of homozygosity, in the Ancestry chapter.\n"
+        )),
+        "{t}"
+    );
+    assert!(
+        h.contains(&format!(
+            "<p class=\"note\">{line}. See <a href=\"#roh\">Runs of homozygosity</a>, in the Ancestry chapter.</p>"
+        )),
+        "{h}"
+    );
+    // The ROH card, still in the Ancestry chapter, is marked.
+    let (_, page) = reports(&summary(&roh("null", UPD15)));
+    let card = page.split("id=\"roh\"").nth(1).unwrap_or("");
+    assert!(card.contains(
+        "<span class=\"label\">To discuss with a doctor</span><span class=\"value\"><span class=\"badge badge-red\">possible uniparental isodisomy (chr15)</span>"
+    ));
+}
+
+#[test]
+fn parents_related_as_first_cousins_or_closer_are_pointed_to() {
+    for band in [
+        "first cousins (F 1/16)",
+        "half siblings, uncle and niece, double first cousins (F 1/8)",
+        "parent and child, full siblings (F 1/4)",
+    ] {
+        let (t, h) = clinical_chapter(&summary(&roh(&format!("\"{band}\""), "null")));
+        let line = format!(
+            "Runs of homozygosity at the level expected for parents related as {band}: \
+             a higher chance of a recessive condition. See Runs of homozygosity, in the Ancestry chapter."
+        );
+        assert!(t.contains(&line), "{band}: {t}");
+        assert!(
+            h.contains("<a href=\"#roh\">Runs of homozygosity</a>"),
+            "{band}: {h}"
+        );
+    }
+    // Control: more distant bands and no band point nowhere, and leave the
+    // block out.
+    for relationship in [
+        "\"first cousins once removed (F 1/32)\"",
+        "\"second cousins (F 1/64)\"",
+        "\"no sign of related parents\"",
+        "null",
+    ] {
+        let s = summary(&roh(relationship, "null"));
+        let (txt, page) = reports(&s);
+        assert!(
+            !txt.contains("Results from other chapters") && !page.contains("clinical-flags"),
+            "{relationship}"
+        );
+        assert!(!page.contains("To discuss with a doctor"), "{relationship}");
+    }
+}
+
+#[test]
+fn a_named_sex_chromosome_karyotype_is_pointed_to_with_its_caveat() {
+    let s = summary(&section(
+        "sex_check",
+        "Sex Check",
+        "16",
+        "ok",
+        r#"{"inferred_sex": "male", "karyotype": "47,XXY", "cn_chrX": 2, "cn_chrY": 1}"#,
+    ));
+    let (t, h) = clinical_chapter(&s);
+    let line = "Sex chromosomes: 47,XXY (indexcov copy number chrX 2, chrY 1)";
+    assert!(
+        t.contains(&format!(
+            "  {line}. See Quality control, in the Quality chapter.\n  {}",
+            og_render::notes::KARYOTYPE_NOTE
+        )),
+        "{t}"
+    );
+    assert!(
+        h.contains(&format!(
+            "<p class=\"note\">{line}. See <a href=\"#qc\">Quality control</a>, in the Quality chapter.</p>"
+        )),
+        "{h}"
+    );
+    assert!(h.contains("Confirm with a karyotype or a"), "{h}");
+    // Control: a run that names no karyotype has no block.
+    let plain = summary(&section(
+        "sex_check",
+        "Sex Check",
+        "16",
+        "ok",
+        r#"{"inferred_sex": "male", "karyotype": null, "cn_chrX": 1, "cn_chrY": 1}"#,
+    ));
+    let (txt, page) = reports(&plain);
+    assert!(!txt.contains("Results from other chapters"));
+    assert!(!page.contains("clinical-flags"));
+}
