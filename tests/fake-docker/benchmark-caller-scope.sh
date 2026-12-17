@@ -61,8 +61,8 @@ if [ "$1 $2" = "bcftools isec" ]; then
   keep() { awk -F'\t' -v r="$regions" 'BEGIN { n = split(r, a, ","); for (i = 1; i <= n; i++) k[a[i]] = 1 } r == "" || ($1 in k)' "$1"; }
   keep "${files[0]}" > "${dir}/a"
   keep "${files[1]}" > "${dir}/b"
-  awk -F'\t' 'NR == FNR { b[$1 FS $2 FS $4 FS $5] = 1; next } !(($1 FS $2 FS $4 FS $5) in b)' "${dir}/b" "${dir}/a" > "${dir}/0000.vcf"
-  awk -F'\t' 'NR == FNR { a[$1 FS $2 FS $4 FS $5] = 1; next } !(($1 FS $2 FS $4 FS $5) in a)' "${dir}/a" "${dir}/b" > "${dir}/0001.vcf"
+  awk -F'\t' 'FILENAME == ARGV[1] { b[$1 FS $2 FS $4 FS $5] = 1; next } !(($1 FS $2 FS $4 FS $5) in b)' "${dir}/b" "${dir}/a" > "${dir}/0000.vcf"
+  awk -F'\t' 'FILENAME == ARGV[1] { a[$1 FS $2 FS $4 FS $5] = 1; next } !(($1 FS $2 FS $4 FS $5) in a)' "${dir}/a" "${dir}/b" > "${dir}/0001.vcf"
   awk -F'\t' 'NR == FNR { b[$1 FS $2 FS $4 FS $5] = 1; next } (($1 FS $2 FS $4 FS $5) in b)' "${dir}/b" "${dir}/a" > "${dir}/0002.vcf"
   awk -F'\t' 'NR == FNR { a[$1 FS $2 FS $4 FS $5] = 1; next } (($1 FS $2 FS $4 FS $5) in a)' "${dir}/a" "${dir}/b" > "${dir}/0003.vcf"
   rm -f "${dir}/a" "${dir}/b"
@@ -107,6 +107,7 @@ rm -f "${CASE_WORK}/isec-calls"
 INTERVALS=chr22 run_expect 0 scope-intervals "${SCRIPTS}/benchmark-variants.sh" sample1
 want_row DeepVariant GATK "DeepVariant${T}GATK${T}2${T}0${T}0${T}1.0000${T}2${T}1.0000${T}INTERVALS chr22"
 want_row DeepVariant FreeBayes "DeepVariant${T}FreeBayes${T}2${T}0${T}0${T}1.0000${T}2${T}1.0000${T}INTERVALS chr22"
+want_row GATK Octopus "GATK${T}Octopus${T}0${T}2${T}0${T}0.0000${T}N/A${T}N/A${T}INTERVALS chr22"
 output_lacks scope-intervals 'WARNING: comparing'
 grep -qx 'Scope of every pair: INTERVALS chr22' "${S}/benchmark/summary.txt" \
   || fail "summary.txt does not name the INTERVALS scope"
