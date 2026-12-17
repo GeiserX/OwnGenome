@@ -1333,6 +1333,20 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
+      # Only a failed leg: how the nested Nextflow tasks of a failed case
+      # ended, and the runner's memory, disk and kernel log at that moment
+      # (keep_task_evidence in tests/e2e/lib.sh; #2138). Task end files only,
+      # never a VCF, a score file or a work folder.
+      - name: Upload task evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-evidence-${{ matrix.job }}
+          path: ${{ env.E2E_WORK }}/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
       # Base leg only. Prints each image's size and what became of it to the
       # job summary. Saves only on main (or when a run by hand asks for it with
       # save_images), only from a run whose base leg got through its cases
