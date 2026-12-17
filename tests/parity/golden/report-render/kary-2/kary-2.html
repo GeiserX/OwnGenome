@@ -144,6 +144,7 @@
     </li>
     <li><a href="#ch-clinical">Clinical</a>
       <ol>
+        <li><a href="#clinical-flags">Results from other chapters to discuss with a doctor</a></li>
         <li><a href="#clinvar"><span class="dot dot-missing" title="Not run"></span>ClinVar screen and hits</a></li>
         <li><a href="#clinical-filter"><span class="dot dot-missing" title="Not run"></span>Clinical filter and secondary findings</a></li>
         <li><a href="#cpsr"><span class="dot dot-missing" title="Not run"></span>Cancer predisposition</a></li>
@@ -233,6 +234,14 @@
   <h2 class="chapter-title">Clinical</h2>
   <p class="question">Is there anything to take to a doctor?</p>
   <div class="grid">
+  <section class="sec" id="clinical-flags">
+  <div class="card">
+    <h2>Results from other chapters to discuss with a doctor</h2>
+    <p class="caveat">Named from the copy number of chrX and chrY in the reads. A mixed sample or a sample swap can give the same numbers. A mosaic in about 30 to 70% of the cells gives numbers between whole ones and no name; one in more of the cells can round to a whole number and be named (a Y lost in 75% of the cells reads 45,X). Confirm with a karyotype or a chromosomal microarray (docs/33-sample-qc.md).</p>
+    <p class="note">Sex chromosomes: 47,XXY (indexcov copy number chrX 2.2, chrY 0.8). See <a href="#qc">Quality control</a>, in the Quality chapter.</p>
+    <p class="note">Sex chromosomes: 47,XXY (somalier depth over the autosomes chrX 1.100, chrY 0.400; one copy reads 0.5). See <a href="#qc">Quality control</a>, in the Quality chapter.</p>
+  </div>
+  </section>
   <section class="sec" id="clinvar">
   <div class="card">
     <h2>ClinVar Screening</h2>
