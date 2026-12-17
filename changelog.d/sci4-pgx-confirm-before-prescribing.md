@@ -1,0 +1,1 @@
+- Docs: the pharmacogenomics results page now says to confirm any result in a certified clinical laboratory before a prescription changes, as the live site and the validation table already did. It used to say confirmation "may be warranted".
