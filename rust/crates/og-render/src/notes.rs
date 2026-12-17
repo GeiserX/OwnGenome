@@ -31,7 +31,11 @@ pub const TRAITS_NOTE: &str = "Each reading is what the cited studies found on a
 pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a \
     rare, likely damaging variant in a gene linked to symptoms like these, not that it \
     causes them, and an empty or low list does not rule a genetic cause out. Coding and \
-    splice variants only (docs/48-exomiser.md).";
+    splice variants only (docs/48-exomiser.md). The ACMG-style class beside each variant \
+    is Exomiser's automatic one, not an independent classification of the variant: it adds \
+    PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to \
+    Strong) from ClinVar, so the class changes with the terms. The criteria it applied are \
+    in brackets.";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
     group shares ancestry with it and does not descend from those people. qpAdm models are \
     not part of step 44; docs/44-ancient.md says how to read the plot.";

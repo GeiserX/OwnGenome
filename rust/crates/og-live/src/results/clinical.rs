@@ -3,6 +3,14 @@ use super::*;
 use crate::widgets;
 use og_render::sections::{acmg_sf, carrier, clinvar::D, comphet, cpsr, parascopy, smn1, two_hits};
 
+/// The live table's name for Exomiser's class: it is Exomiser's own
+/// automatic class, and it counts the symptom match (as both reports
+/// name it).
+pub(crate) const EXOMISER_ACMG_COLUMN: &str = og_render::sections::exomiser::ACMG_COLUMN;
+
+/// Where two of the class's criteria come from, under the table.
+pub(crate) const EXOMISER_ACMG_LINE: &str = "The ACMG-style class is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so it changes with the terms. The criteria it applied to each variant are in brackets beside the class, and in the acmg_evidence column of the step's ranking table in the exomiser folder.";
+
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
     if !truthy(sf) || truthy(val(sf, "unavailable")) {
         return Ok(Vec::new());
@@ -178,9 +186,20 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     } else {
                         cell(val(v, "variant"))
                     });
-                    r.extend(row(v, &["genotype", "acmg", "disease"]));
+                    r.extend(row(v, &["genotype"]));
+                    // The class with the criteria Exomiser applied, so a
+                    // class raised by PP4 or PP5 shows it.
+                    r.push(if truthy(val(v, "acmg")) {
+                        og_render::sections::exomiser::class_with_criteria(cell(val(v, "acmg")), v)
+                    } else {
+                        cell(val(v, "acmg"))
+                    });
+                    r.extend(row(v, &["disease"]));
                     hits.push(r);
                 }
+            }
+            if !hits.is_empty() {
+                out.lines = vec![EXOMISER_ACMG_LINE.to_owned()];
             }
             out.table(
                 &[
@@ -190,7 +209,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "Score",
                     "Variant",
                     "Genotype",
-                    "ACMG",
+                    EXOMISER_ACMG_COLUMN,
                     "Disease",
                 ],
                 hits,
@@ -988,6 +1007,51 @@ mod tests {
         let items = rows(val(&table, "rows"));
         assert_eq!(list(&items[0])[7], s(og_summary::collect::phase::UNCLEAR));
         assert_eq!(list(&items[1])[7], s("Confirm the synthetic call"));
+    }
+
+    /// Exomiser's class counts the symptom match (PP4) and ClinVar (PP5):
+    /// the column says it is Exomiser's automatic class with the symptom
+    /// match, and a line under the table says where the two come from.
+    #[test]
+    fn the_exomiser_class_column_names_it_and_says_it_uses_the_terms() {
+        let summary = parse(
+            r#""exomiser":{"state":"ok","data":{"terms":[{"id":"HP:0001250","label":"Seizure"}],
+              "genes":[{"rank":"1","gene":"GENEA","moi":"AD","exomiser_score":"0.900",
+                "variants":[{"variant":"chr1:10 A>G","genotype":"0/1","hgvs":"c.1A>G",
+                  "acmg":"LIKELY_PATHOGENIC","disease":"A disease"}]},
+                {"rank":"2","gene":"GENEB","moi":"AR","exomiser_score":"0.800",
+                "variants":[{"variant":"chr2:20 C>T","genotype":"1/1","hgvs":"c.2C>T",
+                  "acmg":"LIKELY_PATHOGENIC","acmg_evidence":"PM2,PP4","disease":"B disease"}]}]}}"#,
+        );
+        let adapter = card("exomiser", &summary).unwrap();
+        let table = adapter.table.unwrap();
+        let columns = list(val(&table, "columns"));
+        assert!(!columns.contains(&s("ACMG")), "{columns:?}");
+        assert_eq!(
+            columns[6],
+            s("Exomiser automated ACMG-style class (includes your symptom match)")
+        );
+        assert_eq!(
+            list(&rows(val(&table, "rows"))[0])[6],
+            s("LIKELY_PATHOGENIC")
+        );
+        // The criteria beside the class: this one was raised by PP4, the
+        // symptom terms.
+        assert_eq!(
+            list(&rows(val(&table, "rows"))[1])[6],
+            s("LIKELY_PATHOGENIC (PM2, PP4)")
+        );
+        let line = adapter.lines.join(" ");
+        for want in [
+            "not an independent classification",
+            "PP4 at Moderate strength",
+            "PP5 (up to Strong) from ClinVar",
+            "acmg_evidence",
+        ] {
+            assert!(line.contains(want), "{want} not in {line}");
+        }
+        let none = parse(r#""exomiser":{"state":"ok","data":{"terms":[],"genes":[]}}"#);
+        assert!(card("exomiser", &none).unwrap().lines.is_empty());
     }
 
     #[test]

@@ -36,13 +36,13 @@
 ---
   Symptoms searched: Brachydactyly (HP:0001156), HP:0000001
   1. GENEA (AD) score 0.998 (symptom match 0.800)
-       chr10:123256215 T>G 0/1 missense_variant GENEA:ENST1:c.1688A>C:p.(Glu563Ala) ACMG LIKELY_PATHOGENIC; Synthetic syndrome one
+       chr10:123256215 T>G 0/1 missense_variant GENEA:ENST1:c.1688A>C:p.(Glu563Ala) Exomiser ACMG-style class LIKELY_PATHOGENIC; Synthetic syndrome one
   2. GENEB (AR) score 0.9 (symptom match 0.8)
-       chr6:1000 G>A 0/1 splice_donor_variant c.10+1G>A ACMG UNCERTAIN_SIGNIFICANCE
-       chr6:2000 C>T + chr6:900 A>C 1|0 stop_gained p.(Gln100*) ACMG PATHOGENIC
+       chr6:1000 G>A 0/1 splice_donor_variant c.10+1G>A Exomiser ACMG-style class UNCERTAIN_SIGNIFICANCE
+       chr6:2000 C>T + chr6:900 A>C 1|0 stop_gained p.(Gln100*) Exomiser ACMG-style class PATHOGENIC
   3. GENEC (XR) score 0.5 (symptom match 0.4)
-       no locus 1 missense_variant p.? ACMG VUS; D
-  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
+       no locus 1 missense_variant p.? Exomiser ACMG-style class VUS; D
+  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). The ACMG-style class beside each variant is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so the class changes with the terms. The criteria it applied are in brackets. In words: exomiser/S_exomiser.txt
 
 ## Mobile Element Insertions (step 50)
 ---
