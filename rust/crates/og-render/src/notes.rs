@@ -14,7 +14,9 @@ pub const CALLABILITY_NOTE: &str = "A gene listed as not read could not be read 
     on it with confidence, so a 'no finding' in it says nothing. A gene with a caller of \
     its own is left to that caller's section.";
 pub const HLA_NOTE: &str = "HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a \
-    T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36).";
+    T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36). Before \
+    starting a drug linked to an HLA allele, confirm the allele, present or absent, with a \
+    clinical HLA test. Transplant matching needs clinical HLA typing.";
 pub const EH_NOTE: &str = "Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion \
     cannot be sized. Disease thresholds: docs/results/structural-and-repeats.md.";
 pub const TELOMERE_NOTE: &str = "Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not \
