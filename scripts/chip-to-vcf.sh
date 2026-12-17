@@ -15,14 +15,14 @@ set -euo pipefail
 SAMPLE=${1:?Usage: $0 <sample_name> [format] [male|female]}
 FORMAT=${2:-auto}  # auto, 23andme, myheritage, ancestrydna
 SEX=${3:-}         # male, female, or empty when not known
-case "$SEX" in
-  ""|male|female) ;;
-  *) echo "ERROR: sex must be male or female (or left out), not '${SEX}'" >&2; exit 1 ;;
-esac
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
+case "$SEX" in
+  ""|male|female) ;;
+  *) echo "ERROR: sex must be male or female (or left out), not '${SEX}'" >&2; exit 1 ;;
+esac
 
 # CHIP_BUILD=GRCh37 says the positions are on GRCh37. Only a file too small
 # for the build check on the data, whose header names no build, needs it.
