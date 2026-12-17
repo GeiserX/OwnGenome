@@ -287,6 +287,8 @@ jobs:
           # matches the reference inside its benchmark regions and makes no
           # claim outside them, so the gVCF is one block per benchmark
           # interval of the part's chromosomes (the VCF gives the variants).
+          # Each block carries GQ 50: step 43 takes a block without a GQ, or
+          # with GQ under 20, as no reference call.
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${EV}/truth.bed" "${GIAB_HG002}_noinconsistent.bed"
           bcf() { docker run --rm -u "$(id -u):$(id -g)" -v "${EV}:/e" -v "${G}:/g" "$BCFTOOLS_IMAGE" bcftools "$@"; }
           VCF=/g/HG002/vcf/HG002.vcf.gz
@@ -297,9 +299,10 @@ jobs:
             printf '##ALT=<ID=*,Description="Any other allele">\n'
             printf '##INFO=<ID=END,Number=1,Type=Integer,Description="End of the block">\n'
             printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
             printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$(bcf query -l "$VCF")"
             for c in $CHROMS; do
-              awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, $2 + 1, ".", "N", "<*>", ".", ".", "END=" $3, "GT", "0/0"}' \
+              awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, $2 + 1, ".", "N", "<*>", ".", ".", "END=" $3, "GT:GQ", "0/0:50"}' \
                 "${EV}/truth.bed" | sort -k2,2n
             done
           } > "${EV}/HG002.g.vcf"
@@ -509,16 +512,18 @@ jobs:
             # so the gVCF is one block over each whole chromosome: a site with
             # no record (the person is 0/0 there, or the panel has no variant
             # there) reads as the reference, as this check measured before step
-            # 43 needed a gVCF, and a site with no call stays unknown.
+            # 43 needed a gVCF, and a site with no call stays unknown. Each
+            # block carries GQ 50, as step 43 needs a GQ of 20 or more.
             {
               printf '##fileformat=VCFv4.2\n'
               bcf view -h "$vcf" | grep '^##contig='
               printf '##ALT=<ID=*,Description="Any other allele">\n'
               printf '##INFO=<ID=END,Number=1,Type=Integer,Description="End of the block">\n'
               printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+              printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
               printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$(bcf query -l "$vcf")"
               for c in $LIST; do
-                awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, 1, ".", "N", "<*>", ".", ".", "END=" $2, "GT", "0/0"}' "$FAI"
+                awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, 1, ".", "N", "<*>", ".", ".", "END=" $2, "GT:GQ", "0/0:50"}' "$FAI"
               done
             } > "${EV}/${label}.g.vcf"
             bcf view -Oz -o "$gvcf" --write-index=tbi "/e/${label}.g.vcf"
