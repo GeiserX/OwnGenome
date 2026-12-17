@@ -387,6 +387,15 @@ fn nothing_to_read_is_not_estimated_with_the_reason() {
     let r = run(&table("female", "female"), Some(&reg), None);
     assert_eq!(r.get("mosaic_call"), "not_detected");
     assert!(r.get("mosaic_reason").contains("no VCF"));
+    // Depth alone does not see one X lost and the other copied.
+    assert!(
+        r.get("mosaic_reason").contains(
+            "from depth only: a copy-neutral loss (one X lost and the other copied) leaves the \
+             depth unchanged and was not assessed"
+        ),
+        "{}",
+        r.get("mosaic_reason")
+    );
 }
 
 #[test]
