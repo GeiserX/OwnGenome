@@ -128,7 +128,7 @@ if [ -n "${MLEN:-}" ] && [ -f "$REF_FASTA" ]; then
      fi
      mask=()
      if [ -n "$8" ]; then
-       bcftools mpileup -f "$1" -r chrM -q 20 -Q 10 -B -a FORMAT/DP -Ou "$8" \
+       bcftools mpileup --no-version -f "$1" -r chrM -q 20 -Q 10 -B -a FORMAT/DP -Ou "$8" \
          | bcftools query -f "%POS\t[%DP]\n" \
          | awk -v len="$9" -v min=10 -v chrom=chrM -f /mito-depth-mask.awk > "$4.mask.bed"
        mask=(--mask "$4.mask.bed")
