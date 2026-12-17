@@ -1378,7 +1378,8 @@ fn the_telomere_mosaic_paralog_and_export_cards() {
         v
     };
     let (txt, html) = mosaic_table(&male);
-    let line = "From depth: estimated share of the cells that lost the Y 29.8% (95% range 29.3% to 30.3%); \
+    let line = "From depth: estimated share of the cells that lost the Y 29.8% (95% range 29.3% to 30.3% \
+                from the spread within this sample; the 10.0% floor allows for depth bias between libraries); \
                 chrY to autosome depth ratio 0.351";
     let card_m = card(&html, "Mosaic Loss of Chromosome Y or X");
     assert!(
