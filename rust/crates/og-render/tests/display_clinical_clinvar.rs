@@ -71,6 +71,25 @@ fn a_gene_whose_body_passed_names_the_exon_that_did_not() {
 }
 
 #[test]
+fn a_read_gene_in_a_collapsed_duplication_carries_its_caveat() {
+    for report in reports(&callability(
+        NEAR,
+        "",
+        r#", "read_collapsed": ["GENEE", "GENEF"]"#,
+    )) {
+        assert!(
+            report
+                .contains("Read, but in a duplication GRCh38 holds as one copy (2): GENEE, GENEF."),
+            "{report}"
+        );
+        assert!(report.contains("does not show"), "{report}");
+    }
+    for report in reports(&callability(NEAR, "", "")) {
+        assert!(!report.contains("holds as one copy"), "{report}");
+    }
+}
+
+#[test]
 fn an_exome_says_its_genes_were_judged_on_coding_exons() {
     let none = r#"{"gene": "GENEE", "hgnc_id": "HGNC:5", "reasons": ["paralog"],
         "share": null, "status": "not assessed on an exome"}"#;
