@@ -307,6 +307,33 @@ setup_ancestry_panel() {
   echo "${CASE_NAME}: ancestry panel from ${from:-EBI}" >> "$E2E_NOTES"
 }
 
+# keep_task_evidence DIR LABEL: once a check of this case has failed, keep
+# how each nested Nextflow task under DIR ended, before the case removes DIR:
+# its .command.err, .exitcode and pgsc_calc logs (pgsc_calc.log,
+# pgsc_calc.nextflow.log; the last 64 KiB of each, at
+# most 400 files; never a task's inputs or outputs), and the runner's memory,
+# disk and kernel log at that moment, which show an out-of-memory kill. They
+# go to logs/<case>.evidence/LABEL/, which e2e.yml uploads with the case logs.
+# The leading dot is dropped (.command.err -> command.err), because
+# upload-artifact skips hidden files.
+keep_task_evidence() {
+  [ "$FAILS" -gt 0 ] || return 0
+  local dir=$1 dest="${E2E_WORK}/logs/${CASE_NAME}.evidence/$2" f
+  mkdir -p "$dest"
+  (cd "$dir" 2>/dev/null && find . -type f \( -name .command.err -o -name .exitcode -o -name 'pgsc_calc*.log' \)) \
+    | head -n 400 | while IFS= read -r f; do
+      mkdir -p "${dest}/${f%/*}"
+      tail -c 65536 "${dir}/${f}" > "${dest}/${f%/*}/$(basename "$f" | sed 's/^\.//')"
+    done
+  {
+    echo "== free -m"; free -m
+    echo "== df -h"; df -h
+    echo "== kernel log (last 50 lines)"
+    { dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null || journalctl -k -n 50 --no-pager 2>/dev/null; } | tail -n 50
+  } > "${dest}/runner.txt" 2>&1
+  echo "${CASE_NAME}: kept the task evidence of ${2} in logs/${CASE_NAME}.evidence/${2}"
+}
+
 # finish: exit 1 when a check failed, or when no check ran and the case gave
 # no NO_CHECKS_REASON; scripts/ci/e2e-run.sh reads the last line it prints.
 finish() {
