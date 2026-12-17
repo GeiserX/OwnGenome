@@ -581,7 +581,7 @@ fn meaning(system: &str, lacks: &[String], used: &[&Site]) -> Vec<String> {
     }
     let prefix = format!("{}-", system.split('-').next().unwrap_or_default());
     let names: Vec<String> = lacks.iter().map(|a| format!("{prefix}{a}")).collect();
-    let text = if system == "HPA-1" && lacks.iter().any(|a| a == "1a") {
+    let text = if system == "HPA-1" && lacks.iter().any(|a| a.as_str() == "1a") {
         format!("{HPA1A_MEANING}; {text}")
     } else {
         text.to_owned()
