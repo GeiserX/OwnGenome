@@ -21,6 +21,9 @@
 #     is "not checked" rather than measured.
 #   - a stub run with partners and without clinvar in --tools schedules no
 #     COUPLE_CARRIER (red control: the same run with the gate taken out).
+#     The ungated run's COUPLE_CARRIER task stages both partners'
+#     <id>_eh_catalog.json beside their ExpansionHunter VCFs, so the screen
+#     can tell whether the catalog sized FMR1 past the fragment.
 # Cost: about 5 minutes, most of it the Nextflow runs.
 . "$(dirname "$0")/lib.sh"
 
@@ -244,6 +247,9 @@ check "red control: the copy's main.nf has the gate taken out" \
   sh -c "grep -q 'def ch_couple_outputs = couple_ids ?' '${CASE_TMP}/stub-ungated/main.nf'"
 check_ge "red: with the gate taken out, the stub run without clinvar schedules COUPLE_CARRIER" \
   "$(tasks "${CASE_TMP}/stub-ungated/work" COUPLE_CARRIER)" 1
+check_eq "and that task stages both partners' ExpansionHunter catalogs" \
+  "$(find "${CASE_TMP}/stub-ungated/work" -name .command.run -exec grep -l '^### name: .*COUPLE_CARRIER' {} + 2>/dev/null \
+     | while read -r f; do grep -ho 'stub_[a-z]*_eh_catalog[.]json' "$f"; done | sort -u | wc -l | tr -d ' ')" 2
 stub_run "${CASE_TMP}/stub-gated"
 STUB_RC=$?
 tail -n 15 "${CASE_TMP}/stub-gated.log"
