@@ -110,6 +110,21 @@ impl Reads<'_> {
     }
 }
 
+/// Whether ExpansionHunter sized one allele from in-repeat reads alone
+/// (`SO` INREPEAT, or in-repeat reads with no spanning or flanking read):
+/// the allele is longer than a read, so its count rests on those reads.
+/// When both alleles of a call are so sized, the in-repeat reads are shared
+/// between them and neither count is the allele's own.
+pub fn in_repeat_allele(so: &str, spanning: &str, flanking: &str, in_repeat: &str) -> bool {
+    so == "INREPEAT"
+        || Reads {
+            spanning,
+            flanking,
+            in_repeat,
+        }
+        .in_repeat_only()
+}
+
 /// One allele's sizing from ExpansionHunter's SO, read counts and REPCI.
 fn allele_sizing(
     so: &str,
@@ -675,10 +690,12 @@ struct Locus {
     locus: String,
 }
 
-/// A missing or partial GT cannot supply a trustworthy REPCN.
-fn called_genotype(gt: &str, ploidy: usize) -> bool {
-    let mut alleles = gt.split(['/', '|']);
-    alleles.clone().count() == ploidy && alleles.all(|a| a.parse::<u32>().is_ok())
+/// Align GT calls to repeat estimates by copy. A mismatched field cannot
+/// identify which estimate belongs to a called allele.
+pub fn repeat_calls(gt: &str, ploidy: usize) -> impl Iterator<Item = bool> + '_ {
+    let alleles = gt.split(['/', '|']);
+    let aligned = alleles.clone().count() == ploidy;
+    alleles.map(move |a| aligned && a.parse::<u32>().is_ok())
 }
 
 /// One repeat tract's two point estimates and their intervals.
@@ -921,7 +938,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         };
         let repcn = field("REPCN");
         let counts: Vec<&str> = repcn.split('/').collect();
-        let called = called_genotype(field("GT"), counts.len())
+        let called = repeat_calls(field("GT"), counts.len()).all(|called| called)
             && counts.iter().all(|n| str_int(n).is_some_and(|v| v >= 0));
         let counts = if called { counts } else { Vec::new() };
         let n = counts.len().max(1);

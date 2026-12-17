@@ -410,6 +410,545 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+/// An ExpansionHunter record with its own FILTER and REPCN:REPCI.
+fn eh_call(locus: &str, filter: &str, cn: &str, ci: &str) -> String {
+    let gt = vec!["1"; cn.split('/').count()].join("/");
+    format!(
+        "chrX\t1\t.\tC\t<STR>\t.\t{filter}\tVARID={locus};REPID={locus}\tGT:REPCN:REPCI\t{gt}:{cn}:{ci}\n"
+    )
+}
+
+/// An ExpansionHunter record with its sizing evidence too: SO and the
+/// spanning, flanking and in-repeat read counts (ADSP, ADFL, ADIR).
+#[allow(clippy::too_many_arguments)]
+fn eh_sized(
+    locus: &str,
+    filter: &str,
+    cn: &str,
+    ci: &str,
+    so: &str,
+    adsp: &str,
+    adfl: &str,
+    adir: &str,
+) -> String {
+    let gt = vec!["1"; cn.split('/').count()].join("/");
+    format!(
+        "chrX\t1\t.\tC\t<STR>\t.\t{filter}\tVARID={locus};REPID={locus}\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t\
+         {gt}:{cn}:{ci}:{so}:{adsp}:{adfl}:{adir}\n"
+    )
+}
+
+/// FXN reads FILTER and REPCI as FMR1 does: a failed call or an interval
+/// that crosses 66 is unresolved, not expanded, and a partner with no FXN
+/// estimate reads "FXN not called", not "0 expanded".
+/// Step 39 with ExpansionHunter VCFs for A and B (`None`: no `--eh`).
+fn fxn_screen(
+    f: &Fixture,
+    t: &Dir,
+    name: &str,
+    a_record: &str,
+    b_record: Option<&str>,
+) -> (HashMap<String, HashMap<String, String>>, String, String) {
+    let ped = t.put("pedigree.tsv", PED);
+    let none = t.put("none.vcf", HEAD);
+    let a_eh = t.put(
+        &format!("A_{name}.vcf"),
+        &format!("{}{a_record}", HEAD.replace("\tS\n", "\tA\n")),
+    );
+    let out = t.path(name);
+    let mut args: Vec<String> = [
+        "--pedigree",
+        &ped,
+        "--genes",
+        &f.genes,
+        "--par-bed",
+        &f.par,
+        "--clinvar",
+        &format!("A={none}"),
+        "--clinvar",
+        &format!("B={none}"),
+        "--eh",
+        &format!("A={a_eh}"),
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    if let Some(b) = b_record {
+        let b_eh = t.put(&format!("B_{name}.vcf"), &format!("{HEAD}{b}"));
+        args.extend(["--eh".to_owned(), format!("B={b_eh}")]);
+    }
+    args.extend(["--out-dir".to_owned(), out.clone()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (rc, log) = og("screen", &args);
+    assert_eq!(rc, 0, "{log}");
+    let table = read(&format!("{out}/couple_A_B.tsv"));
+    for s in ["A", "B"] {
+        assert_eq!(
+            read(&format!("{out}/{s}_couple_carrier.tsv")),
+            table,
+            "{name} {s}"
+        );
+    }
+    (
+        by_gene(&format!("{out}/couple_A_B.tsv")),
+        read(&format!("{out}/couple_A_B.md")),
+        log,
+    )
+}
+
+/// The step's detail lines (all but each pair's header, which names both
+/// partners) never name a sample: the IDs of this pedigree, A and B, are
+/// the sentinels.
+fn no_ids_in_detail(log: &str) {
+    for l in log.lines().filter(|l| l.starts_with("  ")) {
+        assert!(
+            !l.split(|c: char| !c.is_alphanumeric() && c != '-')
+                .any(|w| w == "A" || w == "B"),
+            "a sample ID in the step output: {l:?}\n{log}"
+        );
+    }
+}
+
+/// FXN calls that are only unresolved (no allele the call supports as
+/// expanded) are listed for review, never counted as a change: two of them
+/// are not a shared gene, and one beside a supported expansion is not either.
+#[test]
+fn unresolved_only_fxn_calls_are_not_counted_as_carrying_a_change() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn-unresolved-only");
+    let crossing = eh_call(
+        "FXN",
+        "PASS", "12/60", "12-12/50-78");
+    let failed = eh_call(
+        "FXN",
+        "LowDepth", "12/60", "12-12/58-62");
+    let (rows, md, log) = fxn_screen(&f, &t, "both", &crossing, Some(&failed));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert_eq!(cell(&rows, "FXN", "genotype_model"), ".");
+    assert!(
+        cell(&rows, "FXN", "explanation").contains(
+            "The FXN call of A and B is unresolved: no allele has the evidence to count as changed, so it is neither counted as a change nor ruled out"
+        ),
+        "{rows:?}"
+    );
+    assert!(
+        md.contains("## Shared findings in non-X-linked genes\n\nNo listed non-X-linked gene has findings in both partners."),
+        "{md}"
+    );
+    assert!(
+        md.contains("## Unresolved findings, not counted as a change\n\n- **FXN**"),
+        "{md}"
+    );
+    assert!(
+        log.contains("A and B: 0 shared genes, 0 X-linked, 0 with one partner only, 1 unresolved"),
+        "{log}"
+    );
+    // A supported expansion in A beside B's unresolved call: not shared.
+    let expanded = eh_call(
+        "FXN",
+        "PASS", "9/120", "9-9/115-125");
+    let (rows, _, log) = fxn_screen(&f, &t, "one-supported", &expanded, Some(&failed));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert!(cell(&rows, "FXN", "explanation").contains("The FXN call of B is unresolved"));
+    assert!(log.contains("0 shared genes"), "{log}");
+    // Both supported: still a shared gene.
+    let (rows, _, _) = fxn_screen(&f, &t, "both-supported", &expanded, Some(&expanded));
+    assert_eq!(cell(&rows, "FXN", "result"), "shared", "{rows:?}");
+}
+
+/// Two FXN estimates both sized from the same in-repeat reads (SO
+/// INREPEAT/INREPEAT, no spanning or flanking read) are not two expanded
+/// copies: the reads do not say how the repeat splits between them. Such a
+/// call is unresolved, so two of them, or one beside an expansion sized on
+/// its own, are no shared gene. Sized apart (a short copy from spanning
+/// reads beside a long one from in-repeat reads), the call still counts.
+#[test]
+fn pooled_in_repeat_fxn_estimates_are_unresolved() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn-pooled");
+    let pooled = eh_sized(
+        "FXN",
+        "PASS",
+        "80/90",
+        "70-200/75-210",
+        "INREPEAT/INREPEAT",
+        "0/0",
+        "0/0",
+        "25/25",
+    );
+    let apart = eh_sized(
+        "FXN",
+        "PASS",
+        "9/120",
+        "9-9/115-125",
+        "SPANNING/INREPEAT",
+        "12/0",
+        "3/0",
+        "0/30",
+    );
+    let (rows, md, log) = fxn_screen(&f, &t, "pooled-both", &pooled, Some(&pooled));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert!(
+        cell(&rows, "FXN", "findings_a").contains(
+            "both copies sized from the same in-repeat reads, so neither count is its copy's own"
+        ),
+        "{rows:?}"
+    );
+    assert!(
+        log.contains(
+            "A and B: 0 shared genes, 0 X-linked, 0 with one partner only, 1 unresolved ("
+        ),
+        "{log}"
+    );
+    assert!(md.contains("0 expanded, 1 unresolved"), "{md}");
+    assert!(
+        md.contains("## Unresolved findings, not counted as a change\n\n- **FXN**"),
+        "{md}"
+    );
+    no_ids_in_detail(&log);
+    // Beside an expansion sized on its own: still not a shared gene.
+    let (rows, _, log) = fxn_screen(&f, &t, "pooled-apart", &pooled, Some(&apart));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert!(log.contains("A and B: 0 shared genes, "), "{log}");
+    // Both sized apart: a shared gene.
+    let (rows, _, log) = fxn_screen(&f, &t, "apart-both", &apart, Some(&apart));
+    assert_eq!(cell(&rows, "FXN", "result"), "shared", "{rows:?}");
+    assert!(log.contains("A and B: 1 shared gene, "), "{log}");
+    // Read counts alone (no SO) that show only in-repeat reads for both
+    // copies are pooled too.
+    let counts_only = eh_sized(
+        "FXN",
+        "PASS",
+        "80/90",
+        "70-200/75-210",
+        ".",
+        "0/0",
+        "0/0",
+        "25/25",
+    );
+    let (rows, _, _) = fxn_screen(&f, &t, "counts-only", &counts_only, Some(&apart));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+}
+
+/// A supported FXN expansion in A beside a B with no FXN estimate (or no
+/// ExpansionHunter at all) is a one-partner row that says B was not fully
+/// assessed, in the table every partner's own report reads.
+#[test]
+fn a_one_partner_fxn_row_says_the_other_partner_was_not_called() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn-partner-gap");
+    let expanded = eh_call(
+        "FXN",
+        "PASS", "9/120", "9-9/115-125");
+    let fmr1_only = eh("FMR1", &[29]);
+    for (name, b, gap) in [
+        (
+            "uncalled",
+            Some(fmr1_only.as_str()),
+            "ExpansionHunter wrote no FXN repeat estimate",
+        ),
+        ("no-eh", None, "no ExpansionHunter (step 09)"),
+    ] {
+        let (rows, _, log) = fxn_screen(&f, &t, name, &expanded, b);
+        assert_eq!(
+            cell(&rows, "FXN", "result"),
+            "one_partner",
+            "{name}: {rows:?}"
+        );
+        // The step's own output (and the Nextflow COUPLE log) counts it apart
+        // from one partner only and names the gap by gene and partner.
+        assert!(
+            log.contains(
+                "A and B: 0 shared genes, 0 X-linked, 0 with one partner only, 1 with one partner and the \
+                 other not fully assessed ("
+            ),
+            "{name}: {log}"
+        );
+        assert!(
+            log.contains(&format!(
+                "  the other partner not fully assessed: FXN ({}): the second partner not fully assessed: \
+                 {gap}",
+                cell(&rows, "FXN", "condition")
+            )),
+            "{name}: {log}"
+        );
+        no_ids_in_detail(&log);
+        assert!(
+            cell(&rows, "FXN", "offspring_risk")
+                .ends_with("; the other partner not fully assessed"),
+            "{name}: {rows:?}"
+        );
+        assert!(
+            cell(&rows, "FXN", "explanation").contains(&format!(
+                "FXN was not fully assessed for B: {gap}. This is not evidence that B carries no FXN change"
+            )),
+            "{name}: {rows:?}"
+        );
+    }
+    // B's FXN read short on both copies: a plain one-partner row.
+    let short = eh_call(
+        "FXN",
+        "PASS", "12/20", "12-12/19-21");
+    let (rows, _, log) = fxn_screen(&f, &t, "called", &expanded, Some(&short));
+    assert!(
+        !cell(&rows, "FXN", "offspring_risk").contains("not fully assessed"),
+        "{rows:?}"
+    );
+    assert!(
+        log.contains("A and B: 0 shared genes, 0 X-linked, 1 with one partner only (")
+            && !log.contains("not fully assessed"),
+        "{log}"
+    );
+}
+
+/// An unresolved FXN call in A beside a B with no FXN estimate: the row
+/// stays unresolved, and it says B was not fully assessed, as a one-partner
+/// row does; the step's output names FXN and the gap. Beside a B whose FXN
+/// was read (the control), the row carries no gap.
+#[test]
+fn an_unresolved_fxn_row_says_the_other_partner_was_not_called() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn-unresolved-gap");
+    let failed = eh_call(
+        "FXN",
+        "LowDepth", "12/60", "12-12/58-62");
+    let fmr1_only = eh("FMR1", &[29]);
+    let (rows, _, log) = fxn_screen(&f, &t, "uncalled", &failed, Some(&fmr1_only));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review; the other partner not fully assessed"
+    );
+    assert!(
+        cell(&rows, "FXN", "explanation").contains(
+            "FXN was not fully assessed for B: ExpansionHunter wrote no FXN repeat estimate. This is not \
+             evidence that B carries no FXN change"
+        ),
+        "{rows:?}"
+    );
+    let condition = cell(&rows, "FXN", "condition");
+    for want in [
+        "A and B: 0 shared genes, 0 X-linked, 0 with one partner only, 1 unresolved (".to_owned(),
+        format!("  unresolved, not counted as a change: FXN ({condition})"),
+        format!(
+            "  the other partner not fully assessed: FXN ({condition}): the second partner not fully \
+             assessed: ExpansionHunter wrote no FXN repeat estimate"
+        ),
+    ] {
+        assert!(log.contains(&want), "{want:?} not in {log}");
+    }
+    no_ids_in_detail(&log);
+    let short = eh_call(
+        "FXN",
+        "PASS", "12/20", "12-12/19-21");
+    let (rows, _, log) = fxn_screen(&f, &t, "called", &failed, Some(&short));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(!cell(&rows, "FXN", "explanation").contains("not fully assessed"));
+    assert!(
+        log.contains(&format!(
+            "  unresolved, not counted as a change: FXN ({condition})"
+        )) && !log.contains("not fully assessed"),
+        "{log}"
+    );
+}
+
+#[test]
+fn fxn_reads_filter_and_interval_and_says_when_it_was_not_called() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn");
+    let ped = t.put("pedigree.tsv", PED);
+    let a_none = t.put("A_none.vcf", HEAD);
+    let b_none = t.put("B_none.vcf", HEAD);
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh_call(
+        "FXN",
+        "PASS", "9/120", "9-9/115-125")
+        ),
+    );
+    let screen = |name: &str, b_record: &str| {
+        let b_eh = t.put(
+            &format!("B_{name}.vcf"),
+            &format!("{HEAD}{}{b_record}", eh("FMR1", &[29])),
+        );
+        let out = t.path(name);
+        let args: Vec<String> = [
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &format!("A={a_none}"),
+            "--clinvar",
+            &format!("B={b_none}"),
+            "--eh",
+            &format!("A={a_eh}"),
+            "--eh",
+            &format!("B={b_eh}"),
+            "--out-dir",
+            &out,
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (rc, log) = og("screen", &args);
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    // The partner copy (B_couple_carrier.tsv) is the table og-summary reads.
+    let partner_copy = |name: &str| by_gene(&t.path(&format!("{name}/B_couple_carrier.tsv")));
+    // A failed call (LowDepth) is unresolved, not a second expanded allele.
+    let (rows, report) = screen(
+        "lowdepth",
+        &eh_call(
+        "FXN",
+        "LowDepth", "12/80", "12-12/78-82"),
+    );
+    assert!(cell(&rows, "FXN", "findings_b").contains("FILTER LowDepth"));
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+    // An estimate under 66 whose interval reaches past it is kept, unresolved.
+    let (rows, report) = screen("crossing", &eh_call(
+        "FXN",
+        "PASS", "12/60", "12-12/50-78"));
+    assert!(
+        cell(&rows, "FXN", "findings_b").contains("60 GAA (50–78, interval crosses 66)"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+    // A failed call, or a second copy left unread, is unresolved even when
+    // no estimate or interval reaches 66: never "0 expanded".
+    for (name, record) in [
+        (
+            "lowdepth_short",
+            eh_call(
+        "FXN",
+        "LowDepth", "12/60", "12-12/58-62"),
+        ),
+        ("second_unread", eh_call(
+        "FXN",
+        "PASS", "12/.", "12-12/.")),
+    ] {
+        let (rows, report) = screen(name, &record);
+        assert_eq!(
+            cell(&rows, "FXN", "offspring_risk"),
+            "condition-specific review",
+            "{name}: {rows:?}"
+        );
+        assert!(
+            report.contains("0 expanded, 1 unresolved"),
+            "{name}: {report}"
+        );
+    }
+    // Both copies read, PASS, under 66 with their intervals: a negative.
+    let (_, report) = screen("short", &eh_call(
+        "FXN",
+        "PASS", "12/20", "12-12/19-21"));
+    assert!(!report.contains("1 unresolved"), "{report}");
+    // FXN is autosomal: one copy read, even a clean 12 (12-12), is not a
+    // negative. It is unresolved in the pair table, the partner copy and the
+    // report, and no transmission is modelled.
+    let (rows, report) = screen("sole", &eh_call(
+        "FXN",
+        "PASS", "12", "12-12"));
+    for table in [&rows, &partner_copy("sole")] {
+        assert!(
+            cell(table, "FXN", "findings_b").contains("second copy not reported"),
+            "{table:?}"
+        );
+        assert_eq!(
+            cell(table, "FXN", "offspring_risk"),
+            "condition-specific review"
+        );
+        assert!(
+            cell(table, "FXN", "explanation").contains("A low-confidence call needs confirmation."),
+            "{table:?}"
+        );
+    }
+    assert_eq!(cell(&rows, "FXN", "genotype_model"), ".");
+    assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+    // An expanded allele whose interval lies past 66 on a PASS call stays
+    // expanded beside an unread copy; the finding stays unresolved and no
+    // transmission is modelled.
+    let (rows, report) = screen("one_expanded", &eh_call(
+        "FXN",
+        "PASS", "80/.", "78-82/."));
+    assert!(
+        cell(&rows, "FXN", "findings_b").contains("80 GAA (78–82, expanded range)"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert_eq!(cell(&rows, "FXN", "genotype_model"), ".");
+    assert!(report.contains("| 1 expanded, 1 unresolved |"), "{report}");
+    // A failed call does not count its expansion as supported.
+    let (_, report) = screen(
+        "one_expanded_lowdepth",
+        &eh_call(
+        "FXN",
+        "LowDepth", "80/.", "78-82/."),
+    );
+    assert!(report.contains("| 0 expanded, 1 unresolved |"), "{report}");
+    // No FXN record: not called, and listed as not assessed.
+    let (_, report) = screen("uncalled", "");
+    assert!(report.contains("0 expanded; FXN not called"), "{report}");
+    assert!(
+        report.contains("FXN repeat of B: ExpansionHunter wrote no repeat estimate for it."),
+        "{report}"
+    );
+}
+
+/// The assessed count keeps an FMR1 expansion the interval supports beside
+/// an unread second copy, while the finding stays unresolved and unmodelled.
+#[test]
+fn fmr1_supported_expansion_beside_an_unread_copy_counts_as_expanded() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-one-unread");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh_call("FMR1", "PASS", "80/.", "78-82/.")
+        ),
+    );
+    let a = format!("A={a_eh}");
+    let (rc, log, rows, report) = empty_screen(&f, &t, "one", &["--eh", &a]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        cell(&rows, "FMR1", "findings_a").contains("80 CGG (78–82, premutation range)"),
+        "{rows:?}"
+    );
+    assert_eq!(cell(&rows, "FMR1", "genotype_model"), ".");
+    assert!(report.contains("| 1 expanded, 1 unresolved;"), "{report}");
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(
@@ -1745,4 +2284,48 @@ fn a_short_deletion_matching_one_intron_is_flagged() {
         md.contains("| B | 0 / 0 | 1 over exons of listed genes |"),
         "{md}"
     );
+}
+
+#[test]
+fn fxn_requires_a_called_genotype_for_each_supported_copy() {
+    let t = Dir::new("fxn-genotype");
+    let f = Fixture::new();
+    let a = eh_call(
+        "FXN",
+        "PASS", "12/80", "12-12/78-82")
+        .replace("chrX", "chr9")
+        .replace("1/1:", "0/1:");
+    for (label, gt, expected) in [
+        ("called", "0/1", "shared"),
+        ("missing", "./.", "unresolved"),
+        ("partial", "0/.", "unresolved"),
+        ("phased", "0|.", "unresolved"),
+        ("supported", "./1", "shared"),
+        ("wrong-ploidy", "1", "unresolved"),
+    ] {
+        let b = a.replace("0/1:", &format!("{gt}:"));
+        let (rows, report, _) = fxn_screen(&f, &t, label, &a, Some(&b));
+        assert_eq!(cell(&rows, "FXN", "result"), expected, "{label}");
+        if label != "called" {
+            assert_eq!(cell(&rows, "FXN", "genotype_model"), ".");
+            assert!(cell(&rows, "FXN", "findings_b").contains("genotype not called"));
+            assert!(report.contains(if expected == "shared" {
+                "1 expanded, 1 unresolved"
+            } else {
+                "0 expanded, 1 unresolved"
+            }));
+        }
+    }
+    let short = eh_call(
+        "FXN",
+        ".", "12/20", "12-12/19-21");
+    for (label, b) in [
+        ("short-partial", short.replace("1/1:", "0/.:")),
+        ("absent", short.replace("GT:", "").replace("1/1:", "")),
+    ] {
+        let (rows, _, _) = fxn_screen(&f, &t, label, &a, Some(&b));
+        assert_eq!(cell(&rows, "FXN", "result"), "unresolved");
+    }
+    let (rows, _, _) = fxn_screen(&f, &t, "short-called", &a, Some(&short));
+    assert_eq!(cell(&rows, "FXN", "result"), "one_partner");
 }

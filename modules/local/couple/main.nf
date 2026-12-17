@@ -27,6 +27,32 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+/*
+ * What the run log says of a couple table (couple_<a>_<b>.tsv): how many
+ * genes have a partner not fully assessed and how many have unresolved
+ * findings only, as counts, never a sample ID or a file name. No line when
+ * there are none.
+ */
+def couple_warnings(table) {
+    def lines = table.text.readLines()
+    def head = lines ? (lines[0].split('\t', -1) as List) : []
+    def result = head.indexOf('result')
+    def risk = head.indexOf('offspring_risk')
+    if (result < 0 || risk < 0) { return [] }
+    def rows = lines.drop(1).findAll { l -> l }.collect { l -> l.split('\t', -1) }
+    def gaps = rows.count { r -> risk < r.size() && r[risk].endsWith('; the other partner not fully assessed') }
+    def unresolved = rows.count { r -> result < r.size() && r[result] == 'unresolved' }
+    def parts = []
+    if (gaps) { parts << "${couple_genes(gaps)} where the other partner was not fully assessed" }
+    if (unresolved) { parts << "${couple_genes(unresolved)} with unresolved findings, not counted as a change" }
+    return parts ? ["Couple carrier screen: ${parts.join(' and ')}; the couple report in the family folder lists them."] : []
+}
+
+/* "1 gene", "2 genes". */
+def couple_genes(n) {
+    return "${n} gene${n == 1 ? '' : 's'}"
+}
+
 process COUPLE_CARRIER {
     label 'process_single'
 

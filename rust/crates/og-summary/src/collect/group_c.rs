@@ -18,6 +18,7 @@ mod hla;
 pub use hla::saved_t1k_rows_conflict;
 mod optin;
 mod repeats;
+pub use repeats::{in_repeat_allele, repeat_calls};
 pub mod roh;
 mod sv;
 mod tables;
@@ -26,6 +27,7 @@ pub mod util;
 
 pub use optin::normalize_mei_site_status;
 pub use sv::{prune_saved_annotsv, saved_annotsv_has_withheld_spans};
+pub use tables::ONE_PARTNER_NOT_ASSESSED;
 
 use super::model::{Spec, State};
 
