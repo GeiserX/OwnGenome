@@ -257,7 +257,7 @@ Imputation predicts untyped genotypes from a population reference panel, so far 
 
 | Step | Name | Why It Works | Notes |
 |---|---|---|---|
-| **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). The report lists autosomal runs of 5 Mb or more outside the centromere and heterochromatin bands; shorter runs are only in `vcf/${SAMPLE}_roh.txt`. |
+| **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). The report lists autosomal runs of 5 Mb or more outside the centromere and heterochromatin bands; shorter runs are only in `vcf/${SAMPLE}_roh.txt` (bash) or `roh/${SAMPLE}_roh.txt` (Nextflow). |
 
 ### Works with Limitations
 
