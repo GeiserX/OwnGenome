@@ -503,6 +503,11 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 - **Why:** pgsc_calc's `process_medium` label asks for 2 CPUs and 16 GB times the attempt, capped at `--max_memory`, and `pgscatalog-format` holds one scoring file per thread in memory. Under a fixed cap the retry raises the need and keeps the limit. Measured on a GitHub runner on the default list: about 14.2 GB on one thread, 15.7 GB on two, 23.8 GB on four.
 - **Fix:** both entry points give `FORMAT_SCOREFILES` one thread, the whole of pgsc_calc's memory and no retry inside pgsc_calc. `PRS` asks for 24 GB and turns a memory kill inside pgsc_calc into exit 137, so Nextflow's retry doubles the cap; `PRS_PREPARE` asks for 16 GB. `tests/test_prs_memory.sh` checks the requests against the recorded figures on every pull request, and measures them again on dispatch.
 
+### pgsc_calc drops a called 1/2 genotype unless `--keep_multiallelic` is set
+- **Failed:** a fully called record with two ALT alleles (GT 1/2) at a score position was left out of the PRS. A score whose effect allele is one of those ALTs lost a copy the reads had called, and the score could still pass the 75% match rate and publish a sum.
+- **Why:** pgsc_calc v2.3.0 converts the genotypes with plink2 `--max-alleles 2` unless `--keep_multiallelic` is set, so it drops every multiallelic record.
+- **Fix:** step 25 and the Nextflow PRS task both pass `--keep_multiallelic`. plink2 keeps the record whole, pgscatalog-match splits its ALT alleles, and `plink2 --score` counts one copy of each ALT.
+
 ### `maxRetries = 0` still allows one retry
 - **Failed:** to stop pgsc_calc retrying `FORMAT_SCOREFILES` under the same memory cap, the PRS steps first gave it `maxRetries = 0`. The Nextflow CI stand-in for pgsc_calc, which exits 2 on any attempt after the first, showed pgsc_calc retried it anyway.
 - **Why:** Nextflow 26.04.7, and still 26.10.0, reads `maxRetries` as `result ? result as int : 1` (`TaskConfig.getMaxRetries`). Zero is false in Groovy, so `maxRetries = 0` means one retry.
