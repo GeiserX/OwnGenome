@@ -409,3 +409,71 @@ fn case11_a_passed_call_missing_from_the_report() {
         "11 control: CYP2D6, not passed, keeps the plain line: {uncallable}"
     );
 }
+
+/// Case 12: step 36 passed HLA-B, and the PharmCAT JSON has no HLA-B entry at
+/// all (all present genes are called). Uncallable Genes still lists HLA-B as
+/// missing and does not say all genes were called.
+#[test]
+fn case12_passed_gene_absent_from_json_is_listed_as_missing() {
+    let text = r#"{
+        "genes": {
+            "CYP2C19": {"sourceDiplotypes": [
+                {"label": "*1/*1", "phenotypes": ["Normal Metabolizer"]}
+            ]}
+        }
+    }"#;
+    let tmp = Scratch::new("12-absent-gene");
+    let report = tmp.0.join("report.json");
+    fs::write(&report, text).unwrap();
+    let out = cpic(
+        "12",
+        report.to_str().unwrap(),
+        None,
+        Table::Text(hla_docs_example()),
+    );
+    let uncallable = out.split_once("Uncallable Genes:").map_or("", |(_, r)| r);
+    assert!(
+        uncallable.contains(
+            "  HLA-B -- passed by step 36 but missing from this PharmCAT report: rerun step 07; no guidance shown"
+        ),
+        "12 absent HLA-B should appear in Uncallable Genes: {uncallable}"
+    );
+    assert!(
+        !uncallable.contains("all genes were successfully called"),
+        "12 empty-section line must not appear when passed genes are missing: {uncallable}"
+    );
+}
+
+/// Case 13: step 36 passed CYP2D6, and the PharmCAT JSON (geneResults layout)
+/// has a called, non-outside CYP2D6 *4/*4 Poor Metabolizer result. Drug
+/// guidance is still shown, so the Step 36 warning does not claim guidance is
+/// withheld and Uncallable Genes does not list CYP2D6.
+#[test]
+fn case13_passed_gene_with_non_outside_call_keeps_guidance_and_accurate_warning() {
+    let text = r#"{
+        "geneResults": [
+            {"gene": "CYP2D6", "diplotype": "*4/*4", "phenotype": "Poor Metabolizer"}
+        ]
+    }"#;
+    let tmp = Scratch::new("13-non-outside-call");
+    let report = tmp.0.join("report.json");
+    fs::write(&report, text).unwrap();
+    let table = format!(
+        "{HEADER}{NO_HLA}CYP2D6\t*1/*1\tyes\tcyrius+pypgx agree\tcyrius=*1/*1; pypgx=*1/*1\n"
+    );
+    let out = cpic("13", report.to_str().unwrap(), None, Table::Text(table));
+    let warn = out
+        .lines()
+        .find(|l| l.starts_with("  WARNING: Step 36 passed CYP2D6"))
+        .unwrap_or_else(|| panic!("13 expected Step 36 warning for CYP2D6: {out}"));
+    assert!(
+        warn.contains("showing PharmCAT's own call instead")
+            && !warn.contains("No drug guidance is given for CYP2D6 here"),
+        "13 warning must distinguish missing outside call from missing guidance: {warn}"
+    );
+    let uncallable = out.split_once("Uncallable Genes:").map_or("", |(_, r)| r);
+    assert!(
+        !uncallable.contains("CYP2D6 -- passed by step 36"),
+        "13 called non-outside CYP2D6 must not be listed as uncallable: {uncallable}"
+    );
+}
