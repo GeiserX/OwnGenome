@@ -63,7 +63,9 @@ pub const VNTYPER_NOTE: &str = "The MUC1 repeat is long and GC-rich, and short r
 pub const SV_CALLERS_NOTE: &str = "Short reads find large deletions and duplications better than insertions and \
     inversions, and the callers disagree on many events. The totals count every call, most \
     of them common in the population; only the AnnotSV class 4 and 5 rows are graded for \
-    disease.";
+    disease. AnnotSV grades only copy-number losses and gains (deletions and duplications): \
+    insertions, inversions and breakends it does not read as a loss or gain, such as a \
+    balanced translocation, get no class and never reach that table.";
 pub const COVERAGE_NOTE: &str = "Mean depth is an average over the genome: some genes get far fewer reads, and the gene \
     callability card lists those. The sex, identity and contamination checks catch a \
     swapped or mixed sample, not every lab error.";
