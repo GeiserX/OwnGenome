@@ -42,9 +42,10 @@
 #   - red control: the same panel with every reference person's labels moved
 #     to the next group (Africa's people called West Eurasia, and so on) and
 #     the group frequencies counted again: on it the HG002T fraction checks
-#     fail (sample HG002R, the same genotypes; the red copy then loses the
-#     genetic map of chr22, so that run only estimates fractions), and before
-#     that SIMAE against it (sample SIMAR) fails SIMAE's floors;
+#     fail (sample HG002R, the same genotypes), and before that SIMAE against
+#     it (sample SIMAR) fails SIMAE's floors; removing chr22.map from the red
+#     copy then makes step 26b stop even with --bootstrap 0 and tell the user
+#     to rerun setup;
 #   - the Nextflow module on HG002T (with html_report) writes the fractions and
 #     the painting of the bash step, and the HTML report has its card; on
 #     TWO's gVCF it stops the same way and publishes nothing.
@@ -486,11 +487,8 @@ r_q=$(sim_qerr SIMAR "${CASE_TMP}/SIMAE.truth.bed")
 AE_ACC=$(awk '$1 == "SIMAE" {print $5}' <<< "$SIM_CASES") AE_Q=$(awk '$1 == "SIMAE" {print $7}' <<< "$SIM_CASES")
 check "red: SIMAE against the rotated labels fails the accuracy floor (${r_acc:-none} < ${AE_ACC})" below "$r_acc" "$AE_ACC"
 check "red: and the fraction ceiling (${r_q:-none} > ${AE_Q})" test "$(ge "$r_q" 0 && below "$AE_Q" "$r_q" && echo pass)" = pass
-# The genetic maps of the two long chromosomes are then taken out of the red copy, so
-# no chromosome passes the 5 cM rule and the red run stops after the fractions:
-# this control is for the fraction checks, and the painting checks have theirs
-# in the two swapped sides above.
-rm -f "${RED}/maps/${LONG_CHR}.map" "${RED}/maps/${FLAT_CHR}.map"
+# Keep the genetic maps intact for HG002R: og ancestry-fine project loads --maps
+# for its 5 cM block-spread check even with --bootstrap 0.
 check_eq "setup.sh refits the model on the rotated labels" "$RED_RC" 0
 check "and reuses the panel's genotypes (no chromosome read again)" lacks 'reading the panel' "$(cat "${CASE_TMP}/red_setup.log")"
 mkdir -p "${G}/HG002R/vcf"
@@ -499,12 +497,17 @@ cp "${G}/HG002T/vcf/HG002T.vcf.gz.tbi" "${G}/HG002R/vcf/HG002R.vcf.gz.tbi"
 ANCESTRY_FINE_DIR="$RED" ANCESTRY_FINE_BOOTSTRAP=0 run_step 26b-ancestry-fine.sh HG002R
 check_step_exit "26b-ancestry-fine.sh HG002R (HG002T against the rotated labels)"
 check "HG002R: the all-sites VCF is sufficient without a companion" has 'No gVCF beside the VCF:' "$(cat "$STEP_LOG")"
-check "red: without the maps of ${LONG_CHR} and ${FLAT_CHR} the red run names them and paints nothing" \
-  has "No chromosome to paint: the panel has no genetic map for (${FLAT_CHR} ${LONG_CHR}|${LONG_CHR} ${FLAT_CHR}), and no other has 100 genotyped SNVs" "$(cat "$STEP_LOG")"
 WEA_R=$(frac HG002R continent WEA)
 check "red: with rotated labels West Eurasia is no longer first" \
   test "$(awk -F'\t' '$1 == "continent" {print $2; exit}' "${G}/HG002R/ancestry_fine/HG002R_ancestry_fine.tsv" 2>/dev/null)" != WEA
 check "red: nor 70% or more (${WEA_R:-none})" test "$(ge "$WEA_R" 0.7 && echo pass)" != pass
+# Removing a genetic map makes step 26b refuse even with --bootstrap 0
+# and tell the user to rerun setup.
+rm -f "${RED}/maps/${LONG_CHR}.map"
+ANCESTRY_FINE_DIR="$RED" ANCESTRY_FINE_BOOTSTRAP=0 run_step 26b-ancestry-fine.sh HG002R
+check "red: missing ${LONG_CHR}.map stops step 26b even with bootstrap 0 (exit ${STEP_RC})" test "$STEP_RC" -ne 0
+check "red: and tells the user to rerun setup" has 'is missing: the blocks are cut on the genetic map; run scripts/setup\.sh --ancestry-fine-panel again' "$(cat "$STEP_LOG")"
+check "red: and writes no fractions" test ! -e "${G}/HG002R/ancestry_fine/HG002R_ancestry_fine.tsv"
 rm -rf "$RED"
 
 # --- the Nextflow module ------------------------------------------------------------------
