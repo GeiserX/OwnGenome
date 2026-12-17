@@ -1,0 +1,1 @@
+- The MEI section of both reports and the live page now reads the dosage of a passing call at the recessive FKTN and BBS1 sites and the X-linked TAF1 site: one copy is a carrier state if confirmed, not the condition, and two copies or an unclear copy number needs long-range PCR to confirm.
