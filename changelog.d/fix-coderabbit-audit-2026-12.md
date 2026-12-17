@@ -1,0 +1,1 @@
+- Resolve open CodeRabbit audit findings in `og-setup`, `og-dev`, `og-live`, `og-browser`, `scripts/ci/fake-docker/docker`, `tests/test_release.sh`, and `docs/tools.md`.
