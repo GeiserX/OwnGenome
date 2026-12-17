@@ -7,9 +7,10 @@
 //!   /igv.min.js       the pinned igv.js release owngenome-view.sh checked by sha256
 //!   /config.json      the reference, the tracks and the start locus (build_config)
 //!   /data/<n>/<name>  the n-th file of the config, its name percent-encoded in
-//!                     the URL: the reference FASTA and its .fai, the BAM or CRAM
-//!                     and its index; for the VCF and the SV VCF, and the .tbi
-//!                     this server builds for each ([`vcf_index`]), the URL is
+//!                     the URL: the reference FASTA and its .fai; for the BAM or
+//!                     CRAM and the index this server builds for it
+//!                     ([`reads`]), the VCF and the SV VCF, and the .tbi it
+//!                     builds for each ([`vcf_index`]), the URL is
 //!                     /data/<n>/<generation>/<name> ([`open_slot`])
 //! ```
 //!
@@ -43,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The only address the viewer listens on.
 pub const BIND: &str = "127.0.0.1";
@@ -184,11 +185,6 @@ pub fn check_locus(locus: Option<&str>, contigs: &[(String, u64)]) -> Result<Str
     Ok(locus.to_owned())
 }
 
-/// The first of these files that exists.
-fn index_of(names: &[PathBuf]) -> Option<PathBuf> {
-    names.iter().find(|n| n.is_file()).cloned()
-}
-
 /// `path` with `suffix` added to its name.
 fn plus(path: &Path, suffix: &str) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
@@ -268,43 +264,54 @@ pub fn unquote(text: &str) -> String {
 }
 
 /// A file the viewer may send: one on disk, a VCF, or the `.tbi` it builds
-/// in memory from the VCF at that path ([`vcf_index`]). A `.tbi` or `.csi`
-/// beside a VCF is never sent: it may be stale, or another file's.
+/// in memory from the VCF at that path ([`vcf_index`]); the reads (a BAM or
+/// CRAM), or the index it builds from the reads at that path ([`reads`]).
+/// An index beside a VCF or beside the reads is never sent: it may be
+/// stale, or another file's.
 ///
-/// The URL of a VCF and of its index carries the VCF's generation
-/// (`data/<n>/<generation>/<name>`): both answer only while the VCF is
-/// still the file that generation names, so a page never reads one
-/// version of a VCF through the index of another ([`open_slot`]).
+/// The URL of a VCF or of the reads, and of its index, carries a
+/// generation (`data/<n>/<generation>/<name>`): both answer only while the
+/// file is still the one that generation names, so a page never reads one
+/// version of a file through the index of another ([`open_slot`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Served {
     File(PathBuf),
     Vcf(PathBuf),
     PrivateTbi(PathBuf),
+    Reads(PathBuf),
+    ReadsIndex(PathBuf),
 }
 
 impl Served {
     /// The file on disk: the file itself, or the VCF of a private index.
     pub fn path(&self) -> &Path {
         match self {
-            Served::File(p) | Served::Vcf(p) | Served::PrivateTbi(p) => p,
+            Served::File(p)
+            | Served::Vcf(p)
+            | Served::PrivateTbi(p)
+            | Served::Reads(p)
+            | Served::ReadsIndex(p) => p,
         }
     }
 
     /// The name its URL ends with. A private index is `<VCF name>.tbi`, the
-    /// ending readers expect of a tabix index.
+    /// ending readers expect of a tabix index, or `<reads name>.bai` or
+    /// `.crai` ([`reads::index_name`]).
     pub fn name(&self) -> String {
         match self {
-            Served::File(p) | Served::Vcf(p) => file_name(p),
+            Served::File(p) | Served::Vcf(p) | Served::Reads(p) => file_name(p),
             Served::PrivateTbi(p) => file_name(p) + ".tbi",
+            Served::ReadsIndex(p) => reads::index_name(p),
         }
     }
 
-    /// Whether its URL carries the VCF's generation.
+    /// Whether its URL carries a generation.
     fn has_generation(&self) -> bool {
         !matches!(self, Served::File(_))
     }
 }
 
+pub mod reads;
 mod snapshot;
 
 /// The most bytes of a VCF the viewer sends in one answer, as stored
@@ -345,17 +352,47 @@ impl Key {
         self.0[2] as u64
     }
 
-    /// How long ago the file last changed (ctime, to the nanosecond); zero
-    /// for a change dated now or later.
+    /// How long ago the file last changed: the time since its ctime (to
+    /// the nanosecond), and at least the time since this process first saw
+    /// this key. A ctime dated later than now, or one that cannot be read,
+    /// counts as a change when the key was first seen, so such a file
+    /// settles [`SETTLED`] after that instead of when the clock catches up.
+    /// A write after the key was seen gives the file a new ctime, and so a
+    /// new key, from the clock. Never panics.
     fn age(&self) -> Duration {
-        let (Ok(s), Ok(ns)) = (u64::try_from(self.0[5]), u32::try_from(self.0[6])) else {
-            return Duration::ZERO;
+        let first = {
+            let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+            match seen.iter().find(|(k, _)| k == self) {
+                Some((_, t)) => *t,
+                None => {
+                    if seen.len() >= SEEN_KEPT {
+                        seen.remove(0);
+                    }
+                    let now = Instant::now();
+                    seen.push((*self, now));
+                    now
+                }
+            }
         };
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH + Duration::new(s, ns))
-            .unwrap_or(Duration::ZERO)
+        let since_seen = Instant::now().saturating_duration_since(first);
+        let since_change = u64::try_from(self.0[5])
+            .ok()
+            .zip(
+                u32::try_from(self.0[6])
+                    .ok()
+                    .filter(|ns| *ns < 1_000_000_000),
+            )
+            .and_then(|(s, ns)| UNIX_EPOCH.checked_add(Duration::new(s, ns)))
+            .and_then(|at| SystemTime::now().duration_since(at).ok())
+            .unwrap_or(Duration::ZERO);
+        since_change.max(since_seen)
     }
 }
+
+/// When this process first saw each [`Key`] whose age it was asked
+/// ([`Key::age`]), the newest last; at most [`SEEN_KEPT`].
+static SEEN: Mutex<Vec<(Key, Instant)>> = Mutex::new(Vec::new());
+const SEEN_KEPT: usize = 256;
 
 /// A VCF opened for one answer, with the [`Key`] of the open file.
 struct Opened {
@@ -533,6 +570,11 @@ pub const NO_INDEX: &str = "no index can be built for this VCF as it is now: rel
 /// ... it is changing, or cannot be read now (503).
 pub const UNSETTLED: &str =
     "this VCF is changing or cannot be read now: reload the page in a moment";
+/// Why the reads, or their index, are not sent: they changed after the
+/// page loaded (409) ...
+pub const STALE_READS: &str = "the reads changed after the page loaded: reload the page";
+/// ... or they cannot be read now (503).
+pub const UNSETTLED_READS: &str = "the reads cannot be read now: reload the page";
 
 /// The bytes of an answer and how many there are.
 pub struct Body {
@@ -673,13 +715,18 @@ pub fn slot<'a>(files: &'a [Option<Served>], rest: &str) -> Option<(&'a Served, 
 /// status and the reason. A request for more than [`WHOLE_LIMIT`] bytes of
 /// a VCF, whole or as a range, is refused (413), whatever its generation. A
 /// range of the VCF past its end builds nothing: the answer has the VCF's
-/// size and no bytes, so the sender answers 416. A plain file is not
-/// answered here.
+/// size and no bytes, so the sender answers 416. The reads, and their
+/// index, answer while the reads are the version the generation names
+/// (`reads::generation`); the index answers 503 while it is being built.
+/// A plain file is not answered here.
 pub fn open_slot(
     f: &Served,
     generation: Option<&str>,
     range: Option<&str>,
 ) -> Result<Body, (u16, &'static str)> {
+    if let Served::Reads(p) | Served::ReadsIndex(p) = f {
+        return open_reads(f, p, generation);
+    }
     let (Served::Vcf(vcf) | Served::PrivateTbi(vcf)) = f else {
         return Err((404, "not found"));
     };
@@ -724,6 +771,42 @@ pub fn open_slot(
     }
 }
 
+/// [`open_slot`] of the reads `p` or of their index.
+fn open_reads(f: &Served, p: &Path, generation: Option<&str>) -> Result<Body, (u16, &'static str)> {
+    let gone = |e: io::Error| match e.kind() {
+        io::ErrorKind::NotFound => (404, "not found"),
+        _ => (503, UNSETTLED_READS),
+    };
+    if matches!(f, Served::Reads(_)) {
+        let file = File::open(p).map_err(gone)?;
+        let k = key(&file.metadata().map_err(gone)?);
+        if generation != Some(reads::generation(&k).as_str()) {
+            return Err((409, STALE_READS));
+        }
+        return Ok(Body {
+            size: k.size(),
+            reader: Box::new(file),
+        });
+    }
+    // A data request never starts a build: the config request does.
+    let (k, state) = reads::peek(p).map_err(gone)?;
+    if generation != Some(reads::generation(&k).as_str()) {
+        return Err((409, STALE_READS));
+    }
+    match state {
+        reads::State::Ready(at) => {
+            let file = File::open(at).map_err(|_| (503, reads::PREPARING))?;
+            let size = file.metadata().map_err(|_| (503, reads::PREPARING))?.len();
+            Ok(Body {
+                size,
+                reader: Box::new(file),
+            })
+        }
+        reads::State::Preparing(_) => Err((503, reads::PREPARING)),
+        reads::State::Refused(why) => Err((409, why)),
+    }
+}
+
 /// What a config is built from, kept so the servers can build it again.
 #[derive(Debug, Clone)]
 struct Inputs {
@@ -745,6 +828,9 @@ pub struct Config {
     pub locus: String,
     pub sample: String,
     pub notes: Vec<String>,
+    /// While the reads index is built: the note that says how far it is.
+    /// The page asks for the config again until it is gone.
+    pub pending: Option<String>,
     inputs: Inputs,
 }
 
@@ -798,9 +884,12 @@ pub fn build_config(
     build_config_with(sample, fasta, reads, vcf, sv_vcf, locus, true)
 }
 
-/// [`build_config`]; without `index_vcfs` it reads no VCF, for a request
-/// that needs only the slots: they are the same, and each VCF gets a track
-/// with an index and an empty generation, which no request matches.
+/// [`build_config`]; without `index_vcfs` it reads no VCF and looks at no
+/// reads index (no build, no cache folder, no comparison with the file
+/// beside the reads), for a request that needs only the slots: they are
+/// the same, and each VCF gets a track with an index and an empty
+/// generation, which no request matches. The reads get their two slots
+/// and no track.
 pub fn build_config_with(
     sample: &str,
     fasta: &Path,
@@ -848,31 +937,55 @@ pub fn build_config_with(
         ("indexURL", url(file(&fai))),
     ]);
     let mut tracks = Vec::new();
-    if let Some(reads) = reads {
-        let cram = reads.to_string_lossy().ends_with(".cram");
-        let stem = reads.with_extension("");
-        let idx = index_of(&if cram {
-            vec![plus(reads, ".crai"), plus(&stem, ".crai")]
-        } else {
-            vec![
-                plus(reads, ".bai"),
-                plus(&stem, ".bai"),
-                plus(reads, ".csi"),
-            ]
-        })
-        .ok_or_else(|| {
-            format!(
-                "no index beside {}: run samtools index on it",
-                reads.display()
-            )
-        })?;
-        tracks.push(obj(vec![
-            ("name", Value::Str(format!("{sample} reads"))),
-            ("type", s("alignment")),
-            ("format", s(if cram { "cram" } else { "bam" })),
-            ("url", url(file(reads))),
-            ("indexURL", url(file(&idx))),
-        ]));
+    let mut pending = None;
+    if let Some(reads) = reads
+        && !index_vcfs
+    {
+        // A data request: the same two slots, with an empty generation, and
+        // no build, cache folder or comparison.
+        let at = file(reads).path().to_owned();
+        push(Served::Reads(at.clone()), Some(""));
+        push(Served::ReadsIndex(at), Some(""));
+    } else if let Some(reads) = reads {
+        let at = file(reads).path().to_owned();
+        let label = format!("{sample} reads");
+        let fname = file_name(&at);
+        let state = reads::state(&at);
+        let g = state
+            .as_ref()
+            .map(|(k, _)| reads::generation(k))
+            .unwrap_or_default();
+        let reads_url = push(Served::Reads(at.clone()), Some(&g));
+        let index_url = push(Served::ReadsIndex(at.clone()), Some(&g));
+        match state {
+            Err(e) => notes.push(format!(
+                "{label} are not shown: {fname} cannot be read now ({e}). Reload the page to try again."
+            )),
+            Ok((_, reads::State::Preparing(pct))) => {
+                pending = Some(format!(
+                    "{label} are not shown yet: preparing the reads index ({pct}%). The viewer builds \
+                     it once for each version of {fname}; they appear when it is done."
+                ));
+            }
+            Ok((_, reads::State::Refused(why))) => {
+                notes.push(format!("{label} are not shown: {why}."));
+            }
+            Ok((_, reads::State::Ready(built))) => {
+                if let Some(side) = reads::stale_sidecar(&at, &built) {
+                    notes.push(format!(
+                        "The index file beside {fname} ({side}) does not match it (it may be \
+                         stale); OwnGenome built its own."
+                    ));
+                }
+                tracks.push(obj(vec![
+                    ("name", Value::Str(label)),
+                    ("type", s("alignment")),
+                    ("format", s(if reads::is_cram(&at) { "cram" } else { "bam" })),
+                    ("url", reads_url),
+                    ("indexURL", index_url),
+                ]));
+            }
+        }
     }
     for (path, name) in [(vcf, "small variants"), (sv_vcf, "structural variants")] {
         let Some(path) = path else { continue };
@@ -940,12 +1053,16 @@ pub fn build_config_with(
     if !notes.is_empty() {
         json.push(("notes", Value::Array(notes.iter().map(|n| s(n)).collect())));
     }
+    if let Some(p) = &pending {
+        json.push(("pending", s(p)));
+    }
     Ok(Config {
         json: obj(json),
         files,
         locus,
         sample: sample.to_owned(),
         notes,
+        pending,
         inputs,
     })
 }
@@ -1490,7 +1607,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     };
     let bound = listener.local_addr().map_or(port, |a| a.port());
-    for note in &cfg.notes {
+    for note in cfg.notes.iter().chain(&cfg.pending) {
         let _ = writeln!(err, "NOTE: {note}");
     }
     let _ = writeln!(
@@ -1528,6 +1645,29 @@ mod tests {
     use std::rc::Rc;
 
     type Hook<T> = RefCell<Option<Box<dyn FnMut(T)>>>;
+
+    #[test]
+    fn a_change_time_in_the_future_counts_from_when_it_is_first_seen() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        // A ctime a day ahead, before 1970, and past any clock.
+        let keys: Vec<Key> = [now + 86_400, -1, i64::MAX]
+            .into_iter()
+            .enumerate()
+            .map(|(i, ctime)| Key([0xa6e, i as i64, 1, 0, 0, ctime, 999_999_999]))
+            .collect();
+        for k in &keys {
+            assert!(k.age() < SETTLED, "{k:?} is settled when first seen");
+        }
+        thread::sleep(SETTLED + Duration::from_millis(100));
+        for k in &keys {
+            assert!(k.age() >= SETTLED, "{k:?} never settles");
+        }
+        // A ctime in the past counts from the ctime.
+        let old = Key([0xa6e, 9, 1, 0, 0, now - 3600, 0]);
+        assert!(old.age() >= Duration::from_secs(3500));
+    }
     thread_local! {
         /// Run by a build's read after each read, with the bytes read so far.
         static DURING_BUILD: Hook<u64> = RefCell::new(None);

@@ -33,7 +33,16 @@ use std::time::Duration;
 
 /// The genome folder `gd`: reference/synthetic.fasta and sample S. The
 /// FASTA path and the contigs.
+/// The reads indexes of these tests go to their own cache folder, never
+/// the account's.
+fn reads_cache() -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reads-index-cache");
+    viewer::reads::set_cache_dir(&d);
+    d
+}
+
 fn make_sample(gd: &Path) -> (PathBuf, Vec<(String, String)>) {
+    reads_cache();
     let mut seed = 7;
     let contigs = vec![
         ("chr1".to_owned(), sequence(&mut seed, 3000)),
@@ -75,17 +84,37 @@ fn make_sample(gd: &Path) -> (PathBuf, Vec<(String, String)>) {
     (fa, contigs)
 }
 
+/// The config of the sample in `gd`, once the reads index is built.
 fn sample_config(gd: &Path, fa: &Path, locus: Option<&str>) -> Config {
     let s = gd.join("S");
-    viewer::build_config(
-        "S",
-        fa,
-        Some(&s.join("aligned/S_sorted.bam")),
-        Some(&s.join("vcf/S.vcf.gz")),
-        Some(&s.join("sv_merged/S_sv_consensus.vcf.gz")),
-        locus,
-    )
-    .unwrap()
+    ready(|| {
+        viewer::build_config(
+            "S",
+            fa,
+            Some(&s.join("aligned/S_sorted.bam")),
+            Some(&s.join("vcf/S.vcf.gz")),
+            Some(&s.join("sv_merged/S_sv_consensus.vcf.gz")),
+            locus,
+        )
+        .unwrap()
+    })
+}
+
+/// `config()` again until its reads index is no longer being prepared: the
+/// viewer builds it in the background, after the reads are 2 s old.
+fn ready(config: impl Fn() -> Config) -> Config {
+    let t = std::time::Instant::now();
+    loop {
+        let c = config();
+        match &c.pending {
+            None => return c,
+            Some(p) => assert!(
+                t.elapsed() < Duration::from_secs(180),
+                "the reads index is still being prepared: {p}"
+            ),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// The answer to one request: status, headers (lower-case names) and body.
@@ -213,11 +242,18 @@ fn the_config_names_the_samples_files_and_checks_the_locus() {
             ),
         ]
     );
-    assert!(
-        file_of(&cfg, str_at(&t[0], &["indexURL"]).unwrap())
-            .path()
-            .ends_with("S_sorted.bam.bai")
+    // The reads get the index the viewer builds from them, never the file
+    // beside them; both URLs carry the reads' generation.
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let (url, index) = (
+        str_at(&t[0], &["url"]).unwrap(),
+        str_at(&t[0], &["indexURL"]).unwrap(),
     );
+    assert_eq!(file_of(&cfg, url), Served::Reads(bam.clone()));
+    assert_eq!(file_of(&cfg, index), Served::ReadsIndex(bam.clone()));
+    assert!(index.ends_with("/S_sorted.bam.bai"), "{index}");
+    let g = |u: &str| u.split('/').nth(2).unwrap().to_owned();
+    assert!(g(url).len() == 16 && g(index) == g(url), "{url} {index}");
     // Each VCF gets the index the viewer builds from it, never the file
     // beside it; the SV VCF, which has none beside it, too. Both URLs carry
     // the VCF's generation, the same in both.
@@ -264,14 +300,19 @@ fn the_config_names_the_samples_files_and_checks_the_locus() {
             "locus {bad} was accepted"
         );
     }
-    let bam = gd.join("S/aligned/S_sorted.bam");
+    // A BAM with no index beside it is shown too, through the viewer's own.
     fs::rename(
         gd.join("S/aligned/S_sorted.bam.bai"),
         scratch.path().join("bai"),
     )
     .unwrap();
-    let e = viewer::build_config("S", &fa, Some(&bam), None, None, None).unwrap_err();
-    assert!(e.contains("samtools index"), "a BAM without an index: {e}");
+    let c = ready(|| viewer::build_config("S", &fa, Some(&bam), None, None, None).unwrap());
+    assert_eq!(
+        tracks(&c.json).len(),
+        1,
+        "a BAM without an index: {:?}",
+        c.notes
+    );
     let e = viewer::build_config(
         "S",
         &gd.join("reference/none.fasta"),
@@ -2684,6 +2725,8 @@ fn the_page_starts_igv_on_the_config() {
         foreign_index(scratch.path(), &contigs, false).1,
     )
     .unwrap();
+    // And beside the BAM a stale .bai that finds none of its reads.
+    stale_bai(&gd, scratch.path(), &contigs);
     let cfg = sample_config(&gd, &fa, Some("chr1:451"));
     let igv = pinned_igv(Path::new(env!("CARGO_TARGET_TMPDIR")));
 
@@ -2695,7 +2738,10 @@ fn the_page_starts_igv_on_the_config() {
         notes,
     } = load_page(&chrome, scratch.path(), "real", &cfg, &igv);
     let all = log.join("\n");
-    assert_eq!(notes, "", "no VCF is left out");
+    assert!(
+        notes.starts_with(STALE_NOTE) && !notes.contains("not shown"),
+        "no track is left out, and the stale .bai is named: {notes:?}"
+    );
     assert_eq!(
         variants, "450,2899",
         "igv.js read both variants through the served index; requests:\n{all}"
@@ -2780,5 +2826,570 @@ fn the_page_starts_igv_on_the_config() {
     assert!(
         !page.log.iter().any(|l| l.contains("S.vcf.gz HTTP")),
         "the page never asked for the VCF:\n{all}"
+    );
+}
+
+// --- the reads index the viewer serves -----------------------------------------------------
+
+/// htslib's .bai of the BAM `bam`, as samtools index writes it (with the
+/// per-reference counts in its pseudo-bins).
+fn htslib_bai(bam: &Path, scratch: &Path) -> Vec<u8> {
+    let out = scratch.join("htslib.bai");
+    rust_htslib::bam::index::build(
+        bam,
+        Some(out.as_path()),
+        rust_htslib::bam::index::Type::Bai,
+        1,
+    )
+    .unwrap();
+    fs::read(out).unwrap()
+}
+
+/// Writes `bytes` as the .bai beside the sample's BAM, with the BAM's own
+/// mtime.
+fn bai_beside(gd: &Path, bytes: &[u8]) {
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let side = gd.join("S/aligned/S_sorted.bam.bai");
+    fs::write(&side, bytes).unwrap();
+    let m = fs::metadata(&bam).unwrap().modified().unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&side)
+        .unwrap()
+        .set_modified(m)
+        .unwrap();
+}
+
+/// Writes beside the sample's BAM the .bai samtools index writes for a BAM
+/// whose one read is on chr2, with the BAM's own mtime: a stale index
+/// through which igv.js would find none of the reads on chr1. Its bytes.
+fn stale_bai(gd: &Path, scratch: &Path, contigs: &[(String, String)]) -> Vec<u8> {
+    let one = scratch.join("one.bam");
+    write_bam(
+        &one,
+        contigs,
+        &[(1, 100, contigs[1].1[100..150].to_owned())],
+    );
+    let bai = htslib_bai(&one, scratch);
+    bai_beside(gd, &bai);
+    bai
+}
+
+/// The note on a .bai beside the BAM that does not match it.
+const STALE_NOTE: &str = "The index file beside S_sorted.bam (S_sorted.bam.bai) does not match it";
+
+/// How many reads on chr1 htslib finds in `reads` through `index` (a CRAM
+/// with its reference `fa`).
+fn reads_found(dir: &Path, reads: &Path, index: &[u8], fa: Option<&Path>) -> usize {
+    use rust_htslib::bam::Read as _;
+    let idx = dir.join(if fa.is_some() {
+        "found.crai"
+    } else {
+        "found.bai"
+    });
+    fs::write(&idx, index).unwrap();
+    let mut r = rust_htslib::bam::IndexedReader::from_path_and_index(reads, idx.as_path()).unwrap();
+    if let Some(fa) = fa {
+        r.set_reference(fa).unwrap();
+    }
+    r.fetch("chr1").unwrap();
+    r.records().inspect(|x| assert!(x.is_ok())).count()
+}
+
+/// The config the live site's viewer at `base` serves, once the reads
+/// index is built.
+fn live_ready(port: u16, base: &str) -> Value {
+    let t = std::time::Instant::now();
+    loop {
+        let c = served_config(port, base);
+        if str_at(&c, &["pending"]).is_none() {
+            return c;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(180),
+            "the live site's reads index is still being prepared"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The config of sample S with only the reads `reads`.
+fn reads_only(fa: &Path, reads: &Path) -> Config {
+    viewer::build_config("S", fa, Some(reads), None, None, None).unwrap()
+}
+
+#[test]
+fn a_stale_bai_is_never_served() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-stale-bai");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let stale = stale_bai(&gd, scratch.path(), &contigs);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    assert_eq!(
+        reads_found(scratch.path(), &bam, &stale, None),
+        0,
+        "control: the stale index hides every read"
+    );
+    let cfg = sample_config(&gd, &fa, None);
+    assert!(
+        cfg.notes.len() == 1 && cfg.notes[0].starts_with(STALE_NOTE),
+        "{:?}",
+        cfg.notes
+    );
+    let srv = Server::start(&cfg, &assets(), &fake_igv(scratch.path()), 0, None).unwrap();
+    let index = format!("/{}", str_at(&tracks(&cfg.json)[0], &["indexURL"]).unwrap());
+    let (code, _, body) = get(srv.port(), "GET", &index, &[]);
+    assert_eq!(code, 200, "og view serve: {index}");
+    assert_ne!(body, stale, "og view serve sent the stale .bai");
+    assert_eq!(reads_found(scratch.path(), &bam, &body, None), 30);
+    drop(srv);
+
+    let live = live_site(&gd, &fa, &fake_igv(scratch.path()));
+    let sc = live_ready(live.port(), "/runs/S/viewer");
+    let t = tracks(&sc);
+    assert_eq!(str_at(&t[0], &["type"]), Some("alignment"));
+    let index = format!("/runs/S/viewer/{}", str_at(&t[0], &["indexURL"]).unwrap());
+    let (code, _, body) = get(live.port(), "GET", &index, &[]);
+    assert_eq!(code, 200, "live site: {index}");
+    assert_ne!(body, stale, "the live site sent the stale .bai");
+    assert_eq!(reads_found(scratch.path(), &bam, &body, None), 30);
+    let reads = format!("/runs/S/viewer/{}", str_at(&t[0], &["url"]).unwrap());
+    let raw = fs::read(&bam).unwrap();
+    let (code, _, body) = get(live.port(), "GET", &reads, &[("Range", "bytes=0-99")]);
+    assert_eq!((code, body.as_slice()), (206, &raw[..100]));
+}
+
+#[test]
+fn only_a_bai_whose_counts_differ_is_called_stale() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-stale-note");
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let notes = || ready(|| reads_only(&fa, &bam)).notes;
+    // The .bai written here (another writer: no pseudo-bins) is valid.
+    assert_eq!(notes(), Vec::<String>::new(), "another writer's valid .bai");
+    let good = htslib_bai(&bam, scratch.path());
+    bai_beside(&gd, &good);
+    assert_eq!(
+        notes(),
+        Vec::<String>::new(),
+        "samtools' own .bai of this BAM"
+    );
+    bai_beside(&gd, b"not an index");
+    assert_eq!(notes(), Vec::<String>::new(), "a file that is no .bai");
+    stale_bai(&gd, scratch.path(), &contigs);
+    let n = notes();
+    assert!(n.len() == 1 && n[0].starts_with(STALE_NOTE), "{n:?}");
+    // The stem's .bai is found too.
+    fs::rename(
+        gd.join("S/aligned/S_sorted.bam.bai"),
+        gd.join("S/aligned/S_sorted.bai"),
+    )
+    .unwrap();
+    let n = notes();
+    assert!(
+        n.len() == 1 && n[0].contains("(S_sorted.bai) does not match it"),
+        "{n:?}"
+    );
+}
+
+#[test]
+fn a_cram_is_read_through_the_index_the_viewer_builds() {
+    use rust_htslib::bam::{self, Read as _};
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-cram");
+    let gd = scratch.path().join("genome");
+    let (fa, _) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let cram = gd.join("S/aligned/S_sorted.cram");
+    {
+        let mut r = bam::Reader::from_path(&bam).unwrap();
+        let h = bam::Header::from_template(r.header());
+        let mut w = bam::Writer::from_path(&cram, &h, bam::Format::Cram).unwrap();
+        w.set_reference(&fa).unwrap();
+        for rec in r.records() {
+            w.write(&rec.unwrap()).unwrap();
+        }
+    }
+    fs::write(gd.join("S/aligned/S_sorted.cram.crai"), b"stale").unwrap();
+    let cfg = ready(|| reads_only(&fa, &cram));
+    let t = tracks(&cfg.json);
+    assert_eq!(str_at(&t[0], &["format"]), Some("cram"));
+    let index = str_at(&t[0], &["indexURL"]).unwrap();
+    assert!(index.ends_with("/S_sorted.cram.crai"), "{index}");
+    let srv = Server::start(&cfg, &assets(), &fake_igv(scratch.path()), 0, None).unwrap();
+    let (code, _, body) = get(srv.port(), "GET", &format!("/{index}"), &[]);
+    assert_eq!(code, 200);
+    assert_ne!(body, b"stale", "the .crai beside the CRAM was sent");
+    assert_eq!(reads_found(scratch.path(), &cram, &body, Some(&fa)), 30);
+}
+
+#[test]
+fn a_bam_rewritten_in_place_gets_a_new_index() {
+    use std::os::unix::fs::MetadataExt;
+    let scratch = Scratch::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "viewer-reads-rewrite",
+    );
+    let gd = scratch.path().join("genome");
+    let (fa, _) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let cfg = ready(|| reads_only(&fa, &bam));
+    let n = viewer::reads::index_builds(&bam);
+    assert_eq!(n, 1, "one build of the BAM");
+    let t = tracks(&cfg.json);
+    let (url, index) = (
+        format!("/{}", str_at(&t[0], &["url"]).unwrap()),
+        format!("/{}", str_at(&t[0], &["indexURL"]).unwrap()),
+    );
+    let srv = Server::start(&cfg, &assets(), &fake_igv(scratch.path()), 0, None).unwrap();
+    assert_eq!(get(srv.port(), "GET", &index, &[]).0, 200);
+    // A kept index answers without a build.
+    let again = ready(|| reads_only(&fa, &bam));
+    assert_eq!(again.json, cfg.json);
+    assert_eq!(
+        viewer::reads::index_builds(&bam),
+        n,
+        "the kept index was used"
+    );
+
+    // The same size, the same inode and the mtime put back: only the ctime
+    // tells this version from the last.
+    let before = fs::metadata(&bam).unwrap();
+    let bytes = fs::read(&bam).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let mut f = fs::File::options().write(true).open(&bam).unwrap();
+    f.write_all(&bytes).unwrap();
+    f.set_modified(before.modified().unwrap()).unwrap();
+    drop(f);
+    let after = fs::metadata(&bam).unwrap();
+    assert_eq!(
+        (after.len(), after.ino(), after.mtime(), after.mtime_nsec()),
+        (
+            before.len(),
+            before.ino(),
+            before.mtime(),
+            before.mtime_nsec()
+        )
+    );
+    assert_ne!(
+        (after.ctime(), after.ctime_nsec()),
+        (before.ctime(), before.ctime_nsec())
+    );
+    assert_eq!(
+        get(srv.port(), "GET", &url, &[("Range", "bytes=0-9")]).0,
+        409
+    );
+    assert_eq!(get(srv.port(), "GET", &index, &[]).0, 409);
+    let new = ready(|| reads_only(&fa, &bam));
+    let new_index = str_at(&tracks(&new.json)[0], &["indexURL"])
+        .unwrap()
+        .to_owned();
+    assert_ne!(format!("/{new_index}"), index, "a new generation");
+    assert_eq!(viewer::reads::index_builds(&bam), n + 1, "built again");
+    let (code, _, body) = get(srv.port(), "GET", &format!("/{new_index}"), &[]);
+    assert_eq!(code, 200);
+    assert_eq!(reads_found(scratch.path(), &bam, &body, None), 30);
+}
+
+#[test]
+fn a_cut_short_bam_is_left_out_with_the_reason() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-reads-cut");
+    let gd = scratch.path().join("genome");
+    let (fa, _) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let raw = fs::read(&bam).unwrap();
+    fs::write(&bam, &raw[..raw.len() - 10]).unwrap();
+    let cfg = ready(|| reads_only(&fa, &bam));
+    assert!(tracks(&cfg.json).is_empty());
+    assert!(
+        cfg.notes.len() == 1
+            && cfg.notes[0].starts_with("S reads are not shown: ")
+            && cfg.notes[0].contains("cut short"),
+        "{:?}",
+        cfg.notes
+    );
+    let g = viewer::reads::version(&bam).unwrap();
+    let f = Served::ReadsIndex(bam.clone());
+    assert_eq!(
+        viewer::open_slot(&f, Some(&g), None).err().map(|e| e.0),
+        Some(409)
+    );
+    // An unsorted BAM: refused too, never shown through an index.
+    let seq = make_sample(&scratch.path().join("g2")).1[0].1.clone();
+    let gd2 = scratch.path().join("g2");
+    let bam2 = gd2.join("S/aligned/S_sorted.bam");
+    let contigs = vec![
+        ("chr1".to_owned(), seq.clone()),
+        ("chr2".to_owned(), "A".repeat(1000)),
+    ];
+    write_bam(
+        &bam2,
+        &contigs,
+        &[
+            (0, 600, seq[600..650].to_owned()),
+            (0, 400, seq[400..450].to_owned()),
+        ],
+    );
+    let cfg = ready(|| reads_only(&fa, &bam2));
+    assert!(tracks(&cfg.json).is_empty());
+    assert!(
+        cfg.notes.iter().any(|n| n.contains("coordinate-sorted")),
+        "{:?}",
+        cfg.notes
+    );
+}
+
+#[test]
+fn the_reads_index_is_prepared_in_the_background() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "viewer-reads-pending",
+    );
+    let gd = scratch.path().join("genome");
+    let (fa, _) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    // The BAM changes now: its build waits until it is 2 s old, longer
+    // than the checks of the pending state below take.
+    fs::File::options()
+        .write(true)
+        .open(&bam)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now())
+        .unwrap();
+    let c = reads_only(&fa, &bam);
+    assert!(tracks(&c.json).is_empty(), "no reads track while it builds");
+    let p = c
+        .pending
+        .clone()
+        .expect("a note while the index is prepared");
+    assert!(p.contains("preparing the reads index ("), "{p}");
+    assert_eq!(str_at(&c.json, &["pending"]), Some(p.as_str()));
+    let g = viewer::reads::version(&bam).unwrap();
+    let f = Served::ReadsIndex(bam.clone());
+    assert_eq!(
+        viewer::open_slot(&f, Some(&g), None).err(),
+        Some((503, viewer::reads::PREPARING))
+    );
+    assert_eq!(
+        viewer::open_slot(&f, Some("0000000000000000"), None)
+            .err()
+            .map(|e| e.0),
+        Some(409),
+        "another generation"
+    );
+    let c = ready(|| reads_only(&fa, &bam));
+    assert_eq!(tracks(&c.json).len(), 1);
+    assert_eq!(viewer::reads::index_builds(&bam), 1);
+    assert!(viewer::open_slot(&f, Some(&g), None).is_ok());
+    // The index is kept in the private cache folder, outside the sample.
+    let dir = reads_cache();
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let kept: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".bai"))
+        .collect();
+    assert!(!kept.is_empty());
+    for e in kept {
+        assert_eq!(e.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(
+        fs::read_dir(gd.join("S/aligned")).unwrap().count(),
+        2,
+        "nothing new beside the reads"
+    );
+}
+
+#[test]
+fn a_data_request_starts_no_reads_index_build() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-reads-data");
+    let gd = scratch.path().join("genome");
+    let (fa, _) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    // The slots of a data request: no build, no note.
+    let data = viewer::build_config_with("S", &fa, Some(&bam), None, None, None, false).unwrap();
+    assert!(data.pending.is_none() && data.notes.is_empty());
+    let g = viewer::reads::version(&bam).unwrap();
+    let f = Served::ReadsIndex(bam.clone());
+    let preparing = Some((503, viewer::reads::PREPARING));
+    assert_eq!(viewer::open_slot(&f, Some(&g), None).err(), preparing);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(
+        viewer::reads::index_builds(&bam),
+        0,
+        "a data request started a build"
+    );
+    assert_eq!(viewer::open_slot(&f, Some(&g), None).err(), preparing);
+    // The config request starts it.
+    let c = ready(|| reads_only(&fa, &bam));
+    assert_eq!(tracks(&c.json).len(), 1);
+    assert!(viewer::open_slot(&f, Some(&g), None).is_ok());
+}
+
+#[test]
+fn the_live_site_prepares_the_reads_index_at_start() {
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-reads-early");
+    let gd = scratch.path().join("genome");
+    let (fa, _) = make_sample(&gd);
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let _live = live_site(&gd, &fa, &fake_igv(scratch.path()));
+    // No request: the site starts the build itself.
+    let t = std::time::Instant::now();
+    while viewer::reads::index_builds(&bam) == 0 {
+        assert!(
+            t.elapsed() < Duration::from_secs(180),
+            "the live site did not build the reads index at start"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn the_page_adds_the_reads_when_their_index_is_ready() {
+    let Some(chrome) = chrome_or_skip("load the viewer page while the reads index builds") else {
+        return;
+    };
+    let scratch = Scratch::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "viewer-browser-pending",
+    );
+    let gd = scratch.path().join("genome");
+    let (fa, contigs) = make_sample(&gd);
+    // A stale .bai beside the BAM: its note comes only with the config that
+    // has the reads, after the page loaded.
+    stale_bai(&gd, scratch.path(), &contigs);
+    // The BAM keeps changing (its time is set every 0.3 s) until the page
+    // shows the note: each change is a new version, whose build waits 2 s.
+    let s = gd.join("S");
+    let bam = s.join("aligned/S_sorted.bam");
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let toucher = {
+        let (busy, bam) = (Arc::clone(&busy), bam.clone());
+        std::thread::spawn(move || {
+            while busy.load(std::sync::atomic::Ordering::SeqCst) {
+                fs::File::options()
+                    .write(true)
+                    .open(&bam)
+                    .unwrap()
+                    .set_modified(std::time::SystemTime::now())
+                    .unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        })
+    };
+    let cfg = viewer::build_config(
+        "S",
+        &fa,
+        Some(&s.join("aligned/S_sorted.bam")),
+        Some(&s.join("vcf/S.vcf.gz")),
+        None,
+        Some("chr1:451"),
+    )
+    .unwrap();
+    assert!(cfg.pending.is_some(), "the index is still being prepared");
+    let igv = pinned_igv(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&lines);
+    let log: Logger = Box::new(move |l: &str| sink.lock().unwrap().push(l.to_owned()));
+    let srv = Server::start(&cfg, &assets(), &igv, 0, Some(log)).unwrap();
+    let mut b = Browser::launch(&chrome, &scratch.path().join("chrome")).unwrap();
+    b.go(&format!("http://127.0.0.1:{}/#chr1:451", srv.port()))
+        .unwrap();
+    let pending = b.wait(
+        "document.documentElement.dataset.pgpPending || ''",
+        Duration::from_secs(60),
+    );
+    let text = |v: Option<Value>| match v {
+        Some(Value::Str(s)) => s,
+        _ => String::new(),
+    };
+    let pending = text(pending);
+    busy.store(false, std::sync::atomic::Ordering::SeqCst);
+    toucher.join().unwrap();
+    if !pending.contains("preparing the reads index (") {
+        let state = b
+            .eval(
+                "JSON.stringify([document.documentElement.dataset.pgpStatus, \
+                 document.documentElement.dataset.pgpTracks, \
+                 (document.getElementById('notes')||{}).textContent, \
+                 performance.getEntriesByType('resource').map(function(e){return e.name;})])",
+            )
+            .ok();
+        let all = lines.lock().unwrap().join("\n");
+        let (_, _, now) = get(srv.port(), "GET", "/config.json", &[]);
+        let (_, _, js) = get(srv.port(), "GET", "/viewer.js", &[]);
+        panic!(
+            "the page says the reads are being prepared: {pending:?}; page {state:?}; \
+             errors {:?}; js has awaitReads {}; config now {}; requests:\n{all}",
+            b.page_errors(),
+            String::from_utf8_lossy(&js).contains("awaitReads"),
+            String::from_utf8_lossy(&now)
+        );
+    }
+    assert_eq!(
+        text(Some(
+            b.eval("document.documentElement.dataset.pgpTracks || ''")
+                .unwrap()
+        )),
+        "1",
+        "the VCF works meanwhile"
+    );
+    // The page asks again every 5 s, and adds the reads once they are ready.
+    let added = b.wait(
+        "(function(){var d=document.documentElement.dataset;\
+         return d.pgpTracks==='2'&&!d.pgpPending;})()",
+        Duration::from_secs(90),
+    );
+    let all = lines.lock().unwrap().join("\n");
+    assert!(
+        added.is_some(),
+        "the reads track was not added; requests:\n{all}"
+    );
+    b.wait(
+        "performance.getEntriesByType('resource').some(function(e){return /S_sorted\\.bam$/.test(e.name);})",
+        Duration::from_secs(20),
+    );
+    let status = text(Some(
+        b.eval("document.documentElement.dataset.pgpStatus || ''")
+            .unwrap(),
+    ));
+    let notes = text(Some(
+        b.eval(
+            "(function(){var n=document.getElementById('notes');\
+             return n&&!n.hidden?n.textContent:'';})()",
+        )
+        .unwrap(),
+    ));
+    let listed = text(Some(
+        b.eval("document.documentElement.dataset.pgpNotes || ''")
+            .unwrap(),
+    ));
+    drop(b);
+    drop(srv);
+    let log = lines.lock().unwrap().clone();
+    let all = log.join("\n");
+    assert_eq!(status, "ready", "requests:\n{all}");
+    assert!(
+        notes.starts_with(STALE_NOTE)
+            && notes.matches(STALE_NOTE).count() == 1
+            && !notes.contains("preparing the reads index"),
+        "once the reads show, the page says the .bai beside them is stale, once: {notes:?}"
+    );
+    assert!(listed.starts_with(STALE_NOTE), "data-pgp-notes: {listed:?}");
+    assert!(
+        log.iter()
+            .any(|l| l.contains("/S_sorted.bam.bai HTTP/1.1\" 200"))
+            && log
+                .iter()
+                .any(|l| l.contains("/S_sorted.bam HTTP/1.1\" 206")),
+        "igv.js read the built index and ranges of the BAM:\n{all}"
+    );
+    assert!(
+        !log.iter().any(|l| l.contains("\" 4") || l.contains("\" 5")),
+        "every request of the page was served:\n{all}"
     );
 }

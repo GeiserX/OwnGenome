@@ -33,14 +33,15 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # The ingest port's state folder: files opened relative to it, never
 # through a symlink, and the account the server runs as.
 rustix = { workspace = true, features = ["process"] }
+# The viewer's reads index: htslib builds it from the BAM or CRAM itself
+# (already linked through og-summary's og-bam).
+rust-htslib.workspace = true
 
 [dev-dependencies]
 regex.workspace = true
 # Gzip in the tests; og-browser writes port_viewer.rs's synthetic BAM and VCFs and drives Chrome.
 flate2.workspace = true
 og-browser.workspace = true
-# The tests: a VCF read through the index the viewer sent, by htslib.
-rust-htslib.workspace = true
 
 [lints]
 workspace = true
