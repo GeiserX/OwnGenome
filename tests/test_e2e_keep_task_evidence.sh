@@ -30,9 +30,9 @@ chmod +x "$TMP/bin/sudo" "$TMP/bin/free" "$TMP/bin/df"
 # Extract keep_task_evidence function into a sourced file
 sed -n '/^keep_task_evidence()/,/^}/p' "$REPO_ROOT/tests/e2e/lib.sh" > "$TMP/fn.sh"
 
-E2E_WORK="$TMP/work"
+export E2E_WORK="$TMP/work"
 CASE_NAME="oom-filter-test"
-FAILS=1
+export FAILS=1
 # shellcheck source=/dev/null
 source "$TMP/fn.sh"
 PATH="$TMP/bin:$PATH" keep_task_evidence "$TMP/task" "sample"
