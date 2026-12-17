@@ -11,6 +11,7 @@ use og_steps::sv::{
     sample_call_holds,
 };
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
+use og_summary::collect::group_c::in_repeat_allele;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -91,6 +92,13 @@ pub struct Finding {
     pub fmr1_premutations: u8,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
+    /// FMR1 or FXN alleles whose whole interval lies at the expanded
+    /// threshold or more on a call with FILTER PASS or `.`: an expansion the
+    /// evidence supports, also when another allele of the call is unresolved.
+    pub repeat_expanded: u8,
+    /// Evidence with no change it supports (an FXN call that is only
+    /// unresolved): shown for review, never counted as carrying a change.
+    pub unconfirmed: bool,
 }
 
 impl Finding {
@@ -105,6 +113,8 @@ impl Finding {
             fmr1_repeat: None,
             fmr1_premutations: 0,
             modelable_gt: false,
+            repeat_expanded: 0,
+            unconfirmed: false,
         }
     }
 }
@@ -821,15 +831,22 @@ pub fn delly(
     Ok((out, skip))
 }
 
-/// FMR1 and FXN alleles in their expanded range (ExpansionHunter).
-pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Finding>, Die> {
+/// FMR1 and FXN alleles in their expanded range (ExpansionHunter), with
+/// the listed loci that had no record with a repeat estimate: those were
+/// not assessed, which "0 expanded" must not hide.
+pub fn repeats(
+    path: &str,
+    sample: &str,
+    list: &CarrierList,
+) -> Result<(Vec<Finding>, Vec<&'static str>), Die> {
     let mut out = Vec::new();
+    let mut called: Vec<&'static str> = Vec::new();
     let record = |r: &[&str], column: usize| {
         let locus = info_get(r[7], "VARID")
             .filter(|v| !v.is_empty())
             .or_else(|| info_get(r[7], "REPID"))
             .unwrap_or("");
-        let Some(&(_, least, unit)) = REPEATS.iter().find(|(l, _, _)| *l == locus) else {
+        let Some(&(name, least, unit)) = REPEATS.iter().find(|(l, _, _)| *l == locus) else {
             return Ok(());
         };
         if !list.contains(locus) {
@@ -841,41 +858,172 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
             .iter()
             .position(|k| *k == "REPCN")
             .and_then(|i| vals.get(i));
+        if cn.is_some_and(|cn| cn.split('/').any(is_digits)) {
+            called.push(name);
+        }
+        let ci = fmt
+            .iter()
+            .position(|k| *k == "REPCI")
+            .and_then(|i| vals.get(i));
         if locus == "FMR1" {
-            let ci = fmt
-                .iter()
-                .position(|k| *k == "REPCI")
-                .and_then(|i| vals.get(i));
             if let Some(finding) = fmr1(cn.copied().unwrap_or("."), ci.copied(), r[6]) {
                 out.push(finding);
             }
             return Ok(());
         }
         let Some(cn) = cn else { return Ok(()) };
-        let big: Vec<i64> = cn
-            .split('/')
-            .filter(|x| is_digits(x))
-            .filter_map(|x| x.parse().ok())
-            .filter(|&x| x >= least)
-            .collect();
-        if big.is_empty() {
-            return Ok(());
+        // Both copies sized from in-repeat reads alone: those reads are
+        // pooled, and neither estimate is its copy's own.
+        let n = cn.split('/').count();
+        let per = |k: &str| -> Vec<&str> {
+            let v = fmt
+                .iter()
+                .position(|x| *x == k)
+                .and_then(|i| vals.get(i))
+                .copied()
+                .unwrap_or("");
+            let p: Vec<&str> = v.split('/').collect();
+            match p.len() {
+                l if l == n => p,
+                1 => vec![p[0]; n],
+                _ => vec![""; n],
+            }
+        };
+        let (so, sp, fl, ir) = (per("SO"), per("ADSP"), per("ADFL"), per("ADIR"));
+        let pooled = n == 2 && (0..2).all(|i| in_repeat_allele(so[i], sp[i], fl[i], ir[i]));
+        let gt = fmt
+            .iter()
+            .position(|k| *k == "GT")
+            .and_then(|i| vals.get(i))
+            .copied()
+            .unwrap_or("");
+        if let Some(finding) = fxn(cn, ci.copied(), r[6], least, unit, pooled, gt) {
+            out.push(finding);
         }
-        let two = big.len() > 1;
-        let text = format!(
-            "{locus} {unit} repeat {cn}, {} allele{} expanded (66 or more) (ExpansionHunter estimate)",
-            if two { "two" } else { "one" },
-            if two { "s" } else { "" }
-        );
-        out.push(Finding::new(
-            locus,
-            text,
-            u8::try_from(big.len()).unwrap_or(u8::MAX),
-        ));
         Ok(())
     };
     sample_vcf(path, sample, true, |_| {}, record)?;
-    Ok(out)
+    let uncalled = REPEATS
+        .iter()
+        .map(|(l, _, _)| *l)
+        .filter(|l| list.contains(l) && !called.contains(l))
+        .collect();
+    Ok((out, uncalled))
+}
+
+/// Each FXN repeat estimate with its own interval, as `fmr1` reads FMR1:
+/// an allele is expanded when its interval lies at `least` (66 GAA) or more;
+/// an estimate or an interval upper bound that reaches 66 with an interval
+/// that crosses it, a FILTER other than PASS or `.`, an unread estimate or
+/// no usable interval makes the finding unresolved (`low`), not expanded,
+/// also when no estimate reaches 66. FXN is autosomal, so a negative also
+/// needs two called genotypes with usable estimates. An allele
+/// whose interval lies at 66 or more on a passing call stays expanded beside
+/// an unresolved one (`repeat_expanded`); the finding stays `low`, so no
+/// transmission is modelled. A call whose two copies were both sized from
+/// the same pooled in-repeat reads (`pooled`) is unresolved, and no allele
+/// of it counts as expanded: the reads do not say how the repeat splits
+/// between the copies.
+fn fxn(
+    cn: &str,
+    ci: Option<&str>,
+    filter: &str,
+    least: i64,
+    unit: &str,
+    pooled: bool,
+    gt: &str,
+) -> Option<Finding> {
+    let band = |n: i64| {
+        if n >= least {
+            "expanded range"
+        } else {
+            "under the expanded range"
+        }
+    };
+    let estimates: Vec<_> = cn.split('/').collect();
+    let intervals: Vec<_> = ci
+        .unwrap_or("")
+        .split('/')
+        .map(|r| {
+            let (lo, hi) = r.split_once('-')?;
+            let (lo, hi) = (lo.parse::<i64>().ok()?, hi.parse::<i64>().ok()?);
+            (0 <= lo && lo <= hi).then_some((lo, hi))
+        })
+        .collect();
+    // A failed FILTER, or intervals that do not pair one to one with the
+    // estimates, leave every allele unsupported.
+    let usable = matches!(filter, "PASS" | ".") && intervals.len() == estimates.len();
+    let mut expanded = 0u8;
+    let mut supported = 0u8;
+    let mut candidate = intervals.iter().flatten().any(|&(_, hi)| hi >= least);
+    let mut calls = og_summary::collect::group_c::repeat_calls(gt, estimates.len());
+    let mut unresolved = !usable || estimates.len() != 2 || pooled;
+    let mut alleles = Vec::new();
+    for (i, estimate) in estimates.iter().enumerate() {
+        if !calls.next().unwrap_or(false) {
+            unresolved = true;
+            alleles.push("genotype not called, repeat estimate unresolved".to_owned());
+            continue;
+        }
+        let reported_interval = intervals.get(i).copied().flatten();
+        let Some(n) = estimate.parse::<i64>().ok().filter(|&n| n >= 0) else {
+            unresolved = true;
+            alleles.push(reported_interval.map_or_else(
+                || "unresolved repeat estimate".to_owned(),
+                |(lo, hi)| format!("unresolved repeat estimate ({lo}–{hi} interval)"),
+            ));
+            continue;
+        };
+        candidate |= n >= least;
+        let label = match reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi) {
+            Some((lo, hi)) if band(lo) == band(hi) => {
+                expanded += u8::from(!pooled && lo >= least);
+                supported += u8::from(usable && !pooled && lo >= least);
+                format!("{n} {unit} ({lo}–{hi}, {})", band(n))
+            }
+            Some((lo, hi)) => {
+                unresolved = true;
+                format!("{n} {unit} ({lo}–{hi}, interval crosses {least})")
+            }
+            None => {
+                unresolved = true;
+                match reported_interval {
+                    Some((lo, hi)) => format!(
+                        "{n} {unit} ({}, reported interval {lo}–{hi} conflicts with the estimate)",
+                        band(n)
+                    ),
+                    None => format!("{n} {unit} ({}, no usable interval)", band(n)),
+                }
+            }
+        };
+        alleles.push(label);
+    }
+    if estimates.len() == 1 {
+        alleles.push("second copy not reported".to_owned());
+    }
+    let pooled_note = if pooled {
+        "; both copies sized from the same in-repeat reads, so neither count is its copy's own"
+    } else {
+        ""
+    };
+    // A negative needs a usable estimate under 66 with its interval for
+    // both copies: a failed call or an unread copy stays unresolved, never
+    // "0 expanded".
+    if !candidate && !unresolved {
+        return None;
+    }
+    let mut f = Finding::new(
+        "FXN",
+        format!(
+            "FXN {}{pooled_note} (ExpansionHunter estimate, FILTER {filter}; expanded is {least} or more)",
+            alleles.join(" / ")
+        ),
+        expanded,
+    );
+    f.low = unresolved;
+    f.repeat_expanded = supported;
+    f.unconfirmed = unresolved && supported == 0;
+    Some(f)
 }
 
 /// Each FMR1 repeat estimate and its own interval, including a repeat
@@ -897,10 +1045,14 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
             (0 <= lo && lo <= hi).then_some((lo, hi))
         })
         .collect();
+    // A failed FILTER, or intervals that do not pair one to one with the
+    // estimates, leave every allele unsupported.
+    let usable = matches!(filter, "PASS" | ".") && intervals.len() == estimates.len();
     let mut expanded = 0u8;
+    let mut supported = 0u8;
     let mut premutations = 0u8;
     let mut candidate = intervals.iter().flatten().any(|&(_, hi)| hi >= 55);
-    let mut unresolved = !matches!(filter, "PASS" | ".") || intervals.len() != estimates.len();
+    let mut unresolved = !usable;
     let mut alleles = Vec::new();
     for (i, estimate) in estimates.iter().enumerate() {
         let size = estimate.parse::<i64>().ok().filter(|&n| n >= 0);
@@ -918,6 +1070,7 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
         let interval = reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi);
         let label = if let Some((lo, hi)) = interval {
             expanded += u8::from(lo >= 55);
+            supported += u8::from(usable && lo >= 55);
             premutations += u8::from(lo >= 55 && hi <= 200);
             unresolved |= band(lo) != band(hi);
             if band(lo) == band(hi) {
@@ -959,6 +1112,7 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
     f.fmr1_premutations = premutations;
     f.modelable_gt = !unresolved && matches!(estimates.len(), 1 | 2);
     f.low = unresolved;
+    f.repeat_expanded = supported;
     Some(f)
 }
 

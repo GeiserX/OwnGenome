@@ -284,32 +284,72 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("X-linked findings", x_linked.len().to_string());
             out.fact(
                 "Genes with findings in one partner",
-                default(d, "one_partner", "0"),
+                og_render::sections::couple::one_partner_only(
+                    &default(d, "one_partner", "0"),
+                    array(d, "one_partner_not_assessed")?.len(),
+                ),
             );
-            let rows = [("Both have findings", shared), ("X-linked", x_linked)]
-                .into_iter()
-                .flat_map(|(label, items)| {
-                    items.iter().map(move |x| {
-                        let current = current_couple_assessment(x);
-                        vec![
-                            label.to_owned(),
-                            cell(val(x, "gene")),
-                            if current {
-                                cell(val(x, "condition"))
-                            } else {
-                                ".".to_owned()
-                            },
-                            if current {
-                                cell(val(x, "risk"))
-                            } else {
-                                COUPLE_RERUN.to_owned()
-                            },
-                            cell(val(x, "own")),
-                            cell(val(x, "partner_findings")),
-                        ]
-                    })
+            let unassessed = array(d, "one_partner_not_assessed")?;
+            let unresolved = array(d, "unresolved")?;
+            if !unassessed.is_empty() {
+                out.fact(
+                    "Genes with findings in one partner, the other not fully assessed",
+                    unassessed.len().to_string(),
+                );
+            }
+            if !unresolved.is_empty() {
+                out.fact(
+                    "Genes with unresolved findings, not counted as a change",
+                    unresolved.len().to_string(),
+                );
+            }
+            // The row's explanation says why it is not counted, and names
+            // what was not assessed in the other partner: the card says it,
+            // not only the finding page.
+            out.lines = [
+                ("one partner, the other not fully assessed", unassessed),
+                ("unresolved, not counted as a change", unresolved),
+            ]
+            .into_iter()
+            .flat_map(|(label, items)| {
+                items.iter().map(move |x| {
+                    format!(
+                        "{}, {label}: {}",
+                        cell(val(x, "gene")),
+                        cell(val(x, "explanation"))
+                    )
                 })
-                .collect();
+            })
+            .collect();
+            let rows = [
+                ("Both have findings", shared),
+                ("X-linked", x_linked),
+                ("One partner, the other not fully assessed", unassessed),
+                ("Unresolved, not counted as a change", unresolved),
+            ]
+            .into_iter()
+            .flat_map(|(label, items)| {
+                items.iter().map(move |x| {
+                    let current = current_couple_assessment(x);
+                    vec![
+                        label.to_owned(),
+                        cell(val(x, "gene")),
+                        if current {
+                            cell(val(x, "condition"))
+                        } else {
+                            ".".to_owned()
+                        },
+                        if current {
+                            cell(val(x, "risk"))
+                        } else {
+                            COUPLE_RERUN.to_owned()
+                        },
+                        cell(val(x, "own")),
+                        cell(val(x, "partner_findings")),
+                    ]
+                })
+            })
+            .collect();
             out.table(
                 &[
                     "Result",
@@ -870,16 +910,24 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
         });
     }
     let cp = data(summary, "couple");
-    for key in ["shared", "x_linked"] {
+    for key in [
+        "shared",
+        "x_linked",
+        "one_partner_not_assessed",
+        "unresolved",
+    ] {
         for x in rows(val(cp, key)) {
             add_row(found, "couple", Level::Review, || {
                 object_row(x)?;
                 let gene = val(x, "gene");
                 let g = text(gene);
-                let label = if key == "shared" {
-                    format!("Both partners have findings in {g}")
-                } else {
-                    format!("X-linked finding in {g}")
+                let label = match key {
+                    "shared" => format!("Both partners have findings in {g}"),
+                    "x_linked" => format!("X-linked finding in {g}"),
+                    "unresolved" => format!("Unresolved finding in {g}, not counted as a change"),
+                    _ => format!(
+                        "One partner has a finding in {g}, the other was not fully assessed"
+                    ),
                 };
                 let current = current_couple_assessment(x);
                 let risk = if current {

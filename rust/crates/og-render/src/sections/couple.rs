@@ -1,5 +1,7 @@
 //! Step 39's couple carrier screen: the counts, then each shared and
-//! X-linked gene with the chance for a child and both partners' findings.
+//! X-linked gene with the chance for a child and both partners' findings,
+//! each one-partner gene whose other partner was not fully assessed, and
+//! each gene with unresolved evidence only.
 
 use crate::model::{Card, HtmlPart, Line, Malformed, State, Summary};
 use crate::notes::COUPLE_NOTE;
@@ -13,14 +15,33 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         None => "the partner".to_owned(),
     };
     let count = |k: &str| -> Result<usize, Malformed> { d.get(k)?.map_or(Ok(0), |v| v.len()) };
-    let mut out = vec![format!(
+    let partial = count("one_partner_not_assessed")?;
+    let mut head = format!(
         "Partner: {partner}. Genes where both carry a change: {}; X-linked findings: {}; genes where only \
          one partner carries a change: {}",
         count("shared")?,
         count("x_linked")?,
-        d.s_or("one_partner", "0")?
-    )];
-    for (label, key) in [("Shared", "shared"), ("X-linked", "x_linked")] {
+        one_partner_only(&d.s_or("one_partner", "0")?, partial)
+    );
+    if partial > 0 {
+        head += &format!(
+            "; genes where one partner carries a change and the other was not fully assessed: {partial}"
+        );
+    }
+    let unresolved = count("unresolved")?;
+    if unresolved > 0 {
+        head += &format!("; genes with unresolved findings, not counted as a change: {unresolved}");
+    }
+    let mut out = vec![head];
+    for (label, key) in [
+        ("Shared", "shared"),
+        ("X-linked", "x_linked"),
+        (
+            "One partner, the other not fully assessed",
+            "one_partner_not_assessed",
+        ),
+        ("Unresolved, not counted as a change", "unresolved"),
+    ] {
         let Some(list) = d.get(key)? else { continue };
         for x in list.items()? {
             let current = !x.s_or("genotype_model", "")?.is_empty();
@@ -51,6 +72,16 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     out.push(COUPLE_NOTE.to_owned());
     Ok(out)
+}
+
+/// The one-partner-only count: `one_partner` counts every one-partner row
+/// (in every summary version), and `partial` of them have a partner not
+/// fully assessed. A count that is not a number is shown as it is.
+pub fn one_partner_only(one_partner: &str, partial: usize) -> String {
+    one_partner.parse::<usize>().map_or_else(
+        |_| one_partner.to_owned(),
+        |n| n.saturating_sub(partial).to_string(),
+    )
 }
 
 /// The text report's block.
