@@ -8,7 +8,7 @@
   "declared_sex": "male"
  },
  "databases": {
-  "clinvar_release": "2026-10-01",
+  "clinvar_release": null,
   "cpsr_clinvar_release": "20250901",
   "hla_database": "IPD-IMGT/HLA 3.60\textra"
  },
