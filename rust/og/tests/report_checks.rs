@@ -1394,8 +1394,9 @@ fn the_telomere_mosaic_paralog_and_export_cards() {
     for t in [txt.as_str(), card_m] {
         assert!(
             t.contains("population-level association, not a diagnosis")
-                && t.contains("Below about 10% of the cells"),
-            "mosaic: population-level, not a diagnosis, and the 10% floor"
+                && t.contains("about 10% of the cells from depth noise between libraries")
+                && !t.contains("nothing can be told at 30x"),
+            "mosaic: population-level, not a diagnosis, and the 10% floor of the depth method"
         );
     }
     assert!(
