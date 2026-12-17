@@ -405,6 +405,42 @@ fn cpsr_separates_confirmation_from_numeric_depth_failures() {
 }
 
 #[test]
+fn cpsr_names_each_final_plp_row_and_a_recessive_carrier() {
+    use og_render::sections::{clinvar::D, cpsr};
+
+    let data = loads(
+        r#"{"call_floor_dp":10,"low_confidence":0,"plp":[
+            {"gene":"MUTYH","variant":"1:45331556 C>T","final":"Pathogenic","genotype":"heterozygous",
+             "inheritance":"AR","dp":30,"low_confidence":false},
+            {"gene":"BRCA2","variant":"13:32340300 G>A","final":"Pathogenic","genotype":"heterozygous",
+             "inheritance":"AD","dp":30,"low_confidence":false},
+            {"gene":"NTHL1","variant":"16:2046000 G>A","final":"Likely_Pathogenic","genotype":"heterozygous",
+             "inheritance":"AR","dp":30,"low_confidence":false},
+            {"gene":"NTHL1","variant":"16:2047000 C>T","final":"Pathogenic","genotype":"heterozygous",
+             "inheritance":"AR","dp":30,"low_confidence":false},
+            {"gene":"APC","variant":"5:112800000 T>C","final":"Benign","cpsr":"Pathogenic",
+             "genotype":"heterozygous","inheritance":"AD","dp":30,"low_confidence":false}
+        ]}"#,
+    )
+    .unwrap();
+    let databases = loads("{}").unwrap();
+    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+    let text = lines.join("\n");
+    has(
+        &text,
+        &[
+            "Final P/LP rows (gene, variant, genotype, inheritance): 4",
+            "MUTYH 1:45331556 C>T (heterozygous; inheritance AR): final Pathogenic; one heterozygous variant in a recessive gene: compatible with carrier status, not with the condition on its own",
+            "BRCA2 13:32340300 G>A (heterozygous; inheritance AD): final Pathogenic; a variant classification; personal cancer risk depends on the condition",
+            "NTHL1 16:2046000 G>A (heterozygous; inheritance AR): final Likely_Pathogenic; recessive gene: the genotype and phase need review",
+        ],
+    );
+    // Only CPSR's own class calls APC P/LP; its final class is Benign.
+    assert!(!text.contains("APC 5:112800000 T>C ("), "{text}");
+    assert_eq!(text.matches("carrier status").count(), 1, "{text}");
+}
+
+#[test]
 fn export_and_mosaic_sections_validate_with_the_same_summary_schema() {
     let sample = Sample::new("report-export-mosaic", "S");
     put_export(&sample);
