@@ -36,6 +36,7 @@ const AR_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1333/";
 /// female, so the reading of a 36-37 CAG allele follows the copy count.
 const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG repeats are a reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA): it may or may not cause the disease; full penetrance starts at 38. A clinical test can confirm the size.";
 const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
+const JPH3_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1529/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -450,6 +451,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Clinical testing can confirm the repeat length and check for interruptions. The estimate alone cannot predict whether symptoms will develop.",
             ZFHX3_CITATION,
         ),
+        "JPH3" if (29..=39).contains(&n) => (
+            "uncertain",
+            "Alleles of 29–39 repeats may be premutations or have reduced penetrance for Huntington disease-like 2. A clinical test can confirm the size.",
+            JPH3_CITATION,
+        ),
         _ => return None,
     };
     Some(ClinicalBand {
@@ -527,6 +533,11 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             46,
             "Short-read estimates in this range have been reported in people with SCA4. Confirm the repeat length and check for interruptions with a clinical test. The estimate alone cannot predict whether symptoms will develop.",
             ZFHX3_CITATION,
+        ),
+        "JPH3" => (
+            40,
+            "This is in the range of 40 or more repeats associated with Huntington disease-like 2. Confirm the repeat size clinically.",
+            JPH3_CITATION,
         ),
         _ => return None,
     };
@@ -1090,7 +1101,8 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 clinical_status = Some("not_graded");
             } else if matches!(
                 rep.as_str(),
-                "ATXN1"
+                "JPH3"
+                    | "ATXN1"
                     | "PHOX2B"
                     | "PABPN1"
                     | "FMR1"
