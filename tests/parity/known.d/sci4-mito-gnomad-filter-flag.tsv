@@ -1,0 +1,5 @@
+mito-annotate	clinvar-gnomad	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+mito-annotate	clinvar-mt	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+mito-annotate	clinvar-no-chrm	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+mito-annotate	none-given	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+mito-annotate	files-missing	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
