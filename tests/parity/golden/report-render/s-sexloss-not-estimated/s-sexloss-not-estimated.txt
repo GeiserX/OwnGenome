@@ -321,7 +321,7 @@
   More routes, and the files to share: https://github.com/GeiserX/OwnGenome/blob/main/docs/37-y-haplogroup.md#explore-your-branch-further
   Nothing is uploaded by this pipeline. The docs link lists the files each service reads, which steps 12 and 37 write when they run, and what an upload shares.
 
-## Y Placement on the Current Public Tree
+## Y Placement on the Pinned YFull Tree
 ---
   Branch: R-Z2105 (level 12, ISOGG 2026)
   Path SNPs: 30 derived, . ancestral, . no call; 400 SNPs called at depth . or more

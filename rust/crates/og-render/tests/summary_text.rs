@@ -289,7 +289,7 @@ fn the_second_y_placement_and_haplocheck_have_their_own_lines() {
             html,
             &[
                 "YES, two mtDNA haplogroups",
-                "Y Placement on the Current Public Tree",
+                "Y Placement on the Pinned YFull Tree",
                 "<td>R-FT12345</td>",
                 "<td>A0-T</td>",
             ],
