@@ -566,7 +566,7 @@ fn with_lacks(mut row: Row, lacks: &[String], used: &[&Site]) -> Row {
 /// What lacking HPA-1a means beyond the shared platelet text: only an
 /// HPA-1a-negative person can make anti-HPA-1a, so an HPA-1a/1a person who
 /// lacks HPA-1b never gets it.
-const HPA1A_MEANING: &str = "HPA-1a is the platelet antigen most often behind FNAIT and post-transfusion purpura in white populations: an HPA-1a-negative (HPA-1b/1b) mother can make anti-HPA-1a against an HPA-1a-positive baby";
+const HPA1A_MEANING: &str = "HPA-1a is the platelet antigen most often behind FNAIT in white populations: an HPA-1a-negative (HPA-1b/1b) mother can make anti-HPA-1a against an HPA-1a-positive baby";
 
 /// The table's meaning column for the antigens the person lacks, as a note
 /// part: `lacks HPA-1a: <meaning>`. Only rows with a meaning (HPA, HNA) give one.
