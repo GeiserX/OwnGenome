@@ -169,6 +169,33 @@ fn a_failed_step_says_so_under_not_run() {
 }
 
 #[test]
+fn a_skipped_step_says_why_under_not_run() {
+    let d = Dir::new("post-skipped");
+    d.put(
+        "S/logs/run_status.tsv",
+        "meta\tstarted_epoch\t1577836800\nstep\t08\tskipped (no BAM)\n\
+         step\t16b\tskipped (data not installed: reference/x)\nstep\t18\tskipped ()\n",
+    );
+    let v = summary(&d);
+    let not_run = texts(at(&v, &["not_run"]));
+    assert!(
+        not_run.contains(&"HLA typing (T1K) (skipped: no BAM)".to_owned()),
+        "{not_run:?}"
+    );
+    assert!(
+        not_run
+            .contains(&"Coverage (mosdepth) (skipped: data not installed: reference/x)".to_owned()),
+        "{not_run:?}"
+    );
+    // Control: a step with no row, or a row with no reason, stays a bare title.
+    assert!(not_run.iter().any(|x| x == "ClinVar screen"), "{not_run:?}");
+    assert!(
+        !not_run.iter().any(|x| x.contains("skipped: )")),
+        "{not_run:?}"
+    );
+}
+
+#[test]
 fn step_35s_hba_count_assesses_hba() {
     let d = Dir::new("post-assessed");
     d.put(
