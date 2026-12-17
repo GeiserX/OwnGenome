@@ -76,7 +76,7 @@ How to read the genotype line:
 | Genotype line | Meaning |
 |---|---|
 | `A/A (homozygous reference, inside the reference block ...)` | you match the reference here; the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
-| `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field. A VCF 4.4 or later GT can open with a phase mark (`/0/1`, `\|0\|1`); it names no allele. A leading `/` marks the first allele unphased |
+| `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field. A VCF 4.4 or later GT can open with a phase mark (examples under this table); it names no allele. A leading slash marks the first allele unphased, a leading vertical bar phased |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
 | `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, a failed caller filter, or a reference block of more than one base that records neither its lowest depth (MIN_DP) nor a genotype quality. The original GT and available depth and quality are shown |
@@ -84,6 +84,13 @@ How to read the genotype line:
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `not resolved (the annotated VCF calls a variant at this position but the gVCF has a reference block here ...)` | step 13 left-aligns indels and the gVCF keeps the caller's position, so in a repeat one indel can sit at different positions in the two files. The `gVCF reading:` line below shows what the block says; read the `variant:` line and check the reads |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
+
+A VCF 4.4 or later GT that opens with a phase mark, unphased and phased:
+
+```text
+/0/1
+|0|1
+```
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. A block's DP is not the depth at each of its bases, so a block of more than one base with no minimum depth counts only when it has a genotype quality. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
