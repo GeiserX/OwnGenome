@@ -1,0 +1,3 @@
+str-catalog	release	catalog.json	FMR1 and C9ORF72 take the RareRepeat type and off-target regions of ExpansionHunter v5.0.0's bundled GRCh38 catalog, so ExpansionHunter sizes them past the fragment length
+str-catalog	release-extra	catalog.json	FMR1 and C9ORF72 take the RareRepeat type and off-target regions of ExpansionHunter v5.0.0's bundled GRCh38 catalog, so ExpansionHunter sizes them past the fragment length
+str-catalog	release-no-ranges	catalog.json	FMR1 and C9ORF72 take the RareRepeat type and off-target regions of ExpansionHunter v5.0.0's bundled GRCh38 catalog, so ExpansionHunter sizes them past the fragment length
