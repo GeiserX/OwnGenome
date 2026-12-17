@@ -110,9 +110,9 @@
 ---
   PASS variants: 7
   Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 1
-  Length heteroplasmy in the D-loop poly-C tracts (m.303-315, m.16184-16193; common, usually technical): 2
+  Calls in the D-loop poly-C tracts (m.303-315, m.16184-16193; length variants and substitutions, common and artefact-prone): 2
     chrM:302 A>AC,ACC  AF 0.3
-    chrM:16189 T>C  AF 0.5
+    chrM:16189 T>C  AF 0.5  (substitution, not a length change; not counted as heteroplasmy)
   Annotation (mito/S_chrM_annotated.tsv): ClinVar 2026-10-01; gnomAD not annotated: no file
   ClinVar pathogenic or likely pathogenic: 1
   Heteroplasmic, or in ClinVar with a class other than benign:
