@@ -92,9 +92,9 @@
 ---
   KIV-2 repeats: too little depth
     .
-  KIV-2 4925G>A null allele (rs1484919544): not assessed
+  KIV-2 4925G>A splice variant (rs1484919544): not assessed
     LPA KIV-2 4925G>A: not assessed, step 46 wrote no S_lpa_kiv2_4925.tsv (a run from before this reader, or the check did not run).
-    A null allele lowers the Lp(a) made from the copies it sits on; the Lp(a) blood test is the measure.
+    This splice variant lowers, but does not abolish, the Lp(a) made from the copies that carry it; the Lp(a) blood test is the measure.
   rs10455872: . (not read)
   A blood test measures your Lp(a) level.
   .
