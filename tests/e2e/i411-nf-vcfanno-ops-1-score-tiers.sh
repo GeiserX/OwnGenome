@@ -131,7 +131,8 @@ check_eq "CLINICAL_FILTER reports one row per high-score hit" \
 run_step 30-vcfanno.sh "$S"
 check_step_exit 30-vcfanno.sh
 
-run_step 23-clinical-filter.sh "$S"
+# Step 23 reads step 30's vcfanno output.
+OG_CLINICAL_INPUT=annotated run_step 23-clinical-filter.sh "$S"
 check_step_exit 23-clinical-filter.sh
 check_eq "step 23's missense tier keeps the missense records and leaves out the synonymous one with REVEL 0.9" \
   "$(bcf query -f '%ID\n' "${S}/clinical/${S}_missense_deleterious.vcf.gz" | paste -sd, -)" \
