@@ -1,0 +1,6 @@
+chip	report-calls	S_chip.tsv	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-calls	stdout	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-table	S_chip.tsv	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-table	stdout	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-overlap	S_chip.tsv	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-overlap	stdout	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
