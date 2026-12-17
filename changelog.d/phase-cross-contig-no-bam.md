@@ -1,0 +1,1 @@
+- Compound-het phase: a VCF-only run (no BAM) with an X/Y PAR pair no longer loses its whole phase table. Step 31 now marks every pair on two contigs as "the two variants are on different contigs", with or without a BAM, and the summary skips that one row instead of rejecting the table.

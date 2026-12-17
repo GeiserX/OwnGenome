@@ -43,6 +43,10 @@ const PAIRED: u16 = 0x1;
 const PROPER_PAIR: u16 = 0x2;
 /// Provenance of phase assessed with the current read filters.
 pub const PROVENANCE_COLUMN: &str = "PGP_READ_PHASE_V2";
+/// The `PHASE_NOTE` of a pair whose two variants lie on different contigs.
+/// og-summary reads this exact text to skip such a row, so both use this one
+/// definition.
+pub const DIFFERENT_CONTIGS_NOTE: &str = "the two variants are on different contigs";
 /// The columns of the pairs table.
 pub const COLUMNS: [&str; 13] = [
     "GENE",
@@ -326,13 +330,14 @@ pub fn phase(
     for (gene, v1, v2) in pairs {
         let unread = |note: String| ("unknown", None, note);
         let (phase, counts, note) = match (skip, reads.as_deref_mut()) {
+            // First, so every path (a skip reason, no BAM, a BAM without the
+            // contig) writes the note og-summary reads to skip the row.
+            _ if v1.0 != v2.0 => unread(DIFFERENT_CONTIGS_NOTE.to_owned()),
             (Some(why), _) => unread(why.to_owned()),
             (None, None) => unread(String::new()),
             (None, Some(r)) => {
                 if r.contig(&v1.0).is_none() {
                     unread(format!("the BAM has no contig {}", v1.0))
-                } else if v1.0 != v2.0 {
-                    unread("the two variants are on different contigs".to_owned())
                 } else if complex_allele(&v1.2, &v1.3) || complex_allele(&v2.2, &v2.3) {
                     unread("a complex allele: not phased from the reads".to_owned())
                 } else {
@@ -792,7 +797,7 @@ mod tests {
             v2: ("chr2".into(), 200, "G".into(), "T".into()),
             phase: "unknown",
             counts: None,
-            note: "the two variants are on different contigs".into(),
+            note: DIFFERENT_CONTIGS_NOTE.into(),
         }];
         let map = variant_phase(&rows);
         assert_eq!(
@@ -807,5 +812,24 @@ mod tests {
             !map.contains_key(&["chr1".into(), "200".into(), "G".into(), "T".into()]),
             "v2 must not be keyed under v1's contig"
         );
+    }
+
+    #[test]
+    fn a_cross_contig_pair_gets_the_different_contigs_note_without_a_bam() {
+        // A VCF-only run (no BAM, so a skip reason, or no reads at all): the
+        // note still says the two variants are on different contigs, so
+        // og-summary can skip the row instead of failing the whole table.
+        let pair: Pair = (
+            "SHOX".into(),
+            ("chrX".into(), 600_000, "C".into(), "T".into()),
+            ("chrY".into(), 600_000, "C".into(), "T".into()),
+        );
+        for skip in [Some("no BAM: a VCF-only run"), None] {
+            let rows = phase(vec![pair.clone()], None, skip).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].phase, "unknown", "{skip:?}");
+            assert_eq!(rows[0].counts, None, "{skip:?}");
+            assert_eq!(rows[0].note, DIFFERENT_CONTIGS_NOTE, "{skip:?}");
+        }
     }
 }

@@ -4,7 +4,7 @@ use super::clinvar::{Condition, Floor};
 use super::model::obj;
 use super::two_hits::{Deletion, VKey};
 use indexmap::IndexMap;
-use og_bam::comphet::PROVENANCE_COLUMN;
+use og_bam::comphet::{DIFFERENT_CONTIGS_NOTE, PROVENANCE_COLUMN};
 use og_clinvar::biallelic_diploid_alt_copies;
 use og_vcf::Gt;
 use pycompat::json::Value;
@@ -411,12 +411,15 @@ impl Context {
                     })
                 },
             )
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .collect();
         Ok(())
     }
 }
 
-fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'static str> {
+fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<Option<ReadPair>, &'static str> {
     let get = |key| {
         super::text::cell(row, key)
             .filter(|s| !s.is_empty())
@@ -462,15 +465,31 @@ fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'s
     };
     let a = allele("POS_1", "REF_1", "ALT_1")?;
     let b = allele("POS_2", "REF_2", "ALT_2")?;
+    let gene = get("GENE")?;
+    // Step 31 writes one CHROM column. For a pair on two contigs (such as a
+    // chrX/chrY PAR call with the same POS/REF/ALT), rebuilding both alleles
+    // under that one contig makes `a == b`. Skip an unbacked cross-contig row
+    // instead of rejecting the whole table or keying the second allele under
+    // the first contig.
+    let cross_contig = matches!(link, PhaseLink::Uninformative)
+        && matches!(
+            (get("CIS_READS")?, get("TRANS_READS")?),
+            (".", ".") | ("0", "0")
+        )
+        && super::text::cell(row, "DISTANCE").is_none_or(|d| d == ".")
+        && super::text::cell(row, "PHASE_NOTE") == Some(DIFFERENT_CONTIGS_NOTE);
+    if cross_contig {
+        return Ok(None);
+    }
     if a == b {
         return Err("a phase row links an allele to itself");
     }
-    Ok(ReadPair {
-        gene: get("GENE")?.into(),
+    Ok(Some(ReadPair {
+        gene: gene.into(),
         a,
         b,
         link,
-    })
+    }))
 }
 
 /// Step 06's indexed, normalized sample VCF still holds the ALT alleles
@@ -1889,4 +1908,52 @@ mod tests {
             assert_eq!(ctx.phase.len(), 1, "{bad}");
         }
     }
+
+    #[test]
+    fn cross_contig_par_pair_does_not_fail_phase_table_as_self_link() {
+        let dir = crate::testutil::Dir::new("phase-cross-contig-par");
+        let header = format!(
+            "{PROVENANCE_COLUMN}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tDISTANCE\tGENE\tCIS_READS\tTRANS_READS\tPHASE\tPHASE_NOTE\n"
+        );
+        let trans = "S\tchr1\t45330500\tC\tT\t45331500\tG\tA\t1000\tMUTYH\t0\t12\ttrans\t12 of 12 reads or read pairs show the two variants on different copies\n";
+        let par_cross_contig = "S\tchrX\t600000\tC\tT\t600000\tC\tT\t.\tSHOX\t0\t0\tunknown\tthe two variants are on different contigs\n";
+        let path = dir.put("phase.tsv", format!("{header}{trans}{par_cross_contig}"));
+        let mut ctx = Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+        ctx.load_phase(&path, "S", "phase.tsv").unwrap();
+        let key: VKey = ("1".into(), 45_330_500, "C".into(), "T".into());
+        assert!(
+            ctx.evidence.complete(&key, true),
+            "{:?}",
+            ctx.evidence.notes(&key, true)
+        );
+        assert_eq!(ctx.phase.len(), 1);
+        assert_eq!(ctx.phase[0].gene, "MUTYH");
+        assert!(matches!(ctx.phase[0].link, PhaseLink::Trans));
+
+        // True self-links stay rejected: read-backed counts, a non-zero
+        // uninformative count, a same-contig note, or a numeric distance.
+        for bad in [
+            "S\tchrX\t600000\tC\tT\t600000\tC\tT\t0\tSHOX\t0\t12\ttrans\t12 of 12 reads or read pairs show the two variants on different copies\n",
+            "S\tchrX\t600000\tC\tT\t600000\tC\tT\t.\tSHOX\t0\t12\ttrans\tthe two variants are on different contigs\n",
+            "S\tchrX\t600000\tC\tT\t600000\tC\tT\t.\tSHOX\t1\t0\tunknown\tthe two variants are on different contigs\n",
+            "S\tchrX\t600000\tC\tT\t600000\tC\tT\t0\tSHOX\t0\t0\tunknown\tno read or read pair covers both positions\n",
+            "S\tchrX\t600000\tC\tT\t600000\tC\tT\t0\tSHOX\t0\t0\tunknown\tthe two variants are on different contigs\n",
+        ] {
+            let path = dir.put("bad.tsv", format!("{header}{trans}{bad}"));
+            let mut ctx =
+                Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+            ctx.load_phase(&path, "S", "bad.tsv").unwrap();
+            assert!(!ctx.evidence.complete(&key, true), "{bad}");
+            assert!(
+                ctx.evidence
+                    .notes(&key, true)
+                    .iter()
+                    .any(|note| note.contains("a phase row links an allele to itself")),
+                "{bad}: {:?}",
+                ctx.evidence.notes(&key, true)
+            );
+            assert_eq!(ctx.phase.len(), 1, "{bad}");
+        }
+    }
+
 }
