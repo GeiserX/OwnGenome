@@ -139,7 +139,7 @@
     m.8344A>G (MT-TK)  AF 0.30  filter weak_evidence  MERRF (myoclonic epilepsy with ragged-red fibres); ClinVar 9579; PMID 2112427. Usually heteroplasmic; the level differs between tissues. Call failed the allele filter.
     m.11778G>A (MT-ND4)  AF 0.99  filter PASS  Leber hereditary optic neuropathy (LHON); ClinVar 9708; PMID 3201231. Usually homoplasmic; not everyone who carries it loses vision.
   Large deletions (eKLIPse): 3, of them 1 named in assets/mito_confirmed.tsv; listed: named ones and any at 1.0% or more
-    m.8470_13446del (4977 bp)  level 0.5%  The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome; ClinVar 430680 (m.8483_13459del); PMID 2711184, 2541333, 20301382
+    m.8470_13446del (4977 bp)  level 0.5%  Low level: traces like this build up with age in healthy tissue and do not by themselves indicate the disease named here.  The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome; ClinVar 430680 (m.8483_13459del); PMID 2711184, 2541333, 20301382
     m.101_199del (None bp)  level 2.5%
   A single large mtDNA deletion is often found in muscle and not in blood (except in Pearson syndrome), so a blood sample with none does not rule one out (docs/20-mtoolbox.md).
   mtDNA copy number: not assessed (unknown)
