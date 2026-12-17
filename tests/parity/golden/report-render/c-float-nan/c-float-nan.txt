@@ -129,7 +129,7 @@
   ClinVar pathogenic or likely pathogenic: 1
   Heteroplasmic, or in ClinVar with a class other than benign:
     chrM:3243 A>G  AF 0.40  ClinVar Pathogenic (criteria; MELAS)  gnomAD AF hom 0, het 0
-    chrM:302 A>AC  AF 0.3  not in ClinVar  not in gnomAD  poly-C tract; origin edge
+    chrM:302 A>AC  AF 0.3  not in ClinVar  not in gnomAD  poly-C tract; origin edge; artifact-prone site
     chrM:500 C>T  AF 0.99  ClinVar Uncertain_significance (.; .)  not in gnomAD  origin edge
   Confirmed disease variants (assets/mito_confirmed.tsv): 1
     m.3243A>G (MT-TL1)  AF nan  filter PASS  MELAS (mitochondrial encephalomyopathy, lactic acidosis and stroke-like episodes); maternally inherited diabetes and deafness; ClinVar 9589; PMID 2102678. Usually heteroplasmic; the level differs between tissues and is often lower in blood than in muscle or urine.

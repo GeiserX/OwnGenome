@@ -70,6 +70,9 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     if g("low_af")?.is_some_and(truthy) {
         flags.push("low AF (<10%)");
     }
+    if g("artifact_prone")?.is_some_and(truthy) {
+        flags.push(ARTIFACT_PRONE_TEXT);
+    }
     if g("origin_unresolved")?.is_some_and(truthy) {
         flags.push(UNRESOLVED);
     }
@@ -87,6 +90,26 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
         py(need(v, "ref", p)?)?,
         py(need(v, "alt", p)?)?,
         val(g("af")?)?
+    ))
+}
+
+/// The flag on a call at one of the artifact-prone chrM sites.
+const ARTIFACT_PRONE_TEXT: &str = "artifact-prone site";
+
+/// The line or stat label for heteroplasmic calls at artifact-prone sites,
+/// which the summary counts apart from the heteroplasmic count.
+fn artifact_label(d: &Section<'_>) -> Result<String, Malformed> {
+    let sites = match d.get("artifact_prone_sites")?.filter(|v| truthy(v)) {
+        Some(r) => items(Some(r), "sections.mito.data.artifact_prone_sites")?
+            .iter()
+            .map(|x| text_of(x, "an artifact-prone site"))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(", "),
+        None => "m.301, m.302, m.310, m.316, m.3107, m.16182".to_owned(),
+    };
+    Ok(format!(
+        "Flagged at artifact-prone sites, not in the heteroplasmic count ({sites}; often \
+         technical, confirm before acting)"
     ))
 }
 
@@ -120,6 +143,9 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             "Flagged low-AF heteroplasmy (AF < 10%): {}",
             py(n)?
         ));
+    }
+    if let Some(n) = d.get("heteroplasmic_artifact_prone")?.filter(|v| truthy(v)) {
+        lines.push(format!("{}: {}", artifact_label(d)?, py(n)?));
     }
     if let Some(sp) = d.get("shifted_pass")?.filter(|v| truthy(v)) {
         lines.push(format!(
@@ -421,6 +447,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             count(py(n)?, true),
         ));
     }
+    if let Some(n) = mi
+        .get("heteroplasmic_artifact_prone")?
+        .filter(|v| truthy(v))
+    {
+        body.push(stat(&artifact_label(&mi)?, count(py(n)?, true)));
+    }
     if let Some(sp) = mi.get("shifted_pass")?.filter(|v| truthy(v)) {
         body.push(stat("Shifted-reference pass", Inline::Text(py(sp)?)));
     }
@@ -449,6 +481,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             let has_flags = vs_items.iter().any(|v| {
                 get(v, "origin_edge", vp).ok().flatten().is_some_and(truthy)
                     || get(v, "low_af", vp).ok().flatten().is_some_and(truthy)
+                    || get(v, "artifact_prone", vp)
+                        .ok()
+                        .flatten()
+                        .is_some_and(truthy)
                     || get(v, "origin_unresolved", vp)
                         .ok()
                         .flatten()
@@ -490,6 +526,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     }
                     if get(v, "low_af", vp)?.is_some_and(truthy) {
                         flags.push("low AF (<10%)");
+                    }
+                    if get(v, "artifact_prone", vp)?.is_some_and(truthy) {
+                        flags.push(ARTIFACT_PRONE_TEXT);
                     }
                     if get(v, "origin_unresolved", vp)?.is_some_and(truthy) {
                         flags.push(UNRESOLVED);
