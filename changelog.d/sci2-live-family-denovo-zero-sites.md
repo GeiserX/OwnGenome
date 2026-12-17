@@ -1,0 +1,1 @@
+- Step 38 writes `trio_sites.tsv`, the number of each child's variants its de novo screen compared, and the live family page no longer says a child was assessed for de novo candidates when that number is 0.

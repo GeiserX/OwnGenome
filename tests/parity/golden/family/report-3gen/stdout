@@ -20,6 +20,8 @@ Sites of the joint VCF where dad has a genotype and a sequenced parent does too:
 - both parents heterozygous like the child, so no origin from the genotypes: 3707 (10.6%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
+Sites screened for de novo alleles: 24958, the variants of dad where each parent who passes the site on has a call (`trio_sites.tsv`).
+
 De novo candidates (an allele neither parent has): 0, 0 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 
 ## kid
@@ -32,6 +34,8 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 - the allele from the mother is known at 31192 (89.1%)
 - both parents heterozygous like the child, so no origin from the genotypes: 3808 (10.9%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
+
+Sites screened for de novo alleles: 25098, the variants of kid where each parent who passes the site on has a call (`trio_sites.tsv`).
 
 De novo candidates (an allele neither parent has): 0, 0 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 

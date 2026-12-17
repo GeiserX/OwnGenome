@@ -25,6 +25,7 @@
 #   de_novo.tsv            de novo candidates (children with both parents sequenced)
 #   compound_het.tsv       pairs of a child's clinical-filter candidates (step 23)
 #                          in one gene, in trans or in cis
+#   trio_sites.tsv         per child, the sites the de novo screen compared
 #   family_report.md       all of it in words
 #   ibd_pairs.tsv          the DNA each pair shares by descent (hap-ibd on the joint
 #                          call phased by Beagle): total and longest cM, share of
