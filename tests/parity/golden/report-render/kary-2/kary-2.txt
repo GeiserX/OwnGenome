@@ -20,7 +20,7 @@
   Sex chromosomes: 47,XXY (indexcov copy number chrX 2.2, chrY 0.8)
   Sex chromosomes: 47,XXY (somalier depth over the autosomes chrX 1.100, chrY 0.400; one copy reads 0.5)
   Named from the copy number of chrX and chrY in the reads. A mixed sample or a sample swap can give the same numbers. A mosaic in about 30 to 70% of the cells gives numbers between whole ones and no name; one in more of the cells can round to a whole number and be named (a Y lost in 75% of the cells reads 45,X). Confirm with a karyotype or a chromosomal microarray (docs/33-sample-qc.md).
-  Mean depth is an average over the genome: some genes get far fewer reads, and the gene callability card lists those. The sex, identity and contamination checks catch a swapped or mixed sample, not every lab error.
+  Mean depth is an average over the genome: some genes get far fewer reads. The gene callability card checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are not checked one by one, so a gene missing from the card was not necessarily read well. The sex, identity and contamination checks catch a swapped or mixed sample, not every lab error.
 
 ################################################################################
 #  3. CARRIER: What could I pass on to a child?
