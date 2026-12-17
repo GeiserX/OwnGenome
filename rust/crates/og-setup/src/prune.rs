@@ -264,6 +264,19 @@ pub fn run(
                 }
             }
         }
+        let dl = ctx.downloads()?;
+        let dl = dl
+            .canonicalize()
+            .map_err(|e| format!("ERROR: cannot read {}: {e}", dl.display()))?;
+        for (p, _) in &t {
+            if !inside(p, &dl) {
+                return Err(format!(
+                    "ERROR: {} resolves outside the downloads folder {}; nothing was removed",
+                    p.display(),
+                    dl.display()
+                ));
+            }
+        }
         let mut freed = 0u64;
         for (p, n) in &t {
             fs::remove_file(p).map_err(|e| format!("ERROR: cannot remove {}: {e}", p.display()))?;

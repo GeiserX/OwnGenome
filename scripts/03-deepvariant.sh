@@ -97,30 +97,44 @@ run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/scripts/lib/input-validation.sh:/pgp
 # with worse indel calls and nothing in it to say so. So read the basecaller
 # model the read group records (step 02b writes it) and stop on an R9 one.
 if [ "$MODEL_TYPE" = ONT_R104 ]; then
-  if ! DV_BASECALLERS=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
-    /pgp-bin/og longread clair3-model --all-basecallers --bam "$(cpath "$BAM")"); then
+  DV_RC=0
+  DV_BASECALLERS=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
+    /pgp-bin/og longread clair3-model --all-basecallers --bam "$(cpath "$BAM")") || DV_RC=$?
+  if [ "$DV_RC" -eq 2 ] || [ "$DV_RC" -eq 126 ] || [ "$DV_RC" -eq 127 ]; then
+    echo "ERROR: ${PGP_ROOT}/bin/og could not run 'longread clair3-model --all-basecallers' (exit ${DV_RC}). Rebuild or update bin/og (scripts/install-og.sh) before running MODEL_TYPE=ONT_R104 so R9 reads are not passed to DeepVariant." >&2
+    exit 1
+  elif [ "$DV_RC" -ne 0 ]; then
     echo "WARNING: the basecaller model in the BAM header could not be read (see above)." >&2
   elif [ -z "$DV_BASECALLERS" ]; then
     echo "WARNING: the BAM names no basecaller model (no basecall_model= in an @RG DS field). MODEL_TYPE=ONT_R104 is trained on R10.4 reads; on older chemistry such as R9.4.1 its calls, indels above all, are less accurate and nothing in the VCF says so. Go on only if the reads are R10.4.1." >&2
   else
     DV_ALL_R104=1
     DV_FIRST_OTHER=""
+    DV_UNNAMED=0
+    DV_NAMED_LIST=""
     while IFS= read -r DV_BASECALLER; do
       [ -n "$DV_BASECALLER" ] || continue
       case "$DV_BASECALLER" in
+        "unnamed "*)
+          DV_UNNAMED="${DV_BASECALLER#unnamed }" ;;
         *r9.[0-9]*|*r9[0-9][0-9]*)
           echo "ERROR: the BAM's reads were basecalled with ${DV_BASECALLER}, an R9 nanopore model. DeepVariant has no model for R9 reads: ONT_R104 is trained on R10.4 reads, and on R9.4.1 reads it writes a VCF whose calls, indels above all, are less accurate, with nothing in it to say so. DeepVariant's authors point R9.4.1 data to PEPPER-Margin-DeepVariant. Clair3 (step 03e) has R9.4.1 models, but the pinned image holds none: set CLAIR3_MODEL to one (docs/long-read-guide.md). DeepVariant did not run." >&2
           exit 1 ;;
-        *r10.4*) ;;
+        *r10.4*)
+          DV_NAMED_LIST="${DV_NAMED_LIST:+${DV_NAMED_LIST}, }${DV_BASECALLER}" ;;
         *)
           DV_ALL_R104=0
+          DV_NAMED_LIST="${DV_NAMED_LIST:+${DV_NAMED_LIST}, }${DV_BASECALLER}"
           [ -n "$DV_FIRST_OTHER" ] || DV_FIRST_OTHER="$DV_BASECALLER" ;;
       esac
     done <<< "$DV_BASECALLERS"
     if [ "$DV_ALL_R104" -eq 1 ]; then
-      echo "Basecaller model: ${DV_BASECALLERS//$'\n'/, }"
+      echo "Basecaller model: ${DV_NAMED_LIST}"
     else
       echo "WARNING: the BAM's basecaller model ${DV_FIRST_OTHER} is not an R10.4 one. MODEL_TYPE=ONT_R104 is trained on R10.4 reads; on other chemistry its calls are less accurate and nothing in the VCF says so." >&2
+    fi
+    if [ "$DV_UNNAMED" -gt 0 ]; then
+      echo "WARNING: ${DV_UNNAMED} read group(s) in the BAM name no basecaller model (no basecall_model= in an @RG DS field). MODEL_TYPE=ONT_R104 is trained on R10.4 reads; on older chemistry such as R9.4.1 its calls, indels above all, are less accurate and nothing in the VCF says so. Go on only if all reads are R10.4.1." >&2
     fi
   fi
 fi
