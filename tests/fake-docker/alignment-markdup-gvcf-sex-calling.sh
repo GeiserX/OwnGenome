@@ -54,6 +54,10 @@ case "$args" in
   *"/opt/bin/run_clair3.sh "*)
     bgzf "$(host_path "$(eq output)")/merge_output.vcf.gz" ;;
   " /pgp-bin/og longread clair3-model "*)
+    if [ "${FAKE_OLD_OG:-0}" = 1 ]; then
+      echo "og longread clair3-model: error: unrecognized arguments: --all-basecallers" >&2
+      exit 2
+    fi
     # The real og, with the image's /opt/models played by CASE_WORK/models.
     run=()
     for a in "$@"; do
@@ -255,6 +259,16 @@ mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\n'
 run_expect 0 dv-ont-none env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
 output_has dv-ont-none 'WARNING: the BAM names no basecaller model.*Go on only if the reads are R10\.4\.1'
 dv_ran || fail "DeepVariant did not run ONT_R104 on a BAM that names no basecaller"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:r1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v4.2.0\n@RG\tID:r2\tSM:sample1\tPL:ONT\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 dv-ont-r1041-partial env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
+output_has dv-ont-r1041-partial 'Basecaller model: dna_r10\.4\.1_e8\.2_400bps_sup@v4\.2\.0'
+output_has dv-ont-r1041-partial 'WARNING: 1 read group\(s\) in the BAM name no basecaller model'
+dv_ran || fail "DeepVariant did not run ONT_R104 on partial R10.4.1 read-group metadata"
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 dv-ont-old-og env FAKE_OLD_OG=1 ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
+output_has dv-ont-old-og 'ERROR:.*longread clair3-model --all-basecallers'
+! dv_ran || fail "DeepVariant ran ONT_R104 when bin/og lacked --all-basecallers"
 
 # --- 02b ONT carries the basecaller model into the aligned BAM ----------------------
 mkdir -p "${GENOME_DIR}/sample1/fastq"

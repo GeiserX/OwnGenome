@@ -185,3 +185,62 @@ fn setup_without_kept_downloads_still_deletes_with_no_question() {
     );
     let _ = fs::remove_dir_all(&d);
 }
+
+#[cfg(unix)]
+#[test]
+fn rechecks_containment_after_confirmation_before_removing_anything() {
+    use std::io::{self, BufRead, Read};
+    use std::os::unix::fs::symlink;
+
+    let (d, ctx) = setup("recheck");
+    let sub = d.join("g/downloads/f");
+    let outside = d.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("2.gz");
+    fs::write(&victim, b"secret").unwrap();
+
+    struct MutatingInput {
+        sub: PathBuf,
+        outside: PathBuf,
+        done: bool,
+    }
+    impl Read for MutatingInput {
+        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+    impl BufRead for MutatingInput {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            Ok(&[])
+        }
+        fn consume(&mut self, _amt: usize) {}
+        fn read_line(&mut self, buf: &mut String) -> io::Result<usize> {
+            if !self.done {
+                self.done = true;
+                fs::remove_dir_all(&self.sub).unwrap();
+                symlink(&self.outside, &self.sub).unwrap();
+                buf.push_str("y\n");
+                return Ok(2);
+            }
+            Ok(0)
+        }
+    }
+
+    let mut input = MutatingInput {
+        sub,
+        outside,
+        done: false,
+    };
+    let (code, _out, err) = prune(&ctx, false, Ask::Terminal(&mut input));
+    assert_eq!(code, 1, "expected error after symlink swap; err={err}");
+    assert!(
+        err.contains("resolves outside the downloads folder"),
+        "expected containment error; err={err}"
+    );
+    assert!(victim.exists(), "outside file must not be removed");
+    assert!(
+        d.join("g/downloads/raw.tar.gz").exists(),
+        "no other file should be removed when one target fails containment"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
