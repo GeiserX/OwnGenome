@@ -1621,15 +1621,17 @@ fn a_partner_s_own_biallelic_or_hemizygous_genotype() {
         "{why}"
     );
     // The two halves step 06 makes of one 1/2 record: one change on each copy.
-    let first = cf("1/.");
-    let second = cf("./1").replace("\tA\tG\t", "\tA\tT\t");
+    let first = cf("1/.").replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|1;CLNSIG=");
+    let second = cf("./1")
+        .replace("\tA\tG\t", "\tA\tT\t")
+        .replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|2;CLNSIG=");
     let r = screen("split", &format!("{first}{second}"), "");
     let why = cell(&r, "CFTR", "explanation");
     assert!(
         !why.contains("may require phasing")
             && why.contains("A has two different changes at one site in CFTR, one on each copy")
             && why.contains(
-                "This is the genotype of a recessive CFTR condition itself in A, not a carrier state"
+                "This is the genotype of Cystic fibrosis itself in A, not a carrier state"
             )
             && why.contains("Every child inherits one of the two changes."),
         "{why}"
@@ -1657,6 +1659,115 @@ fn a_partner_s_own_biallelic_or_hemizygous_genotype() {
                 "itself in B, not a carrier state; a genetics professional should assess B."
             ),
         "{why}"
+    );
+}
+
+/// Two complementary half-calls at one site prove separate copies only when
+/// step 06 recorded the same original multiallelic variant (`PGP_SPLIT_FROM`)
+/// on both halves; and the condition-genotype assessment also requires
+/// compatible condition evidence on both halves.
+#[test]
+fn split_pair_requires_matching_provenance_and_compatible_condition() {
+    let f = Fixture::new();
+    let t = Dir::new("split-provenance-condition");
+    let ped = t.put("pedigree.tsv", PED);
+    let screen = |name: &str, a: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), HEAD);
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    let cf_cond = |gt: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+    };
+    // 1. Complementary half-calls at one site without PGP_SPLIT_FROM: no phase proof.
+    let no_prov_a = cf_cond("1/.");
+    let no_prov_b = cf_cond("./1").replace("\tA\tG\t", "\tA\tT\t");
+    let r = screen("no-prov", &format!("{no_prov_a}{no_prov_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("may require phasing")
+            && !why.contains("one on each copy")
+            && !why.contains("not a carrier state"),
+        "missing provenance must keep phasing warning: {why}"
+    );
+    // 2. Complementary half-calls at one site from two different multiallelic records.
+    let diff_a = no_prov_a.replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,C|1;CLNSIG=");
+    let diff_b = no_prov_b.replace(
+        ";CLNSIG=",
+        ";PGP_SPLIT_FROM=chr7|117559593|AT|A,AC|2;CLNSIG=",
+    );
+    let r = screen("diff-prov", &format!("{diff_a}{diff_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("may require phasing")
+            && !why.contains("one on each copy")
+            && !why.contains("not a carrier state"),
+        "mismatched provenance must keep phasing warning: {why}"
+    );
+    // 3. Genuine split pair with missing CLNDN/CLNDISDB: split-allele note, no own_genotype.
+    let no_cond_a = f
+        .hit("CFTR", "1/.", 0)
+        .replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|1;CLNSIG=");
+    let no_cond_b = f
+        .hit("CFTR", "./1", 0)
+        .replace("\tA\tG\t", "\tA\tT\t")
+        .replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|2;CLNSIG=");
+    let r = screen("no-cond", &format!("{no_cond_a}{no_cond_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("one on each copy")
+            && !why.contains("not a carrier state")
+            && !why.contains("Every child inherits one of the two changes."),
+        "missing condition must omit own_genotype: {why}"
+    );
+    // 4. Genuine split pair with incompatible condition on one half: no own_genotype.
+    let compat_a = no_cond_a.replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let incompat_b = no_cond_b.replace(
+        ";CLNSIG=",
+        ";CLNDN=Congenital_bilateral_absence_of_vas_deferens;CLNSIG=",
+    );
+    let r = screen("incompat-cond", &format!("{compat_a}{incompat_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("one on each copy")
+            && !why.contains("not a carrier state"),
+        "incompatible condition must omit own_genotype: {why}"
+    );
+    // 5. Genuine split pair with matching provenance and compatible condition: full own_genotype.
+    let compat_b = no_cond_b.replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let r = screen("valid-split", &format!("{compat_a}{compat_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("one on each copy")
+            && why.contains(
+                "This is the genotype of Cystic fibrosis itself in A, not a carrier state"
+            )
+            && why.contains("Every child inherits one of the two changes."),
+        "valid split pair should assert own_genotype: {why}"
     );
 }
 

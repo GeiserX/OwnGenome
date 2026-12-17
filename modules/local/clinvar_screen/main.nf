@@ -202,7 +202,7 @@ process CLINVAR_SCREEN {
     # -c w warns REF_MISMATCH for a record whose REF is not the reference's and
     # keeps it as written; such a record matches no ClinVar allele, so the log counts them.
     if ! bcftools view -f "\${FILTER}" -T sample_targets.tsv -Ou ${vcf} | \\
-        bcftools norm -m -any --multi-overlaps . -c w -f ${reference} -Oz -o ${meta.id}_pass.vcf.gz - 2> norm.log; then
+        bcftools norm -m -any --old-rec-tag PGP_SPLIT_FROM --multi-overlaps . -c w -f ${reference} -Oz -o ${meta.id}_pass.vcf.gz - 2> norm.log; then
         cat norm.log >&2
         exit 1
     fi
