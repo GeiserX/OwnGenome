@@ -4,7 +4,7 @@
 Adds depth-based quality scores to structural variant VCFs, enabling simple filtering of false positive SVs. duphold annotates each SV call with three scores derived from read-depth evidence around the breakpoints.
 
 ## Why
-Manta (step 4) calls structural variants from paired-end and split-read evidence, but many calls are false positives. duphold adds depth-of-coverage annotations that allow filtering without losing true calls — it removes 63% of false positive deletions while retaining 99% of true ones.
+Manta (step 4) calls structural variants from paired-end and split-read evidence, but many calls are false positives. duphold adds depth-of-coverage annotations that allow filtering on read depth. In duphold's own evaluation, against the GIAB HG002 Tier 1 v0.6 deletions over 300 bp, dropping deletions with DHFFC of 0.7 or more removed 62.8% of the false positives and kept 99.1% of the true deletions (1,483); from 1 kb up, 84.2% and 98.5%. So the filter trades some sensitivity for specificity: it can drop a true deletion. Those figures come from one genome and another caller's calls; deletions of 300 bp or less were not evaluated, and the filter's effect on this pipeline's Manta calls has not been measured.
 
 ## Tool
 - **duphold** (Brent Pedersen)
@@ -19,8 +19,8 @@ duphold writes these as **FORMAT** fields (one value per sample), not INFO field
 
 | Tag | Meaning | Interpretation |
 |---|---|---|
-| DHFC | Fold-change of depth inside the SV vs the rest of the chromosome it is on | General quality indicator |
-| DHBFC | Fold-change of depth inside the SV vs genome bins with similar GC content | > 1.3 for duplications supports a real duplication (depth rises) |
+| DHFC | Fold-change of depth inside the SV vs the median of the chromosome it is on, the SV's own bases included | General quality indicator; with DHBFC, checks large Manta deletions in [step 05](05-annotsv.md) |
+| DHBFC | Fold-change of depth inside the SV vs positions of the same chromosome with similar GC content (duphold's README says the genome; its code works per chromosome, the SV's own bases included) | > 1.3 for duplications supports a real duplication (depth rises) |
 | DHFFC | Fold-change of depth inside the SV vs its flanking regions | < 0.7 for deletions supports a real deletion (depth drops as expected) |
 
 ## Command

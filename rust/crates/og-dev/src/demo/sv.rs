@@ -54,7 +54,7 @@ fn sv_records(rng: &mut Rng, n: i64, caller: &str, pass_rate: f64) -> Vec<Sv> {
 /// Manta's, Delly's and SURVIVOR's VCFs, CNVpytor's calls and step 05's
 /// checked AnnotSV table: none of class 4 or 5, as in most genomes, but
 /// DEMO-003's class 4 deletion over an invented gene and his planted class
-/// 5 deletion over the planted ClinVar hit.
+/// 5 deletion in the planted gene, clear of its ClinVar hit.
 pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
     let s = &ctx.sample;
     let head = ctx.vcf_header(&[
@@ -169,7 +169,7 @@ pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         ));
     }
     if ctx.has("act") {
-        // The class 5 deletion over the planted ClinVar hit: a result to act on.
+        // The class 5 deletion in the planted gene, clear of its ClinVar hit: a result to act on.
         let (c, a, b) = PLANTED.sv;
         text.push_str(&row(
             format!("{c}_{a}_{b}_DEL_1"),
@@ -190,9 +190,8 @@ pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
 
 /// Step 35's HBA1/HBA2 depths: mean depth per region of the HBA row of
 /// `bin/cn_loci.tsv`, every read, and the share of each left at MAPQ 1 or
-/// more. og-cn's `port_tests_cn_traits` reads these three literals from
-/// this file and checks that `og cn call --locus HBA` writes [`HBA_TABLE`]
-/// for them.
+/// more. og-cn's `port_tests_cn_traits` imports these three constants
+/// and checks that `og cn call --locus HBA` writes [`HBA_TABLE`] for them.
 pub const HBA_DEPTH: [(&str, f64); 4] = [
     ("flank_left", 31.2),
     ("HBA2", 30.9),
@@ -216,7 +215,7 @@ pub const HBA_TABLE: &str = concat!(
     "flank_left_depth\t31.2\n",
     "flank_right_depth\t30.4\n",
     "mapq0_share\t0.240\n",
-    "message\tfour alpha-globin genes (aa/aa): no deletion seen\n",
+    "message\tfour alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded\n",
 );
 
 /// Paraphase's JSON for one region.

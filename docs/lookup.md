@@ -15,7 +15,7 @@ Most questions about a genome are about one variant or one gene, often one a doc
 
 ## Tool
 
-- **`og lookup query`** (OwnGenome's Rust binary, `rust/crates/og-lookup`) finds each query's region and writes the answer, for every query of the command line in one process. It reads an indexed gVCF or annotated VCF through its `.tbi` or `.csi` index, so only the region's blocks are read.
+- **`og lookup query`** (OwnGenome's Rust binary, `rust/crates/og-lookup`) finds each query's region and writes the answer, for every query of the command line in one process. It reads a gVCF or annotated VCF region by region only through an index og built for that exact file, so only the region's blocks are read. The launcher builds one for its private copy; `og vcf index --own FILE` builds one by hand. og never reads another index beside the file.
 
 ## Docker Image
 
@@ -49,7 +49,7 @@ On Nextflow output, which keeps the same per-sample folders, use the output dire
 GENOME_DIR=./results REF_DIR=/path/to/data/reference ./scripts/owngenome-lookup.sh your_name CFTR
 ```
 
-A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
+A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. The chromosome must be one of GRCh38's (1 to 22, X, Y, M or MT) and the position must lie on it; anything else is refused as an invalid query (exit 2), not answered "no call". PLINK and AncestryDNA number X, Y, the X/Y pseudoautosomal region and MT as 23 to 26: `chr23:5000000` is refused with a hint to ask for `chrX:5000000`. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
 
 ## Output
 
@@ -79,18 +79,20 @@ How to read the genotype line:
 | `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
-| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
+| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, a failed caller filter, or a reference block of more than one base that records neither its lowest depth (MIN_DP) nor a genotype quality. The original GT and available depth and quality are shown |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
-For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
+For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. A block's DP is not the depth at each of its bases, so a block of more than one base with no minimum depth counts only when it has a genotype quality. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
+
+In the reports part, each entry is one line of `key=value` pairs, cut at 300 characters. The entry starts with the `low_confidence` mark, then the locus (`chrom`, `pos`, `ref`, `alt`), then the longer marks that say a call or a variant may not be what it looks like (`call_evidence`, `cdna`), so the cut never removes the marks or the locus. When step 6's cDNA/transgene read check flagged a ClinVar hit, a line `cDNA/transgene read check: flagged` with the check's note comes before the entry: its alt reads are clipped at exon edges, the mark of spliced cDNA, a vector or a processed retrocopy rather than of a plain variant, so check the reads before trusting the call.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
 
 ## Runtime
 
-For a recorded pair, the launcher runs validation containers before the query container. Validation hashes the complete VCF, gVCF, and both indexes, even for a single-site query. The query container answers all queries. With indexed files, it reads the region for a site or gene query, which takes well under a second inside that container. An rsID that is in neither the site table nor the pipeline tables makes the command read the whole annotated VCF once, for all such rsIDs of the command line together, on two cores. Lookup streams a standalone variant VCF or an annotated VCF without an index for each region and prints a note. Streaming keeps only records in the queried region in memory and can take minutes on a whole genome. `bcftools index -t` speeds up these queries. An index older than its file, as when the file was replaced after the index was built, may lack a chromosome the new file has. So when such an index does not list the queried chromosome, the file is streamed whole, with a note; `bcftools index -f -t` rebuilds the index. An older index that lists the chromosome is still used: a Nextflow output directory often holds an index dated a little before its file, because the small index finishes copying first.
+For a recorded pair, the launcher runs validation containers before the query container. Validation hashes the complete VCF, gVCF, and both indexes, even for a single-site query. The query container answers all queries. With indexed files, it reads the region for a site or gene query, which takes well under a second inside that container. An rsID that is in neither the site table nor the pipeline tables makes the command read the whole annotated VCF once, for all such rsIDs of the command line together, on two cores. Lookup streams a standalone variant VCF or an annotated VCF without an index for each region and prints a note. Streaming keeps only records in the queried region in memory and can take minutes on a whole genome. `og vcf index --own` speeds up these queries. An index og did not build for that exact file is never read, whatever its age, because it may lack a chromosome the file has: the file is streamed whole, with a note.
 
 ## Notes
 

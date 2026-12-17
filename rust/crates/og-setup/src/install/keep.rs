@@ -160,6 +160,38 @@ pub fn dirname(p: &str) -> String {
     }
 }
 
+/// `$(cat FILE 2>/dev/null)`: its text without trailing newlines, "" when
+/// it cannot be read.
+pub fn cat(f: &Path) -> String {
+    std::fs::read(f)
+        .map(|b| {
+            String::from_utf8_lossy(&b)
+                .trim_end_matches('\n')
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
+/// `[ A -nt B ]`: A is there and was modified after B (or B is missing).
+pub fn newer(a: &Path, b: &Path) -> bool {
+    let Ok(ma) = std::fs::metadata(a).and_then(|m| m.modified()) else {
+        return false;
+    };
+    match std::fs::metadata(b).and_then(|m| m.modified()) {
+        Ok(mb) => ma > mb,
+        Err(_) => true,
+    }
+}
+
+/// The sha256 of BYTES as lowercase hex (`... | _digest sha256 -`).
+pub fn sha256_of(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The check adopt gives fetch: `fetch URL FILE [KIND VALUE]`.
 pub struct Check<'a> {
     pub url: &'a str,
@@ -370,4 +402,62 @@ pub(super) fn done_with_under_lock(f: &str, out: &mut dyn Write, err: &mut dyn W
         );
     }
     ok
+}
+
+/// A field as awk reads it as a number (`$x + 0`): the longest leading
+/// decimal number after blanks (sign, digits, a point, an exponent), 0
+/// when there is none. Like gawk, no hexadecimal and no bare inf or nan.
+/// Every og setup installer that reads a field as awk would reads it here.
+pub fn awk_number(s: &[u8]) -> f64 {
+    awk_number_after(b" \t\n\r\x0b\x0c", s)
+}
+
+/// [`awk_number`], skipping only the leading bytes in BLANKS. Each caller
+/// keeps the blanks its own parser skipped before the parsers were merged,
+/// so a field such as "\r100" reads as it always did there.
+pub fn awk_number_after(blanks: &[u8], s: &[u8]) -> f64 {
+    let mut i = 0;
+    while i < s.len() && blanks.contains(&s[i]) {
+        i += 1;
+    }
+    let start = i;
+    if i < s.len() && matches!(s[i], b'+' | b'-') {
+        i += 1;
+    }
+    let int_start = i;
+    while i < s.len() && s[i].is_ascii_digit() {
+        i += 1;
+    }
+    let mut digits = i - int_start;
+    if i < s.len() && s[i] == b'.' {
+        let f = i + 1;
+        let mut j = f;
+        while j < s.len() && s[j].is_ascii_digit() {
+            j += 1;
+        }
+        digits += j - f;
+        if digits > 0 {
+            i = j;
+        }
+    }
+    if digits == 0 {
+        return 0.0;
+    }
+    if i < s.len() && matches!(s[i], b'e' | b'E') {
+        let mut j = i + 1;
+        if j < s.len() && matches!(s[j], b'+' | b'-') {
+            j += 1;
+        }
+        let e = j;
+        while j < s.len() && s[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > e {
+            i = j;
+        }
+    }
+    std::str::from_utf8(&s[start..i])
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(0.0)
 }

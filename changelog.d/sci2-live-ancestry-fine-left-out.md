@@ -1,0 +1,1 @@
+- Name the ancestry groups left out of the fine-ancestry model (Oceania on the default panel) on the live page, as the reports already do: their ancestry is spread over the groups shown. A share without a bootstrap now shows one "." instead of ". to .".

@@ -1,4 +1,3 @@
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_live::{plugins::ResultsFns, results, state::dumps};
@@ -239,6 +238,8 @@ fn old_filtered_summary_is_pruned_by_the_live_and_report_clis() {
                 &[
                     "--summary".into(),
                     path.to_str().unwrap().into(),
+                    "--sample-dir".into(),
+                    dir.to_str().unwrap().into(),
                     "--out".into(),
                     html.to_str().unwrap().into(),
                 ],
@@ -367,6 +368,8 @@ fn legacy_opted_out_artifacts_require_independent_span_provenance() {
             &[
                 "--summary".into(),
                 summary.to_str().unwrap().into(),
+                "--sample-dir".into(),
+                dir.to_str().unwrap().into(),
                 "--out".into(),
                 dir.join(&html).to_str().unwrap().into(),
                 "--charts-json".into(),

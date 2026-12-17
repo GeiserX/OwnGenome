@@ -29,7 +29,7 @@ haplotype	APOE	e3	T,C
 haplotype	APOE	e4	C,C
 combination	APOE	e3/e3	e3/e3	e3/e3, the most common pair: the reference group for Alzheimer's risk.
 combination	APOE	e2/e3	e2/e3	e2/e3: odds of Alzheimer's disease about 0.6 times those of e3/e3.
-combination	APOE	e2/e2	e2/e2	e2/e2: odds of Alzheimer's disease about 0.6 times those of e3/e3 (not significant in that study).
+combination	APOE	e2/e2	e2/e2	e2/e2: odds of Alzheimer's disease about 0.6 times those of e3/e3 (not significant in that study). e2/e2 is also the usual genotype behind familial dysbetalipoproteinemia (type III hyperlipoproteinemia), a treatable lipid disorder that develops in about 15% of people with e2/e2, mostly with obesity or insulin resistance (Koopal 2017, PMID 28098593); most people with e2/e2 do not develop it. A blood lipid panel is the first check, and the diagnosis needs that lipid pattern as well as the genotype.
 combination	APOE	e3/e4	e3/e4	One e4: odds of late-onset Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis.
 combination	APOE	e1/e3|e2/e4	e2/e4	e2/e4: odds of Alzheimer's disease about 2.6 times those of e3/e3. Without phase this pair could also be the rare e1/e3. A risk factor, not a diagnosis.
 combination	APOE	e4/e4	e4/e4	Two e4: odds of late-onset Alzheimer's disease about 14.9 times those of e3/e3, the highest. Still a risk factor, not a diagnosis.
@@ -95,8 +95,8 @@ site	CAD9p21	rs1333049	chr9	22125504	G	C
 haplotype	CAD9p21	nonrisk	A,G
 haplotype	CAD9p21	risk	G,C
 combination	CAD9p21	nonrisk/nonrisk	no risk copy	No copy of the 9p21 risk haplotype.
-combination	CAD9p21	nonrisk/risk	one risk copy	One copy of the 9p21 risk haplotype: in Helgadottir 2007 each risk copy raised the odds of myocardial infarction about 1.28 times. A common variant with a modest effect, not a diagnosis.
-combination	CAD9p21	risk/risk	two risk copies	Two copies of the 9p21 risk haplotype, as in about 21% of the people Helgadottir 2007 studied: their estimated risk of myocardial infarction was 1.64 times that of non-carriers (McPherson 2007: about 30 to 40% higher risk of coronary heart disease). A common variant with a modest effect, not a diagnosis.
+combination	CAD9p21	nonrisk/risk	one risk copy	One copy of the 9p21 risk haplotype: in Helgadottir 2007 the odds of myocardial infarction were about 1.26 times those of non-carriers (a case-control odds ratio from people of European descent, not a personal probability). A common variant with a modest effect, not a diagnosis.
+combination	CAD9p21	risk/risk	two risk copies	Two copies of the 9p21 risk haplotype, as in about 21% of the people Helgadottir 2007 studied: their odds of myocardial infarction were about 1.64 times those of non-carriers (a case-control odds ratio from people of European descent, not a personal probability; McPherson 2007: about 30 to 40% higher risk of coronary heart disease). A common variant with a modest effect, not a diagnosis.
 rule	MAPT	MAPT	17q21.31 inversion lineage (H1, H2)	no	yes	The 17q21.31 region around MAPT comes in two lineages, H1 and H2, that differ by a 900-kb inversion and do not recombine (Stefansson 2005); H2 was found in about 20% of European chromosomes, rarely in Africans and almost never in East Asians. Two H1/H2 tags are read together: rs1052553 in MAPT (A is H1, Wider 2010) and rs8070723 (Hoglinger 2011's proxy for H1/H2, its minor allele G in H2). A copy with H1 at one tag and H2 at the other is not read. GRCh38 carries H1.	15654335,19912324,21685912
 site	MAPT	rs1052553	chr17	45996523	A	G
 site	MAPT	rs8070723	chr17	46003698	A	G

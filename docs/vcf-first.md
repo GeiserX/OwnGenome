@@ -9,7 +9,9 @@ Many providers send a VCF, the file that lists where your DNA differs from the r
 
 With only `sample`, `vcf` and `vcf_index` in the [samplesheet](nextflow.md#samplesheet-format), these tools run: `pharmcat`, `cpic`, `clinvar`, `vep`, `vcfanno`, `slivar`, `clinical_filter`, `cpsr`, `roh`, `prs`, `ancestry`, `mito_haplogroup` and `html_report`. The blood groups run too when `--tools` names `bloodtype` (it is opt-in), with RhD not determined. Without reads, a site the VCF does not list may be the reference allele or a site the file does not cover, so a blood group system with no record at any of its sites reads "not assessed" ([Step 41](41-bloodtype.md#without-the-bam)).
 
-Everything that reads the aligned reads has nothing to work on, so it does not run: coverage (`mosdepth`, and `multiqc`, which reads it), structural variants and copy-number changes (`manta`, `delly`, `cnvpytor`, `duphold`, `annotsv`, `survivor_merge`), HLA typing, repeat expansions, telomere length, mitochondrial heteroplasmy and the read-depth CYP2D6 calls (`cyrius`, `pypgx`). If your provider can send the BAM or FASTQ, get it. The [Vendor Compatibility Guide](vendor-guide.md) says what each provider delivers.
+Everything that reads the aligned reads has nothing to work on, so it does not run: coverage (`mosdepth`, and `multiqc`, which reads it), structural variants and copy-number changes (`manta`, `delly`, `cnvpytor`, `duphold`, `annotsv`, `survivor_merge`), HLA typing, repeat expansions, relative telomere content, mitochondrial heteroplasmy and the read-depth CYP2D6 calls (`cyrius`, `pypgx`). If your provider can send the BAM or FASTQ, get it. The [Vendor Compatibility Guide](vendor-guide.md) says what each provider delivers.
+
+The calls at the HLA genes, CYP2D6, KIR and other regions that GRCh38 also holds as ALT contigs depend on how the provider aligned the reads. On a reference with ALT contigs, an aligner that does not handle them gives most reads there mapping quality 0, and the caller ignores them ([measured loss](realignment.md#how-much-depth-alt-contigs-cost)). The pipeline cannot tell from a VCF which alignment was used, so no finding at those loci can mean the sites were not tested. Ask the provider whether its alignment was ALT-aware, or get the reads.
 
 ## What the pipeline checks first
 
@@ -18,7 +20,7 @@ Before any analysis, `VCF_PRECHECK` reads each VCF once. It stops the run, namin
 - **the file holds more than one sample.** One samplesheet row is one person, and a joint-called family VCF has a genotype column per person, so the steps would mix them. The message gives the sample count, the first five names and the command that keeps one person's column: `bcftools view -s <name> -a -c 1 -Oz -o <name>.vcf.gz <file>`, then `bcftools index -t <name>.vcf.gz`. Give each person their own row.
 - **contig aliases collide.** Nextflow normalizes primary aliases, including `1`, `X` and `MT`. A file with two names for the same chromosome, such as `chr1` and `1`, stops at precheck.
 - **the file is a gVCF and `pharmcat` is selected.** PharmCAT refuses a gVCF. A gVCF also lists the stretches where you match the reference ("reference blocks": ALT `<*>`, `<NON_REF>` or `.` with an `END`). PharmCAT also refuses any file whose name contains `.g.vcf` or `.genomic.vcf`, even a plain one, so the check stops on the name too. Step 3 below removes the blocks.
-- **the `##contig` lengths are not GRCh38's.** A `##contig` line for chr1 to chr22, chrX or chrY (or 1 to 22, X, Y) gives a length GRCh38 does not have, for example `chr1 length 249250621 (GRCh38: 248956422)`: that file is GRCh37 (hg19), and every position would be read on the wrong build. Renaming the contigs does not fix it. Get a GRCh38 VCF from your provider, or start from the FASTQ: [Genome Build](vendor-guide.md#genome-build-grch37-hg19-vs-grch38-hg38).
+- **the `##contig` lengths are not GRCh38's.** A `##contig` line for chr1 to chr22, chrX or chrY (or 1 to 22, X, Y) gives a length GRCh38 does not have, for example `chr1 length 249250621 (GRCh38: 248956422)`: that file is GRCh37 (hg19), and every position would be read on the wrong build. Renaming the contigs does not fix it. Get a GRCh38 VCF from your provider, or start from the FASTQ: [Genome Build](vendor-guide.md#genome-build-grch37-hg19-vs-grch38-hg38). A VCF lifted over from GRCh37 passes this check, because it carries GRCh38 lengths, but it is incomplete (sites where the reference base changed between builds are lost): do not use it for the clinical steps.
 - **the header gives no contig lengths and the REF bases are not the reference's.** Without a length for chr1 to chr22, chrX or chrY the header cannot show the build, so the check compares the REF bases of the file's first 1000 records with the reference, as `validate-setup.sh` does. More than 5% different stops the run, with the count and the rate: the file is on another build. The same fix applies.
 - **GT appears after another FORMAT key.** A record with `DP:GT:GQ` could make a reader take depth as the genotype. The check exits 2 and names the first offending `CHROM:POS` and its FORMAT field. Ask the provider for a corrected VCF, or move GT and its sample value to the front together, on every affected record. Then compress the corrected text with `bcftools view -Oz -o corrected.vcf.gz corrected.vcf` and index it with `bcftools index -t corrected.vcf.gz`. `bcftools norm` alone leaves the order unchanged. Records without GT are allowed by this ordering check.
 - **no record has FILTER=PASS.** See [FILTER=PASS required](nextflow.md#filterpass-required).
@@ -77,15 +79,17 @@ The map covers the 25 primary chromosomes. Scaffolds keep their Ensembl names, w
 
 ## 3. Remove the reference blocks (gVCF only)
 
+If your provider sent a VCF and a gVCF from the same call run, skip this step and keep both files: [A VCF and its gVCF from the same call run](#a-vcf-and-its-gvcf-from-the-same-call-run) gives them to the pipeline as a pair, which checks them and reads the reference blocks for PharmCAT. Use this step only when the gVCF is the only file you have.
+
 ```bash
-bcftools view -e 'INFO/END!="."' -Ou "$IN" | bcftools view --trim-unseen-allele -Oz -o "$LABEL.variants.vcf.gz"
+bcftools view -e 'INFO/END!="." && N_ALT<=1 && (ALT="<*>" || ALT="<NON_REF>" || ALT=".")' -Ou "$IN" | bcftools view --trim-unseen-allele -Oz -o "$LABEL.variants.vcf.gz"
 bcftools index -t "$LABEL.variants.vcf.gz"
 IN="$LABEL.variants.vcf.gz"
 ```
 
-The first `view` drops every record with an `END`, which in a gVCF are the reference blocks. `--trim-unseen-allele` removes the `<*>` or `<NON_REF>` allele that gVCF callers add to every variant record. The new name has no `.g.vcf` in it, so PharmCAT accepts it.
+The first `view` drops the reference blocks: records with an `END` whose only ALT is `<*>`, `<NON_REF>` or `.`, the rule the precheck uses. A record with an `END` and another ALT, such as a called `<DEL>`, is a variant and stays. `--trim-unseen-allele` removes the `<*>` or `<NON_REF>` allele that gVCF callers add to every variant record. The new name has no `.g.vcf` in it, so PharmCAT accepts it.
 
-This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT cannot tell "you match the reference here" from "this position was not covered", so a variants-only VCF leaves about half of its genes Unknown. A gVCF is the better PharmCAT input. Step 7 run as a script expands the blocks of the gVCF that step 3 writes from FASTQ; the Nextflow pipeline does not expand a vendor gVCF yet.
+This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT cannot tell "you match the reference here" from "this position was not covered", so a variants-only VCF leaves about half of its genes Unknown. Keep the original gVCF. A gVCF is the better PharmCAT input. Step 7 run as a script expands the blocks of the gVCF that step 3 writes from FASTQ. The Nextflow pipeline expands a vendor gVCF given in the `gvcf` column beside its VCF, with a call-pair record, as [the paired route](#a-vcf-and-its-gvcf-from-the-same-call-run) does.
 
 ## 4. Take your name out of the file
 
@@ -107,3 +111,40 @@ nextflow run "$OWNGENOME/main.nf" -profile docker --input samplesheet.csv --refe
 ```
 
 `results/sample1/sample1_report.html` (with your `LABEL`) shows PharmCAT, the CPIC lookup, runs of homozygosity and the mitochondrial haplogroup. Add `clinvar` with `--clinvar` and `--clinvar_index` pointing at `clinvar_pathogenic_chr.vcf.gz` from [Step 0](00-reference-setup.md) for the ClinVar screen; the other tools and their databases are in [Nextflow Execution](nextflow.md).
+
+## A VCF and its gVCF from the same call run
+
+<!-- tests/test_vcf_pair_doc_claims.sh runs this section's text blocks, in order, on a small pair. -->
+
+The pipeline checks a VCF and gVCF pair before it reads the gVCF. Both files must name the same sample, and the call-pair record must hold the SHA-256 digest of each file and each index as they are when the pipeline runs ([Samplesheet Format](nextflow.md#samplesheet-format)). So change both files the same way, and write the record last.
+
+1. Do steps 1 and 4 above on the VCF. Skip step 3: the gVCF keeps the reference blocks. Skip step 2, or run it on the gVCF too; the pipeline renames the primary aliases of both files itself.
+2. Take your name out of the gVCF the same way, so both sample columns read `LABEL`. The gVCF sits in the same folder as the VCF, with its `.tbi` beside it:
+
+    ```text
+    GVCF=/path/to/your_vendor_file.g.vcf.gz
+    G=$(basename "$GVCF")
+    bcftools view --no-version -h "$G" | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' > gvcf-header.txt
+    bcftools reheader -h gvcf-header.txt -s names.txt -o "$LABEL.g.vcf.gz" "$G"
+    bcftools index -t "$LABEL.g.vcf.gz"
+    ```
+
+3. Check the pair and write its record from the four final files. Put in the caller, the run identifier and the evidence from your provider's records: sample names and file dates do not prove that two files came from one call run. If you change a file or an index after this, write the record again. The validator runs in its own shell, so the block exports the Setup block's `bcftools` function and the `BCFTOOLS_IMAGE` it uses.
+
+    ```text
+    export BCFTOOLS_IMAGE
+    export -f bcftools
+    bash "$OWNGENOME/scripts/lib/input-validation.sh" bind-pair "$REF.fai" DeepVariant RUN_ID \
+      'Provider manifest RUN_ID lists both outputs from the same GRCh38 calling job' \
+      "$LABEL.vcf.gz" "$LABEL.vcf.gz.tbi" "$LABEL.g.vcf.gz" "$LABEL.g.vcf.gz.tbi" > "$LABEL.g.vcf.gz.pair.tsv"
+    ```
+
+4. Write the samplesheet with the gVCF columns, then run the `nextflow run` command of step 5:
+
+    ```text
+    printf 'sample,vcf,vcf_index,gvcf,gvcf_index,gvcf_provenance\n%s,%s,%s,%s,%s,%s\n' "$LABEL" \
+      "$PWD/$LABEL.vcf.gz" "$PWD/$LABEL.vcf.gz.tbi" "$PWD/$LABEL.g.vcf.gz" "$PWD/$LABEL.g.vcf.gz.tbi" \
+      "$PWD/$LABEL.g.vcf.gz.pair.tsv" > samplesheet.csv
+    ```
+
+The variants-only route of steps 3 to 5 still works when the gVCF is the only file you have.

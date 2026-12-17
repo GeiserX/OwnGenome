@@ -4,19 +4,22 @@
 use pycompat::json::Value;
 
 use crate::model::{
-    Card, HtmlPart, Inline, Line, Malformed, Section, State, Summary, get, need, num, py, truthy,
+    Card, HtmlPart, Inline, Line, Malformed, Section, State, Summary, get, list, need, num, py,
+    truthy,
 };
 use crate::notes::CHIP_NOTE;
 use crate::{html, text};
 
+/// U2AF1 with no read-support limit: on the default GRCh38 reference more
+/// depth does not help (docs/49-chip.md, "U2AF1 on the default reference").
+/// The summary does not say which reference the run used, so this line comes
+/// after the coverage line, which still names U2AF1 for a masked reference.
+pub const U2AF1_NOT_READ: &str = "U2AF1 on the default GRCh38 reference: a false copy of it on chr21 leaves its reads at mapping quality 0, so more depth does not help; realign to the masked reference (setup.sh --masked-reference) to read it. No call at S34 or Q157 does not rule one out.";
+
 const PATH: &str = "sections.chip.data";
 
 fn calls<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
-    match d.get("calls")? {
-        None => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Malformed(format!("{PATH}.calls is not a list"))),
-    }
+    list(d.get("calls")?, &format!("{PATH}.calls"))
 }
 
 /// `f"{x:.0f}"` of a number of the summary.
@@ -28,10 +31,6 @@ fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
 
 /// The detection limit sentence: the VAF found 8 times in 10 at this depth,
 /// or that no gene has the depth to find a clone.
-pub fn limit_line(d: &Section<'_>) -> Result<String, Malformed> {
-    read_support_line(d, !assessable_shares(d)?.is_empty())
-}
-
 fn read_support_line(d: &Section<'_>, shares_present: bool) -> Result<String, Malformed> {
     match d.get("median_limit")?.filter(|v| !matches!(v, Value::Null)) {
         Some(l) => {
@@ -118,6 +117,11 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
             },
             genes.join(", ")
         ));
+        // On the default reference U2AF1 is not a depth problem: its false
+        // copy on chr21 leaves the reads at mapping quality 0.
+        if genes.iter().any(|g| g == "U2AF1") {
+            out.push(U2AF1_NOT_READ.to_owned());
+        }
     }
     out.push(format!(
         "{} other protein changes listed, not counted: chip/{sample}_chip.tsv.",

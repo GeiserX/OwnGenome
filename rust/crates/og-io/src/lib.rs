@@ -12,12 +12,19 @@
 //!   BGZF writer that compresses on many cores.
 //! - [`tabix`]: the lines of a region of a bgzipped file, through its
 //!   `.tbi` or `.csi` index, as `tabix FILE seq:beg-end` prints them.
+//! - [`owned_index`]: the only way og reads a VCF through an index: one og
+//!   built for that very file, proven by the marker it wrote beside it.
 //! - [`tabix_write`]: `og vcf index`, the `.tbi` htslib 1.24 writes for a
 //!   BGZF VCF.
+//! - [`zip`]: a zip read as Python's `zipfile` reads it, each member
+//!   streamed out with its CRC-32 checked.
 
+pub mod assets;
 pub mod bgzf;
+pub mod owned_index;
 pub mod tabix;
 pub mod tabix_write;
+pub mod zip;
 
 use flate2::bufread::GzDecoder;
 use std::fs::{self, File};
@@ -202,9 +209,15 @@ impl<R: BufRead> Iterator for Lines<R> {
 /// file is removed and the target is untouched.
 ///
 /// The temporary file is always a new file: a file or link already at its
-/// name is left alone and the next name is tried. On Unix it is created
-/// mode 0600, or with the mode of the target it replaces when that is
-/// stricter, so the umask never makes an output readable by others.
+/// name is left alone and the next name is tried. Its name is
+/// `.<target>.tmp-<pid>-<nonce>-<n>`: `<nonce>` is drawn once per process,
+/// so the files that killed runs left behind never use up the names of a
+/// later run with the same pid (in a container og is often pid 1 on every
+/// run). A target name too long to take the whole suffix within 255 bytes
+/// is cut short in the temporary name. On Unix it is created mode 0600, or
+/// with the mode of the target it replaces when that is a regular file with
+/// a stricter mode, so the umask never makes an output readable by others
+/// (a umask can still take bits away).
 ///
 /// When og runs as root and `NXF_OWNER` names an owner as `uid:gid`, the
 /// temporary file is handed to that owner. Nextflow sets `NXF_OWNER` to the
@@ -216,6 +229,7 @@ pub struct AtomicFile {
     tmp: PathBuf,
     target: PathBuf,
     out: Option<BufWriter<File>>,
+    failure: Option<io::Error>,
 }
 
 /// The number in the next temporary name, so two files open in one process
@@ -224,6 +238,50 @@ static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
 /// How many temporary names are tried before giving up.
 const TMP_TRIES: usize = 64;
+
+/// The longest file name most file systems take (`NAME_MAX`), in bytes.
+const NAME_MAX: usize = 255;
+
+/// `.<name><suffix>`, with `<name>` cut short when the whole would be longer
+/// than [`NAME_MAX`] bytes, so a target whose own name fits never fails
+/// for the length of its temporary name. A name that fits keeps the
+/// `.<name>.tmp-` prefix that cleanups of killed runs match.
+fn tmp_name(name: &std::ffi::OsStr, suffix: &str) -> std::ffi::OsString {
+    let mut tmp = std::ffi::OsString::from(".");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = name.as_bytes();
+        let room = NAME_MAX.saturating_sub(1 + suffix.len());
+        let mut cut = bytes.len().min(room);
+        // Move back to the start of a split UTF-8 sequence.
+        while cut > 0 && cut < bytes.len() && (bytes[cut] & 0xC0) == 0x80 {
+            cut -= 1;
+        }
+        tmp.push(std::ffi::OsStr::from_bytes(&bytes[..cut]));
+    }
+    #[cfg(not(unix))]
+    tmp.push(name);
+    tmp.push(suffix);
+    tmp
+}
+
+/// The part of every temporary name that differs from one process to the
+/// next even when the pid is the same: the time the first file was opened,
+/// hashed with the random keys the standard library draws for each process.
+fn tmp_nonce() -> u64 {
+    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NONCE.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(nanos);
+        h.write_u32(std::process::id());
+        h.finish()
+    })
+}
 
 /// Writes `body` atomically to `path` through [`AtomicFile`].
 pub fn write_atomic(path: impl AsRef<Path>, body: &[u8]) -> io::Result<()> {
@@ -240,13 +298,12 @@ impl AtomicFile {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
         let mode = temp_mode(&target);
         let pid = std::process::id();
+        let nonce = tmp_nonce();
         let mut taken = None;
         for _ in 0..TMP_TRIES {
             let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-            let mut tmp_name = std::ffi::OsString::from(".");
-            tmp_name.push(name);
-            tmp_name.push(format!(".tmp-{pid}-{n}"));
-            let tmp = target.with_file_name(tmp_name);
+            let tmp =
+                target.with_file_name(tmp_name(name, &format!(".tmp-{pid}-{nonce:016x}-{n}")));
             match new_file(&tmp, mode) {
                 Ok(f) => {
                     give_to_nxf_owner(&f);
@@ -254,6 +311,7 @@ impl AtomicFile {
                         tmp,
                         target,
                         out: Some(BufWriter::new(f)),
+                        failure: None,
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => taken = Some(e),
@@ -263,9 +321,24 @@ impl AtomicFile {
         Err(taken.expect("at least one name was tried"))
     }
 
-    /// Flushes and renames over the target. On an error the temporary file
+    // A failed direct write leaves nothing in BufWriter for commit to flush.
+    // Interrupted writes are retried by write_all and need not abort the file.
+    fn record_error(&mut self, error: &io::Error) {
+        if error.kind() != io::ErrorKind::Interrupted && self.failure.is_none() {
+            self.failure = Some(match error.raw_os_error() {
+                Some(code) => io::Error::from_raw_os_error(code),
+                None => io::Error::new(error.kind(), error.to_string()),
+            });
+        }
+    }
+
+    /// Flushes and renames over the target. On an error, including a prior
+    /// write or flush failure other than `Interrupted`, the temporary file
     /// is removed and the target is untouched.
     pub fn commit(mut self) -> io::Result<()> {
+        if let Some(error) = self.failure.take() {
+            return Err(error);
+        }
         let out = self.out.take().expect("committed once");
         let done = out
             .into_inner()
@@ -282,11 +355,14 @@ impl AtomicFile {
 }
 
 /// The mode of a new temporary file: 0600, less any owner bit the target
-/// it replaces lacks (a 0400 target stays 0400).
+/// it replaces lacks (a 0400 target stays 0400). Only a regular file at the
+/// target's path counts: a link there is replaced, not written through, so
+/// the mode of what it points to does not (a link to a 0200 file gives
+/// 0600).
 #[cfg(unix)]
 fn temp_mode(target: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
-    match fs::metadata(target) {
+    match fs::symlink_metadata(target) {
         Ok(m) if m.is_file() => 0o600 & m.permissions().mode(),
         _ => 0o600,
     }
@@ -353,10 +429,18 @@ fn new_file(path: &Path, mode: u32) -> io::Result<File> {
 
 impl Write for AtomicFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.out.as_mut().expect("not committed").write(buf)
+        let result = match self.out.as_mut().expect("not committed").write(buf) {
+            Ok(0) if !buf.is_empty() => Err(io::ErrorKind::WriteZero.into()),
+            result => result,
+        };
+        result.inspect_err(|e| self.record_error(e))
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.out.as_mut().expect("not committed").flush()
+        self.out
+            .as_mut()
+            .expect("not committed")
+            .flush()
+            .inspect_err(|e| self.record_error(e))
     }
 }
 
@@ -383,6 +467,47 @@ pub fn one_copy(chrom: &[u8], pos: u64) -> bool {
         _ => return false,
     };
     !par.iter().any(|&(a, b)| (a..=b).contains(&pos))
+}
+
+/// Test helper: writes an executable script via a short-lived `/bin/sh` child
+/// process so the calling process never opens the target inode for writing.
+///
+/// On Linux, if a test thread creates an executable script with
+/// `std::fs::write` while another thread forks, the forked child inherits the
+/// write descriptor until it execs; executing the script in that window fails
+/// with `ETXTBSY` ("Text file busy"). Creating the file in a single-threaded
+/// child process and waiting for it to exit guarantees no live write
+/// descriptor exists before the caller executes the script.
+#[doc(hidden)]
+#[cfg(unix)]
+pub fn write_executable_script(path: &Path, body: &str, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut child = std::process::Command::new("/bin/sh")
+        .args([
+            "-eu",
+            "-c",
+            "umask 077 && rm -f -- \"$1\" && cat > \"$1\"",
+            "write-script",
+        ])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(body.as_bytes())?;
+    }
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "write_executable_script({}) exited with {status}",
+            path.display()
+        )));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 #[cfg(test)]
@@ -465,6 +590,36 @@ mod tests {
     }
 
     #[test]
+    fn atomic_commit_rejects_prior_write_and_flush_errors() {
+        let dir = std::env::temp_dir().join(format!("og-io-failure-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("out");
+        fs::write(&target, b"old").unwrap();
+        for capacity in [0, 64] {
+            let mut f = AtomicFile::create(&target).unwrap();
+            f.write_all(b"prefix").unwrap();
+            f.flush().unwrap();
+
+            // Force a direct write or a buffered flush to fail, then restore
+            // the working handle so commit alone would succeed.
+            let read_only = File::open(&target).unwrap();
+            let working = f.out.replace(BufWriter::with_capacity(capacity, read_only));
+            let error = if capacity == 0 {
+                f.write_all(b"suffix").unwrap_err()
+            } else {
+                f.write_all(b"suffix").unwrap();
+                f.flush().unwrap_err()
+            };
+            f.out = working;
+
+            assert_eq!(f.commit().unwrap_err().kind(), error.kind());
+            assert_eq!(fs::read(&target).unwrap(), b"old");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn atomic_write() {
         let dir = std::env::temp_dir().join(format!("og-io-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -489,6 +644,32 @@ mod tests {
         assert!(f.commit().is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tmp_name_truncates_multibyte_utf8_on_char_boundary() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let name = format!("{}.tsv", "中".repeat(80));
+        assert_eq!(name.len(), 244);
+        for suffix in [
+            ".tmp-1234-0123456789abcdef-0",
+            ".tmp-12345-0123456789abcdef-0",
+            ".tmp-123456-0123456789abcdef-0",
+        ] {
+            let tmp = tmp_name(std::ffi::OsStr::new(&name), suffix);
+            assert!(
+                tmp.as_bytes().len() <= NAME_MAX,
+                "tmp name too long ({} > {NAME_MAX}) for suffix {suffix}",
+                tmp.as_bytes().len()
+            );
+            let s = tmp
+                .to_str()
+                .expect("truncated tmp name must remain valid UTF-8");
+            assert!(s.starts_with('.'));
+            assert!(s.ends_with(suffix));
+        }
     }
 }
 
@@ -577,5 +758,38 @@ mod bounded_line_tests {
             );
         }
         assert!(!input.read_line(&mut line).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_script_preserves_bytes_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("og-io-script-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let script = dir.join("sub dir").join("run.sh");
+        let body = "#!/bin/sh\nprintf '%s\\n' \"-n\" \"%s\" \"$(dirname \"$0\")\"\n";
+        write_executable_script(&script, body, 0o700).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), body);
+        assert_eq!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let out = std::process::Command::new(&script).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("-n\n%s\n{}\n", script.parent().unwrap().display())
+        );
+        // Overwriting an existing script replaces its contents and mode.
+        write_executable_script(&script, "#!/bin/sh\necho replaced\n", 0o755).unwrap();
+        assert_eq!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        let out = std::process::Command::new(&script).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"replaced\n");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

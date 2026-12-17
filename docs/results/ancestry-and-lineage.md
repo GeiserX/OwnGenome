@@ -15,7 +15,7 @@ Runs of Homozygosity (ROH) are long stretches where both copies of your DNA are 
 
 Add up the autosomal segments of 5 Mb or more and compare the total with the table in [step 11](../11-roh-analysis.md#total-roh-and-parental-relationship), which gives the expected total for each parental relationship (about 45 Mb for second cousins, 180 Mb for first cousins). In short:
 
-- **No segments of 5 Mb or more, or only a few:** no sign that your parents are related
+- **No segments of 5 Mb or more, or a total well below about 45 Mb:** no sign of closely related parents. Judge by the total and not by the number of segments: the children of second cousins carry about 45 Mb on average, often in only about three segments
 - **Many small segments (1-5 Mb):** population-level background, typical of population isolates (Ashkenazi, Finnish, etc.)
 - **One chromosome carrying most of the long runs:** possible uniparental disomy rather than related parents. The reports flag a chromosome when its segments of 5 Mb or more add up to at least 20 Mb and to more than half of all such autosomal segments ([step 11](../11-roh-analysis.md#one-chromosome-carrying-most-of-the-runs-possible-uniparental-disomy)). The flag lists overlapping imprinted regions with PubMed citations and names no syndrome; when chromosome scope is partial or unverified, the reports show F_ROH over the covered autosomes with no relationship band or UPD flag
 
@@ -33,40 +33,42 @@ Your mitochondrial haplogroup traces your maternal ancestry lineage. It's determ
 
 ### Common European Haplogroups
 
-| Haplogroup | Origin | Notes |
+The origins are where studies of whole mitochondrial genomes place each lineage's start. They are estimates, and they are not where the lineage is most common today.
+
+| Haplogroup | Origin / where common | Notes |
 |---|---|---|
-| H | Western Europe | Most common in Europe (~40%) |
-| U | Northern/Eastern Europe | Second most common (~15%) |
+| H | Near East; spread through Europe after the last Ice Age | Most common in Europe (~40%) |
+| U | Near East; now across Europe, North Africa, the Near East and South Asia | Second most common (~15%) |
 | T | Near East / Mediterranean | ~10% of Europeans |
-| K | Near East | ~6% of Europeans, Ashkenazi ~30% |
+| K | Near East | A branch of U (U8b); ~6% of Europeans, Ashkenazi ~30% |
 | J | Near East | ~8% of Europeans |
-| V | Iberian Peninsula / Scandinavia | ~4% |
+| V | Southwestern Europe (Iberian Ice Age refuge); spread north, most common today in the Saami | ~4% |
 | I | Near East / Europe | ~3% |
 
 ### Medical Relevance
 
-Mitochondrial haplogroups have weak associations with some diseases (Parkinson's, diabetes, longevity), but these are population-level statistics, not individual predictions. The main clinical value is in step 20 (GATK Mutect2 mitochondrial mode), which detects disease-causing mitochondrial variants and heteroplasmy.
+The pipeline gives no health reading for a haplogroup. Most reported links between haplogroups and diseases come from small case-control studies, which population structure in mtDNA easily misleads, and many did not replicate (Salas and Elson, J Genet Genomics 2015, PMID 25953355). One effect has clinical support: in people who carry a primary LHON variant (m.11778G>A or m.14484T>C), the haplogroup changes how often they lose vision, and haplogroup J raises it (Hudson et al., Am J Hum Genet 2007, PMID 17668373). It matters only together with an LHON variant from step 20, and the reports do not combine the two. The main clinical value is in step 20 (GATK Mutect2 mitochondrial mode), which detects disease-causing mitochondrial variants and heteroplasmy.
 
 ### Exploring Your Branch
 
-Both reports link your haplogroup to FamilyTreeDNA Discover (free, no upload) and to YFull's tree. Discover shows the branch's age, where its testers live and the ancient DNA samples on it. For the Y haplogroup of step 37 the reports add the same two links, along with the current-tree placement's path breadth and any competing-lineage conflict, and step 45's Y-STR counts on the FamilyTreeDNA scale with their confidence counts. The free and paid routes, what each one takes and what an upload shares: [step 12](../12-mito-haplogroup.md#explore-your-branch-further) and [step 37](../37-y-haplogroup.md#explore-your-branch-further). The pipeline never uploads anything.
+Both reports link your haplogroup to FamilyTreeDNA Discover (free, no upload) and to YFull's tree. Discover shows the branch's age, where its testers live and the ancient DNA samples on it. For the Y haplogroup of step 37 the reports add the same two links, along with the current-tree placement's path breadth and any competing-lineage conflict, and step 45's Y-STR counts with their confidence counts ([step 45](../45-y-str.md#output) says what each confidence means). Only the 24 markers with a published counting rule are on FamilyTreeDNA's scale; the other called markers are on the reference's scale and can differ from FamilyTreeDNA's count by a fixed number of repeats ([step 45](../45-y-str.md#comparing-with-familytreedna)). The free and paid routes, what each one takes and what an upload shares: [step 12](../12-mito-haplogroup.md#explore-your-branch-further) and [step 37](../37-y-haplogroup.md#explore-your-branch-further). The pipeline never uploads anything.
 
 ---
 
 ## Mitochondrial Variants (Step 20)
 
-GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions — the proportion of your mitochondria carrying each variant.
+GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions — the estimated fraction of mitochondrial DNA copies in the sequenced sample (usually blood) that carry each variant.
 
 **Where to look:** `${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz`
 
-**Key field:** `AF` (allele fraction) indicates heteroplasmy level:
+**Key field:** `AF` (allele fraction) is the share of mtDNA copies that carry the variant in the sample you sequenced. It is a measurement in that tissue, not a clinical verdict:
 
-| AF Level | Meaning |
+| AF in this sample | Meaning |
 |---|---|
-| >0.95 | Homoplasmic — fixed in all mitochondria (haplogroup-defining) |
-| 0.10-0.95 | Heteroplasmic — clinically significant range |
-| 0.03-0.10 | Low-level heteroplasmy — often age-related somatic |
-| <0.03 | Near detection limit |
+| 0.95 or more | Homoplasmic: in nearly all copies. Most are haplogroup markers, but some pathogenic variants are usually homoplasmic, such as the LHON variants m.11778G>A, m.3460G>A and m.14484T>C, and MT-RNR1 m.1555A>G (hearing loss after aminoglycosides) |
+| 0.10 to under 0.95 | Heteroplasmic: in some copies. Whether a level matters depends on the variant and the tissue, not on this range |
+| 0.05 to under 0.10 | Low-level heteroplasmy: often age-related somatic, and the range where reads from nuclear copies of mtDNA (NUMTs) pass as heteroplasmy. The report flags these calls (`low_af`). A site with several passing alleles takes its highest allele fraction: at a site with alleles at 0.06 and 0.20, the chrM chart shows both alleles without the flag and the low-level count leaves the site out, while the 0.06 allele's own row in the annotated list still carries `low_af` |
+| <0.05 | Near the detection limit: the report does not count these calls as heteroplasmy |
 
 **What to expect:**
 - Homoplasmic variants mark your haplogroup. Their number depends on how far your maternal line is from the reference mitochondrial sequence, so it differs a lot between haplogroups.
@@ -74,6 +76,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 - Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193) in most samples: the reports list them apart and do not count them as heteroplasmy
 
 **When to investigate further:**
+- A known pathogenic variant at any fraction, homoplasmic ones included: the report lists each call ClinVar classes as anything but benign, whatever its AF. At a multiallelic site that passes, it leaves out an allele that fails its own filter. It also leaves out an allele whose own filter is unresolved (Mutect2's `AS_FilterStatus` gives it no status, as in `PASS|.`) unless ClinVar classes it pathogenic or likely pathogenic, so such an allele classed as a VUS is missing too. A missing row is not proof that the VCF has no such call: check the VCF itself
 - Heteroplasmic variant at a known disease position: the report lists each heteroplasmic call, and each call ClinVar classes as anything but benign, with its ClinVar class and gnomAD v3.1 frequency (`mito/<sample>_chrM_annotated.tsv`). [MITOMAP](https://www.mitomap.org/) has the curated status; look it up by hand, as it refuses scripted requests
 - m.3243A>G (MELAS) or m.8344A>G (MERRF) at detectable heteroplasmy levels
 - Any position in MT-ATP6, MT-ND genes with AF >0.10
@@ -82,18 +85,30 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 - There is **no single absolute heteroplasmy threshold** that determines clinical significance. Thresholds vary by variant and by tissue (ClinGen/MSeqDR mtDNA interpretation specifications)
 - **Blood and saliva underrepresent heteroplasmy** for many mitochondrial diseases. WGS from saliva, a cheek swab or blood may show lower heteroplasmy levels than affected tissues (muscle, nerve). m.3243A>G in particular shows different clinical phenotypes at very different heteroplasmy levels across tissues
 - The AF values from this pipeline reflect the tissue your sample came from. A low or absent heteroplasmy level there does **not** rule out clinically significant heteroplasmy in other tissues
-- A heteroplasmic call under 0.10 AF is less reliable, whatever its ClinVar class, and so is one at the edges of the control region (m.1-500 and m.16000-16569) when step 20 could not call that region again on a rotated chrM ([the shifted-reference pass](../20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region); `shifted_pass` in `summary.json` says it ran). `summary.json` flags such a call (`low_af`, `origin_edge`) and still counts it, beside the number of flagged calls ([step 20](../20-mtoolbox.md#interpreting-heteroplasmy)); the text report, HTML report, live view and chrM chart all show those flags. A flagged m.3243A>G is still named
+- Any listed call under 0.10 AF (including a listed ClinVar call under the 0.05 heteroplasmy floor) is less reliable, whatever its ClinVar class, and so is one at the edges of the control region (m.1-500 and m.16000-16569) when step 20 could not call that region again on a rotated chrM ([the shifted-reference pass](../20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region); `shifted_pass` in `summary.json` says it ran). `summary.json` flags such a call (`low_af`, `origin_edge`) and never removes it ([step 20](../20-mtoolbox.md#interpreting-heteroplasmy)). A heteroplasmic call (AF 0.05 to under 0.95) also stays in the count, beside the number of flagged calls, and the text report, HTML report, live view and chrM chart show its flags. A listed call under 0.05 carries `low_af` on its row of the annotation list only: it is not in `heteroplasmic_sites`, not in `heteroplasmic_low_af` and not in the chrM chart. A flagged m.3243A>G is still named
 - For any detected pathogenic mtDNA variant, discuss with a specialist who can order tissue-specific testing if warranted
 
 **Cross-reference:** Compare with step 12 (haplogrep3) — your homoplasmic variants should match your assigned haplogroup.
 
 ---
 
+## Ancestry Projection (Step 26)
+
+**Where to look:** `${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv`: `population`, the most similar of the panel's five continental groups, `population_low_confidence`, and `probability_<POP>` for each group.
+
+The population is a placement among reference groups, not an origin, and the probabilities say how the classifier split its vote, not what share of your genome comes from each group. A top probability under 0.5 means you sit between groups or far from all of them; two groups both at 0.2 or more means you sit between those two. Either way, step 25's percentiles are then less reliable. [Step 26](../26-ancestry.md#interpreting-results) explains the columns.
+
+## Archaic Ancestry (Step 43, opt-in)
+
+**Where to look:** `${SAMPLE}/archaic/${SAMPLE}_archaic.tsv`, the Neanderthal and Denisovan share of the analysed span with the segment count and the longest segments, and `${SAMPLE}/archaic/${SAMPLE}_archaic_segments.tsv`, every segment.
+
+The Neanderthal percentage is inflated relative to published totals: on public HG002 the Neanderthal total was 2.1 times the median of the published per-person calls, and for one person with released calls it was 3.0 to 3.2 times that person's released figure. The Denisovan share has not been measured against published calls. So compare either share only between runs of this step, not with a consumer test or a published percentage. Part of what any person gets is old shared ancestry, not gene flow. [Step 43](../43-archaic.md#runtime) gives the measurements.
+
 ## Fine-Grained Ancestry (Step 26b, opt-in)
 
 **Where to look:** `${SAMPLE}/ancestry_fine/${SAMPLE}_ancestry_fine.tsv` holds your fraction of each continental and regional group, with a bootstrap range (`low` to `high`). `${SAMPLE}/ancestry_fine/${SAMPLE}_painting.png` shows your chromosomes, each segment coloured by the continental group it is most similar to.
 
-A fraction says how similar your genome is to a reference group, not what share of your ancestors came from a country. Read it with its range: a regional fraction with a wide range is not supported by the data. The continental level is well supported for the groups the panel models. Oceania is not one of them on the default panel, so an Oceanian ancestry is spread over the other groups. The regional level is weaker, and splits within Iberia are weak for every method. In the painting, long segments are the stronger evidence, and a short segment of another group can be a real recent ancestor or noise. [Step 26b](../26b-ancestry-fine.md#interpreting-results) explains the groups, the engines and their limits.
+A fraction says how similar your genome is to a reference group, not what share of your ancestors came from a country. Read it with its range: a regional fraction with a wide range is not supported by the data. The continental level is well supported for the groups the panel models. Oceania is not one of them on the default panel, so an Oceanian ancestry is spread over the other groups. The regional level is weaker, and splits within Iberia are weak for every method. In the painting, a recent ancestor from another group usually leaves long segments (tens of cM), but segment length varies, and recombination can also leave a short one, near a chromosome end for example. A short segment of another group is weak evidence on its own: it can come from a recent ancestor, from ancestry many generations back, or from a painting error. [Step 26b](../26b-ancestry-fine.md#interpreting-results) explains the groups, the engines and their limits.
 
 ## Ancient Populations (Step 44, opt-in)
 

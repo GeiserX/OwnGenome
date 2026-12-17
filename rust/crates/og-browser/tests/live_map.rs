@@ -9,6 +9,7 @@
 //! there: that is its control, printed as `[RED]`. Without Chrome or og every test says SKIP, and
 //! fails in CI.
 
+use og_browser::synthetic::{sequence, write_bam, write_fasta, write_vcf};
 use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
 use pycompat::json::{Dump, dumps, loads};
 use std::collections::{BTreeSet, HashMap};
@@ -532,6 +533,17 @@ impl Demo {
         self.jv(MAP_JS)
     }
 
+    /// map.js updates the figure's attributes, marks and table together in
+    /// describe() after motion settles. Poll just the signal that changes,
+    /// then read the whole map even on timeout for the caller's checks.
+    fn map_when(&mut self, condition: &str, ms: u64) -> Value {
+        self.b.wait(
+            &format!("(f => {condition})(document.getElementById('genome-map'))"),
+            Duration::from_millis(ms),
+        );
+        self.jv(MAP_JS)
+    }
+
     fn near(&mut self) -> Value {
         self.jv(NEAR_JS)
     }
@@ -668,7 +680,7 @@ impl Demo {
             bad.push(format!("genome: {}", show(&g)));
         }
         self.click_canvas(200.0, f64::from(9 + 2 * 22 + 11));
-        let c = self.map_now();
+        let c = self.map_when("f.dataset.chrom === 'chr3'", 1500);
         if !(st(get(&c, "level")) == "chromosome"
             && st(get(&c, "chrom")) == "chr3"
             && st(get(&c, "hash")) == "#chr3")
@@ -681,7 +693,7 @@ impl Demo {
             ));
         }
         self.map_key("Escape", true);
-        let c = self.map_now();
+        let c = self.map_when("f.dataset.level === 'genome'", 1500);
         if st(get(&c, "level")) != "genome" || st(get(&c, "hash")) != "#genome" {
             bad.push(format!(
                 "Esc: {} {}",
@@ -714,7 +726,7 @@ impl Demo {
             }
         }
         self.ev("location.hash = '#genome'; true");
-        let c = self.map_now();
+        let c = self.map_when("f.dataset.level === 'genome'", 1500);
         if st(get(&c, "level")) != "genome" {
             bad.push(format!("#genome after a place: {}", st(get(&c, "level"))));
         }
@@ -903,8 +915,7 @@ impl Demo {
         let mut bad = vec![];
         for (link, lv, view, words, genes) in CLOSER {
             self.map_page(S, link);
-            sleep(800); // the chromosome's gene file arrives after the first frame
-            let c = self.map_now();
+            let c = self.map_when(&format!("Number(f.dataset.genes) >= {genes}"), 2300);
             let n = self.near();
             if st(get(&c, "level")) != lv || st(get(&c, "view")) != view {
                 bad.push(format!(
@@ -928,9 +939,9 @@ impl Demo {
         }
         self.map_page(S, "#chr11:5.150-5.350M");
         let mut steps = vec![];
-        for _ in 0..3 {
+        for level in ["region", "chromosome", "genome"] {
             self.map_key("Escape", true);
-            let c = self.map_now();
+            let c = self.map_when(&format!("f.dataset.level === '{level}'"), 1500);
             steps.push(st(get(&c, "level")));
         }
         if steps != ["region", "chromosome", "genome"] {
@@ -941,7 +952,7 @@ impl Demo {
             self.ev(&format!(
                 "document.querySelector('.gm-gauge [data-stop={stop}]').click(); true"
             ));
-            let c = self.map_now();
+            let c = self.map_when(&format!("f.dataset.level === '{stop}'"), 1500);
             if st(get(&c, "level")) != stop {
                 bad.push(format!(
                     "the {stop} stop from the genome: level {}",
@@ -951,9 +962,9 @@ impl Demo {
         }
         self.map_page(S, "#chr11:100.0-120.0M");
         self.map_key("+", true);
-        let z = self.map_now();
+        let z = self.map_when("f.dataset.view === 'chr11:105.0-115.0M'", 1500);
         self.map_key("ArrowRight", true);
-        let r = self.map_now();
+        let r = self.map_when("f.dataset.view === 'chr11:106.0-116.0M'", 1500);
         if st(get(&z, "view")) != "chr11:105.0-115.0M"
             || st(get(&r, "view")) != "chr11:106.0-116.0M"
         {
@@ -972,7 +983,13 @@ impl Demo {
             "var i = document.getElementById('gm-find'); i.focus(); i.value = {}; i.dispatchEvent(new Event('input')); true",
             js_str(q)
         ));
-        sleep(800);
+        // runFind draws the list synchronously and redraws it when the names
+        // file arrives. Keep the full wait for a note (loading or no hits)
+        // or an empty list, then repeat the input as before.
+        self.b.wait(
+            "!!document.querySelector('#gm-find-list li[data-kind]') && !document.querySelector('#gm-find-list .gm-find-note')",
+            Duration::from_millis(800),
+        );
         self.ev("document.getElementById('gm-find').dispatchEvent(new Event('input')); true");
         sleep(200);
         items(get(&self.near(), "found")).to_vec()
@@ -1016,7 +1033,7 @@ impl Demo {
                 continue;
             }
             self.enter_find();
-            let c = self.map_now();
+            let c = self.map_when(&format!("f.dataset.chrom === '{chrom}'"), 1500);
             let n = self.near();
             if st(get(&c, "chrom")) != chrom || !lv.contains(&st(get(&c, "level")).as_str()) {
                 bad.push(format!(
@@ -1094,13 +1111,10 @@ impl Demo {
                     .iter()
                     .any(|m| st(get(m, "id")) == DEMOB)
             };
-            let mut c = self.map_now();
-            for _ in 0..10 {
-                if demob(&c) {
-                    break;
-                }
-                c = self.map_now();
-            }
+            let c = self.map_when(
+                &format!("!!f.querySelector('.gm-marks a[data-id=\"{DEMOB}\"]')"),
+                16_500,
+            );
             let n = self.near();
             if st(get(&c, "chrom")) != chrom || !demob(&c) || !st(get(&n, "card")).contains("DEMOB")
             {
@@ -1417,9 +1431,9 @@ const PRED_JS: &str = r#"(async function (runs) {
       var r = per.roh[cn];
       each(r, function (s, e, j) { line(lines, 'roh', cn, s, e, '', { long: r.long[j] }); });
     });
-    out[runs[k]] = lines.concat(genes);
+    out[runs[k]] = lines;
   }
-  return JSON.stringify(out);
+  return JSON.stringify({ runs: out, genes: genes });
 })(RUNS)"#;
 
 /// The In view table, the canvas and the strip, read at once (Show all first).
@@ -1525,8 +1539,8 @@ impl Demo {
     fn inview_page(&mut self, run: &str, link: &str) -> (Value, Value) {
         let mut c = self.map_page(run, link);
         if ["region", "gene", "reads"].contains(&st(get(&c, "level")).as_str()) {
-            sleep(800); // the chromosome's gene file arrives after the first frame
-            c = self.map_now();
+            // An empty stretch still gets the full 800 + 1500 ms.
+            c = self.map_when("Number(f.dataset.genes) > 0", 2300);
         }
         let t = self.inview_now();
         (c, t)
@@ -1585,6 +1599,9 @@ impl Demo {
         self.map_page(S, "");
         let list = Value::Array(runs.iter().map(|r| s(r)).collect());
         let js = self.awaited(&PRED_JS.replace("RUNS", &dumps(&list, &Dump::default()).unwrap()));
+        // Transfer the shared gene rows through DevTools once, but compare
+        // all of them (including duplicates) against every run's output.
+        let genes = strs(get(&js, "genes"));
         let mut seen = BTreeSet::new();
         for run in runs {
             let (ok, out) = self.map_command(run, true);
@@ -1599,10 +1616,11 @@ impl Demo {
                 ));
                 continue;
             }
-            let mut want: Vec<String> = lines.map(str::to_owned).collect();
-            want.sort();
-            let mut got = strs(get(&js, run));
-            got.sort();
+            let mut want: Vec<_> = lines.collect();
+            want.sort_unstable();
+            let rows = strs(get(get(&js, "runs"), run));
+            let mut got: Vec<_> = rows.iter().chain(&genes).map(String::as_str).collect();
+            got.sort_unstable();
             if want != got {
                 let w: BTreeSet<_> = want.iter().collect();
                 let g: BTreeSet<_> = got.iter().collect();
@@ -1894,13 +1912,7 @@ impl Demo {
             return vec!["no chr16 finding row at the genome level".into()];
         };
         self.click_row(&key);
-        let mut c = Value::Null;
-        for _ in 0..6 {
-            c = self.map_now();
-            if st(get(&c, "chrom")) == "chr16" {
-                break;
-            }
-        }
+        let c = self.map_when("f.dataset.chrom === 'chr16'", 9000);
         let t = self.inview_now();
         if st(get(&c, "chrom")) != "chr16"
             || !strs(get(&t, "drawn")).contains(&key)
@@ -2057,14 +2069,10 @@ impl Demo {
                 continue;
             }
             self.enter_find();
-            let mut c = Value::Null;
-            for _ in 0..5 {
-                c = self.map_now();
-                if st(get(&c, "level")) == lv && (chrom.is_empty() || st(get(&c, "chrom")) == chrom)
-                {
-                    break;
-                }
-            }
+            let c = self.map_when(
+                &format!("f.dataset.level === '{lv}' && f.dataset.chrom === '{chrom}'"),
+                7500,
+            );
             if st(get(&c, "level")) != lv || (!chrom.is_empty() && st(get(&c, "chrom")) != chrom) {
                 bad.push(format!(
                     "{q}: Enter flies to {} at {}, want {chrom} at {lv}",
@@ -2380,11 +2388,15 @@ const LAYOUT_JS: &str = r#"JSON.stringify((function () {
   var wire = Array.prototype.map.call(document.querySelectorAll('#found > li[role=button]'), function (li) {
     return (li.childNodes[1] || {}).textContent || ''; });
   var hla = document.getElementById('card-hla');
-  var shownLines = hla ? hla.querySelectorAll('.card-text .lines-box > ul.lines > li').length : -1;
+  var hlaLines = hla ? Array.prototype.slice.call(hla.querySelectorAll('.card-text .lines-box > ul.lines > li')) : null;
+  var shownLines = hlaLines ? hlaLines.length : -1;
+  var unassessed = hlaLines ? hlaLines.filter(function (li) {
+    return /\b(not determined|not typed|not called)\b/i.test(li.textContent || ''); }).length : 0;
   return {
     last: main.lastElementChild && main.lastElementChild.id, folded: !!fold && !fold.open,
     band: !band.hidden, bandFirst: !!(band.compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING),
-    wire: wire, hla: shownLines, hlaFold: !!(hla && hla.querySelector('details.lines-more')),
+    wire: wire, hla: shownLines, hlaUnassessed: unassessed,
+    hlaFold: !!(hla && hla.querySelector('details.lines-more')),
     margin: !!(hla && hla.querySelector('.card-margin .caveat .caveat-lead'))
   };
 }()))"#;
@@ -2468,9 +2480,11 @@ impl Demo {
             out.push("end: the run band still shows on a finished run".into());
         }
         let hla = num(get(&end, "hla"));
-        if !(0.0..=6.0).contains(&hla) || !truthy(get(&end, "hlaFold")) {
+        let hla_unassessed = num(get(&end, "hlaUnassessed"));
+        let hla_limit = 6.0 + hla_unassessed;
+        if !(0.0..=hla_limit).contains(&hla) || !truthy(get(&end, "hlaFold")) {
             out.push(format!(
-                "end: the HLA card shows {hla} lines, the absent ones not folded ({})",
+                "end: the HLA card shows {hla} lines (limit {hla_limit} with {hla_unassessed} unassessed), the absent ones not folded ({})",
                 truthy(get(&end, "hlaFold"))
             ));
         }
@@ -2723,233 +2737,6 @@ fn person_page_layout_and_phone_folds() {
 
 // ---------------------------------------------------------------------------------------------
 // The live site's genome viewer (`og live serve --viewer-fasta --viewer-igv-js`).
-
-const BGZF_EOF: [u8; 28] = [
-    0x1f, 0x8b, 0x08, 0x04, 0, 0, 0, 0, 0, 0xff, 0x06, 0, 0x42, 0x43, 0x02, 0, 0x1b, 0, 0x03, 0, 0,
-    0, 0, 0, 0, 0, 0, 0,
-];
-
-fn bgzf_block(data: &[u8]) -> Vec<u8> {
-    let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
-    e.write_all(data).unwrap();
-    let body = e.finish().unwrap();
-    let mut crc = flate2::Crc::new();
-    crc.update(data);
-    let mut out = vec![0x1f, 0x8b, 0x08, 0x04, 0, 0, 0, 0, 0, 0xff];
-    out.extend(6u16.to_le_bytes());
-    out.extend(b"BC");
-    out.extend(2u16.to_le_bytes());
-    out.extend(u16::try_from(body.len() + 25).unwrap().to_le_bytes());
-    out.extend(&body);
-    out.extend(crc.sum().to_le_bytes());
-    out.extend(u32::try_from(data.len()).unwrap().to_le_bytes());
-    out
-}
-
-fn reg2bin(beg: i64, end: i64) -> u32 {
-    let end = end - 1;
-    for (shift, off) in [(14, 4681), (17, 585), (20, 73), (23, 9), (26, 1)] {
-        if beg >> shift == end >> shift {
-            return (off + (beg >> shift)) as u32;
-        }
-    }
-    0
-}
-
-/// The per-reference part of a BAI or TBI: every record (ref, beg, end) sits in one BGZF block
-/// that starts at `rec_voff`.
-fn binning_index(
-    n_ref: usize,
-    recs: &[(usize, i64, i64)],
-    rec_voff: i64,
-    end_voff: i64,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    for r in 0..n_ref {
-        let mine: Vec<_> = recs.iter().filter(|x| x.0 == r).collect();
-        if mine.is_empty() {
-            out.extend(0i32.to_le_bytes());
-            out.extend(0i32.to_le_bytes());
-            continue;
-        }
-        let mut bins: Vec<u32> = mine.iter().map(|&&(_, b, e)| reg2bin(b, e)).collect();
-        bins.sort_unstable();
-        bins.dedup();
-        out.extend((bins.len() as i32).to_le_bytes());
-        for b in bins {
-            out.extend(b.to_le_bytes());
-            out.extend(1i32.to_le_bytes());
-            out.extend(rec_voff.to_le_bytes());
-            out.extend(end_voff.to_le_bytes());
-        }
-        let last = mine.iter().map(|x| x.2).max().unwrap();
-        let n_intv = ((last - 1) >> 14) + 1;
-        out.extend((n_intv as i32).to_le_bytes());
-        for _ in 0..n_intv {
-            out.extend(rec_voff.to_le_bytes());
-        }
-    }
-    out
-}
-
-/// A BAM of `reads` (ref index, 0-based pos, sequence), sorted, 50M each, with its .bai.
-fn write_bam(path: &Path, contigs: &[(String, String)], reads: &[(usize, i64, String)]) {
-    let mut text = "@HD\tVN:1.6\tSO:coordinate\n".to_owned();
-    for (n, s) in contigs {
-        text.push_str(&format!("@SQ\tSN:{n}\tLN:{}\n", s.len()));
-    }
-    text.push_str("@RG\tID:S\tSM:S\n");
-    let mut head = b"BAM\x01".to_vec();
-    head.extend((text.len() as i32).to_le_bytes());
-    head.extend(text.as_bytes());
-    head.extend((contigs.len() as i32).to_le_bytes());
-    for (n, s) in contigs {
-        head.extend((n.len() as i32 + 1).to_le_bytes());
-        head.extend(n.as_bytes());
-        head.push(0);
-        head.extend((s.len() as i32).to_le_bytes());
-    }
-    let code = |c: u8| "=ACMGRSVTWYHKDBN".bytes().position(|x| x == c).unwrap() as u8;
-    let (mut body, mut recs) = (Vec::new(), Vec::new());
-    for (i, (r, pos, seq)) in reads.iter().enumerate() {
-        let name = format!("r{i}\0");
-        let sb = seq.as_bytes();
-        let packed: Vec<u8> = sb
-            .chunks(2)
-            .map(|c| (code(c[0]) << 4) | c.get(1).map_or(0, |&x| code(x)))
-            .collect();
-        let len = sb.len() as i64;
-        let mut rec = Vec::new();
-        rec.extend((*r as i32).to_le_bytes());
-        rec.extend((*pos as i32).to_le_bytes());
-        rec.push(name.len() as u8);
-        rec.push(60);
-        rec.extend((reg2bin(*pos, pos + len) as u16).to_le_bytes());
-        rec.extend(1u16.to_le_bytes());
-        rec.extend(0u16.to_le_bytes());
-        rec.extend((len as i32).to_le_bytes());
-        for v in [-1i32, -1, 0] {
-            rec.extend(v.to_le_bytes());
-        }
-        rec.extend(name.as_bytes());
-        rec.extend(((len as u32) << 4).to_le_bytes());
-        rec.extend(&packed);
-        rec.extend(std::iter::repeat_n(30u8, sb.len()));
-        rec.extend(b"RGZS\0");
-        body.extend((rec.len() as i32).to_le_bytes());
-        body.extend(rec);
-        recs.push((*r, *pos, pos + len));
-    }
-    let (b0, b1) = (bgzf_block(&head), bgzf_block(&body));
-    let mut all = b0.clone();
-    all.extend(&b1);
-    all.extend(BGZF_EOF);
-    fs::write(path, all).unwrap();
-    let mut bai = b"BAI\x01".to_vec();
-    bai.extend((contigs.len() as i32).to_le_bytes());
-    bai.extend(binning_index(
-        contigs.len(),
-        &recs,
-        (b0.len() as i64) << 16,
-        ((b0.len() + b1.len()) as i64) << 16,
-    ));
-    fs::write(format!("{}.bai", path.display()), bai).unwrap();
-}
-
-/// A bgzipped VCF of `records` (chrom, 1-based pos, ref, alt, info), with a .tbi when `index`.
-fn write_vcf(
-    path: &Path,
-    contigs: &[(String, String)],
-    records: &[(&str, i64, String, String, &str)],
-    index: bool,
-) {
-    let mut head = "##fileformat=VCFv4.2\n".to_owned();
-    for (n, s) in contigs {
-        head.push_str(&format!("##contig=<ID={n},length={}>\n", s.len()));
-    }
-    head.push_str("##INFO=<ID=SVTYPE,Number=1,Type=String,Description=\"SV type\">\n");
-    head.push_str("##INFO=<ID=END,Number=1,Type=Integer,Description=\"End\">\n");
-    head.push_str("##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n");
-    head.push_str("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n");
-    let body: String = records
-        .iter()
-        .map(|(c, p, r, a, i)| format!("{c}\t{p}\t.\t{r}\t{a}\t50\tPASS\t{i}\tGT\t0/1\n"))
-        .collect();
-    let (b0, b1) = (bgzf_block(head.as_bytes()), bgzf_block(body.as_bytes()));
-    let mut all = b0.clone();
-    all.extend(&b1);
-    all.extend(BGZF_EOF);
-    fs::write(path, all).unwrap();
-    if index {
-        let order: Vec<&str> = contigs.iter().map(|(n, _)| n.as_str()).collect();
-        let mut names: Vec<&str> = records.iter().map(|r| r.0).collect();
-        names.sort_by_key(|n| order.iter().position(|o| o == n));
-        names.dedup();
-        let nm: Vec<u8> = names.iter().flat_map(|n| n.bytes().chain([0])).collect();
-        let recs: Vec<_> = records
-            .iter()
-            .map(|(c, p, r, _, _)| {
-                (
-                    names.iter().position(|n| n == c).unwrap(),
-                    p - 1,
-                    p - 1 + r.len() as i64,
-                )
-            })
-            .collect();
-        let mut tbi = b"TBI\x01".to_vec();
-        for v in [
-            names.len() as i32,
-            2,
-            1,
-            2,
-            0,
-            i32::from(b'#'),
-            0,
-            nm.len() as i32,
-        ] {
-            tbi.extend(v.to_le_bytes());
-        }
-        tbi.extend(&nm);
-        tbi.extend(binning_index(
-            names.len(),
-            &recs,
-            (b0.len() as i64) << 16,
-            ((b0.len() + b1.len()) as i64) << 16,
-        ));
-        let mut out = bgzf_block(&tbi);
-        out.extend(BGZF_EOF);
-        fs::write(format!("{}.tbi", path.display()), out).unwrap();
-    }
-}
-
-/// A random sequence, the same on every run.
-fn sequence(seed: &mut u64, n: usize) -> String {
-    (0..n)
-        .map(|_| {
-            *seed = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            b"ACGT"[(*seed >> 62) as usize] as char
-        })
-        .collect()
-}
-
-fn write_fasta(fa: &Path, contigs: &[(String, String)]) {
-    let (mut fasta, mut fai, mut off) = (String::new(), String::new(), 0);
-    for (n, s) in contigs {
-        off += n.len() + 2;
-        fai.push_str(&format!("{n}\t{}\t{off}\t60\t61\n", s.len()));
-        let lines: Vec<&str> = s
-            .as_bytes()
-            .chunks(60)
-            .map(|c| std::str::from_utf8(c).unwrap())
-            .collect();
-        fasta.push_str(&format!(">{n}\n{}\n", lines.join("\n")));
-        off += s.len() + lines.len();
-    }
-    fs::write(fa, fasta).unwrap();
-    fs::write(format!("{}.fai", fa.display()), fai).unwrap();
-}
 
 /// The genome folder `gd`: reference/synthetic.fasta (chr1 60 kb, so a 49 kb view holds reads),
 /// and run S with its BAM, VCF, SV VCF and a report whose Viewer links point at the local viewer.
@@ -3549,19 +3336,31 @@ impl Viewer<'_> {
         } else {
             Value::Null
         };
-        let c2 = self
-            .get("/runs/U/viewer/data/2/U.vcf.gz", &[("Range", "bytes=0-9")])
-            .code;
-        let c3 = self
-            .get(
-                "/runs/U/viewer/data/3/U.vcf.gz.tbi",
-                &[("Range", "bytes=0-9")],
-            )
-            .code;
+        // The VCF is in the run; the .tbi beside it is a symlink out of
+        // GENOME_DIR. The live site keeps its stricter rule: the VCF gets no
+        // track, and neither the VCF nor that .tbi is sent, at any URL.
+        let outside = fs::read(self.gd.with_file_name("outside.vcf.gz.tbi")).unwrap_or_default();
+        let vcf = fs::read(self.gd.join("U/vcf/U.vcf.gz")).unwrap_or_default();
+        let sent: Vec<(u16, bool)> = [
+            "data/2/U.vcf.gz",
+            "data/3/U.vcf.gz.tbi",
+            "data/2/0000000000000000/U.vcf.gz",
+            "data/3/0000000000000000/U.vcf.gz.tbi",
+        ]
+        .iter()
+        .map(|u| {
+            let a = self.get(&format!("/runs/U/viewer/{u}"), &[]);
+            (a.code, a.body == outside || a.body == vcf)
+        })
+        .collect();
         ck(
-            "a VCF whose index is symlinked out of GENOME_DIR: no track, neither file served",
-            r.code == 200 && get(&cfg, "tracks") == &Value::Array(vec![]) && c2 == 404 && c3 == 404,
-            format!("{} {} {c2} {c3}", r.code, show(get(&cfg, "tracks"))),
+            "a VCF whose .tbi is symlinked out of GENOME_DIR: no track, neither file served",
+            r.code == 200
+                && !outside.is_empty()
+                && !vcf.is_empty()
+                && get(&cfg, "tracks") == &Value::Array(vec![])
+                && sent.iter().all(|&(c, same)| c == 404 && !same),
+            format!("{} {} {sent:?}", r.code, show(get(&cfg, "tracks"))),
         );
         let url = st(get(get(&cfg, "reference"), "fastaURL"));
         let r = self.get(&format!("/runs/U/viewer/{url}"), &[("Range", "bytes=0-4")]);
@@ -3787,8 +3586,24 @@ fn live_site_genome_viewer() {
         td.join("aligned/T_sorted.bam.bai"),
     )
     .unwrap();
-    fs::copy(sd.join("vcf/S.vcf.gz"), ud.join("vcf/U.vcf.gz")).unwrap();
-    fs::copy(sd.join("vcf/S.vcf.gz.tbi"), work.join("outside.vcf.gz.tbi")).unwrap();
+    // U's VCF gets the index og builds for it, marker included, so the viewer
+    // would serve it; that index is then moved out of GENOME_DIR and linked
+    // back. The marker still vouches for it, so only the out-of-root rule
+    // keeps the track and both files unserved.
+    let u_vcf = ud.join("vcf/U.vcf.gz");
+    fs::copy(sd.join("vcf/S.vcf.gz"), &u_vcf).unwrap();
+    let owned = Command::new(&og)
+        .args(["vcf", "index", "--own"])
+        .arg(&u_vcf)
+        .output()
+        .unwrap();
+    assert!(
+        owned.status.success(),
+        "og vcf index --own: {}",
+        String::from_utf8_lossy(&owned.stderr)
+    );
+    fs::copy(ud.join("vcf/U.vcf.gz.tbi"), work.join("outside.vcf.gz.tbi")).unwrap();
+    fs::remove_file(ud.join("vcf/U.vcf.gz.tbi")).unwrap();
     std::os::unix::fs::symlink(work.join("outside.vcf.gz.tbi"), ud.join("vcf/U.vcf.gz.tbi"))
         .unwrap();
     let odd = gd.join("reference/my ref#1?.fasta");

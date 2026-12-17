@@ -32,6 +32,10 @@
 # CLNSIG, CLNREVSTAT and CLNDN become the CSQ fields ClinVar_CLNSIG,
 # ClinVar_CLNREVSTAT and ClinVar_CLNDN. Step 23's ClinVar tier then follows a
 # refresh of that file, not the ClinVar of the cache release (CLIN_SIG).
+# --custom type=exact matches an allele only as both files write it, and the
+# sample is left-aligned above, so VEP reads ClinVar split and left-aligned
+# too: step 06's copy (clinvar_pathogenic_chr.norm.vcf.gz) when it is newer
+# than the file, else a copy normalised here the same way, removed after.
 # While a ClinVar refresh is incomplete (clinvar/.refresh-incomplete), the
 # step stops when that file or its index is there, and runs on the cache
 # alone, with a warning, when neither is.
@@ -85,8 +89,9 @@ if $marker && { $file || $index; }; then
     "$GENOME_DIR" "$SAMPLE" >&2
   exit 1
 fi
+USE_CLINVAR=false
 if $file && $index && [ -f "$CLINVAR" ] && [ -f "${CLINVAR}.tbi" ]; then
-  CUSTOM=(--custom "file=$(cpath "$CLINVAR"),short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN")
+  USE_CLINVAR=true
 fi
 
 echo "=== VEP Annotation: ${SAMPLE} ==="
@@ -111,7 +116,7 @@ if [ ! -f "${CACHE_DIR}/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt" ]; th
 fi
 
 OUT="${OUTPUT_DIR}/${SAMPLE}_vep.vcf.gz"
-if [ "${#CUSTOM[@]}" -gt 0 ]; then
+if $USE_CLINVAR; then
   echo "ClinVar: ${CLINVAR} (as ClinVar_CLNSIG; the file step 06 screens against)"
 else
   echo "ClinVar: ${CLINVAR} is not installed; only the cache's CLIN_SIG (run setup.sh for the current file)"
@@ -130,21 +135,27 @@ rm -f "${OUT}.tmp.vcf.gz"
 PASS_VCF="${OUTPUT_DIR}/${SAMPLE}.pass.tmp.vcf.gz"
 NORM_VCF="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.vcf.gz"
 REF_TARGETS="${OUTPUT_DIR}/${SAMPLE}.ref_contigs.tmp.tsv"
-trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS"' EXIT
+NORM_LOG="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.log"
+CLINVAR_TMP="${OUTPUT_DIR}/${SAMPLE}.clinvar_norm.tmp.vcf.gz"
+trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS" "$NORM_LOG" "$CLINVAR_TMP" "${CLINVAR_TMP}.tbi"' EXIT
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools view -f PASS,. -Oz -o "$(cpath "$PASS_VCF")" "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz"
 # Split and left-align against the reference (see the header). -T keeps the
 # contigs the reference holds: bcftools norm stops at the first record whose
-# contig the FASTA lacks. -c w warns on a REF base that differs, as step 06.
+# contig the FASTA lacks. -c wx warns on a REF base that differs and leaves
+# the record out: an allele whose REF is not the reference's is not the
+# variant it names, and VEP would annotate it as if it were.
 # --keep-sum AD (when the VCF has AD): a split 1/2 keeps the reads of the other ALT in its REF
 # count, so the allele balance of each half stays true. The split writes the
 # ALT the sample does not carry as 0/0 (0/1 with ALT A,C gives a 0/0 record
 # for C), so the view after it keeps records with an observed ALT index.
 # A partial genotype such as 1/. keeps its known ALT and its missing copy.
 awk -v OFS='\t' '{print $1, 1, 2147483647}' "${REF_FASTA}.fai" > "$REF_TARGETS"
+# The contigs come from the records themselves: an index beside the VCF may
+# not list every contig the file holds, and only og reads an index it built.
 OFF_REF=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-    bcftools index -s "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz" \
-  | awk -F'\t' 'NR == FNR {ref[$1] = 1; next} $3 > 0 && !($1 in ref) {n++} END {print n + 0}' "${REF_FASTA}.fai" -)
+    bcftools query -f '%CHROM\n' "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz" \
+  | awk -F'\t' 'NR == FNR {ref[$1] = 1; next} !($1 in ref) && !seen[$1]++ {n++} END {print n + 0}' "${REF_FASTA}.fai" -)
 if [ "${OFF_REF:-0}" -gt 0 ]; then
   echo "NOTICE: ${OFF_REF} contig(s) of ${VCF} are not in ${REF_FASTA}; their records are not annotated."
 fi
@@ -152,11 +163,43 @@ fi
 KEEP_SUM=()
 PASS_HDR=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" bcftools view -h "$(cpath "$PASS_VCF")")
 case "$PASS_HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM=(--keep-sum AD) ;; esac
-run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bcftools norm -m -any ${KEEP_SUM[@]+"${KEEP_SUM[@]}"} -c w -f "$REF_FASTA_C" -T "$(cpath "$REF_TARGETS")" -Oz -o "$(cpath "$NORM_VCF")" "$(cpath "$PASS_VCF")"
+if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+  bcftools norm -m -any ${KEEP_SUM[@]+"${KEEP_SUM[@]}"} -c wx -f "$REF_FASTA_C" -T "$(cpath "$REF_TARGETS")" -Oz -o "$(cpath "$NORM_VCF")" "$(cpath "$PASS_VCF")" 2> "$NORM_LOG"; then
+  cat "$NORM_LOG" >&2
+  exit 1
+fi
+cat "$NORM_LOG" >&2
+REF_MISMATCH=$(grep -c '^REF_MISMATCH' "$NORM_LOG" || true)
+if [ "$REF_MISMATCH" -gt 0 ]; then
+  echo "NOTICE: ${REF_MISMATCH} records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they are left out of the annotation. The first: $(awk -F'\t' '/^REF_MISMATCH/ && n < 5 {printf "%s%s:%s", (n++ ? ", " : ""), $2, $3}' "$NORM_LOG"). Check that the VCF was called on this reference."
+fi
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools view -i 'ALT!="." && GT~"[1-9]"' -Oz -o "$(cpath "$PASS_VCF")" "$(cpath "$NORM_VCF")"
 rm -f "$NORM_VCF"
+# ClinVar for --custom, split and left-aligned as the sample is (see the
+# header): step 06's copy when it is current, else a copy of its own, made
+# with step 06's commands on the reference's contigs. Current means newer
+# than ClinVar and than the reference's .fai: step 06 builds its copy on the
+# reference's contigs, so a reference that gained contigs needs a new copy.
+# The own copy is sorted after norm: left-alignment can move a record behind
+# one bcftools norm has already written, and bcftools index refuses that.
+if $USE_CLINVAR; then
+  CLINVAR_NORM="${CLINVAR%.vcf.gz}.norm.vcf.gz"
+  if [ -f "$CLINVAR_NORM" ] && [ -f "${CLINVAR_NORM}.tbi" ] && [ "$CLINVAR_NORM" -nt "$CLINVAR" ] \
+    && [ "$CLINVAR_NORM" -nt "${REF_FASTA}.fai" ]; then
+    VEP_CLINVAR=$CLINVAR_NORM
+    echo "ClinVar for VEP: ${CLINVAR_NORM} (step 06's normalised copy)"
+  else
+    VEP_CLINVAR=$CLINVAR_TMP
+    echo "ClinVar for VEP: ${CLINVAR}, split and left-aligned into a temporary copy"
+    run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$REF_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
+        | bcftools norm -m -any -c w -f '${REF_FASTA_C}' -Ou - \
+        | bcftools sort -Oz -o '$(cpath "$CLINVAR_TMP")' -
+      bcftools index -f -t '$(cpath "$CLINVAR_TMP")'"
+  fi
+  CUSTOM=(--custom "file=$(cpath "$VEP_CLINVAR"),short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN")
+fi
 # Each VEP fork holds its own copy of the cache index: 2 GB per thread, 8 GB at least.
 VEP_MEM=$(( THREADS * 2 > 8 ? THREADS * 2 : 8 ))
 run_in \

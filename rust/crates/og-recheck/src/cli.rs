@@ -6,14 +6,16 @@
 //! og recheck --launch-dir DIR             the last bare `nextflow run` there, with -resume
 //! ```
 //!
-//! Exit codes: 0, 1 when a lookup failed, 2 on a usage error, a sample
+//! Exit codes: 0 (also when `--rerun` has no step to redo and starts
+//! nothing), 1 when a lookup failed, 2 on a usage error, a sample
 //! with no manifest or a recorded command `--rerun` will not run, 3 when a
 //! lock is held or a run is going on, else the replay's own exit code.
 
 use crate::answers::{self, Answers, Memo, Offline};
 use crate::files::{last_rerun, log_check, write_check};
 use crate::rerun::{Rerun, launch_dir_command, refresh_clinvar, rerun};
-use crate::{DEFAULT_REPO, Here, RAW, affected_steps, check, print_check};
+use crate::{DEFAULT_REPO, Here, affected_steps, check, print_check};
+use og_fresh::lookups::RAW;
 use og_fresh::pins::Pins;
 use og_runlog::steps::read_steps;
 use std::io::Write;
@@ -233,6 +235,10 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             Ok(Rerun::Refused(rc, why)) => {
                 let _ = writeln!(err, "ERROR: {why}");
                 return rc;
+            }
+            Ok(Rerun::NothingToRedo(why)) => {
+                let _ = writeln!(out, "{why}");
+                return u8::from(errors > 0);
             }
             Ok(Rerun::Ran(rc)) => rc,
         };

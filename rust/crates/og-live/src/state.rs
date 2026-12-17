@@ -51,7 +51,7 @@ pub(crate) fn s(text: &str) -> Value {
     Value::Str(text.to_owned())
 }
 
-pub(crate) fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+pub(crate) fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
     Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
@@ -366,12 +366,6 @@ fn or_zero(v: Option<&Value>) -> Value {
     v.filter(|v| truthy(v)).cloned().unwrap_or(Value::Int(0))
 }
 
-/// The keys [`headline`] has a line of its own for.
-pub const HEADLINE_KEYS: [&str; 11] = [
-    "clinvar", "carrier", "couple", "roh", "pypgx", "annotsv", "viral", "archaic", "lpa", "cpsr",
-    "mito",
-];
-
 /// Review disease-associated observations whose origin is unresolved.
 /// The collector marks retained ClinVar P/LP rows and catalog-matching deletions.
 pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
@@ -397,13 +391,27 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
     Ok(Some(match key {
         "clinvar" => {
             let n = or_zero(get(data, "count"));
+            // Held and low-confidence calls stay outside the count, but they
+            // are still P/LP matches: name them and ask for attention.
+            let (held, below) = sec::clinvar::call_quality_counts(&d)?;
+            let below = match below {
+                None | Some(Value::Null) => 0,
+                Some(Value::Int(b)) => usize::try_from(b.max(0)).unwrap_or(usize::MAX),
+                Some(_) => return Err(Malformed("low_confidence is not a count".into())),
+            };
+            let more = held.saturating_add(below);
+            let held_text = match more {
+                0 => String::new(),
+                1 => "1 more needs confirmation or falls below the call floor. ".to_owned(),
+                m => format!("{m} more need confirmation or fall below the call floor. "),
+            };
             (
                 Some(format!(
-                    "Pathogenic/Likely Pathogenic hits: {}. {}",
+                    "Pathogenic/Likely Pathogenic hits: {}. {held_text}{}",
                     py_str(&n).map_err(|e| Malformed(e.to_string()))?,
                     og_render::notes::CLINVAR_FREQ_NOTE
                 )),
-                positive(&n)?,
+                positive(&n)? || more > 0,
             )
         }
         "carrier" => (
@@ -764,12 +772,6 @@ impl Live {
         (st, events)
     }
 
-    /// Run state from the supplied messages.
-    pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> State<'_> {
-        let publication = self.publication(d).ok().flatten();
-        self.base_state_of_at(name, d, events, None, publication.as_ref())
-    }
-
     fn base_state_of_at(
         &self,
         name: &str,
@@ -869,7 +871,9 @@ impl Live {
         let d = run.folder(&self.root);
         let publication = self.publication(&d).ok().flatten();
         let (st, events) = self.published_state(run, publication.as_ref());
-        let mut plugins = crate::plugins::state_hooks(self, run, &d, &st, &Value::Null, &events);
+        let mut plugins = crate::plugins::state_hooks_with(self, &d, || {
+            crate::plugins::ops_hook(self, &d, &st, &events)
+        });
         if let Some(p) = &publication {
             crate::snapshot::published_addons(&mut plugins, p);
         }
@@ -1034,16 +1038,7 @@ impl Live {
             group: Group::All,
             tables: bin_tables(group_c::util::default_tables(), &self.cfg.repo_assets),
         };
-        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            post::collect_within(&input)
-        }));
-        match got {
-            Ok(Ok(v)) => Some(v),
-            Ok(Err(_)) | Err(_) => {
-                eprintln!("og live serve: summary of {sample} not read");
-                None
-            }
-        }
+        summary_or_none(sample, || post::collect_within(&input))
     }
 
     /// The saved summary's overview and its time. The content hash keys the cache.
@@ -1250,6 +1245,23 @@ fn bin_tables(default: String, repo_assets: &Path) -> String {
     }
 }
 
+/// The summary `read` gives, or `None` and a line on stderr when it fails
+/// or panics on this thread, so one folder never ends og live serve. og's
+/// main installs og_render::chapters::abort_outside_guarded, which aborts
+/// on a panic outside og_render::chapters::guarded before a bare
+/// catch_unwind could catch it, so the read runs inside `guarded`. A panic
+/// on a thread the collector spawns (the sample VCF's reader) still ends og
+/// by design: og_summary::collect::group_c::read_all says why.
+fn summary_or_none(sample: &str, read: impl FnOnce() -> Result<Value, String>) -> Option<Value> {
+    match og_render::chapters::guarded(|| read().map_err(Malformed)) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            eprintln!("og live serve: summary of {sample} not read");
+            None
+        }
+    }
+}
+
 pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
     og_summary::collect::secondary_findings_enabled_within(dir).unwrap_or(false)
 }
@@ -1257,6 +1269,55 @@ pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In the child process only (see the test below): installs og's panic
+    /// hook, then reads a summary whose collector panics.
+    const PANIC_CHILD: &str = "OG_TEST_LIVE_COLLECT_PANIC_CHILD";
+
+    #[test]
+    fn collect_panic_child_entry() {
+        if std::env::var_os(PANIC_CHILD).is_none() {
+            return;
+        }
+        og_render::chapters::abort_outside_guarded();
+        let got = summary_or_none("S1", || panic!("planted in the collector"));
+        assert!(got.is_none());
+        println!("the server is still up");
+        std::process::exit(0);
+    }
+
+    #[test]
+    fn a_collector_panic_under_og_s_panic_hook_reads_as_not_read() {
+        let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "state::tests::collect_panic_child_entry",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PANIC_CHILD, "1")
+            .output()
+            .expect("the child runs");
+        let so = String::from_utf8_lossy(&out.stdout);
+        let se = String::from_utf8_lossy(&out.stderr);
+        assert!(se.contains("planted in the collector"), "{so}\n{se}");
+        assert!(
+            out.status.success() && so.contains("the server is still up"),
+            "a panic in the collector must not end og live serve: {:?}\n{so}\n{se}",
+            out.status
+        );
+        assert!(
+            se.contains("og live serve: summary of S1 not read"),
+            "{so}\n{se}"
+        );
+    }
+
+    #[test]
+    fn a_collector_error_reads_as_not_read() {
+        assert_eq!(summary_or_none("S1", || Err("no folder".into())), None);
+        let v = Value::Str("x".into());
+        assert_eq!(summary_or_none("S1", || Ok(v.clone())), Some(v));
+    }
 
     #[test]
     fn the_bin_tables_fall_back_to_the_checkout_of_the_assets() {
@@ -1357,6 +1418,69 @@ mod tests {
         // A summary written before the list existed reads as before.
         let old = carrier_headline(r#"{"genes_on_list": 3, "carriers": [], "set_aside": []}"#);
         assert_eq!(old.1, "info", "{}", old.0);
+    }
+
+    /// The ClinVar headline of a summary whose ClinVar section is `data`.
+    fn clinvar_headline(data: &str) -> (String, &'static str) {
+        let sec = format!(r#"{{"state": "ok", "title": "ClinVar screen", "data": {data}}}"#);
+        let summary = og_render::model::Summary::parse(&format!(
+            r#"{{"databases": {{}}, "sections": {{"clinvar": {sec}}}}}"#
+        ))
+        .unwrap();
+        let raw = pycompat::json::loads(&sec).unwrap();
+        headline("clinvar", Some(&raw), &summary).unwrap()
+    }
+
+    #[test]
+    fn a_clinvar_headline_names_the_calls_held_out_of_the_count() {
+        // Two array calls held for confirmation and one call below the
+        // GQ/DP floor: none is in the confident count, all three are P/LP.
+        let hit = |extra: &str| {
+            format!(
+                r#"{{"gene": "GENEA", "variant": "chr1:100 C>T", "significance": "Pathogenic",
+                "low_confidence": true{extra}}}"#
+            )
+        };
+        let held = hit(r#", "call_evidence": "array call""#);
+        let low = hit(r#", "gq": 12, "dp": 4"#);
+        let data = format!(
+            r#"{{"count": 0, "low_confidence": 3, "call_floor": {{"GQ": 30, "DP": 10}},
+            "hits": [{held}, {held}, {low}]}}"#
+        );
+        let (text, tone) = clinvar_headline(&data);
+        assert!(
+            text.starts_with("Pathogenic/Likely Pathogenic hits: 0. "),
+            "{text}"
+        );
+        assert!(
+            text.contains("3 more need confirmation or fall below the call floor."),
+            "{text}"
+        );
+        assert!(text.contains(og_render::notes::CLINVAR_FREQ_NOTE), "{text}");
+        assert_eq!(tone, "attention", "{text}");
+        // Only calls below the floor, none held: the saved total counts.
+        let (one, tone) = clinvar_headline(&format!(
+            r#"{{"count": 0, "low_confidence": 1, "hits": [{low}]}}"#
+        ));
+        assert!(
+            one.contains("1 more needs confirmation or falls below the call floor."),
+            "{one}"
+        );
+        assert_eq!(tone, "attention", "{one}");
+        // No hit held or below the floor: neutral, as before.
+        let (none, tone) = clinvar_headline(r#"{"count": 0, "low_confidence": 0, "hits": []}"#);
+        assert!(!none.contains("more need"), "{none}");
+        assert_eq!(tone, "info", "{none}");
+        // A summary written before low_confidence existed reads as before.
+        let (old, tone) = clinvar_headline(r#"{"count": 0, "hits": []}"#);
+        assert_eq!(
+            old,
+            format!(
+                "Pathogenic/Likely Pathogenic hits: 0. {}",
+                og_render::notes::CLINVAR_FREQ_NOTE
+            )
+        );
+        assert_eq!(tone, "info");
     }
 
     #[test]

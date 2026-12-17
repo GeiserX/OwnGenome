@@ -54,7 +54,7 @@
                 "minimap2_index": {
                     "type": "string",
                     "format": "file-path",
-                    "description": "minimap2 index built with -x sr. Default: <reference base>.sr.mmi beside the FASTA, the file scripts/02-alignment.sh builds; when neither exists the run builds one.",
+                    "description": "minimap2 index built with -x sr. Default: <reference base>.sr.mmi beside the FASTA, the file scripts/02-alignment.sh builds; when neither exists the run builds one. The run stops when only one of it and --reference has _maskedGRC in its name.",
                     "fa_icon": "fas fa-database"
                 },
                 "intervals": {
@@ -409,6 +409,22 @@
                     "default": "hg38",
                     "description": "The assembly of the Exomiser data. Keep hg38: hg19 is there for Exomiser's cut-down test release, which CI runs.",
                     "fa_icon": "fas fa-dna"
+                },
+                "exomiser_family": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "With --pedigree and --hpo: Exomiser ranks on the family's joint call (step 38) instead of the proband's VCF, so a variant a healthy parent carries counts against a dominant condition and a de novo one counts for it. The proband (--exomiser_proband) must be a member of the pedigree. Without --exomiser_affected or --exomiser_unaffected the other members count as unknown, which Exomiser does not filter on.",
+                    "fa_icon": "fas fa-users"
+                },
+                "exomiser_affected": {
+                    "type": "string",
+                    "description": "With --exomiser_family: the members, comma separated, who have the condition besides the proband.",
+                    "fa_icon": "fas fa-user-check"
+                },
+                "exomiser_unaffected": {
+                    "type": "string",
+                    "description": "With --exomiser_family: the members, comma separated, known not to have the condition. The proband cannot be one.",
+                    "fa_icon": "fas fa-user-times"
                 },
                 "medications": {
                     "type": "string",

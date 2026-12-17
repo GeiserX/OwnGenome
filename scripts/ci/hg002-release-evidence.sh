@@ -13,11 +13,18 @@ score_summary() {
     local floor_file=$2
     awk -F ',' -v region="$region" -v check_floors="$3" '
         FILENAME == ARGV[1] {
-            if (FNR == 1) next
-            split($0, row, "\t")
-            for (i = 2; check_floors && i <= 4; i++) {
-                if (row[i] !~ /^0\.[0-9]+$/) exit 1
+            if (FNR == 1 || !check_floors) next
+            # Exactly four columns, one row per class (SNP or INDEL, exact
+            # case), each floor a decimal in (0, 1].
+            bad_floor = split($0, row, "\t") != 4 || (row[1] != "SNP" && row[1] != "INDEL") \
+                || ++floor_rows[row[1]] != 1
+            for (i = 2; i <= 4; i++) {
+                if (row[i] !~ /^(0(\.[0-9]+)?|1(\.0+)?)$/ || row[i] + 0 <= 0) bad_floor = 1
                 floor[row[1], i] = row[i] + 0
+            }
+            if (bad_floor) {
+                printf "invalid chr20 floor table row %d: %s\n", FNR, $0 > "/dev/stderr"
+                exit 1
             }
             next
         }
@@ -38,12 +45,14 @@ score_summary() {
             fn = count[2]
             fp = count[4]
             query_tp = count[3] - fp - count[5]
-            if (truth_tp < 1 || query_tp < 1) exit 1
+            # A row with no truth or no assessed query calls has no score.
+            # One that misses every call scores 0, and the floors reject it.
+            if (query_tp < 0 || truth_tp + fn < 1 || query_tp + fp < 1) exit 1
             p = query_tp / (query_tp + fp)
             r = truth_tp / (truth_tp + fn)
             score[2] = p
             score[3] = r
-            score[4] = 2*p*r/(p+r)
+            score[4] = p + r > 0 ? 2*p*r/(p+r) : 0
             split("class precision recall f1", metric, " ")
             for (i = 2; check_floors && i <= 4; i++) {
                 if (!(($1, i) in floor)) exit 1
@@ -69,6 +78,8 @@ fi
 [[ ${1:-} == measure && $# == 3 && "$2" == /* && "$3" == /* ]] \
     || die "usage: $0 measure WORK_DIR EVIDENCE_DIR (absolute paths) | scores SUMMARY.csv"
 work=$2 evidence=$3
+# The BAM and index paths go unquoted into the samplesheet CSV.
+[[ "$work" != *[,\"$'\n\r']* ]] || die "WORK_DIR must not hold a comma, a double quote or a line break: $work"
 [[ ! -e "$evidence" ]] || die "use a fresh evidence directory"
 revision=$(git rev-parse HEAD)
 # shellcheck source=../../versions.env
@@ -146,7 +157,10 @@ score_summary "$evidence/chr20.summary.csv" /dev/null 0 > "$evidence/scores.tsv"
 {
     printf 'configured_image\tresolved_repo_digests\n'
     for image in "$DEEPVARIANT_IMAGE" "$SAMTOOLS_IMAGE" "$BCFTOOLS_IMAGE" "$HG002_HAPPY_IMAGE"; do
-        printf '%s\t%s\n' "$image" "$(docker image inspect --format '{{json .RepoDigests}}' "$image")"
+        digests=$(docker image inspect --format '{{json .RepoDigests}}' "$image") || digests=
+        [[ -n "$digests" && "$digests" != "[]" && "$digests" != null ]] \
+            || die "no resolved digest for $image"
+        printf '%s\t%s\n' "$image" "$digests"
     done
 } > "$evidence/images.tsv"
 (

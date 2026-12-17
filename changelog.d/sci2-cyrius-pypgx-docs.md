@@ -1,0 +1,1 @@
+- The Cyrius page now says that Cyrius calls the common CYP2D6 hybrids and cites the 2025 BCyrius study (separately from Twesigomwe et al. 2020) for the Aldy and Cyrius allele figures.

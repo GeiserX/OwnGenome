@@ -12,6 +12,7 @@
 */
 
 include { VEP_NORM        } from '../modules/local/vep/main'
+include { VEP_CLINVAR_NORM } from '../modules/local/vep/main'
 include { VEP             } from '../modules/local/vep/main'
 include { VCFANNO         } from '../modules/local/vcfanno/main'
 include { VCFANNO_INDEX   } from '../modules/local/vcfanno/main'
@@ -19,6 +20,7 @@ include { SLIVAR_PRIORITIZE } from '../modules/local/slivar/main'
 include { SLIVAR          } from '../modules/local/slivar/main'
 include { COMPHET_PHASE   } from '../modules/local/slivar/main'
 include { CLINICAL_FILTER } from '../modules/local/clinical_filter/main'
+include { selected_tools } from './exome'
 
 workflow ANNOTATION {
 
@@ -46,6 +48,8 @@ workflow ANNOTATION {
 
     main:
     ch_versions = Channel.empty()
+    // --tools less what an exome leaves out (workflows/exome.nf)
+    def tools = selected_tools()
 
     // Track the VCF channel as it flows through the pipeline.
     // Each step either transforms it or passes it through.
@@ -57,20 +61,32 @@ workflow ANNOTATION {
     // with --clinvar also that file's CLNSIG as ClinVar_CLNSIG (VEP --custom),
     // which CLINICAL_FILTER's ClinVar tier reads before the cache's CLIN_SIG.
     // VEP_NORM first splits and left-aligns the PASS records, as step 13
-    // does, so an indel finds its gnomAD and ClinVar record.
+    // does, so an indel finds its gnomAD and ClinVar record. VEP_CLINVAR_NORM
+    // does the same to the --clinvar file once, since --custom type=exact
+    // matches an allele only as both files write it.
     //
     ch_vep_vcf       = Channel.empty()
     ch_vep_vcf_index = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('vep')) {
+    if (tools.contains('vep')) {
         VEP_NORM(ch_current_vcf, ch_reference, ch_reference_fai)
         ch_versions = ch_versions.mix(VEP_NORM.out.versions)
+        ch_vep_clinvar       = ch_clinvar
+        ch_vep_clinvar_index = ch_clinvar_index
+        // Its inputs are value channels, so its outputs are too: every
+        // sample's VEP task reads the one normalised copy.
+        if (params.clinvar) {
+            VEP_CLINVAR_NORM(ch_clinvar, ch_clinvar_index, ch_reference, ch_reference_fai)
+            ch_versions          = ch_versions.mix(VEP_CLINVAR_NORM.out.versions)
+            ch_vep_clinvar       = VEP_CLINVAR_NORM.out.vcf
+            ch_vep_clinvar_index = VEP_CLINVAR_NORM.out.index
+        }
         VEP(
             VEP_NORM.out.vcf,
             ch_reference,
             ch_reference_fai,
             ch_vep_cache,
-            ch_clinvar,
-            ch_clinvar_index
+            ch_vep_clinvar,
+            ch_vep_clinvar_index
         )
         ch_versions = ch_versions.mix(VEP.out.versions)
         ch_vep_vcf  = VEP.out.vcf
@@ -89,7 +105,7 @@ workflow ANNOTATION {
     // unannotated copy of the input under vep/.
     //
     ch_enriched_vcf = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('vcfanno')) {
+    if (tools.contains('vcfanno')) {
         def score_params = ['cadd_snv', 'cadd_indel', 'spliceai_snv', 'spliceai_indel', 'revel', 'alphamissense']
         if (!score_params.any { params[it] }) {
             log.warn "vcfanno skipped: no score file is set (--${score_params.join(', --')})."
@@ -127,8 +143,8 @@ workflow ANNOTATION {
     ch_slivar_vcf    = Channel.empty()
     ch_slivar_summary = Channel.empty()
     ch_comphet_pairs = Channel.empty()   // [meta, <id>_compound_het_pairs.tsv]
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('slivar')) {
-        if (!params.tools.split(',').collect{it.trim()}.contains('vep')) {
+    if (tools.contains('slivar')) {
+        if (!tools.contains('vep')) {
             error "slivar requires VEP-annotated input (IMPACT/CSQ fields). Add 'vep' to --tools or remove 'slivar'."
         }
         SLIVAR_PRIORITIZE(
@@ -157,8 +173,8 @@ workflow ANNOTATION {
     //
     ch_clinical_vcf     = Channel.empty()
     ch_clinical_summary = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('clinical_filter')) {
-        if (!params.tools.split(',').collect{it.trim()}.contains('vep')) {
+    if (tools.contains('clinical_filter')) {
+        if (!tools.contains('vep')) {
             error "clinical_filter requires VEP-annotated input (IMPACT field). Add 'vep' to --tools or remove 'clinical_filter'."
         }
         CLINICAL_FILTER(

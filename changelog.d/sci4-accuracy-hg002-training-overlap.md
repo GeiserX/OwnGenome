@@ -1,0 +1,1 @@
+- The HG002 accuracy page and README now say that HG002 is in DeepVariant's training data, so the whole-genome HG002 scores can be optimistic for a new genome and the held-out chr20 scores are the better guide; the published comparisons are descriptive only.

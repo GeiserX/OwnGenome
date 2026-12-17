@@ -24,6 +24,13 @@
 //! download would get (a whole gzip, or not empty) is used; elsewhere
 //! nothing proves an old file is the right one, so it is downloaded again.
 //!
+//! `OG_FETCH_CACHE`, when set, is a folder of checked copies named
+//! `KIND-CHECKSUM` (`sha256-HEX` or `md5-HEX`): the e2e runner's mirror
+//! folder (`scripts/ci/mirror.sh`, a `fetch/` row of
+//! `tests/fixtures/mirrors.tsv`). A copy there that passes the check a
+//! download would get is copied to DEST and the URL is not asked; with no
+//! such copy the download runs as without it.
+//!
 //! `curl` does the transfer, and `wget` when there is no curl, with the
 //! same options `scripts/lib/common.sh` gave them: a connection over 30 s
 //! or a transfer slower than 1 KB/s for `FETCH_STALL` seconds (default 120)
@@ -45,6 +52,7 @@
 use flate2::read::MultiGzDecoder;
 use indexmap::IndexMap;
 use md5::Md5;
+use pycompat::text::b64encode as base64;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fs::{self, File};
@@ -229,25 +237,6 @@ impl Crc32c {
     }
 }
 
-fn base64(b: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for ch in b.chunks(3) {
-        let n = ch.len();
-        let v = (u32::from(ch[0]) << 16)
-            | (u32::from(*ch.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*ch.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            if i <= n {
-                out.push(A[((v >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 /// True when `path` is one or more whole gzip members and nothing else
 /// (what `gzip -t` accepts).
 pub fn gzip_ok(path: &Path) -> bool {
@@ -353,6 +342,8 @@ pub struct Knobs {
     /// `None`: 5 s times the try's number.
     pub wait: Option<String>,
     pub stall: u64,
+    /// `OG_FETCH_CACHE`: checked copies named `KIND-CHECKSUM`, tried first.
+    pub cache: Option<PathBuf>,
 }
 
 impl Knobs {
@@ -403,7 +394,15 @@ impl Knobs {
                 "ERROR: FETCH_STALL must be a whole number of seconds above 0, got '{raw}'"
             ));
         }
-        Ok(Knobs { tries, wait, stall })
+        let cache = env("OG_FETCH_CACHE")
+            .filter(|c| !c.is_empty())
+            .map(PathBuf::from);
+        Ok(Knobs {
+            tries,
+            wait,
+            stall,
+            cache,
+        })
     }
 
     fn pause(&self, try_no: u32) {
@@ -425,12 +424,7 @@ pub fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|d| d.join(name))
-        .find(|p| is_executable(p))
-}
-
-fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .find(|p| crate::install::is_executable(p))
 }
 
 /// Where one transfer writes.
@@ -831,12 +825,18 @@ fn fetch_impl(
     }
     let part = PathBuf::from(format!("{}.part", r.dest.display()));
     let mut bad = String::new();
+    // The first try takes a checked copy from OG_FETCH_CACHE when it has one.
+    let mut from_cache = from_fetch_cache(knobs, r.kind, &want, &part, name, label, err);
     for i in 1..=knobs.tries {
-        let ok = match get(r.url, Out::File(&part), knobs) {
-            Ok((ok, _)) => ok,
-            Err(m) => {
-                let _ = writeln!(err, "{m}");
-                false
+        let ok = if std::mem::take(&mut from_cache) {
+            true
+        } else {
+            match get(r.url, Out::File(&part), knobs) {
+                Ok((ok, _)) => ok,
+                Err(m) => {
+                    let _ = writeln!(err, "{m}");
+                    false
+                }
             }
         };
         if ok {
@@ -923,6 +923,73 @@ fn fetch_impl(
         );
     }
     Err(())
+}
+
+/// The name of the copy of a file whose KIND checksum is WANT in
+/// `OG_FETCH_CACHE`: `sha256-HEX` or `md5-HEX`, lower case; none for the
+/// other checks, which name no single file.
+pub fn fetch_cache_name(kind: Kind, want: &str) -> Option<String> {
+    let w = want.trim();
+    let len = match kind {
+        Kind::Sha256 => 64,
+        Kind::Md5 => 32,
+        _ => return None,
+    };
+    (w.len() == len && w.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| format!("{}-{}", kind.name(), w.to_ascii_lowercase()))
+}
+
+/// Copies the `OG_FETCH_CACHE` copy of the file into PART when there is one
+/// that passes its check; true when PART now holds it. A copy that fails
+/// its check is said and left as it is: the download runs.
+fn from_fetch_cache(
+    knobs: &Knobs,
+    kind: Kind,
+    want: &str,
+    part: &Path,
+    name: &str,
+    label: &str,
+    err: &mut dyn Write,
+) -> bool {
+    let (Some(dir), Some(file)) = (knobs.cache.as_ref(), fetch_cache_name(kind, want)) else {
+        return false;
+    };
+    let c = dir.join(&file);
+    if !c.is_file() {
+        let _ = writeln!(
+            err,
+            "  {label}: OG_FETCH_CACHE has no {file}; downloading it."
+        );
+        return false;
+    }
+    if let Err(Bad::Wrong(why) | Bad::Fatal(why)) = check(kind, want, &c, &c, name) {
+        let _ = writeln!(
+            err,
+            "  {label}: {} is not the pinned file ({why}); downloading it.",
+            c.display()
+        );
+        return false;
+    }
+    // A copy, never a link: an installer may change DEST in place.
+    let _ = fs::remove_file(part);
+    match fs::copy(&c, part) {
+        Ok(_) => {
+            let _ = writeln!(
+                err,
+                "  {label}: taken from OG_FETCH_CACHE ({file}); not downloaded."
+            );
+            true
+        }
+        Err(e) => {
+            let _ = fs::remove_file(part);
+            let _ = writeln!(
+                err,
+                "  {label}: cannot copy {}: {e}; downloading it.",
+                c.display()
+            );
+            false
+        }
+    }
 }
 
 /// Holds DEST's lock: the hidden file `.NAME.lock` beside it, kept (it is
@@ -1329,7 +1396,28 @@ impl ConfigSnapshot {
             }
         }
         let root = PathBuf::from(".");
-        Self::load(&root).map(|s| (root, s))
+        Self::load_here(&root).map(|s| (root, s))
+    }
+
+    /// [`Self::load`] for the current folder, the last place [`Self::discover`]
+    /// looks. A folder with no `versions.env` is not an OwnGenome checkout:
+    /// the error then says where og setup check must run, not only which
+    /// file it could not read.
+    fn load_here(dir: &Path) -> Result<ConfigSnapshot, String> {
+        let missing = matches!(
+            fs::symlink_metadata(dir.join("versions.env")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        if missing {
+            let shown = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+            return Err(format!(
+                "ERROR: {} is not an OwnGenome checkout: it has no versions.env. \
+                 og setup check runs from inside the checkout: cd to the folder you cloned \
+                 OwnGenome into and run it again, or set PGP_ROOT to that folder.",
+                shown.display()
+            ));
+        }
+        Self::load(dir)
     }
 
     pub fn into_ctx(self, env: Env) -> Ctx {
@@ -1596,42 +1684,6 @@ pub fn root_of(arg: Option<&str>) -> PathBuf {
     PathBuf::from(".")
 }
 
-/// Checkout discovery that enforces the UTF-8 rule before probing any
-/// checkout marker on disk.
-pub fn checked_root_of(arg: Option<&str>) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().ok();
-    checked_root_with(arg, exe.as_deref(), |r| r.join(TABLE).is_file())
-}
-
-/// Testable core of [`checked_root_of`]: validates candidate paths before
-/// invoking `has_marker`.
-pub fn checked_root_with(
-    arg: Option<&str>,
-    exe: Option<&Path>,
-    mut has_marker: impl FnMut(&Path) -> bool,
-) -> Result<PathBuf, String> {
-    if let Some(r) = arg {
-        return Ok(PathBuf::from(r));
-    }
-    if let Some(r) = std::env::var_os("PGP_ROOT").filter(|v| !v.is_empty()) {
-        if r.to_str().is_none() {
-            return Err("PGP_ROOT is not valid UTF-8".to_owned());
-        }
-        return Ok(PathBuf::from(r));
-    }
-    if let Some(exe) = exe
-        && let Some(r) = exe.parent().and_then(Path::parent).and_then(Path::parent)
-    {
-        if r.to_str().is_none() {
-            return Err(format!("checkout path {r:?} is not valid UTF-8"));
-        }
-        if has_marker(r) {
-            return Ok(r.to_path_buf());
-        }
-    }
-    Ok(PathBuf::from("."))
-}
-
 /// Takes `--name VALUE` out of ARGS.
 pub fn take(args: &mut Vec<String>, name: &str) -> Result<Option<String>, String> {
     match args.iter().position(|a| a == name) {
@@ -1881,18 +1933,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_folder_without_versions_env_says_to_run_inside_the_checkout() {
+        let dir = std::env::temp_dir().join(format!("og-not-a-checkout-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let Err(m) = ConfigSnapshot::load_here(&dir) else {
+            panic!("a folder with no versions.env loaded");
+        };
+        assert!(m.starts_with("ERROR: "), "{m}");
+        assert!(
+            m.contains(&format!("{} is not an OwnGenome checkout", dir.display())),
+            "{m}"
+        );
+        assert!(
+            m.contains("cd to the folder you cloned OwnGenome into"),
+            "{m}"
+        );
+        assert!(m.contains("set PGP_ROOT to that folder"), "{m}");
+        // A checkout loads as before.
+        fs::write(dir.join("versions.env"), "X_IMAGE=\"a:1\"\n").unwrap();
+        let snap = ConfigSnapshot::load_here(&dir).unwrap();
+        assert_eq!(snap.pins.get("X_IMAGE").map(String::as_str), Some("a:1"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn crc32c_matches_the_standard_check_value() {
         let mut c = Crc32c::default();
         c.update(b"123456789");
         assert_eq!(c.value(), 0xe306_9283);
         assert_eq!(base64(&[0xe3, 0x06, 0x92, 0x83]), "4waSgw==");
-    }
-
-    #[test]
-    fn base64_pads() {
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
     }
 
     #[test]

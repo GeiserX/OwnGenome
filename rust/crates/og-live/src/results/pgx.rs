@@ -145,27 +145,70 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// How step 27 marks a phenotype that rests on unread positions.
+const UNREAD_MARK: &str = "[incomplete: positions not read: ";
+
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     for g in rows(val(data(summary, "cpic"), "genes")) {
         add_row(found, "cpic", Level::Review, || {
             object_row(g)?;
             let status = string(g, "status");
-            if !matches!(status, "non-normal" | "ambiguous") {
+            if !matches!(status, "non-normal" | "ambiguous" | "incomplete") {
                 return Ok(None);
             }
             let gene = val(g, "gene");
             let name = text(gene);
             let diplotype = text(val(g, "diplotype"));
             let phenotype = text(val(g, "phenotype"));
+            if status == "incomplete" {
+                // Step 27 left its drug guidance out: the call rests on
+                // allele-defining positions PharmCAT never read. The heading
+                // does not repeat the normal-looking phenotype.
+                let unread = phenotype
+                    .split_once(UNREAD_MARK)
+                    .and_then(|(_, rest)| rest.split_once(']'))
+                    .map_or_else(
+                        || "positions".to_owned(),
+                        |(list, _)| format!("positions ({list})"),
+                    );
+                return Ok(Some(Finding::new(Level::Review, "cpic", &["pgx", &text_or_null(gene)], format!("{name}: positions not read"),
+                    format!("PharmCAT never read {unread} that define {name} alleles, so its call {diplotype} is not established and the CPIC report gives no drug guidance for {name}. Before a drug {name} bears on, ask for a clinical test of the gene."))
+                    .gene(gene).detail(format!("{name} {diplotype}"))
+                    .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])));
+            }
             let title = if status == "ambiguous" {
                 format!("{name}: more than one possible result")
             } else {
                 format!("{name}: {phenotype}")
             };
-            Ok(Some(Finding::new(Level::Medicine, "cpic", &["pgx", &text_or_null(gene)], title,
-                format!("{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."))
-                .gene(gene).detail(format!("{name} {diplotype}"))
-                .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])))
+            let mut body = format!(
+                "{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
+            );
+            // A G6PD Variable result (a woman with one deficient allele) does
+            // not say whether her enzyme activity is normal or low. Step 27
+            // can append a bracketed note (`Variable [incomplete: ...]`).
+            if name == "G6PD" && (phenotype == "Variable" || phenotype.starts_with("Variable [")) {
+                body.push_str(" Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test.");
+            }
+            Ok(Some(
+                Finding::new(
+                    Level::Medicine,
+                    "cpic",
+                    &["pgx", &text_or_null(gene)],
+                    title,
+                    body,
+                )
+                .gene(gene)
+                .detail(format!("{name} {diplotype}"))
+                .evidence_fields(
+                    g,
+                    &[
+                        ("Diplotype", "diplotype"),
+                        ("Phenotype", "phenotype"),
+                        ("Status", "status"),
+                    ],
+                ),
+            ))
         });
     }
 }
@@ -173,6 +216,85 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cpic_finding(gene: &str, diplotype: &str, phenotype: &str) -> Finding {
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"genes":[{{"gene":"{gene}","diplotype":"{diplotype}","status":"non-normal","phenotype":"{phenotype}"}}]}}}}}}}}"#
+        ))
+        .expect("summary");
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert_eq!(found.len(), 1, "one finding");
+        found.remove(0)
+    }
+
+    #[test]
+    fn a_g6pd_variable_result_says_activity_needs_a_test() {
+        let variable = cpic_finding("G6PD", "B/A-", "Variable");
+        assert!(
+            variable.text.ends_with(
+                "Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test."
+            ),
+            "{}",
+            variable.text
+        );
+        // Step 27 appends an unread-position note to the phenotype it shows,
+        // and the summary keeps that string; the result is still Variable.
+        let annotated = cpic_finding(
+            "G6PD",
+            "B/A-",
+            "Variable [incomplete: positions not read: c.202G>A]",
+        );
+        assert!(
+            annotated.text.ends_with(
+                "Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test."
+            ),
+            "{}",
+            annotated.text
+        );
+        let deficient = cpic_finding("G6PD", "A-", "Deficient");
+        assert_eq!(
+            deficient.text,
+            "G6PD A- reads as \"Deficient\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
+        );
+    }
+
+    #[test]
+    fn an_incomplete_gene_is_a_finding_beside_a_non_normal_one() {
+        let summary = Summary::parse(
+            r#"{"sections":{"cpic":{"state":"ok","data":{"incomplete":1,"warnings":[],
+            "genes":[{"gene":"CYP3A5","diplotype":"*3/*3","status":"non-normal",
+            "phenotype":"Poor Metabolizer"},
+            {"gene":"CYP2C19","diplotype":"*1/*1","status":"incomplete",
+            "phenotype":"Normal Metabolizer [incomplete: positions not read: rs4244285]"}]}}}}"#,
+        )
+        .expect("summary");
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        let got: Vec<(Level, &str)> = found
+            .iter()
+            .filter(|f| f.card == "cpic")
+            .map(|f| (f.level, f.title.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Level::Medicine, "CYP3A5: Poor Metabolizer"),
+                (Level::Review, "CYP2C19: positions not read"),
+            ]
+        );
+        let f = found
+            .iter()
+            .find(|f| f.title == "CYP2C19: positions not read")
+            .expect("CYP2C19 finding");
+        assert!(f.text.contains("rs4244285"), "{}", f.text);
+        assert!(f.text.contains("no drug guidance"), "{}", f.text);
+        assert!(f.text.contains("not established"), "{}", f.text);
+        assert!(
+            !f.title.contains("Normal"),
+            "the heading does not repeat the normal-looking phenotype"
+        );
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {

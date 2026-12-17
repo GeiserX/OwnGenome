@@ -1,0 +1,1 @@
+- Step 07 now stops when PharmCAT's preprocessed VCF does not decompress whole. The bash step ran the decompress and header rewrite under `sh` without pipefail, so a truncated file reached PharmCAT and the step still succeeded; the Nextflow module already stopped.

@@ -405,6 +405,53 @@ fn the_catalog_and_its_controls() {
     );
 }
 
+/// Pachyonychia congenita (KRT6A/B/C) and monilethrix (KRT86) come from
+/// dominant missense or small in-frame variants, not from a change in copy
+/// number. Their readings say copy number cannot see those variants and
+/// that a change in the count is not a sign of the disease.
+#[test]
+fn the_keratin_readings_do_not_read_a_copy_change_as_their_disease() {
+    let rows = table_rows(&fix().catalog);
+    for (model, disease) in [
+        ("KRT6C.gz", "pachyonychia congenita"),
+        ("KRT86.gz", "monilethrix"),
+    ] {
+        let r = rows
+            .iter()
+            .find(|r| r["model"] == model)
+            .unwrap_or_else(|| panic!("a {model} row"));
+        let reading = &r["reading"];
+        for want in [
+            disease,
+            "dominant missense",
+            "which copy number cannot see",
+            "a change in this count is not a sign of it",
+        ] {
+            assert!(reading.contains(want), "{model}: {want}: {reading}");
+        }
+    }
+}
+
+#[test]
+fn the_c4_reading_claims_no_c4a_count() {
+    // The C4 count is C4A and C4B together (psCN not reliable), so its
+    // reading must not tie a C4A-specific risk to it.
+    let f = fix();
+    let rows = table_rows(&f.catalog);
+    let c4 = rows.iter().find(|r| r["table"] == "c4").expect("a C4 row");
+    let reading = &c4["reading"];
+    assert_eq!(c4["pscn_reliable"], "no");
+    assert!(
+        reading.contains("cannot tell C4A from C4B")
+            && !reading.contains("more C4A copies go with"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("lupus") && c4["source"].contains("PMID 32499649"),
+        "{reading}"
+    );
+}
+
 #[test]
 fn one_owner_per_locus() {
     let f = fix();
@@ -498,4 +545,52 @@ fn one_owner_per_locus() {
         !callability_problems(&catalog, &planted_cal).is_empty(),
         "control: owner '.' is refused"
     );
+}
+
+/// CFH's 3' end and its copy in CFHR1: a count of 3 fits the common
+/// CFHR3-CFHR1 deletion and also a CFH::CFHR1 hybrid gene, an allele for
+/// atypical haemolytic uraemic syndrome (Venables 2006, PMID 17076561). The
+/// reading must not name the deletion alone.
+#[test]
+fn the_cfh_reading_names_the_hybrid_the_same_count_fits() {
+    let rows = table_rows(&fix().catalog);
+    let cfh = rows
+        .iter()
+        .find(|r| r["model"] == "CFH.gz")
+        .expect("a row for CFH.gz");
+    let reading = &cfh["reading"];
+    assert!(!reading.contains("3 or 2 is the common"), "{reading}");
+    for want in [
+        "CFHR3-CFHR1 deletion",
+        "CFH::CFHR1 hybrid",
+        "cannot tell",
+        "MLPA",
+    ] {
+        assert!(reading.contains(want), "{want}: {reading}");
+    }
+    assert!(cfh["source"].contains("PMID 17076561"), "{}", cfh["source"]);
+}
+
+/// NEB's triplicate repeat: one repeat copy more or less than 6 is seen in
+/// healthy people (6 of 60 controls in Kiiski 2016, PMID 26197980); gains of
+/// two or more were found in recessive nemaline myopathy. The reading must
+/// not tie every one-copy change to the disease.
+#[test]
+fn the_neb_reading_says_a_one_copy_change_is_seen_in_healthy_people() {
+    let rows = table_rows(&fix().catalog);
+    let neb = rows
+        .iter()
+        .find(|r| r["model"] == "NEB.gz")
+        .expect("a row for NEB.gz");
+    let reading = &neb["reading"];
+    assert!(
+        reading.contains("5 or 7") && reading.contains("healthy people"),
+        "{reading}"
+    );
+    assert!(reading.contains("2 or more"), "{reading}");
+    assert!(
+        !reading.contains("a gain or loss of a repeat copy is linked"),
+        "{reading}"
+    );
+    assert!(neb["source"].contains("PMID 26197980"), "{}", neb["source"]);
 }

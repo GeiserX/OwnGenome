@@ -10,26 +10,26 @@ Unlike SNPs (single letter changes), structural variants are large rearrangement
 - **Deletions (DEL):** A chunk of DNA is missing
 - **Duplications (DUP):** A chunk is copied extra times
 - **Inversions (INV):** A chunk is flipped backwards
-- **Translocations (BND):** A chunk moved to a different chromosome
+- **Breakends (BND):** One side of a new join between two distant parts of the genome. It can be part of a translocation between chromosomes, an inversion or another rearrangement within one chromosome
 - **Insertions (INS):** New DNA inserted
 
 ### A Note About BND (Breakend) Calls
 
-If you run Manta or Delly, you will see many **BND** calls — often hundreds or thousands. BND indicates a "breakend" where one end of a read pair maps to a different chromosome or a distant location. This sounds alarming ("translocation!") but:
+If you run Manta or Delly, you will see many **BND** calls — often hundreds or thousands. BND indicates a "breakend": one side of a new join, seen when one end of a read pair maps to a different chromosome or a distant location. This sounds alarming ("translocation!") but:
 
 - **Most BND calls are artifacts** of repetitive regions, segmental duplications, or mobile elements
 - A typical genome has 1,000-3,000 BND calls from Manta and 5,000+ from Delly
-- **Fewer than 5 are likely real** inter-chromosomal translocations in a healthy genome
-- BND calls require **multi-caller support** (called by both Manta and Delly at overlapping breakpoints) to be considered credible
-- Unless a BND disrupts a known disease gene AND is confirmed by a second caller, it can be safely ignored
+- **Most genomes carry no real translocation.** A balanced translocation is found in about 1 in 500 people
+- Support from both Manta and Delly at overlapping breakpoints makes a BND more credible. A BND from one caller only is lower confidence, not proof that nothing is there
+- A lone BND is low priority unless it fits your symptoms or family history. A real rearrangement can matter without breaking a gene: it can disturb the region that controls a nearby disease gene, and a balanced translocation can cause miscarriage or an unbalanced rearrangement in a child. If a BND near a disease gene fits your symptoms, or you have had repeated miscarriages, show it to a genetics service, which can confirm it with a karyotype or another independent test. A balanced event changes no read depth, and a pair of BND records alone cannot show that it is balanced
 
 ### How Many Is Normal?
 
-These are rough guides for a short-read genome, not ranges OwnGenome measured. The counts depend on the callers you ran, read depth and your ancestry. A typical human genome has:
-- ~5,000-10,000 structural variants total
-- Most are in non-coding regions and harmless
-- ~5-20 may affect genes
-- 0-2 may be clinically significant
+These figures come from gnomAD's short-read SV calls, not from ranges OwnGenome measured. The counts depend on the callers you ran, read depth and your ancestry. A typical human genome has:
+- About 7,000-12,000 structural variants in total. gnomAD v4 found a median of 11,844 per genome ([gnomAD v4 SVs](https://gnomad.broadinstitute.org/news/2023-11-v4-structural-variants/)).
+- About 180-220 genes altered by an SV: about 180 in gnomAD-SV v2.1, and in v4 an average of 188 genes with a predicted loss of function plus 34 whole-gene duplications. Most of these are common SVs that healthy people also carry ([Collins et al. 2020](https://doi.org/10.1038/s41586-020-2287-8)).
+- About 10 genes altered by a rare SV (below 1% in the population) ([Collins et al. 2020](https://doi.org/10.1038/s41586-020-2287-8)).
+- Read the AnnotSV class 4 and 5 rows ([step 5](../05-annotsv.md)), not the totals: a count alone says nothing about your health.
 
 ### Which Callers to Trust?
 
@@ -79,12 +79,14 @@ The output VCF lists each tested locus with the number of repeats found. Key loc
 
 **FMR1 intermediate zone (45-54 repeats):** Not affected, but repeats may expand in offspring. Carriers should receive genetic counseling. Premutation (55-200) carries risk of FXTAS (males >50) and FXPOI.
 
+**ATXN1 36-38 repeats:** Normal when CAT interruptions are present. Without them, the allele is mutable normal: it does not cause disease but can expand when passed on. Short reads do not show the CAT pattern, so a sized allele of 36-38 is marked intermediate with that note, and 39-44 is marked uncertain. [SCA1 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1184/).
+
 The report prints no all-clear verdict for these loci. It lists every locus in the ExpansionHunter output, the five above first, with its repeat count, Stranger's status and the catalog's normal maximum (`STR_NORMAL_MAX`), and, when step 9b (Stranger) ran, every locus Stranger marks `pre_mutation` or `full_mutation`; without step 9b, compare the counts with the table yourself. It also says:
 
 - **Not sized.** A locus whose call rests on flanking reads only prints "size not determined (flanking reads only)"; one with in-repeat reads only (longer than a read) prints its count as at least the lower end of ExpansionHunter's interval. An allele counts as in-repeat when its `SO` says `INREPEAT`, or when ExpansionHunter found no spanning and no flanking read for it but at least one in-repeat read (`ADSP` and `ADFL` 0, `ADIR` above 0), whatever its `SO` says; one with fewer than 2 spanning reads, or an interval that reaches the catalog's pathogenic minimum, is marked low confidence. Such a locus is listed apart and never shown as normal, because an unsized repeat can hide an expansion.
 - **Intermediate range.** A sized count inside the HTT, FMR1 or DMPK intermediate range of the table above prints the range, a note that it does not cause disease but may expand in offspring, and the GeneReviews chapter. The report reads these ranges from `bin/str_intermediate_ranges.tsv`, and `rust/crates/og-setup/tests/genome_str_ranges.rs` checks that the table above prints the same ones.
 - **Other catalog intermediate bands.** The clinical meaning depends on the locus and repeat sequence. For example, ATXN2 33–34, ATXN7 34–36 and TBP 41–48 can have reduced penetrance. FGF14 requires confirmation of size and the purity of the GAA tract. [SCA2 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1275/), [SCA7 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1256/), [SCA17 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1438/), [FGF14 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK599589/).
-- **ATXN8OS (SCA8).** The clinical reference ranges use the combined CTA and CTG length on each chromosome. The report shows both component counts. It estimates combined lengths when both tracts are adequately sized and one has equal counts on both chromosomes. When both tracts have different counts, ExpansionHunter's unphased output cannot identify the same-copy totals. Expansions have variable penetrance. [SCA8 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1268/), [ExpansionHunter VCF format](https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/06_OutputVcfFiles.md).
+- **ATXN8OS (SCA8).** The clinical reference ranges use the combined CTA and CTG length on each chromosome. The report shows both component counts. It estimates combined lengths when both tracts are adequately sized and one has equal counts on both chromosomes. When both tracts have different counts, ExpansionHunter's unphased output cannot identify the same-copy totals, so the report grades both possible pairings: review when both reach 54, normal when both stay within 15–50, uncertain otherwise. Expansions have variable penetrance. [SCA8 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1268/), [ExpansionHunter VCF format](https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/06_OutputVcfFiles.md).
 - **Reduced penetrance.** Stranger grades HTT with one pathogenic minimum, 36 on the STRchive catalog, so a count of 36 to 39 reads as plain `full_mutation`. It is the reduced-penetrance range of the table above. `summary.json` marks a sized HTT allele of 36 to 39 with `penetrance` (`36-39`), `penetrance_label` and `penetrance_citation` (the GeneReviews chapter) on the locus, and on its entry in the flagged list. The range comes from `assets/str_penetrance_ranges.tsv`. An allele that was not sized gets no such mark: its point estimate is not a count. Stranger's status stays as Stranger wrote it. Each sized allele is read on its own. Both reports print the allele in the range, the range and its label beside the locus (`38 repeats in 36-39: reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)`), and under the locus in the list of flagged loci. The live person page puts it beside Stranger's status, under the locus's gauge (with or without Stranger thresholds), and in the finding. The finding's title follows the most severe allele: "HTT repeat in a reduced-penetrance range" when no allele is above the range, and Stranger's "full-mutation range" when the other allele is above it or was not sized, with the allele of reduced penetrance named in the text.
 - **RFC1.** A `full_mutation` flag at RFC1 carries the motif verdict of step 9b ([RFC1 note](../09b-stranger.md#notes)).
 
@@ -117,24 +119,42 @@ CNVpytor detects **copy number variants** using read depth analysis — compleme
 
 **Where to look:** `${SAMPLE}/cnvpytor/${SAMPLE}_cnvs.txt`
 
-**Format:** Each line has: type, region, size, normalized_RD, e-value1, e-value2, e-value3, e-value4, q0
+**Format:** Each line has: type, region, size, normalized_RD, e-value1, e-value2, e-value3, e-value4, q0, pN, dG (all 11 columns are in [step 18](../18-cnvpytor.md#output))
 
 **What to expect:**
 - 3,000-4,000 total CNVs (mostly deletions)
 - 1,500-2,000 significant (e-value < 0.01)
-- Calls at chromosome starts (chr1:1-10000) are telomeric artifacts — ignore them
+- A low-depth call that lies mostly over the N gap at a chromosome start has `pN` (column 10) near 1 and is an artifact. A call that starts at base 1 is not an artifact for that reason alone: a real terminal deletion can start there too. Check `pN`, `q0` and the size before you drop a call at a chromosome end
 
 **Filtering:**
 ```bash
-# Significant CNVs only (e-value < 0.01)
-awk '$5 < 0.01' ${SAMPLE}_cnvs.txt
+# Step 18 writes the calls here; the commands below read them from this folder
+cd "${GENOME_DIR}/${SAMPLE}/cnvpytor"
 
-# Large deletions (>100kb, potentially clinically relevant)
-awk '$1 == "deletion" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
+# Significant CNVs that pass the read-quality filters (e-value < 0.01, q0 < 0.5, pN < 0.5)
+awk -F'\t' '$5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
-# Large duplications
-awk '$1 == "duplication" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
+# Deletions over 100 kb (an example size cut: a smaller deletion can be
+# pathogenic when it removes exons of a disease gene)
+awk -F'\t' '$1 == "deletion" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
+
+# Duplications over 100 kb (the same example cut)
+awk -F'\t' '$1 == "duplication" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
+
+# Significant calls of any size that overlap a gene list. exons.bed holds
+# chrom, start, end, gene (BED, 0-based start), for example the coding exons
+# of the ACMG secondary-finding genes; the gene is added as the last column.
+# The BED must be on GRCh38; its chromosome names may be chr1 or 1, as the
+# leading chr is dropped from both names before they are compared. Give the
+# BED's full path when it is in another folder.
+awk -F'\t' 'NR == FNR {k = $1; sub(/^chr/, "", k); c[NR] = k; s[NR] = $2; e[NR] = $3; g[NR] = $4; n = NR; next}
+  $5 < 0.01 && $9 < 0.5 && $10 < 0.5 {split($2, r, /[:-]/); sub(/^chr/, "", r[1])
+    for (i = 1; i <= n; i++) if (r[1] == c[i] && r[2] <= e[i] && r[3] > s[i]) print $0 "\t" g[i]}' \
+  exons.bed ${SAMPLE}_cnvs.txt
 ```
+The reports also leave out calls that touch a centromere or heterochromatin band, and chrY calls when the declared sex is female. These commands do not, so check those regions by hand ([step 18](../18-cnvpytor.md#filtering) lists the rules).
+
+Whether a CNV matters depends on the genes and exons it changes, not on its size. The ACMG/ClinGen CNV standard scores a call by its overlap with dosage-sensitive genes, and many pathogenic CNVs are a single exon or a few kilobases. A size cut is only a way to shorten the list.
 
 **Multi-caller overlap:** CNVs found by both Manta AND CNVpytor have lower false-positive rates. Cross-reference by checking if the same genomic region appears in both output files.
 
@@ -178,7 +198,7 @@ One SMN1 copy suggests SMA carrier status; two do not rule it out (two copies on
 
 The interval covers read sampling only, unless the locus catalog gives an error measured against assembled genomes: both reports and the live person page label it "95% interval for read sampling only" (or "for read sampling and the error measured against assembled genomes"), as step 46's message says. Aligner and library bias are not in it.
 
-Fewer repeats or a risk allele point to a higher Lp(a); a 4925G>A copy lowers the Lp(a) made from the chromosome that carries it. Neither tells which chromosome carries what, and `not seen` is not proof of absence at low depth. The count is a research estimate: the Lp(a) blood test is the measure, once in every adult. [Step 46](../46-lpa.md) explains the columns.
+Fewer repeats, or a G allele at rs10455872 (in studies of people of European descent), point to a higher Lp(a). rs3798220 is shown without a direction, because its association with Lp(a) differs by population ([Lee et al. 2017](https://pubmed.ncbi.nlm.nih.gov/27831500/)). A 4925G>A copy lowers the Lp(a) made from the chromosome that carries it. Neither tells which chromosome carries what, and `not seen` is not proof of absence at low depth. The count is a research estimate: the Lp(a) blood test is the measure, once in every adult. [Step 46](../46-lpa.md) explains the columns.
 
 ## Mobile Element Insertions (Step 50, opt-in)
 

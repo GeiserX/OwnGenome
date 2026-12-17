@@ -20,7 +20,7 @@ Whole exome sequencing targets the **exons** of your genome -- the ~22,000 prote
 | **Detects intronic/intergenic variants** | Yes | No |
 | **Detects structural variants** | Yes (large SVs) | Limited |
 | **Detects repeat expansions** | Yes | Only within captured regions |
-| **Telomere length** | Yes | No |
+| **Relative telomere content** | Yes | No |
 | **CNV calling (genome-wide)** | Yes | No |
 
 **Bottom line:** WES is optimized for finding coding variants -- the mutations most likely to directly affect protein function. It has higher per-base depth in exonic regions than typical WGS, which can mean better sensitivity for rare coding variants. But it is completely blind to non-coding regions, structural variants, telomeres, and most repeat expansions.
@@ -54,7 +54,7 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 | KAPA HyperExome | Roche | ~43 Mb | [Roche Sequencing Solutions](https://sequencing.roche.com/) |
 | Nextera Rapid Capture Exome | Illumina | ~37 Mb | [Illumina support](https://support.illumina.com/) |
 
-> **Build matters.** Make sure the BED file matches your reference genome build (GRCh38/hg38). If you only have an hg19/GRCh37 BED, convert it with UCSC liftOver or Picard LiftoverVcf before using it.
+> **Build matters.** Make sure the BED file matches your reference genome build (GRCh38/hg38). If you only have an hg19/GRCh37 BED, convert it with UCSC liftOver or CrossMap before using it. Adding or removing `chr` in the names does not convert a BED between builds.
 
 > **If you cannot find your BED file:** Ask your sequencing provider directly. The lab that performed your sequencing knows exactly which capture kit was used and can provide the target regions file. Without it, coverage QC and some variant-calling adjustments cannot be applied correctly.
 
@@ -64,16 +64,15 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 
 ### Works Unchanged
 
-These steps operate on VCF data and do not depend on genome-wide BAM coverage. They work identically for WES and WGS.
+These steps work on exome data as they are: they read the variants or the reads of the captured regions, not genome-wide coverage. How good an answer is still depends on what the kit captured.
 
 | Step | Name | Why It Works |
 |---|---|---|
 | **6** | ClinVar Screen | Checks your variants (whatever you have) against ClinVar |
-| **8** | HLA Typing (T1K) | HLA genes are included in all major exome capture kits |
-| **12** | Mito Haplogroup | Works if your capture kit includes mitochondrial targets (most clinical kits do) |
+| **8** | HLA Typing (T1K) | T1K reads the BAM, not the VCF, and the major exome kits capture the HLA exons. Capture probes can hold back reads of HLA alleles far from the probe sequence, so an allele call rests on the depth the kit gave each HLA gene |
+| **12** | Mito Haplogroup | Most exome kits target no mitochondrial regions (see step 20 below). The haplogroup can still come from chrM reads captured off target; with few of them it rests on few sites |
 | **13** | VEP Annotation | Annotates whatever variants you supply |
 | **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.2 genes are coding |
-| **25** | PRS | Matches scoring file variants against your VCF. Expect ~5-15% variant matching (far fewer than from WGS) because most PRS scoring files include non-coding variants |
 
 ### Runs, but Some Answers Are Incomplete
 
@@ -92,7 +91,7 @@ These steps require different parameters when processing WES data.
 |---|---|---|---|
 | **3** | DeepVariant | `MODEL_TYPE=WES ./scripts/03-deepvariant.sh sample` | DeepVariant has separate trained models for WGS and WES. The WES model is calibrated for the higher depth, sharper coverage boundaries, and different error profiles of exome data. Using the WGS model on WES data inflates false positive rates at capture region boundaries. |
 | **4** | Manta (SVs) | Add `--exome` flag to `configManta.py` (the pipeline does, with `--model_type WES`) | Without `--exome`, Manta applies its whole-genome depth filters, which drop calls in the deep coverage of the capture regions. The `--exome` flag turns those depth filters off. It does not restrict calls to the capture regions; `--manta_call_regions` does that, with a bgzipped, indexed BED, and `--model_type WES` does not set it. |
-| **9** | ExpansionHunter | Limited to captured loci only | ExpansionHunter estimates repeat lengths from reads spanning the repeat region. For WES, only loci that fall within capture regions have sufficient coverage. Most clinically important repeat expansions (Huntington's HTT, Fragile X FMR1, ALS C9orf72) are in UTRs or introns and are **not captured** by standard exome kits. Expect very few usable results. |
+| **9** | ExpansionHunter | Limited to captured loci only | ExpansionHunter estimates repeat lengths from reads spanning the repeat region. For WES, only loci that fall within capture regions have sufficient coverage. The Fragile X repeat (FMR1, 5' UTR) and the ALS repeat (C9orf72, intron 1) are **not captured** by standard exome kits. The Huntington's repeat (HTT) and the other polyglutamine repeats (ATXN1, ATXN2, ATXN3, CACNA1A, AR, ATN1) are in coding exons and can be captured, but exome coverage over these GC-rich repeats is uneven and depends on the kit. Expect few usable results, and confirm any exome repeat size with a clinical test. |
 | **16b** | mosdepth | `--by ${CAPTURE_BED}` instead of genome-wide | Calculates on-target coverage (mean depth within capture regions) rather than genome-wide coverage. Without the BED file, mosdepth reports ~2X mean coverage across the whole genome, which is technically correct but completely misleading for WES. |
 
 ### Skip These Steps
@@ -102,13 +101,15 @@ These steps require genome-wide data and produce incorrect or meaningless result
 | Step | Name | Why It Fails with WES |
 |---|---|---|
 | **4b** | GRIDSS | Assembly-based SV caller that needs genome-wide read pairs. Off-target WES regions have no coverage, causing GRIDSS to generate thousands of false positive breakpoints at capture boundaries. |
-| **10** | TelomereHunter | Estimates telomere length from telomeric repeat reads (TTAGGG). Exome capture kits do not target telomeres, so there are essentially zero telomeric reads. Output will show near-zero telomere content regardless of actual telomere length. |
+| **10** | TelomereHunter | Counts telomeric repeat reads (TTAGGG) as a relative telomere content, not a length. Exome capture kits do not target telomeres, so there are essentially zero telomeric reads. Output will show near-zero telomere content regardless of actual telomere length. |
 | **11** | ROH Analysis | `bcftools roh` reads runs of homozygous genotypes. An exome leaves gaps of megabases between the captured exons, so each run and the share of the genome in runs rest on a few sites. Large runs (>5 Mb) may still show, but their edges and the totals are not reliable. |
+| **15** | duphold (SV depth filter) | duphold weighs a deletion's depth against its 1 kb flanks (DHFFC) and a duplication's against GC-matched bins across the chromosome (DHBFC), and the filter's cutoffs (DHFFC < 0.7, DHBFC > 1.3) were set on whole genomes. An exome's depth stops at the capture edges and varies from probe to probe, so these ratios do not measure the call, and the filter can drop a real exonic deletion. With `--model_type WES`, AnnotSV takes Manta's calls without it, and their depth support reads "not checked". |
 | **16** | indexcov (Coverage QC and sex check) | Designed for whole-genome BAMs. Reports normalized coverage across 16kb windows, which is meaningless when 98% of the genome has zero coverage by design. Use mosdepth with `--by ${CAPTURE_BED}` instead (step 16b), and take the sex check from somalier (step 33). |
 | **18** | CNVpytor | Detects CNVs from read-depth signal across the genome. WES has coverage in ~2% of the genome, making genome-wide read-depth analysis impossible. For exome CNV calling, dedicated tools like ExomeDepth or XHMM are needed (not currently in this pipeline). |
 | **19** | Delly | Relies on discordant read pairs and split reads across the genome. WES read pairs that span capture boundaries look like structural variant evidence to Delly, causing massive false positive rates. |
 | **20** | Mito analysis (GATK Mutect2) | Mutect2 mitochondrial mode expects reads covering the full mtDNA circle. Most exome kits capture few or no mitochondrial regions, so heteroplasmy detection fails. If your kit does capture mtDNA, step 12 (haplogrep3) still works. The mtDNA copy number weighs chrM's reads against the autosomes', which an exome reads only inside its capture. |
 | **21** | Cyrius (CYP2D6) | Cyrius is a whole-genome caller: it calls CYP2D6 copy number from the depth at CYP2D6 and CYP2D7 against the sample's depth elsewhere, and an exome's capture depth gives neither. A wrong call can reach the drug answers through the CYP2D6 consensus. |
+| **25** | PRS | pgsc_calc scores a polygenic score only when at least 75% of its variants match the input (its default minimum overlap, which this pipeline keeps). Most scoring files are genome-wide, and an exome matches only about 5-15% of their variants, so the step writes no score for them. A score built from exome sites can still pass. |
 | **26** | Ancestry projection | pgsc_calc places the sample on a reference panel's principal components from common SNVs spread over the whole genome. An exome covers few of them, and its coding variants are biased toward conserved regions, so the placement is unreliable. |
 | **35** | Parascopy (SMN1/SMN2 and other paralogs) | Parascopy weighs the depth of each duplicated gene against background windows spread across GRCh38, which an exome does not read. The copy numbers, among them SMN1's for spinal muscular atrophy carrier status, would rest on that missing background. |
 | **43** | Archaic ancestry (IBDmix) | IBDmix finds Neanderthal and Denisovan segments from runs of sites along the genome; an exome holds too few of them per segment. |
@@ -116,6 +117,8 @@ These steps require genome-wide data and produce incorrect or meaningless result
 | **50** | Mobile element insertions (MEGAnE) | MEGAnE is made for paired-end whole genomes and its own documentation says it does not support exomes: it calls insertions from reads anywhere in the genome and genotypes them against the genome's depth. |
 | **51** | Mosaic alterations (MoChA) | Reads allele balance along whole chromosome arms, from heterozygous sites spread over the genome. An exome has too few of them to see a mosaic event. |
 | **53** | Hard loci (Locityper) | Locityper is a whole-genome genotyper: `locityper preproc` models the read depth of a background region, and an exome reads the target genes only where the capture has probes. |
+
+`run-all.sh` leaves out on an exome only the steps `workflows/exome.nf` lists. Delly (step 19), PRS (step 25) and the ancestry projection (step 26) are not among them: with `TOOLS` unset, `run-all.sh` runs them whenever their data and input are there. To leave them out, set `TOOLS` to the whole list of steps you want, without `delly`, `prs` and `ancestry`.
 
 ---
 
@@ -166,7 +169,7 @@ The pipeline runs an exome with `--model_type WES` and the capture BED. It needs
 nextflow run main.nf -profile docker \
   --input samplesheet.csv --reference /path/to/GRCh38_no_alt_analysis_set.fasta --outdir ./results \
   --model_type WES --capture_bed "$CAPTURE_BED" \
-  --tools pharmcat,cpic,vcfanno,prs,mito_haplogroup,mosdepth,mito_variants,sample_qc,traits,html_report,multiqc \
+  --tools pharmcat,cpic,vcfanno,mito_haplogroup,mosdepth,mito_variants,sample_qc,traits,html_report,multiqc \
   --somalier_sites "${GENOME_DIR}/reference/somalier/sites.hg38.vcf.gz" \
   --verifybamid2_panel "${GENOME_DIR}/reference/verifybamid2"
 ```
@@ -177,10 +180,10 @@ With `--model_type WES` the pipeline:
 - measures coverage over the capture regions, as step 16b with `CAPTURE_BED`;
 - runs Manta with `--exome`;
 - skips indexcov and takes the sex check from somalier (`sample_qc`, step 33). A sex that disagrees with the samplesheet stops the run, as on a whole genome, but DeepVariant does not wait for it;
-- does not run `cnvpytor`, `roh`, `telomere_hunter`, `archaic`, `mocha`, `viral`, `cyrius`, `parascopy`, `locityper` or `mei` when they are in `--tools`, nor the mtDNA copy number and large deletions of `mito_variants`. The log says "not run: exome" and names them, and the report lists them as not run. `survivor_merge` goes too when CNVpytor was one of its two callers. The NuMT filter of `mito_variants` gets the exome's median autosomal depth, 0 or close to it, so it marks little or nothing.
+- does not run `cnvpytor`, `roh`, `telomere_hunter`, `archaic`, `mocha`, `viral`, `cyrius`, `parascopy`, `locityper`, `mei` or `duphold` when they are in `--tools`, nor the mtDNA copy number and large deletions of `mito_variants`. The log says "not run: exome" and names them, and the report lists them as not run. `survivor_merge` goes too when CNVpytor was one of its two callers. `annotsv` then reads Manta's calls without duphold's depth filter. The NuMT filter of `mito_variants` gets the exome's median autosomal depth, 0 or close to it, so it marks little or nothing.
 - reports the on-target mean depth: the `total_region` row of `<outdir>/<sample>/coverage/<sample>.mosdepth.summary.txt`, the mean over the capture regions, not the genome-wide `total` row (a few X for an exome). The report's QC lines, the live page and the genome facts' depth floor all read it. The report takes the `total_region` row whenever it is under half as long as the `total` row (500 bp windows cover the whole genome, a capture kit 1-3% of it), so a report built again with `24-html-report.sh`, a run through `run-all.sh` and step 16b with `CAPTURE_BED` read it too.
 
-The pipeline refuses `--model_type WES` without `--capture_bed`, `--capture_bed` without `--model_type WES`, `--intervals` with `--capture_bed` (both set DeepVariant's regions: cut the capture BED to your regions instead), and a capture BED none of whose contigs is in the reference, such as a kit BED named `1` instead of `chr1`: use the kit's GRCh38 BED, or add `chr` to the names. Delly and the ancestry projection still run when you select them; leave them out, as the table above says. `run-all.sh` passes the options after the sex to Nextflow, so `run-all.sh <sample> <sex> --model_type WES --capture_bed <bed>` runs an exome under the same rules. It reads the list of steps an exome leaves out from `workflows/exome.nf`, does not pass them to Nextflow, and records them, with indexcov (step 16), as `skipped (not run: exome)` in `logs/run_status.tsv`, so the live page and the step table agree with the report. It selects `sample_qc` only when step 33's data is installed; without it the run stops. `run-all.sh` reads `--model_type` from its own command line only: a `--model_type WES` set in a `-c` config or a `-params-file` is not seen, so the steps an exome leaves out are not recorded as skipped. Give both options on the command line. With `INPUT=auto` (the default), an indexed BAM in `<sample>/aligned/` and an indexed VCF in `<sample>/vcf/` make `run-all.sh` start from that VCF, so DeepVariant does not call the exome again. A VCF in another folder, such as beside the BAM, is not seen. One exception: when the last run started from the BAM alone and did not finish, auto starts from the BAM again, so `-resume` goes on with that run. It does so only while the files that run named still exist and its BAM is the one this call reads (`<sample>/aligned/`, or the `ALIGN_DIR` you set); otherwise auto picks the BAM and VCF. The first line `run-all.sh` prints (`Starting from the existing BAM and VCF`, or `Starting from the existing BAM`) names the input it uses. Set `INPUT=bam` to call the exome again with the capture BED.
+The pipeline refuses `--model_type WES` without `--capture_bed`, `--capture_bed` without `--model_type WES`, `--intervals` with `--capture_bed` (both set DeepVariant's regions: cut the capture BED to your regions instead), and a capture BED none of whose contigs is in the reference, such as a kit BED named `1` instead of `chr1`: use the kit's GRCh38 BED. Adding `chr` to the names fixes only a GRCh38 BED named like `1`. It does not convert a GRCh37/hg19 BED, whose coordinates differ: lift that over first (see **Build matters** above). The check reads contig names only, so a GRCh37 BED that already has `chr` names passes it and DeepVariant calls the wrong regions. Check the build of your BED yourself. Delly and the ancestry projection still run when you select them; leave them out, as the table above says. `run-all.sh` passes the options after the sex to Nextflow, so `run-all.sh <sample> <sex> --model_type WES --capture_bed <bed>` runs an exome under the same rules. It reads the list of steps an exome leaves out from `workflows/exome.nf`, does not pass them to Nextflow, and records them, with indexcov (step 16), as `skipped (not run: exome)` in `logs/run_status.tsv`, so the live page and the step table agree with the report. It selects `sample_qc` only when step 33's data is installed; without it the run stops. `run-all.sh` reads `--model_type` from its own command line only: a `--model_type WES` set in a `-c` config or a `-params-file` is not seen, so the steps an exome leaves out are not recorded as skipped. Give both options on the command line. With `INPUT=auto` (the default), an indexed BAM in `<sample>/aligned/` and an indexed VCF in `<sample>/vcf/` make `run-all.sh` start from that VCF, so DeepVariant does not call the exome again. A VCF in another folder, such as beside the BAM, is not seen. One exception: when the last run started from the BAM alone and did not finish, auto starts from the BAM again, so `-resume` goes on with that run. It does so only while the files that run named still exist and its BAM is the one this call reads (`<sample>/aligned/`, or the `ALIGN_DIR` you set); otherwise auto picks the BAM and VCF. The first line `run-all.sh` prints (`Starting from the existing BAM and VCF`, or `Starting from the existing BAM`) names the input it uses. Set `INPUT=bam` to call the exome again with the capture BED.
 
 ### Or Run the Scripts One by One
 
@@ -224,7 +227,7 @@ CAPTURE_BED=${GENOME_DIR}/reference/your_capture.bed ./scripts/16b-mosdepth.sh $
 
 ### 7. Skip These Steps
 
-Do **not** run: ROH (11), TelomereHunter (10), indexcov (16), CNVpytor (18), Delly (19), GRIDSS (4b), Mito analysis (20), Cyrius (21), Ancestry projection (26), Parascopy (35), Archaic ancestry (43), Viral DNA (47), Mobile element insertions (50), MoChA (51), Locityper (53).
+Do **not** run: ROH (11), TelomereHunter (10), duphold (15), indexcov (16), CNVpytor (18), Delly (19), GRIDSS (4b), Mito analysis (20), Cyrius (21), Ancestry projection (26), Parascopy (35), Archaic ancestry (43), Viral DNA (47), Mobile element insertions (50), MoChA (51), Locityper (53).
 
 ---
 
@@ -264,7 +267,7 @@ With WGS, you check for ~30X mean genome-wide coverage. With WES, the key metric
 | **Fraction of targets at 20X** | >95% | <85% | mosdepth thresholds file |
 | **Fraction of targets at 10X** | >98% | <90% | mosdepth thresholds file |
 | **On-target rate** | >70% | <50% | On-target reads / total reads |
-| **Duplication rate** | <20% | >30% | fastp or Picard MarkDuplicates |
+| **Duplication rate** | <20% | >30% | `samtools flagstat` on the step 2 BAM, whose duplicates `samtools markdup` flagged: the `primary duplicates` count divided by the `primary` count. A run that starts from a provider BAM has no step 2 BAM and skips `markdup`: check that the provider marked duplicates (a MarkDuplicates or `markdup` `@PG` line in `samtools view -H`) before you read this rate, because an unmarked BAM reports 0 duplicates |
 
 Low on-target rates mean the capture was inefficient and many reads are wasted on non-target regions. This does not affect variant calling in captured regions but means you paid for sequencing that produced no usable data.
 
@@ -293,7 +296,7 @@ Most clinical and research WES providers use one of a few standard capture kits.
 
 2. **No telomere or repeat expansion analysis.** These require reads from non-coding regions that WES does not capture.
 
-3. **Reduced PRS accuracy.** Most polygenic risk scoring files include many non-coding variants. WES typically matches only 5-15% of a scoring file's variants, far fewer than WGS. Imputation from exome data does not help much because the target regions are too sparse for accurate imputation of flanking non-coding variants.
+3. **No polygenic scores from genome-wide scoring files.** Most polygenic risk scoring files include many non-coding variants. WES typically matches only 5-15% of a scoring file's variants, under pgsc_calc's minimum overlap of 75%, so step 25 writes no score for such a file. Imputation from exome data does not help much because the target regions are too sparse for accurate imputation of flanking non-coding variants.
 
 4. **No runs of homozygosity.** Exome targets are spread across all chromosomes, but the gaps of megabases between them leave each run, and the share of the genome in runs, resting on a few sites. The pipeline does not run ROH on an exome.
 

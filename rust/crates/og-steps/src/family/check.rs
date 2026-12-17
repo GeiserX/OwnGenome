@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use og_pedigree::{Die, Kinship, cell, declared_relationship, degree, read_members, read_table};
+use og_pedigree::{
+    DISTANT, Die, Kinship, cell, declared_relationship, degree, read_members, read_table,
+};
 use pycompat::fmt::fixed;
 
 use super::args::{Args, Kind, Spec};
@@ -66,6 +68,17 @@ fn verdict(
         }
         return ("ok", format!("{got}, as declared"));
     }
+    // Related beyond third degree: somalier cannot tell such a pair from
+    // unrelated people, so a low value agrees but is no "unrelated, as declared".
+    if declared == DISTANT && got == "unrelated" {
+        return (
+            "ok",
+            format!(
+                "below third degree, as expected for {declared}: somalier cannot tell relatives \
+                 beyond third degree from unrelated people"
+            ),
+        );
+    }
     if rel >= 0.354 {
         return (
             "mismatch",
@@ -76,6 +89,17 @@ fn verdict(
         return (
             "warn",
             format!("declared {declared}, somalier measures {got}: closer than the pedigree says"),
+        );
+    }
+    // A third-degree pair varies a lot around 0.125, so a lower bin is a
+    // warning, never a stop; it is still no "as declared".
+    if got != want {
+        return (
+            "warn",
+            format!(
+                "declared {declared} ({want}), but somalier measures {got}: more distant than the \
+                 pedigree says"
+            ),
         );
     }
     ("ok", format!("{got}, as declared"))

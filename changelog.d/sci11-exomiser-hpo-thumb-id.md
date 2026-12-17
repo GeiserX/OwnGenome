@@ -1,0 +1,1 @@
+- The Exomiser guide gave `HP:0001167` as the broad thumb term; that ID is Abnormal finger morphology. It now gives `HP:0001172` (Abnormal thumb morphology).

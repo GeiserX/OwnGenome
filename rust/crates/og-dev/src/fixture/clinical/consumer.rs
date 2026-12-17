@@ -68,16 +68,22 @@ fn nonref(gt: &str) -> bool {
     gt_parts(gt).iter().any(|i| !matches!(*i, "0" | "." | ""))
 }
 
-/// The first letter of allele `i` of `alleles`, as `alleles[int(i)][0]`.
-fn letter(alleles: &[&str], i: &str) -> Result<String, Fail> {
+/// Allele `i` of `alleles`, as Python's `alleles[int(i)]`.
+fn allele_at<'a>(alleles: &'a [&'a str], i: &str) -> Result<&'a str, Fail> {
     let k: i64 = cell_int(i)?;
     let n = i64::try_from(alleles.len()).map_err(|_| bad("too many alleles"))?;
     let at = if k < 0 { n + k } else { k };
-    let a = usize::try_from(at)
+    usize::try_from(at)
         .ok()
         .and_then(|k| alleles.get(k))
-        .ok_or_else(|| bad(format!("allele index '{i}' out of range")))?;
-    a.chars()
+        .copied()
+        .ok_or_else(|| bad(format!("allele index '{i}' out of range")))
+}
+
+/// The first letter of allele `i` of `alleles`, as `alleles[int(i)][0]`.
+fn letter(alleles: &[&str], i: &str) -> Result<String, Fail> {
+    allele_at(alleles, i)?
+        .chars()
         .next()
         .map(String::from)
         .ok_or_else(|| bad("an empty allele"))
@@ -193,11 +199,24 @@ pub fn expected(args: &[String], out: &mut dyn Write, _err: &mut dyn Write) -> R
                 let alleles: Vec<&str> = std::iter::once(r.r.as_str())
                     .chain(r.alts.iter().map(String::as_str))
                     .collect();
-                let bases = idx
-                    .iter()
-                    .map(|i| letter(&alleles, i))
-                    .collect::<Result<Vec<String>, Fail>>()?;
-                if bases.iter().all(|b| "ACGT".contains(b.as_str())) {
+                let mut bases = Vec::with_capacity(idx.len());
+                let mut ok = true;
+                for i in &idx {
+                    let a = allele_at(&alleles, i)?;
+                    let b = a
+                        .chars()
+                        .next()
+                        .map(String::from)
+                        .ok_or_else(|| bad("an empty allele"))?;
+                    // Match export.rs: a complex replacement of another length
+                    // whose first base differs from REF does not name POS.
+                    if !"ACGT".contains(b.as_str()) || (a.len() != r.r.len() && b != ref38) {
+                        ok = false;
+                        break;
+                    }
+                    bases.push(b);
+                }
+                if ok {
                     letters = Some(bases);
                 }
             }
@@ -437,6 +456,37 @@ mod tests {
             "rs1\tAG\nrs2\tCC\nrs3\tGG\nrs4\t--\nrs5\t--\nrs6\t--\nrs7\tGG\nrs8\t--\n\
 rs9\t--\nrs10\tA\nrs11\tG\nrs12\tCT\nrs13\tG\nrs14\t--\n"
         );
+    }
+
+    #[test]
+    fn expected_no_calls_complex_replacement_and_keeps_ref_gt() {
+        let d = dir("expected-complex");
+        gz(
+            &d.join("g.vcf.gz"),
+            &format!(
+                "{HEAD}chr1\t100\t.\tACG\tTA,<*>\t30\tPASS\t.\tGT:GQ\t0/1:30\n\
+chr1\t200\t.\tACG\tTA,<*>\t30\tPASS\t.\tGT:GQ\t0/0:30\n\
+chr1\t300\t.\tACG\tA,<*>\t30\tPASS\t.\tGT:GQ\t0/1:30\n"
+            ),
+        );
+        gz(
+            &d.join("sites.tsv.gz"),
+            "# rsid\tchrom\tpos37\tref37\tpos38\tref38\tstrand\n\
+rs1\t1\t9\tA\t100\tA\t+\n\
+rs2\t1\t9\tA\t200\tA\t+\n\
+rs3\t1\t9\tA\t300\tA\t+\n",
+        );
+        std::fs::write(d.join("par.bed"), "").expect("par");
+        let (code, out, err) = run(
+            "consumer-expected",
+            &[
+                &arg(&d, "g.vcf.gz"),
+                &arg(&d, "sites.tsv.gz"),
+                &arg(&d, "par.bed"),
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(out, "rs1\t--\nrs2\tAA\nrs3\tAA\n");
     }
 
     #[test]

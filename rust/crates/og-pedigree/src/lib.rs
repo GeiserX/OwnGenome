@@ -41,6 +41,10 @@ pub const BINS: [(f64, &str); 4] = [
     (0.177, "second degree"),
     (0.0884, "third degree"),
 ];
+/// The declared label of a pair the pedigree makes related below the
+/// third-degree bin (first cousins once removed, second cousins): relatives,
+/// not "unrelated".
+pub const DISTANT: &str = "fourth degree or more distant";
 
 /// A stop: each line is printed as `ERROR: <line>` on stderr, then the
 /// tool exits with `code`.
@@ -61,7 +65,7 @@ impl Die {
         Die::new(vec![line.into()])
     }
 
-    /// A file that cannot be read or written.
+    /// A file that cannot be read.
     pub fn io(path: &str, e: &io::Error) -> Die {
         Die::one(format!("cannot read {path}: {e}"))
     }
@@ -808,7 +812,10 @@ pub fn declared_relationship(a: &str, b: &str, members: &Members, expected: f64)
         };
     }
     if expected > 0.0 {
-        degree(expected).to_owned()
+        match degree(expected) {
+            "unrelated" => DISTANT.to_owned(),
+            deg => deg.to_owned(),
+        }
     } else {
         "unrelated".to_owned()
     }
@@ -853,12 +860,25 @@ impl Par {
         self.0.is_empty()
     }
 
+    /// Whether the file names at least one region on `chrom`.
+    pub fn lists(&self, chrom: &str) -> bool {
+        self.0.get(chrom).is_some_and(|v| !v.is_empty())
+    }
+
     /// Whether the 1-based `pos` on `chrom` is in a region (BED: 0-based
     /// start, end exclusive).
     pub fn contains(&self, chrom: &str, pos: i64) -> bool {
         self.0
             .get(chrom)
             .is_some_and(|v| v.iter().any(|&(s, e)| s < pos && pos <= e))
+    }
+
+    /// Whether the 1-based, inclusive interval `start..=end` on `chrom`
+    /// overlaps at least one base of a region.
+    pub fn overlaps(&self, chrom: &str, start: i64, end: i64) -> bool {
+        self.0
+            .get(chrom)
+            .is_some_and(|v| v.iter().any(|&(s, e)| s < end && start <= e))
     }
 }
 

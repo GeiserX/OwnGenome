@@ -163,7 +163,11 @@ fn module_processes(root: &Path) -> Result<BTreeSet<String>, String> {
 /// og summary collect writes for an empty sample folder.
 fn summary_sections(root: &Path) -> Result<Vec<(String, String)>, String> {
     use pycompat::json::Value;
-    let dir = std::env::temp_dir().join(format!("og-steps-check-{}", std::process::id()));
+    // One folder per call: parallel tests in one process share the pid, so the
+    // pid alone made two checks remove and recreate the same folder.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("og-steps-check-{}-{call}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let summary = og_summary::collect::post::collect(&og_summary::collect::Input {
@@ -245,15 +249,10 @@ fn run_all_steps(src: &str) -> (BTreeSet<(String, String, String)>, BTreeSet<Str
     (planned, other)
 }
 
-/// The quoted words of `def known_tools = [ ... ]` in main.nf.
+/// The quoted words of `def known_tools = [ ... ]` in main.nf. A missing
+/// list reads as empty, and the tools check then fails on it.
 fn known_tools(main_nf: &str) -> BTreeSet<String> {
-    let Some(block) = re(r"(?s)def known_tools = \[(.*?)\]").captures(main_nf) else {
-        return BTreeSet::new();
-    };
-    re(r"'(\w+)'")
-        .captures_iter(&block[1])
-        .map(|c| c[1].to_owned())
-        .collect()
+    crate::contract::lists::known_tools(main_nf).unwrap_or_default()
 }
 
 /// A check's name and, when it fails, why.

@@ -1,6 +1,5 @@
 //! The journal's wording, caveats, levels, lead and widgets on synthetic runs.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use flate2::read::GzDecoder;
@@ -615,6 +614,37 @@ fn apoe_text_stays_behind_its_warning() {
 }
 
 #[test]
+fn traits_rows_not_read_stay_on_the_card() {
+    let work = Work::new("journal-traits-unread");
+    let input = r#"{"sections":{"traits":{"state":"ok","data":{
+        "called":1,"not_covered":1,"other_allele":1,"low_gq":0,"rules":[],"apoe":[],"rows":[
+        {"rsid":"rs1","gene":"GENE1","trait":"Read trait","genotype":"A/G","status":"called",
+         "ancestry":"no","reading":"invented reading","note":""},
+        {"rsid":"rs2","gene":"GENE2","trait":"Missing trait","genotype":".","status":"not_covered",
+         "ancestry":"no","reading":"No genotype at this position in the gVCF (no reads, or a no-call): not read.","note":""},
+        {"rsid":"rs3","gene":"GENE3","trait":"Odd trait","genotype":"A/T","status":"other_allele",
+         "ancestry":"no","reading":"An allele this table does not describe at this position: not read.","note":""}
+    ]}}}}"#;
+    let doc = results(&summary(&work, input), &[]);
+    let traits = card(&doc, "traits-panel");
+    let rows = list(field(field(traits, "table"), "rows"));
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let table = dumps(field(traits, "table"), &Default::default()).unwrap();
+    for want in [
+        "Missing trait",
+        "No genotype at this position in the gVCF",
+        "Odd trait",
+        "An allele this table does not describe at this position: not read.",
+    ] {
+        assert!(table.contains(want), "{want}: {table}");
+    }
+    // The allele the table does not describe is not shown as a genotype.
+    assert!(!table.contains("A/T"), "{table}");
+    let facts = dumps(field(traits, "facts"), &Default::default()).unwrap();
+    assert!(facts.contains("Other allele"), "{facts}");
+}
+
+#[test]
 fn widgets_keep_their_source_values_and_have_browser_drawers() {
     let work = Work::new("journal-widget-values");
     let input = r#"{"sections":{
@@ -725,4 +755,81 @@ fn widgets_keep_their_source_values_and_have_browser_drawers() {
     )
     .unwrap();
     assert_eq!(field(y, "path"), &want);
+}
+
+/// A card's long line list folds the lines that report an absence. A line
+/// about a call that was not made ("not determined", "not typed", "not
+/// called") is a gap, not an all-clear, so it stays in view: an HLA
+/// drug-safety allele that was not typed must not hide among the absent ones.
+/// Runs person.js's own `lineList` in node with a stand-in for the page.
+#[test]
+fn a_long_line_list_folds_absent_lines_but_keeps_unassessed_ones_in_view() {
+    let source = fs::read_to_string(repo().join("assets/live/person.js")).unwrap();
+    let start = source.find("  var LINES_SHOWN = ").unwrap();
+    let end = start + source[start..].find("\n  }\n").unwrap() + 4;
+    let list_code = &source[start..end];
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "node is not on the PATH, and CI needs it for this check"
+        );
+        eprintln!("note: node is not on the PATH, so lineList is not run");
+        return;
+    }
+    let lines = [
+        "Coeliac DQ: not determined (HLA-DQA1 not typed)",
+        "DRB1*15:01 present: multiple sclerosis",
+        "A*31:01 absent: carbamazepine hypersensitivity",
+        "B*15:02 not determined (HLA-B not typed): carbamazepine Stevens-Johnson syndrome",
+        "B*57:01 not called: abacavir hypersensitivity",
+        "B*58:01 absent: allopurinol severe skin reactions",
+        "B*27 absent: ankylosing spondylitis",
+        "DRB1*01:01 absent: rheumatoid arthritis",
+    ];
+    let prog = format!(
+        "function el(tag, attrs, text) {{ return {{ tag: tag, attrs: attrs || {{}}, text: text, kids: [] }}; }}\n\
+         function add(p, c) {{ p.kids.push(c); return p; }}\n{list_code}\n\
+         var box = lineList(JSON.parse(process.argv[1]));\n\
+         var shown = box.kids[0].tag === 'ul' ? box.kids[0].kids.map(function (li) {{ return li.text; }}) : [];\n\
+         var fold = box.kids.filter(function (k) {{ return k.tag === 'details'; }})[0];\n\
+         console.log(JSON.stringify({{ shown: shown, folded: fold ? fold.kids[1].kids.map(function (li) {{ return li.text; }}) : [],\n\
+           summary: fold ? fold.kids[0].text : null }}));"
+    );
+    let arg = dumps(
+        &Value::Array(lines.iter().map(|l| Value::Str((*l).to_owned())).collect()),
+        &Default::default(),
+    )
+    .unwrap();
+    let out = Command::new("node")
+        .args(["-e", &prog, &arg])
+        .output()
+        .expect("node runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let got = loads(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
+    let texts = |k: &str| -> Vec<String> {
+        list(field(&got, k))
+            .iter()
+            .map(|v| text(v).to_owned())
+            .collect()
+    };
+    let shown = texts("shown");
+    let folded = texts("folded");
+    for l in &lines {
+        let unassessed = ["not determined", "not typed", "not called"]
+            .iter()
+            .any(|w| l.contains(w));
+        let absent = l.contains(" absent");
+        if unassessed || !absent {
+            assert!(shown.contains(&(*l).to_owned()), "{l} folded: {got:?}");
+        } else {
+            assert!(folded.contains(&(*l).to_owned()), "{l} in view: {got:?}");
+        }
+    }
+    let summary = text(field(&got, "summary"));
+    assert!(summary.contains("absent"), "{summary}");
+    assert!(!summary.contains("not determined"), "{summary}");
 }

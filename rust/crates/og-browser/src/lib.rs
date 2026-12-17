@@ -12,6 +12,8 @@
 //! - [`asset_problems`]: outside URLs, inline scripts, `on*` attributes and
 //!   `eval` in a site's files.
 //! - [`Scratch`]: a test's own folder, removed when the test ends or panics.
+//! - [`synthetic`]: a BAM, VCF and FASTA written byte by byte, for the viewer
+//!   checks.
 //!
 //! How the checks run: `tests/browser/README.md`.
 
@@ -19,7 +21,7 @@ mod assets;
 mod cdp;
 mod serve;
 
-pub use assets::{asset_problems, read_assets};
+pub use assets::{TOOLS_PAGE, asset_problems, read_assets};
 pub use cdp::{Browser, js_str};
 pub use pycompat::json::Value;
 pub use serve::StaticServer;
@@ -27,6 +29,8 @@ pub use serve::StaticServer;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+pub mod synthetic;
 
 /// The names tried on `PATH` when `CHROME` is not set, then the macOS app.
 const NAMES: [&str; 4] = [

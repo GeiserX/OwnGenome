@@ -15,7 +15,7 @@ Free resources for understanding your genomic data, organized from most accessib
 ### Understanding Your Specific Results
 
 - **[ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/)** — Look up any variant ID (rsXXXXX) from your ClinVar screen to see its clinical significance, supporting evidence, and review status. Pay attention to the star rating and the number of submitters.
-- **[gnomAD Browser](https://gnomad.broadinstitute.org/)** — Look up any variant to see how common it is in the general population. If a "pathogenic" variant has a gnomAD AF > 1%, the classification may be wrong.
+- **[gnomAD Browser](https://gnomad.broadinstitute.org/)** — Look up any variant to see how common it is in the general population. A "pathogenic" variant with a gnomAD AF above 1% is usually a recessive or low-penetrance allele, such as CFTR p.Phe508del; check its review status and inheritance before you doubt the classification.
 - **[PharmGKB](https://www.pharmgkb.org/)** — The pharmacogenomics knowledge base. Look up any gene from your PharmCAT report to understand which drugs are affected and what the clinical recommendations are.
 - **[CPIC Guidelines](https://cpicpgx.org/guidelines/)** — Clinical Pharmacogenetics Implementation Consortium. The clinical guidelines that PharmCAT's recommendations are based on. Organized by gene-drug pair.
 
@@ -33,7 +33,7 @@ Free resources for understanding your genomic data, organized from most accessib
 ### Structural Variants and CNVs
 
 - **[DECIPHER](https://www.deciphergenomics.org/)** — Database of genomic variation and associated phenotype. Useful for checking if a CNV or SV overlaps with known pathogenic regions.
-- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Catalog of structural variants found in healthy populations. If your SV is in DGV, it is likely benign.
+- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Catalog of structural variants seen in control cohorts. Being listed in DGV alone does not make a variant benign: DGV also holds rare variants, carrier deletions and calls with imprecise breakpoints. A common CNV that matches yours well can support benign. Compare the locus, the breakpoints and the genes covered, as well as the copy-number type: a variant of similar size can still be a different event. Curated sets such as DGV Gold Standard and gnomAD-SV make the better comparison. The ACMG/ClinGen CNV standards (criterion 4O) can count such a match below 1% too. In the pipeline a 1% cut sets three things: AnnotSV's benign score for a loss (criterion 2F/4O) and its aggregate `Common` flag ([step 5](05-annotsv.md)), and the pipeline's own same-size check, in [Structural variants and repeats](results/structural-and-repeats.md). These are the tools' cuts, not a limit on what you may count as benign evidence.
 - **[ClinGen Dosage Sensitivity](https://dosage.clinicalgenome.org/)** — Which genes are sensitive to having too few copies (haploinsufficiency) or too many copies (triplosensitivity). Essential for interpreting CNV results.
 
 ---
@@ -90,8 +90,8 @@ bcftools view -r chr22:16000000-17000000 file.vcf.gz
 # Filter to heterozygous variants only
 bcftools view -g het file.vcf.gz
 
-# Filter to homozygous ALT variants only
-bcftools view -g hom file.vcf.gz
+# Filter to homozygous ALT variants only (-g hom also keeps 0/0 calls)
+bcftools view -i 'GT="AA"' file.vcf.gz
 
 # Count variants per chromosome
 bcftools view -f PASS file.vcf.gz | grep -v '^#' | cut -f1 | sort | uniq -c | sort -rn

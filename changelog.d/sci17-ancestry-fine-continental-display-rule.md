@@ -1,0 +1,1 @@
+- Fine-grained ancestry (step 26b): the HTML report, the text report and the live lineage card now keep a continental group whose bootstrap range reaches 5%, as they already did for a regional group. A small continental component with a wide range is no longer hidden, and a regional group is no longer shown without its continent.

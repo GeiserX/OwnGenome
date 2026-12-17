@@ -140,7 +140,7 @@ export REF_FASTA_URL=https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/GC
 ### Why GRCh38?
 
 This pipeline uses **GRCh38** (also called hg38) exclusively. It's the current standard genome build with:
-- Corrected mitochondrial sequence (rCRS). Step 20 also calls the chrM control region on chrM rotated by 8000 bp; it writes that rotated copy from this reference in each run (`og setup chrm-shift`), so setup installs no extra file for it ([step 20](20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region))
+- The revised Cambridge Reference Sequence (rCRS, 16,569 bp) as chrM. GRCh37 (b37) uses the rCRS too; only UCSC's original hg19 chrM is the older Yoruba sequence (16,571 bp), whose positions differ from the rCRS. Step 20 also calls the chrM control region on chrM rotated by 8000 bp; it writes that rotated copy from this reference in each run (`og setup chrm-shift`), so setup installs no extra file for it ([step 20](20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region))
 - Better representation of centromeres and telomeres
 - `chr` prefix naming (chr1, chr2, ..., chrX, chrY, chrM)
 
@@ -167,7 +167,7 @@ It downloads the new file under `clinvar/.refresh/`, checks the md5, builds both
 
 `validate-setup.sh` prints the release date and warns when it is more than 35 days old.
 
-> **Tip:** Refresh ClinVar monthly for the latest classifications. ClinVar adds ~1000 new pathogenic variants per month. Rerun step 6 afterwards.
+> **Tip:** Refresh ClinVar monthly for the latest classifications. NCBI publishes a new ClinVar VCF every week, and its pathogenic and likely pathogenic records keep growing and being reclassified. Rerun step 6 afterwards.
 
 ## Small pinned data files
 
@@ -367,7 +367,7 @@ The most widely used deleteriousness metric. Scores all possible SNVs genome-wid
 
 > **License:** Free for non-commercial/academic use. Commercial use requires a license from the University of Washington. The pipeline does not redistribute CADD data — users download directly from the source.
 
-> **Note:** CADD TSVs use chromosome names without `chr` prefix (1, 2, 3...). vcfanno handles this via column mapping in the TOML config — no manual renaming needed.
+> **Note:** CADD TSVs use chromosome names without `chr` prefix (1, 2, 3...). Step 30 handles this itself, with no manual renaming: the script annotates CADD in a pass with the `chr` prefix stripped and then restored, and the Nextflow module relies on vcfanno's tabix reader, which retries a region with the other naming ([details](30-vcfanno.md#chromosome-naming-mismatch)).
 
 ### SpliceAI Pre-scored — ~91 GB
 
@@ -389,7 +389,7 @@ The REVEL authors make the scores freely available for non-commercial use. The [
 
 Setup projects the release onto GRCh38 with `og setup revel ZIP TSV`, then compresses and indexes `revel_grch38.tsv.gz`.
 
-> **Thresholds:** ClinGen's calibration (Pejaver et al. 2022) gives REVEL >= 0.644 as PP3_Supporting, >= 0.773 as PP3_Moderate and >= 0.932 as PP3_Strong for missense variants. There is no PP3 Very Strong level. See [interpreting-results.md](interpreting-results.md#revel-rare-exome-variant-ensemble-learner) for the BP4 (benign) levels.
+> **Thresholds:** ClinGen's calibration (Pejaver et al. 2022) gives REVEL >= 0.644 as PP3_Supporting, >= 0.773 as PP3_Moderate and >= 0.932 as PP3_Strong for missense variants. There is no PP3 Very Strong level. See [results/clinvar.md](results/clinvar.md#revel-rare-exome-variant-ensemble-learner) for the BP4 (benign) levels.
 
 ### AlphaMissense — ~613 MB
 
@@ -471,7 +471,7 @@ docker run --rm --user root \
 
 ### BWA-MEM2 Index
 
-BWA-MEM2 requires its own index files (different from minimap2's `.mmi`). Building them needs a lot of memory: the bwa-mem2 README states 28 GB per Gbp of reference, which is **about 90 GB of RAM** for the 3.2 Gbp GRCh38 FASTA. The finished index is about 10 GB on disk, and aligning with it needs about 10 GB of RAM, so only the one-time build is the problem.
+BWA-MEM2 requires its own index files (different from minimap2's `.mmi`). Building them needs a lot of memory: the bwa-mem2 README states 28 GB per Gbp of reference, which is **about 90 GB of RAM** for the 3.2 Gbp GRCh38 FASTA. The finished index is about 17 GB on disk: about 10 GB for `.bwt.2bit.64`, the size the bwa-mem2 README gives, plus about 6 GB for `.0123`, which holds one byte per base for both strands. Aligning with it needs about 10 GB of RAM, so only the one-time build is the problem.
 
 The practical route is to build the index once on a machine (or a rented cloud instance) with at least 96 GB of RAM, then copy the five index files next to the FASTA on your own machine. With less memory the build is killed (exit code 137).
 

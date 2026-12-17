@@ -93,6 +93,12 @@ fn reports(d: &Path) -> (String, String) {
 
 /// Both reports of the summary og summary collect writes, after `edit`.
 fn reports_with(d: &Path, edit: impl Fn(String) -> String) -> (String, String) {
+    let s = Summary::parse(&edit(summary_json(d))).unwrap();
+    (text::report(&s).unwrap(), html::report(&s).unwrap())
+}
+
+/// The summary.json og summary collect writes for the sample folder `d`.
+fn summary_json(d: &Path) -> String {
     let input = og_summary::collect::Input {
         sample: "S".to_owned(),
         sample_dir: d.display().to_string(),
@@ -101,13 +107,11 @@ fn reports_with(d: &Path, edit: impl Fn(String) -> String) -> (String, String) {
         group: og_summary::collect::Group::All,
         tables: repo().join("bin").display().to_string(),
     };
-    let summary = dumps(
+    dumps(
         &og_summary::collect::post::collect(&input).unwrap(),
         &Dump::default(),
     )
-    .unwrap();
-    let s = Summary::parse(&edit(summary)).unwrap();
-    (text::report(&s).unwrap(), html::report(&s).unwrap())
+    .unwrap()
 }
 
 #[test]
@@ -194,4 +198,57 @@ fn without_a_picture_the_card_has_no_image() {
         !page.contains("not painted</p>"),
         "no legend without the painting"
     );
+}
+
+#[test]
+fn a_small_continental_group_with_a_wide_range_is_shown_like_a_regional_one() {
+    // Africa at 0.6% with a range up to 7%, and West Africa, its regional
+    // group, at 0% with a range up to 6%. Both levels keep a group whose
+    // range reaches 5%, so the region is never shown without its continent.
+    // East Asia, at 0.4% with a narrow range, stays out at both.
+    let d = Tmp::new("fine", "wide");
+    std::fs::create_dir(d.join("ancestry_fine")).unwrap();
+    std::fs::write(
+        d.join("ancestry_fine/S_ancestry_fine.tsv"),
+        "level\tcode\tgroup\tfraction\tse\tlow\thigh
+continent\tWEA\tWest Eurasia (Europe, Middle East, North Africa)\t0.9900\t0.0200\t0.9300\t1.0000
+continent\tAFR\tAfrica\t0.0060\t0.0200\t0.0000\t0.0700
+continent\tEAS\tEast Asia\t0.0040\t0.0010\t0.0000\t0.0100
+region\tIBE\tIberia\t0.9800\t0.0200\t0.9200\t1.0000
+region\tWAF\tWest Africa\t0.0000\t0.0200\t0.0000\t0.0600
+region\tCHN\tChina\t0.0040\t0.0010\t0.0000\t0.0100
+",
+    )
+    .unwrap();
+    let (txt, page) = reports(&d);
+    assert!(
+        page.contains("<tr><td>Africa</td><td>1%</td><td>0% to 7%</td></tr>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<tr><td>West Africa</td><td>0%</td><td>0% to 6%</td></tr>"),
+        "{page}"
+    );
+    assert!(!page.contains("<td>East Asia</td>"), "{page}");
+    assert!(txt.contains("    Africa "), "{txt}");
+    assert!(txt.contains("    West Africa "), "{txt}");
+    assert!(!txt.contains("    East Asia "), "{txt}");
+    // The live lineage card lists the rows the reports show.
+    let s = Summary::parse(&summary_json(&d)).unwrap();
+    let data = s.section("ancestry_fine").data;
+    let groups = |level| -> Vec<String> {
+        og_render::sections::ancestry_fine::rows(data, level)
+            .unwrap()
+            .iter()
+            .map(|r| match r {
+                pycompat::json::Value::Object(m) => match m.get("code") {
+                    Some(pycompat::json::Value::Str(c)) => c.clone(),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(groups("continent"), ["WEA", "AFR"]);
+    assert_eq!(groups("region"), ["IBE", "WAF"]);
 }
