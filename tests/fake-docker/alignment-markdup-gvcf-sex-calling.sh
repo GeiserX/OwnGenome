@@ -226,6 +226,16 @@ mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\tDS:basecall_m
 run_expect 1 dv-ont-r941 env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
 output_has dv-ont-r941 'dna_r9\.4\.1_e8_hac@v3\.3, an R9 nanopore model\. DeepVariant has no model for R9 reads'
 ! dv_ran || fail "DeepVariant ran ONT_R104 on R9.4.1 reads"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:r1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r9.4.1_e8_hac@v3.3\n@RG\tID:r2\tSM:sample1\tPL:ONT\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 dv-ont-r941-partial env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
+output_has dv-ont-r941-partial 'dna_r9\.4\.1_e8_hac@v3\.3, an R9 nanopore model\. DeepVariant has no model for R9 reads'
+! dv_ran || fail "DeepVariant ran ONT_R104 on partial R9.4.1 read-group metadata"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:r1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r9.4.1_e8_hac@v3.3\n@RG\tID:r2\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r9.4.1_e8_sup@v3.6\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 dv-ont-r941-multi env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
+output_has dv-ont-r941-multi 'dna_r9\.4\.1_e8_hac@v3\.3, an R9 nanopore model\. DeepVariant has no model for R9 reads'
+! dv_ran || fail "DeepVariant ran ONT_R104 on multiple R9.4.1 models"
 mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v4.2.0\n'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 dv-ont-r1041 env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
