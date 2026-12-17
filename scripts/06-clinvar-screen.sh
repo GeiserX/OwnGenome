@@ -269,7 +269,7 @@ PASS_VCF="${OUTPUT_DIR}/${SAMPLE}_pass.vcf.gz"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}_norm.log"
 if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -o pipefail -c "set -e; bcftools view --no-version -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
-    | bcftools norm --no-version -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
+    | bcftools norm --no-version -m -any --old-rec-tag PGP_SPLIT_FROM --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$PASS_VCF")' -
     bcftools index -f -t '$(cpath "$PASS_VCF")'" 2> "$NORM_LOG"; then
   cat "$NORM_LOG" >&2
   rm -f "$NORM_LOG"
