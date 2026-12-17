@@ -1,0 +1,1 @@
+- Y-STR note and docs: a count can differ from a lab's value for one man's allele only, when an insertion or deletion beside the repeat changes the size the lab measures (a published DYS533 allele of 11 repeats reads 14.1 in a lab), so no fixed offset explains every difference.
