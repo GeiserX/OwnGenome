@@ -1,0 +1,1 @@
+- The common 4977 bp mtDNA deletion now lists MT-TR and MT-TS2 among its genes. Both lie inside the deleted span, but ClinVar's gene list for the record leaves them out; `scripts/ci/build-mito-confirmed.sh` now takes a deletion's genes from the rCRS gene coordinates, so the report's gene index finds the deletion under every gene it removes.
