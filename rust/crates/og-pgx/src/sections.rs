@@ -475,10 +475,18 @@ pub fn consensus_lines(
             if passed_not_in_report(std::slice::from_ref(r), calls).contains(&gene.as_str()) {
                 // One line: only WARNING lines reach the summary and reports.
                 let names = gene_drugs(gene, guidance, related);
-                lines.push(format!(
-                    "  WARNING: Step 36 passed {gene} {result} to PharmCAT, but PharmCAT's report has no outside call for {gene}: it ran without it. Rerun step 07, then this step. No drug guidance is given for {gene} here.{}",
-                    affected(gene, &names)
-                ));
+                let has_call = calls.iter().any(|c| c.gene == *gene && c.called);
+                if has_call {
+                    lines.push(format!(
+                        "  WARNING: Step 36 passed {gene} {result} to PharmCAT, but PharmCAT's report has no outside call for {gene}: it ran without it (showing PharmCAT's own call instead). Rerun step 07, then this step.{}",
+                        affected(gene, &names)
+                    ));
+                } else {
+                    lines.push(format!(
+                        "  WARNING: Step 36 passed {gene} {result} to PharmCAT, but PharmCAT's report has no outside call for {gene}: it ran without it. Rerun step 07, then this step. No drug guidance is given for {gene} here.{}",
+                        affected(gene, &names)
+                    ));
+                }
             }
             continue;
         }
