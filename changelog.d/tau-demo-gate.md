@@ -1,0 +1,1 @@
+- A child's closed results page on the live site keeps the site header and a way back, opens each result in place, shows the last one before the full report, and keeps the report open when you follow its evidence links; the home page says how many closed results there are, every page has an icon, and cards the report leaves out no longer link to it.

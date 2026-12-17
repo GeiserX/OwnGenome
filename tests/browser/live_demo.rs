@@ -143,6 +143,9 @@ fn open_child(b: &mut Browser) {
         }
         // The last click can navigate before CDP replies.
         let _ = b.eval("document.querySelector('[data-opening^=closed]').click(); true");
+        // The last opening offers the control that opens the report.
+        let _ =
+            b.eval("var r = document.querySelector('[data-release]'); if (r) { r.click(); } true");
         if b.wait("!document.documentElement.dataset.pgpGated && document.documentElement.dataset.pgpResults",
             Duration::from_millis(400)).is_some() {
             return;
