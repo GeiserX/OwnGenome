@@ -14,6 +14,7 @@ fn call(missense: &str, pos: &str, r: &str, a: &str) -> (String, String, String)
     genes.insert(
         "SRSF2".to_owned(),
         GeneModel {
+            cds: Vec::new(),
             tx: "T".into(),
             chrom: "chr17".into(),
             strand: "-".into(),
