@@ -55,7 +55,7 @@ fi
 # the awk file and hands it to bcftools consensus.
 for f in "$SH" "$NF"; do
   name=${f#"${REPO}"/}
-  grep -q 'bcftools mpileup -f .* -r chrM .*-a FORMAT/DP' "$f" || fail "${name}: no chrM depth from the BAM"
+  grep -qE 'bcftools mpileup (--no-version )?-f .* -r chrM .*-a FORMAT/DP' "$f" || fail "${name}: no chrM depth from the BAM"
   grep -qE 'mito-depth-mask\.awk|-f [$][{]depth_mask[}]' "$f" || fail "${name}: the depth does not go through mito-depth-mask.awk"
   if ! grep -q 'mask=(--mask ' "$f" || ! grep -q 'bcftools consensus .*mask\[@\]' "$f"; then
     fail "${name}: bcftools consensus does not get the mask"
