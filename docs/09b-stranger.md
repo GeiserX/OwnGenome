@@ -8,7 +8,7 @@ These are research screening results. A clinical laboratory can confirm the repe
 
 ## Why
 
-ExpansionHunter reports the number of repeats at each locus but applies no pathogenicity judgement. Stranger adds that judgement using the ClinGen/OMIM short tandem repeat database, so you can immediately see whether a repeat count falls in the normal, pre-mutation, or full-mutation range without manually cross-referencing disease thresholds.
+ExpansionHunter reports the number of repeats at each locus but applies no pathogenicity judgement. Stranger adds that judgement using the thresholds of the repeat catalog that ran: STRchive's by default, or Stranger's bundled GRCh38 catalog ([Which Catalog Grades](#which-catalog-grades)), so you can immediately see whether a repeat count falls in the normal, pre-mutation, or full-mutation range without manually cross-referencing disease thresholds.
 
 ## Tool
 
