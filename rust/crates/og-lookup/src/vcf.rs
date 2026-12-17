@@ -192,7 +192,7 @@ impl Rec {
             .split(['/', '|'])
             .map(|a| if a == "." { Ok(None) } else { int(a).map(Some) })
             .collect::<Result<_, _>>()?;
-        Ok((idx, g.contains('|') && !first_unphased))
+        Ok((idx, g.contains('|') && !first_unphased && !g.contains('/')))
     }
 
     fn allele(&self, index: i128) -> Option<&str> {
@@ -500,6 +500,20 @@ pub(crate) mod tests {
         // Before VCF 4.4 a leading separator is no GT.
         let old = file_records("leading-phase-42", "4.2", body);
         assert_eq!(old[0].gt().unwrap_err().code, 2);
+    }
+
+    #[test]
+    fn partially_phased_gt_is_not_reported_as_fully_phased() {
+        let body = "chr7\t10\t.\tC\tT,G\t50\tPASS\t.\tGT\t|0|1|2\n\
+                    chr7\t20\t.\tC\tT,G\t50\tPASS\t.\tGT\t|0/1|2\n\
+                    chr7\t30\t.\tC\tT,G\t50\tPASS\t.\tGT\t|0|1/2\n\
+                    chr7\t40\t.\tC\tT,G\t50\tPASS\t.\tGT\t0|1/2\n";
+        let recs = file_records("mixed-phase", "4.4", body);
+        let tri = vec![Some("C"), Some("T"), Some("G")];
+        assert_eq!(recs[0].bases().unwrap(), (tri.clone(), true), "|0|1|2");
+        assert_eq!(recs[1].bases().unwrap(), (tri.clone(), false), "|0/1|2");
+        assert_eq!(recs[2].bases().unwrap(), (tri.clone(), false), "|0|1/2");
+        assert_eq!(recs[3].bases().unwrap(), (tri, false), "0|1/2");
     }
 
     #[test]
