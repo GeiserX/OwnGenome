@@ -338,7 +338,7 @@
   [partial: covers 1 of 22 autosomes]
   Neanderthal: 2.00% (50.0 Mb in 120 segments)
   Denisovan: 0.01% (0.2 Mb in 3 segments)
-  Analysed: 2500.0 Mb of the autosomes; modern frequencies: 1000 Genomes CEU
+  Analysed: 2500.0 Mb span of the autosomes, sites read not recorded; modern frequencies: 1000 Genomes CEU
   Longest segments:
     a
     b

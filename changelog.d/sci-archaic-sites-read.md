@@ -1,0 +1,1 @@
+- Step 43's "Analysed" line in both reports now calls the figure a span and gives the number of sites read ("79.80 Mb span of the autosomes, 5500 sites read"), so a sparse scan that reads 0% is no longer shown like a dense one. The summary keeps `analysed_sites`; a table from before the column says "sites read not recorded".
