@@ -146,6 +146,43 @@ fn reaches_past(info: &Info, (s, e): (i64, i64), cover: &[(i64, i64, &str)]) -> 
         .any(|&(cs, ce, _)| cs <= s + left && ce >= e - right)
 }
 
+/// Percent-encode VCF INFO-reserved characters in a single identifier (VCF 4.3 §1.2).
+fn encode_info_value(s: &str) -> Cow<'_, str> {
+    if !s
+        .bytes()
+        .any(|b| matches!(b, b'%' | b';' | b'=' | b',' | b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 6);
+    for ch in s.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            ';' => out.push_str("%3B"),
+            '=' => out.push_str("%3D"),
+            ',' => out.push_str("%2C"),
+            ' ' => out.push_str("%20"),
+            '\t' => out.push_str("%09"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            _ => out.push(ch),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Serialize covering record IDs for INFO `OVERLAPS` (`Number=.,Type=String`):
+/// split each record's semicolon-separated ID list, encode INFO-reserved
+/// characters in each identifier, and join with commas.
+fn format_overlaps(cover: &[(i64, i64, &str)]) -> String {
+    cover
+        .iter()
+        .flat_map(|c| c.2.split(';').filter(|id| !id.is_empty()))
+        .map(encode_info_value)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// The INFO keys an added record keeps, in this order.
 const KEPT: [&str; 4] = ["END", "SVTYPE", "CIPOS", "CIEND"];
 
@@ -537,7 +574,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 if cover.is_empty() {
                     None
                 } else if caller == "delly" && reaches_past(&info, sp, &cover) {
-                    Some(cover.iter().map(|c| c.2).collect::<Vec<_>>().join(","))
+                    Some(format_overlaps(&cover))
                 } else {
                     return Ok(());
                 }
