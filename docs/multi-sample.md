@@ -154,7 +154,7 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 
 ## Carrier Screening for Partners
 
-The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both carry a pathogenic variant for the same condition, each child has a 1 in 4 chance of inheriting both. Whether such a child is affected, and how severely, depends on the condition and the variants (some, such as HFE C282Y or mild CFTR and GJB2 alleles, often cause little or no disease); a genetic counsellor can say.
+The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both carry a pathogenic variant for the same condition, each child has a 25% chance of inheriting both (1 in 4). Whether such a child is affected, and how severely, depends on the condition and the variants (some, such as HFE C282Y or mild CFTR and GJB2 alleles, often cause little or no disease); a genetic counsellor can say.
 
 [Step 39](39-couple.md) does this for two partners of a pedigree: the recessive genes where both carry a change, counting ClinVar hits, Delly deletions of 50 bp or more over an exon (a long one only when read depth shows the loss, and none that matches a common deletion of AnnotSV's benign set), SMN1 copy loss and FMR1 and FXN expansions, the X-linked findings, and what the screen does not see. The cross-check below is the same comparison by hand, for ClinVar hits only.
 
