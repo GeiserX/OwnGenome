@@ -328,7 +328,12 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   function base_probe(g) { return g ~ /^[ACGT]+$/ || !called(g) }
   # The X position of a PAR row, or 0 outside the PARs.
   function par_x(c, p) { return c == "Y" ? ypar_to_x(p) : (c == "X" && xpar(p) ? p : 0) }
+  # A haploid site (MT, Y, or X outside the PARs for a male) with a probe
+  # whose two letters differ: the probes there disagree, so every row of the
+  # locus becomes a no-call, never only the one with the mixed letters.
+  function hap_site(c, p) { return !par_x(c, p) && (c == "MT" || c == "Y" || (c == "X" && sex == "male" && !xpar(p))) }
   NR == FNR {
+    if ($4 ~ /^[ACGT][ACGT]$/ && substr($4, 1, 1) != substr($4, 2, 1) && hap_site($2, $3 + 0)) mixed_at[$2 FS ($3 + 0)] = 1
     if (!base_probe($4) || !(to = par_x($2, $3 + 0))) next
     rows[to]++
     if ($2 == "X") has_x[to] = 1
@@ -358,6 +363,7 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
     }
     if ($2 == "Y" && sex == "female" && $4 ~ /^[ACGT]+$/) { $4 = "--"; female_y++ }
     hap = ($2 == "MT" || $2 == "Y" || ($2 == "X" && sex == "male" && !xpar(p)))
+    if (hap && $4 ~ /^[ACGT][ACGT]?$/ && (($2 FS p) in mixed_at) && !($4 ~ /^[ACGT][ACGT]$/ && substr($4, 1, 1) != substr($4, 2, 1))) { $4 = "--"; beside_mixed++ }
     if (hap && $4 ~ /^[ACGT][ACGT]$/) {
       a = substr($4, 1, 1); b = substr($4, 2, 1)
       if (a == b) { $4 = a; one++ } else { $4 = "--"; mixed++ }
@@ -366,6 +372,7 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   }
   END {
     printf "  Haploid sites (MT, Y%s): %d two-letter call(s) written as one copy, %d with two different letters made no-calls\n", (sex == "male" ? ", X outside the PARs" : ""), one, mixed > "/dev/stderr"
+    if (beside_mixed) printf "  Haploid sites with a probe of two different letters: %d other call(s) there made no-calls (the probes disagree)\n", beside_mixed > "/dev/stderr"
     if (moved) printf "  Y pseudoautosomal rows: %d read at their X positions.", moved > "/dev/stderr"
     if (joined) printf "%sPseudoautosomal loci on more than one row: %d: %d with the same call kept once, %d with one call beside no-calls kept the call, %d with different calls made a no-call", (moved ? " " : "  "), joined, same, one_called, differ > "/dev/stderr"
     if (moved || joined) print "" > "/dev/stderr"
