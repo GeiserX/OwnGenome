@@ -3,9 +3,9 @@
 # report render) and of the Nextflow HTML_REPORT process:
 #   - step 42's genotype rules (traits/<id>_genotype_rules.tsv): the TAS2R38
 #     line, PAV/PAV, under the traits rows;
-#   - step 05's rules: a class 4 call over half inside an IG locus is moved
-#     to class 3, listed apart with the rule and the reason, and left out of
-#     the class 4-5 count;
+#   - step 05's rules: a class 4 call over half inside an IG locus is set
+#     aside (Review_status) with AnnotSV's class 4 kept, listed apart with the
+#     rule and the reason, and left out of the class 4-5 count;
 #   - the repeat catalog step 09 ran on (expansion_hunter/<id>_eh_catalog.json)
 #     gives MUC1 no thresholds, so it is not graded, never normal; and step
 #     9b's motif table of the other flagged motif loci
@@ -101,15 +101,15 @@ check "the full set has the three tables" test -s "${G}/full/${T}/traits/${T}_ge
   -a -s "${G}/full/${T}/expansion_hunter/${T}_eh_catalog.json" -a -s "${G}/full/${T}/expansion_hunter/${T}_str_motifs.tsv"
 check "the bare set has none of them" test ! -e "${G}/bare/${T}/traits/${T}_genotype_rules.tsv" \
   -a ! -e "${G}/bare/${T}/expansion_hunter/${T}_eh_catalog.json" -a ! -e "${G}/bare/${T}/expansion_hunter/${T}_str_motifs.tsv"
-check_eq "step 05's rule moved MOVED to class 3 in the full set" \
-  "$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next } $h["ID"] == "MOVED" { print $h["AnnotSV_class"] ">" $h["ACMG_class"] " " $h["Rule"] }' \
-     "${G}/full/${T}/annotsv/${T}_sv_class4_5_checked.tsv")" "4>3 ig_tr_locus"
+check_eq "step 05's rule set MOVED aside in the full set and kept AnnotSV's class 4" \
+  "$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next } $h["ID"] == "MOVED" { print $h["AnnotSV_class"] "/" $h["ACMG_class"] " " $h["Rule"] " | " $h["Review_status"] }' \
+     "${G}/full/${T}/annotsv/${T}_sv_class4_5_checked.tsv")" "4/4 ig_tr_locus | set aside: ig_tr_locus"
 
 # The three sections, as patterns on a report (grep -E).
 RULES_HTML='<h3>Genotype rules \(several sites read together\)</h3>'
 RULES_ROW='<td>G/G, G/G, C/C</td><td>PAV/PAV \(no phase needed\)</td>'
-MOVED_HTML="<h3>Moved to class 3 by step 05's rules</h3>"
-MOVED_ROW='<td>DEL 20:20000000-20450000</td><td>4</td><td>3</td><td>FIXM1</td><td>ig_tr_locus</td>'
+MOVED_HTML="<h3>Set aside by step 05's rules \(not reclassified\)</h3>"
+MOVED_ROW='<td>DEL 20:20000000-20450000</td><td>4</td><td>FIXM1</td><td>ig_tr_locus</td>'
 NG_ROW='<td>MUC1</td><td>20/25</td><td>not graded</td>'
 MOTIF='SAMD12 motif count: pathogenic_motif'
 # html_checks LABEL FILE WANT: WANT 1 means each section is there, 0 that none is
@@ -121,7 +121,9 @@ html_checks() {
     if [ "$3" = 1 ]; then check_ge "${label}: ${p}" "$n" 1; else check_eq "${label}: no ${p}" "$n" 0; fi
   done
   if [ "$3" = 1 ]; then
-    check "${label}: the class 4-5 table no longer lists MOVED" lacks '<tr><td>DEL 20:20000000-20450000</td><td>3</td>' "$h"
+    # Both tables start a row with the SV and class 4: MOVED is in the set-aside table only.
+    check_eq "${label}: the class 4-5 table no longer lists MOVED" \
+      "$(grep -o '<td>DEL 20:20000000-20450000</td>' <<< "$h" | wc -l | tr -d ' ')" 1
   fi
 }
 
@@ -137,13 +139,13 @@ html_checks "control: bash HTML without the tables" "${G}/bare/${T}/${T}_report.
 TXT=$(cat "${G}/full/${T}/${T}_report.txt" 2>/dev/null)
 check "text: the TAS2R38 rule line" has '\(TAS2R38 rs713598, rs1726866, rs10246939\): PAV/PAV \(no phase needed\)\. ' "$TXT"
 check "text: the class 4-5 count leaves MOVED out" has 'Class 4-5 SVs: 1 ' "$TXT"
-check "text: MOVED listed apart with the rule" has 'DEL 20:20000000-20450000  FIXM1  AnnotSV class 4 -> 3  \(ig_tr_locus: ' "$TXT"
+check "text: MOVED listed apart with the rule" has 'DEL 20:20000000-20450000  FIXM1  AnnotSV class 4, set aside  \(ig_tr_locus: ' "$TXT"
 check "text: MUC1 not graded with the catalog's reason" \
   has 'Not graded \(no thresholds in the catalog\): 1 \(MUC1: the reference repeat is 1200 bases' "$TXT"
 check "text: the SAMD12 motif count" has "$MOTIF" "$TXT"
 TXT0=$(cat "${G}/bare/${T}/${T}_report.txt" 2>/dev/null)
 check "control: text without the tables has no rule line, no moved call, no not-graded locus" \
-  lacks 'PAV/PAV \(no phase needed\)|Moved to class 3|Not graded \(no thresholds' "$TXT0"
+  lacks 'PAV/PAV \(no phase needed\)|Set aside by step 05|Not graded \(no thresholds' "$TXT0"
 check "control: text without the rule table counts both calls" has 'Class 4-5 SVs: 2 ' "$TXT0"
 
 # --- 2. HTML_REPORT on the same files ------------------------------------------------------

@@ -40,7 +40,7 @@ const FINDINGS_TABLES: [(&str, &str, &str); 10] = [
         "chr1:1000-1500",
     ),
     (
-        "AnnotSV moved to class 3",
+        "AnnotSV set aside by step 05's rules",
         "<th>SV</th><th>AnnotSV class</th>",
         "chr20:2000-2400",
     ),
