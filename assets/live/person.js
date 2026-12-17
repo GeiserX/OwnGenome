@@ -177,6 +177,7 @@
       var counts = String(l.repeat_count || '').split('/');
       var sizing = String(l.allele_sizing || '').split('/');
       var cis = String(l.ci || '').split('/');
+      var warning = l.short_read_limit ? '. ' + l.short_read_limit : '';
       var component = l.locus === 'ATXN8OS' || l.locus === 'ATXN8OS_CTA';
       var nmax = component ? null : num(l.normal_max), pmin = component ? null : num(l.pathologic_min);
       var top = 0;
@@ -186,23 +187,23 @@
       });
       var max = nice(Math.max(top * 1.15, (pmin || 0) * 1.3, (nmax || 0) * 1.6, 10));
       var parts = [];
-      if (nmax !== null) { parts.push(band('w-normal', 0, nmax, max, 'Stranger’s "normal": up to ' + nmax)); }
-      if (pmin !== null) { parts.push(band('w-patho', pmin, max, max, 'Stranger’s upper cutoff: ' + pmin)); }
+      if (nmax !== null) { parts.push(band('w-normal', 0, nmax, max, 'Stranger’s "normal": up to ' + nmax + warning)); }
+      if (pmin !== null) { parts.push(band('w-patho', pmin, max, max, 'Stranger’s upper cutoff: ' + pmin + warning)); }
       counts.forEach(function (c, i) {
         var v = num(c);
         if (v === null) { return; }
         var ci = (cis[i] || '').split('-');
         var lo = num(ci[0]), hi = num(ci[1]);
-        if (lo !== null && hi !== null && hi > lo) { parts.push(whisker(lo, hi, max, '95% interval ' + lo + ' to ' + hi)); }
+        if (lo !== null && hi !== null && hi > lo) { parts.push(whisker(lo, hi, max, '95% interval ' + lo + ' to ' + hi + warning)); }
         var unsized = sizing[i] && ['sized', 'unknown'].indexOf(sizing[i]) < 0;
         parts.push(mark(unsized ? 'w-low' : '', v, max, l.locus + ' allele ' + (i + 1) + ': ' + c + ' repeats' +
-          (lo !== null && hi !== null ? ', 95% interval ' + lo + ' to ' + hi : '') + (unsized ? ', not sized from short reads' : '')));
+          (lo !== null && hi !== null ? ', 95% interval ' + lo + ' to ' + hi : '') + (unsized ? ', not sized from short reads' : '') + warning));
       });
       var st = l.status || 'no Stranger status';
       // The range of reduced penetrance comes from its own table, not from Stranger, so it is
       // named whether or not the locus has Stranger thresholds.
       var thresholds = nmax !== null || pmin !== null;
-      var legend = [nmax !== null ? 'catalog "normal" up to ' + nmax : '', pmin !== null ? 'catalog upper cutoff ' + pmin : '',
+      var legend = [l.short_read_limit, nmax !== null ? 'catalog "normal" up to ' + nmax : '', pmin !== null ? 'catalog upper cutoff ' + pmin : '',
         l.penetrance ? 'reduced penetrance ' + l.penetrance : '',
         component ? 'Component lengths. SCA8 ranges use combined CTA + CTG lengths.' :
         thresholds ? 'scale 0 to ' + max : 'No Stranger thresholds for this locus. Scale 0 to ' + max + '.']

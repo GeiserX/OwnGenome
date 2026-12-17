@@ -80,6 +80,8 @@ Stranger's pre-mutation band is everything between the two thresholds; it is wid
 
 At AR (spinal and bulbar muscular atrophy, SBMA), the STRchive catalog's normal maximum is 34 and its pathogenic minimum 38, so Stranger reads 35 to 37 CAG as `pre_mutation`. GeneReviews calls 36 to 37 the reduced-penetrance range and 38 the start of full penetrance ([SBMA GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1333/)). `og summary collect` marks a sized AR count of 36 or 37 with that range and a review note. AR is on the X, so the note follows the number of copies ExpansionHunter sized: one copy (as in a male) may or may not cause SBMA; with two copies (as in a female) the allele is carried, and carrier females are usually not affected. A count of 35 keeps Stranger's grade alone.
 
+At some loci STRchive's `detection` field says short reads cannot detect the expansion: with the v2.28.0 catalog, ATXN7 (SCA7), CSTB (EPM1), PHOX2B (CCHS), TCF4 (FECD3), FGF14 (SCA27B), DAB1 (SCA37), EIF4A3 (RCPS), GIPC1 (OPDM2), LRP12 (OPDM1) and PLIN4. `og str catalog` keeps that sentence (the catalog's `ShortReadLimit` and the `short_read_limit` column of `str_ranges.tsv`), and the reports show a count Stranger calls `normal` there as "not reliably tested by short reads", with the sentence. A normal-looking count at these loci does not rule out an expansion; a targeted clinical test can.
+
 ## FMR1 Clinical Zones
 
 FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-54 repeats) is often omitted but clinically relevant:
