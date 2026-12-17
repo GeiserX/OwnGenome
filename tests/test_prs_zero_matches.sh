@@ -118,6 +118,25 @@ else
   FAILS=$((FAILS + 1))
 fi
 
+# A grep that is killed (exit 137 here, from a fake grep first on PATH) keeps
+# its status: the task exits 137, which Nextflow retries with more memory.
+# Only grep's own exit 1 means zero records.
+mkdir -p "${WORK}/killbin"
+printf '#!/bin/sh\ncat >/dev/null\nexit 137\n' > "${WORK}/killbin/grep"
+chmod +x "${WORK}/killbin/grep"
+# killed SCRIPT VAR: the exit status of SCRIPT with grep killed.
+killed() {
+  local rc=0
+  env "$2=${WORK}/records.vcf.gz" PATH="${WORK}/killbin:${PATH}" bash -euo pipefail "$1" >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+check "a killed grep keeps its status: the task exits 137" "137" killed "${WORK}/block.sh" VCF
+check "step 25: a killed grep keeps its status: the step exits 137" "137" killed "${WORK}/step.sh" TARGET
+# Control: the previous line turned the kill into exit 1.
+# shellcheck disable=SC2016  # $N is the previous line's
+printf '%s\n' "N=\$(gzip -dc \"\$VCF\" | { grep -vc '^#' || [ \$? -eq 1 ]; })" 'echo "N=$N"' > "${WORK}/prev.sh"
+check "control: the previous count turns a killed grep into exit 1" "1" killed "${WORK}/prev.sh" VCF
+
 if [ "$FAILS" -ne 0 ]; then
   echo "${FAILS} check(s) failed"
   exit 1
