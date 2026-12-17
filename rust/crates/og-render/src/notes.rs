@@ -65,8 +65,11 @@ pub const SV_CALLERS_NOTE: &str = "Short reads find large deletions and duplicat
     of them common in the population; only the AnnotSV class 4 and 5 rows are graded for \
     disease.";
 pub const COVERAGE_NOTE: &str = "Mean depth is an average over the genome: some genes get far fewer reads, and the gene \
-    callability card lists those. The sex, identity and contamination checks catch a \
-    swapped or mixed sample, not every lab error.";
+    callability card lists those. The sex, identity and contamination checks flag a sex \
+    mismatch, contamination, and a duplicate or unexpected match within the run. They \
+    cannot confirm the sample is the named person: a swap with someone of the same sex \
+    passes them. That needs an independent sample from the same person, or an expected \
+    relationship checked in the family step.";
 pub const VARIANTS_NOTE: &str = "Counts of the calls DeepVariant made against the reference. A whole genome usually \
     holds 4 to 5 million, most of them common. PASS calls passed the caller's filter; a \
     count says nothing about health on its own.";
