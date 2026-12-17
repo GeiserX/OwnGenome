@@ -1,0 +1,1 @@
+- PRS (step 25 and the Nextflow PRS task): a memory kill while the input's records are counted now keeps its exit status 137. The count used to turn the kill into exit 1, so the task ended as an ordinary failure instead of a memory kill that Nextflow retries with more memory.

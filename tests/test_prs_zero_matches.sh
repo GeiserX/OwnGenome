@@ -107,6 +107,24 @@ check "step 25: a truncated input stops the step" "failed" \
 check "step 25: an input that is not gzip stops the step" "failed" \
   bash -c 'TARGET=$1 bash -euo pipefail "$2" >/dev/null 2>&1 && echo passed || echo failed' _ "${WORK}/corrupt.vcf.gz" "${WORK}/step.sh"
 
+# A grep the kernel kills (exit 137, out of memory) must keep 137, so that
+# Nextflow retries the task with more memory instead of failing it.
+mkdir -p "${WORK}/killed-bin"
+printf '#!/bin/sh\nexit 137\n' > "${WORK}/killed-bin/grep"
+chmod +x "${WORK}/killed-bin/grep"
+killed_status() {
+  local var=$1 script=$2 rc=0
+  env "${var}=${WORK}/records.vcf.gz" PATH="${WORK}/killed-bin:${PATH}" \
+    bash -euo pipefail "$script" >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+check "a killed grep keeps exit 137 for the task" "137" killed_status VCF "${WORK}/block.sh"
+check "step 25: a killed grep keeps exit 137 for the step" "137" killed_status TARGET "${WORK}/step.sh"
+# Control: the line before this fix turned the kill into exit 1.
+# shellcheck disable=SC2016  # $N is the old line's
+printf '%s\n' "N=\$(gzip -dc \"\$VCF\" | { grep -vc '^#' || [ \$? -eq 1 ]; })" 'echo "N=$N"' > "${WORK}/old-kill.sh"
+check "control: the previous count turns a killed grep into exit 1" "1" killed_status VCF "${WORK}/old-kill.sh"
+
 # Control: the old line, which passed a read error as a count.
 # shellcheck disable=SC2016  # $N is the old line's
 printf '%s\n' "N=\$(gzip -dc \"\$VCF\" | grep -vc '^#' || true)" 'echo "N=$N"' > "${WORK}/old.sh"

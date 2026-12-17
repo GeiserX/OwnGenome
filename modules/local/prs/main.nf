@@ -299,8 +299,9 @@ process PRS {
     mkdir -p pgsc_calc
     # >>> score positions in the input (tests/test_prs_zero_matches.sh runs this block)
     # The records of the input. A read error (a truncated or corrupt file)
-    # fails the task: only grep's own "no line" (exit 1) means zero.
-    N=\$(gzip -dc "\$VCF" | { grep -vc '^#' || [ \$? -eq 1 ]; })
+    # fails the task: only grep's own "no line" (exit 1) means zero. Any other
+    # status, such as a memory kill's 137, stays the task's exit status.
+    N=\$(gzip -dc "\$VCF" | { grep -vc '^#' || { rc=\$?; [ "\$rc" -eq 1 ] || exit "\$rc"; }; })
     # <<< score positions in the input
     if [ "\$N" -eq 0 ]; then
         # Not one score position is in the input: nothing for pgsc_calc to match.

@@ -294,8 +294,9 @@ fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
 # A read error (a truncated or corrupt file) stops the step: only grep's own
-# "no line" (exit 1) means zero records (tests/test_prs_zero_matches.sh).
-N_TARGET=$(gzip -dc "$TARGET" | { grep -vc '^#' || [ $? -eq 1 ]; })
+# "no line" (exit 1) means zero records, and any other status, such as a
+# memory kill's 137, stays the step's (tests/test_prs_zero_matches.sh).
+N_TARGET=$(gzip -dc "$TARGET" | { grep -vc '^#' || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }; })
 echo "  ${N_TARGET} genotype records for pgsc_calc"
 
 # --- 4. pgsc_calc ------------------------------------------------------------------
