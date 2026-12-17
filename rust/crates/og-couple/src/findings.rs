@@ -91,11 +91,13 @@ pub struct Finding {
     pub fmr1_premutations: u8,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
-    /// A half of a split 1/2 call (`1/.` or `./1`): its chromosome, its
-    /// position and whether the alt allele is the first of the GT. Two
-    /// halves at one site with the alt in different places are the two
-    /// alleles of one record, one on each copy.
-    pub split_half: Option<(String, i64, bool)>,
+    /// Provenance of a half of a split 1/2 call (`1/.` or `./1`), from
+    /// step 06's `PGP_SPLIT_FROM` (`CHR|POS|REF|ALT|USED_ALT_IDX`):
+    /// `(origin_record, used_alt_idx, alt_is_first_in_gt)`. Two halves
+    /// prove separate copies only when they share the same multiallelic
+    /// `origin_record`, carry different `used_alt_idx` values, and place
+    /// the alt allele in opposite halves of the GT (`1/.` vs `./1`).
+    pub split_half: Option<(String, String, bool)>,
 }
 
 impl Finding {
@@ -191,6 +193,33 @@ pub fn zygosity(gt: &str, chrom: &str, sex: Option<&str>, in_par: bool) -> Optio
 }
 
 /// One alt allele and one missing one: `1/.`, `./1`, `1|.`.
+/// Original multiallelic record provenance written by step 06's
+/// `bcftools norm --old-rec-tag PGP_SPLIT_FROM` (`CHR|POS|REF|ALT|USED_ALT_IDX`).
+/// Returns `(origin_record, used_alt_idx)` only when the original record was
+/// multiallelic (`ALT` contains `,`), `POS` and `USED_ALT_IDX` are positive
+/// whole numbers, and all five fields are non-empty.
+fn split_origin(info: &str) -> Option<(String, String)> {
+    let raw = info_get(info, "PGP_SPLIT_FROM")?;
+    let mut parts = raw.split('|');
+    let chrom = parts.next()?;
+    let pos = parts.next()?;
+    let ref_ = parts.next()?;
+    let alt = parts.next()?;
+    let idx = parts.next()?;
+    if parts.next().is_some()
+        || chrom.is_empty()
+        || ref_.is_empty()
+        || !is_digits(pos)
+        || pos.bytes().all(|b| b == b'0')
+        || !alt.contains(',')
+        || !is_digits(idx)
+        || idx.bytes().all(|b| b == b'0')
+    {
+        return None;
+    }
+    Some((format!("{chrom}|{pos}|{ref_}|{alt}"), idx.to_owned()))
+}
+
 fn half_call(gt: &str) -> bool {
     let b = gt.as_bytes();
     if b.len() != 3 || !matches!(b[1], b'/' | b'|') {
@@ -470,8 +499,11 @@ pub fn clinvar(
             }
             let mut f = Finding::new(g, text, z.copies());
             f.low = h.low_confidence;
-            if z == Zygosity::Het && half_call(gt) {
-                f.split_half = Some((h.chrom.clone(), pos, !gt.starts_with('.')));
+            if z == Zygosity::Het
+                && half_call(gt)
+                && let Some((origin, alt_idx)) = split_origin(r[7])
+            {
+                f.split_half = Some((origin, alt_idx, !gt.starts_with('.')));
             }
             f.modelable_gt = modelable_gt
                 && h.gq.is_some()

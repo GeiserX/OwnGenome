@@ -93,14 +93,16 @@ fn two_copies(f: &[&Finding]) -> bool {
     f.iter().any(|x| x.copies == 2)
 }
 
-/// The two halves step 06 makes of one 1/2 record: one site, the alt
-/// allele first in one GT and second in the other, so one change on each
-/// copy. Two records at different sites prove no phase.
+/// The two halves step 06 makes of one 1/2 record: the same original
+/// multiallelic record (`PGP_SPLIT_FROM`), different original ALT allele
+/// indexes, and the alt allele first in one GT and second in the other,
+/// so one change on each copy. Without matching provenance, two half-calls
+/// at one site prove no phase.
 fn split_pair(f: &[&Finding]) -> bool {
     match f {
         [x, y] => matches!(
             (&x.split_half, &y.split_half),
-            (Some((c1, p1, a1)), Some((c2, p2, a2))) if c1 == c2 && p1 == p2 && a1 != a2
+            (Some((o1, i1, a1)), Some((o2, i2, a2))) if o1 == o2 && i1 != i2 && a1 != a2
         ),
         _ => false,
     }
@@ -595,12 +597,12 @@ pub fn screen_couple(
                     " {who} has two different changes at one site in {}, one on each copy: step 06 split one 1/2 call in two.",
                     g.name
                 );
-                if recessive && f.iter().all(|x| !x.low && x.hypomorph.is_none()) {
+                if recessive
+                    && f.iter()
+                        .all(|x| !x.low && x.hypomorph.is_none() && panel_condition(g, x))
+                {
                     why.push(' ');
-                    why.push_str(&own_genotype(
-                        who,
-                        &format!("a recessive {} condition", g.name),
-                    ));
+                    why.push_str(&own_genotype(who, &g.condition));
                     why.push_str(" Every child inherits one of the two changes.");
                 }
             }
