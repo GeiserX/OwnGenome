@@ -1,0 +1,1 @@
+- Blood groups: an A1 call now carries a note that A1 is read from the absence of ABO c.1061delC, so a rarer A2 allele without that deletion also reads A1. The call itself is unchanged.

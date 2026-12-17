@@ -8,7 +8,7 @@ This is not a diagnosis. CHIP becomes common with age, and most people who have 
 
 ## Why
 
-A whole genome from blood holds the blood's acquired mutations as well as the inherited ones. Jaiswal et al. found such mutations in 9.5% of people aged 70 to 79 in exome data of 17,182 people, most of them in DNMT3A, TET2 and ASXL1, and they were linked to a higher risk of blood cancer, of coronary heart disease and of death (PMID 25426837; Genovese et al., PMID 25426838, found the same). Bick et al. found CHIP in 4,229 of 97,691 whole genomes of the TOPMed programme (PMID 33057201). The term CHIP and its threshold, a VAF of at least 2% in a gene recurrently mutated in blood cancers, are from Steensma et al. (PMID 25931582).
+A whole genome from blood holds the blood's acquired mutations as well as the inherited ones. Jaiswal et al. found such mutations in 9.5% of people aged 70 to 79 in exome data of 17,182 people, most of them in DNMT3A, TET2 and ASXL1, and they were linked to a higher risk of blood cancer, of coronary heart disease and of death (PMID 25426837; Genovese et al., PMID 25426838, found the same for blood cancer and death; Jaiswal et al. 2017, PMID 28636844, for coronary heart disease). Bick et al. found CHIP in 4,229 of 97,691 whole genomes of the TOPMed programme (PMID 33057201). The term CHIP and its threshold, a VAF of at least 2% in a gene recurrently mutated in blood cancers, are from Steensma et al. (PMID 25931582).
 
 The germline caller of step 3 is built for 50% and 100% alleles and does not report a change carried by a few reads. Step 29 runs Mutect2 on these genes but leaves its calls unread. This step reads them.
 
@@ -53,10 +53,10 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | TET2 | truncating anywhere | 25426837, 19474426 |
 | ASXL1 | truncating in the last two exons, 12 and 13 (11 and 12 in the older transcript numbering of the CHIP studies) | 25426837, 19388938 |
 | JAK2 | V617F | 25426837, 15858187 |
-| TP53 | truncating anywhere; missense in the DNA-binding core domain, residues 102 to 292 | 25426837, 8023157 |
+| TP53 | truncating anywhere; missense only when on the curated TP53 list of [Vlasschaert et al. 2023](https://doi.org/10.1182/blood.2022018825) (285 changes, pinned at commit 8af2f67 of [the authors' filter](https://github.com/briansha/Annovar_Whitelist_Filter_WDL)). Another missense change, even in the DNA-binding domain, is not counted: some there keep p53 working, such as N235S, which the ClinGen TP53 expert panel classifies benign | 25426837, 8023157, 36652671 |
 | PPM1D | truncating in the last exon (6) | 23242139, 29954749 |
 | SF3B1 | missense at K666 and K700 | 21995386, 23335386, 25426837 |
-| SRSF2 | missense at P95 | 21909114, 23335386 |
+| SRSF2 | missense at P95, and the recurrent in-frame deletion P95_R102del (c.284_307del, this exact allele only) | 21909114, 23335386 |
 | U2AF1 | missense at S34 and Q157 | 22158538, 23335386 |
 | CBL | missense candidates at residues 366 to 420 in the studied linker and RING-finger region ([UniProt P22681](https://www.uniprot.org/uniprotkb/P22681/entry)) | 19620960, 19276253 |
 | GNB1 | missense at K57 | 25485910 |
@@ -118,7 +118,7 @@ So at the depth of a usual 30x genome, a clone has to hold about 14% of the alle
 
 | File | Contents |
 |---|---|
-| `chip/${SAMPLE}_chip.tsv` | one row per protein change in a CHIP gene: `gene`, `chrom`, `pos`, `ref`, `alt`, `consequence`, `protein_change` (for example `R882H`, `Q1200fs`), `exon`, `vaf`, `alt_reads`, `depth`, `filter`, `status`, `class` (truncating or missense, for a change in the gene's class), `note` |
+| `chip/${SAMPLE}_chip.tsv` | one row per protein change in a CHIP gene: `gene`, `chrom`, `pos`, `ref`, `alt`, `consequence`, `protein_change` (for example `R882H`, `Q1200fs`), `exon`, `vaf`, `alt_reads`, `depth`, `filter`, `status`, `class` (truncating, missense or inframe_deletion, for a change in the gene's class), `note` |
 | `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases`, `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction` |
 | `chip/${SAMPLE}_chip_filtered.vcf.gz` | Mutect2's calls after FilterMutectCalls |
 | `chip/${SAMPLE}_chip.gff3`, `chip/${SAMPLE}_chip.bed` | the transcripts and exons it called on (the bash step) |

@@ -1,0 +1,1 @@
+- Step 49 (CHIP) counts a TP53 missense change only when it is on the curated TP53 list of Vlasschaert et al. 2023 (285 changes, pinned). It no longer counts every missense change in residues 102 to 292, which took in changes that keep p53 working, such as the benign N235S; those now read `other_change`.
