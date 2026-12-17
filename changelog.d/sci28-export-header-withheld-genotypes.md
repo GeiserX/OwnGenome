@@ -1,0 +1,1 @@
+- Consumer export (step 40): the header of both exported files now also says that a `--` (23andMe) or `0 0` (AncestryDNA) genotype covers calls the file cannot hold, such as two alleles on a one-copy site (chrM, or a male's chrX or chrY outside the pseudoautosomal regions) or a chrY site of a female, and that `consumer_export.tsv` counts each reason.
