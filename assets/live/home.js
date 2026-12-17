@@ -37,8 +37,9 @@
     var row = el('div', { 'class': 'counts' });
     var lv = (r && r.levels) || null;
     if (!lv) { add(row, el('span', { 'class': 'dim' }, r && r.done ? 'Results so far on the page' : 'No result yet')); return row; }
-    [['act', 'doctor'], ['medicine', 'prescriber'], ['review', 'look'], ['carrier', 'family'], ['info', 'info']].forEach(function (x) {
-      if (lv[x[0]]) { add(row, U.level(x[0], lv[x[0]] + ' ' + x[1])); }
+    [['trust', 'quality'], ['act', 'doctor'], ['medicine', 'prescriber'], ['review', 'look'], ['carrier', 'family'], ['info', 'info']].forEach(function (x) {
+      // findingLevel: a data-quality count gets the red problem mark, as a quality finding does.
+      if (lv[x[0]]) { add(row, U.findingLevel(x[0], lv[x[0]] + ' ' + x[1])); }
     });
     if (!row.childNodes.length) { add(row, el('span', { 'class': 'dim' }, 'No finding in what was assessed; read the caveats')); }
     return row;

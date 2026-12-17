@@ -1,0 +1,1 @@
+- Step 11 no longer lets bcftools roh skip called PASS genotypes that lack PL in a VCF whose header declares PL: any such record runs the whole file in -G30 genotype-only mode, and the ROH table names the mode.

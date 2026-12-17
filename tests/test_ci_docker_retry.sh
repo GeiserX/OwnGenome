@@ -72,6 +72,8 @@ check 0 'pull,sleep 5,pull,sleep 10,pull' pull -q "$builder"
 printf 'pull-output\n' | cmp - "$tmp/out"
 FAILS=1 FAILURE='unexpected status code 503' check 0 'pull,sleep 5,pull' image pull --quiet "$img"
 grep -Fxq "image pull --quiet $img" "$LOG.pull"
+FAILS=1 FAILURE='Error response from daemon: authentication required - incorrect username or password' check 0 'pull,sleep 5,pull' pull "$img"
+FAILS=1 FAILURE='Error response from daemon: toomanyrequests: too many failed login attempts for username or IP address' check 0 'pull,sleep 5,pull' pull "$img"
 
 # Nextflow-style options, including an image as an option value. Even a
 # payload reporting a registry failure with exit 125 runs exactly once.

@@ -72,6 +72,7 @@ export GENOME_DIR=/path/to/your/data SAMPLE=your_name
 commands supported throughout 1.x. After installing `og`, use
 `bin/og setup install` and `bin/og setup check` for new commands.
 
+`./scripts/setup.sh` installs `og`, so it is still the first command on a new checkout. To check an `og` binary you downloaded yourself, see [Check a downloaded og binary](https://geiserx.github.io/OwnGenome/getting-started/#check-a-downloaded-og-binary).
 
 On a release tag, `setup.sh` downloads that release's `og` binaries. On `main` it builds `og` in a container instead, which takes longer. A rerun of `run-all.sh` reuses every finished step. [Full run](https://geiserx.github.io/OwnGenome/getting-started/#full-run) has the switches, and each step also runs on its own as a script. Optional databases are in [reference setup](https://geiserx.github.io/OwnGenome/00-reference-setup/). Try a small public dataset with the [quick test](https://geiserx.github.io/OwnGenome/quick-test/).
 
@@ -95,7 +96,7 @@ The full documentation is at **https://geiserx.github.io/OwnGenome/**, one page 
 - [WES guide](https://geiserx.github.io/OwnGenome/wes-guide/): whole exome input
 - [Chip data guide](https://geiserx.github.io/OwnGenome/chip-data-guide/): 23andMe, MyHeritage and AncestryDNA files
 - [Variant caller benchmarking](https://geiserx.github.io/OwnGenome/benchmarking/): the alternative callers compared
-- [HG002 variant-calling accuracy](docs/accuracy.md) for short reads on GRCh38
+- [HG002 variant-calling accuracy](docs/accuracy.md) for short reads on GRCh38. HG002 is in DeepVariant's training data, so the held-out chr20 scores are the better guide for a new genome
 - [Common issues and FAQ](https://geiserx.github.io/OwnGenome/faq/) and [Troubleshooting](https://geiserx.github.io/OwnGenome/troubleshooting/)
 - [Lessons learned](https://geiserx.github.io/OwnGenome/lessons-learned/), [Tool selection rationale](https://geiserx.github.io/OwnGenome/tool-rationale/), [Glossary](https://geiserx.github.io/OwnGenome/glossary/), [Resources](https://geiserx.github.io/OwnGenome/resources/)
 - [Why run locally?](https://geiserx.github.io/OwnGenome/why-local/): cost comparison, privacy and security

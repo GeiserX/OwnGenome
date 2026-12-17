@@ -231,6 +231,32 @@ fn both_partners_in_one_x_linked_recessive_gene_give_the_daughters_risk() {
     );
 }
 
+/// Females with one changed copy can have signs of some X-linked
+/// "recessive" conditions (OTC, DMD, ABCD1, F8, F9): the mother herself, or
+/// a daughter of either partner.
+#[test]
+fn an_x_linked_recessive_line_says_females_with_one_copy_can_have_signs() {
+    const SIGNS: &str = "Females with one changed copy can have signs of some X-linked conditions; ask a clinician about health implications for carriers.";
+    let t = Dir::new("xl-signs");
+    let otc = |gt: &str| {
+        plain(&[hit(
+            "OTC",
+            "GT:GQ:DP",
+            gt,
+            "Ornithine_transcarbamylase_deficiency",
+        )])
+    };
+    // A is female, B male.
+    let (rows, md) = screen(&t, "mother", &otc("0/1:60:30"), &plain(&[]), true);
+    let why = cell(&rows, "OTC", "explanation");
+    assert!(why.contains(SIGNS), "{why}");
+    assert!(md.contains(SIGNS), "the report says it too");
+    let (rows, _) = screen(&t, "father", &plain(&[]), &otc("1:60:30"), true);
+    let why = cell(&rows, "OTC", "explanation");
+    assert!(why.contains("Every daughter inherits it."), "{why}");
+    assert!(why.contains(SIGNS), "{why}");
+}
+
 #[test]
 fn two_couples_with_one_file_name_are_refused() {
     let t = Dir::new("collide");
@@ -373,7 +399,7 @@ fn without_a_par_file_a_male_call_in_par1_is_one_copy_and_outside_hemizygous() {
     let a = plain(&[hit("CSF2RA", "GT:GQ:DP", "0/1:60:35", "")]);
     let b = plain(&[
         hit("CSF2RA", "GT:GQ:DP", "0/1:60:35", ""),
-        hit("DMD", "GT:GQ:DP", "0/1:60:35", ""),
+        hit("DMD", "GT:GQ:DP", "1/1:60:35", ""),
     ]);
     for with_file in [false, true] {
         let (rows, _) = screen(
@@ -395,6 +421,43 @@ fn without_a_par_file_a_male_call_in_par1_is_one_copy_and_outside_hemizygous() {
             "condition-specific review"
         );
     }
+}
+
+/// A male has one X outside the PARs, so a call with a reference allele
+/// beside an alt one there is no hemizygous change: it is flagged as
+/// unexpected and never modeled, even for a condition the panel supports.
+/// An all-alt call stays hemizygous.
+#[test]
+fn a_male_mixed_call_outside_the_pars_is_not_hemizygous() {
+    let t = Dir::new("male-mixed");
+    let a = plain(&[]);
+    let dmd = "Duchenne_and_Becker_muscular_dystrophy";
+    for (i, gt) in ["0/1", "0|1"].iter().enumerate() {
+        let b = plain(&[hit("DMD", "GT:GQ:DP", &format!("{gt}:60:35"), dmd)]);
+        let (rows, _) = screen(&t, &format!("mixed{i}"), &a, &b, true);
+        let fb = cell(&rows, "DMD", "findings_b");
+        assert!(
+            fb.contains(
+                "heterozygous call on a male X or Y outside the PARs (unexpected for one copy: \
+                 check the call or the sex chromosomes)"
+            ),
+            "{fb}"
+        );
+        assert!(!fb.contains(" hemizygous,"), "{fb}");
+        assert_ne!(
+            cell(&rows, "DMD", "offspring_risk"),
+            "B: every daughter inherits",
+            "a mixed call is not modeled"
+        );
+    }
+    // Control: the same site called 1/1 is hemizygous and modeled.
+    let b = plain(&[hit("DMD", "GT:GQ:DP", "1/1:60:35", dmd)]);
+    let (rows, _) = screen(&t, "allalt", &a, &b, true);
+    assert!(cell(&rows, "DMD", "findings_b").contains(" hemizygous,"));
+    assert_eq!(
+        cell(&rows, "DMD", "offspring_risk"),
+        "B: every daughter inherits"
+    );
 }
 
 #[test]

@@ -108,6 +108,9 @@ fi
 
 # Step 2: Align with BWA-MEM2, mark duplicates and sort (4-8 hours for 30X WGS).
 # bwa-mem2 keeps the two reads of a pair together, which fixmate needs.
+# -K fixes the batch size: without it bwa-mem2 reads THREADS times as many bases
+# per batch and estimates the insert size per batch, so the BAM would change
+# with THREADS.
 echo "=== Aligning reads with BWA-MEM2 and marking duplicates (this takes 4-8 hours for 30X WGS) ==="
 SORT_MEM_GB=$((THREADS + 4))
 mkdir -p "$SORT_TMP"
@@ -120,7 +123,7 @@ COUNT_PIDS+=("$!")
 run_in \
   --cpus "${THREADS}" --memory 24g \
   "${BWAMEM2_IMAGE}" \
-  bwa-mem2 mem -t "${THREADS}" \
+  bwa-mem2 mem -t "${THREADS}" -K 100000000 \
     -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:ILLUMINA\tLB:${SAMPLE}" \
     "${REF_FASTA_C}" \
     "/genome/${SAMPLE}/${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz" \

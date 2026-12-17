@@ -140,7 +140,7 @@ export REF_FASTA_URL=https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/GC
 ### Why GRCh38?
 
 This pipeline uses **GRCh38** (also called hg38) exclusively. It's the current standard genome build with:
-- Corrected mitochondrial sequence (rCRS). Step 20 also calls the chrM control region on chrM rotated by 8000 bp; it writes that rotated copy from this reference in each run (`og setup chrm-shift`), so setup installs no extra file for it ([step 20](20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region))
+- The revised Cambridge Reference Sequence (rCRS, 16,569 bp) as chrM. GRCh37 (b37) uses the rCRS too; only UCSC's original hg19 chrM is the older Yoruba sequence (16,571 bp), whose positions differ from the rCRS. Step 20 also calls the chrM control region on chrM rotated by 8000 bp; it writes that rotated copy from this reference in each run (`og setup chrm-shift`), so setup installs no extra file for it ([step 20](20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region))
 - Better representation of centromeres and telomeres
 - `chr` prefix naming (chr1, chr2, ..., chrX, chrY, chrM)
 

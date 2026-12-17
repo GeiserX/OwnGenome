@@ -14,10 +14,12 @@ The other steps report what is known to be pathogenic (ClinVar, CPSR) or what lo
 
 ## Tool
 
-- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: PASS calls only; variants in UTRs, introns and between genes removed; a 2% ceiling on the highest population frequency (UK10K and gnomAD exomes and genomes); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
+- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: calls whose FILTER is `PASS` or `.` (no filter applied); variants in UTRs, introns and between genes removed; a 2% ceiling on the highest population frequency (UK10K and gnomAD exomes and genomes); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
 - `og exomiser prepare` and `og exomiser report` (OwnGenome's Rust binary, [og](rust.md)): check the terms against the HPO release inside Exomiser's data, write the analysis file, and read Exomiser's variants table into the report.
 
 The genome preset of Exomiser also scores non-coding variants, but it needs the separate REMM data and its regulatory features; this step does not install them.
+
+A FILTER of `.` means no filter was applied, not that the call passed one. The pipeline's own VCF marks each call `PASS` or names the filter it failed. An imported VCF can hold `.` records: the bash step reads the VCF as given, and in Nextflow a VCF with some `PASS` records keeps its `.` records ([`--allow_unfiltered`](parameters.md) covers a VCF with none). Exomiser ranks such calls without a site filter from the caller, so check a candidate's call quality before trusting it.
 
 ## Docker Image
 
@@ -57,7 +59,7 @@ Exomiser gets 16 GB of memory by default (`EXOMISER_MEM`, in GB; Java's heap get
 
 An HPO term is an id like `HP:0001250` (Seizure) for one clinical feature. Find them in the [HPO browser](https://hpo.jax.org): search for the feature in plain words, open the term, and copy its id. The ontology is described in [Gargano et al. 2024, Nucleic Acids Research](https://doi.org/10.1093/nar/gkad1005).
 
-- **Use the most specific term that is true.** `HP:0011304` (Broad thumb) matches better than `HP:0001167` (Abnormality of the thumb). Exomiser gives credit for a near match, but a precise term separates genes better.
+- **Use the most specific term that is true.** `HP:0011304` (Broad thumb) matches better than `HP:0001172` (Abnormal thumb morphology). Exomiser gives credit for a near match, but a precise term separates genes better.
 - **Give the features that stand out, usually 3 to 10.** A feature most people have, or one with an obvious other cause, adds noise rather than signal.
 - **Leave out what is not there.** The step searches the terms you give; it does not read absent features.
 - **Clinical notes help.** If a doctor has written the features down, the words in the notes are the ones to search the browser for. A clinical geneticist can choose the terms with you.

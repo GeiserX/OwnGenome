@@ -80,6 +80,8 @@ jobs:
     if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +93,13 @@ jobs:
       # A prior release tag can predate this local action.
       - uses: ./.github/actions/retry-docker
         if: hashFiles('.github/actions/retry-docker/action.yml') != ''
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Exercise the release checks
         run: bash tests/test_release.sh
@@ -169,7 +178,7 @@ jobs:
             echo ""
             echo "## og binaries"
             echo ""
-            echo "og-linux-x86_64 and og-linux-aarch64 are this release's Rust binaries, with their SHA256SUMS and a build attestation. THIRD-PARTY-LICENSES.txt holds the licences of the Rust standard library, the crates and the C libraries (musl, htslib, htscodecs) the binaries link. og-darwin-arm64 and og-darwin-x86_64 run the live site's genome map on a Mac; they leave out the tools that read BAMs. \`./scripts/setup.sh --og\` on a checkout of this tag downloads and checks all four."
+            echo "og-linux-x86_64 and og-linux-aarch64 are this release's Rust binaries for Linux. og-darwin-arm64 and og-darwin-x86_64 run on a Mac, for example for the live site's genome map; they leave out the tools that read BAMs. SHA256SUMS lists all four binaries, and each has a build attestation. THIRD-PARTY-LICENSES.txt holds the licences of the Rust standard library, the crates and the C libraries (musl, htslib, htscodecs) the binaries link. \`./scripts/setup.sh --og\` on a checkout of this tag downloads and checks all four. To check a binary you download yourself, follow [Check a downloaded og binary](https://github.com/${GITHUB_REPOSITORY}/blob/${SHA}/docs/getting-started.md#check-a-downloaded-og-binary)."
           } >> "${RUNNER_TEMP}/notes.md"
 
       - name: Select the successful HG002 run for the release SHA

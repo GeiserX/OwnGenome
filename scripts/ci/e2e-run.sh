@@ -125,13 +125,14 @@ PULL_TRIES=${PULL_TRIES:-4}
 PULL_WAIT=${PULL_WAIT:-20}   # seconds before the second try; doubles after each
 REGISTRY_5XX='(HTTP status|status code):? 5[0-9][0-9]|50[0-4] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)'
 NETWORK_CUT='Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset|(: |unexpected )EOF'
+HUB_AUTH_FLAKE='toomanyrequests: too many failed login attempts|authentication required'
 # pull_image IMAGE: docker pull with the retry above.
 pull_image() {
   local image=$1 try=1 wait=$PULL_WAIT out
   while :; do
     if out=$(docker pull -q "$image" 2>&1); then echo "pulled ${image}"; return 0; fi
     echo "$out" >&2
-    if ! grep -qE "${REGISTRY_5XX}|${NETWORK_CUT}" <<< "$out"; then
+    if ! grep -qE "${REGISTRY_5XX}|${NETWORK_CUT}|${HUB_AUTH_FLAKE}" <<< "$out"; then
       echo "ERROR: pulling ${image} failed, and not with a registry 5xx or a cut connection: not tried again." >&2
       return 1
     fi
@@ -661,6 +662,12 @@ case "$img" in
   eof1)
     [ "$n" -ge 2 ] && exit 0
     echo 'Error response from daemon: Head "https://registry-1.docker.io/v2/library/eof1/manifests/latest": EOF' >&2 ;;
+  authreq)
+    [ "$n" -ge 2 ] && exit 0
+    echo 'Error response from daemon: authentication required - incorrect username or password' >&2 ;;
+  toomanylogin)
+    [ "$n" -ge 2 ] && exit 0
+    echo 'Error response from daemon: toomanyrequests: too many failed login attempts for username or IP address' >&2 ;;
   down503)
     echo 'Error response from daemon: Head "https://registry-1.docker.io/v2/library/down503/manifests/latest": received unexpected HTTP status: 503 Service Unavailable' >&2 ;;
   notag)
@@ -691,6 +698,8 @@ FAKE
   expect "a registry 500 on the first pull is tried again and passes" pass 2 flaky500
   expect "a client timeout on the first pull is tried again and passes" pass 2 timeout1
   expect "a cut connection (EOF) on the first pull is tried again and passes" pass 2 eof1
+  expect "an auth-required flake on the first pull is tried again and passes" pass 2 authreq
+  expect "a shared-IP too-many-login-attempts error on the first pull is tried again and passes" pass 2 toomanylogin
   expect "a registry 503 on every pull gives up after ${PULL_TRIES} tries" fail "$PULL_TRIES" down503
   expect "a missing tag fails at once" fail 1 notag
   expect "a rate limit (429) fails at once" fail 1 ratelimit

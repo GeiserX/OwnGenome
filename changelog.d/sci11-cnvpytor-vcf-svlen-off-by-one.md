@@ -1,0 +1,1 @@
+- Step 22 gives a CNVpytor call it converts from the table its full length: `SVLEN` is `end - start + 1`, CNVpytor's own size, not one base short.

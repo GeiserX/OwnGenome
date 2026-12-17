@@ -33,7 +33,7 @@ Free resources for understanding your genomic data, organized from most accessib
 ### Structural Variants and CNVs
 
 - **[DECIPHER](https://www.deciphergenomics.org/)** — Database of genomic variation and associated phenotype. Useful for checking if a CNV or SV overlaps with known pathogenic regions.
-- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Catalog of structural variants found in healthy populations. If your SV is in DGV, it is likely benign.
+- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Catalog of structural variants seen in control cohorts. Being listed in DGV alone does not make a variant benign: DGV also holds rare variants, carrier deletions and calls with imprecise breakpoints. A common CNV that matches yours well can support benign. Compare the locus, the breakpoints and the genes covered, as well as the copy-number type: a variant of similar size can still be a different event. Curated sets such as DGV Gold Standard and gnomAD-SV make the better comparison. The ACMG/ClinGen CNV standards (criterion 4O) can count such a match below 1% too. In the pipeline a 1% cut sets three things: AnnotSV's benign score for a loss (criterion 2F/4O) and its aggregate `Common` flag ([step 5](05-annotsv.md)), and the pipeline's own same-size check, in [Structural variants and repeats](results/structural-and-repeats.md). These are the tools' cuts, not a limit on what you may count as benign evidence.
 - **[ClinGen Dosage Sensitivity](https://dosage.clinicalgenome.org/)** — Which genes are sensitive to having too few copies (haploinsufficiency) or too many copies (triplosensitivity). Essential for interpreting CNV results.
 
 ---

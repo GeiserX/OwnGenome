@@ -200,7 +200,9 @@ check_alignment() {
   local input=$1 reference=$2 fai=$3 dict=$4
   samtools view -H --no-PG "$input" > "$work/alignment"
   if grep -Eq $'^@SQ(\t[^\t]*)*\tM5:' "$work/alignment"; then
-    if [ -n "$dict" ]; then
+    # A dictionary older than the FASTA may hold the M5s of bases the FASTA
+    # no longer has, so it is made again from the FASTA.
+    if [ -n "$dict" ] && ! [ "$dict" -ot "$reference" ]; then
       cat "$dict" > "$work/dict"
     else
       samtools dict "$reference" > "$work/dict"
@@ -208,12 +210,57 @@ check_alignment() {
   else
     : > "$work/dict"
   fi
-  awk -F '\t' -v file="$input" '
+  # The masked and the default GRCh38 share every contig name and length, and
+  # minimap2 and BWA write no M5, so only the aligner's @PG command line shows
+  # which one a BAM was aligned to (as og-setup's check_bam_masked_reference).
+  awk -F '\t' -v file="$input" -v reference="${reference##*/}" -v q="'" \
+    -v long_takes='seed max-chain-skip max-chain-iter min-dp-len end-bonus end-seed-pen max-clip-ratio min-occ-floor lj-min-ratio score-N split-prefix cap-sw-mem cap-kalloc max-qlen junc-bed junc-bonus chain-gap-scale chain-skip-scale alt alt-drop mask-len q-occ-frac bucket-bits mb-size' '
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
       bad = 1
     }
+    function tag(t,   i, v) {
+      v = ""
+      for (i = 2; i <= NF; i++) if (index($i, t ":") == 1) v = substr($i, length(t) + 2)
+      return v
+    }
     FILENAME == ARGV[1] { length_bp[$1] = $2; order[$1] = FNR; next }
+    FILENAME == ARGV[3] && $1 == "@PG" {
+      id = tag("ID"); pn = tag("PN"); cl = tag("CL")
+      # samtools merge writes ID:minimap2.1, a second merge minimap2.1.1.
+      while (id ~ /\.[0-9]+$/) sub(/\.[0-9]+$/, "", id)
+      if (id !~ /^(minimap2|bwa-mem2|bwa)$/ && pn !~ /^(minimap2|bwa-mem2|bwa)$/) next
+      if (cl == "") next
+      # The reference (or its index) is the first operand of the command
+      # line: the options before it, the values they take (-o, -t, -R ...)
+      # and the bwa subcommand are skipped, so an output or read group name
+      # never counts as the reference. The letters are those that take a
+      # value in the getopt string of each aligner.
+      bwa = id ~ /^bwa/ || pn ~ /^bwa/
+      takes = bwa ? "kcvsrtRABOEUwLdTQDmINofWxGhyKXHFzZ" : "wkKtrfvgGIdTsxpMnzABbOEmNuRFCoeUJj"
+      nw = split(cl, w, " ")
+      ref = ""; subcommand = 0
+      for (i = 2; i <= nw && ref == ""; i++) {
+        x = w[i]
+        gsub("^[\"" q "]+|[\"" q "]+$", "", x)
+        if (x == "") continue
+        if (x ~ /^--/) {
+          if (x !~ /=/ && index(" " long_takes " ", " " substr(x, 3) " ")) i++
+          continue
+        }
+        if (x ~ /^-./) {
+          for (j = 2; j <= length(x); j++)
+            if (index(takes, substr(x, j, 1))) { if (j == length(x)) i++; break }
+          continue
+        }
+        if (bwa && !subcommand && x ~ /^(mem|bwasw|aln|samse|sampe)$/) { subcommand = 1; continue }
+        ref = x
+      }
+      sub(/.*\//, "", ref)
+      if (index(ref, "_maskedGRC")) pg_masked = 1
+      else pg_default = 1
+      next
+    }
     $1 != "@SQ" { next }
     {
       name = len = md5 = ""
@@ -235,9 +282,42 @@ check_alignment() {
         last = order[name]
       if (md5 != "" && md5 != reference_md5[name])
         error("sequence " name " has M5 " md5 " but the reference has " reference_md5[name])
+      if (md5 == "" || md5 != reference_md5[name]) unproven = 1
     }
-    END { if (!n) error("no @SQ sequences in the alignment header"); exit bad }' \
+    END {
+      if (!n) error("no @SQ sequences in the alignment header")
+      want = index(reference, "_maskedGRC.") > 0
+      if (pg_default && pg_masked)
+        error("its aligner @PG lines name both the masked and the default reference (reads merged from the two): realign it to one (docs/realignment.md#the-masked-reference)")
+      else if (!unproven) {
+        # Every @SQ M5 matches the reference: the bases are proven.
+      } else if (want && pg_default)
+        error("the reference " reference " is the masked one, but this BAM was aligned to the default one (its aligner @PG line names no _maskedGRC file): realign it (docs/realignment.md#the-masked-reference)")
+      else if (!want && pg_masked)
+        error("this BAM was aligned to the masked reference (its aligner @PG line names a _maskedGRC file), but the reference is " reference ": use the masked reference (docs/realignment.md#the-masked-reference)")
+      else if (want && !pg_masked)
+        print "WARNING: " file ": no minimap2 or BWA @PG line with a command line, so the header cannot show it was aligned to the masked reference " reference ". If it was aligned to the default reference, realign it (docs/realignment.md#the-masked-reference)." > "/dev/stderr"
+      exit bad
+    }' \
     "$fai" "$work/dict" "$work/alignment"
+  # The caller reads every read of the file and writes them under one output
+  # name, so the read groups (SAM @RG SM) must name one sample at most.
+  # Several read groups of one sample, or none with SM, are fine.
+  awk -F '\t' -v file="$input" '
+    $1 == "@RG" {
+      for (i = 2; i <= NF; i++)
+        if ($i ~ /^SM:./ && !(substr($i, 4) in seen)) {
+          seen[substr($i, 4)] = 1
+          list = list (n++ ? ", " : "") substr($i, 4)
+        }
+    }
+    END {
+      if (n > 1) {
+        print "ERROR: " file ": read groups name " n " samples (" list "); OwnGenome calls one person per BAM or CRAM, so give it one file per sample (samtools split writes one file per read group)" > "/dev/stderr"
+        exit 1
+      }
+      if (n) print "Alignment " file ": its read groups name sample " list
+    }' "$work/alignment"
 }
 
 # record-pair is for a producer that received both outputs from one execution.

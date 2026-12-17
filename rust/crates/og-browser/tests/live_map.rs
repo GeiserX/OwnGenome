@@ -2388,11 +2388,15 @@ const LAYOUT_JS: &str = r#"JSON.stringify((function () {
   var wire = Array.prototype.map.call(document.querySelectorAll('#found > li[role=button]'), function (li) {
     return (li.childNodes[1] || {}).textContent || ''; });
   var hla = document.getElementById('card-hla');
-  var shownLines = hla ? hla.querySelectorAll('.card-text .lines-box > ul.lines > li').length : -1;
+  var hlaLines = hla ? Array.prototype.slice.call(hla.querySelectorAll('.card-text .lines-box > ul.lines > li')) : null;
+  var shownLines = hlaLines ? hlaLines.length : -1;
+  var unassessed = hlaLines ? hlaLines.filter(function (li) {
+    return /\b(not determined|not typed|not called)\b/i.test(li.textContent || ''); }).length : 0;
   return {
     last: main.lastElementChild && main.lastElementChild.id, folded: !!fold && !fold.open,
     band: !band.hidden, bandFirst: !!(band.compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING),
-    wire: wire, hla: shownLines, hlaFold: !!(hla && hla.querySelector('details.lines-more')),
+    wire: wire, hla: shownLines, hlaUnassessed: unassessed,
+    hlaFold: !!(hla && hla.querySelector('details.lines-more')),
     margin: !!(hla && hla.querySelector('.card-margin .caveat .caveat-lead'))
   };
 }()))"#;
@@ -2476,9 +2480,11 @@ impl Demo {
             out.push("end: the run band still shows on a finished run".into());
         }
         let hla = num(get(&end, "hla"));
-        if !(0.0..=6.0).contains(&hla) || !truthy(get(&end, "hlaFold")) {
+        let hla_unassessed = num(get(&end, "hlaUnassessed"));
+        let hla_limit = 6.0 + hla_unassessed;
+        if !(0.0..=hla_limit).contains(&hla) || !truthy(get(&end, "hlaFold")) {
             out.push(format!(
-                "end: the HLA card shows {hla} lines, the absent ones not folded ({})",
+                "end: the HLA card shows {hla} lines (limit {hla_limit} with {hla_unassessed} unassessed), the absent ones not folded ({})",
                 truthy(get(&end, "hlaFold"))
             ));
         }
