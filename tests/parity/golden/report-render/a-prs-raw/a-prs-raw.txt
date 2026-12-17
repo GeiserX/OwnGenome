@@ -427,7 +427,7 @@
 ## Raw-Data Export (23andMe v5 layout)
 ---
   Sites with a genotype: 590000 of 600000 (98.3%); '--' at 10000
-  Homozygous reference from the gVCF's reference blocks: 0
+  Genotypes from the gVCF's reference blocks: 0
   Files: consumer_export/S_23andme.txt and consumer_export/.
   '--' because: low depth 9000; filtered 1000
   These files stay on this machine. Uploading one to a service shares your genotypes with it, and with the relatives it matches you to: docs/40-export-consumer.md says what to weigh first.

@@ -1,0 +1,10 @@
+# Consumer export source counts are taken after the sex and ploidy rules, so from_reference_blocks + from_variant_records = called.
+consumer	export-male	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-female	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-no-sex	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-male-no-par	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-bgzf	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-hole	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-edge-male	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-edge-female	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
+consumer	export-synthetic	out/S_consumer_export.tsv	from_variant_records counts only the variant-record genotypes written after the sex and ploidy rules
