@@ -204,7 +204,9 @@ run_fixture 23andme 23andme.txt auto
 # X:60011 "II"), an X PAR het listed twice beside the same call on Y (60012
 # twice and Y:10012: one record), two Y PAR probes of one locus with different
 # calls and no X row (10013 twice: one record, a no-call), and a hom call on Y
-# just outside PAR1 (10000). An I/D probe
+# just outside PAR1 (10000), and two probes of one Y locus outside the PARs
+# that disagree, one homozygous and one with two letters (9999): no call
+# there, never the homozygous one alone. An I/D probe
 # is never paired with a base call: both hets stay. The X PAR calls stay two copies
 # for both sexes, and the locus is written once: a call beside a no-call is
 # kept, two different calls are a no-call, and a one-letter PAR row is a
@@ -222,6 +224,7 @@ par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) ne
   END {
     for (p = 60000; p <= 60013; p++) { b[p] = substr(x, p, 1); n[p] = next_of[b[p]] }
     yb = substr(y, 10000, 1)
+    yh = substr(y, 9999, 1)
     printf "# rsid\tchromosome\tposition\tgenotype\n"
     printf "rs9300001\tX\t60000\t%s%s\n", b[60000], n[60000]
     printf "rs9300002\tX\t60001\t%s%s\n", b[60001], n[60001]
@@ -236,6 +239,8 @@ par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) ne
     printf "rs9300022\tX\t60012\t%s%s\n", b[60012], n[60012]
     printf "rs9300023\tX\t60012\t%s%s\n", b[60012], n[60012]
     printf "rs9300004\tY\t10000\t%s%s\n", yb, yb
+    printf "rs9300030\tY\t9999\t%s%s\n", yh, yh
+    printf "rs9300031\tY\t9999\t%s%s\n", yh, next_of[yh]
     printf "rs9300005\tY\t10001\t%s%s\n", n[60001], b[60001]
     printf "rs9300006\tY\t10002\t%s%s\n", b[60002], n[60002]
     printf "rs9300007\tY\t10003\t%s%s\n", b[60003], n[60003]
@@ -289,7 +294,8 @@ for par_sex in male female none; do
   grep -v '^WANT' <<<"$par_rows" > "${par_g}/S1/raw/S1_raw.txt"
   echo "--- par-${par_sex}: chip-to-vcf.sh S1 23andme ${par_arg}"
   rc=0
-  GENOME_DIR="$par_g" REF_FASTA="${par_g}/reference/test38.fasta" \
+  # Too few rows for the build check on the data, and no build in the header.
+  GENOME_DIR="$par_g" REF_FASTA="${par_g}/reference/test38.fasta" CHIP_BUILD=GRCh37 \
     "${REPO}/scripts/chip-to-vcf.sh" S1 23andme ${par_arg:+"$par_arg"} > "${WORK}/par-${par_sex}.log" 2>&1 || rc=$?
   sed 's/^/    /' "${WORK}/par-${par_sex}.log"
   if [ "$rc" -eq 0 ]; then pass "par-${par_sex}: chip-to-vcf.sh exited 0"
