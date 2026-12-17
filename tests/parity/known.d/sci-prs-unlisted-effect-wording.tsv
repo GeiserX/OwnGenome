@@ -1,0 +1,4 @@
+
+# Intentional report-render expectations after the PRS effect cell stops saying no OR or HR was published for a group the list does not cover.
+report-render	a-prs-sex	a-prs-sex.txt	the list holds a selection of the published evaluations, so the cell says none was selected for the group in this list, not that none was published
+report-render	a-prs-sex	a-prs-sex.html	the list holds a selection of the published evaluations, so the cell says none was selected for the group in this list, not that none was published

@@ -249,12 +249,18 @@ fn the_prs_effect_appears_only_for_an_evaluated_group() {
         );
     });
     put_prs_evaluation(&d, "EAS", "");
-    let missing = "no published OR or HR for EAS; evaluated in EUR, AFR, AMR";
+    // The list is a selection: a group missing from it may still have a
+    // published estimate, so the cell must not say none was published.
+    let missing = "no OR or HR selected for EAS in this report's list; listed for EUR, AFR, AMR";
     with_reports(&d, |txt, html| {
         has(txt, &[missing]);
-        has(html, &[&format!("<td>{missing}</td>")]);
+        has(
+            html,
+            &[&format!("<td>{}</td>", missing.replace('\'', "&#x27;"))],
+        );
         for report in [txt, html] {
             assert!(!report.contains("HR 1.53"));
+            assert!(!report.contains("no published OR or HR"));
         }
     });
     put_prs_without_evaluations(&d);

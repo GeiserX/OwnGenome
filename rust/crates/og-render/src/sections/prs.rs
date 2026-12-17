@@ -97,8 +97,8 @@ fn join(v: &Value, at: &str) -> Result<String, Malformed> {
 }
 
 /// The effect cell: the odds or hazard ratio the PGS Catalog records for
-/// the score in the sample's group, a line saying the score has none for
-/// that group, or "" when the sample has no group, the score does not apply
+/// the score in the sample's group, a line saying the report's list has
+/// none for that group, or "" when the sample has no group, the score does not apply
 /// to the declared sex, or the table names no evaluations. The bool says
 /// whether the cell is the ratio itself.
 pub fn effect(r: &Value) -> Result<(String, bool), Malformed> {
@@ -111,15 +111,20 @@ pub fn effect(r: &Value) -> Result<(String, bool), Malformed> {
             return Ok((py(x)?, true));
         }
         let group = py(need(r, "group", ROW)?)?;
+        // The list holds a selection of the published evaluations, so a
+        // group missing from it is not a group no study measured.
         let place = if truthy(evaluated) {
             format!(
-                "; evaluated in {}",
+                "; listed for {}",
                 join(evaluated, &format!("{ROW}.evaluated_in"))?
             )
         } else {
             String::new()
         };
-        return Ok((format!("no published OR or HR for {group}{place}"), false));
+        return Ok((
+            format!("no OR or HR selected for {group} in this report's list{place}"),
+            false,
+        ));
     }
     Ok((String::new(), false))
 }
