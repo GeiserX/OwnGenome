@@ -13163,6 +13163,7 @@
       "stars": 3,
       "low_confidence": false,
       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+      "acmg_phenotype": "hereditary breast and ovarian cancer",
       "genotype": "unknown",
       "interpretation": "result unclear; confirm with clinical testing",
       "clinical_assessment": {
@@ -13189,6 +13190,7 @@
       "gq": 40,
       "dp": 30,
       "ad": "15,15",
+      "acmg_phenotype": "MUTYH-associated polyposis",
       "genotype": "het"
      },
      {
@@ -13203,6 +13205,7 @@
       "gq": 50,
       "dp": 30,
       "ad": "28,2",
+      "acmg_phenotype": "Lynch syndrome",
       "genotype": "het"
      },
      {
@@ -13217,6 +13220,7 @@
       "gq": 12,
       "dp": 5,
       "ad": "3,4",
+      "acmg_phenotype": "hereditary hemochromatosis",
       "genotype": "hom"
      }
     ],
@@ -13235,6 +13239,7 @@
       "significance": "Pathogenic",
       "stars": 2,
       "low_confidence": false,
+      "acmg_phenotype": "MUTYH-associated polyposis",
       "genotype": "unknown",
       "interpretation": "result unclear; confirm with clinical testing",
       "clinical_assessment": {
@@ -13251,6 +13256,7 @@
       "significance": "Pathogenic",
       "stars": 3,
       "low_confidence": false,
+      "acmg_phenotype": "hereditary hemochromatosis",
       "genotype": "unknown",
       "interpretation": "result unclear; confirm with clinical testing",
       "clinical_assessment": {
@@ -13269,6 +13275,7 @@
       "low_confidence": true,
       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "severity": "hypomorph",
+      "acmg_phenotype": "biotinidase deficiency",
       "genotype": "unknown",
       "source": "ClinVar",
       "reason": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele"
@@ -13281,6 +13288,7 @@
       "low_confidence": true,
       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
+      "acmg_phenotype": "Fabry disease",
       "genotype": "unknown",
       "source": "ClinVar",
       "reason": "No genotype quality or read depth. Confirm with clinical testing"
@@ -13299,6 +13307,7 @@
       "gq": null,
       "dp": null,
       "ad": null,
+      "acmg_phenotype": "hypertrophic cardiomyopathy",
       "genotype": "het",
       "source": "HIGH impact",
       "reason": "No genotype quality or read depth. Confirm with clinical testing"
@@ -15807,6 +15816,7 @@
        "stars": 3,
        "low_confidence": false,
        "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+       "acmg_phenotype": "hereditary breast and ovarian cancer",
        "genotype": "unknown",
        "interpretation": "result unclear; confirm with clinical testing",
        "clinical_assessment": {
@@ -15833,6 +15843,7 @@
        "gq": 40,
        "dp": 30,
        "ad": "15,15",
+       "acmg_phenotype": "MUTYH-associated polyposis",
        "genotype": "het"
       },
       {
@@ -15847,6 +15858,7 @@
        "gq": 50,
        "dp": 30,
        "ad": "28,2",
+       "acmg_phenotype": "Lynch syndrome",
        "genotype": "het"
       },
       {
@@ -15861,6 +15873,7 @@
        "gq": 12,
        "dp": 5,
        "ad": "3,4",
+       "acmg_phenotype": "hereditary hemochromatosis",
        "genotype": "hom"
       }
      ],
@@ -15879,6 +15892,7 @@
        "significance": "Pathogenic",
        "stars": 2,
        "low_confidence": false,
+       "acmg_phenotype": "MUTYH-associated polyposis",
        "genotype": "unknown",
        "interpretation": "result unclear; confirm with clinical testing",
        "clinical_assessment": {
@@ -15895,6 +15909,7 @@
        "significance": "Pathogenic",
        "stars": 3,
        "low_confidence": false,
+       "acmg_phenotype": "hereditary hemochromatosis",
        "genotype": "unknown",
        "interpretation": "result unclear; confirm with clinical testing",
        "clinical_assessment": {
@@ -15913,6 +15928,7 @@
        "low_confidence": true,
        "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
        "severity": "hypomorph",
+       "acmg_phenotype": "biotinidase deficiency",
        "genotype": "unknown",
        "source": "ClinVar",
        "reason": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele"
@@ -15925,6 +15941,7 @@
        "low_confidence": true,
        "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
        "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
+       "acmg_phenotype": "Fabry disease",
        "genotype": "unknown",
        "source": "ClinVar",
        "reason": "No genotype quality or read depth. Confirm with clinical testing"
@@ -15943,6 +15960,7 @@
        "gq": null,
        "dp": null,
        "ad": null,
+       "acmg_phenotype": "hypertrophic cardiomyopathy",
        "genotype": "het",
        "source": "HIGH impact",
        "reason": "No genotype quality or read depth. Confirm with clinical testing"
