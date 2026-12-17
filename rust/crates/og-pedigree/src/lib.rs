@@ -14,8 +14,7 @@
 //! - [`Par`]: the pseudoautosomal regions of a BED file.
 //!
 //! A problem is a [`Die`]: `ERROR: ` lines on stderr and an exit code.
-//! [`layout`], the drawing layout of a pedigree, is empty until its port
-//! lands.
+//! [`layout`] places each person of a pedigree and draws it as SVG.
 
 pub mod layout;
 

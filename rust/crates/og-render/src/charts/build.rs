@@ -1,6 +1,6 @@
 //! The five chart specs from a summary, read with Python's rules (an int
 //! stays an int, `str()`, `int()` and `float()` as Python applies them), so
-//! the specs are what `bin/report_charts.py` built.
+//! the specs are what the former `bin/report_charts.py` built.
 
 use indexmap::IndexMap;
 use pycompat::json::Value;
