@@ -1,0 +1,2 @@
+report-render	c-float-inf	c-float-inf.txt	#1182: with no gene-wide read-support limit the CHIP screen keeps a listed call for review and says the rest of the screen has no result.
+report-render	c-float--inf	c-float--inf.txt	#1182: with no gene-wide read-support limit the CHIP screen keeps a listed call for review and says the rest of the screen has no result.
