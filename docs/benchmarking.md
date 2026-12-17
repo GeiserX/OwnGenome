@@ -287,8 +287,8 @@ Where:
 
 ### What the Numbers Mean
 
-- **F1 depends on the truth set, the regions and the variant class.** This pipeline's own HG002 run (below) scored indel F1 0.997 outside difficult regions but 0.920 over all Q100 v5.0q benchmark regions, with the same calls. Compare your F1 with the measured row for the same truth set, region and class.
-- **F1 well below that row**: investigate. It may mean alignment issues, low coverage or caller misconfiguration.
+- **F1 depends on the truth set, the regions, the variant class and the caller.** This pipeline's own HG002 run (below) scored indel F1 0.997 outside difficult regions but 0.920 over all Q100 v5.0q benchmark regions, with the same calls. The measured rows below are a DeepVariant reference, not a threshold for GATK HaplotypeCaller or FreeBayes. Compare a DeepVariant run's F1 with the measured row for the same truth set, region and class.
+- **DeepVariant F1 well below that row**: investigate. It may mean alignment issues, low coverage or caller misconfiguration. Lower F1 from GATK HaplotypeCaller or FreeBayes alone does not imply a configuration or coverage problem.
 - **Jaccard > 0.95**: Two callers agree on the vast majority of calls.
 - **Jaccard 0.85-0.95**: Moderate agreement. Differences are mostly in low-confidence regions or indels.
 - **Jaccard < 0.85**: Significant disagreement. Worth investigating the unique calls from each caller.

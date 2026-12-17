@@ -3664,3 +3664,109 @@ fn apoe_keeps_its_studies_and_their_limits_beside_the_odds_ratio() {
         "APOE e3/e4. One e4. It is not a diagnosis."
     );
 }
+
+/// Two eligible GBA1 variants with a supported trans assessment: the combined
+/// finding keeps medium confidence and normal publication, and carries the
+/// paralog (wrong-copy) warning and copy-specific confirmation advice into
+/// both `summary` and `confidence.basis`.
+#[test]
+fn a_trans_pair_in_a_paralog_gene_keeps_the_wrong_copy_warning() {
+    let sites = [155_235_700, 155_235_800];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr1:{pos} {reference}>{alternate}")
+    });
+    let hits = sites
+        .into_iter()
+        .map(|pos| hit("chr1", pos, "GBA1", "het", "Pathogenic", 2, None))
+        .collect::<Vec<_>>()
+        .join(",");
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"GBA1","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let (b, _) = run(
+        "trans-paralog-gba1",
+        &format!(
+            r#""callability":{{"state":"ok","data":{{"not_read":[
+                {{"gene":"GBA1","reasons":["segdup"],"share":0.72,"status":"not read"}}
+            ],"not_read_owned":[]}}}},
+            "clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+        ),
+    );
+    let facts = fact(&b, "monogenic_pathogenic", "GBA1");
+    assert_eq!(facts.len(), 1, "{facts:?}");
+    let combined = facts[0];
+    assert_eq!(arr(combined, "variants").len(), 2);
+    assert_eq!(st(combined, &["confidence", "level"]), "medium");
+    assert_eq!(
+        get(combined, &["confirm_clinically"]),
+        Some(&Value::Bool(true))
+    );
+    let summary = st(combined, &["summary"]);
+    assert!(
+        summary.contains("GBA1 has a near-identical copy elsewhere in the genome"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("wrong copy") && summary.contains("tells the copies apart"),
+        "{summary}"
+    );
+    let basis = st(combined, &["confidence", "basis"]);
+    assert!(
+        basis.contains("The carrier assessment supports the phase."),
+        "{basis}"
+    );
+    assert!(
+        basis.contains("GBA1 has a near-identical copy elsewhere in the genome")
+            && basis.contains("wrong copy"),
+        "{basis}"
+    );
+}
+
+/// Partial chrX omission ("3 scored, 5 left out ...") says the omitted chrX
+/// variants did not contribute; complete omission ("8 left out ...") keeps the
+/// complete-omission text.
+#[test]
+fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
+    let scores = r#""prs":{"state":"ok","source":"prs/x.tsv","data":{"scores":[
+        {"condition":"Partial X trait","pgs_id":"PGS000901","matched":"250","total":"260","percentile":"62.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"","sex_check":"","chrx":"3 scored, 5 left out (not matched in the panel run)"},
+        {"condition":"Complete X trait","pgs_id":"PGS000902","matched":"250","total":"260","percentile":"58.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"","sex_check":"","chrx":"8 left out (not matched in the panel run)"}]}}"#;
+    let (b, _) = run("prs-chrx-partial", &swap("prs", scores));
+    let by_id = |id: &str| {
+        facts(&b)
+            .iter()
+            .find(|f| st(f, &["category"]) == "prs" && st(f, &["value", "pgs_id"]) == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
+    let partial = by_id("PGS000901");
+    let partial_limits = limits(partial);
+    assert!(
+        partial_limits.iter().any(|l| {
+            l.contains("3 scored, 5 left out (not matched in the panel run)")
+                && l.contains("omitted chrX variants did not contribute")
+                && !l.contains("rests on the other variants only")
+        }),
+        "{partial_limits:?}"
+    );
+    let complete = by_id("PGS000902");
+    let complete_limits = limits(complete);
+    assert!(
+        complete_limits.iter().any(|l| {
+            l.contains("8 left out (not matched in the panel run)")
+                && l.contains("Variants of this score on chrX were not scored")
+                && l.contains("rests on the other variants only")
+        }),
+        "{complete_limits:?}"
+    );
+}
