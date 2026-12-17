@@ -210,28 +210,90 @@ fn a_whole_genome_run_carries_no_partial_mark() {
     }
 }
 
+/// One interval on each autosome, holding every site and run of
+/// [`folder`]: the sample VCF and the ROH rows agree with it.
+fn intervals_each() -> String {
+    autosomes()
+        .iter()
+        .map(|c| format!("{c}:1-8000000"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// ROH of an interval run: the runs seen stay, no genome-wide estimate.
+fn assert_roh_withheld(v: &Value) {
+    let roh = at(v, &["sections", "roh", "data"]);
+    assert_eq!(at(roh, &["relationship"]), &Value::Null, "{roh:?}");
+    assert_eq!(at(roh, &["upd_flag"]), &Value::Null, "{roh:?}");
+    assert_eq!(at(roh, &["f_roh"]), &Value::Null, "{roh:?}");
+    assert!(
+        matches!(at(roh, &["autosomal_over_5mb"]), Value::Array(a) if a.len() == 1),
+        "{roh:?}"
+    );
+    assert_eq!(at(roh, &["scope", "partial"]), &Value::Bool(true));
+    assert!(
+        st(at(roh, &["scope", "note"])).starts_with("Interval-restricted run"),
+        "{roh:?}"
+    );
+}
+
 #[test]
 fn intervals_the_run_manifest_records_make_a_whole_genome_run_partial() {
     let names = autosomes();
     let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
     let d = folder("intervals", &contigs);
+    let intervals = intervals_each();
     d.put(
         "run_manifest.tsv",
-        b"run\tintervals\tchr1:1-1000000 chr2:1-1000000\n",
+        format!("run\tintervals\t{intervals}\n").as_bytes(),
     );
     let v = collect(&d);
     let scope = at(&v, &["scope"]);
     assert_eq!(at(scope, &["autosomes_covered"]), &Value::Int(22));
-    assert_eq!(
-        st(at(scope, &["intervals"])),
-        "chr1:1-1000000 chr2:1-1000000"
-    );
+    assert_eq!(st(at(scope, &["intervals"])), intervals);
     assert_eq!(at(scope, &["partial"]), &Value::Bool(true));
-    let mark = "partial: limited to the run's intervals (chr1:1-1000000 chr2:1-1000000)";
+    let mark = format!("partial: limited to the run's intervals ({intervals})");
     assert_eq!(st(at(scope, &["mark"])), mark);
     for key in GENOME_WIDE {
         assert_eq!(st(at(&v, &["sections", key, "partial"])), mark, "{key}");
     }
+    // ROH saw sites on every autosome, but only inside the intervals: no
+    // genome-wide F_ROH, relationship band or UPD flag; the runs it saw stay.
+    assert_roh_withheld(&v);
+}
+
+#[test]
+fn an_interval_run_without_its_sample_vcf_still_withholds_the_roh_estimate() {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let d = folder("intervals-no-vcf", &contigs);
+    fs::remove_file(d.0.join("vcf/S.vcf.gz")).unwrap();
+    let intervals = intervals_each();
+    d.put(
+        "run_manifest.tsv",
+        format!("run\tintervals\t{intervals}\n").as_bytes(),
+    );
+    let v = collect(&d);
+    // No VCF to read: the scope stays unknown, but the intervals mark the run.
+    assert!(get(&v, "scope").is_none(), "{:?}", get(&v, "scope"));
+    let mark = format!("partial: limited to the run's intervals ({intervals})");
+    assert_eq!(st(at(&v, &["sections", "roh", "state"])), "ok");
+    assert_eq!(st(at(&v, &["sections", "roh", "partial"])), mark);
+    assert_roh_withheld(&v);
+}
+
+#[test]
+fn a_whole_genome_run_keeps_its_roh_relationship_band() {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let d = folder("roh-whole", &contigs);
+    let v = collect(&d);
+    let roh = at(&v, &["sections", "roh", "data"]);
+    assert!(
+        matches!(at(roh, &["relationship"]), Value::Str(_)),
+        "{roh:?}"
+    );
+    assert!(!matches!(at(roh, &["f_roh"]), Value::Null), "{roh:?}");
 }
 
 #[test]
