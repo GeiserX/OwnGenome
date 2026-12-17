@@ -1,0 +1,1 @@
+- Step 43's guide no longer says that a homozygous mismatch at a masked site always counts against an archaic segment. IBDmix scores it as at an unmasked site, without a cap at zero: where the 100 stand-ins carry none of your allele, it adds about 0.09 LOD of support instead.
