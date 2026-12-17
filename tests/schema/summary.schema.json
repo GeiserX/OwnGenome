@@ -2321,6 +2321,12 @@
              "gene": {
               "type": "string"
              },
+             "reasons": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
              "share": {
               "type": [
                "number",
