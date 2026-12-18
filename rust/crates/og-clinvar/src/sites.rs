@@ -392,7 +392,13 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
             let mut best = None;
             for &(_, _, gr) in &ref_spans {
                 let gq = nth(gr, 7);
-                let res = o.reference(gq, nth(gr, 8), nth(gr, 9), true, (nth(gr, 5), same_allele(gr, st)));
+                let res = o.reference(
+                    gq,
+                    nth(gr, 8),
+                    nth(gr, 9),
+                    true,
+                    (nth(gr, 5), same_allele(gr, st)),
+                );
                 let gq_num = if is_digits(gq) {
                     leading_number(gq) as u64
                 } else {
@@ -965,6 +971,9 @@ mod tests {
             run("", "chr1\t100\t100\tA\t<*>\t0/0\t12\t30\t.\n", true)
         );
         // One record over the site reads as before.
-        assert_eq!(run("", refcall, true), "ref (RefCall: alt reads seen, the model called reference)|GQ 50, DP 30, ALT T is not the queried allele");
+        assert_eq!(
+            run("", refcall, true),
+            "ref (RefCall: alt reads seen, the model called reference)|GQ 50, DP 30, ALT T is not the queried allele"
+        );
     }
 }
