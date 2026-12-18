@@ -35,7 +35,7 @@ Uncallable Genes:
 PharmCAT and pypgx:
 ------------------------------------------------------------------------
 
-  No gene that PharmCAT could not call has a pypgx call.
+  WARNING: PharmCAT and pypgx (step 32) disagree on IFNL3: PharmCAT called rs12979860 variant (T)/rs12979860 variant (T) (unfavorable response genotype), pypgx called Reference/rs12979860 (Unfavorable Response). PharmCAT's guidance for peginterferon-alfa-2a, peginterferon-alfa-2b is not confirmed by pypgx: confirm IFNL3 with a clinical test before acting on it.
 
 NOTE: Uncallable genes may lack coverage, have complex structural
 variants, or require data not present in your VCF. Their absence

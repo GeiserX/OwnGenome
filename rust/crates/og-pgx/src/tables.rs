@@ -69,11 +69,29 @@ fn repr_row(row: &DictRow) -> String {
 
 // --- pypgx ---------------------------------------------------------------
 
-/// pypgx's call of a gene: diplotype and phenotype.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// pypgx's call of a gene: diplotype, phenotype and copy-number call.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PypgxCall {
     pub diplotype: String,
     pub phenotype: String,
+    /// The `CNV_call` column: pypgx's structural call of a BAM gene
+    /// (`Normal`, `WholeDel1`, `Tandem2C`, ...), `N/A` or empty elsewhere.
+    pub cnv: String,
+}
+
+impl PypgxCall {
+    /// pypgx's copy-number call when it is one and not `Normal`: a deletion,
+    /// duplication or hybrid the phenotype strings need not show.
+    pub fn structural(&self) -> Option<&str> {
+        let c = strip(&self.cnv, None);
+        let none = c.is_empty()
+            || c == "."
+            || lower(c) == "normal"
+            || lower(c).starts_with("n/a")
+            || lower(c).starts_with("not called")
+            || lower(c) == "indeterminate";
+        (!none).then_some(c)
+    }
 }
 
 /// `{gene: call}` from step 32's / PYPGX's summary TSV.
@@ -125,6 +143,7 @@ pub(crate) fn read_pypgx_with_marker(
                 PypgxCall {
                     diplotype: get("Diplotype").to_owned(),
                     phenotype: phenotype.to_owned(),
+                    cnv: get("CNV_call").to_owned(),
                 },
             );
         }

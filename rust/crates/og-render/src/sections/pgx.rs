@@ -55,6 +55,38 @@ pub fn items<'a>(v: Option<&'a Value>, path: &str) -> Result<&'a [Value], Malfor
     }
 }
 
+/// The conflict count, then each gene the summary names as a conflict with
+/// both calls: `1 (CYP2C19: PharmCAT *1/*1, pypgx *1/*2)`. A count alone
+/// names no gene, and the drug guidance follows PharmCAT's call.
+fn conflicts_text(comparison: &Value, path: &str) -> Result<String, Malformed> {
+    let count = py(need(comparison, "conflicts", path)?)?;
+    let gp = format!("{path}.conflict_genes");
+    let mut named = Vec::new();
+    for g in items(get(comparison, "conflict_genes", path)?, &gp)? {
+        let gene = text_of(need(g, "gene", &gp)?, &gp)?;
+        let calls: Vec<String> = [("PharmCAT", "pharmcat"), ("pypgx", "pypgx")]
+            .into_iter()
+            .map(|(tool, key)| match get(g, key, &gp)? {
+                Some(v) if truthy(v) => Ok(Some(format!("{tool} {}", text_of(v, &gp)?))),
+                _ => Ok(None),
+            })
+            .collect::<Result<Vec<_>, Malformed>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        named.push(if calls.is_empty() {
+            gene
+        } else {
+            format!("{gene}: {}", calls.join(", "))
+        });
+    }
+    Ok(if named.is_empty() {
+        count
+    } else {
+        format!("{count} ({})", named.join("; "))
+    })
+}
+
 /// `str.capitalize()`: the first character upper case, the rest lower.
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
@@ -153,10 +185,9 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if pg.state.ran() && contains(pg.data, "comparison") {
         let comparison = pg.need("comparison")?;
         let path = "sections.pypgx.data.comparison";
-        let conflicts = need(comparison, "conflicts", path)?;
         body.push(stat(
             "PharmCAT vs pypgx conflicts",
-            Inline::Text(py(conflicts)?),
+            Inline::Text(conflicts_text(comparison, path)?),
         ));
         if let Some(unresolved) = get(comparison, "unresolved", path)?.filter(|v| truthy(v)) {
             body.push(stat(
@@ -597,7 +628,7 @@ pub fn cyp2d6_text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 let p = "sections.pypgx.data.comparison";
                 w.push(format!(
                     "  PharmCAT vs pypgx conflicts: {}",
-                    py(need(c, "conflicts", p)?)?
+                    conflicts_text(c, p)?
                 ));
                 if let Some(unresolved) = get(c, "unresolved", p)?.filter(|v| truthy(v)) {
                     w.push(format!(
@@ -831,6 +862,39 @@ mod tests {
         assert!(body.contains(&stat(
             "Unresolved PharmCAT vs pypgx comparisons",
             Inline::Text("1".into())
+        )));
+    }
+
+    #[test]
+    fn both_reports_name_each_conflicting_gene() {
+        let summary = Summary::parse(
+            r#"{
+                "sections": {
+                    "pharmcat": {"state": "ok", "data": {}},
+                    "pypgx": {"state": "ok", "data": {
+                        "genes_called": 2, "genes_total": 2, "cyp2d6": "*1/*1",
+                        "comparison": {"conflicts": 2, "one_tool_only": 0, "concordant": 0,
+                            "conflict_genes": [
+                                {"gene": "CYP2C19", "pharmcat": "*1/*1", "pypgx": "*1/*2"},
+                                {"gene": "CYP2B6", "pharmcat": "", "pypgx": ""}
+                            ]}
+                    }}
+                }
+            }"#,
+        )
+        .unwrap();
+        let want = "2 (CYP2C19: PharmCAT *1/*1, pypgx *1/*2; CYP2B6)";
+        let lines = cyp2d6_text(&summary).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| *line == format!("  PharmCAT vs pypgx conflicts: {want}")),
+            "{lines:?}"
+        );
+        let part = pharmcat_html(&summary).unwrap();
+        assert!(part.cards[0].body.contains(&stat(
+            "PharmCAT vs pypgx conflicts",
+            Inline::Text(want.into())
         )));
     }
 
