@@ -154,7 +154,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
 const UNREAD_MARK: &str = "[incomplete: positions not read: ";
 
 /// Genes PharmCAT gives a phenotype for that CPIC does not define: the
-/// phenotype and its drug guidance come from DPWG.
+/// phenotype and the drugs listed for it come from DPWG.
 const DPWG_ONLY: [&str; 1] = ["CYP3A4"];
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
@@ -206,7 +206,7 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 )
             } else if DPWG_ONLY.contains(&name.as_str()) {
                 format!(
-                    "{name} {diplotype} reads as \"{phenotype}\", a phenotype from DPWG via PharmCAT: CPIC defines none for {name}. The drugs it bears on are in the step 27 drug report under DPWG guidance; tell whoever prescribes."
+                    "{name} {diplotype} reads as \"{phenotype}\", a phenotype from DPWG via PharmCAT: CPIC defines none for {name}. The step 27 drug report lists the drugs DPWG names for it, without DPWG's recommendations; those are in PharmCAT's HTML report (step 7). Tell whoever prescribes."
                 )
             } else {
                 format!(
@@ -274,6 +274,9 @@ mod tests {
         assert!(!cyp3a4.contains("the CPIC report"), "{cyp3a4}");
         assert!(cyp3a4.contains("from DPWG via PharmCAT"), "{cyp3a4}");
         assert!(cyp3a4.contains("CPIC defines none for CYP3A4"), "{cyp3a4}");
+        // Step 27 lists the drugs DPWG names, not DPWG's recommendations.
+        assert!(!cyp3a4.contains("DPWG guidance"), "{cyp3a4}");
+        assert!(cyp3a4.contains("PharmCAT's HTML report"), "{cyp3a4}");
         let out = card("cpic", &summary).expect("CPIC card");
         let table = out.table.expect("CPIC rows");
         let columns = array(&table, "columns").expect("CPIC columns");
