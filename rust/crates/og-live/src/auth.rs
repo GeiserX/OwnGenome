@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 pub const ITERATIONS: u32 = 600_000;
 /// The window failed logins are counted in.
 pub const FAIL_WINDOW_SECONDS: f64 = 15.0 * 60.0;
+/// After a password file could not be read, the next read waits this long.
+const REREAD_SECONDS: f64 = 5.0;
 /// How long a client may take to finish the TLS handshake.
 pub const TLS_HANDSHAKE: Duration = Duration::from_secs(10);
 /// The largest login form read.
@@ -331,6 +333,11 @@ struct Current {
     /// Whether the file was looked at yet.
     seen: bool,
     stamp: Stamp,
+    /// A read that failed: the stamp it saw, and when to read again. The
+    /// stamp of a failed read is never kept, so a read that failed for a
+    /// passing reason (too many open files) is tried again even when the
+    /// file does not change.
+    failed: Option<(Stamp, f64)>,
     /// Counts the hash changes, so a login checked against an older hash
     /// starts no session.
     generation: u64,
@@ -382,6 +389,7 @@ impl Auth {
             current: Mutex::new(Current {
                 seen: false,
                 stamp: None,
+                failed: None,
                 generation: 0,
                 hash: hash.clone(),
             }),
@@ -429,9 +437,18 @@ impl Auth {
         if cur.seen && now == cur.stamp {
             return Refresh::Same;
         }
+        if matches!(&cur.failed, Some((s, at)) if *s == now && self::now() < *at) {
+            return Refresh::Same;
+        }
         cur.seen = true;
+        let read = read_password_hash(Some(file), None);
+        if let Err(e) = read {
+            cur.failed = Some((now, self::now() + REREAD_SECONDS));
+            return Refresh::Unusable(e);
+        }
         cur.stamp = now;
-        match read_password_hash(Some(file), None) {
+        cur.failed = None;
+        match read {
             Ok(Some(h)) if Some(&h) == cur.hash.as_ref() => Refresh::Same,
             Ok(Some(h)) => {
                 cur.hash = Some(h);
@@ -441,7 +458,7 @@ impl Auth {
                 Refresh::Changed
             }
             Ok(None) => Refresh::Unusable(format!("{}: no hash in it", file.display())),
-            Err(e) => Refresh::Unusable(e),
+            Err(_) => unreachable!("a failed read returned above"),
         }
     }
 
@@ -1081,6 +1098,38 @@ mod tests {
         // Control: a login checked against the current hash gets a session.
         let (_, now) = a.current_login().unwrap();
         assert!(a.new_session_for(Some(now)).unwrap().is_some());
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn a_password_file_that_could_not_be_read_is_read_again() {
+        let p = std::env::temp_dir().join(format!("og-live-reread-{}", std::process::id()));
+        std::fs::write(&p, hash_password("synthetic old 1", 1000).unwrap()).unwrap();
+        let mut a = Auth::new(Some(std::fs::read_to_string(&p).unwrap()));
+        a.password_file = Some(p.clone());
+        assert_eq!(a.refresh(), Refresh::Same);
+        let kept = lock(&a.current).stamp;
+        std::fs::write(&p, hash_password("synthetic new 22", 10_000).unwrap()).unwrap();
+        let mode = |m| {
+            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap()
+        };
+        mode(0o000);
+        if std::fs::read(&p).is_ok() {
+            // root reads any file: no read failure to test here
+            mode(0o600);
+            std::fs::remove_file(&p).unwrap();
+            return;
+        }
+        // stat works, the read fails: the stamp it saw is not kept
+        assert!(matches!(a.refresh(), Refresh::Unusable(_)));
+        assert_eq!(lock(&a.current).stamp, kept);
+        // within the wait, no read
+        assert_eq!(a.refresh(), Refresh::Same);
+        mode(0o600);
+        // once the wait is over, the file is read again and the new hash is in use
+        lock(&a.current).failed.as_mut().unwrap().1 = 0.0;
+        assert_eq!(a.refresh(), Refresh::Changed);
+        assert_eq!(a.refresh(), Refresh::Same);
         std::fs::remove_file(&p).unwrap();
     }
 
