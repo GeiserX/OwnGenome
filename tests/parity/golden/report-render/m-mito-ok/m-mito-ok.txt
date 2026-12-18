@@ -52,7 +52,7 @@
     m.101.0_199del (99 bp)  level 1.5%
   A single large mtDNA deletion is often found in muscle and not in blood (except in Pearson syndrome), so a blood sample with none does not rule one out (docs/20-mtoolbox.md).
   mtDNA copy number: 200.0 per cell (chrM depth 100.0 times the autosomal depth)
-  mtDNA copies per cell: twice the chrM depth over the autosomal depth, from the read counts of the BAM index, for a whole-genome BAM (an exome gives no such number). It depends on the tissue and the library, so it compares samples of one kind only.
+  mtDNA copies per cell: twice the chrM depth over the autosomal depth, from the read counts of the BAM index, for a whole-genome BAM (an exome gives no such number). It depends on the tissue and the library, so it compares samples of one kind only. In blood it also depends on the mix of cells: platelets carry mtDNA but no nucleus, so a sample with more platelets reads higher.
   Length heteroplasmy in the D-loop poly-C tracts is found in most people and is usually technical; it is listed here and not counted as heteroplasmy.
   ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.
 
