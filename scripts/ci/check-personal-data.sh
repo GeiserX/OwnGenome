@@ -152,6 +152,8 @@ tests/parity/golden/report-render/*/*         rs3798220: T|C.
 tests/parity/golden/report-render/*/*.txt     HTT      17/20      normal,normal
 tests/parity/golden/report-render/*/*.txt     ATXN1    30/37      not sized
 tests/parity/golden/report-render/*/*.txt     ATXN1    30/37
+rust/crates/og-render/tests/display_sv.rs     "PABPN1", "sizing": "sized", "repeat_count": "10/11"
+rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{support}:8/8
 rust/crates/og-live/src/results/sv.rs          FMR1 has 9/400 repeats.
 rust/crates/og-live/src/results/sv.rs          "locus": "TBP", "repeat_count": "20/44"
 rust/crates/og-live/src/results/sv.rs          "locus": "HTT", "repeat_count": "17/19"
