@@ -1,0 +1,1 @@
+- The HLA report explains a locus where T1K reported one allele type: the locus line says `one allele type reported (homozygous or a copy not detected)`, and a risk allele left uncertain there now gives that reason instead of a bare `uncertain`.

@@ -66,10 +66,16 @@ pub fn hla_text(locus: &Value) -> Result<String, Malformed> {
     if txt.is_empty() {
         txt = "no call".to_owned();
     }
+    let conflicting = get(locus, "conflicting_t1k_rows", p)?.is_some_and(truthy);
+    let low = get(locus, "low_confidence", p)?.is_some_and(truthy);
+    // A usable locus where T1K wrote `. 0 -1` for the second allele.
+    if !conflicting && !low && get(locus, "one_allele_type", p)?.is_some_and(truthy) {
+        txt += "; one allele type reported (homozygous or a copy not detected)";
+    }
     let withheld = get(locus, "withheld_from_pharmcat", p)?.is_some_and(truthy);
-    if get(locus, "conflicting_t1k_rows", p)?.is_some_and(truthy) {
+    if conflicting {
         txt += "; T1K reported conflicting rows for this locus";
-    } else if get(locus, "low_confidence", p)?.is_some_and(truthy) {
+    } else if low {
         txt += "; low confidence (T1K quality 0 or below)";
     } else if withheld {
         txt += "; ambiguous for PharmCAT (tied candidates or an expression suffix)";
