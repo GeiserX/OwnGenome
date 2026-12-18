@@ -1,0 +1,1 @@
+- A Paraphase `no call` no longer says "one haplotype seen and the depth does not settle one copy or two" for every gene. Paraphase defines that reading only for SMN1 and SMN2; another gene's null copy number (PMS2, STRC, NCF1, IKBKG, OPN1LW, OPN1MW) now says "Paraphase could not resolve the copy number". The report note, the step's log line and the docs say the same.
