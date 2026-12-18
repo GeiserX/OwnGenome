@@ -82,10 +82,21 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
     // is a sign of related parents whatever F_ROH's band says. A one-
     // chromosome flag has its own reading (isodisomy or shared ancestry).
     let largest = num(d.get("largest_mb")?).unwrap_or_default();
-    if largest >= ROH_RECENT_MB && !d.get("upd_flag")?.is_some_and(truthy) {
+    // The collector compares the unrounded length; an older summary has only the rounded one.
+    let recent = match d.get("largest_recent")? {
+        Some(v) => truthy(v),
+        None => largest >= ROH_RECENT_MB,
+    };
+    if recent && !d.get("upd_flag")?.is_some_and(truthy) {
+        // With part of the autosomes, the one-chromosome pattern was not assessed, not ruled out.
+        let reading = if scope_partial {
+            "points to recent shared ancestry between the parents, or to a one-chromosome pattern \
+             the covered chromosomes cannot rule out"
+        } else {
+            "points to recent shared ancestry between the parents, whatever the band"
+        };
         out.push(Item::Text(format!(
-            "Largest autosomal run {} MB: a run of 10 MB or more points to recent shared ancestry \
-             between the parents, whatever the band",
+            "Largest autosomal run {} MB: a run of 10 MB or more {reading}",
             pycompat::fmt::fixed(largest, 1)
         )));
     }
