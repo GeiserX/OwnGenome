@@ -627,7 +627,8 @@ fn normalized_clinvar_filenames_preserve_plp_subset_provenance() {
 /// the gene the variant lies in, nor does an overlapping SF gene when
 /// ClinVar's own gene (GENEINFO) is another. A variant in an SF gene, by
 /// ClinVar's gene or by its consequence, prints one withheld line instead
-/// of dropping the ClinVar lines without a word.
+/// of dropping the ClinVar lines without a word. An unassigned GENEINFO
+/// (`.`) names no gene, so the consequence decides.
 #[test]
 fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
     let dir = std::env::temp_dir().join(format!("og-lookup-sf-neighbour-{}", std::process::id()));
@@ -636,7 +637,7 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
     let gvcf = dir.join("vcf/S.g.vcf");
     let annotated = dir.join("vep/S_vep.vcf");
     let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
-    let positions = [201, 202, 203, 204, 205];
+    let positions = [201, 202, 203, 204, 205, 206];
     let gt: String = positions
         .iter()
         .map(|p| format!("chr1\t{p}\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n"))
@@ -651,7 +652,8 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
              chr1\t202\t.\tA\tT\t.\tPASS\tCSQ=T|intron_variant|FAS|MODIFIER|Pathogenic|,T|intron_variant|ACTA2|MODIFIER||;GENEINFO=FAS:355;CLNDN=Neighbour_test_condition_two\tGT\t0/1\n\
              chr1\t203\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;CLNDN=Hidden_test_condition_three\tGT\t0/1\n\
              chr1\t204\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|CFTR|MODIFIER|Pathogenic|;GENEINFO=MYH7:4625;CLNDN=Hidden_test_condition_four\tGT\t0/1\n\
-             chr1\t205\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|MYH7|MODIFIER|Pathogenic|;CLNDN=Hidden_test_condition_five\tGT\t0/1\n"
+             chr1\t205\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|MYH7|MODIFIER|Pathogenic|;CLNDN=Hidden_test_condition_five\tGT\t0/1\n\
+             chr1\t206\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;GENEINFO=.;CLNDN=Hidden_test_condition_six\tGT\t0/1\n"
         ),
     )
     .unwrap();
@@ -692,6 +694,7 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
         (203, "Hidden test condition three"),
         (204, "Hidden test condition four"),
         (205, "Hidden test condition five"),
+        (206, "Hidden test condition six"),
     ] {
         let b = block(p);
         assert!(
