@@ -1,0 +1,1 @@
+- The ClinVar screen now compares a fractional genotype quality, such as the `Type=Float` GQ FreeBayes writes, with the GQ floor. A GQ of 2.5 was read as no GQ, so a call with good depth passed as confident; it is now a low-confidence call. A combined allele takes the lower fractional GQ of its parts.
