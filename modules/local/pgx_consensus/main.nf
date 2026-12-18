@@ -4,7 +4,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     CYP2D6_DEPTH runs mosdepth over CYP2D6 and two flanks, once for all reads
     and once for MAPQ >= 1, before pypgx or Cyrius calls copy number from
-    depth. PYPGX and CYRIUS judge the two files with
+    depth. CYP2D6_PLATFORM first routes long reads away from both
+    CYP2D6_DEPTH and CYRIUS. Short-read callers judge the two files with
     og pgx cyp2d6-check, which also refuses regions other than its own,
     so the copy of them below cannot drift unnoticed.
 
@@ -19,6 +20,48 @@
     scripts/21-cyrius.sh, and scripts/36-pgx-consensus.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
+
+// PyPGx alone also needs the route. Only a requested Cyrius publishes TSVs here.
+// Run the same header check in stub workflows that supply a real BAM.
+// The repository's empty stub inputs have no read groups to inspect.
+process CYP2D6_PLATFORM {
+    label 'process_single'
+    publishDir { "${params.outdir}/${meta.id}/cyrius" }, mode: params.publish_dir_mode, pattern: '*.tsv'
+
+    input:
+    tuple val(meta), path(bam, stageAs: 'input.bam')
+    val(run_cyrius)
+
+    output:
+    tuple val(meta), env('ROUTE'), emit: platform
+    tuple val(meta), path("${meta.id}_cyp2d6.tsv"), emit: no_call, optional: true
+    tuple val(meta), path("${meta.id}_cyp2d6_depth_check.tsv"), emit: depth_check, optional: true
+    path "versions.yml", emit: versions
+
+    script:
+    """
+    ROUTE=short
+    if [ "${workflow.stubRun}" != true ] || [ -s input.bam ]; then
+        og pgx cyp2d6-check --bam input.bam --out check.tsv
+        if [ -s check.tsv ]; then
+            grep -q '^status[[:space:]]unsupported_platform' check.tsv || exit 1
+            ROUTE=long
+            echo "NOTICE: CYP2D6 short-read callers skipped (unsupported_platform)"
+            if [ "${run_cyrius}" = true ]; then
+                mv check.tsv ${meta.id}_cyp2d6_depth_check.tsv
+                printf 'Sample\\tGenotype\\tFilter\\n%s\\tNone\\tnot_run_long_reads\\n' "${meta.id}" > ${meta.id}_cyp2d6.tsv
+            fi
+        fi
+    fi
+    og_tree=stub
+    if [ "${workflow.stubRun}" != true ]; then og_tree=\$(og --tree-hash); fi
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+        owngenome: \$og_tree
+    END_VERSIONS
+    """
+}
 
 process CYP2D6_DEPTH {
     tag "$meta.id"
@@ -37,11 +80,19 @@ process CYP2D6_DEPTH {
     script:
     // The regions of `og pgx cyp2d6-bed` (GRCh38, 0-based).
     """
-    printf 'chr22\\t42050000\\t42100000\\tflank\\nchr22\\t42123192\\t42132032\\tCYP2D6\\nchr22\\t42200000\\t42250000\\tflank\\n' \\
-        > cyp2d6_regions.bed
-    for q in 0 1; do
-        mosdepth -n -c chr22 -t ${task.cpus} -Q "\$q" -b cyp2d6_regions.bed "${meta.id}.cyp2d6.q\$q" ${bam}
-    done
+    # Long reads: no short-read depth to measure (og writes the check only
+    # for PL:PACBIO or PL:ONT read groups).
+    og pgx cyp2d6-check --bam ${bam} --out platform_check.tsv
+    if [ "\$(awk -F'\\t' '\$1 == "status" {print \$2}' platform_check.tsv 2>/dev/null)" = unsupported_platform ]; then
+        echo "NOTICE: \$(awk -F'\\t' '\$1 == "message" {print \$2}' platform_check.tsv); CYP2D6 depth not measured"
+        for q in 0 1; do : | gzip -c > "${meta.id}.cyp2d6.q\$q.regions.bed.gz"; done
+    else
+        printf 'chr22\\t42050000\\t42100000\\tflank\\nchr22\\t42123192\\t42132032\\tCYP2D6\\nchr22\\t42200000\\t42250000\\tflank\\n' \\
+            > cyp2d6_regions.bed
+        for q in 0 1; do
+            mosdepth -n -c chr22 -t ${task.cpus} -Q "\$q" -b cyp2d6_regions.bed "${meta.id}.cyp2d6.q\$q" ${bam}
+        done
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -102,8 +153,14 @@ process PGX_CONSENSUS {
 
     stub:
     """
-    touch ${meta.id}_outside_calls.tsv
-    printf 'Gene\\tResult\\tOutside_call\\tReason\\tEvidence\\n' > ${meta.id}_pgx_consensus.tsv
+    if [ -n "${cyrius_tsv}" ] && grep -q not_installed "${cyrius_tsv}"; then
+        og pgx outside-calls --cyrius ${cyrius_tsv} --calls ${meta.id}_outside_calls.tsv --consensus ${meta.id}_pgx_consensus.tsv
+    elif [ -n "${depth_check}" ] && grep -q unsupported_platform "${depth_check}"; then
+        og pgx outside-calls --depth-check ${depth_check} --calls ${meta.id}_outside_calls.tsv --consensus ${meta.id}_pgx_consensus.tsv
+    else
+        touch ${meta.id}_outside_calls.tsv
+        printf 'Gene\\tResult\\tOutside_call\\tReason\\tEvidence\\n' > ${meta.id}_pgx_consensus.tsv
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

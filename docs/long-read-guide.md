@@ -96,7 +96,8 @@ These tools are specifically designed for short-read data and will produce incor
 | 15 | duphold | Adds depth fold-change tags (DHFFC, DHBFC) to Manta's calls and filters on them; reads Manta's VCF and the short-read BAM only | Not needed: Sniffles2 writes its own QUAL and GQ |
 | 18 | CNVpytor | Read-depth model calibrated for short reads | None in this pipeline: genome-wide copy number is not assessed on long reads. Sniffles2 can report some deletions and duplications from split and spanning reads, but it is not a read-depth CNV caller. A depth caller such as Spectre or QDNAseq runs outside the pipeline (vendor workflows) |
 | 19 | Delly | Paired-end and split-read model | Sniffles2 |
-| 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller | A long-read CYP2D6 caller in the vendor workflows, outside this pipeline. Step 35b (Paraphase) reports CYP2D6's copy number and fusions only, with no star-allele diplotype |
+| 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller. On a BAM whose read groups say `PL:PACBIO` or `PL:ONT` it does not run, and step 36 passes no CYP2D6 call to PharmCAT | A long-read CYP2D6 caller in the vendor workflows, outside this pipeline. Step 35b (Paraphase) reports CYP2D6's copy number and fusions only, with no star-allele diplotype |
+| 32 | pypgx, copy number of the `bam` genes (CYP2D6 and the other 12) | Its copy-number models read short-read depth. On a long-read BAM the step calls no gene from depth: each `bam` gene reads `not callable on long reads by this path`. The `vcf` genes are called from the VCF as usual | pypgx's own long-read pipeline (it needs a phased VCF and has no structural-variant detection), outside this pipeline |
 
 ---
 

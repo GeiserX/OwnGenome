@@ -49,6 +49,7 @@ Three checks read the contract, all with `og dev contract` ([`rust/crates/og-dev
 
 ## Changing the contract
 
+- **Several Nextflow tasks can publish the same file.** Keep one row for the path and its legs. List each process as `PROCESS@mode`, separated by commas. Each mode must describe a mutually exclusive case for one sample. The static check rejects a repeated mode, a missing writer or a process that cannot publish the path. The workflow test must also check which task actually wrote the file in each mode. Step 21 checks long reads, short reads with an installation and short reads without one.
 - **A new output, param, tool or switch:** add its row in the same pull request. Make it `experimental` when it belongs to a new opt-in engine, `stable` otherwise.
 - **A break that cannot wait for 2.0:** keep the old name beside the new one for the rest of 1.x, with both rows `stable`, say on the step's doc page that the old name is deprecated, and say it in the pull request and the release notes.
 - **Promoting an engine:** change its rows from `experimental` to `stable` and name it in the release notes.

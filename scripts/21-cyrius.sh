@@ -16,7 +16,11 @@
 # Before Cyrius runs, mosdepth measures the depth over CYP2D6 and its flanks
 # and og judges it (og pgx cyp2d6-check, docs/rust.md). When the reads there are multi-mapped (a BAM
 # aligned to a reference with ALT contigs), the call is marked: its Filter
-# becomes CYP2D6_depth_unreliable and step 36 does not pass it on.
+# becomes CYP2D6_depth_unreliable and step 36 does not pass it on. First of
+# all og reads the BAM's read groups: on long reads (PL:PACBIO or PL:ONT)
+# Cyrius, a short-read depth caller, does not run, and neither its install
+# check nor the depth measurement does; the result is a no-call with the
+# Filter not_run_long_reads.
 #
 # Requires: Sorted BAM with index
 set -euo pipefail
@@ -54,13 +58,30 @@ for FILE in "$BAM" "$BAI"; do
     exit 1
   fi
 done
+# The BAM's platform before anything short-read: og pgx cyp2d6-check with
+# --bam alone reads the read groups and writes the check only for long reads
+# (PL:PACBIO or PL:ONT), as unsupported_platform. Cyrius reads short-read
+# depth, so it does not run: the result is a no-call that says why, and
+# step 36 passes no CYP2D6 call.
+CHECK="${OUTDIR}/${SAMPLE}_cyp2d6_depth_check.tsv"
+rm -f "$CHECK"
+run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "${OG_IMAGE}" \
+  /pgp-bin/og pgx cyp2d6-check --bam "$(cpath "$BAM")" --out "${SAMPLE}_cyp2d6_depth_check.tsv"
+if [ "$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null)" = unsupported_platform ]; then
+  echo "NOTICE: $(awk -F'\t' '$1 == "message" {print $2}' "$CHECK")"
+  printf 'Sample\tGenotype\tFilter\n%s\tNone\tnot_run_long_reads\n' "$SAMPLE" > "$RESULT_FILE"
+  rm -rf "$PARTIAL"
+  echo "  Cyrius did not run: the result is a no-call (not_run_long_reads)."
+  exit 0
+fi
+
 # The install must be the one setup.sh makes from today's lock file and image.
-STAMP="python=${PYTHON_IMAGE} lock=$(_digest sha256 "${PGP_ROOT}/scripts/cyrius-constraints.txt")"
-if [ "$(cat "${CYRIUS_DIR}/INSTALLED" 2>/dev/null)" != "$STAMP" ]; then
-  echo "ERROR: Cyrius ${CYRIUS_VERSION} is not installed for this version of the pipeline (${CYRIUS_DIR})." >&2
-  echo "  Install it once (it downloads from PyPI; Cyrius is for non-commercial use only):" >&2
-  echo "    ./scripts/setup.sh --cyrius ${GENOME_DIR}" >&2
-  exit 1
+# shellcheck source=lib/cyrius.sh
+. "${PGP_ROOT}/scripts/lib/cyrius.sh"
+if ! cyrius_installed "${CYRIUS_DIR}/INSTALLED" "$PYTHON_IMAGE" "$(_digest sha256 "${PGP_ROOT}/scripts/cyrius-constraints.txt")"; then
+  cyrius_not_installed "$SAMPLE" "$RESULT_FILE"
+  rm -rf "$PARTIAL"
+  exit 0
 fi
 
 echo "============================================"
@@ -77,7 +98,6 @@ echo ""
 # Both use relative paths from OUTDIR inside OG_IMAGE.
 echo "[1/3] CYP2D6 depth check..."
 DEPTH_DIR="${OUTDIR}/cyp2d6_depth"
-CHECK="${OUTDIR}/${SAMPLE}_cyp2d6_depth_check.tsv"
 mkdir -p "$DEPTH_DIR"
 rm -f "$CHECK"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "${OG_IMAGE}" \
@@ -91,6 +111,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "${OG_IMAGE}" \
   /pgp-bin/og pgx cyp2d6-check \
     --all cyp2d6_depth/q0.regions.bed.gz \
     --mapq1 cyp2d6_depth/q1.regions.bed.gz \
+    --bam "$(cpath "$BAM")" \
     --out "${SAMPLE}_cyp2d6_depth_check.tsv"
 # A check that wrote nothing counts as failed: the call is then marked.
 DEPTH_STATUS=$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null || true)

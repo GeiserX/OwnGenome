@@ -9,8 +9,9 @@
 #              --outdir for nextflow run), {sample} for the sample id, {family} for --family_name;
 #              * where the name varies. Other kinds: the name as typed.
 #   step       the step number (assets/steps.tsv), - for none
-#   process    the Nextflow process that publishes the file, - when no module does (a bash step,
-#              run-all.sh or main.nf itself)
+#   process    the Nextflow process that publishes the file, or a comma-separated list of
+#              PROCESS@mode entries for mutually exclusive modes. Use - for a bash step,
+#              run-all.sh or main.nf itself.
 #   legs       file: who writes it under this name: nextflow (main.nf and run-all.sh), bash (the
 #              single step script), both. Other kinds: -
 #   format     file: tsv, csv, vcf, json, text, html, bam, cram, index, bed, dir, zip, svg, png, md,
@@ -112,8 +113,8 @@ file	{sample}/cpic/{sample}_phenotypes.tsv	27	CPIC_LOOKUP	both	tsv	stable	both	-
 file	{sample}/cpsr/{sample}.cpsr.grch38.classification.tsv.gz	17	CPSR	both	tsv	stable	-	-
 file	{sample}/cpsr/{sample}.cpsr.grch38.html	17	CPSR	both	html	stable	-	-
 file	{sample}/cpsr/{sample}_cpsr_cdna_check.tsv	17	CLINVAR_CDNA_CHECK	both	tsv	stable	-	-
-file	{sample}/cyrius/{sample}_cyp2d6.tsv	21	CYRIUS	both	tsv	stable	-	-
-file	{sample}/cyrius/{sample}_cyp2d6_depth_check.tsv	21	CYRIUS	both	tsv	stable	-	-
+file	{sample}/cyrius/{sample}_cyp2d6.tsv	21	CYRIUS@short-ready,CYRIUS_CHECK@short-missing,CYP2D6_PLATFORM@long	both	tsv	stable	-	-
+file	{sample}/cyrius/{sample}_cyp2d6_depth_check.tsv	21	CYRIUS@short-ready,CYP2D6_PLATFORM@long	both	tsv	stable	-	-
 file	{sample}/delly/{sample}_sv.vcf.gz	19	DELLY_BCF2VCF	both	vcf	stable	nextflow	INFO/SVTYPE
 file	{sample}/delly/{sample}_sv.vcf.gz.tbi	19	DELLY_BCF2VCF	nextflow	index	stable	nextflow	-
 file	{sample}/exomiser/{sample}_exomiser.txt	48	EXOMISER_REPORT	both	text	experimental	-	-
