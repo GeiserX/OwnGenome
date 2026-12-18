@@ -1,0 +1,1 @@
+- Blood groups: Dombrock now reads the Hy- (ART4 c.323G>T) and Jo(a-) (c.350C>T) alleles, so a genome with two copies shows `Hy-` or `Jo(a-)` and lacks a high-prevalence antigen instead of a plain Do(b) or Do(a).
