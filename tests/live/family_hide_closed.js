@@ -210,7 +210,7 @@ async function siblingChecks(core, page) {
   const cells = p.main.querySelectorAll('td').filter((t) => /\bflag\b/.test(t.attrs.class || ''));
   const items = p.main.querySelectorAll('li').filter((l) => /\bflag\b/.test(l.attrs.class || ''));
   return [
-    ['siblings: the summary sends the reader to chapter II', /A measured relationship differs from the family tree/.test(p.text), p.text.slice(0, 400)],
+    ['siblings: the summary sends the reader to chapter II', /Somalier’s relationship check finds a pair that differs from the family tree/.test(p.text), p.text.slice(0, 400)],
     // The grid has the pair twice, one cell each way.
     ['siblings: both grid cells of the pair are flagged warn with the reason as their title',
       cells.length === 2 && cells.every((c) => /⚑ warn/.test(c.textContent) && c.attrs.title === SIB_REASON), cells.map((c) => c.attrs.title)],
