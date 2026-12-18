@@ -136,7 +136,7 @@ for xy in "1 0" "2.2 0.8" "2.5 0" "1.0 1.0" "3 0" "6 0" "inf 0" "nan 1" "1.29 2.
   read -r x y <<< "$xy"
   k=$((k + 1))
   put "kary-${k}/indexcov/indexcov-indexcov.ped" "${PED_HEAD}S\tS\t-9\t-9\t1\t-9\t${x}\t${y}\n"
-  put "kary-${k}/qc/S_sample_qc.tsv" "key\tvalue\ninferred_sex\tmale\nx_depth_ratio\t$(half_ratio "$x")\ny_depth_ratio\t$(half_ratio "$y")\nx_sites\t$([ "$k" -eq 3 ] && echo 10 || echo 11)\n"
+  put "kary-${k}/qc/S_sample_qc.tsv" "key\tvalue\ninferred_sex\tmale\nx_depth_ratio\t$(half_ratio "$x")\ny_depth_ratio\t$(half_ratio "$y")\nx_sites\t$([ "$k" -eq 3 ] && echo 10 || echo 11)\ny_sites\t12\n"
 done
 
 # --- line ends: CRLF, lone CR, blank lines -----------------------------------
