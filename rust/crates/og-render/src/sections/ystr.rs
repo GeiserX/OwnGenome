@@ -6,7 +6,7 @@ use pycompat::json::Value;
 
 use crate::model::{Card, Cell, Layout, Line, Malformed, State, Summary, Table, need, truthy};
 use crate::notes::YSTR_NOTE;
-use crate::sections::ancestry::{Align, items, need_align, need_text, py_len};
+use crate::sections::ancestry::{Align, get_text, items, need_align, need_text, py_len};
 use crate::{html, text};
 
 const PATH: &str = "sections.y_str.data";
@@ -18,11 +18,27 @@ pub fn counts(d: &Value) -> Result<String, Malformed> {
     let high = n("high")?;
     let low = n("low")?;
     let all = py_len(need(d, "markers", PATH)?, &format!("{PATH}.markers"))?;
+    let not_callable = n("not_callable")?;
+    // A summary from before `no_region` cannot tell the reasons apart.
+    let no_region = get_text(d, "no_region", "", PATH)?;
+    let why = match not_callable
+        .parse::<i64>()
+        .ok()
+        .zip(no_region.parse::<i64>().ok())
+    {
+        Some((nc, 0)) => format!("{nc} not callable from short reads"),
+        Some((nc, none)) => format!(
+            "{} not callable from short reads, {none} not in HipSTR's marker set",
+            nc - none
+        ),
+        None => format!(
+            "{not_callable} not callable (multi-copy, longer than the reads, or no region in \
+             HipSTR's marker set)"
+        ),
+    };
     Ok(format!(
-        "Markers called: {high} high and {low} low confidence of {all}; {} no call, {} not \
-         callable from short reads",
+        "Markers called: {high} high and {low} low confidence of {all}; {} no call, {why}",
         n("no_call")?,
-        n("not_callable")?
     ))
 }
 
