@@ -1,0 +1,1 @@
+- The family chromosome map no longer draws a son's chrX from his father as an unmapped grey track; a daughter's father's X is labelled as passed on whole and not mapped, and both legends say chrX is mapped from the mother only.
