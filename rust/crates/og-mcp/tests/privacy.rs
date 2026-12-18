@@ -358,7 +358,9 @@ fn a_closed_act_result_leaves_no_trace() {
     );
     assert!(
         v["items"].as_array().unwrap().iter().any(|item| {
-            item["level"] == "act"
+            // A CPSR-only P/LP row names no condition, so its level is
+            // "review" while `close_with_act` still gates it behind Kind::Act.
+            item["level"] == "review"
                 && item["id"]
                     .as_str()
                     .is_some_and(|id| id.starts_with("cpsr-apc"))
