@@ -149,6 +149,39 @@ fn a_reference_genome_with_reads() {
 }
 
 #[test]
+fn a_marker_pair_system_says_null_and_variant_alleles_are_not_read() {
+    // The table has no RHCE, GYPA/GYPB, BCAM, SLC4A1, ART4 or AQP1 null
+    // rows: a null allele behind an intact marker (RHCE*CeN.04 on a Ce
+    // chromosome, say) would still read as the marker's antigen.
+    let d = dir("pair-limits");
+    let t = run(
+        &d,
+        &reference_records(),
+        Some(depth(&d, 2.0, &HashMap::new())),
+    );
+    assert!(
+        t["RhCE"][3].contains(
+            "a prediction from c.307C>T and c.676G>C alone: RHCE null and variant alleles (for example Rhnull, D--, RHCE*CeN) are not read"
+        ),
+        "{}",
+        t["RhCE"][3]
+    );
+    for system in ["MNS", "Lutheran", "Diego", "Dombrock", "Colton"] {
+        assert!(
+            t[system][3].contains(
+                "a prediction from the antigen markers alone: null and variant alleles are not read"
+            ),
+            "{system}: {}",
+            t[system][3]
+        );
+    }
+    // Systems with null rows keep their own limit, not this one.
+    for system in ["Kell", "Kidd"] {
+        assert!(!t[system][3].contains("antigen markers alone"), "{system}");
+    }
+}
+
+#[test]
 fn abo_a1b_and_two_kidd_nulls() {
     let d = dir("abo");
     let recs = [
