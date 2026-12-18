@@ -1,5 +1,6 @@
 == GENED: chr7:100-109 (GRCh38; gene span)
-  gVCF: 9 of 10 bases have a usable genotype call (90.0%)
+  gVCF: 9 of 10 bases of the whole gene span, introns included, have a usable genotype call (90.0%)
+  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes assets/callability_exons.tsv)
   variants called in the gene (gVCF; no annotated VCF from step 13, so no consequence, ClinVar or gnomAD):
   - chr7:100 ACGTA>A ACGTA/A (heterozygous; depth 20, genotype quality 30, QUAL 40)
   in the reports:

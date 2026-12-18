@@ -111,7 +111,9 @@ fn gene_coverage_requires_every_index_to_name_an_allele() {
     let out = lookup(gvcf.to_str().unwrap(), &["GENEA"]);
 
     assert!(
-        out.contains("0 of 611 bases have a usable genotype call"),
+        out.contains(
+            "0 of 611 bases of the whole gene span, introns included, have a usable genotype call"
+        ),
         "{out}"
     );
     fs::remove_dir_all(&dir).unwrap();
