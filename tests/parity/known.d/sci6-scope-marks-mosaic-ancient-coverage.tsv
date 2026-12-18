@@ -1,2 +1,10 @@
 summary-collect	all	all.json	a run on part of the genome marks the mean depth (coverage) partial, as it marks the other genome-wide results
 summary-collect	all-history	all-history.json	a run on part of the genome marks the mean depth (coverage) partial, as it marks the other genome-wide results
+report-render	stale	stale.txt	the report header and MoChA and ancient sections show the new partial scope marks; checksum f60e495ed920b396e7a334c5ac35fe8851d400d75f02cb6db32613adcb15abfb
+report-render	stale	stale.html	the report header and MoChA and ancient sections show the new partial scope marks; checksum cc7c84d243145d999f64af04de84efafb2391fa66eea04c9de880f7e7090e303
+report-render	c-full	c-full.txt	the report header and MoChA and ancient sections show the new partial scope marks; checksum bdbd8713487bc9bbc80e8f27d4a8114317a7a66bc04ecc035b4a6796b60ddae1
+report-render	c-float-nan	c-float-nan.txt	the report header and MoChA and ancient sections show the new partial scope marks; checksum f174ac56a0a96b44cde706f778f9f9963ecd1817b3545a831dbda24be6d26d17
+report-render	c-float-inf	c-float-inf.txt	the report header and MoChA and ancient sections show the new partial scope marks; checksum 302ab4f2dd734266455c39797446e52774afe9c3557f87c71e232a17a6c85eee
+report-render	c-float--inf	c-float--inf.txt	the report header and MoChA and ancient sections show the new partial scope marks; checksum 96bcdbec3a051af4bc35b4bbcc6d4a6b43608cdcd1c4cbe5f2df724fefba49b5
+report-render	all	all.txt	the report header and MoChA and ancient sections show the new partial scope marks; checksum 7fd014cf801657aa59619f0819feee1372c37f237341fcc96c227c929f47647a
+report-render	all-history	all-history.txt	the report header and MoChA and ancient sections show the new partial scope marks; checksum 26c532923c7c3391a7b3bdc489da31e92f19f60827f2e0d21ba3d9c9f7767b52
