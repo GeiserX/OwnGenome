@@ -63,7 +63,11 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 
 ### Conflicting records to review
 
-ClinVar calls a record conflicting when its submissions disagree about it. When at least one submission calls it pathogenic or likely pathogenic, step 6 lists the ones you carry in their own table ([step 6](../06-clinvar-screen.md#conflicting-records-some-labs-call-pathogenic)). Both reports and the live page show them under "Conflicting classifications with a P/LP submission: review, not counted": the gene, the variant, the genotype, how many ClinVar submissions gave each class (for example `Pathogenic(2), Uncertain_significance(1)`; one lab can submit more than once, for example for different conditions, so this is not a count of labs, and the ClinVar record names each submitter and its condition), the stars, the condition and the call quality. They are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
+ClinVar calls a record conflicting when its submissions disagree about it. When at least one submission calls it pathogenic or likely pathogenic, step 6 lists the ones you carry in their own table ([step 6](../06-clinvar-screen.md#conflicting-records-some-labs-call-pathogenic)). Both reports and the live page show them under "Conflicting classifications with a P/LP submission: review, not counted": the gene, the variant, the genotype, how many ClinVar submissions gave each class (one group can make several submissions for different conditions, for example `Pathogenic(2), Uncertain_significance(1)`), the stars, the condition and the call quality.
+
+One star indicates conflicting submissions with assertion criteria. Zero stars can mean that the submissions gave no assertion criteria. Three stars indicate expert-panel review and four indicate a practice guideline. Panels can assess the same variant for different conditions. Read each submission and its condition in ClinVar and seek clinical confirmation before acting on a result.
+
+These records are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
 
 
 ---
