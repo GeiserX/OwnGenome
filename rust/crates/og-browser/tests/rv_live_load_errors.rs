@@ -19,6 +19,10 @@
 //!   never that there is nothing; once the frames arrive the replay shows its steps and the dated re-check.
 //!   DEMO-002, whose state has no re-check and no numbers, then reads "No re-check yet" and "No numbers yet.".
 //!
+//! - the home headline of screened runs with nothing marked to act on counts the findings worth a look that
+//!   ask a clinician to confirm or follow up (runs.json `follow_up`), by number only; with none it stops at
+//!   "is marked to act on.".
+//!
 //! Each case was red on main before the fix (the PR says where); the DEMO-002 check is red when the re-check
 //! panel keeps its waiting line after a state with no re-check. Without Chrome the test says SKIP, and
 //! fails in CI.
@@ -577,4 +581,47 @@ fn a_page_that_cannot_load_its_data_says_so() {
 
     drop((b, stub));
     assert!(fails.is_empty(), "failed: {fails:?}");
+}
+
+/// One screened run with one finding worth a look that asks a clinician to confirm (a single changed DMD copy),
+/// and nothing to act on.
+const FOLLOW_UP_RUNS: &str = r#"{"runs": [{"name": "DEMO-001", "kind": "person", "url": "runs/DEMO-001/",
+    "state": "finished", "started_utc": "2026-01-02T09:00:00Z", "finished_utc": "2026-01-02T10:05:40Z",
+    "planned": 2, "done": 2, "running": 0, "failed": 0, "results": true, "screened": true, "follow_up": 1,
+    "levels": {"review": 1}, "top": [{"id": "clinvar-1", "level": "review", "title": "DMD: one changed copy"}],
+    "lead": "x", "lead_closed": "x"}], "families": []}"#;
+
+#[test]
+fn the_home_headline_counts_a_review_finding_that_asks_a_clinician() {
+    let Some(chrome) = chrome_or_skip("load the live home page") else {
+        return;
+    };
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "home-follow-up");
+    let site = scratch.path().join("site");
+    demo_site(&site);
+    let stub = Stub::start(&site);
+    let mut b = Browser::launch(&chrome, &scratch.path().join("chrome")).unwrap();
+    let headline = "(function () { var e = document.querySelector('h1.h-display'); \
+         return e ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }())";
+    let asks = "One report is finished, and no finding in what was assessed is marked to act on, \
+         but one result worth a look asks a clinician to confirm or follow up.";
+    let plain = "One report is finished, and no finding in what was assessed is marked to act on.";
+    for (body, want) in [
+        (FOLLOW_UP_RUNS, asks),
+        (
+            FOLLOW_UP_RUNS
+                .replace("\"follow_up\": 1", "\"follow_up\": 0")
+                .leak() as &'static str,
+            plain,
+        ),
+    ] {
+        stub.set("/runs.json", Answer::Json(body));
+        visit(&mut b, &stub.url("/"));
+        let said = text(b.wait(
+            &format!("(function () {{ var t = {headline}; return t.indexOf('finished') >= 0 ? t : null; }}())"),
+            Duration::from_secs(20),
+        ));
+        assert_eq!(said, want);
+        assert!(!said.contains("DMD"), "{said}");
+    }
 }
