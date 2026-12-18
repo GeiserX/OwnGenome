@@ -5,7 +5,9 @@
     For every two samples the pedigree marks as partners, og couple screen
     (the rule scripts/39-couple.sh runs too) collects each partner's
     findings in the genes of assets/carrier_genes.tsv: ClinVar pathogenic and
-    likely pathogenic hits (CLINVAR_SCREEN), Delly deletions over an exon
+    likely pathogenic hits (CLINVAR_SCREEN), with the cDNA read check of
+    those hits (CLINVAR_CDNA_CHECK: a flagged hit is kept, marked, and not
+    modelled), Delly deletions over an exon
     of 50 bp or more (with --gencode_exons; one matching a common deletion of
     AnnotSV's benign loss set is set aside, the set read from
     --annotsv_annotations when it is there), SMN1 copy number (PARASCOPY),
@@ -19,7 +21,7 @@
     partner's report.
 
     The step outputs come as one list; each file is matched to its sample by
-    its name (<id>_clinvar_hits.vcf, <id>_sv.vcf.gz, <id>_eh.vcf,
+    its name (<id>_clinvar_hits.vcf, <id>_clinvar_cdna_check.tsv, <id>_sv.vcf.gz, <id>_eh.vcf,
     <id>_smn_copy_number.tsv, <id>_cn_intervals.tsv, <id>_cnvs.vcf.gz,
     <id>_cyp21a2_psv.tsv).
 
@@ -56,7 +58,7 @@ process COUPLE_CARRIER {
 
     script:
     def files = outputs instanceof List ? outputs : [outputs]
-    def kinds = [clinvar: '_clinvar_hits.vcf', delly: '_sv.vcf.gz', eh: '_eh.vcf', smn: '_smn_copy_number.tsv',
+    def kinds = [clinvar: '_clinvar_hits.vcf', cdna: '_clinvar_cdna_check.tsv', delly: '_sv.vcf.gz', eh: '_eh.vcf', smn: '_smn_copy_number.tsv',
                  'cn-intervals': '_cn_intervals.tsv', cnvpytor: '_cnvs.vcf.gz', cyp21a2: '_cyp21a2_psv.tsv']
     def args = files.collect { f ->
         // A staged input's name is its stage path (in/<file>): keep the file name only
