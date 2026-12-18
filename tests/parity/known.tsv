@@ -885,8 +885,3 @@ report-render	m-release-empty	m-release-empty.txt	the text report shows unknown 
 lookup-query	indexed	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture indexes are not og's, so each read notes that and streams the file
 lookup-query	no-annotation	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture index is not og's, so each read notes that and streams the file
 lookup-query	plain	stderr	the no-index note names og vcf index --own, the index og reads, instead of bcftools index -t
-y-str-report	calls	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
-y-str-report	empty-log	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
-y-str-report	log	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
-y-str-report	plain-vcf	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
-y-str-report	read-length-250	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
