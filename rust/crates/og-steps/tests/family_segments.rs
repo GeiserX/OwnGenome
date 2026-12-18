@@ -776,3 +776,75 @@ fn sparse_grandparent_sites_keep_the_parent_stretch() {
     );
     fs::remove_dir_all(d).unwrap();
 }
+
+/// The father's parents are sequenced, but on each of chr1 and chr2 only 10
+/// of 100 sites tell their copies apart: 20 in all, enough to try, too few
+/// for a grandparent row on either chromosome. The report keeps the
+/// father's own stretches and says the grandparents are sequenced but their
+/// sites too few, not that no grandparent is sequenced.
+#[test]
+fn too_few_grandparent_sites_are_not_an_unsequenced_grandparent() {
+    let d = scratch("sparse-only");
+    let members = members_tsv(&d.join("members.tsv"), true);
+    let path = d.join("family.vcf");
+    let mut vcf = String::from(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n\
+         ##contig=<ID=chr2,length=242193529>\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tgpa\tgma\tdad\tmum\tkid\n",
+    );
+    for chrom in ["chr1", "chr2"] {
+        for i in 0..100 {
+            let (gpa, gma) = if i % 10 == 0 {
+                ("0/0", "1/1")
+            } else {
+                ("0/1", "0/1")
+            };
+            let g = [gpa, gma, "0/1", "0/0", "0/0"].map(|g| format!("{g}:50:30"));
+            vcf += &format!(
+                "{chrom}\t{}\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t{}\n",
+                1_000_000 + i * 25_000,
+                g.join("\t")
+            );
+        }
+    }
+    fs::write(&path, vcf).unwrap();
+    let rel = d.join("relationships.tsv");
+    fs::write(
+        &rel,
+        "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0_rate\tsites\tverdict\treason\n",
+    )
+    .unwrap();
+    let rep = d.join("report");
+    let rc = family(&[
+        "report",
+        "--members",
+        &members,
+        "--relationships",
+        rel.to_str().unwrap(),
+        "--vcf",
+        path.to_str().unwrap(),
+        "--out-dir",
+        rep.to_str().unwrap(),
+    ]);
+    assert_eq!(rc, 0, "og family report exits 0");
+    let rows = read_tsv(&rep.join("kid_segments.tsv"));
+    for chrom in ["chr1", "chr2"] {
+        let pat = pick(&rows, "paternal", chrom);
+        assert!(
+            pat.len() == 1 && pat[0]["basis"] == "parent" && n(pat[0], "sites") == 100,
+            "{chrom}: the father's own stretch stays: {pat:?}"
+        );
+    }
+    let md = fs::read_to_string(rep.join("family_report.md")).unwrap();
+    let line = md
+        .lines()
+        .find(|x| x.starts_with("- kid: from the father (dad)"))
+        .unwrap_or_default();
+    assert!(
+        line.contains("2 stretches")
+            && !line.contains("no grandparent on this side is sequenced")
+            && line.contains("too few sites"),
+        "the report says the grandparents are sequenced but their sites too few: {line}"
+    );
+    fs::remove_dir_all(d).unwrap();
+}
