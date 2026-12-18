@@ -1,0 +1,1 @@
+- Viral DNA (step 47): the phiX sequencing control no longer gets a copies-per-cell figure, as it is a spike-in the lab adds. For viral DNA found, the reports and the live card now call the figure copies per diploid genome, a depth ratio; "per cell" stays only for an inherited integrated HHV-6, which is in every cell.
