@@ -17,7 +17,7 @@
 //! `<child>_segments.svg`.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::Path;
 
 use indexmap::IndexMap;
@@ -690,6 +690,8 @@ pub struct Map {
     rows: Vec<(String, Vec<Row>)>,
     /// `##contig` lengths of the VCF the map was read from.
     lengths: HashMap<String, i64>,
+    /// The (child, side) pairs whose parent has a sequenced parent.
+    grandparents: HashSet<(String, Side)>,
 }
 
 impl Collector {
@@ -697,9 +699,13 @@ impl Collector {
     pub fn finish(self, members: &Members) -> Map {
         let lengths = self.lengths;
         let mut out = Vec::new();
+        let mut grandparents = HashSet::new();
         for ch in self.children {
             let mut rows = Vec::new();
             for ln in &ch.links {
+                if ln.grandparents() {
+                    grandparents.insert((ch.name.clone(), ln.side));
+                }
                 let total: usize = ln.hap.iter().map(Vec::len).sum();
                 let hap = ln.grandparents() && total >= MIN_SITES;
                 for c in 0..N_CHROMS {
@@ -784,7 +790,11 @@ impl Collector {
             rows.sort_by_key(|r| (r.chrom, r.side != Side::Paternal, r.start));
             out.push((ch.name, rows));
         }
-        Map { rows: out, lengths }
+        Map {
+            rows: out,
+            lengths,
+            grandparents,
+        }
     }
 }
 
@@ -1085,6 +1095,11 @@ impl Map {
                          {x} crossover{}, {disc} discordant sites absorbed{plain}",
                         anc.join(" or "),
                         if x == 1 { "" } else { "s" }
+                    ));
+                } else if self.grandparents.contains(&(child.clone(), side)) {
+                    l.push(format!(
+                        "- {child}: from the {who} ({name}): {n} stretches over {mb} Mb; a grandparent on this side is \
+                         sequenced, but too few sites tell the two copies of the {who} apart, so they are not told apart"
                     ));
                 } else {
                     l.push(format!(
