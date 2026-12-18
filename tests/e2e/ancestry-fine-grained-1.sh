@@ -506,7 +506,8 @@ check "red: nor 70% or more (${WEA_R:-none})" test "$(ge "$WEA_R" 0.7 && echo pa
 rm -f "${RED}/maps/${LONG_CHR}.map"
 ANCESTRY_FINE_DIR="$RED" ANCESTRY_FINE_BOOTSTRAP=0 run_step 26b-ancestry-fine.sh HG002R
 check "red: missing ${LONG_CHR}.map stops step 26b even with bootstrap 0 (exit ${STEP_RC})" test "$STEP_RC" -ne 0
-check "red: and tells the user to rerun setup" has 'is missing: the blocks are cut on the genetic map; run scripts/setup\.sh --ancestry-fine-panel again' "$(cat "$STEP_LOG")"
+check "red: and names ${LONG_CHR} and tells the user to rerun setup" has "the panel has no genetic map for ${LONG_CHR} \(.* is missing\): the blocks are cut on the genetic map; run scripts/setup\.sh --ancestry-fine-panel again" "$(cat "$STEP_LOG")"
+check "red: and does not warn as if painting would proceed" lacks 'so they are not painted' "$(cat "$STEP_LOG")"
 check "red: and writes no fractions" test ! -e "${G}/HG002R/ancestry_fine/HG002R_ancestry_fine.tsv"
 rm -rf "$RED"
 
