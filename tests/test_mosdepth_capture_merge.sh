@@ -51,7 +51,9 @@ printf 'chr1\t100\t200\nchr1\t150\t250\n' > "${WORK}/overlap.bed"
 
 # --- 3. step 16b -------------------------------------------------------------------------
 BLOCK="${WORK}/capture-block.sh"
-awk '/^if \[ -n "\$\{CAPTURE_BED:-\}" \]; then$/, /^fi$/' "$SCRIPT" > "$BLOCK"
+# Only the first such block: a later one (the run record) reads variables
+# the capture block does not set.
+awk '/^if \[ -n "\$\{CAPTURE_BED:-\}" \]; then$/ { on = 1 } on { print } on && /^fi$/ { exit }' "$SCRIPT" > "$BLOCK"
 grep -q 'merge-bed' "$BLOCK" || fail "step 16b does not merge the capture BED"
 # step16b BED: the capture block in a genome folder; prints BY_FLAG.
 step16b() {
