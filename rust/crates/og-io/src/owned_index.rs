@@ -89,9 +89,9 @@ pub fn own(vcf: &Path) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let file = File::open(vcf)?;
+    let (file, m) = open_regular(vcf)?;
     let changed = || io::Error::other("the file changed while it was indexed");
-    let before = identity(&file.metadata()?).ok_or_else(changed)?;
+    let before = identity(&m).ok_or_else(changed)?;
     let built = tabix_write::build_decimal(BufReader::with_capacity(1 << 16, &file))?;
     // The descriptor read and the path still name the same, unchanged file.
     if identity(&file.metadata()?).as_ref() != Some(&before)
@@ -107,19 +107,43 @@ pub fn own(vcf: &Path) -> io::Result<()> {
     write_atomic(&marker_path, marker(&before, &tbi, &bytes).as_bytes())
 }
 
-/// The bytes of `path` when it is a regular file (a link to one counts),
-/// or `None`. Anything else is never opened: a read of a pipe with no
-/// writer never returns, and a device can be endless. The file is checked
-/// again on the descriptor it is read from, and read up to its size.
-fn read_regular(path: &Path) -> Option<Vec<u8>> {
-    if !fs::metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let file = File::open(path).ok()?;
-    let m = file.metadata().ok()?;
+/// `path` opened for reading, with its metadata, when it is a regular file
+/// (a link to one counts); anything else is an error. The type is checked
+/// on the descriptor, never on the path first: a path checked and then
+/// opened can be swapped for a pipe in between, and the open of a pipe
+/// with no writer never returns. So the open never waits (`O_NONBLOCK`),
+/// and the flag is cleared again once the file is known to be regular, so
+/// it is read as any file is.
+fn open_regular(path: &Path) -> io::Result<(File, fs::Metadata)> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(OFlags::NONBLOCK.bits() as i32)
+            .open(path)?;
+        if file.metadata()?.is_file() {
+            fcntl_setfl(&file, fcntl_getfl(&file)? - OFlags::NONBLOCK)?;
+        }
+        file
+    };
+    #[cfg(not(unix))]
+    let file = File::open(path)?;
+    let m = file.metadata()?;
     if !m.is_file() {
-        return None;
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
     }
+    Ok((file, m))
+}
+
+/// The bytes of `path` when it is a regular file, or `None`, read up to
+/// its size: a device can be endless.
+fn read_regular(path: &Path) -> Option<Vec<u8>> {
+    let (file, m) = open_regular(path).ok()?;
     let mut bytes = Vec::new();
     file.take(m.len()).read_to_end(&mut bytes).ok()?;
     Some(bytes)
@@ -129,8 +153,8 @@ fn read_regular(path: &Path) -> Option<Vec<u8>> {
 /// marker beside `vcf` vouches for both.
 fn checked(vcf: &Path) -> Option<(File, Vec<u8>, PathBuf)> {
     let written = read_regular(&plus(vcf, MARKER))?;
-    let file = File::open(vcf).ok()?;
-    let id = identity(&file.metadata().ok()?)?;
+    let (file, m) = open_regular(vcf).ok()?;
+    let id = identity(&m)?;
     let tbi = plus(vcf, ".tbi");
     let bytes = read_regular(&tbi)?;
     (written == marker(&id, &tbi, &bytes).as_bytes()).then_some((file, bytes, tbi))
@@ -166,7 +190,7 @@ pub fn open_or_build(vcf: &Path) -> io::Result<tabix::Reader> {
             format!("{} has no .tbi or .csi index beside it", vcf.display()),
         ));
     }
-    let file = File::open(vcf)?;
+    let (file, _) = open_regular(vcf)?;
     let input = BufReader::with_capacity(1 << 16, &file);
     let built = match csi {
         true => tabix_write::build_decimal_csi(input)?,
@@ -300,6 +324,102 @@ mod tests {
         stale.write_tbi(&plus(&vcf, ".tbi"), true).unwrap();
         let mut r = open_or_build(&vcf).unwrap();
         assert_eq!(r.query("chr2", 199, 200).count(), 1);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn mkfifo(p: &Path) {
+        let ok = std::process::Command::new("mkfifo").arg(p).status();
+        assert!(ok.unwrap().success(), "mkfifo {}", p.display());
+    }
+
+    /// `f` returns within 10 s; a read stuck on a pipe never does.
+    fn promptly<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("{what}: still waiting on a pipe after 10 s"))
+    }
+
+    /// A pipe where the marker, the index or the VCF should be is never
+    /// waited on: the read gives up at once and the caller reads the whole
+    /// file (or, with no whole-file way, gets an error).
+    #[test]
+    fn a_pipe_at_any_path_never_blocks() {
+        let d = dir("pipe");
+        let vcf = d.join("x.vcf.gz");
+        bgzip(&vcf, &format!("{HEAD}{CHR1}{CHR2}"));
+        own(&vcf).unwrap();
+        for side in [plus(&vcf, MARKER), plus(&vcf, ".tbi"), vcf.clone()] {
+            let saved = d.join("saved");
+            fs::rename(&side, &saved).unwrap();
+            mkfifo(&side);
+            let v = vcf.clone();
+            let name = side.display().to_string();
+            assert!(promptly(&name, move || open(&v).is_none()), "{name}");
+            let v = vcf.clone();
+            let got = promptly(&name, move || index_path(&v));
+            assert_eq!(got, None, "{name}");
+            if side == vcf {
+                let v = vcf.clone();
+                assert!(promptly(&name, move || open_or_build(&v).is_err()));
+                let v = vcf.clone();
+                assert!(promptly(&name, move || own(&v).is_err()));
+            }
+            fs::remove_file(&side).unwrap();
+            fs::rename(&saved, &side).unwrap();
+            if side == vcf {
+                own(&vcf).unwrap();
+            }
+            assert_eq!(chr2(&vcf), Some(1), "{name} restored");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The marker turns into a pipe between the check of its type and its
+    /// open, again and again, while the index is read: no read ever waits
+    /// on the pipe.
+    #[test]
+    fn a_pipe_swapped_in_for_the_marker_never_blocks() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = dir("swap");
+        let vcf = d.join("x.vcf.gz");
+        bgzip(&vcf, &format!("{HEAD}{CHR1}{CHR2}"));
+        own(&vcf).unwrap();
+        let marker = plus(&vcf, MARKER);
+        let (file, pipe) = (d.join("file"), d.join("pipe"));
+        fs::rename(&marker, &file).unwrap();
+        mkfifo(&pipe);
+        let stop = Arc::new(AtomicBool::new(false));
+        let swapper = {
+            let (stop, marker) = (Arc::clone(&stop), marker.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    fs::rename(&file, &marker).unwrap();
+                    fs::rename(&marker, &file).unwrap();
+                    fs::rename(&pipe, &marker).unwrap();
+                    fs::rename(&marker, &pipe).unwrap();
+                }
+                fs::rename(&file, &marker).unwrap();
+            })
+        };
+        let v = vcf.clone();
+        let reads = promptly("open during the swaps", move || {
+            let (mut read, start) = (0, std::time::Instant::now());
+            while start.elapsed() < Duration::from_secs(3) {
+                read += usize::from(open(&v).is_some());
+            }
+            read
+        });
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        assert!(
+            reads > 0,
+            "the index was never read while the marker was a file"
+        );
+        assert_eq!(chr2(&vcf), Some(1));
         fs::remove_dir_all(&d).unwrap();
     }
 
