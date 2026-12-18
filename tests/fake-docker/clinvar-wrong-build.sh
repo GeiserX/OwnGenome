@@ -85,6 +85,8 @@ case "$1 $2" in
   "clinvar ref-check") exec "$REAL_OG" "$@" ;;
   "clinvar join-adjacent")
     if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
+  "clinvar hits")
+    printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn\n' ;;
   "clinvar deep-intronic")
     cat > /dev/null
     printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
