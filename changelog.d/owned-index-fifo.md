@@ -1,0 +1,1 @@
+- A read through the index og built for a VCF could hang for good when a pipe replaced the VCF, its index or the index's marker, including in the short moment between the check of the file and its open. og now checks the file it actually opened and never waits on a pipe. It then reads the whole VCF, or stops with an error when the reader has no whole-file way.
