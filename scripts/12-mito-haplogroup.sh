@@ -31,7 +31,7 @@ BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 
 echo "=== Mitochondrial Haplogroup: ${SAMPLE} ==="
 mkdir -p "$OUTPUT_DIR"
-rm -f "$CHECK" "${CHECK%.txt}.html" "$FASTA"
+rm -f "$CHECK" "${CHECK%.txt}.html" "$FASTA" "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt"
 
 # Step 1: the chrM calls haplogrep3 reads
 if [ -f "$MUTECT2" ]; then
