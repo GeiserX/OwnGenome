@@ -164,9 +164,23 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 _ => text_or(genotype, "genotype not given"),
             };
             let key = ["gene", "chrom", "pos", "ref", "alt"].map(|k| text_or_null(val(h, k)));
+            // GENEINFO names every gene the variant falls in. When ClinVar
+            // lists several, it does not say which one it classified the
+            // variant for, so the title does not pick one.
+            let unresolved = val(h, "gene_resolved") == &Value::Bool(false);
+            let genes: Vec<String> = rows(val(h, "genes")).iter().map(text).collect();
+            let genes: Vec<&str> = genes.iter().map(String::as_str).collect();
+            let place = if unresolved {
+                format!(
+                    "listed under {}",
+                    og_summary::collect::clinvar::and_list(&genes)
+                )
+            } else {
+                format!("in {}", text(gene))
+            };
             let (heading, detail) = if let Some(reason) = d.opt("call_evidence")? {
                 (
-                    format!("Unconfirmed ClinVar match in {}", text(gene)),
+                    format!("Unconfirmed ClinVar match {place}"),
                     format!(
                         "ClinVar classifies this variant as {}. {}.",
                         text_or(significance, "").to_lowercase(),
@@ -175,16 +189,20 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 )
             } else {
                 (
-                    format!(
-                        "{} change in {}",
-                        text_or(significance, "Pathogenic"),
-                        text(gene)
-                    ),
-                    format!(
-                        "ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
-                        text(gene),
-                        text_or(significance, "").to_lowercase()
-                    ),
+                    format!("{} change {place}", text_or(significance, "Pathogenic")),
+                    if unresolved {
+                        format!(
+                            "ClinVar lists this change under {} as {} and does not say which gene the classification is for; this genome has {copies}. Whether it matters depends on that gene and how it is inherited: a genetic counsellor reads it with the rest of this report.",
+                            og_summary::collect::clinvar::and_list(&genes),
+                            text_or(significance, "").to_lowercase()
+                        )
+                    } else {
+                        format!(
+                            "ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
+                            text(gene),
+                            text_or(significance, "").to_lowercase()
+                        )
+                    },
                 )
             };
             let mut finding = Finding::new(
@@ -311,6 +329,37 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn a_hit_listed_under_two_genes_does_not_pick_one_in_its_title() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":2, "by_stars":{}, "low_confidence":0, "call_floor":{"GQ":30,"DP":10},
+              "hits":[
+                {"chrom":"chr2","pos":47808144,"ref":"G","alt":"T","genotype":"het",
+                 "gene":"MSH6,FBXO11","genes":["MSH6","FBXO11"],"gene_resolved":false,
+                 "significance":"Pathogenic","stars":1,"gq":60,"dp":35,"low_confidence":false},
+                {"chrom":"chr2","pos":47808150,"ref":"G","alt":"T","genotype":"het","gene":"MSH6",
+                 "significance":"Pathogenic","stars":1,"gq":60,"dp":35,"low_confidence":false}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, true, &mut found);
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            found[0].title,
+            "Pathogenic change listed under MSH6 and FBXO11"
+        );
+        assert!(
+            found[0]
+                .text
+                .contains("does not say which gene the classification is for"),
+            "{:?}",
+            found[0].text
+        );
+        assert_eq!(found[1].title, "Pathogenic change in MSH6");
     }
 
     #[test]

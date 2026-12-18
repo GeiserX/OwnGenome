@@ -233,6 +233,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                             }
                             (_, held) => held.to_owned(),
                         };
+                        // A hit ClinVar lists under several genes names them all.
+                        if let Value::Str(note) = val(c, "gene_note") {
+                            result = if result == "." {
+                                note.clone()
+                            } else {
+                                format!("{}. {note}", result.trim_end_matches('.'))
+                            };
+                        }
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
@@ -498,6 +506,10 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             .variant(VariantKey::parse(&variant))
             .event_if_none(EventKey::parse(&variant))
             .evidence("Variant", &s(&variant))
+            // The list that set it aside and why, which a finding merged
+            // by variant keeps (the genes ClinVar lists a hit under).
+            .evidence("Reporting list", &s(&sf_list))
+            .evidence("Not reported", &s(meaning.trim_end_matches('.')))
             .evidence("Evidence gaps", val(row, "evidence_notes"));
             if let Some(held) = held {
                 finding = finding.evidence("Call", &s(held));
@@ -820,6 +832,11 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                 }
             };
+            // A hit ClinVar lists under several genes names them all.
+            let lede = match val(c, "gene_note") {
+                Value::Str(note) => format!("{lede} {note}."),
+                _ => lede,
+            };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
                 .evidence("Genotype", &s(&gt));
@@ -858,6 +875,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .dominant_condition(val(c, "clinvar_condition"))
                     .evidence_fields(c, &evidence)
                     .evidence("ClinVar condition", val(c, "clinvar_condition"))
+                    .evidence("Gene", val(c, "gene_note"))
                     .evidence("Call", &call)
                     .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
@@ -1690,6 +1708,102 @@ mod tests {
             let mut found = Vec::new();
             clinical_findings(&parse(clinical), &mut found);
             assert!(found.is_empty(), "{clinical}");
+        }
+    }
+
+    /// A hit ClinVar lists under MSH6 and FBXO11 with no condition (an
+    /// FBXO11 variant at the 3' end of MSH6) is held for review on the
+    /// card and the carrier list. The live page shows each hold and names
+    /// both genes, and does not call it a condition mismatch.
+    #[test]
+    fn a_hit_listed_under_two_genes_is_held_on_the_live_page() {
+        use og_summary::collect::acmg::{Inputs, acmg_sf};
+        use og_summary::collect::carrier::Carrier;
+        use og_summary::collect::clinvar::{Floor, HitRecords};
+        use og_summary::collect::two_hits::DeletionInputs;
+        use pycompat::json::{Dump, dumps};
+        const NOTE: &str = "ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for";
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let hits: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            vec![
+                [
+                    "chr2",
+                    "47808144",
+                    ".",
+                    "G",
+                    "T",
+                    ".",
+                    "PASS",
+                    "GENEINFO=MSH6:2956|FBXO11:80204;CLNSIG=Pathogenic;\
+                     CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided",
+                    "GT:GQ:DP:AD",
+                    "0/1:60:35:17,18",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            ],
+        ));
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            step35: Ok(None),
+        };
+        let sf = acmg_sf(&Inputs {
+            assets,
+            hits: Some(&hits),
+            clinical: None,
+            deletions: &deletions,
+        })
+        .unwrap();
+        let car = Carrier::read(assets, &hits, &deletions).unwrap().to_json();
+        let json = |v: &Value| dumps(v, &Dump::default()).unwrap();
+        let summary = parse(&format!(
+            r#""clinical":{{"state":"ok","data":{{"acmg_sf":{}}}}},
+               "carrier":{{"state":"ok","data":{}}}"#,
+            json(&sf),
+            json(&car)
+        ));
+
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert!(
+            !found
+                .iter()
+                .any(|f| f.title.starts_with("Secondary finding")),
+            "{:?}",
+            found.iter().map(|f| &f.title).collect::<Vec<_>>()
+        );
+        let held = found
+            .iter()
+            .find(|f| f.gene == s("MSH6"))
+            .expect("the MSH6 review row reaches the live page");
+        assert!(held.level == Level::Review);
+        assert!(held.text.contains(NOTE), "{:?}", held.text);
+
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        for gene in ["MSH6", "FBXO11"] {
+            let row = found
+                .iter()
+                .find(|f| f.gene == s(gene))
+                .unwrap_or_else(|| panic!("{gene} carrier row"));
+            assert!(row.level == Level::Review, "{gene}");
+            assert!(row.text.contains(NOTE), "{gene}: {:?}", row.text);
+            assert!(!row.text.contains("could not be matched"), "{:?}", row.text);
+            assert!(
+                evidence_of(row).contains(&format!("Gene: {NOTE}")),
+                "{:?}",
+                evidence_of(row)
+            );
+        }
+
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        for row in rows(val(&table, "rows")) {
+            let cells = list(row);
+            let result = str_val(&cells[7]);
+            assert!(result.contains(NOTE), "{result}");
+            assert!(result.contains(carrier::GENE_UNRESOLVED), "{result}");
+            assert!(!result.contains("could not be matched"), "{result}");
         }
     }
 }

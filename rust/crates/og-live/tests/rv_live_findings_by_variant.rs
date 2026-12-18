@@ -168,6 +168,13 @@ fn brca1_variant_is_one_review_finding_with_all_four_sources() {
     assert!(has_cpsr, "missing CPSR evidence in {ev:?}");
     assert!(has_clinvar, "missing ClinVar evidence in {ev:?}");
     assert!(has_carrier, "missing carrier evidence in {ev:?}");
+    // GENEINFO lists the variant under BRCA1 and NBR2: the merged finding
+    // keeps why the SF list set it aside, naming both genes.
+    assert!(
+        ev.iter().any(|(k, v)| k == "Not reported"
+            && v == "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for"),
+        "missing the unresolved-gene reason in {ev:?}"
+    );
 
     // MUTYH chr1:45331556 C>T and GLA chrX:101398000 C>T also collapse to one finding each.
     let mutyh_45331556: Vec<&Value> = findings

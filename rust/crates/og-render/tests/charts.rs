@@ -902,3 +902,40 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
 }
+
+/// A ClinVar hit GENEINFO lists under two genes: the genome chart names
+/// both and carries the reports' note that ClinVar does not say which gene
+/// it classified the variant for. A hit whose second name is an NCBI `LOC`
+/// placeholder is resolved and keeps its gene.
+#[test]
+fn a_genome_hit_listed_under_two_genes_carries_the_unresolved_gene_note() {
+    let note = "ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for";
+    let hit = |gene: &str, genes: &str, resolved: bool| {
+        let mut s = fixture();
+        set(
+            &mut s,
+            &["sections", "clinvar", "data", "hits"],
+            &format!(
+                r#"[{{"stars": 1, "chrom": "chr2", "pos": 47808144, "ref": "G", "alt": "T", "genotype": "het",
+                    "gene": "{gene}", "genes": {genes}, "gene_resolved": {resolved},
+                    "significance": "Pathogenic", "low_confidence": false}}]"#
+            ),
+        );
+        let g = chart(&s, "genome");
+        let m = g
+            .marks
+            .iter()
+            .find(|m| m.id == "hit-0")
+            .cloned()
+            .expect("the hit mark");
+        (m, g.svg)
+    };
+    let (m, svg) = hit("MSH6,FBXO11", r#"["MSH6", "FBXO11"]"#, false);
+    assert_eq!(m.label, "MSH6 and FBXO11 chr2:47808144 G>T");
+    assert!(m.detail.ends_with(&format!("; {note}")), "{}", m.detail);
+    assert!(svg.contains(note), "the tooltip");
+    let (m, svg) = hit("MSH6,LOC105374550", r#"["MSH6", "LOC105374550"]"#, true);
+    assert_eq!(m.label, "MSH6,LOC105374550 chr2:47808144 G>T");
+    assert!(!m.detail.contains("ClinVar lists"), "{}", m.detail);
+    assert!(!svg.contains("ClinVar lists"));
+}

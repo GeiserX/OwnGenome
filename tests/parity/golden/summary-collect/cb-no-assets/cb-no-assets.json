@@ -132,6 +132,11 @@
       "alt": "T",
       "genotype": "het",
       "gene": "BRCA1,NBR2",
+      "genes": [
+       "BRCA1",
+       "NBR2"
+      ],
+      "gene_resolved": false,
       "significance": "Pathogenic",
       "review_status": "reviewed by expert panel",
       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",

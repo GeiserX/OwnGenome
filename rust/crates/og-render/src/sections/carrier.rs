@@ -13,26 +13,41 @@ use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
 
-/// A condition mismatch requires review independently of the genotype and phase.
+/// The meaning of a row held because ClinVar lists its variant under
+/// several genes and no condition it names is this gene's; the row's
+/// `gene_note` names the genes.
+pub const GENE_UNRESOLVED: &str = "Review which gene ClinVar classified the variant for before interpreting it as a carrier finding";
+
+/// A condition mismatch, or a gene ClinVar does not say it classified the
+/// variant for, requires review independently of the genotype and phase.
 pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
-    if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
-    {
+    let flag =
+        |k: &str| matches!(row, Value::Object(fields) if fields.get(k) == Some(&Value::Bool(true)));
+    if flag("carrier_condition_mismatch") {
         return Some((
             "ClinVar's condition could not be matched to the carrier-list condition. Review the variant before interpreting it as a carrier finding",
             Vec::new(),
         ));
     }
+    if flag("carrier_gene_unresolved") {
+        return Some((GENE_UNRESOLVED, Vec::new()));
+    }
     og_summary::collect::phase::interpretation(row)
 }
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    // A hit ClinVar lists under several genes names them all.
+    let gene_note = match x.opt("gene_note")? {
+        Some(note) => format!("; {}", note.text()?),
+        None => String::new(),
+    };
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
         // A held call keeps a condition mismatch visible: both need review.
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
         }
-        return Ok(out);
+        return Ok(out + &gene_note);
     }
     let mut out = String::new();
     if x.flag("low_confidence")? {
@@ -44,6 +59,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
             out += &format!(" ({})", witness.join(" and "));
         }
     }
+    out += &gene_note;
     let evidence = two_hits::evidence_notes(x)?;
     if !evidence.is_empty() {
         out += &format!(" ({evidence})");

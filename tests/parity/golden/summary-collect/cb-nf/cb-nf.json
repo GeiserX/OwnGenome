@@ -59,6 +59,11 @@
       "alt": "T",
       "genotype": "het",
       "gene": "BRCA1,NBR2",
+      "genes": [
+       "BRCA1",
+       "NBR2"
+      ],
+      "gene_resolved": false,
       "significance": "Pathogenic",
       "review_status": "reviewed by expert panel",
       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
@@ -378,14 +383,10 @@
       "condition": "Fanconi anemia",
       "dominant": "AD",
       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+      "gene_note": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "result unclear; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unclear",
-       "witness": []
-      }
+      "carrier_gene_unresolved": true
      },
      {
       "gene": "GLA",
@@ -565,26 +566,7 @@
      "version": "ACMG SF v3.3",
      "genes_on_list": 84,
      "rules": "assets/acmg_sf.tsv",
-     "clinvar_hits": [
-      {
-       "gene": "BRCA1",
-       "variant": "chr17:43057100 C>T",
-       "significance": "Pathogenic",
-       "stars": 3,
-       "low_confidence": false,
-       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
-       "genotype": "unknown",
-       "interpretation": "result unclear; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unclear",
-        "witness": []
-       },
-       "rule": "All P and LP",
-       "rule_note": null,
-       "severity": null
-      }
-     ],
+     "clinvar_hits": [],
      "clinvar_checked": true,
      "high_impact": [
       {
@@ -682,6 +664,18 @@
        "genotype": "unknown",
        "source": "ClinVar",
        "reason": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele"
+      },
+      {
+       "gene": "BRCA1",
+       "variant": "chr17:43057100 C>T",
+       "significance": "Pathogenic",
+       "stars": 3,
+       "low_confidence": false,
+       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+       "rule_condition": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for",
+       "genotype": "unknown",
+       "source": "ClinVar",
+       "reason": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for"
       },
       {
        "gene": "GLA",

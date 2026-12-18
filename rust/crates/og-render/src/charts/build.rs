@@ -160,10 +160,29 @@ fn hit_anchor(i: usize) -> &'static str {
 }
 
 /// `GENE chrom:pos REF>ALT`.
+/// The genes of a ClinVar hit GENEINFO lists under several, when the
+/// summary says ClinVar does not tell which one it classified it for
+/// (`gene_resolved` false); `None` for one gene or an older summary.
+fn unresolved_genes(h: &Value, path: &str) -> Result<Option<Vec<String>>, Malformed> {
+    if get(h, "gene_resolved", path)? != Some(&Value::Bool(false)) {
+        return Ok(None);
+    }
+    match get(h, "genes", path)? {
+        Some(Value::Array(g)) => Ok(Some(g.iter().map(py).collect::<Result<_, _>>()?)),
+        _ => Err(bad(&format!("{path}.genes"), "not a list")),
+    }
+}
+
 fn hit_label(h: &Value, path: &str) -> Result<String, Malformed> {
+    let genes = match unresolved_genes(h, path)? {
+        Some(g) => og_summary::collect::clinvar::and_list(
+            &g.iter().map(String::as_str).collect::<Vec<_>>(),
+        ),
+        None => s_truthy(h, "gene", ".", path)?,
+    };
     Ok(format!(
         "{} {}:{} {}>{}",
-        s_truthy(h, "gene", ".", path)?,
+        genes,
         py(need(h, "chrom", path)?)?,
         py(need(h, "pos", path)?)?,
         s_or(h, "ref", "", path)?,
@@ -553,6 +572,14 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
                 s_truthy(h, "genotype", ".", hp)?,
                 if low { ", low-confidence call" } else { "" }
             );
+            // The reports' note for a hit ClinVar lists under several genes.
+            if let Some(g) = unresolved_genes(h, hp)? {
+                let g: Vec<&str> = g.iter().map(String::as_str).collect();
+                m.detail += &format!(
+                    "; {}",
+                    og_summary::collect::clinvar::unresolved_gene_note(&g)
+                );
+            }
             marks.push(m);
         }
     }
