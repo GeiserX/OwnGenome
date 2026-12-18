@@ -77,8 +77,8 @@ The class compares that interval with the range of most people: about 70% of the
 | Class | When |
 |---|---|
 | `low` | the whole interval is under 30: a low count goes with small apo(a) isoforms and a higher Lp(a) |
-| `high` | the whole interval is over 45: on average a lower Lp(a) |
-| `typical` | otherwise |
+| `high` | the whole interval is over 45: on average a lower Lp(a), though one small isoform is not ruled out |
+| `typical` | otherwise; one small isoform is not ruled out |
 
 The count is not made when:
 
@@ -240,7 +240,7 @@ Seconds: `bedcov` reads only the 29 exons and `mpileup` the seven 4925G>A positi
 ## Notes
 
 - Research estimate from read depth, not a diagnostic test, and not a measurement of Lp(a). Lp(a) also depends on variants this step does not read.
-- The count is the total over both chromosomes. Which chromosome carries the shorter allele matters for the level, and depth cannot tell.
+- The count is the total over both chromosomes. Which chromosome carries the shorter allele matters for the level, and depth cannot tell. A typical or high total can still hold one small isoform (22 or fewer KIV repeats, about 13 or fewer KIV-2), the size that goes with a higher Lp(a): of the 96 assembled genomes, 28 carry one, and 15 of those have a total of 30 or more. The report says so beside a typical or high count.
 - Exome data can work in principle, since the regions are exons, but the step has only been run on whole-genome reads.
 - The 4925G>A reading and the count are separate: a sample with too little depth for the count can still have a 4925G>A reading, then without the copies that carry it.
 - On the e2e fixture, a slice of HG002 with no LPA, the step reports the count as not assessed or as too little depth. The e2e case `lpa-1` runs it on HG002's real reads over LPA, checks that the interval holds the 38 KIV-2 repeats of HG002's Q100 assembly, and checks the arithmetic on a copy with half the KIV-2 reads. The case `genotype-rules-2-lpa-null` plants T in a share of HG002's reads at the seven 4925G>A positions (`present`) and sets them all to C (`not seen`).
