@@ -106,11 +106,17 @@ pub const NUMT_DEFAULT: &str = "# numt\tNuMT filter used a default depth\tno med
 was given, so it ran at depth 0 and marked no call as a possible NuMT";
 
 /// The `# numt` line when NuMTFilterTool ran at a median autosomal depth
-/// under 1 (`depth` passed by the producer via `--numt-depth`): it marked nothing.
+/// under 1 (`depth` passed by the producer via `--numt-depth`). At 0 it marks
+/// nothing; between 0 and 1 it can still mark an allele with one alternate read.
 pub fn numt_zero(depth: &str) -> String {
+    let marked = if depth.trim().parse::<f64>().is_ok_and(|d| d > 0.0) {
+        "so it marked at most an allele with one alternate read as a possible NuMT"
+    } else {
+        "so it marked no call as a possible NuMT"
+    };
     format!(
         "# numt\tNuMT filter ran at depth {depth}\tthe median autosomal depth was {depth} (an exome \
-         has depth only inside its capture), so it marked no call as a possible NuMT"
+         has depth only inside its capture), {marked}"
     )
 }
 
