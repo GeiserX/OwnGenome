@@ -304,6 +304,8 @@ pub fn section(c: &Ctx<'_>) -> Out {
         .set("segments", count(segs))
         .set("total_mb", r1(total / 1e6, 1))
         .set("largest_mb", r1(largest / 1e6, 1))
+        // Before rounding: a 9.96 MB run shows as 10.0 but is under 10 MB.
+        .set("largest_recent", Value::Bool(largest >= 10e6))
         .set("autosomal_over_5mb", Value::Array(big))
         .set("masked_mb", r1(masked / 1e6, 1))
         .set("sex_chromosome_segments", count(sex_segs))
