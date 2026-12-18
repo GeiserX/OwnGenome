@@ -292,11 +292,13 @@ pub fn int(s: &str) -> Result<i128, Error> {
     })
 }
 
-/// The records of one region, with the header's CSQ fields.
+/// The records of one region, with the header's CSQ fields and its
+/// `#CHROM` line (empty when the file has none).
 #[derive(Debug, Default)]
 pub struct Region {
     pub csq: Csq,
     pub records: Vec<Rec>,
+    pub chrom_line: String,
 }
 
 /// A region to read: a normalised chromosome and 1-based inclusive bounds.
@@ -341,25 +343,16 @@ const HEADER: [&str; 9] = [
     "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT",
 ];
 
-/// The one sample the `#CHROM` header line of `path` names. A record's
+/// The one sample the `#CHROM` header line of `region` names. A record's
 /// genotype is read from the first sample column only, so the lookup must
 /// know whose it is. It refuses a file whose `#CHROM` line is missing or
 /// malformed (a headerless file cannot say whose genotypes it holds), a
 /// sites-only file with no sample column, and a joint VCF with more than
-/// one sample, whose first column may be another person. Messages name
-/// the file `shown`.
-pub fn sole_sample(path: &str, shown: &str) -> Result<String, Error> {
-    let file = og_io::open(path).map_err(|e| Error::io(&e, shown))?;
-    let mut header = None;
-    for line in Lines::new(file, Utf8::Replace) {
-        let line = line.map_err(|e| Error::io(&e, shown))?;
-        if !line.starts_with("##") {
-            header = Some(line);
-            break;
-        }
-    }
-    let line = header.unwrap_or_default();
-    let line = line.trim_end_matches(['\r', '\n']);
+/// one sample, whose first column may be another person. The line comes
+/// from the same read as the records, so a file given as `-` (stdin) is
+/// read once. Messages name the file `shown`.
+pub fn sole_sample(region: &Region, shown: &str) -> Result<String, Error> {
+    let line = region.chrom_line.trim_end_matches(['\r', '\n']);
     let cols: Vec<&str> = line.split('\t').collect();
     let fixed = cols.len().min(HEADER.len());
     if fixed < 8 || cols[..fixed] != HEADER[..fixed] {
@@ -399,14 +392,16 @@ fn read_indexed(
 ) -> Result<Region, Error> {
     let file = og_io::open(path).map_err(|e| Error::io(&e, shown))?;
     let mut header = Vec::new();
+    let mut chrom_line = String::new();
     for line in Lines::new(file, Utf8::Replace) {
         let line = line.map_err(|e| Error::io(&e, shown))?;
-        if !line.starts_with('#') {
+        if !line.starts_with("##") {
+            if line.starts_with('#') {
+                chrom_line = line;
+            }
             break;
         }
-        if line.starts_with("##") {
-            header.push(line);
-        }
+        header.push(line);
     }
     let csq = Csq::from_header(header.iter().map(String::as_str));
     let leading = header.iter().any(|l| leading_phase(l));
@@ -430,7 +425,11 @@ fn read_indexed(
             }
         }
     }
-    Ok(Region { csq, records })
+    Ok(Region {
+        csq,
+        records,
+        chrom_line,
+    })
 }
 
 /// Whether a header line declares VCF 4.4 or later, whose GT may open with
@@ -468,6 +467,7 @@ fn read_stream(path: &str, shown: &str, span: Span) -> Result<Region, Error> {
     let mut lines = Lines::new(file, Utf8::Replace);
     let mut header = Vec::new();
     let mut records = Vec::new();
+    let mut chrom_line: Option<String> = None;
     let mut leading = false;
     let mut line = String::new();
     while lines
@@ -478,14 +478,27 @@ fn read_stream(path: &str, shown: &str, span: Span) -> Result<Region, Error> {
         if l.starts_with("##") {
             leading |= leading_phase(l);
             header.push(l.to_owned());
-        } else if !l.starts_with('#')
+            continue;
+        }
+        if chrom_line.is_none() {
+            chrom_line = Some(if l.starts_with('#') {
+                l.to_owned()
+            } else {
+                String::new()
+            });
+        }
+        if !l.starts_with('#')
             && let Some(r) = region_line(l, span, leading)?
         {
             records.push(r);
         }
     }
     let csq = Csq::from_header(header.iter().map(String::as_str));
-    Ok(Region { csq, records })
+    Ok(Region {
+        csq,
+        records,
+        chrom_line: chrom_line.unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]

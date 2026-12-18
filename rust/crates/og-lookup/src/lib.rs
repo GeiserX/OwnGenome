@@ -428,13 +428,13 @@ fn answer(
     };
     let gvcf_path = inp.gvcf.as_deref().unwrap_or_default();
     let gvcf_name = inp.gvcf_name.as_deref().unwrap_or(gvcf_path);
-    check_samples(gvcf_path, gvcf_name, inp).map_err(|e| (String::new(), e))?;
     let read = |p: &str, shown: &str, note: &mut dyn Write| vcf::read(p, shown, span, note);
     let gvcf = read(gvcf_path, gvcf_name, note).map_err(|e| (String::new(), e))?;
     let ann: Option<Region> = match &inp.annotated {
         Some(p) => Some(read(p, p, note).map_err(|e| (String::new(), e))?),
         None => None,
     };
+    check_samples(&gvcf, gvcf_name, ann.as_ref(), inp).map_err(|e| (String::new(), e))?;
     let ask = report::Ask {
         query,
         row,
@@ -455,17 +455,24 @@ fn answer(
 /// `inp.samples` when the caller named any: a lookup prints its answer under
 /// the asked-for sample's name. The annotated VCF also carries genotypes, so
 /// it must name exactly one sample too, the same one.
-/// `gvcf_name` is how messages name the gVCF (`--gvcf-name`).
-fn check_samples(gvcf_path: &str, gvcf_name: &str, inp: &Inputs) -> Result<(), Error> {
-    let g = vcf::sole_sample(gvcf_path, gvcf_name)?;
+/// `gvcf_name` is how messages name the gVCF (`--gvcf-name`). The sample
+/// names come from the regions already read, so each file, stdin included,
+/// is read once.
+fn check_samples(
+    gvcf: &Region,
+    gvcf_name: &str,
+    ann: Option<&Region>,
+    inp: &Inputs,
+) -> Result<(), Error> {
+    let g = vcf::sole_sample(gvcf, gvcf_name)?;
     if !inp.samples.is_empty() && !inp.samples.contains(&g) {
         return Err(Error::other(format!(
             "{gvcf_name} holds sample {g}, not {}; a lookup answers only for the sample it is asked about. If {g} is the same person under the provider's id, name it as an alias (--sample-alias {g}; owngenome-lookup.sh reads LOOKUP_VCF_SAMPLE)",
             inp.samples.join(" or ")
         )));
     }
-    if let Some(ann_path) = &inp.annotated {
-        let a = vcf::sole_sample(ann_path, ann_path)?;
+    if let (Some(ann_path), Some(ann)) = (&inp.annotated, ann) {
+        let a = vcf::sole_sample(ann, ann_path)?;
         if a != g {
             return Err(Error::other(format!(
                 "{gvcf_name} holds sample {g} but {ann_path} holds sample {a}; a lookup reads one person's genotypes, so give it the genotype and annotated VCFs of the same sample"
