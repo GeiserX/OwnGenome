@@ -264,14 +264,16 @@ fn the_conflicting_counts_are_submissions_never_labs() {
 #[test]
 fn a_conflicting_record_is_worded_from_its_review_status() {
     let rows = CONFLICTING
-        .replacen(r#""count": 1"#, r#""count": 4"#, 1)
+        .replacen(r#""count": 1"#, r#""count": 6"#, 1)
         .replacen(
             "\"low_confidence\": true}]}",
             &format!(
-                "\"low_confidence\": true}}, {}, {}, {}]}}",
+                "\"low_confidence\": true}}, {}, {}, {}, {}, {}]}}",
                 conflicting_row("DEMOE", 0, "no assertion criteria provided"),
                 conflicting_row("DEMOF", 3, "reviewed by expert panel"),
-                conflicting_row("DEMOG", 4, "practice guideline")
+                conflicting_row("DEMOG", 4, "practice guideline"),
+                conflicting_row("DEMOH", 0, "."),
+                conflicting_row("DEMOI", 0, "no classification provided")
             ),
             1,
         );
@@ -301,10 +303,32 @@ fn a_conflicting_record_is_worded_from_its_review_status() {
     assert!(html.contains(
         "<td>reviewed by expert panel; expert-panel review: read each submission and its condition in ClinVar</td>"
     ), "{html}");
+    // Missing or unrecognized 0-star statuses must not claim missing assertion criteria.
+    assert!(
+        text.contains(
+            "    DEMOH chr5:31400200 G>A het: Pathogenic(1), Uncertain_significance(1); 0 stars\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "    DEMOI chr5:31400200 G>A het: Pathogenic(1), Uncertain_significance(1); 0 stars\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        html.contains(
+            "<td>DEMOH</td><td>Pathogenic(1), Uncertain_significance(1)</td><td>.</td><td>0</td>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains("<td>DEMOI</td><td>Pathogenic(1), Uncertain_significance(1)</td><td>no classification provided</td><td>0</td>"), "{html}");
     for report in [&text, &html] {
         assert!(report.contains("at least one submission classed the variant"));
         assert!(report.contains("read each submission and its condition in ClinVar"));
-        assert!(report.contains("0 when they did not, and 3 when expert panels reviewed it"));
+        assert!(report.contains(
+            "0 when they did not or when the review status is missing or unrecognized, and 3 when expert panels reviewed it"
+        ));
     }
 }
 
