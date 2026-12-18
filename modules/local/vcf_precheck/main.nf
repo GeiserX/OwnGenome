@@ -13,8 +13,11 @@
                      stops the run naming the sample
       unfiltered   — --allow_unfiltered enables the PASS copy for all steps
                      when the VCF has FILTER '.' records
-      array_review — a tagged all-dot chip-to-vcf export gets a PASS copy
-                     for clinical filter and slivar. PGx requires opt-in.
+      array_review — a tagged array VCF (##source=OwnGenome-chip-to-vcf or
+                     ##PGP_SOURCE=genotyping_array): all-dot, or with PASS
+                     records but no --allow_unfiltered. It gets a copy for
+                     clinical filter and slivar. PGx requires opt-in,
+                     whatever the FILTER values say.
     The working copy rewrites FILTER '.' to PASS and preserves other FILTER
     values and the source tag.
     The fallback applies only when the file has no PASS record at all, and
@@ -26,7 +29,9 @@
     gVCF. PharmCAT refuses a gVCF, and it decides by the file name too
     (.g.vcf, .genomic.vcf). GVCF:
       blocks  — a ##GVCFBlock header line, or a reference-only record (ALT
-                <*>, <NON_REF> or '.') that carries INFO/END
+                <*>, <NON_REF> or '.') that carries INFO/END, or (VCF 4.5)
+                an ALT <*> or <NON_REF> record whose FORMAT has LEN, the
+                block length per sample, when ##FORMAT=<ID=LEN is declared
       name    — no blocks, but the file name contains .g.vcf or .genomic.vcf
       none    — neither
 
@@ -125,8 +130,10 @@ process VCF_PRECHECK {
             echo "    bcftools view -s \${FIRST_Q} -a -c 1 -Oz -o \${FIRST_Q}.vcf.gz \${VCF_Q}"
             echo "    bcftools index -t \${FIRST_Q}.vcf.gz"
             echo "(-a drops the ALT alleles that sample does not carry, -c 1 the sites where it carries none:"
-            echo "the result is a variant-only VCF. Split a gvcf for that row with -s alone, so its reference"
-            echo "blocks stay.)"
+            echo "the result is a variant-only VCF, which suits a joint-called file.)"
+            echo "A file that lists every site for every sample, such as a chip or array export, holds 0/0"
+            echo "calls that later steps read. Split it, and a gvcf, with -s alone, so they stay:"
+            echo "    bcftools view -s \${FIRST_Q} -Oz -o \${FIRST_Q}.vcf.gz \${VCF_Q}"
         } >&2
         exit 1
     fi
@@ -207,14 +214,21 @@ process VCF_PRECHECK {
     if grep -q '^##INFO=<ID=END,' header.txt; then
         HAS_END=1
     fi
+    # VCF 4.5 gives a block's length per sample in FORMAT/LEN, with or
+    # without INFO/END.
+    HAS_LEN=0
+    if grep -q '^##FORMAT=<ID=LEN,' header.txt; then
+        HAS_LEN=1
+    fi
 
     # One streaming pass: FILTER counts, reference blocks and FORMAT order.
     # Consume every record even on error, so pipefail returns exit 2 instead
     # of an upstream SIGPIPE. Keep only the first offending locus, not rows.
     bcftools view -H "checked/${vcf.name}" \\
-        | awk -F'\\t' -v has_end="\${HAS_END}" -v sample='${meta.id}' -v file='${vcf.name}' '
+        | awk -F'\\t' -v has_end="\${HAS_END}" -v has_len="\${HAS_LEN}" -v sample='${meta.id}' -v file='${vcf.name}' '
             { if (\$7 == "PASS") p++; else if (\$7 == ".") d++; else o++ }
-            has_end && \$8 ~ /(^|;)END=[0-9]+(;|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>" || \$5 == ".") { b++ }
+            (has_end && \$8 ~ /(^|;)END=[0-9]+(;|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>" || \$5 == ".")) ||
+                (has_len && NF >= 9 && \$9 ~ /(^|:)LEN(:|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>")) { b++ }
             NF >= 9 && \$9 ~ /(^|:)GT(:|\$)/ && \$9 !~ /^GT(:|\$)/ && bad == "" {
                 bad = \$1 ":" \$2; format = \$9
             }
@@ -237,22 +251,48 @@ process VCF_PRECHECK {
     fi
     echo "${meta.id}: gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
 
-    if [ "\${N_PASS}" -gt 0 ]; then
+    # Array provenance, as og_clinvar::array_source reads it. FILTER says
+    # which site filters a record passed, not which assay made the call, so
+    # a tagged array VCF whose records say PASS still needs the opt-in for PGx.
+    # Older chip-to-vcf files keep only bcftools' converter command line.
+    ARRAY=0
+    if awk '
+        \$0 == "##source=OwnGenome-chip-to-vcf" || \$0 == "##PGP_SOURCE=genotyping_array" { found = 1 }
+        index(\$0, "##bcftools_convertCommand=convert --tsv2vcf ") == 1 && index(\$0, "/raw/") && index(\$0, "_tsv2vcf.tsv") { found = 1 }
+        END { exit !found }' header.txt; then
+        ARRAY=1
+    fi
+
+    if [ "\${N_PASS}" -gt 0 ] && [ "\${ARRAY}" -eq 1 ] && [ "${allow_unfiltered}" != "true" ]; then
+        FILTER_STATUS=array_review
+    elif [ "\${N_PASS}" -gt 0 ]; then
         FILTER_STATUS=pass
     elif [ "\${N_DOT}" -eq 0 ]; then
         FILTER_STATUS=no_pass
     elif [ "${allow_unfiltered}" = "true" ]; then
         FILTER_STATUS=unfiltered
-    elif [ "\${N_OTHER}" -eq 0 ] && grep -Fxq '##source=OwnGenome-chip-to-vcf' header.txt; then
+    elif [ "\${N_OTHER}" -eq 0 ] && [ "\${ARRAY}" -eq 1 ]; then
         FILTER_STATUS=array_review
     else
         FILTER_STATUS=no_pass
     fi
 
+    # The copy relaxes FILTER '.' only when no record says PASS; a tagged
+    # array VCF with PASS records keeps its FILTER values as given.
+    RELAX=0
+    if [ "\${N_PASS}" -eq 0 ]; then
+        RELAX=1
+    fi
+    if [ "\${FILTER_STATUS}" = "array_review" ] && [ "\${RELAX}" -eq 1 ]; then
+        echo "WARNING: ${meta.id} is a genotyping array VCF with no PASS record (array_review: PGx only with --allow_unfiltered), treating FILTER '.' as PASS in the working copy" >&2
+    elif [ "\${FILTER_STATUS}" = "array_review" ]; then
+        echo "WARNING: ${meta.id} is a genotyping array VCF (array_review): FILTER PASS does not enable PGx on array calls without --allow_unfiltered" >&2
+    elif [ "\${FILTER_STATUS}" = "unfiltered" ]; then
+        echo "WARNING: ${meta.id} has no PASS record (unfiltered), treating FILTER '.' as PASS in the working copy" >&2
+    fi
     if [ "\${FILTER_STATUS}" = "unfiltered" ] || [ "\${FILTER_STATUS}" = "array_review" ]; then
-        echo "WARNING: ${meta.id} has no PASS record (\${FILTER_STATUS}), treating FILTER '.' as PASS in the working copy" >&2
         bcftools view "checked/${vcf.name}" \\
-            | awk -F'\\t' -v OFS='\\t' '/^#/ { print; next } \$7 == "." { \$7 = "PASS" } { print }' \\
+            | awk -F'\\t' -v OFS='\\t' -v relax="\${RELAX}" '/^#/ { print; next } relax && \$7 == "." { \$7 = "PASS" } { print }' \\
             | bcftools view -Oz -o ${meta.id}.unfiltered_as_pass.vcf.gz
         bcftools index -t ${meta.id}.unfiltered_as_pass.vcf.gz
     fi

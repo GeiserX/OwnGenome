@@ -1,0 +1,1 @@
+- Step 35's FCGR3 row (the copies of FCGR3A and FCGR3B together) no longer reads as if only FCGR3B varies. Its reading now says both genes vary in copy number, that the total cannot say which one gained or lost a copy, and that the lupus nephritis association of low FCGR3B copy number cannot be read from this total.

@@ -329,7 +329,14 @@ fn read_pedigree(path: &str) -> Result<HashMap<String, HashMap<String, String>>,
     Ok(rows)
 }
 
-/// The PED file Exomiser reads: one line per member of the VCF.
+/// The PED file Exomiser reads: one line per member of the VCF, in the
+/// VCF's sample order. That order is also the order of the genotypes in
+/// Exomiser's GENOTYPE column, which `report` and the reports name by this
+/// file's lines: Exomiser 15.1.0 joins one genotype per sample in the order
+/// htsjdk reads the `#CHROM` columns (VariantEvaluation.genotypeString,
+/// VariantContextSampleGenotypeConverter.createAlleleSampleGenotypes,
+/// SampleGenotypes keeps a LinkedHashMap), so the order of pedigree.tsv
+/// never matters.
 fn ped_text(
     pedigree: &str,
     members: &[String],
@@ -580,6 +587,17 @@ fn number(v: &str) -> String {
     crate::float(v).map_or(".".into(), |x| crate::fixed(x, 3))
 }
 
+/// Exomiser's P-VALUE as its TSV gives it, "." when empty. The TSV writes
+/// it with four decimals, and Exomiser's estimate is never zero (the count
+/// starts at one), so a zero there is a value below 0.0001: `<0.0001`.
+fn p_value(v: &str) -> String {
+    match crate::float(v) {
+        _ if v.is_empty() => ".".into(),
+        Some(0.0) => "<0.0001".into(),
+        _ => v.into(),
+    }
+}
+
 fn genotype_word(gt: &str) -> String {
     match gt.replace('|', "/").as_str() {
         "0/1" | "1/0" => "heterozygous".into(),
@@ -714,7 +732,7 @@ fn top_rows(rows: &[og_tsv::Row], top: i64) -> Result<Vec<TopRow>, Error> {
             number(g("EXOMISER_GENE_COMBINED_SCORE")),
             number(g("EXOMISER_GENE_PHENO_SCORE")),
             number(g("EXOMISER_GENE_VARIANT_SCORE")),
-            or_dot("P-VALUE"),
+            p_value(g("P-VALUE")),
             format!("{}:{} {}>{}", g("CONTIG"), g("START"), g("REF"), g("ALT")),
             or_dot("GENOTYPE"),
             or_dot("FUNCTIONAL_CLASS"),

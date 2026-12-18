@@ -29,10 +29,29 @@ EH="${SAMPLE}/expansion_hunter/${SAMPLE}_eh.vcf"
 N_EH=$(grep -vc '^#' "${GENOME_DIR}/${EH}" 2>/dev/null || true)
 check_ge "ExpansionHunter records" "$N_EH" 1
 
-run_step 09b-stranger.sh "$SAMPLE"
-check_step_exit 09b-stranger.sh
-check "the log names the GRCh38 catalog" has 'variant_catalog_grch38' "$(cat "$STEP_LOG")"
 OUT="${GENOME_DIR}/${SAMPLE}/expansion_hunter/${SAMPLE}_eh_stranger.vcf"
+# Docker does not inherit the host seed. Pass it to each test container.
+cat > "$CASE_TMP/seed-engine" <<'SH'
+#!/usr/bin/env bash
+[[ $1 = run ]] || exit 2
+shift
+exec "$TEST_ENGINE" run -e PYTHONHASHSEED "$@"
+SH
+chmod +x "$CASE_TMP/seed-engine"
+run_stranger() {
+  local engine=${CONTAINER_ENGINE:-docker}
+  TEST_ENGINE="$engine" CONTAINER_ENGINE="$CASE_TMP/seed-engine" \
+    PYTHONHASHSEED="$1" run_step 09b-stranger.sh "$SAMPLE"
+  check_step_exit 09b-stranger.sh
+}
+# Neither invocation should reuse an existing VCF.
+rm -f "$OUT"
+run_stranger 1
+check "save the first Stranger output" mv "$OUT" "$CASE_TMP/first.vcf"
+run_stranger 12345
+check "Stranger emits identical bytes across seeds" cmp -s "$CASE_TMP/first.vcf" "$OUT"
+rm -f "$CASE_TMP/first.vcf" "$CASE_TMP/seed-engine"
+check "the log names the GRCh38 catalog" has 'variant_catalog_grch38' "$(cat "$STEP_LOG")"
 check "no temporary file is left" test ! -e "${OUT}.tmp"
 check "the output declares STR_STATUS" grep -q '^##INFO=<ID=STR_STATUS' "$OUT"
 check_eq "records in = records out" "$(grep -vc '^#' "$OUT" 2>/dev/null || true)" "$N_EH"

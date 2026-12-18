@@ -16,7 +16,7 @@ The FKTN insertion is a founder variant: Kobayashi et al. found it on every pati
 
 ## Why
 
-Manta, Delly and the other SV callers see an insertion as a break in the alignment, but they do not say what was inserted, and an SVA, about 2 kb of repeat, is much longer than the reads. A caller built for mobile elements uses what such an insertion leaves in short reads: pairs with one end in the element and the other in unique sequence nearby, and reads that cross the element's edge. MEGAnE does both, and genotypes each insertion from the depth of that evidence.
+General SV callers such as Manta sometimes assemble the inserted sequence (`SVINSSEQ`), or only its two ends for a long insertion (`LEFT_SVINSSEQ`, `RIGHT_SVINSSEQ`), but they do not say which mobile element it is, and an SVA, about 2 kb of repeat, is much longer than the reads. A caller built for mobile elements uses what such an insertion leaves in short reads: pairs with one end in the element and the other in unique sequence nearby, and reads that cross the element's edge. MEGAnE does both, and genotypes each insertion from the depth of that evidence.
 
 ## Tool
 
@@ -72,7 +72,7 @@ The catalog is `assets/mei_sites.tsv`: one row per insertion, with its GRCh38 si
 
 - `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` (`ALIGN_DIR` as for the other BAM steps), paired-end short reads. A VCF alone has no reads, so a sample without a BAM is left out.
 - the k-mer set above
-- the sex (`male` or `female`), optional: MEGAnE uses it to genotype chrX and chrY
+- the sex (`male` or `female`), optional: MEGAnE uses it to genotype chrX and chrY. Without a declared sex, step 50 passes `-sex auto`, MEGAnE's default, and MEGAnE estimates the sex from the chrX and chrY depth
 - AnnotSV's data, optional: `annotsv_annotations/` in `GENOME_DIR`, as `setup.sh` installs it for [step 05](05-annotsv.md), with the MANE Select list and gnomAD-SV's common SVs (`setup.sh --annotsv-data`). The step stops when the folder is there without those two files. Without the folder, the calls get no gene or frequency.
 
 ## Command

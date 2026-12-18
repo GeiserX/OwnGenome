@@ -352,6 +352,93 @@ fn query_answers_every_query_and_says_how_it_read() {
     assert_eq!(rc, 2, "{err}");
 }
 
+/// Red first: a PLINK chromosome code or a chromosome GRCh38 does not have
+/// is an invalid query (exit 2), not "no call" in the sample's file.
+#[test]
+fn a_chromosome_grch38_does_not_have_is_refused() {
+    let run = |q: &str| {
+        og(&[
+            "query",
+            "--sites",
+            &p("sites.tsv.gz"),
+            "--genes",
+            &p("gencode.v50.basic.genes.gtf"),
+            "--table",
+            &p("traits.tsv"),
+            "--gvcf",
+            &p("g.vcf.gz"),
+            "--annotated",
+            &p("ann.vcf.gz"),
+            "--",
+            q,
+        ])
+    };
+    let (rc, out, err) = run("chr23:5000000");
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(!out.contains("no call"), "{out}");
+    assert!(
+        err.contains("chr23 is not a GRCh38 chromosome: PLINK and AncestryDNA number X 23; ask for chrX:5000000"),
+        "{err}"
+    );
+    for q in ["chr0:100", "chr1:300000000"] {
+        let (rc, out, err) = run(q);
+        assert_eq!(rc, 2, "{q}: {out}{err}");
+        assert!(!out.contains("no call"), "{q}: {out}");
+    }
+    let (rc, _, err) = run("chr7:250");
+    assert_eq!(rc, 0, "{err}");
+}
+
+#[test]
+fn a_record_the_plp_only_clinvar_file_lacks_says_so_before_the_cache_class() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-plp-only-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gvcf = dir.join("S.g.vcf");
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    std::fs::write(
+        &gvcf,
+        format!("{header}chr1\t101\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\nchr1\t102\t.\tA\tC\t.\tPASS\t.\tGT\t0/1\n"),
+    )
+    .unwrap();
+    let body = "chr1\t101\t.\tA\tT\t.\tPASS\tCSQ=T|DEMOA|HIGH||pathogenic\tGT\t0/1\n\
+                chr1\t102\t.\tA\tC\t.\tPASS\tCSQ=C|DEMOB|HIGH|Pathogenic|pathogenic\tGT\t0/1\n";
+    let csq =
+        "##INFO=<ID=CSQ,Description=\"Format: Allele|SYMBOL|IMPACT|ClinVar_CLNSIG|CLIN_SIG\">\n";
+    let custom = "##INFO=<ID=ClinVar_CLNSIG,Number=.,Type=String,\
+                  Description=\"CLNSIG. CLNSIG field from [PATH]/clinvar_pathogenic_chr.vcf.gz\">\n";
+    let note = "ClinVar (pipeline's ClinVar file): not listed as pathogenic or likely pathogenic";
+    let cache = "clinical significance (VEP cache): pathogenic";
+    for (name, plp_only) in [("plp.vcf", true), ("other.vcf", false)] {
+        let annotated = dir.join(name);
+        let extra = if plp_only { custom } else { "" };
+        std::fs::write(&annotated, format!("{extra}{csq}{header}{body}")).unwrap();
+        let (rc, out, err) = og(&[
+            "query",
+            "--gvcf",
+            gvcf.to_str().unwrap(),
+            "--annotated",
+            annotated.to_str().unwrap(),
+            "chr1:101",
+            "chr1:102",
+        ]);
+        assert_eq!(rc, 0, "{err}");
+        let (first, second) = out.split_once("== chr1:102").unwrap();
+        if plp_only {
+            let at = first.find(note).unwrap_or_else(|| panic!("{out}"));
+            assert!(at < first.find(cache).unwrap(), "{out}");
+        } else {
+            assert!(!first.contains(note), "{out}");
+        }
+        // A record the file holds keeps its own class, with no note.
+        assert!(
+            second.contains("ClinVar (pipeline's ClinVar file): Pathogenic"),
+            "{out}"
+        );
+        assert!(!second.contains(note), "{out}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     let dir = std::env::temp_dir().join(format!("og-lookup-opt-out-{}", std::process::id()));
@@ -431,5 +518,106 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     assert_eq!(rc, 0, "{err}");
     assert!(!out.contains("Cardiomyopathy"));
     assert!(out.contains("Breast cancer"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_left_aligned_indel_is_not_read_as_homozygous_reference() {
+    // A raw deletion of one A in a homopolymer at 103 (AA>A); step 13
+    // left-aligns the same deletion to 100 (GA>G). The rsID is found only
+    // through the annotated VCF, at 100, where the gVCF has a reference block.
+    let dir = std::env::temp_dir().join(format!("og-lookup-left-align-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gvcf = dir.join("S.g.vcf");
+    let annotated = dir.join("S_vep.vcf");
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    std::fs::write(
+        &gvcf,
+        format!(
+            "##fileformat=VCFv4.2\n{header}\
+             chr7\t90\t.\tC\t<*>\t0\t.\tEND=102\tGT:GQ:MIN_DP\t0/0:50:30\n\
+             chr7\t103\t.\tAA\tA,<*>\t40\tPASS\t.\tGT:GQ:DP:AD\t0/1:40:30:15,15,0\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        &annotated,
+        format!(
+            "##fileformat=VCFv4.2\n##INFO=<ID=CSQ,Description=\"Format: Allele|SYMBOL|IMPACT|Existing_variation\">\n\
+             {header}chr7\t100\trs900001\tGA\tG\t40\tPASS\tCSQ=-|DEMO|HIGH|rs900001\tGT:GQ:DP\t0/1:40:30\n"
+        ),
+    )
+    .unwrap();
+    let (rc, out, err) = og(&[
+        "query",
+        "--gvcf",
+        gvcf.to_str().unwrap(),
+        "--annotated",
+        annotated.to_str().unwrap(),
+        "rs900001",
+    ]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("variant: chr7:100 GA>G"), "{out}");
+    assert!(!out.contains("genotype: G/G"), "{out}");
+    assert!(!out.contains("genotype: C/C"), "{out}");
+    assert!(out.contains("genotype: not resolved"), "{out}");
+    assert!(out.contains("gVCF reading: "), "{out}");
+}
+
+/// Both pipeline-normalized P/LP-subset filenames (Nextflow VEP_CLINVAR_NORM
+/// and step 13's shell fallback) trigger the P/LP-subset warning on records
+/// absent from ClinVar_CLNSIG, while full-ClinVar normalized filenames stay
+/// distinct and emit no subset warning.
+#[test]
+fn normalized_clinvar_filenames_preserve_plp_subset_provenance() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-plp-norm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let header = "##fileformat=VCFv4.2\n\
+                  ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+                  #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n";
+    let gvcf = dir.join("g.vcf");
+    std::fs::write(
+        &gvcf,
+        format!("{header}chr1\t101\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n"),
+    )
+    .unwrap();
+    let body = "chr1\t101\t.\tA\tT\t.\tPASS\tCSQ=T|DEMOA|HIGH||pathogenic\tGT\t0/1\n";
+    let csq =
+        "##INFO=<ID=CSQ,Description=\"Format: Allele|SYMBOL|IMPACT|ClinVar_CLNSIG|CLIN_SIG\">\n";
+    let note = "ClinVar (pipeline's ClinVar file): not listed as pathogenic or likely pathogenic";
+    let cases = [
+        ("nf-plp.vcf", "clinvar_pathogenic_vep.norm.vcf.gz", true),
+        (
+            "sh-plp.vcf",
+            "S1.clinvar_pathogenic_chr.norm.tmp.vcf.gz",
+            true,
+        ),
+        ("nf-full.vcf", "clinvar_vep.norm.vcf.gz", false),
+        ("sh-full.vcf", "S1.clinvar_chr.norm.tmp.vcf.gz", false),
+    ];
+    for (file, source_name, expect_warning) in cases {
+        let annotated = dir.join(file);
+        let custom = format!(
+            "##INFO=<ID=ClinVar_CLNSIG,Number=.,Type=String,\
+             Description=\"CLNSIG. CLNSIG field from [PATH]/{source_name}\">\n"
+        );
+        std::fs::write(&annotated, format!("{custom}{csq}{header}{body}")).unwrap();
+        let (rc, out, err) = og(&[
+            "query",
+            "--gvcf",
+            gvcf.to_str().unwrap(),
+            "--annotated",
+            annotated.to_str().unwrap(),
+            "chr1:101",
+        ]);
+        assert_eq!(rc, 0, "{file}: {err}");
+        assert_eq!(
+            out.contains(note),
+            expect_warning,
+            "{file} ({source_name}): {out}"
+        );
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }

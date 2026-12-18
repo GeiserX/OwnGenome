@@ -11,7 +11,8 @@
 //! - A score for the other sex keeps its sum and loses its percentile: a
 //!   percentile for an organ the person does not have reads as a risk.
 //! - The effect is shown only for the group the sample was placed in, and
-//!   only when the score was evaluated there.
+//!   only when the score was evaluated there. A low-confidence placement or
+//!   one between two groups adds [`EFFECT_PLACEMENT`] to it.
 //! - With a panel, chrX rows the panel run did not match are reported as
 //!   left out.
 //! - pgsc_calc's zero-match and below-threshold exits become rows, not
@@ -32,7 +33,7 @@
 
 use crate::args::{self, Kind, Opt};
 use crate::{basename, finish, float, is_file, join, text_lines, trunc, write_file};
-use og_steps::prs::{CHRX_FILE, EVALS_FILE, Eval, Labels, SCORE_NOTES_FILE};
+use og_steps::prs::{Ambiguous, CHRX_FILE, EVALS_FILE, Eval, Labels, SCORE_NOTES_FILE};
 use pycompat::csv::{DictReader, DictRow, Quoting, Reader};
 use pycompat::fmt::{fixed, general};
 use pycompat::text::{is_space, isdigit};
@@ -70,6 +71,10 @@ pub const WITHHELD: &str = "percentile withheld: the input lists variants only";
 /// flags a placement as low-confidence only when the top probability is under
 /// 0.5, so a sample at 0.55 and 0.45 was placed among one group with no word.
 pub const MIXED_MIN: f64 = 0.2;
+
+/// Added to the effect when the placement is low-confidence or between two
+/// groups: the study's group and PPM stay, but its effect may not fit.
+pub const EFFECT_PLACEMENT: &str = "placement low-confidence: the effect may not apply";
 
 /// Sex_Check of a sex-specific score.
 pub const SEX_APPLIES: &str = "applies";
@@ -298,7 +303,7 @@ fn totals(scores: &str) -> Result<BTreeMap<String, (i64, Option<String>)>, Strin
 
 /// `Score X fails minimum matching threshold (N% variants match)` of
 /// pgscatalog-match's log: PGS id to the rate with one decimal.
-fn below_rates(text: &str) -> Result<HashMap<String, String>, String> {
+fn below_rates(text: &str) -> Result<HashMap<String, f64>, String> {
     const HEAD: &str = "Score ";
     const MID: &str = " fails minimum matching threshold (";
     const TAIL: &str = "% variants match)";
@@ -332,7 +337,7 @@ fn below_rates(text: &str) -> Result<HashMap<String, String>, String> {
             });
         match matched {
             Some((rate, end)) => {
-                out.insert(pgs_id_of(&text[start..after]), fixed(float(rate)?, 1));
+                out.insert(pgs_id_of(&text[start..after]), float(rate)?);
                 from = end;
             }
             None => from += k + 1,
@@ -451,10 +456,23 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         })?;
     }
     let (mut applies, mut ambig) = (HashMap::new(), HashMap::new());
+    // Ambiguous rows a failed strand check left out of the formatted file.
+    // They still count in Variants_Total, as pgsc_calc counts them
+    // (unmatched) in a default run, so the share is of the catalog score.
+    let mut left_out: HashMap<String, i64> = HashMap::new();
     if is_file(side(SCORE_NOTES_FILE)) {
         each_row(&side(SCORE_NOTES_FILE), '\t', |r| {
             let pid = get(&r, "pgs_id").to_owned();
             let n = r.get("ambiguous_rows").unwrap_or(Some(""));
+            if r.get("ambiguous").flatten() == Some(Ambiguous::StrandCheckFailed.as_str()) {
+                let rows = n.unwrap_or("").parse::<i64>().map_err(|_| {
+                    format!(
+                        "{SCORE_NOTES_FILE}: {pid} has ambiguous_rows '{}', not a count",
+                        n.unwrap_or("")
+                    )
+                })?;
+                left_out.insert(pid.clone(), rows);
+            }
             applies.insert(pid.clone(), get(&r, "applies_to").to_owned());
             let v = if n != Some("") && n != Some("0") {
                 format!("{} {}", shown(Some(n), ""), shown(r.get("ambiguous"), ""))
@@ -585,9 +603,24 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         }
     }
     let below = matches!(i.outcome, Outcome::BelowThreshold(_));
+    // pgsc_calc's low-confidence flag, or two groups at MIXED_MIN or more.
+    let uncertain = pops.as_ref().is_some_and(|p| {
+        let probs: Vec<(String, f64)> = p
+            .iter()
+            .filter_map(|(k, _)| {
+                let g = k.strip_prefix("RF_P_")?;
+                Some((g.to_owned(), float(p.get(k).flatten()?).ok()?))
+            })
+            .collect();
+        let pop = p.get("MostSimilarPop").flatten().unwrap_or("");
+        p.get("MostSimilarPop_LowConfidence").flatten() == Some("True")
+            || mixed(&probs, pop).is_some_and(|(m, _)| m)
+    });
     let variants_only = i.genotypes.is_some_and(|g| !g.lists_reference());
     let mut rows = Vec::with_capacity(totals.len());
-    for (pid, (t, label)) in &totals {
+    for (pid, (formatted_total, label)) in &totals {
+        let omitted = left_out.get(pid).copied().unwrap_or(0);
+        let t = &(*formatted_total + omitted);
         let m = matched.get(pid).copied().unwrap_or(0);
         let a = applies.get(pid).map_or("", String::as_str);
         let check = if a.is_empty() {
@@ -617,7 +650,14 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         } else {
             ev.iter()
                 .find(|e| e.ancestry == g)
-                .map(|e| format!("{} ({}, {})", e.effect, e.ancestry, e.ppm))
+                .map(|e| {
+                    let eff = format!("{} ({}, {})", e.effect, e.ancestry, e.ppm);
+                    if uncertain {
+                        format!("{eff}; {EFFECT_PLACEMENT}")
+                    } else {
+                        eff
+                    }
+                })
                 .unwrap_or_default()
         };
         let evaluated_in: Vec<&str> = ev.iter().map(|e| e.ancestry.as_str()).collect();
@@ -639,7 +679,16 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                 "NA".into(),
                 "NA".into(),
                 t.to_string(),
-                rate.get(pid).cloned().unwrap_or_else(|| "NA".into()),
+                rate.get(pid)
+                    .map(|&r| {
+                        let pct = if omitted > 0 && *t > 0 {
+                            r * (*formatted_total as f64) / (*t as f64)
+                        } else {
+                            r
+                        };
+                        fixed(pct, 1)
+                    })
+                    .unwrap_or_else(|| "NA".into()),
                 "NA".into(),
                 "NA".into(),
             ]

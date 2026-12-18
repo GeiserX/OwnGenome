@@ -27,8 +27,8 @@
 # on any other licence text.
 pgs_id	trait_reported	applies_to	ppm_id	ancestry	effect	licence
 PGS000018	Coronary artery disease		PPM000591;PPM000594;PPM000597	EUR;AFR;AMR	HR 1.53;HR 1.27;HR 1.53	author
-PGS000014	Type 2 diabetes (T2D)		PPM021437;PPM021589;PPM021615;PPM021635	EUR;AFR;EAS;SAS	OR 1.71;OR 1.27;OR 1.28;OR 1.48	academic-research
-PGS000004	Breast cancer	female	PPM000004	EUR	OR 1.61	author
+PGS000014	Type 2 diabetes (T2D)		PPM021437;PPM021589;PPM021506;PPM021615;PPM021635	EUR;AFR;AMR;EAS;SAS	OR 1.71;OR 1.27;OR 1.39;OR 1.28;OR 1.48	academic-research
+PGS000004	Breast cancer	female	PPM000004;PPM022285;PPM038143;PPM038142	EUR;AFR;AMR;EAS	OR 1.61;OR 1.31;OR 1.5;OR 1.46	author
 PGS000662	Prostate cancer	male	PPM022982;PPM015482	EUR;AFR	HR 1.72;OR 1.86	author
 PGS000016	Atrial fibrillation		PPM014988	EUR	HR 1.4	academic-research
 PGS000334	Late-onset Alzheimer’s disease		PPM022981	EUR	HR 1.93	author

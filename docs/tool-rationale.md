@@ -15,9 +15,9 @@ For hands-on benchmarking instructions, see [benchmarking.md](benchmarking.md).
 | **Docker image** | `MINIMAP2_IMAGE` | set in the script |
 | **Speed (30X WGS)** | 3 h 51 min - 5 h 21 min with duplicate marking, measured on 30-40x ([runtime](hardware-requirements.md#runtime-per-step)) | not measured here |
 | **Index build time** | 1-3 minutes, measured | not measured here |
-| **Index size** | ~7 GB (.mmi) | ~24 GB (multiple files) |
+| **Index size** | ~7 GB (.mmi) | ~17 GB (five files) |
 | **XS tag** | Not produced | Produced |
-| **Germline SNP/indel accuracy** | Equivalent to BWA-MEM2 | Equivalent to minimap2 |
+| **Germline SNP/indel accuracy** | Measured with DeepVariant on HG002 ([accuracy](accuracy.md)) | Not measured here |
 | **Somatic calling accuracy** | Slightly lower (no XS tag) | Slightly higher |
 
 ### Default: minimap2
@@ -25,8 +25,8 @@ For hands-on benchmarking instructions, see [benchmarking.md](benchmarking.md).
 minimap2 is the default because:
 
 1. **Speed.** For Illumina reads longer than 100 bp, minimap2's authors measured it at about three times the speed of BWA-MEM ([minimap2 README](https://github.com/lh3/minimap2#readme)), and BWA-MEM2's authors report 1.3-3.1x the speed of BWA-MEM ([BWA-MEM2 README](https://github.com/bwa-mem2/bwa-mem2#readme)). Neither compares minimap2 with BWA-MEM2 directly, and BWA-MEM2 has not been timed here. Speed matters on consumer hardware, where the alignment is the second longest step.
-2. **Equivalent germline accuracy.** For single-sample germline variant calling (this pipeline's focus), minimap2-aligned BAMs produce indistinguishable SNP and indel call sets compared to BWA-MEM2. The [UMCCR comparison](https://umccr.org/blog/bwa-mem-vs-minimap2/) found no significant accuracy difference for germline calls.
-3. **Simpler index.** A single `.mmi` file (~7 GB) vs multiple BWA-MEM2 index files (~24 GB total).
+2. **Measured germline accuracy.** minimap2 with DeepVariant reaches the HG002 scores in [accuracy.md](accuracy.md). We have not compared it with BWA-MEM2 and DeepVariant on the same reads. The [UMCCR post](https://umccr.org/blog/bwa-mem-vs-minimap2/) compares BWA-MEM (not BWA-MEM2) with minimap2, mainly for the somatic callers Strelka2, VarDict and Mutect2. On the GIAB NA12878 germline calls it reports only that Strelka2's SNP precision was a bit lower with minimap2. It did not test DeepVariant.
+3. **Simpler index.** A single `.mmi` file (~7 GB) vs five BWA-MEM2 index files (about 17 GB total).
 
 ### When to use BWA-MEM2 instead
 
@@ -36,10 +36,10 @@ minimap2 is the default because:
 
 ### Key tradeoffs
 
-The alignment is the second longest step from FASTQ, after DeepVariant. How much time minimap2 saves over BWA-MEM2 has not been measured here; upstream compares each with BWA-MEM only (see Speed above). minimap2 comes with no measurable loss in germline variant calling accuracy. The only functional downside is incompatibility with Strelka2's SNP mode, which is not part of the default pipeline.
+The alignment is the second longest step from FASTQ, after DeepVariant. How much time minimap2 saves over BWA-MEM2 has not been measured here; upstream compares each with BWA-MEM only (see Speed above). Its germline accuracy with DeepVariant is measured ([accuracy](accuracy.md)), but not compared with BWA-MEM2 here. The only known functional downside is incompatibility with Strelka2's SNP mode, which is not part of the default pipeline.
 
 **References:**
-- [UMCCR: BWA-MEM2 vs minimap2 for short reads (2021)](https://umccr.org/blog/bwa-mem-vs-minimap2/)
+- [UMCCR: BWA-MEM vs minimap2 for short reads](https://umccr.org/blog/bwa-mem-vs-minimap2/)
 - [Li, H. Minimap2: pairwise alignment for nucleotide sequences. Bioinformatics (2018)](https://doi.org/10.1093/bioinformatics/bty191)
 
 ---
@@ -52,13 +52,13 @@ The alignment is the second longest step from FASTQ, after DeepVariant. How much
 | **Output directory** | `vcf/` | `vcf_gatk/` | `vcf_freebayes/` |
 | **Docker image** | `DEEPVARIANT_IMAGE` | `GATK_IMAGE` | set in the script |
 | **Algorithm** | Deep learning (CNN) | Local haplotype assembly + PairHMM | Bayesian haplotype-based |
-| **SNP F1 (30X)** | ~0.999 | ~0.998 | ~0.994 |
-| **Indel F1 (30X)** | ~0.994 | ~0.983 | ~0.960 |
+| **SNP F1, HG002** | 0.9956 in GIAB v4.2.1 regions, 0.9896 in Q100 v5.0q regions (1.10, [accuracy](accuracy.md)) | Not measured here | Not measured here |
+| **Indel F1, HG002** | 0.9908 in GIAB v4.2.1 regions, 0.9202 in Q100 v5.0q regions (1.10, [accuracy](accuracy.md)) | Not measured here | Not measured here |
 | **Runtime (30X)** | 8 h 50 min - 13 h 30 min with 8 shards (1.10, three measured runs) | 8.6 h on 8 threads (4.6.1, one historical run) | 9.3 h single-threaded (1.3.6, one historical run) |
 | **GPU support** | `call_variants` only, in DeepVariant's `-gpu` image; neither entry point here uses it | No | No |
 | **Multi-threading** | Yes (`--num_shards`) | Yes (`--native-pair-hmm-threads`) | No (single-threaded) |
 | **GVCF output** | Yes | Yes (script uses normal VCF; switch to `-ERC GVCF` for cohort workflows) | No |
-| **Region restriction** | No (`INTERVALS` not supported) | Yes (`INTERVALS` env var) | Yes (`INTERVALS` env var) |
+| **Region restriction** | Yes (`INTERVALS` env var; on Nextflow `--intervals`, or the WES capture BED) | Yes (`INTERVALS` env var) | Yes (`INTERVALS` env var) |
 | **Extra reference files** | FASTA + FAI | FASTA + FAI + .dict | FASTA + FAI |
 
 ### Strelka2: a fourth small variant caller
@@ -75,7 +75,7 @@ Key characteristics:
 
 DeepVariant is the default because:
 
-1. **Highest accuracy.** It leads all callers in precision, recall, and F1 for both SNPs and indels on 30X Illumina WGS, consistently winning the PrecisionFDA Truth Challenges and GIAB benchmarks.
+1. **Measured accuracy.** On HG002 (PCR-free Illumina WGS, GRCh38), DeepVariant 1.10 in this pipeline scored SNV F1 0.9956 and indel F1 0.9908 in GIAB v4.2.1's benchmark regions, and 0.9896 and 0.9202 in the Q100 v5.0q regions, which add harder parts of the genome ([accuracy](accuracy.md)). GATK and FreeBayes have not been scored on this input. No caller wins everywhere: in the precisionFDA Truth Challenge V2 ([Olson et al. 2022](https://doi.org/10.1016/j.xgen.2022.100129), Table 2), the top Illumina entries were DRAGEN (all benchmark regions and difficult-to-map regions) and Seven Bridges (MHC).
 2. **Low false positive rate.** Its deep learning model was trained on real sequencing data and recognizes systematic artifacts (strand bias, mapping artifacts) that rule-based callers miss.
 3. **No extra reference files.** Only needs the FASTA and FAI -- no sequence dictionary (.dict) required.
 
@@ -84,13 +84,13 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 ### GATK HaplotypeCaller: when to use it
 
 - **Closer to a clinical lab's calls.** Many clinical genetics labs and CLIA-certified pipelines call with GATK HaplotypeCaller. If you need to compare your calls with a clinical lab report, running GATK alongside DeepVariant helps identify discrepancies. `scripts/03a-gatk-haplotypecaller.sh` is not the full GATK Best Practices germline workflow, though: it calls the duplicate-marked step-02 BAM directly, without base quality score recalibration (BQSR), and writes a plain VCF (`-ERC NONE`). Its calls can differ from a lab's GATK calls for that reason alone.
-- **Cohort calling.** GATK's GVCF mode (`-ERC GVCF`) produces per-sample genomic VCFs that can be joint-genotyped across a cohort with `GenomicsDBImport` + `GenotypeGVCFs`. This is the standard workflow for family studies and population-scale projects. Step 03a writes a plain VCF (`-ERC NONE`), so change that argument to `-ERC GVCF` before you use it this way.
+- **Cohort calling.** GATK's GVCF mode (`-ERC GVCF`) produces per-sample genomic VCFs that can be joint-genotyped across a cohort with `GenomicsDBImport` + `GenotypeGVCFs`. This is GATK's standard workflow for family studies and population-scale projects, but the pipeline does not run it: its family path joint-calls DeepVariant gVCFs with GLnexus (step 38), and GLnexus's DeepVariant presets do not read GATK gVCFs. Step 03a writes a plain VCF (`-ERC NONE`), so change that argument to `-ERC GVCF` before you use it this way outside the pipeline.
 - **Balanced performance.** GATK sits between DeepVariant (highest precision) and FreeBayes (highest sensitivity), offering a different precision/recall tradeoff that can complement either tool.
 
 ### FreeBayes: when to use it
 
 - **Maximum sensitivity.** FreeBayes calls more variants than either DeepVariant or GATK. Some of these extra calls are real variants in difficult regions that the other callers missed. Many are false positives.
-- **Second-opinion caller.** Running FreeBayes as a complement to DeepVariant is useful for research exploration. Variants called by both tools are very likely real. Variants unique to FreeBayes deserve manual inspection.
+- **Second-opinion caller.** Running FreeBayes as a complement to DeepVariant is useful for research exploration. Use the overlap to flag calls for review, not to confirm them: both tools read the same BAM, so a mapping artefact in a segmental duplication or a paralog is often called by both. Calls the two tools disagree on deserve manual inspection.
 - **No GATK dependency.** FreeBayes does not require a sequence dictionary (.dict) file or Java.
 
 ### FreeBayes: caveats
@@ -107,8 +107,8 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 | Closest to a clinical lab's calls | GATK HaplotypeCaller (without BQSR here, so not identical to a lab's GATK Best Practices calls) |
 | Maximum sensitivity (research) | FreeBayes (with quality filtering) |
 | Fastest runtime | Strelka2 (72 min on 8 threads in one historical run; align with BWA-MEM2 for it) |
-| Cohort / family joint calling | GATK HaplotypeCaller (GVCF mode; step 03a needs `-ERC GVCF` for it) |
-| Consensus approach (2+ callers agree) | DeepVariant + GATK (or all three) |
+| Cohort / family joint calling | DeepVariant gVCFs + GLnexus (step 38 with `GLNEXUS_PRESET`, or Nextflow `--pedigree` with `--glnexus_preset`; see [family analysis](multi-sample.md#family-analysis-step-38-opt-in)). GATK GVCF joint genotyping is an alternative outside the pipeline |
+| Review of discordant calls | DeepVariant, with GATK (or GATK and FreeBayes) to flag the calls they disagree on; agreement is not confirmation |
 
 **References:**
 - [PLOS ONE variant caller comparison (2024)](https://doi.org/10.1371/journal.pone.0339891)
@@ -127,9 +127,9 @@ The pipeline runs up to three SV callers and merges their output (step 22). Each
 | **Output directory** | `manta/` | `delly/` | `cnvpytor/` |
 | **Docker image** | `MANTA_IMAGE` | `DELLY_IMAGE` | `CNVPYTOR_IMAGE` |
 | **Signal types** | Paired-end + split-read | Paired-end + split-read + read-depth | Read-depth only |
-| **Best for** | DEL, DUP, INV, small indels | INV, BND (translocations) | Large CNVs (>1 kb) |
+| **Best for** | DEL, DUP, INV, small indels | INV, BND (translocations) | Large CNVs (spanning many 1,000 bp bins) |
 | **Runtime (30-40x, measured)** | 22-41 min on 8 CPUs | 21 min - 3 h 19 min, on about one core | 14-20 min on 4 CPUs |
-| **Typical call count** | 3,000-5,000 SVs | 5,000-15,000 SVs | 500-2,000 CNVs |
+| **Typical call count** | Not measured | 5,000-15,000 SVs | 500-2,000 CNVs |
 
 ### Default: Manta (with optional Delly + CNVpytor for consensus)
 
@@ -137,18 +137,19 @@ Manta is the primary SV caller because:
 
 1. **Speed.** 22-41 minutes, measured, against up to 3 h 19 min for Delly; CNVpytor (14-20 minutes) is quicker but reads depth only ([runtime](hardware-requirements.md#runtime-per-step)).
 2. **Balanced accuracy.** Good detection of deletions, duplications, inversions, and insertions with reasonable false positive rates.
-3. **Indel bonus.** Manta's `candidateSmallIndels.vcf.gz` captures indels in the 20-50 bp range that DeepVariant sometimes misses and that are below the size threshold of other SV callers.
-4. **Well-maintained.** Illumina's Manta is widely used in clinical SV pipelines.
+3. **Well-maintained.** Illumina's Manta is widely used in clinical SV pipelines.
+
+Manta also writes `candidateSmallIndels.vcf.gz`. It holds unscored, ungenotyped indel candidates (8-49 bp at Manta's default settings), meant as input to a small-variant caller such as Strelka2 (`--indelCandidates`). They are not variant calls, and no step of this pipeline reads them.
 
 ### Delly: strengths and role
 
 - **Best for inversions and balanced translocations.** Delly combines all three signal types (paired-end, split-read, read-depth) and is the most accurate caller for inversions (INV) and breakend events (BND).
-- **Higher sensitivity overall.** Delly calls more SVs than Manta (5,000-15,000 vs 3,000-5,000), catching events that Manta's more conservative filters miss.
-- **Higher false positive rate.** The extra sensitivity comes with more false calls. Step 22 marks the calls that two or more callers agree on, and the reports show that support. Agreement with Manta is not independent proof: both callers read split and paired reads.
+- **Sensitivity not compared.** Only Manta is scored against a truth set here (HG002, all PASS SVs of at least 50 bp: recall 0.23, [accuracy](accuracy.md)). There is no matching recall for Delly, and a larger call count alone does not show that a caller finds more real events.
+- **Higher false positive rate.** More calls can mean more false calls. Step 22 marks the calls that two or more callers agree on, and the reports show that support. Agreement with Manta is not independent proof: both callers read split and paired reads.
 
 ### CNVpytor: strengths and role
 
-- **Large CNV specialist.** CNVpytor is the maintained Python successor to CNVnator, using the same read-depth signal approach and making it the best tool for large copy number variants (>1 kb) including deletions, duplications, and aneuploidies.
+- **Large CNV specialist.** CNVpytor is the maintained Python successor to CNVnator, using the same read-depth signal approach and making it the best tool for large copy number variants (spanning many of its 1,000 bp bins, so tens of kb and more; a CNV of a few kb is found weakly) including deletions, duplications, and aneuploidies.
 - **Complementary signal.** Because it uses a completely different detection method (depth binning) than Manta or Delly (paired-end and split-read), CNVpytor's calls provide independent confirmation.
 - **Limited SV types.** Only detects deletions and duplications. Does not call inversions, translocations, or insertions.
 
@@ -166,7 +167,7 @@ Manta is the primary SV caller because:
 |---|---|
 | Quick SV scan | Manta only (22-41 min, measured) |
 | Balanced analysis | Manta + Delly with consensus merge (the pipeline runs them side by side: up to 3 h 19 min, Delly's time, measured) |
-| Maximum sensitivity | All three callers + consensus merge (side by side, so about the same as Manta + Delly; the merge takes seconds, measured) |
+| Fewest missed calls | All three callers, not the consensus merge (which keeps only calls two callers agree on): read AnnotSV (step 5), which takes Manta plus eligible Delly and CNVpytor deletions and duplications, and each caller's own files for calls AnnotSV leaves out, such as Delly inversions, breakends and insertions (side by side, so about the same time as Manta + Delly, measured) |
 | Large CNV focus | CNVpytor alone or CNVpytor + Manta |
 | Inversions / translocations | Delly (strongest for these SV types) |
 
@@ -189,11 +190,11 @@ Run all available callers and compare. This gives you the broadest view of your 
 
 ### High-confidence analysis
 
-Use a consensus of two or more callers. Variants called by multiple independent tools have lower false positive rates. This is the approach used by many production WGS pipelines.
+Use DeepVariant alone for single-sample accuracy. A second caller finds calls to review; it does not confirm them. Every caller here reads the same BAM from the same aligner, so agreement between them is not independent confirmation: a mapping artefact in a segmental duplication or a paralog is often called by both. Keeping only the calls both make drops every real variant the weaker caller misses, pathogenic indels included. Step 03a also runs GATK without BQSR and without variant filtering.
 
 **Recommended configuration:**
 - Alignment: BWA-MEM2 (clinical compatibility, XS tags)
-- SNP/indel: DeepVariant + GATK HaplotypeCaller (keep intersection)
+- SNP/indel: DeepVariant, plus GATK HaplotypeCaller to review discordant calls
 - SV: Manta + Delly with consensus merge
 
 **Time estimate:** more than a default run, which took about 20-21 hours from FASTQ on a 16-thread server (measured); DeepVariant alone took 8 h 50 min to 13 h 30 min.

@@ -204,7 +204,7 @@ fn annotate_without_clinvar() {
     let d = Dir::new("mito-annot");
     let vcf = d.put_gz("S_chrM_filtered.vcf.gz", MITO_VCF);
     let gn = d.put("gnomad.vcf", GNOMAD);
-    let (head, rows) = annotate(&vcf, Some(&d.path("cv.vcf.gz")), Some(&gn), false).unwrap();
+    let (head, rows) = annotate(&vcf, Some(&d.path("cv.vcf.gz")), Some(&gn), false, None).unwrap();
     assert_eq!(
         head,
         [
@@ -397,5 +397,50 @@ fn annotate_says_when_the_numt_filter_had_no_depth() {
     // Without the flag the table has no numt line, as before.
     let (code, _, _) = run(cli_of("annotate"), &["--vcf", &vcf, "--out", &out]);
     assert_eq!(code, 0);
+    assert!(!d.read("a.tsv").contains("# numt"));
+}
+
+/// The NuMT header scan must not change the message for a missing VCF: the
+/// record reader names the file first, as before the scan existed.
+#[test]
+fn annotate_missing_vcf_names_the_file() {
+    let d = Dir::new("mito-missing-vcf");
+    let out = d.path("m.tsv");
+    let (code, _, err) = run(
+        cli_of("annotate"),
+        &["--vcf", "nowhere.vcf.gz", "--out", &out],
+    );
+    assert_ne!(code, 0);
+    assert!(err.starts_with("ERROR: nowhere.vcf.gz: [Errno 2]"), "{err}");
+}
+
+/// Real GATK 4.7.0.0 NuMTFilterTool VCFs carry no GATKCommandLine header:
+/// the producer passes the measured depth via --numt-depth. Depth < 1 adds
+/// the # numt line; normal positive depth adds none.
+#[test]
+fn annotate_reads_numt_depth_from_flag_without_gatk_header() {
+    let d = Dir::new("mito-numt-flag");
+    let vcf = d.put_gz("S_chrM_filtered.vcf.gz", MITO_VCF);
+    let out = d.path("a.tsv");
+    let (code, _, err) = run(
+        cli_of("annotate"),
+        &["--vcf", &vcf, "--numt-depth", "0", "--out", &out],
+    );
+    assert_eq!(code, 0, "{err}");
+    let head: Vec<String> = d
+        .read("a.tsv")
+        .lines()
+        .take_while(|l| l.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        head[2],
+        "# numt\tNuMT filter ran at depth 0\tthe median autosomal depth was 0 (an exome has depth only inside its capture), so it marked no call as a possible NuMT"
+    );
+    let (code, _, err) = run(
+        cli_of("annotate"),
+        &["--vcf", &vcf, "--numt-depth", "30", "--out", &out],
+    );
+    assert_eq!(code, 0, "{err}");
     assert!(!d.read("a.tsv").contains("# numt"));
 }

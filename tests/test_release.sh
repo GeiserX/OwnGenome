@@ -150,6 +150,7 @@ fi
 GH
 chmod +x "$T/check-api/gh"
 check_api_path="$T/check-api:$PATH"
+measure_path="$T/measure-bin:$PATH" # the stubbed HG002 evidence run, further down
 release_sha=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].head_sha' "$fixture")
 guard_id=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].id' "$fixture")
 lint_id=$(jq -r '.runs["lint.yml"][0].workflow_runs[0].id' "$fixture")
@@ -389,6 +390,110 @@ CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.ci-ok.if = strenv(C
 expect 1 "a job condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
 cause "expected one main-push job named ci-ok"
 cp "$REPO/.github/workflows/guard.yml" "$contract/guard.yml"
+# A job with no needs runs unconditionally only with no if at all: a YAML
+# boolean false or an empty expression would skip it, or never parse.
+yq -i '.jobs.actionlint.if = false' "$contract/lint.yml"
+expect 1 "if: false on a job with no needs breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# With needs, a missing if means success(): a failed or skipped need skips
+# the job, so a required job with needs must say always() or !cancelled().
+yq -i 'del(.jobs.actionlint.if) | .jobs.actionlint.needs = ["shellcheck"]' "$contract/lint.yml"
+expect 1 "a required job with needs and no if breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# shellcheck disable=SC2016 # a literal GitHub ${{ }} expression
+CONDITION='${{ }}' yq -i '.jobs.actionlint.if = strenv(CONDITION)' "$contract/lint.yml"
+expect 1 "an empty if expression breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# Docs build (strict) skips on a pull request that is not a batch tip. The
+# contract takes a condition that is true on every other event: always() or
+# !cancelled(), then one group led by github.event_name != 'pull_request'.
+# shellcheck disable=SC2016 # a literal GitHub ${{ }} expression
+for condition in '!cancelled()' '${{ always() }}' \
+    "always() && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'lander/'))"; do
+  CONDITION="$condition" yq -i '.jobs.build.if = strenv(CONDITION)' "$contract/docs.yml"
+  expect 0 "the job condition $condition keeps the release contract" --repo "$T/contract" workflow-contract
+done
+sed "s/github.event_name != 'pull_request' ||/github.event_name == 'pull_request' ||/" \
+  "$REPO/.github/workflows/docs.yml" > "$contract/docs.yml"
+if cmp -s "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"; then
+  bad "the docs.yml mutant changed nothing: build (strict) has no batch tip condition"
+else
+  expect 1 "a batch tip condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "expected one main-push job named build (strict)"
+fi
+for condition in \
+    "!cancelled() && (github.event_name != 'push' || startsWith(github.head_ref, 'lander/'))" \
+    "(github.event_name != 'pull_request' || startsWith(github.head_ref, 'lander/'))" \
+    "!cancelled() && (github.event_name != 'pull_request' || true) && (github.event_name == 'pull_request')" \
+    "!cancelled() && (github.event_name != 'pull_request' || contains(github.head_ref, '(')) && (contains(github.head_ref, ')') && false)"; do
+  CONDITION="$condition" yq -i '.jobs.build.if = strenv(CONDITION)' "$contract/docs.yml"
+  expect 1 "the job condition $condition breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "expected one main-push job named build (strict)"
+done
+cp "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"
+# An explicit Boolean false is not a missing condition: GitHub skips the job.
+yq -i '.jobs.actionlint.if = false' "$contract/lint.yml"
+expect 1 "a required job with if: false breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# A second, conditional job with a required name can also report on a main
+# push, and the release then finds two jobs of that name.
+CONDITION="github.ref == 'refs/heads/main'" yq -i \
+  '.jobs.actionlint-again = .jobs.actionlint | .jobs.actionlint-again.name = "actionlint" | .jobs.actionlint-again.if = strenv(CONDITION)' \
+  "$contract/lint.yml"
+expect 1 "a conditional duplicate of a required job name breaks the release contract" --repo "$T/contract" workflow-contract
+cause "another job in lint.yml can also report as actionlint"
+# A skipped job still reports its name (conclusion "skipped"), so even a
+# duplicate that never runs makes two jobs of that name.
+yq -i '.jobs.actionlint-again.if = false' "$contract/lint.yml"
+expect 1 "a duplicate name on a job that never runs still breaks the contract" --repo "$T/contract" workflow-contract
+cause "another job in lint.yml can also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# A job name the contract cannot resolve may equal a required name at run
+# time, so it fails closed; one whose literal text rules the name out stays.
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='${{ inputs.tool }}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.if = false' "$contract/lint.yml"
+expect 1 "a job named by an unresolvable expression breaks the release contract" --repo "$T/contract" workflow-contract
+cause "a job name in lint.yml that cannot be resolved may also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='${{ matrix.tool }}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.strategy.matrix = {"tool": ["actionlint"], "os": ["a", "b"]}' "$contract/lint.yml"
+expect 1 "a two-axis matrix job name breaks the release contract" --repo "$T/contract" workflow-contract
+cause "a job name in lint.yml that cannot be resolved may also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='other ${{ inputs.tool }}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME)' "$contract/lint.yml"
+expect 0 "an unresolvable name that cannot equal a required name keeps the contract" --repo "$T/contract" workflow-contract
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# The bracket form and a matrix inside a function call also use the matrix:
+# GitHub appends nothing, so the name may be exactly actionlint.
+for NAME in "\${{ matrix['tool'] }}" "\${{matrix['tool']}}" "\${{ format('{0}', matrix.tool) }}" "\${{ toJSON(matrix) }}"; do
+  NAME="$NAME" yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.strategy.matrix = {"tool": ["actionlint"]}' "$contract/lint.yml"
+  expect 1 "a job named $NAME breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "a job name in lint.yml that cannot be resolved may also report as actionlint"
+  cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+done
+# Without spaces the plain form still resolves, here to a second actionlint.
+# shellcheck disable=SC2016  # a literal GitHub expression
+NAME='${{matrix.tool}}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.strategy.matrix = {"tool": ["actionlint"]} | .jobs.dynamic.if = false' "$contract/lint.yml"
+expect 1 "a job named \${{matrix.tool}} breaks the release contract" --repo "$T/contract" workflow-contract
+cause "another job in lint.yml can also report as actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# GitHub appends the matrix value to a name that does not use the matrix.
+yq -i '.jobs.actionlint.strategy.matrix = {"shard": ["one"]}' "$contract/lint.yml"
+expect 1 "a matrix on a required job without a matrix name breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named actionlint"
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
+# An empty or blank if is a condition, not a missing one.
+for CONDITION in "" "   "; do
+  CONDITION="$CONDITION" yq -i '.jobs.actionlint.if = strenv(CONDITION)' "$contract/lint.yml"
+  expect 1 "a required job with if: '$CONDITION' breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "expected one main-push job named actionlint"
+done
+cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 # E2E runs on no main push: it must run on a schedule (the nightly and
 # weekly runs on main) and on dispatch (a release's evidence), and its gate
 # e2e must run whatever its needs did.
@@ -622,6 +727,105 @@ elif grep -qF 'SNP recall 0.975550122 is below the chr20 floor 0.993734' <<< "$s
 else
   bad "below-floor scores failed for an unexpected reason: $scores"
 fi
+
+# Each floor is a decimal in (0, 1], and each class has exactly one row: a
+# zero floor disables the bound, and a second row would replace the first.
+floor_table() { printf 'class\tprecision\trecall\tf1\n%s' "$1" > "$T/score-tree/scripts/ci/hg002-accuracy-chr20.tsv"; }
+floor_case() { # WANT WHAT ROWS
+  local want=$1 what=$2 rc=0
+  floor_table "$3"
+  scores=$(bash "$score_check" scores "$T/chr20-summary.csv" 2>&1) || rc=$?
+  if [ "$want" = 0 ] && [ "$rc" = 0 ]; then
+    ok "$what"
+  elif [ "$want" != 0 ] && [ "$rc" != 0 ] && grep -qF 'invalid chr20 floor table' <<< "$scores"; then
+    ok "$what"
+  else
+    bad "$what (exit $rc): $scores"
+  fi
+}
+floor_case 1 "a zero chr20 floor is refused" \
+  $'SNP\t0.000000\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\n'
+floor_case 1 "a chr20 floor above 1 is refused" \
+  $'SNP\t1.5\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\n'
+floor_case 0 "a chr20 floor of exactly 1 is accepted" \
+  $'SNP\t1.0\t1\t1.000\nINDEL\t0.935064\t0.942857\t0.958934\n'
+floor_case 1 "a second SNP floor row is refused, not merged" \
+  $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\nSNP\t0.5\t0.5\t0.5\n'
+floor_case 1 "a floor row of an unknown class is refused" \
+  $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\nsnp\t0.5\t0.5\t0.5\n'
+floor_case 1 "a floor class with trailing space is refused" \
+  $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\nSNP \t0.5\t0.5\t0.5\n'
+floor_case 1 "a floor row with an extra column is refused" \
+  $'SNP\t0.993773\t0.993734\t0.997496\textra\nINDEL\t0.935064\t0.942857\t0.958934\n'
+floor_table $'SNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\n'
+
+# The image table records the digest each benchmark image resolved to. A
+# failed or empty docker image inspect must stop the run, not write a row
+# with no digest. The measure path runs here on stubs.
+mt="$T/measure-tree"
+mkdir -p "$mt/scripts/ci" "$T/measure-bin"
+cp "$REPO/scripts/ci/hg002-release-evidence.sh" "$mt/scripts/ci/"
+want_sha=$(printf x | sha256sum | cut -d' ' -f1)
+digest=@sha256:$(printf '0%.0s' {1..64})
+{
+  for v in DEEPVARIANT:deepvariant SAMTOOLS:samtools BCFTOOLS:bcftools HG002_HAPPY:happy; do
+    printf '%s_IMAGE=example/%s:1%s\n' "${v%%:*}" "${v#*:}" "$digest"
+  done
+  for v in HG002_CHR20_BAM HG002_CHR20_BAI HG002_V421_VCF HG002_V421_TBI HG002_V421_BED HG002_REFERENCE; do
+    printf '%s_SHA256=%s\n' "$v" "$want_sha"
+  done
+  printf 'HG002_V421_URL=https://example.invalid\n'
+} > "$mt/versions.env"
+# shellcheck disable=SC2016 # expands when the stub runs
+printf 'hg002_fetch() { printf x > "$2"; }\n' > "$mt/scripts/ci/hg002-download.sh"
+printf '#!/usr/bin/env bash\n' > "$mt/scripts/ci/gen-containers-config.sh"
+# shellcheck disable=SC2016 # expands when the stub runs
+printf '#!/usr/bin/env bash\nmkdir -p "$2/reference"; printf x > "$2/reference/GRCh38_no_alt_analysis_set.fasta"\n' \
+  > "$mt/scripts/ci/hg002-accuracy.sh"
+cat > "$T/measure-bin/nextflow" <<'NF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  case $1 in --outdir) out=$2 ;; -with-trace) : > "$2" ;; esac
+  shift
+done
+mkdir -p "$out/HG002/vcf"
+printf x > "$out/HG002/vcf/HG002.vcf.gz"
+printf x > "$out/HG002/vcf/HG002.vcf.gz.tbi"
+NF
+cat > "$T/measure-bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+if [ "$1 $2" = "image inspect" ]; then
+  case ${FAKE_INSPECT:-} in
+    fail) [[ $5 == example/samtools* ]] && exit 1 ;;
+    empty) [[ $5 == example/samtools* ]] && { echo; exit 0; } ;;
+  esac
+  echo "[\"${5%%:*}@sha256:$(printf '0%.0s' {1..64})\"]"
+  exit 0
+fi
+for a in "$@"; do
+  case $a in *:/out) out=${a%:/out} ;; hap.py) happy=1 ;; esac
+done
+[ -z "${happy:-}" ] || cp "$FAKE_SUMMARY" "$out/chr20.summary.csv"
+DOCKER
+chmod +x "$mt/scripts/ci/"*.sh "$T/measure-bin/"*
+git -C "$mt" init -q && git -C "$mt" add -A \
+  && git -C "$mt" -c user.name=t -c user.email=t@example.invalid -c commit.gpgSign=false commit -qm tree
+evidence_case() { # WANT WHAT FAKE_INSPECT
+  local want=$1 what=$2 rc=0 run
+  run="$T/measure-$3"
+  scores=$(FAKE_INSPECT=$3 FAKE_SUMMARY="$T/chr20-summary.csv" PATH="$measure_path" \
+    bash "$mt/scripts/ci/hg002-release-evidence.sh" measure "$run/work" "$run/evidence" 2>&1) || rc=$?
+  if [ "$want" = 0 ] && [ "$rc" = 0 ] && [ "$(grep -c "$digest" "$run/evidence/images.tsv")" = 4 ]; then
+    ok "$what"
+  elif [ "$want" != 0 ] && [ "$rc" != 0 ] && grep -qF 'no resolved digest for example/samtools' <<< "$scores"; then
+    ok "$what"
+  else
+    bad "$what (exit $rc): $scores"
+  fi
+}
+evidence_case 0 "the image table records every resolved digest" ok
+evidence_case 1 "a failed docker image inspect stops the evidence run" fail
+evidence_case 1 "an empty docker image inspect stops the evidence run" empty
 
 # Candidate code runs before the workflow can request publishing permissions.
 workflow="$REPO/.github/workflows/publish-release.yml"
@@ -941,6 +1145,12 @@ e2e_wf="$REPO/.github/workflows/e2e.yml"
 sched_clause="github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true'"
 for job in build-fixture settle-doubts; do
   cond=$(JOB="$job" yq -er '.jobs[strenv(JOB)].if' "$e2e_wf" | tr -s ' \n' '  ')
+  # The train-only gate (scripts/ci/check-ci-keys.sh) wraps a pull request
+  # job's condition as ${{ <gate> && (<condition>) }}: check the condition.
+  # shellcheck disable=SC2016 # a literal ${{, not an expansion
+  if [[ "$cond" == '${{ (github.event_name != '\''pull_request'\'' ||'* ]]; then
+    cond=${cond#*') && ('}; cond=${cond%' }}'*}; cond=${cond%')'}
+  fi
   if [[ "$cond" == '!cancelled() &&'* && "$cond" == *"($sched_clause)"* && "$cond" != *always\(\)* ]]; then
     ok "$job runs on a scheduled run only when e2e-scope picked cases, and never on a cancelled run"
   else

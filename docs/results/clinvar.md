@@ -17,17 +17,17 @@ The single biggest source of unnecessary anxiety in personal genomics is **VUS �
 
 ## ClinVar Star Ratings
 
-Not all ClinVar classifications are equally reliable. Each entry has a **review status** indicated by stars:
+Not all ClinVar classifications are equally reliable. Each entry has a **review status** indicated by stars. The stars say how the classification was reviewed, not a measured chance that it is right:
 
 | Stars | Review Status | Reliability |
 |---|---|---|
-| 0 | No assertion criteria | Low — submitter did not explain their reasoning |
-| 1 | Single submitter, criteria provided | Moderate — one lab's interpretation |
+| 0 | No assertion criteria provided, no classification provided, or no classification for the individual variant | Low — submitter did not explain their reasoning, or there is no classification |
+| 1 | Criteria provided, single submitter; or criteria provided, conflicting classifications | Moderate — one lab's interpretation. For conflicting classifications the labs disagree, so the class is unresolved (see [conflicting records](#conflicting-records-to-review) below) |
 | 2 | Two or more submitters, no conflict | Good — multiple labs agree |
 | 3 | Expert panel reviewed | High — reviewed by specialists |
 | 4 | Practice guideline | Highest — established clinical standard |
 
-**Focus on 2+ star entries.** Single-submitter (1-star) pathogenic calls are sometimes reclassified. If you find a scary-looking pathogenic variant with 0-1 stars, check the ClinVar entry directly at [ncbi.nlm.nih.gov/clinvar](https://www.ncbi.nlm.nih.gov/clinvar/) — look at the "Review status" and "Last evaluated" date.
+**Stars show how much review a classification has had, not whether it is right.** Most pathogenic records have one star because one lab submitted them, and a well-supported single-submitter result can be important. A 0-star record (no assertion criteria) deserves the most scrutiny. For any hit that worries you, read the ClinVar entry at [ncbi.nlm.nih.gov/clinvar](https://www.ncbi.nlm.nih.gov/clinvar/) (its "Review status" and "Last evaluated" date) and take it to a genetic counsellor.
 
 ---
 
@@ -41,15 +41,18 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 - Each line in the output VCF is a variant in your genome that matches a known ClinVar entry
 - Step 6 intersects against the **pathogenic-only** ClinVar subset (Pathogenic + Likely_pathogenic). Every hit in this output is at a position ClinVar classifies as disease-associated — benign/VUS entries are excluded at the database level
 - The `CLNSIG` field confirms the classification
+- The screen checks alleles ClinVar classifies on their own. A classification given only to a haplotype or a genotype (`CLNSIGINCL` in ClinVar's VCF) and records classified only as drug response are outside it (records with a pathogenic classification alongside drug response can still appear as hits); drug response is in the [pharmacogenomics chapter](pharmacogenomics.md)
 
 **What to expect:**
-- A handful of pathogenic/likely pathogenic hits is typical for a 30X WGS. This is a rough guide, not a measured range: the count depends on your ancestry, the ClinVar release, read depth and the caller, and step 6 counts records of every review status. Read each hit, not the count
-- Most pathogenic hits are **carrier status** (heterozygous) for recessive conditions — you carry one copy and are usually not affected
+- OwnGenome gives no typical number of hits for a 30X WGS. The count is not a measured range: it depends on your ancestry, the ClinVar release, read depth and the caller, and step 6 counts records of every review status. Read each hit, not the count
+- Many pathogenic hits are **carrier status** (heterozygous) for recessive conditions — you carry one copy and are usually not affected
+- Because step 6 keeps P/LP records at every review status and population frequency, the hits also include common zero-star records, records in dominant genes and likely artefacts, some of them homozygous. The stars and the gnomAD frequency beside each hit say which ones deserve attention
 - One heterozygous pathogenic variant in a recessive gene (like GJB2 for hearing loss) usually means you're a **carrier**. This screen can miss a second variant in the same gene (a deletion, a variant not in ClinVar, a region the reads did not cover), and a carrier result matters for a partner and a pregnancy ([carrier status](secondary-findings.md#carrier-status-is-not-disease))
 - A homozygous pathogenic variant, or a heterozygous variant in a dominant gene, needs attention
 
 **Follow up with a clinician or genetic counsellor if** (examples, not a complete list):
-- Pathogenic variant in a **dominant** gene (one copy is enough to cause disease)
+- Pathogenic variant in a **dominant** gene (one copy can cause disease or raise risk; how likely depends on the allele's penetrance)
+  - A classification that ends in `,_low_penetrance` (`Pathogenic,_low_penetrance` or `Likely_pathogenic,_low_penetrance` in `CLNSIG` and the report's Significance column) is an allele that raises the risk of the condition, but most people who carry it do not develop it, and the risk varies by variant
 - **Two** pathogenic variants for the same recessive condition. On different copies of the gene (in trans), they are evidence for the condition that needs clinical confirmation. On the same copy (in cis), they affect one copy only, but this screen can miss a variant on the other copy, so that does not prove you are only a carrier. The genotypes alone do not show which copy each sits on. Step 31 phases some close pairs ([step 31](secondary-findings.md#variant-prioritization-step-31)); for other pairs ask for help to establish the phase, which can need clinical testing (testing the parents, or long-read sequencing)
 - Pathogenic variant on the **X chromosome**: a man has one X, so one variant can cause the condition; a woman with one copy can still have signs for some conditions (for example GLA in Fabry disease, OTC, DMD), and each child has a 50% chance to inherit it
 - Pathogenic **mitochondrial** (chrM) variant: read it with the mitochondrial screen ([step 20](ancestry-and-lineage.md#mitochondrial-variants-step-20)), which measures the share of mtDNA copies that carry it
@@ -60,7 +63,7 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 
 ### Conflicting records to review
 
-ClinVar calls a record conflicting when labs disagree about it. When at least one lab calls it pathogenic or likely pathogenic, step 6 lists the ones you carry in their own table ([step 6](../06-clinvar-screen.md#conflicting-records-some-labs-call-pathogenic)). Both reports and the live page show them under "Conflicting classifications with a P/LP submission: review, not counted": the gene, the variant, the genotype, how many labs gave each class (for example `Pathogenic(2), Uncertain_significance(1)`), the stars, the condition and the call quality. They are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
+ClinVar calls a record conflicting when its submissions disagree about it. When at least one submission calls it pathogenic or likely pathogenic, step 6 lists the ones you carry in their own table ([step 6](../06-clinvar-screen.md#conflicting-records-some-labs-call-pathogenic)). Both reports and the live page show them under "Conflicting classifications with a P/LP submission: review, not counted": the gene, the variant, the genotype, how many ClinVar submissions gave each class (for example `Pathogenic(2), Uncertain_significance(1)`; one lab can submit more than once, for example for different conditions, so this is not a count of labs, and the ClinVar record names each submitter and its condition), the stars, the condition and the call quality. They are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
 
 
 ---
@@ -71,7 +74,7 @@ ClinVar calls a record conflicting when labs disagree about it. When at least on
 
 VEP annotates every variant with:
 - **Consequence type:** missense, nonsense, synonymous, splice site, etc.
-- **SIFT score:** Predicts if amino acid change is tolerated (>0.05) or damaging (<0.05)
+- **SIFT score:** Predicts if amino acid change is deleterious (below 0.05) or tolerated (0.05 or above), as Ensembl defines it. VEP rounds the score to two decimals, so a displayed 0.05 can be either: read the word VEP prints (`deleterious` or `tolerated`) for that transcript
 - **PolyPhen score:** Predicts the effect of a missense change. Read the label VEP writes beside the score (`benign`, `possibly_damaging`, `probably_damaging`). VEP uses PolyPhen-2's HumVar model, whose bands are benign (<= 0.446), possibly damaging (> 0.446 to <= 0.908) and probably damaging (> 0.908). Like SIFT, it is supporting evidence at most.
 - **gnomAD frequencies:** How common this variant is in gnomAD's exomes (`gnomADe_AF`) and genomes (`gnomADg_AF`)
 
@@ -106,10 +109,10 @@ VEP classifies variant impact as:
 
 | Impact | Types | Interpretation |
 |---|---|---|
-| HIGH | Stop gained, frameshift, splice donor/acceptor | Likely breaks the protein |
+| HIGH | Stop gained, frameshift, splice donor/acceptor, stop lost, start lost, transcript ablation or amplification | Predicted to disrupt the transcript; not always a loss of function: the effect depends on the transcript and on how the gene causes disease |
 | MODERATE | Missense, in-frame insertion/deletion | Changes the protein, may or may not matter |
 | LOW | Synonymous, splice region | Probably no functional effect |
-| MODIFIER | Intronic, intergenic, UTR | Usually non-functional |
+| MODIFIER | Intronic, intergenic, UTR | Effect hard to predict. Most have none, but deep intronic and UTR variants can change splicing or expression ([step 6's deep intronic list](../06-clinvar-screen.md#the-always-report-list)) |
 
 **Everyone has ~100-150 HIGH impact variants.** Most are in one copy (heterozygous) of non-essential genes. Don't panic at the number.
 
@@ -204,7 +207,11 @@ These are per-gene metrics (not per-variant) added to the clinical filter summar
 | pLI >= 0.9 | Loss-of-function intolerant | Same as LOEUF but older metric. LOEUF is preferred. |
 | mis_Z > 3.09 | Constrained for missense | Gene is intolerant to missense mutations — a REVEL-high missense here is more concerning |
 
-**Combining scores:** A rare variant (gnomAD AF < 0.01%) with a high CADD rank, in a constrained gene (LOEUF above), with a ClinVar pathogenic classification, deserves the closest review. Even together they are not a diagnosis: take such a variant to a clinician or a genetic counsellor. Any one of these alone is insufficient.
+**Combining scores:** These scores do not add up to a classification, and no one of them is required. For a variant ClinVar lists as pathogenic or likely pathogenic, the ClinVar record is the main evidence. Check that its condition fits the gene and the inheritance, and check its review status in the star table above: a practice guideline (four stars) carries the most weight, then an expert panel (three stars), then several submitters with no conflict (two stars).
+
+Then check your own call (genotype, depth, allele balance) and whether the number of copies fits the inheritance. One detected pathogenic allele for an autosomal recessive condition is usually consistent with carrier status, but a screen can miss a second allele (another variant in the same gene, a deletion, or a region it does not read well), so the copy count alone cannot rule out the condition. The record cannot tell you that your call is real.
+
+In this report, the raw CADD, REVEL, AlphaMissense and SpliceAI scores are supporting information, useful mainly for variants ClinVar has not classified; they do not lower a well-reviewed P/LP record. ClinGen's calibrated thresholds can give some tools, REVEL among them, more than supporting weight, but this report does not apply them. Which constraint measure is relevant depends on the variant type and the disease mechanism. Loss-of-function constraint (LOEUF, pLI) helps only for a loss-of-function variant in a gene where losing one copy causes disease. Missense constraint (mis_Z) can help assess a missense variant. Many disease genes are not constrained for loss of function, among them BRCA1 and BRCA2 (adult-onset cancer) and genes of recessive conditions such as CFTR and HFE. Rarity is no requirement either: some pathogenic founder and recessive alleles are above 0.01% in gnomAD.
 
 ---
 

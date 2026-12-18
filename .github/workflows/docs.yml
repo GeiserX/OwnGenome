@@ -6,8 +6,9 @@ name: Docs
 # so the source is "GitHub Actions" and there is no gh-pages branch. Until
 # then the deploy job fails, which is the test that the switch happened.
 #
-# Every pull request into main runs the strict site build and link checks. Every
-# main push has a strict check too. Only pushes that change build inputs
+# Every batch tip into main runs the strict site build and link checks; the
+# required check `build (strict)` that verifies them runs on batch tips only.
+# Every main push has a strict check too. Only pushes that change build inputs
 # rebuild and deploy the site.
 #
 # The site is published as a Pages artifact: no gh-pages branch, no
@@ -34,11 +35,22 @@ permissions:
 
 jobs:
   scope:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
+      # The first job of a PR run, so a PR run that fails here still records
+      # which main it tested. Only the action is checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: .github/actions/verify-pr-merge
+          persist-credentials: false
+      - uses: ./.github/actions/verify-pr-merge
+        if: github.event_name == 'pull_request'
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push'
         with:
@@ -67,12 +79,13 @@ jobs:
 
   build-site:
     needs: scope
-    if: needs.scope.outputs.run == 'true'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (needs.scope.outputs.run == 'true') }}
     # Only the static site and screenshots ship. Both Cargo commands
     # can share compiled dependencies without debug symbols.
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     # Runs where OG_LINUX_RUNNER says; a pull request uses our own runners
     # only when GeiserX opened it from a branch of this repo.
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -85,6 +98,13 @@ jobs:
         if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Zensical is third-party Python, so it runs inside the pinned interpreter
       # image of versions.env, never on the runner's own Python (og dev
@@ -136,7 +156,7 @@ jobs:
 
       # What the strict build does not check: a page in no nav entry, a nav
       # entry for a missing file, a missing image, a /rooted link, a raw <title>
-      # in a page (og dev site-check, rust/crates/og-dev/src/site_check.rs; its
+      # in a page (og dev site-check, rust/crates/og-dev/src/site_check/; its
       # tests plant each fault in rust/crates/og-dev/tests/site_check.rs).
       # Skip checking HTML inside demo/, which is a JS-rendered live-site app
       # tested by og-browser; links from docs into demo/ are still verified.
@@ -167,10 +187,14 @@ jobs:
         with:
           path: site
 
+  # The required check. It runs on batch tips, main pushes and manual runs.
+  # An ordinary pull request lands only through a batch tip, which runs it on
+  # the combined code, so on the pull request itself it skips (the tip key,
+  # as scripts/ci/check-ci-keys.sh checks it) and frees a runner slot.
   build:
     name: build (strict)
     needs: [scope, build-site]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -188,7 +212,7 @@ jobs:
 
   deploy:
     # Publish only after a scoped build, on main pushes or dispatches.
-    if: needs.scope.outputs.run == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (needs.scope.outputs.run == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main') }}
     needs: [scope, build]
     # Always GitHub-hosted: the Pages deploy trusts GitHub's runner identity.
     runs-on: ubuntu-latest

@@ -1,0 +1,1 @@
+- `og lookup` now applies its genotype-quality floor of 20 to a fractional GQ, as FreeBayes writes it. A call or gVCF reference block with GQ 4.7 used to read as a usable genotype and count toward gene coverage; it now reads "no usable call (genotype quality below 20 ...)" and does not count.

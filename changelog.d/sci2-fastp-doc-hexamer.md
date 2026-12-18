@@ -1,0 +1,1 @@
+- The fastp guide now explains uneven base content at WGS read starts by how the library was fragmented (enzymes or Tn5 tagmentation), not by random hexamer priming, which is an RNA-seq effect.

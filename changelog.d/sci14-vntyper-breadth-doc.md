@@ -1,0 +1,1 @@
+- docs: the VNtyper guide now says a no-call is negative only when at most half of the MUC1 VNTR is without reads, and not assessed when more than half is.

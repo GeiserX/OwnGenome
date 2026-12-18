@@ -23,8 +23,10 @@ pub const LEVELS: [(&str, &str); 2] = [
     ("region", "Regional groups"),
 ];
 
-/// The groups of one level worth a line: every continental group of 1% or
-/// more, a regional one of 1% or more or whose bootstrap range reaches 5%.
+/// The groups of one level worth a line: one of 1% or more, or whose
+/// bootstrap range reaches 5%, at both levels. A small fraction with a wide
+/// range is not nothing, and a regional group is never shown without its
+/// continent.
 pub fn rows(d: &Value, level: &str) -> Result<Vec<Value>, Malformed> {
     let at = format!("{PATH}.{level}[]");
     let mut out = Vec::new();
@@ -34,11 +36,10 @@ pub fn rows(d: &Value, level: &str) -> Result<Vec<Value>, Malformed> {
             continue;
         }
         let keep = number(f, &format!("{at}.fraction"))? >= 0.01
-            || (level == "region"
-                && match get(&r, "high", &at)?.filter(|v| truthy(v)) {
-                    Some(h) => number(h, &format!("{at}.high"))? >= 0.05,
-                    None => false,
-                });
+            || match get(&r, "high", &at)?.filter(|v| truthy(v)) {
+                Some(h) => number(h, &format!("{at}.high"))? >= 0.05,
+                None => false,
+            };
         if keep {
             out.push(r);
         }

@@ -156,7 +156,7 @@ fi
 echo "  Population frequency: ${FREQ_NAME:-none in the VEP output (no tier is filtered by frequency)}"
 echo "  ClinVar tier: ${CLINVAR_PLAN}"
 echo "  CADD scores: $([ "$HAS_CADD" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')$([ "$HAS_CADD_INDEL" -eq 1 ] && echo ' (+indels)')"
-echo "  SpliceAI scores: $([ "$HAS_SPLICEAI" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')$([ "$HAS_SPLICEAI_INDEL" -eq 1 ] && echo ' (+indels)')"
+echo "  SpliceAI scores: $([ "$HAS_SPLICEAI" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')$([ "$HAS_SPLICEAI_INDEL" -eq 1 ] && echo ' (+indels: only 1-base insertions and 1-4 base deletions in genes are scored)')"
 echo "  REVEL scores: $([ "$HAS_REVEL" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')"
 echo "  AlphaMissense: $([ "$HAS_ALPHAMISSENSE" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')"
 echo "  gnomAD constraint: $([ "$HAS_CONSTRAINT" -eq 1 ] && echo 'available' || echo 'not downloaded')"
@@ -362,7 +362,8 @@ if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
     mv ${C}/${SAMPLE}_spliceai_high.vcf.gz.tmp ${C}/${SAMPLE}_spliceai_high.vcf.gz && \
     bcftools index -f -t ${C}/${SAMPLE}_spliceai_high.vcf.gz"
   SPLICEAI_COUNT=$(count "${SAMPLE}_spliceai_high.vcf.gz")
-  echo "  Found: ${SPLICEAI_COUNT} cryptic splice variants (SpliceAI >= 0.2)"
+  echo "  Found: ${SPLICEAI_COUNT} cryptic splice variants (SpliceAI >= 0.2, among the scored variants)"
+  echo "  Not scored, so not in this tier: indels other than 1-base insertions and 1-4 base deletions, and variants outside genes"
   MERGE_FILES="${MERGE_FILES} ${C}/${SAMPLE}_spliceai_high.vcf.gz"
 fi
 
@@ -403,11 +404,13 @@ TOTAL_COUNT=$(count "${SAMPLE}_clinical.vcf.gz")
 # Summary TSV: one row per variant. IMPACT, GENE and Consequence are the
 # ranked transcript's (TRANSCRIPT: MANE, CANONICAL or ANY), WORST_IMPACT and
 # WORST_Consequence the worst over every transcript. FREQ_TIER, CALL_CHECK and
-# CALL_WHY come from og vcf csq-rank. A score, frequency or FORMAT field the
-# input does not carry is written as '.'.
+# CALL_WHY come from og vcf csq-rank. CADD_PHRED is the indel score
+# (INFO/CADD_PHRED_indel) where step 30 gave one, else the SNV score. A score,
+# frequency or FORMAT field the input does not carry is written as '.'.
 echo ""
 echo "Generating human-readable summary..."
 COL_CADD='.'; [ "$HAS_CADD" -eq 1 ] && COL_CADD='%INFO/CADD_PHRED'
+COL_CADD_INDEL='.'; [ "$HAS_CADD_INDEL" -eq 1 ] && COL_CADD_INDEL='%INFO/CADD_PHRED_indel'
 COL_REVEL='.'; [ "$HAS_REVEL" -eq 1 ] && COL_REVEL='%INFO/REVEL'
 COL_AM='.'; has_info AM_class && COL_AM='%INFO/AM_class'
 COL_FREQ='.'; has_field MAX_AF && COL_FREQ='%MAX_AF'
@@ -418,12 +421,20 @@ SUMMARY="${OUTDIR}/${SAMPLE}_clinical_summary.tsv"
 printf 'CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tMAX_AF\tCADD_PHRED\tREVEL\tAM_CLASS\tTRANSCRIPT\tWORST_IMPACT\tWORST_Consequence\tFREQ_TIER\tGQ\tDP\tAD\tCALL_CHECK\tCALL_WHY\n' > "${SUMMARY}.tmp"
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bcftools +split-vep "${C}/${SAMPLE}_clinical.vcf.gz" -s worst \
-    -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\t%INFO/PGP_IMPACT\t%INFO/PGP_GENE\t%INFO/PGP_CSQ\t${COL_FREQ}\t${COL_CADD}\t${COL_REVEL}\t${COL_AM}\t%INFO/PGP_TX\t%IMPACT\t%Consequence\t%INFO/PGP_FREQ[\t${COL_GQ}\t${COL_DP}\t${COL_AD}]\t%INFO/PGP_CALL\t%INFO/PGP_CALL_WHY\n" \
+    -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\t%INFO/PGP_IMPACT\t%INFO/PGP_GENE\t%INFO/PGP_CSQ\t${COL_FREQ}\t${COL_CADD}\t${COL_CADD_INDEL}\t${COL_REVEL}\t${COL_AM}\t%INFO/PGP_TX\t%IMPACT\t%Consequence\t%INFO/PGP_FREQ[\t${COL_GQ}\t${COL_DP}\t${COL_AD}]\t%INFO/PGP_CALL\t%INFO/PGP_CALL_WHY\n" \
   >> "${SUMMARY}.tmp"
-# An empty SYMBOL (an intergenic worst consequence) is written as '.'. AM_CLASS
-# is '.' unless the ranked consequence is missense: step 30's AlphaMissense
-# class may belong to another transcript, where the change is missense.
-awk -F'\t' 'BEGIN {OFS = "\t"} NR > 1 && $7 == "" {$7 = "."} NR > 1 && $8 !~ /missense_variant/ {$12 = "."} {print}' "${SUMMARY}.tmp" > "${SUMMARY}.tmp2"
+# An empty SYMBOL (an intergenic worst consequence) is written as '.'. The
+# indel CADD score (column 11 of a row) goes into CADD_PHRED, column 10, when
+# there is one, and the column is dropped. AM_CLASS (column 13 before the
+# drop) is '.' unless the ranked consequence is missense: step 30's
+# AlphaMissense class may belong to another transcript, where the change is
+# missense.
+awk -F'\t' 'BEGIN {OFS = "\t"} NR == 1 {print; next} {
+  if ($7 == "") $7 = "."
+  if ($11 != ".") $10 = $11
+  if ($8 !~ /missense_variant/) $13 = "."
+  out = $1; for (i = 2; i <= NF; i++) if (i != 11) out = out OFS $i; print out
+}' "${SUMMARY}.tmp" > "${SUMMARY}.tmp2"
 mv "${SUMMARY}.tmp2" "${SUMMARY}.tmp"
 
 # gnomAD gene constraint columns (og table constraint-join exits non-zero when
@@ -456,7 +467,7 @@ echo "    Deleterious missense:        ${MISSENSE_COUNT}"
 echo "  Frequency filter: ${FREQ_NAME:-none (no frequency field in the VEP output)}"
 echo "  Weak genotype calls (CALL_CHECK=weak, check the reads): ${WEAK_COUNT}"
 [ "$UNVERIFIED_COUNT" -gt 0 ] && \
-echo "  Unverified genotype calls (CALL_CHECK=unknown, no GQ, DP or AD to judge): ${UNVERIFIED_COUNT}"
+echo "  Unverified genotype calls (CALL_CHECK=unknown: no GQ, DP or AD to judge, or a partial genotype): ${UNVERIFIED_COUNT}"
 echo ""
 echo "  Output files:"
 echo "    ${OUTDIR}/${SAMPLE}_clinical.vcf.gz              (combined)"

@@ -15,6 +15,7 @@ Raw sequencing data from Illumina DRAGEN comes in ORA format. All downstream too
 Illumina's DRAGEN ORA Decompression Software requires acceptance of its end-user licence. Read the [Illumina agreement](https://support.illumina.com/content/dam/illumina-support/documents/downloads/software/dragen-decompression/1000000139522_02_Ora_Decompression_SW_EULA.pdf) before downloading, installing, or using `orad`.
 
 - `orad` binary (download from Illumina). The script is checked against orad 2.7.0, from https://webdata.illumina.com/downloads/software/dragen-decompression/orad.2.7.0.linux.tar.gz
+- The ORA reference directory: the `oradata/` folder that comes with `orad` (in the 2.7.0 download, `orad.2.7.0.linux/oradata`). It holds the default human reference, which decompresses human ORA files. The reference is per species, not per sequencing run, so your lab or provider does not need to send one. For other species, download the reference that compressed the files from Illumina's ORA support site and extract it into `oradata/`: https://help.ora.illumina.com/product-guides/dragen-ora-decompression/references-installation
 - Sufficient disk space: ORA→FASTQ.gz expands ~5x (e.g., a 30X genome is 15-20 GB of ORA and 60-90 GB of FASTQ.gz)
 
 ## Command
@@ -26,6 +27,7 @@ export GENOME_DIR=/path/to/your/data
 export SAMPLE=your_name
 
 # Arguments: <sample> <ora_reference_dir> <ora_file>; run once for R1 and once for R2
+# /path/to/oradata is the oradata/ folder that came with orad (for example orad.2.7.0.linux/oradata)
 ./scripts/01-ora-to-fastq.sh $SAMPLE /path/to/oradata /path/to/${SAMPLE}_S1_L001_R1_001.fastq.ora
 ./scripts/01-ora-to-fastq.sh $SAMPLE /path/to/oradata /path/to/${SAMPLE}_S1_L001_R2_001.fastq.ora
 ```
@@ -49,5 +51,5 @@ cat ${SAMPLE}_S1_L00*_R2_001.fastq.gz > ${SAMPLE}_R2.fastq.gz
 ```
 
 ## Notes
-- ORA reference files must match the sequencing run (provided alongside ORA files)
+- The ORA reference is Illumina's species reference, not a file of your run. Human data uses the one in `orad`'s `oradata/` folder (see Prerequisites)
 - If you receive FASTQ.gz directly (e.g., from a resequencing service), skip this step

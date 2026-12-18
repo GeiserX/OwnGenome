@@ -852,3 +852,49 @@ fn legacy_withholding_takes_precedence_over_a_saved_clinical_grade() {
         );
     }
 }
+
+/// A custom HLA/KIR locus or a shipped HLA locus on another region reads
+/// uncalibrated for target mismatch, not for another distance, in both text
+/// and HTML.
+#[test]
+fn custom_hla_or_moved_region_is_not_counted_as_another_distance() {
+    let locus = |name: &str, region: &str, reason: &str| {
+        format!(
+            r#"{{"locus": "{name}", "region": "{region}", "status": "called", "genotype": "a.1,b.2",
+                "haplotype_1": "a.1", "haplotype_2": "b.2", "quality": "40", "total_reads": "900",
+                "unexplained_reads": "10", "weighted_distance": "4", "warnings": ".", "filter": "uncalibrated",
+                "reason": "{reason}", "primary": "."}}"#
+        )
+    };
+    let dist_why = "the authors set this filter on a minimizer distance, and this weighted distance \
+        is an edit distance (dist_type edit); by its rule alone it passes";
+    let s = summary(&section(
+        "locityper",
+        "Locityper second opinion at hard loci",
+        "53",
+        &format!(
+            r#"{{"called": 3, "passed": 0, "loci": [{}, {}, {}]}}"#,
+            locus("HLA-DRB1", "chr6:32484348-32593538", dist_why),
+            locus("HLA-X", "chr6:1-2", UNCALIBRATED_WHY),
+            locus("HLA-DQB1", "chr6:100-200", UNCALIBRATED_WHY),
+        ),
+    ));
+    let (txt, page) = reports(&s);
+    assert!(
+        txt.contains(
+            "uncalibrated (outside HLA and KIR, so neither pass nor fail): 2; uncalibrated at HLA \
+             and KIR (a distance the filter was not set on): 1\n"
+        ),
+        "{txt}"
+    );
+    let card = frame(&page, "locityper");
+    assert!(
+        card.contains(
+            "2 uncalibrated outside HLA and KIR, 1 uncalibrated at HLA and KIR (another distance)"
+        ),
+        "{card}"
+    );
+    // Per-row reason stays unchanged.
+    assert!(txt.contains(UNCALIBRATED_WHY), "{txt}");
+    assert!(txt.contains(dist_why), "{txt}");
+}

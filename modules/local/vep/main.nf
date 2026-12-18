@@ -7,9 +7,10 @@
     known variant and gets no frequency, so the clinical filter would show a
     common allele as "frequency unknown". This keeps the PASS records ('.'
     too), splits multiallelic records and left-aligns indels against the
-    reference (bcftools norm -m -any -f), keeps the AD sum of a split when
-    the header defines AD (--keep-sum AD), drops the half whose genotype
-    carries no ALT (0/0), and leaves out the records of a contig the
+    reference (bcftools norm -m -any -f), writes the other ALT of a split
+    1/2 as missing (--multi-overlaps ., so 1/. and ./1, never a REF copy),
+    keeps the AD sum of a split when the header defines AD (--keep-sum AD),
+    drops the half whose genotype carries no ALT (0/.), and leaves out the records of a contig the
     reference lacks, saying how many contigs that is.
 
     Equivalent to: the normalisation in scripts/13-vep-annotation.sh, the
@@ -41,6 +42,8 @@ process VEP_NORM {
     # -T keeps the contigs the reference holds: bcftools norm stops at the
     # first record whose contig the FASTA lacks. -c wx warns on a REF base
     # that differs and leaves the record out, as step 13 does.
+    # --multi-overlaps . writes the other ALT of a split 1/2 as missing
+    # (1/. and ./1), not as a REF copy (1/0 and 0/1).
     awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > \$T
     OFF_REF=\$(bcftools index -s ${vcf} \\
         | awk -F'\\t' 'NR == FNR {ref[\$1] = 1; next} \$3 > 0 && !(\$1 in ref) {n++} END {print n + 0}' ${reference_fai} -)
@@ -53,7 +56,7 @@ process VEP_NORM {
     # bcftools early and, under pipefail, fail the test.
     HDR=\$(bcftools view -h \$P)
     case "\$HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM="--keep-sum AD" ;; esac
-    if ! bcftools norm -m -any \$KEEP_SUM -c wx -f ${reference} -T \$T -Oz -o \$N \$P 2> norm.log; then
+    if ! bcftools norm -m -any --multi-overlaps . \$KEEP_SUM -c wx -f ${reference} -T \$T -Oz -o \$N \$P 2> norm.log; then
         cat norm.log >&2
         exit 1
     fi
@@ -87,11 +90,84 @@ process VEP_NORM {
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    VEP_CLINVAR_NORM — the --clinvar file split and left-aligned, for VEP --custom
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    VEP --custom with type=exact matches an allele only as both files write
+    it, and VEP_NORM left-aligns the sample, so ClinVar goes in left-aligned
+    too: an indel ClinVar writes right-shifted in a repeat would otherwise
+    get no ClinVar_CLNSIG. The same commands as the screen's copy
+    (CLINVAR_SCREEN step 1 and scripts/06): the records on the reference's
+    contigs (bcftools norm stops at the first record whose contig the FASTA
+    lacks), multiallelic records split and indels left-aligned against the
+    reference. Runs once per run; every VEP task reads its output.
+
+    Equivalent to: the ClinVar copy scripts/13-vep-annotation.sh gives VEP
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+*/
+
+process VEP_CLINVAR_NORM {
+    tag "clinvar"
+    label 'process_low'
+
+    input:
+    // Staged in a folder of their own, so an input named like the output
+    // cannot be the file bcftools sort writes.
+    path(clinvar, stageAs: 'clinvar_in/*')
+    path(clinvar_index, stageAs: 'clinvar_in/*')  // staged beside it
+    path(reference)
+    path(reference_fai)  // staged beside the FASTA
+
+    output:
+    path("clinvar*_vep.norm.vcf.gz"),     emit: vcf
+    path("clinvar*_vep.norm.vcf.gz.tbi"), emit: index
+    path "versions.yml",                  emit: versions
+
+    when:
+    task.ext.when == null || task.ext.when
+
+    script:
+    """
+    # Preserve the P/LP-subset marker in the normalized filename so og lookup
+    # still recognizes the subset while keeping full-ClinVar inputs distinct.
+    case "${clinvar}" in
+        *clinvar_pathogenic*) OUT=clinvar_pathogenic_vep.norm.vcf.gz ;;
+        *)                    OUT=clinvar_vep.norm.vcf.gz ;;
+    esac
+    awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > clinvar_vep_contigs.tmp.tsv
+    # Sorted after norm: left-alignment can move a record behind one bcftools
+    # norm has already written, and bcftools index refuses an unsorted file.
+    bcftools view -T clinvar_vep_contigs.tmp.tsv -Ou ${clinvar} \\
+        | bcftools norm -m -any -c w -f ${reference} -Ou - \\
+        | bcftools sort -Oz -o "\${OUT}" -
+    bcftools index -t "\${OUT}"
+    rm -f clinvar_vep_contigs.tmp.tsv
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+
+    stub:
+    def out = clinvar.name.contains('clinvar_pathogenic') ? 'clinvar_pathogenic_vep.norm.vcf.gz' : 'clinvar_vep.norm.vcf.gz'
+    """
+    touch ${out} ${out}.tbi
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+}
+
+/*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     VEP — Ensembl Variant Effect Predictor
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Full functional annotation: consequence, SIFT, PolyPhen, gnomAD AF, ClinVar,
     regulatory features, etc. Uses offline cache for reproducibility. With
-    --clinvar, the same ClinVar file the screen reads is added with --custom:
+    --clinvar, the same ClinVar file the screen reads, split and left-aligned
+    by VEP_CLINVAR_NORM as the sample is, is added with --custom:
     its CLNSIG, CLNREVSTAT and CLNDN as ClinVar_CLNSIG, ClinVar_CLNREVSTAT and
     ClinVar_CLNDN, so the clinical filter's ClinVar tier follows a refresh of
     that file instead of the cache release.

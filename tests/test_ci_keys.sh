@@ -24,7 +24,10 @@ DEP="${SAME} && (startsWith(github.head_ref, 'renovate/') || startsWith(github.h
 plant() {
   local d="${T}/$1"; shift
   mkdir -p "${d}/.github/workflows"
-  printf '%s\n' "name: x" "jobs:" "$@" > "${d}/.github/workflows/x.yml"
+  if [[ "$d" == "$T/good" || "$d" == "$T/both" ]]; then
+    cp "$REPO/.github/workflows/train.yml" "$d/.github/workflows/"
+  fi
+  printf '%s\n' "jobs:" "  x:" "$@" > "${d}/.github/workflows/x.yml"
   echo "$d"
 }
 # expect WANT WHAT DIR [CAUSE]
@@ -61,6 +64,49 @@ expect 1 "an upper-case context fails" \
   "$(plant upper "    if: \${{ ${TIP} }}" "    if: \${{ startsWith(github.HEAD_REF, 'lander/') }}")" "x.yml:4"
 expect 1 "a key only in a comment does not count" "$(plant comment "    # if: \${{ ${TIP} }}")" "no workflow holds the tip key"
 expect 1 "a tree with no tip key fails" "$(plant none "    if: \${{ ${DEP} }}")" "no workflow holds the tip key"
+
+# Exercise the parsed job graph, including jobs that run after skipped needs.
+d="$T/jobs"
+w="$d/.github/workflows"
+mkdir -p "$w"
+cp "$REPO/.github/workflows/train.yml" "$w/"
+gate="(github.event_name != 'pull_request' || (${TIP}))"
+cat > "$w/jobs.yaml" <<YAML
+on: [pull_request, push]
+jobs:
+  root:
+    if: \${{ ${gate} }}
+    runs-on: ubuntu-latest
+    steps: [{run: 'true'}]
+  child:
+    needs: root
+    runs-on: ubuntu-latest
+    steps: [{run: 'true'}]
+YAML
+expect 0 "a child can inherit its guarded root" "$d"
+cp "$w/jobs.yaml" "$T/jobs.orig"
+cp "$w/train.yml" "$T/train.orig"
+fault() {
+  local file=$1 expr=$2 cause=$3 label=$4
+  cp "$T/jobs.orig" "$w/jobs.yaml"
+  cp "$T/train.orig" "$w/train.yml"
+  yq -i "$expr" "$w/$file" || { bad "could not plant $label"; return; }
+  expect 1 "$label" "$d" "$cause"
+}
+fault jobs.yaml 'del(.jobs.root.if)' 'job root' "ungated root"
+fault jobs.yaml '.jobs.root.if |= sub(" }}$"; " || true }}")' 'job root' "gate OR true"
+fault jobs.yaml '.jobs.root.if |= sub(" }}$"; " && (false) || (true) }}")' 'job root' "OR outside the group"
+fault jobs.yaml '.jobs.child.if = "always()"' 'job child' "always after skipped needs"
+fault jobs.yaml '.jobs.child.if = "!cancelled()"' 'job child' "uncancelled after skipped needs"
+fault jobs.yaml '.jobs.child.name = "train-ok" | .on = "push"' 'duplicate' "duplicate check on push"
+fault train.yml 'del(.jobs.train-ok)' 'unconditional train-ok' "missing check"
+fault train.yml '.jobs.train-ok.if = "true"' 'unconditional train-ok' "conditional train-ok"
+fault train.yml '.on.workflow_dispatch = null' 'unconditional train-ok' "manual train-ok"
+fault train.yml '.on.pull_request.paths = ["docs/**"]' 'unconditional train-ok' "filtered train-ok"
+fault train.yml '.jobs.train-ok.steps[0].run = "exit 0"' 'unconditional train-ok' "green on cars"
+fault train.yml 'del(.jobs.train-ok.steps[3])' 'unconditional train-ok' "no ruleset check on tips"
+fault train.yml '.jobs.train-ok.steps[3].if = "false"' 'unconditional train-ok' "skipped ruleset check"
+fault train.yml '.jobs.train-ok.steps[3].continue-on-error = true' 'unconditional train-ok' "ruleset check allowed to fail"
 
 [ "$fails" -eq 0 ] || { echo "${fails} failure(s)"; exit 1; }
 echo "All CI key checks passed."

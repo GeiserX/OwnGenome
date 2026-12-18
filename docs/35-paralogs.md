@@ -60,7 +60,7 @@ With Nextflow: `--tools ...,parascopy --parascopy_data ${GENOME_DIR}/reference/p
 ## What the Script Does Internally
 
 1. `parascopy depth`: background read depth of the sample, over Parascopy's GRCh38 windows (or `PARASCOPY_DEPTH_BED`).
-2. For each row of the catalog: `samtools view -c` counts the reads over the row's region, then `parascopy cn-using models_GRCh38_1KGP/<population>/<model>` gives the copy number of the locus with those model parameters. A row whose model is not installed, whose region has no read (or whose reads `samtools` could not count), or on which Parascopy fails or writes no result file is not assessed: its table holds one row that says so, with the reason, and the other rows still run. Before any of this the step stops on a catalog row it cannot use: a malformed model, region or table name, a table name used twice, or the table names `hba` and `paraphase`, which other tables use.
+2. For each row of the catalog: `samtools view -c` counts the reads over the row's region (for SMN1, also over SMN2's copy of exon 7 c.840, chr5:70076526: with no SMN1 copy left, the reads there align to SMN2, and Parascopy reads both copies together), then `parascopy cn-using models_GRCh38_1KGP/<population>/<model>` gives the copy number of the locus with those model parameters. A row whose model is not installed, whose region has no read (or whose reads `samtools` could not count), or on which Parascopy fails or writes no result file is not assessed: its table holds one row that says so, with the reason, and the other rows still run. Before any of this the step stops on a catalog row it cannot use: a malformed model, region or table name, a table name used twice, or the table names `hba` and `paraphase`, which other tables use.
 3. Writes one row per region of each locus profile to `${SAMPLE}_<table>_copy_number.tsv` (`${SAMPLE}_smn_copy_number.tsv` for the SMN1 row).
 4. `samtools bedcov` (in the Parascopy image) sums the depth over HBA2, HBA1 and two flanks, once over every read and once over reads of mapping quality 1 or more (`-Q 1`), and `og cn call --locus HBA` (the copy-number engine, on the HBA row of `bin/cn_loci.tsv`; see [Copy number from depth](cn-loci.md)) writes `${SAMPLE}_hba_copy_number.tsv`. A failure here prints a warning and writes a table that says not assessed; the SMN result stands.
 5. The gene-dosage rows (HP, LCE3BC, CCL3L1) the same way, into `${SAMPLE}_cn_dosage.tsv` ([the gene-dosage rows](cn-loci.md#the-gene-dosage-rows)).
@@ -202,7 +202,7 @@ with every read counted whatever its mapping quality (duplicates, secondary and 
 | 2 | alpha-thalassaemia trait: both genes lost on one chromosome (`--/aa`, as `--SEA`) or one on each (`-a/-a`); depth cannot tell these apart, and only the first puts a child at risk of Hb Bart's with a partner who carries the same |
 | 1 | the pattern of HbH disease |
 | 0 | the pattern of Hb Bart's hydrops fetalis |
-| 5 or more | a triplication (`aaa/aa`) |
+| 5 or more | an estimated copy gain, compatible with a triplication (`aaa/aa`) or another configuration. No effect alone, but with a beta-thalassaemia variant it can make the anaemia worse (variable); the configuration and its phase need a clinical test |
 
 It says **not assessed**, with the reason, when either flank's mean depth is under 8x, when the two flanks differ by more than a factor of 1.5 (a deletion reaching a flank, or uneven coverage), when reads of mapping quality 0 make up under 2% of the depth over the two genes (unless the estimate rounds to 0, where no read is left to judge by), or when the estimate lies more than 0.3 from a whole number.
 
@@ -220,14 +220,14 @@ Limits:
 CYP21A2 sits in the RCCX module (C4, CYP21, TNX), which most chromosomes carry twice: one module holds CYP21A2, the other its pseudogene CYP21A1P, about 98% identical. Most CYP21A2 changes that cause 21-hydroxylase deficiency come from the pseudogene: a 30 kb deletion that fuses CYP21A1P's 5' part to CYP21A2's 3' part, or a conversion that copies a pseudogene base into CYP21A2 (Mandelker 2016, PMID 27228465). ACMG lists the gene among the carrier screening genes (Gregg 2021, PMID 34285390). The CYP21A2 row of `bin/cn_loci.tsv` reads both from short reads ([the CYP21A2 row](cn-loci.md#the-cyp21a2-row)):
 
 - **The module total**: the depth over CYP21A2 and the matching stretch of CYP21A1P, added up, against single-copy sequence on each side of the duplication. Four with two modules per chromosome. C4 copy number belongs to Parascopy's C4A model, so both stretches start where that model ends.
-- **The CYP21A2 copies at each site**: at six paralogous sequence variant (PSV) sites, In2G (c.293-13A/C>G), I172N, V237E (the exon 6 cluster), V281L, Q318X and R356W, the reads with CYP21A2's base and the reads with CYP21A1P's base, counted at both genes' positions together and whatever their mapping quality. The share of CYP21A2 bases times the module total is the number of copies that carry CYP21A2's sequence there.
+- **The CYP21A2 copies at each site**: at six paralogous sequence variant (PSV) sites, In2G (c.293-13A/C>G), c.518T>A (p.Ile173Asn, legacy I172N), c.713T>A (p.Val238Glu, legacy V237E, one of the three sites of the exon 6 cluster; the other two are not read), c.844G>T (p.Val282Leu, legacy V281L), c.955C>T (p.Gln319Ter, legacy Q318X) and c.1069C>T (p.Arg357Trp, legacy R356W), the reads with CYP21A2's base and the reads with CYP21A1P's base, counted at both genes' positions together and whatever their mapping quality. The share of CYP21A2 bases times the module total is the number of copies that carry CYP21A2's sequence there.
 
 The `finding`:
 
 | Finding | When | Reading |
 |---|---|---|
 | `none` | the module total is 4 or more and no site is low | no sign of the deletion or of a conversion at the six sites |
-| `deletion` | the module total is under 4 and a site is low | the pattern of the 30 kb chimeric deletion, or of a CYP21A2 deletion |
+| `deletion` | the module total is under 4 and a site is low | the pattern of a 30 kb RCCX deletion: a CYP21A1P/CYP21A2 chimera, or a TNXA/TNXB chimera (CAH-X), which removes CYP21A2 and also affects TNXB. Short reads cannot tell which or find the junction; a clinical laboratory confirms it and chooses the test |
 | `conversion` | the module total is 4 or more and a site is low: its estimate is more than 0.6 copies under the larger of the median site's count and 2 | a possible conversion at that site; `conversion_sites` names it |
 | `pseudogene_deletion` | the module total is under 4 and no site is low | most often a CYP21A1P deletion, common and not a carrier finding; an attenuated CYP21A1P/CYP21A2 chimera (junction before In2G, so P30L and the promoter only; a mild CAH allele) reads the same, so a clinical test tells them apart |
 
@@ -338,7 +338,7 @@ PLATFORM=hifi ./scripts/02b-alignment-longread.sh your_name   # writes aligned_l
 | `ALIGN_DIR` | `aligned_longread` | The folder of `<sample>_sorted.bam`. |
 | `PARAPHASE_REGIONS` | all regions | Paraphase region names, comma separated, for example `smn1,hba,rccx,GBA,pms2,strc,ncf1,OTOA`. |
 
-With Nextflow: `--tools ...,paraphase` on a samplesheet row whose BAM is PacBio HiFi, and `--paraphase_regions` for the variable. Its three processes are report-only: on a BAM that is not PacBio HiFi, `PARAPHASE_CHECK` fails, the rest of the run goes on, and `run-all.sh` marks step 35b failed.
+With Nextflow: `--tools ...,paraphase` on a samplesheet row whose BAM is PacBio HiFi and that also gives a VCF from a long-read caller (Clair3, or DeepVariant's PACBIO model), and `--paraphase_regions` for the variable. A HiFi BAM row without a VCF is refused before calling: Nextflow would call it with DeepVariant's short-read model. Its three processes are report-only: on a BAM that is not PacBio HiFi, `PARAPHASE_CHECK` fails, the rest of the run goes on, and `run-all.sh` marks step 35b failed.
 
 ### What the Script Does Internally
 

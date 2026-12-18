@@ -135,18 +135,24 @@ jobs:
   build-fixture:
     needs: e2e-scope
     if: >-
-      !cancelled() &&
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() &&
       ((github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
        (github.event_name == 'pull_request' && needs.e2e-scope.result == 'success') ||
-       (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
+       (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Scheduled and dispatched runs can overlap, but fixture uploads are serialized.
+    # queue: max keeps every waiting job: a group keeps one by default, so a
+    # third run would cancel the second one's fixture job and its checks.
     concurrency:
       group: e2e-fixture-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+      queue: max
     # VEP --database answers at Ensembl's pace: 20 to 60 minutes so far.
     timeout-minutes: 150
     permissions:
       contents: write
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       # On a pull request, the head commit rather than the merge commit: the
       # release notes name the commit whose script built the data.
@@ -239,6 +245,13 @@ jobs:
       - uses: ./.github/actions/retry-docker
         if: steps.need.outputs.build == 'true' && hashFiles('.github/actions/retry-docker/action.yml') != ''
 
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true' && steps.need.outputs.build == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Build the fixture
         if: steps.need.outputs.build == 'true'
         run: scripts/ci/build-fixture.sh "${RUNNER_TEMP}/fixture"
@@ -258,6 +271,10 @@ jobs:
           # request run) is never taken for a finished one.
           files=()
           for f in *; do [ "$f" = MANIFEST.txt ] || files+=("$f"); done
+          # The notes name the commit whose script built the data. "Decide
+          # whether to build" reads it back to tell a comment-only change
+          # from a new script, so a rebuild must name its own commit too.
+          notes="Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md."
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A rebuild in place: drop the old MANIFEST.txt first, or a cut
             # upload would leave it beside half-replaced data.
@@ -267,6 +284,9 @@ jobs:
               gh release delete-asset "$TAG" MANIFEST.txt -R "$GITHUB_REPOSITORY" -y
             fi
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+            # Before MANIFEST.txt: a run cut here leaves no manifest, and the
+            # next run rebuilds.
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes "$notes"
           else
             # A prerelease that is never "latest": the project's real releases
             # stay the ones people see. The tag does not match release.yml's v*.
@@ -275,7 +295,7 @@ jobs:
             # the notes name the commit that built the data.
             gh release create "$TAG" "${files[@]}" -R "$GITHUB_REPOSITORY" \
               --title "Test fixture ${TAG}" \
-              --notes "Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md." \
+              --notes "$notes" \
               --prerelease --latest=false
           fi
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber MANIFEST.txt
@@ -327,6 +347,7 @@ jobs:
   # Every case runs on the weekly and monthly runs and on e2e dispatch.
   # A missing case row or scope answer turns e2e red.
   e2e-scope:
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
@@ -488,20 +509,8 @@ jobs:
             { echo "run=true"; echo "select=$(paste -sd' ' "${RUNNER_TEMP}/selected.txt")"; } >> "$GITHUB_OUTPUT"
           fi
 
-      # On a pull request, only a batch tip (the tip key) and a dependency
-      # update (the dependency key, both from a branch of this repository)
-      # run the legs; the CI diet writes both keys the same way in every
-      # workflow. Every other pull request lands only as a car of a
-      # batch tip, and the tip runs core cases on the combined tree: the
-      # car's own legs had no reader, and cost about 24,500 runner-minutes in
-      # 29 days. Such a pull request keeps the picked cases in the summary
-      # above, runs no plan, og or leg, and the job e2e passes as on a pull
-      # request out of scope, so the required check keeps its name. A
-      # dependency update keeps its legs: it lands on its own run. To run
-      # the legs of any other branch, dispatch this workflow on it (job e2e).
-      # The label e2e-full does not bring them back. This step can only turn
-      # run to false (job outputs above), and tests/test_e2e_tip_legs.sh
-      # holds it to that.
+      # Only batch tips reach this step on pull requests. Keep the existing
+      # scope output and the defensive leg check for a misconfigured caller.
       - name: Leave the legs to the batch tip
         id: legs
         if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.run == 'true' }}
@@ -531,10 +540,11 @@ jobs:
   e2e-plan:
     needs: e2e-scope
     if: >-
-      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
         github.event_name == 'pull_request' ||
         github.event_name == 'schedule' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core'))) }}
+        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     outputs:
@@ -621,15 +631,17 @@ jobs:
   og:
     needs: e2e-scope
     if: >-
-      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
         github.event_name == 'pull_request' ||
         github.event_name == 'schedule' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core'))) }}
+        (github.event_name == 'workflow_dispatch' && (inputs.job == 'e2e' || inputs.job == 'e2e-core')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     env:
       OG_ARCHES: x86_64
       OG_DARWIN_ARCHES: ''
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -638,6 +650,13 @@ jobs:
         if: github.event_name == 'pull_request'
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build og as scripts/setup.sh --og does
         run: |
@@ -667,7 +686,7 @@ jobs:
   # which sums them up.
   e2e-base:
     needs: [e2e-scope, e2e-plan]
-    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.e2e-plan.result == 'success') }}
     name: e2e ${{ matrix.job }}
     # The E2E legs (base and shards) use OG_HEAVY_RUNNER, not OG_LINUX_RUNNER:
     # they are the biggest share of the CI queue, so our own runners take them
@@ -689,6 +708,7 @@ jobs:
       # The cases use the x86_64 binary built by the og job.
       OG_ARCHES: x86_64
       OG_DARWIN_ARCHES: ''
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps: &leg-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -941,6 +961,13 @@ jobs:
           grep -qx nextflow-hardening-2-nf <<< "$canon" && echo "parity_hardening=true" >> "$GITHUB_OUTPUT"
           scripts/ci/e2e-run.sh --data-entries "$list" | sed 's/^/data_/; s/$/=true/' >> "$GITHUB_OUTPUT"
           { echo "list=${list}"; echo "feed=${feed}"; } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Before og and the base outputs, so the pulls overlap the wait for
       # them. The base leg's cases would pull the same images first thing.
@@ -1306,6 +1333,20 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
+      # Only a failed leg: how the nested Nextflow tasks of a failed case
+      # ended, and the runner's memory, disk and kernel log at that moment
+      # (keep_task_evidence in tests/e2e/lib.sh; #2138). Task end files only,
+      # never a VCF, a score file or a work folder.
+      - name: Upload task evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-evidence-${{ matrix.job }}
+          path: ${{ env.E2E_WORK }}/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
       # Base leg only. Prints each image's size and what became of it to the
       # job summary. Saves only on main (or when a run by hand asks for it with
       # save_images), only from a run whose base leg got through its cases
@@ -1416,7 +1457,7 @@ jobs:
 
   e2e-shards:
     needs: [e2e-scope, e2e-plan, e2e-base]
-    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success') }}
     name: e2e shard ${{ matrix.job }}
     # Same variable as e2e-base: a shard checks the base leg's checkout path.
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_HEAVY_RUNNER || '"ubuntu-latest"') }}
@@ -1434,6 +1475,7 @@ jobs:
       JOB: ${{ matrix.job }}
       OG_ARCHES: x86_64
       OG_DARWIN_ARCHES: ''
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps: *leg-steps
 
   # The required check. Green when e2e-scope finds nothing to run; otherwise
@@ -1447,7 +1489,7 @@ jobs:
   # A cancelled check blocks a merge as a red one does.
   e2e:
     needs: [e2e-scope, e2e-plan, og, e2e-base, e2e-shards]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     permissions:
@@ -1536,6 +1578,12 @@ jobs:
             echo "Logs are in the e2e-logs-<job> artifacts of this run."
             for f in "$dir"/*/extra.md; do [ -s "$f" ] && cat "$f"; done
           } >> "$GITHUB_STEP_SUMMARY"
+          for f in "$dir"/*/extra.md; do
+            [ -s "$f" ] || continue
+            while IFS= read -r line; do
+              echo "::warning::${line%%: external-slow: *} external-slow: ${line#*: external-slow: }"
+            done < <(grep -E '^[^:]+: external-slow: ' "$f" || true)
+          done
           tail -n 1 "$table"
           for p in fastq:nextflow-from-fastq-2-nextflow hardening:nextflow-hardening-2-nf; do
             want=0
@@ -1573,7 +1621,7 @@ jobs:
   # run passes. The lander lane that landed the newest batch owns the issue.
   scheduled-issue:
     needs: [build-fixture, e2e-scope, e2e]
-    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && github.event_name == 'schedule') }}
     # The reporters of all runs take turns (a re-run has a run queue of its
     # own), so the second finds the issue the first opened instead of
     # opening another. Never cancelled: a reporter waits for the one ahead.
@@ -1662,11 +1710,12 @@ jobs:
   settle-doubts:
     needs: [build-fixture, e2e-scope]
     if: >-
-      !cancelled() &&
+      ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) &&
+      (!cancelled() &&
       (needs.build-fixture.result == 'success' || needs.build-fixture.result == 'skipped') &&
       ((github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
-       (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))
+       (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 120
     steps:
@@ -1726,7 +1775,7 @@ jobs:
   # pgsc_calc gave it), no swap; FORMAT_SCOREFILES must be killed, which
   # shows the first leg can fail, and PRS_PREPARE (og prs format) must fit.
   prs-memory:
-    if: github.event_name == 'workflow_dispatch' && inputs.job == 'prs-memory'
+    if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (github.event_name == 'workflow_dispatch' && inputs.job == 'prs-memory') }}
     # Always GitHub-hosted: the legs measure memory against the 16 GB
     # hosted runner and add swap to it.
     runs-on: ubuntu-latest
@@ -1747,12 +1796,21 @@ jobs:
             prepare_limit_gb: '2'
             threads: '2'
             expect: killed
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Add swap
         if: matrix.swap_gb != 0

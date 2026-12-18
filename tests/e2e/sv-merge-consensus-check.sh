@@ -10,8 +10,10 @@
 # - a Manta deletion and a Delly duplication at the same place (SURVIVOR
 #   wrote one DUP of two callers): gone;
 # - two insertions of 1,000 and 300 bp, 200 bp apart: gone (sizes too far
-#   apart). Both use Delly's layout (<INS>, END = POS + 1, SVLEN, CT=NtoN).
-#   Delly's CT=NtoN gives ++ strands. Manta uses +- strands.
+#   apart). Both use the <INS>, END = POS + 1, SVLEN layout; Delly's has
+#   CT=NtoN, Manta's no CT. SURVIVOR reads CT=NtoN as ++ strands and no CT
+#   as +-, so og sv survivor-prep drops CT=NtoN from insertions: an
+#   insertion has no orientation, and the two callers' calls can merge.
 # - two insertions of 1,000 and 600 bp, 200 bp apart: kept, support 2;
 # - a Manta inversion and a Delly breakend pair (BND, 3to3) of it: kept
 #   (SURVIVOR's rule counts BND and INV as one type);
@@ -36,9 +38,9 @@ rec manta.vcf.in 10800000 manta_e1 '<DEL>' 'SVTYPE=DEL;END=10800100;SVLEN=-100' 
 rec delly.vcf.in 10800900 delly_e1 '<DEL>' 'SVTYPE=DEL;END=10801000;SVLEN=-100;CT=3to5' 0/1
 rec manta.vcf.in 10900000 manta_e2 '<DEL>' 'SVTYPE=DEL;END=10903000;SVLEN=-3000' 0/1
 rec delly.vcf.in 10900000 delly_e2 '<DUP>' 'SVTYPE=DUP;END=10903000;SVLEN=3000;CT=5to3' 0/1
-rec manta.vcf.in 11000000 manta_e3 '<INS>' 'SVTYPE=INS;END=11000001;SVLEN=1000;CT=NtoN' 0/1
+rec manta.vcf.in 11000000 manta_e3 '<INS>' 'SVTYPE=INS;END=11000001;SVLEN=1000' 0/1
 rec delly.vcf.in 11000200 delly_e3 '<INS>' 'SVTYPE=INS;END=11000201;SVLEN=300;CT=NtoN' 0/1
-rec manta.vcf.in 11100000 manta_e4 '<INS>' 'SVTYPE=INS;END=11100001;SVLEN=1000;CT=NtoN' 0/1
+rec manta.vcf.in 11100000 manta_e4 '<INS>' 'SVTYPE=INS;END=11100001;SVLEN=1000' 0/1
 rec delly.vcf.in 11100200 delly_e4 '<INS>' 'SVTYPE=INS;END=11100201;SVLEN=600;CT=NtoN' 0/1
 rec manta.vcf.in 11200000 manta_e5 '<INV>' 'SVTYPE=INV;END=11205000;SVLEN=5000' 0/1
 rec delly.vcf.in 11200100 delly_e5 'N]chr20:11205100]' 'SVTYPE=BND;CHR2=chr20;END=11205100;CT=3to3' 0/1

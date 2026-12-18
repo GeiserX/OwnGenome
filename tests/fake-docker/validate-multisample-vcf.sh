@@ -36,6 +36,8 @@ run_expect 1 two "${SCRIPTS}/validate-setup.sh" sample1
 output_has two '\[FAIL\].*VCF holds 2 samples \(SAMPLE_A, SAMPLE_B\); the pipeline analyses one sample per run'
 output_has two 'bcftools view -s <name> -a -c 1 -Oz -o /genome/<name>/vcf/<name>\.vcf\.gz /genome/sample1/vcf/sample1\.vcf\.gz'
 output_has two 'bcftools index -t /genome/<name>/vcf/<name>\.vcf\.gz'
+output_has two 'such as a chip or array export, holds 0/0'
+output_has two 'Split it with -s <name> alone, without -a -c 1, so they stay'
 output_has two '\[OK\].*VCF genome build: GRCh38'
 [ "$(grep -c '^ *\[FAIL\]' "${CASE_WORK}/two.out")" -eq 1 ] || fail "two: expected exactly one [FAIL], the sample count"
 

@@ -1,0 +1,1 @@
+- The cDNA read check of steps 6 and 17 now finds exon edges when the BAM and the exon file name a contig differently (`7` and `chr7`), and writes "not checked: the exon BED has no exon on <contig>" when the exon file has no exon on the hit's contig. Before, such a hit had no exon edge to test, so its reads could never look clipped and it read "clear".

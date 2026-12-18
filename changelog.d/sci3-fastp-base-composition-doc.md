@@ -1,0 +1,1 @@
+- The fastp guide now gives the base content to expect from human DNA (about 41% GC: roughly 29-30% each of A and T, 20-21% each of G and C), not 25% of each base, which made a normal library look biased.

@@ -312,7 +312,7 @@ mod tests {
         // Beside a .tbi, as a .tbi cannot hold it: refused.
         fs::write(plus(&vcf, ".tbi"), b"").unwrap();
         let e = open_or_build(&vcf).err().unwrap();
-        assert!(e.to_string().contains("past position"), "{e}");
+        assert!(e.to_string().contains("a position is past"), "{e}");
         // Beside a .csi (never read): every record is found.
         fs::remove_file(plus(&vcf, ".tbi")).unwrap();
         fs::write(plus(&vcf, ".csi"), b"").unwrap();

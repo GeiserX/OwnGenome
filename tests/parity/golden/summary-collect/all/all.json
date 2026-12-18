@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-30 23:29 UTC",
+ "generated_utc": "2026-12-17 12:52 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -11831,6 +11831,10 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "CMRG",
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -11839,6 +11843,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1666,
       "status": "not read"
      },
@@ -11847,6 +11854,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -11855,6 +11865,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -11863,6 +11876,9 @@
       "owner": "pypgx",
       "owner_step": "32",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -11871,6 +11887,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.6667,
       "status": "not read"
      },
@@ -11879,6 +11898,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -11887,6 +11909,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1667,
       "status": "not read"
      },
@@ -11895,6 +11920,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.6666,
       "status": "not read"
      },
@@ -11903,6 +11931,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -11911,6 +11942,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1666,
       "status": "not read"
      },
@@ -11919,6 +11953,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1666,
       "status": "not read"
      },
@@ -11927,6 +11964,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -11935,6 +11975,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.8333,
       "status": "not read"
      },
@@ -11943,6 +11986,9 @@
       "owner": "pypgx",
       "owner_step": "32",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -11951,6 +11997,9 @@
       "owner": "pypgx",
       "owner_step": "32",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.6667,
       "status": "not read"
      },
@@ -11959,6 +12008,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.6667,
       "status": "not read"
      },
@@ -11967,6 +12019,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.8333,
       "status": "not read"
      },
@@ -11975,6 +12030,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -11983,6 +12041,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.8333,
       "status": "not read"
      },
@@ -11991,6 +12052,10 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "CMRG",
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -11999,6 +12064,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12007,6 +12075,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -12015,6 +12086,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12023,6 +12097,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -12031,6 +12108,9 @@
       "owner": "cn_loci:CYP21A2",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.6666,
       "status": "not read"
      },
@@ -12039,6 +12119,9 @@
       "owner": "cn_loci:LPA_KIV2",
       "owner_step": "46",
       "owner_status": "ran",
+      "reasons": [
+       "collapsed"
+      ],
       "share": 0.6667,
       "status": "not read"
      },
@@ -12047,6 +12130,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -12055,6 +12141,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "CMRG"
+      ],
       "share": 0.8333,
       "status": "not read"
      },
@@ -12063,6 +12152,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -12071,6 +12163,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.8333,
       "status": "not read"
      },
@@ -12079,6 +12174,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "CMRG"
+      ],
       "share": 0.6667,
       "status": "not read"
      },
@@ -12087,6 +12185,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1666,
       "status": "not read"
      },
@@ -12095,6 +12196,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -12103,6 +12207,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1665,
       "status": "not read"
      },
@@ -12111,6 +12218,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12119,6 +12229,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12127,6 +12240,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1666,
       "status": "not read"
      },
@@ -12135,6 +12251,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.8333,
       "status": "not read"
      },
@@ -12143,6 +12262,9 @@
       "owner": "cn_loci:HBA",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -12151,6 +12273,9 @@
       "owner": "cn_loci:HBA",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.6659,
       "status": "not read"
      },
@@ -12159,6 +12284,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.1666,
       "status": "not read"
      },
@@ -12167,6 +12295,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3331,
       "status": "not read"
      },
@@ -12175,6 +12306,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "collapsed"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12183,6 +12317,9 @@
       "owner": "pypgx",
       "owner_step": "32",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12191,6 +12328,10 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "CMRG",
+       "segdup"
+      ],
       "share": 0.1667,
       "status": "not read"
      },
@@ -12199,6 +12340,9 @@
       "owner": "cn_loci:HP",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12207,6 +12351,9 @@
       "owner": "cn_loci:CCL3L1",
       "owner_step": "35",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12215,6 +12362,9 @@
       "owner": "pypgx",
       "owner_step": "32",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.0,
       "status": "not read"
      },
@@ -12223,6 +12373,9 @@
       "owner": "pypgx",
       "owner_step": "32",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -12231,6 +12384,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.3333,
       "status": "not read"
      },
@@ -12239,6 +12395,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      },
@@ -12247,6 +12406,9 @@
       "owner": "parascopy",
       "owner_step": "35",
       "owner_status": "not run",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.6667,
       "status": "not read"
      },
@@ -12255,6 +12417,9 @@
       "owner": "pypgx",
       "owner_step": "32",
       "owner_status": "ran",
+      "reasons": [
+       "segdup"
+      ],
       "share": 0.5,
       "status": "not read"
      }
@@ -14421,6 +14586,7 @@
     "segments": 3,
     "total_mb": 37.5,
     "largest_mb": 27.0,
+    "largest_recent": true,
     "autosomal_over_5mb": [
      {
       "region": "chr2:10000001-17000000",

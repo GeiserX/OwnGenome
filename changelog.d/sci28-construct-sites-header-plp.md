@@ -1,0 +1,1 @@
+- The header of the construct-site list (`assets/construct_variants.tsv`) now says its alleles are pathogenic or likely pathogenic in ClinVar. It called them all pathogenic, but ClinVar classes MAPT P301S as likely pathogenic.

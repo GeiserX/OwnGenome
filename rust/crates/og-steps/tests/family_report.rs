@@ -492,6 +492,137 @@ fn check_against_somalier() {
     );
 }
 
+/// Second cousins and first cousins once removed: c, d and e below are
+/// relatives the pedigree declares, under the third-degree bin.
+const DISTANT_PED: &str = "sample\tsex\tfather\tmother\tpartner\n\
+                           gp\tmale\t.\t.\t.\n\
+                           gm\tfemale\t.\t.\t.\n\
+                           a\tmale\tgp\tgm\t.\n\
+                           b\tfemale\tgp\tgm\t.\n\
+                           x\tmale\ta\t.\t.\n\
+                           c\tfemale\t.\tb\t.\n\
+                           d\tmale\tx\t.\t.\n\
+                           e\tfemale\t.\tc\t.\n";
+
+#[test]
+fn distant_relatives_are_not_declared_unrelated() {
+    let d = Tmp::new("distant");
+    let (rc, out) = prepare(&d, DISTANT_PED, &["c", "d", "e"], &[]);
+    assert!(rc == 0, "prepare: the pedigree is valid (exit {rc}): {out}");
+    assert!(
+        out.contains(
+            "c and d: declared fourth degree or more distant (expected relatedness 0.062)"
+        ),
+        "prepare names first cousins once removed as relatives: {out}"
+    );
+    // c-d first cousins once removed (1/16) measured low, d-e second
+    // cousins (1/32) measured in the third-degree bin, c-e mother and child.
+    let pairs = pairs_file(
+        &d.j("pairs.tsv"),
+        &[
+            ("c", "d", "0.02", 300, 5000),
+            ("d", "e", "0.10", 200, 5000),
+            ("c", "e", "0.50", 2, 5000),
+        ],
+    );
+    let out_tsv = d.j("rel.tsv");
+    let (rc, out) = run(&[
+        "check",
+        "--members",
+        &d.j("out/members.tsv"),
+        "--pairs",
+        &pairs,
+        "--out",
+        &out_tsv,
+    ]);
+    assert!(rc == 0, "check: no pair stops it (exit {rc}): {out}");
+    let rows = tsv(&out_tsv);
+    let row = |a: &str, b: &str| {
+        rows.iter()
+            .find(|r| get(r, "sample_a") == a && get(r, "sample_b") == b)
+            .unwrap_or_else(|| panic!("no row {a} {b}: {rows:?}"))
+    };
+    for (a, b) in [("c", "d"), ("d", "e")] {
+        assert_eq!(
+            get(row(a, b), "declared"),
+            "fourth degree or more distant",
+            "{a} {b}"
+        );
+    }
+    let low = row("c", "d");
+    assert_eq!(get(low, "verdict"), "ok");
+    assert!(
+        !get(low, "reason").contains("as declared")
+            && get(low, "reason").contains("cannot tell relatives beyond third degree"),
+        "a declared distant relative measured low is no 'unrelated, as declared': {low:?}"
+    );
+    let close = row("d", "e");
+    assert_eq!(get(close, "verdict"), "warn");
+    assert!(
+        !get(close, "reason").contains("declared unrelated"),
+        "the pedigree did not declare them unrelated: {close:?}"
+    );
+}
+
+/// Two children of the same parents, declared full siblings, whose
+/// somalier row has a parent and child's opposite homozygotes (1% or
+/// fewer): a parent in a sibling's line of the pedigree, or a swap. The 1%
+/// cut is not validated for siblings, so it is a warning and the step goes
+/// on. Full siblings above 1% pass.
+#[test]
+fn check_declared_siblings_with_parent_child_ibs0() {
+    let d = Tmp::new("check-sibs");
+    let ped = "sample\tsex\tfather\tmother\tpartner\n\
+               kid\tmale\tdad\tmum\t.\n\
+               sis\tfemale\tdad\tmum\t.\n\
+               dad\tmale\t.\t.\tmum\n\
+               mum\tfemale\t.\t.\tdad\n";
+    let (rc, out) = prepare(&d, ped, &["kid", "sis"], &[]);
+    assert!(rc == 0, "prepare: two siblings pass (exit {rc}): {out}");
+    let members = d.j("out/members.tsv");
+    let out_tsv = d.j("rel.tsv");
+    let check = |name: &str, ibs0: u32| {
+        let pairs = pairs_file(&d.j(name), &[("kid", "sis", "0.50", ibs0, 12000)]);
+        run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--out",
+            &out_tsv,
+        ])
+    };
+    let (rc, out) = check("sib-ok.tsv", 360);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 0 && get(&rows[0], "declared") == "full siblings" && get(&rows[0], "verdict") == "ok",
+        "check: full siblings with 3% opposite homozygotes pass (exit {rc}): {out} {rows:?}"
+    );
+    // 120 of 12,000 is 1.0%, at the cut: a warning, as with none. 121 is
+    // above it and passes.
+    for (name, ibs0) in [("sib-pc.tsv", 0), ("sib-cut.tsv", 120)] {
+        let (rc, out) = check(name, ibs0);
+        let rows = tsv(&out_tsv);
+        assert!(
+            rc == 0
+                && get(&rows[0], "verdict") == "warn"
+                && out.contains("WARNING: kid and sis")
+                && out.contains("full siblings usually do not")
+                && out.contains("not validated for siblings"),
+            "check: declared full siblings with {ibs0} opposite homozygotes at 12,000 sites warn \
+             and go on (exit {rc}): {out} {rows:?}"
+        );
+    }
+    let (rc, out) = check("sib-above.tsv", 121);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 0 && get(&rows[0], "verdict") == "ok",
+        "check: declared full siblings with 121 of 12,000 opposite homozygotes pass (exit {rc}): \
+         {out} {rows:?}"
+    );
+}
+
 const HEAD: &str = "##fileformat=VCFv4.2\n\
                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
                     Format: Allele|Consequence|IMPACT|SYMBOL\">\n";
@@ -799,6 +930,34 @@ fn report_alleles_de_novo_compound_het_phase() {
             ),
             "WhatsHap's phase agrees with the genotype origin at both sites: {md}"
         );
+        // the same sites with the mother's allele first: WhatsHap's
+        // paternal|maternal order is reversed, so the phase agrees nowhere
+        let rev_rows: Vec<Site> = vec![
+            ("chr2", 100, "A", "G", vec!["0|1", "0|1", "0|0"]),
+            ("chr2", 200, "C", "T", vec!["0|0", "1|0", "0|1"]),
+        ];
+        let rev = joint(&d.j("reversed.vcf.gz"), &rev_rows, &samples, true);
+        let rev_out = d.j("rev");
+        run(&[
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--phased",
+            &rev,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            &rev_out,
+        ]);
+        let md = read(&d.j("rev/family_report.md"));
+        assert!(
+            md.contains("At 2 of them the genotypes also give the origin, and the phase agrees with it at 0 (0.0%)"),
+            "a phase with the mother's allele first agrees nowhere: {md}"
+        );
 
         // An unsorted joint VCF would split the chromosome map wrongly: it stops, writing nothing
         let bad = joint(
@@ -993,6 +1152,52 @@ fn cousins_measured_unrelated_warn() {
                 "the reason says it: {rows:?}"
             );
         }
+    }
+}
+
+/// Two children of one named mother and no named father are declared half
+/// siblings. Measured as first degree the check still stops, and says they
+/// may be full siblings whose father is not recorded; with two different
+/// fathers named it does not.
+#[test]
+fn half_siblings_with_the_other_parent_unrecorded() {
+    let pairs: &[(&str, &str, &str, u32, u32)] = &[
+        ("a", "b", "0.50", 20, 5000),
+        ("a", "mum", "0.50", 1, 5000),
+        ("b", "mum", "0.50", 1, 5000),
+    ];
+    let hint = "the other parent is not recorded";
+    for (fathers, want_hint) in [((".", "."), true), (("f1", "f2"), false)] {
+        let ped = format!(
+            "sample\tsex\tfather\tmother\tpartner\n\
+             a\tfemale\t{}\tmum\t.\n\
+             b\tmale\t{}\tmum\t.\n\
+             mum\tfemale\t.\t.\t.\n",
+            fathers.0, fathers.1
+        );
+        let d = Tmp::new("half-sibs");
+        let (rc0, out0) = prepare(&d, &ped, &["a", "b", "mum"], &[]);
+        assert!(rc0 == 0, "the pedigree is valid: {out0}");
+        let pf = pairs_file(&d.j("pairs.tsv"), pairs);
+        let rel = d.j("rel.tsv");
+        let (rc, out) = run(&[
+            "check",
+            "--members",
+            &d.j("out/members.tsv"),
+            "--pairs",
+            &pf,
+            "--out",
+            &rel,
+        ]);
+        assert!(
+            rc == 1 && out.contains("a and b: declared half siblings"),
+            "fathers {fathers:?}: first degree against half siblings stops (exit {rc}): {out}"
+        );
+        assert_eq!(
+            out.contains(hint),
+            want_hint,
+            "fathers {fathers:?}: the unrecorded parent is named as a cause: {out}"
+        );
     }
 }
 

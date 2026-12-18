@@ -1,0 +1,1 @@
+- Step 44 (ancient populations): people of one AADR population assayed in different ways (Group IDs ending in `.SG`, `.DG`, `.AG`, `.TW` or `.HO`) now form one group, with one mean position, one count and one rank. Each assay used to be ranked as its own population.

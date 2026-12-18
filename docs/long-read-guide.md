@@ -33,13 +33,13 @@ Long reads solve problems that short reads cannot:
 | Repeat expansions | Indirect (ExpansionHunter) | Direct measurement |
 | Phasing (which allele is on which chromosome) | Statistical | Read-based, much more accurate |
 | Segmental duplications / tandem repeats | Mostly invisible | Resolvable |
-| Methylation | Requires bisulfite conversion | Native (ONT) |
+| Methylation | Requires bisulfite conversion | Native (ONT; PacBio HiFi 5mCpG calls in the MM/ML tags, which step 02b keeps) |
 
 ---
 
 ## Pipeline Compatibility
 
-**What the long-read branch covers:** alignment (script 2b), small variants with Clair3 (3e) and structural variants with Sniffles2 (4c). After that, the VCF-based steps below work on the result. Nothing else in this pipeline is long-read specific: no repeat genotyping, no paralog or CYP2D6 resolution, no methylation and no phasing. For those, use the vendor workflows, which run the long-read tools named on this page: PacBio's [HiFi-human-WGS-WDL](https://github.com/PacificBiosciences/HiFi-human-WGS-WDL) and Oxford Nanopore's [wf-human-variation](https://github.com/epi2me-labs/wf-human-variation).
+**What the long-read branch covers:** alignment (script 2b), small variants with Clair3 (3e) and structural variants with Sniffles2 (4c). After that, the VCF-based steps below work on the result. One opt-in step is for PacBio HiFi reads only: [step 35b](35-paralogs.md#step-35b-paralog-genes-from-pacbio-hifi-reads-paraphase) runs Paraphase, which phases the reads of each family of near-identical genes into one haplotype per copy and calls copy numbers and phased variants (SMN1/SMN2, HBA1/HBA2, CYP21A2, GBA1, PMS2 and the other genes that page lists). A copy number is per gene where Paraphase tells the genes apart, and for the whole family where it does not, as for TPSAB1 and TPSB2 or AMY1A, AMY1B and AMY1C. For CYP2D6 it reports the copy number and any fusion with CYP2D7, but no star-allele diplotype. Its phasing stays within each gene family. Nothing else in this pipeline is long-read specific: no repeat genotyping, no CYP2D6 star-allele calling, no methylation and no genome-wide phasing. For those, use the vendor workflows, which run the long-read tools named on this page: PacBio's [HiFi-human-WGS-WDL](https://github.com/PacificBiosciences/HiFi-human-WGS-WDL) and Oxford Nanopore's [wf-human-variation](https://github.com/epi2me-labs/wf-human-variation).
 
 Not every step in this pipeline works with long-read data. Here is the full breakdown.
 
@@ -57,12 +57,17 @@ These steps take a VCF or BAM and work identically regardless of read technology
 | 13 | VEP Annotation | VCF-only |
 | 14 | Imputation Prep | VCF-only |
 | 17 | CPSR | VCF-only |
-| 22 | SURVIVOR Merge | Takes any SV VCF set |
 | 23 | Clinical Filter | VCF-only |
 | 24 | HTML Report | Aggregates existing outputs |
 | 25 | PRS | VCF-only via pgsc_calc |
 | 26 | Ancestry | VCF-only via pgsc_calc (with the ancestry panel) |
 | 27 | CPIC Lookup | Reads PharmCAT JSON output |
+
+### Needs Short-Read SV Calls Too
+
+| Step | Tool | Notes |
+|---|---|---|
+| 22 | SURVIVOR Merge | Reads only the calls of Manta (4), Delly (19), CNVpytor (18), TIDDIT (4a) and Sniffles2 (4c), and needs at least two of them. On long reads alone only Sniffles2 runs, so the step stops with "the consensus needs at least 2 SV callers". With short reads of the same sample, merge Sniffles2 with Manta (see Hybrid Analysis below). GRIDSS calls are never part of the merge. |
 
 ### Needs Long-Read Specific Scripts
 
@@ -79,7 +84,7 @@ These tools are specifically designed for short-read data and will produce incor
 | Step | Tool | Why It Fails | Alternative |
 |---|---|---|---|
 | 1b | fastp | Expects paired-end Illumina reads; no long-read mode | NanoPlot, LongQC, or chopper for long-read QC |
-| 2a | BWA-MEM2 | Short-read aligner only; cannot handle reads >500bp | Use minimap2 with long-read preset |
+| 2a | BWA-MEM2 | Step 02a expects paired-end short reads (R1 and R2 FASTQ) | Step 2b: minimap2 with `map-ont` or `map-hifi` |
 | 3a | GATK HaplotypeCaller | Active-region model assumes short reads; poor with long reads | Clair3 or DeepVariant long-read mode |
 | 3b | FreeBayes | Bayesian model tuned for short reads | Clair3 or DeepVariant long-read mode |
 | 3c | Strelka2 | Scoring model trained on BWA-MEM short-read data | Clair3 or DeepVariant long-read mode |
@@ -89,9 +94,9 @@ These tools are specifically designed for short-read data and will produce incor
 | 4b | GRIDSS | Assembly-based, short-read specific | Sniffles2 |
 | 9 | ExpansionHunter | Illumina short-read graph model; expects paired-end data | TRGT (PacBio) or Straglr (ONT), outside this pipeline (vendor workflows) |
 | 15 | duphold | Adds depth fold-change tags (DHFFC, DHBFC) to Manta's calls and filters on them; reads Manta's VCF and the short-read BAM only | Not needed: Sniffles2 writes its own QUAL and GQ |
-| 18 | CNVpytor | Read-depth model calibrated for short reads | Sniffles2 detects CNVs natively |
+| 18 | CNVpytor | Read-depth model calibrated for short reads | None in this pipeline: genome-wide copy number is not assessed on long reads. Sniffles2 can report some deletions and duplications from split and spanning reads, but it is not a read-depth CNV caller. A depth caller such as Spectre or QDNAseq runs outside the pipeline (vendor workflows) |
 | 19 | Delly | Paired-end and split-read model | Sniffles2 |
-| 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller | Paraphase (long-read CYP2D6 resolver), outside this pipeline (vendor workflows) |
+| 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller | A long-read CYP2D6 caller in the vendor workflows, outside this pipeline. Step 35b (Paraphase) reports CYP2D6's copy number and fusions only, with no star-allele diplotype |
 
 ---
 
@@ -149,7 +154,7 @@ The script auto-detects input files in this order:
 
 Override with: `INPUT=${GENOME_DIR}/your_sample/fastq/custom_reads.fastq.gz PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample`
 
-For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes `BASECALL_MODEL` when set, else the `basecall_model=` that Dorado writes into an unaligned BAM's read group. A FASTQ does not carry it, so set it for FASTQ input:
+For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes `BASECALL_MODEL` when set, else the `basecall_model=` that Dorado writes into an unaligned BAM's read group. For FASTQ input the script reads no model: FASTQ headers usually name it: MinKNOW writes `basecall_model_version_id=...`, and Dorado writes it inside the read group tag, `RG:Z:<run_id>_<model>` (a barcode can follow the model). The script does not look there and does not check `BASECALL_MODEL` against them. Read the model from the first header (`gzip -dc reads.fastq.gz | head -1`) and set it:
 
 ```bash
 BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample
@@ -159,7 +164,9 @@ BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-ali
 
 ### Step 3: Variant Calling (SNPs + Indels)
 
-Choose Clair3 or DeepVariant. Set `SEX=male` for a known XY complement or `SEX=female` for a known XX complement. The male setting applies haploid handling outside GRCh38's pseudoautosomal regions on X and Y. These settings assume typical chromosome complements.
+Choose Clair3 or DeepVariant. Set `SEX=male` for a known XY complement or `SEX=female` for a known XX complement. The male setting applies haploid handling outside GRCh38's pseudoautosomal regions on X and Y. The two callers differ there. DeepVariant re-genotypes such a site as haploid and keeps it. Clair3 uses its haploid precise mode: a 1/1 call becomes haploid 1, and a 0/1 call is dropped from the VCF, not reported as hemizygous, so a real variant that the reads show as 0/1 there leaves no trace. These settings assume typical chromosome complements.
+
+For Clair3 the script passes `assets/par_grch38_clair3.bed`, the PAR BED with every start and end one higher. Clair3 v2.0.6 looks up each one-based VCF position in the zero-based BED without converting it, so the standard BED would call the last base of each PAR haploid and the base before each PAR diploid. The shifted copy puts the PAR edges where they are. It goes away once a Clair3 release converts the position.
 
 If the chromosome complement is unknown, set `SEX=""`. DeepVariant then uses diploid X and Y settings. Clair3 uses a sex declaration recorded for the sample by `run-all.sh` if available and otherwise uses diploid settings too. Treat non-PAR X and Y zygosity from a diploid default run as unresolved until you check chromosome copy number and rerun with the appropriate setting.
 
@@ -206,6 +213,8 @@ MODEL_TYPE=ONT_R104 ALIGN_DIR=aligned_longread ./scripts/03-deepvariant.sh your_
 # For PacBio HiFi
 MODEL_TYPE=PACBIO ALIGN_DIR=aligned_longread ./scripts/03-deepvariant.sh your_sample "$SEX"
 ```
+
+DeepVariant has no model for R9.4.1 nanopore reads: `ONT_R104` is trained on R10.4 reads, and on R9.4.1 reads it would still write a VCF whose calls, indels above all, are less accurate. DeepVariant's authors point R9.4.1 data to PEPPER-Margin-DeepVariant. So with `MODEL_TYPE=ONT_R104` the wrapper reads the `basecall_model=` in the BAM's read group: an R9 model stops the step with exit 1, and a BAM that names none gets a warning. Clair3 has R9.4.1 models (table above), but the pinned image holds none, so set `CLAIR3_MODEL` to one.
 
 The wrapper writes the indexed VCF and gVCF in the sample's `vcf/` directory. These files share their paths with the short-read results. To keep both callsets, set `VCF_OUT_DIR=vcf_longread` and use that directory for downstream VCF steps.
 
@@ -324,7 +333,7 @@ No step of this pipeline filters reads. If you want to drop reads under 1 kb, ru
 
 ### Methylation
 
-ONT natively detects methylation (5mC, 6mA) during basecalling with Dorado. Methylation tags are stored in the BAM as MM/ML tags. This pipeline does not process methylation data. When the input is an unaligned BAM, script 2b carries the MM/ML tags into the aligned BAM, where the vendor workflows above can read them.
+ONT natively detects methylation (5mC, 6mA) during basecalling with Dorado. Methylation tags are stored in the BAM as MM/ML tags. This pipeline does not process methylation data. When the input is an unaligned BAM, script 2b carries the MM/ML tags into the aligned BAM, with MN, the read length they were written for, where the vendor workflows above can read them. Tools such as modkit need MN to use supplementary alignments.
 
 ---
 
@@ -334,7 +343,7 @@ ONT natively detects methylation (5mC, 6mA) during basecalling with Dorado. Meth
 
 This pipeline supports **HiFi (CCS)** reads only, not older CLR (continuous long reads). HiFi reads are generated by PacBio Sequel II, Sequel IIe, and Revio systems using circular consensus sequencing.
 
-If you received CLR data, you'll need to generate CCS reads first using `ccs` or `pbccs` (PacBio tool, outside this pipeline).
+True CLR data cannot be turned into HiFi reads: `ccs` needs several passes over a short insert (by default at least 3 full passes and a predicted accuracy of 0.99), and a CLR library is read about once. This pipeline does not support CLR data; ask the provider for HiFi reads, or for the subreads of a CCS library with enough passes.
 
 ### Kinetic Tags
 
@@ -349,10 +358,10 @@ If you have both short-read and long-read data for the same sample, you can run 
 1. **Short-read pipeline:** standard `02-alignment.sh` + `03-deepvariant.sh` + `04-manta.sh`
 2. **Long-read pipeline:** `02b-alignment-longread.sh` + `03e-clair3.sh` + `04c-sniffles2.sh`
 3. **Merge variant calls:**
-   - SNPs/indels: use `benchmark-variants.sh` to compare, then take the intersection for high-confidence calls
+   - SNPs/indels: use `benchmark-variants.sh` to compare. Its `benchmark/isec_*/0002.vcf` and `0003.vcf` are the shared-allele subset: the PASS or unfiltered records, after normalization, whose position and alleles both pipelines called, each from one pipeline's side. `0000.vcf` and `0001.vcf` hold the alleles only one of them called
    - SVs: use `22-survivor-merge.sh` with both Manta and Sniffles2 VCFs for consensus SVs
 
-This is the gold standard approach when both data types are available.
+The shared-allele subset is not a complete or gold-standard callset, and its precision is not known: `benchmark-variants.sh` measures how far two callers agree, not how accurate either is (only a comparison with a truth set, `--truth` or `--giab`, measures precision). An allele counts as shared even when the two pipelines give it different genotypes (`GT Concord` in the summary counts how often they agree). Do not drop the calls only one pipeline made: each technology calls true variants the other misses. Long reads reach segmental duplications and repeats where short reads cannot be placed (for example PMS2 and GBA1), and short reads call some homopolymer indels that ONT reads miss. Review each call made by one pipeline only against how well the other technology can read that locus (the GIAB difficult-region stratifications are one guide), and confirm any discordant call that matters for your health, including a genotype that differs between the two, with an independent clinical test.
 
 ---
 
@@ -370,7 +379,7 @@ Long-read alignment uses more memory than short-read because the index is loaded
 
 Step 3e stopped before Clair3 ran, because it could not match a model to the reads' basecaller. The message lists the models in `CLAIR3_IMAGE` (`/opt/models/`).
 
-1. No basecaller model, or read groups that do not agree on one: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`), and its FASTQ headers carry `basecall_model_version_id=`.
+1. No basecaller model, or read groups that do not agree on one: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`). FASTQ headers usually carry it too, as `basecall_model_version_id=` from MinKNOW or inside `RG:Z:<run_id>_<model>` from Dorado (`gzip -dc reads.fastq.gz | head -1`), but step 02b does not read them, so set `BASECALL_MODEL` from there for FASTQ input.
 2. No Clair3 model or not in the image: set `CLAIR3_MODEL` to the listed model closest to your basecaller, for example `CLAIR3_MODEL=/opt/models/r1041_e82_400bps_sup_v520`, or use a newer `CLAIR3_IMAGE` that ships the matching model.
 
 ### "Sniffles2 needs long reads" or "Sniffles2 produces 0 SVs"
@@ -381,7 +390,7 @@ Step 3e stopped before Clair3 ran, because it could not match a model to the rea
 
 ### "DeepVariant long-read model fails"
 
-- Set `MODEL_TYPE=ONT_R104` for ONT R10.4 or `MODEL_TYPE=PACBIO` for PacBio HiFi.
+- Set `MODEL_TYPE=ONT_R104` for ONT R10.4 or `MODEL_TYPE=PACBIO` for PacBio HiFi. DeepVariant has no model for ONT R9.4.1 reads, and the step stops when the BAM's read group names an R9 basecaller.
 - Set `ALIGN_DIR=aligned_longread` to use the BAM from step 2b.
 
 ### "VCF downstream steps fail on Clair3 output"

@@ -21,7 +21,9 @@
   main > p { margin: 0 0 8px; color: #c3c2b7; font-size: 13px; }
   code { color: #c8ab78; font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
   #error { margin: 8px 0; padding: 12px; border: 1px solid #ef6a6a; border-radius: 8px; background: #2a1414; color: #f0efec; }
-  #error[hidden] { display: none; }
+  #error[hidden], #notes[hidden] { display: none; }
+  #notes { margin: 8px 0; padding: 12px; border: 1px solid #c8ab78; border-radius: 8px; background: #211c13; color: #f0efec; }
+  #notes p { margin: 0 0 4px; }
   #error p { margin: 0 0 8px; }
   #error button { font: 500 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif; color: #f0efec; background: #1b1c21;
     border: 1px solid rgba(255, 255, 255, .14); border-radius: 7px; padding: 9px 13px; cursor: pointer; }
@@ -45,6 +47,7 @@
     Type coordinates such as <code>chr1:12000-13000</code> in the search box: gene names do not work, because looking
     one up would need igv.org, which the viewer never calls. Reads show once the view spans a few kb or less.</p>
   <div id="error" role="alert" hidden></div>
+  <div id="notes" role="status" hidden></div>
   <div id="igv"></div>
 </main>
 <script src="igv.min.js"></script>

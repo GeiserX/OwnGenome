@@ -137,12 +137,21 @@ jobs:
     outputs:
       parts: ${{ steps.plan.outputs.parts }}
       count: ${{ steps.plan.outputs.count }}
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: The chromosomes to run
         id: plan
         env:
@@ -192,12 +201,21 @@ jobs:
       matrix:
         # empty, then the autosomes of the chromosomes input (archaic-sites' plan step).
         part: ${{ fromJSON(needs.archaic-sites.outputs.parts) }}
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Free disk space and pick the work area
         run: |
@@ -291,6 +309,8 @@ jobs:
           # matches the reference inside its benchmark regions and makes no
           # claim outside them, so the gVCF is one block per benchmark
           # interval of the part's chromosomes (the VCF gives the variants).
+          # Each block carries GQ 50: step 43 takes a block without a GQ, or
+          # with GQ under 20, as no reference call.
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${EV}/truth.bed" "${GIAB_HG002}_noinconsistent.bed"
           bcf() { docker run --rm -u "$(id -u):$(id -g)" -v "${EV}:/e" -v "${G}:/g" "$BCFTOOLS_IMAGE" bcftools "$@"; }
           VCF=/g/HG002/vcf/HG002.vcf.gz
@@ -301,9 +321,10 @@ jobs:
             printf '##ALT=<ID=*,Description="Any other allele">\n'
             printf '##INFO=<ID=END,Number=1,Type=Integer,Description="End of the block">\n'
             printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
             printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$(bcf query -l "$VCF")"
             for c in $CHROMS; do
-              awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, $2 + 1, ".", "N", "<*>", ".", ".", "END=" $3, "GT", "0/0"}' \
+              awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, $2 + 1, ".", "N", "<*>", ".", ".", "END=" $3, "GT:GQ", "0/0:50"}' \
                 "${EV}/truth.bed" | sort -k2,2n
             done
           } > "${EV}/HG002.g.vcf"
@@ -371,12 +392,20 @@ jobs:
       CHEN_SHA256: 454bfa32f6b3cf4b48f0466b601054f5ed141fe61fea3aff4d3284a7a1f4dc5b
       HC_URL: https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20220422_3202_phased_SNV_INDEL_SV
       LC_URL: https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/release/20190312_biallelic_SNV_and_INDEL
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Free disk space and pick the work area
         run: |
@@ -515,16 +544,18 @@ jobs:
             # so the gVCF is one block over each whole chromosome: a site with
             # no record (the person is 0/0 there, or the panel has no variant
             # there) reads as the reference, as this check measured before step
-            # 43 needed a gVCF, and a site with no call stays unknown.
+            # 43 needed a gVCF, and a site with no call stays unknown. Each
+            # block carries GQ 50, as step 43 needs a GQ of 20 or more.
             {
               printf '##fileformat=VCFv4.2\n'
               bcf view -h "$vcf" | grep '^##contig='
               printf '##ALT=<ID=*,Description="Any other allele">\n'
               printf '##INFO=<ID=END,Number=1,Type=Integer,Description="End of the block">\n'
               printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+              printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
               printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$(bcf query -l "$vcf")"
               for c in $LIST; do
-                awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, 1, ".", "N", "<*>", ".", ".", "END=" $2, "GT", "0/0"}' "$FAI"
+                awk -F'\t' -v c="chr${c}" 'BEGIN {OFS = "\t"} $1 == c {print c, 1, ".", "N", "<*>", ".", ".", "END=" $2, "GT:GQ", "0/0:50"}' "$FAI"
               done
             } > "${EV}/${label}.g.vcf"
             bcf view -Oz -o "$gvcf" --write-index=tbi "/e/${label}.g.vcf"
@@ -679,12 +710,21 @@ jobs:
     # Always GitHub-hosted: it adds a swap file, which our runners cannot.
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Free disk space, add swap and pick the work area
         run: |
@@ -853,12 +893,21 @@ jobs:
     if: inputs.y_benchmark
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 240
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build og as scripts/setup.sh --og does (og dev evidence)
         run: |
@@ -994,12 +1043,21 @@ jobs:
     if: inputs.lpa_benchmark
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 300
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/retry-docker
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build og as scripts/setup.sh --og does (og dev evidence)
         run: |

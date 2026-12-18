@@ -33,6 +33,8 @@ fn none_assessed(d: &Section<'_>) -> Result<bool, Malformed> {
 }
 
 const BELOW_THRESHOLD: &str = "below threshold";
+/// HHV-6 at a depth inherited integration does not explain.
+const ABOVE_INHERITED: &str = "HHV-6 DNA above the inherited level";
 
 /// The integration result, scoped to the reads when threshold data is available.
 pub fn hhv6_reading<'a>(reading: &'a str, found: &[Value]) -> &'a str {
@@ -54,12 +56,15 @@ fn hhv6(d: &Section<'_>, found: &[Value]) -> Result<String, Malformed> {
     Ok(hhv6_reading(&reading, found).to_owned())
 }
 
-/// Explanations for rows with reads below the reporting threshold.
+/// Explanations for rows with reads below the reporting threshold, and for
+/// HHV-6 above the inherited level (what it can be, and that inheritance was
+/// not assessed).
 pub fn threshold_notes(found: &[Value]) -> Vec<String> {
     let mut notes = Vec::new();
     for row in found {
         if let Value::Object(fields) = row
-            && is_str(fields.get("call"), BELOW_THRESHOLD)
+            && (is_str(fields.get("call"), BELOW_THRESHOLD)
+                || is_str(fields.get("call"), ABOVE_INHERITED))
             && let Some(Value::Str(virus)) = fields.get("virus")
             && let Some(Value::Str(note)) = fields.get("note")
             && !matches!(note.trim(), "" | ".")

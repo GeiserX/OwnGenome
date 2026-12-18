@@ -118,6 +118,7 @@ file	{sample}/delly/{sample}_sv.vcf.gz	19	DELLY_BCF2VCF	both	vcf	stable	nextflow
 file	{sample}/delly/{sample}_sv.vcf.gz.tbi	19	DELLY_BCF2VCF	nextflow	index	stable	nextflow	-
 file	{sample}/exomiser/{sample}_exomiser.txt	48	EXOMISER_REPORT	both	text	experimental	-	-
 file	{sample}/exomiser/{sample}_exomiser.variants.tsv	48	EXOMISER	both	tsv	experimental	-	-
+file	{sample}/exomiser/{sample}_exomiser.ped	48	EXOMISER_REPORT	both	tsv	experimental	-	-
 file	{sample}/exomiser/{sample}_exomiser_terms.tsv	48	EXOMISER_REPORT	both	tsv	experimental	-	-
 file	{sample}/exomiser/{sample}_exomiser_top.tsv	48	EXOMISER_REPORT	both	tsv	experimental	-	-
 file	{sample}/expansion_hunter/{sample}.json	09	EXPANSION_HUNTER	nextflow	json	stable	-	-
@@ -166,6 +167,7 @@ file	{sample}/mito/{sample}_chrM_deletions.tsv	20	MITO_DELETIONS	both	tsv	stable
 file	{sample}/mito/{sample}_chrM_filtered.vcf.gz	20	MITO_VARIANTS	both	vcf	stable	bash	-
 file	{sample}/mito/{sample}_chrM_filtered.vcf.gz.tbi	20	MITO_VARIANTS	both	index	stable	bash	-
 file	{sample}/mito/{sample}_chrM_mutect2.vcf.gz.stats	20	MITO_VARIANTS	both	bin	stable	bash	-
+file	{sample}/mito/{sample}_chrM_numt_depth.txt	20	MITO_VARIANTS	nextflow	text	internal	-	-
 file	{sample}/mito/{sample}_haplocheck.txt	12	HAPLOCHECK	both	text	stable	-	-
 file	{sample}/mito/{sample}_haplogroup.txt	12	MITO_HAPLOGROUP	both	text	stable	bash	-
 file	{sample}/mito/{sample}_mtdna_copies.tsv	20	MITO_DELETIONS	both	tsv	stable	bash	-
@@ -342,6 +344,9 @@ param	family_name	-	-	-	-	experimental	-	-
 param	glnexus_preset	-	-	-	-	experimental	-	-
 param	exomiser_proband	-	-	-	-	experimental	-	-
 param	exomiser_assembly	-	-	-	-	experimental	-	-
+param	exomiser_family	-	-	-	-	experimental	-	-
+param	exomiser_affected	-	-	-	-	experimental	-	-
+param	exomiser_unaffected	-	-	-	-	experimental	-	-
 param	medications	-	-	-	-	experimental	-	-
 param	archaic_data	-	-	-	-	experimental	-	-
 param	archaic_pop	-	-	-	-	experimental	-	-

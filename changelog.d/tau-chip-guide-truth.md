@@ -1,0 +1,1 @@
+- The chip data guide now says the same thing about ancestry in both tables: step 26 works from a chip file with the ancestry panel installed, but only when at least one PRS score passes the match minimum. It also says plainly that OwnGenome does not convert an old build 36 file, and how to get a GRCh37 file instead.

@@ -1,0 +1,1 @@
+- The cDNA scan lists a locus only when its junctions belong to one spliced copy: two of them share an exon edge, the exon between them is one exon of the exon file, or one read crosses both. One junction in each of two neighbouring genes no longer makes a listed locus.

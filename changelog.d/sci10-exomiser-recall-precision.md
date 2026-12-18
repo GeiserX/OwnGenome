@@ -1,0 +1,1 @@
+- The Exomiser guide now gives the precision next to the 94% top-5 recall it quotes: in the same 742 solved cases, only about 15% of the top-5 candidates were the diagnosis.

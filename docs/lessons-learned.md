@@ -6,6 +6,7 @@ Every failure encountered during pipeline development (Mar 2026), documented so 
 
 - GLnexus applied the whole-genome preset to exome and targeted-capture family gVCFs. Both entry points hard-coded `DeepVariantWGS`. Nextflow now selects the preset for whole-genome runs and exome runs with a capture BED when it calls every family member. For preexisting family gVCFs or runs with `--intervals`, set `--glnexus_preset` to match the input assay.
 - Octopus skipped the first base of each bounded interval for female samples and samples without a sex setting. The launcher passed 1-based inclusive bounds to Octopus, which expects zero-based half-open regions. The launcher now converts `INTERVALS` through the same parser for every sex.
+- Octopus called a female sample's chrY haploid, its default, so reads mismapped there became confident hemizygous calls on a chromosome an XX genome does not have. `--contig-ploidies chrY=0` cannot fix it: Octopus 0.7.4's single-sample caller stops on a ploidy of 0. Step 03d now leaves chrY out of a female sample's calling regions.
 
 ## MCP findings and the live journal
 
@@ -502,6 +503,11 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 - **Failed:** in one run on a ~30x sample, the Nextflow PRS path stopped at its last tool. pgsc_calc v2.3.0's `FORMAT_SCOREFILES` ran on 2 CPUs in an 8 GB container and was killed (exit 137); pgsc_calc retried it on 4 CPUs in the same 8 GB, where it died with `BrokenProcessPool` (exit 1). pgsc_calc then exited 1, which our retry list does not cover, so the run ended. In another run `PRS_PREPARE` was killed at 2 GB and again at 4 GB.
 - **Why:** pgsc_calc's `process_medium` label asks for 2 CPUs and 16 GB times the attempt, capped at `--max_memory`, and `pgscatalog-format` holds one scoring file per thread in memory. Under a fixed cap the retry raises the need and keeps the limit. Measured on a GitHub runner on the default list: about 14.2 GB on one thread, 15.7 GB on two, 23.8 GB on four.
 - **Fix:** both entry points give `FORMAT_SCOREFILES` one thread, the whole of pgsc_calc's memory and no retry inside pgsc_calc. `PRS` asks for 24 GB and turns a memory kill inside pgsc_calc into exit 137, so Nextflow's retry doubles the cap; `PRS_PREPARE` asks for 16 GB. `tests/test_prs_memory.sh` checks the requests against the recorded figures on every pull request, and measures them again on dispatch.
+
+### pgsc_calc drops a called 1/2 genotype unless `--keep_multiallelic` is set
+- **Failed:** a fully called record with two ALT alleles (GT 1/2) at a score position was left out of the PRS. A score whose effect allele is one of those ALTs lost a copy the reads had called, and the score could still pass the 75% match rate and publish a sum.
+- **Why:** pgsc_calc v2.3.0 converts the genotypes with plink2 `--max-alleles 2` unless `--keep_multiallelic` is set, so it drops every multiallelic record.
+- **Fix:** step 25 and the Nextflow PRS task both pass `--keep_multiallelic`. plink2 keeps the record whole, pgscatalog-match splits its ALT alleles, and `plink2 --score` counts one copy of each ALT.
 
 ### `maxRetries = 0` still allows one retry
 - **Failed:** to stop pgsc_calc retrying `FORMAT_SCOREFILES` under the same memory cap, the PRS steps first gave it `maxRetries = 0`. The Nextflow CI stand-in for pgsc_calc, which exits 2 on any attempt after the first, showed pgsc_calc retried it anyway.

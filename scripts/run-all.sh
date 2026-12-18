@@ -12,6 +12,9 @@
 # With INPUT=auto, the first match is an indexed BAM with an indexed VCF, an indexed BAM, the two gzipped FASTQs,
 #   or an indexed VCF. The previous samplesheet can be reused while its files exist and its BAM matches ALIGN_DIR,
 #   if it ranks as high as the first match or the previous run did not finish.
+#   ORA files (fastq/*.ora, from Illumina's DRAGEN ORA compression) are not read here: decompress each one first
+#   with scripts/01-ora-to-fastq.sh <sample> <ora_reference_dir> <ora_file>, which writes the gzipped FASTQs
+#   (docs/01-ora-to-fastq.md: name or join them as <sample>_R1/_R2.fastq.gz).
 # The stall watchdog names unfinished tasks after --max_time plus OWNGENOME_STALL_GRACE_SECONDS (default 3600).
 # It stops exact task containers when possible. If the driver is interrupted, the sample must run fresh before reports.
 # Switches: INPUT=auto (default), fastq (align and call), bam (call from the indexed BAM), or vcf (use the indexed
@@ -295,17 +298,9 @@ if [ "$SF" = false ]; then
     save_secondary_findings_setting "$SF_DIR" false "$SF_EXPLICIT"
   fi
 fi
-# The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
-# lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
-# and a refresh refuses while a run goes on. Without flock (macOS: brew install flock) nothing waits here.
-CVLOCK="${G}/clinvar/.refresh.lock"
-if [ -d "${G}/clinvar" ] && command -v flock >/dev/null 2>&1; then
-  [ -e "$CVLOCK" ] || : 2>/dev/null >> "$CVLOCK" || true
-  if [ -r "$CVLOCK" ]; then
-    exec 7<"$CVLOCK"
-    flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${CVLOCK} to end ..."; flock -s 7; }
-  fi
-fi
+# The ClinVar files are shared by every sample of GENOME_DIR. The run holds the ClinVar refresh lock shared
+# on fd 7 until it ends.
+clinvar_read_lock "$G"
 require_clinvar_ready "$G" || exit 1
 java_major=$(java -version 2>&1 | awk -F'"' '/version "/ {split($2, v, "."); print (v[1] == 1 ? v[2] : v[1]); exit}') || true
 if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]] || [ "$java_major" -lt 17 ]; then
@@ -803,8 +798,12 @@ publish_progress
 FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f "$FT" "$PT"  # main.nf writes both as the run ends
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
+# nflog_id FILE: the log's inode, size and mtime (GNU stat, else BSD stat), empty with no file. Nextflow moves the
+# last run's log to .nextflow.log.1 and starts a new file, so a log whose identity changed is this run's. Comparing
+# mtimes instead ties when the log is written in the same clock tick as a marker.
+nflog_id() { stat -c '%i %s %Y' "$1" 2>/dev/null || stat -f '%i %z %m' "$1" 2>/dev/null || true; }
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.
-rc=0
+rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
@@ -836,13 +835,31 @@ tool_of() {
   for t in "${SEL[@]}" indexcov; do if [[ "$p" == "$t" || "$p" == "${t}_"* ]] && [ "${#t}" -gt "${#best}" ]; then best=$t; fi; done
   echo "${best:-$p}"
 }
-declare -A BAD=() FIN=() OPEN=(); failed=0
+# The console names a process only when this run's .nextflow.log shows its task failing: "Error executing process >
+# 'NAME (tag)'" when it stopped the pipeline, "Process `NAME (tag)` terminated ... -- Error is ignored" when the pipeline
+# went on. With no log from this run, failed_tasks.tsv alone names it. STOPPED: the processes that stopped the pipeline.
+# A pipeline that failed with none (an error outside every task, such as a file it could not write) is not blamed on a
+# step that was only skipped: the closing message quotes the log's first ERROR instead.
+NFLOG_NEW=false NFLOG_AFTER=$(nflog_id "$NFLOG"); [ -z "$NFLOG_AFTER" ] || [ "$NFLOG_AFTER" = "$NFLOG_BEFORE" ] || NFLOG_NEW=true
+log_shows_failed() {  # log_shows_failed PROCESS STATUS
+  "$NFLOG_NEW" || return 0
+  awk -v p="$1" -v st="$2" 'st == "failed" && (index($0, "Error executing process > \047" p "\047") || index($0, "Error executing process > \047" p " (")) ||
+    st != "failed" && index($0, " -- Error is ignored") && (index($0, "`" p "`") || index($0, "`" p " (")) {f = 1; exit} END {exit !f}' "$NFLOG"
+}
+declare -A BAD=() FIN=() OPEN=(); failed=0 STOPPED=()
 while IFS=$'\t' read -r p st; do
   [ "$p" != process ] && [ -n "$p" ] || continue
-  t=$(tool_of "$p") p=${p##*:}
-  [[ " ${SEL[*]} " == *" ${t} "* ]] || { echo "  ${p}: ${st}" >&2; continue; }
+  t=$(tool_of "$p") named=false; ! log_shows_failed "$p" "$st" || named=true
+  [ "$st" != failed ] || ! "$named" || STOPPED+=("${p##*:}")
+  p=${p##*:}
+  [[ " ${SEL[*]} " == *" ${t} "* ]] || { ! "$named" || echo "  ${p}: ${st}" >&2; continue; }
   BAD[$t]=1 failed=1 rest=$(IFS=,; echo "${SEL[*]}"); rest=",${rest},"; rest=${rest/,${t},/,}; rest=${rest#,}
-  echo "  ${t} (${p}) failed$([ "$st" != ignored ] || echo ', skipped'): see ${S}/nextflow/.nextflow.log. To run without it: TOOLS=${rest%,}" >&2
+  "$named" || continue
+  if [ "$st" = ignored ] && [ "$rc" -ne 0 ]; then
+    echo "  ${t} (${p}) failed, skipped: the pipeline went on without it. See ${NFLOG}." >&2
+  else
+    echo "  ${t} (${p}) failed$([ "$st" != ignored ] || echo ', skipped'): see ${NFLOG}. To run without it: TOOLS=${rest%,}" >&2
+  fi
 done < <(cat "$FT" 2>/dev/null)
 # A process with no task had not started, except haplocheck without step 20's Mutect2 calls: it never gets one then.
 while IFS=$'\t' read -r p st; do
@@ -872,7 +889,30 @@ if [ "$SF_EXPLICIT" = true ] && [ "$rc" -eq 0 ] && [ "$failed" -eq 0 ]; then
   esac
 fi
 # The reports are written after a failed pipeline too: they show what finished and mark older results stale.
-[ "$rc" -eq 0 ] || { echo "ERROR: the pipeline failed (exit ${rc}): see above and ${S}/nextflow/.nextflow.log. Fix the cause and run the same command; -resume reruns only what did not finish. Writing the reports of what finished." >&2; OPTIN=(); }
+# first_nf_error: "line N: MESSAGE" of the first ERROR in this run's .nextflow.log, past main.nf's own "Pipeline failed"
+# (an error with no message of its own, "@unknown", takes the exception on the next line, or stays "@unknown" on the
+# last line). The date before the time is matched as any word, so a month name in another language matches too.
+first_nf_error() {
+  "$NFLOG_NEW" || return 0
+  awk 'n { sub(/^[ \t]+/, ""); print "line " n ": " substr($0, 1, 300); n = 0; exit }
+    /^[^ ]+ [0-9][0-9]:[0-9:.]+ \[[^]]*\] ERROR / { m = $0; sub(/^[^]]*\] ERROR +[^ ]+ - /, "", m)
+      if (m ~ /^Pipeline failed/) next; if (m == "" || m == "@unknown") { n = NR; next } print "line " NR ": " substr(m, 1, 300); exit }
+    END { if (n) print "line " n ": @unknown" }' "$NFLOG"
+}
+# A failed pipeline whose log (this run's) shows no task stopping it failed outside every task: say so, and quote the
+# log's first ERROR when it has one. With no log from this run, or a task that stopped it, the steps above say why.
+nf_error="" outside=false
+if [ "$rc" -ne 0 ] && "$NFLOG_NEW" && [ "${#STOPPED[@]}" -eq 0 ] && ! grep -q 'Error executing process > ' "$NFLOG"; then
+  outside=true nf_error=$(first_nf_error) || nf_error=""
+fi
+if "$outside"; then
+  where="See ${NFLOG}."; [ -z "$nf_error" ] || where="The first error in ${NFLOG} is at ${nf_error}"
+  { echo "ERROR: the pipeline failed (exit ${rc}), and no step's task stopped it. ${where}"
+    echo "  Leaving a step out of TOOLS does not fix this. Fix the cause and run the same command; -resume reruns only what did not finish. Writing the reports of what finished."; } >&2
+  OPTIN=()
+elif [ "$rc" -ne 0 ]; then
+  echo "ERROR: the pipeline failed (exit ${rc}): see above and ${NFLOG}. Fix the cause and run the same command; -resume reruns only what did not finish. Writing the reports of what finished." >&2; OPTIN=()
+fi
 # Steps 38 and 39 for the sample's family, after the pipeline and the opt-in scripts and before the reports (so they
 # show this run's couple table), as og family plan decides from what is under GENOME_DIR now: each member's
 # gVCF (with its index) and step 06's ClinVar hits, and step 26b's panel for the shared segments.

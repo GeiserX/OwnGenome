@@ -45,7 +45,7 @@ use indexmap::IndexMap;
 use og_vcf::{Balance, Gt};
 use pycompat::json::Value;
 use pycompat::text::isdigit;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Hold a rejected dosage witness for review. A single-allele rule can
 /// still count a P/LP call independently of a stale pair.
@@ -328,6 +328,29 @@ const TRUNCATING: [&str; 4] = [
     "splice_acceptor_variant",
 ];
 
+/// The consequences that change no amino acid of the protein. Any other
+/// term, or one VEP may add later, may change it.
+const KEEPS_PROTEIN: [&str; 12] = [
+    "synonymous_variant",
+    "splice_region_variant",
+    "splice_donor_5th_base_variant",
+    "splice_donor_region_variant",
+    "splice_polypyrimidine_tract_variant",
+    "intron_variant",
+    "5_prime_UTR_variant",
+    "3_prime_UTR_variant",
+    "stop_retained_variant",
+    "start_retained_variant",
+    "upstream_gene_variant",
+    "downstream_gene_variant",
+];
+
+/// Whether every term of a ranked consequence (joined by `,`) leaves the
+/// amino acids as they are.
+fn keeps_protein(consequence: &str) -> bool {
+    !consequence.is_empty() && consequence.split(',').all(|c| KEEPS_PROTEIN.contains(&c))
+}
+
 /// Whether a ranked consequence (terms joined by `,`) truncates.
 fn truncating(consequence: &str) -> bool {
     consequence.split(',').any(|c| TRUNCATING.contains(&c))
@@ -347,9 +370,11 @@ pub(super) fn same_allele(a: &Key, b: &Key) -> bool {
 /// (`limit`). `Err` excludes it, and `Ok(Some)` gives a condition still
 /// needed for an ACMG finding. `high` says the candidate
 /// is a HIGH-impact record; `consequence` is its ranked HIGH consequence
-/// (for a ClinVar hit, that of its record in the clinical VCF, `None` when
-/// that VCF has no HIGH-impact record of it); `clinical` is `None` when no
-/// clinical VCF was read, else whether it holds a record of the variant.
+/// (for a ClinVar hit, that of its record in the clinical VCF: the HIGH one
+/// when there is one, else the terms of every transcript when none changes
+/// an amino acid, `None` otherwise); `clinical` is
+/// `None` when no clinical VCF was read, else whether it holds a record of
+/// the variant.
 fn gate(
     gene: &str,
     rule: &Rule,
@@ -361,8 +386,8 @@ fn gate(
     if high && rule.lof == Lof::No {
         return Err(format!(
             "a predicted loss-of-function call does not count in {gene}: loss of function is not \
-             how {gene} causes the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, from \
-             ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
+             an established cause of the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, \
+             from ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
         ));
     }
     let trunc = consequence.is_some_and(truncating);
@@ -405,6 +430,10 @@ fn gate(
         }
         Limit::MissenseNeedsCaseEvidence if trunc => Ok(None),
         Limit::MissenseNeedsCaseEvidence if high => Ok(None),
+        // Footnote e covers missense variants. One whose every term leaves
+        // the amino acids as they are (a synonymous or splice-region
+        // change) counts under the plain rule.
+        Limit::MissenseNeedsCaseEvidence if consequence.is_some_and(keeps_protein) => Ok(None),
         Limit::MissenseNeedsCaseEvidence => Ok(Some(format!(
             "SF v3.3 footnote e: ACMG reports a missense variant of {gene} only with case \
              evidence of cardiac disease, which OwnGenome cannot see; check that before you \
@@ -424,8 +453,10 @@ pub struct ClinicalVcf {
     /// The `(chrom, pos, ref, alt)` of every record, HIGH-impact or not, so
     /// a ClinVar hit the file holds with a consequence that does not
     /// truncate is told apart from one it does not hold at all. Step 23's
-    /// clinical VCF has a few hundred records.
-    pub held: HashSet<Key>,
+    /// clinical VCF has a few hundred records. Each maps a gene to the
+    /// consequences of its entries on every transcript, whatever their
+    /// impact (terms joined by `,`; no gene when the record has no CSQ).
+    pub held: HashMap<Key, IndexMap<String, String>>,
 }
 
 impl ClinicalVcf {
@@ -469,7 +500,7 @@ struct HighScan {
     fmt: Option<Vec<String>>,
     out: IndexMap<Key, HighRecord>,
     err: Option<String>,
-    held: HashSet<Key>,
+    held: HashMap<Key, IndexMap<String, String>>,
 }
 
 impl HighScan {
@@ -490,8 +521,15 @@ impl HighScan {
                 f.get(3),
                 f.get(4),
             ) {
-                self.held
-                    .insert(((*c).to_owned(), p, (*r).to_owned(), (*a).to_owned()));
+                let info = f.get(5).and_then(|rest| rest.split('\t').nth(2));
+                let consequences = match (self.fmt.as_ref(), info) {
+                    (Some(fm), Some(info)) => every_consequence(fm, info),
+                    _ => IndexMap::new(),
+                };
+                self.held.insert(
+                    ((*c).to_owned(), p, (*r).to_owned(), (*a).to_owned()),
+                    consequences,
+                );
             }
         }
         if self.err.is_some() {
@@ -528,6 +566,38 @@ impl HighScan {
             None => Ok(self.out),
         }
     }
+}
+
+/// Gene to the consequences of every CSQ entry in one INFO column, on
+/// every transcript and whatever their impact, terms joined by `,`. A
+/// ClinVar assertion names no transcript here, so no one transcript (not
+/// even MANE Select) speaks for the others.
+fn every_consequence(fm: &[String], info: &str) -> IndexMap<String, String> {
+    let at = |k: &str| fm.iter().position(|c| c == k);
+    let mut genes: IndexMap<String, String> = IndexMap::new();
+    let (Some(gi), Some(ci)) = (at("SYMBOL"), at("Consequence")) else {
+        return genes;
+    };
+    let csq = info_map(info).get("CSQ").copied().unwrap_or("");
+    for e in csq
+        .split(',')
+        .map(|t| t.split('|').collect::<Vec<_>>())
+        .filter(|v| v.len() == fm.len())
+    {
+        if e[gi].is_empty() || e[ci].is_empty() {
+            continue;
+        }
+        let terms = genes.entry(e[gi].to_owned()).or_default();
+        for t in e[ci].split('&') {
+            if !terms.split(',').any(|x| x == t) {
+                if !terms.is_empty() {
+                    terms.push(',');
+                }
+                terms.push_str(t);
+            }
+        }
+    }
+    genes
 }
 
 /// One data line of `csq_high_impact_genes`.
@@ -788,10 +858,50 @@ fn umbrella(gene: &str, name: &str) -> bool {
             .is_some_and(|tail| UMBRELLA_TAILS.contains(&tail))
 }
 
-/// A name as the matching reads it: lower case, and every run of
-/// characters other than letters and digits one space.
+/// A Latin letter with a diacritic as its plain letters (é as e, ö as o,
+/// ß as ss), and a combining mark dropped: ClinVar writes "Alstrom" and
+/// "Muir-Torré" where a panel writes "Alström" and "Muir-Torre", the same
+/// disease. `None` keeps the character.
+fn plain(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{0300}'..='\u{036f}' => "",
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
+/// A name as the matching reads it: lower case, accents dropped (`plain`),
+/// and every run of characters other than letters and digits one space.
 pub fn words(s: &str) -> String {
-    s.to_lowercase()
+    let mut folded = String::with_capacity(s.len());
+    for c in s.to_lowercase().chars() {
+        match plain(c) {
+            Some(p) => folded.push_str(p),
+            None => folded.push(c),
+        }
+    }
+    folded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
@@ -847,6 +957,49 @@ fn recessive_condition(gene: &str, phenotype: &Phenotype, conditions: &[Conditio
     supported
         .next()
         .is_some_and(|first| is_recessive(first) && supported.all(is_recessive))
+}
+
+/// The disease a hit is shown under. KCNQ1 and KCNH2 are listed for long QT
+/// syndrome, and ClinGen's SF v3.3 pairs make short QT syndrome reportable
+/// for both. The two change the QT interval in opposite directions, so a hit
+/// whose supported ClinVar conditions are all short QT is shown as short QT,
+/// and a hit that names both is shown as either.
+fn shown_phenotype(gene: &str, phenotype: &Phenotype, conditions: &[Condition]) -> String {
+    const SHORT_PHRASE: &str = "short qt syndrome";
+    let short_ids: &[&str] = match gene {
+        "KCNQ1" => &["MONDO:0000453", "OMIM:609621"],
+        "KCNH2" => &["MONDO:0000453", "OMIM:609620"],
+        _ => return phenotype.name.clone(),
+    };
+    let short = Phenotype {
+        name: String::new(),
+        ids: short_ids.iter().map(|s| (*s).to_owned()).collect(),
+        phrases: vec![SHORT_PHRASE.to_owned()],
+    };
+    let long = Phenotype {
+        name: String::new(),
+        ids: phenotype
+            .ids
+            .iter()
+            .filter(|id| !short_ids.contains(&disease_id(id)))
+            .cloned()
+            .collect(),
+        phrases: phenotype
+            .phrases
+            .iter()
+            .filter(|p| p.as_str() != SHORT_PHRASE)
+            .cloned()
+            .collect(),
+    };
+    let supported: Vec<_> = conditions.iter().filter(|c| phenotype.matches(c)).collect();
+    match (
+        supported.iter().any(|c| long.matches(c)),
+        supported.iter().any(|c| short.matches(c)),
+    ) {
+        (false, true) => "short QT syndrome".to_owned(),
+        (true, true) => format!("{} or short QT syndrome", phenotype.name),
+        _ => phenotype.name.clone(),
+    }
 }
 
 fn matches_phrase<'a>(name: &str, phrases: impl Iterator<Item = &'a str>) -> bool {
@@ -1056,7 +1209,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         f.insert(k.into(), v);
                     }
                     if let Some(p) = phenotype {
-                        f.insert("acmg_phenotype".into(), Value::Str(p.name.clone()));
+                        f.insert(
+                            "acmg_phenotype".into(),
+                            Value::Str(shown_phenotype(g, p, conditions)),
+                        );
                         f.insert(
                             "condition_not_acmg".into(),
                             Value::Bool(p.other_disease(g, conditions)),
@@ -1193,15 +1349,25 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 _ => None,
             }
         } else {
+            // The HIGH consequence first, else the terms of every
+            // transcript when none of them changes an amino acid: a mixed
+            // record (synonymous on one transcript, missense on another)
+            // keeps its review condition.
             clinical_high
                 .and_then(|h| h.get(k))
                 .and_then(|r| r.genes.get(&x.gene))
+                .or_else(|| {
+                    clinical_vcf
+                        .and_then(|c| c.held.get(k))
+                        .and_then(|g| g.get(&x.gene))
+                        .filter(|c| keeps_protein(c))
+                })
                 .cloned()
         };
         let held = if is_high {
             Some(true)
         } else {
-            clinical_vcf.map(|c| c.held.contains(k))
+            clinical_vcf.map(|c| c.held.contains_key(k))
         };
         match gate(
             &x.gene,
@@ -1457,6 +1623,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     const SF_CASE_ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
 
@@ -1529,7 +1696,7 @@ mod tests {
             Ok(ClinicalVcf {
                 records: 1,
                 high: Ok(IndexMap::from([(key.clone(), record)])),
-                held: HashSet::from([key.clone()]),
+                held: HashMap::from([(key.clone(), IndexMap::new())]),
             })
         });
         let mut context = Context::production(assets);
@@ -1589,6 +1756,29 @@ mod tests {
         assert_eq!(row.get("gene"), Some(&Value::Str(gene.into())));
         assert_ne!(row.get("condition_not_acmg"), Some(&Value::Bool(true)));
         reported[0].clone()
+    }
+
+    #[test]
+    fn accents_do_not_part_a_disease_from_its_plain_spelling() {
+        assert_eq!(words("Muir-Torré syndrome"), "muir torre syndrome");
+        assert_eq!(words("Alström syndrome"), "alstrom syndrome");
+        assert_eq!(
+            words("Imerslund-Gräsbeck syndrome"),
+            "imerslund grasbeck syndrome"
+        );
+        // The same letter written as a base letter and a combining mark.
+        assert_eq!(words("Muir-Torre\u{301} syndrome"), "muir torre syndrome");
+        for gene in ["MLH1", "MSH2"] {
+            // Counted: qualifying_sf_row checks the gene and no set-aside mark.
+            qualifying_sf_row(gene, "Muir-Torré syndrome", None);
+            // Muir-Torre's own OMIM id, under a name no key holds.
+            qualifying_sf_row(gene, "Sebaceous neoplasia syndrome", Some("OMIM:158320"));
+        }
+        assert!(super::super::carrier::matches_condition(
+            "ALMS1",
+            "Alström syndrome",
+            "Alstrom syndrome"
+        ));
     }
 
     #[test]
@@ -1737,15 +1927,14 @@ mod tests {
             }
             reverted.push('\n');
         }
-        let dir = std::env::temp_dir().join(format!("og-sf-clingen-red-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("acmg_sf.tsv"), reverted).unwrap();
+        let dir = crate::testutil::Dir::new("sf-clingen-red");
+        dir.put("acmg_sf.tsv", reverted);
         std::fs::copy(
             format!("{SF_CASE_ASSETS}/par_grch38.bed"),
-            dir.join("par_grch38.bed"),
+            dir.path("par_grch38.bed"),
         )
         .unwrap();
-        let assets = dir.to_str().unwrap();
+        let assets = dir.0.to_str().unwrap();
         for (gene, condition, id, omim, continuing, other) in [
             (
                 "KCNH2",
@@ -1790,7 +1979,50 @@ mod tests {
                 "{gene}: unrelated condition must remain in review"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_qt_hit_is_not_shown_as_long_qt() {
+        let shown = |gene: &str, condition: &str, id: Option<&str>| {
+            let Value::Object(row) = qualifying_sf_row(gene, condition, id) else {
+                unreachable!()
+            };
+            match row.get("acmg_phenotype") {
+                Some(Value::Str(p)) => p.clone(),
+                other => panic!("{gene} {condition}: {other:?}"),
+            }
+        };
+        for (gene, long, short_id) in [
+            ("KCNH2", "long QT syndrome type 2", "OMIM:609620"),
+            ("KCNQ1", "long QT syndrome type 1", "OMIM:609621"),
+        ] {
+            // Short QT alone, by name or by id: shown as short QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome 1", None),
+                "short QT syndrome"
+            );
+            assert_eq!(
+                shown(gene, "alternate submitted label", Some(short_id)),
+                "short QT syndrome"
+            );
+            // Long QT: the listed disease, unchanged.
+            assert_eq!(shown(gene, "Long QT syndrome", None), long);
+            // A panel term beside short QT does not make it long QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|not provided", None),
+                "short QT syndrome"
+            );
+            // Both named: either one.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|Long QT syndrome", None),
+                format!("{long} or short QT syndrome")
+            );
+        }
+        // Other genes keep the listed disease.
+        assert_eq!(
+            shown("SCN5A", "Long QT syndrome", None),
+            phenotypes(SF_CASE_ASSETS).unwrap()["SCN5A"].name
+        );
     }
 
     #[test]
@@ -2045,6 +2277,25 @@ mod tests {
                 Some(true)
             )
             .is_err()
+        );
+        // Little evidence for haploinsufficiency is not evidence against it:
+        // the reason must not say loss of function is not the mechanism.
+        assert_eq!(
+            gate(
+                "PLN",
+                &no,
+                &k("chr6", 5),
+                true,
+                Some("stop_gained"),
+                Some(true)
+            ),
+            Err(
+                "a predicted loss-of-function call does not count in PLN: loss of function is not \
+                 an established cause of the disease ACMG lists it for (lof no in \
+                 assets/acmg_sf.tsv, from ClinGen's haploinsufficiency score); only a ClinVar P/LP \
+                 variant counts"
+                    .to_owned()
+            )
         );
         assert_eq!(
             gate("PCSK9", &no, &k("chr1", 5), false, None, Some(false)),

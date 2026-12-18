@@ -22,11 +22,12 @@ use std::path::Path;
 
 use crate::paraphase::bam_header;
 
-const USAGE: &str = "usage: og longread clair3-model [--bam BAM] [--basecaller NAME] [--model DIR] [--models-dir DIR] [--basecaller-only]
+const USAGE: &str = "usage: og longread clair3-model [--bam BAM] [--basecaller NAME] [--model DIR] [--models-dir DIR] [--basecaller-only | --all-basecallers]
   Prints the Clair3 model directory for an ONT sample. --model (CLAIR3_MODEL)
   wins; else --basecaller (BASECALL_MODEL); else the basecall_model= of the
   BAM's @RG DS fields. Exit 1 when no model fits or the directory is missing.
   --basecaller-only prints the BAM's basecaller model (nothing when none).
+  --all-basecallers prints every distinct basecall_model= in the BAM, one per line.
 ";
 
 /// The Clair3 model directory name for a basecaller model name, or `None`
@@ -154,6 +155,7 @@ struct Opts {
     model: Option<String>,
     models_dir: Option<String>,
     basecaller_only: bool,
+    all_basecallers: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -167,6 +169,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         let slot = match key {
             "--basecaller-only" if inline.is_none() => {
                 o.basecaller_only = true;
+                continue;
+            }
+            "--all-basecallers" if inline.is_none() => {
+                o.all_basecallers = true;
                 continue;
             }
             "--bam" => &mut o.bam,
@@ -229,6 +235,20 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
             return Err("--basecaller-only needs --bam".to_owned());
         }
         return from_bam();
+    }
+    if o.all_basecallers {
+        let Some(path) = o.bam.as_deref() else {
+            return Err("--all-basecallers needs --bam".to_owned());
+        };
+        let (mut found, unnamed) =
+            basecallers(&bam_header(path).map_err(|e| format!("{bam}: {}", e.0))?);
+        if found.is_empty() {
+            return Ok(None);
+        }
+        if unnamed > 0 {
+            found.push(format!("unnamed {unnamed}"));
+        }
+        return Ok(Some(found.join("\n")));
     }
     let models_dir = o.models_dir.as_deref().unwrap_or("/opt/models");
     let available = || {
@@ -546,6 +566,33 @@ mod tests {
         let (code, _, err) = cli(&["--og-scaffold-probe"]);
         assert_eq!(code, 2);
         assert!(err.contains("unrecognized arguments"), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn all_basecallers_lists_named_models_even_when_partial_or_mixed() {
+        let d = scratch("all-basecallers");
+        let partial = bam(
+            &d,
+            "partial.bam",
+            "@RG\tID:a\tDS:basecall_model=dna_r9.4.1_e8_hac@v3.3\n@RG\tID:b\tPL:ONT\n",
+        );
+        let (code, out, err) = cli(&["--bam", &partial, "--all-basecallers"]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out, "dna_r9.4.1_e8_hac@v3.3\nunnamed 1\n");
+
+        let two_r9 = bam(
+            &d,
+            "two-r9.bam",
+            "@RG\tID:a\tDS:basecall_model=dna_r9.4.1_e8_sup@v3.6\n@RG\tID:b\tDS:basecall_model=dna_r9.4.1_e8_hac@v3.3\n",
+        );
+        let (code, out, err) = cli(&["--bam", &two_r9, "--all-basecallers"]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out, "dna_r9.4.1_e8_hac@v3.3\ndna_r9.4.1_e8_sup@v3.6\n");
+
+        let empty = bam(&d, "empty.bam", "@RG\tID:a\tPL:ONT\n");
+        let (code, out, err) = cli(&["--bam", &empty, "--all-basecallers"]);
+        assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

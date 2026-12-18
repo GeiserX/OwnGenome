@@ -1,0 +1,1 @@
+- ROH: an F_ROH under 1/128 no longer reads "no sign of related parents". The band now says it is below the second-cousin range and does not exclude distantly related parents, and the reports name a run of 10 Mb or more as a sign of recent shared ancestry between the parents, whatever the band.

@@ -1,0 +1,1 @@
+- pypgx (step 32): the comment at the top of the gene calls now says the BAM-based genes are called with `--variants` as well as read depth and control statistics, as the code does. It said they ran without `--variants`.

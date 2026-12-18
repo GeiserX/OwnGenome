@@ -1,0 +1,1 @@
+- The "not reported" page now says what step 11's isodisomy flag needs (at least 20 Mb of long runs on one chromosome and more than half of all of them, on a run covering all 22 autosomes) and that a missing flag does not exclude uniparental disomy: segmental or mosaic isodisomy can stay below it.

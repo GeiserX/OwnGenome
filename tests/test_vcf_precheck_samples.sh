@@ -247,6 +247,16 @@ if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz holds 2 samples (SAMPLE
 else
   fail "VCF_PRECHECK on a two-sample VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
+# A file that lists every site for every sample (a chip or array export)
+# carries 0/0 calls that PRS, fine ancestry and blood groups read: -c 1 would
+# drop every site where the kept sample is 0/0, so the message also gives the
+# split with -s alone.
+if [ "$RC" -ne 0 ] && grep -q 'such as a chip or array export' <<<"$OUT" \
+   && grep -q '^    bcftools view -s SAMPLE_A -Oz -o SAMPLE_A.vcf.gz input.vcf.gz$' <<<"$OUT"; then
+  pass "VCF_PRECHECK gives the -s-only split that keeps an all-sites file's 0/0 calls"
+else
+  fail "VCF_PRECHECK on a two-sample VCF gives no -s-only split: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
 
 awk -F'\t' -v OFS='\t' '/^#CHROM/ { $10 = "S1"; $11 = "S2\tS3\tS4\tS5\tS6\tS7" } { print }' \
   "${FIX}/two_samples.vcf" | grep '^#' > "${WORK}/seven.vcf"
@@ -326,6 +336,34 @@ else
   fail "VCF_PRECHECK on tagged filtered input: rc=${RC}, output: ${OUT}"
 fi
 
+# FILTER describes site filters, not the assay: a tagged array VCF whose
+# records say PASS stays on the review route and out of PGx without the
+# opt-in. Its copy keeps the FILTER values as given (nothing is relaxed).
+awk -F'\t' -v OFS='\t' '!/^#/ { $7 = "PASS" } { print }' "${WORK}/array.vcf" > "${WORK}/array-pass.vcf"
+awk -F'\t' -v OFS='\t' '!/^#/ && ++n == 1 { $7 = "PASS" } { print }' "${WORK}/array.vcf" > "${WORK}/array-mixed.vcf"
+awk '/^#CHROM/ { print "##PGP_SOURCE=genotyping_array" } !/^##source=/ { print }' \
+  "${WORK}/array-pass.vcf" > "${WORK}/pgp-pass.vcf"
+# An older chip-to-vcf file keeps only bcftools' converter command line.
+awk '/^#CHROM/ { print "##bcftools_convertCommand=convert --tsv2vcf /genome/S1/raw/S1_tsv2vcf.tsv -f /genome/ref.fa -s S1" } !/^##source=/ { print }' \
+  "${WORK}/array-pass.vcf" > "${WORK}/legacy-pass.vcf"
+for case in array-pass array-mixed pgp-pass legacy-pass; do
+  run_precheck "${WORK}/${case}.vcf"
+  copy="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
+  if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT" && [ -f "${copy}.tbi" ] &&
+     diff -q <(gzip -dc "${TASK_DIR}/input.vcf.gz") <(gzip -dc "$copy") >/dev/null; then
+    pass "VCF_PRECHECK keeps a tagged array VCF with PASS records (${case}) out of PGx by default"
+  else
+    fail "VCF_PRECHECK sent tagged array input with PASS records (${case}) past the PGx opt-in: rc=${RC}, output: ${OUT}"
+  fi
+  run_precheck "${WORK}/${case}.vcf" true
+  if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
+     [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+    pass "VCF_PRECHECK uses a tagged array VCF with PASS records (${case}) as given with explicit opt-in"
+  else
+    fail "VCF_PRECHECK on opted-in tagged input with PASS records (${case}): rc=${RC}, output: ${OUT}"
+  fi
+done
+
 # --- FORMAT order: never read a depth value as the genotype -------------------
 # Only the second record is malformed: checking the header or first record
 # alone cannot catch it. Repeated errors must name the first bad record.
@@ -390,6 +428,23 @@ if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=1 .=1 other=1' <<<"$OUT" \
   pass "VCF_PRECHECK preserves FILTER and reference-block counts in the shared scan"
 else
   fail "VCF_PRECHECK on reference blocks: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# VCF 4.5 reference blocks: ALT <*> with FORMAT/LEN (the block length per
+# sample) and no INFO/END. A declared LEN on a variant record is not a block.
+awk -F'\t' -v OFS='\t' '
+  /^#CHROM/ { print "##FORMAT=<ID=LEN,Number=1,Type=Integer,Description=\"Reference block length\">" }
+  !/^#/ {
+    n++
+    if (n == 1) { $9 = "GT:LEN"; $10 = $10 ":1" }
+    if (n == 2) { $5 = "<*>"; $9 = "GT:LEN"; $10 = "0/0:200" }
+  }
+  { print }' "${FIX}/one_sample.vcf" > "${WORK}/len-blocks.vcf"
+run_precheck "${WORK}/len-blocks.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'gVCF blocks, reference-block records 1' <<<"$OUT"; then
+  pass "VCF_PRECHECK finds VCF 4.5 reference blocks given by FORMAT/LEN"
+else
+  fail "VCF_PRECHECK on FORMAT/LEN reference blocks: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 # --- build: ##contig lengths that are not GRCh38's --------------------------------------

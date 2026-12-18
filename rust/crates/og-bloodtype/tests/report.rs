@@ -978,6 +978,170 @@ fn a_gvcf_block_that_reaches_a_marker_through_end_is_a_reference_call() {
 }
 
 #[test]
+fn adjacent_reference_blocks_together_cover_a_deletion_marker() {
+    let d = dir("block-tiles");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let block = |from: i64, end: i64, gq: i64| {
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\t.\tEND={end}\tGT:GQ:MIN_DP\t0/0:{gq}:20\n",
+            m.chrom
+        )
+    };
+    // Two 0/0 blocks meet inside the 18-base Vel marker (a GQ bin change):
+    // together they cover every base of it, so it is a reference call.
+    let split = m.pos + 7;
+    let recs = [
+        block(m.pos - 10, split, 50),
+        block(split + 1, last + 20, 45),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &recs, "VEL_01N01"),
+        ("called".to_owned(), Some(0), String::new())
+    );
+    // The weaker block sets the call's quality.
+    let recs = [block(m.pos - 10, split, 50), block(split + 1, last + 20, 7)];
+    let (plain, _) = both_ways(&d, &recs);
+    let (sites, _) = read_vcf(&plain.to_string_lossy(), read_markers(&markers()).unwrap()).unwrap();
+    assert_eq!(sites["VEL_01N01"].weak, "GQ 7 under 20");
+    // A one-base gap between the blocks leaves the marker unread.
+    let recs = [
+        block(m.pos - 10, split, 50),
+        block(split + 2, last + 20, 45),
+    ];
+    assert_eq!(site_both_ways(&d, &recs, "VEL_01N01").0, "absent");
+    // A block that is not 0/0 does not fill the rest.
+    let other = format!(
+        "{}\t{}\t.\tA\t<*>\t0\t.\tEND={}\tGT:GQ:MIN_DP\t./.:50:20\n",
+        m.chrom,
+        split + 1,
+        last + 20
+    );
+    let recs = [block(m.pos - 10, split, 50), other];
+    assert_ne!(site_both_ways(&d, &recs, "VEL_01N01").0, "called");
+}
+
+#[test]
+fn zero_depth_reference_tile_does_not_call_vel_positive() {
+    let d = dir("block-tiles-zero-depth");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let split = m.pos + 7;
+    let block = |from: i64, end: i64, gq: i64, min_dp: i64| {
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\t.\tEND={end}\tGT:GQ:MIN_DP\t0/0:{gq}:{min_dp}\n",
+            m.chrom
+        )
+    };
+    // Mixed-depth adjacent 0/0 blocks: MIN_DP 20 on the first, MIN_DP 0 on the second.
+    // The zero-depth tile must be excluded so VEL_01N01 is not called and Vel stays undetermined.
+    let mixed = [
+        block(m.pos - 10, split, 50, 20),
+        block(split + 1, last + 20, 0, 0),
+    ];
+    let (status, n, note) = site_both_ways(&d, &mixed, "VEL_01N01");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(
+        note.contains("MIN_DP 0: the block has no read at one or more of its positions"),
+        "{note}"
+    );
+    assert_eq!(run(&d, &mixed, None)["Vel"][0], "not determined");
+    // A DP 0 tile is excluded the same way.
+    let dp_zero = [
+        block(m.pos - 10, split, 50, 20),
+        format!(
+            "{}\t{}\t.\tA\t<*>\t0\t.\tEND={}\tGT:GQ:DP\t0/0:0:0\n",
+            m.chrom,
+            split + 1,
+            last + 20
+        ),
+    ];
+    let (status, n, note) = site_both_ways(&d, &dp_zero, "VEL_01N01");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(note.contains("no reads (DP 0)"), "{note}");
+    assert_eq!(run(&d, &dp_zero, None)["Vel"][0], "not determined");
+    // Adjacent positive-depth tiles stay eligible (even if a zero-depth block also overlaps).
+    let positive_overlap = [
+        block(m.pos - 10, split, 50, 20),
+        block(split + 1, last + 20, 0, 0),
+        block(split + 1, last + 20, 45, 1),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &positive_overlap, "VEL_01N01"),
+        ("called".to_owned(), Some(0), String::new())
+    );
+}
+
+#[test]
+fn complete_reference_tiles_replace_other_no_call_but_not_doubt_or_alt() {
+    let d = dir("block-tiles-other-nocall");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let split = m.pos + 7;
+    let block = |from: i64, end: i64| {
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\t.\tEND={end}\tGT:GQ:MIN_DP\t0/0:50:20\n",
+            m.chrom
+        )
+    };
+    let own_other = format!(
+        "{}\t{}\t.\t{}\t.\t0\tPASS\t.\tGT\t./.\n",
+        m.chrom,
+        m.pos,
+        &m.ref_[..1]
+    );
+    // Two covering reference blocks plus an own-position ./. ALT=. record:
+    // complete tiling replaces the Other no-call with a reference call.
+    let covered = [
+        block(m.pos - 10, split),
+        own_other.clone(),
+        block(split + 1, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &covered, "VEL_01N01"),
+        ("called".to_owned(), Some(0), String::new())
+    );
+    // Without complete tile coverage, the existing Other reading stays.
+    let gapped = [
+        block(m.pos - 10, split),
+        own_other,
+        block(split + 2, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &gapped, "VEL_01N01"),
+        ("no call".to_owned(), None, "genotype ./.".to_owned())
+    );
+    // An own-position Doubt reading (names the marker ALT with ./.) still takes precedence.
+    let own_doubt = format!(
+        "{}\t{}\t.\t{}\t{}\t0\tPASS\t.\tGT\t./.\n",
+        m.chrom, m.pos, m.ref_, m.alt
+    );
+    let with_doubt = [
+        block(m.pos - 10, split),
+        own_doubt,
+        block(split + 1, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &with_doubt, "VEL_01N01"),
+        ("no call".to_owned(), None, "genotype ./.".to_owned())
+    );
+    // An own-position Alt reading still takes precedence over reference tiles.
+    let own_alt = format!(
+        "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n",
+        m.chrom, m.pos, m.ref_, m.alt
+    );
+    let with_alt = [
+        block(m.pos - 10, split),
+        own_alt,
+        block(split + 1, last + 20),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &with_alt, "VEL_01N01"),
+        ("called".to_owned(), Some(1), String::new())
+    );
+}
+
+#[test]
 fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_markers() {
     let d = dir("abo-1061-bombay");
     let reads = || Some(depth(&d, 2.0, &HashMap::new()));
@@ -1004,4 +1168,135 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         t["ABO"][..2],
         ["H-deficient (Bombay subtype not determined)", "."]
     );
+}
+
+/// A gVCF reference block (or a call) with an explicit depth of 0 holds no
+/// read: it is a no call, not a reference genotype, even with the BAM's
+/// depth beside it. ABO, Kell and Duffy from zero-depth blocks are not
+/// determined (not O, K-k+, Fy(a+b-)); the same blocks with reads are read.
+#[test]
+fn zero_depth_blocks_and_calls_are_no_calls() {
+    let d = dir("zero-depth");
+    let reads = || Some(depth(&d, 2.0, &HashMap::new()));
+    let ms = read_markers(&markers()).unwrap();
+    let systems = ["ABO", "Kell", "Duffy"];
+    let blocks = |smp: &str| -> Vec<String> {
+        let mut v: Vec<(String, i64, String)> = ms
+            .values()
+            .filter(|m| systems.contains(&m.system.as_str()))
+            .map(|m| {
+                let base = &m.ref_[..1];
+                (
+                    m.chrom.clone(),
+                    m.pos,
+                    format!(
+                        "{}\t{}\t.\t{base}\t<*>\t0\t.\tEND={}\tGT:GQ:MIN_DP\t{smp}\n",
+                        m.chrom,
+                        m.pos,
+                        m.pos + m.ref_.len() as i64 - 1
+                    ),
+                )
+            })
+            .collect();
+        v.sort();
+        v.into_iter().map(|(_, _, l)| l).collect()
+    };
+    for smp in ["0/0:0:0", "0/0:50:0", "0/0:.:0"] {
+        let t = run(&d, &blocks(smp), reads());
+        for system in systems {
+            assert_eq!(t[system][0], "not determined", "{system} from blocks {smp}");
+        }
+        let ev = std::fs::read_to_string(d.join("e.tsv")).unwrap();
+        let row = ev.lines().find(|l| l.contains("\tKEL_578\t")).unwrap();
+        // A block's MIN_DP is its minimum: the note does not claim zero
+        // reads at the marker, only that coverage there is not established.
+        assert!(
+            row.contains("MIN_DP 0: the block has no read at one or more of its positions, so it does not establish coverage at this marker"),
+            "{row}"
+        );
+        assert!(!row.contains("no reads"), "{row}");
+    }
+    // Controls: the same blocks with reads are reference calls.
+    let t = run(&d, &blocks("0/0:50:30"), reads());
+    assert_eq!(t["ABO"][0], "O");
+    assert!(t["Kell"][0].starts_with("K-k+"), "{}", t["Kell"][0]);
+    assert_eq!(t["Duffy"][0], "Fy(a+b-)");
+    // A call with DP 0 is a no call too; with DP 1 it stays a weak call.
+    let kel = |smp: &str| run(&d, &[recf("KEL_578", "GT:GQ:DP", smp)], reads());
+    let t = kel("0/1:30:0");
+    assert!(
+        t["Kell"][0].starts_with("not determined"),
+        "{}",
+        t["Kell"][0]
+    );
+    let t = kel("0/1:30:1");
+    assert!(t["Kell"][0].starts_with("K+k+"), "{}", t["Kell"][0]);
+}
+
+/// An upstream deletion called with DP 0 has no read behind it: it does not
+/// veto the marker's own covered record (KEL c.578 0/1 stays K+k+ evidence),
+/// and is the site's note only when it is the only evidence. With reads, the
+/// deletion still vetoes the site. Through the index and a full pass.
+#[test]
+fn a_zero_depth_upstream_deletion_does_not_hide_the_marker_record() {
+    let d = dir("zero-depth-span");
+    let m = &read_markers(&markers()).unwrap()["KEL_578"];
+    let del = |dp: &str| {
+        format!(
+            "{}\t{}\t.\tCG\tC\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:{dp}\n",
+            m.chrom,
+            m.pos - 1
+        )
+    };
+    let kel = recf("KEL_578", "GT:GQ:DP", "0/1:50:30");
+    let (status, n, note) = site_both_ways(&d, &[del("0"), kel.clone()], "KEL_578");
+    assert_eq!((status.as_str(), n), ("called", Some(1)), "{note}");
+    // The only evidence: a no call that names the deletion and its depth.
+    let (status, n, note) = site_both_ways(&d, &[del("0")], "KEL_578");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(
+        note.contains("spans this site, with no reads (DP 0)"),
+        "{note}"
+    );
+    // Control: a deletion with reads still vetoes the site.
+    let (status, n, note) = site_both_ways(&d, &[del("30"), kel], "KEL_578");
+    assert_eq!((status.as_str(), n), ("no call", None), "{note}");
+    assert!(note.contains("spans this site"), "{note}");
+}
+
+/// Red first: with c.796C>A unread, B rested on c.803G>C alone, the
+/// c.796/c.803 check could not run, and the row still read high with no
+/// word about it.
+#[test]
+fn a_b_without_c796_says_so_and_is_not_high() {
+    let d = dir("abo-b-796");
+    let reads = || Some(depth(&d, 2.0, &HashMap::new()));
+    let t = run(
+        &d,
+        &[
+            rec("ABO_261", "0/1"),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/1"),
+            rec("ABO_796", "./."),
+        ],
+        reads(),
+    );
+    assert_eq!(t["ABO"][..3], ["B", "B/O.01", "medium"]);
+    assert!(
+        t["ABO"][3].contains("ABO c.796C>A: no call: B read from c.803G>C alone"),
+        "{:?}",
+        t["ABO"]
+    );
+    // An O/O person needs no B check.
+    let t = run(
+        &d,
+        &[
+            rec("ABO_261", "0/0"),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/0"),
+            rec("ABO_796", "./."),
+        ],
+        reads(),
+    );
+    assert!(!t["ABO"][3].contains("B read from"), "{:?}", t["ABO"]);
 }

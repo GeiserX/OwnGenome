@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use og_pedigree::{Die, Kinship, cell, declared_relationship, degree, read_members, read_table};
+use og_pedigree::{
+    DISTANT, Die, Kinship, cell, declared_relationship, degree, read_members, read_table,
+};
 use pycompat::fmt::fixed;
 
 use super::args::{Args, Kind, Spec};
@@ -26,7 +28,11 @@ pub const SPEC: Spec = Spec {
 /// before its relatedness is read as a verdict.
 const MIN_SITES: i128 = 1000;
 /// A parent and child share an allele at every site: the share of sites
-/// where they are opposite homozygotes (IBS0) stays near 0.
+/// where they are opposite homozygotes (IBS0) stays near 0. Full siblings
+/// share no allele by descent at about a quarter of the genome, so they are
+/// opposite homozygotes at a few percent of common sites. A declared parent
+/// and child above it is a mismatch; declared full siblings at or below it
+/// are a warning (see [`verdict`]).
 const PARENT_CHILD_MAX_IBS0: f64 = 0.01;
 
 /// (verdict, reason) for one pair.
@@ -64,7 +70,33 @@ fn verdict(
                 ),
             );
         }
+        // A warning, not a stop: the 1% cut is not validated for siblings
+        // on somalier's panel across ancestry, marker coverage and related
+        // parents (who lower siblings' IBS0).
+        if declared == "full siblings" && ibs0_rate <= PARENT_CHILD_MAX_IBS0 {
+            return (
+                "warn",
+                format!(
+                    "first degree, but opposite homozygotes at only {}% of sites, the pattern of a \
+                     parent and child, who share an allele at every site (full siblings usually \
+                     do not). The 1% cut is not validated for siblings across ancestry, marker \
+                     coverage and related parents: check this pedigree line",
+                    fixed(100.0 * ibs0_rate, 1)
+                ),
+            );
+        }
         return ("ok", format!("{got}, as declared"));
+    }
+    // Related beyond third degree: somalier cannot tell such a pair from
+    // unrelated people, so a low value agrees but is no "unrelated, as declared".
+    if declared == DISTANT && got == "unrelated" {
+        return (
+            "ok",
+            format!(
+                "below third degree, as expected for {declared}: somalier cannot tell relatives \
+                 beyond third degree from unrelated people"
+            ),
+        );
     }
     if rel >= 0.354 {
         return (
@@ -175,10 +207,20 @@ pub fn run(a: &Args) -> Result<()> {
                 (float("relatedness")?, int("ibs0")?, int("ibs2")?, int("n")?);
             let rate = if n != 0 { ibs0 as f64 / n as f64 } else { 0.0 };
             let rel_text = cell(r, "relatedness", pairs_path)?;
-            let (v, why) = match unmeasured(rel_text, rel, ibs0, ibs2, n) {
+            let (v, mut why) = match unmeasured(rel_text, rel, ibs0, ibs2, n) {
                 Some(why) => ("not_checked", why),
                 None => verdict(&d, e, rel, rate, n),
             };
+            // "half siblings" here means one parent in common is named; with
+            // the other parent left out, full siblings are not ruled out
+            let unnamed = |s: &str| members.get(s).is_some_and(|m| m.parents().count() < 2);
+            if v == "mismatch" && d == "half siblings" && rel > e && (unnamed(x) || unnamed(y)) {
+                why.push_str(
+                    ": they share one named parent and the other parent is not recorded, so they may \
+                     be full siblings; if so, name that parent for both in the pedigree (it need not be \
+                     sequenced)",
+                );
+            }
             if v == "mismatch" {
                 bad.push(format!("{x} and {y}: {why}"));
             } else if v != "ok" {

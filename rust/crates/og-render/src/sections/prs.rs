@@ -124,15 +124,21 @@ pub fn effect(r: &Value) -> Result<(String, bool), Malformed> {
     Ok((String::new(), false))
 }
 
-/// The chrX rows left out of the scores because no sex was given.
+/// The chrX rows left out of the scores: because no sex was given, or
+/// because a panel run matched none of them (or not all) in the panel.
 fn chrx_note(rs: &[Value]) -> Result<String, Malformed> {
-    let mut left = Vec::new();
+    const PANEL: &str = " (not matched in the panel run)";
+    let (mut left, mut panel) = (Vec::new(), Vec::new());
     for r in rs {
         let Some(c) = on(r, "chrx")? else { continue };
         let Value::Str(c) = c else {
             return Err(Malformed(format!("{ROW}.chrx is not a text")));
         };
-        if c.ends_with("left out") {
+        if let Some(counts) = c.strip_suffix(PANEL)
+            && counts.ends_with("left out")
+        {
+            panel.push(format!("{} ({counts})", need_text(r, "pgs_id", ROW)?));
+        } else if c.ends_with("left out") {
             let first = pycompat::text::split(c.as_str(), None, None)
                 .first()
                 .copied()
@@ -141,14 +147,22 @@ fn chrx_note(rs: &[Value]) -> Result<String, Malformed> {
             left.push(format!("{} ({first})", need_text(r, "pgs_id", ROW)?));
         }
     }
-    if left.is_empty() {
-        return Ok(String::new());
+    let mut out = String::new();
+    if !left.is_empty() {
+        out.push_str(&format!(
+            " Rows on chrX were left out, because the sample's sex was not given: {}. Give the sex \
+             to score them (docs/25-prs.md).",
+            left.join(", ")
+        ));
     }
-    Ok(format!(
-        " Rows on chrX were left out, because the sample's sex was not given: {}. Give the sex \
-         to score them (docs/25-prs.md).",
-        left.join(", ")
-    ))
+    if !panel.is_empty() {
+        out.push_str(&format!(
+            " Rows on chrX were not matched in the panel run (usually because the reference panel \
+             lacks the site), so the sum and the percentile omit them: {} (docs/25-prs.md).",
+            panel.join(", ")
+        ));
+    }
+    Ok(out)
 }
 
 /// The sex-specific scores shown for any sex, when no sex was declared.

@@ -936,7 +936,6 @@ fn semidominant_clinvar_condition_is_not_a_carrier_result() {
     );
 }
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 const CPSR_DONE: &str = r#"{"event": "process_completed", "utcTime": "2026-01-02T10:17:30Z", "trace": {"task_id": 31, "name": "CLINICAL:CPSR (DEMO-001)", "process": "CLINICAL:CPSR", "tag": "DEMO-001", "status": "COMPLETED", "exit": 0, "start": 1767348960000, "complete": 1767349050000}}"#;

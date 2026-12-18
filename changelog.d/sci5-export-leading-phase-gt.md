@@ -1,0 +1,1 @@
+- The consumer export (step 40) now reads a VCF 4.5 genotype that opens with a phase indicator, such as `/0/1` or `|1|1`, like the same genotype without it. Before, the leading `/` or `|` read as a missing allele and the site was exported as a no-call.

@@ -1,0 +1,1 @@
+- The multi-sample guide no longer says two carriers in the same recessive gene have a 25% chance per child of an affected child. The 1 in 4 is the chance of inheriting both variants for the same condition; whether that child is affected, and how severely, depends on the condition and the variants.

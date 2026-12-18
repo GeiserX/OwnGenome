@@ -1,0 +1,1 @@
+- Telomere content (step 10): the low-read warning now has a floor of at least 500 intratelomeric reads. On a shallow genome the floor scaled with depth fell toward zero (about 65 reads at 1x), so a value resting on a few dozen reads showed no warning.

@@ -1,0 +1,1 @@
+- The clinical summary TSV of step 23 and of the Nextflow clinical filter now shows an indel's CADD score in `CADD_PHRED`. Step 30 writes indel scores to `CADD_PHRED_indel`, and the TSV read only the SNV tag, so every indel showed `.`, even one listed only because its CADD score is 20 or more.

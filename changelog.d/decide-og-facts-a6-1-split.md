@@ -1,0 +1,1 @@
+- Internal: the og facts builder (`og-facts/src/build.rs`, 2,751 lines) is now a `build/` module with one file per fact category: ClinVar, PGx, HLA, PRS, APOE and Lp(a), and the coverage map. Every function body moved unchanged, so the facts file is byte for byte the same.

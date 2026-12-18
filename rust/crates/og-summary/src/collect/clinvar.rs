@@ -272,7 +272,16 @@ pub struct Frequency {
     pub exome: Option<f64>,
     pub genome: Option<f64>,
     pub rsids: Vec<String>,
+    /// The highest AF of [`GNOMAD_GROUPS`] in gnomAD's exomes or genomes,
+    /// with its group; `None` when the CSQ has no group field or no value.
+    pub group: Option<(f64, &'static str)>,
 }
+
+/// gnomAD's outbred continental groups, the ones its grpmax reads:
+/// African/African American, Admixed American, East Asian, non-Finnish
+/// European and South Asian. The bottlenecked groups (Ashkenazi Jewish,
+/// Finnish, Amish, Middle Eastern) and "remaining" are left out.
+pub const GNOMAD_GROUPS: [&str; 5] = ["AFR", "AMR", "EAS", "NFE", "SAS"];
 
 impl Hit {
     /// An error is the collector's note (a POS that is no integer).
@@ -409,6 +418,10 @@ impl Hit {
                 "common",
                 Value::Bool(af.is_some_and(|a| a > COMMON_AF)),
             );
+            if let Some((group_af, group)) = f.group {
+                put(&mut m, "group_af", Value::Float(group_af));
+                put(&mut m, "group_af_pop", Value::Str(group.to_owned()));
+            }
         }
         if let Some(c) = &self.cdna {
             put(&mut m, "cdna", c.clone());
@@ -589,56 +602,65 @@ fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
 /// `<s>_clinvar_conflicting.tsv`: the conflicting records the sample carries
 /// that some labs call pathogenic. A first line `# not checked: ...` (no
 /// subset was installed) gives `checked` false with that note and a null
-/// count, so it never reads as zero records.
+/// count, so it never reads as zero records. So does a table without the
+/// header line both producers write (an empty or cut copy): zero rows
+/// there are no evidence of zero records.
 fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
     let lines = text::lines(path).map_err(|e| e.unreadable(path))?;
+    let header = lines.iter().find(|l| !l.starts_with('#'));
     let note = lines
         .first()
         .and_then(|l| l.strip_prefix("# "))
         .filter(|n| n.starts_with("not checked"))
-        .map(str::to_owned);
-    let body = lines
-        .iter()
-        .filter(|l| !l.starts_with('#'))
-        .map(|l| Ok::<_, std::io::Error>(l.clone()));
-    let mut rows = Vec::new();
-    for r in pycompat::csv::DictReader::new(body, '\t', pycompat::csv::Quoting::Minimal) {
-        let r = r.map_err(|e| format!("{}: {e}", e.exception()))?;
-        if hide && text::cell(&r, "gene").is_some_and(crate::secondary_findings::hides) {
-            continue;
-        }
-        let Some(pos) = digits(text::cell(&r, "pos")) else {
-            continue;
-        };
-        let s = |k: &str| Value::Str(text::cell_or(&r, k).to_owned());
-        let n = |k: &str| opt_int(digits(text::cell(&r, k)));
-        let dot = |k: &str| text::cell(&r, k).filter(|v| !v.is_empty() && *v != ".");
-        let ids = dot("condition_ids")
-            .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
-            .unwrap_or_default();
-        rows.push(obj([
-            ("chrom", s("chrom")),
-            ("pos", Value::Int(pos)),
-            ("ref", s("ref")),
-            ("alt", s("alt")),
-            ("genotype", s("genotype")),
-            ("gene", s("gene")),
-            ("clinvar_id", s("clinvar_id")),
-            ("stars", n("stars")),
-            ("review_status", s("review_status")),
-            ("submissions", s("submissions")),
-            ("plp_submissions", n("plp_submissions")),
-            ("clinvar_condition", opt_s(dot("condition"))),
-            ("clinvar_condition_ids", Value::Array(ids)),
-            ("dp", n("dp")),
-            ("gq", n("gq")),
-            (
-                "low_confidence",
-                Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
-            ),
-        ]));
-    }
+        .map(str::to_owned)
+        .or_else(|| {
+            (header.map(String::as_str) != Some(og_clinvar::conflicting::COLUMNS))
+                .then(|| "not checked: the table is empty or has no header line".to_owned())
+        });
     let checked = note.is_none();
+    let mut rows = Vec::new();
+    if checked {
+        let body = lines
+            .iter()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| Ok::<_, std::io::Error>(l.clone()));
+        for r in pycompat::csv::DictReader::new(body, '\t', pycompat::csv::Quoting::Minimal) {
+            let r = r.map_err(|e| format!("{}: {e}", e.exception()))?;
+            if hide && text::cell(&r, "gene").is_some_and(crate::secondary_findings::hides) {
+                continue;
+            }
+            let Some(pos) = digits(text::cell(&r, "pos")) else {
+                continue;
+            };
+            let s = |k: &str| Value::Str(text::cell_or(&r, k).to_owned());
+            let n = |k: &str| opt_int(digits(text::cell(&r, k)));
+            let dot = |k: &str| text::cell(&r, k).filter(|v| !v.is_empty() && *v != ".");
+            let ids = dot("condition_ids")
+                .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
+                .unwrap_or_default();
+            rows.push(obj([
+                ("chrom", s("chrom")),
+                ("pos", Value::Int(pos)),
+                ("ref", s("ref")),
+                ("alt", s("alt")),
+                ("genotype", s("genotype")),
+                ("gene", s("gene")),
+                ("clinvar_id", s("clinvar_id")),
+                ("stars", n("stars")),
+                ("review_status", s("review_status")),
+                ("submissions", s("submissions")),
+                ("plp_submissions", n("plp_submissions")),
+                ("clinvar_condition", opt_s(dot("condition"))),
+                ("clinvar_condition_ids", Value::Array(ids)),
+                ("dp", n("dp")),
+                ("gq", n("gq")),
+                (
+                    "low_confidence",
+                    Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
+                ),
+            ]));
+        }
+    }
     Ok(obj([
         ("checked", Value::Bool(checked)),
         ("note", opt_s(note.as_deref())),
@@ -652,82 +674,6 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
         ),
         ("hits", Value::Array(rows)),
     ]))
-}
-
-#[cfg(test)]
-mod conflicting_tests {
-    use super::*;
-
-    fn write(name: &str, body: &str) -> String {
-        let dir =
-            std::env::temp_dir().join(format!("og-summary-conflicting-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(name);
-        std::fs::write(&p, body).unwrap();
-        p.to_string_lossy().into_owned()
-    }
-
-    const HEAD: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\n";
-
-    #[test]
-    fn a_checked_table_lists_its_rows() {
-        let p = write(
-            "checked.tsv",
-            &format!(
-                "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
-            ),
-        );
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
-            panic!("not an object")
-        };
-        assert_eq!(v["checked"], Value::Bool(true));
-        assert_eq!(v["note"], Value::Null);
-        assert_eq!(v["count"], Value::Int(1));
-        let Value::Array(h) = &v["hits"] else {
-            panic!("no hits")
-        };
-        let Value::Object(r) = &h[0] else {
-            panic!("no row")
-        };
-        assert_eq!(r["pos"], Value::Int(100));
-        assert_eq!(r["plp_submissions"], Value::Int(2));
-        assert_eq!(r["stars"], Value::Int(1));
-        assert_eq!(
-            r["clinvar_condition"],
-            Value::Str("Neurofibromatosis, type 2".into())
-        );
-        assert_eq!(
-            r["clinvar_condition_ids"],
-            Value::Array(vec![
-                Value::Str("MONDO:MONDO:0007039".into()),
-                Value::Str("OMIM:101000".into())
-            ])
-        );
-        assert_eq!(r["low_confidence"], Value::Bool(true));
-        let p = write("empty.tsv", HEAD);
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
-            panic!("not an object")
-        };
-        assert_eq!(v["count"], Value::Int(0));
-    }
-
-    #[test]
-    fn a_table_that_was_not_checked_is_never_zero() {
-        let p = write(
-            "skip.tsv",
-            &format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
-        );
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
-            panic!("not an object")
-        };
-        assert_eq!(v["checked"], Value::Bool(false));
-        assert_eq!(
-            v["note"],
-            Value::Str("not checked: run setup.sh --refresh clinvar".into())
-        );
-        assert_eq!(v["count"], Value::Null);
-        assert_eq!(v["hits"], Value::Array(vec![]));
-    }
 }
 
 // --- gnomAD AF and rsIDs from step 13's VEP output -----------------------------------
@@ -778,6 +724,11 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
     };
     let index = |c: &str| fmt.iter().position(|x| x == c);
     let cols = [index("gnomADe_AF"), index("gnomADg_AF")];
+    let group_cols: Vec<(usize, &'static str)> = ["gnomADe", "gnomADg"]
+        .iter()
+        .flat_map(|set| GNOMAD_GROUPS.iter().map(move |g| (*set, *g)))
+        .filter_map(|(set, g)| index(&format!("{set}_{g}_AF")).map(|i| (i, g)))
+        .collect();
     let ev = index("Existing_variation");
     let allele_ix = index("Allele").unwrap_or(0);
     let mut sorted: Vec<&VarKey> = keys.iter().collect();
@@ -828,6 +779,7 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
                 }
             };
             let mut got = [None, None];
+            let mut group: Option<(f64, &'static str)> = None;
             let mut ids: Vec<String> = Vec::new();
             for tr in info_map(r[7]).get("CSQ").copied().unwrap_or("").split(',') {
                 let v: Vec<&str> = tr.split('|').collect();
@@ -843,6 +795,16 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
                                 .split('&')
                                 .filter_map(|x| pycompat::num::parse_float(x).ok()),
                         );
+                    }
+                }
+                for &(c, g) in &group_cols {
+                    for af in v[c]
+                        .split('&')
+                        .filter_map(|x| pycompat::num::parse_float(x).ok())
+                    {
+                        if group.is_none_or(|(best, _)| af > best) {
+                            group = Some((af, g));
+                        }
                     }
                 }
                 if let Some(e) = ev {
@@ -863,6 +825,7 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
                     exome: got[0],
                     genome: got[1],
                     rsids: ids,
+                    group,
                 },
             );
         }
@@ -1056,6 +1019,7 @@ fn frequencies(
             exome: None,
             genome: None,
             rsids: Vec::new(),
+            group: None,
         }));
     }
     FrequencySource {
@@ -1071,6 +1035,61 @@ fn frequencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::Dir;
+
+    #[test]
+    fn a_pooled_af_keeps_the_highest_continental_group_af_beside_it() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("og-summary-group-af-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vep = dir.join("S_vep.vcf.gz");
+        // Pooled AF 0.1%, AFR 3%, ASJ 20% (a bottlenecked group, never read).
+        let text = "##fileformat=VCFv4.2\n\
+            ##contig=<ID=chr1,length=1000000>\n\
+            ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations. Format: \
+            Allele|SYMBOL|Existing_variation|gnomADe_AF|gnomADe_AFR_AF|gnomADe_ASJ_AF|gnomADe_NFE_AF|gnomADg_AF|gnomADg_AFR_AF\">\n\
+            #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+            chr1\t100\t.\tC\tT\t50\tPASS\tCSQ=T|GENEA|rs1|0.001|0.03|0.2|0.0002|0.0008|0.02\n\
+            chr1\t200\t.\tG\tA\t50\tPASS\tCSQ=A|GENEB|rs2|0.0001|||0.00005||\n";
+        let mut bgzf = og_io::bgzf::Writer::new(Vec::new(), std::num::NonZeroUsize::MIN).unwrap();
+        bgzf.write_all(text.as_bytes()).unwrap();
+        let bytes = bgzf.finish().unwrap();
+        let index = og_io::tabix_write::build(bytes.as_slice()).unwrap();
+        std::fs::write(&vep, &bytes).unwrap();
+        index
+            .write_tbi(&dir.join("S_vep.vcf.gz.tbi"), false) // index-gate: not-an-open
+            .unwrap();
+        let key =
+            |pos: i128, r: &str, a: &str| ("chr1".to_owned(), pos, r.to_owned(), a.to_owned());
+        let got = vep_frequencies(
+            vep.to_str().unwrap(),
+            &[key(100, "C", "T"), key(200, "G", "A")],
+        )
+        .unwrap();
+        let a = &got[&key(100, "C", "T")];
+        assert_eq!((a.exome, a.genome), (Some(0.001), Some(0.0008)));
+        assert_eq!(a.group, Some((0.03, "AFR")));
+        let b = &got[&key(200, "G", "A")];
+        assert_eq!(b.group, Some((0.00005, "NFE")));
+        // In the summary: the group beside the pooled AF; `common` still
+        // reads the pooled AF.
+        let mut hit = Hit::parse(
+            &"chr1 100 rs1 C T 50 PASS GENEINFO=GENEA:1;CLNSIG=Pathogenic GT 0/1"
+                .split(' ')
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+            Floor::default(),
+        )
+        .unwrap();
+        hit.frequency = Some(a.clone());
+        let Value::Object(m) = hit.to_json() else {
+            panic!("a hit is an object")
+        };
+        assert_eq!(m["group_af"], Value::Float(0.03));
+        assert_eq!(m["group_af_pop"], Value::Str("AFR".into()));
+        assert_eq!(m["common"], Value::Bool(false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn floor_takes_the_last_value_of_each_key() {
@@ -1135,5 +1154,107 @@ mod tests {
         assert!(is_rsid("RS9"));
         assert!(!is_rsid("rs"));
         assert!(!is_rsid("COSV1"));
+    }
+
+    const HEAD: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\n";
+
+    #[test]
+    fn a_checked_table_lists_its_rows() {
+        let d = Dir::new("conflicting-checked");
+        let p = d.put(
+            "checked.tsv",
+            format!(
+                "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        assert_eq!(v["checked"], Value::Bool(true));
+        assert_eq!(v["note"], Value::Null);
+        assert_eq!(v["count"], Value::Int(1));
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let Value::Object(r) = &h[0] else {
+            panic!("no row")
+        };
+        assert_eq!(r["pos"], Value::Int(100));
+        assert_eq!(r["plp_submissions"], Value::Int(2));
+        assert_eq!(r["stars"], Value::Int(1));
+        assert_eq!(
+            r["clinvar_condition"],
+            Value::Str("Neurofibromatosis, type 2".into())
+        );
+        assert_eq!(
+            r["clinvar_condition_ids"],
+            Value::Array(vec![
+                Value::Str("MONDO:MONDO:0007039".into()),
+                Value::Str("OMIM:101000".into())
+            ])
+        );
+        assert_eq!(r["low_confidence"], Value::Bool(true));
+        let p = d.put("empty.tsv", HEAD);
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        assert_eq!(v["count"], Value::Int(0));
+    }
+
+    #[test]
+    fn an_empty_or_headerless_table_is_never_zero() {
+        let d = Dir::new("conflicting-empty-header");
+        for (name, body) in [
+            ("zero-byte.tsv", String::new()),
+            ("no-header.tsv", "chr22\t100\tC\tT\n".to_owned()),
+            ("cut-header.tsv", "chrom\tpos\tref\n".to_owned()),
+            (
+                "cut-header-with-rows.tsv",
+                "chrom\tpos\tref\nchr22\t100\tC\n".to_owned(),
+            ),
+        ] {
+            let p = d.put(name, body);
+            let Value::Object(v) = conflicting(&p, false).unwrap() else {
+                panic!("not an object")
+            };
+            assert_eq!(v["checked"], Value::Bool(false), "{name}");
+            assert_eq!(v["count"], Value::Null, "{name}");
+            assert_eq!(v["hits"], Value::Array(vec![]), "{name}");
+            assert_eq!(
+                v["note"],
+                Value::Str("not checked: the table is empty or has no header line".into()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_that_was_not_checked_is_never_zero() {
+        let d = Dir::new("conflicting-skip");
+        for (name, body) in [
+            (
+                "skip.tsv",
+                format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
+            ),
+            (
+                "skip-with-rows.tsv",
+                format!(
+                    "# not checked: run setup.sh --refresh clinvar\n{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided\tPathogenic(2)\t2\t.\t.\t30\t20\tno\n"
+                ),
+            ),
+        ] {
+            let p = d.put(name, body);
+            let Value::Object(v) = conflicting(&p, false).unwrap() else {
+                panic!("not an object")
+            };
+            assert_eq!(v["checked"], Value::Bool(false), "{name}");
+            assert_eq!(
+                v["note"],
+                Value::Str("not checked: run setup.sh --refresh clinvar".into()),
+                "{name}"
+            );
+            assert_eq!(v["count"], Value::Null, "{name}");
+            assert_eq!(v["hits"], Value::Array(vec![]), "{name}");
+        }
     }
 }

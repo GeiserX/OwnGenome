@@ -1,16 +1,17 @@
 # Getting started
 
-`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
-commands supported throughout 1.x. After installing `og`, use
-`bin/og setup install` and `bin/og setup check` for new commands.
+OwnGenome analyses your whole genome on your own computer. Each step runs in a Docker container. `og` is its command-line tool, one program that the scripts and the steps call.
 
+**Where to start:** install the [requirements](#install-the-requirements), [get the code](#get-the-code) at the newest release, then run `./scripts/setup.sh $GENOME_DIR` in that folder. It installs `og` first, then the reference data and the images. [Full run](#full-run) has the rest. If you download an `og` binary by hand, [check it](#check-a-downloaded-og-binary) before you run it.
 
 ## Who Is This For?
 
 - You got WGS from **Nebula/DNA Complete, Dante Labs, Sequencing.com, Novogene**, or any other vendor and want to analyze it yourself
 - You have clinical WGS data (Illumina DRAGEN, BAM+VCF from a hospital) and want deeper analysis than the lab report
 - You're a biohacker, researcher, or patient advocate who wants full control over your genomic data
-- You can't afford a $500/hour genetics consultant but you have a computer and curiosity
+- You're curious about your own genome and have a computer that can run the analysis
+
+This is not a clinical test. Take a finding you might act on, such as a disease variant or a drug-response result, to a doctor or genetic counselor, and have it confirmed by a certified clinical laboratory before it changes any care. [Why local](why-local.md) says how the pipeline fits beside them.
 
 > **Only have 23andMe / MyHeritage / AncestryDNA?** You can still run pharmacogenomics, polygenic risk scores, ClinVar screening, and ROH analysis. See the **[chip data guide](chip-data-guide.md)** for step-by-step conversion instructions and which pipeline steps work with ~600K SNP array data.
 
@@ -230,6 +231,52 @@ git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # the
 
 On a release tag, `setup.sh` downloads that release's `og` binaries. On `main` it builds `og` in a container instead, which takes longer; skip the checkout to follow `main`, which moves on. Every command on these pages runs from this folder, the repository root.
 
+`./scripts/setup.sh` is the first command on a new checkout, because it installs `og`. `./scripts/setup.sh --og` installs only `og`.
+
+`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
+commands supported throughout 1.x. After installing `og`, use
+`bin/og setup install` and `bin/og setup check` for new commands.
+
+### Check a downloaded og binary
+
+`./scripts/setup.sh` downloads `og` and checks it for you. Read this part only if you download an `og` binary from the [releases page](https://github.com/GeiserX/OwnGenome/releases) yourself. Each release has four:
+
+| File | Runs on |
+|---|---|
+| `og-linux-x86_64` | Linux on Intel or AMD |
+| `og-linux-aarch64` | Linux on ARM |
+| `og-darwin-arm64` | Apple Silicon Mac |
+| `og-darwin-x86_64` | Intel Mac |
+
+The Mac builds leave out the tools that read BAMs.
+
+Put your binary and the release's `SHA256SUMS` in one folder. In that folder, check the file against `SHA256SUMS`:
+
+```bash
+shasum -a 256 -c SHA256SUMS --ignore-missing   # macOS
+sha256sum -c SHA256SUMS --ignore-missing       # Linux
+```
+
+Each file you downloaded must print `OK`. If one prints `FAILED`, do not run it. Then check that GitHub Actions built it from this repository. This needs the [GitHub CLI](https://cli.github.com/), logged in with `gh auth login`:
+
+```bash
+gh attestation verify og-darwin-arm64 --repo GeiserX/OwnGenome
+```
+
+Use your own file name. If it says verification failed, the file is not the one the release built: do not run it.
+
+Then make it executable and try it:
+
+```bash
+chmod +x og-darwin-arm64
+xattr -d com.apple.quarantine og-darwin-arm64   # macOS, only for a file a browser downloaded
+./og-darwin-arm64 --help
+```
+
+macOS stops a file a browser downloaded until you remove that mark. To run it as `og` from any folder, move it into a folder on your `PATH`, for example `sudo mkdir -p /usr/local/bin && sudo mv og-darwin-arm64 /usr/local/bin/og` (a new Mac may not have that folder yet).
+
+A checkout does not use that copy. Its `bin/og` runs the binaries in `bin/.og/`, which `./scripts/setup.sh --og` puts there. The pipeline steps run in Linux containers, so a run needs the Linux binaries even on a Mac. [Building](rust.md#building) on the Rust core page has the details.
+
 ### Step 0: Quick Test (Optional)
 
 Verify everything works on a small public dataset before committing to a full run:
@@ -389,7 +436,7 @@ export SAMPLE=your_name
 # 3. Run the pipeline
 ./scripts/01b-fastp-qc.sh $SAMPLE        # QC + adapter trimming (15-20 min measured)
 ./scripts/02-alignment.sh $SAMPLE        # FASTQ -> sorted BAM (3 h 51 min - 5 h 21 min measured)
-./scripts/03-deepvariant.sh $SAMPLE      # BAM -> VCF, the longest step (see hardware-requirements.md)
+./scripts/03-deepvariant.sh $SAMPLE male # or female: BAM -> VCF, the longest step (see hardware-requirements.md)
 ./scripts/06-clinvar-screen.sh $SAMPLE   # Find pathogenic variants (about a minute measured)
 ./scripts/07-pharmacogenomics.sh $SAMPLE # Drug-gene interactions (about a minute measured)
 
@@ -414,7 +461,7 @@ export SAMPLE=your_name
 # is realigned first: docs/realignment.md.
 ./scripts/validate-setup.sh $SAMPLE
 # Skip step 2 (alignment) and start directly with variant calling:
-./scripts/03-deepvariant.sh $SAMPLE
+./scripts/03-deepvariant.sh $SAMPLE male   # or female: sets the chrX/chrY ploidy
 ./scripts/06-clinvar-screen.sh $SAMPLE
 ./scripts/07-pharmacogenomics.sh $SAMPLE
 ```
@@ -499,21 +546,33 @@ See [docs/vendor-guide.md](vendor-guide.md) for detailed conversion instructions
 
 ## Directory Structure
 
-The pipeline expects this layout (created automatically by the scripts):
+Setup and a full run create this layout. Some folders appear only when their steps run or their data is installed. See [Back up and uninstall OwnGenome](backup-and-uninstall.md) for what to keep and what setup can rebuild.
 
 ```
 ${GENOME_DIR}/
-  reference/
-    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
-    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
-  clinvar/
+  annotations/                         # Optional annotation scores (--annotation-scores)
+  annotsv_annotations/                 # Shared AnnotSV annotation data
+  clinvar/                             # Shared ClinVar database
     clinvar.vcf.gz                     # ClinVar database, as downloaded
     clinvar.vcf.gz.tbi                 # ClinVar index
     clinvar_pathogenic_chr.vcf.gz      # chr-prefixed pathogenic subset that step 6 reads
     clinvar_pathogenic_chr.vcf.gz.tbi  # its index
-  vep_cache/                           # VEP annotation cache (~30 GB)
+  downloads/                           # Archives kept by setup
+  family/                              # Family analysis results (or the --family_name folder)
+  gnomad_mito/                         # gnomAD mitochondrial variant reference
+  hla/                                 # HLA reference files
+  kir/                                 # Optional IPD-KIR database (--kir-data)
   pcgr_data/                           # CPSR/PCGR data bundle (~7 GB)
-  ${SAMPLE}/
+  pipeline_info/                       # Nextflow run reports, traces and tool versions
+  prs_scores/                          # Downloaded scoring files for step 25
+  reference/                           # Reference genome, indexes and shared data
+    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
+    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
+  roh_af/                              # Allele-frequency panel for step 11
+  somatic/                             # Optional GATK somatic data (--somatic-data)
+  tools/                               # Downloaded tools such as pgsc_calc
+  vep_cache/                           # VEP annotation cache (~30 GB)
+  ${SAMPLE}/                           # Inputs and results for one sample
     fastq/                             # Raw FASTQ files (R1 + R2)
     nextflow/                          # run-all.sh: samplesheet.csv, .nextflow.log, work/
     logs/                              # run-all.sh: run_status.tsv, script and report logs

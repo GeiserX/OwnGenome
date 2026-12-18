@@ -1,0 +1,1 @@
+- The Delly guide no longer names 2.7.0 as the pinned Delly version: it points to `DELLY_IMAGE` in `versions.env`, which pins 2.8.2.

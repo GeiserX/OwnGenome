@@ -313,6 +313,50 @@ fn family_a_state_is_what_the_steps_wrote() {
     );
 }
 
+/// Step 38's reason for declared full siblings at 0 of 12,000 opposite
+/// homozygotes (og family check).
+const SIBLING_WARNING: &str = "first degree, but opposite homozygotes at only 0.0% of sites, the \
+    pattern of a parent and child, who share an allele at every site (full siblings usually do \
+    not). The 1% cut is not validated for siblings across ancestry, marker coverage and related \
+    parents: check this pedigree line";
+
+/// Declared full siblings with a parent and child's opposite homozygotes:
+/// step 38's `warn` keeps its reason, the cut not validated for siblings,
+/// in the state (the results' family card) and on the family page (its
+/// rows and its state).
+#[test]
+fn a_sibling_warning_keeps_its_reason_in_the_state_and_the_page() {
+    let root = genome();
+    let p = root.join("family_a/relationships.tsv");
+    let text = fs::read_to_string(&p).unwrap();
+    let ok = "child_a\tchild_b\tfull siblings\t0.5\t0.51\t200\t0.04\t2600\t5000\tok\tsame degree as declared";
+    assert!(text.contains(ok));
+    fs::write(
+        &p,
+        text.replace(
+            ok,
+            &format!("child_a\tchild_b\tfull siblings\t0.5\t0.50\t0\t0\t6000\t12000\twarn\t{SIBLING_WARNING}"),
+        ),
+    )
+    .unwrap();
+    let pair = |rows: &Value, b: &str| -> (String, String) {
+        let row = list(rows)
+            .iter()
+            .find(|r| st(at(r, &[b])) == "child_b")
+            .unwrap_or_else(|| panic!("no child_b row: {}", show(rows)));
+        (
+            st(at(row, &["verdict"])).to_owned(),
+            st(at(row, &["reason"])).to_owned(),
+        )
+    };
+    let want = ("warn".to_owned(), SIBLING_WARNING.to_owned());
+    let s = state(&root, "family_a");
+    assert_eq!(pair(at(&s, &["relationships"]), "b"), want);
+    let page = family_page("family_a", &root.join("family_a")).unwrap();
+    assert_eq!(pair(at(&page, &["relationships"]), "sample_b"), want);
+    assert_eq!(pair(at(&page, &["state", "relationships"]), "b"), want);
+}
+
 #[test]
 fn control_a_swapped_parent_in_the_state() {
     let root = genome();
@@ -1488,4 +1532,52 @@ fn ok_reads_in_words_on_the_page_and_as_written_in_the_state() {
             .iter()
             .all(|r| st(at(r, &["verdict"])) == "ok")
     );
+}
+
+/// The family table's HLA cells say what the report says of each locus: a
+/// quality-0 locus with many tied candidates is "no confident call", not
+/// the three candidates collect kept shown as typed alleles; a low-quality
+/// call is marked low confidence; conflicting T1K rows say so rather than
+/// "not typed"; and HLA-HFE keeps its label.
+#[test]
+fn the_family_hla_cells_keep_the_reports_caveats() {
+    let mut a = abc()["A"].clone().unwrap();
+    set(
+        &mut a,
+        &["sections", "hla"],
+        j(r#"{"state": "ok", "data": {"loci": [
+            {"gene": "HLA-A", "alleles": ["A*01:01", "A*02:01"], "quality": ["40", "38"],
+             "low_confidence": false, "candidates": [1, 1]},
+            {"gene": "HLA-DRB5", "alleles": ["DRB5*01:01,DRB5*01:02,DRB5*01:03"], "quality": ["0"],
+             "low_confidence": true, "candidates": [12]},
+            {"gene": "HLA-DRB3", "alleles": ["DRB3*02:02"], "quality": ["0"],
+             "low_confidence": true, "candidates": [1]},
+            {"gene": "HLA-DQA1", "alleles": [], "quality": [], "low_confidence": false,
+             "candidates": [], "conflicting_t1k_rows": true},
+            {"gene": "HLA-HFE", "alleles": ["HFE*001"], "quality": ["30"], "low_confidence": false,
+             "candidates": [1], "label": "T1K sequence allele, not the HFE C282Y/H63D genotype"},
+            {"gene": "HLA-C", "alleles": [], "quality": [], "low_confidence": false, "candidates": []}
+        ]}}"#),
+    );
+    let sb = side_by_side(&names(&["A"]), &sums(&[("A", Some(a))]));
+    let cell = |gene: &str| values(&sb, "HLA", gene).join("|");
+    assert_eq!(cell("HLA-A"), "A*01:01 (quality 40) / A*02:01 (quality 38)");
+    let drb5 = cell("HLA-DRB5");
+    assert!(
+        drb5.starts_with("no confident call (12 candidates, quality 0)"),
+        "{drb5}"
+    );
+    assert!(!drb5.contains("DRB5*01:01"), "{drb5}");
+    assert_eq!(
+        cell("HLA-DRB3"),
+        "DRB3*02:02 (quality 0); low confidence (T1K quality 0 or below)"
+    );
+    let dqa1 = cell("HLA-DQA1");
+    assert!(dqa1.contains("T1K reported conflicting rows"), "{dqa1}");
+    assert_eq!(
+        cell("HLA-HFE"),
+        "HFE*001 (quality 30) [T1K sequence allele, not the HFE C282Y/H63D genotype]"
+    );
+    // A locus with no allele and no conflict is still "not typed".
+    assert_eq!(cell("HLA-C"), "not typed");
 }

@@ -9,6 +9,8 @@
 #     file names the docs directory itself, must run every job;
 #   - jobs must list exactly the jobs whose if: reads the scope output, each
 #     of which needs guard-scope, and ci-ok must need guard-scope;
+#   - tip-jobs must list exactly the heavy jobs that skip off batch tips, and
+#     no light job may read that output;
 #   - every script or test file a skipped job's steps name must be one of
 #     the files guard-scope reads (or the pipeline code checked below);
 #   - no pipeline script builds a path into docs/ (it would read a page).
@@ -314,6 +316,26 @@ if grep -qF "may_skip='[\"helper-binaries\"]'" "$YML" && grep -qF 'HELPERS: ${{ 
   ok "ci-ok and helper-binaries read the helpers output"
 else
   bad "guard.yml no longer wires the helpers output into helper-binaries' if: and ci-ok's may_skip"
+fi
+
+# The heavy jobs skip on a pull request that is not a batch tip. tip-jobs
+# lists them from their if:, each needs guard-scope, ci-ok accepts their skip
+# only through the heavy output, and the light jobs never read it.
+want='chrome fake-docker helper-binaries images og-musl parity unit-tests'
+got=$("$S" tip-jobs | paste -sd' ' -)
+if [ "$got" = "$want" ]; then ok "the jobs that run only on batch tips and main: ${got}"; else bad "tip-jobs: '${got}', want '${want}'"; fi
+for j in $("$S" tip-jobs); do
+  if needs_scope "$j"; then ok "${j} needs guard-scope"; else bad "${j} does not need guard-scope"; fi
+done
+for j in guard-scope og rust rust-regressions ci-ok; do
+  if block "$j" | grep -E '^    if:' | grep -F 'outputs.heavy' > /dev/null; then bad "light job ${j} skips on the heavy output"; else ok "light job ${j} never skips on the heavy output"; fi
+done
+# shellcheck disable=SC2016  # a literal ${{ }} expression, never expanded here
+if grep -qF 'heavy: ${{ steps.scope.outputs.heavy }}' "$YML" && grep -qF 'HEAVY: ${{ needs.guard-scope.outputs.heavy }}' "$YML" \
+   && grep -qF 'tip=$(scripts/ci/guard-scope.sh tip-jobs' "$YML"; then
+  ok "guard-scope publishes heavy, and ci-ok reads it with tip-jobs"
+else
+  bad "guard.yml no longer wires the heavy output into guard-scope's outputs and ci-ok's may_skip"
 fi
 
 if [ "$FAILS" -gt 0 ]; then echo "${FAILS} check(s) failed"; exit 1; fi

@@ -1,0 +1,1 @@
+- The insurance note now says GINA covers health plans and most employers, not all: its employment rules leave out employers with fewer than 15 employees and the US military, and TRICARE, which may not use genetic information for coverage, underwriting or premiums, depends on military employment.

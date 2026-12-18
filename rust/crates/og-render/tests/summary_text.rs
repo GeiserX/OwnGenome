@@ -800,7 +800,7 @@ fn repeat_reports_show_the_sizing_limits_and_extra_tract_readings() {
         has(
             report_row(txt, "HTT"),
             &[
-                "27-35: intermediate (not disease-causing; may expand in offspring)",
+                "27-35: intermediate (not disease-causing; can expand into the HD range in children, mostly when passed on by the father)",
                 "https://www.ncbi.nlm.nih.gov/books/NBK1305/",
             ],
         );
@@ -931,15 +931,56 @@ fn mito_reports_show_polyc_and_annotation_status() {
         has(html, &["<td>MELAS</td>"]);
     });
     annotate_mito(&d, false);
-    with_reports(&d, |txt, _| {
+    with_reports(&d, |txt, html| {
         has(
             txt,
-            &["ClinVar not annotated: no ", "gnomAD not annotated: no "],
-        )
+            &[
+                "ClinVar not annotated: no ",
+                "gnomAD not annotated: no ",
+                "ClinVar pathogenic or likely pathogenic: not assessed (no ClinVar file)",
+            ],
+        );
+        // No ClinVar file, no lookup: never a count of 0.
+        assert!(
+            !txt.contains("ClinVar pathogenic or likely pathogenic: 0"),
+            "{txt}"
+        );
+        has(html, &["not assessed (no ClinVar file)"]);
     });
     d.date(MITO_ANNOTATION, STARTED - 120);
     with_reports(&d, |txt, _| {
         has(txt, &["older than the chrM calls: rerun step 20"])
+    });
+}
+
+/// An annotation table whose NuMT filter marked nothing says so in both
+/// reports, beside the annotation; a table without the line says nothing.
+#[test]
+fn mito_reports_warn_when_the_numt_filter_marked_nothing() {
+    let d = Sample::new("report-mito-numt", "S");
+    put_mito_calls(&d);
+    put_mito_databases(&d);
+    annotate_mito(&d, true);
+    let warning = "NuMT filter: NuMT filter used a default depth";
+    with_reports(&d, |txt, html| {
+        assert!(!txt.contains(warning) && !html.contains(warning));
+    });
+    let path = d.path(MITO_ANNOTATION);
+    let table = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!("{}\n{table}", og_summary::mito::NUMT_DEFAULT),
+    )
+    .unwrap();
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                warning,
+                "low-level heteroplasmy here can come from nuclear copies of mtDNA",
+            ],
+        );
+        has(html, &[warning]);
     });
 }
 
@@ -1835,6 +1876,30 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
     }
 }
 
+#[test]
+fn the_fcgr3_total_does_not_claim_the_fcgr3b_association() {
+    let d = Sample::new("report-fcgr3", "S");
+    d.put(
+        "paralogs/S_fcgr3_copy_number.tsv",
+        format!("{SMN_HEADER}chr1\t161540266\t161555737\tFCGR3A\tPASS\t3\t40\t.\t.\t.\t*\n"),
+    );
+    with_reports(&d, |txt, _| {
+        let line = txt
+            .lines()
+            .find(|l| l.contains("FCGR3A, FCGR3B (agCN)"))
+            .unwrap_or_else(|| panic!("no FCGR3 line:\n{txt}"));
+        assert!(
+            line.contains("both genes vary in copy number, and this total cannot say which one gained or lost a copy"),
+            "{line}"
+        );
+        assert!(line.contains("which this total cannot show"), "{line}");
+        assert!(
+            !line.contains("FCGR3B copy number varies, and low FCGR3B"),
+            "{line}"
+        );
+    });
+}
+
 /// Collect with the marker set to `collected_under`, change the folder with
 /// `then`, and render the saved summary for its sample folder.
 fn render_saved_after(collected_under: &str, then: impl FnOnce(&Sample)) -> (u8, String) {
@@ -2046,4 +2111,100 @@ fn a_mistyped_sample_dir_exits_2_and_writes_no_report() {
 #[test]
 fn an_empty_sample_dir_exits_2_and_writes_no_report() {
     assert_bad_sample_dir_refused(|_| vec!["--sample-dir=".into()]);
+}
+
+/// Step 23's summary table of the MANE fixture with every call check
+/// replaced by `checks`; `None` leaves out the CALL_CHECK column.
+fn clinical_checks(d: &Sample, checks: Option<[&str; 3]>) {
+    let rows = [
+        (
+            "chr13\t200\tA\tAT\t0/1\tHIGH\tBRCA2",
+            "frameshift_variant\t0.0001",
+            "rare",
+        ),
+        (
+            "chr14\t500\tCTTT\tC\t0/1\tHIGH\tDSP",
+            "frameshift_variant\t.",
+            "unknown",
+        ),
+        (
+            "chr11\t400\tG\tA\t1/1\tHIGH\tMYBPC3",
+            "stop_gained\t0.0001",
+            "rare",
+        ),
+    ];
+    let mut table =
+        "CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tMAX_AF\tFREQ_TIER".to_owned();
+    if checks.is_some() {
+        table.push_str("\tCALL_CHECK");
+    }
+    table.push('\n');
+    for (i, (site, csq, tier)) in rows.iter().enumerate() {
+        table.push_str(&format!("{site}\t{csq}\t{tier}"));
+        if let Some(c) = checks {
+            table.push_str(&format!("\t{}", c[i]));
+        }
+        table.push('\n');
+    }
+    d.put("clinical/S_clinical_summary.tsv", &table);
+}
+
+#[test]
+fn calls_that_could_not_be_checked_are_not_reported_as_zero_weak_calls() {
+    let d = Sample::new("report-unverified-calls", "S");
+    put_clinical_mane(&d, false);
+    // An array or GT-only VCF: no call had a GQ, DP or AD to judge.
+    clinical_checks(&d, Some(["unknown", "unknown", "unknown"]));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &["Genotype quality not checked: no GQ, DP or AD, or a partial genotype"],
+        );
+        assert!(!txt.contains("Weak genotype calls"), "{txt}");
+        has(
+            html,
+            &[
+                "Genotype quality not checked",
+                "no GQ, DP or AD, or a partial genotype",
+            ],
+        );
+        assert!(!html.contains("Weak genotype calls"));
+    });
+    // Some calls checked, some not: both counts.
+    clinical_checks(&d, Some(["weak", "unknown", "unknown"]));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "Weak genotype calls (check the reads): 1",
+                "Unverified genotype calls (no GQ, DP or AD, or a partial genotype): 2",
+            ],
+        );
+        has(
+            html,
+            &[
+                "Weak genotype calls",
+                "Unverified genotype calls (no GQ, DP or AD, or a partial genotype)",
+            ],
+        );
+        assert!(!txt.contains("Genotype quality not checked"));
+    });
+    // Every call checked: the weak count alone, as before.
+    clinical_checks(&d, Some(["weak", "ok", "ok"]));
+    with_reports(&d, |txt, html| {
+        has(txt, &["Weak genotype calls (check the reads): 1"]);
+        for report in [txt, html] {
+            assert!(!report.contains("Unverified genotype calls"));
+            assert!(!report.contains("Genotype quality not checked"));
+        }
+    });
+    // A table from before the call check: neither line.
+    clinical_checks(&d, None);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("Weak genotype calls"));
+            assert!(!report.contains("Unverified genotype calls"));
+            assert!(!report.contains("Genotype quality not checked"));
+        }
+    });
 }

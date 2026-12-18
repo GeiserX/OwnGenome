@@ -56,6 +56,9 @@ pub const PINNED: &[(&str, &str)] = &[
     ("PHARMCAT_IMAGE", "PharmCAT"),
     ("hla_database", "IPD-IMGT/HLA"),
 ];
+/// Step 05's AnnotSV bundle pin. setup keeps a bundle already in place, so
+/// a new pin needs the old folder moved aside first.
+pub const ANNOTSV_BUNDLE_KEY: &str = "ANNOTSV_ANNOTATIONS_VERSION";
 /// The opt-in steps' pins: the setup.sh option that installs their data and
 /// image (the main setup leaves them out). VNtyper's reference data is
 /// inside its image, which the run pulls, so it needs no option.
@@ -459,6 +462,11 @@ pub fn action(item: &Item, sample: &str) -> String {
     let rerun = format!("bin/og recheck --sample {sample} --rerun");
     let inst = item.installed.as_deref().unwrap_or("None");
     match item.class {
+        Class::RerunReady if item.kind == Kind::Pin && item.item == ANNOTSV_BUNDLE_KEY => format!(
+            "this checkout pins {inst}: setup keeps an AnnotSV bundle already in place, so move \
+             $GENOME_DIR/annotsv_annotations aside, run ./scripts/setup.sh --annotsv-data \
+             $GENOME_DIR, then rerun: {rerun}"
+        ),
         Class::RerunReady if item.kind == Kind::Pin => {
             match OPT_IN_SETUP.iter().find(|(k, _)| *k == item.item) {
                 Some((_, opt)) => {
@@ -813,6 +821,24 @@ pub fn print_check(c: &Check, out: &mut dyn std::io::Write) -> std::io::Result<(
                 or_unknown(&i.upstream.clone().flatten())
             ),
         };
+        // ClinVar within its slack: NCBI's date is when it put the file up,
+        // a day or two after the release date in the file, so a later date
+        // there is most likely the same release. Say so rather than leave
+        // "no-newer-release" next to a newer date.
+        if i.item == "clinvar_file_date"
+            && i.class == Class::NoNewerRelease
+            && let (Some(up), Some(here)) = (
+                truthy(&i.upstream.clone().flatten()),
+                truthy(&i.installed).or(truthy(&i.ran_with)),
+            )
+            && let Some(d) = days_between(up, here).filter(|d| *d > 0)
+        {
+            let days = if d == 1 { "day" } else { "days" };
+            detail += &format!(
+                "; NCBI's date is when it put the file up, {d} {days} after the file's release \
+                 date, so it is most likely the same release"
+            );
+        }
         if i.error.is_none()
             && let Some((Some(r), Some(h))) = &i.refs
             && r != h
@@ -851,7 +877,26 @@ pub fn print_check(c: &Check, out: &mut dyn std::io::Write) -> std::io::Result<(
     let failed = c.errors();
     if failed == 0 {
         if c.affected_steps.is_empty() {
-            writeln!(out, "Nothing here is newer than what the run used.")?;
+            // A newer release upstream that is not downloaded here changes
+            // nothing a rerun redoes, but it is newer: say so, not "nothing".
+            let upstream = c
+                .items
+                .iter()
+                .filter(|i| matches!(i.class, Class::UpstreamOnly | Class::InPipelineRelease))
+                .count();
+            match upstream {
+                0 => writeln!(out, "Nothing here is newer than what the run used.")?,
+                1 => writeln!(
+                    out,
+                    "Nothing downloaded here is newer than what the run used; 1 newer upstream \
+                     release is not downloaded yet (its line above says what to do)."
+                )?,
+                n => writeln!(
+                    out,
+                    "Nothing downloaded here is newer than what the run used; {n} newer upstream \
+                     releases are not downloaded yet (their lines above say what to do)."
+                )?,
+            }
         }
     } else if failed >= asked {
         writeln!(

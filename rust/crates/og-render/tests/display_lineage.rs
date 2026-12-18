@@ -78,6 +78,44 @@ fn prs_shows_admixture_caveat_between_two_groups() {
 }
 
 #[test]
+fn prs_names_chrx_rows_the_panel_run_left_out() {
+    let s = summary(
+        r#""prs": {"state": "ok", "source": "prs/TEST_prs_summary.tsv", "data": {
+            "adjusted": true,
+            "ancestry": {
+                "population": "EUR", "panel": "1000G+HGDP",
+                "low_confidence": "False", "mixed": "False", "second_population": ""
+            },
+            "scores": [{
+                "condition": "Prostate cancer", "pgs_id": "PGS000662",
+                "score": "0.42", "matched": "261", "total": "269",
+                "chrx": "8 left out (not matched in the panel run)", "ambiguous": "",
+                "applies_to": "male", "sex_check": "",
+                "percentile": "62", "group": "EUR", "evaluated_in": ["EUR"], "effect": "1.5"
+            }, {
+                "condition": "Synthetic trait", "pgs_id": "PGS999999",
+                "score": "0.1", "matched": "98", "total": "100",
+                "chrx": "2 scored, 1 left out (not matched in the panel run)", "ambiguous": "",
+                "applies_to": "both", "sex_check": "",
+                "percentile": "40", "group": "EUR", "evaluated_in": ["EUR"], "effect": "1.1"
+            }]
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(out.contains("not matched in the panel run"), "{out}");
+        assert!(
+            out.contains("the sum and the percentile omit them"),
+            "{out}"
+        );
+        assert!(out.contains("PGS000662 (8 left out)"), "{out}");
+        assert!(out.contains("PGS999999 (2 scored, 1 left out)"), "{out}");
+        assert!(!out.contains("sex was not given"), "{out}");
+    }
+}
+
+#[test]
 fn ystr_shows_ftdna_scale_counts_and_confidence() {
     let s = summary(
         r#""y_str": {"state": "ok", "source": "y_str/TEST_y_str.tsv", "data": {
@@ -180,6 +218,42 @@ fn roh_shows_partial_scope_over_covered_autosomes_without_claiming_upd() {
 }
 
 #[test]
+fn roh_long_runs_under_the_lowest_band_still_point_to_related_parents() {
+    let s = summary(
+        r#""roh": {"state": "ok", "source": "vcf/TEST_roh.txt", "data": {
+            "segments": 2, "total_mb": 20.0, "largest_mb": 10.0,
+            "autosomal_over_5mb": [
+                {"region": "chr2:10000001-20000000", "mb": 10.0},
+                {"region": "chr5:10000001-20000000", "mb": 10.0}
+            ],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 20.0, "f_roh": 0.0075,
+            "relationship": "below the second-cousin range (F < 1/128); does not exclude distantly related parents",
+            "upd_flag": null,
+            "scope": {
+                "source": "sites",
+                "autosomes": ["chr1","chr2","chr3","chr4","chr5","chr6","chr7","chr8","chr9","chr10","chr11","chr12","chr13","chr14","chr15","chr16","chr17","chr18","chr19","chr20","chr21","chr22"],
+                "unmasked_bp": 2658001522,
+                "partial": false,
+                "note": "Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality."
+            }
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(!out.contains("no sign of related parents"), "{out}");
+        assert!(
+            out.contains(
+                "Largest autosomal run 10.0 MB: a run of 10 MB or more points to recent shared \
+                 ancestry between the parents, whatever the band"
+            ),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn roh_upd_flag_lists_imprinted_region_without_syndromes_and_shows_note() {
     let s = summary(
         r#""roh": {"state": "ok", "source": "vcf/TEST_roh.txt", "data": {
@@ -208,6 +282,10 @@ fn roh_upd_flag_lists_imprinted_region_without_syndromes_and_shows_note() {
     for out in [&txt, &page] {
         assert!(out.contains("15q11-q13"), "{out}");
         assert!(out.contains("PMID 37532735"), "{out}");
+        assert!(
+            !out.contains("points to recent shared"),
+            "a one-chromosome flag has its own reading: {out}"
+        );
         assert!(
             !out.contains("from the mother: -"),
             "must not print placeholder dash syndromes: {out}"

@@ -1,0 +1,1 @@
+- A sized CACNA1A allele of 19 or 20 CAG repeats is graded for review with a note that sources differ on these sizes for SCA6 and that a second 19–20 allele likely raises the risk, instead of a plain catalog intermediate band; a supported 21 or more reads as action.

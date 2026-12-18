@@ -4,7 +4,8 @@
 # exome-style filters and splice-site windows miss them, and a site with no
 # call reads the same as a site with a reference call unless the gVCF says
 # which (Vaz-Drago 2017, Hum Genet, PMID 28497172). Each row is a ClinVar
-# Pathogenic record with an expert-panel or multi-submitter review.
+# Pathogenic or Pathogenic/Likely pathogenic record with an expert-panel,
+# practice-guideline or multi-submitter review.
 # Positions are GRCh38 VCF positions; REF and ALT are ClinVar's alleles on
 # the plus strand, from its canonical SPDI (E-utilities esummary, queried
 # 2026-11-04; REF checked against UCSC hg38 the same day). clinvar_id is

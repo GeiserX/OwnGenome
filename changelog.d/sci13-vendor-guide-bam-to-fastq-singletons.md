@@ -1,0 +1,1 @@
+- The vendor guide's GRCh37 BAM-to-FASTQ recipe now uses the realignment guide's `samtools collate | samtools fastq -0 /dev/null -s /dev/null` command and its pair-count check, so reads without a mate in the BAM no longer reach R1 or R2.
