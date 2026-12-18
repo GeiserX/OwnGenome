@@ -197,11 +197,11 @@ fi
 
 # ---- Case 7: the hits as a table
 TSV="${GD}/S1/clinvar/S1_clinvar_hits.tsv"
-if [ "$(head -n 1 "$TSV" 2>/dev/null)" = "$(printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn')" ] \
+if [ "$(head -n 1 "$TSV" 2>/dev/null)" = "$(printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn\tpart_of')" ] \
    && [ "$(awk 'END {print NR}' "$TSV")" = 3 ] \
    && grep -qxF "$(printf 'chr1\t10\tC\tT\t0/1\t1001\tGENEA:11\tPathogenic\tcriteria_provided,_single_submitter')" <(cut -f1-9 "$TSV") \
    && grep -qxF "$(printf 'chr1\t20\tT\tG\t./1\t1002\tGENEB:22\tLikely_pathogenic\treviewed_by_expert_panel')" <(cut -f1-9 "$TSV") \
-   && [ "$(awk -F'\t' 'NR > 1 && NF != 16' "$TSV" | wc -l | tr -d ' ')" = 0 ]; then
+   && [ "$(awk -F'\t' 'NR > 1 && NF != 17' "$TSV" | wc -l | tr -d ' ')" = 0 ]; then
   pass "hits TSV: a header and one row per hit with genotype, gene, significance and review status, then the report marks"
 else
   fail "hits TSV is missing or wrong: $(tr '\t\n' ' |' < "$TSV" 2>/dev/null || echo 'no file')"

@@ -371,7 +371,7 @@ mv "${HITS}.header" "${HITS}.part"
 # The same hits as a table, one row per hit (og clinvar hits --table): the
 # record's nine columns, then the marks the reports show (genotype in words,
 # combined allele, DP, GQ, low confidence, the confirmation reason) and CLNDN.
-run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
+run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   /pgp-bin/og clinvar hits --table "$(cpath "${HITS}.part")" > "${HITS_TSV}.part"
 mv "${HITS}.part" "$HITS"
 mv "${HITS_TSV}.part" "$HITS_TSV"
