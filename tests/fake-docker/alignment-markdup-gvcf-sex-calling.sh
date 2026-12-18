@@ -315,8 +315,8 @@ run_expect 0 longread-hifi-rq env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fas
 output_has longread-hifi-rq 'HiFi reads \(rq >= 0\.99 or no rq tag\): 2 of 3 kept, 1 dropped\.'
 docker_log_has 'samtools view -u -e [^ ]*exists.*rq.*0\.99 /genome/sample1/fastq/hifi\.bam' \
   "step 02b did not keep only the HiFi reads of the unaligned BAM"
-docker_log_has 'samtools fastq -T MM\\?,ML - ' "step 02b did not convert the kept reads to FASTQ"
-if grep -qE 'samtools fastq -T MM\\?,ML /genome' "$FAKE_DOCKER_LOG"; then fail "step 02b converted the whole HiFi BAM, not the kept reads"; fi
+docker_log_has 'samtools fastq -T MM\\?,ML\\?,MN - ' "step 02b did not convert the kept reads to FASTQ"
+if grep -qE 'samtools fastq -T MM\\?,ML\\?,MN /genome' "$FAKE_DOCKER_LOG"; then fail "step 02b converted the whole HiFi BAM, not the kept reads"; fi
 # Every read under Q20: nothing to align.
 : > "$FAKE_DOCKER_LOG"
 run_expect 1 longread-hifi-none env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/hifi.bam" FAKE_TOTAL_READS=3 FAKE_HIFI_READS=0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
