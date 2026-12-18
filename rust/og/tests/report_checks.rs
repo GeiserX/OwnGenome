@@ -189,14 +189,17 @@ fn formatted(
         &format!("{out}/score_notes.tsv"),
         &format!("pgs_id\tapplies_to\tambiguous_rows\tambiguous\n{pid}\t{applies}\t{amb}\n"),
     );
-    let ev = if evals.is_empty() {
-        String::new()
+    let (ev_hdr, ev) = if evals.is_empty() {
+        ("pgs_id\tppm_id\tancestry\teffect", String::new())
     } else {
-        format!("{pid}\t{evals}\n")
+        (
+            "pgs_id\tppm_id\tancestry\teffect\teffect_ci\teffect_contrast\toutcome",
+            format!("{pid}\t{evals}\n"),
+        )
     };
     put(
         &format!("{out}/score_evaluations.tsv"),
-        &format!("pgs_id\tppm_id\tancestry\teffect\n{ev}"),
+        &format!("{ev_hdr}\n{ev}"),
     );
 }
 
@@ -840,7 +843,10 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
         let code = prs_table(&a);
         (code, first_row(&o), o)
     };
-    let (male_applies, male_evals) = ("male", "PPM022982;PPM015482\tEUR;AFR\tHR 1.72;OR 1.86");
+    let (male_applies, male_evals) = (
+        "male",
+        "PPM022982;PPM015482\tEUR;AFR\tHR 1.72;OR 1.86\t1.46-2.02;1.41-2.47\tper SD;top 10% vs middle 20% of the score\tincident prostate cancer;prostate cancer (case-control study in sub-Saharan Africa)",
+    );
     let (code, female, f_out) = sex_rows(&assets, "female", "f", male_applies, male_evals);
     assert_eq!(code, 0, "4c: prs-table exits 0 on PGS000662");
     let g = |m: &HashMap<String, String>, k: &str| m.get(k).cloned().unwrap_or_default();
