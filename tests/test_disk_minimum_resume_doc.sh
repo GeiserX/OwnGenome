@@ -41,8 +41,8 @@ RS=$(sed -n '/^\/\/\/ The free space validate-setup.sh wants/,/^pub const SAMPLE
 [ -n "$DOC" ] || fail "docs/hardware-requirements.md: no free-space paragraph"
 [ -n "$RS" ] || fail "disk.rs: no SAMPLE_MIN_FREE_GB comment"
 
-for pair in "docs/hardware-requirements.md:DOC" "disk.rs SAMPLE_MIN_FREE_GB comment:RS"; do
-  name=${pair%:*} var=${pair##*:}
+for pair in "docs/hardware-requirements.md|DOC" "disk.rs SAMPLE_MIN_FREE_GB comment|RS"; do
+  name=${pair%|*} var=${pair##*|}
   if out=$(check "${!var}"); then
     pass "${name} names the 0 GB failure on a resume"
   else
