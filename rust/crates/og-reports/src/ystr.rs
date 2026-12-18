@@ -631,9 +631,20 @@ pub fn report(f: &Files<'_>, read_length: i64) -> Result<String, Error> {
     }
     let mut w = pycompat::csv::Writer::new(Vec::new(), ',');
     let io = |e: std::io::Error| Error::io(&e, f.csv);
-    w.write_row(["marker", "value", "confidence"]).map_err(io)?;
-    for r in &rows {
-        w.write_row([r[2].as_str(), &r[3], &r[4]]).map_err(io)?;
+    // The scale of each count: FamilyTreeDNA's for a marker with an offset,
+    // else the reference's. A count on the reference's scale can differ from
+    // FamilyTreeDNA's by a fixed number of repeats, so a project table must
+    // not read it as theirs. Blank where there is no count.
+    w.write_row(["marker", "value", "confidence", "scale"])
+        .map_err(io)?;
+    for (r, m) in rows.iter().zip(&panel) {
+        let scale = match (r[3].is_empty(), m.offset) {
+            (true, _) => "",
+            (false, Some(_)) => "ftdna",
+            (false, None) => "reference",
+        };
+        w.write_row([r[2].as_str(), &r[3], &r[4], scale])
+            .map_err(io)?;
     }
     crate::write_atomic(f.tsv, tsv.as_bytes())?;
     crate::write_atomic(f.csv, &w.into_inner())?;
