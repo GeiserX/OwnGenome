@@ -472,6 +472,7 @@ workflow BAM_ANALYSIS {
     eh_catalog       = ch_eh_catalog      // [meta, <id>_eh_catalog.json]
     telomere_results = ch_telomere_results
     coverage         = ch_coverage
+    coverage_regions = ch_mosdepth_regions // [meta, <id>.regions.bed.gz]
     callability      = ch_callability     // [meta, <id>_callability.bed.gz and, when exons are measured, <id>_callability_exons.bed.gz]
     cn_intervals     = ch_cn_intervals    // [meta, <id>_cn_intervals.tsv]: bin/cn_loci.tsv's interval rows
     cn_dosage        = ch_cn_dosage       // [meta, <id>_cn_dosage.tsv]: bin/cn_loci.tsv's gene-dosage rows
