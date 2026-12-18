@@ -122,7 +122,7 @@ Genomic databases are updated continuously. Variants classified as VUS today may
 | VEP cache | Every 6 months | Step 13 (VEP annotation) | Download new release from Ensembl FTP |
 | PCGR/CPSR data | Every 6-12 months | Step 17 (CPSR) | Download new bundle from PCGR GitHub releases |
 | PharmCAT | Every few months | Step 7 (pharmacogenomics) | Bump `PHARMCAT_IMAGE` in `versions.env`, then pull it |
-| AnnotSV annotations (ClinGen dosage, OMIM morbid genes, known pathogenic and benign SVs) | With each AnnotSV release (about yearly) | Step 5 (AnnotSV), and the SV class 4 and 5 calls in the secondary findings and the reports | Bump `ANNOTSV_IMAGE` and `ANNOTSV_ANNOTATIONS_VERSION` together in `versions.env`. Move `$GENOME_DIR/annotsv_annotations` aside (setup keeps a bundle already in place), run `./scripts/setup.sh --annotsv-data $GENOME_DIR`, then rerun step 5 and the reports (`bin/og recheck --rerun` does it) |
+| AnnotSV annotations (ClinGen dosage, OMIM morbid genes, known pathogenic and benign SVs) | With each AnnotSV release (about yearly) | Step 5 (AnnotSV), and the SV class 4 and 5 calls in the secondary findings and the reports | Bump `ANNOTSV_IMAGE` and `ANNOTSV_ANNOTATIONS_VERSION` together in `versions.env`. Move `$GENOME_DIR/annotsv_annotations` aside (setup keeps a bundle already in place), run `./scripts/setup.sh --annotsv-data $GENOME_DIR`, then rerun step 5 and the reports (`bin/og recheck --sample your_sample --rerun` does it) |
 
 ### Recommended Re-analysis Schedule
 
