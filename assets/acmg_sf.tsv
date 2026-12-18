@@ -60,8 +60,8 @@
 #                   condition on a variant that truncates the protein in the clinical VCF (stop-gained,
 #                   frameshift, canonical splice) in a gene whose lof is yes: the gene's disease
 #                   mechanism makes it count. A DES variant named for desmin-related myofibrillar
-#                   myopathy (MFM1, OMIM:601419) counts when the clinical VCF holds it and it does not
-#                   truncate (rust/crates/og-summary/src/collect/acmg.rs, dominant_missense_condition); a
+#                   myopathy (MFM1, OMIM:601419) counts when the clinical VCF gives a non-truncating DES
+#                   consequence (rust/crates/og-summary/src/collect/acmg.rs, dominant_missense_condition); a
 #                   truncating one stays apart. Cardiomyopathy keys use the subtypes in Table 1 and its
 #                   footnotes.
 #   clingen_hi      ClinGen's haploinsufficiency score of the gene as ClinGen writes it: 3 sufficient
