@@ -18,7 +18,7 @@ Affected Medications:
 Drug Contraindications From Disease Variants (ClinVar hits, step 06):
 ------------------------------------------------------------------------
 
-  Not checked: no ClinVar hits table (step 06, or clinvar in --tools, did not run).
+  Not checked: no current ClinVar hits table (step 06, or clinvar in --tools, did not run, or its table is older than the VCF).
   Genes it would check: POLG, ASL, ASS1, CPS1, NAGS, OTC, HPRT1.
 
 Uncallable Genes:

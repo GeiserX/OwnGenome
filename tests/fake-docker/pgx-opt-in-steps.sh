@@ -21,7 +21,8 @@
 #   step 27             passes step 36's table, even a missing one, to the
 #                       parser when PharmCAT's report has outside calls, so
 #                       outside calls step 36 no longer confirms get no
-#                       drug guidance
+#                       drug guidance; it leaves out step 06's ClinVar hits
+#                       when they are older than the VCF
 # Files in CASE_WORK steer the hook: depth-status (the depth check's verdict,
 # ok by default) and interrupt (the caller writes its result, then fails).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -295,6 +296,27 @@ touch -t 202601011204 "$summary"
 run_expect 0 cpic-current-pypgx "${SCRIPTS}/27-cpic-lookup.sh" sample1
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 dropped a current PyPGx summary"
+
+# Step 06's ClinVar hits older than the VCF come from another call set:
+# step 27 leaves them out of the contraindication screen and says to run
+# step 06 again. Hits newer than the VCF are passed.
+HITS="${G}/sample1/clinvar/sample1_clinvar_hits.vcf"
+mkdir -p "${HITS%/*}"
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n' > "$HITS"
+touch -t 202601011000 "$HITS"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-stale-clinvar-hits "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_has cpic-stale-clinvar-hits 'ClinVar hits \(step 06\) .* are older than .*sample1\.vcf\.gz: run step 06 again'
+if grep -q -- '--clinvar-hits' "$FAKE_DOCKER_LOG"; then
+  fail "step 27 passed ClinVar hits older than the VCF to the contraindication screen"
+fi
+touch -t 202601011101 "$HITS"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-current-clinvar-hits "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_lacks cpic-current-clinvar-hits 'run step 06 again'
+docker_log_has 'og pgx cpic-report .*--clinvar-hits /genome/sample1/clinvar/sample1_clinvar_hits\.vcf' \
+  "step 27 dropped ClinVar hits newer than the VCF"
+rm -f "$HITS"
 
 # A replaced VCF invalidates an older PharmCAT report even without step 36
 # and regardless of whether step 32 just refreshed the comparison inputs.

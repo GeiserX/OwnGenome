@@ -1,0 +1,1 @@
+- Step 27 no longer runs the valproate and mycophenolate contraindication screen on a ClinVar hits table older than the VCF or the gVCF (step 06 ran on an earlier call set). It leaves that table out, says to run step 06 again, and the section lists the genes as not checked.
