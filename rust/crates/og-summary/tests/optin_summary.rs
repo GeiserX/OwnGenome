@@ -303,6 +303,7 @@ fn viral_hhv6_line_without_a_human_depth_and_without_integration() {
         d.put(
             "S/viral/S_viral.tsv",
             &viral_table(&[
+                viral_row("HHV-6A", "NC_001664.4", "0", human, "not found"),
                 viral_row("HHV-6B", "NC_000898.1", "0", human, "not found"),
                 viral_row(
                     "Human gammaherpesvirus 4",
