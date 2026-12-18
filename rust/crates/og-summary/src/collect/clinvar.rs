@@ -605,7 +605,7 @@ fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
 /// empty split.
 fn submission_total(split: &str) -> Option<i128> {
     let total = split
-        .split(',')
+        .split(", ")
         .map(str::trim)
         .filter(|p| !p.is_empty() && *p != ".")
         .map(|p| {
@@ -1349,6 +1349,10 @@ mod tests {
             Some(3)
         );
         assert_eq!(submission_total("Pathogenic, Benign(4)"), Some(5));
+        assert_eq!(
+            submission_total("Pathogenic,_low_penetrance(2), Benign(1)"),
+            Some(3)
+        );
         assert_eq!(submission_total(""), None);
         assert_eq!(submission_total("."), None);
     }
