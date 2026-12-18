@@ -1,0 +1,1 @@
+- Blood groups: when Duffy phase is not read and the two possible arrangements give opposite antigens, the phenotype now keeps the common Fy(a+b-) prediction but names the other one (`phase not read: Fy(a-b+), FY*A GATA/FY*B, if the GATA change is on FY*A`), and confidence is low instead of medium.
