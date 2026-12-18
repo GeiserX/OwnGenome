@@ -2,7 +2,7 @@
   genotype: no usable call (genotype quality below 20; VCF GT 0/1)
   evidence: depth 4, genotype quality 5, QUAL 3.1
   filter: RefCall (the caller did not pass this call; read it as uncertain)
-  variant: chr7:600 G>A G/A (heterozygous)
+  variant: chr7:600 G>A A carried (the other copy is not known: its call chr7:600 G>A in the genotype file has no usable genotype (genotype quality below 20), and step 13 splits a call with two ALT alleles into one record per ALT, where a 0 can stand for the other ALT; read the call in the VCF of step 3)
     ClinVar CLNSIG: Uncertain significance
     ClinVar CLNDN: not provided
     (no VEP annotation on this record)
