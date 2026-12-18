@@ -74,9 +74,9 @@ const BLOODTYPE: &[(&str, &str, &str, &str, &str)] = &[
     (
         "RhD",
         "D+",
-        "RHD/RHD (RHD copies by read depth 1.96)",
+        "RHD/RHD (RHD copies by read depth 1.96, phase not resolved)",
         "high",
-        "weak and partial D (RHD missense alleles) are not assessed",
+        "read depth counts RHD copies, not which chromosome carries them: two copies are usually one on each chromosome, but a duplication on one with a deletion on the other gives the same count, so it does not show whether every child inherits an RHD copy; weak and partial D (RHD missense alleles) are not assessed",
     ),
     ("RhCE", "C+c+ E-e+", "C/c e/e", "high", ""),
     (
