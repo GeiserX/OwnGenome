@@ -1,0 +1,1 @@
+lookup	site-filtered	stdout	sci-lookup-split-ref-allele: the annotated G>A 0/1 at chr7:600 prints 'A carried' because its gVCF call has genotype quality 5, so the 0 is not shown as a REF copy
