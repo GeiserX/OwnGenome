@@ -1025,6 +1025,7 @@ mod tests {
         let gvcf = Region {
             csq: Csq::default(),
             records: vec![rec("chr7\t100\t.\tA\tAT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50")],
+            chrom_line: String::new(),
         };
         let csq = Csq(
             [
@@ -1050,6 +1051,7 @@ mod tests {
             let ann = Region {
                 csq: csq.clone(),
                 records: vec![rec(line)],
+                chrom_line: String::new(),
             };
             let mut out = String::new();
             write(
