@@ -2570,3 +2570,131 @@ fn hprt1_two_variants_from_the_hits_vcf() {
     assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
     assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
 }
+
+/// Step 06 hits TSV (`og clinvar hits --table`) honors serialized
+/// `low_confidence`, `confirmation`, and `part_of` identity.
+#[test]
+fn clinvar_hits_tsv_honors_confidence_confirmation_and_part_of() {
+    let work = Scratch::new("tsvconf");
+    let report = pheno_report(Some("2.0"));
+    let to_tsv = |vcf: &str| -> String {
+        let mut out = Vec::new();
+        og_clinvar::hits::write_table(vcf.as_bytes(), &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+
+    // 1. Array POLG hit with GQ 60, DP 35 is marked low_confidence=yes and
+    //    confirmation=array; TSV consumer must hold it instead of warning.
+    let array_vcf = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:35\n";
+    let got = run_report(
+        &work,
+        "TSVARRAY",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(array_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        !text.contains("WARNING: valproic acid -- POLG"),
+        "array TSV hit should be held: {text}"
+    );
+    assert!(text.contains("need clinical confirmation"), "{text}");
+
+    // 2. Call below a custom higher floor (GQ 80) but above default (GQ 30)
+    //    is marked low_confidence=yes; TSV consumer must hold it.
+    let custom_floor_vcf = "##fileformat=VCFv4.2\n##PGP_CALL_FLOOR=GQ=80,DP=10\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:35\n";
+    let got = run_report(
+        &work,
+        "TSVFLOOR",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(custom_floor_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        !text.contains("WARNING: valproic acid -- POLG"),
+        "custom-floor TSV hit should be held: {text}"
+    );
+    assert!(text.contains("need clinical confirmation"), "{text}");
+
+    // 3. Confident sequencing call passes and warns.
+    let seq_vcf = "##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:35\n";
+    let got = run_report(
+        &work,
+        "TSVSEQ",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(seq_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        text.contains("WARNING: valproic acid -- POLG"),
+        "confident sequencing TSV hit should warn: {text}"
+    );
+    assert!(!text.contains("need clinical confirmation"), "{text}");
+
+    // 4. Confirmation reason alone holds a row even if low_confidence is no.
+    let conf_only = "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn\n\
+chr15\t89300000\tC\tT\t0/1\t1\tPOLG:5428\tPathogenic\t.\thet\t.\t35\t60\tno\tgenotyping array call; confirm by clinical sequencing\t.\n";
+    let got = run_report(
+        &work,
+        "TSVCONFONLY",
+        &report,
+        &contra_opts(contra(), Some(conf_only.to_owned()), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(!text.contains("WARNING: valproic acid -- POLG"), "{text}");
+    assert!(text.contains("need clinical confirmation"), "{text}");
+
+    // 5. Heterozygous HPRT1 combined allele + its PGP_PART_OF parts via
+    //    step 06 hits TSV counts as one allele (NOTE, not 2-variant WARNING).
+    let head =
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHPRT\n";
+    let row = |pos: &str, r: &str, a: &str, extra: &str| {
+        format!(
+            "chrX\t{pos}\t.\t{r}\t{a}\t.\tPASS\tGENEINFO=HPRT1:3251;CLNSIG=Pathogenic{extra}\tGT:GQ:DP\t0/1:60:35\n"
+        )
+    };
+    let part = ";PGP_PART_OF=chrX:134499000:GCC:ATG";
+    let combined_vcf = format!(
+        "{head}{}{}{}",
+        row(
+            "134499000",
+            "GCC",
+            "ATG",
+            ";PGP_JOINED_FROM=chrX:134499000:G:A|chrX:134499002:C:G"
+        ),
+        row("134499000", "G", "A", part),
+        row("134499002", "C", "G", part)
+    );
+    let got = run_report(
+        &work,
+        "TSVHPRT",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(&combined_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        !text.contains("WARNING: mycophenolic acid"),
+        "combined allele + parts in TSV must not double-count: {text}"
+    );
+    assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
+
+    // 6. Legacy 16-column TSV (no part_of column) with combined_allele prose
+    //    holds those rows so they cannot be double-counted.
+    let no_part_col = "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn\n\
+chrX\t134499000\tGCC\tATG\t0/1\t.\tHPRT1:3251\tPathogenic\t.\thet\tcombined allele of chrX:134499000 G>A + chrX:134499002 C>G; unphased, so the parts may sit on different haplotypes\t35\t60\tno\t.\t.\n\
+chrX\t134499000\tG\tA\t0/1\t.\tHPRT1:3251\tPathogenic\t.\thet\tpart of a combined allele: chrX:134499000 GCC>ATG; unphased, so the parts may sit on different haplotypes\t35\t60\tno\t.\t.\n";
+    let got = run_report(
+        &work,
+        "TSVNOPART",
+        &report,
+        &contra_opts(contra(), Some(no_part_col.to_owned()), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
+    assert!(text.contains("need clinical confirmation"), "{text}");
+}

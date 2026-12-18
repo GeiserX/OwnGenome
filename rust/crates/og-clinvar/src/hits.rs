@@ -8,8 +8,8 @@
 //! instead: a header, then per hit the [`TABLE_COLUMNS`]. The first nine are
 //! the record as `bcftools query` prints them (the raw GT, `.` for a missing
 //! tag); the rest are this verb's own: the genotype in words, the
-//! combined-allele note, DP, GQ, low confidence, the confirmation reason and
-//! ClinVar's condition (CLNDN). A hit the reports mark low confidence, as an
+//! combined-allele note, DP, GQ, low confidence, the confirmation reason,
+//! ClinVar's condition (CLNDN), and machine-readable `PGP_PART_OF` (`part_of`). A hit the reports mark low confidence, as an
 //! array call or one in a combined allele, is marked the same way here.
 //!
 //! - STARS from [`ReviewStatus`]; GENOTYPE from [`zygosity`]; GENE the
@@ -100,7 +100,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
 }
 
 /// The header of step 06's hits table (`--table`).
-pub const TABLE_COLUMNS: [&str; 16] = [
+pub const TABLE_COLUMNS: [&str; 17] = [
     "chrom",
     "pos",
     "ref",
@@ -117,6 +117,7 @@ pub const TABLE_COLUMNS: [&str; 16] = [
     "low_confidence",
     "confirmation",
     "clndn",
+    "part_of",
 ];
 
 /// One line of the hits table: the record's own nine columns, then the
@@ -158,6 +159,7 @@ fn table_row(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
         cells.push(or_dot(nth(&ev, i)));
     }
     cells.push(info(b"CLNDN").to_vec());
+    cells.push(info(b"PGP_PART_OF").to_vec());
     cells.join(&b'\t')
 }
 
@@ -307,13 +309,14 @@ chr1\t30\t.\tC\tG\t.\tPASS\t.\tGT\t1/.\n";
         // GQ 12 is under the call floor: low confidence, as in the reports.
         assert_eq!(
             lines[1][9..],
-            ["het", ".", "35", "12", "yes", ".", "Disease_A"]
+            ["het", ".", "35", "12", "yes", ".", "Disease_A", "."]
         );
         assert_eq!(
             lines[2][10],
             "part of a combined allele: chr1:20 GA>AT; unphased, so the parts may sit on different haplotypes"
         );
         assert_eq!(lines[2][13], "no");
+        assert_eq!(lines[2][16], "chr1:20:GA:AT");
         // No GQ or DP: low confidence with the reason; missing tags read '.'.
         assert_eq!(
             lines[3],
@@ -333,6 +336,7 @@ chr1\t30\t.\tC\tG\t.\tPASS\t.\tGT\t1/.\n";
                 ".",
                 "yes",
                 crate::MISSING_READ_QUALITY,
+                ".",
                 "."
             ]
         );
