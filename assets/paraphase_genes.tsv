@@ -29,7 +29,7 @@ hba	HBA2	genotype	copies of HBA2, as for HBA1	Paraphase docs/HBA1_HBA2.md
 rccx	CYP21A2 (RCCX)	annotated_alleles	copies of the RCCX module, each with CYP21A2 or its pseudogene CYP21A1P, and Paraphase's CYP21A2 alleles (congenital adrenal hyperplasia)	Paraphase docs/RCCX.md
 GBA	GBA1	final_haplotypes	copies of GBA1 apart from GBAP1 when Paraphase tells them apart (Gaucher disease, a Parkinson disease risk factor)	Paraphase docs/GBA.md
 pms2	PMS2	gene_cn	copies of PMS2 apart from PMS2CL (Lynch syndrome)	Paraphase docs/PMS2.md
-strc	STRC	gene_cn	copies of STRC apart from STRCP1 (recessive hearing loss)	Paraphase docs/STRC.md
+strc	STRC	gene_cn	copies of STRC apart from STRCP1 (recessive hearing loss; the common STRC deletion often also removes the neighbouring CATSPER2, and on both chromosomes in a male that is deafness-infertility syndrome, with male infertility)	Paraphase docs/STRC.md
 ncf1	NCF1	gene_cn	copies of NCF1 apart from NCF1B and NCF1C (chronic granulomatous disease)	Paraphase docs/NCF1.md
 OTOA	OTOA	final_haplotypes	copies of OTOA apart from its pseudogene when Paraphase tells them apart (recessive hearing loss)	Paraphase docs/regions.md
 f8	F8 intron 22	sv_called	copies of the F8 intron 22 homology region, and the intron 22 inversion or h1/h2 deletion by name (haemophilia A)	Paraphase docs/F8.md

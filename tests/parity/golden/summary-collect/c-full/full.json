@@ -169,7 +169,7 @@
       "table": "strc",
       "genes": "STRC,STRCP1",
       "tag": "carrier",
-      "reading": "agCN of STRC and STRCP1 together, usually 4; under 4 means a deletion, and an STRC deletion is a common cause of recessive hearing loss (DFNB16): 3 can be a carrier, 2 can be affected or a pseudogene loss",
+      "reading": "agCN of STRC and STRCP1 together, usually 4; the modeled region also covers CATSPER2, so this is a regional total, not STRC alone; under 4 means a deletion, and an STRC deletion is a common cause of recessive hearing loss (DFNB16): 3 can be a carrier, 2 can be affected or a pseudogene loss; the common STRC deletion often extends into CATSPER2, and on both chromosomes in a male that is deafness-infertility syndrome (hearing loss and male infertility)",
       "status": "unreadable",
       "cn": null,
       "text": "unreadable: S_strc_copy_number.tsv lacks the copy-number columns"
