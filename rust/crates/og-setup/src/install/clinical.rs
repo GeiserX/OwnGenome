@@ -607,7 +607,8 @@ pub(super) fn clinical_status(
     let mut status = ClinicalStatus::Ready;
     let _ = writeln!(
         out,
-        "Clinical data: about 57 GB to download, 65 GB unpacked.\n  The two VEP caches (about 50 GB) come from one public server, ftp.ensembl.org, and its\n  speed varies a lot by location: allow from about an hour to two days or more.\n  An interrupted download is kept and resumes when setup runs again. To finish the rest\n  first, stop setup and run it with --no-clinical-data; later, --clinical-data installs only this:\n    ./scripts/setup.sh --clinical-data \"{g}\""
+        "Clinical data: about 57 GB to download, 65 GB unpacked.\n  The two VEP caches (about 50 GB) come from one public server, ftp.ensembl.org, and its\n  speed varies a lot by location: allow from about an hour to two days or more.\n  An interrupted download is kept and resumes when setup runs again. To finish the rest\n  first, stop setup and run it with --no-clinical-data; later, --clinical-data installs only this:\n    ./scripts/setup.sh --clinical-data {}",
+        shell_quote(g)
     );
     for rel in [vep.as_str(), "bundle", pcgr_vep.as_str()] {
         if r.vars.get("SETUP_EVERYTHING_SCOPE") == Some("row") && rel == vep {
