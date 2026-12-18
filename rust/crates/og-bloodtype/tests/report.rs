@@ -1343,3 +1343,44 @@ fn the_weak_jra_allele_q141k_is_read_beside_the_nulls() {
     assert!(!none[3].contains("on one copy"), "{none:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Overlapping ALT alleles at the shared JR_01N15 / JR_421 position must be
+/// rejected by check_markers, while the shipped disjoint GT / T pair stays valid.
+#[test]
+fn check_markers_rejects_overlapping_alt_at_jr_weak_position() {
+    assert_eq!(
+        check_markers(&markers(), Some(&cn_loci())).unwrap(),
+        Vec::<String>::new()
+    );
+    let d = dir("jr-weak-alt-overlap");
+    let orig = std::fs::read_to_string(markers()).unwrap();
+    for bad_alt in ["T", "GT,T"] {
+        let mut replaced = false;
+        let mutated: String = orig
+            .lines()
+            .map(|line| {
+                let mut cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() > 7 && cols[5] == "JR_01N15" {
+                    cols[7] = bad_alt;
+                    replaced = true;
+                    cols.join("\t")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        assert!(replaced, "JR_01N15 row not found");
+        let path = d.join(format!("markers_{}.tsv", bad_alt.replace(',', "_")));
+        std::fs::write(&path, mutated).unwrap();
+        let issues = check_markers(path.to_str().unwrap(), Some(&cn_loci())).unwrap();
+        assert!(
+            issues.iter().any(|m| m.contains("sites at one position")
+                && m.contains("JR_01N15")
+                && m.contains("JR_421")),
+            "expected overlapping ALT ({bad_alt}) to be rejected, got {issues:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
