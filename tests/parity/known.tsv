@@ -885,5 +885,3 @@ report-render	m-release-empty	m-release-empty.txt	the text report shows unknown 
 lookup-query	indexed	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture indexes are not og's, so each read notes that and streams the file
 lookup-query	no-annotation	stderr	og reads a VCF through an index only when og built it for that file (og_io::owned_index); the fixture index is not og's, so each read notes that and streams the file
 lookup-query	plain	stderr	the no-index note names og vcf index --own, the index og reads, instead of bcftools index -t
-pgx-parse	contra-none	out/CONTRA_NONE_cpic_recommendations.txt	An empty contraindication screen names its scope: not a test for these disorders.
-pgx-parse	contra-short-row	out/CONTRA_SHORT_ROW_cpic_recommendations.txt	An empty contraindication screen names its scope: not a test for these disorders.
