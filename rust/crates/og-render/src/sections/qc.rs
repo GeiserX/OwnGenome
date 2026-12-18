@@ -153,7 +153,8 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
         && let Some(k) = sc.get("karyotype")?.filter(|v| truthy(v))
     {
         out.push(format!(
-            "Sex chromosomes: {} (indexcov copy number chrX {}, chrY {})",
+            "Sex chromosomes: read depth consistent with {}, not a confirmed karyotype (indexcov copy \
+             number chrX {}, chrY {})",
             py(k)?,
             or_none(sc.get("cn_chrX")?)?,
             or_none(sc.get("cn_chrY")?)?
@@ -164,13 +165,35 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
         && let Some(k) = sq.get("karyotype")?.filter(|v| truthy(v))
     {
         out.push(format!(
-            "Sex chromosomes: {} (somalier depth over the autosomes chrX {}, chrY {}; one copy reads 0.5)",
+            "Sex chromosomes: read depth consistent with {}, not a confirmed karyotype (somalier depth \
+             over the autosomes chrX {}, chrY {}; one copy reads 0.5)",
             py(k)?,
             or_none(sq.get("x_depth_ratio")?)?,
             or_none(sq.get("y_depth_ratio")?)?
         ));
     }
     Ok(out)
+}
+
+/// What step 33 could not name: its depth ratios point to a sex-chromosome
+/// pattern, but too few of somalier's chrY sites had reads to read chrY's
+/// copy number (`karyotype_sparse_y`), so nothing is named.
+pub fn karyotype_limit_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
+    let sq = s.section("sample_qc");
+    if !(sq.state.ran() && sq.get("karyotype_sparse_y")?.is_some_and(truthy)) {
+        return Ok(Vec::new());
+    }
+    let sites = match sq.get("y_sites")? {
+        Some(v) if truthy(v) => py(v)?,
+        _ => "no count of".to_owned(),
+    };
+    Ok(vec![format!(
+        "Sex chromosomes: no pattern named from somalier's depth: {sites} of its chrY sites had \
+         reads (7 or more each), and 11 are needed to read chrY's copy number (chrX {}, chrY {}; \
+         one copy reads 0.5)",
+        or_none(sq.get("x_depth_ratio")?)?,
+        or_none(sq.get("y_depth_ratio")?)?
+    )])
 }
 
 /// The text report's block, when any of its four keys is in the summary.
@@ -265,6 +288,11 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if karyotype {
         w.push(format!("  {KARYOTYPE_NOTE}"));
     }
+    w.extend(
+        karyotype_limit_lines(s)?
+            .into_iter()
+            .map(|l| format!("  {l}")),
+    );
     w.push(format!("  {}", depth_note(s)?));
     w.push(String::new());
     Ok(w)
@@ -370,6 +398,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         if caveats.is_empty() {
             caveats.push(KARYOTYPE_NOTE);
         }
+    }
+    for line in karyotype_limit_lines(s)? {
+        let why = line.split_once(": ").map_or("", |(_, b)| b).to_owned();
+        body.push(stat("Sex chromosomes", badge(why, Colour::Gray)));
     }
     caveats.push(depth_note(s)?);
     let mut stale = Vec::new();
