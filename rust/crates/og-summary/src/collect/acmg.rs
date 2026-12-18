@@ -2470,6 +2470,7 @@ mod tests {
                 records: 1,
                 high: Ok(IndexMap::new()),
                 held: HashMap::from([(key.clone(), genes)]),
+                splice: HashMap::new(),
             });
             let summary = acmg_sf_with_context(
                 &Inputs {
@@ -2550,6 +2551,7 @@ mod tests {
                     IndexMap::from([("MUTYH".into(), "frameshift_variant".into())]),
                 ),
             ]),
+            splice: HashMap::new(),
         });
         let mut context = Context::production(SF_CASE_ASSETS);
         context.copies = (Some(2.0), Some(0.0));
