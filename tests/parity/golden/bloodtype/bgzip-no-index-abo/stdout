@@ -3,7 +3,7 @@ Blood groups of S, predicted from the genome (not a serological typing):
   ABO       not determined                     not determined
   RhD       D+                                 high
   RhCE      not determined                     not determined
-  Duffy     Fy(a+b-)                           medium
+  Duffy     Fy(a+b-); phase not read: Fy(a-b+), FY*A GATA/FY*B, if the GATA change is on FY*A low
   Kidd      not determined                     not determined
   MNS       not determined                     not determined
   Lutheran  not determined                     not determined
