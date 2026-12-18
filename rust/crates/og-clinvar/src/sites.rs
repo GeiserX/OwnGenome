@@ -390,6 +390,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                 _ => 3,
             };
             let mut best = None;
+            let mut shallow = false;
             for &(_, _, gr) in &ref_spans {
                 let gq = nth(gr, 7);
                 let res = o.reference(
@@ -399,17 +400,28 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                     true,
                     (nth(gr, 5), same_allele(gr, st)),
                 );
+                shallow |= res.0 == b"ref (shallow)";
                 let gq_num = if is_digits(gq) {
                     leading_number(gq) as u64
                 } else {
                     0
                 };
                 let key = (rank(&res.0), gq_num);
-                if best.as_ref().is_none_or(|(bk, _)| key < *bk) {
-                    best = Some((key, res));
+                let ref_call = nth(gr, 9) == REF_CALL;
+                if best.as_ref().is_none_or(|(bk, _, _)| key < *bk) {
+                    best = Some((key, res, ref_call));
                 }
             }
-            if let Some((_, res)) = best {
+            if let Some((_, mut res, ref_call)) = best {
+                let depth_note = b"below the depth floor of DP ";
+                if ref_call && shallow && !res.1.windows(depth_note.len()).any(|w| w == depth_note)
+                {
+                    if !res.1.is_empty() {
+                        res.1.extend_from_slice(b", ");
+                    }
+                    res.1.extend_from_slice(depth_note);
+                    res.1.extend_from_slice(o.min_dp.as_bytes());
+                }
                 return res;
             }
         }
@@ -974,6 +986,15 @@ mod tests {
         assert_eq!(
             run("", refcall, true),
             "ref (RefCall: alt reads seen, the model called reference)|GQ 50, DP 30, ALT T is not the queried allele"
+        );
+        // A selected RefCall keeps the depth warning from an overlapping shallow reference.
+        assert_eq!(
+            run(
+                "",
+                &format!("{refcall}chr1\t100\t100\tA\t<*>\t0/0\t45\t4\t.\n"),
+                true
+            ),
+            "ref (RefCall: alt reads seen, the model called reference)|GQ 50, DP 30, ALT T is not the queried allele, below the depth floor of DP 10"
         );
     }
 }
