@@ -727,12 +727,14 @@ fn a_sample_between_two_groups_is_told_the_percentile_ranks_it_among_one() {
         // The percentile itself stays: the note says what it is among.
         assert_eq!(rows[1][6..8], ["94.4", "EUR"]);
         let note = format!(
-            "NOTE: the genetic ancestry sits between EUR (probability {eur}) and AFR (probability \
-             {afr}), each at 0.2 or more, and each percentile ranks the sample among EUR samples \
-             only, so it may not fit\n"
+            "NOTE: the ancestry classifier gave both EUR (probability {eur}) and AFR (probability \
+             {afr}) 0.2 or more: the sample may lie between them or match no reference group \
+             well, and each percentile ranks it among EUR samples only, so it may not fit\n"
         );
         assert_eq!(stdout.contains(&note), want, "{afr}/{eur}: {stdout}");
-        assert_eq!(stdout.contains("NOTE: the genetic ancestry"), want);
+        assert_eq!(stdout.contains("NOTE: the ancestry classifier"), want);
+        // A split vote is not a place between two groups.
+        assert!(!stdout.contains("sits between"), "{stdout}");
     }
 }
 
