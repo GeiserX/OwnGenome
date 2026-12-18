@@ -1,7 +1,7 @@
 key	value
 sites	18
-called	11
-no_call	7
+called	10
+no_call	8
 from_reference_blocks	5
 from_variant_records	8
 reference_checked	9
@@ -16,4 +16,5 @@ no_call: filtered call	1
 no_call: inside a deletion or a longer allele	1
 no_call: no gVCF record	2
 no_call: no-call in the gVCF	1
+no_call: one allele at a two-copy site	1
 no_call: two alleles on a haploid site (chrM heteroplasmy, or male chrX/chrY)	1
