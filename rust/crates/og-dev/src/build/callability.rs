@@ -354,7 +354,9 @@ impl Owners {
     }
 
     fn of(&self, symbol: &str) -> String {
-        if self.parascopy.contains(symbol) {
+        if let Some((_, owner)) = T1K_OWNERS.iter().find(|(g, _)| *g == symbol) {
+            (*owner).to_owned()
+        } else if self.parascopy.contains(symbol) {
             "parascopy".to_owned()
         } else if self.pypgx.contains(symbol) {
             "pypgx".to_owned()
@@ -365,6 +367,23 @@ impl Owners {
         }
     }
 }
+
+/// ALT-only genes that step 08 types with T1K from the reads, though the
+/// no-ALT reference cannot hold them: its HLA pass reports HLA-DRB3 and
+/// HLA-DRB4, its opt-in KIR pass (KIR=true, --kir) the KIR genes of
+/// IPD-KIR. No owner table names them, so they are listed here.
+const T1K_OWNERS: [(&str, &str); 10] = [
+    ("HLA-DRB3", "hla"),
+    ("HLA-DRB4", "hla"),
+    ("KIR2DL2", "kir"),
+    ("KIR2DL5A", "kir"),
+    ("KIR2DL5B", "kir"),
+    ("KIR2DS1", "kir"),
+    ("KIR2DS2", "kir"),
+    ("KIR2DS3", "kir"),
+    ("KIR2DS5", "kir"),
+    ("KIR3DS1", "kir"),
+];
 
 /// The text before the first `sep`.
 fn first(s: &str, sep: char) -> &str {
@@ -757,6 +776,24 @@ mod tests {
         )
         .unwrap();
         (work, repo)
+    }
+
+    /// HLA-DRB3, HLA-DRB4 and the KIR genes that only ALT scaffolds hold
+    /// are typed by step 08 (T1K), so they are not "no other step calls
+    /// them".
+    #[test]
+    fn step_08_owns_the_alt_only_hla_and_kir_genes() {
+        let owners = Owners {
+            parascopy: HashSet::new(),
+            pypgx: HashSet::new(),
+            cn: HashMap::new(),
+        };
+        assert_eq!(owners.of("HLA-DRB3"), "hla");
+        assert_eq!(owners.of("HLA-DRB4"), "hla");
+        for kir in ["KIR2DL2", "KIR2DL5A", "KIR2DL5B", "KIR2DS1", "KIR3DS1"] {
+            assert_eq!(owners.of(kir), "kir", "{kir}");
+        }
+        assert_eq!(owners.of("LILRA3"), ".");
     }
 
     #[test]
