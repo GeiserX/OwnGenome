@@ -66,5 +66,34 @@ else
   fail "a clear match: ${OUT}"
 fi
 
+# 4. Variant-only input with high top probability: warns about projection bias,
+# does not claim a split between groups.
+run_case "${head}population\tEUR\npopulation_low_confidence\tTrue\nvariants_only\tTrue\nprobability_EUR\t0.95\nprobability_AFR\t0.05\n"
+if grep -qF "WARNING: the input lists variants only" <<<"$OUT" \
+  && ! grep -q "Low-confidence match:" <<<"$OUT"; then
+  pass "variants-only with clear probabilities warns without a split-match line"
+else
+  fail "variants-only with clear probabilities: ${OUT}"
+fi
+
+# 5. Variant-only input with a split vote: prints both the split-match line and
+# the variants-only warning.
+run_case "${head}population\tEUR\npopulation_low_confidence\tTrue\nvariants_only\tTrue\nprobability_EUR\t0.55\nprobability_SAS\t0.45\n"
+if grep -qF "Low-confidence match: EUR 0.55, SAS 0.45." <<<"$OUT" \
+  && grep -qF "WARNING: the input lists variants only" <<<"$OUT"; then
+  pass "variants-only with split probabilities prints both lines"
+else
+  fail "variants-only with split probabilities: ${OUT}"
+fi
+
+# 6. Variant-only input with top probability under 0.5: prints both lines.
+run_case "${head}population\tEUR\npopulation_low_confidence\tTrue\nvariants_only\tTrue\nprobability_AFR\t0.05\nprobability_EUR\t0.45\nprobability_SAS\t0.4\n"
+if grep -qF "Low-confidence match: EUR 0.45, SAS 0.4." <<<"$OUT" \
+  && grep -qF "WARNING: the input lists variants only" <<<"$OUT"; then
+  pass "variants-only with low top probability prints both lines"
+else
+  fail "variants-only with low top probability: ${OUT}"
+fi
+
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} failed"; exit 1; }
 echo "PASS test_ancestry_low_confidence"
