@@ -348,6 +348,7 @@ param	exomiser_family	-	-	-	-	experimental	-	-
 param	exomiser_affected	-	-	-	-	experimental	-	-
 param	exomiser_unaffected	-	-	-	-	experimental	-	-
 param	medications	-	-	-	-	experimental	-	-
+param	medications_sample	-	-	-	-	experimental	-	-
 param	archaic_data	-	-	-	-	experimental	-	-
 param	archaic_pop	-	-	-	-	experimental	-	-
 param	consumer_sites	-	-	-	-	experimental	-	-
