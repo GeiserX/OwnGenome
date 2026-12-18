@@ -13,7 +13,10 @@
     alleles and a male partner's AZF regions from PARASCOPY's interval table,
     with CNVpytor's calls (CNVPYTOR_VCF) as their cross-check, and CYP21A2
     from depth and its pseudogene sites (PARASCOPY's <id>_cyp21a2_psv.tsv,
-    short reads). It writes couple_<a>_<b>.tsv and .md, published
+    short reads). Each partner's pedigree sex is checked against the sex
+    the reads show (SAMPLE_QC's <id>_sample_qc.tsv): a partner whose DNA
+    shows another sex, or no 46,XX or 46,XY, gets no X-linked transmission
+    line. It writes couple_<a>_<b>.tsv and .md, published
     under the family's folder, <outdir>/<family>/ (--family_name, default family/), and one copy of the table per partner,
     <id>_couple_carrier.tsv, published under <outdir>/<id>/couple/ for that
     partner's report.
@@ -21,7 +24,7 @@
     The step outputs come as one list; each file is matched to its sample by
     its name (<id>_clinvar_hits.vcf, <id>_sv.vcf.gz, <id>_eh.vcf,
     <id>_smn_copy_number.tsv, <id>_cn_intervals.tsv, <id>_cnvs.vcf.gz,
-    <id>_cyp21a2_psv.tsv).
+    <id>_cyp21a2_psv.tsv, <id>_sample_qc.tsv).
 
     Equivalent to: scripts/39-couple.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -57,7 +60,8 @@ process COUPLE_CARRIER {
     script:
     def files = outputs instanceof List ? outputs : [outputs]
     def kinds = [clinvar: '_clinvar_hits.vcf', delly: '_sv.vcf.gz', eh: '_eh.vcf', smn: '_smn_copy_number.tsv',
-                 'cn-intervals': '_cn_intervals.tsv', cnvpytor: '_cnvs.vcf.gz', cyp21a2: '_cyp21a2_psv.tsv']
+                 'cn-intervals': '_cn_intervals.tsv', cnvpytor: '_cnvs.vcf.gz', cyp21a2: '_cyp21a2_psv.tsv',
+                 'sample-qc': '_sample_qc.tsv']
     def args = files.collect { f ->
         // A staged input's name is its stage path (in/<file>): keep the file name only
         def n = f.name.tokenize('/')[-1]

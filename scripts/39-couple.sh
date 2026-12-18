@@ -15,6 +15,9 @@
 #        35's CYP21A2 table (<sample>/paralogs/<sample>_cyp21a2_psv.tsv: the 30 kb
 #        chimeric deletion and pseudogene conversions) and
 #        CNVpytor's calls, its cross-check (step 18, <sample>/cnvpytor/<sample>_cnvs.vcf.gz),
+#        the sex the reads show, which checks the pedigree's before any X-linked
+#        line (step 33, <sample>/qc/<sample>_sample_qc.tsv, else step 16,
+#        <sample>/indexcov/indexcov-indexcov.ped),
 #        GENCODE's exons (setup.sh: reference/gencode.v<release>.basic.exons.bed)
 #        and AnnotSV's benign loss set (setup.sh --annotsv-data, with gnomAD-SV's
 #        common deletions): a Delly deletion matching a common one is set aside.
@@ -119,7 +122,8 @@ for s in ${NAMED[@]+"${NAMED[@]}"}; do
   for kind in "clinvar:clinvar/${s}_clinvar_hits.vcf:06" "delly:delly/${s}_sv.vcf.gz:19" \
               "eh:expansion_hunter/${s}_eh.vcf:09" "smn:paralogs/${s}_smn_copy_number.tsv:35" \
               "cn-intervals:paralogs/${s}_cn_intervals.tsv:35" "cyp21a2:paralogs/${s}_cyp21a2_psv.tsv:35" \
-              "cnvpytor:cnvpytor/${s}_cnvs.vcf.gz:18"; do
+              "cnvpytor:cnvpytor/${s}_cnvs.vcf.gz:18" "sample-qc:qc/${s}_sample_qc.tsv:33" \
+              "sex-check:indexcov/indexcov-indexcov.ped:16"; do
     IFS=: read -r k rel step <<< "$kind"
     if [ -f "${GENOME_DIR}/${s}/${rel}" ]; then
       ARGS+=("--${k}" "${s}=/genome/${s}/${rel}")

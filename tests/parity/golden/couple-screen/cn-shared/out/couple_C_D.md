@@ -54,6 +54,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 
 ## What this screen does not see
 
+- Genetic sex of C: not checked (no step 33 sample QC table, --sample-qc, and no step 16 sex check, --sex-check): the X-linked lines take the pedigree's sex on trust.
 - Deletions of C: no Delly calls (step 19).
 - SMN1 copy number of C: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of C: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
