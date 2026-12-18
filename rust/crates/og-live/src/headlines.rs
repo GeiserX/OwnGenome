@@ -37,7 +37,8 @@ fn screened(summary: &Summary) -> bool {
 }
 
 /// Whether a finding's text asks the reader to see a clinician: to confirm
-/// it with clinical testing, or for a follow-up such as a cardiac check.
+/// it with a clinical test (or clinical testing), or for a follow-up such as
+/// a cardiac check.
 fn asks_a_clinician(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     [
@@ -45,7 +46,7 @@ fn asks_a_clinician(text: &str) -> bool {
         "doctor",
         "genetic counsellor",
         "genetic counselor",
-        "clinical testing",
+        "clinical test",
         "clinical confirmation",
     ]
     .iter()
@@ -296,4 +297,25 @@ pub(crate) fn overview(summary: &Summary, doc: &Value) -> Value {
         fields.insert("act_gate_count".into(), Value::Int(total as i128));
     }
     overview
+}
+
+#[cfg(test)]
+mod asks_a_clinician_tests {
+    use super::asks_a_clinician;
+
+    #[test]
+    fn a_request_for_a_clinical_test_counts_as_asking_a_clinician() {
+        // The texts the producers write (results/pgx.rs, results/sv.rs, and the
+        // array-call evidence), each a request the reader takes to a clinician.
+        for text in [
+            "Before a drug CYP2D6 bears on is prescribed, ask for a clinical test of the gene.",
+            "No drug guidance is given for CYP2C19; a clinical test can settle it.",
+            "It is more likely acquired. Confirmation still needs a clinical test.",
+            "Genotyping array call. Confirm with clinical testing",
+            "Discuss it with a clinician.",
+        ] {
+            assert!(asks_a_clinician(text), "{text}");
+        }
+        assert!(!asks_a_clinician("Read the evidence and its caveat below."));
+    }
 }
