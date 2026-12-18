@@ -7,7 +7,7 @@ commands supported throughout 1.x. After installing `og`, use
 
 One-time downloads required before running the pipeline. Each heading below gives the size of its download; [Hardware and storage requirements](hardware-requirements.md#shared-reference-data-one-time) adds them up (about 80 GB for a default run, 255 GB with the optional annotation databases).
 
-> **Estimated time:** 1-3 hours depending on internet speed. The two VEP caches (26 GB for step 13, 24 GB for step 17) are the largest downloads of a default run.
+> **Estimated time:** from a few hours to two days or more, depending on internet speed: the clinical downloads below alone can take two days or more. The two VEP caches (26 GB for step 13, 24 GB for step 17) are the largest downloads of a default run.
 
 A plain `./scripts/setup.sh "$GENOME_DIR"` installs both VEP caches and the PCGR/CPSR bundle after AnnotSV.
 These clinical downloads add about 57 GB to transfer and 65 GB on disk. Both VEP caches come from one public server, `ftp.ensembl.org`, whose speed varies a lot by location: allow from about an hour to two days or more. An interrupted download resumes when setup runs again.
