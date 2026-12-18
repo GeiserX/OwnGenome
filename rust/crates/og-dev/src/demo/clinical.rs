@@ -217,7 +217,7 @@ pub const LPA_TABLE: &str = concat!(
     "kiv2_depth\t86.61\n",
     "flank_depth\t31.09\n",
     "mapq0_share\t0.500\n",
-    "message\tabout 37 KIV-2 repeats in total over both copies (95% interval 34.3 to 39.9, read sampling plus the error measured against assembled genomes): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples)\n",
+    "message\tabout 37 KIV-2 repeats in total over both copies (95% interval 34.3 to 39.9, read sampling plus the error measured against assembled genomes, measured on BWA-MEM alignments of 30x PCR-free reads, not on this pipeline's minimap2 alignments; on those genomes the estimate ran high by about 11% (4.6 repeats) on average, uncorrected): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples); an interval that reaches under 30 also reads typical, and the estimate ran high on the benchmark, so a typical result does not rule out a low count\n",
     "advice\tA research estimate from read depth, not a diagnostic test. Lp(a) is measured in blood; a 2022 European Atherosclerosis Society consensus advises measuring it at least once in every adult.\n",
 );
 
