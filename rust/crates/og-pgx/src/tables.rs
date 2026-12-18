@@ -496,14 +496,16 @@ fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr>
 
 /// The VCF retains the source and sample quality lost in the legacy
 /// nine-column TSV. The TSV remains readable for confirmation review.
+/// Returns the usable hits, the held ones, and whether the VCF came from a
+/// genotyping array.
 pub(crate) fn clinical_clinvar_hits(
     path: &str,
     sample: &str,
-) -> Result<(Vec<ClinvarHit>, Vec<ClinvarHit>), PyErr> {
+) -> Result<(Vec<ClinvarHit>, Vec<ClinvarHit>, bool), PyErr> {
     let text = read_text(path)?;
+    let mut array = false;
     let (hits, held): (Vec<_>, Vec<_>) = if text.starts_with("##fileformat=VCF") {
         let mut lines = text.lines();
-        let mut array = false;
         let mut floor = CallFloor::default();
         let header = loop {
             match lines.next() {
@@ -606,6 +608,7 @@ pub(crate) fn clinical_clinvar_hits(
     Ok((
         hits.into_iter().map(|(hit, _)| hit).collect(),
         held.into_iter().map(|(hit, _)| hit).collect(),
+        array,
     ))
 }
 
