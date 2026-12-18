@@ -66,7 +66,7 @@ C="${O}/results/${S}/clinical/${S}"
 SUM="${GENOME_DIR}/${C}_clinical_summary.tsv"
 cat "$SUM" 2>/dev/null
 check_eq "CLINICAL_FILTER: the clinical VCF holds every tier, not the common 4000" \
-  "$(positions "${C}_clinical.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100,7000,7100
+  "$(positions "${C}_clinical.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100,8000,8100
 check_eq "CLINICAL_FILTER: the summary has 21 columns" "$(awk -F'\t' 'NR == 1 {print NF}' "$SUM" 2>/dev/null)" 21
 check_eq "CLINICAL_FILTER: 1000 (HIGH off MANE) keeps its MANE consequence" \
   "$(cell "$SUM" 1000 IMPACT) $(cell "$SUM" 1000 Consequence) $(cell "$SUM" 1000 TRANSCRIPT)" "MODIFIER intron_variant MANE"
@@ -103,7 +103,7 @@ CH_POS=$(positions "${L}_compound_hets.vcf.gz")
 echo "SLIVAR compound-het positions: ${CH_POS:-none}"
 check_eq "SLIVAR: the GENEH pair is a compound-het candidate" \
   "$(tr ',' '\n' <<< "$CH_POS" | grep -xE '6000|6100' | paste -sd, -)" 6000,6100
-check_eq "SLIVAR: the GENEI pair with an intronic ClinVar pathogenic variant is a candidate" \
-  "$(tr ',' '\n' <<< "$CH_POS" | grep -xE '7000|7100' | paste -sd, -)" 7000,7100
+check_eq "SLIVAR: the GENEJ pair with an intronic ClinVar pathogenic variant is a candidate" \
+  "$(tr ',' '\n' <<< "$CH_POS" | grep -xE '8000|8100' | paste -sd, -)" 8000,8100
 
 finish

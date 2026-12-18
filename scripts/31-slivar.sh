@@ -466,6 +466,9 @@ echo "[4/5] Detecting compound heterozygote candidates..."
 #     non-coding consequences, which would drop a ClinVar pathogenic intronic
 #     or splice-region allele the tiers above kept. The tiers already chose
 #     what enters, so only consequences outside any gene are skipped.
+#     Limitation: slivar 0.3.4 deduplicates pairs by variant keys and sample,
+#     not by gene, so a pair in two overlapping genes (including an intronic
+#     overlap) keeps only the first gene's slivar_comphet annotation.
 COMPHET_VCF="${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz"
 COMPHET_TSV="${OUTDIR}/${SAMPLE}_compound_hets.tsv"
 COMPHET_PAIRS_TSV="${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv"
