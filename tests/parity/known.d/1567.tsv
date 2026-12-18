@@ -1,0 +1,4 @@
+bloodtype	indexed-blocks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
+bloodtype	indexed-vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
+bloodtype	ref-blocks-second-record	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
+bloodtype	vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
