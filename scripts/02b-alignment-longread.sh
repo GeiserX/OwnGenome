@@ -120,7 +120,9 @@ esac
 # models stop also with CLAIR3_MODEL: one Clair3 model cannot fit reads from
 # several basecallers, and the aligned BAM has one read group, so step 03e
 # could no longer see them. Read groups that name one model and others none
-# stop unless CLAIR3_MODEL forces step 03e's model.
+# stop only when neither override resolves them: a BASECALL_MODEL equal to the
+# named model (recorded in the aligned BAM), or CLAIR3_MODEL, which forces
+# step 03e's model (the aligned BAM then names none).
 if [ "$PLATFORM" = ont ] && [[ "$REAL_INPUT" == *.bam ]]; then
   BC_ARGS=(--basecaller-only --bam "/genome/${REAL_INPUT#"${REAL_GENOME}/"}")
   [ -z "$BASECALLER" ] || BC_ARGS+=(--basecaller "$BASECALLER")
