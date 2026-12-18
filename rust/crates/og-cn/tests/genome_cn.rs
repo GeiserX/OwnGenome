@@ -2043,7 +2043,10 @@ fn a_low_c713_site_reads_as_one_hgvs_base_not_the_exon_6_cluster() {
     assert!(!reading.contains("p.V237E"), "{reading}");
     for (site, hgvs) in [
         ("PSV_I172N", "c.518T>A (p.Ile173Asn, legacy I172N, exon 4)"),
-        ("PSV_V281L", "c.844G>T (p.Val282Leu, legacy V281L, exon 7)"),
+        (
+            "PSV_V281L",
+            "c.844G>T (p.Val282Leu, legacy V281L, exon 7, a non-classic (mild) CAH allele)",
+        ),
         ("PSV_Q318X", "c.955C>T (p.Gln319Ter, legacy Q318X, exon 8)"),
         ("PSV_R356W", "c.1069C>T (p.Arg357Trp, legacy R356W, exon 8)"),
     ] {
@@ -2219,7 +2222,7 @@ fn a_v281l_conversion_reads_as_a_non_classic_allele() {
     );
     let reading = b.v("reading").unwrap_or_default();
     assert!(
-        reading.contains("p.V281L, exon 7, a non-classic (mild) CAH allele"),
+        reading.contains("p.Val282Leu, legacy V281L, exon 7, a non-classic (mild) CAH allele"),
         "{reading}"
     );
     // A classic site carries no such label.
