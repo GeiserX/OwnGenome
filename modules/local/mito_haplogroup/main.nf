@@ -77,7 +77,7 @@ process MITO_EXTRACT_CHRM {
         mask=()
         FASTA_ID="${meta.id}_chrM"
         if [ -n "${has_bam}" ]; then
-            bcftools mpileup -f ${reference} -r chrM -q 20 -Q 10 -B -a FORMAT/DP -Ou ${bam} \
+            bcftools mpileup -f ${reference} -r chrM -q 20 -Q 10 -B -a FORMAT/DP -Ou '${bam}##idx##${bai}' \
                 | bcftools query -f '%POS\\t[%DP]\\n' \
                 | awk -v len="\$LEN" -v min=10 -v chrom=chrM -f ${depth_mask} > chrM_mask.bed
             mask=(--mask chrM_mask.bed)

@@ -257,9 +257,9 @@ workflow CLINICAL {
         MITO_EXTRACT_CHRM(
             ch_mito_in.mutect2.map { row -> [row[1].id, row[1], row[4], [], 'mutect2'] }
                 .mix(ch_mito_in.vcf.map { row -> [row[1].id, row[1], row[2], row[3], 'vcf'] })
-                .join(ch_bam.map { meta, bam, bai -> [meta.id, bam, bai] }, remainder: true)
+                .join(ch_bam.map { meta, bam, bai -> [meta.id, [bam, bai]] }, remainder: true)
                 .filter { row -> row[1] != null }
-                .map { id, meta, vcf, idx, source, bam, bai -> [meta, vcf, idx, source, bam ?: [], bai ?: []] },
+                .map { row -> [row[1], row[2], row[3], row[4], row[5] ? row[5][0] : [], row[5] ? row[5][1] : []] },
             ch_reference,
             ch_reference_fai,
             Channel.value(file("${projectDir}/scripts/lib/mito-pass-alleles.awk", checkIfExists: true)),
