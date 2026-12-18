@@ -33,7 +33,7 @@ use crate::catalog::{self, Catalog, Input, Locus};
 use crate::engine::{self, AssessError, Block, Means, Reason, Sex, Status};
 use crate::layout::{self, INTERVAL_COLUMNS};
 use crate::markers::{self, LPA_KIV2_4925, Marker, SMN1_27134};
-use crate::{Error, input, smn};
+use crate::{Error, input, nested, smn};
 use og_filters::py_repr;
 use std::collections::HashMap;
 use std::io::Write;
@@ -344,6 +344,7 @@ fn bed(a: &Args, out: &mut dyn Write) -> Result<u8, Fail> {
     } else {
         loci.to_vec()
     };
+    let mut rows = Vec::new();
     for loc in &names {
         let Some(r) = cat.bedcov(loc) else {
             return Err(fail2(Error(format!(
@@ -352,6 +353,14 @@ fn bed(a: &Args, out: &mut dyn Write) -> Result<u8, Fail> {
             ))));
         };
         for (c, s, e, n) in r.regions() {
+            writeln!(out, "{c}\t{s}\t{e}\t{n}").map_err(unwritten)?;
+        }
+        rows.push(r);
+    }
+    // The interval rows' targets outside each smaller row they hold, which
+    // og cn intervals reads to tell nested changes apart (nested.rs).
+    if a.get("--kind").is_some() {
+        for (c, s, e, n) in nested::outside_regions(&rows) {
             writeln!(out, "{c}\t{s}\t{e}\t{n}").map_err(unwritten)?;
         }
     }
@@ -540,7 +549,7 @@ fn call_intervals(
             )));
         }
     }
-    let mut out = Vec::new();
+    let mut read = Vec::new();
     for row in rows {
         let want = row.regions();
         if want.iter().any(|w| !by_name.contains_key(w.3)) {
@@ -572,7 +581,40 @@ fn call_intervals(
                 b
             }
         };
-        out.push(layout::interval_line(row, &block));
+        read.push((*row, block, m));
+    }
+    // A larger row whose change is that of a smaller row inside it is not
+    // reported as a change of its own (nested.rs).
+    // The outside parts the table measured; a missing one leaves its row
+    // unresolved (an older table), a moved one is refused as above.
+    let mut parts = Means::new();
+    for (c, s, e, n) in nested::outside_regions(rows) {
+        let Some(l) = by_name.get(n.as_str()) else {
+            continue;
+        };
+        if (l.chrom.as_str(), l.start, l.end) != (c.as_str(), s, e) {
+            return Err(Error(format!(
+                "segment {n} has other coordinates in the bedcov table"
+            )));
+        }
+        parts.insert(n, l.sum / (e - s) as f64);
+    }
+    let verdicts = nested::resolve(
+        &read.iter().map(|(r, b, m)| (*r, b, m)).collect::<Vec<_>>(),
+        &parts,
+        sex,
+    );
+    let mut out = Vec::new();
+    for ((row, mut block, _), verdict) in read.into_iter().zip(verdicts) {
+        let Some(verdict) = verdict else {
+            out.push(layout::interval_line(row, &block));
+            continue;
+        };
+        block.status = Status::NotAssessed;
+        block.copies = None;
+        let mut line = layout::interval_line(row, &block);
+        line[10] = verdict.to_string();
+        out.push(line);
     }
     Ok(out)
 }
