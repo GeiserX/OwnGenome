@@ -15,12 +15,15 @@
 //!   alleles are all `0`, or a gVCF reference block over the site) with
 //!   FILTER `PASS` or `.`, a GQ at or above the call floor (never below GQ
 //!   20) and a depth at or above the depth floor; `ref (RefCall: alt reads
-//!   seen, the model called reference)` for such a call that DeepVariant
-//!   wrote as a `RefCall` (it writes one only for a candidate, a site where
-//!   reads carried an alt allele, and its model then called reference);
-//!   `ref (low confidence)` for a reference call with another FILTER, a GQ
-//!   below the call floor or no GQ; `ref (shallow)` for one whose only
-//!   fault is a depth below the depth floor; `other allele` when the sample
+//!   seen, the model called reference)` for a `RefCall` that passes the call
+//!   (GQ) floor (DeepVariant writes one only for a candidate, a site where
+//!   reads carried an alt allele, and its model then called reference; a
+//!   depth below the depth floor on the record or an overlapping reference
+//!   span stays in `detail` rather than switching the label to
+//!   `ref (shallow)`); `ref (low confidence)` for a reference call with
+//!   another FILTER, a GQ below the call floor or no GQ; `ref (shallow)` for
+//!   a `PASS` or `.` reference call whose only fault is a depth below the
+//!   depth floor; `other allele` when the sample
 //!   carries another allele there; `no call` otherwise.
 //! - `detail`: the call's `GQ n, DP n` (`GQ n (gVCF block)` for a block,
 //!   with its DP when that is below the depth floor), whether a `RefCall`'s
@@ -115,7 +118,7 @@ fn clean(filter: &[u8]) -> bool {
 /// reference block: alt reads were seen there.
 const REF_CALL: &[u8] = b"RefCall";
 
-/// The call word of a `RefCall` that passes the floors.
+/// The call word of a `RefCall` that passes the call (GQ) floor.
 const REF_CALL_WORDS: &[u8] = b"ref (RefCall: alt reads seen, the model called reference)";
 
 /// Whether a query row (`CHROM POS END REF ALT ...`) is a record of the
@@ -168,6 +171,11 @@ impl Options {
         }
     }
 
+    /// Whether `dp` is a whole number below the depth floor.
+    fn is_shallow(&self, dp: &[u8]) -> bool {
+        is_digits(dp) && leading_number(dp) < self.min_dp_value as f64
+    }
+
     /// A reference call: its words and detail from its GQ, depth and FILTER.
     /// `alt` is the record's ALT and `matches` whether the record is of the
     /// site's allele: a `RefCall` record says whether its candidate was.
@@ -186,7 +194,7 @@ impl Options {
         let filtered = !clean(filter) && !ref_call;
         let no_gq = !is_digits(gq);
         let low_gq = !no_gq && leading_number(gq) < floor as f64;
-        let shallow = is_digits(dp) && leading_number(dp) < self.min_dp_value as f64;
+        let shallow = self.is_shallow(dp);
         let call: &[u8] = if filtered || no_gq || low_gq {
             b"ref (low confidence)"
         } else if ref_call {
@@ -392,15 +400,9 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
             let mut best = None;
             let mut shallow = false;
             for &(_, _, gr) in &ref_spans {
-                let gq = nth(gr, 7);
-                let res = o.reference(
-                    gq,
-                    nth(gr, 8),
-                    nth(gr, 9),
-                    true,
-                    (nth(gr, 5), same_allele(gr, st)),
-                );
-                shallow |= res.0 == b"ref (shallow)";
+                let (gq, dp) = (nth(gr, 7), nth(gr, 8));
+                let res = o.reference(gq, dp, nth(gr, 9), true, (nth(gr, 5), same_allele(gr, st)));
+                shallow |= o.is_shallow(dp);
                 let gq_num = if is_digits(gq) {
                     leading_number(gq) as u64
                 } else {
@@ -992,6 +994,15 @@ mod tests {
             run(
                 "",
                 &format!("{refcall}chr1\t100\t100\tA\t<*>\t0/0\t45\t4\t.\n"),
+                true
+            ),
+            "ref (RefCall: alt reads seen, the model called reference)|GQ 50, DP 30, ALT T is not the queried allele, below the depth floor of DP 10"
+        );
+        // Two overlapping RefCall records: the shallow one still supplies the depth warning.
+        assert_eq!(
+            run(
+                "",
+                &format!("{refcall}chr1\t100\t100\tA\tG,<*>\t0/0\t60\t4\tRefCall\n"),
                 true
             ),
             "ref (RefCall: alt reads seen, the model called reference)|GQ 50, DP 30, ALT T is not the queried allele, below the depth floor of DP 10"
