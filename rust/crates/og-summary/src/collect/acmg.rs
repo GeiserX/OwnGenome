@@ -1554,7 +1554,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         if !truncates {
             continue;
         }
-        x.disease.mismatch = false;
+        x.disease
+            .clear_mismatch(&x.gene, pheno.get(&x.gene).map(|p| p.name.as_str()));
         x.fields
             .insert("condition_not_acmg".into(), Value::Bool(false));
         let named = match x.fields.get("clinvar_condition") {
@@ -1576,20 +1577,24 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     }
     // DES: ClinVar names most dominant DES variants for desmin-related
     // myofibrillar myopathy, whose carriers have the cardiomyopathy ACMG
-    // lists DES for. A variant the clinical VCF holds and that does not
-    // truncate counts for it. A truncating one stays apart (DES null
-    // alleles cause a recessive myopathy), and so does one whose
+    // lists DES for. A variant with a known non-truncating DES consequence
+    // in the clinical VCF counts for it. A truncating one stays apart (DES
+    // null alleles cause a recessive myopathy), and so does one whose
     // consequence is not known here; each says why.
     for x in clinvar
         .iter_mut()
         .filter(|x| x.disease.mismatch && x.dominant_missense_condition)
     {
         let Some(k) = &x.key else { continue };
+        let consequence = clinical_vcf
+            .and_then(|c| c.held.get(k))
+            .and_then(|g| g.get(&x.gene))
+            .filter(|c| !c.is_empty());
         let truncates = clinical_high
             .and_then(|h| h.get(k))
             .and_then(|r| r.genes.get(&x.gene))
-            .is_some_and(|c| truncating(c));
-        let held = clinical_vcf.is_some_and(|c| c.held.contains_key(k));
+            .is_some_and(|c| truncating(c))
+            || consequence.is_some_and(|c| truncating(c));
         let named = match x.fields.get("clinvar_condition") {
             Some(Value::Str(name)) => name.clone(),
             _ => "another condition".into(),
@@ -1604,8 +1609,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 "ClinVar names {named}. A truncating {gene} variant causes the recessive \
                  myopathy, not {listed}, so it is not counted for {listed}"
             )
-        } else if held {
-            x.disease.mismatch = false;
+        } else if consequence.is_some() {
+            x.disease
+                .clear_mismatch(&x.gene, pheno.get(&x.gene).map(|p| p.name.as_str()));
             x.fields
                 .insert("condition_not_acmg".into(), Value::Bool(false));
             format!(
@@ -2028,7 +2034,10 @@ mod tests {
             Ok(ClinicalVcf {
                 records: 1,
                 high: Ok(high),
-                held: HashMap::from([(key.clone(), IndexMap::new())]),
+                held: HashMap::from([(
+                    key.clone(),
+                    IndexMap::from([(gene.into(), consequence.into())]),
+                )]),
                 splice: HashMap::new(),
             })
         });
@@ -2337,6 +2346,171 @@ mod tests {
                 ids: vec!["OMIM:601419".into()],
             }]
         ));
+    }
+
+    #[test]
+    fn a_des_mfm1_record_without_des_consequence_stays_in_review() {
+        let key: Key = ("chr2".into(), 219_418_500, "C".into(), "T".into());
+        let hits: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            vec![vec![
+                key.0.clone(),
+                key.1.to_string(),
+                ".".into(),
+                key.2.clone(),
+                key.3.clone(),
+                ".".into(),
+                "PASS".into(),
+                "GENEINFO=DES:1674;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Myofibrillar_myopathy_1;CLNDISDB=OMIM:601419".into(),
+                "GT:GQ:DP:AD".into(),
+                "0/1:60:35:17,18".into(),
+            ]],
+        ));
+        let mut context = Context::production(SF_CASE_ASSETS);
+        context.copies = (Some(2.0), Some(0.0));
+        context.source = phase::SourceSites::Verified(
+            [(("2".into(), key.1, key.2.clone(), key.3.clone()), 1)]
+                .into_iter()
+                .collect(),
+        );
+        for (label, genes) in [
+            ("empty CSQ map", IndexMap::new()),
+            (
+                "other gene CSQ only",
+                IndexMap::from([("SPEG".into(), "missense_variant".into())]),
+            ),
+        ] {
+            let clinical = Ok(ClinicalVcf {
+                records: 1,
+                high: Ok(IndexMap::new()),
+                held: HashMap::from([(key.clone(), genes)]),
+            });
+            let summary = acmg_sf_with_context(
+                &Inputs {
+                    assets: SF_CASE_ASSETS,
+                    hits: Some(&hits),
+                    clinical: Some(&clinical),
+                    deletions: &DeletionInputs {
+                        annotsv: Ok(None),
+                        step35: Ok(None),
+                    },
+                },
+                &context,
+            )
+            .unwrap();
+            assert!(
+                clinvar_row(&summary, "clinvar_hits", "DES").is_none(),
+                "{label} counted: {summary:?}"
+            );
+            let row = clinvar_row(&summary, "not_reported", "DES")
+                .unwrap_or_else(|| panic!("{label}: {summary:?}"));
+            assert_eq!(
+                field(row, "condition_not_acmg"),
+                Some(&Value::Bool(true)),
+                "{label}: {row:?}"
+            );
+            let Some(Value::Str(note)) = field(row, "mechanism_note") else {
+                panic!("{label}: {row:?}");
+            };
+            assert!(note.contains("check it"), "{label}: {note}");
+        }
+    }
+
+    #[test]
+    fn trans_truncating_mutyh_hits_with_other_condition_get_trans_witness() {
+        let dir = crate::testutil::Dir::new("mutyh-trans-lof");
+        let phase = dir.put(
+            "phase.tsv",
+            format!(
+                "{}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tGENE\tCIS_READS\tTRANS_READS\tPHASE\nS\tchr1\t45331500\tC\tT\t45331600\tG\tA\tMUTYH\t0\t12\ttrans\n",
+                og_bam::comphet::PROVENANCE_COLUMN,
+            ),
+        );
+        let k1: Key = ("chr1".into(), 45_331_500, "C".into(), "T".into());
+        let k2: Key = ("chr1".into(), 45_331_600, "G".into(), "A".into());
+        let hits: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            [&k1, &k2]
+                .map(|k| {
+                    vec![
+                        k.0.clone(),
+                        k.1.to_string(),
+                        ".".into(),
+                        k.2.clone(),
+                        k.3.clone(),
+                        ".".into(),
+                        "PASS".into(),
+                        "GENEINFO=MUTYH:4595;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Colorectal_cancer".into(),
+                        "GT:GQ:DP:AD".into(),
+                        "0/1:60:35:17,18".into(),
+                    ]
+                })
+                .to_vec(),
+        ));
+        let mut r1 = rec("0/1", Some(60), Some(35), Some("17,18"));
+        r1.genes.insert("MUTYH".into(), "stop_gained".into());
+        let mut r2 = rec("0/1", Some(60), Some(35), Some("17,18"));
+        r2.genes.insert("MUTYH".into(), "frameshift_variant".into());
+        let clinical = Ok(ClinicalVcf {
+            records: 2,
+            high: Ok(IndexMap::from([(k1.clone(), r1), (k2.clone(), r2)])),
+            held: HashMap::from([
+                (
+                    k1.clone(),
+                    IndexMap::from([("MUTYH".into(), "stop_gained".into())]),
+                ),
+                (
+                    k2.clone(),
+                    IndexMap::from([("MUTYH".into(), "frameshift_variant".into())]),
+                ),
+            ]),
+        });
+        let mut context = Context::production(SF_CASE_ASSETS);
+        context.copies = (Some(2.0), Some(0.0));
+        context.source = phase::SourceSites::Verified(
+            [
+                (("1".into(), k1.1, k1.2.clone(), k1.3.clone()), 1),
+                (("1".into(), k2.1, k2.2.clone(), k2.3.clone()), 1),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        context.load_phase(&phase, "S", "phase.tsv").unwrap();
+        let summary = acmg_sf_with_context(
+            &Inputs {
+                assets: SF_CASE_ASSETS,
+                hits: Some(&hits),
+                clinical: Some(&clinical),
+                deletions: &DeletionInputs {
+                    annotsv: Ok(None),
+                    step35: Ok(None),
+                },
+            },
+            &context,
+        )
+        .unwrap();
+        let Value::Object(map) = &summary else {
+            panic!("{summary:?}");
+        };
+        let Some(Value::Array(rows)) = map.get("clinvar_hits") else {
+            panic!("{summary:?}");
+        };
+        assert_eq!(rows.len(), 2, "{summary:?}");
+        for row in rows {
+            assert_eq!(
+                field(row, "condition_not_acmg"),
+                Some(&Value::Bool(false)),
+                "{row:?}"
+            );
+            let Some(Value::Object(assessment)) = field(row, "clinical_assessment") else {
+                panic!("missing clinical_assessment: {row:?}");
+            };
+            assert_eq!(
+                assessment.get("outcome"),
+                Some(&Value::Str("trans".into())),
+                "{row:?}"
+            );
+        }
     }
 
     #[test]
