@@ -1,0 +1,1 @@
+- Step 35's PMS2 reading now says the Parascopy region holds only PMS2 exons 12 to 15 and the 3' end of exon 11, the part PMS2CL copies. A deletion of exons 1 to 11 is not assessed there, so an agCN of 4 no longer reads as "no PMS2 deletion".
