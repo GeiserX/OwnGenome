@@ -12,3 +12,4 @@
 locus	min	max	label	citation
 AR	36	37	reduced penetrance (may or may not cause spinal and bulbar muscular atrophy in a male, who has one AR copy; full penetrance from 38)	GeneReviews: Spinal and Bulbar Muscular Atrophy, https://www.ncbi.nlm.nih.gov/books/NBK1333/
 HTT	36	39	reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)	GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/
+ATXN10	280	850	reduced penetrance (spinocerebellar ataxia type 10; short reads give at best a lower bound and do not assess ATCCT or ATTCC interruptions, which change the risk)	GeneReviews: Spinocerebellar Ataxia Type 10, https://www.ncbi.nlm.nih.gov/books/NBK1175/
