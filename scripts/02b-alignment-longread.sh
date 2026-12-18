@@ -14,6 +14,9 @@
 # It comes from BASECALL_MODEL (e.g. dna_r10.4.1_e8.2_400bps_sup@v5.0.0;
 # needed for FASTQ input), else from the unaligned BAM's own @RG DS, which
 # Dorado writes.
+# HiFi: the instrument goes into the @RG PM field (PM:REVIO, PM:SEQUELII),
+# where step 03e reads it to pick hifi_revio or hifi_sequel2. It comes from
+# an unaligned PacBio BAM's own @RG PM; FASTQ input has none.
 #
 # Runtime: ~1-3 hours for 30X long-read WGS depending on read length and throughput.
 #
@@ -104,8 +107,8 @@ if [ -z "$INPUT_FILE" ] || [ ! -f "$INPUT_FILE" ]; then
   exit 1
 fi
 
-# The basecaller model, for step 03e. Read only for ONT: HiFi has one Clair3
-# model and no basecaller choice that changes it.
+# The basecaller model, for step 03e. Read only for ONT: the HiFi model
+# follows the instrument instead (below).
 BASECALLER=""
 [ "$PLATFORM" != ont ] || BASECALLER="${BASECALL_MODEL:-}"
 case "$BASECALLER" in
@@ -130,6 +133,27 @@ if [ -n "$BASECALLER" ]; then
   RG_DS="\tDS:basecall_model=${BASECALLER}"
 elif [ "$PLATFORM" = ont ]; then
   echo "NOTE: no basecaller model known (set BASECALL_MODEL); step 03e will then need BASECALL_MODEL or CLAIR3_MODEL."
+fi
+# HiFi: the instrument (PM) of an unaligned PacBio BAM, for step 03e, which
+# picks the Revio or the Sequel II Clair3 model from it.
+RG_PM=""
+if [ "$PLATFORM" = hifi ]; then
+  INSTRUMENT=""
+  if [[ "$REAL_INPUT" == *.bam ]]; then
+    INSTRUMENT=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
+      /pgp-bin/og longread clair3-model --instrument-only --bam "/genome/${REAL_INPUT#"${REAL_GENOME}/"}") \
+      || { echo "NOTE: the instrument of the unaligned BAM could not be read (see above)." >&2; INSTRUMENT=""; }
+  fi
+  case "$INSTRUMENT" in
+    *[!A-Za-z0-9]*)
+      echo "WARNING: ignoring an instrument (PM) in the BAM header with characters an instrument name never has: '${INSTRUMENT}'" >&2
+      INSTRUMENT="" ;;
+  esac
+  if [ -n "$INSTRUMENT" ]; then
+    RG_PM="\tPM:${INSTRUMENT}"
+  else
+    echo "NOTE: no PacBio instrument known (no PM in an unaligned BAM's @RG); step 03e will then need CLAIR3_MODEL (hifi_revio or hifi_sequel2)."
+  fi
 fi
 
 echo "=== Long-read Alignment: ${SAMPLE} ==="
@@ -181,7 +205,7 @@ _align_and_sort() {
     "$MINIMAP2_IMAGE" \
     minimap2 -t "${THREADS}" -a -x "${MM2_PRESET}" \
       --MD -Y \
-      -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:${RG_PLATFORM}\tLB:${SAMPLE}${RG_DS}" \
+      -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:${RG_PLATFORM}\tLB:${SAMPLE}${RG_DS}${RG_PM}" \
       "$@" \
       "${REF_FASTA_C}" \
       "$reads" \
