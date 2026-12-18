@@ -180,6 +180,11 @@ process KIR_TYPING {
     { echo "database: \$(cat ${release})"; echo "t1k: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}"; } > database_release.txt
     if [ -s ${prefix}_kir_t1k_genotype.tsv ] && awk -F'\\t' '\$5 > 0 || \$8 > 0 {found = 1} END {exit !found}' ${prefix}_kir_t1k_genotype.tsv; then
         cp ${prefix}_kir_t1k_genotype.tsv ${meta.id}_kir_genotype.tsv
+    elif [ -s ${prefix}_kir_t1k_genotype.tsv ] && awk -F'\\t' '(\$3 != "" && \$3 != ".") || (\$6 != "" && \$6 != ".") {found = 1} END {exit !found}' ${prefix}_kir_t1k_genotype.tsv; then
+        # T1K named alleles but resolved none (quality 0 or below): the reads were there.
+        printf '# KIR not typed: T1K could not resolve any KIR allele (every allele has quality 0 or below)\\n' \\
+            > ${meta.id}_kir_genotype.tsv
+        echo "KIR: T1K named KIR alleles but resolved none (every quality is 0 or below)."
     else
         printf '# KIR not typed: T1K found too few reads at the KIR genes (chr19 leukocyte receptor complex) in this BAM\\n' \\
             > ${meta.id}_kir_genotype.tsv

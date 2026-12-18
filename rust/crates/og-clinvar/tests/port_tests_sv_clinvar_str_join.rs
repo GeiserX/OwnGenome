@@ -707,3 +707,48 @@ chr22\t30000210\t30000210\tC\tT,<*>\t0/1\t40\t30\n"
         "always-report: a site no record covers gives no call, and why"
     );
 }
+
+/// Per-allele phase sets (FORMAT/PSL, VCF 4.4 and later) are not read, so
+/// two `0|1` calls whose ALTs name different sets are no phased pair: the
+/// combined record is an unphased het, and every note says the parts may
+/// sit on different haplotypes.
+#[test]
+fn per_allele_phase_sets_give_no_definite_combined_allele() {
+    let w = Scratch::new("join-psl");
+    let fasta = write_reference(&w.0);
+    let psl = |pos: u64, r: &str, a: &str, set: &str| {
+        format!("chr22\t{pos}\t.\t{r}\t{a}\t50\tPASS\t.\tGT:PSL\t0|1:.,{set}\n")
+    };
+    let (out, raw) = joined(
+        &fasta,
+        &[psl(30000203, "T", "A", "7"), psl(30000208, "T", "C", "8")],
+    );
+    assert_eq!(
+        core(&out),
+        [["30000203", "TGTAAT", "AGTAAC", "GT", "0/1"]],
+        "an unphased combined record, never 0|1: {raw}"
+    );
+
+    // The hits, tagged as step 06 tags them: the combined allele and both
+    // parts carry the unphased caveat.
+    let info =
+        "GENEINFO=SYNTH2:990002;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_single_submitter";
+    let hits_vcf = format!(
+        "{HEAD}chr22\t30000203\t1\tT\tA\t50\tPASS\t{info}\tGT:PSL\t0|1:.,7\n\
+chr22\t30000203\t2\tTGTAAT\tAGTAAC\t50\tPASS\tPGP_JOINED_FROM=chr22:30000203:T:A|chr22:30000208:T:C;{info}\tGT\t0/1\n\
+chr22\t30000208\t3\tT\tC\t50\tPASS\t{info}\tGT:PSL\t0|1:.,8\n"
+    );
+    let mut tagged = Vec::new();
+    join::tag(Cursor::new(hits_vcf.as_bytes()), WINDOW, &mut tagged).expect("tag");
+    let mut rows = Vec::new();
+    hits::hits(Cursor::new(&tagged[..]), &mut rows).expect("og clinvar hits");
+    let rows = String::from_utf8(rows).unwrap();
+    let notes: Vec<&str> = rows.lines().filter_map(|l| l.split('\t').nth(9)).collect();
+    assert_eq!(notes.len(), 3, "three hits: {rows}");
+    assert!(
+        notes
+            .iter()
+            .all(|n| n.ends_with("unphased, so the parts may sit on different haplotypes")),
+        "{rows}"
+    );
+}

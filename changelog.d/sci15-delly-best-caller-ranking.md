@@ -1,0 +1,1 @@
+- The Delly, SV consensus and tool-rationale docs no longer call Delly the most accurate or strongest caller for inversions and translocations. They say it finds them from paired-end and split-read evidence and adds read depth after it finds a call. A default run uses it alongside Manta; TIDDIT and GRIDSS are opt-in. No benchmark here ranks it first.

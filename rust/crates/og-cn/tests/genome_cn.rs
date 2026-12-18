@@ -1262,6 +1262,23 @@ fn the_hp_two_copy_reading_names_hp_del_without_calling_it_rare() {
     assert!(!two.contains("rare"), "{two}");
 }
 
+/// The LCE3C_LCE3B deletion is common and its psoriasis link is modest, so
+/// the zero-copy reading gives the size of the effect and says it cannot
+/// predict who develops psoriasis.
+#[test]
+fn the_lce3bc_zero_copy_reading_gives_the_size_of_its_psoriasis_link() {
+    let c = cat();
+    let zero = &c.loci["LCE3BC"].readings["0"];
+    for want in [
+        "psoriasis",
+        "odds ratio of about 1.2",
+        "most people with it never develop psoriasis",
+        "cannot predict",
+    ] {
+        assert!(zero.contains(want), "{want}: {zero}");
+    }
+}
+
 #[test]
 fn a_dosage_row_shifted_by_1_kb_refuses_its_fixture() {
     let w = Scratch::new("shift");
@@ -2026,7 +2043,10 @@ fn a_low_c713_site_reads_as_one_hgvs_base_not_the_exon_6_cluster() {
     assert!(!reading.contains("p.V237E"), "{reading}");
     for (site, hgvs) in [
         ("PSV_I172N", "c.518T>A (p.Ile173Asn, legacy I172N, exon 4)"),
-        ("PSV_V281L", "c.844G>T (p.Val282Leu, legacy V281L, exon 7)"),
+        (
+            "PSV_V281L",
+            "c.844G>T (p.Val282Leu, legacy V281L, exon 7, a non-classic (mild) CAH allele)",
+        ),
         ("PSV_Q318X", "c.955C>T (p.Gln319Ter, legacy Q318X, exon 8)"),
         ("PSV_R356W", "c.1069C>T (p.Arg357Trp, legacy R356W, exon 8)"),
     ] {
@@ -2189,4 +2209,25 @@ fn hp_at_0_and_1_copies_reads_as_consistent_with_the_deletion() {
     ] {
         assert!(one.contains(words), "1 copy: {one}");
     }
+}
+
+#[test]
+fn a_v281l_conversion_reads_as_a_non_classic_allele() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_V281L", 1.0)]);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (b.v("finding"), b.conversion_sites()),
+        (Some("conversion"), vec!["PSV_V281L"])
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("p.Val282Leu, legacy V281L, exon 7, a non-classic (mild) CAH allele"),
+        "{reading}"
+    );
+    // A classic site carries no such label.
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_I172N", 1.0)]);
+    let classic = cyp_call(&bed, &pile, 0.1);
+    let reading = classic.v("reading").unwrap_or_default();
+    assert!(!reading.contains("non-classic"), "{reading}");
 }

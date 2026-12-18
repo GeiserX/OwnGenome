@@ -62,7 +62,7 @@ status_ok() { [ "$1" = assessed ] || { [ "$1" = "not assessed" ] && [ -n "$2" ];
 # shellcheck disable=SC2329  # called through check, below
 unpanelled() {
   local c h p n=0
-  while IFS=$'\t' read -r c _ _ _ h p; do
+  while IFS=$'\t' read -r c _ _ _ h p _; do
     [ "$c" != chr20 ] && [ "${h:-0}" != 0 ] || continue
     [ "$p" = 0 ] && [[ "$2" == *"${c} (0 of ${h})"* ]] || return 1
     n=$((n + 1))

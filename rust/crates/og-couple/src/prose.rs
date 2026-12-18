@@ -5,6 +5,7 @@ use crate::findings::{DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write;
 
 /// The columns of the couple table, in order.
 pub const TABLE_COLUMNS: [&str; 12] = [
@@ -90,6 +91,30 @@ fn odds(quarters: u8) -> &'static str {
 
 fn two_copies(f: &[&Finding]) -> bool {
     f.iter().any(|x| x.copies == 2)
+}
+
+/// The two halves step 06 makes of one 1/2 record: the same original
+/// multiallelic record (`PGP_SPLIT_FROM`), different original ALT allele
+/// indexes, and the alt allele first in one GT and second in the other,
+/// so one change on each copy. Without matching provenance, two half-calls
+/// at one site prove no phase.
+fn split_pair(f: &[&Finding]) -> bool {
+    match f {
+        [x, y] => matches!(
+            (&x.split_half, &y.split_half),
+            (Some((o1, i1, a1)), Some((o2, i2, a2))) if o1 == o2 && i1 != i2 && a1 != a2
+        ),
+        _ => false,
+    }
+}
+
+/// What a partner's own genotype means when it is that of the condition
+/// (both copies changed, or a man's one X): no carrier state, and every
+/// child of the named kind inherits a change. It says nothing of symptoms.
+fn own_genotype(who: &str, condition: &str) -> String {
+    format!(
+        "This is the genotype of {condition} itself in {who}, not a carrier state; a genetics professional should assess {who}."
+    )
 }
 
 /// The panel supplies a mode for its named disease. Match the complete
@@ -183,6 +208,21 @@ fn pcdh19_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String
 const PREMUTATION_CARRIER: &str = "A premutation carrier has an adult-onset risk of fragile X-associated \
 tremor/ataxia syndrome (FXTAS), and a woman also of FXPOI; a genetic counsellor can explain it.";
 
+/// The report's line for an FMR1 allele in the intermediate range (45–54
+/// CGG): an observation, outside the transmission model.
+pub fn fmr1_intermediate(who: &str, sex: Option<&str>, text: &str) -> String {
+    let mother = if sex == Some("female") {
+        " Passed on by a mother it can, rarely, grow into the premutation range in a child; it does not \
+         become a full mutation in one generation. A clinical FMR1 test with AGG analysis gives the exact size."
+    } else {
+        " A clinical FMR1 test gives the exact size."
+    };
+    format!(
+        "{who}: {text}. An allele of 45–54 CGG is in the intermediate (gray zone) range: not a premutation, so it \
+         is not counted as expanded and no risk is modelled.{mother}"
+    )
+}
+
 fn fmr1_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) {
     let (risk, why) = match (sex, f) {
         (Some("female"), [r]) if r.fmr1_repeat == Some(2) && r.modelable_gt && r.copies > 0 => {
@@ -229,9 +269,30 @@ fn fmr1_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) 
     )
 }
 
+/// X-linked dominant conditions in which a male conceptus who inherits the
+/// change usually does not survive (GeneReviews: Focal Dermal Hypoplasia;
+/// microphthalmia with linear skin defects syndrome), as the carrier list
+/// names gene and condition.
+const MALE_LETHAL: [(&str, &str); 4] = [
+    ("PORCN", "Focal dermal hypoplasia"),
+    ("HCCS", "Microphthalmia with linear skin defects syndrome"),
+    ("COX7B", "Microphthalmia with linear skin defects syndrome"),
+    (
+        "NDUFB11",
+        "Microphthalmia with linear skin defects syndrome",
+    ),
+];
+
+fn male_lethal(g: &Gene) -> bool {
+    MALE_LETHAL
+        .iter()
+        .any(|(name, condition)| g.name == *name && g.condition == *condition)
+}
+
 /// One partner's lines for an X-linked dominant gene: the risk and the
 /// explanation. A child who inherits the change can be affected, a
-/// daughter as well as a son.
+/// daughter as well as a son; where male conceptuses usually do not
+/// survive, the lines say so instead.
 fn xld_lines(
     g: &Gene,
     condition: &str,
@@ -240,6 +301,24 @@ fn xld_lines(
     f: &[&Finding],
 ) -> (String, String) {
     match sex {
+        Some("female") if male_lethal(g) && two_copies(f) => (
+            format!("{who}: every pregnancy inherits; male pregnancies usually lost"),
+            format!(
+                "{who} carries the change in {} on both X chromosomes (X-linked dominant: {}): every pregnancy \
+                 inherits it. A daughter can be affected. A male pregnancy usually ends in miscarriage.",
+                g.name, condition
+            ),
+        ),
+        Some("female") if male_lethal(g) => (
+            format!("{who}: each pregnancy 1 in 2; male pregnancies that inherit it usually lost"),
+            format!(
+                "{who} carries a change in {} on one X chromosome (X-linked dominant: {}). Each pregnancy has a \
+                 1 in 2 chance of inheriting it. A daughter who inherits it can be affected. A male pregnancy \
+                 that inherits it usually ends in miscarriage, so the chance of pregnancy loss is higher and a \
+                 liveborn son is usually unaffected; {who} can have signs herself.",
+                g.name, condition
+            ),
+        ),
         Some("female") if two_copies(f) => (
             format!("{who}: every child, can be affected"),
             format!(
@@ -286,8 +365,9 @@ fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String,
         Some("female") if two_copies(f) => (
             format!("{who}: every child inherits"),
             format!(
-                "{who} has a change on both X chromosomes. Every child inherits a change. Sons can develop {} and daughters' symptoms depend on their genotype and expression.",
-                g.condition
+                "{who} has a change on both X chromosomes. Every child inherits a change. Sons can develop {} and daughters' symptoms depend on their genotype and expression. {}",
+                g.condition,
+                own_genotype(who, &g.condition)
             ),
         ),
         Some("female") => (
@@ -300,8 +380,9 @@ fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String,
         Some("male") => (
             format!("{who}: every daughter inherits"),
             format!(
-                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y. {XL_FEMALE_SIGNS}",
-                g.name
+                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y. {XL_FEMALE_SIGNS} {}",
+                g.name,
+                own_genotype(who, &g.condition)
             ),
         ),
         _ => (
@@ -462,13 +543,33 @@ pub fn screen_couple(
                     .join(" "),
             )
         } else if supported && shared && !x_linked {
-            ar_row(g, &fa, &fb)
+            let (risk, mut why) = ar_row(g, &fa, &fb);
+            for (who, f) in [(a, &fa), (b, &fb)] {
+                if two_copies(f) {
+                    let _ = write!(
+                        why,
+                        " {who} has the change on both copies of {}. {}",
+                        g.name,
+                        own_genotype(who, condition)
+                    );
+                }
+            }
+            (risk, why)
         } else if supported && !x_linked {
-            let who = if fa.is_empty() { b } else { a };
+            let (who, f) = if fa.is_empty() { (b, &fb) } else { (a, &fa) };
+            let own = if two_copies(f) {
+                format!(
+                    " {who} has it on both copies of {}. {} Every child inherits a changed copy.",
+                    g.name,
+                    own_genotype(who, condition)
+                )
+            } else {
+                String::new()
+            };
             (
                 "one partner with a finding".to_owned(),
                 format!(
-                    "{who} has a finding for {}. A recessive assessment also depends on what the other partner carries and what this screen can detect.",
+                    "{who} has a finding for {}.{own} A recessive assessment also depends on what the other partner carries and what this screen can detect.",
                     g.condition
                 ),
             )
@@ -483,8 +584,62 @@ pub fn screen_couple(
             if fa.iter().chain(&fb).any(|f| f.low) {
                 why.push_str(" A low-confidence call needs confirmation.");
             }
-            if fa.len() > 1 || fb.len() > 1 {
+            if (fa.len() > 1 && !split_pair(&fa)) || (fb.len() > 1 && !split_pair(&fb)) {
                 why.push_str(" Multiple findings in one partner may require phasing.");
+            }
+            let recessive = g.inheritance == Inheritance::Ar && g.dominant == Dominant::No;
+            let xlr = g.inheritance == Inheritance::Xl
+                && g.dominant != Dominant::XLinked
+                && g.name != "FMR1";
+            for (who, f) in [(a, &fa), (b, &fb)] {
+                if split_pair(f) {
+                    let _ = write!(
+                        why,
+                        " {who} has two different changes at one site in {}, one on each copy: step 06 split one 1/2 call in two.",
+                        g.name
+                    );
+                    if recessive
+                        && f.iter().all(|x| {
+                            x.call_eligible
+                                && !x.low
+                                && x.hypomorph.is_none()
+                                && panel_condition(g, x)
+                        })
+                    {
+                        why.push(' ');
+                        why.push_str(&own_genotype(who, &g.condition));
+                        why.push_str(" Every child inherits one of the two changes.");
+                    }
+                } else if !f.is_empty() && supports_model(g, f) {
+                    if !x_linked && two_copies(f) {
+                        let _ = write!(
+                            why,
+                            " {who} has the change on both copies of {}. {} Every child inherits a changed copy.",
+                            g.name,
+                            own_genotype(who, condition)
+                        );
+                    } else if xlr {
+                        match sex(who) {
+                            Some("female") if two_copies(f) => {
+                                let _ = write!(
+                                    why,
+                                    " {who} has a change on both X chromosomes in {}. {} Every child inherits a change.",
+                                    g.name,
+                                    own_genotype(who, &g.condition)
+                                );
+                            }
+                            Some("male") => {
+                                let _ = write!(
+                                    why,
+                                    " {who} has a change in {} on his X chromosome. {} Every daughter inherits it.",
+                                    g.name,
+                                    own_genotype(who, &g.condition)
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
             ("condition-specific review".to_owned(), why)
         };
@@ -592,6 +747,9 @@ pub struct Report<'a> {
     pub common: &'a str,
     pub cn: &'a [String],
     pub shared_cn: &'a [String],
+    /// One line per partner with an FMR1 allele in or possibly in the
+    /// intermediate range, paired with whether the intermediate band is confirmed.
+    pub fmr1_intermediate: &'a [(String, bool)],
 }
 
 impl Report<'_> {
@@ -670,6 +828,21 @@ impl Report<'_> {
             Outcome::XLinked,
             "No change in an X-linked gene of the list.",
         );
+        if !self.fmr1_intermediate.is_empty() {
+            let all_confirmed = self.fmr1_intermediate.iter().all(|(_, c)| *c);
+            let any_confirmed = self.fmr1_intermediate.iter().any(|(_, c)| *c);
+            let heading = if all_confirmed {
+                "FMR1 repeats in the intermediate range (45–54 CGG), not counted as findings:"
+            } else if any_confirmed {
+                "FMR1 repeats in or possibly in the intermediate range (45–54 CGG), not counted as findings:"
+            } else {
+                "FMR1 repeats possibly in the intermediate range (45–54 CGG), not counted as findings:"
+            };
+            out.push(heading.to_owned());
+            out.push(String::new());
+            out.extend(self.fmr1_intermediate.iter().map(|(x, _)| format!("- {x}")));
+            out.push(String::new());
+        }
         self.section(
             &mut out,
             "Genes with findings in one partner",

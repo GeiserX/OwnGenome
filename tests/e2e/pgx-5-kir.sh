@@ -2,8 +2,9 @@
 # Step 08 with KIR=true (opt-in): a second T1K pass over the KIR genes
 # against IPD-KIR release KIR_DB_RELEASE, which `setup.sh --kir-data`
 # installs. The fixture has no slice of the KIR region (chr19 leukocyte
-# receptor complex), so the step may find too few reads: then the genotype
-# file says so. Either way the release is written beside it, and step 24's
+# receptor complex), so the step may find too few reads, or name alleles it
+# cannot resolve (all at quality 0 or below): then the genotype file says
+# which. Either way the release is written beside it, and step 24's
 # report (and the text report from the same summary) shows the KIR result in
 # the HLA section with the caveat that no step interprets it. Red control: a
 # summary without the KIR block renders reports that fail that check.
@@ -20,8 +21,20 @@ cat "${K}/database_release.txt" "${K}/${SAMPLE}_kir_genotype.tsv" 2>/dev/null | 
 check "database_release.txt names IPD-KIR ${KIR_DB_RELEASE}" \
   grep -q "^database: IPD-KIR Release Version ${KIR_DB_RELEASE//./\\.}$" "${K}/database_release.txt"
 check "the KIR genotype file is written" test -s "${K}/${SAMPLE}_kir_genotype.tsv"
-check "it holds KIR genotypes or says too few reads" \
-  grep -Eq $'^KIR[0-9A-Z]+\t|^# KIR not typed: T1K found too few reads' "${K}/${SAMPLE}_kir_genotype.tsv"
+check "it holds KIR genotypes or says why none was typed (too few reads, or no allele resolved)" \
+  grep -Eq $'^KIR[0-9A-Z]+\t|^# KIR not typed: T1K (found too few reads|could not resolve any KIR allele)' "${K}/${SAMPLE}_kir_genotype.tsv"
+# T1K's own table: when it names an allele but none above quality 0, the
+# file must say "could not resolve", never "too few reads" (the fake-docker
+# case hla-kir-quality0 runs both tables).
+T1K_TABLE="${K}/${SAMPLE}_kir_t1k_genotype.tsv"
+if [ -s "$T1K_TABLE" ] && ! awk -F'\t' '$5 > 0 || $8 > 0 {f = 1} END {exit !f}' "$T1K_TABLE" \
+   && awk -F'\t' '($3 != "" && $3 != ".") || ($6 != "" && $6 != ".") {f = 1} END {exit !f}' "$T1K_TABLE"; then
+  check "T1K named KIR alleles, none above quality 0: the file says it could not resolve them" \
+    grep -q '^# KIR not typed: T1K could not resolve any KIR allele' "${K}/${SAMPLE}_kir_genotype.tsv"
+elif ! grep -q $'^KIR' "${K}/${SAMPLE}_kir_genotype.tsv"; then
+  check "T1K named no KIR allele: the file says too few reads" \
+    grep -q '^# KIR not typed: T1K found too few reads' "${K}/${SAMPLE}_kir_genotype.tsv"
+fi
 check "the HLA pass still wrote its genotypes" test -s "${GENOME_DIR}/${SAMPLE}/hla_t1k/${SAMPLE}_hla_genotype.tsv"
 
 # Both reports: the KIR result, as the genotype file says.

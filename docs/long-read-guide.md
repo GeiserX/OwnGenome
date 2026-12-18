@@ -130,6 +130,8 @@ cp /path/to/hifi_reads.fastq.gz ${GENOME_DIR}/your_sample/fastq/your_sample.fast
 cp /path/to/hifi_reads.bam ${GENOME_DIR}/your_sample/fastq/your_sample.bam
 ```
 
+For PacBio, use the HiFi files of the run (`hifi_reads.bam`, or its FASTQ). A `reads.bam` from `ccs --all` (the Sequel IIe and SMRT Link default) also holds reads under Q20: from an unaligned BAM, script 2b keeps only the reads with `rq` 0.99 or more (or no `rq` tag) and prints how many it dropped. A FASTQ has no `rq` tag, so script 2b cannot check it: give it HiFi reads only.
+
 Note: long-read data is **single-end** (no R1/R2 pairs). The alignment script expects a single file, not paired files.
 
 ### Step 2: Align Reads
@@ -154,7 +156,7 @@ The script auto-detects input files in this order:
 
 Override with: `INPUT=${GENOME_DIR}/your_sample/fastq/custom_reads.fastq.gz PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample`
 
-For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes `BASECALL_MODEL` when set, else the `basecall_model=` that Dorado writes into an unaligned BAM's read group. For FASTQ input the script reads no model: FASTQ headers usually name it: MinKNOW writes `basecall_model_version_id=...`, and Dorado writes it inside the read group tag, `RG:Z:<run_id>_<model>` (a barcode can follow the model). The script does not look there and does not check `BASECALL_MODEL` against them. Read the model from the first header (`gzip -dc reads.fastq.gz | head -1`) and set it:
+For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes the `basecall_model=` that Dorado writes into an unaligned BAM's read group, or `BASECALL_MODEL` when set. For an unaligned BAM, `BASECALL_MODEL` only fills in what the header does not say: the step stops when it differs from the model the read groups name, or when they name more than one. Read groups that name more than one model stop the step also when `CLAIR3_MODEL` is set: one Clair3 model cannot fit reads from several basecallers, and after alignment the read groups are one, so step 3e could not see the mix. Read groups of which some name one model and the others none stop the step only when neither override resolves them. A `BASECALL_MODEL` equal to the one named model resolves them: the aligned BAM then records that model, and step 3e picks its Clair3 model from it. `CLAIR3_MODEL` also resolves them, because it sets step 3e's model; the aligned BAM then names no model. For FASTQ input the script reads no model: FASTQ headers usually name it: MinKNOW writes `basecall_model_version_id=...`, and Dorado writes it inside the read group tag, `RG:Z:<run_id>_<model>` (a barcode can follow the model). The script does not look there and does not check `BASECALL_MODEL` against them. Read the model from the first header (`gzip -dc reads.fastq.gz | head -1`) and set it:
 
 ```bash
 BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample
@@ -186,8 +188,8 @@ Output: `${GENOME_DIR}/your_sample/vcf_clair3/your_sample.vcf.gz`
 
 Clair3 uses deep-learning models trained on long-read error profiles, one per platform and, for ONT, one per basecaller model. HiFi uses `hifi_revio`. For ONT the step picks the model that matches the reads' basecaller (`og longread clair3-model`):
 
-1. `CLAIR3_MODEL`, a model directory, when you set it.
-2. Else `BASECALL_MODEL`, a Dorado model name such as `dna_r10.4.1_e8.2_400bps_sup@v5.0.0`.
+1. `CLAIR3_MODEL`, a model directory, when you set it. It forces that model for a BAM whose read groups name one model, some name one and the others none, or none name one. A BAM whose read groups name more than one model still stops the step: basecall the reads again with one model, or split the read groups and call each with its own model.
+2. Else `BASECALL_MODEL`, a Dorado model name such as `dna_r10.4.1_e8.2_400bps_sup@v5.0.0`. It must match the model the BAM's read groups name, if they name one. The step stops when it differs from that model, or when the read groups name more than one model.
 3. Else the `basecall_model=` in the BAM's read group (step 2b writes it; a BAM aligned by Dorado has it too).
 
 | Basecaller model | Clair3 model |
@@ -198,7 +200,7 @@ Clair3 uses deep-learning models trained on long-read error profiles, one per pl
 | R9.4.1 HAC | `r941_prom_hac_g360+g422` |
 | fast models, other pores or speeds, RNA | none |
 
-The pinned image holds the R10.4.1 SUP models v4.1.0, v5.0.0 and v5.2.0 and the HAC models v4.1.0, v5.0.0, v5.2.0 and v6.0.0. Before Clair3 runs, the step checks that the chosen directory exists in the image, `CLAIR3_MODEL` included. With no basecaller model known, read groups that name different models or only some that name one, a basecaller with no Clair3 model (fast basecalls), or a model the image lacks (for example SUP v4.3.0), the step stops with exit 1 and lists the image's models. It never falls back to another model: a model trained on other basecalls still writes a VCF, but every call is less accurate and nothing in the output says so. Set `CLAIR3_MODEL` to use a model by hand.
+The pinned image holds the R10.4.1 SUP models v4.1.0, v5.0.0 and v5.2.0 and the HAC models v4.1.0, v5.0.0, v5.2.0 and v6.0.0. Before Clair3 runs, the step checks that the chosen directory exists in the image, `CLAIR3_MODEL` included. With no basecaller model known, read groups that name different models or only some that name one, a basecaller with no Clair3 model (fast basecalls), or a model the image lacks (for example SUP v4.3.0), the step stops with exit 1 and lists the image's models. It never falls back to another model: a model trained on other basecalls still writes a VCF, but every call is less accurate and nothing in the output says so. Set `CLAIR3_MODEL` to use a model by hand, except over read groups that name more than one model.
 
 #### Option B: DeepVariant (long-read mode)
 
@@ -345,6 +347,8 @@ This pipeline supports **HiFi (CCS)** reads only, not older CLR (continuous long
 
 True CLR data cannot be turned into HiFi reads: `ccs` needs several passes over a short insert (by default at least 3 full passes and a predicted accuracy of 0.99), and a CLR library is read about once. This pipeline does not support CLR data; ask the provider for HiFi reads, or for the subreads of a CCS library with enough passes.
 
+Script 2b checks an unaligned BAM: it stops when a read group's `READTYPE` is not `CCS` (a CLR `subreads.bam` says `SUBREAD`), and it aligns only the reads with a predicted accuracy (`rq`) of 0.99 or more, PacBio's definition of a HiFi read, or with no `rq` tag. It stops when no read is left; `extracthifi` (PacBio pbtk) makes a HiFi-only BAM.
+
 ### Kinetic Tags
 
 PacBio HiFi BAMs may contain kinetic modification tags (fi, fp, ri, rp) for methylation detection. Like ONT methylation, these are preserved in alignment but not processed by this pipeline.
@@ -379,7 +383,7 @@ Long-read alignment uses more memory than short-read because the index is loaded
 
 Step 3e stopped before Clair3 ran, because it could not match a model to the reads' basecaller. The message lists the models in `CLAIR3_IMAGE` (`/opt/models/`).
 
-1. No basecaller model, or read groups that do not agree on one: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`). FASTQ headers usually carry it too, as `basecall_model_version_id=` from MinKNOW or inside `RG:Z:<run_id>_<model>` from Dorado (`gzip -dc reads.fastq.gz | head -1`), but step 02b does not read them, so set `BASECALL_MODEL` from there for FASTQ input.
+1. No basecaller model: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Read groups that name different models need one model for all reads: basecall the reads again with one model, or split the read groups and call each with its own model. `BASECALL_MODEL` and `CLAIR3_MODEL` cannot stand for several models, and `BASECALL_MODEL` cannot replace a model the BAM names. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`). FASTQ headers usually carry it too, as `basecall_model_version_id=` from MinKNOW or inside `RG:Z:<run_id>_<model>` from Dorado (`gzip -dc reads.fastq.gz | head -1`), but step 02b does not read them, so set `BASECALL_MODEL` from there for FASTQ input.
 2. No Clair3 model or not in the image: set `CLAIR3_MODEL` to the listed model closest to your basecaller, for example `CLAIR3_MODEL=/opt/models/r1041_e82_400bps_sup_v520`, or use a newer `CLAIR3_IMAGE` that ships the matching model.
 
 ### "Sniffles2 needs long reads" or "Sniffles2 produces 0 SVs"
