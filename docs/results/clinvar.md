@@ -29,6 +29,8 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 
 **Stars show how much review a classification has had, not whether it is right.** Most pathogenic records have one star because one lab submitted them, and a well-supported single-submitter result can be important. A 0-star record (no assertion criteria) deserves the most scrutiny. For any hit that worries you, read the ClinVar entry at [ncbi.nlm.nih.gov/clinvar](https://www.ncbi.nlm.nih.gov/clinvar/) (its "Review status" and "Last evaluated" date) and take it to a genetic counsellor.
 
+**Stars measure agreement, not how well a classification holds across ancestries.** ClinVar evidence comes unevenly from different ancestries, and some older P/LP records have proven to be common, benign variants in under-studied groups (Manrai et al., N Engl J Med 2016, [doi:10.1056/NEJMsa1507092](https://doi.org/10.1056/NEJMsa1507092)). Check the condition-specific record and the variant's frequency in the matching population (gnomAD's genetic ancestry groups).
+
 ---
 
 ## ClinVar Screen (Step 6)

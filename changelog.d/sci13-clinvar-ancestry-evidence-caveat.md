@@ -1,0 +1,1 @@
+- The ClinVar caveat in the report, the live site and the step 6 guides now says that ClinVar evidence comes unevenly from different ancestries, that some older P/LP records have proven to be common, benign variants in under-studied groups, and to check the condition-specific record and the variant's frequency in the matching population.
