@@ -1,0 +1,1 @@
+- `og consumer export` with `--sex male` now counts the heterozygous chrX calls outside the PAR that the haploid rule turns into `--`, writes the count to the summary as `male_chrx_het_dropped` and warns that, for a known sex-chromosome aneuploidy such as 47,XXY, a run without `--sex` keeps the gVCF's ploidy.
