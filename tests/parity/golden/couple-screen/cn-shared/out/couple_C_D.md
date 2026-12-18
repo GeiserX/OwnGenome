@@ -11,7 +11,7 @@ No listed non-X-linked gene has findings in both partners in the gene table. See
 Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):
 
 - **CFTR**: C: CFTRdele2,3 present (read depth, step 35: 1 of 2 copies); D: CFTRdele2,3 present (read depth, step 35: 1 of 2 copies). Both partners may carry a change in CFTR: the gene table does not count read-depth alleles, so a clinical test has to confirm them before the chance for a child can be given.
-- **HBB**: C: HBB exon 3 deletion present (read depth, step 35: 1 of 2 copies); D: chr11:5227429 A>G het, Pathogenic, 2 stars, ClinVar 90000. Both partners may carry a change in HBB: the gene table does not count read-depth alleles, so a clinical test has to confirm them before the chance for a child can be given.
+- **HBB**: C: HBB exon 3 deletion present (read depth, step 35: 1 of 2 copies); D: chr11:5227429 A>G het, Pathogenic, 2 stars, ClinVar 90000. Condition-specific review: a finding in HBB here does not name the recessive condition the list gives for its gene, so it may not combine with the read-depth allele in a child. A clinical review of the finding, and a clinical test of the read-depth allele, have to come before any chance for a child.
 
 ## X-linked findings
 
