@@ -7,7 +7,9 @@
 # Checks:
 #   1. --gvcf - answers with the piped sample's genotype;
 #   2. --annotated -, beside a genotype file on disk, gives the variant line;
-#   3. a piped file with two samples is still refused.
+#   3. a piped file with two samples is still refused;
+#   4. two queries on one piped --gvcf - both answer (stdin is read once);
+#   5. --gvcf - and --annotated - together are refused.
 # Red control: the same file from disk gives the same genotype line, so
 # check 1 compares against a real answer.
 # Without og the test is skipped with a note; with OG_REQUIRED set, the skip
@@ -31,7 +33,8 @@ if ! "$OG" version > /dev/null 2>&1; then
   exit 0
 fi
 in="${REPO}/tests/parity/inputs/lookup"
-q() { "$OG" lookup query --sites "$in/sites.tsv.gz" --genes "$in/gencode.v50.basic.genes.gtf" --table "$in/traits.tsv" "$@" -- chr20:100; }
+qs() { "$OG" lookup query --sites "$in/sites.tsv.gz" --genes "$in/gencode.v50.basic.genes.gtf" --table "$in/traits.tsv" "$@"; }
+q() { qs "$@" -- chr20:100; }
 
 vcf() {
   printf '##fileformat=VCFv4.2\n##contig=<ID=chr20>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\nchr20\t100\t.\tA\tT\t30\tPASS\t.\tGT:GQ\t%s\n' "$1" "$2"
@@ -74,6 +77,25 @@ if [ "$rc" -ne 0 ] && grep -q '2 samples (SYNTH_A, SYNTH_B)' "$T/err3" && ! grep
   ok "a piped two-sample file is refused"
 else
   bad "a piped two-sample file (rc $rc) was not refused"; cat "$T/out3" "$T/err3"
+fi
+
+# 4. two queries, one piped genotype file: both answer the same genotype
+rc=0
+qs --gvcf - -- chr20:100 chr20:100 < "$T/one.vcf" > "$T/out4" 2> "$T/err4" || rc=$?
+n=$(grep -c "^ *${want}" "$T/out4")
+if [ "$rc" -eq 0 ] && [ -n "$want" ] && [ "$n" -eq 2 ]; then
+  ok "two queries on --gvcf - both answer"
+else
+  bad "two queries on --gvcf - (rc $rc) gave $n genotype line(s), want 2"; cat "$T/out4" "$T/err4"
+fi
+
+# 5. both files on stdin is refused
+rc=0
+q --gvcf - --annotated - < "$T/one.vcf" > "$T/out5" 2> "$T/err5" || rc=$?
+if [ "$rc" -ne 0 ] && grep -q "cannot both read stdin" "$T/err5"; then
+  ok "--gvcf - with --annotated - is refused"
+else
+  bad "--gvcf - with --annotated - (rc $rc) was not refused"; cat "$T/out5" "$T/err5"
 fi
 
 [ "$fails" -eq 0 ] || exit 1
