@@ -1,0 +1,9 @@
+report-render	m-optin-ok	m-optin-ok.txt	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-ok	m-optin-ok.html	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-stale	m-optin-stale.txt	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-stale	m-optin-stale.html	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-since	m-optin-since.txt	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-since	m-optin-since.html	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-partial	m-optin-partial.txt	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-partial	m-optin-partial.html	Every viral genome with reads now shows its note, not only a count below the threshold.
+report-render	m-optin-odd	m-optin-odd.html	Every viral genome with reads now shows its note, not only a count below the threshold.
