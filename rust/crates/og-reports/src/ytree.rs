@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! og y tree-positions --tree-dir DIR OUT
-//! og y tree-place --tree-dir DIR --pileup PILEUP --sample S --out-prefix P [--min-depth N]
+//! og y tree-place --tree-dir DIR --pileup PILEUP --sample S --out-prefix P [--min-depth N] [--yleaf PRED]
 //! ```
 //!
 //! Yleaf 4.1 places the sample on the YFull tree it ships (v14.01). This
@@ -48,6 +48,14 @@
 //! `Conflict_support` and `Terminal_support` (the other-lineage candidate
 //! with the most support of its own from the common branch, above 0, and
 //! both supports from there; `.` when there is none).
+//!
+//! With `--yleaf` (Yleaf's `hg_prediction.hg`) the row gets one more column,
+//! `Yleaf_relation`: where Yleaf's branch sits on this tree against the
+//! terminal branch. `same`, `ancestor` (Yleaf stopped higher on the same
+//! lineage), `descendant` (Yleaf went deeper on it), `other lineage`
+//! (neither above nor below it: the two placements disagree on the lineage,
+//! not only in depth or name), `not on this tree` (renamed or removed since
+//! Yleaf's release, so not compared), or `.` (either has no branch).
 //!
 //! How it is built: the tree is read as a stream of JSON events straight
 //! into an arena of branches in the order the Python walked them (parents
@@ -700,9 +708,65 @@ fn ancestral_ids(l: &Loaded, node: &Node, pileup: &Pileup, min_depth: i128) -> V
 }
 
 /// `tree-place`: the two files and the step line.
-fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i128) -> Outcome {
+/// The branch name in Yleaf's `Hg`: `R-A17453*(xR-Y235960)` is `R-A17453`.
+/// None for `NA` or an empty name.
+fn yleaf_branch(hg: &str) -> Option<&str> {
+    let name = hg.split(['*', '(']).next().unwrap_or_default().trim();
+    (!name.is_empty() && name != "NA").then_some(name)
+}
+
+/// Yleaf's `Hg` from its prediction table (a header row, then the sample).
+fn read_yleaf(path: &str) -> Result<String, Error> {
+    let text = std::fs::read_to_string(path).map_err(|e| Error(format!("{path}: {e}")))?;
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let row: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    head.iter()
+        .position(|h| *h == "Hg")
+        .map(|i| row.get(i).copied().unwrap_or_default().to_owned())
+        .ok_or_else(|| Error(format!("{path}: no Hg column")))
+}
+
+/// Where Yleaf's branch sits against the terminal branch `term`.
+fn relation(nodes: &[Node], term: Option<usize>, yleaf_hg: &str) -> &'static str {
+    let (Some(term), Some(name)) = (term, yleaf_branch(yleaf_hg)) else {
+        return ".";
+    };
+    let Some(y) = nodes.iter().position(|n| n.id.as_deref() == Some(name)) else {
+        return "not on this tree";
+    };
+    let above = |low: usize, high: usize| {
+        let mut at = nodes[low].parent;
+        while at != NONE {
+            if at as usize == high {
+                return true;
+            }
+            at = nodes[at as usize].parent;
+        }
+        false
+    };
+    if y == term {
+        "same"
+    } else if above(term, y) {
+        "ancestor"
+    } else if above(y, term) {
+        "descendant"
+    } else {
+        "other lineage"
+    }
+}
+
+fn place(
+    dir: &str,
+    pileup_path: &str,
+    sample: &str,
+    prefix: &str,
+    min_depth: i128,
+    yleaf: Option<&str>,
+) -> Outcome {
     let fail = |e| (e, 1);
     let l = load(dir).map_err(fail)?;
+    let yleaf_hg = yleaf.map(read_yleaf).transpose().map_err(fail)?;
     let pileup = read_pileup(pileup_path).map_err(fail)?;
     let nodes = &l.tree.nodes;
     let stats: Vec<Stats> = nodes
@@ -863,14 +927,18 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
         Some((c, cs, ts)) => (id(c), cs.to_string(), ts.to_string()),
         None => (".", ".".to_owned(), ".".to_owned()),
     };
+    let related = yleaf_hg.as_deref().map(|h| relation(nodes, term, h));
+    let (y_head, y_cell) = related.map_or((String::new(), String::new()), |r| {
+        ("\tYleaf_relation".to_owned(), format!("\t{r}"))
+    });
     // The columns after Outvoted_ancestral are new: a reader that takes the
     // columns by name reads the file as before.
     let row = format!(
         "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\t\
          SNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\t\
-         Informative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\n\
+         Informative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support{y_head}\n\
          {sample}\t{hg}\t{level}\t{pd}\t{pa}\t{pn}\t{anc_term}\t{called}\t{min_depth}\t\
-         {tree_label}\t{pos_label}\t{outvoted}\t{informative}\t{breadth}\t{c_id}\t{c_support}\t{t_support}\n"
+         {tree_label}\t{pos_label}\t{outvoted}\t{informative}\t{breadth}\t{c_id}\t{c_support}\t{t_support}{y_cell}\n"
     );
     crate::write_atomic(&format!("{prefix}_y_tree_path.tsv"), body.as_bytes()).map_err(fail)?;
     crate::write_atomic(&format!("{prefix}_y_tree.txt"), row.as_bytes()).map_err(fail)?;
@@ -893,6 +961,12 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
             let _ = write!(
                 extra,
                 "; another lineage has support too: {c_id} ({c_support} against {t_support} from their common branch)"
+            );
+        }
+        if related == Some("other lineage") {
+            let _ = write!(
+                extra,
+                "; Yleaf's branch is on another lineage of this tree: the two placements disagree"
             );
         }
         format!(
@@ -929,13 +1003,14 @@ const POSITIONS: Spec = Spec {
 
 const PLACE: Spec = Spec {
     prog: "og y tree-place",
-    usage: "usage: og y tree-place [-h] --tree-dir TREE_DIR --pileup PILEUP --sample SAMPLE --out-prefix OUT_PREFIX [--min-depth MIN_DEPTH]\n",
+    usage: "usage: og y tree-place [-h] --tree-dir TREE_DIR --pileup PILEUP --sample SAMPLE --out-prefix OUT_PREFIX [--min-depth MIN_DEPTH] [--yleaf YLEAF]\n",
     options: &[
         "--tree-dir",
         "--pileup",
         "--sample",
         "--out-prefix",
         "--min-depth",
+        "--yleaf",
     ],
     positionals: &[],
     required: &["--tree-dir", "--pileup", "--sample", "--out-prefix"],
@@ -964,6 +1039,7 @@ pub(crate) fn place_cli(rest: &[String], out: &mut dyn Write, err: &mut dyn Writ
             crate::opt(a, "--sample"),
             crate::opt(a, "--out-prefix"),
             min_depth,
+            a.get("--yleaf"),
         ))
     })
 }
@@ -1096,7 +1172,7 @@ mod tests {
         let dir = d.root().display().to_string();
         let prefix = d.path("o");
         let p = pile(&d, &[(3000100, "T"), (3000200, "A"), (3000300, "A")]);
-        place(&dir, &p, "S", &prefix, 10).unwrap();
+        place(&dir, &p, "S", &prefix, 10, None).unwrap();
         assert_eq!(
             hg(&d),
             "A",
@@ -1111,7 +1187,7 @@ mod tests {
                 (3000400, "C"),
             ],
         );
-        place(&dir, &p, "S", &prefix, 10).unwrap();
+        place(&dir, &p, "S", &prefix, 10, None).unwrap();
         assert_eq!(hg(&d), "Z", "two distinct sites below outvote x1");
         let t = d.read("o_y_tree.txt");
         let (head, row) = t.split_once('\n').unwrap();
@@ -1120,6 +1196,53 @@ mod tests {
             col.and_then(|i| row.trim_end().split('\t').nth(i)),
             Some("x1")
         );
+    }
+
+    /// Red first: Yleaf's branch was never compared with this placement, so a
+    /// call on another lineage read as a difference of depth or name.
+    #[test]
+    fn red_first_yleaf_branch_is_placed_against_the_terminal() {
+        let d = Dir::new("ytree-yleaf");
+        folder(&d);
+        d.put(
+            "current_tree.json",
+            r#"{"id": "", "children": [{"id": "A", "snps": "a1", "children": [
+               {"id": "X", "snps": "x1", "children": [{"id": "Y", "snps": "y1, y1b", "children": [
+               {"id": "Z", "snps": "z1"}]}]}, {"id": "W", "snps": "w1"}]}, {"id": "Q", "snps": "q1"}]}"#,
+        );
+        let dir = d.root().display().to_string();
+        let prefix = d.path("o");
+        let p = pile(&d, &[(3000100, "T"), (3000200, "C")]);
+        let column = |d: &Dir| {
+            let t = d.read("o_y_tree.txt");
+            let (head, row) = t.split_once('\n').unwrap();
+            let i = head.split('\t').position(|c| c == "Yleaf_relation")?;
+            row.trim_end().split('\t').nth(i).map(str::to_owned)
+        };
+        for (yleaf, want) in [
+            ("X*(xY)", "same"),
+            ("A", "ancestor"),
+            ("Z", "descendant"),
+            ("W", "other lineage"),
+            ("Q", "other lineage"),
+            ("R-GONE", "not on this tree"),
+            ("NA", "."),
+        ] {
+            let pred = d.put(
+                "pred.hg",
+                &format!("Sample_name\tHg\tHg_marker\nS\t{yleaf}\tm\n"),
+            );
+            let line = place(&dir, &p, "S", &prefix, 10, Some(&pred)).unwrap();
+            assert_eq!(hg(&d), "X");
+            assert_eq!(column(&d).as_deref(), Some(want), "{yleaf}");
+            assert_eq!(
+                line.contains("the two placements disagree"),
+                want == "other lineage",
+                "{line}"
+            );
+        }
+        place(&dir, &p, "S", &prefix, 10, None).unwrap();
+        assert_eq!(column(&d), None, "no column without --yleaf");
     }
 
     #[test]
@@ -1131,7 +1254,7 @@ mod tests {
             "p.txt",
             "chrY\t3000100\tN\t12\tTTTTTTTTTTTT\tI\nchr1\t3000100\tN\t12\tCCCCCCCCCCCC\tI\n",
         );
-        let line = place(&dir, &p, "S", &d.path("o"), 10).unwrap();
+        let line = place(&dir, &p, "S", &d.path("o"), 10, None).unwrap();
         assert_eq!(hg(&d), "A", "the chr1 line does not overwrite the chrY one");
         assert!(
             line.ends_with("[1 pileup line on another contig than chrY, ignored]\n"),
@@ -1141,6 +1264,6 @@ mod tests {
             "p.txt",
             "chrY\t3000100\tN\t1\tT\tI\nY\t3000100\tN\t1\tT\tI\n",
         );
-        assert!(place(&dir, &p, "S", &d.path("o"), 10).is_err());
+        assert!(place(&dir, &p, "S", &d.path("o"), 10, None).is_err());
     }
 }

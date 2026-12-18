@@ -83,7 +83,7 @@ cp "${CASE_TMP}/positions.txt" "${GENOME_DIR}/${M}/tree-control/positions.txt"
 sam mpileup -l "${M}/tree-control/positions.txt" -A -Q20 -q20 "${M}/aligned/${M}_sorted.bam" > "${CASE_TMP}/tree_pileup.txt" 2>/dev/null
 check_ge "pileup rows at the tree's positions" "$(grep -c . "${CASE_TMP}/tree_pileup.txt" || true)" 1000
 "${REPO}/bin/og" y tree-place --tree-dir "$YT" --pileup "${CASE_TMP}/tree_pileup.txt" \
-  --sample "$M" --out-prefix "${CASE_TMP}/same"
+  --sample "$M" --out-prefix "${CASE_TMP}/same" --yleaf "${OUT}/yleaf/hg_prediction.hg"
 check "the placement from the case's own pileup is the step's" cmp -s "${CASE_TMP}/same_y_tree.txt" "${OUT}/${M}_y_tree.txt"
 SW="${CASE_TMP}/swapped"
 mkdir -p "$SW"

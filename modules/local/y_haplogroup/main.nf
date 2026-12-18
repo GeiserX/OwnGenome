@@ -176,7 +176,7 @@ process Y_HAPLOGROUP {
     cp yleaf/hg_prediction.hg ${meta.id}_y_haplogroup.txt
     if [ -s ${yleaf_data}/ytree/version.txt ]; then
         og y tree-place --tree-dir ${yleaf_data}/ytree --pileup ${tree_pileup} \\
-            --sample ${meta.id} --out-prefix ${meta.id}
+            --sample ${meta.id} --out-prefix ${meta.id} --yleaf yleaf/hg_prediction.hg
     else
         echo "Current tree: not installed (${yleaf_data}/ytree); run scripts/setup.sh --yleaf-data to add it"
     fi
