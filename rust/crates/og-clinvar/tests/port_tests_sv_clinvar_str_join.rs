@@ -653,30 +653,42 @@ chr22\t30000210\t30000210\tC\tT\t0/1\t40\t30\n"
 chr22\t30000016\t30000209\tA\t<*>\t0/0\t50\t30\n\
 chr22\t30000210\t30000210\tC\tT,<*>\t0/1\t40\t30\n"
     );
-    let o = sites::Options {
-        min_gq: "30".to_owned(),
-        min_gq_value: 30,
-        min_dp: "10".to_owned(),
-        min_dp_value: 10,
-        gvcf: true,
+    // The input declares chr22 only (`--contigs`): the chr1 site was not in
+    // it. Without the list it reads as a site no record covers.
+    let run = |contigs: Option<Vec<Vec<u8>>>| {
+        let o = sites::Options {
+            min_gq: "30".to_owned(),
+            min_gq_value: 30,
+            min_dp: "10".to_owned(),
+            min_dp_value: 10,
+            gvcf: true,
+            contigs,
+        };
+        let mut out = Vec::new();
+        sites::deep_intronic(
+            list.as_bytes(),
+            vcf_calls.as_bytes(),
+            gvcf_calls.as_bytes(),
+            &o,
+            &mut out,
+        )
+        .expect("og clinvar deep-intronic");
+        String::from_utf8(out).unwrap()
     };
-    let mut out = Vec::new();
-    sites::deep_intronic(
-        list.as_bytes(),
-        vcf_calls.as_bytes(),
-        gvcf_calls.as_bytes(),
-        &o,
-        &mut out,
-    )
-    .expect("og clinvar deep-intronic");
-    let out = String::from_utf8(out).unwrap();
-    let got: std::collections::BTreeMap<&str, (&str, &str)> = out
-        .lines()
-        .skip(1)
-        .map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            (f[1], (f[7], f[8]))
-        })
+    let (out, without_list) = (run(Some(vec![b"chr22".to_vec()])), run(None));
+    let rows = |out: &str| -> std::collections::BTreeMap<String, (String, String)> {
+        out.lines()
+            .skip(1)
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                (f[1].to_owned(), (f[7].to_owned(), f[8].to_owned()))
+            })
+            .collect()
+    };
+    let (got, plain) = (rows(&out), rows(&without_list));
+    let got: std::collections::BTreeMap<&str, (&str, &str)> = got
+        .iter()
+        .map(|(k, (c, d))| (k.as_str(), (c.as_str(), d.as_str())))
         .collect();
     assert_eq!(
         got.keys().copied().collect::<Vec<_>>(),
@@ -688,22 +700,46 @@ chr22\t30000210\t30000210\tC\tT,<*>\t0/1\t40\t30\n"
         ("het", "GQ 40, DP 30"),
         "always-report: the carried SNV gives het with its GQ and DP"
     );
+    // The block (194 bases) has DP 30 and no MIN_DP: its DP can be the
+    // block's median, so the depth at the site is not known.
     assert_eq!(
         got["30000030"],
-        ("ref", "GQ 50 (gVCF block)"),
-        "always-report: a site inside a gVCF reference block gives ref with the block's GQ"
+        (
+            "ref (shallow)",
+            "GQ 50 (gVCF block), DP 30 of a gVCF block over several bases, which can be the \
+             block's median, and no MIN_DP: the depth at the site is not known, so it is not \
+             checked against the depth floor of DP 10"
+        ),
+        "always-report: a multi-base block with DP and no MIN_DP is not plain ref"
     );
     assert_eq!(
         got["30000011"],
-        ("one copy, other copy not called ref (1/.)", "GQ 45, DP 30"),
-        "always-report: the poly-A site gives the 1/. call, not het"
+        (
+            "one copy, other copy not called ref (1/.) (low confidence)",
+            "GQ 45, DP 30, one copy not called (GT 1/.): confirm the genotype"
+        ),
+        "always-report: the poly-A site gives the 1/. call, not het, and is low confidence"
     );
     assert_eq!(
         got["100"],
         (
             "no call",
+            "not assessed: the input has no chr1 (its header declares no such contig), so the \
+             site was not in it"
+        ),
+        "always-report: a site on a contig the input lacks is told apart from an uncalled one"
+    );
+    assert_eq!(
+        (plain["100"].0.as_str(), plain["100"].1.as_str()),
+        (
+            "no call",
             "no record in the VCF or the gVCF covers the site"
         ),
-        "always-report: a site no record covers gives no call, and why"
+        "always-report: with no contig list, a site no record covers gives no call, and why"
     );
+    // The list changes nothing on the declared contig.
+    let listed = rows(&out);
+    for k in ["30000011", "30000030", "30000210"] {
+        assert_eq!(plain[k], listed[k], "{k}");
+    }
 }

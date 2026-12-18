@@ -470,3 +470,30 @@ fn a_hit_shows_its_highest_continental_group_af_beside_the_pooled_one() {
     assert!(text.contains("gnomAD AF 0.001"), "{text}");
     assert!(!text.contains("highest group AF"), "{text}");
 }
+
+/// A weak, half-called other allele at an always-report site, as
+/// `og clinvar deep-intronic` words it: both reports keep the low-confidence
+/// mark, the allele, its genotype, its metrics and each reason.
+#[test]
+fn a_weak_other_allele_at_a_deep_intronic_site_stays_qualified_in_both_reports() {
+    let call = "other allele (low confidence)";
+    let detail = "A>T one copy, other copy not called ref (1/.), GQ 5, DP 4, below the call floor of GQ 30, below the depth floor of DP 10, one copy not called (GT 1/.): confirm the genotype";
+    let section = clinvar(None).replace(
+        r#""stars": 2}]"#,
+        &format!(
+            r#""stars": 2}}], "deep_intronic": [{{"gene": "DEMOE", "hgvs": "c.100+500A>G",
+              "chrom": "chr1", "pos": 100, "ref": "A", "alt": "G", "clinvar_id": "1",
+              "call": "{call}", "detail": "{detail}"}}]"#
+        ),
+    );
+    assert!(section.contains("deep_intronic"));
+    let [text, html] = reports(&section);
+    let shown = format!("{call}, {detail}");
+    assert!(
+        text.lines()
+            .any(|l| l.contains("DEMOE") && l.contains(&shown)),
+        "{text}"
+    );
+    let cell = format!("<td>{}</td>", shown.replace('>', "&gt;"));
+    assert!(html.contains(&cell), "{html}");
+}
