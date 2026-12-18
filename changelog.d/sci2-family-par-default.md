@@ -1,0 +1,1 @@
+- `og family report` and `og family segments` use GRCh38's pseudoautosomal regions when no `--par-bed` is given, and stop on a BED that names none. Before, a son's call in PAR1 was then read as a call on a single X and skipped.

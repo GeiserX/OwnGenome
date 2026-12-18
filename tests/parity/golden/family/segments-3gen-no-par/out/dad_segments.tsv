@@ -5,3 +5,4 @@ dad	paternal	gpa	chr2	1006000	10996000	9990001	1797	0	.	parent
 dad	paternal	gpa	chr2	21004000	30996000	9992001	1848	0	.	parent
 dad	maternal	gma	chr2	1000000	10976000	9976001	1847	0	.	parent
 dad	maternal	gma	chr2	21000000	30968000	9968001	1910	0	.	parent
+dad	maternal	gma	chrX	5000000	14998000	9998001	2551	0	.	parent
