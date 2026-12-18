@@ -534,22 +534,57 @@ pub fn screen_couple(
                 why.push_str(" Multiple findings in one partner may require phasing.");
             }
             let recessive = g.inheritance == Inheritance::Ar && g.dominant == Dominant::No;
+            let xlr = g.inheritance == Inheritance::Xl
+                && g.dominant != Dominant::XLinked
+                && g.name != "FMR1";
             for (who, f) in [(a, &fa), (b, &fb)] {
-                if !split_pair(f) {
-                    continue;
-                }
-                let _ = write!(
-                    why,
-                    " {who} has two different changes at one site in {}, one on each copy: step 06 split one 1/2 call in two.",
-                    g.name
-                );
-                if recessive
-                    && f.iter()
-                        .all(|x| !x.low && x.hypomorph.is_none() && panel_condition(g, x))
-                {
-                    why.push(' ');
-                    why.push_str(&own_genotype(who, &g.condition));
-                    why.push_str(" Every child inherits one of the two changes.");
+                if split_pair(f) {
+                    let _ = write!(
+                        why,
+                        " {who} has two different changes at one site in {}, one on each copy: step 06 split one 1/2 call in two.",
+                        g.name
+                    );
+                    if recessive
+                        && f.iter().all(|x| {
+                            x.call_eligible
+                                && !x.low
+                                && x.hypomorph.is_none()
+                                && panel_condition(g, x)
+                        })
+                    {
+                        why.push(' ');
+                        why.push_str(&own_genotype(who, &g.condition));
+                        why.push_str(" Every child inherits one of the two changes.");
+                    }
+                } else if !f.is_empty() && supports_model(g, f) {
+                    if !x_linked && two_copies(f) {
+                        let _ = write!(
+                            why,
+                            " {who} has the change on both copies of {}. {} Every child inherits a changed copy.",
+                            g.name,
+                            own_genotype(who, condition)
+                        );
+                    } else if xlr {
+                        match sex(who) {
+                            Some("female") if two_copies(f) => {
+                                let _ = write!(
+                                    why,
+                                    " {who} has a change on both X chromosomes in {}. {} Every child inherits a change.",
+                                    g.name,
+                                    own_genotype(who, &g.condition)
+                                );
+                            }
+                            Some("male") => {
+                                let _ = write!(
+                                    why,
+                                    " {who} has a change in {} on his X chromosome. {} Every daughter inherits it.",
+                                    g.name,
+                                    own_genotype(who, &g.condition)
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
             ("condition-specific review".to_owned(), why)
