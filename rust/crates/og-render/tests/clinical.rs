@@ -1023,6 +1023,35 @@ fn hom_or_hemizygous_rows_lead_the_carrier_list() {
     let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
     assert_eq!(lines[0], "Carrier list (3 genes): 1 finding(s)");
     assert!(lines[1].starts_with("CFTR "), "{lines:?}");
+
+    // Uncertain calls with no carriers: do not label them as carrier findings.
+    let data = format!(
+        r#"{{"genes_on_list": 3, "carriers": [], "hom_or_hemizygous": [{}], "uncertain": [{}], "set_aside": []}}"#,
+        row("MUTYH", "homozygous"),
+        row("ABCA4", "unknown")
+    );
+    let v = pycompat::json::loads(&data).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    assert!(
+        !lines.iter().any(|l| l == "Carrier findings:"),
+        "uncertain-only tail must not be headed as carrier findings: {lines:?}"
+    );
+    assert_eq!(lines[3], "Requiring confirmation:");
+    assert!(lines[4].starts_with("ABCA4 "), "{lines:?}");
+
+    // Both carriers and uncertain calls after a no-unchanged-copy row get their own headings.
+    let data = format!(
+        r#"{{"genes_on_list": 3, "carriers": [{}], "hom_or_hemizygous": [{}], "uncertain": [{}], "set_aside": []}}"#,
+        row("CFTR", "heterozygous"),
+        row("MUTYH", "homozygous"),
+        row("ABCA4", "unknown")
+    );
+    let v = pycompat::json::loads(&data).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    assert_eq!(lines[3], "Carrier findings:");
+    assert!(lines[4].starts_with("CFTR "), "{lines:?}");
+    assert_eq!(lines[5], "Requiring confirmation:");
+    assert!(lines[6].starts_with("ABCA4 "), "{lines:?}");
 }
 
 const REASONS: [&str; 5] = [

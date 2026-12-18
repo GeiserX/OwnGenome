@@ -109,7 +109,7 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![head];
     if !both.is_empty() {
         out.push(
-            "No unchanged copy (homozygous or hemizygous; not the pattern of a carrier, a doctor or genetic counsellor reads it):"
+            "No unchanged copy (homozygous, hemizygous, or a pair in trans; not the pattern of a carrier, a doctor or genetic counsellor reads it):"
                 .to_owned(),
         );
         for x in &both {
@@ -120,12 +120,22 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
                 "; possibly affected: confirm with clinical testing",
             )?);
         }
-        if !carriers.is_empty() || !uncertain.is_empty() {
+        if !carriers.is_empty() {
             out.push("Carrier findings:".to_owned());
+            for x in &carriers {
+                out.push(row(x, "")?);
+            }
         }
-    }
-    for x in carriers.iter().chain(&uncertain) {
-        out.push(row(x, "")?);
+        if !uncertain.is_empty() {
+            out.push("Requiring confirmation:".to_owned());
+            for x in &uncertain {
+                out.push(row(x, "")?);
+            }
+        }
+    } else {
+        for x in carriers.iter().chain(&uncertain) {
+            out.push(row(x, "")?);
+        }
     }
     for x in set_aside.items()? {
         out.push(format!(
@@ -209,7 +219,10 @@ mod tests {
             ),
             "{lines:?}"
         );
-        assert!(lines[1].starts_with("No unchanged copy"), "{lines:?}");
+        assert!(
+            lines[1].starts_with("No unchanged copy (homozygous, hemizygous, or a pair in trans;"),
+            "{lines:?}"
+        );
         let gjb2: Vec<_> = lines.iter().filter(|l| l.starts_with("GJB2")).collect();
         assert_eq!(gjb2.len(), 2, "{lines:?}");
         for line in gjb2 {
