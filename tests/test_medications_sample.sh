@@ -18,6 +18,16 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+# Static, so it runs without nextflow too: the --medications checks come
+# before the run publishes its start (which marks every sample's published
+# report as not ready yet), so a refused launch leaves the reports as they were.
+order=$(awk '/--medications_sample \$\{medications_sample\} is not a sample/ { m = NR }
+             /publish_run\(publisher, .start./ && !p { p = NR }
+             END { print (m && p && m < p) ? "ok" : "bad" }' "${REPO}/main.nf")
+if [ "$order" != ok ]; then
+  echo "FAIL: the --medications checks do not come before the run publishes its start (main.nf)"; exit 1
+fi
+echo "ok:   the --medications checks come before the run publishes its start"
 if ! command -v nextflow > /dev/null 2>&1; then
   if [ "${MEDICATIONS_SAMPLE_REQUIRE:-}" = 1 ]; then
     echo "FAIL: nextflow is not on PATH and MEDICATIONS_SAMPLE_REQUIRE=1"; exit 1
