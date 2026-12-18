@@ -105,7 +105,7 @@ mkdir -p "${GENOME_DIR}/captures"
 printf 'chr1\t100\t200\n' > "${GENOME_DIR}/captures/panel.bed"
 ALIGN_DIR=aligned_bwamem2 CALLABILITY_GENES=$TABLE CAPTURE_BED="${GENOME_DIR}/captures/panel.bed" step16b capture
 output_lacks capture 'skipping'
-grep -q 'by /genome/captures/panel.bed$' "$SUMMARY" || fail "the summary is not the capture BED's"
+grep -Eq 'by /genome/sample1/mosdepth/sample1\.capture_merged\.[^[:space:]]+$' "$SUMMARY" || fail "the summary is not the merged capture BED's"
 
 # --- a folder from before the records: measured again once ----------------------------
 rm -f "${OUT}/sample1.mosdepth.run" "${OUT}/sample1_callability.run"
