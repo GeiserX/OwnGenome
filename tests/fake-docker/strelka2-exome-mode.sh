@@ -112,4 +112,16 @@ grep -q '^Exome mode: --exome' "${G}/sample1/logs/03c-strelka2-germline.log" 2>/
   || fail "run-all.sh --model_type WES did not call 03c in exome mode: $(cat "${G}/sample1/logs/03c-strelka2-germline.log" 2>&1)"
 docker_log_has "${CONFIGURE} .*--exome --callRegions /genome/sample1/vcf_strelka2/capture\.bed\.gz " \
   "run-all.sh --model_type WES did not configure Strelka2's exome mode"
+
+# Relative --capture_bed resolves against Nextflow's launch directory (${S}/nextflow), not CWD.
+rm -rf "$SD"
+mkdir -p "${G}/sample1/nextflow"
+printf "chr1\t1000\t2000\n" > "${G}/sample1/nextflow/targets.bed"
+: > "$FAKE_DOCKER_LOG"
+run_rc run-all-rel env SKIP_VALIDATION=true TOOLS=mosdepth EXTRA_CALLERS=strelka2 "${SCRIPTS}/run-all.sh" sample1 male --model_type WES --capture_bed targets.bed
+grep -qF "Exome mode: --exome, calling the regions of ${G}/sample1/nextflow/targets.bed" "${G}/sample1/logs/03c-strelka2-germline.log" 2>/dev/null \
+  || fail "run-all.sh did not resolve relative --capture_bed against ${G}/sample1/nextflow: $(cat "${G}/sample1/logs/03c-strelka2-germline.log" 2>&1)"
+got=$(gzip -dc "${SD}/capture.bed.gz")
+want=$(printf "chr1\t1000\t2000")
+[ "$got" = "$want" ] || fail "relative --capture_bed regions are '${got}', want '${want}'"
 echo "PASS: Strelka2 calls an exome in its exome mode on the capture regions, and never reuses a run of the other mode or other regions"
