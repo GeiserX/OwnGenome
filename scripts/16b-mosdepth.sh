@@ -133,17 +133,19 @@ if [ -n "${CAPTURE_BED:-}" ]; then
   # base two overlapping kit rows share would count twice in the on-target
   # mean: it measures the merged regions (bin/merge-bed), written beside its
   # output so the container sees them.
-  CAPTURE_MERGED="${OUTPUT_DIR}/${SAMPLE}.capture_merged.bed"
+  CAPTURE_MERGED=$(mktemp "${OUTPUT_DIR}/${SAMPLE}.capture_merged.XXXXXX")
   "${PGP_ROOT}/bin/merge-bed" "$CAPTURE_BED" > "$CAPTURE_MERGED"
   if [ ! -s "$CAPTURE_MERGED" ]; then
+    rm -f "$CAPTURE_MERGED"
     echo "ERROR: CAPTURE_BED holds no region: ${CAPTURE_BED}" >&2
     exit 1
   fi
-  BY_FLAG="/genome/${SAMPLE}/mosdepth/${SAMPLE}.capture_merged.bed"
+  BY_FLAG="/genome/${SAMPLE}/mosdepth/${CAPTURE_MERGED##*/}"
   echo "Using capture BED for WES on-target coverage: ${CAPTURE_BED} ($(wc -l < "$CAPTURE_MERGED" | tr -d ' ') merged regions)"
 else
   BY_FLAG="500"
 fi
+trap '[ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"' EXIT
 
 # The outputs are reused only when they were made the way this run would make
 # them. RUN_FILE, written after the genome-wide pass, holds the BAM's path,
@@ -157,7 +159,7 @@ fi
 # folder from before these records existed is measured again once.
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
 CALL_RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_callability.run"
-RUN_DESC="bam=${BAM} by=${BY_FLAG} image=${MOSDEPTH_IMAGE}"
+RUN_DESC="bam=${BAM} by=${CAPTURE_BED:-500} image=${MOSDEPTH_IMAGE}"
 RUN_KEY="${RUN_DESC}
 $(input_stamp "$BAM")"
 if [ -n "${CAPTURE_BED:-}" ]; then

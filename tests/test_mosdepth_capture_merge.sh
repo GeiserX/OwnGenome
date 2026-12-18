@@ -63,9 +63,22 @@ step16b() {
     bash -c 'set -euo pipefail; . "$1"; echo "BY_FLAG=$BY_FLAG"' _ "$BLOCK"
 }
 out=$(step16b "${WORK}/kit.bed")
-grep -qx 'BY_FLAG=/genome/s1/mosdepth/s1.capture_merged.bed' <<< "$out" || fail "step 16b: ${out}"
-[ "$(cat "${WORK}/genome/s1/mosdepth/s1.capture_merged.bed")" = "$want" ] \
+by=$(sed -n 's/^BY_FLAG=//p' <<< "$out")
+[[ "$by" == /genome/s1/mosdepth/s1.capture_merged.* ]] || fail "step 16b: ${out}"
+merged="${WORK}/genome/s1/mosdepth/${by##*/}"
+[ "$(cat "$merged")" = "$want" ] \
   || fail "step 16b: the merged BED is not merge-bed's"
+# A capture BED already named <sample>.capture_merged.bed inside OUTPUT_DIR must not be truncated.
+same="${WORK}/genome/s1/mosdepth/s1.capture_merged.bed"
+cp "${WORK}/kit.bed" "$same"
+out_same=$(step16b "$same")
+by_same=$(sed -n 's/^BY_FLAG=//p' <<< "$out_same")
+[ "$by_same" != "/genome/s1/mosdepth/s1.capture_merged.bed" ] \
+  || fail "step 16b overwrote the capture input path: ${by_same}"
+cmp -s "${WORK}/kit.bed" "$same" \
+  || fail "step 16b modified the capture input file"
+[ "$(cat "${WORK}/genome/s1/mosdepth/${by_same##*/}")" = "$want" ] \
+  || fail "step 16b: the merged BED for the in-place input is not merge-bed's"
 grep -q -- '--by "${BY_FLAG}"' "$SCRIPT" || fail "step 16b: mosdepth no longer takes --by \$BY_FLAG"
 printf '# only a header\n' > "${WORK}/empty.bed"
 if step16b "${WORK}/empty.bed" > /dev/null 2> "${WORK}/err"; then
