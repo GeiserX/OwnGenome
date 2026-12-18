@@ -270,7 +270,9 @@ pub const CONFLICTING_NOTE: &str = "ClinVar calls these records conflicting: at 
     are ClinVar submissions, not labs: one lab can submit more than once, for example for different \
     conditions, and the ClinVar record names each submitter and its condition. They are not in \
     the P/LP count, the secondary findings, the carrier list or the couple screen. A clinician or \
-    genetic counsellor reviews each one (docs/06-clinvar-screen.md).";
+    genetic counsellor reviews each one (docs/06-clinvar-screen.md). The list puts calls not flagged \
+    low-confidence first, then records with a larger share of P/LP submissions, then more of them; this \
+    order only decides which rows come before the row limit and is not a clinical ranking.";
 
 /// The list's size, or the note that it was not checked.
 pub fn conflicting_count(c: &D<'_>) -> Result<String, Malformed> {
