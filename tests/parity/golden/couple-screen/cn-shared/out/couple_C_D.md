@@ -30,13 +30,13 @@ No change in an X-linked gene of the list.
 
 Each allele is present, absent or not assessable from the read depth over it. A present deletion needs a clinical test. The AZF regions are read on a male partner only. The three beta-globin rows overlap: the Sicilian deletion covers both HBB rows, and the 619 bp and exon 3 rows share 487 bp, so one deletion can read as present on two or three of them; only a clinical test tells which allele it is.
 
-- C, del(GJB6-D13S1830): **not assessable** (read depth, step 35: no row in step 35's interval table)
+- C, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **not assessable** (read depth, step 35: no row in step 35's interval table)
 - C, CFTRdele2,3: **present** (read depth, step 35: 1 of 2 copies)
 - C, HBB exon 3 deletion: **present** (read depth, step 35: 1 of 2 copies)
 - C, HBB 619 bp deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
 - C, Sicilian (delta-beta)0 deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
 - C, AZF regions: not applicable (no Y chromosome)
-- D, del(GJB6-D13S1830): **not assessable** (read depth, step 35: no row in step 35's interval table)
+- D, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **not assessable** (read depth, step 35: no row in step 35's interval table)
 - D, CFTRdele2,3: **present** (read depth, step 35: 1 of 2 copies)
 - D, HBB exon 3 deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
 - D, HBB 619 bp deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)

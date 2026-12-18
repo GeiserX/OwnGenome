@@ -10,7 +10,7 @@ No listed non-X-linked gene has findings in both partners in the gene table. See
 
 Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):
 
-- **GJB2/GJB6 (DFNB1)**: C: del(GJB6-D13S1830) present (read depth, step 35: 1 of 2 copies); D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000. Both partners may carry a change in GJB2/GJB6 (DFNB1): the gene table does not count read-depth alleles, so a clinical test has to confirm them before the chance for a child can be given.
+- **GJB2/GJB6 (DFNB1)**: C: GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele) present (read depth, step 35: 1 of 2 copies); D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000. Both partners may carry a change in GJB2/GJB6 (DFNB1): the gene table does not count read-depth alleles, so a clinical test has to confirm them before the chance for a child can be given.
 
 ## X-linked findings
 
@@ -29,7 +29,7 @@ No change in an X-linked gene of the list.
 
 Each allele is present, absent or not assessable from the read depth over it. A present deletion needs a clinical test. The AZF regions are read on a male partner only. The three beta-globin rows overlap: the Sicilian deletion covers both HBB rows, and the 619 bp and exon 3 rows share 487 bp, so one deletion can read as present on two or three of them; only a clinical test tells which allele it is.
 
-- C, del(GJB6-D13S1830): **present** (read depth, step 35: 1 of 2 copies)
+- C, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **present** (read depth, step 35: 1 of 2 copies)
 - C, CFTRdele2,3: **not assessable** (read depth, step 35: no row in step 35's interval table)
 - C, HBB exon 3 deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
 - C, HBB 619 bp deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
