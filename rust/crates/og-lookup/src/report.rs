@@ -1740,6 +1740,7 @@ mod tests {
             records: vec![rec(
                 "chr7\t100\t.\tA\t<*>\t0\t.\t.\tGT:LEN:GQ:DP\t0/0:101:50:25",
             )],
+            chrom_line: String::new(),
         };
         let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
         assert!(
