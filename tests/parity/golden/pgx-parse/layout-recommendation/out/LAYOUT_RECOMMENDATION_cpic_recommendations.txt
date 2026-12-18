@@ -15,6 +15,7 @@ Affected Medications:
   DPYD -- Intermediate Metabolizer:
     Diplotype: c.1905+1G>A/Reference
     Drugs (pipeline fallback table; the report names none): fluorouracil, capecitabine, tegafur
+      tegafur: CPIC gives no tegafur recommendation; see the DPWG DPYD guideline (https://pmc.ncbi.nlm.nih.gov/articles/PMC7080718/)
     Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/
 
 Uncallable Genes:
