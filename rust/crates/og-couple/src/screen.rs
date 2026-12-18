@@ -261,7 +261,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut found: HashMap<String, Vec<Finding>> = HashMap::new();
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
-        let mut intermediate: Vec<String> = Vec::new();
+        let mut intermediate: Vec<(String, bool)> = Vec::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         // Partners whose ClinVar screen read genotyping array data.
@@ -395,17 +395,40 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 let (r, middle) = findings::repeats(p, s, &list)?;
                 let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
                 let unresolved = r.iter().filter(|f| f.low).count();
-                info.eh = if unresolved == 0 {
-                    format!("{expanded} expanded")
+                if middle.is_empty() {
+                    info.eh = if unresolved == 0 {
+                        format!("{expanded} expanded")
+                    } else {
+                        format!("{expanded} expanded, {unresolved} unresolved")
+                    };
                 } else {
-                    format!("{expanded} expanded, {unresolved} unresolved")
-                };
-                if !middle.is_empty() {
-                    info.eh.push_str(
-                        " (FMR1 55 CGG or more); FMR1 in the intermediate range (45–54 CGG), not counted",
+                    let fmr1_exp = r
+                        .iter()
+                        .filter(|f| f.gene == "FMR1" && f.copies > 0 && !f.low)
+                        .count();
+                    let fxn_exp = r
+                        .iter()
+                        .filter(|f| f.gene == "FXN" && f.copies > 0 && !f.low)
+                        .count();
+                    let exp = format!(
+                        "{expanded} expanded ({fmr1_exp} FMR1 at 55 CGG or more, {fxn_exp} FXN at 66 GAA or more)"
                     );
+                    let mid_note = if middle.iter().any(|m| m.confirmed) {
+                        "FMR1 in the intermediate range (45–54 CGG), not counted"
+                    } else {
+                        "FMR1 possibly in the intermediate range (45–54 CGG), not counted"
+                    };
+                    info.eh = if unresolved == 0 {
+                        format!("{exp}; {mid_note}")
+                    } else {
+                        format!("{exp}, {unresolved} unresolved; {mid_note}")
+                    };
                 }
-                intermediate.extend(middle.iter().map(|t| prose::fmr1_intermediate(s, sex, t)));
+                intermediate.extend(
+                    middle
+                        .iter()
+                        .map(|m| (prose::fmr1_intermediate(s, sex, &m.text), m.confirmed)),
+                );
                 f.extend(r);
             } else {
                 info.eh = "not assessed (no ExpansionHunter, step 09)".to_owned();

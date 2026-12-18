@@ -828,7 +828,7 @@ pub fn repeats(
     path: &str,
     sample: &str,
     list: &CarrierList,
-) -> Result<(Vec<Finding>, Vec<String>), Die> {
+) -> Result<(Vec<Finding>, Vec<Fmr1Intermediate>), Die> {
     let mut out = Vec::new();
     let mut intermediate = Vec::new();
     let record = |r: &[&str], column: usize| {
@@ -856,8 +856,9 @@ pub fn repeats(
             let cn = cn.copied().unwrap_or(".");
             if let Some(finding) = fmr1(cn, ci.copied(), r[6]) {
                 out.push(finding);
-            } else if let Some(text) = fmr1_intermediate(cn, ci.copied(), r[6]) {
-                intermediate.push(text);
+            }
+            if let Some(mid) = fmr1_intermediate(cn, ci.copied(), r[6]) {
+                intermediate.push(mid);
             }
             return Ok(());
         }
@@ -892,10 +893,19 @@ pub fn repeats(
 /// finding, but ACMG has laboratories report it.
 const FMR1_INTERMEDIATE: std::ops::RangeInclusive<i64> = 45..=54;
 
-/// The text of an FMR1 record none of whose estimates or intervals reaches
-/// 55 CGG but one of which reaches 45 ([`fmr1`] returns `None` for it), or
-/// `None`.
-fn fmr1_intermediate(cn: &str, ci: Option<&str>, filter: &str) -> Option<String> {
+/// An FMR1 record with a non-expanded allele reaching the intermediate range
+/// (45–54 CGG), outside the expanded-finding risk model.
+pub struct Fmr1Intermediate {
+    pub text: String,
+    /// True when at least one non-expanded allele is confirmed inside 45–54 CGG
+    /// on a PASS (or `.`) record with the estimate inside its interval.
+    pub confirmed: bool,
+}
+
+/// Non-expanded FMR1 alleles in a record where at least one reaches 45–54 CGG.
+/// Expanded alleles (55 CGG or more by estimate or interval) are handled by
+/// [`fmr1`] and skipped here.
+fn fmr1_intermediate(cn: &str, ci: Option<&str>, filter: &str) -> Option<Fmr1Intermediate> {
     let estimates: Vec<_> = cn.split('/').collect();
     let intervals: Vec<_> = ci
         .unwrap_or("")
@@ -906,34 +916,66 @@ fn fmr1_intermediate(cn: &str, ci: Option<&str>, filter: &str) -> Option<String>
             (0 <= lo && lo <= hi).then_some((lo, hi))
         })
         .collect();
+    let pass = matches!(filter, "PASS" | ".") && intervals.len() == estimates.len();
     let mut reached = false;
+    let mut confirmed = false;
     let mut alleles = Vec::new();
     for (i, estimate) in estimates.iter().enumerate() {
         let size = estimate.parse::<i64>().ok().filter(|&n| n >= 0);
-        let interval = intervals.get(i).copied().flatten();
-        let hi = interval.map_or(-1, |(_, hi)| hi);
+        let reported_interval = intervals.get(i).copied().flatten();
+        if size.is_some_and(|n| n >= 55) || reported_interval.is_some_and(|(_, hi)| hi >= 55) {
+            continue;
+        }
+        let hi = reported_interval.map_or(-1, |(_, hi)| hi);
         reached |= size.is_some_and(|n| n >= 45) || hi >= 45;
-        alleles.push(match (size, interval) {
-            (None, Some((lo, hi))) => format!("unresolved repeat estimate ({lo}–{hi} interval)"),
-            (None, None) => "unresolved repeat estimate".to_owned(),
-            (Some(n), Some((lo, hi))) if FMR1_INTERMEDIATE.contains(&lo) && hi <= 54 => {
+        let Some(n) = size else {
+            let label = reported_interval.map_or_else(
+                || "unresolved repeat estimate".to_owned(),
+                |(lo, hi)| format!("unresolved repeat estimate ({lo}–{hi} interval)"),
+            );
+            alleles.push(label);
+            continue;
+        };
+        let interval = reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi);
+        let label = if let Some((lo, hi)) = interval {
+            if FMR1_INTERMEDIATE.contains(&lo) && hi <= 54 {
+                confirmed |= pass;
                 format!("{n} CGG ({lo}–{hi}, intermediate range)")
-            }
-            (Some(n), Some((lo, hi))) if hi >= 45 || n >= 45 => {
+            } else if hi >= 45 {
                 format!("{n} CGG ({lo}–{hi}, normal or intermediate range)")
+            } else {
+                format!("{n} CGG ({lo}–{hi}, normal range)")
             }
-            (Some(n), Some((lo, hi))) => format!("{n} CGG ({lo}–{hi}, normal range)"),
-            (Some(n), None) if n >= 45 => {
-                format!("{n} CGG (intermediate range, no usable interval)")
-            }
-            (Some(n), None) => format!("{n} CGG (normal range, no usable interval)"),
-        });
+        } else if let Some((lo, hi)) = reported_interval {
+            let band = if n >= 45 {
+                "intermediate range"
+            } else {
+                "normal range"
+            };
+            format!(
+                "{n} CGG ({band}, reported interval {lo}–{hi} conflicts with the estimate; unresolved)"
+            )
+        } else if n >= 45 {
+            format!("{n} CGG (intermediate range, no usable interval)")
+        } else {
+            format!("{n} CGG (normal range, no usable interval)")
+        };
+        alleles.push(label);
     }
-    reached.then(|| {
-        format!(
+    for (lo, hi) in intervals.into_iter().skip(estimates.len()).flatten() {
+        if (45..55).contains(&hi) {
+            reached = true;
+            alleles.push(format!(
+                "unresolved repeat interval without an estimate ({lo}–{hi})"
+            ));
+        }
+    }
+    reached.then(|| Fmr1Intermediate {
+        text: format!(
             "FMR1 {} (ExpansionHunter estimate, FILTER {filter})",
             alleles.join(" / ")
-        )
+        ),
+        confirmed,
     })
 }
 

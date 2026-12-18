@@ -446,13 +446,168 @@ fn an_intermediate_fmr1_allele_is_shown_but_not_counted() {
     assert!(
         md.lines().any(|l| l.starts_with("| A |")
             && l.ends_with(
-                "| 0 expanded (FMR1 55 CGG or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
+                "| 0 expanded (0 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
             )),
         "the table gives the cutoff and the intermediate allele: {md}"
     );
     assert!(
         !md.contains("- B: FMR1"),
         "B's 30 CGG is normal and gets no line: {md}"
+    );
+}
+
+#[test]
+fn fmr1_mixed_expanded_and_intermediate_classifies_both() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-mixed");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[50, 85])
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "mixed", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        rows.contains_key("FMR1"),
+        "85 CGG is still a finding: {rows:?}"
+    );
+    assert!(
+        md.contains(
+            "- A: FMR1 50 CGG (50–50, intermediate range) (ExpansionHunter estimate, FILTER PASS). An allele of 45–54 CGG is in the intermediate"
+        ),
+        "mixed record must classify the 50-CGG allele: {md}"
+    );
+    assert!(
+        !md.contains("85 CGG (85–85, normal or intermediate range)"),
+        "expanded allele must not be mislabelled in intermediate list: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 1 expanded (1 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must name the intermediate allele alongside the expanded FMR1 count: {md}"
+    );
+}
+
+#[test]
+fn fmr1_intermediate_interval_conflict_is_unresolved() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-conflict");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[40]).replace("40-40", "48-52")
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "conflict", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!rows.contains_key("FMR1"), "{rows:?}");
+    assert!(
+        !md.contains("40 CGG (48–52, intermediate range)"),
+        "estimate outside interval must not be labelled intermediate range: {md}"
+    );
+    assert!(
+        md.contains(
+            "40 CGG (normal range, reported interval 48–52 conflicts with the estimate; unresolved)"
+        ),
+        "must preserve conflicting values and mark unresolved: {md}"
+    );
+    assert!(
+        md.contains(
+            "FMR1 repeats possibly in the intermediate range (45–54 CGG), not counted as findings:"
+        ),
+        "heading must stay uncertain: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 0 expanded (0 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 possibly in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must stay uncertain: {md}"
+    );
+}
+
+#[test]
+fn fmr1_straddling_intermediate_stays_uncertain() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-straddle");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[30, 44]).replace("44-44", "42-50")
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "straddle", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!rows.contains_key("FMR1"), "{rows:?}");
+    assert!(
+        md.contains("44 CGG (42–50, normal or intermediate range)"),
+        "{md}"
+    );
+    assert!(
+        md.contains(
+            "FMR1 repeats possibly in the intermediate range (45–54 CGG), not counted as findings:"
+        ),
+        "heading must preserve uncertainty: {md}"
+    );
+    assert!(
+        !md.contains(
+            "FMR1 repeats in the intermediate range (45–54 CGG), not counted as findings:"
+        ),
+        "heading must not state confirmed intermediate: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 0 expanded (0 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 possibly in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must preserve uncertainty: {md}"
+    );
+}
+
+#[test]
+fn fmr1_intermediate_with_fxn_expanded_separates_locus_counts() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-mid-fxn-exp");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[30, 50]).replace("50-50", "47-53"),
+            eh("FXN", &[9, 120])
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "fxn", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(rows.contains_key("FXN"), "{rows:?}");
+    assert!(!rows.contains_key("FMR1"), "{rows:?}");
+    assert!(
+        !md.contains("1 expanded (FMR1 55 CGG or more)"),
+        "must not attach FMR1 cutoff to FXN expanded count: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 1 expanded (0 FMR1 at 55 CGG or more, 1 FXN at 66 GAA or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must report locus counts separately: {md}"
     );
 }
 
