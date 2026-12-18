@@ -532,10 +532,11 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(w)
 }
 
-/// Step 23 marks a call with no GQ, DP or AD (an array or a GT-only VCF)
+/// Step 23 marks a call with no GQ, DP or AD (an array or a GT-only VCF), or
+/// with a partial genotype (1/.),
 /// `unknown`: it was never checked, so a weak count of 0 says nothing.
-const NOT_CHECKED: &str = "Genotype quality not checked: the input has no GQ, DP or AD";
-const UNVERIFIED: &str = "Unverified genotype calls (no GQ, DP or AD; array or GT-only VCF)";
+const NOT_CHECKED: &str = "Genotype quality not checked: no GQ, DP or AD, or a partial genotype";
+const UNVERIFIED: &str = "Unverified genotype calls (no GQ, DP or AD, or a partial genotype)";
 
 enum CallCheck {
     /// No call of the table could be checked.
