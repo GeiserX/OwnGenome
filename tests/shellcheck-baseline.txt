@@ -54,8 +54,8 @@ tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' -v a="$A" -v b="$B" '$1 =
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	bash -c 'grep -qF "Fine-Grained Ancestry" "$1" && grep -qF "data:image/png;base64," "$1"' _ "${NF_OUT}/HG002T/HG002T_report.html"
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	check "its fractions are the bash step's (within 0.01 each)" awk -F'\t' '
 tests/e2e/ancestry-fine-grained-1.sh	SC2329	between() { awk -v x="${1:-}" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x ~ /^[0-9.]+$/ && x + 0 >= lo && x + 0 <= hi)}'; }
-tests/e2e/archaic-ancestry-1.sh	SC2016	awk -F'\t' -v f="$W_FROM" -v t="$W_TO" 'NR > 1 && $5 == "Neanderthal" && $2 < t && $3 > f && $6 ~ /Vindija/ {ok = 1} END {exit !ok}' \
-tests/e2e/archaic-ancestry-1.sh	SC2016	awk -F'\t' -v f="$W_FROM" -v t="$W_TO" 'NR > 1 && $5 == "Neanderthal" && $2 < t && $3 > f && $8 ~ /[A-Z]/ {ok = 1} END {exit !ok}' \
+tests/e2e/archaic-ancestry-1.sh	SC2016	awk -F'\t' -v f="$W_FROM" -v t="$W_TO" '!/^#/ && $5 == "Neanderthal" && $2 < t && $3 > f && $6 ~ /Vindija/ {ok = 1} END {exit !ok}' \
+tests/e2e/archaic-ancestry-1.sh	SC2016	awk -F'\t' -v f="$W_FROM" -v t="$W_TO" '!/^#/ && $5 == "Neanderthal" && $2 < t && $3 > f && $8 ~ /[A-Z]/ {ok = 1} END {exit !ok}' \
 tests/e2e/archaic-ancestry-1.sh	SC2016	bash -c 'gzip -dc "$1" | awk -F"\t" "NR > 1 && \$1 != \"chr22\" {bad = 1} END {exit bad}"' _ "$TABLE"
 tests/e2e/archaic-ancestry-1.sh	SC2016	bash -c 'gzip -dc "$1" | awk -F"\t" "NR > 1 { for (i = 5; i <= 7; i++) if (\$i !~ /^(0|1|2|9|10|11|12)\$/) bad = 1 } END {exit bad}"' _ "$TABLE"
 tests/e2e/archaic-ancestry-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
