@@ -1,0 +1,1 @@
+- Conflicting ClinVar records now explain zero-star and expert or guideline review in each row. The reports count submissions by class and ask readers to check which condition each submission covers.
