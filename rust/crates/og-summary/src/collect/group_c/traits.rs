@@ -482,9 +482,11 @@ pub mod apol1 {
         let tbi = format!("{path}.tbi");
         let marker = format!("{path}{}", og_io::owned_index::MARKER);
         let mut out = Vec::new();
-        // Both sidecars the marker check opens must be regular files the
-        // folder's policy allows; otherwise the VCF is streamed.
-        let owned = (index.is_file(&tbi) && index.is_file(&marker))
+        // Both sidecars the marker check opens must be ones the folder's
+        // policy allows; otherwise the VCF is streamed. Their type is not
+        // checked on the path here: a path can turn into a pipe after the
+        // check, so `owned_index::open` checks it on the descriptor.
+        let owned = (index.allows(&tbi) && index.allows(&marker))
             .then(|| og_io::owned_index::open(std::path::Path::new(path)))
             .flatten();
         if let Some(mut rd) = owned {
