@@ -323,18 +323,19 @@ fn neighbouring_records_join_into_one_allele() {
     let (out, _) = j(&[rec(30000210, "C", "T", "0/1", None)]);
     assert_eq!(core(&out), none, "a single SNV gives no combined record");
 
-    // 6. POS order: a 12 bp deletion that ends after the two records inside it
+    // 6. POS order: a 12 bp deletion that ends after the two records inside
+    // it, which sit on the other haplotype; the record after it is on its own
     let (out, raw) = j(&[
-        rec(30000201, "CCTGTAATCCCA", "C", "0/1", None),
-        rec(30000205, "T", "G", "0/1", None),
-        rec(30000208, "T", "C", "0/1", None),
-        rec(30000214, "C", "A", "0/1", None),
+        rec(30000201, "CCTGTAATCCCA", "C", "1|0", Some(100)),
+        rec(30000205, "T", "G", "0|1", Some(100)),
+        rec(30000208, "T", "C", "0|1", Some(100)),
+        rec(30000214, "C", "A", "1|0", Some(100)),
     ]);
     let pos: Vec<&str> = out.iter().map(|r| r[1].as_str()).collect();
     assert_eq!(
         pos,
-        ["30000201", "30000205", "30000205", "30000208"],
-        "four combined records, in POS order: {raw}"
+        ["30000201", "30000205"],
+        "two combined records, in POS order: {raw}"
     );
 
     // mode is required
