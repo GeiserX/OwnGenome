@@ -89,6 +89,9 @@ pub struct Finding {
     pub fmr1_repeat: Option<usize>,
     /// Expanded FMR1 alleles whose interval lies in the premutation band.
     pub fmr1_premutations: u8,
+    /// Sample call passed filter and quality eligibility (before the
+    /// complete-genotype check).
+    pub call_eligible: bool,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
     /// Provenance of a half of a split 1/2 call (`1/.` or `./1`), from
@@ -111,6 +114,7 @@ impl Finding {
             condition: None,
             fmr1_repeat: None,
             fmr1_premutations: 0,
+            call_eligible: false,
             modelable_gt: false,
             split_half: None,
         }
@@ -505,8 +509,7 @@ pub fn clinvar(
             {
                 f.split_half = Some((origin, alt_idx, !gt.starts_with('.')));
             }
-            f.modelable_gt = modelable_gt
-                && h.gq.is_some()
+            let call_eligible = h.gq.is_some()
                 && h.dp.is_some()
                 && matches!(r[6], "PASS" | ".")
                 && sample_field("FT").is_none_or(|ft| matches!(ft, "" | "PASS" | "."))
@@ -514,6 +517,8 @@ pub fn clinvar(
                 && info_get(r[7], "PGP_ONE_ALLELE").is_none()
                 // The joined row does not verify that its parts are in cis.
                 && info_get(r[7], "PGP_JOINED_FROM").is_none();
+            f.call_eligible = call_eligible;
+            f.modelable_gt = modelable_gt && call_eligible;
             // VCV 17011 includes both dominant and recessive assertions.
             // A projected recessive name alone cannot resolve p.Arg75Trp.
             let r75w = g == "GJB2"
@@ -536,6 +541,7 @@ pub fn clinvar(
     for finding in &mut out.findings {
         if held_genes.contains(finding.gene.as_str()) {
             finding.modelable_gt = false;
+            finding.call_eligible = false;
         }
     }
     Ok(out)

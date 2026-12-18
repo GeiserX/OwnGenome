@@ -1776,10 +1776,15 @@ fn a_partner_s_own_biallelic_or_hemizygous_genotype() {
         "{why}"
     );
     // The two halves step 06 makes of one 1/2 record: one change on each copy.
-    let first = cf("1/.").replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|1;CLNSIG=");
-    let second = cf("./1")
-        .replace("\tA\tG\t", "\tA\tT\t")
-        .replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|2;CLNSIG=");
+    let (cf_chr, cf_pos) = f.mid("CFTR", 0);
+    let first = cf("1/.").replace(
+        ";CLNSIG=",
+        &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|1;CLNSIG="),
+    );
+    let second = cf("./1").replace("\tA\tG\t", "\tA\tT\t").replace(
+        ";CLNSIG=",
+        &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|2;CLNSIG="),
+    );
     let r = screen("split", &format!("{first}{second}"), "");
     let why = cell(&r, "CFTR", "explanation");
     assert!(
@@ -1881,13 +1886,18 @@ fn split_pair_requires_matching_provenance_and_compatible_condition() {
         "mismatched provenance must keep phasing warning: {why}"
     );
     // 3. Genuine split pair with missing CLNDN/CLNDISDB: split-allele note, no own_genotype.
-    let no_cond_a = f
-        .hit("CFTR", "1/.", 0)
-        .replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|1;CLNSIG=");
+    let (cf_chr, cf_pos) = f.mid("CFTR", 0);
+    let no_cond_a = f.hit("CFTR", "1/.", 0).replace(
+        ";CLNSIG=",
+        &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|1;CLNSIG="),
+    );
     let no_cond_b = f
         .hit("CFTR", "./1", 0)
         .replace("\tA\tG\t", "\tA\tT\t")
-        .replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,T|2;CLNSIG=");
+        .replace(
+            ";CLNSIG=",
+            &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|2;CLNSIG="),
+        );
     let r = screen("no-cond", &format!("{no_cond_a}{no_cond_b}"));
     let why = cell(&r, "CFTR", "explanation");
     assert!(
@@ -1923,6 +1933,187 @@ fn split_pair_requires_matching_provenance_and_compatible_condition() {
             )
             && why.contains("Every child inherits one of the two changes."),
         "valid split pair should assert own_genotype: {why}"
+    );
+}
+
+/// A matching split pair whose sample FT failed still explains split provenance
+/// without asserting the condition genotype or transmission.
+#[test]
+fn split_pair_with_failed_sample_ft_withholds_condition_genotype() {
+    let f = Fixture::new();
+    let t = Dir::new("split-failed-ft");
+    let ped = t.put("pedigree.tsv", PED);
+    let screen = |name: &str, a: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), HEAD);
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    let (cf_chr, cf_pos) = f.mid("CFTR", 0);
+    let half = |gt: &str, alt: &str, idx: u8, ft: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace("\tA\tG\t", &format!("\tA\t{alt}\t"))
+            .replace(
+                ";CLNSIG=",
+                &format!(
+                    ";CLNDN=Cystic_fibrosis;PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|{idx};CLNSIG="
+                ),
+            )
+            .replace("GT:GQ:DP", "GT:GQ:DP:FT")
+            .replace(&format!("{gt}:60:30"), &format!("{gt}:60:30:{ft}"))
+    };
+    // Control: PASS FT keeps both the split-provenance note and own_genotype.
+    let pass = screen(
+        "pass-ft",
+        &format!(
+            "{}{}",
+            half("1/.", "G", 1, "PASS"),
+            half("./1", "T", 2, "PASS")
+        ),
+    );
+    let pass_why = cell(&pass, "CFTR", "explanation");
+    assert!(
+        !pass_why.contains("may require phasing")
+            && pass_why.contains("one on each copy")
+            && pass_why.contains("not a carrier state")
+            && pass_why.contains("Every child inherits one of the two changes."),
+        "{pass_why}"
+    );
+    // Failed sample FT on one half: keep split-provenance note, withhold own_genotype.
+    let fail = screen(
+        "fail-ft",
+        &format!(
+            "{}{}",
+            half("1/.", "G", 1, "LowQual"),
+            half("./1", "T", 2, "PASS")
+        ),
+    );
+    let fail_why = cell(&fail, "CFTR", "explanation");
+    assert!(
+        !fail_why.contains("may require phasing")
+            && fail_why.contains("one on each copy")
+            && !fail_why.contains("not a carrier state")
+            && !fail_why.contains("Every child inherits one of the two changes."),
+        "failed sample FT must withhold condition genotype and transmission: {fail_why}"
+    );
+}
+
+/// Each partner's own supported genotype explanation is evaluated independently
+/// of whether the other partner's finding is low-confidence or for another condition.
+#[test]
+fn partner_own_genotype_survives_other_partner_unsupported_finding() {
+    let f = Fixture::new();
+    let t = Dir::new("partner-own-independent");
+    let ped = t.put("pedigree.tsv", PED);
+    let screen = |name: &str, a: &str, b: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), &format!("{HEAD}{b}"));
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    let cf = |gt: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+    };
+    // 1. AR: A has a supported homozygous CFTR call; B has a low-confidence heterozygous one.
+    let cf_low = cf("0/1").replace("0/1:60:30", "0/1:10:5");
+    let r = screen("ar-low", &cf("1/1"), &cf_low);
+    assert_eq!(
+        cell(&r, "CFTR", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("This is the genotype of Cystic fibrosis itself in A, not a carrier state; a genetics professional should assess A.")
+            && why.contains("Every child inherits a changed copy.")
+            && !why.contains("itself in B"),
+        "{why}"
+    );
+    // 2. AR: A has a supported homozygous CFTR call; B has a heterozygous one for another condition.
+    let cf_other = f.hit("CFTR", "0/1", 10).replace(
+        ";CLNSIG=",
+        ";CLNDN=Congenital_bilateral_absence_of_vas_deferens;CLNSIG=",
+    );
+    let r = screen("ar-other", &cf("1/1"), &cf_other);
+    assert_eq!(
+        cell(&r, "CFTR", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("This is the genotype of Cystic fibrosis itself in A, not a carrier state; a genetics professional should assess A.")
+            && why.contains("Every child inherits a changed copy.")
+            && !why.contains("itself in B"),
+        "{why}"
+    );
+    // 3. XLR male: B (male) has supported DMD 1; A (female) has low-confidence DMD 0/1.
+    let dmd_low = f.hit("DMD", "0/1", 0).replace("0/1:60:30", "0/1:10:5");
+    let r = screen("xlr-male-low", &dmd_low, &f.hit("DMD", "1", 0));
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "DMD", "explanation");
+    assert!(
+        why.contains("itself in B, not a carrier state; a genetics professional should assess B.")
+            && why.contains("Every daughter inherits it.")
+            && !why.contains("itself in A"),
+        "{why}"
+    );
+    // 4. XLR homozygous female: A (female) has supported DMD 1/1; B (male) has DMD 1 for another condition.
+    let dmd_other = f.hit("DMD", "1", 10).replace(
+        ";CLNDN=Duchenne_and_Becker_muscular_dystrophy",
+        ";CLNDN=Dilated_cardiomyopathy",
+    );
+    let r = screen("xlr-fem-other", &f.hit("DMD", "1/1", 0), &dmd_other);
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "DMD", "explanation");
+    assert!(
+        why.contains("itself in A, not a carrier state; a genetics professional should assess A.")
+            && why.contains("Every child inherits a change.")
+            && !why.contains("itself in B"),
+        "{why}"
     );
 }
 
