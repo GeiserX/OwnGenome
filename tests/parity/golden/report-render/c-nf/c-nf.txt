@@ -78,9 +78,9 @@
 ## Mitochondrial Variants (Mutect2)
 ---
   PASS variants: 1
-  Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 1
+  Heteroplasmic (AF 0.05 to 0.95, outside the D-loop length-variable tracts): 1
   Haplocheck has not checked these chrM calls (no mito/<id>_haplocheck.txt; run step 12 after step 20). The origin of disease-associated variants is unresolved.
-  Length heteroplasmy in the D-loop poly-C tracts (m.303-315, m.16184-16193; common, usually technical): 0
+  Length heteroplasmy in the D-loop length-variable tracts (m.303-315, m.514-524, m.568-573, m.16184-16193; common, usually technical): 0
   ClinVar and gnomAD: not annotated (mito/S_chrM_annotated.tsv is older than the chrM calls: rerun step 20)
   Confirmed disease variants (assets/mito_confirmed.tsv): 0
     m.3243A>G (MT-TL1)  AF 0.40  filter PASS  MELAS (mitochondrial encephalomyopathy, lactic acidosis and stroke-like episodes); maternally inherited diabetes and deafness; ClinVar 9589; PMID 2102678. Usually heteroplasmic; the level differs between tissues and is often lower in blood than in muscle or urine. Call origin unresolved (possible contamination).

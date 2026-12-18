@@ -35,7 +35,7 @@
 ## Mitochondrial Variants (Mutect2)
 ---
   PASS variants: 3
-  Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 0
+  Heteroplasmic (AF 0.05 to 0.95, outside the D-loop length-variable tracts): 0
   ClinVar and gnomAD: not annotated (no <ClinVar>)
   Confirmed disease variants: not checked (assets/mito_confirmed.tsv is not in assets)
   Large deletions: not looked for (EKLIPSE=false)
