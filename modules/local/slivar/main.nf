@@ -287,6 +287,9 @@ process SLIVAR {
     # non-coding consequences, which would drop a ClinVar pathogenic intronic
     # or splice-region allele SLIVAR_PRIORITIZE kept. The tiers already chose
     # what enters, so only consequences outside any gene are skipped.
+    # Limitation: slivar 0.3.4 deduplicates pairs by variant keys and sample,
+    # not by gene, so a pair in two overlapping genes (including an intronic
+    # overlap) keeps only the first gene's slivar_comphet annotation.
     slivar compound-hets \\
         --allow-non-trios \\
         --skip intergenic_region,upstream_gene,downstream_gene \\
