@@ -1,6 +1,7 @@
 == chr7:660: chr7:660 (GRCh38; from position)
   genotype: C|G (heterozygous; REF A, ALT C,G)
   evidence: depth 18, genotype quality 20, QUAL 30
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chr7:660 A>C,G C|G (heterozygous)
     gene: GENEA
     consequence: stop_gained

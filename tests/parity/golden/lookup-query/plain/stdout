@@ -1,6 +1,7 @@
 == rs2002: chr7:150 (GRCh38; from the consumer site table (dbSNP positions))
   genotype: A/A (homozygous reference, inside the reference block chr7:100-200)
   evidence: lowest depth in the block 31, genotype quality 50
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   annotation: no variant of this sample here in the annotated VCF (it holds only the sample's variant calls); ClinVar and gnomAD are not read for a reference or no-call site
   in the reports:
   Traits panel (step 42) (stale: from an earlier run):
@@ -9,6 +10,7 @@
 == chr7:250: chr7:250 (GRCh38; from position as given)
   genotype: C/T (heterozygous; REF C, ALT T)
   evidence: depth 33, genotype quality 40, QUAL 42.5
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chr7:250 C>T C/T (heterozygous)
     gene: GENEA
     consequence: missense_variant, splice_region_variant
@@ -83,6 +85,7 @@
 == rs1001: chr7:250 (GRCh38; from the annotated VCF (a variant called in this sample))
   genotype: C/T (heterozygous; REF C, ALT T)
   evidence: depth 33, genotype quality 40, QUAL 42.5
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chr7:250 C>T C/T (heterozygous)
     gene: GENEA
     consequence: missense_variant, splice_region_variant
