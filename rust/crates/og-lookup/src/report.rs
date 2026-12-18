@@ -405,7 +405,11 @@ fn withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<St
     if let Some(g) = gene.filter(|g| hides(g)) {
         return Some(g.to_owned());
     }
-    if let Some(info) = r.info_str("GENEINFO").filter(|v| !v.is_empty()) {
+    // An unassigned GENEINFO (`.`) names no gene: fall through to PGP_GENE and CSQ.
+    if let Some(info) = r
+        .info_str("GENEINFO")
+        .filter(|v| !v.is_empty() && *v != ".")
+    {
         return first_hidden(info);
     }
     if let Some(g) = r.info_str("PGP_GENE").and_then(first_hidden) {
