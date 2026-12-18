@@ -318,17 +318,21 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         if cell("kind")? == "drug-limited" && !matches!(state, "present" | "uncertain") {
             continue;
         }
-        alleles.push(
-            Obj::new()
-                .set("allele", s(&allele))
-                .set("kind", s(&cell("kind")?))
-                .set("association", s(&cell("association")?))
-                .set("pmids", s(&cell("pmids")?))
-                .set("citation", s(&cell("citation")?))
-                .set("state", s(state))
-                .set("reason", s(&why))
-                .val(),
-        );
+        let mut row = Obj::new()
+            .set("allele", s(&allele))
+            .set("kind", s(&cell("kind")?))
+            .set("association", s(&cell("association")?))
+            .set("pmids", s(&cell("pmids")?))
+            .set("citation", s(&cell("citation")?))
+            .set("state", s(state))
+            .set("reason", s(&why));
+        // A common allele of a rare condition: how common, so a present
+        // line does not read as a disease marker. An older table has no
+        // such column.
+        if let Some(context) = r.get("context").filter(|c| !c.trim().is_empty()) {
+            row = row.set("context", s(context));
+        }
+        alleles.push(row.val());
     }
     Ok(Obj::new()
         .set("coeliac", co.val())
