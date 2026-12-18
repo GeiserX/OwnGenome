@@ -236,6 +236,9 @@ fn stars_text(n: u8) -> String {
 /// al. 2018, doi:10.1210/jc.2018-01865), so V281L points to non-classic CAH.
 const V281L_NOTE: &str = "V281L (p.Val282Leu) is a non-classic (mild) CYP21A2 allele: a child with V281L and another CYP21A2 disease allele usually has non-classic (mild) CAH, not classic CAH";
 
+/// Qualified note when V281L appears alongside other CYP21A2 conversion sites.
+const V281L_MIXED_NOTE: &str = "V281L (p.Val282Leu) alone is a non-classic (mild) CYP21A2 allele, but other conversion sites are also listed and short reads do not resolve whether they share one allele; if V281L sits on the same allele as a severe site, the mild-form interpretation does not apply";
+
 /// A ClinVar hit at step 35's V281L site with the pseudogene base.
 fn cyp21a2_v281l(hit: &Hit) -> bool {
     static SITE: LazyLock<(String, og_cn::catalog::PsvSite)> =
@@ -1132,12 +1135,22 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             )
         };
         let two = t.get("cyp21a2_copies").map(String::as_str) == Some("0");
-        let mild = if kind == Some("conversion")
-            && sites
-                .split(',')
-                .any(|s| matches!(s.trim(), "PSV_V281L" | "V281L"))
-        {
+        let site_list: Vec<&str> = sites
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect();
+        let has_v281l = site_list
+            .iter()
+            .any(|s| matches!(*s, "PSV_V281L" | "V281L"));
+        let only_v281l = has_v281l
+            && site_list
+                .iter()
+                .all(|s| matches!(*s, "PSV_V281L" | "V281L"));
+        let mild = if kind == Some("conversion") && only_v281l {
             format!("; {V281L_NOTE}")
+        } else if kind == Some("conversion") && has_v281l {
+            format!("; {V281L_MIXED_NOTE}")
         } else {
             String::new()
         };
