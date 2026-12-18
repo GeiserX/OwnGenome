@@ -1,0 +1,1 @@
+- Couple screen: a partner whose sex neither the pedigree nor the samplesheet gives now reads "AZF regions: not assessed (sex unknown ...)", with the same reason in the list of what the screen does not see. It read "not applicable", which said the Y chromosome test had no meaning for a partner who may be a man. A female partner's line still says not applicable.
