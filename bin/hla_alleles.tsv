@@ -9,7 +9,7 @@
 allele	kind	association	pmids	citation
 A*31:01	drug	carbamazepine hypersensitivity reactions in Europeans	21428769	McCormack 2011, N Engl J Med
 B*15:02	drug	carbamazepine Stevens-Johnson syndrome in Han Chinese	15057820	Chung 2004, Nature
-B*57:01	drug	abacavir hypersensitivity; flucloxacillin liver injury	18256392,19483685	Mallal 2008, N Engl J Med; Daly 2009, Nat Genet
+B*57:01	drug	abacavir hypersensitivity; flucloxacillin liver injury (rare even in carriers; routine testing before flucloxacillin is not recommended)	18256392,19483685	Mallal 2008, N Engl J Med; Daly 2009, Nat Genet
 B*58:01	drug	allopurinol severe skin reactions	15743917	Hung 2005, Proc Natl Acad Sci U S A
 B*15:08	drug-limited	carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B*15:02); limited evidence, no CPIC prescribing recommendation	29392710	Phillips 2018, Clin Pharmacol Ther
 B*15:11	drug-limited	carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B*15:02); limited evidence, no CPIC prescribing recommendation	21204807,29392710	Kaniwa 2010, Epilepsia; Phillips 2018, Clin Pharmacol Ther
