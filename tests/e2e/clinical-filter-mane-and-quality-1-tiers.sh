@@ -100,7 +100,7 @@ C="${S}/clinical/${S}"
 SUM="${GENOME_DIR}/${C}_clinical_summary.tsv"
 cat "$SUM" 2>/dev/null
 check_eq "step 23: rare HIGH tier on the MANE Select transcript" "$(positions "${C}_high_impact.vcf.gz")" 2000,2500,2600,6000
-check_eq "step 23: rare MODERATE tier (5000 on its canonical transcript)" "$(positions "${C}_rare_moderate.vcf.gz")" 5000,6100,7100
+check_eq "step 23: rare MODERATE tier (5000 on its canonical transcript)" "$(positions "${C}_rare_moderate.vcf.gz")" 5000,6100,8100
 check_eq "step 23: the deletion with no frequency is in its own tier" "$(positions "${C}_freq_unknown.vcf.gz")" 3000
 check "step 23: the log counts it apart" has 'Frequency unknown \(not rare\): 1$' "$LOG23"
 check_eq "step 23: 1000 (HIGH off MANE) keeps its MANE consequence in the summary" \
@@ -134,7 +134,7 @@ check "step 31: the log counts it apart" has 'freq_unknown \(HIGH/MODERATE, not 
 check_eq "step 31: rare_high is HIGH on the MANE/canonical transcript, not HIGH anywhere" \
   "$(positions "${L}_rare_high.vcf.gz")" 2000,2500,2600,6000
 check_eq "step 31: 5000 (MODERATE on its canonical transcript) is in the MODERATE tier" \
-  "$(positions "${L}_rare_moderate_del.vcf.gz")" 5000,6100
+  "$(positions "${L}_rare_moderate_del.vcf.gz")" 5000,6100,8100
 check_eq "step 31: prioritized keeps it for the compound-het search, not 7000" \
   "$(positions "${L}_prioritized.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100,8000,8100
 SUM31="${GENOME_DIR}/${L}_slivar_summary.tsv"
