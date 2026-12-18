@@ -1,6 +1,6 @@
 system	phenotype	genotype	confidence	note
 ABO	not determined	.	not determined	ABO c.802G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
-RhD	not determined	RHD copies by read depth 2.00	not determined	RHD pseudogene (RHD*08N.01) not checked: RHD c.609G>A: covered
+RhD	not determined	RHD copies by read depth 2.00	not determined	RHD pseudogene (RHD*08N.01) not checked: RHD c.609G>A: covered; no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab
 RhCE	not determined	.	not determined	RHCE c.307C>T: covered (no VCF genotype; BAM depth alone gives no allele call); RHCE c.676G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Kell	not determined	.	not determined	KEL c.578C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.841C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.1790T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Duffy	not determined	.	not determined	ACKR1 c.-67T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
