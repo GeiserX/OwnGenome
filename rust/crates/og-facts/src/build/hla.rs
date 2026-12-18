@@ -5,6 +5,9 @@ use pycompat::json::Value;
 use super::{Ctx, get, list, number, obj, origin, put, s, same_diplotype, section, text};
 use crate::rules::{clean_text, fact_id, gene_ok, sha256_hex};
 
+/// What every HLA drug fact says about its own reach (docs/08-hla-typing.md).
+const HLA_LIMITATION: &str = "HLA typing from short-read WGS is approximate; a negative does not rule the allele out; a clinical HLA test is needed before this drug.";
+
 /// The drug-relevant HLA alleles, subject to the run's outside-call
 /// decision and the second caller when it ran.
 pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
@@ -237,7 +240,8 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         } else if present {
             "detected"
         } else {
-            "not detected"
+            // No clinical negative: short-read typing can miss the allele.
+            "not found in the WGS typing"
         };
         let pmids: Vec<Value> = text(a, &["pmids"])
             .unwrap_or_default()
@@ -253,6 +257,13 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             tools.push(s("OptiType"));
         }
         put(&mut evidence, "tools", Value::Array(tools));
+        // A negative that OptiType did not corroborate rests on one caller
+        // of unmeasured sensitivity here, so it cannot clear a drug.
+        let level = if !present && !corroborated {
+            "low"
+        } else {
+            "medium"
+        };
         let fact = obj([
             ("id", s(&fact_id("hla", &gene, &marker))),
             ("category", s("hla")),
@@ -276,7 +287,7 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             (
                 "confidence",
                 obj([
-                    ("level", s("medium")),
+                    ("level", s(level)),
                     (
                         "basis",
                         s(if lone_positive {
@@ -291,6 +302,7 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                     ),
                 ]),
             ),
+            ("limitations", Value::Array(vec![s(HLA_LIMITATION)])),
             ("sensitivity", obj([("level", s("normal"))])),
             ("origin", origin(summary, "hla", "08")),
         ]);
