@@ -36,6 +36,11 @@ const AR_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1333/";
 /// female, so the reading of a 36-37 CAG allele follows the copy count.
 const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG repeats are a reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA): it may or may not cause the disease; full penetrance starts at 38. A clinical test can confirm the size.";
 const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
+/// FRA11B: the expansion breaks the parental chromosome, not the carrier's health.
+const CBL_FRA11B_MIN: i128 = 101;
+const CBL_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/7603564/";
+const CBL_NOTE: &str = "The CBL CGG repeat is the FRA11B fragile site. An expansion does not cause Jacobsen syndrome in the person who carries it. In a few families it has been linked to a new 11q deletion in a child, and the evidence is limited. Genetic counselling can discuss what it means for children.";
+
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -450,6 +455,7 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Clinical testing can confirm the repeat length and check for interruptions. The estimate alone cannot predict whether symptoms will develop.",
             ZFHX3_CITATION,
         ),
+        "CBL" if n >= CBL_FRA11B_MIN => ("review", CBL_NOTE, CBL_CITATION),
         _ => return None,
     };
     Some(ClinicalBand {
@@ -606,6 +612,9 @@ fn apply_clinical_policy(
         {
             band.status = "uncertain";
             band.note = match locus {
+                "CBL" => {
+                    "The short-read estimate does not resolve the size of this CBL CGG repeat, the FRA11B fragile site. An expansion does not cause Jacobsen syndrome in the person who carries it. In a few families it has been linked to a new 11q deletion in a child, and the evidence is limited. A clinical test can confirm the size."
+                }
                 "FGF14" => {
                     "The short-read estimate does not resolve a clinical size range. Confirm both repeat size and GAA purity with a clinical assay before interpreting this FGF14 result."
                 }
@@ -1104,6 +1113,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "PRNP"
                     | "ZFHX3"
                     | "AR"
+                    | "CBL"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.

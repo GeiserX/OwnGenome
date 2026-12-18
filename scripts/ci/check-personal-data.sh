@@ -165,6 +165,7 @@ rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:AD
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t0/1:12/{n}:12-12/{n}-{n}:SPANNING/SPANNING:8/8
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t0/1:21/{n}:21-21/{ci}:SPANNING/SPANNING:8/8
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t1/2:30/37:30-30/37-37:SPANNING/SPANNING:9/7
+rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t0/1:20/{n}:20-20/{n}-{n}:SPANNING/{so}:8/8
 tests/smoke/commands.tsv                      HTT at 19/45 repeats
 tests/smoke/commands.tsv                      ATXN3 at 22/24 repeats
 rust/crates/og-facts/tests/facts.rs           "rs2231142 G/G"
