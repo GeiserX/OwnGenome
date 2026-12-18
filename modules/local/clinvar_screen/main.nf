@@ -18,7 +18,11 @@
     Two neighbouring records that can be one allele are also matched as their
     combined allele (og clinvar join-adjacent): a matched combined
     record is a hit of its own (INFO/PGP_JOINED_FROM) and its parts are
-    marked PGP_PART_OF.
+    marked PGP_PART_OF. A hit outside one, with a called variant at most 10
+    bases away that can sit on its haplotype, is marked PGP_NEIGHBOUR: the
+    combined change may alter the same codon or reading frame. With
+    GENCODE's gene lines (--hla_genes) a neighbour outside the hit's gene is
+    left out; without them each is marked gene_unchecked.
 
     A hit whose call has a genotype quality below ext.min_gq (default 30) or
     a depth below ext.min_dp (default 10) is a low-confidence call; a floor
@@ -81,6 +85,8 @@ process CLINVAR_SCREEN {
     path(reference)
     path(reference_fai)
     path(sites, stageAs: 'deep_intronic_sites.tsv')
+    // GENCODE's gene lines (--hla_genes), or []: the neighbour gene check.
+    path(genes, stageAs: 'gencode_genes.gtf')
 
     output:
     // The emit keeps its old name (isec_dir) so workflows/pgx.nf needs no change;
@@ -105,6 +111,8 @@ process CLINVAR_SCREEN {
     def floor_line = (min_gq.toString() == '30' && min_dp.toString() == '10') ? '' : "##PGP_CALL_FLOOR=GQ=${min_gq},DP=${min_dp}"
     def has_gvcf = gvcf ? 'yes' : 'no'
     def has_conflicting = conflicting ? 'yes' : 'no'
+    def genes_arg = genes ? '--genes gencode_genes.gtf' : ''
+    def genes_notice = genes ? '' : 'echo "NOTICE: no GENCODE gene annotation (--hla_genes); the called neighbours of ClinVar hits are not checked against their gene"'
     """
     set -euo pipefail
 
@@ -256,8 +264,10 @@ process CLINVAR_SCREEN {
     # (annotate -a needs an indexed target, so the shared records go to a file first.)
     # --no-version: no command line, with ClinVar's absolute path, in the header.
     # Last, the tag pass marks each part of a matched combined allele
-    # (PGP_PART_OF), and two hits in one gene that can be one allele but
-    # matched no combined record (PGP_ONE_ALLELE).
+    # (PGP_PART_OF), two hits in one gene that can be one allele but
+    # matched no combined record (PGP_ONE_ALLELE), and, from the split calls,
+    # a hit with a called variant at most 10 bases away that can sit on its
+    # haplotype (PGP_NEIGHBOUR, cis or phase unknown).
     # The condition goes on too, as scripts/06 copies it: CLNDN (ClinVar's
     # disease name) and CLNDISDB (its disease database ids), so a later step
     # can tell which of a gene's diseases ClinVar asserted. bcftools annotate
@@ -273,8 +283,9 @@ process CLINVAR_SCREEN {
     bcftools annotate --no-version -a "\${CLINVAR_PLP}" --pair-logic exact \\
         -c "\${clinvar_cols}" -Ou shared.vcf.gz \\
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
+    ${genes_notice}
     # Keep the record count with the VCF so step 39 can detect a truncated copy.
-    og clinvar join-adjacent --mode tag hits_untagged.vcf > hits_tagged.vcf
+    og clinvar join-adjacent --mode tag --calls ${meta.id}_pass.vcf.gz ${genes_arg} hits_untagged.vcf > hits_tagged.vcf
     awk -v l="${floor_line}" '
         NR == FNR { if (\$0 !~ /^#/) n++; next }
         /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l }

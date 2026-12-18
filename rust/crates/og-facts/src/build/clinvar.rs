@@ -119,6 +119,7 @@ fn trans_fact(
     left: &Value,
     right: &Value,
     notes: [Option<&str>; 2],
+    neighbours: [Option<&str>; 2],
     paralog_gene: bool,
 ) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
@@ -167,6 +168,12 @@ fn trans_fact(
     let mut basis =
         "The carrier assessment supports the phase. Confirm the research result clinically."
             .to_owned();
+    for (index, note) in neighbours.into_iter().enumerate() {
+        if let Some(note) = note {
+            basis.push_str(&format!(" Variant {}: {note}.", index + 1));
+        }
+    }
+
     if paralog_gene {
         basis.push_str(&format!(
             " {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position). Confirm both variants with a clinical test that tells the copies apart."
@@ -289,7 +296,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
     let mut trans_facts = BTreeMap::<
         &str,
         (
-            BTreeMap<String, (Value, Option<String>)>,
+            BTreeMap<String, (Value, Option<String>, Option<&str>)>,
             BTreeSet<[&str; 2]>,
         ),
     >::new();
@@ -482,6 +489,14 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        // A called neighbour on the hit's allele (step 06's PGP_NEIGHBOUR):
+        // the person's allele may hold a combined change ClinVar did not
+        // classify, so the single record's call is not high confidence.
+        let neighbour = text(h, &["neighbour"]);
+        if let Some(n) = neighbour {
+            conf = "medium";
+            basis = format!("{basis}; {n}");
+        }
         if cdna_flagged {
             conf = "low";
             basis = format!(
@@ -680,7 +695,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             let mut keys = [*a, *b];
             keys.sort_unstable();
             let (by_allele, witnesses) = trans_facts.entry(assessed_gene).or_default();
-            by_allele.insert(at, (fact, construct_note));
+            by_allele.insert(at, (fact, construct_note, neighbour));
             witnesses.insert(keys);
         } else {
             ctx.push(fact);
@@ -691,7 +706,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let mut candidates = Vec::new();
         let mut endpoints = Vec::new();
         for [a, b] in witnesses {
-            let (Some((left, left_note)), Some((right, right_note))) =
+            let (Some((left, left_note, n1)), Some((right, right_note, n2))) =
                 (by_allele.get(a), by_allele.get(b))
             else {
                 continue;
@@ -713,6 +728,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     left,
                     right,
                     [left_note, right_note].map(Option::as_deref),
+                    [*n1, *n2],
                     paralog.contains(gene)
                         || text(left, &["gene"]).is_some_and(|g| paralog.contains(g)),
                 )
@@ -752,7 +768,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 }
             }
         }
-        for (fact, _) in by_allele.into_values() {
+        for (fact, _, _) in by_allele.into_values() {
             if !paired.contains(text(&fact, &["id"]).unwrap_or_default()) {
                 ctx.push(fact);
             }
@@ -785,6 +801,7 @@ mod trans_id_tests {
             &left,
             &right,
             [Some(long_a.as_str()), Some(long_b.as_str())],
+            [None, None],
             true,
         )
         .expect("trans_fact should produce a combined fact");

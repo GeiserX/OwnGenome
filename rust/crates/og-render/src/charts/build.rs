@@ -159,16 +159,24 @@ fn hit_anchor(i: usize) -> &'static str {
     }
 }
 
-/// `GENE chrom:pos REF>ALT`.
+/// Keep the hit’s qualification in both the star and genome tooltips.
 fn hit_label(h: &Value, path: &str) -> Result<String, Malformed> {
-    Ok(format!(
+    let mut label = format!(
         "{} {}:{} {}>{}",
         s_truthy(h, "gene", ".", path)?,
         py(need(h, "chrom", path)?)?,
         py(need(h, "pos", path)?)?,
         s_or(h, "ref", "", path)?,
         s_or(h, "alt", "", path)?
-    ))
+    );
+    if let Some(Value::Str(note)) = get(h, "neighbour", path)?
+        && !note.is_empty()
+    {
+        label.push_str(" (");
+        label.push_str(note);
+        label.push(')');
+    }
+    Ok(label)
 }
 
 /// `^(chr[0-9XYM]+):([0-9]+)-([0-9]+)$`, where `$` also matches before a

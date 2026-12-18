@@ -1101,7 +1101,8 @@ workflow {
         BAM_ANALYSIS.out.hla_optitype,
         ch_medications,
         ch_inhibitors,
-        ch_contraindications
+        ch_contraindications,
+        ch_hla_genes
     )
 
     // ═══════════════════════════════════════════════════════════════════

@@ -3899,3 +3899,99 @@ fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
         "{complete_limits:?}"
     );
 }
+
+/// Step 06's neighbour note on the synthetic hit chr22:30000210 C>T
+/// (SYNTH2) with a called C>G one base away in the same gene; the same
+/// hit and neighbour as the og-clinvar, og-render and og-live regressions.
+const NEIGHBOUR: &str = "a called variant chr22:30000211 C>G sits 1 bp away (phase unknown, in the hit's gene); no ClinVar record of the combined change matched, and it may alter the same codon or reading frame, so this single-record classification may not apply";
+
+#[test]
+fn a_called_neighbour_lowers_the_clinvar_fact_to_medium_and_says_why() {
+    let record = |extra: &str| {
+        format!(
+            r#"{{"stars":1,"chrom":"chr22","pos":30000210,"ref":"C","alt":"T","genotype":"het",
+            "gene":"SYNTH2","significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false{extra}}}"#
+        )
+    };
+    // A read count: the run had reads, so a call over the floor is high.
+    let sections = |r: String| {
+        format!(
+            r#""read_count":{{"state":"ok","data":{{}}}},"clinvar":{{"state":"ok","data":{{"hits":[{r}]}}}}"#
+        )
+    };
+    let synth2 = |b: &Built| -> Value {
+        facts(b)
+            .iter()
+            .find(|f| st(f, &["gene"]) == "SYNTH2")
+            .cloned()
+            .unwrap_or_else(|| panic!("{:?}", facts(b)))
+    };
+    let (plain, _) = run("neighbour-none", &sections(record("")));
+    let plain = synth2(&plain);
+    assert_eq!(st(&plain, &["confidence", "level"]), "high", "{plain:?}");
+    let (b, _) = run(
+        "neighbour",
+        &sections(record(&format!(
+            r#","combined_allele":"{NEIGHBOUR}","neighbour":"{NEIGHBOUR}""#
+        ))),
+    );
+    let f = synth2(&b);
+    assert_eq!(st(&f, &["confidence", "level"]), "medium", "{f:?}");
+    let basis = st(&f, &["confidence", "basis"]);
+    assert!(basis.starts_with("GQ 60, DP 35; "), "{basis}");
+    assert!(
+        basis.contains("chr22:30000211 C>G") && basis.contains("may not apply"),
+        "{basis}"
+    );
+}
+
+#[test]
+fn a_trans_pair_keeps_each_called_neighbour() {
+    let sites = [117_300_000, 117_300_400];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr7:{pos} {reference}>{alternate}")
+    });
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"CFTR","variant":"{key}","genotype":"het",
+        "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    for mask in 0..4 {
+        let hits = sites.iter().enumerate().map(|(i,&pos)| {
+            let mut h = hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None);
+            if mask & (1 << i) != 0 {
+                h = h.replacen('{', &format!(r#"{{"neighbour":"nearby call at locus {i}, single-record classification may not apply","#), 1);
+            }
+            h
+        }).collect::<Vec<_>>().join(",");
+        let (b, _) = run(
+            &format!("pair-neighbour-{mask}"),
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let calls = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(arr(calls[0], "variants").len(), 2);
+        let Some(Value::Str(basis)) = get(calls[0], &["confidence", "basis"]) else {
+            panic!()
+        };
+        assert!(basis.contains("supports the phase"));
+        for i in 0..2 {
+            assert_eq!(
+                basis.contains(&format!(
+                    "nearby call at locus {i}, single-record classification may not apply"
+                )),
+                mask & (1 << i) != 0
+            );
+        }
+    }
+}
