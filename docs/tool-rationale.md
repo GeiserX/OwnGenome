@@ -143,7 +143,7 @@ Manta also writes `candidateSmallIndels.vcf.gz`. It holds unscored, ungenotyped 
 
 ### Delly: strengths and role
 
-- **Calls inversions and translocations.** Delly combines all three signal types (paired-end, split-read, read-depth) and calls inversions (INV) and breakend events (BND) as well as deletions and duplications. The pipeline uses it alongside Manta and TIDDIT (and GRIDSS, opt-in); no benchmark here ranks it first for these types.
+- **Calls inversions and translocations.** Delly finds inversions (INV), breakend events (BND), deletions and duplications from paired-end and split-read evidence, then adds read depth to each call it found. A default run uses it alongside Manta. TIDDIT and GRIDSS are opt-in (`TIDDIT=true`, `GRIDSS=true`), so a default run has no TIDDIT calls. No benchmark here ranks Delly first for these types.
 - **Sensitivity not compared.** Only Manta is scored against a truth set here (HG002, all PASS SVs of at least 50 bp: recall 0.23, [accuracy](accuracy.md)). There is no matching recall for Delly, and a larger call count alone does not show that a caller finds more real events.
 - **Higher false positive rate.** More calls can mean more false calls. Step 22 marks the calls that two or more callers agree on, and the reports show that support. Agreement with Manta is not independent proof: both callers read split and paired reads.
 
