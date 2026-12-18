@@ -88,8 +88,11 @@ echo "  Population most similar to ${SAMPLE}: $(awk -F'\t' '$1 == "population" {
 # A low-confidence match (pgsc_calc's flag, a top probability under 0.5) or a
 # vote split between two groups each at 0.2 or more (og summary collect's
 # rule, docs/26-ancestry.md) is said here too, with the two top groups.
+# When variants_only is True, population_low_confidence reflects input bias
+# rather than a split vote, so only the probabilities trigger the split line.
 SPLIT=$(awk -F'\t' '
   $1 == "population_low_confidence" {low = $2}
+  $1 == "variants_only" {vonly = $2}
   $1 ~ /^probability_/ && $2 ~ /^[0-9.eE+-]+$/ {
     g = substr($1, 13); v = $2 + 0
     if (n == 0 || v > a || (v == a && g < an)) {b = a; bn = an; a = v; an = g}
@@ -97,7 +100,9 @@ SPLIT=$(awk -F'\t' '
     n++
   }
   END {
-    if (n == 0 || (low != "True" && (n < 2 || b < 0.2))) exit
+    if (n == 0) exit
+    split_prob = (a < 0.5) || (n >= 2 && b >= 0.2)
+    if (vonly == "True" ? !split_prob : (low != "True" && (n < 2 || b < 0.2))) exit
     printf "%s %s", an, a
     if (n >= 2) printf ", %s %s", bn, b
   }' "$OUT")
