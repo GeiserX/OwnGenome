@@ -1933,3 +1933,34 @@ fn v281l_reads_as_a_non_classic_allele() {
     let risk = cell(&rows, "CYP21A2", "offspring_risk");
     assert!(risk.contains("1 in 4"), "{risk}");
 }
+
+#[test]
+fn v281l_with_other_conversion_sites_qualifies_mild_note() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-v281l-mixed");
+    let conversion = |sites: &str| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nmodule_total\t4\n\
+             expected_total\t4\nfinding\tconversion\nconversion_sites\t{sites}\n"
+        )
+    };
+    let a = format!("A={}", t.put("a.tsv", &conversion("PSV_In2G,PSV_V281L")));
+    let b = format!("B={}", t.put("b.tsv", &conversion("PSV_V281L")));
+    let (rc, log, rows, _) = empty_screen(&f, &t, "mixed", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    let fa = cell(&rows, "CYP21A2", "findings_a");
+    assert!(
+        !fa.contains("usually has non-classic (mild) CAH"),
+        "mixed conversion sites must not resolve as usually non-classic: {fa}"
+    );
+    assert!(
+        fa.contains("other conversion sites are also listed")
+            && fa.contains("the mild-form interpretation does not apply"),
+        "mixed conversion sites must qualify the V281L note: {fa}"
+    );
+    let fb = cell(&rows, "CYP21A2", "findings_b");
+    assert!(
+        fb.contains("usually has non-classic (mild) CAH"),
+        "isolated V281L still keeps the non-classic note: {fb}"
+    );
+}
