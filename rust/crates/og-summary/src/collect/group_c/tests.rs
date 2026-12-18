@@ -972,27 +972,28 @@ fn cnvpytor_ignores_nan_evalue_calls() {
     assert_eq!(at(data, &["significant_filtered"]), &Value::Int(1));
 }
 
-/// One PABPN1 (GCN)11 allele is a polymorphism (about 2% of people) and
-/// causes oculopharyngeal muscular dystrophy only on both copies or beside
-/// an expanded allele (Brais et al. 1998, doi:10.1038/ng0298-164).
+/// One PABPN1 (GCN)11 allele beside a sized normal allele stays in `review`
+/// with cautious wording: GeneReviews NBK1126 (Table 3; Richard et al. 2017)
+/// lists affected 10/11 heterozygotes alongside the polymorphic, recessive,
+/// and modifier roles (Brais et al. 1998, doi:10.1038/ng0298-164).
 #[test]
-fn one_pabpn1_gcn11_allele_beside_a_normal_allele_is_not_a_repeat_result() {
-    for (gt, counts, ci, support, wanted, in_flagged) in [
+fn one_pabpn1_gcn11_allele_beside_a_normal_allele_stays_in_review() {
+    for (gt, counts, ci, support, wanted, single_note) in [
         (
             "0/1",
             "10/11",
             "10-10/11-11",
             "SPANNING/SPANNING",
-            "normal",
-            false,
+            "review",
+            true,
         ),
         (
             "0/1",
             "11/10",
             "11-11/10-10",
             "SPANNING/SPANNING",
-            "normal",
-            false,
+            "review",
+            true,
         ),
         (
             "1/1",
@@ -1000,7 +1001,7 @@ fn one_pabpn1_gcn11_allele_beside_a_normal_allele_is_not_a_repeat_result() {
             "11-11/11-11",
             "SPANNING/SPANNING",
             "review",
-            true,
+            false,
         ),
         (
             "1/2",
@@ -1008,17 +1009,18 @@ fn one_pabpn1_gcn11_allele_beside_a_normal_allele_is_not_a_repeat_result() {
             "11-11/13-13",
             "SPANNING/SPANNING",
             "action",
-            true,
+            false,
         ),
         // The normal-looking allele must be sized with its whole interval
-        // at 10 or less, else the (GCN)11 allele keeps its review grade.
+        // at 10 or less to get the single-(GCN)11 note; otherwise the generic
+        // PABPN1 11-repeat review note applies.
         (
             "0/1",
             "10/11",
             "10-11/11-11",
             "SPANNING/SPANNING",
             "review",
-            true,
+            false,
         ),
         (
             "0/1",
@@ -1026,7 +1028,7 @@ fn one_pabpn1_gcn11_allele_beside_a_normal_allele_is_not_a_repeat_result() {
             "10-10/11-11",
             "FLANKING/SPANNING",
             "review",
-            true,
+            false,
         ),
     ] {
         let d = Dir::new("repeat-pabpn1-gcn11");
@@ -1044,13 +1046,20 @@ fn one_pabpn1_gcn11_allele_beside_a_normal_allele_is_not_a_repeat_result() {
         );
         let note = text(at(locus, &["clinical_note"]));
         assert_eq!(
-            note.contains("does not cause oculopharyngeal muscular dystrophy on its own"),
-            wanted == "normal",
+            note.contains("reported in some affected people; confirm with clinical testing"),
+            single_note,
+            "{counts}: {note}"
+        );
+        assert!(
+            !note.contains("does not cause oculopharyngeal muscular dystrophy on its own"),
             "{counts}: {note}"
         );
         let Value::Array(flagged) = at(card, &["flagged"]) else {
             panic!("flagged is a list")
         };
-        assert_eq!(!flagged.is_empty(), in_flagged, "{counts} {ci} {support}");
+        assert!(
+            !flagged.is_empty(),
+            "{counts} {ci} {support} must stay flagged"
+        );
     }
 }
