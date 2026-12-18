@@ -224,11 +224,13 @@ pub fn check_markers(path: &str, cn_loci: Option<&str>) -> Result<Vec<String>, E
     for m in sites.values() {
         if let Some(first) = seen.insert((m.chrom.as_str(), m.pos), m.name.as_str()) {
             // The weak Jra allele shares a null row's position and REF; the
-            // reader keeps both apart by their ALT.
+            // reader keeps both apart by their ALT, so their ALTs must not overlap.
             let weak_beside_null = [first, m.name.as_str()].contains(&rules::JR_WEAK)
-                && sites
-                    .get(first)
-                    .is_some_and(|f| f.ref_ == m.ref_ && f.system == m.system);
+                && sites.get(first).is_some_and(|f| {
+                    f.ref_ == m.ref_
+                        && f.system == m.system
+                        && !f.alt.split(',').any(|a| m.alt.split(',').any(|b| a == b))
+                });
             if !weak_beside_null {
                 shared.insert(format!("{first} and {}", m.name));
             }
