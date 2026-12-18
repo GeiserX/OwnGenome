@@ -230,7 +230,7 @@ grep -q 'WARNING: mosdepth is not in --tools' "${NFW}/out.txt" || fail "MITO_VAR
 grep -qF "contains('mosdepth') ? '' : '--numt-default'" "$MOD" \
   || fail "MITO_VARIANTS_ANNOTATE does not pass --numt-default without mosdepth in --tools"
 # shellcheck disable=SC2016
-grep -qF "NUMT_ARGS=\"--numt-depth \\\$(tr -d '[:space:]' < \${depth_file})\"" "$MOD" \
+grep -qF "NUMT_ARGS=\"--numt-depth \\\$(tr -d '[:space:]' < \"\${depth_file}\")\"" "$MOD" \
   || fail "MITO_VARIANTS_ANNOTATE does not pass --numt-depth from the recorded depth file"
 # shellcheck disable=SC2016
 grep -qF 'og mito annotate --vcf ${vcf} ${cv} ${gn} \${NUMT_ARGS} --out' "$MOD" \
