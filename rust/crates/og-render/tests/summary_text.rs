@@ -2158,14 +2158,14 @@ fn calls_that_could_not_be_checked_are_not_reported_as_zero_weak_calls() {
     with_reports(&d, |txt, html| {
         has(
             txt,
-            &["Genotype quality not checked: the input has no GQ, DP or AD"],
+            &["Genotype quality not checked: no GQ, DP or AD, or a partial genotype"],
         );
         assert!(!txt.contains("Weak genotype calls"), "{txt}");
         has(
             html,
             &[
                 "Genotype quality not checked",
-                "the input has no GQ, DP or AD",
+                "no GQ, DP or AD, or a partial genotype",
             ],
         );
         assert!(!html.contains("Weak genotype calls"));
@@ -2177,14 +2177,14 @@ fn calls_that_could_not_be_checked_are_not_reported_as_zero_weak_calls() {
             txt,
             &[
                 "Weak genotype calls (check the reads): 1",
-                "Unverified genotype calls (no GQ, DP or AD; array or GT-only VCF): 2",
+                "Unverified genotype calls (no GQ, DP or AD, or a partial genotype): 2",
             ],
         );
         has(
             html,
             &[
                 "Weak genotype calls",
-                "Unverified genotype calls (no GQ, DP or AD; array or GT-only VCF)",
+                "Unverified genotype calls (no GQ, DP or AD, or a partial genotype)",
             ],
         );
         assert!(!txt.contains("Genotype quality not checked"));
