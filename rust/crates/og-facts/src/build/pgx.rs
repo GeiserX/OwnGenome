@@ -384,6 +384,21 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         if !dg.is_empty() {
             put(&mut fact, "drug_guidance", Value::Array(dg));
         }
+        // Step 27 marked the call as genotyping array data, or its input
+        // VCF's header could not be read: the call and its drug guidance
+        // need clinical testing, so the fact is low confidence and says so.
+        let review = match get(row, &["call_source"]) {
+            None | Some(Value::Null) => None,
+            Some(Value::Str(source)) => og_summary::collect::pgx::call_source_review(source),
+            Some(_) => Some(og_summary::collect::pgx::UNKNOWN_SOURCE_REVIEW),
+        };
+        let (conf, basis) = match review {
+            Some(review) => {
+                guidance_limits.insert(0, s(&format!("{review}.")));
+                ("low", review.to_owned())
+            }
+            None => (conf, basis),
+        };
         if !guidance_limits.is_empty() {
             put(&mut fact, "limitations", Value::Array(guidance_limits));
         }

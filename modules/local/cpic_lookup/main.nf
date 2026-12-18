@@ -24,6 +24,9 @@
     a WARNING naming the drug, or a NOTE for one heterozygous hit in a
     recessive urea-cycle gene (a carrier); without the hits the report says
     they were not checked.
+    With PharmCAT's input VCF, a header from chip-to-vcf.sh (genotyping
+    array data) labels every gene result and drug line as an array call to
+    confirm with clinical testing.
     Fails when the report yields no gene.
 
     Equivalent to: scripts/27-cpic-lookup.sh
@@ -42,8 +45,9 @@ process CPIC_LOOKUP {
     input:
     // pypgx_summary is [] when pypgx is not in --tools; consensus is [] when
     // PGX_CONSENSUS did not run for the sample; clinvar_hits is [] when
-    // CLINVAR_SCREEN did not run for it
-    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits)
+    // CLINVAR_SCREEN did not run for it; pharmcat_vcf is PharmCAT's input
+    // VCF, whose header says whether the calls come from a genotyping array
+    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits), path(pharmcat_vcf)
     // medications is [] without --medications; inhibitors is assets/pgx_inhibitors.tsv;
     // contraindications is assets/pgx_contraindications.tsv
     path(medications)
@@ -65,6 +69,7 @@ process CPIC_LOOKUP {
     def medication_args = medications ? "--medications ${medications} --inhibitors ${inhibitors}" : ''
     def contra_args = contraindications ? "--contraindications ${contraindications}" : ''
     def hits_args = contraindications && clinvar_hits ? "--clinvar-hits ${clinvar_hits}" : ''
+    def vcf_args = pharmcat_vcf ? "--vcf ${pharmcat_vcf}" : ''
     """
     og pgx cpic-report \\
         --sample ${meta.id} \\
@@ -74,7 +79,8 @@ process CPIC_LOOKUP {
         ${consensus_args} \\
         ${medication_args} \\
         ${contra_args} \\
-        ${hits_args}
+        ${hits_args} \\
+        ${vcf_args}
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    og: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$(og --version)" "\$og_tree" > versions.yml

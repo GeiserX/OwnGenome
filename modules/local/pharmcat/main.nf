@@ -43,6 +43,11 @@
     lands there and logback prints nothing; scripts/07-pharmacogenomics.sh
     runs the jar in /tmp for the same reason.
 
+    PharmCAT's own HTML report shows the same diplotypes and drug
+    recommendations as CPIC_LOOKUP. When the sample's VCF holds genotyping
+    array calls (a chip-to-vcf.sh header), or its header cannot be read,
+    og pgx html-warning puts CPIC_LOOKUP's warning at the top of the report.
+
     Equivalent to: scripts/07-pharmacogenomics.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -114,8 +119,10 @@ process PHARMCAT {
     input:
     // outside_calls is [] when PGX_CONSENSUS did not run for the sample,
     // mito_vcf is [] when MITO_VARIANTS did not, bam and bai are [] [] for a
-    // sample without a BAM
-    tuple val(meta), path(preprocessed_vcf), path(outside_calls), path(mito_vcf), path(bam), path(bai)
+    // sample without a BAM; source_vcf is the sample's VCF before
+    // preprocessing, whose header says whether it holds genotyping array calls
+    tuple val(meta), path(preprocessed_vcf), path(outside_calls), path(mito_vcf), path(bam), path(bai),
+        path(source_vcf, stageAs: 'source-vcf/*')
 
     output:
     tuple val(meta), path("*.report.html"),  emit: html_report
@@ -176,6 +183,9 @@ process PHARMCAT {
         -bf ${meta.id} \\
         -reporterJson \\
         -reporterHtml
+    # PharmCAT's own HTML shows the same calls as CPIC_LOOKUP: array input
+    # (chip-to-vcf.sh), or a header that cannot be read, gets its warning.
+    og pgx html-warning --vcf ${source_vcf} --html ${meta.id}.report.html
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
