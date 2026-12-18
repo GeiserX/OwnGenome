@@ -612,10 +612,11 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
             let r = bim.rows[i];
             let c = bim.at(r.chrom);
             if !names.contains_key(c) {
-                let path = maps.join(format!("chr{c}.map"));
+                let chrom_name = format!("chr{c}");
+                let path = maps.join(format!("{chrom_name}.map"));
                 if !path.is_file() {
                     return Err(Fail(format!(
-                        "{} is missing: the blocks are cut on the genetic map; run scripts/setup.sh --ancestry-fine-panel again",
+                        "the panel has no genetic map for {chrom_name} ({} is missing): the blocks are cut on the genetic map; run scripts/setup.sh --ancestry-fine-panel again",
                         path.display()
                     )));
                 }
@@ -1113,6 +1114,30 @@ mod tests {
             "{err}"
         );
         assert!(!w.d.0.join("out").exists(), "a refusal writes nothing");
+    }
+
+    #[test]
+    fn a_missing_genetic_map_stops_the_projection_naming_the_chromosome() {
+        // With --maps given, a missing genetic map stops the projection both
+        // with the bootstrap on and with --bootstrap 0, naming the chromosome
+        // and telling the user to reinstall the panel.
+        let w = world("proj-missing-map", 200, 10, [0.6, 0.3, 0.1], 7);
+        std::fs::remove_file(w.d.0.join("panel/maps/chr22.map")).unwrap();
+        for boot in ["0", "4"] {
+            let (rc, _, err) = w.project_default(&["--bootstrap", boot, "--min-autosomes", "2"]);
+            assert_eq!(rc, 1, "boot={boot}: {err}");
+            assert!(
+                err.contains("the panel has no genetic map for chr22")
+                    && err.contains(
+                        "chr22.map is missing): the blocks are cut on the genetic map; run scripts/setup.sh --ancestry-fine-panel again"
+                    ),
+                "boot={boot}: {err}"
+            );
+            assert!(
+                !w.d.0.join("out").exists(),
+                "boot={boot}: a refusal writes nothing"
+            );
+        }
     }
 
     #[test]
