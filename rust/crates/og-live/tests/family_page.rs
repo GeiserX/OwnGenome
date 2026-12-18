@@ -810,6 +810,25 @@ fn the_members_side_by_side() {
 }
 
 #[test]
+fn the_haplogroup_rows_carry_the_one_line_note() {
+    use og_render::notes::{MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE};
+    let sb = side_by_side(&names(&["A", "B", "C"]), &abc());
+    let note = |g: &str, l: &str| row(&sb, g, l).map(|r| at(r, &["note"]).clone());
+    assert_eq!(
+        note("Haplogroups", "Mitochondrial"),
+        Some(Value::Str(MT_HAPLOGROUP_NOTE.into())),
+        "the mitochondrial haplogroup row carries the report's note"
+    );
+    assert_eq!(
+        note("Haplogroups", "Y chromosome"),
+        Some(Value::Str(Y_HAPLOGROUP_NOTE.into())),
+        "the Y haplogroup row carries the report's note"
+    );
+    // control: a row that is no haplogroup carries no note
+    assert_eq!(note("Blood groups", "ABO"), Some(Value::Null));
+}
+
+#[test]
 fn a_summary_linking_out_of_its_run_is_never_read() {
     let root = tmp("root");
     let run = root.join("A");

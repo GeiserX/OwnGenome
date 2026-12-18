@@ -1,0 +1,30 @@
+#!/usr/bin/awk -f
+# The haplogroup haplogrep3 called, and the reports' note under it
+# (og-render notes.rs MT_HAPLOGROUP_NOTE, word for word), as step 12 and the
+# Nextflow MITO_HAPLOGROUP task print them:
+#
+#   awk -f haplogrep3-call TABLE
+#
+# TABLE is haplogrep3's classify output: a header row, then one row per
+# sample, its values in double quotes. Only the first sample's Haplogroup
+# and Quality are printed, never its other columns (the sample id, the
+# polymorphisms of --extend-report). A table that is empty, holds only its
+# header or has no Haplogroup value gives "Haplogroup: not called" and no
+# note: there is no haplogroup to read.
+BEGIN { FS = "\t" }
+NR == 1 {
+    for (i = 1; i <= NF; i++) { h = $i; gsub(/"/, "", h); c[h] = i }
+    next
+}
+NR == 2 && ("Haplogroup" in c) {
+    hg = $c["Haplogroup"]; gsub(/"|^[ \r]+|[ \r]+$/, "", hg)
+    if ("Quality" in c) { q = $c["Quality"]; gsub(/"|^[ \r]+|[ \r]+$/, "", q) }
+}
+END {
+    if (hg == "") {
+        print "Haplogroup: not called (haplogrep3 wrote no haplogroup in " ARGV[1] ")"
+        exit 0
+    }
+    print "Haplogroup: " hg (q != "" ? " (quality " q ")" : "")
+    print "The mitochondrial haplogroup follows one line only, the direct maternal line (your mother, her mother and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry."
+}

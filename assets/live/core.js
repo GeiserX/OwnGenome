@@ -559,6 +559,8 @@
         var out = { group: row.group, label: row.label,
           values: row.values.map(function (v, i) { return gated(sb.members[i]) ? 'closed' : v; }),
           stale: (row.stale || []).map(function (v, i) { return gated(sb.members[i]) ? false : v; }) };
+        // A haplogroup row's note (one line of ancestry only) goes with its row, so it shows only when the row does.
+        if (typeof row.note === 'string') { out.note = row.note; }
         var key = JSON.stringify(out);
         if (!seenRows[key]) { seenRows[key] = true; sb.rows.push(out); }
       });

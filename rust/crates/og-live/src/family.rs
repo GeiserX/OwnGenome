@@ -1342,12 +1342,26 @@ pub fn side_by_side_in(
                 values.push(v);
                 stale.push(Value::Bool(st));
             }
-            obj([
+            // a haplogroup row carries the report's note: it follows one line of ancestry only
+            let note = match (g.as_str(), &label) {
+                ("Haplogroups", Value::Str(l)) if l == "Mitochondrial" => {
+                    Some(og_render::notes::MT_HAPLOGROUP_NOTE)
+                }
+                ("Haplogroups", Value::Str(l)) if l == "Y chromosome" => {
+                    Some(og_render::notes::Y_HAPLOGROUP_NOTE)
+                }
+                _ => None,
+            };
+            let mut row = obj([
                 ("group", Value::Str(g)),
                 ("label", label),
                 ("values", Value::Array(values)),
                 ("stale", Value::Array(stale)),
-            ])
+            ]);
+            if let (Some(n), Value::Object(o)) = (note, &mut row) {
+                o.insert("note".into(), s(n));
+            }
+            row
         })
         .collect();
     obj([

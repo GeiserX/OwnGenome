@@ -3,7 +3,7 @@
 //! it, and one row per level of the walk.
 
 use crate::model::{Card, Cell, Inline, Layout, Line, Malformed, State, Summary, Table};
-use crate::notes::{EXPLORE_NOTE, Y_TREE_NOTE};
+use crate::notes::{EXPLORE_NOTE, Y_HAPLOGROUP_NOTE, Y_TREE_NOTE};
 use crate::sections::ancestry::{
     Align, explore_html, get_text, list, need_align, need_text, py_or, shown,
 };
@@ -122,8 +122,24 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         ));
     }
     w.push(format!("  {Y_TREE_NOTE}"));
+    // A placement without a Yleaf call above (no block, or insufficient
+    // markers) is the only Y haplogroup the reader sees, so it carries the
+    // one-line note itself.
+    let yleaf = s.section("y_haplogroup");
+    if placed(d, PATH)?
+        && !(yleaf.state.ran() && crate::sections::haplogroups::yleaf_called(&yleaf))
+    {
+        w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
+    }
     w.push(String::new());
     Ok(w)
+}
+
+/// Whether `og y tree-place` placed the sample on a branch: a section
+/// without a placement holds no Y haplogroup.
+fn placed(d: &pycompat::json::Value, path: &str) -> Result<bool, Malformed> {
+    let hg = get_text(d, "haplogroup", ".", path)?;
+    Ok(hg != og_summary::collect::group_c::Y_TREE_NO_PLACEMENT && hg != ".")
 }
 
 /// The HTML report's card, when step 37 placed the sample on the tree.
@@ -209,6 +225,13 @@ pub fn card(s: &Summary) -> Result<Option<Card>, Malformed> {
             c.caveats.push(EXPLORE_NOTE);
         }
         c.caveats.push(Y_TREE_NOTE);
+        let yleaf = s.section("y_haplogroup");
+        if placed(d, PATH)?
+            && !(crate::sections::haplogroups::shows_body(&yleaf)
+                && crate::sections::haplogroups::yleaf_called(&yleaf))
+        {
+            c.caveats.push(Y_HAPLOGROUP_NOTE);
+        }
     }
     Ok(Some(html::card(&sec, c)?))
 }

@@ -65,6 +65,8 @@ docker run --rm --network none -v "${GENOME_DIR}:/genome" "${HAPLOCHECK_IMAGE}" 
 | `mito/${SAMPLE}_chrM_for_haplogroup.vcf.gz` | the chrM calls both tools read |
 | `mito/${SAMPLE}_chrM.fasta` | the mtDNA sequence, the file the services below read (about 17 kB). The Nextflow pipeline publishes the same file there (`MITO_EXTRACT_CHRM`) |
 
+When it ends, the step prints the haplogroup and its quality, with the reports' one-line note under it (a haplogroup follows the direct maternal line only), and the Nextflow task does the same (`bin/haplogrep3-call`). An empty or header-only table prints "Haplogroup: not called" and no note.
+
 Both reports (step 24 and the text report) show the haplogroup and the contamination status, or "not checked" when the input was the step 03 VCF, and the links of the next section built from the haplogroup.
 
 The FASTA is the reference chrM (the rCRS, in GRCh38) with the sample's majority alleles applied: the Mutect2 calls with an allele fraction of 0.5 or more, or the haploid and homozygous ALT calls of the step 03 VCF. A position without a call reads as the reference, so the FASTA is only as complete as the chrM calls. A heteroplasmy below 0.5 is not in it. Mutect2 alleles at AF 0.5 to below 0.9 can therefore appear in the FASTA while absent from the haplogroup profile.

@@ -596,6 +596,10 @@ pub(super) fn haplocheck(path: &str) -> Result<(String, String), String> {
     Ok((dot("Contamination Status"), dot("Contamination Level")))
 }
 
+/// The y_tree section's `haplogroup` when `og y tree-place` placed the
+/// sample on no branch: no placement, so no Y haplogroup to read.
+pub const Y_TREE_NO_PLACEMENT: &str = "no branch has a derived call";
+
 pub fn y_haplogroup(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("y_haplogroup/{}_y_haplogroup.txt", c.s())) else {
         return Ok(None);
@@ -642,7 +646,7 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
     let mut out = Obj::new().set(
         "haplogroup",
         s(if hg.is_empty() || hg == "NA" {
-            "no branch has a derived call"
+            Y_TREE_NO_PLACEMENT
         } else {
             &hg
         }),
