@@ -276,7 +276,7 @@ process MITO_VARIANTS_ANNOTATE {
     """
     NUMT_ARGS="${numt}"
     if [ -z "\${NUMT_ARGS}" ] && [ -n "${depth_file}" ] && [ -s "${depth_file}" ]; then
-        NUMT_ARGS="--numt-depth \$(tr -d '[:space:]' < ${depth_file})"
+        NUMT_ARGS="--numt-depth \$(tr -d '[:space:]' < "${depth_file}")"
     fi
     og mito annotate --vcf ${vcf} ${cv} ${gn} \${NUMT_ARGS} --out ${meta.id}_chrM_annotated.tsv
 
