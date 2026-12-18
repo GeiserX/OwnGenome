@@ -1,0 +1,1 @@
+- The family relationship check (step 38, script and Nextflow) no longer counts reads of another ALT as reads of a somalier site's ALT. Each gVCF now goes to somalier with only its reference blocks and the records that carry the site's own two alleles; a DeepVariant call of another ALT at a site leaves the site unknown for that member.
