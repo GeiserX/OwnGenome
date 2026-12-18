@@ -1,0 +1,2 @@
+summary-collect	c-nf	nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G
+summary-collect	all-nf	all-nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G
