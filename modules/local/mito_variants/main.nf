@@ -207,7 +207,7 @@ process MITO_VARIANTS {
         -V ${prefix}_chrM_mutect2_filtered.vcf.gz \\
         --autosomal-coverage \${AUTOSOMAL_COVERAGE} \\
         -O ${prefix}_chrM_filtered.vcf.gz
-    printf '%s\n' "\${AUTOSOMAL_COVERAGE}" > ${prefix}_chrM_numt_depth.txt
+    printf '%s\\n' "\${AUTOSOMAL_COVERAGE}" > ${prefix}_chrM_numt_depth.txt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -225,7 +225,7 @@ process MITO_VARIANTS {
     """
     touch ${prefix}_chrM_filtered.vcf.gz
     touch ${prefix}_chrM_mutect2.vcf.gz.stats
-    printf '0\n' > ${prefix}_chrM_numt_depth.txt
+    printf '0\\n' > ${prefix}_chrM_numt_depth.txt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
