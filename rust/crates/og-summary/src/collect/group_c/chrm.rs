@@ -44,6 +44,43 @@ const CLINVAR_BENIGN: [&str; 4] = [
     "Benign/Likely_benign",
     "not_provided",
 ];
+/// ClinVar conditions that are a trait of cultured cells, not a disease.
+const CLINVAR_NOT_DISEASE: [&str; 1] = ["Chloramphenicol_resistance"];
+/// The reason for a record whose review status says no assertion criteria.
+const NOT_COUNTED_ZERO_STAR: &str = "0-star ClinVar record (no assertion criteria): not counted";
+/// The reason for every other 0-star row: no status, `no_classification...`
+/// or a status this reader does not know, so the reason is not established.
+const NOT_COUNTED_NO_STATUS: &str = "no recognized nonzero ClinVar review status: not counted";
+const NOT_COUNTED_NOT_DISEASE: &str =
+    "a trait of cultured cells, not a disease (ClinVar condition): not counted";
+
+/// Why a ClinVar P/LP row is not counted as a disease signal, if it is not.
+fn clinvar_not_counted(r: &DictRow) -> Option<&'static str> {
+    let review = r.get("clinvar_review").flatten().unwrap_or("").trim();
+    let conditions: Vec<&str> = r
+        .get("clinvar_condition")
+        .flatten()
+        .unwrap_or("")
+        .split('|')
+        .map(str::trim)
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    if !conditions.is_empty() && conditions.iter().all(|c| CLINVAR_NOT_DISEASE.contains(c)) {
+        Some(NOT_COUNTED_NOT_DISEASE)
+    } else if og_clinvar::ReviewStatus::parse(review.as_bytes()).stars() == 0 {
+        // At least one star (criteria provided, or better) counts. Every
+        // other status, an unknown one, or none (`.`) is 0 stars; only the
+        // explicit status is named as having no assertion criteria.
+        if review.replace(' ', "_") == "no_assertion_criteria_provided" {
+            Some(NOT_COUNTED_ZERO_STAR)
+        } else {
+            Some(NOT_COUNTED_NO_STATUS)
+        }
+    } else {
+        None
+    }
+}
+
 const MITO_DEL_TOLERANCE: i128 = 50;
 const MITO_DEL_LIST_PCT: f64 = 1.0;
 const HET_LOW: f64 = 0.05;
@@ -535,6 +572,8 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     for r in &rows {
         let terms = clinvar_terms(r.get("clinvar_significance").flatten());
         let is_plp = terms.iter().any(|t| CLINVAR_PLP.contains(t));
+        let not_counted = if is_plp { clinvar_not_counted(r) } else { None };
+        let counted = is_plp && not_counted.is_none();
         let pos = py_int(col(r, "pos")?)?;
         let rf = col(r, "ref")?.unwrap_or("");
         let al = col(r, "alt")?.unwrap_or("");
@@ -549,9 +588,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             if !is_plp {
                 continue;
             }
-            unresolved_plp += 1;
+            unresolved_plp += i128::from(counted);
         } else {
-            plp += i128::from(is_plp && !origin_unresolved);
+            plp += i128::from(counted && !origin_unresolved);
         }
         let af = r
             .get("af")
@@ -571,8 +610,13 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             if filter_unresolved {
                 o.put("filter", s(UNRESOLVED_ALLELE_FILTER));
             }
-            if is_plp && origin_unresolved {
+            // A row left out of the count is no disease signal, so its
+            // origin needs no review either.
+            if counted && origin_unresolved {
                 o.put("origin_unresolved", Value::Bool(true));
+            }
+            if let Some(why) = not_counted {
+                o.put("clinvar_not_counted", s(why));
             }
             o.put("polyc", Value::Bool(in_polyc(pos, rf, al)));
             o.put("origin_edge", Value::Bool(edge(pos, rf, al)));
@@ -786,7 +830,7 @@ mod tests {
             "chrM\t16\t.\tA\tT\t50\tPASS\t.\tGT:AF\t0/1:0.12\n\
              chrM\t16050\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.30\n\
              chrM\t8000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n",
-            "chrM\t16\tA\tT\tPASS\t0.12\t5\tPathogenic\t.\t.\t.\t.\t.\n",
+            "chrM\t16\tA\tT\tPASS\t0.12\t5\tPathogenic\treviewed_by_expert_panel\t.\t.\t.\t.\n",
         );
         assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(3));
         assert_eq!(at(&d, &["heteroplasmic_origin_edge"]), &Value::Int(2));
@@ -821,7 +865,8 @@ mod tests {
     fn after_the_shifted_pass_no_call_is_flagged_at_the_origin() {
         let body = "chrM\t16\t.\tA\tT\t50\tPASS\t.\tGT:AF\t0/1:0.12\n\
              chrM\t16050\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.30\n";
-        let annot = "chrM\t16\tA\tT\tPASS\t0.12\t5\tPathogenic\t.\t.\t.\t.\t.\n";
+        let annot =
+            "chrM\t16\tA\tT\tPASS\t0.12\t5\tPathogenic\treviewed_by_expert_panel\t.\t.\t.\t.\n";
         let mark = "chrM:16025-16569 and chrM:1-575 from the rotated chrM";
         let head = format!(
             "##fileformat=VCFv4.2\n{SHIFTED_MARK}{mark}\n\
@@ -926,6 +971,59 @@ mod tests {
     }
 
     #[test]
+    fn zero_star_and_cell_culture_clinvar_rows_are_listed_but_not_counted() {
+        let calls = "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.60\n\
+             chrM\t5000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t5001\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t5002\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t5003\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t2939\t.\tC\tA\t50\tPASS\t.\tGT:AF\t0/1:0.30\n";
+        // A 1-star disease record; four 0-star ones (no assertion
+        // criteria, a status without stars that a denylist would miss,
+        // no status (`.`), an empty status); a 1-star cell-culture trait.
+        let annot = "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0\n\
+             chrM\t5000\tC\tT\tPASS\t0.4\t1\tPathogenic\tno_assertion_criteria_provided\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t5001\tC\tT\tPASS\t0.4\t2\tLikely_pathogenic\tno_classification_for_the_single_variant\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t5002\tC\tT\tPASS\t0.4\t3\tPathogenic\t.\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t5003\tC\tT\tPASS\t0.4\t4\tPathogenic\t\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t2939\tC\tA\tPASS\t0.3\t9626\tPathogenic\tcriteria_provided,_single_submitter\tChloramphenicol_resistance\t0\t0\t0\n";
+        let field = |d: &Value, k: &str| -> Vec<Option<Value>> {
+            items(at(d, &["annotation", "variants"]))
+                .iter()
+                .map(|v| match v {
+                    Value::Object(m) => m.get(k).cloned(),
+                    _ => panic!("not an object"),
+                })
+                .collect()
+        };
+        let zero = Some(s(NOT_COUNTED_ZERO_STAR));
+        let unknown = Some(s(NOT_COUNTED_NO_STATUS));
+        let d = section(calls, annot);
+        // Only the 1-star disease record is a disease signal.
+        assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
+        assert_eq!(
+            field(&d, "clinvar_not_counted"),
+            [
+                None,
+                zero,
+                unknown.clone(),
+                unknown.clone(),
+                unknown,
+                Some(s(NOT_COUNTED_NOT_DISEASE))
+            ]
+        );
+        // With the origin unresolved (no Haplocheck report), only the
+        // counted record asks for review: a row left out of the count must
+        // not raise the live view's attention through its origin either.
+        let d = section_with_check(HEAD, calls, annot, None);
+        assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(0));
+        assert_eq!(
+            field(&d, "origin_unresolved"),
+            [Some(Value::Bool(true)), None, None, None, None, None]
+        );
+    }
+
+    #[test]
     fn edge_bounds_are_inclusive() {
         assert!(at_origin_edge(500, "C", "T"));
         assert!(!at_origin_edge(501, "C", "T"));
@@ -942,7 +1040,7 @@ mod tests {
     #[test]
     fn allele_filter_and_positive_haplocheck_gate_disease_attribution() {
         let mixed = "chrM\t3243\t.\tA\tC,G\t50\tPASS\tAS_FilterStatus=SITE|base_qual\tGT:AF\t1/2:0.08,0.6\n";
-        let annot = "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0\n";
+        let annot = "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0\n";
         let d = section(mixed, annot);
         let candidate = &items(at(&d, &["confirmed"]))[0];
         assert_eq!(at(candidate, &["filter"]), &s("base_qual"));
@@ -995,9 +1093,9 @@ mod tests {
                      chrM\t5000\t.\tC\tT\t50\tPASS\tAS_FilterStatus=SITE\tGT:AF\t0/1:0.30\n";
         for filter in ["unresolved_allele_filter", "PASS"] {
             let annot = format!(
-                "chrM\t3243\tA\tC\tPASS\t0.20\t9\tPathogenic\t.\t.\t.\t.\t.\n\
-                 chrM\t3243\tA\tG\t{filter}\t0.60\t8\tPathogenic\t.\t.\t.\t.\t.\n\
-                 chrM\t5000\tC\tT\tPASS\t0.30\t7\tLikely_pathogenic\t.\t.\t.\t.\t.\n"
+                "chrM\t3243\tA\tC\tPASS\t0.20\t9\tPathogenic\treviewed_by_expert_panel\t.\t.\t.\t.\n\
+                 chrM\t3243\tA\tG\t{filter}\t0.60\t8\tPathogenic\treviewed_by_expert_panel\t.\t.\t.\t.\n\
+                 chrM\t5000\tC\tT\tPASS\t0.30\t7\tLikely_pathogenic\treviewed_by_expert_panel\t.\t.\t.\t.\n"
             );
             let d = section(calls, &annot);
             let listed = items(at(&d, &["annotation", "variants"]));
@@ -1017,7 +1115,7 @@ mod tests {
     #[test]
     fn a_missing_or_stale_haplocheck_report_withholds_attribution() {
         let calls = "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.6\n";
-        let annot = "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0\n";
+        let annot = "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0\n";
         let t = Value::Bool(true);
         for (check, stale, why) in [
             (None, false, "has not checked these chrM calls"),
@@ -1049,7 +1147,7 @@ mod tests {
         // ClinVar P/LP call is listed at any AF: it carries the flag.
         let d = section(
             "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.03\n",
-            "chrM\t3243\tA\tG\tPASS\t0.03\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0\n",
+            "chrM\t3243\tA\tG\tPASS\t0.03\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0\n",
         );
         assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(0));
         assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
@@ -1063,7 +1161,7 @@ mod tests {
         let d = section(
             "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.07\n\
              chrM\t9000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t1:0.99\n",
-            "chrM\t3243\tA\tG\tPASS\t0.07\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0\n\
+            "chrM\t3243\tA\tG\tPASS\t0.07\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0\n\
              chrM\t9000\tC\tT\tPASS\t0.99\t7\tUncertain_significance\t.\t.\t.\t.\t.\n",
         );
         let (t, f) = (Value::Bool(true), Value::Bool(false));
