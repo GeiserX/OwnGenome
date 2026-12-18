@@ -646,8 +646,9 @@ pub struct Report<'a> {
     pub common: &'a str,
     pub cn: &'a [String],
     pub shared_cn: &'a [String],
-    /// One line per partner with an FMR1 allele in the intermediate range.
-    pub fmr1_intermediate: &'a [String],
+    /// One line per partner with an FMR1 allele in or possibly in the
+    /// intermediate range, paired with whether the intermediate band is confirmed.
+    pub fmr1_intermediate: &'a [(String, bool)],
 }
 
 impl Report<'_> {
@@ -727,12 +728,18 @@ impl Report<'_> {
             "No change in an X-linked gene of the list.",
         );
         if !self.fmr1_intermediate.is_empty() {
-            out.push(
+            let all_confirmed = self.fmr1_intermediate.iter().all(|(_, c)| *c);
+            let any_confirmed = self.fmr1_intermediate.iter().any(|(_, c)| *c);
+            let heading = if all_confirmed {
                 "FMR1 repeats in the intermediate range (45–54 CGG), not counted as findings:"
-                    .to_owned(),
-            );
+            } else if any_confirmed {
+                "FMR1 repeats in or possibly in the intermediate range (45–54 CGG), not counted as findings:"
+            } else {
+                "FMR1 repeats possibly in the intermediate range (45–54 CGG), not counted as findings:"
+            };
+            out.push(heading.to_owned());
             out.push(String::new());
-            out.extend(self.fmr1_intermediate.iter().map(|x| format!("- {x}")));
+            out.extend(self.fmr1_intermediate.iter().map(|(x, _)| format!("- {x}")));
             out.push(String::new());
         }
         self.section(
