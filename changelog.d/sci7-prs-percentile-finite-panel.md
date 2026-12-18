@@ -1,0 +1,1 @@
+- PRS: the reports, the live site and the chart show each percentile as a whole number, `>99` above 99 and `<1` below 1, and the note says how many reference people the rank comes from and that it is least certain near 0 and 100. `og prs table` writes that count as `reference_group_size` in the ancestry table; the PRS summary TSV keeps pgsc_calc's value to one decimal.
