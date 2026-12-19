@@ -250,12 +250,17 @@ if [ ! -s "${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz" ]; then
   echo "ERROR: NuMTFilterTool wrote no ${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz" >&2
   exit 1
 fi
+if [ -n "$NUMT_DEFAULT" ]; then
+  NUMT_ARGS=(--numt-default)
+else
+  NUMT_ARGS=(--numt-depth "$AUTOSOMAL_COVERAGE")
+fi
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
   /pgp-bin/og mito annotate \
     --vcf "/genome/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz" \
     --clinvar "$(cpath "$CLINVAR_VCF")" \
     --gnomad "$(cpath "$GNOMAD_MITO")" \
-    ${NUMT_DEFAULT:+"$NUMT_DEFAULT"} \
+    "${NUMT_ARGS[@]}" \
     --out "/genome/${SAMPLE}/mito/${SAMPLE}_chrM_annotated.tsv"
 
 echo "[7/8] mtDNA copy number (chrM against autosomal reads, from the BAM index)..."

@@ -463,9 +463,11 @@ fn the_cited_subset_is_well_formed_and_the_docs_print_its_ranges() {
         );
     }
     // The risk of expansion depends on the parent who passes the allele on:
-    // HTT mostly the father (GeneReviews NBK1305), FMR1 only the mother, and a
-    // gray-zone FMR1 allele does not reach a full mutation in one generation
-    // (GeneReviews NBK1384; ACMG 2021).
+    // HTT mostly the father (GeneReviews NBK1305); for FMR1, expansion to a
+    // full mutation (>200 repeats) happens only on maternal transmission with
+    // a very low chance from a gray-zone allele in one generation, while a
+    // father passes his X only to daughters and can also pass a slightly
+    // longer gray-zone allele (GeneReviews NBK1384; ACMG 2021; PMC2710706).
     let label = |l: &str| {
         rows.iter()
             .find(|r| r["locus"] == l)
@@ -477,9 +479,9 @@ fn the_cited_subset_is_well_formed_and_the_docs_print_its_ranges() {
         label("HTT")
     );
     for part in [
-        "when passed on by the mother",
-        "not known to reach a full mutation in one generation",
-        "a father passes it to daughters without expanding to a full mutation",
+        "expansion to a full mutation over 200 repeats happens only on maternal transmission",
+        "very low chance in one generation",
+        "a father passes his X only to daughters and can also pass a slightly longer allele",
     ] {
         assert!(label("FMR1").contains(part), "FMR1: {part}");
     }
@@ -608,4 +610,50 @@ fn the_key_disease_thresholds_table_gives_the_catalogs_thresholds() {
         planted != rows && !threshold_problems(&planted, &built().catalog).is_empty(),
         "control: HTT at 37"
     );
+}
+
+#[test]
+fn fmr1_gray_zone_does_not_claim_only_maternal_lengthening() {
+    let files = [
+        "bin/str_intermediate_ranges.tsv",
+        "docs/09-str-expansions.md",
+        "docs/results/structural-and-repeats.md",
+        "changelog.d/sci24-str-intermediate-parent-of-origin.md",
+    ];
+    for rel in files {
+        let text = std::fs::read_to_string(repo().join(rel)).unwrap();
+        let lower = text.to_lowercase();
+        assert!(
+            !lower.contains("only through the mother") && !lower.contains("only the mother"),
+            "{rel}: must not claim an FMR1 gray-zone allele lengthens only through the mother"
+        );
+    }
+    let tsv = std::fs::read_to_string(repo().join("bin/str_intermediate_ranges.tsv")).unwrap();
+    let fmr1_row = tsv
+        .lines()
+        .find(|l| l.starts_with("FMR1\t"))
+        .expect("FMR1 row in str_intermediate_ranges.tsv");
+    for part in ["full mutation", "very low", "daughters", "longer"] {
+        assert!(
+            fmr1_row.contains(part),
+            "FMR1 row missing {part:?}: {fmr1_row}"
+        );
+    }
+    let doc =
+        std::fs::read_to_string(repo().join("docs/results/structural-and-repeats.md")).unwrap();
+    let fmr1_doc = doc
+        .lines()
+        .find(|l| l.starts_with("**FMR1 intermediate zone"))
+        .expect("FMR1 intermediate zone paragraph");
+    for part in [
+        "PMC2710706",
+        "very low",
+        "daughters",
+        "maternal transmission",
+    ] {
+        assert!(
+            fmr1_doc.contains(part),
+            "FMR1 doc missing {part:?}: {fmr1_doc}"
+        );
+    }
 }

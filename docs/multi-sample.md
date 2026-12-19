@@ -75,7 +75,7 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
 ### What it does
 
 1. **Joint call.** GLnexus (`GLNEXUS_IMAGE`) merges the members' DeepVariant gVCFs into `family.vcf.gz`. The VCF header records the preset in `##GLnexusConfigName`. It uses the other members' reference blocks to distinguish a reference genotype from a missing call. Step 38 gives the container 32 GiB by default. Set `GLNEXUS_MEM` in GiB to change it. The Nextflow `GLNEXUS` task also requests 32 GiB and can retry once at 64 GiB, up to `--max_memory`. Both pass a quarter of the effective container memory to `--mem-gbytes`, rounded down to a whole GiB with a minimum of 1. This gives RocksDB 8 GiB at the default limit and leaves the rest for GLnexus's allele and site tables.
-2. **Relationship check.** somalier extracts each member's genotypes at its sites from the gVCF and `somalier relate` measures the relatedness of every pair: about the share of the genome two people inherited from common ancestors (1 the same person, 0.5 parent and child or full siblings, 0.25 second degree, 0 unrelated). The pedigree gives the expected value. A pair must fall in the same degree as declared (bins at 0.707, 0.354, 0.177 and 0.088); a declared parent and child must also be opposite homozygotes at under 1% of the sites, which siblings are not; a pair declared unrelated or distant must not measure first degree. A pair declared third degree or more distant that measures in a more distant bin than declared gets a warning, not a stop, because relatedness at that distance varies widely. A pair that disagrees stops the step with exit 1, before any phasing, and `relationships.tsv` says which pair and why: two samples were swapped, or a pedigree line is wrong. A pair compared at fewer than 1,000 sites is reported as not checked. So is a pair somalier gave no relatedness for (`nan` or `inf`), or counts that cannot be counts (negative, or more opposite homozygotes or more identical genotypes than sites): the reason names the value, a `WARNING:` line says it, and the step goes on. Under 1,000 sites the reason stays the number of sites, unless a count is negative.
+2. **Relationship check.** somalier extracts each member's genotypes at its sites from the gVCF and `somalier relate` measures the relatedness of every pair: about the share of the genome two people inherited from common ancestors (1 the same person, 0.5 parent and child or full siblings, 0.25 second degree, 0 unrelated). The pedigree gives the expected value. A pair must fall in the same degree as declared (bins at 0.707, 0.354, 0.177 and 0.088); a declared parent and child must also be opposite homozygotes at under 1% of the sites, which siblings are not; a pair declared unrelated or distant must not measure first degree. A pair declared third degree or more distant that measures in a more distant bin than declared gets a warning, not a stop, because relatedness at that distance varies widely. A pair that disagrees stops the step with exit 1, before any phasing, and `relationships.tsv` says which pair and why: two samples were swapped, or a pedigree line is wrong. A pair compared at fewer than 1,000 sites is reported as not checked. So is a pair somalier gave no relatedness for (`nan` or `inf`), or counts that cannot be counts (negative, or more opposite homozygotes or more identical genotypes than sites): the reason names the value, a `WARNING:` line says it, and the step goes on. Under 1,000 sites the reason stays the number of sites, unless a count is negative. Declared full siblings who are opposite homozygotes at 1% of the sites or fewer, the pattern of a parent and child, get a `WARNING:` line and the verdict `warn`, and the step goes on. Opposite homozygotes are evidence, but the 1% cut has not been validated for siblings on somalier's sites across ancestries, marker coverage and parents who are related to each other (which lowers siblings' share), so it does not stop the run. Check that pedigree line.
 3. **Phasing by inheritance.** For each child whose two parents are sequenced, WhatsHap (`WHATSHAP_IMAGE`, `whatshap phase --ped`) phases the family by inheritance alone; no reads are given. A site where the child and both parents are heterozygous stays unphased, because no genotype tells it. WhatsHap 2.8 also leaves every record with two or more ALTs unphased, even where the parents' genotypes tell (a `1/2` child of a `1/1` father and a `2/2` mother), so `family.phased.vcf.gz` and the report's count of phased sites cover sites with one ALT only. At a site with two ALTs, the inheritance table (item 4) still gives the allele from each parent where the genotypes tell it; a `1/2` child of two `1/2` parents stays `ambiguous`. WhatsHap writes the child's phased calls with the father's allele first. `family_report.md` counts the sites where the genotypes also give the origin and the first allele is the father's: a consistency check of the phase against the genotypes.
 4. **The report.** For each child with a sequenced parent, `<child>_inheritance.tsv.gz` gives, at every site of the joint VCF where the child and a sequenced parent have a genotype, the allele from the father and the allele from the mother when the genotypes tell (`how` is `genotype`), or `ambiguous` (both parents heterozygous like the child) or `inconsistent` (a genotype error, a deletion or a new mutation). On chrX and chrY outside the pseudoautosomal regions a son's X comes from his mother and his Y from his father; the child's sex must be known there. chrM is left out. With one parent sequenced, the allele the other parent passed on is known wherever the sequenced parent is homozygous or differs from the child: that is the half of the unsequenced parent's genome the child carries, and `family_report.md` gives its share of the sites. The half the child did not inherit is not seen.
 
@@ -83,13 +83,14 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
 
    - GQ 20 or more and depth 10 or more in the child and in each parent who passes the site on (both parents, except on a son's X and Y);
    - in each such parent, fewer than 2 reads and under 5% of the reads on the new allele (the parent's `AD`; a parent with no `AD` is not checked). A parent called homozygous reference with reads on the new allele can be mosaic for it;
-   - when the child is heterozygous, 25% to 75% of the child's reads on the new allele.
+   - when the child is heterozygous, 25% to 75% of the child's reads on the new allele;
+   - the VCF does not mark the site failed: its FILTER is `PASS`, `.` (no filter applied, as GLnexus writes) or GLnexus's `MONOALLELIC`. Any other FILTER, such as `LowQual` in a VCF run by hand, keeps the candidate `low`, and `family_report.md` counts such candidates.
 
    Most candidates of a whole genome are genotype errors: confirm one that matters by another method.
 
    When step 23 (the clinical filter) ran for a child, every pair of its candidate variants the child carries heterozygous in one gene is listed in `compound_het.tsv`. A call with two different ALTs (`1/2`, as GLnexus writes a site with two ALTs) is heterozygous too: each of its ALTs that is a candidate counts on its own. Its two ALTs sit on different copies, so they are a pair in trans even when the parents do not tell which came from whom. The pairs are `in trans` when one came from each parent (both copies of the gene are hit), `in cis` when both came from one parent, `unknown` when the genotypes do not tell.
 
-5. **The chromosome map.** For each child with a sequenced parent, `og family report` maps the stretches of each chromosome the child got from that parent. The joint VCF must be sorted by position: an unsorted one stops the report with exit 2, naming the two records. It reads the joint VCF's genotypes at the sites where the parent is heterozygous and the genotypes give the allele passed on. A genotype counts only with GQ 20 or more, depth 10 or more (DP, else MIN_DP) and no failed FT, the floors of a `pass` de novo candidate; a weaker call counts as no call, so a stretch where one member has few or no reads does not read as a crossover. When one of that parent's own parents is sequenced too, each such site also says which of the parent's two copies was passed on, the grandfather's or the grandmother's, and a switch from one to the other along a chromosome is a crossover. Without a sequenced grandparent the stretches say only "from this parent". With one parent sequenced, the child's other copy is written over the same stretches as the copy that did not come from the sequenced parent.
+5. **The chromosome map.** For each child with a sequenced parent, `og family report` maps the stretches of each chromosome the child got from that parent. The joint VCF must be sorted by position: an unsorted one stops the report with exit 2, naming the two records. It reads the joint VCF's genotypes at the sites where the parent is heterozygous and the genotypes give the allele passed on. A genotype counts only with GQ 20 or more, depth 10 or more (DP, else MIN_DP) and no failed FT, the floors of a `pass` de novo candidate; a weaker call counts as no call, so a stretch where one member has few or no reads does not read as a crossover. When one of that parent's own parents is sequenced too, each such site also says which of the parent's two copies was passed on, the grandfather's or the grandmother's, and a switch from one to the other along a chromosome is a crossover. Without a sequenced grandparent the stretches say only "from this parent". With one, a stretch where too few sites tell the grandparents' copies apart for a segment still gets a row that says only "from this parent" (basis `parent`) when the parent's own sites make one. With one parent sequenced, the child's other copy is written over the same stretches as the copy that did not come from the sequenced parent.
 
    Isolated sites that point to the other copy are genotype errors or short gene conversions: a run of them becomes a segment of its own only with 20 sites or more over 500 kb or more; a shorter run is absorbed and counted in the segment's `discordant` column. A stretch with no informative site for 5 Mb (a centromere, a gap of the reference) is split there, and a stretch with fewer than 20 informative sites is left out. A segment starts and ends at its first and last informative site, so a crossover lies somewhere in the space between two segments. Autosomes are mapped, and chrX outside the pseudoautosomal regions from the mother only (a father passes his single X whole to a daughter, and none to a son). A child whose sex is `unknown` has no chrX mapped outside the pseudoautosomal regions, as in the report: one X or two decides what each parent passed on there. A section of `family_report.md` counts each child's segments, Mb and crossovers per parent.
 
@@ -154,7 +155,8 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 
 ## Carrier Screening for Partners
 
-The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both carry a pathogenic variant for the same condition, each child has a 25% chance of inheriting both (1 in 4). Whether such a child is affected, and how severely, depends on the condition and the variants (some, such as HFE C282Y or mild CFTR and GJB2 alleles, often cause little or no disease); a genetic counsellor can say.
+The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both carry a pathogenic or likely pathogenic variant for the same autosomal recessive condition and both are heterozygous carriers, each child has a 25% chance of inheriting both pathogenic copies (1 in 4); the chance is higher when a partner has two (see below). Whether such a child is affected, and how severely, depends on the condition and the variants (some, such as HFE C282Y or mild CFTR and GJB2 alleles, often cause little or no disease); a genetic counsellor can say.
+
 
 [Step 39](39-couple.md) does this for two partners of a pedigree: the recessive genes where both carry a change, counting ClinVar hits, Delly deletions of 50 bp or more over an exon (a long one only when read depth shows the loss, and none that matches a common deletion of AnnotSV's benign set), SMN1 copy loss and FMR1 and FXN expansions, the X-linked findings, and what the screen does not see. The cross-check below is the same comparison by hand, for ClinVar hits only.
 
@@ -165,36 +167,44 @@ source versions.env   # from the repository root
 PARTNER_A="sample_a"
 PARTNER_B="sample_b"
 
-# Gene symbols of each partner's ClinVar hits (step 6 writes them with ClinVar's GENEINFO)
-for SAMPLE in $PARTNER_A $PARTNER_B; do
+# In a subshell that stops at the first error: a missing hits file or a failed
+# query must not leave an empty gene list that reads as "no shared gene".
+(
+set -euo pipefail
+for SAMPLE in "$PARTNER_A" "$PARTNER_B"; do
+  # Each partner's ClinVar hits (step 6 writes them with ClinVar's GENEINFO),
+  # with the call's GT, GQ and DP. --allow-undef-tags prints "." for a tag the
+  # file does not define: step 6 copies CLNDN only when its ClinVar file has
+  # it, so "." in the condition column means the condition is unknown.
   docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
-    bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/GENEINFO\t%INFO/CLNSIG\t[%GT]\n' \
-      /genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf \
-    > /tmp/${SAMPLE}_clinvar_genes.txt
-done
-
-# GENEINFO is SYMBOL:GeneID, several joined by |
-for SAMPLE in $PARTNER_A $PARTNER_B; do
-  cut -f5 /tmp/${SAMPLE}_clinvar_genes.txt | tr '|' '\n' | cut -d: -f1 | grep -v '^\.$' | sort -u \
-    > /tmp/${SAMPLE}_genes.txt
+    bcftools query --allow-undef-tags \
+      -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/GENEINFO\t%INFO/CLNSIG\t%INFO/CLNDN\t[%GT]\t[%GQ]\t[%DP]\n' \
+      "/genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf" \
+    > "/tmp/${SAMPLE}_clinvar_genes.txt"
+  # GENEINFO is SYMBOL:GeneID, several joined by |
+  cut -f5 "/tmp/${SAMPLE}_clinvar_genes.txt" | tr '|' '\n' | cut -d: -f1 \
+    | { grep -v '^\.$' || true; } | sort -u > "/tmp/${SAMPLE}_genes.txt"
 done
 
 # Confirm each per-sample gene file is non-empty before reading the intersection
-wc -l /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
+wc -l "/tmp/${PARTNER_A}_genes.txt" "/tmp/${PARTNER_B}_genes.txt"
 
 # Find genes where BOTH partners have pathogenic hits
-comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
+comm -12 "/tmp/${PARTNER_A}_genes.txt" "/tmp/${PARTNER_B}_genes.txt"
+)
 ```
 
-**Before reading the result, check the `wc -l` line.** A gene file with 0 lines means that partner has no hit with a gene name, or the hits file is missing or from an older run. An empty intersection then says nothing about carrier risk. Each file should list the genes of that partner's hits; rerun step 6 if it does not.
+**If the recipe stops with an error, there is no result.** A partner's hits file is missing or unreadable, or the query failed. Rerun step 6 for that partner first.
+
+**Before reading the result, check the `wc -l` line.** A gene file with 0 lines means that partner has no hit with a gene name, or the hits file is from an older run. An empty intersection then says nothing about carrier risk. Each file should list the genes of that partner's hits; rerun step 6 if it does not.
 
 **If both gene files have lines and the intersection is empty:** No shared recessive carrier risk was found among the small variants in ClinVar. This is the most common result. It does not cover copy-number carriers such as SMA (see below).
 
-**If genes appear in both lists:** Check whether:
-1. Both variants are in the **same gene** (not just nearby genes)
-2. Both are classified as **Pathogenic** or **Likely pathogenic** (not VUS)
-3. The gene follows **autosomal recessive** inheritance (check OMIM or ClinVar)
-4. Both partners are **heterozygous** (carriers), not homozygous
+**If genes appear in both lists:** The gene list does not show the condition or the genotype. For each shared gene, read its rows in `/tmp/${PARTNER_A}_clinvar_genes.txt` and `/tmp/${PARTNER_B}_clinvar_genes.txt` (for example `grep -w GENE /tmp/${PARTNER_A}_clinvar_genes.txt`). The columns are CHROM, POS, REF, ALT, GENEINFO, CLNSIG, CLNDN, GT, GQ and DP. Check each of these. The chances in point 4 apply only when points 1 to 3 hold for every variant they count, in both partners:
+1. Both partners' variants are in the **same gene** (not just nearby genes)
+2. Every variant counted, in each partner, is classified as **Pathogenic** or **Likely pathogenic** (not VUS) for the **same autosomal recessive condition** (ClinVar's condition, the `CLNDN` column). One gene can cause different conditions, some of them dominant; a shared gene name alone does not make a shared risk. `CLNSIG` is the variant's classification over all its conditions. When `CLNDN` lists more than one condition (joined by `|`), it does not say which classification goes with which condition: open the variant's ClinVar page and check that the classification for this condition (its RCV record) is Pathogenic or Likely pathogenic. A `.` in `CLNDN` means the condition is unknown: check the ClinVar page before going on
+3. That condition follows **autosomal recessive** inheritance (check OMIM or ClinVar)
+4. Each partner's genotype, **confirmed**. The `GT` column (after the condition) is the raw call. Step 6 keeps low-confidence calls among the hits: a genotype quality (`GQ`, the next column) below 30 or a depth (`DP`, the last column) below 10 by default (see [step 6](06-clinvar-screen.md)). Such a `1/1` can be a heterozygous call, or no variant at all. The chances below apply only to genotypes confirmed for both partners, by a clinical test, not to the raw `GT`. Both heterozygous (carriers; for example `0/1`, or `0|1` when phased, or `0/2` for the second ALT allele of a record): a 1 in 4 chance per pregnancy that a child inherits two pathogenic copies. A partner with two pathogenic copies, homozygous (for example `1/1`) or two different variants in the gene on different copies (in trans, which needs phasing or the partner's parents to confirm), passes one on to every child: 1 in 2 with a carrier partner, every child with another such partner. That partner may also be affected. Do not set such a pair aside: it is the higher risk. Whether a child with two copies is affected, and how, depends on the condition's penetrance. See a genetic counsellor.
 
 ### Common Carrier Genes
 

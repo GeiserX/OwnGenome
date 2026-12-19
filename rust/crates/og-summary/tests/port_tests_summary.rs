@@ -614,11 +614,23 @@ fn lineage_reads_both_y_placements_and_the_contamination_check() {
     expect(y, "path.1.Branch", r#""R-FT12345""#);
     put_unplaced_y(&d);
     let summary = d.collect();
+    // NA with 3 valid markers: Yleaf read markers and rejected every
+    // placement, which is not a lack of markers.
     expect(
         data(&summary, "y_haplogroup"),
         "haplogroup",
+        r#""no placement passed Yleaf's quality checks""#,
+    );
+    d.put(
+        "y_haplogroup/S_y_haplogroup.txt",
+        "Sample_name\tHg\tHg_marker\tTotal_reads\tValid_markers\tQC-score\tQC-1\tQC-2\tQC-3\nS_sorted\tNA\t\t0\t0\t0\t0\t0\t0\n",
+    );
+    expect(
+        data(&d.collect(), "y_haplogroup"),
+        "haplogroup",
         r#""insufficient markers""#,
     );
+    put_unplaced_y(&d);
     expect(section(&summary, "y_tree"), "state", r#""ok""#);
     let y = data(&summary, "y_tree");
     expect(y, "haplogroup", r#""no branch has a derived call""#);
@@ -763,6 +775,8 @@ fn clinical_mane_and_call_quality_keep_weak_and_unknown_rows_out_of_the_rare_cou
     let sf = at(cl, "acmg_sf");
     expect(cl, "frequency_unknown", "1");
     expect(cl, "weak_calls", "1");
+    // No call of the fixture lacks GQ, DP and AD.
+    assert!(!matches!(cl, Value::Object(m) if m.contains_key("unverified_calls")));
     expect(data(&summary, "slivar"), "frequency_unknown", "1");
     expect(sf, "high_impact_rare", "2");
     expect(sf, "high_impact_weak", "2");
@@ -792,6 +806,23 @@ fn clinical_mane_and_call_quality_keep_weak_and_unknown_rows_out_of_the_rare_cou
     let sf = at(data(&summary, "clinical"), "acmg_sf");
     expect(sf, "high_impact_rare", "4");
     expect(sf, "high_impact_weak", "0");
+}
+
+#[test]
+fn calls_with_nothing_to_check_are_counted_apart_from_weak_calls() {
+    let d = Sample::new("clinical-unverified", "S");
+    put_clinical_mane(&d, false);
+    d.put(
+        "clinical/S_clinical_summary.tsv",
+        "CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tFREQ_TIER\tCALL_CHECK\n\
+        chr13\t200\tA\tAT\t0/1\tHIGH\tBRCA2\tframeshift_variant\trare\tweak\n\
+        chr14\t500\tCTTT\tC\t0/1\tHIGH\tDSP\tframeshift_variant\tunknown\tunknown\n\
+        chr11\t400\tG\tA\t1/1\tHIGH\tMYBPC3\tstop_gained\trare\tunknown\n",
+    );
+    let summary = d.collect();
+    let cl = data(&summary, "clinical");
+    expect(cl, "weak_calls", "1");
+    expect(cl, "unverified_calls", "2");
 }
 
 #[test]
@@ -936,6 +967,33 @@ fn telomere_floor_has_a_minimum_on_a_shallow_bam() {
         expect(telomere, "read_floor", "500");
         expect(telomere, "low_reads", low);
     }
+}
+
+/// TelomereHunter writes tel_content 0 when no read falls in its GC
+/// normalization bins: that ratio is undefined, not a content of zero.
+#[test]
+fn telomere_content_is_not_assessed_without_gc_normalization_reads() {
+    let d = Sample::new("telomere-zero-gc", "S");
+    let head = "PID\tsample\ttotal_reads\tread_lengths\trepeat_threshold_set\trepeat_threshold_used\tintratel_reads\tgc_bins_for_correction\ttotal_reads_with_tel_gc\ttel_content\n";
+    d.put(
+        TELOMERE,
+        format!("{head}S\ttumor\t620000000\t150\tn=7\t10\t4000\t48-52\t0\t0\n"),
+    );
+    let summary = d.collect();
+    let telomere = data(&summary, "telomere");
+    expect(telomere, "tel_content", r#""not assessed""#);
+    assert!(
+        matches!(at(telomere, "content_check"), Value::Str(s) if s.contains("no reads in the 48-52% GC normalization bins"))
+    );
+    // A content of 0 over a positive count stays a number.
+    d.put(
+        TELOMERE,
+        format!("{head}S\ttumor\t620000000\t150\tn=7\t10\t4000\t48-52\t150000000\t0\n"),
+    );
+    let summary = d.collect();
+    let telomere = data(&summary, "telomere");
+    expect(telomere, "tel_content", r#""0""#);
+    assert!(matches!(telomere, Value::Object(o) if !o.contains_key("content_check")));
 }
 
 #[test]
@@ -2099,7 +2157,11 @@ fn roh_upd_and_relationship_depend_on_the_distribution_of_long_runs() {
     let summary = d.collect();
     let roh = data(&summary, "roh");
     expect(roh, "f_roh", "0.0");
-    expect(roh, "relationship", r#""no sign of related parents""#);
+    expect(
+        roh,
+        "relationship",
+        r#""below the second-cousin range (F < 1/128); does not exclude distantly related parents""#,
+    );
 
     put_roh_with_sites(&d, "RG\tS\tchr2\t10000001\t15000000\t5000000\t900\t50\n");
     let summary = d.collect();

@@ -1,0 +1,1 @@
+- Align only HiFi reads from a PacBio unaligned BAM: script 2b stops on CLR subreads, keeps the reads with rq 0.99 or more (or no rq tag), and prints how many reads it dropped.

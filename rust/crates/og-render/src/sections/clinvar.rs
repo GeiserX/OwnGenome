@@ -268,7 +268,11 @@ pub const CONFLICTING_TITLE: &str =
 pub const CONFLICTING_NOTE: &str = "ClinVar calls these records conflicting: at least one \
     submission classed the variant pathogenic or likely pathogenic, and another did not. The counts \
     are ClinVar submissions, not labs: one lab can submit more than once, for example for different \
-    conditions, and the ClinVar record names each submitter and its condition. They are not in \
+    conditions, and the ClinVar record names each submitter and its condition. ClinVar gives such a \
+    record 1 star when the submissions gave assertion criteria, 0 when they did not or when the \
+    review status is missing or unrecognized, and 3 when \
+    expert panels reviewed it. A practice guideline has 4 stars. Panels can assess different conditions. Read each \
+    submission and its condition in ClinVar. Seek clinical confirmation before acting on these records. They are not in \
     the P/LP count, the secondary findings, the carrier list or the couple screen. A clinician or \
     genetic counsellor reviews each one (docs/06-clinvar-screen.md).";
 
@@ -289,8 +293,30 @@ fn stars_text(h: &D<'_>) -> Result<String, Malformed> {
     Ok(format!("{n} star{}", if n == "1" { "" } else { "s" }))
 }
 
-/// One record as a line: gene, variant, genotype, the submissions' split, stars and
-/// condition.
+/// What a conflicting record's review status says about its conflict: the
+/// submissions gave no criteria, or the record has expert or guideline review.
+fn conflict_kind(h: &D<'_>) -> Result<Option<&'static str>, Malformed> {
+    Ok(match h.s_or("stars", "")?.parse::<u8>() {
+        Ok(0) => {
+            let status = h.s_or("review_status", "")?;
+            if status.eq_ignore_ascii_case("no assertion criteria provided")
+                || status.eq_ignore_ascii_case("no_assertion_criteria_provided")
+            {
+                Some("submissions without assertion criteria disagree")
+            } else {
+                None
+            }
+        }
+        Ok(4) => Some("practice guideline: read each submission and its condition in ClinVar"),
+        Ok(n) if n >= 3 => {
+            Some("expert-panel review: read each submission and its condition in ClinVar")
+        }
+        _ => None,
+    })
+}
+
+/// One record as a line: gene, variant, genotype, the submissions' split,
+/// stars (with what they say about the conflict) and condition.
 pub fn conflicting_line(h: &D<'_>) -> Result<String, Malformed> {
     let mut out = format!(
         "{} {}:{} {}>{} {}: {}; {}",
@@ -303,6 +329,9 @@ pub fn conflicting_line(h: &D<'_>) -> Result<String, Malformed> {
         h.s("submissions")?,
         stars_text(h)?
     );
+    if let Some(k) = conflict_kind(h)? {
+        out += &format!(" ({k})");
+    }
     if let Some(c) = h.opt("clinvar_condition")? {
         out += &format!("; {}", c.text()?);
     }
@@ -360,7 +389,10 @@ fn conflicting_card(c: &D<'_>) -> Result<Card, Malformed> {
             st("genotype")?,
             st("gene")?,
             st("submissions")?,
-            st("review_status")?,
+            Cell::Text(match conflict_kind(h)? {
+                Some(k) => format!("{}; {k}", h.at("review_status")?.string()?),
+                None => h.at("review_status")?.string()?.to_owned(),
+            }),
             Cell::Text(h.s_or("stars", "0")?),
             Cell::Text(match h.opt("clinvar_condition")? {
                 Some(x) => x.text()?,

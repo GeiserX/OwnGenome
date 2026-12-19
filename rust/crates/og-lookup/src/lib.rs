@@ -82,15 +82,22 @@ pub struct Inputs {
     /// private copy of it (`--gvcf-name`).
     pub gvcf_name: Option<String>,
     pub annotated: Option<String>,
+    /// How messages name the annotated VCF: `-` when `annotated` is a
+    /// private copy of stdin.
+    pub annotated_name: Option<String>,
     pub summary: Option<String>,
     pub sites: Option<String>,
     pub tables: Vec<String>,
     pub genes: Option<String>,
+    /// The names the genotype file's one sample may carry: the sample asked
+    /// about (`--sample`) and its other ids, such as a provider's
+    /// (`--sample-alias`). Empty, any one sample is read.
+    pub samples: Vec<String>,
 }
 
-const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--] QUERY...
+const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--sample NAME] [--sample-alias ID]... [--] QUERY...
        og lookup resolve --query Q [--sites TSV] [--table TSV]... [--genes GTF] [--annotated VCF]
-       og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--summary JSON]
+       og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--summary JSON] [--sample NAME] [--sample-alias ID]...
 ";
 
 /// A command line read as `--name VALUE` / `--name=VALUE` options (the
@@ -180,10 +187,17 @@ impl Args {
             gvcf: self.path("--gvcf"),
             gvcf_name: self.path("--gvcf-name"),
             annotated: self.path("--annotated"),
+            annotated_name: None,
             summary: self.path("--summary"),
             sites: self.path("--sites"),
             tables: self.all("--table"),
             genes: self.path("--genes"),
+            samples: self
+                .all("--sample")
+                .into_iter()
+                .chain(self.all("--sample-alias"))
+                .filter(|s| !s.is_empty())
+                .collect(),
         }
     }
 }
@@ -213,6 +227,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "--sites",
                 "--table",
                 "--genes",
+                "--sample",
+                "--sample-alias",
             ],
             true,
         )
@@ -242,6 +258,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "--gvcf",
                 "--annotated",
                 "--summary",
+                "--sample",
+                "--sample-alias",
             ],
             false,
         )
@@ -417,9 +435,13 @@ fn answer(
     let read = |p: &str, shown: &str, note: &mut dyn Write| vcf::read(p, shown, span, note);
     let gvcf = read(gvcf_path, gvcf_name, note).map_err(|e| (String::new(), e))?;
     let ann: Option<Region> = match &inp.annotated {
-        Some(p) => Some(read(p, p, note).map_err(|e| (String::new(), e))?),
+        Some(p) => {
+            let shown = inp.annotated_name.as_deref().unwrap_or(p);
+            Some(read(p, shown, note).map_err(|e| (String::new(), e))?)
+        }
         None => None,
     };
+    check_samples(&gvcf, gvcf_name, ann.as_ref(), inp).map_err(|e| (String::new(), e))?;
     let ask = report::Ask {
         query,
         row,
@@ -435,10 +457,96 @@ fn answer(
     }
 }
 
+/// Whose genotypes the files hold, before any record is read. The genotype
+/// file must name exactly one sample, and that sample must be one of
+/// `inp.samples` when the caller named any: a lookup prints its answer under
+/// the asked-for sample's name. The annotated VCF also carries genotypes, so
+/// it must name exactly one sample too, the same one.
+/// `gvcf_name` is how messages name the gVCF (`--gvcf-name`). The sample
+/// names come from the regions already read, so each file, stdin included,
+/// is read once.
+fn check_samples(
+    gvcf: &Region,
+    gvcf_name: &str,
+    ann: Option<&Region>,
+    inp: &Inputs,
+) -> Result<(), Error> {
+    let g = vcf::sole_sample(gvcf, gvcf_name)?;
+    if !inp.samples.is_empty() && !inp.samples.contains(&g) {
+        return Err(Error::other(format!(
+            "{gvcf_name} holds sample {g}, not {}; a lookup answers only for the sample it is asked about. If {g} is the same person under the provider's id, name it as an alias (--sample-alias {g}; owngenome-lookup.sh reads LOOKUP_VCF_SAMPLE)",
+            inp.samples.join(" or ")
+        )));
+    }
+    if let (Some(ann_path), Some(ann)) = (&inp.annotated, ann) {
+        let ann_path = inp.annotated_name.as_deref().unwrap_or(ann_path);
+        let a = vcf::sole_sample(ann, ann_path)?;
+        if a != g {
+            return Err(Error::other(format!(
+                "{gvcf_name} holds sample {g} but {ann_path} holds sample {a}; a lookup reads one person's genotypes, so give it the genotype and annotated VCFs of the same sample"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A private copy of stdin, removed when dropped. Each query and each of
+/// its rows reads the files again, and stdin can be read only once, so a
+/// `-` input is copied once before the first read.
+struct Spool(Option<std::path::PathBuf>);
+
+impl Spool {
+    fn stdin(inp: &mut Inputs) -> Result<Self, Error> {
+        let gvcf = inp.gvcf.as_deref() == Some("-");
+        let ann = inp.annotated.as_deref() == Some("-");
+        if gvcf && ann {
+            return Err(Error::other(
+                "--gvcf and --annotated cannot both read stdin (-); give one of them as a file",
+            ));
+        }
+        if !gvcf && !ann {
+            return Ok(Spool(None));
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let path =
+            std::env::temp_dir().join(format!("og-lookup-stdin-{}-{nanos}", std::process::id()));
+        let spool = Spool(Some(path.clone()));
+        let copy = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut f| io::copy(&mut io::stdin().lock(), &mut f));
+        copy.map_err(|e| Error::other(format!("cannot copy stdin to {}: {e}", path.display())))?;
+        let copied = path.to_string_lossy().into_owned();
+        if gvcf {
+            inp.gvcf_name.get_or_insert_with(|| "-".to_owned());
+            inp.gvcf = Some(copied);
+        } else {
+            inp.annotated_name = Some("-".to_owned());
+            inp.annotated = Some(copied);
+        }
+        Ok(spool)
+    }
+}
+
+impl Drop for Spool {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Every query in turn: its answer and a blank line, or its error on
 /// stderr and a blank line. The exit code is the last failing query's.
 fn run_query(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let inp = a.inputs();
+    let mut inp = a.inputs();
+    let _spool = match Spool::stdin(&mut inp) {
+        Ok(spool) => spool,
+        Err(e) => return fail(err, &e),
+    };
     let summary = match LookupSummary::load(&inp) {
         Ok(summary) => summary,
         Err(e) => return fail(err, &e),

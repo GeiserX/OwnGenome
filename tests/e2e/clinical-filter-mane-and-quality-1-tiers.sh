@@ -19,6 +19,9 @@
 #        rare, not in ClinVar      -> in no tier of step 23 or step 31; 5000
 #                                       (HIGH off its canonical transcript) is
 #                                       step 31's MODERATE tier, not rare_high
+#   8000 intronic only, ClinVar pathogenic, and 8100 MODERATE, in one gene
+#                                    -> step 31 pairs them: slivar's default
+#                                       skip list would drop the intronic one
 # Then step 23 again with CLINICAL_MIN_GQ=0: 2000 is no longer weak, 2500 still
 # is (its alt reads), so the floor is the one the variable sets.
 # A second sample (AMTX) carries an AlphaMissense score of 0.9 on two rare
@@ -74,6 +77,10 @@ missense_variant MODERATE GENEH YES NM_0008.1 0.0002 0.0001 0.0002 -
 7000 T A 0/1:50:30:15,15 2
 intron_variant MODIFIER GENEI YES NM_0009.1 0.0001 0.0001 0.0001 -
 stop_gained HIGH GENEI - - 0.0001 0.0001 0.0001 -
+8000 C T 0/1:50:30:15,15 1
+intron_variant MODIFIER GENEJ YES NM_0010.1 0.0001 0.0001 0.0001 pathogenic
+8100 G A 0/1:50:30:15,15 1
+missense_variant MODERATE GENEJ YES NM_0010.1 0.0001 0.0001 0.0001 -
 RECORDS
 } > "${GENOME_DIR}/${S}/vep/${S}_vep.vcf"
 grep -v '^##' "${GENOME_DIR}/${S}/vep/${S}_vep.vcf"
@@ -93,7 +100,7 @@ C="${S}/clinical/${S}"
 SUM="${GENOME_DIR}/${C}_clinical_summary.tsv"
 cat "$SUM" 2>/dev/null
 check_eq "step 23: rare HIGH tier on the MANE Select transcript" "$(positions "${C}_high_impact.vcf.gz")" 2000,2500,2600,6000
-check_eq "step 23: rare MODERATE tier (5000 on its canonical transcript)" "$(positions "${C}_rare_moderate.vcf.gz")" 5000,6100
+check_eq "step 23: rare MODERATE tier (5000 on its canonical transcript)" "$(positions "${C}_rare_moderate.vcf.gz")" 5000,6100,8100
 check_eq "step 23: the deletion with no frequency is in its own tier" "$(positions "${C}_freq_unknown.vcf.gz")" 3000
 check "step 23: the log counts it apart" has 'Frequency unknown \(not rare\): 1$' "$LOG23"
 check_eq "step 23: 1000 (HIGH off MANE) keeps its MANE consequence in the summary" \
@@ -127,9 +134,9 @@ check "step 31: the log counts it apart" has 'freq_unknown \(HIGH/MODERATE, not 
 check_eq "step 31: rare_high is HIGH on the MANE/canonical transcript, not HIGH anywhere" \
   "$(positions "${L}_rare_high.vcf.gz")" 2000,2500,2600,6000
 check_eq "step 31: 5000 (MODERATE on its canonical transcript) is in the MODERATE tier" \
-  "$(positions "${L}_rare_moderate_del.vcf.gz")" 5000,6100
+  "$(positions "${L}_rare_moderate_del.vcf.gz")" 5000,6100,8100
 check_eq "step 31: prioritized keeps it for the compound-het search, not 7000" \
-  "$(positions "${L}_prioritized.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100
+  "$(positions "${L}_prioritized.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100,8000,8100
 SUM31="${GENOME_DIR}/${L}_slivar_summary.tsv"
 CH="${GENOME_DIR}/${L}_compound_hets.tsv"
 cat "$SUM31" "$CH" 2>/dev/null
@@ -144,6 +151,8 @@ check_eq "step 31: the GENEH pair's first row carries its gnomAD AF and MANE con
   "$(cell "$CH" 6000 gnomADe_AF) $(cell "$CH" 6000 gnomADg_AF) $(cell "$CH" 6000 FREQ_TIER) $(cell "$CH" 6000 MANE_Consequence)" \
   "0.0001 0.0002 rare stop_gained"
 check_eq "step 31: and its partner" "$(cell "$CH" 6100 GENE) $(cell "$CH" 6100 MANE_Consequence)" "GENEH missense_variant"
+check_eq "step 31: an intronic ClinVar pathogenic variant keeps its pair" \
+  "$(cell "$CH" 8000 GENE) $(cell "$CH" 8000 Consequence) $(cell "$CH" 8100 GENE)" "GENEJ intron_variant GENEJ"
 
 # --- AlphaMissense against the ranked transcript ---------------------------------
 A=AMTX

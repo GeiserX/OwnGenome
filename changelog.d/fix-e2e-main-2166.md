@@ -1,0 +1,1 @@
+- Fix a bash syntax error in the Nextflow `MITO_VARIANTS_ANNOTATE` process when called standalone without a `numt_depth` file.

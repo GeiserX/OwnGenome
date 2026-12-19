@@ -57,8 +57,8 @@ docker run --rm \
 # The script then renames the .part files (and their .tbi indexes) to
 # ${SAMPLE}.vcf.gz and ${SAMPLE}.g.vcf.gz and removes deepvariant_tmp/.
 
-# For WES data, use MODEL_TYPE=WES:
-# MODEL_TYPE=WES ./scripts/03-deepvariant.sh your_sample male
+# For WES data, use MODEL_TYPE=WES and the capture kit's BED (calls only its regions):
+# MODEL_TYPE=WES CAPTURE_BED=/path/to/capture_regions.bed ./scripts/03-deepvariant.sh your_sample male
 
 # To call only some regions, set INTERVALS (space-separated, passed to --regions):
 # INTERVALS="chr20:10000001-10500000" ./scripts/03-deepvariant.sh your_sample male
@@ -79,6 +79,7 @@ Settings, all optional:
 | `VCF_OUT_DIR` | `vcf` | where the VCF and gVCF go, inside the sample directory |
 | `MODEL_TYPE` | `WGS` | `WGS`, `WES`, `PACBIO` or `ONT_R104` |
 | `INTERVALS` | whole genome | regions to call |
+| `CAPTURE_BED` | none | with `MODEL_TYPE=WES`, the capture kit's BED (`.bed` or `.bed.gz`): only its regions are called. Not with `INTERVALS`. Required with `MODEL_TYPE=WES`: without it the step stops before DeepVariant runs, as the Nextflow route does |
 
 DeepVariant writes its outputs under `.part` names, and the script renames them only when the VCF, the gVCF and both indexes are complete, so a killed run leaves no VCF that looks finished. Its intermediate files go to `deepvariant_tmp/` in the output directory, not into the container's own disk, and are removed at the end of a run.
 
@@ -105,7 +106,7 @@ Each region of `INTERVALS` must lie on its contig: a start of 1 or more, an end 
 
 ## Alternative callers: reruns
 
-`run-all.sh` runs the callers of `EXTRA_CALLERS` (03a-03d) and step 29 on every invocation, so each keeps a finished result only when it was called the way this run would call it. Each step writes a run record beside its output: `<sample>.run` in `vcf_gatk/`, `vcf_freebayes/`, `vcf_strelka2/` and `vcf_octopus/`, and `<sample>_somatic_filtered.run` in `somatic/`. The record holds `INTERVALS` (not for 03c, which calls the whole genome; `SCATTER` too for 03a and 03b; `sex=male` for a male sample in 03a-03d, and `sex=female` for a female one in 03d; the optional resources for 29), the BAM's path, the reference and the image, then the BAM's size, modification time and the sha256 of its first and last MiB. A realigned or replaced BAM, even under the same name, size and time, is called again; so are other `INTERVALS`, and a result called with the other ploidy (male, or female and no sex). A result written before this change is called once more on the next run: 03a, 03b and 29 records changed form, and 03c and 03d had none. Octopus also needs the VCF's `.tbi`: it indexes the VCF itself when Octopus did not, and a VCF without its index is called again. For Strelka2, a run of another BAM, finished or not, is removed and configured again. Delete the output folder to call again by hand.
+`run-all.sh` runs the callers of `EXTRA_CALLERS` (03a-03d) and step 29 on every invocation, so each keeps a finished result only when it was called the way this run would call it. Each step writes a run record beside its output: `<sample>.run` in `vcf_gatk/`, `vcf_freebayes/`, `vcf_strelka2/` and `vcf_octopus/`, and `<sample>_somatic_filtered.run` in `somatic/`. The record holds `INTERVALS` (not for 03c, which calls the whole genome, or with `MODEL_TYPE=WES` the regions of `CAPTURE_BED` in Strelka2's exome mode, and then records `exome`, the BED's path and its stamp; `SCATTER` too for 03a and 03b; `sex=male` for a male sample in 03a-03d, and `sex=female` for a female one in 03d; the optional resources for 29), the BAM's path, the reference and the image, then the BAM's size, modification time and the sha256 of its first and last MiB. A realigned or replaced BAM, even under the same name, size and time, is called again; so are other `INTERVALS`, and a result called with the other ploidy (male, or female and no sex). A result written before this change is called once more on the next run: 03a, 03b and 29 records changed form, and 03c and 03d had none. Octopus also needs the VCF's `.tbi`: it indexes the VCF itself when Octopus did not, and a VCF without its index is called again. For Strelka2, a run of another BAM, finished or not, is removed and configured again. Delete the output folder to call again by hand.
 
 
 ## Resource Requirements

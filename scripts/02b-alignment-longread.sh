@@ -113,10 +113,34 @@ case "$BASECALLER" in
     echo "ERROR: BASECALL_MODEL holds characters a basecaller model name never has: '${BASECALLER}'" >&2
     exit 2 ;;
 esac
-if [ "$PLATFORM" = ont ] && [ -z "$BASECALLER" ] && [[ "$REAL_INPUT" == *.bam ]]; then
-  BASECALLER=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
-    /pgp-bin/og longread clair3-model --basecaller-only --bam "/genome/${REAL_INPUT#"${REAL_GENOME}/"}") \
-    || { echo "NOTE: the basecaller model of the unaligned BAM could not be read (see above)." >&2; BASECALLER=""; }
+# An unaligned BAM's read groups say which basecaller made the reads.
+# BASECALL_MODEL may only fill in a header that names none: one that names
+# another model, or several, stops here, so the aligned BAM never carries a
+# model the reads were not basecalled with. Read groups that name several
+# models stop also with CLAIR3_MODEL: one Clair3 model cannot fit reads from
+# several basecallers, and the aligned BAM has one read group, so step 03e
+# could no longer see them. Read groups that name one model and others none
+# stop only when neither override resolves them: a BASECALL_MODEL equal to the
+# named model (recorded in the aligned BAM), or CLAIR3_MODEL, which forces
+# step 03e's model (the aligned BAM then names none).
+if [ "$PLATFORM" = ont ] && [[ "$REAL_INPUT" == *.bam ]]; then
+  BC_ARGS=(--basecaller-only --bam "/genome/${REAL_INPUT#"${REAL_GENOME}/"}")
+  [ -z "$BASECALLER" ] || BC_ARGS+=(--basecaller "$BASECALLER")
+  [ -z "${CLAIR3_MODEL:-}" ] || BC_ARGS+=(--model "$CLAIR3_MODEL")
+  if ! BASECALLER=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
+    /pgp-bin/og longread clair3-model "${BC_ARGS[@]}"); then
+    if [ -n "${BASECALL_MODEL:-}" ]; then
+      echo "ERROR: BASECALL_MODEL does not fit the unaligned BAM's read groups (see above)." >&2
+    elif [ -n "${CLAIR3_MODEL:-}" ]; then
+      echo "ERROR: the unaligned BAM's read groups name more than one basecaller model (see above); CLAIR3_MODEL cannot stand for them all." >&2
+    else
+      echo "ERROR: the unaligned BAM's read groups do not name one basecaller model (see above). Set BASECALL_MODEL when some name it and the others none, or CLAIR3_MODEL to force one Clair3 model for every read." >&2
+    fi
+    exit 2
+  fi
+  if [ -z "$BASECALLER" ] && [ -n "${CLAIR3_MODEL:-}" ]; then
+    echo "NOTE: the unaligned BAM's read groups do not name one basecaller model for every read; CLAIR3_MODEL picks step 03e's model." >&2
+  fi
   # The header value goes into the minimap2 -R string too: same character rule,
   # but a bad header is not the user's input, so warn and drop it.
   case "$BASECALLER" in
@@ -192,6 +216,44 @@ _align_and_sort() {
       -o "$(cpath "$TMP_BAM")"
 }
 
+# PacBio HiFi reads are CCS reads with a predicted accuracy (the rq tag) of
+# 0.99 (Q20) or more. A CLR subreads.bam is not HiFi, and the reads.bam that
+# ccs --all writes (Sequel IIe, SMRT Link 10 and later) mixes HiFi reads with
+# polished reads under Q20 and unpolished ones (rq -1). minimap2's map-hifi
+# and Clair3's HiFi model assume Q20 reads. So for an unaligned HiFi BAM the
+# step stops on a read group whose READTYPE is not CCS, and keeps only the
+# reads with rq >= 0.99, or with no rq tag at all.
+HIFI_KEEP='!exists([rq]) || [rq]>=0.99'
+if [ "$PLATFORM" = hifi ] && [[ "$INPUT_RELPATH" == *.bam ]]; then
+  HEADER=$(run_in --cpus 1 --memory 1g "$SAMTOOLS_IMAGE" \
+    samtools view -H "/genome/${INPUT_RELPATH}")
+  READTYPES=$(grep '^@RG' <<<"$HEADER" | grep -o 'READTYPE=[A-Za-z_]*' | cut -d= -f2 | sort -u || true)
+  for t in $READTYPES; do
+    if [ "$t" != CCS ]; then
+      echo "ERROR: a read group of ${INPUT_FILE} says READTYPE=${t}: these are not HiFi (CCS) reads." >&2
+      echo "  CLR subreads need ccs first; a reads.bam with several read types needs extracthifi (PacBio pbtk)." >&2
+      exit 1
+    fi
+  done
+  TOTAL_READS=$(run_in --cpus "${THREADS}" --memory 2g "$SAMTOOLS_IMAGE" \
+    samtools view -c -@ "${THREADS}" "/genome/${INPUT_RELPATH}")
+  HIFI_READS=$(run_in --cpus "${THREADS}" --memory 2g "$SAMTOOLS_IMAGE" \
+    samtools view -c -@ "${THREADS}" -e "$HIFI_KEEP" "/genome/${INPUT_RELPATH}")
+  if ! [[ "$TOTAL_READS" =~ ^[0-9]+$ && "$HIFI_READS" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: could not count the reads of ${INPUT_FILE} (got '${TOTAL_READS}' and '${HIFI_READS}')." >&2
+    exit 1
+  fi
+  echo "HiFi reads (rq >= 0.99 or no rq tag): ${HIFI_READS} of ${TOTAL_READS} kept, $((TOTAL_READS - HIFI_READS)) dropped."
+  if [ "$HIFI_READS" -eq 0 ]; then
+    echo "ERROR: no HiFi read is left in ${INPUT_FILE}: every read has rq below 0.99." >&2
+    echo "  Use the hifi_reads.bam of the run, or make one with extracthifi (PacBio pbtk)." >&2
+    exit 1
+  fi
+  if [ "$HIFI_READS" -lt "$TOTAL_READS" ]; then
+    echo "NOTE: the dropped reads are under Q20 (rq below 0.99, or -1 for unpolished reads), not HiFi."
+  fi
+fi
+
 mkdir -p "$SORT_TMP"
 echo "[1/2] Aligning long reads with minimap2 (preset: ${MM2_PRESET})..."
 echo "       This takes 1-3 hours for 30X long-read WGS."
@@ -203,11 +265,24 @@ if [[ "$INPUT_RELPATH" == *.bam ]]; then
   # stale offsets, and modkit needs it to use supplementary records. -Y keeps
   # every record's full sequence, so the original MN stays true.
   echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML/MN tags kept)."
-  run_in \
-    --cpus 2 --memory 4g \
-    "$SAMTOOLS_IMAGE" \
-    samtools fastq -T MM,ML,MN "/genome/${INPUT_RELPATH}" \
-  | _align_and_sort - -y
+  if [ "$PLATFORM" = hifi ]; then
+    # Only the HiFi reads counted above reach minimap2.
+    run_in \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools view -u -e "$HIFI_KEEP" "/genome/${INPUT_RELPATH}" \
+    | run_in -i \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools fastq -T MM,ML,MN - \
+    | _align_and_sort - -y
+  else
+    run_in \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools fastq -T MM,ML,MN "/genome/${INPUT_RELPATH}" \
+    | _align_and_sort - -y
+  fi
 else
   _align_and_sort "/genome/${INPUT_RELPATH}"
 fi

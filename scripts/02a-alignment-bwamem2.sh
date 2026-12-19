@@ -168,7 +168,7 @@ COUNT_PIDS+=("$!")
 run_in \
   --cpus "${THREADS}" --memory 24g \
   "${BWAMEM2_IMAGE}" \
-  bwa-mem2 mem -t "${THREADS}" -K 100000000 \
+  bwa-mem2 mem -t "${THREADS}" -K 100000000 -Y \
     -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:ILLUMINA\tLB:${SAMPLE}" \
     "${REF_FASTA_C}" \
     "/genome/${SAMPLE}/${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz" \

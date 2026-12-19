@@ -49,7 +49,7 @@ minimap2 -x sr -d "$MMI" "$REF"
 # writes next to each other, then sort orders by position for markdup.
 # markdup --write-index builds the index while it writes the BAM; the
 # ##idx##<name>.bai suffix makes it a .bai (without it samtools writes a .csi).
-minimap2 -a -x sr -t 16 \
+minimap2 -a -x sr -Y -t 16 \
   -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:ILLUMINA\tLB:${SAMPLE}" \
   "$MMI" \
   ${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
@@ -87,6 +87,8 @@ Steps 02 and 02a count the records of the two FASTQ files they align, with one `
 
 Both counts go to `qc/<sample>_read_count.tsv` (step 02a: `qc/<sample>_bwamem2_read_count.tsv`), a key/value table with `input_reads`, `input_source`, `primary_records`, `missing_reads` and `read_count_check` (`ok` or `mismatch`). The Nextflow pipeline publishes the same table under `<outdir>/<sample>/qc/`. The text report (`generate-report.sh`) and the HTML report of step 24 show the two counts in their quality-control block, and the missing reads in red. The pipeline's own `HTML_REPORT` task does not get the table yet, so the Nextflow HTML report leaves the counts out.
 
+A count that agrees does not prove the pairs: minimap2 pairs an R1 record with the R2 record beside it only when their names match, and writes both as single reads otherwise. Step 02 and `ALIGN_MINIMAP2` also count the primary records without the paired flag (`samtools view -c -F 0x901`). Above 0, R2 is not in the order of R1 or holds other reads, and the step stops the same way (or warns under `READ_COUNT_CHECK=warn`). The count goes to the log, not to the table. Step 02a needs no such count: bwa-mem2 stops on a pair whose names differ.
+
 One way to lose reads without an error: when R1 and R2 hold different numbers of records, minimap2 and bwa-mem2 stop at the end of the shorter file with only a warning. The e2e case `align-read-count-gate-1` cuts R2 of a 20,000-pair slice to 12,000 records: minimap2 writes 24,000 records of the 32,000 reads, and step 02 and `ALIGN_MINIMAP2` stop.
 
 For an input you know is odd, `READ_COUNT_CHECK=warn` keeps the BAM with a warning, and the table says `mismatch`. In the Nextflow pipeline the same switch is `ext.read_count_check = 'warn'` on `ALIGN_MINIMAP2`, in a config file given with `-c` ([Troubleshooting](troubleshooting.md#the-bam-lost-reads)).
@@ -100,5 +102,6 @@ For an input you know is odd, `READ_COUNT_CHECK=warn` keeps the BAM with a warni
 
 ## Notes
 - Use `-x sr` for Illumina short reads (short-read preset), for the index and for mapping
+- `-Y` (minimap2 and bwa-mem2 alike, and step 02b's long-read minimap2): a supplementary record (flag 0x800, the other part of a split read) keeps its clipped bases as a soft clip (`S` in the CIGAR) with its full sequence and qualities, instead of a hard clip (`H`). Each record then holds the whole read, as the CCDG/TOPMed alignment standard asks; the BAM is somewhat larger. The primary record always keeps the whole read either way.
 - Alternative: `bwa-mem2` is equally valid but minimap2 is faster (see `scripts/02a-alignment-bwamem2.sh`). It writes `aligned_bwamem2/` with the same fixmate, sort and markdup steps, piped, with no SAM file on disk. It runs `bwa-mem2 mem -K 100000000`, the batch size the GATK reference pipelines use, so the BAM does not depend on `THREADS`: without `-K`, bwa-mem2 reads `THREADS` times as many bases per batch and estimates the insert size from each batch. Its one-time index build needs about 90 GB of RAM for GRCh38 (28 GB per Gbp of reference, see [reference setup](00-reference-setup.md)); the script stops with that message when the build is killed for lack of memory.
 - The BAM index (`.bai`) must always accompany the BAM file

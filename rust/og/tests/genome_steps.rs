@@ -403,6 +403,61 @@ fn smn_header() -> &'static str {
     "chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\n"
 }
 
+/// PARASCOPY_DEPTH_BED (a BAM of part of the genome): its windows are the
+/// interval rows' footprint, so a row they do not cover, here AZFa with no
+/// read at its target, is not assessed instead of a 0-copy deletion.
+#[test]
+fn step_35s_interval_block_reads_a_partial_bam_s_footprint() {
+    let (c, w) = (cat(), Scratch::new("intervals-footprint"));
+    let (azfa, azfb) = (&c.loci["AZFa"], &c.loci["AZFb"]);
+    let zero: Vec<&str> = azfa.targets.iter().map(|s| s.name.as_str()).collect();
+    let zero = zero.join(",");
+    let mut windows = String::new();
+    for s in azfa
+        .controls
+        .iter()
+        .chain(&azfb.targets)
+        .chain(&azfb.controls)
+    {
+        windows += &format!("{}\t{}\t{}\n", azfb.chrom, s.start, s.end);
+    }
+    let bed = w.put("windows.bed", &windows);
+    let script = stub(FAKECOV) + &block("INTERVAL_OUT=", "rm -rf \"$INTERVAL_WORK\"");
+    let out = w.dir("out");
+    let row = |env: &[(&str, &str)], loc: &str| -> Vec<String> {
+        let (rc, err) = run_block(&script, env);
+        assert_eq!(rc, 0, "{err}");
+        read(&format!("{out}/S_cn_intervals.tsv"))
+            .lines()
+            .find(|l| l.split('\t').next() == Some(loc))
+            .unwrap()
+            .split('\t')
+            .map(str::to_owned)
+            .collect()
+    };
+    let base = [
+        ("OUTDIR", out.as_str()),
+        ("BAM", "S.bam"),
+        ("SEX", "male"),
+        ("FAKE_ZERO", zero.as_str()),
+    ];
+    // Control: without the windows the missing target reads as 0 copies.
+    assert_eq!(row(&base, "AZFa")[5..9], ["called", "0", "1", "deletion"]);
+    let mut env = base.to_vec();
+    env.push(("PARASCOPY_DEPTH_BED", bed.as_str()));
+    let a = row(&env, "AZFa");
+    assert_eq!(
+        (a[5].as_str(), a[6].as_str(), a[10].as_str()),
+        ("not assessed", ".", "outside_footprint"),
+        "{a:?}"
+    );
+    assert_eq!(
+        row(&env, "AZFb")[5..9],
+        ["called", "1", "1", "no change"],
+        "a row the windows cover"
+    );
+}
+
 #[test]
 fn step_35s_interval_block_and_the_summary_of_its_table() {
     let (c, w) = (cat(), Scratch::new("intervals"));

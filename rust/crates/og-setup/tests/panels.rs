@@ -82,11 +82,6 @@ fn panel_stamps_keep_the_published_format() {
         stamp,
         "data=v1 regions=all bcftools=bcf picard=picard masks=masks code=code"
     );
-    assert_eq!(
-        p::archaic_legacy(&stamp),
-        "data=v1 regions=all bcftools=bcf picard=picard masks=masks \
-         code=6bdc4c99a8d80d96179551e37022a3cd5324f650577b9fd64e27d84383e0f1d7"
-    );
     // The sha256 of the five pins, one per line, newline last.
     assert_eq!(
         p::archaic_masks(["s1", "s2", "1:a 2:b", "1:c", "1:d"]),
@@ -100,6 +95,20 @@ fn panel_stamps_keep_the_published_format() {
         p::ancient_done("v66.p1", 3, "2026-11-28"),
         "release\tv66.p1\nsites_grch38\t2\nbuilt\t2026-11-28\n"
     );
+}
+
+/// The archaic table reads the multi-allelic 1000 Genomes SNVs, so that
+/// `og archaic table` keeps no row there instead of a row at frequency 0,
+/// and a table built without them (archaic-table-v1, whose bytes the
+/// Python build also wrote) has another stamp and is rebuilt.
+#[test]
+fn archaic_setup_reads_multi_allelic_snvs_and_rebuilds_older_tables() {
+    assert!(
+        p::ARCHAIC_MODERN_SH.contains(r#"bcftools view "${r[@]}" -m2 -v snps -Ou "$1""#),
+        "{}",
+        p::ARCHAIC_MODERN_SH
+    );
+    assert_eq!(p::ARCHAIC_TABLE_FORMAT, "archaic-table-v2");
 }
 
 #[test]

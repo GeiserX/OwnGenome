@@ -1262,6 +1262,23 @@ fn the_hp_two_copy_reading_names_hp_del_without_calling_it_rare() {
     assert!(!two.contains("rare"), "{two}");
 }
 
+/// The LCE3C_LCE3B deletion is common and its psoriasis link is modest, so
+/// the zero-copy reading gives the size of the effect and says it cannot
+/// predict who develops psoriasis.
+#[test]
+fn the_lce3bc_zero_copy_reading_gives_the_size_of_its_psoriasis_link() {
+    let c = cat();
+    let zero = &c.loci["LCE3BC"].readings["0"];
+    for want in [
+        "psoriasis",
+        "odds ratio of about 1.2",
+        "most people with it never develop psoriasis",
+        "cannot predict",
+    ] {
+        assert!(zero.contains(want), "{want}: {zero}");
+    }
+}
+
 #[test]
 fn a_dosage_row_shifted_by_1_kb_refuses_its_fixture() {
     let w = Scratch::new("shift");
@@ -1463,6 +1480,87 @@ fn interval_rows_call_deletions_duplications_and_follow_the_sex() {
     assert_eq!(b.copies, Some(0), "the STS deletion");
 }
 
+/// Every segment of `r` at `base`, times `fold` where it lies inside the
+/// event `[s, e)`: a copy-number change that may reach the controls.
+fn event_depths(r: &Locus, base: f64, fold: f64, s: i64, e: i64) -> Means {
+    r.regions()
+        .iter()
+        .map(|x| {
+            let inside = x.1 < e && s < x.2;
+            (x.3.to_owned(), if inside { base * fold } else { base })
+        })
+        .collect()
+}
+
+#[test]
+fn events_that_reach_past_1p36_and_mecp2_are_not_read_as_no_change() {
+    let c = cat();
+    let p36 = &c.loci["1p36_terminal"];
+    // A 10 Mb terminal 1p36 deletion: target and anything before 10 Mb at
+    // one copy. Its old flank, 50 kb past the region, was inside it.
+    let b = assess(
+        p36,
+        &event_depths(p36, 30.0, 0.5, 0, 10_000_000),
+        None,
+        Sex::Female,
+    )
+    .unwrap();
+    assert_eq!(
+        (status(&b).as_str(), b.copies, change(&b)),
+        ("called", Some(1), "deletion"),
+        "a 10 Mb 1p36 deletion"
+    );
+    // One reaching a control is not assessed, never "no change".
+    let b = assess(
+        p36,
+        &event_depths(p36, 30.0, 0.5, 0, 25_000_000),
+        None,
+        Sex::Male,
+    )
+    .unwrap();
+    assert_eq!(
+        b.reason,
+        Some(Reason::ControlsDisagree),
+        "a 25 Mb 1p deletion"
+    );
+    let x = &c.loci["Xq28_MECP2"];
+    for (sex, base, s, e, want) in [
+        // 1.5 Mb taking in L1CAM and both old flanks, in a male.
+        (Sex::Male, 15.0, 153_500_000, 155_000_000, 2),
+        // 0.5 Mb taking in L1CAM and the old left flank, in a carrier female.
+        (Sex::Female, 30.0, 153_700_000, 154_200_000, 3),
+        (Sex::Male, 15.0, 153_700_000, 154_200_000, 2),
+        (Sex::Female, 30.0, 153_500_000, 155_000_000, 3),
+    ] {
+        let b = assess(
+            x,
+            &event_depths(x, base, if sex == Sex::Male { 2.0 } else { 1.5 }, s, e),
+            None,
+            sex,
+        )
+        .unwrap();
+        assert_eq!(
+            (status(&b).as_str(), b.copies, change(&b)),
+            ("called", Some(want), "duplication"),
+            "MECP2 duplication {s}-{e}, {sex:?}"
+        );
+    }
+    // Unchanged samples still read no change.
+    for (r, sex, base, want) in [
+        (p36, Sex::Male, 30.0, 2),
+        (x, Sex::Male, 15.0, 1),
+        (x, Sex::Female, 30.0, 2),
+    ] {
+        let b = assess(r, &event_depths(r, base, 1.0, 0, 0), None, sex).unwrap();
+        assert_eq!(
+            (status(&b).as_str(), b.copies, change(&b)),
+            ("called", Some(want), "no change"),
+            "{} unchanged, {sex:?}",
+            r.id
+        );
+    }
+}
+
 /// samtools bedcov over the lines of a BED at 30x, the segments in `half`
 /// at 15x and those in `zero` at 0.
 fn fakecov(bed: &str, half: &HashSet<String>, zero: &HashSet<String>) -> String {
@@ -1553,6 +1651,103 @@ fn og_cn_intervals_writes_one_line_per_interval_row() {
             .iter()
             .all(|l| l.split('\t').nth(10) == Some("check_failed"))
     );
+}
+
+/// A BAM of part of the genome (Parascopy's background windows given): a row
+/// whose targets or controls the windows do not cover is not assessed, so a
+/// target that was never sequenced does not read as a zero-copy deletion.
+#[test]
+fn og_cn_intervals_leaves_rows_outside_the_footprint_not_assessed() {
+    let (c, w) = (cat(), Scratch::new("intervals-footprint"));
+    let cp = catalog_path();
+    let (rc, bed, err) = og_cn(&["bed", "--catalog", &cp, "--kind", "interval"]);
+    assert_eq!(rc, 0, "{err}");
+    let (q29, a_d) = (&c.loci["3q29"], &c.loci["22q11.2_DGS_proximal_A-D"]);
+    // 3q29's targets have no read (not in the slice); its controls do.
+    let zero: HashSet<String> = q29.targets.iter().map(|s| s.name.clone()).collect();
+    let half: HashSet<String> = a_d.targets.iter().map(|s| s.name.clone()).collect();
+    let cov = w.put("cov.tsv", &fakecov(&bed, &half, &zero));
+    let run = |extra: &[&str]| {
+        let tab = w.path("iv.tsv");
+        let mut args = vec![
+            "intervals",
+            "--catalog",
+            &cp,
+            "--bedcov",
+            &cov,
+            "--sex",
+            "female",
+            "--out",
+            &tab,
+        ];
+        args.extend_from_slice(extra);
+        let (rc, _, err) = og_cn(&args);
+        assert_eq!(rc, 0, "{err}");
+        read(&tab)
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let c: Vec<String> = l.split('\t').map(str::to_owned).collect();
+                (c[0].clone(), c)
+            })
+            .collect::<IndexMap<String, Vec<String>>>()
+    };
+    // Control: without a footprint the unsequenced target is a 0-copy call.
+    let all = run(&[]);
+    assert_eq!(
+        all[q29.id.as_str()][5..9],
+        ["called", "0", "2", "deletion"],
+        "{:?}",
+        all[q29.id.as_str()]
+    );
+    // The windows: 3q29's controls, and every segment of 22q11.2 A-D, each
+    // cut in two adjacent windows.
+    let mut windows = String::from("# background windows\n");
+    for (chrom, segs) in [
+        (&q29.chrom, q29.controls.iter().collect::<Vec<_>>()),
+        (
+            &a_d.chrom,
+            a_d.targets.iter().chain(&a_d.controls).collect::<Vec<_>>(),
+        ),
+    ] {
+        for s in segs {
+            let mid = (s.start + s.end) / 2;
+            windows += &format!("{chrom}\t{}\t{mid}\n{chrom}\t{mid}\t{}\n", s.start, s.end);
+        }
+    }
+    let fp = w.put("windows.bed", &windows);
+    let got = run(&["--footprint", &fp]);
+    let r = &got[q29.id.as_str()];
+    assert_eq!(
+        (r[5].as_str(), r[6].as_str(), r[8].as_str(), r[10].as_str()),
+        ("not assessed", ".", ".", "outside_footprint"),
+        "{r:?}"
+    );
+    assert_eq!(
+        got[a_d.id.as_str()][5..9],
+        ["called", "1", "2", "deletion"],
+        "a row inside the windows is still called"
+    );
+    assert_eq!(got["17p12_HNPP_CMT1A"][10], "outside_footprint");
+    for loc in ["AZFa", "AZFb", "AZFc_DAZ"] {
+        assert_eq!(got[loc][5], "not applicable", "{loc} on a female");
+    }
+    let bad = w.put("bad.bed", "chr1\tx\t10\n");
+    let tab = w.path("iv2.tsv");
+    let (rc, _, err) = og_cn(&[
+        "intervals",
+        "--catalog",
+        &cp,
+        "--bedcov",
+        &cov,
+        "--sex",
+        "female",
+        "--footprint",
+        &bad,
+        "--out",
+        &tab,
+    ]);
+    assert!(rc != 0 && err.contains("bad.bed"), "{rc} {err}");
 }
 
 // 10. the CYP21A2 row (call psv)
@@ -1945,7 +2140,10 @@ fn a_low_c713_site_reads_as_one_hgvs_base_not_the_exon_6_cluster() {
     assert!(!reading.contains("p.V237E"), "{reading}");
     for (site, hgvs) in [
         ("PSV_I172N", "c.518T>A (p.Ile173Asn, legacy I172N, exon 4)"),
-        ("PSV_V281L", "c.844G>T (p.Val282Leu, legacy V281L, exon 7)"),
+        (
+            "PSV_V281L",
+            "c.844G>T (p.Val282Leu, legacy V281L, exon 7, a non-classic (mild) CAH allele)",
+        ),
         ("PSV_Q318X", "c.955C>T (p.Gln319Ter, legacy Q318X, exon 8)"),
         ("PSV_R356W", "c.1069C>T (p.Arg357Trp, legacy R356W, exon 8)"),
     ] {
@@ -2108,4 +2306,25 @@ fn hp_at_0_and_1_copies_reads_as_consistent_with_the_deletion() {
     ] {
         assert!(one.contains(words), "1 copy: {one}");
     }
+}
+
+#[test]
+fn a_v281l_conversion_reads_as_a_non_classic_allele() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_V281L", 1.0)]);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (b.v("finding"), b.conversion_sites()),
+        (Some("conversion"), vec!["PSV_V281L"])
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("p.Val282Leu, legacy V281L, exon 7, a non-classic (mild) CAH allele"),
+        "{reading}"
+    );
+    // A classic site carries no such label.
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_I172N", 1.0)]);
+    let classic = cyp_call(&bed, &pile, 0.1);
+    let reading = classic.v("reading").unwrap_or_default();
+    assert!(!reading.contains("non-classic"), "{reading}");
 }

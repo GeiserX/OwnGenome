@@ -11,6 +11,10 @@ echo "$FS"
 DUPS=$(awk '/ duplicates$/ {print $1; exit}' <<< "$FS")
 check_ge "reads flagged as duplicates (samtools flagstat)" "${DUPS:-0}" 1
 check "the BAM header records samtools markdup" has '^@PG.*ID:samtools.*markdup' "$(sam view -H "$BAM" 2>/dev/null)"
+# minimap2 -Y: a supplementary record (0x800) keeps its clipped bases as a
+# soft clip (S) with the full SEQ, never a hard clip (H).
+check_eq "supplementary records with a hard clip (H) in the CIGAR" \
+  "$(sam view -f 0x800 "$BAM" 2>/dev/null | awk '$6 ~ /H/' | wc -l | tr -d ' ')" 0
 check "the minimap2 index is named after the reference (.sr.mmi)" \
   nonempty reference/GRCh38_no_alt_analysis_set.sr.mmi
 check_eq "temporary index files left in reference/" \

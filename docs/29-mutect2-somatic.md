@@ -139,12 +139,17 @@ In tumor-only mode from 30X WGS:
 
 | AF Range | Likely Source |
 |---|---|
-| 0.45-0.55 | Heterozygous germline (false positive) |
-| ~1.0 | Homozygous germline (false positive) |
+| 0.45-0.55 | Usually heterozygous germline (false positive); at a known CHIP hotspot it can be a large acquired clone, see the exception below |
+| ~1.0 | Usually homozygous germline (false positive); an acquired clone with loss of heterozygosity (JAK2 V617F) can also reach it, see the exception below |
 | 0.10-0.40 | Could be a large somatic clone, mosaic, or germline with noise |
 | below 0.10 | One to three supporting reads at 30X: mostly noise |
 
 These ranges assume two copies of the locus. At a single-copy locus (non-PAR chrX and non-PAR chrY in a typical XY sample) an inherited variant reads near 1.0, and the allele fraction of an acquired change is about the share of cells that carry it. There 0.45-0.55 is not a heterozygous germline call: it fits a clone in about half of the sampled cells. The two pseudoautosomal regions, PAR1 and PAR2, lie on both X and Y, so they keep two copies and the two-copy ranges. This reading also assumes a stable copy number and comparable read sampling; allele fraction alone cannot show that a call is acquired. The default CHIP genes include six such genes on chrX: ZRSR2, BCOR, KDM6A, STAG2, BCORL1 and BRCC3.
+
+**The exception, a known CHIP hotspot:** a call at a known myeloid hotspot (JAK2 V617F, CALR exon 9, MPL W515, DNMT3A R882 and the like) near 0.50 can be a large acquired clone, and loss of heterozygosity of that chromosome arm can push JAK2 V617F towards 1.0. DeepVariant (step 3) reads the same BAM, so its call at about 50% does not show the variant is inherited. Clinical testing of a suitable specimen that is not blood or saliva (such as cultured skin cells) can help resolve where the variant came from. Ask a doctor before you act on such a call.
+
+
+
 
 **Detection floor**: at 30X, a variant carried by 2% of the reads (the usual CHIP threshold) has 0.6 supporting reads on average, one at 5% has 1.5 and one at 10% about 3 on average, and fewer than 3 about 4 times in 10. As an illustration at a fixed depth of 30X, a clone needs about **14% allele fraction** to show 3 supporting reads 8 times in 10 (step 49's [read-support limit](49-chip.md#the-read-support-limit)). Mutect2 cannot separate one or two reads from sequencing errors, and its filters can reject a change that 3 reads carry, so what the step finds also depends on the read evidence and the filters. Most CHIP is smaller than that and is invisible to this step; a clean result does not rule it out. A consumer saliva or cheek-swab sample dilutes blood clones further, because part of its DNA comes from cheek cells.
 
@@ -167,7 +172,7 @@ docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
 
 | Step | How It Helps |
 |---|---|
-| Step 3 (DeepVariant) | Compare: if DeepVariant calls it at ~50% AF, it is almost certainly germline |
+| Step 3 (DeepVariant) | Compare: if DeepVariant calls it at ~50% AF, it is usually germline. At a known CHIP hotspot it can still be a large clone: DeepVariant reads the same BAM |
 | Step 6 (ClinVar) | Screens the germline VCF only, against ClinVar's germline classifications: it does not see Mutect2's calls. To look up a somatic call, search ClinVar for it and read its Oncogenicity and Somatic clinical impact classifications, not the germline one (a germline "Pathogenic" names an inherited disease, not the clone) |
 | Step 13 (VEP) | Annotates the germline VCF only. Run VEP on `somatic/${SAMPLE}_somatic_filtered.vcf.gz` by hand to annotate the somatic calls |
 | Step 49 (CHIP) | Calls 13 CHIP genes with its own Mutect2 run and keeps the changes in each gene's published CHIP classes: the place to read a blood clone, not ClinVar's germline class |

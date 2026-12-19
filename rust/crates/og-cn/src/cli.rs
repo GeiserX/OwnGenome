@@ -42,7 +42,7 @@ const USAGE: &str = "usage: og cn bed [--catalog TSV] [--locus L ...] [--kind in
        og cn call [--catalog TSV] --locus L --bedcov T [--bedcov-mapq1 T1] [--pileup P]
                   [--sex male|female|unknown] [--table OUT] [--bam-header H]
                   [--marker LPA_KIV2_4925 --marker-pileup P --marker-out OUT]
-       og cn intervals [--catalog TSV] (--bedcov T --sex male|female|unknown | --failed) --out OUT
+       og cn intervals [--catalog TSV] (--bedcov T --sex male|female|unknown [--footprint BED] | --failed) --out OUT
        og cn check-bam --header H
        og cn marker-regions NAME
        og cn marker-read NAME --pileup P [--copy-table T] --out OUT [--catalog TSV]
@@ -183,7 +183,7 @@ pub fn main(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             &["--locus", "--bedcov"],
         ),
         "intervals" => (
-            &["--catalog", "--bedcov", "--sex", "--out"],
+            &["--catalog", "--bedcov", "--sex", "--out", "--footprint"],
             &["--failed"],
             0,
             &["--out"],
@@ -498,10 +498,15 @@ fn intervals(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, F
                 "intervals needs --bedcov and --sex (or --failed)".into(),
             )));
         };
+        let footprint = match a.get("--footprint") {
+            Some(p) => Some(read_footprint(p).map_err(fail2)?),
+            None => None,
+        };
         call_intervals(
             &rows,
             &input::read_bedcov_all(bedcov).map_err(fail2)?,
             sex,
+            footprint.as_deref(),
             err,
         )
         .map_err(fail2)?
@@ -523,12 +528,45 @@ fn intervals(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, F
     Ok(0)
 }
 
+/// The windows of a BED file (chrom, start, end), for `--footprint`: the
+/// part of the genome a partial BAM covers (step 35 passes Parascopy's
+/// background windows). Comment, `track` and `browser` lines are skipped.
+fn read_footprint(path: &str) -> Result<Vec<(String, i64, i64)>, Error> {
+    let lines = crate::read_lines(path)?;
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_end();
+        if t.is_empty() || t.starts_with('#') || t.starts_with("track") || t.starts_with("browser")
+        {
+            continue;
+        }
+        let c: Vec<&str> = t.split('\t').collect();
+        let span = match (
+            c.get(1).map(|x| x.parse::<i64>()),
+            c.get(2).map(|x| x.parse::<i64>()),
+        ) {
+            (Some(Ok(a)), Some(Ok(b))) if 0 <= a && a < b => (a, b),
+            _ => {
+                return Err(Error(format!(
+                    "{path}: line {} is not CHROM START END with 0 <= START < END",
+                    i + 1
+                )));
+            }
+        };
+        out.push((c[0].to_owned(), span.0, span.1));
+    }
+    Ok(out)
+}
+
 /// Every interval row from one bedcov table; a broken control makes that
-/// row `not assessed` (broken_control), never the whole table.
+/// row `not assessed` (broken_control), never the whole table. With a
+/// footprint, a called row whose targets or controls it does not cover is
+/// `not assessed` (outside_footprint).
 fn call_intervals(
     rows: &[&Locus],
     table: &[input::BedcovLine],
     sex: Sex,
+    footprint: Option<&[(String, i64, i64)]>,
     err: &mut dyn Write,
 ) -> Result<Vec<Vec<String>>, Error> {
     let mut by_name: HashMap<&str, &input::BedcovLine> = HashMap::new();
@@ -572,6 +610,15 @@ fn call_intervals(
                 b
             }
         };
+        let mut block = block;
+        if block.status == Status::Called
+            && footprint.is_some_and(|f| !engine::in_footprint(row, f))
+        {
+            block.status = Status::NotAssessed;
+            block.reason = Some(Reason::OutsideFootprint);
+            block.copies = None;
+            block.estimate = None;
+        }
         out.push(layout::interval_line(row, &block));
     }
     Ok(out)

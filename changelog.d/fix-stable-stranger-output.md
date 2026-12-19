@@ -1,0 +1,1 @@
+- Repeated Stranger runs now write VCF annotations in a stable order.

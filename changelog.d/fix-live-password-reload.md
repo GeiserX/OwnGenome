@@ -1,0 +1,4 @@
+- The live site uses a new password at once. After `owngenome-live.sh hash-password`, a running site reads the new hash at its next request: the new password works, the old one stops, open logins end, and a blocked address can log in again. `docs/live-site.md` now explains how to change or reset the password, and when a restart is still needed.
+- The live site's login page warns after the third and the fourth wrong password, before it blocks the address, and says that everyone behind one proxy or tunnel shares the block. After a restart it says why you are back at the login page.
+- A running run's page says when the live site does not answer, and drops the note when the site is back.
+- Each request line on the terminal now has the time and the status. The access log has `server-start` and `server-stop` rows, and the browser's `/favicon.ico` request no longer logs a 401 on every visit to the login page.

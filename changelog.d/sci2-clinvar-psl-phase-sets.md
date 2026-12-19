@@ -1,0 +1,1 @@
+- Step 6 (ClinVar screen) now reads a call with per-allele phase sets (`FORMAT/PSL`, VCF 4.4 and later) as unphased when it builds and notes combined alleles. Before, two `0|1` calls whose ALT alleles sat in different phase sets were joined as one phased allele, and the combined ClinVar hit had no note that the two parts may sit on different copies.

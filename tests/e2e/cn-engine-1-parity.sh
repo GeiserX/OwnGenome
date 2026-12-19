@@ -105,10 +105,14 @@ for V in full thin; do
   for f in bloodtype.rhd evidence.rhd; do
     check_golden "$V: the $f table matches the golden" "$WANT/$f.tsv" "$NEW/$f.tsv"
   done
-  # Step 35 reads four genes as a total since the old tree (a deletion
-  # balanced by a triplication also gives four; CHANGELOG): the old tree's
-  # message for four gets today's words, and every other row stays its own.
-  awk -F'\t' -v OFS='\t' -v four="four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded" \
+  # Step 35's message for four genes changed since the old tree: it reads four
+  # genes as a total (a deletion balanced by a triplication also gives four),
+  # and says a deletion over both flanks is not seen (CHANGELOG). The old
+  # tree's message for four gets today's words from the catalog, and every
+  # other row stays its own.
+  four=$(awk -F'\t' '$1 == "HBA" {n = split($18, r, "|"); for (i = 1; i <= n; i++) if (r[i] ~ /^4=/) print substr(r[i], 3)}' "${REPO}/bin/cn_loci.tsv")
+  check "$V: the catalog has a reading for four genes" test -n "$four"
+  awk -F'\t' -v OFS='\t' -v four="$four" \
     '$1 == "message" && $2 == "four alpha-globin genes (aa/aa): no deletion seen" {$2 = four} {print}' \
     "${WANT}/hba.tsv" > "${NEW}/hba.golden.now.tsv"
   check_golden "$V: the hba table matches the golden" "$NEW/hba.golden.now.tsv" "$NEW/hba.tsv"

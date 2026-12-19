@@ -223,3 +223,28 @@ fn the_cpic_level_reads_as_provisional() {
         "{out:#?}"
     );
 }
+
+/// Two heterozygous HPRT1 variants must not rule out HGPRT deficiency ("none")
+/// if they sit on one X copy: skewed X inactivation can still cause symptoms
+/// in a heterozygous female, and phase and X inactivation are unknown here.
+#[test]
+fn two_heterozygous_hprt1_variants_do_not_rule_out_deficiency_in_cis() {
+    let out = lines(&[
+        hit("HPRT1", "134499000", "A", "0/1"),
+        hit("HPRT1", "134499500", "T", "0/1"),
+    ]);
+    let body = out.join("\n");
+    assert!(
+        !body.contains("none if they share one"),
+        "must not rule out HGPRT deficiency when both variants share one X copy:\n{body}"
+    );
+    assert!(
+        body.contains("WARNING:") && body.contains("confirm with a clinician"),
+        "must keep WARNING header and clinician-review line:\n{body}"
+    );
+    assert!(
+        body.contains("skewed X inactivation")
+            && body.contains("Phase and X inactivation are not known"),
+        "must explain that genotype alone cannot settle it due to unknown phase and skewed X inactivation:\n{body}"
+    );
+}

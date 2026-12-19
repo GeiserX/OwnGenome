@@ -1,0 +1,1 @@
+- Chip data guide: polygenic risk is no longer presented as a strength of chip data. The headline, the limitations list, the cost table and the closing line now match the guide's own step 25 row: without imputation large scores get no sum, only small scores can pass, and a chip PRS stays approximate.
