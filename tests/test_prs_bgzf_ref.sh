@@ -23,23 +23,18 @@ FASTA_PLAIN="${WORK}/plain.fasta"
 BGZF_FA="${G}/reference/ref.fasta.gz"
 printf '>chr20\nACGTACGTACGT\n' > "$FASTA_PLAIN"
 printf 'chr20\t12\t7\t12\t13\n' > "${BGZF_FA}.fai"
-python3 - "$FASTA_PLAIN" "$BGZF_FA" <<'PY'
-import struct, sys, zlib
-
-data = open(sys.argv[1], "rb").read()
-comp = zlib.compressobj(6, zlib.DEFLATED, -15)
-cdata = comp.compress(data) + comp.flush()
-bsize = 18 + len(cdata) + 8 - 1
-header = struct.pack("<BBBBIBBHHBBH", 0x1f, 0x8b, 8, 4, 0, 0, 255, 6, ord("B"), ord("C"), 2, bsize)
-trailer = struct.pack("<II", zlib.crc32(data) & 0xffffffff, len(data))
-eof = bytes([
-    0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x06, 0x00,
-    0x42, 0x43, 0x02, 0x00, 0x1b, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00,
-])
-with open(sys.argv[2], "wb") as f:
-    f.write(header + cdata + trailer + eof)
-PY
+# One BGZF block: the header with its BC subfield (BSIZE = 50 for 20 bytes),
+# the data as a stored deflate block, gzip's own CRC32 and size, then the
+# BGZF end-of-file block. Only printf, cat and gzip, so no interpreter.
+[ "$(wc -c < "$FASTA_PLAIN" | tr -d ' ')" = 20 ]
+{
+  printf '\037\213\010\004\000\000\000\000\000\377\006\000\102\103\002\000\062\000'
+  printf '\001\024\000\353\377'
+  cat "$FASTA_PLAIN"
+  gzip -c "$FASTA_PLAIN" | tail -c 8
+  printf '\037\213\010\004\000\000\000\000\000\377\006\000\102\103\002\000\033\000\003\000\000\000\000\000\000\000\000\000'
+} > "$BGZF_FA"
+gzip -dc "$BGZF_FA" | cmp -s - "$FASTA_PLAIN"
 
 # Seed a minimal sample VCF and scoring files.
 printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\nchr20\t2\t.\tC\tG\t.\tPASS\t.\tGT:GQ\t0/1:40\n' \
