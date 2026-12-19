@@ -223,10 +223,13 @@ fn lpa(row: &Locus, b: &Block) -> Table {
                     // depths (exons read as independent), plus, with a
                     // catalog `cv:SYS`, the error measured against
                     // assembled genomes; without it, it says read sampling
-                    // only. The count sums both copies of chr6.
+                    // only. The count sums both copies of chr6. The error
+                    // term and the bias were measured on BWA-MEM alignments
+                    // of 30x PCR-free reads (docs/46-lpa.md), so the message
+                    // says where, and that the estimate ran high there.
                     if row.depth().ci_sys > 0.0 {
                         format!(
-                            "about {} KIV-2 repeats in total over both copies (95% interval {lo} to {hi}, read sampling plus the error measured against assembled genomes): {}",
+                            "about {} KIV-2 repeats in total over both copies (95% interval {lo} to {hi}, read sampling plus the error measured against assembled genomes, {LPA_BENCHMARK}): {}",
                             fixed(est, 0),
                             b.reading
                         )
@@ -354,6 +357,10 @@ fn psv(row: &Locus, b: &Block) -> Table {
     (rows, line)
 }
 
+/// Where the KIV-2 interval's error term was measured, and the bias the
+/// estimate showed there (docs/46-lpa.md, "How the interval was measured").
+pub const LPA_BENCHMARK: &str = "measured on BWA-MEM alignments of 30x PCR-free reads, not on this pipeline's minimap2 alignments; on those genomes the estimate ran high by about 11% (4.6 repeats) on average, uncorrected";
+
 /// The interval table's columns.
 pub const INTERVAL_COLUMNS: [&str; 11] = [
     "locus", "name", "chrom", "start", "end", "status", "copies", "expected", "change", "estimate",
@@ -433,7 +440,10 @@ mod tests {
         assert_eq!(
             msg,
             "about 37 KIV-2 repeats in total over both copies (95% interval 31.0 to 46.5, \
-             read sampling plus the error measured against assembled genomes): within the usual range"
+             read sampling plus the error measured against assembled genomes, measured on BWA-MEM \
+             alignments of 30x PCR-free reads, not on this pipeline's minimap2 alignments; on those \
+             genomes the estimate ran high by about 11% (4.6 repeats) on average, uncorrected): \
+             within the usual range"
         );
         assert!(line.contains(msg), "{line}");
         row.depth.as_mut().unwrap().ci_sys = 0.0;
