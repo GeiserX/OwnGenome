@@ -200,7 +200,8 @@
       "candidates": [
        1
       ],
-      "one_allele_type": false
+      "one_allele_type": false,
+      "pharmcat_reason": "T1K reports one allele: homozygous or a missing second copy"
      }
     ],
     "derived": {
