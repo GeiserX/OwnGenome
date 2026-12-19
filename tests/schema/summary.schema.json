@@ -1085,6 +1085,12 @@
                  "null"
                 ]
                },
+               "gnomad_filter": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
                "polyc": {
                 "type": "boolean"
                },
