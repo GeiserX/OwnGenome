@@ -1314,7 +1314,10 @@ fn de_novo_status_by_the_sites_compared() {
     let sites = t.dir.join("trio_sites.tsv");
     fs::write(&sites, "child\tde_novo_sites\nDEMO-003\t0\n").unwrap();
     check(
-        &de_novo(Some(false), "at none of the child's variants"),
+        &de_novo(
+            Some(false),
+            "no eligible variant site of the child's could be screened",
+        ),
         "no site compared: not assessed",
     );
     fs::write(&sites, "child\tde_novo_sites\nDEMO-003\t1234\n").unwrap();
