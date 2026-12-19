@@ -1,0 +1,1 @@
+- The couple carrier report no longer says "No change in an X-linked gene of the list" when nothing X-linked was found: it says there is no qualifying X-linked finding in the inputs screened, and names the X-linked checks a partner lacks (FMR1 repeats without ExpansionHunter, deletions without Delly or the exon list).
