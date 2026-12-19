@@ -542,3 +542,19 @@ fn only_a_gene_rule_eligible_held_call_can_interrupt_recessive_review() {
         }
     }
 }
+
+#[test]
+fn a_high_impact_pick_is_per_gene_in_the_secondary_findings_card() {
+    let rec = format!(
+        "{}\t{}\t.\tC\tT\t50\tPASS\tCSQ=T|upstream_gene_variant|MODIFIER|NEIGHBOUR|ENST0||NM_N|0.0001,T|frameshift_variant|HIGH|BRCA2|ENST1|||0.0001\t{}\t{}\n",
+        BRCA2.0, BRCA2.1, OK.0, OK.1
+    );
+    let v = tier(Vec::new(), Some(&[rec]));
+    let rows = of(&v, "high_impact", "BRCA2");
+    assert_eq!(
+        rows.len(),
+        1,
+        "BRCA2 was hidden by a neighbouring MANE entry: {v:?}"
+    );
+    assert_eq!(s(rows[0], "consequence"), "frameshift_variant");
+}

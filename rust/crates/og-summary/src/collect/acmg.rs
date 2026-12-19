@@ -144,6 +144,15 @@ pub struct CsqEntry {
     pub consequence: String,
 }
 
+fn consequence_impact(impact: &str) -> u8 {
+    match impact {
+        "HIGH" => 3,
+        "MODERATE" => 2,
+        "LOW" => 1,
+        _ => 0,
+    }
+}
+
 /// `csq_rank`: the transcript class (MANE, CANONICAL or ANY), its entries,
 /// and the frequency word (rare, common, unknown, or none when the CSQ has
 /// no frequency field) from MAX_AF, else gnomADe_AF and gnomADg_AF, over
@@ -161,21 +170,63 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
         .filter(|v| v.len() == fmt.len())
         .collect();
     let get = |v: &[&str], k: &str| ix.get(k).map_or("", |&i| v[i]).to_owned();
-    let mane: Vec<&Vec<&str>> = entries
-        .iter()
-        .filter(|v| !get(v, "MANE_SELECT").is_empty())
-        .collect();
-    let canon: Vec<&Vec<&str>> = entries
-        .iter()
-        .filter(|v| get(v, "CANONICAL") == "YES")
-        .collect();
-    let (cls, chosen) = if !mane.is_empty() {
-        ("MANE", mane)
-    } else if !canon.is_empty() {
-        ("CANONICAL", canon)
-    } else {
-        ("ANY", entries.iter().collect())
+
+    // Pick the preferred transcript set independently for each gene. A MANE
+    // transcript of a neighbouring gene must not hide a more severe call in
+    // a gene that has no MANE entry.
+    let mut by_gene: IndexMap<String, Vec<usize>> = IndexMap::new();
+    for (i, v) in entries.iter().enumerate() {
+        let gene = if ix.contains_key("Gene") {
+            get(v, "Gene")
+        } else {
+            String::new()
+        };
+        let gene = if gene.is_empty() {
+            get(v, "SYMBOL")
+        } else {
+            gene
+        };
+        by_gene.entry(gene).or_default().push(i);
+    }
+    let mut selected = Vec::new();
+    let class_rank = |c: &str| match c {
+        "MANE" => 2,
+        "CANONICAL" => 1,
+        _ => 0,
     };
+    for indexes in by_gene.values() {
+        let name = if indexes
+            .iter()
+            .any(|&i| !get(&entries[i], "MANE_SELECT").is_empty())
+        {
+            "MANE"
+        } else if indexes
+            .iter()
+            .any(|&i| get(&entries[i], "CANONICAL") == "YES")
+        {
+            "CANONICAL"
+        } else {
+            "ANY"
+        };
+        let mut best = None;
+        let mut best_impact = 0;
+        for &i in indexes {
+            if (name == "MANE" && get(&entries[i], "MANE_SELECT").is_empty())
+                || (name == "CANONICAL" && get(&entries[i], "CANONICAL") != "YES")
+            {
+                continue;
+            }
+            let impact = consequence_impact(&get(&entries[i], "IMPACT"));
+            if best.is_none() || impact > best_impact {
+                best = Some(i);
+                best_impact = impact;
+            }
+        }
+        if let Some(i) = best {
+            selected.push((i, name));
+        }
+    }
+
     let fields: Vec<&str> = if ix.contains_key("MAX_AF") {
         vec!["MAX_AF"]
     } else {
@@ -207,17 +258,29 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
             Some(_) => "common",
         }
     };
-    let out = chosen
-        .iter()
-        .map(|v| CsqEntry {
-            impact: get(v, "IMPACT"),
-            gene: get(v, "SYMBOL"),
-            consequence: get(v, "Consequence").replace('&', ","),
+    let mut class = "ANY";
+    let mut class_impact = 0;
+    for &(i, name) in &selected {
+        let impact = consequence_impact(&get(&entries[i], "IMPACT"));
+        if impact > class_impact || (impact == class_impact && class_rank(name) > class_rank(class))
+        {
+            class = name;
+            class_impact = impact;
+        }
+    }
+    let out = selected
+        .into_iter()
+        .map(|(i, _)| {
+            let v = &entries[i];
+            CsqEntry {
+                impact: get(v, "IMPACT"),
+                gene: get(v, "SYMBOL"),
+                consequence: get(v, "Consequence").replace('&', ","),
+            }
         })
         .collect();
-    (cls, out, freq)
+    (class, out, freq)
 }
-
 /// The genotype check of one call: weak, the reasons, GQ, DP and AD.
 pub fn call_check(
     fmt: &str,
@@ -2106,6 +2169,21 @@ mod tests {
         let (c, e, q) = csq_rank(&f2, "T|HIGH|A|a&b");
         assert_eq!((c, q), ("ANY", "none"));
         assert_eq!(e[0].consequence, "a,b");
+    }
+
+    #[test]
+    fn csq_rank_picks_a_severe_entry_for_each_gene() {
+        let f = fmt("Allele|IMPACT|SYMBOL|Consequence|CANONICAL|MANE_SELECT");
+        let (class, entries, _) = csq_rank(
+            &f,
+            "T|MODIFIER|NEIGHBOUR|upstream_gene_variant||NM_N,T|HIGH|BRCA2|frameshift_variant||",
+        );
+        assert_eq!(class, "ANY");
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.gene == "BRCA2" && e.impact == "HIGH")
+        );
     }
 
     #[test]
