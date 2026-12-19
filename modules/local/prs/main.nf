@@ -57,10 +57,23 @@ process PRS_PREPARE {
 
     script:
     def keep_x = score_set == 'with_x' ? '--keep-x' : ''
-    def keep_amb = params.prs_keep_ambiguous.toString() == 'true' ? "--keep-ambiguous --reference ${reference}" : "--reference ${reference}"
+    def keep_amb = params.prs_keep_ambiguous.toString() == 'true' ? '--keep-ambiguous' : ''
     def academic = params.pgs_academic.toString() == 'true' ? '--academic' : ''
     """
-    og prs format --scores ${scoring_dir} --labels ${labels} --out pgs --alleles score_alleles.tsv --allele-pairs ${keep_x} ${keep_amb} ${academic}
+    ref="${reference}"
+    tmp_ref=""
+    if [ "\$(od -An -tx1 -N2 "\$ref" | tr -d ' \t\n')" = "1f8b" ]; then
+        tmp_ref=".prs_ref_uncompressed.fasta"
+        gzip -dc "\$ref" > "\$tmp_ref"
+        cp "${reference_fai}" "\${tmp_ref}.fai"
+        ref="\$tmp_ref"
+    fi
+    prs_rc=0
+    og prs format --scores ${scoring_dir} --labels ${labels} --out pgs --alleles score_alleles.tsv --allele-pairs ${keep_x} ${keep_amb} --reference "\$ref" ${academic} || prs_rc=\$?
+    if [ -n "\$tmp_ref" ]; then
+        rm -f "\$tmp_ref" "\${tmp_ref}.fai"
+    fi
+    if [ "\$prs_rc" -ne 0 ]; then exit "\$prs_rc"; fi
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
