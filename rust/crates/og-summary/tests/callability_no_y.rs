@@ -288,12 +288,21 @@ fn indexcov_evidence_matches_the_requested_sample() {
         ),
         ("sample-missing", "A\tA\t-9\t-9\t2\t-9\t2.01\t0.02\n"),
     ] {
-        let (unread, no_y, n) = callability(&collect(&Case {
+        let summary = collect(&Case {
             tag,
             indexcov: Some(("1", "0.90")),
             indexcov_rows: Some(rows),
             ..BASE
-        }));
+        });
+        // The section still shows the ped as it always did; only the no-Y
+        // reading needs the sample's own row.
+        let sex_check = get(get(&summary, "sections").unwrap(), "sex_check").unwrap();
+        assert_eq!(
+            get(sex_check, "state"),
+            Some(&Value::Str("ok".into())),
+            "{tag}"
+        );
+        let (unread, no_y, n) = callability(&summary);
         assert_eq!(unread, y, "{tag}");
         assert_eq!(no_y, Vec::<String>::new(), "{tag}");
         assert_eq!(n, all, "{tag}");
