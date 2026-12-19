@@ -12,6 +12,7 @@ fn note(ad: &str, af: &str, dp: &str) -> (String, String) {
     genes.insert(
         "G".to_owned(),
         GeneModel {
+            cds: Vec::new(),
             tx: "T".into(),
             chrom: "chr2".into(),
             strand: "-".into(),

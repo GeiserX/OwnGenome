@@ -407,7 +407,7 @@ pub fn chip(c: &Ctx<'_>) -> Out {
         .iter()
         .copied()
         .chain(
-            ["callable_fraction", "assessable_fraction"]
+            ["callable_fraction", "assessable_fraction", "hotspot_depth"]
                 .into_iter()
                 .filter(|k| depth.has(k)),
         )
