@@ -1336,7 +1336,7 @@ fn combined_alleles_are_reported_beside_their_clinvar_stars() {
                 &format!(
                     "(combined allele of chr22:30000037 AGC>A + chr22:30000042 T>TGGG{COMBINED_UNPHASED})"
                 ),
-                "possibly one allele with chr22:30000305 C>T: check ClinVar for a combined record",
+                "unphased: may be one allele with chr22:30000305 C>T (check ClinVar for a combined record), or on the other copy of the gene (both copies hit); phasing from reads or parents settles it",
             ],
         );
         has(
