@@ -98,8 +98,8 @@ NP="${CASE_TMP}/project"
 rm -rf "$NP"; mkdir -p "$NP"
 cp -R "${REPO}/bin" "${NP}/bin"
 mkdir -p "${NP}/couple-nokinds"
-sed -e "/'cn-intervals': '_cn_intervals.tsv', cnvpytor: '_cnvs.vcf.gz'/d" \
-  -e "s|smn: '_smn_copy_number.tsv',\$|smn: '_smn_copy_number.tsv']|" "${REPO}/modules/local/couple/main.nf" \
+# Drop only the two kinds, not their line: other kinds share the line and follow it.
+sed -e "s/'cn-intervals': '_cn_intervals.tsv', cnvpytor: '_cnvs.vcf.gz', //" "${REPO}/modules/local/couple/main.nf" \
   > "${NP}/couple-nokinds/main.nf"
 check_eq "control copy of the couple module: the two kinds are gone" \
   "$(grep -c "_cn_intervals.tsv'" "${NP}/couple-nokinds/main.nf")" 0
@@ -191,7 +191,8 @@ done
 W1='BAM_ANALYSIS.out.cn_intervals.map'; W2='BAM_ANALYSIS.out.cn_intervals, SV.out.cnvpytor_vcf'
 check_eq "main.nf joins the interval table into the report inputs once" "$(grep -c "$W1" "${CASE_TMP}/stub/main.nf")" 1
 check_eq "main.nf hands both files to the couple screen once" "$(grep -c "$W2" "${CASE_TMP}/stub/main.nf")" 1
-sed -i -e "/${W1}/d" -e "s/BAM_ANALYSIS.out.smn_copy_number,\$/BAM_ANALYSIS.out.smn_copy_number/" -e "/${W2}/d" \
+# Drop only the two channels from the couple inputs: other channels share the line and follow it.
+sed -i -e "/${W1}/d" -e "s/${W2}, //" \
   "${CASE_TMP}/stub-nowire/main.nf"
 check_eq "control copy: both lines are gone" "$(grep -c -e "$W1" -e "$W2" "${CASE_TMP}/stub-nowire/main.nf")" 0
 echo '{"kir": false}' > "${CASE_TMP}/no-kir.json"
