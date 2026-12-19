@@ -34,10 +34,10 @@ set -euo pipefail
 . "${CASE_WORK:?}/host-path.sh"
 shift   # the image
 if [ "$1" = bash ] && [[ "$*" == *"bcftools norm"* ]]; then
-  # bash -euo pipefail -c BODY _ IN OUT REF
+  # bash -euo pipefail -c BODY _ IN OUT REF FILTER
   in=$(host_path "$7") out=$(host_path "$8")
   mkdir -p "$(dirname "$out")"
-  cp "$in" "$out"
+  awk -F'\t' '$5 != "." && $10 ~ /[1-9]/' "$in" > "$out"
   : > "${out}.tbi"
   exit 0
 fi
@@ -120,3 +120,22 @@ INTERVALS="chr20 chr22" run_expect 0 scope-two-intervals "${SCRIPTS}/benchmark-v
 want_row DeepVariant FreeBayes "DeepVariant${T}FreeBayes${T}5${T}0${T}0${T}1.0000${T}5${T}1.0000${T}INTERVALS chr20 chr22"
 n=$(grep -c 'regions=chr20,chr22$' "${CASE_WORK}/isec-calls" || true)
 [ "$n" -eq 6 ] || fail "benchmark-variants.sh passed INTERVALS to bcftools -r with ${n} of 6 comparisons comma-separated"
+
+# --- uncalled 0/0 record on a contig must not drop that contig from scope -----------------
+seed_sample "$GENOME_DIR" sample2
+S2="${GENOME_DIR}/sample2"
+mkdir -p "${S2}/vcf_gatk"
+{
+  printf 'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'
+  printf 'chr2\t200\t.\tA\tC\t50\tPASS\t.\tGT\t0/0\n'
+} > "${S2}/vcf/sample2.vcf.gz"
+{
+  printf 'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'
+  printf 'chr2\t200\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'
+} > "${S2}/vcf_gatk/sample2.vcf.gz"
+: > "${S2}/vcf_gatk/sample2.vcf.gz.tbi"
+rm -f "${CASE_WORK}/isec-calls"
+run_expect 0 scope-uncalled-contig "${SCRIPTS}/benchmark-variants.sh" sample2
+got=$(awk -F'\t' '$1 == "DeepVariant" && $2 == "GATK"' "${S2}/benchmark/comparison.tsv")
+want="DeepVariant${T}GATK${T}1${T}0${T}1${T}0.5000${T}1${T}1.0000${T}whole files"
+[ "$got" = "$want" ] || fail "comparison.tsv sample2 DeepVariant vs GATK: got '${got}', want '${want}'"

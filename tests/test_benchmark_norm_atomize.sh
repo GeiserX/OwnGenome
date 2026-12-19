@@ -47,7 +47,7 @@ printf "${HEADER}chr1\t100\t.\tAC\tGT\t50\tPASS\t.\tGT\t0|1\n" > "${WORK}/mnp.vc
 printf "${HEADER}chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0|1\nchr1\t101\t.\tC\tT\t50\tPASS\t.\tGT\t0|1\n" > "${WORK}/snv.vcf"
 
 for v in mnp snv; do
-  PATH="${BIN}:${PATH}" bash -euo pipefail -c "$CMD" _ "${WORK}/${v}.vcf" "${WORK}/${v}.norm.vcf.gz" "${WORK}/ref.fa" 2>/dev/null \
+  PATH="${BIN}:${PATH}" bash -euo pipefail -c "$CMD" _ "${WORK}/${v}.vcf" "${WORK}/${v}.norm.vcf.gz" "${WORK}/ref.fa" 'ALT!="." && GT~"[1-9]"' 2>/dev/null \
     || fail "the normalisation failed on ${v}.vcf"
 done
 "$BCF" isec -p "${WORK}/isec" -f .,PASS "${WORK}/mnp.norm.vcf.gz" "${WORK}/snv.norm.vcf.gz"
