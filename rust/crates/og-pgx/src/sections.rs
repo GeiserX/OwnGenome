@@ -170,12 +170,25 @@ pub fn called_position_lines(c: &GeneCall, data: &Value) -> Vec<String> {
         });
     let (how, n) = match (read, sp.star) {
         (Some(r), _) => r,
-        (None, Some(star)) if c.labels.len() == 1 => {
-            let n = c.labels[0]
-                .split(['/', '|'])
-                .filter(|a| strip(a, None) == star)
-                .count();
-            (format!("the diplotype names {star}"), n)
+        // Several candidate diplotypes: only the copies every one of them
+        // carries are certain.
+        (None, Some(star)) if !c.labels.is_empty() => {
+            let n = c
+                .labels
+                .iter()
+                .map(|l| {
+                    l.split(['/', '|'])
+                        .filter(|a| strip(a, None) == star)
+                        .count()
+                })
+                .min()
+                .unwrap_or(0);
+            let how = if c.labels.len() == 1 {
+                format!("the diplotype names {star}")
+            } else {
+                format!("every candidate diplotype names {star}")
+            };
+            (how, n)
         }
         _ => return Vec::new(),
     };
