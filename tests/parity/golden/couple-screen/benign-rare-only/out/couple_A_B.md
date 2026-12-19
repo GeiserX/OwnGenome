@@ -10,7 +10,7 @@ No listed non-X-linked gene has findings in both partners.
 
 ## X-linked findings
 
-No change in an X-linked gene of the list.
+No qualifying X-linked finding in the inputs screened. Not assessed: FMR1 repeats of A (no ExpansionHunter, step 09); FMR1 repeats of B (no ExpansionHunter, step 09); deletions of B (no Delly calls, step 19) (see What was assessed).
 
 ## Genes with findings in one partner
 
