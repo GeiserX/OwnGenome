@@ -200,8 +200,6 @@ tests/fake-docker/str-catalog-setup-and-steps.sh	SC2015	[ "$(wc -c < "${BAD}/${E
 tests/fake-docker/str-catalog-setup-and-steps.sh	SC2059	{ head -c "$h" "$1"; printf "\\$(printf %03o $((b ^ 1)))"; tail -c $((n - h - 1)) "$1"; } > "$2"
 tests/smoke/locityper.sh	SC2016	PAF_TAGS='function tags( i, j, t) {
 tests/smoke/parascopy.sh	SC2086	set -- $f
-tests/smoke/t1k.sh	SC2012	SEQ=$(ls hlaidx/*_dna_seq.fa 2>/dev/null | head -n 1)
-tests/smoke/t1k.sh	SC2012	SEQ=$(ls hlaidx_seq/*_dna_seq.fa | head -n 1)
 tests/test_e2e_data_cache.sh	SC2094	(cd "${T}/hla" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 tests/test_e2e_data_cache.sh	SC2094	(cd "${T}/hla" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 tests/test_og_check.sh	SC2010	[[ "$out" != *"Installed og"* ]] && [ "$(bash "$OG" built)" = "$h0" ] && [ -z "$(ls -A "${C}/bin/.og" | grep tmp)" ] \
