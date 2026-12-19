@@ -255,6 +255,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     && !withheld
                     && !matches!(clinical.as_str(), "normal" | "not_graded")
                     && (flagged || truthy(zone) || !clinical.is_empty());
+                // A call ExpansionHunter did not pass reads "not assessed",
+                // so the card is no negative screen at that locus: keep it
+                // out of "Assessed, no finding".
+                out.attention |= !no_call && repeats::failed_filter(l)?.is_some();
                 let status = if no_call {
                     "no call".to_owned()
                 } else {
@@ -1755,6 +1759,32 @@ mod tests {
             "{}",
             dot[0].text
         );
+    }
+
+    /// A normal-range call ExpansionHunter did not pass gives no finding,
+    /// but the card is not assessed there, so it keeps attention and stays
+    /// out of "Assessed, no finding". The same call passed is a negative.
+    #[test]
+    fn a_filtered_normal_call_keeps_the_card_out_of_assessed() {
+        let locus = |filter: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "DMPK",
+                    "repeat_count": "5/12", "status": "normal,normal",
+                    "normal_max": "34", "pathologic_min": "50", "ci": "5-5/12-12",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{filter}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let passed = locus("");
+        assert!(findings_of(&passed).is_empty());
+        assert!(!card("expansions", &passed).unwrap().attention);
+
+        for filter in [r#", "filter": "LowDepth""#, r#", "filter": ".""#] {
+            let filtered = locus(filter);
+            assert!(findings_of(&filtered).is_empty(), "{filter}");
+            assert!(card("expansions", &filtered).unwrap().attention, "{filter}");
+        }
     }
 
     /// A filtered call under a locus policy (FMR1 premutation range) reads
