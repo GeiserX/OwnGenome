@@ -819,7 +819,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             || !unclassified.is_empty()
             || by_status(Status::Incomplete).next().is_some();
         lines.push(if open {
-            "  None in this category. The ambiguous, incomplete or unclassified genes above get no drug guidance either.".to_owned()
+            "  None in this category. The genes marked incomplete in the positions-not-read section above get no drug guidance either.".to_owned()
         } else {
             "  None -- all genes were successfully called.".to_owned()
         });
