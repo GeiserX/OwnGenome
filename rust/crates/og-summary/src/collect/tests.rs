@@ -211,6 +211,38 @@ fn the_declared_sex_comes_from_the_first_place_that_names_one() {
     assert_eq!(get(&v, "run.declared_sex"), &s("female"));
 }
 
+/// The ClinVar date is the one step 06 stamped in the hits VCF from the file
+/// it matched against, not the installed file's date in the manifest. A
+/// hits VCF without the stamp gives no date (unknown); with no hits VCF the
+/// manifest's date stands.
+#[test]
+fn the_clinvar_date_comes_from_the_file_behind_the_hits() {
+    let d = Dir::new("collect-clinvar-date");
+    d.put(
+        "S/run_manifest.tsv",
+        "data\tclinvar_file_date\t2026-11-30 (clinvar/clinvar.vcf.gz)\n",
+    );
+    let hits = "##fileformat=VCFv4.2\n##fileDate=20260101\n##PGP_CLINVAR_HIT_COUNT=0\n\
+                ##PGP_CLINVAR_FILEDATE=2026-06-01\n\
+                #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    d.put("S/clinvar/S_clinvar_hits.vcf", hits);
+    let v = summary(&d, "S");
+    assert_eq!(get(&v, "databases.clinvar_release"), &s("2026-06-01"));
+    // An older hits VCF: the sample's own ##fileDate is not ClinVar's.
+    d.put(
+        "S/clinvar/S_clinvar_hits.vcf",
+        hits.replace("##PGP_CLINVAR_FILEDATE=2026-06-01\n", ""),
+    );
+    let v = summary(&d, "S");
+    assert_eq!(get(&v, "databases.clinvar_release"), &Value::Null);
+    std::fs::remove_file(d.path("S/clinvar/S_clinvar_hits.vcf")).unwrap();
+    let v = summary(&d, "S");
+    assert_eq!(
+        get(&v, "databases.clinvar_release"),
+        &s("2026-11-30 (clinvar/clinvar.vcf.gz)")
+    );
+}
+
 #[test]
 fn callability_against_the_catalog() {
     let d = Dir::new("collect-callability");

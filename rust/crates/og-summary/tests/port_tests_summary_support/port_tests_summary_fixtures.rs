@@ -319,7 +319,11 @@ pub fn put_cpsr(d: &Sample) {
     d.put("cpsr/S.cpsr.grch38.html", "<html></html>\n");
     d.put(
         CLINVAR,
-        VCF.replacen("#CHROM", "##PGP_CALL_FLOOR=GQ=30,DP=10\n#CHROM", 1),
+        VCF.replacen(
+            "#CHROM",
+            "##PGP_CALL_FLOOR=GQ=30,DP=10\n##PGP_CLINVAR_FILEDATE=20261001\n#CHROM",
+            1,
+        ),
     );
     let golden = include_str!("../../../og-bam/tests/data/reads/want/check-spliced/files/out.tsv");
     let header = golden.lines().next().unwrap();
