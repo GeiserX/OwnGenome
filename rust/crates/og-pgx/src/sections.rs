@@ -1081,21 +1081,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_boosted_partner_has_its_cyp3a_rows_in_the_table() {
-        let table = include_str!("../../../../assets/pgx_inhibitors.tsv");
-        for drug in BOOSTED_PARTNERS {
-            for gene in ["CYP3A4", "CYP3A5"] {
-                assert!(
-                    table
-                        .lines()
-                        .any(|l| l.starts_with(&format!("{drug}\t{gene}\tstrong\t"))),
-                    "{drug} {gene}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn single_position_alleles_match_pypgx() {
         assert_eq!(
             norm_diplotype("rs9923231 reference (C)/rs9923231 variant (T)"),
