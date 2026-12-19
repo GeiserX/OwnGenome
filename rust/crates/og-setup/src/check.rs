@@ -2351,13 +2351,17 @@ impl Check {
                 Some(h) => h.to_owned(),
                 None => format!("{}/.nextflow", self.env("HOME")),
             };
-            if is_dir(&format!("{home}/plugins/nf-schema-{schema}")) {
+            let plugins = match self.vars.nonempty("NXF_PLUGINS_DIR") {
+                Some(p) => p.to_owned(),
+                None => format!("{home}/plugins"),
+            };
+            if is_dir(&format!("{plugins}/nf-schema-{schema}")) {
                 r.pass(&format!(
                     "Nextflow plugin nf-schema {schema} (pgsc_calc, step 25): present"
                 ));
             } else {
                 r.warn(&format!(
-                    "Nextflow plugin nf-schema {schema} (pgsc_calc, step 25) is not in {home}/plugins: pgsc_calc runs offline and stops without it. run-all.sh installs it before the run; to install it now: nextflow plugin install nf-schema@{schema}"
+                    "Nextflow plugin nf-schema {schema} (pgsc_calc, step 25) is not in {plugins}: pgsc_calc runs offline and stops without it. run-all.sh installs it before the run; to install it now: nextflow plugin install nf-schema@{schema}"
                 ));
             }
         } else {
