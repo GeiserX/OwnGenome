@@ -555,3 +555,27 @@ fn both_lpa_readings_give_the_same_per_copy_estimate_and_interval() {
         );
     }
 }
+
+#[test]
+fn adh1b_slow_form_is_not_called_usual_and_names_its_associations() {
+    let adh = row(&traits(), "rs1229984");
+    let hom_alt = &adh["hom_alt"];
+    assert!(!hom_alt.contains("usual"), "{hom_alt}");
+    for want in [
+        "slower ADH1B*1 (Arg48)",
+        "less common one in East Asia",
+        "alcohol dependence",
+        "oesophageal squamous cell carcinoma",
+        "not a diagnosis",
+    ] {
+        assert!(hom_alt.contains(want), "{want}: {hom_alt}");
+    }
+    assert!(adh["het"].contains("slower ADH1B*1"), "{}", adh["het"]);
+    for p in ["2014795", "19698717", "30482948"] {
+        assert!(
+            adh["pmids"].split(',').any(|x| x == p),
+            "{p}: {}",
+            adh["pmids"]
+        );
+    }
+}
