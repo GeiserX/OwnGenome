@@ -1,0 +1,7 @@
+summary-collect	c-full	full.json	#1821: roh.data gains largest_recent, the 10 MB test on the unrounded largest run, so the report does not call a 9.96 MB run recent
+summary-collect	c-nf	nf.json	#1821: roh.data gains largest_recent, the 10 MB test on the unrounded largest run, so the report does not call a 9.96 MB run recent
+summary-collect	c-bad1	bad1.json	#1821: roh.data gains largest_recent, the 10 MB test on the unrounded largest run, so the report does not call a 9.96 MB run recent
+summary-collect	all	all.json	#1821: roh.data gains largest_recent, the 10 MB test on the unrounded largest run, so the report does not call a 9.96 MB run recent
+summary-collect	all-nf	all-nf.json	#1821: roh.data gains largest_recent, the 10 MB test on the unrounded largest run, so the report does not call a 9.96 MB run recent
+summary-collect	all-bad	all-bad.json	#1821: roh.data gains largest_recent, the 10 MB test on the unrounded largest run, so the report does not call a 9.96 MB run recent
+summary-collect	all-history	all-history.json	#1821: roh.data gains largest_recent, the 10 MB test on the unrounded largest run, so the report does not call a 9.96 MB run recent

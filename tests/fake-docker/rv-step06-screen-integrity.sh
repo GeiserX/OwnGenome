@@ -113,6 +113,8 @@ case "$1 $2" in
   "clinvar ref-check") echo "ClinVar build check: passed (fake)" ;;
   "clinvar join-adjacent")
     if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
+  "clinvar hits")
+    printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
   "clinvar deep-intronic")
     cat > /dev/null
     printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
@@ -182,6 +184,8 @@ expect_rc clean 0
 [ -f "${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf" ] || fail "a clean screen wrote no hits file"
 [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "a clean screen published a .tbi of another write than the normalised ClinVar"
 [ ! -e "${C}/.norm.lock.d" ] || fail "a clean screen left the lock folder clinvar/.norm.lock.d behind"
+docker_log_has '--cpus 2 --memory 2g .*/pgp-bin/og clinvar hits --table' \
+  "hits table generation did not cap docker at 2 CPUs and 2 GB"
 
 # The callset may be read-only even when the screen can write its output.
 if [ "$(id -u)" -ne 0 ]; then

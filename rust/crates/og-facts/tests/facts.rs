@@ -839,7 +839,9 @@ fn pgx_and_hla_facts_carry_their_call_state() {
         .map(|f| (st(f, &["value", "marker"]), st(f, &["value", "call_state"])))
         .collect();
     assert_eq!(hla, [("HLA-B*57:01", "ref"), ("HLA-B*58:01", "alt")]);
-    assert_eq!(og_facts::build::pgx_call_state("NAT2", "*4/*4"), "ref");
+    // PharmCAT 3.4.0: NAT2's reference is *1; *4 carries rs1208 A.
+    assert_eq!(og_facts::build::pgx_call_state("NAT2", "*4/*4"), "alt");
+    assert_eq!(og_facts::build::pgx_call_state("NAT2", "*1/*1"), "ref");
     assert_eq!(og_facts::build::pgx_call_state("TPMT", "*1/*3A"), "alt");
     assert_eq!(
         og_facts::build::pgx_call_state("TPMT", "*1/Unknown"),
@@ -1709,6 +1711,22 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
         assert_eq!(arr(facts[0], "variants").len(), 2);
         assert!(st(facts[0], &["summary"]).contains("separate copies"));
         assert_eq!(get(facts[0], &["condition"]).is_some(), same, "{facts:?}");
+        // Two P/LP variants in trans: the pattern of the condition itself,
+        // which concerns the person's own health, not carrier status.
+        let summary = st(facts[0], &["summary"]);
+        assert!(
+            summary.contains("pattern seen in people who have")
+                && summary.contains("your own health")
+                && !summary.contains("carrier"),
+            "{summary}"
+        );
+        let named = if same {
+            st(facts[0], &["condition", "name"])
+        } else {
+            "the recessive condition"
+        };
+        assert!(summary.contains(named), "{summary}");
+        assert!(!st(facts[0], &["confidence", "basis"]).contains("carrier"));
     }
 }
 
@@ -1763,7 +1781,7 @@ fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
     assert_eq!(st(facts[0], &["confidence", "level"]), "medium");
     let basis = st(facts[0], &["confidence", "basis"]);
     assert!(
-        basis.contains("The carrier assessment supports the phase."),
+        basis.contains("The phase assessment supports the phase."),
         "{basis}"
     );
     assert!(
@@ -2592,6 +2610,19 @@ fn a_consensus_handed_over_replaces_an_ambiguous_cyp2d6_row() {
 
 #[test]
 fn cftrs_no_cpic_variants_label_is_a_reference_call() {
+    // PharmCAT 3.4.0 names the CFTR reference allele this way.
+    assert_eq!(
+        og_facts::build::pgx_call_state(
+            "CFTR",
+            "ivacaftor non-responsive CFTR sequence/ivacaftor non-responsive CFTR sequence"
+        ),
+        "ref"
+    );
+    assert_eq!(
+        og_facts::build::pgx_call_state("CFTR", "ivacaftor non-responsive CFTR sequence/G551D"),
+        "alt"
+    );
+    // Older PharmCAT wrote this label for the same call.
     assert_eq!(
         og_facts::build::pgx_call_state("CFTR", "No CPIC variants found/No CPIC variants found"),
         "ref"
@@ -2600,6 +2631,14 @@ fn cftrs_no_cpic_variants_label_is_a_reference_call() {
         og_facts::build::pgx_call_state("CFTR", "No CPIC variants found/G551D"),
         "alt"
     );
+}
+
+#[test]
+fn cyp2c19s_reference_is_star_38_not_star_1() {
+    // PharmCAT 3.4.0: CYP2C19's reference is *38; *1 carries c.991A>G.
+    assert_eq!(og_facts::build::pgx_call_state("CYP2C19", "*38/*38"), "ref");
+    assert_eq!(og_facts::build::pgx_call_state("CYP2C19", "*1/*1"), "alt");
+    assert_eq!(og_facts::build::pgx_call_state("CYP2C19", "*1/*38"), "alt");
 }
 
 #[test]
@@ -3693,6 +3732,68 @@ fn a_rare_apoe_e1_pair_keeps_its_genotype_without_an_effect_size_claim() {
 }
 
 #[test]
+fn lpa_keeps_a_4925_splice_variant_read_without_the_count() {
+    let marker = |status: &str| {
+        format!(
+            r#"{{"marker":"LPA KIV-2 4925G>A","rsid":"rs1484919544","status":"{status}","alt_reads":"9",
+            "depth":"640","fraction":"0.014","copies":".","kiv2_copies":".","message":"."}}"#
+        )
+    };
+    let section = |count: &str, status: &str| {
+        swap(
+            "lpa",
+            &format!(
+                r#""lpa":{{"state":"ok","source":"lpa/x.tsv","data":{{{count},"risk_alleles":0,"variants":[],"null_allele":{}}}}}"#,
+                marker(status)
+            ),
+        )
+    };
+    let shallow = r#""status":"too little depth","kiv2_copies":".""#;
+
+    // Too little depth for the count, no step 42 sites, the splice variant
+    // present: a fact with the reading, and LPA partial, not unassessed.
+    let (b, _) = run("lpa-4925-only", &section(shallow, "present"));
+    let lpa = fact(&b, "risk_marker", "LPA");
+    assert_eq!(lpa.len(), 1, "{:?}", facts(&b));
+    let lpa = lpa[0];
+    assert_eq!(st(lpa, &["value", "kiv2_4925_status"]), "present");
+    let summary = st(lpa, &["summary"]);
+    assert!(
+        summary.contains("KIV-2 4925G>A splice variant present, 9 of 640 reads carry it"),
+        "{summary}"
+    );
+    assert!(summary.contains("KIV-2 count not estimated"), "{summary}");
+    assert!(
+        arr(lpa, "limitations")
+            .iter()
+            .any(|l| matches!(l, Value::Str(t) if t.contains("cannot tell which copy"))),
+        "{lpa:?}"
+    );
+    assert!(
+        arr(get(lpa, &["evidence"]).unwrap(), "pmids").contains(&Value::Int(28444229)),
+        "{lpa:?}"
+    );
+    let row = coverage(&b, "LPA")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(st(row, &["note"]).contains("4925G>A"), "{row:?}");
+
+    // With the count, the reading sits beside it.
+    let low = r#""status":"estimated","kiv2_copies":"15.0","class":"low""#;
+    let (b, _) = run("lpa-4925-low", &section(low, "uncertain"));
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    let summary = st(lpa, &["summary"]);
+    assert!(
+        summary.contains("KIV-2 about 15 copies") && summary.contains("splice variant uncertain"),
+        "{summary}"
+    );
+
+    // Not seen is no finding: without the count it stays unassessed.
+    let (b, _) = run("lpa-4925-not-seen", &section(shallow, "not seen"));
+    assert!(fact(&b, "risk_marker", "LPA").is_empty());
+    assert_eq!(st(coverage(&b, "LPA")[0], &["state"]), "not_assessed");
+}
+
+#[test]
 fn an_unconfirmed_outside_call_withdraws_joint_guidance_from_the_other_gene() {
     // The report's phenytoin recommendation names CYP2C9 and its outside
     // HLA-B call together. When step 27 did not confirm that HLA-B call, the
@@ -3847,7 +3948,7 @@ fn a_trans_pair_in_a_paralog_gene_keeps_the_wrong_copy_warning() {
     );
     let basis = st(combined, &["confidence", "basis"]);
     assert!(
-        basis.contains("The carrier assessment supports the phase."),
+        basis.contains("The phase assessment supports the phase."),
         "{basis}"
     );
     assert!(
@@ -3898,4 +3999,30 @@ fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
         }),
         "{complete_limits:?}"
     );
+}
+
+#[test]
+fn a_named_carrier_finding_keeps_its_call_stars_and_the_confirm_sentence() {
+    // A 0-star heterozygous call reads no plainer than any other ClinVar fact.
+    let record = hit("chr7", 107_680_004, "SLC26A4", "het", "Pathogenic", 0, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"Pendred syndrome""#,
+    );
+    let (b, _) = run(
+        "carrier-zero-stars",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+    );
+    let carriers = fact(&b, "carrier", "SLC26A4");
+    assert_eq!(carriers.len(), 1, "{:?}", facts(&b));
+    assert_eq!(st(carriers[0], &["condition", "name"]), "Pendred syndrome");
+    let summary = st(carriers[0], &["summary"]);
+    for words in [
+        "(het)",
+        "reviewed at 0 stars",
+        "Confirm the research result with clinical testing.",
+        "It is listed for Pendred syndrome.",
+        "Ask a genetic counsellor about reproductive risk",
+    ] {
+        assert!(summary.contains(words), "{words}: {summary}");
+    }
 }

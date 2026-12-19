@@ -397,6 +397,63 @@ fn clinvar_text(v: &str) -> String {
     text::strip(&parts.join(", "), None).to_owned()
 }
 
+/// VEP consequences that place a variant beside a gene, not in it: VEP
+/// gives them to every gene within its 5,000 bp `--distance`.
+const BESIDE_GENE: [&str; 3] = [
+    "upstream_gene_variant",
+    "downstream_gene_variant",
+    "intergenic_variant",
+];
+
+/// True when the entry only places the variant beside its gene. An entry
+/// with no Consequence counts as in the gene.
+fn beside_gene(e: &Entry) -> bool {
+    let c = e.get("Consequence");
+    !c.is_empty() && c.split('&').all(|t| BESIDE_GENE.contains(&t))
+}
+
+/// The secondary-only ACMG SF gene whose ClinVar classification the opt-out
+/// withholds for this record, if any. ClinVar's own gene (GENEINFO) decides
+/// when the record has one; else the genes the variant lies in (step 23's
+/// PGP_GENE, or a CSQ entry that places it in the gene). The queried gene
+/// counts in both cases. A gene that is only upstream or downstream does
+/// not withhold the classification of a gene the variant lies in; with no
+/// such gene, the genes beside it count.
+fn withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<String> {
+    use og_summary::secondary_findings::hides;
+
+    let first_hidden = |genes: &str| {
+        genes
+            .split(['|', ',', ';', '&', ' '])
+            .map(|g| g.split(':').next().unwrap_or_default())
+            .find(|g| hides(g))
+            .map(str::to_owned)
+    };
+    if let Some(g) = gene.filter(|g| hides(g)) {
+        return Some(g.to_owned());
+    }
+    // An unassigned GENEINFO (`.`) names no gene: fall through to PGP_GENE and CSQ.
+    if let Some(info) = r
+        .info_str("GENEINFO")
+        .filter(|v| !v.is_empty() && *v != ".")
+    {
+        return first_hidden(info);
+    }
+    if let Some(g) = r.info_str("PGP_GENE").and_then(first_hidden) {
+        return Some(g);
+    }
+    // Only beside genes (a promoter variant): every one of them counts.
+    let inside = entries
+        .iter()
+        .any(|e| !e.get("SYMBOL").is_empty() && !beside_gene(e));
+    entries
+        .iter()
+        .filter(|e| !inside || !beside_gene(e))
+        .map(|e| e.get("SYMBOL"))
+        .find(|g| hides(g))
+        .map(str::to_owned)
+}
+
 fn annotation_lines(
     r: &Rec,
     fields: &Csq,
@@ -404,17 +461,22 @@ fn annotation_lines(
     indent: &str,
     hide_secondary: bool,
 ) -> Vec<String> {
-    use og_summary::secondary_findings::hides;
-
     let entries = r.csq(fields);
-    let hide_clinvar = hide_secondary
-        && (gene.is_some_and(hides)
-            || ["PGP_GENE", "GENEINFO"]
-                .iter()
-                .any(|key| r.info_str(key).is_some_and(hides))
-            || entries.iter().any(|e| hides(e.get("SYMBOL"))));
+    let withheld = if hide_secondary {
+        withholding_gene(r, &entries, gene)
+    } else {
+        None
+    };
+    let hide_clinvar = withheld.is_some();
     let e = pick(entries, gene);
     let mut out = Vec::new();
+    if let Some(g) = &withheld {
+        // Printed for every variant of such a gene, with or without a
+        // ClinVar record, so the line itself says nothing about one.
+        out.push(format!(
+            "{indent}ClinVar classification withheld: secondary findings are off (gene {g})"
+        ));
+    }
     let get = |k: &str| e.as_ref().map_or("", |e| e.get(k));
     let sym = get("SYMBOL");
     if !sym.is_empty() {
@@ -729,6 +791,7 @@ mod tests {
             records: vec![rec(
                 "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:FailAB",
             )],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
         assert_eq!(
@@ -745,6 +808,7 @@ mod tests {
                 records: vec![rec(&format!(
                     "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:{ft}"
                 ))],
+                chrom_line: String::new(),
             };
             let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
             assert!(lines[0].starts_with("genotype: A/T"), "{ft}: {lines:?}");
@@ -765,10 +829,12 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let ann = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",
@@ -825,10 +891,12 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let ann = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "gene",
@@ -895,6 +963,7 @@ mod tests {
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT\t0/0"),
                 rec("chr7\t106\t.\tC\t<*>\t0\t.\tEND=106\tGT\t./."),
             ],
+            chrom_line: String::new(),
         };
         // 100-104 by the deletion, 101-103 again by the block: 5 bases, not 8.
         assert_eq!(covered(&g, "7", 100, 109).unwrap(), 5);
@@ -909,6 +978,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t1/.:30:50"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         assert_eq!(covered(&g, "7", 101, 103).unwrap(), 0);
         g.records
@@ -925,6 +995,7 @@ mod tests {
                 rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:40:28"),
                 rec("chr7\t150\t.\tA\t<*>\t0\t.\tEND=121\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         assert_eq!(covered(&g, "7", 100, 200).unwrap(), 101);
     }
@@ -942,6 +1013,7 @@ mod tests {
                 rec("chr7\t140\t.\tA\t<*>\t0\t.\tEND=149\tGT:GQ:MIN_DP\t0/0:50:25"),
                 rec("chr7\t150\t.\tA\tC,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:50:0"),
             ],
+            chrom_line: String::new(),
         };
         let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
         let uncovered = site(105);
@@ -973,6 +1045,7 @@ mod tests {
                 rec("chr7\t130\t.\tA\t<*>\t0\t.\tEND=139\tGT:GQ:MIN_DP\t0/0:20.1:12"),
                 rec("chr7\t140\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:nan"),
             ],
+            chrom_line: String::new(),
         };
         let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
         assert!(site(100)[0].starts_with("genotype: no usable call (genotype quality below 20"));
@@ -996,6 +1069,7 @@ mod tests {
                 "4.4",
                 "chr7\t10\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP\t/0/1:50:30\n",
             ),
+            chrom_line: String::new(),
         };
         assert_eq!(
             site_genotype(&g, "7", 10, "C", None).unwrap()[0],
@@ -1022,12 +1096,14 @@ mod tests {
                 rec("chr7\t115\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:0:40"),
                 rec("chr7\t115\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
             ],
+            chrom_line: String::new(),
         };
         let site = |region| site_genotype(region, "7", 115, "A", None).unwrap();
         assert_eq!(site(&g)[0], "genotype: A/T (heterozygous; REF A, ALT T)");
         let held_only = Region {
             csq: Csq::default(),
             records: vec![rec("chr7\t115\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:0:40")],
+            chrom_line: String::new(),
         };
         assert_eq!(
             site(&held_only)[0],
@@ -1044,6 +1120,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1061,6 +1138,7 @@ mod tests {
                 rec("chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25"),
                 rec("chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:50:25"),
             ],
+            chrom_line: String::new(),
         };
         let hap = site_genotype(&g, "X", 101_399_747, "C", None).unwrap();
         assert_eq!(
@@ -1084,6 +1162,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA,<*>\t0\tRefCall\t.\tGT:DP:GQ\t0/0:30:40"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g_refcall, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1098,6 +1177,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA,<*>\t0\tLowQual\t.\tGT:DP:GQ\t./.:5:0"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g_lowqual, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1115,6 +1195,7 @@ mod tests {
                     )),
                     rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
                 ],
+                chrom_line: String::new(),
             };
             let lines = site_genotype(&held, "7", 102, "G", None).unwrap();
             assert_eq!(
@@ -1134,6 +1215,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tAC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g_pass_over_filt, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1150,6 +1232,7 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(line)],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",
@@ -1298,6 +1381,7 @@ mod tests {
                     rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                     rec(failed),
                 ],
+                chrom_line: String::new(),
             };
             let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
             assert_eq!(
@@ -1313,6 +1397,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                 rec("chr7\t102\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
         assert_eq!(lines[0], "genotype: G/T (heterozygous; REF G, ALT T)");
@@ -1325,6 +1410,7 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(line)],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",
@@ -1393,6 +1479,7 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(line)],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",

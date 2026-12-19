@@ -1429,6 +1429,79 @@ fn cyp4f2_and_vkorc1_single_position_fallback() {
     );
 }
 
+/// A CYP4F2 diplotype PharmCAT called, in the shape it writes: no
+/// phenotype (`phenotypes: []`), and the genotype it read at rs2108622.
+fn cyp4f2_called(a1: &str, a2: &str, call: Option<&str>) -> Value {
+    let mut g = vec![(
+        "sourceDiplotypes",
+        a(vec![o(vec![
+            ("allele1", o(vec![("name", s(a1))])),
+            ("allele2", o(vec![("name", s(a2))])),
+            ("label", s(&format!("{a1}/{a2}"))),
+            ("phenotypes", a(vec![])),
+        ])]),
+    )];
+    if let Some(call) = call {
+        g.push((
+            "variants",
+            a(vec![o(vec![
+                ("position", Value::Int(2)),
+                ("dbSnpId", s("rs2108622")),
+                ("call", s(call)),
+                ("referenceAllele", s("C")),
+            ])]),
+        ));
+    }
+    genes(vec![("CYP4F2", o(g))])
+}
+
+#[test]
+fn a_called_cyp4f2_star3_carrier_gets_the_warfarin_rule() {
+    let work = Scratch::new("cyp4f2called");
+    for (sample, a1, a2, call, copies) in [
+        ("C4F2HET", "*1", "*3", "C/T", "one copy"),
+        ("C4F2HOM", "*3", "*3", "T/T", "two copies"),
+    ] {
+        let r = plain(&work, sample, &cyp4f2_called(a1, a2, Some(call)));
+        let b = block(&r.rec, "CYP4F2");
+        assert!(
+            r.rc == 0
+                && r.rec.contains(&format!(
+                    "WARNING: PharmCAT calls CYP4F2 {a1}/{a2} with no function phenotype, so no \
+                     drug list is given for it; rs2108622 reads {call}, {copies} of the *3 \
+                     variant (T, p.V433M)."
+                ))
+                && r.rec.contains("Warfarin (CPIC): the CPIC warfarin dosing algorithm for patients not of African ancestry")
+                && !r.rec.contains(FB),
+            "called CYP4F2 {a1}/{a2}: the *3 warfarin rule under the called gene, not as a fallback\n{b}"
+        );
+        assert_eq!(
+            r.rows,
+            [strs(&[
+                "CYP4F2",
+                &format!("{a1}/{a2}"),
+                "no phenotype assigned",
+                "unclassified"
+            ])],
+            "the phenotypes table keeps PharmCAT's call as it is"
+        );
+    }
+    // No genotype listed at the position: the called diplotype's *3 counts.
+    let r = plain(&work, "C4F2DIP", &cyp4f2_called("*1", "*3", None));
+    assert!(
+        r.rec.contains("WARNING: PharmCAT calls CYP4F2 *1/*3")
+            && r.rec
+                .contains("the diplotype names *3, one copy of the *3 variant"),
+        "called CYP4F2 *1/*3 without a listed genotype: counted from the diplotype"
+    );
+    // No *3: no warning.
+    let r = plain(&work, "C4F2REF", &cyp4f2_called("*1", "*1", Some("C/C")));
+    assert!(
+        !r.rec.contains("WARNING: PharmCAT calls CYP4F2"),
+        "called CYP4F2 *1/*1 with C/C: no warning"
+    );
+}
+
 // --- 7. MT-RNR1 from step 20's chrM calls next to step 36's consensus ---------------
 
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
@@ -2442,6 +2515,134 @@ chr15\t89300002\t.\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:D
     assert!(!text.contains("WARNING: valproic acid"), "{text}");
 }
 
+/// Step 06 hits TSV (`og clinvar hits --table`) honors serialized
+/// `low_confidence`, `confirmation`, and `part_of` identity.
+#[test]
+fn clinvar_hits_tsv_honors_confidence_confirmation_and_part_of() {
+    let work = Scratch::new("tsvconf");
+    let report = pheno_report(Some("2.0"));
+    let to_tsv = |vcf: &str| -> String {
+        let mut out = Vec::new();
+        og_clinvar::hits::write_table(vcf.as_bytes(), &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+
+    // 1. Array POLG hit with GQ 60, DP 35 is marked low_confidence=yes and
+    //    confirmation=array; TSV consumer must hold it instead of warning.
+    let array_vcf = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:35\n";
+    let got = run_report(
+        &work,
+        "TSVARRAY",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(array_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        !text.contains("WARNING: valproic acid -- POLG"),
+        "array TSV hit should be held: {text}"
+    );
+    assert!(text.contains("need clinical confirmation"), "{text}");
+
+    // 2. Call below a custom higher floor (GQ 80) but above default (GQ 30)
+    //    is marked low_confidence=yes; TSV consumer must hold it.
+    let custom_floor_vcf = "##fileformat=VCFv4.2\n##PGP_CALL_FLOOR=GQ=80,DP=10\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:35\n";
+    let got = run_report(
+        &work,
+        "TSVFLOOR",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(custom_floor_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        !text.contains("WARNING: valproic acid -- POLG"),
+        "custom-floor TSV hit should be held: {text}"
+    );
+    assert!(text.contains("need clinical confirmation"), "{text}");
+
+    // 3. Confident sequencing call passes and warns.
+    let seq_vcf = "##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:35\n";
+    let got = run_report(
+        &work,
+        "TSVSEQ",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(seq_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        text.contains("WARNING: valproic acid -- POLG"),
+        "confident sequencing TSV hit should warn: {text}"
+    );
+    assert!(!text.contains("need clinical confirmation"), "{text}");
+
+    // 4. Confirmation reason alone holds a row even if low_confidence is no.
+    let conf_only = "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn\n\
+chr15\t89300000\tC\tT\t0/1\t1\tPOLG:5428\tPathogenic\t.\thet\t.\t35\t60\tno\tgenotyping array call; confirm by clinical sequencing\t.\n";
+    let got = run_report(
+        &work,
+        "TSVCONFONLY",
+        &report,
+        &contra_opts(contra(), Some(conf_only.to_owned()), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(!text.contains("WARNING: valproic acid -- POLG"), "{text}");
+    assert!(text.contains("need clinical confirmation"), "{text}");
+
+    // 5. Heterozygous HPRT1 combined allele + its PGP_PART_OF parts via
+    //    step 06 hits TSV counts as one allele (NOTE, not 2-variant WARNING).
+    let head =
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHPRT\n";
+    let row = |pos: &str, r: &str, a: &str, extra: &str| {
+        format!(
+            "chrX\t{pos}\t.\t{r}\t{a}\t.\tPASS\tGENEINFO=HPRT1:3251;CLNSIG=Pathogenic{extra}\tGT:GQ:DP\t0/1:60:35\n"
+        )
+    };
+    let part = ";PGP_PART_OF=chrX:134499000:GCC:ATG";
+    let combined_vcf = format!(
+        "{head}{}{}{}",
+        row(
+            "134499000",
+            "GCC",
+            "ATG",
+            ";PGP_JOINED_FROM=chrX:134499000:G:A|chrX:134499002:C:G"
+        ),
+        row("134499000", "G", "A", part),
+        row("134499002", "C", "G", part)
+    );
+    let got = run_report(
+        &work,
+        "TSVHPRT",
+        &report,
+        &contra_opts(contra(), Some(to_tsv(&combined_vcf)), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(
+        !text.contains("WARNING: mycophenolic acid"),
+        "combined allele + parts in TSV must not double-count: {text}"
+    );
+    assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
+
+    // 6. Legacy 16-column TSV (no part_of column) with combined_allele prose
+    //    holds those rows so they cannot be double-counted.
+    let no_part_col = "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn\n\
+chrX\t134499000\tGCC\tATG\t0/1\t.\tHPRT1:3251\tPathogenic\t.\thet\tcombined allele of chrX:134499000 G>A + chrX:134499002 C>G; unphased, so the parts may sit on different haplotypes\t35\t60\tno\t.\t.\n\
+chrX\t134499000\tG\tA\t0/1\t.\tHPRT1:3251\tPathogenic\t.\thet\tpart of a combined allele: chrX:134499000 GCC>ATG; unphased, so the parts may sit on different haplotypes\t35\t60\tno\t.\t.\n";
+    let got = run_report(
+        &work,
+        "TSVNOPART",
+        &report,
+        &contra_opts(contra(), Some(no_part_col.to_owned()), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
+    assert!(text.contains("need clinical confirmation"), "{text}");
+}
+
 #[test]
 fn no_or_an_unreadable_hits_table() {
     let work = Scratch::new("contranohits");
@@ -2569,4 +2770,53 @@ fn hprt1_two_variants_from_the_hits_vcf() {
     let text = contra_section(&got.rec);
     assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
     assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
+}
+
+/// A synthetic report: CYP2D6 *1/*1x≥3, an ultrarapid metabolizer whose
+/// activity score PharmCAT gives only as a lower bound (`≥4.0`, `≥5.0`).
+fn duplication_report(score: &str) -> Value {
+    let mut d6 = dip("*1", "*1x≥3", "Ultrarapid Metabolizer");
+    if let Value::Array(v) = at(&mut d6, "sourceDiplotypes")
+        && let Value::Object(m) = &mut v[0]
+    {
+        m.insert("activityScore".to_owned(), s(score));
+    }
+    o(vec![
+        ("pharmcatVersion", s("3.4.0")),
+        ("genes", o(vec![("CYP2D6", d6)])),
+    ])
+}
+
+#[test]
+fn a_moderate_inhibitor_reads_a_lower_bound_activity_score() {
+    // CPIC multiplies the score by 0.5 for a moderate inhibitor. At least
+    // 4 gives at least 2, Normal or Ultrarapid: not converted, and the
+    // reason is the bound, not a missing score. At least 5 gives at least
+    // 2.5, above 2.25 whatever the true score: Ultrarapid.
+    let work = Scratch::new("phenobound");
+    let r = run_report(
+        &work,
+        "PHENOBOUND4",
+        &duplication_report("≥4.0"),
+        &meds("duloxetine\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "not converted: the report gives only a lower bound for the activity score (at least 4), and multiplied by 0.5 it allows Normal Metabolizer or Ultrarapid Metabolizer"
+    );
+    let r = run_report(
+        &work,
+        "PHENOBOUND5",
+        &duplication_report("≥5.0"),
+        &meds("duloxetine\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Ultrarapid Metabolizer (phenoconverted by duloxetine)"
+    );
+    assert!(
+        section(&r.rec).contains("activity score at least 5 x 0.5 = at least 2.5"),
+        "{}",
+        section(&r.rec)
+    );
 }

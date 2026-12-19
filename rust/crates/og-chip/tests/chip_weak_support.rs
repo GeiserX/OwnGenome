@@ -38,7 +38,14 @@ fn note(ad: &str, af: &str, dp: &str) -> (String, String) {
     ]
     .map(str::to_owned)
     .to_vec();
-    let r = classify(&[call], &table, &genes, "calls.tsv").unwrap();
+    let r = classify(
+        &[call],
+        &table,
+        &genes,
+        "calls.tsv",
+        og_chip::report::Sex::Unknown,
+    )
+    .unwrap();
     (r[0][12].clone(), r[0][14].clone())
 }
 

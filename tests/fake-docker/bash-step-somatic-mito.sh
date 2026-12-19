@@ -35,6 +35,8 @@ docker_log_has '^run image=[^ ]*gatk.* LearnReadOrientationModel -I /genome/samp
 docker_log_has '^run image=[^ ]*gatk.* FilterMutectCalls .*--ob-priors /genome/sample1/somatic/sample1_read-orientation-model\.tar\.gz ' \
   "FilterMutectCalls did not get the orientation priors"
 output_has somatic 'Skipped: no common-sites VCF'
+# The step's own advice names the CHIP hotspot exception to its low-AF rule.
+output_has somatic 'Exception: at a known CHIP hotspot \(JAK2 V617F'
 if grep -q 'GetPileupSummaries' "$FAKE_DOCKER_LOG"; then fail "step 29 ran GetPileupSummaries without a common-sites VCF"; fi
 
 # Whole genome on request, with the contamination estimate once its VCF is there.
@@ -150,7 +152,28 @@ if grep -q -- '--numt-default' "$FAKE_DOCKER_LOG"; then fail "step 20 with a mea
 : > "$FAKE_DOCKER_LOG"
 AUTOSOMAL_COVERAGE=25 run_expect 0 mito-given-depth "${SCRIPTS}/20-mtoolbox.sh" sample1
 docker_log_has '^run image=[^ ]*gatk.* NuMTFilterTool .*--autosomal-coverage 25 ' "step 20 did not pass AUTOSOMAL_COVERAGE"
+docker_log_has "^run image=${OG_IMAGE//./\\.} :: .* /pgp-bin/og mito annotate .*--numt-depth 25 --out " \
+  "step 20 with AUTOSOMAL_COVERAGE did not pass --numt-depth 25 to og mito annotate"
 if grep -q -- '--numt-default' "$FAKE_DOCKER_LOG"; then fail "step 20 with AUTOSOMAL_COVERAGE still said the NuMT filter used the default"; fi
+# Exome mosdepth: median autosomal depth is 0 (reads only inside capture).
+# Step 20 must pass --numt-depth 0 (not --numt-default) so og mito annotate writes # numt.
+printf 'chr1\t1\t0.02\nchr1\t0\t1.00\nchr2\t1\t0.02\nchr2\t0\t1.00\nchrM\t2000\t1.00\ntotal\t1\t0.02\n' \
+  > "${M}/sample1.mosdepth.global.dist.txt"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 mito-exome-zero "${SCRIPTS}/20-mtoolbox.sh" sample1
+docker_log_has '^run image=[^ ]*gatk.* NuMTFilterTool .*--autosomal-coverage 0 ' "step 20 on exome mosdepth did not run NuMTFilterTool at 0"
+docker_log_has "^run image=${OG_IMAGE//./\\.} :: .* /pgp-bin/og mito annotate .*--numt-depth 0 --out " \
+  "step 20 on exome mosdepth (median 0) did not pass --numt-depth 0 to og mito annotate"
+if grep -q -- '--numt-default' "$FAKE_DOCKER_LOG"; then fail "step 20 with measured depth 0 should pass --numt-depth 0, not --numt-default"; fi
+# Restore WGS mosdepth dist for MITO_VARIANTS below.
+: > "${M}/sample1.mosdepth.global.dist.txt"
+for c in chr1 chr2; do
+  for d in 31 30 20 10 0; do
+    case $d in 31) p=0.40 ;; 30) p=0.60 ;; 20) p=0.90 ;; 10) p=0.99 ;; 0) p=1.00 ;; esac
+    printf '%s\t%s\t%s\n' "$c" "$d" "$p" >> "${M}/sample1.mosdepth.global.dist.txt"
+  done
+done
+printf 'chrM\t2000\t1.00\ntotal\t31\t0.40\n' >> "${M}/sample1.mosdepth.global.dist.txt" 
 
 # --- MITO_VARIANTS (Nextflow) ------------------------------------------------------------
 # The shell of the module's script block, with its Groovy values filled in:
@@ -190,21 +213,30 @@ run_mito_module() {
 run_mito_module "sample1.mosdepth.summary.txt sample1.mosdepth.global.dist.txt"
 [ -n "$NUMT" ] || fail "MITO_VARIANTS does not run NuMTFilterTool"
 grep -q -- '--autosomal-coverage 30 ' <<<"${NUMT} " || fail "MITO_VARIANTS did not pass the median autosomal depth (30), as step 20 does: ${NUMT}"
+[ "$(cat "${NFW}/sample1_chrM_numt_depth.txt")" = "30" ] || fail "MITO_VARIANTS did not record depth 30 in sample1_chrM_numt_depth.txt"
 grep -q -- '-V sample1_chrM_mutect2_filtered\.vcf\.gz ' <<<"${NUMT} " || fail "NuMTFilterTool does not read FilterMutectCalls' output: ${NUMT}"
 grep -q -- '-O sample1_chrM_filtered\.vcf\.gz$' <<<"$NUMT" || fail "NuMTFilterTool does not write the file MITO_HAPLOGROUP and the report read: ${NUMT}"
 grep -q ' FilterMutectCalls .*-O sample1_chrM_mutect2_filtered\.vcf\.gz' "${NFW}/gatk.log" \
   || fail "FilterMutectCalls does not write the intermediate file NuMTFilterTool reads"
+printf 'chr1\t1\t0.02\nchr1\t0\t1.00\nchr2\t1\t0.02\nchr2\t0\t1.00\nchrM\t2000\t1.00\ntotal\t1\t0.02\n' \
+  > "${NFW}/exome.mosdepth.global.dist.txt"
+run_mito_module "sample1.mosdepth.summary.txt exome.mosdepth.global.dist.txt"
+grep -q -- '--autosomal-coverage 0 ' <<<"${NUMT} " || fail "MITO_VARIANTS on exome mosdepth did not run NuMTFilterTool at 0: ${NUMT:-no call}"
+[ "$(cat "${NFW}/sample1_chrM_numt_depth.txt")" = "0" ] || fail "MITO_VARIANTS on exome mosdepth did not record depth 0 in sample1_chrM_numt_depth.txt"
 run_mito_module ""
 grep -q -- '--autosomal-coverage 0 ' <<<"${NUMT} " || fail "MITO_VARIANTS without mosdepth files did not run the filter at depth 0: ${NUMT:-no call}"
 grep -q 'WARNING: mosdepth is not in --tools' "${NFW}/out.txt" || fail "MITO_VARIANTS without mosdepth files does not warn why the depth is 0"
-# MITO_VARIANTS_ANNOTATE passes --numt-default exactly when mosdepth is not
-# in --tools, the case where MITO_VARIANTS had no depth files.
+# MITO_VARIANTS_ANNOTATE passes --numt-default when mosdepth is not in --tools,
+# and --numt-depth from MITO_VARIANTS's recorded depth file when mosdepth is in --tools.
 # shellcheck disable=SC2016  # the dollar signs are Groovy placeholders, matched literally
 grep -qF "contains('mosdepth') ? '' : '--numt-default'" "$MOD" \
   || fail "MITO_VARIANTS_ANNOTATE does not pass --numt-default without mosdepth in --tools"
 # shellcheck disable=SC2016
-grep -qF 'og mito annotate --vcf ${vcf} ${cv} ${gn} ${numt} --out' "$MOD" \
-  || fail "MITO_VARIANTS_ANNOTATE does not hand og mito annotate its --numt-default"
+grep -qF "NUMT_ARGS=\"--numt-depth \\\$(tr -d '[:space:]' < \"\${depth_file}\")\"" "$MOD" \
+  || fail "MITO_VARIANTS_ANNOTATE does not pass --numt-depth from the recorded depth file"
+# shellcheck disable=SC2016
+grep -qF 'og mito annotate --vcf ${vcf} ${cv} ${gn} \${NUMT_ARGS} --out' "$MOD" \
+  || fail "MITO_VARIANTS_ANNOTATE does not hand og mito annotate its NuMT depth flags"
 # The workflow joins MOSDEPTH's summary and distribution in, failing on a BAM
 # with no mosdepth row (a plain join drops that sample from MITO_VARIANTS), and
 # the module refuses to go on without them when mosdepth ran.

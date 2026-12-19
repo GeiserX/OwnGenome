@@ -1214,6 +1214,7 @@
     "segments": 3,
     "total_mb": 37.5,
     "largest_mb": 27.0,
+    "largest_recent": true,
     "autosomal_over_5mb": [
      {
       "region": "chr2:10000001-17000000",

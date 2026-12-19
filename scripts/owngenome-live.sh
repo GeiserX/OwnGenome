@@ -7,7 +7,9 @@
 #
 # hash-password asks for a password and writes its hash (never the password) to
 # OWNGENOME_LIVE_PASSWORD_FILE, mode 600. The site then asks for that password.
-# Without a hash file the site listens on loopback only and asks for nothing.
+# Run it again to change the password, or to reset one you forgot: a running
+# site reads the new hash at once, with no restart. Without a hash file the
+# site listens on loopback only and asks for nothing.
 #
 # Settings, each from the environment:
 #   OWNGENOME_LIVE_BIND           browser address (default 127.0.0.1; any other needs the hash file)
@@ -46,7 +48,9 @@ if [ "${1:-}" = hash-password ]; then
   (umask 077; printf '%s\n' "$h" > "${PWF}.tmp")
   chmod 600 "${PWF}.tmp"
   mv "${PWF}.tmp" "$PWF"
-  echo "Password hash written: ${PWF} (mode 600). Start the site with: GENOME_DIR=${GENOME_DIR} $0"
+  echo "Password hash written: ${PWF} (mode 600)."
+  echo "A site already running with this file takes the new password at once; everyone logged in must log in again."
+  echo "A site started without a password keeps running without one: stop it and start it again with: GENOME_DIR=${GENOME_DIR} $0"
   exit 0
 fi
 

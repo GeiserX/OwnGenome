@@ -22,7 +22,8 @@
 # beta-globin deletions) and the Y chromosome's AZF regions. Targets are cut
 # to pieces of at most 500 kb and lose the BED's breakpoint and LCR rows,
 # segmental duplications (not on the AZF rows), gaps, satellites and
-# Parascopy models; controls are two 100 kb flanks clear of all of that. The
+# Parascopy models; controls are two 100 kb flanks clear of all of that (two
+# distant windows for 1p36 and Xq28 MECP2, whose events reach past them). The
 # rules and the hand rows are in og dev build cn-intervals
 # (rust/crates/og-dev/src/build/cn_intervals.rs); docs/cn-loci.md says what
 # each row reads.

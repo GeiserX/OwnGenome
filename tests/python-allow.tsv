@@ -60,6 +60,7 @@ tests/fake-docker/pypgx-cyp2d6-section-cyrius-plan.sh	2
 tests/fake-docker/reports-stale-step.sh	1
 tests/fake-docker/run-all-everything.sh	2
 tests/fake-docker/single-source-run-in.sh	4
+tests/fake-docker/strelka2-exome-mode.sh	1
 tests/parity/gen/report-corpus.sh	2
 tests/rust/og-in-images.sh	2
 tests/smoke/commands.tsv	2

@@ -70,6 +70,7 @@ fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
         genes: vec![gene.into()],
         filter_passed: Some(true),
         disrupted_genes: vec![gene.into()],
+        intragenic_genes: None,
         caller: Some("manta".into()),
         support: None,
         common: false,

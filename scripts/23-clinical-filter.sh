@@ -467,7 +467,7 @@ echo "    Deleterious missense:        ${MISSENSE_COUNT}"
 echo "  Frequency filter: ${FREQ_NAME:-none (no frequency field in the VEP output)}"
 echo "  Weak genotype calls (CALL_CHECK=weak, check the reads): ${WEAK_COUNT}"
 [ "$UNVERIFIED_COUNT" -gt 0 ] && \
-echo "  Unverified genotype calls (CALL_CHECK=unknown, no GQ, DP or AD to judge): ${UNVERIFIED_COUNT}"
+echo "  Unverified genotype calls (CALL_CHECK=unknown: no GQ, DP or AD to judge, or a partial genotype): ${UNVERIFIED_COUNT}"
 echo ""
 echo "  Output files:"
 echo "    ${OUTDIR}/${SAMPLE}_clinical.vcf.gz              (combined)"

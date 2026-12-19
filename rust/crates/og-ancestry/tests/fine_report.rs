@@ -333,5 +333,31 @@ fn report_fractions_painting_png_and_text() {
         out.contains("Chromosome painting: none."),
         "report: without a painting the text says none: {out}"
     );
+    assert!(
+        out.contains("No chromosome had enough genotyped SNVs spanning 5 cM."),
+        "report: with no map missing, the genome's SNVs are the reason: {out}"
+    );
+    // chroms found chr7 with enough SNVs but no genetic map in the panel: a
+    // fault of the panel folder, named apart, not the genome's SNV count.
+    fs::write(radm.join("S_no_map.txt"), "chr7\n").unwrap();
+    let (code, out, _) = og(&argv);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains(
+            "Chromosome painting: none.\n  Not painted: the panel has no genetic map for chr7."
+        ),
+        "report: a chromosome with no map is named as such: {out}"
+    );
+    assert!(
+        !out.contains("No chromosome had enough genotyped SNVs"),
+        "report: a missing map is not blamed on the genome: {out}"
+    );
+    let table = rows(&rep.join("S_ancestry_fine.tsv"));
+    assert!(
+        table
+            .iter()
+            .any(|r| r[..3] == ["not_painted", "chr7", "no genetic map in the panel"]),
+        "report: the table's row says why: {table:?}"
+    );
     let _ = fs::remove_dir_all(&d);
 }

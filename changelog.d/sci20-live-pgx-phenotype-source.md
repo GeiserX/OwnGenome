@@ -1,0 +1,1 @@
+- The live page credits a PharmCAT phenotype to PharmCAT, not to CPIC ("Phenotype (PharmCAT's words)"). A CYP3A4 phenotype, which CPIC does not define, now says it comes from DPWG via PharmCAT. It says the step 27 drug report lists the drugs DPWG names, and that DPWG's recommendations are in PharmCAT's HTML report.

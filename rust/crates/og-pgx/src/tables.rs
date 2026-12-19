@@ -451,7 +451,8 @@ pub struct ClinvarHit {
     pub geneinfo: Option<String>,
     pub clnsig: Option<String>,
     /// Step 06's `PGP_PART_OF`: the combined records (`CHROM:POS:REF:ALT`,
-    /// joined by `|`) this hit is a part of. Only the hits VCF has it.
+    /// joined by `|`) this hit is a part of. Present in the hits VCF and in
+    /// step 06's hits table (`part_of`).
     pub part_of: Option<String>,
 }
 
@@ -470,26 +471,53 @@ fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr>
             missing.join(", ")
         )));
     }
+    let has_low_confidence = names.contains("low_confidence");
+    let has_confirmation = names.contains("confirmation");
+    let has_part_of = names.contains("part_of");
     Ok(rows
         .iter()
         .map(|r| {
             let numeric = |key| cell(r, key).is_some_and(|value| value.parse::<u64>().is_ok());
-            // The table has no floor line, so step 06's default floor applies.
-            let low = CallFloor::default().low(
-                cell(r, "gq").map(str::as_bytes),
-                cell(r, "dp").map(str::as_bytes),
-            );
+            // Honor step 06's serialized confidence and confirmation marks when
+            // present; otherwise fall back to the default call floor for legacy
+            // tables with numeric GQ/DP columns.
+            let low = if has_low_confidence {
+                !cell(r, "low_confidence")
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("no"))
+            } else {
+                CallFloor::default().low(
+                    cell(r, "gq").map(str::as_bytes),
+                    cell(r, "dp").map(str::as_bytes),
+                )
+            };
+            let needs_confirmation = has_confirmation
+                && !cell(r, "confirmation").is_some_and(|value| matches!(value.trim(), "" | "."));
+            let part_of = cell(r, "part_of")
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && *value != ".")
+                .map(str::to_owned);
+            // Without machine-readable part_of, hold rows carrying combined-allele
+            // prose so a combined hit and its parts cannot be double-counted.
+            let unparsed_combined = !has_part_of
+                && cell(r, "combined_allele")
+                    .is_some_and(|value| !matches!(value.trim(), "" | "."));
+            let alt = cell_or(r, "alt", "");
+            let usable = !alt.contains(',')
+                && (numeric("gq") || numeric("dp"))
+                && !low
+                && !needs_confirmation
+                && !unparsed_combined;
             let hit = ClinvarHit {
                 chrom: cell_or(r, "chrom", ""),
                 pos: cell_or(r, "pos", ""),
                 ref_: cell_or(r, "ref", ""),
-                alt: cell_or(r, "alt", ""),
+                alt,
                 genotype: cell_or(r, "genotype", ""),
                 geneinfo: cell(r, "geneinfo").map(str::to_owned),
                 clnsig: cell(r, "clnsig").map(str::to_owned),
-                part_of: None,
+                part_of,
             };
-            (hit, (numeric("gq") || numeric("dp")) && !low)
+            (hit, usable)
         })
         .collect())
 }

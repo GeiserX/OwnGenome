@@ -532,7 +532,7 @@ fn lead_distinguishes_a_completed_screen_from_a_screen_with_no_result() {
         (
             CLINVAR_EMPTY,
             true,
-            "No finding in what these steps assessed needs a doctor; sections 8 and 9 say what they do not see.",
+            "No finding in what these steps assessed is marked to act on; sections 8 and 9 say what they do not see.",
         ),
         (
             NO_SCREENS,
@@ -546,6 +546,35 @@ fn lead_distinguishes_a_completed_screen_from_a_screen_with_no_result() {
         assert_eq!(text(field(&overview, "lead")), want);
         assert_eq!(text(field(&overview, "lead_closed")), want);
     }
+}
+
+#[test]
+fn lead_with_no_result_to_act_on_keeps_a_review_request_for_a_clinician() {
+    let work = Work::new("journal-lead-review");
+    let input = r#"{"sections":{
+        "carrier":{"state":"ok","data":{"carriers":[{
+            "gene":"DMD","variant":"chrX:32000001 A>C","genotype":"het","inheritance":"XL",
+            "significance":"Pathogenic","condition":"Duchenne and Becker muscular dystrophy",
+            "clinvar_condition":"Duchenne muscular dystrophy"
+        }],"hom_or_hemizygous":[],"set_aside":[]}},
+        "clinvar":{"state":"ok","data":{"count":1,"hits":[{
+            "chrom":"chrX","pos":32000001,"ref":"A","alt":"C","genotype":"het",
+            "gene":"DMD","significance":"Pathogenic","stars":2,"low_confidence":false
+        }]}}
+    }}"#;
+    let path = summary(&work, input);
+    let overview = results(&path, &["--overview"]);
+    let lead = text(field(&overview, "lead"));
+    assert!(!lead.contains("needs a doctor"), "{lead}");
+    assert!(
+        lead.starts_with(
+            "No finding in what these steps assessed is marked to act on, but one result \
+             worth a look asks a clinician to confirm or follow up;"
+        ),
+        "{lead}"
+    );
+    // The home headline reads this count from runs.json.
+    assert_eq!(field(&overview, "follow_up"), &Value::Int(1));
 }
 
 #[test]
@@ -885,4 +914,44 @@ fn a_freemix_on_the_cutoff_reads_at_or_below_the_flag() {
         rendered.contains("At or below the contamination flag (FREEMIX 0.0300, flag above 0.03)"),
         "{rendered}"
     );
+}
+
+/// An exome's mean depth is over the capture targets (`on_target`): the qc
+/// card, its caveat and the lead name it so, and never call it an average
+/// over the genome. A whole genome keeps the genome-wide wording.
+#[test]
+fn an_exome_mean_depth_is_named_on_target_everywhere() {
+    let work = Work::new("journal-on-target");
+    for (data, label, note) in [
+        (
+            r#"{"mean_depth":99.0,"on_target":true}"#,
+            "Mean on-target depth (exome capture)",
+            "COVERAGE_ON_TARGET_NOTE",
+        ),
+        (r#"{"mean_depth":31.2}"#, "Mean depth", "COVERAGE_NOTE"),
+    ] {
+        let input = format!(
+            r#"{{"sample":"EXOME","sections":{{"clinvar":{{"state":"ok","data":{{"hits":[],"count":0}}}},
+            "sample_qc":{{"state":"ok","data":{{"contamination":"ok","sex_check":"ok"}}}},
+            "coverage":{{"state":"ok","data":{data}}}}}}}"#
+        );
+        let path = summary(&work, &input);
+        let doc = results(&path, &[]);
+        let qc = card(&doc, "qc");
+        let facts = dumps(field(qc, "facts"), &Default::default()).unwrap();
+        assert!(facts.contains(&format!("\"{label}\"")), "{facts}");
+        let caveats: Vec<_> = list(field(qc, "caveat")).iter().map(text).collect();
+        assert_eq!(caveats.first().copied(), notes::text(note), "{label}");
+        let lead = results(&path, &["--overview"]);
+        let open = text(field(&lead, "lead"));
+        assert!(open.contains(&format!("{label} ")), "{open}");
+        if label != "Mean depth" {
+            assert!(
+                !caveats
+                    .iter()
+                    .any(|c| c.contains("average over the genome"))
+            );
+            assert!(!open.contains("Mean depth "), "{open}");
+        }
+    }
 }

@@ -42,11 +42,12 @@ process CPIC_LOOKUP {
     input:
     // pypgx_summary is [] when pypgx is not in --tools; consensus is [] when
     // PGX_CONSENSUS did not run for the sample; clinvar_hits is [] when
-    // CLINVAR_SCREEN did not run for it
-    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits)
-    // medications is [] without --medications; inhibitors is assets/pgx_inhibitors.tsv;
-    // contraindications is assets/pgx_contraindications.tsv
-    path(medications)
+    // CLINVAR_SCREEN did not run for it; medications is the --medications
+    // list for the sample --medications_sample names and [] for every other
+    // sample (or without --medications), so no one else's task stages it
+    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits), path(medications)
+    // inhibitors is assets/pgx_inhibitors.tsv; contraindications is
+    // assets/pgx_contraindications.tsv
     path(inhibitors)
     path(contraindications)
 

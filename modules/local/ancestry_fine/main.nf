@@ -134,8 +134,13 @@ process ANCESTRY_FINE_FRACTIONS {
     set -euo pipefail
     og ancestry-fine project --model ${panel}/model --maps ${panel}/maps --vcf ${genotypes} \\
         --sample ${meta.id} --bootstrap ${boot} --seed 1 --threads ${task.cpus} --out-dir fractions
-    # The chromosomes to phase and paint, as the bash step picks them.
-    og ancestry-fine chroms --counts ${counts} --maps ${panel}/maps > ${meta.id}_chroms.txt
+    # The chromosomes to phase and paint, as the bash step picks them. One
+    # with enough SNVs but no genetic map in the panel goes to the no-map
+    # list in fractions/, which the report names apart.
+    og ancestry-fine chroms --counts ${counts} --maps ${panel}/maps --no-map fractions/${meta.id}_no_map.txt > ${meta.id}_chroms.txt
+    if [ -s fractions/${meta.id}_no_map.txt ]; then
+        echo "WARNING: the panel has no genetic map for \$(echo \$(cat fractions/${meta.id}_no_map.txt)), so they are not painted; setup.sh --ancestry-fine-panel installs the panel again" >&2
+    fi
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml

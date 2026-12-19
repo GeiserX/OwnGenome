@@ -12,6 +12,9 @@
 # With INPUT=auto, the first match is an indexed BAM with an indexed VCF, an indexed BAM, the two gzipped FASTQs,
 #   or an indexed VCF. The previous samplesheet can be reused while its files exist and its BAM matches ALIGN_DIR,
 #   if it ranks as high as the first match or the previous run did not finish.
+#   ORA files (fastq/*.ora, from Illumina's DRAGEN ORA compression) are not read here: decompress each one first
+#   with scripts/01-ora-to-fastq.sh <sample> <ora_reference_dir> <ora_file>, which writes the gzipped FASTQs
+#   (docs/01-ora-to-fastq.md: name or join them as <sample>_R1/_R2.fastq.gz).
 # The stall watchdog names unfinished tasks after --max_time plus OWNGENOME_STALL_GRACE_SECONDS (default 3600).
 # It stops exact task containers when possible. If the driver is interrupted, the sample must run fresh before reports.
 # Switches: INPUT=auto (default), fastq (align and call), bam (call from the indexed BAM), or vcf (use the indexed
@@ -119,17 +122,25 @@ fi
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
-RUN_MODEL=WGS
-expect_model=false
+# RUN_CAPTURE: the last --capture_bed, for the alternative callers (03a-03d) run after the pipeline.
+RUN_MODEL=WGS RUN_CAPTURE=""
+expect_model=false expect_capture=false
 for a in "$@"; do
   if $expect_model; then
     RUN_MODEL=$a
     expect_model=false
     continue
   fi
+  if $expect_capture; then
+    RUN_CAPTURE=$a
+    expect_capture=false
+    continue
+  fi
   case "$a" in
     --model_type) expect_model=true ;;
     --model_type=*) RUN_MODEL=${a#*=} ;;
+    --capture_bed) expect_capture=true ;;
+    --capture_bed=*) RUN_CAPTURE=${a#*=} ;;
   esac
 done
 if $expect_model || [[ "$RUN_MODEL" != WGS && "$RUN_MODEL" != WES ]]; then
@@ -953,7 +964,15 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   [ "$sc" != 24-html-report.sh ] || family_steps
   [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
-  r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
+  # The alternative callers call an exome the way the pipeline did: MODEL_TYPE and CAPTURE_BED (Strelka2's exome mode).
+  # Nextflow resolves a relative --capture_bed from its launch directory (${S}/nextflow).
+  cm=()
+  if [[ "$sc" == 03[a-d]-*.sh ]]; then
+    cap=$RUN_CAPTURE
+    case "$cap" in ''|/*) ;; *) cap="${S}/nextflow/${cap}" ;; esac
+    cm=(MODEL_TYPE="$RUN_MODEL" CAPTURE_BED="$cap")
+  fi
+  r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; env ${cm[@]+"${cm[@]}"} bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$r" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
 done

@@ -106,30 +106,18 @@ pub const NUMT_DEFAULT: &str = "# numt\tNuMT filter used a default depth\tno med
 was given, so it ran at depth 0 and marked no call as a possible NuMT";
 
 /// The `# numt` line when NuMTFilterTool ran at a median autosomal depth
-/// under 1 (`depth` as its command line gives it): it marked nothing.
+/// under 1 (`depth` passed by the producer via `--numt-depth`). At 0 it marks
+/// nothing; between 0 and 1 it can still mark an allele with one alternate read.
 pub fn numt_zero(depth: &str) -> String {
+    let marked = if depth.trim().parse::<f64>().is_ok_and(|d| d > 0.0) {
+        "so it marked at most an allele with one alternate read as a possible NuMT"
+    } else {
+        "so it marked no call as a possible NuMT"
+    };
     format!(
         "# numt\tNuMT filter ran at depth {depth}\tthe median autosomal depth was {depth} (an exome \
-         has depth only inside its capture), so it marked no call as a possible NuMT"
+         has depth only inside its capture), {marked}"
     )
-}
-
-/// The `--autosomal-coverage` NuMTFilterTool ran with, from the
-/// `##GATKCommandLine` header GATK writes into its VCF.
-fn numt_depth(path: &str) -> Result<Option<String>, String> {
-    for line in text_lines(path)? {
-        let line = line.map_err(|e| format!("{path}: {e}"))?;
-        if !line.starts_with('#') {
-            break;
-        }
-        if line.starts_with("##GATKCommandLine=<ID=NuMTFilterTool,") {
-            let mut words = line.split([' ', '"']);
-            if words.any(|w| w == "--autosomal-coverage") {
-                return Ok(words.next().map(str::to_owned));
-            }
-        }
-    }
-    Ok(None)
 }
 
 /// GRCh38's chrM, the rCRS (NC_012920.1, MD5
@@ -516,6 +504,7 @@ pub fn annotate(
     clinvar: Option<&str>,
     gnomad: Option<&str>,
     numt_default: bool,
+    numt_depth: Option<&str>,
 ) -> Result<(Vec<String>, Vec<[String; 13]>), String> {
     let mut head = Vec::new();
     let clinvar = match clinvar {
@@ -557,10 +546,10 @@ pub fn annotate(
     let recs = vcf_records(vcf)?;
     if numt_default {
         head.push(NUMT_DEFAULT.to_owned());
-    } else if let Some(depth) = numt_depth(vcf)?
-        && pycompat::num::parse_float(&depth).is_ok_and(|d| d < 1.0)
+    } else if let Some(depth) = numt_depth
+        && pycompat::num::parse_float(depth).is_ok_and(|d| d < 1.0)
     {
-        head.push(numt_zero(&depth));
+        head.push(numt_zero(depth));
     }
     let mut cv = ByAllele::new();
     if let Some(c) = clinvar {
@@ -869,8 +858,7 @@ pub fn copies(idxstats: &str) -> Result<Copies, String> {
     })
 }
 
-const ANNOTATE_USAGE: &str =
-    "usage: og mito annotate --vcf VCF [--clinvar VCF] [--gnomad VCF] [--numt-default] --out F\n";
+const ANNOTATE_USAGE: &str = "usage: og mito annotate --vcf VCF [--clinvar VCF] [--gnomad VCF] [--numt-default] [--numt-depth DEPTH] --out F\n";
 const DELETIONS_USAGE: &str = "usage: og mito deletions --eklipse CSV --out F\n";
 const COPIES_USAGE: &str = "usage: og mito copies --idxstats F --out F\n";
 
@@ -884,6 +872,7 @@ pub fn cli(verb: Option<&str>, argv: &[String], out: &mut impl Write, err: &mut 
                 Opt("--clinvar", Kind::Value, false),
                 Opt("--gnomad", Kind::Value, false),
                 Opt("--numt-default", Kind::Flag, false),
+                Opt("--numt-depth", Kind::Value, false),
                 Opt("--out", Kind::Value, true),
             ],
         ),
@@ -930,6 +919,7 @@ pub fn cli(verb: Option<&str>, argv: &[String], out: &mut impl Write, err: &mut 
                     some("--clinvar"),
                     some("--gnomad"),
                     a.flag("--numt-default"),
+                    some("--numt-depth"),
                 )?;
                 let mut body = String::new();
                 for h in &head {

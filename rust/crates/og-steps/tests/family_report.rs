@@ -564,6 +564,65 @@ fn distant_relatives_are_not_declared_unrelated() {
     );
 }
 
+/// Two children of the same parents, declared full siblings, whose
+/// somalier row has a parent and child's opposite homozygotes (1% or
+/// fewer): a parent in a sibling's line of the pedigree, or a swap. The 1%
+/// cut is not validated for siblings, so it is a warning and the step goes
+/// on. Full siblings above 1% pass.
+#[test]
+fn check_declared_siblings_with_parent_child_ibs0() {
+    let d = Tmp::new("check-sibs");
+    let ped = "sample\tsex\tfather\tmother\tpartner\n\
+               kid\tmale\tdad\tmum\t.\n\
+               sis\tfemale\tdad\tmum\t.\n\
+               dad\tmale\t.\t.\tmum\n\
+               mum\tfemale\t.\t.\tdad\n";
+    let (rc, out) = prepare(&d, ped, &["kid", "sis"], &[]);
+    assert!(rc == 0, "prepare: two siblings pass (exit {rc}): {out}");
+    let members = d.j("out/members.tsv");
+    let out_tsv = d.j("rel.tsv");
+    let check = |name: &str, ibs0: u32| {
+        let pairs = pairs_file(&d.j(name), &[("kid", "sis", "0.50", ibs0, 12000)]);
+        run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--out",
+            &out_tsv,
+        ])
+    };
+    let (rc, out) = check("sib-ok.tsv", 360);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 0 && get(&rows[0], "declared") == "full siblings" && get(&rows[0], "verdict") == "ok",
+        "check: full siblings with 3% opposite homozygotes pass (exit {rc}): {out} {rows:?}"
+    );
+    // 120 of 12,000 is 1.0%, at the cut: a warning, as with none. 121 is
+    // above it and passes.
+    for (name, ibs0) in [("sib-pc.tsv", 0), ("sib-cut.tsv", 120)] {
+        let (rc, out) = check(name, ibs0);
+        let rows = tsv(&out_tsv);
+        assert!(
+            rc == 0
+                && get(&rows[0], "verdict") == "warn"
+                && out.contains("WARNING: kid and sis")
+                && out.contains("full siblings usually do not")
+                && out.contains("not validated for siblings"),
+            "check: declared full siblings with {ibs0} opposite homozygotes at 12,000 sites warn \
+             and go on (exit {rc}): {out} {rows:?}"
+        );
+    }
+    let (rc, out) = check("sib-above.tsv", 121);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 0 && get(&rows[0], "verdict") == "ok",
+        "check: declared full siblings with 121 of 12,000 opposite homozygotes pass (exit {rc}): \
+         {out} {rows:?}"
+    );
+}
+
 const HEAD: &str = "##fileformat=VCFv4.2\n\
                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
                     Format: Allele|Consequence|IMPACT|SYMBOL\">\n";
@@ -1138,6 +1197,73 @@ fn half_siblings_with_the_other_parent_unrecorded() {
             out.contains(hint),
             want_hint,
             "fathers {fathers:?}: the unrecorded parent is named as a cause: {out}"
+        );
+    }
+}
+
+/// A de novo candidate at a site the VCF marks failed (FILTER LowQual) is
+/// never `pass`, whatever its genotypes; PASS, `.` (no filter applied, as
+/// GLnexus writes) and GLnexus's MONOALLELIC keep the genotype checks.
+#[test]
+fn de_novo_at_a_failed_site_is_low() {
+    let d = Tmp::new("filter");
+    prepare(&d, TRIO, KDM, &[]);
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let rel = d.j("out/relationships.tsv");
+    run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &rel,
+    ]);
+    let par = par();
+    for (filter, want, held) in [
+        (".", "pass", false),
+        ("PASS", "pass", false),
+        ("MONOALLELIC", "pass", false),
+        ("LowQual", "low", true),
+        ("RefCall;LowQual", "low", true),
+    ] {
+        // the planted de novo of report_alleles_de_novo_compound_het_phase:
+        // both parents 0/0 with no ALT read, the child 0/1 at 14,16, all GQ 50
+        let vcf = d.j(&format!("{}.vcf.gz", filter.replace(';', "_")));
+        gz(
+            &vcf,
+            &format!(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tdad\tkid\tmum\n\
+                 chr1\t300\t.\tG\tA\t50\t{filter}\t.\tGT:DP:AD:GQ\t0/0:30:30,0:50\t0/1:30:14,16:50\t0/0:30:30,0:50\n"
+            ),
+        );
+        let out = d.j(&format!("out-{}", filter.replace(';', "_")));
+        let (rc, log) = run(&[
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            &out,
+        ]);
+        assert!(rc == 0, "FILTER {filter}: report runs (exit {rc}): {log}");
+        let dn = tsv(&format!("{out}/de_novo.tsv"));
+        assert_eq!(
+            dn.iter().map(|r| get(r, "quality")).collect::<Vec<_>>(),
+            [want],
+            "FILTER {filter}: the candidate is {want}: {dn:?}"
+        );
+        let md = read(&format!("{out}/family_report.md"));
+        assert_eq!(
+            md.contains("1 of the candidates sit at a site the VCF marks failed"),
+            held,
+            "FILTER {filter}: the report says whether a candidate sits at a failed site: {md}"
         );
     }
 }

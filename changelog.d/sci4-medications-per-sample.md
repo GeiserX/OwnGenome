@@ -1,0 +1,1 @@
+- With `--medications` and more than one sample, the Nextflow pipeline now stops unless `--medications_sample` names the person who takes the drugs, and only that sample gets the list. Before, every sample was phenoconverted by the one list.
