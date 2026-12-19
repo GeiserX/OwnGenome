@@ -1,0 +1,1 @@
+- Repeat report introductions now explain why some loci carry short-read detection warnings. The locus rows identify which results have this limitation.
