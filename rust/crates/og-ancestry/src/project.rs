@@ -621,6 +621,12 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
                     )));
                 }
                 let map = GeneticMap::read(&path).map_err(|e| Fail(e.0))?;
+                if map.is_empty() {
+                    return Err(Fail(format!(
+                        "{} has no markers: the genetic map is empty; run scripts/setup.sh --ancestry-fine-panel again",
+                        path.display()
+                    )));
+                }
                 let id = u32::try_from(names.len()).expect("few chromosomes");
                 names.insert(c, (id, map));
             }
@@ -1138,6 +1144,29 @@ mod tests {
                 "boot={boot}: a refusal writes nothing"
             );
         }
+    }
+
+    #[test]
+    fn a_markerless_genetic_map_is_refused_before_coverage() {
+        let w = world("proj-markerless-map", 400, 10, [0.6, 0.3, 0.1], 11);
+        for c in [21, 22] {
+            w.d.put(&format!("panel/maps/chr{c}.map"), "");
+        }
+        let (rc, _, err) = w.project_default(&[
+            "--bootstrap",
+            "0",
+            "--min-autosomes",
+            "2",
+            "--min-blocks",
+            "2",
+        ]);
+        assert_eq!(rc, 1, "{err}");
+        assert!(
+            err.contains("chr21.map has no markers")
+                && err.contains("run scripts/setup.sh --ancestry-fine-panel again"),
+            "{err}"
+        );
+        assert!(!w.d.0.join("out").exists(), "a refusal writes nothing");
     }
 
     #[test]
