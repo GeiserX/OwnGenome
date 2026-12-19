@@ -84,7 +84,7 @@ NFCONF
 include { PRS } from '${REPO}/modules/local/prs/main'
 
 workflow {
-    PRS(channel.of([[id: 'killed'], file('${T}/killed.vcf.gz'), 'vcf', file('${T}/pgs')]), file('${T}/panel.tar'))
+    PRS(channel.of([[id: 'killed'], file('${T}/killed.vcf.gz'), 'vcf', 'GT', file('${T}/pgs')]), file('${T}/panel.tar'))
 }
 NF
   # Every attempt fits the local executor at once (docs/lessons-learned.md,
