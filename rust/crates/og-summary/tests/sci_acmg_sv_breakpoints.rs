@@ -70,7 +70,9 @@ fn a_duplication_with_one_breakpoint_in_ldlr_is_reviewed_not_counted() {
         assert_eq!(counted(&one_breakpoint), 0, "{sv_type}: {one_breakpoint:?}");
         let why = reasons(&one_breakpoint);
         assert!(
-            why.len() == 1 && why[0].contains("the other outside it"),
+            why.len() == 1
+                && why[0].contains("No single transcript of LDLR contains both breakpoints")
+                && !why[0].contains("outside it"),
             "{sv_type}: {why:?}"
         );
     }

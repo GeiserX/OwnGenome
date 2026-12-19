@@ -955,7 +955,7 @@ fn sf_structural(
                         "Both breakpoints of this {sv_type} lie in {g}, but whether it disrupts {g} (for example a tandem copy that shifts the reading frame) is not established from the call. Review the breakpoints and coding effect."
                     ),
                     ("DUP" | "INV", Some(false)) => format!(
-                        "One breakpoint of this {sv_type} lies in {g} and the other outside it, so its effect on {g} is not established. Review the breakpoints and coding effect."
+                        "No single transcript of {g} contains both breakpoints of this {sv_type}, so its effect on {g} is not established. Review the breakpoints and coding effect."
                     ),
                     (_, None) => format!(
                         "Step 5's table predates the check of where the breakpoints of this {sv_type} lie in {g}, so its effect on {g} is not established. Rerun step 5, then review the breakpoints and coding effect."
