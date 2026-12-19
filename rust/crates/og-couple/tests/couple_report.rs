@@ -695,10 +695,13 @@ fn a_two_copy_partner_beside_a_one_copy_partner_is_not_cleared_of_2_plus_0() {
         t.put("A_smn.tsv", &smn(1, "45")),
         t.put("B_smn.tsv", &smn(2, "45")),
     );
+    let sb_sha = og_io::sha256_file(&sb).unwrap();
     let mk = t.put(
         "B_marker.tsv",
-        "metric\tvalue\nmarker\tSMN1_27134\nrsid\trs143838139\nstatus\tpresent\nalt_reads\t5\ndepth\t40\n\
-         fraction\t0.125\ncopies\t0.5\nmessage\tm\n",
+        &format!(
+            "metric\tvalue\nmarker\tSMN1_27134\nrsid\trs143838139\nstatus\tpresent\nalt_reads\t5\ndepth\t40\n\
+             fraction\t0.125\ncopies\t0.5\ncopy_table_sha256\t{sb_sha}\nmessage\tm\n"
+        ),
     );
     let (a, b, m) = (format!("A={sa}"), format!("B={sb}"), format!("B={mk}"));
     let silent = "B's two SMN1 copies were read by copy number only: a silent carrier (both copies on one \
@@ -2666,5 +2669,152 @@ fn v281l_with_other_conversion_sites_qualifies_mild_note() {
     assert!(
         fb.contains("usually has non-classic (mild) CAH"),
         "isolated V281L still keeps the non-classic note: {fb}"
+    );
+}
+
+#[test]
+fn stale_smn1_marker_fails_closed_as_needs_confirmation() {
+    let f = Fixture::new();
+    let t = Dir::new("smn-stale-marker");
+    let sa = t.put("A_smn.tsv", &smn(1, "45"));
+    let sb = t.put("B_smn.tsv", &smn(2, "45"));
+    // A marker table whose copy_table_sha256 does not match B_smn.tsv.
+    let stale_mk = t.put(
+        "B_marker_stale.tsv",
+        "metric\tvalue\nmarker\tSMN1 g.27134T>G\nrsid\trs143838139\nstatus\tpresent\n\
+         alt_reads\t5\ndepth\t40\nfraction\t0.125\ncopies\t0.5\n\
+         smn1_pscn\t2 (quality 45, filter PASS)\nagcn\t4\n\
+         copy_table_sha256\t0000000000000000000000000000000000000000000000000000000000000000\n\
+         message\tm\n",
+    );
+    let (a, b, m) = (
+        format!("A={sa}"),
+        format!("B={sb}"),
+        format!("B={stale_mk}"),
+    );
+    let (rc, log, _rows, md) = empty_screen(
+        &f,
+        &t,
+        "stale-two-copy",
+        &["--smn", &a, "--smn", &b, "--smn1-marker", &m],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        md.contains("needs confirmation"),
+        "mismatched marker must mark SMN1 needs confirmation:\n{md}"
+    );
+    assert!(
+        !md.contains("SMN1 2 copies"),
+        "mismatched inputs must never report a copy number:\n{md}"
+    );
+    assert!(
+        !md.contains("5 of 40 reads carry G"),
+        "stale marker reading must not be printed:\n{md}"
+    );
+
+    // Also when the copy-number table says 1 copy and the marker is stale:
+    // never report a 1-copy finding from mismatched inputs.
+    let sb1 = t.put("B1_smn.tsv", &smn(1, "45"));
+    let b1 = format!("B={sb1}");
+    let (rc, log, rows, md) = empty_screen(
+        &f,
+        &t,
+        "stale-one-copy",
+        &["--smn", &b1, "--smn1-marker", &m],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        !rows.contains_key("SMN1"),
+        "mismatched 1-copy SMN1 must not emit a copy-number finding: {rows:?}"
+    );
+    assert!(md.contains("needs confirmation"), "{md}");
+    assert!(!md.contains("SMN1 1 copy"), "{md}");
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_smn1_marker_degrades_only_that_section_and_completes_other_pairs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let t = Dir::new("smn-unreadable-marker");
+    // Two couples in one family: A+B has an unreadable SMN1 marker for B;
+    // C+D is an unrelated valid couple with a shared SMN1 finding.
+    let ped = t.put(
+        "pedigree.tsv",
+        "sample\tsex\tfather\tmother\tpartner\n\
+         A\tmale\t.\t.\tB\n\
+         B\tfemale\t.\t.\tA\n\
+         C\tmale\t.\t.\tD\n\
+         D\tfemale\t.\t.\tC\n",
+    );
+    let vcf = |id: &str| {
+        t.put(
+            &format!("{id}.vcf"),
+            &format!("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{id}\n"),
+        )
+    };
+    let (va, vb, vc, vd) = (vcf("A"), vcf("B"), vcf("C"), vcf("D"));
+    let sa = t.put("A_smn.tsv", &smn(1, "45"));
+    let sb = t.put("B_smn.tsv", &smn(2, "45"));
+    let sc = t.put("C_smn.tsv", &smn(1, "45"));
+    let sd = t.put("D_smn.tsv", &smn(1, "45"));
+    let bad_mk = t.put(
+        "B_marker_unreadable.tsv",
+        "metric\tvalue\nstatus\tpresent\n",
+    );
+    std::fs::set_permissions(&bad_mk, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let out_dir = std::path::PathBuf::from(t.path("out"));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let args = [
+        "--pedigree".to_owned(),
+        ped,
+        "--genes".to_owned(),
+        f.genes.clone(),
+        "--clinvar".to_owned(),
+        format!("A={va}"),
+        "--clinvar".to_owned(),
+        format!("B={vb}"),
+        "--clinvar".to_owned(),
+        format!("C={vc}"),
+        "--clinvar".to_owned(),
+        format!("D={vd}"),
+        "--smn".to_owned(),
+        format!("A={sa}"),
+        "--smn".to_owned(),
+        format!("B={sb}"),
+        "--smn".to_owned(),
+        format!("C={sc}"),
+        "--smn".to_owned(),
+        format!("D={sd}"),
+        "--smn1-marker".to_owned(),
+        format!("B={bad_mk}"),
+        "--out-dir".to_owned(),
+        out_dir.to_string_lossy().into_owned(),
+    ];
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let rc = og_couple::screen::cli(&args, &mut out, &mut err);
+    // Restore permissions so temp dir cleanup succeeds.
+    let _ = std::fs::set_permissions(&bad_mk, std::fs::Permissions::from_mode(0o600));
+
+    let log = format!(
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
+    );
+    assert_eq!(rc, 0, "unreadable marker must not abort step 39:\n{log}");
+
+    let ab_md = std::fs::read_to_string(out_dir.join("couple_A_B.md")).unwrap();
+    assert!(
+        ab_md.contains("marker table could not be read"),
+        "A+B report must note the unreadable marker:\n{ab_md}"
+    );
+    let cd_rows = by_gene(&out_dir.join("couple_C_D.tsv").to_string_lossy());
+    assert_eq!(
+        cell(&cd_rows, "SMN1", "result"),
+        "shared",
+        "unrelated pair C+D must complete normally: {cd_rows:?}"
     );
 }

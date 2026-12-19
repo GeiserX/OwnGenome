@@ -283,7 +283,7 @@ if run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
 else
   rm -f "${SMN1M_OUT}.tmp"
   echo "WARNING: the SMN1 g.27134T>G check failed; ${SMN1M_OUT##*/} says not assessed." >&2
-  printf 'metric\tvalue\nmarker\tSMN1 g.27134T>G\nrsid\trs143838139\nstatus\tnot assessed\nalt_reads\t.\ndepth\t.\nfraction\t.\ncopies\t.\nsmn1_pscn\t.\nagcn\t.\nmessage\t%s\n' \
+  printf 'metric\tvalue\nmarker\tSMN1 g.27134T>G\nrsid\trs143838139\nstatus\tnot assessed\nalt_reads\t.\ndepth\t.\nfraction\t.\ncopies\t.\nsmn1_pscn\t.\nagcn\t.\ncopy_table_sha256\t.\nmessage\t%s\n' \
     'SMN1 g.27134T>G (rs143838139): not assessed, the check failed; see the log of step 35. This marker does not prove 2+0, and its absence does not rule 2+0 out.' > "$SMN1M_OUT"
 fi
 rm -rf "$SMN1M_WORK"

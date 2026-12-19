@@ -8,4 +8,5 @@ fraction	0.0833
 copies	0.3
 smn1_pscn	1 (quality 12, filter LowQual), not resolved
 agcn	4
+copy_table_sha256	c1a4e2286c4a35592c625830873f8ead84d97456e1209808309e196e38298962
 message	SMN1 g.27134T>G (rs143838139): present, 5 of 60 reads carry G at the SMN1 and SMN2 copies of the site together (about 0.3 of the 4 SMN1 and SMN2 copies). The reads cannot tell whether a G sits on SMN1 or SMN2. SMN1 copy number: 1 (quality 12, filter LowQual), not resolved; the marker refines the carrier risk of a two-copy result only. This marker does not prove 2+0, and its absence does not rule 2+0 out.

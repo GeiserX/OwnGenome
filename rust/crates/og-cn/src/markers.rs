@@ -311,6 +311,16 @@ pub fn smn1_not_seen_depth(agcn: Option<i64>) -> u64 {
 /// fewer reads one SMN1 copy with G among all the SMN copies is too easily
 /// missed.
 pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(String, String)> {
+    smn1_marker_bound(counts, smn, None)
+}
+
+/// Same as [`smn1_marker`], recording `copy_table_sha256` (the SHA-256 of the
+/// SMN copy-number table this reading was paired with) when available.
+pub fn smn1_marker_bound(
+    counts: Option<Counts>,
+    smn: &crate::smn::SmnRead,
+    copy_table_sha256: Option<&str>,
+) -> Vec<(String, String)> {
     let m = &SMN1_27134;
     let mut a = assess(m, counts);
     let need = smn1_not_seen_depth(smn.agcn);
@@ -377,6 +387,10 @@ pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(St
         ("copies", copies),
         ("smn1_pscn", smn.text.clone()),
         ("agcn", crate::d(smn.agcn)),
+        (
+            "copy_table_sha256",
+            copy_table_sha256.unwrap_or(".").to_owned(),
+        ),
         ("message", format!("{head}{body} {SMN1_NOT_PROOF}")),
     ])
 }
@@ -479,7 +493,8 @@ mod tests {
             agcn,
         };
         let status = |t: &[(String, String)]| t[2].1.clone();
-        let message = |t: &[(String, String)]| t[9].1.clone();
+        let message =
+            |t: &[(String, String)]| t.iter().find(|(k, _)| k == "message").unwrap().1.clone();
         // agCN 4: 15 reads without G cannot say 'not seen'; 18 can.
         let t = smn1_marker(Some((15, 0, 0)), &smn(Some(4)));
         assert_eq!(status(&t), "too little depth");
