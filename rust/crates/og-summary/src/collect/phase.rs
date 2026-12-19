@@ -94,10 +94,16 @@ impl Disease {
 
     pub(super) fn clear_mismatch(&mut self, gene: &str, name: Option<&str>) {
         self.mismatch = false;
-        if let Some(key) = name
-            .map(|n| super::carrier::condition_key(gene, n))
-            .filter(|k| !k.is_empty())
-        {
+        if let Some(name) = name {
+            self.name_also(gene, name);
+        }
+    }
+
+    /// Adds the identity of `name` (the ACMG name of the gene's disease) to
+    /// the names this allele matched, leaving the mismatch as it is.
+    pub(super) fn name_also(&mut self, gene: &str, name: &str) {
+        let key = super::carrier::condition_key(gene, name);
+        if !key.is_empty() {
             self.matched.insert(key);
         }
     }

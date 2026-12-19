@@ -1436,7 +1436,15 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     flagged: false,
                     gt: gt.clone(),
                     disease: phenotype.map_or_else(Disease::default, |p| {
-                        Disease::of(g, conditions, |c| p.matches(c))
+                        let mut disease = Disease::of(g, conditions, |c| p.matches(c));
+                        // Whichever ACMG name ClinVar used, the disease is
+                        // one: the allele also carries the ACMG name, as
+                        // one the loss-of-function rule below clears does,
+                        // so a trans pair of the two shares it.
+                        if conditions.iter().any(|c| p.matches(c)) {
+                            disease.name_also(g, &p.name);
+                        }
+                        disease
                     }),
                     recessive_condition: phenotype
                         .is_some_and(|p| recessive_condition(g, p, conditions)),
@@ -2425,8 +2433,17 @@ mod tests {
         }
     }
 
+    /// Two truncating MUTYH hits in trans: named for another condition both,
+    /// or one of them for an ACMG name of the disease (familial adenomatous
+    /// polyposis 2), they share the disease and give the trans witness.
     #[test]
     fn trans_truncating_mutyh_hits_with_other_condition_get_trans_witness() {
+        for second in ["Colorectal_cancer", "Familial_adenomatous_polyposis_2"] {
+            trans_truncating_mutyh_pair(second);
+        }
+    }
+
+    fn trans_truncating_mutyh_pair(second: &str) {
         let dir = crate::testutil::Dir::new("mutyh-trans-lof");
         let phase = dir.put(
             "phase.tsv",
@@ -2439,8 +2456,8 @@ mod tests {
         let k2: Key = ("chr1".into(), 45_331_600, "G".into(), "A".into());
         let hits: Result<HitRecords, String> = Ok((
             Floor::default(),
-            [&k1, &k2]
-                .map(|k| {
+            [(&k1, "Colorectal_cancer"), (&k2, second)]
+                .map(|(k, named)| {
                     vec![
                         k.0.clone(),
                         k.1.to_string(),
@@ -2449,7 +2466,7 @@ mod tests {
                         k.3.clone(),
                         ".".into(),
                         "PASS".into(),
-                        "GENEINFO=MUTYH:4595;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Colorectal_cancer".into(),
+                        format!("GENEINFO=MUTYH:4595;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN={named}"),
                         "GT:GQ:DP:AD".into(),
                         "0/1:60:35:17,18".into(),
                     ]
@@ -2505,12 +2522,12 @@ mod tests {
         let Some(Value::Array(rows)) = map.get("clinvar_hits") else {
             panic!("{summary:?}");
         };
-        assert_eq!(rows.len(), 2, "{summary:?}");
+        assert_eq!(rows.len(), 2, "{second}: {summary:?}");
         for row in rows {
             assert_eq!(
                 field(row, "condition_not_acmg"),
                 Some(&Value::Bool(false)),
-                "{row:?}"
+                "{second}: {row:?}"
             );
             let Some(Value::Object(assessment)) = field(row, "clinical_assessment") else {
                 panic!("missing clinical_assessment: {row:?}");
@@ -2518,7 +2535,7 @@ mod tests {
             assert_eq!(
                 assessment.get("outcome"),
                 Some(&Value::Str("trans".into())),
-                "{row:?}"
+                "{second}: {row:?}"
             );
         }
     }
