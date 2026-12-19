@@ -431,6 +431,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "43–50 CAG repeats have been reported in people with spinocerebellar ataxia type 12, with reduced penetrance. There is no agreed diagnostic cutoff. A clinical test can confirm the size.",
             PPP2R2B_CITATION,
         ),
+        "FGF14" if (200..=249).contains(&n) => (
+            "uncertain",
+            "GAA tracts of 200–249 repeats are reported in some people with late-onset ataxia (SCA27B). The evidence is still emerging and depends on repeat purity, which this screen does not establish. A clinical assay can confirm the size and purity.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK599589/",
+        ),
         "FGF14" if (250..=300).contains(&n) => (
             "review",
             "Pure GAA tracts of 250–300 repeats have reduced penetrance for SCA27B. This screen does not establish repeat purity or exact length. A clinical assay can confirm both.",
