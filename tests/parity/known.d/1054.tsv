@@ -1,0 +1,2 @@
+report-render	m-genome-ok	m-genome-ok.txt	With called interval rows and no change, the summary says no region-wide change at the screened targets and that a partial change can be missed (pooled depth).
+report-render	m-genome-ok	m-genome-ok.html	With called interval rows and no change, the summary says no region-wide change at the screened targets and that a partial change can be missed (pooled depth).
