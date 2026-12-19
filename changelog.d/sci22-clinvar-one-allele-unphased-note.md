@@ -1,0 +1,1 @@
+- The ClinVar screen no longer words two unphased het hits a few bases apart in one gene only as "possibly one allele". The note now says the two hits may instead sit on the two copies of the gene, and that phasing from reads or parents settles it. In a recessive gene, two hits on different copies can mean the person is affected, not a carrier.
