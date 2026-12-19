@@ -64,7 +64,12 @@ fn contamination_uncertainty_qualifies_the_estimate() {
           "contamination": "ok", "freemix": "0.0020", "freemix_warn_above": "0.03"}}"#,
     );
     for report in [text, html] {
-        assert!(report.contains("0.0020 (warning above 0.03)"));
+        // A FREEMIX under the threshold says a relative's DNA would read low.
+        let report = report.replace("&#x27;", "'");
+        assert!(
+            report.contains("0.0020 (warning above 0.03; a relative's DNA reads lower than it is)"),
+            "{report}"
+        );
         assert!(!report.contains("uncertain (FREEMIX"));
     }
 }
