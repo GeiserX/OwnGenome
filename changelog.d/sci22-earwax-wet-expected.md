@@ -1,0 +1,1 @@
+- The earwax trait now says wet earwax is expected for a 538G carrier, not that it is a fact, and its note names the rarer ABCC11 dry-type allele the step does not read (a 27-bp deletion in exon 29).
