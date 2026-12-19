@@ -1142,6 +1142,7 @@ mod tests {
         let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
         let g = Region {
             csq: Csq::default(),
+            chrom_line: String::new(),
             records: vec![
                 rec("chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:50:25"),
                 rec("chr1\t300\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t1/1:30:50"),
