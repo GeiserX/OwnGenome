@@ -43,6 +43,15 @@ run_expect 0 nxf-home env NXF_HOME="${CASE_WORK}/nxf" "${SCRIPTS}/run-all.sh" sa
 [ "$(installs)" -eq 2 ] || fail "nf-schema was not installed into NXF_HOME"
 [ -d "${CASE_WORK}/nxf/plugins/nf-schema-${PGSC_CALC_NF_SCHEMA}" ] || fail "no plugin under NXF_HOME"
 
+# NXF_PLUGINS_DIR overrides Nextflow's plugin directory: install and check there.
+run_expect 0 nxf-plugins-dir env NXF_HOME="${CASE_WORK}/nxf-empty" NXF_PLUGINS_DIR="${CASE_WORK}/plugins" "${SCRIPTS}/run-all.sh" sample1 male
+[ "$(installs)" -eq 3 ] || fail "nf-schema was not installed into NXF_PLUGINS_DIR"
+[ -d "${CASE_WORK}/plugins/nf-schema-${PGSC_CALC_NF_SCHEMA}" ] || fail "no plugin under NXF_PLUGINS_DIR"
+grep -qF -- "--pgsc_calc $(printf '%q' "$PC") " <<<"$(last)" || fail "--pgsc_calc missing with NXF_PLUGINS_DIR: $(last)"
+run_expect 0 nxf-plugins-dir-present env NXF_HOME="${CASE_WORK}/nxf-empty" NXF_PLUGINS_DIR="${CASE_WORK}/plugins" "${SCRIPTS}/run-all.sh" sample1 male
+[ "$(installs)" -eq 3 ] || fail "nf-schema was installed again although present in NXF_PLUGINS_DIR"
+grep -qF -- "--pgsc_calc $(printf '%q' "$PC") " <<<"$(last)" || fail "--pgsc_calc missing when present in NXF_PLUGINS_DIR: $(last)"
+
 # The install fails: a warning, and no --pgsc_calc, so the task fetches both.
 rm -rf "$PLUGIN"
 run_expect 0 failed env FAKE_NEXTFLOW_PLUGIN_RC=1 "${SCRIPTS}/run-all.sh" sample1 male

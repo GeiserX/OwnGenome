@@ -550,7 +550,8 @@ plan "35b Paraphase (PacBio HiFi)" paraphase "$(optin paraphase || hifi)" && { [
 # installed yet, no network then, another NXF_HOME), it is installed here, before the run, as scripts/25-prs.sh does.
 # If that fails too, --pgsc_calc is left out and the PRS task fetches the release and the plugin itself.
 pgsc_plugin() {
-  local d="${NXF_HOME:-${HOME}/.nextflow}/plugins/nf-schema-${PGSC_CALC_NF_SCHEMA}"
+  local root="${NXF_PLUGINS_DIR:-${NXF_HOME:-${HOME}/.nextflow}/plugins}" d
+  d="${root}/nf-schema-${PGSC_CALC_NF_SCHEMA}"
   [ ! -d "$d" ] || return 0
   echo "    Installing the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin pgsc_calc needs into ${d%/*} ..."
   NXF_VER=${NXF_VER:-$NEXTFLOW_VERSION} nextflow plugin install "nf-schema@${PGSC_CALC_NF_SCHEMA}" > /dev/null && [ -d "$d" ] && return 0
