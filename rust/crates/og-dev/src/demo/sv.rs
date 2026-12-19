@@ -63,12 +63,11 @@ pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         "##INFO=<ID=SVLEN,Number=.,Type=Integer,Description=\"Length of the SV\">",
         "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">",
     ]);
-    let write = |rel: String, recs: &[Sv], extra: &[String]| {
+    let write = |rel: String, recs: &[Sv]| {
         let mut body = head.clone();
-        for (k, (c, p, id, t, e, l, f, g, q)) in recs.iter().enumerate() {
-            let x = extra.get(k).map_or("", String::as_str);
+        for (c, p, id, t, e, l, f, g, q) in recs {
             body.push_str(&format!(
-                "{c}\t{p}\t{id}\tN\t<{t}>\t{q}\t{f}\tEND={e};SVTYPE={t};SVLEN={l}{x}\tGT\t{g}\n"
+                "{c}\t{p}\t{id}\tN\t<{t}>\t{q}\t{f}\tEND={e};SVTYPE={t};SVLEN={l}\tGT\t{g}\n"
             ));
         }
         put_gz(&ctx.path(&rel), &body)
@@ -77,29 +76,105 @@ pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
     write(
         "manta/results/variants/diploidSV.vcf.gz".to_owned(),
         &sv_records(rng, n, "Manta", 0.82),
-        &[],
     )?;
     let n = rng.int(5900, 6300);
     write(
         format!("delly/{s}_sv.vcf.gz"),
         &sv_records(rng, n, "Delly", 0.86),
-        &[],
     )?;
-    // SURVIVOR's merge of Manta, Delly and CNVpytor (step 22): SUPP and SUPP_VEC.
+    // SURVIVOR's merge of Manta, Delly and CNVpytor (step 22): SUPP, SUPP_VEC,
+    // and one sample column per caller (manta, delly, cnvpytor) with
+    // FORMAT/ID and FORMAT/CO so step 24's consensus join reads support.
     let n = rng.int(2700, 3100);
-    let merged = sv_records(rng, n, "SURVIVOR", 1.0);
     let vecs = ["110", "101", "011", "111"];
-    let extra: Vec<String> = merged
-        .iter()
-        .map(|_| {
-            let v = vecs[rng.weighted(&[70.0, 9.0, 6.0, 15.0])];
-            format!(";SUPP={};SUPP_VEC={v}", v.matches('1').count())
+    struct ConsensusSv {
+        sv: Sv,
+        supp_vec: &'static str,
+        planted_ids: Option<(&'static str, &'static str)>,
+    }
+    let mut merged: Vec<ConsensusSv> = sv_records(rng, n, "SURVIVOR", 1.0)
+        .into_iter()
+        .map(|sv| ConsensusSv {
+            sv,
+            supp_vec: vecs[rng.weighted(&[70.0, 9.0, 6.0, 15.0])],
+            planted_ids: None,
         })
         .collect();
-    write(
-        format!("sv_merged/{s}_sv_consensus.vcf.gz"),
-        &merged,
-        &extra,
+    if ctx.has("act") {
+        // Support the planted class 5 deletion with both Manta and Delly so
+        // step 24 records two-caller support and the live page keeps it in
+        // the act tier.
+        let (c, a, b) = PLANTED.sv;
+        merged.push(ConsensusSv {
+            sv: (
+                c,
+                a,
+                "SURVIVOR_PLANTED_DEL".to_owned(),
+                "DEL",
+                b,
+                a - b,
+                "PASS",
+                "0/1",
+                999,
+            ),
+            supp_vec: "110",
+            planted_ids: Some(("MantaDEL_2", "DellyDEL_2")),
+        });
+        merged.sort_by_key(|m| (chrom_index(m.sv.0), m.sv.1));
+    }
+    let mut cons_body = String::from("##fileformat=VCFv4.2\n");
+    for (c, len) in CHROMS {
+        cons_body.push_str(&format!("##contig=<ID={c},length={len}>\n"));
+    }
+    for line in [
+        "##INFO=<ID=END,Number=1,Type=Integer,Description=\"End position\">",
+        "##INFO=<ID=SVTYPE,Number=1,Type=String,Description=\"Type of structural variant\">",
+        "##INFO=<ID=SVLEN,Number=.,Type=Integer,Description=\"Length of the SV\">",
+        "##INFO=<ID=SUPP,Number=1,Type=String,Description=\"Number of callers supporting the variant\">",
+        "##INFO=<ID=SUPP_VEC,Number=1,Type=String,Description=\"Vector of supporting callers\">",
+        "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">",
+        "##FORMAT=<ID=TY,Number=1,Type=String,Description=\"Type\">",
+        "##FORMAT=<ID=ID,Number=1,Type=String,Description=\"Variant ID from input\">",
+        "##FORMAT=<ID=CO,Number=1,Type=String,Description=\"Coordinates\">",
+    ] {
+        cons_body.push_str(line);
+        cons_body.push('\n');
+    }
+    cons_body.push_str(
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tmanta\tdelly\tcnvpytor\n",
+    );
+    for (
+        k,
+        ConsensusSv {
+            sv: (c, p, id, t, e, l, f, g, q),
+            supp_vec: v,
+            planted_ids,
+        },
+    ) in merged.iter().enumerate()
+    {
+        let supp = v.matches('1').count();
+        let bytes = v.as_bytes();
+        let co = format!("{c}_{p}-{c}_{e}");
+        let cell = |i: usize, prefix: &str, fixed: Option<&str>| {
+            if bytes[i] == b'1' {
+                match fixed {
+                    Some(mid) => format!("{g}:{t}:{mid}:{co}"),
+                    None => format!("{g}:{t}:{prefix}{t}_bg_{k}:{co}"),
+                }
+            } else {
+                "./.:NaN:NaN:NaN".to_owned()
+            }
+        };
+        let manta_cell = cell(0, "Manta", planted_ids.map(|(m, _)| m));
+        let delly_cell = cell(1, "Delly", planted_ids.map(|(_, d)| d));
+        let cnv_cell = cell(2, "CNVpytor", None);
+        cons_body.push_str(&format!(
+            "{c}\t{p}\t{id}\tN\t<{t}>\t{q}\t{f}\tEND={e};SVTYPE={t};SVLEN={l};SUPP={supp};SUPP_VEC={v}\tGT:TY:ID:CO\t{manta_cell}\t{delly_cell}\t{cnv_cell}\n"
+        ));
+    }
+    put_gz(
+        &ctx.path(&format!("sv_merged/{s}_sv_consensus.vcf.gz")),
+        &cons_body,
     )?;
 
     let mut lines = Vec::new();
@@ -151,7 +226,7 @@ pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
                class: &str,
                score: &str| {
         format!(
-            "{id}\t{mid}\t{c}\t{a}\t{b}\t{}\tDEL\t{gene}\t{class}\t{score}\tManta\tno\t.\t\tno frequency data\tno\tnone\tno\t{class}\t.\t\t\n",
+            "{id}\t{mid}\t{c}\t{a}\t{b}\t{}\tDEL\t{gene}\t{class}\t{score}\tmanta\tno\t.\t\tno frequency data\tno\tnone\tno\t{class}\t.\t\t\n",
             a - b
         )
     };
