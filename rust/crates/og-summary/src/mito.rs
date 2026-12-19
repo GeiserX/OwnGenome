@@ -50,7 +50,7 @@ pub(crate) fn allele_filter<'a>(site: &'a str, info: &'a str, alt: usize, n: usi
 }
 
 /// The table columns of `annotate`.
-pub const ANNOT_COLS: [&str; 13] = [
+pub const ANNOT_COLS: [&str; 14] = [
     "chrom",
     "pos",
     "ref",
@@ -64,6 +64,7 @@ pub const ANNOT_COLS: [&str; 13] = [
     "gnomad_af_hom",
     "gnomad_af_het",
     "gnomad_max_hl",
+    "gnomad_filter",
 ];
 /// The table columns of `deletions`.
 pub const DEL_COLS: [&str; 11] = [
@@ -453,7 +454,7 @@ fn vcf_file_date(path: &str) -> Result<Option<String>, String> {
 /// ClinVar's columns for an allele: id, CLNSIG, CLNREVSTAT, CLNDN.
 type ClinVar = [String; 4];
 /// gnomAD's columns for an allele: AF_hom, AF_het, max_hl.
-type Gnomad = [String; 3];
+type Gnomad = [String; 4];
 
 /// The ClinVar records of chrM by allele, in file order. ClinVar's record of
 /// an indel can sit anywhere in its repeat, so every chrM record is read
@@ -505,7 +506,7 @@ pub fn annotate(
     gnomad: Option<&str>,
     numt_default: bool,
     numt_depth: Option<&str>,
-) -> Result<(Vec<String>, Vec<[String; 13]>), String> {
+) -> Result<(Vec<String>, Vec<[String; 14]>), String> {
     let mut head = Vec::new();
     let clinvar = match clinvar {
         Some(c) if is_file(c) && is_file(format!("{c}.tbi")) => {
@@ -534,7 +535,14 @@ pub fn annotate(
                 let v = |k: &str| i.get(k).copied().unwrap_or(".").to_owned();
                 let pos = int(&r[1])?;
                 for alt in r[4].split(',') {
-                    gn.insert(pos, &r[3], alt, [v("AF_hom"), v("AF_het"), v("max_hl")]);
+                    // gnomAD's own site FILTER (indel_stack, npg, ...) goes with
+                    // its frequencies, so a filtered site is never read as plain.
+                    gn.insert(
+                        pos,
+                        &r[3],
+                        alt,
+                        [v("AF_hom"), v("AF_het"), v("max_hl"), r[6].clone()],
+                    );
                 }
             }
         }
@@ -580,10 +588,10 @@ pub fn annotate(
                 .get(pos, &r[3], alt)
                 .cloned()
                 .unwrap_or_else(|| [dot(), dot(), dot(), dot()]);
-            let [hom, het, hl] = gn
+            let [hom, het, hl, gfilter] = gn
                 .get(pos, &r[3], alt)
                 .cloned()
-                .unwrap_or_else(|| [dot(), dot(), dot()]);
+                .unwrap_or_else(|| [dot(), dot(), dot(), dot()]);
             rows.push([
                 r[0].clone(),
                 key.0.to_string(),
@@ -598,6 +606,7 @@ pub fn annotate(
                 hom,
                 het,
                 hl,
+                gfilter,
             ]);
         }
     }
