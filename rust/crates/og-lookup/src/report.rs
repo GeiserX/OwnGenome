@@ -385,34 +385,27 @@ fn beside_gene(e: &Entry) -> bool {
     !c.is_empty() && c.split('&').all(|t| BESIDE_GENE.contains(&t))
 }
 
-/// The secondary-only ACMG SF gene whose ClinVar classification the opt-out
-/// withholds for this record, if any. ClinVar's own gene (GENEINFO) decides
-/// when the record has one; else the genes the variant lies in (step 23's
-/// PGP_GENE, or a CSQ entry that places it in the gene). The queried gene
-/// counts in both cases. A gene that is only upstream or downstream does
-/// not withhold the classification of a gene the variant lies in; with no
-/// such gene, the genes beside it count.
-fn withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<String> {
+fn first_hidden_gene(genes: &str) -> Option<String> {
+    use og_summary::secondary_findings::hides;
+    genes
+        .split(['|', ',', ';', '&', ' '])
+        .map(|g| g.split(':').next().unwrap_or_default())
+        .find(|g| hides(g))
+        .map(str::to_owned)
+}
+
+/// The secondary-only ACMG SF gene named by the queried gene, step 23's
+/// `PGP_GENE`, or the variant's VEP `CSQ` consequences — independent of
+/// ClinVar's `GENEINFO` metadata. A gene that is only upstream or downstream
+/// does not count while another entry places the variant inside a gene; with
+/// no such gene, the genes beside it count.
+fn locus_withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<String> {
     use og_summary::secondary_findings::hides;
 
-    let first_hidden = |genes: &str| {
-        genes
-            .split(['|', ',', ';', '&', ' '])
-            .map(|g| g.split(':').next().unwrap_or_default())
-            .find(|g| hides(g))
-            .map(str::to_owned)
-    };
     if let Some(g) = gene.filter(|g| hides(g)) {
         return Some(g.to_owned());
     }
-    // An unassigned GENEINFO (`.`) names no gene: fall through to PGP_GENE and CSQ.
-    if let Some(info) = r
-        .info_str("GENEINFO")
-        .filter(|v| !v.is_empty() && *v != ".")
-    {
-        return first_hidden(info);
-    }
-    if let Some(g) = r.info_str("PGP_GENE").and_then(first_hidden) {
+    if let Some(g) = r.info_str("PGP_GENE").and_then(first_hidden_gene) {
         return Some(g);
     }
     // Only beside genes (a promoter variant): every one of them counts.
@@ -425,6 +418,26 @@ fn withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<St
         .map(|e| e.get("SYMBOL"))
         .find(|g| hides(g))
         .map(str::to_owned)
+}
+
+/// The secondary-only ACMG SF gene whose ClinVar classification the opt-out
+/// withholds for this record, if any. ClinVar's own gene (`GENEINFO`) decides
+/// whether ClinVar lines are withheld when the record has a real value; else
+/// [`locus_withholding_gene`] decides. The queried gene counts in both cases.
+fn withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<String> {
+    use og_summary::secondary_findings::hides;
+
+    if let Some(g) = gene.filter(|g| hides(g)) {
+        return Some(g.to_owned());
+    }
+    // An unassigned GENEINFO (`.`) names no gene: fall through to PGP_GENE and CSQ.
+    if let Some(info) = r
+        .info_str("GENEINFO")
+        .filter(|v| !v.is_empty() && *v != ".")
+    {
+        return first_hidden_gene(info);
+    }
+    locus_withholding_gene(r, entries, gene)
 }
 
 fn annotation_lines(
@@ -441,9 +454,18 @@ fn annotation_lines(
         None
     };
     let hide_clinvar = withheld.is_some();
+    // Print the withheld notice only when the variant's own locus/query
+    // identifies a hidden gene, independent of ClinVar's GENEINFO, so a
+    // ClinVar-only association on a neighbouring gene cannot be disclosed
+    // through the notice.
+    let notice_gene = if hide_clinvar {
+        locus_withholding_gene(r, &entries, gene)
+    } else {
+        None
+    };
     let e = pick(entries, gene);
     let mut out = Vec::new();
-    if let Some(g) = &withheld {
+    if let Some(g) = &notice_gene {
         // Printed for every variant of such a gene, with or without a
         // ClinVar record, so the line itself says nothing about one.
         out.push(format!(
