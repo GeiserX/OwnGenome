@@ -222,15 +222,34 @@ KEEP_X=()
 if [ -n "$SEX" ]; then KEEP_X=(--keep-x); fi
 # The reference also moves an indel row the catalog placed one base past its
 # VCF anchor base to that base, so a normalised genotype record matches it.
-KEEP_AMB=(--reference "$REF_FASTA_C")
-if $KEEP_AMBIGUOUS; then KEEP_AMB=(--keep-ambiguous --reference "$REF_FASTA_C"); fi
+# og prs format needs random access into an uncompressed FASTA; stage one when
+# REF_FASTA is gzip/BGZF (the .fai offsets count inflated bytes, so reuse it).
+PRS_REF_C="$REF_FASTA_C"
+PRS_REF_TMP=""
+if [ -f "$REF_FASTA" ] && [ "$(od -An -tx1 -N2 "$REF_FASTA" | tr -d ' \t\n')" = "1f8b" ]; then
+  if [ ! -f "${REF_FASTA}.fai" ]; then
+    echo "ERROR: Reference index not found: ${REF_FASTA}.fai" >&2
+    exit 1
+  fi
+  PRS_REF_TMP="${WORK}/reference.fasta"
+  gzip -dc "$REF_FASTA" > "$PRS_REF_TMP"
+  cp "${REF_FASTA}.fai" "${PRS_REF_TMP}.fai"
+  PRS_REF_C=$(cpath "$PRS_REF_TMP")
+fi
+KEEP_AMB=(--reference "$PRS_REF_C")
+if $KEEP_AMBIGUOUS; then KEEP_AMB=(--keep-ambiguous --reference "$PRS_REF_C"); fi
 ACAD=()
 if $ACADEMIC; then ACAD=(--academic); fi
+prs_rc=0
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${SCORE_LIST}:/pgs_scores.tsv:ro" "$OG_IMAGE" \
   /pgp-bin/og prs format \
     --scores "$(cpath "$SCORING_DIR")" --ids "$IDS" --labels /pgs_scores.tsv \
     --out "$(cpath "${WORK}/scores")" --alleles "$(cpath "${WORK}/score_alleles.tsv")" --allele-pairs \
-    ${KEEP_X[@]+"${KEEP_X[@]}"} ${KEEP_AMB[@]+"${KEEP_AMB[@]}"} ${ACAD[@]+"${ACAD[@]}"}
+    ${KEEP_X[@]+"${KEEP_X[@]}"} ${KEEP_AMB[@]+"${KEEP_AMB[@]}"} ${ACAD[@]+"${ACAD[@]}"} || prs_rc=$?
+if [ -n "$PRS_REF_TMP" ]; then
+  rm -f "$PRS_REF_TMP" "${PRS_REF_TMP}.fai"
+fi
+if [ "$prs_rc" -ne 0 ]; then exit "$prs_rc"; fi
 
 # --- 3. The genotypes pgsc_calc scores ---------------------------------------------
 # Both inputs end as target.vcf.gz: the score positions (and with the panel the
