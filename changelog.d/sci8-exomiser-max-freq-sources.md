@@ -1,0 +1,1 @@
+- The Exomiser report (step 48) no longer calls a variant's frequency the "highest population frequency" or says "not seen" when no frequency was found. Exomiser searches UK10K and five gnomAD populations only, so the report now names them and says "no frequency in the populations searched", and the step guide lists the gnomAD populations that are left out.
