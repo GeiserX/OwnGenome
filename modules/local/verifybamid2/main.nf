@@ -43,13 +43,32 @@ process VERIFYBAMID2 {
     task.ext.when == null || task.ext.when
 
     script:
+    // An exome reads few of the genome-wide panel's 100,000 markers, so the
+    // marker check fails and the estimate is redone unfiltered. With
+    // --model_type WES, VerifyBamID2's own exome panel (10,000 markers in
+    // exons) is used when the folder holds it in exome/, one panel per folder.
+    // The tasks run under bash -euo pipefail (conf/base.config): a glob, not
+    // find | head, so a missing exome/ or many files cannot stop the task
+    // (tests/test_verifybamid2_panel.sh runs these lines).
+    def exome = params.model_type == 'WES'
     """
-    UD=\$(find -L ${panel} -maxdepth 1 -name '*.UD' | head -n 1)
+    UD=""
+    if ${exome} && [ -d ${panel}/exome ]; then
+        for f in ${panel}/exome/*.UD; do
+            if [ -e "\$f" ]; then UD=\$f; break; fi
+        done
+    fi
+    if [ -z "\$UD" ]; then
+        for f in ${panel}/*.UD; do
+            if [ -e "\$f" ]; then UD=\$f; break; fi
+        done
+    fi
     if [ -z "\$UD" ]; then
         echo "ERROR: --verifybamid2_panel ${panel} holds no .UD file (scripts/setup.sh installs the panel)" >&2
         exit 1
     fi
     PREFIX=\${UD%.UD}
+    echo "VerifyBamID2 panel: \$PREFIX"
     vb2() {
         verifybamid2 --SVDPrefix "\$PREFIX" --Reference ${reference} --BamFile ${bam} \\
             --Output ${meta.id} --NumThread ${task.cpus} "\$@" > ${meta.id}.log 2>&1
