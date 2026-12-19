@@ -67,6 +67,16 @@ fn scratch(name: &str) -> PathBuf {
 /// child process, and returns (exit code, stderr, the one row of
 /// relationships.tsv as (column, value) pairs).
 fn check(name: &str, members: &str, pair: &str) -> (i32, String, Vec<(String, String)>) {
+    check_with(name, members, PAIRS_HEAD, pair)
+}
+
+/// [`check`] with somalier's pairs header `head`.
+fn check_with(
+    name: &str,
+    members: &str,
+    head: &str,
+    pair: &str,
+) -> (i32, String, Vec<(String, String)>) {
     let d = scratch(name);
     let (m, p, out) = (
         d.join("members.tsv"),
@@ -74,7 +84,7 @@ fn check(name: &str, members: &str, pair: &str) -> (i32, String, Vec<(String, St
         d.join("relationships.tsv"),
     );
     fs::write(&m, format!("{MEMBERS_HEAD}{members}")).unwrap();
-    fs::write(&p, format!("{PAIRS_HEAD}{pair}\n")).unwrap();
+    fs::write(&p, format!("{head}{pair}\n")).unwrap();
     let args = [
         "check",
         "--members",
@@ -250,4 +260,47 @@ fn finite_relatedness_keeps_its_verdict() {
     let (code, _, row) = check("close-partners", PARTNERS, "a\tb\t0.5\t1\t900\t5000");
     assert_eq!(code, 1);
     assert_eq!(get(&row, "verdict"), "mismatch", "{row:?}");
+}
+
+/// somalier divides by the heterozygous calls of the two samples at their
+/// shared sites (`hets_ab`), raised to 1 when there are none. With none, its
+/// relatedness of 0 comes from no information: neither a pass for a pair
+/// declared unrelated nor a mismatch for a parent and child.
+#[test]
+fn no_heterozygous_call_at_the_shared_sites_is_not_checked() {
+    const HEAD: &str = "#sample_a\tsample_b\trelatedness\tibs0\tibs2\thets_ab\tn\n";
+    let reason = "somalier found no heterozygous call in either sample at their 1000 shared \
+                  sites: the overlapping sites did not support a relatedness estimate, not \
+                  measured";
+    for (name, members, pair) in [
+        (
+            "zero-hets-partners",
+            PARTNERS,
+            "a\tb\t0.000\t0\t1000\t0\t1000",
+        ),
+        (
+            "zero-hets-parent-child",
+            PARENT_CHILD,
+            "f\tk\t0.000\t0\t1000\t0\t1000",
+        ),
+    ] {
+        let (code, err, row) = check_with(name, members, HEAD, pair);
+        assert_eq!(code, 0, "{name}: exit code; stderr: {err}");
+        assert_eq!(get(&row, "verdict"), "not_checked", "{name}: {row:?}");
+        assert_eq!(get(&row, "reason"), reason, "{name}: {row:?}");
+        assert!(
+            err.lines()
+                .any(|l| l.starts_with("WARNING: ") && l.ends_with(reason)),
+            "{name}: no WARNING line with the reason; stderr: {err}"
+        );
+    }
+    // One heterozygous call is a measurement, and keeps its verdict.
+    let (code, err, row) = check_with(
+        "one-het-partners",
+        PARTNERS,
+        HEAD,
+        "a\tb\t0.010\t5\t900\t400\t5000",
+    );
+    assert_eq!(code, 0, "stderr: {err}");
+    assert_eq!(get(&row, "verdict"), "ok", "{row:?}");
 }
