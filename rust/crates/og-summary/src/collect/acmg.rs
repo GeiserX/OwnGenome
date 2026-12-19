@@ -469,6 +469,14 @@ fn truncating(consequence: &str) -> bool {
     consequence.split(',').any(|c| TRUNCATING.contains(&c))
 }
 
+/// Whether any transcript of a record (terms joined by `,` or `&`, as
+/// [`every_consequence`] gives them) is truncated or removed.
+fn null_on_a_transcript(consequence: &str) -> bool {
+    consequence
+        .split([',', '&'])
+        .any(|t| TRUNCATING.contains(&t) || t == "transcript_ablation")
+}
+
 /// `chr2` and `2` name one chromosome.
 fn same_chrom(a: &str, b: &str) -> bool {
     a.strip_prefix("chr").unwrap_or(a) == b.strip_prefix("chr").unwrap_or(b)
@@ -1673,8 +1681,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     // myofibrillar myopathy, whose carriers have the cardiomyopathy ACMG
     // lists DES for. A variant with a known non-truncating DES consequence
     // in the clinical VCF counts for it. A truncating one stays apart (DES
-    // null alleles cause a recessive myopathy), and so does one whose
-    // consequence is not known here; each says why.
+    // null alleles cause a recessive myopathy), and so do one whose
+    // consequence is not known here and a missense one that truncates or
+    // removes another transcript (no transcript speaks for the others);
+    // each says why.
     for x in clinvar
         .iter_mut()
         .filter(|x| x.disease.mismatch && x.dominant_missense_condition)
@@ -1698,19 +1708,26 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             _ => "the disease ACMG lists it for".into(),
         };
         let gene = &x.gene;
-        let note = if truncates {
-            format!(
-                "ClinVar names {named}. A truncating {gene} variant causes the recessive \
-                 myopathy, not {listed}, so it is not counted for {listed}"
-            )
-        } else if consequence.is_some_and(|c| {
+        let missense = consequence.is_some_and(|c| {
             c.split([',', '&']).any(|term| {
                 matches!(
                     term,
                     "missense_variant" | "inframe_insertion" | "inframe_deletion"
                 )
             })
-        }) {
+        });
+        let note = if truncates {
+            format!(
+                "ClinVar names {named}. A truncating {gene} variant causes the recessive \
+                 myopathy, not {listed}, so it is not counted for {listed}"
+            )
+        } else if missense && consequence.is_some_and(|c| null_on_a_transcript(c)) {
+            format!(
+                "ClinVar names {named}. A missense or in-frame {gene} variant that causes \
+                 it also causes {listed}, a null one does not; this variant is missense or \
+                 in-frame on one transcript and removes another, so check it"
+            )
+        } else if missense {
             x.disease
                 .clear_mismatch(&x.gene, pheno.get(&x.gene).map(|p| p.name.as_str()));
             x.fields
@@ -2516,6 +2533,92 @@ mod tests {
                 panic!("{label}: {row:?}");
             };
             assert!(note.contains("check it"), "{label}: {note}");
+        }
+    }
+
+    /// The clinical VCF's consequences cover every transcript: a DES MFM1
+    /// hit that is missense on one transcript and removes another stays in
+    /// review, while the same record missense on both counts.
+    #[test]
+    fn a_des_mfm1_hit_missense_on_one_transcript_and_ablated_on_another_stays_in_review() {
+        let key: Key = ("chr2".into(), 219_418_500, "C".into(), "T".into());
+        let hits: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            vec![vec![
+                key.0.clone(),
+                key.1.to_string(),
+                ".".into(),
+                key.2.clone(),
+                key.3.clone(),
+                ".".into(),
+                "PASS".into(),
+                "GENEINFO=DES:1674;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Myofibrillar_myopathy_1;CLNDISDB=OMIM:601419".into(),
+                "GT:GQ:DP:AD".into(),
+                "0/1:60:35:17,18".into(),
+            ]],
+        ));
+        let mut context = Context::production(SF_CASE_ASSETS);
+        context.copies = (Some(2.0), Some(0.0));
+        context.source = phase::SourceSites::Verified(
+            [(("2".into(), key.1, key.2.clone(), key.3.clone()), 1)]
+                .into_iter()
+                .collect(),
+        );
+        let dir = crate::testutil::Dir::new("des-mfm1-ablated-transcript");
+        for (label, other, counted) in [
+            (
+                "ablated",
+                "T|transcript_ablation|HIGH|DES|ENSG1|ENST1||",
+                false,
+            ),
+            (
+                "missense",
+                "T|missense_variant|MODERATE|DES|ENSG1|ENST1||",
+                true,
+            ),
+        ] {
+            let vcf = dir.put(
+                &format!("{label}.vcf"),
+                format!(
+                    "##fileformat=VCFv4.2\n\
+                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Gene|Feature|MANE_SELECT|CANONICAL\">\n\
+                     #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                     chr2\t219418500\t.\tC\tT\t50\tPASS\tCSQ={other},T|missense_variant|MODERATE|DES|ENSG1|ENST2|NM_1.1|YES\tGT:GQ:DP:AD\t0/1:60:35:17,18\n"
+                ),
+            );
+            let clinical = ClinicalVcf::read(&vcf);
+            let summary = acmg_sf_with_context(
+                &Inputs {
+                    assets: SF_CASE_ASSETS,
+                    hits: Some(&hits),
+                    clinical: Some(&clinical),
+                    deletions: &DeletionInputs {
+                        annotsv: Ok(None),
+                        step35: Ok(None),
+                    },
+                },
+                &context,
+            )
+            .unwrap();
+            assert_eq!(
+                clinvar_row(&summary, "clinvar_hits", "DES").is_some(),
+                counted,
+                "{label}: {summary:?}"
+            );
+            if counted {
+                continue;
+            }
+            let row = clinvar_row(&summary, "not_reported", "DES")
+                .unwrap_or_else(|| panic!("{label}: {summary:?}"));
+            assert_eq!(
+                field(row, "condition_not_acmg"),
+                Some(&Value::Bool(true)),
+                "{label}: {row:?}"
+            );
+            let Some(Value::Str(note)) = field(row, "mechanism_note") else {
+                panic!("{label}: {row:?}");
+            };
+            assert!(note.contains("removes another, so check it"), "{note}");
         }
     }
 
