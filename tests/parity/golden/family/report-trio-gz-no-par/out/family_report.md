@@ -16,13 +16,13 @@ Relatedness is twice the kinship coefficient: about the share of the genome the 
 
 Father: dad (sequenced). Mother: mum (sequenced).
 
-Sites of the joint VCF where kid has a genotype and a sequenced parent does too: 17. `kid_inheritance.tsv.gz` lists them.
+Sites of the joint VCF where kid has a genotype and a sequenced parent does too: 18. `kid_inheritance.tsv.gz` lists them.
 
-- the allele from the father is known at 7 (41.2%)
-- the allele from the mother is known at 8 (47.1%)
-- parental origin not determined by the available genotypes (both parents heterozygous like the child, or one parent heterozygous and the other not sequenced or not called): 2 (11.8%)
-- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 6 (35.3%)
-- left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a heterozygous call on a single X or Y): 2
+- the allele from the father is known at 8 (44.4%)
+- the allele from the mother is known at 9 (50.0%)
+- parental origin not determined by the available genotypes (both parents heterozygous like the child, or one parent heterozygous and the other not sequenced or not called): 2 (11.1%)
+- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 6 (33.3%)
+- left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a heterozygous call on a single X or Y): 1
 
 Sites screened for de novo alleles: 14, the variants of kid where each parent who passes the site on has a call (`trio_sites.tsv`).
 
