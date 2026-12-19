@@ -1,0 +1,1 @@
+- The text report no longer calls a low FREEMIX clean and now notes that a relative's DNA reads lower than it is (part 2 of 2; HTML report, Live, and docs are in part 1).
