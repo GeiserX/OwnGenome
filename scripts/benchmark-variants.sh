@@ -495,17 +495,26 @@ else
     NORM_VCFS+=("$NORM")
   done
 
-  # The contigs that hold records in each normalised copy, from its index
-  # (bcftools index -s: contig, length, records), sorted and comma-separated.
+  # The contigs that hold records in each caller's input VCF before genotype
+  # filtering, sorted and comma-separated. Reading the pre-filter input ensures
+  # that dropping a caller's last uncalled (0/0) record on a contig does not
+  # shrink the shared scope and hide another caller's carried allele there.
   # A caller run with INTERVALS holds records on those contigs only. Without
   # --regions or INTERVALS here, a pair whose contig sets differ is compared
   # on the contigs both hold: whole files would count every record outside
   # the narrower call's scope as a disagreement.
   declare -a NORM_CONTIGS=()
   for i in $(seq 0 $((NUM_CALLERS - 1))); do
-    NORM_CONTIGS+=("$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
-      bcftools index -s "${NORM_VCFS[$i]}" \
-      | awk -F'\t' 'NF >= 3 && $NF > 0 { print $1 }' | LC_ALL=C sort -u | paste -sd, -)")
+    IN_VCF_C="${CALLER_VCFS[$i]/#$GENOME_DIR//genome}"
+    if [ -f "${CALLER_VCFS[$i]}.tbi" ] || [ -f "${CALLER_VCFS[$i]}.csi" ]; then
+      NORM_CONTIGS+=("$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
+        bcftools index -s "$IN_VCF_C" \
+        | awk -F'\t' 'NF >= 3 && $NF > 0 { print $1 }' | LC_ALL=C sort -u | paste -sd, -)")
+    else
+      NORM_CONTIGS+=("$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
+        bcftools view -H "$IN_VCF_C" \
+        | awk -F'\t' '{ print $1 }' | LC_ALL=C sort -u | paste -sd, -)")
+    fi
   done
   if [ -n "$ISEC_REGIONS_FLAG" ]; then
     echo "Scope of every pair: ${REGIONS_SCOPE}" >> "$SUMMARY"
