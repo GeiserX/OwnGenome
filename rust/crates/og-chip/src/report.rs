@@ -284,7 +284,8 @@ impl GeneModel {
         }
         let mut out = [0i128; 3];
         for (k, slot) in out.iter_mut().enumerate() {
-            let mut rest = 3 * (n - 1) + k as i128;
+            // A codon number too large to place (a custom rule) has no bases.
+            let mut rest = (n - 1).checked_mul(3)?.checked_add(k as i128)?;
             let mut at = None;
             for &(s, e) in &parts {
                 let len = e - s + 1;
@@ -1406,6 +1407,8 @@ mod tests {
         assert_eq!(plus.codon_bases(2), Some([103, 104, 105]));
         assert_eq!(plus.codon_bases(4), None, "only 11 coding bases");
         assert_eq!(plus.codon_bases(0), None);
+        assert_eq!(plus.codon_bases(1_i128 << 126), None, "an offset past i128");
+        assert_eq!(plus.codon_bases(i128::MAX), None);
         let minus = GeneModel {
             strand: "-".into(),
             cds: vec![(100, 104), (200, 205)],
