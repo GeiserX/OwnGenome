@@ -300,7 +300,7 @@ for i in "${!MEMBERS[@]}"; do
   run_in --rw "$OUT" --cpus 2 --memory 2g \
     -v "${PGP_ROOT}/scripts/lib/somalier-gvcf-sites.awk:/somalier-gvcf-sites.awk:ro" \
     "$BCFTOOLS_IMAGE" bash -euo pipefail -c \
-      'awk -f /somalier-gvcf-sites.awk <(gzip -dc "$1") <(gzip -dc "$2") | bcftools view -Oz -o "$3" && bcftools index -f -t "$3"' \
+      'awk -f /somalier-gvcf-sites.awk <(gzip -dcf "$1") <(gzip -dc "$2") | bcftools view -Oz -o "$3" && bcftools index -f -t "$3"' \
       _ "$SITES_C" "${GVCFS_C[i]}" "$SITE_GVCF"
   run_in --rw "$OUT" --cpus 2 --memory 4g "$SOMALIER_IMAGE" \
     somalier extract -d "${OUT_C}/somalier/extract" --sites "$SITES_C" -f "$REF_FASTA_C" "$SITE_GVCF"
