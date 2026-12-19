@@ -137,16 +137,12 @@ fn freemix_text_with_note(q: &Section<'_>, note_relative: bool) -> Result<String
     };
     let mut result = if warned {
         format!("{freemix} (above {warn}: possible contamination, see docs/33-sample-qc.md{few})")
+    } else if note_relative {
+        // VerifyBamID2 models the other person from population allele
+        // frequencies, so DNA from a relative reads lower than it is.
+        format!("{freemix} (warning above {warn}; a relative's DNA reads lower than it is{few})")
     } else {
-        if note_relative {
-            // VerifyBamID2 models the other person from population allele
-            // frequencies, so DNA from a relative reads lower than it is.
-            format!(
-                "{freemix} (warning above {warn}; a relative's DNA reads lower than it is{few})"
-            )
-        } else {
-            format!("{freemix} (warning above {warn}{few})")
-        }
+        format!("{freemix} (warning above {warn}{few})")
     };
     if warned && let Some(reason) = uncertainty {
         result += ". The estimate is uncertain";
