@@ -90,6 +90,7 @@ process FAMILY_REPORT {
     path "*_segments.svg",       emit: segments_svg, optional: true
     path "de_novo.tsv",          emit: de_novo
     path "compound_het.tsv",     emit: compound_het
+    path "trio_sites.tsv",       emit: trio_sites
     path "family_report.md",     emit: report
     path "versions.yml",         emit: versions
 
@@ -110,7 +111,7 @@ process FAMILY_REPORT {
 
     stub:
     """
-    touch de_novo.tsv compound_het.tsv family_report.md
+    touch de_novo.tsv compound_het.tsv trio_sites.tsv family_report.md
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "stub" > versions.yml
     """
 }
