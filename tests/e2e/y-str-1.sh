@@ -133,8 +133,10 @@ check_eq "DYS393 is called high" "$(col "$H" DYS393 confidence)" high
 # length plus the CIGAR's insertions minus its deletions inside it or its 10-base
 # flanks (an aligner left-aligns an indel in a repeat, which can put it a base or
 # two before the region's first base, as at DYS426 in HG002's reads); the modal
-# length gives the count with the same rounding as the step (reference copies
-# rounded half up, plus the length change in whole and partial repeats).
+# length gives the count the way the step reads it (a marker with an offset:
+# reference copies rounded half up, plus the length change in whole and partial
+# repeats; one without: the reference's repeat bases plus the change, in whole
+# and partial repeats, so DYS510 with one more unit reads 25.2).
 dk "$SAMTOOLS_IMAGE" samtools view -q 20 -F 0xF04 "${T}/win.bam" > "${T}/win.sam"
 "${REPO}/bin/og" dev fixture ystr-readcount "$PANEL" "$OUT" "${T}/win.sam" > "${T}/readcount.raw.tsv"
 # The reads' count is on the reference's scale; the panel's offset puts it on
