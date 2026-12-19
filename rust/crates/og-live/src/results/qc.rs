@@ -15,6 +15,16 @@ fn indexcov_sex_differs(summary: &Summary) -> bool {
         && inferred != declared
 }
 
+/// Whether step 33's `ok` sex check resolves an indexcov disagreement: a pass
+/// from chrY depth only (when chrX could not tell) leaves indexcov's mismatch
+/// unresolved.
+fn somalier_resolves_sex(d: &Value) -> bool {
+    let reason = string(d, "sex_check_reason");
+    string(d, "sex_check") == "ok"
+        && !reason.contains("chrY depth only")
+        && !reason.contains("chrX could not tell")
+}
+
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -209,9 +219,9 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             "The sex the reads show differs from the one declared: a swapped or mislabelled sample, or a real sex-chromosome difference.")
             .evidence_fields(d, &[("Declared", "declared_sex"), ("From the reads", "inferred_sex")])
             .plan(SEX_MISMATCH_PLAN));
-    } else if string(d, "sex_check") != "ok" && indexcov_sex_differs(summary) {
-        // Step 33 did not run, or did not check the sex: step 16's indexcov
-        // check is the only one, and it disagrees with the declared sex.
+    } else if !somalier_resolves_sex(d) && indexcov_sex_differs(summary) {
+        // Step 33 did not run, did not check the sex, or passed from chrY
+        // depth only: step 16's indexcov disagreement is still unresolved.
         let run = summary.get("run").unwrap_or(&Value::Null);
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
             "The sex the reads show differs from the one declared: a swapped or mislabelled sample, or a real sex-chromosome difference.")
@@ -418,6 +428,75 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         .unwrap();
         assert!(!card("qc", &summary).unwrap().attention);
         assert_eq!(count(&summary), 0);
+    }
+
+    #[test]
+    fn a_chry_only_step_33_pass_keeps_an_indexcov_sex_mismatch() {
+        const DIFFER: &str = "Declared and measured sex differ";
+        let with_reason = |reason: &str| {
+            Summary::parse(&format!(
+                r#"{{
+                    "run":{{"declared_sex":"male"}},
+                    "sections":{{
+                        "coverage":{{"state":"ok","data":{{"mean_depth":30.0,"on_target":false}}}},
+                        "sex_check":{{"state":"ok","data":{{"inferred_sex":"female"}}}},
+                        "sample_qc":{{"state":"ok","data":{{
+                            "declared_sex":"male",
+                            "inferred_sex":"male",
+                            "sex_check":"ok",
+                            "sex_check_reason":"{reason}",
+                            "contamination":"ok"
+                        }}}}
+                    }}
+                }}"#
+            ))
+            .unwrap()
+        };
+
+        // Step 33 passed from chrY depth only because chrX could not tell:
+        // indexcov's female call is still unresolved and must stay a Trust
+        // finding so the headline cannot say the checks raised no flag.
+        let chry_only = with_reason(
+            "declared male, the reads say male from chrY depth only (0.47 of the depth at 17 chrY sites): chrX could not tell",
+        );
+        let mut found = Vec::new();
+        findings(&chry_only, &mut found);
+        let f = found
+            .iter()
+            .find(|f| f.title == DIFFER && f.level == Level::Trust)
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected Trust finding for indexcov mismatch, got {:?}",
+                    titles(&chry_only)
+                )
+            });
+        assert_eq!(
+            f.evidence,
+            [
+                strings(["Declared", "male"]),
+                strings(["From the reads (indexcov)", "female"]),
+            ]
+        );
+        let headline: String = crate::headlines::lead(&chry_only, &found)
+            .into_iter()
+            .map(|p| p.text)
+            .collect();
+        assert!(
+            headline.contains("Read the data-quality section first")
+                && headline.contains(DIFFER)
+                && !headline.contains("raised no flag"),
+            "headline should warn instead of saying checks raised no flag: {headline}"
+        );
+
+        // A full chrX-backed step 33 pass still resolves the indexcov mismatch.
+        let full_pass = with_reason("declared male, somalier infers male");
+        let mut full_found = Vec::new();
+        findings(&full_pass, &mut full_found);
+        assert!(
+            !full_found.iter().any(|f| f.title == DIFFER),
+            "full chrX step 33 pass should resolve indexcov mismatch, got {:?}",
+            titles(&full_pass)
+        );
     }
 
     fn titles(summary: &Summary) -> Vec<(String, String)> {
