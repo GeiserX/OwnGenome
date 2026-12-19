@@ -1105,7 +1105,7 @@ mod tests {
         let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
         assert_eq!(rows[0][15], "GNOMAD_E_NFE 0.01%");
         assert_eq!(rows[1][15], "none in the sources searched");
-        let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[]);
+        let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[], false);
         assert!(
             text[1].contains(", highest frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS) GNOMAD_E_NFE 0.01%;"),
             "{}",
