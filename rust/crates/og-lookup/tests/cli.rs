@@ -637,7 +637,7 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
     let gvcf = dir.join("vcf/S.g.vcf");
     let annotated = dir.join("vep/S_vep.vcf");
     let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
-    let positions = [201, 202, 203, 204, 205, 206];
+    let positions = [201, 202, 203, 204, 205, 206, 207];
     let gt: String = positions
         .iter()
         .map(|p| format!("chr1\t{p}\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n"))
@@ -653,7 +653,8 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
              chr1\t203\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;CLNDN=Hidden_test_condition_three\tGT\t0/1\n\
              chr1\t204\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|CFTR|MODIFIER|Pathogenic|;GENEINFO=MYH7:4625;CLNDN=Hidden_test_condition_four\tGT\t0/1\n\
              chr1\t205\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|MYH7|MODIFIER|Pathogenic|;CLNDN=Hidden_test_condition_five\tGT\t0/1\n\
-             chr1\t206\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;GENEINFO=.;CLNDN=Hidden_test_condition_six\tGT\t0/1\n"
+             chr1\t206\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;GENEINFO=.;CLNDN=Hidden_test_condition_six\tGT\t0/1\n\
+             chr1\t207\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|TMEM43|MODIFIER|Pathogenic|,T|intron_variant|XPC|MODIFIER|Pathogenic|;PGP_GENE=TMEM43;PGP_CSQ=upstream_gene_variant;CLNDN=Neighbour_test_condition_seven\tGT\t0/1\n"
         ),
     )
     .unwrap();
@@ -681,6 +682,8 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
     for (p, condition) in [
         (201, "Neighbour test condition one"),
         (202, "Neighbour test condition two"),
+        // Step 23 ranked an upstream TMEM43 while CSQ places it in XPC's intron.
+        (207, "Neighbour test condition seven"),
     ] {
         let b = block(p);
         assert!(
@@ -692,7 +695,6 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
     }
     for (p, condition) in [
         (203, "Hidden test condition three"),
-        (204, "Hidden test condition four"),
         (205, "Hidden test condition five"),
         (206, "Hidden test condition six"),
     ] {
@@ -702,6 +704,107 @@ fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
             "{b}"
         );
         assert!(!b.contains("Pathogenic") && !b.contains(condition), "{b}");
+        assert_eq!(b.matches("withheld").count(), 1, "{b}");
+    }
+    // 204: GENEINFO names MYH7 while CSQ only names CFTR. ClinVar lines are
+    // withheld, and no notice names MYH7 (notice is independent of GENEINFO).
+    let b204 = block(204);
+    assert!(
+        !b204.contains("Pathogenic") && !b204.contains("Hidden test condition four"),
+        "{b204}"
+    );
+    assert!(!b204.contains("withheld"), "{b204}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// With secondary findings off, the withheld notice must not depend on
+/// ClinVar's GENEINFO metadata: a site in a non-secondary gene (XPC) with a
+/// neighbouring secondary-only gene (TMEM43) must not print a notice naming
+/// TMEM43 just because GENEINFO names TMEM43, while still withholding the
+/// ClinVar classification and condition. Conversely, a variant in MYH7 prints
+/// the same withheld notice whether GENEINFO is MYH7, `.`, or absent.
+#[test]
+fn opted_out_lookup_notice_is_independent_of_geneinfo() {
+    let dir =
+        std::env::temp_dir().join(format!("og-lookup-notice-geneinfo-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("vcf")).unwrap();
+    std::fs::create_dir_all(dir.join("vep")).unwrap();
+    let gvcf = dir.join("vcf/S.g.vcf");
+    let annotated = dir.join("vep/S_vep.vcf");
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let positions = [301, 302, 303, 304, 305];
+    let gt: String = positions
+        .iter()
+        .map(|p| format!("chr1\t{p}\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n"))
+        .collect();
+    std::fs::write(&gvcf, format!("{header}{gt}")).unwrap();
+    std::fs::write(
+        &annotated,
+        format!(
+            "##INFO=<ID=CSQ,Description=\"Format: Allele|Consequence|SYMBOL|IMPACT|ClinVar_CLNSIG|CLIN_SIG\">\n\
+             {header}\
+             chr1\t301\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|XPC|MODERATE|Pathogenic|pathogenic,T|downstream_gene_variant|TMEM43|MODIFIER||;GENEINFO=TMEM43:79188;CLNDN=Hidden_neighbour_condition\tGT\t0/1\n\
+             chr1\t302\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|XPC|MODERATE|Pathogenic|pathogenic,T|downstream_gene_variant|TMEM43|MODIFIER||;CLNDN=Visible_xpc_condition\tGT\t0/1\n\
+             chr1\t303\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;GENEINFO=MYH7:4625;CLNDN=Hidden_myh7_one\tGT\t0/1\n\
+             chr1\t304\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;GENEINFO=.;CLNDN=Hidden_myh7_two\tGT\t0/1\n\
+             chr1\t305\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;CLNDN=Hidden_myh7_three\tGT\t0/1\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join(".owngenome-secondary-findings"), "false\n").unwrap();
+    let mut args = vec![
+        "query",
+        "--gvcf",
+        gvcf.to_str().unwrap(),
+        "--annotated",
+        annotated.to_str().unwrap(),
+    ];
+    let sites: Vec<String> = positions.iter().map(|p| format!("chr1:{p}")).collect();
+    args.extend(sites.iter().map(String::as_str));
+    let (rc, out, err) = og(&args);
+    assert_eq!(rc, 0, "{err}");
+    let block = |p: u32| {
+        out.split(&format!("== chr1:{p}"))
+            .nth(1)
+            .unwrap()
+            .split("\n== ")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+
+    // 301: GENEINFO names neighbouring SF gene TMEM43 while VEP places the
+    // variant in XPC. ClinVar lines are withheld, and no notice names TMEM43.
+    let b301 = block(301);
+    assert!(
+        !b301.contains("Pathogenic") && !b301.contains("Hidden neighbour condition"),
+        "ClinVar lines must still be withheld:\n{b301}"
+    );
+    assert!(
+        !b301.contains("withheld") && !b301.contains("TMEM43"),
+        "GENEINFO alone must not print a withheld notice naming TMEM43:\n{b301}"
+    );
+
+    // 302: same VEP annotations without GENEINFO: XPC ClinVar lines are shown.
+    let b302 = block(302);
+    assert!(
+        b302.contains("Pathogenic") && b302.contains("Visible xpc condition"),
+        "{b302}"
+    );
+    assert!(!b302.contains("withheld"), "{b302}");
+
+    // 303-305: variant in MYH7 prints the same withheld notice regardless of GENEINFO.
+    for (p, cond) in [
+        (303, "Hidden myh7 one"),
+        (304, "Hidden myh7 two"),
+        (305, "Hidden myh7 three"),
+    ] {
+        let b = block(p);
+        assert!(
+            b.contains("ClinVar classification withheld: secondary findings are off (gene MYH7)"),
+            "{b}"
+        );
+        assert!(!b.contains("Pathogenic") && !b.contains(cond), "{b}");
         assert_eq!(b.matches("withheld").count(), 1, "{b}");
     }
     std::fs::remove_dir_all(dir).unwrap();
