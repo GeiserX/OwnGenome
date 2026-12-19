@@ -478,18 +478,13 @@ fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr>
         .iter()
         .map(|r| {
             let numeric = |key| cell(r, key).is_some_and(|value| value.parse::<u64>().is_ok());
-            // Honor step 06's serialized confidence and confirmation marks when
-            // present; otherwise fall back to the default call floor for legacy
-            // tables with numeric GQ/DP columns.
-            let low = if has_low_confidence {
-                !cell(r, "low_confidence")
-                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("no"))
-            } else {
-                CallFloor::default().low(
-                    cell(r, "gq").map(str::as_bytes),
-                    cell(r, "dp").map(str::as_bytes),
-                )
-            };
+            // Honor step 06's serialized confidence mark. A legacy table without
+            // the `low_confidence` column cannot tell an array call or a custom
+            // floor from a sequenced call over the default floor, so every row of
+            // it is held for confirmation (fail-closed), never warned on.
+            let low = !has_low_confidence
+                || !cell(r, "low_confidence")
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("no"));
             let needs_confirmation = has_confirmation
                 && !cell(r, "confirmation").is_some_and(|value| matches!(value.trim(), "" | "."));
             let part_of = cell(r, "part_of")
