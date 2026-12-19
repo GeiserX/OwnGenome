@@ -151,9 +151,9 @@ workflow CLINICAL {
             )
             PRS(
                 PRS_SCORE_SITES.out.vcf
-                    .map { meta, vcf, kind -> [meta.id, meta, vcf, kind] }
+                    .map { meta, vcf, kind, genotype_field -> [meta.id, meta, vcf, kind, genotype_field] }
                     .join(ch_sample_pgs)
-                    .map { _id, meta, vcf, kind, pgs -> [meta, vcf, kind, pgs] },
+                    .map { _id, meta, vcf, kind, genotype_field, pgs -> [meta, vcf, kind, genotype_field, pgs] },
                 ch_ancestry_ref
             )
             // With the genotypes pgsc_calc scored: og prs table withholds
@@ -162,7 +162,7 @@ workflow CLINICAL {
                 PRS.out.results
                     .map { meta, res, kind -> [meta.id, meta, res, kind] }
                     .join(ch_sample_pgs)
-                    .join(PRS_SCORE_SITES.out.vcf.map { meta, target, _kind -> [meta.id, target] })
+                    .join(PRS_SCORE_SITES.out.vcf.map { meta, target, _kind, _field -> [meta.id, target] })
                     .map { _id, meta, res, kind, pgs, target -> [meta, res, kind, pgs, target] },
                 panel_name
             )

@@ -42,7 +42,7 @@ No candidate variants were given (the clinical filter, step 23, did not run for 
 
 ## Chromosome map
 
-For each child, the stretches of each chromosome that came from each parent, from the sites where that parent is heterozygous and the genotypes give the allele passed on. When a parent's own parent is sequenced too, each stretch also says which of the parent's two copies it is (the grandfather's or the grandmother's), and a change between them is a crossover. `<child>_segments.tsv` lists them, `<child>_dnapainter.csv` is the same list in DNA Painter's import format (GRCh38 positions), `<child>_segments.svg` draws it.
+For each child, the stretches of each chromosome that came from each parent, from the sites where that parent is heterozygous and the genotypes give the allele passed on. When a parent's own parent is sequenced too, each stretch also says which of the parent's two copies it is (the grandfather's or the grandmother's), and a change between them is a crossover. `<child>_segments.tsv` lists them, `<child>_dnapainter.csv` is the same list in DNA Painter's import format, `<child>_segments.svg` draws it. The CSV holds GRCh38 positions and no cM, and DNA Painter draws its chromosome map on build 37 (GRCh37), so the segments land in the wrong place there unless they are lifted over to GRCh37 first.
 
 - DAD: from the father (GF): 22 stretches over 19.1 Mb; no grandparent on this side is sequenced, so the two copies of the father are not told apart
 - DAD: from the mother (GM): 23 stretches over 19.1 Mb; no grandparent on this side is sequenced, so the two copies of the mother are not told apart

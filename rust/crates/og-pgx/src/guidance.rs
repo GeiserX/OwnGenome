@@ -7,14 +7,18 @@ use pycompat::text::{lower, split, strip};
 use std::collections::{BTreeSet, HashMap};
 
 /// Fallback only: the drugs of a gene when the report itself names none
-/// (no `drugs` section or `relatedDrugs`). Source:
-/// <https://cpicpgx.org/guidelines/>. `docs/27-cpic-lookup.md` lists them.
+/// (no `drugs` section or `relatedDrugs`). It holds every gene-drug pair the
+/// CPIC API's `pair_view` lists at level A or B, not provisional and with a
+/// guideline (queried 2026-12-07; MT-RNR1 names the aminoglycosides as one
+/// group). Some rows also name drugs other sources (DPWG, FDA labels) tie
+/// to the gene. Source: <https://cpicpgx.org/guidelines/>.
 pub const STATIC_DRUGS: &[(&str, &str)] = &[
     ("ABCG2", "rosuvastatin"),
     (
         "CACNA1S",
         "desflurane,enflurane,halothane,isoflurane,methoxyflurane,sevoflurane,succinylcholine",
     ),
+    ("CFTR", "ivacaftor"),
     ("CYP2B6", "efavirenz,sertraline"),
     (
         "CYP2C19",
@@ -22,27 +26,28 @@ pub const STATIC_DRUGS: &[(&str, &str)] = &[
     ),
     (
         "CYP2C9",
-        "warfarin,phenytoin,flurbiprofen,celecoxib,ibuprofen,lornoxicam,meloxicam,piroxicam,tenoxicam,siponimod",
+        "warfarin,phenytoin,flurbiprofen,celecoxib,ibuprofen,lornoxicam,meloxicam,piroxicam,tenoxicam,siponimod,fosphenytoin,fluvastatin",
     ),
     (
         "CYP2D6",
-        "codeine,tramadol,hydrocodone,oxycodone,amitriptyline,clomipramine,desipramine,doxepin,imipramine,nortriptyline,trimipramine,fluvoxamine,paroxetine,atomoxetine,ondansetron,tropisetron,tamoxifen,eliglustat",
+        "codeine,tramadol,hydrocodone,oxycodone,amitriptyline,clomipramine,desipramine,doxepin,imipramine,nortriptyline,trimipramine,fluvoxamine,paroxetine,atomoxetine,ondansetron,tropisetron,tamoxifen,eliglustat,metoprolol,venlafaxine,vortioxetine",
     ),
     ("CYP3A5", "tacrolimus"),
     ("CYP4F2", "warfarin"),
     ("DPYD", "fluorouracil,capecitabine,tegafur"),
     (
         "G6PD",
-        "rasburicase,dapsone,chloroquine,primaquine,nitrofurantoin,methylene-blue",
+        "rasburicase,dapsone,chloroquine,primaquine,nitrofurantoin,methylene-blue,pegloticase,tafenoquine,toluidine-blue",
     ),
     // CPIC bases its oxcarbazepine advice on HLA-B*15:02 only.
     ("HLA-A", "carbamazepine"),
     (
         "HLA-B",
-        "abacavir,carbamazepine,oxcarbazepine,phenytoin,allopurinol",
+        "abacavir,carbamazepine,oxcarbazepine,phenytoin,allopurinol,fosphenytoin",
     ),
     ("IFNL3", "peginterferon-alfa-2a,peginterferon-alfa-2b"),
     ("MT-RNR1", "aminoglycosides"),
+    ("NAT2", "hydralazine"),
     ("NUDT15", "azathioprine,mercaptopurine,thioguanine"),
     (
         "RYR1",
@@ -156,6 +161,33 @@ impl Guidance {
 pub type GuidanceMap = HashMap<String, Vec<Guidance>>;
 
 /// `" ".join(s.split())`.
+/// CPIC's population codes in words, for a lowercased code. The HLA rows
+/// for carbamazepine, oxcarbazepine, phenytoin and fosphenytoin differ only
+/// by whether the person has taken the drug: "do not use" for a person who
+/// never took it, "cautiously consider" after more than 3 months without a
+/// skin reaction (CPIC HLA guideline, Phillips 2017; Karnes 2021). The
+/// caller keeps the code itself in brackets after the words.
+fn population_words(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "cbz naive" => "never taken carbamazepine",
+        "oxc naive" => "never taken oxcarbazepine",
+        "pht naive" => "never taken phenytoin or fosphenytoin",
+        "cbz use >3mos" | "cbz use >3 mos" => {
+            "taken carbamazepine for more than 3 months without a skin reaction"
+        }
+        "oxc use >3mos" | "oxc use >3 mos" => {
+            "taken oxcarbazepine for more than 3 months without a skin reaction"
+        }
+        "pht use >3mos" | "pht use >3 mos" => {
+            "taken phenytoin or fosphenytoin for more than 3 months without a skin reaction"
+        }
+        "cbz-no alternatives" => "never taken carbamazepine, and no alternative drug available",
+        "child >40kg_adult" => "adults and children over 40 kg",
+        "pediatrics" => "children",
+        _ => return None,
+    })
+}
+
 pub fn collapse(s: &str) -> String {
     split(s, None, None).join(" ")
 }
@@ -231,7 +263,10 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
                 "cvi acs pci" => "cardiovascular indications with ACS and/or PCI".to_owned(),
                 "cvi non-acs non-pci" => "cardiovascular indications without ACS or PCI".to_owned(),
                 "nvi" => "neurovascular indications".to_owned(),
-                _ => value,
+                code => match population_words(code) {
+                    Some(words) => format!("{words} [{value}]"),
+                    None => value,
+                },
             }
         }
         _ => String::new(),
@@ -770,9 +805,66 @@ mod tests {
             &lines[1..lines.len() - 1],
             [
                 "      - voriconazole [CPIC, Moderate] (adults): Consider an alternative antifungal.",
-                "      - voriconazole [CPIC, Moderate] (pediatrics): Start with the standard dose and monitor trough concentrations.",
+                "      - voriconazole [CPIC, Moderate] (children [pediatrics]): Start with the standard dose and monitor trough concentrations.",
             ]
         );
+    }
+
+    #[test]
+    fn hla_population_codes_read_as_words_with_the_code_kept() {
+        let row = |population: &str, class: &str, advice: &str| {
+            format!(
+                r#"{{"population":"{population}","classification":"{class}",
+                "drugRecommendation":"{advice}",
+                "genotypes":[{{"diplotypes":[{{"gene":"HLA-B","label":"*15:02/*57:01"}}]}}]}}"#
+            )
+        };
+        let annotations = [
+            row("CBZ naive", "Strong", "Do not use carbamazepine."),
+            row("CBZ use >3mos ", "Optional", "Cautiously consider use."),
+            row(
+                "CBZ-no alternatives",
+                "Optional",
+                "Consider use with monitoring.",
+            ),
+        ]
+        .join(",");
+        let json = format!(
+            r#"{{"drugs":{{"CPIC Guideline Annotation":{{
+                "carbamazepine":{{"guidelines":[{{"annotations":[{annotations}]}}]}}
+            }}}}}}"#
+        );
+        let report = pycompat::json::loads(&json).unwrap();
+        let call = GeneCall::single(
+            "HLA-B".to_owned(),
+            "*15:02/*57:01".to_owned(),
+            "*15:02 positive".to_owned(),
+            true,
+        );
+        let lines = drug_lines(&call, &drug_guidance(&report), &HashMap::new());
+        assert_eq!(
+            &lines[1..lines.len() - 1],
+            [
+                "      - carbamazepine [CPIC, Strong] (never taken carbamazepine [CBZ naive]): Do not use carbamazepine.",
+                "      - carbamazepine [CPIC, Optional] (taken carbamazepine for more than 3 months without a skin reaction [CBZ use >3mos]): Cautiously consider use.",
+                "      - carbamazepine [CPIC, Optional] (never taken carbamazepine, and no alternative drug available [CBZ-no alternatives]): Consider use with monitoring.",
+            ]
+        );
+        for (code, words) in [
+            (
+                "OXC use >3 mos",
+                "taken oxcarbazepine for more than 3 months",
+            ),
+            ("PHT naive", "never taken phenytoin or fosphenytoin"),
+            ("child >40kg_adult", "adults and children over 40 kg"),
+        ] {
+            assert!(
+                population_words(&lower(code)).is_some_and(|w| w.starts_with(words)),
+                "{code}"
+            );
+        }
+        // An unknown code is printed as it is.
+        assert_eq!(population_words("general"), None);
     }
 
     #[test]
@@ -816,6 +908,71 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[1].contains("See the PharmCAT HTML report and the current CPIC guideline"));
         assert!(!lines[1].contains("standard dose"));
+    }
+
+    /// CPIC API `pair_view`, queried 2026-12-07: every pair at level A or B,
+    /// not provisional, with a guideline. A space in a drug name is a hyphen
+    /// in the table.
+    const CPIC_PAIRS: &[(&str, &str)] = &[
+        ("ABCG2", "rosuvastatin"),
+        (
+            "CACNA1S",
+            "desflurane,enflurane,halothane,isoflurane,methoxyflurane,sevoflurane,succinylcholine",
+        ),
+        ("CFTR", "ivacaftor"),
+        ("CYP2B6", "efavirenz,sertraline"),
+        (
+            "CYP2C19",
+            "amitriptyline,citalopram,clomipramine,clopidogrel,dexlansoprazole,doxepin,escitalopram,imipramine,lansoprazole,omeprazole,pantoprazole,sertraline,trimipramine,voriconazole",
+        ),
+        (
+            "CYP2C9",
+            "celecoxib,flurbiprofen,fluvastatin,fosphenytoin,ibuprofen,lornoxicam,meloxicam,phenytoin,piroxicam,tenoxicam,warfarin",
+        ),
+        (
+            "CYP2D6",
+            "amitriptyline,atomoxetine,clomipramine,codeine,desipramine,doxepin,fluvoxamine,hydrocodone,imipramine,metoprolol,nortriptyline,ondansetron,paroxetine,tamoxifen,tramadol,trimipramine,tropisetron,venlafaxine,vortioxetine",
+        ),
+        ("CYP3A5", "tacrolimus"),
+        ("CYP4F2", "warfarin"),
+        ("DPYD", "capecitabine,fluorouracil"),
+        (
+            "G6PD",
+            "dapsone,methylene-blue,nitrofurantoin,pegloticase,primaquine,rasburicase,tafenoquine,toluidine-blue",
+        ),
+        ("HLA-A", "carbamazepine"),
+        (
+            "HLA-B",
+            "abacavir,allopurinol,carbamazepine,fosphenytoin,oxcarbazepine,phenytoin",
+        ),
+        ("MT-RNR1", "aminoglycosides"),
+        ("NAT2", "hydralazine"),
+        ("NUDT15", "azathioprine,mercaptopurine,thioguanine"),
+        (
+            "RYR1",
+            "desflurane,enflurane,halothane,isoflurane,methoxyflurane,sevoflurane,succinylcholine",
+        ),
+        (
+            "SLCO1B1",
+            "atorvastatin,fluvastatin,lovastatin,pitavastatin,pravastatin,rosuvastatin,simvastatin",
+        ),
+        ("TPMT", "azathioprine,mercaptopurine,thioguanine"),
+        ("UGT1A1", "atazanavir"),
+        ("VKORC1", "warfarin"),
+    ];
+
+    #[test]
+    fn the_static_table_holds_every_current_cpic_pair() {
+        let mut missing = Vec::new();
+        for (gene, drugs) in CPIC_PAIRS {
+            let have: Vec<&str> = static_drugs(gene).unwrap_or("").split(',').collect();
+            for d in drugs.split(',').filter(|d| !d.is_empty()) {
+                if !have.contains(&d) {
+                    missing.push(format!("{gene}-{d}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "missing CPIC pairs: {missing:?}");
     }
 
     #[test]

@@ -1,0 +1,3 @@
+pgx-parse	docs-example	out/EXAMPLE_cpic_recommendations.txt	The docs-example fixture keeps PharmCAT's annotation population: CPIC rows print it, HLA drug codes in words with the code in brackets.
+dev-fixture-trim-pharmcat	pharmcat-docs-example	out.json	og dev fixture trim-pharmcat keeps each annotation's population, and the docs-example input now holds it.
+dev-fixture-trim-pharmcat	all-but-last	out.json	og dev fixture trim-pharmcat keeps each annotation's population, and the docs-example input now holds it.
