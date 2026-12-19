@@ -10,7 +10,7 @@
 0	chr1	109	C	T	12	.	Pathogenic	.	.	12	.	no
 3	chr1	200	AG	A	het	.	.	reviewed by expert panel	combined allele of chr1:200 A>G + chr1:203 C>T; unphased, so the parts may sit on different haplotypes	.	.	yes
 0	chr1	201	G	A	het	.	Pathogenic	.	part of a combined allele: chr1:200 AG>A, chr1:199 TG>T	.	.	yes
-0	chr1	202	G	A	het	Z	Benign	.	possibly one allele with chr1:209 C>A: check ClinVar for a combined record	.	.	yes
+0	chr1	202	G	A	het	Z	Benign	.	unphased: may be one allele with chr1:209 C>A (check ClinVar for a combined record), or on the other copy of the gene (both copies hit); phasing from reads or parents settles it	.	.	yes
 0	chr1	203	G	A	0/2	.	.	.	combined allele of chr1:1 A> + x: >; unphased, so the parts may sit on different haplotypes	.	.	yes
 0	chr1	204	G	A		.	.	.	.	.	.	no
 0	chr1	205	G			.	.	.	.	.	.	no
