@@ -622,8 +622,13 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
         .filter(|n| n.starts_with("not checked"))
         .map(str::to_owned)
         .or_else(|| {
-            (header.map(String::as_str) != Some(og_clinvar::conflicting::COLUMNS))
-                .then(|| "not checked: the table is empty or has no header line".to_owned())
+            let valid = header.map(String::as_str).is_some_and(|h| {
+                h == og_clinvar::conflicting::COLUMNS
+                    || h == og_clinvar::conflicting::COLUMNS
+                        .strip_suffix("\tcall_evidence")
+                        .unwrap_or(og_clinvar::conflicting::COLUMNS)
+            });
+            (!valid).then(|| "not checked: the table is empty or has no header line".to_owned())
         });
     let checked = note.is_none();
     let mut rows = Vec::new();
@@ -646,7 +651,7 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
             let ids = dot("condition_ids")
                 .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
                 .unwrap_or_default();
-            rows.push(obj([
+            let mut row = obj([
                 ("chrom", s("chrom")),
                 ("pos", Value::Int(pos)),
                 ("ref", s("ref")),
@@ -666,7 +671,14 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
                     "low_confidence",
                     Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
                 ),
-            ]));
+            ]);
+            // Why the call needs confirmation (an array call, or no GQ and no
+            // DP), so the report says it instead of an empty "GQ, DP" mark.
+            // Tables written before the column have none.
+            if let (Value::Object(m), Some(why)) = (&mut row, dot("call_evidence")) {
+                m.insert("call_evidence".to_owned(), Value::Str(why.to_owned()));
+            }
+            rows.push(row);
         }
     }
     Ok(obj([
@@ -1242,6 +1254,37 @@ mod tests {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
+    }
+
+    /// The reason step 06 holds a call for confirmation (an array call, or
+    /// no GQ and no DP) reaches the summary, so the report names it.
+    #[test]
+    fn a_held_call_keeps_its_reason() {
+        let head = HEAD.replace('\n', "\tcall_evidence\n");
+        let row = "chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\t.\t.";
+        let d = Dir::new("conflicting-held");
+        let p = d.put(
+            "held.tsv",
+            format!(
+                "{head}{row}\t.\t.\tyes\t{}\n{row}\t30\t40\tno\t.\n",
+                og_clinvar::MISSING_READ_QUALITY
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let (Value::Object(held), Value::Object(sure)) = (&h[0], &h[1]) else {
+            panic!("no rows")
+        };
+        assert_eq!(held["low_confidence"], Value::Bool(true));
+        assert_eq!(
+            held["call_evidence"],
+            Value::Str(og_clinvar::MISSING_READ_QUALITY.into())
+        );
+        assert!(!sure.contains_key("call_evidence"));
     }
 
     #[test]

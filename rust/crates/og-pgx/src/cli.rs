@@ -816,7 +816,30 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         missing_shown.push(gene);
     }
     if uncalled.is_empty() && missing_shown.is_empty() {
-        lines.push("  None -- all genes were successfully called.".to_owned());
+        // Not an all-clear while a gene above has no usable result. Name the
+        // groups that are listed: a non-normal gene with positions not read
+        // keeps its drug list, so it is not one of them.
+        let open: Vec<&str> = [
+            (!ambiguous.is_empty(), "with more than one possible result"),
+            (
+                by_status(Status::Incomplete).next().is_some(),
+                "marked incomplete",
+            ),
+            (!unclassified.is_empty(), "without a function phenotype"),
+        ]
+        .into_iter()
+        .filter_map(|(listed, what)| listed.then_some(what))
+        .collect();
+        lines.push(match open.split_last() {
+            None => "  None -- all genes were successfully called.".to_owned(),
+            Some((last, [])) => format!(
+                "  None in this category. The genes above {last} get no drug guidance either."
+            ),
+            Some((last, rest)) => format!(
+                "  None in this category. The genes above {} or {last} get no drug guidance either.",
+                rest.join(", ")
+            ),
+        });
     }
     if uncalled.iter().any(|c| c.phenotype == CYP2C19_REVIEW) {
         lines.push(

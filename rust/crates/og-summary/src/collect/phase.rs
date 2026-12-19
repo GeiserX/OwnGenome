@@ -92,6 +92,16 @@ impl Disease {
         Self { matched, mismatch }
     }
 
+    pub(super) fn clear_mismatch(&mut self, gene: &str, name: Option<&str>) {
+        self.mismatch = false;
+        if let Some(key) = name
+            .map(|n| super::carrier::condition_key(gene, n))
+            .filter(|k| !k.is_empty())
+        {
+            self.matched.insert(key);
+        }
+    }
+
     fn shares_name(&self, other: &Self) -> bool {
         !self.matched.is_disjoint(&other.matched)
     }

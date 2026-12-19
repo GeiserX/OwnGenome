@@ -24,6 +24,19 @@ const POSSIBLE_LOSS: &str = "possible loss of the antigen: phase does not resolv
 
 /// The note of a system read from null rows, while the antigen reads present.
 const NULL_LIMIT: &str = "a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen";
+/// The note of a red cell system read from its antigen markers with no null
+/// rows in the table: a null or variant allele can sit behind an intact marker.
+fn marker_limit(system: &str) -> Option<&'static str> {
+    match system {
+        "RhCE" => Some(
+            "a prediction from c.307C>T and c.676G>C alone: RHCE null and variant alleles (for example Rhnull, D--, RHCE*CeN) are not read",
+        ),
+        "MNS" | "Lutheran" | "Diego" | "Dombrock" | "Colton" => Some(
+            "a prediction from the antigen markers alone: null and variant alleles are not read",
+        ),
+        _ => None,
+    }
+}
 
 /// A two-allele site: its label and its phenotype template, where
 /// `{antigen}` is replaced by `+` or `-`. The antigen names are the marker
@@ -731,6 +744,11 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     if !nulls.is_empty() && n < 2 {
         extra.push(NULL_LIMIT.to_owned());
     }
+    if nulls.is_empty()
+        && let Some(limit) = marker_limit(system)
+    {
+        extra.push(limit.to_owned());
+    }
     extra.extend(meaning(system, &lacks, &used));
     let row = Row::new(
         system,
@@ -1147,6 +1165,22 @@ fn system_duffy(sites: &Genotyped) -> Row {
         .position(|(_, gata_on_fyb)| *gata_on_fyb == Some(true))
         .unwrap_or(0);
     let ((mut phenotype, genotype), gata_on_fyb) = predictions.remove(primary);
+    // Arrangements that change which antigen is on the red cells, not only
+    // a weak label: the phenotype names them, so a reader of that column
+    // alone sees that phase decides it.
+    let present = |p: &str| p.replace("+w", "+");
+    let opposite: Vec<String> = predictions
+        .iter()
+        .filter(|((p, _), _)| present(p) != present(&phenotype))
+        .map(|((p, g), on_fyb)| {
+            let on = match on_fyb {
+                Some(true) => ", if the GATA change is on FY*B",
+                Some(false) => ", if the GATA change is on FY*A",
+                None => "",
+            };
+            format!("{p}, {g}{on}")
+        })
+        .collect();
     let alternatives: Vec<String> = predictions
         .into_iter()
         .map(|((p, g), _)| format!("{p} ({g})"))
@@ -1194,6 +1228,12 @@ fn system_duffy(sites: &Genotyped) -> Row {
         }
         if confidence == "high" {
             confidence = "medium";
+        }
+    }
+    if !opposite.is_empty() {
+        phenotype = format!("{phenotype}; phase not read: {}", opposite.join(" or "));
+        if matches!(confidence, "high" | "medium") {
+            confidence = "low";
         }
     }
     Row::new(

@@ -336,11 +336,49 @@ pub fn read_a(input: &Input, folder: &Folder) -> Vec<Section> {
         read_count,
         variants,
     ];
-    GROUP_A
+    let mut sections: Vec<Section> = GROUP_A
         .iter()
         .zip(reads)
         .map(|(spec, r): (&Spec, _)| Section::new(*spec, r, folder.run.as_ref()))
-        .collect()
+        .collect();
+    let declared_sex = declared(input, folder, qc_declared(&sections));
+    without_y(&mut sections, declared_sex.as_deref(), input);
+    sections
+}
+
+/// Leaves the chrY genes out of the callability count when the sample's
+/// sex chromosomes show no Y ([`sections::no_y_chromosome`]). Only current
+/// evidence counts, and indexcov's only from the sample's own row: the
+/// sex-check section shows the ped's last row, as the archived collector did.
+fn without_y(sections: &mut [Section], declared: Option<&str>, input: &Input) {
+    let current = |key: &str| {
+        sections
+            .iter()
+            .find(|s| s.state == model::State::Ok && s.spec.key == key)
+    };
+    let qc = match current("sample_qc").and_then(|s| s.data.as_ref()) {
+        Some(Data::SampleQc(q)) => Some(q),
+        _ => None,
+    };
+    let sex = current("sex_check")
+        .and_then(|s| s.source.as_deref())
+        .and_then(|rel| {
+            let path = crate::join(&input.sample_dir, rel);
+            SexCheck::read_sample(
+                &path,
+                Some(&input.sample),
+                &mut text::EvidenceRows::default(),
+            )
+            .ok()
+        });
+    if !sections::no_y_chromosome(qc, sex.as_ref(), declared) {
+        return;
+    }
+    for s in sections.iter_mut() {
+        if let Some(Data::Callability(c)) = &mut s.data {
+            c.without_y();
+        }
+    }
 }
 
 /// Whether the run manifest says the run was an exome: its `run model_type`
@@ -360,7 +398,7 @@ fn exome(folder: &Folder) -> bool {
 pub fn qc_declared(sections: &[Section]) -> Option<&str> {
     sections
         .iter()
-        .find(|s| s.spec.key == "sample_qc")
+        .find(|s| s.state == model::State::Ok && s.spec.key == "sample_qc")
         .and_then(|s| match &s.data {
             Some(Data::SampleQc(q)) => q.declared_sex(),
             _ => None,

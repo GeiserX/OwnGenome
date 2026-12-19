@@ -1330,6 +1330,37 @@ fn step_16b_reads_the_genes_not_read_and_both_reports_list_them() {
     }
 }
 
+/// A sample whose chrY depth shows no Y: both reports say its 30 chrY genes
+/// were not counted, and none is listed as not read.
+#[test]
+fn a_sample_with_no_y_says_its_chr_y_genes_were_not_counted() {
+    let t = Dir::new("callability-no-y");
+    let y: Vec<String> = asset("callability_genes.tsv")
+        .iter()
+        .filter(|r| r["chrom"] == "chrY")
+        .map(|r| r["gene"].clone())
+        .collect();
+    assert_eq!(y.len(), 30);
+    let zero: Vec<&str> = y.iter().map(String::as_str).collect();
+    t.put_gz(
+        "noy/S/mosdepth/S_callability.bed.gz",
+        &thresholds(&zero, &|_, _| false),
+    );
+    t.put(
+        "noy/S/qc/S_sample_qc.tsv",
+        "key\tvalue\nsample\tS\ninferred_sex\tfemale\nx_sites\t40\nx_depth_ratio\t0.50\n\
+         y_sites\t5\ny_depth_ratio\t0.01\n",
+    );
+    let summ = collect(&t.path("noy/S"));
+    let (txt, html) = reports(&summ);
+    let line = "Not counted (30): the genes of the male-specific part of chrY. This sample's chrY \
+                depth shows no Y chromosome, so there is nothing there to read: TGIF2LY, PCDH11Y";
+    assert!(txt.contains(line), "text: {txt}");
+    assert!(!txt.contains("TSPY1 (0.0%)"), "text: {txt}");
+    assert!(html.contains("Not counted, no Y chromosome"), "HTML");
+    assert!(html.contains("30 chrY genes"), "HTML");
+}
+
 #[test]
 fn a_held_hom_row_keeps_its_held_reason_in_the_apart_lines() {
     // Synthetic: a homozygous call held for confirmation is listed with the
@@ -1408,6 +1439,24 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         [
             "GENED chr4:400 C>T unknown (ClinVar): not reported, Needs case evidence; D1: hypomorph allele; Held call",
             "GENEE chr5:500 C>T het (ClinVar): not reported, Needs case evidence; E1: hypomorph allele",
+        ]
+    );
+}
+
+#[test]
+fn a_not_reported_mechanism_note_is_visible_in_apart_lines() {
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [{"gene": "DES", "variant": "chr2:100 C>T", "genotype": "het",
+            "source": "ClinVar", "reason": "ClinVar lists Myofibrillar myopathy 1",
+            "mechanism_note": "A truncating DES variant does not count for cardiomyopathy"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "DES chr2:100 C>T het (ClinVar): not reported, ClinVar lists Myofibrillar myopathy 1; A truncating DES variant does not count for cardiomyopathy"
         ]
     );
 }

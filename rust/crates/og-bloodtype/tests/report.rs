@@ -149,6 +149,39 @@ fn a_reference_genome_with_reads() {
 }
 
 #[test]
+fn a_marker_pair_system_says_null_and_variant_alleles_are_not_read() {
+    // The table has no RHCE, GYPA/GYPB, BCAM, SLC4A1, ART4 or AQP1 null
+    // rows: a null allele behind an intact marker (RHCE*CeN.04 on a Ce
+    // chromosome, say) would still read as the marker's antigen.
+    let d = dir("pair-limits");
+    let t = run(
+        &d,
+        &reference_records(),
+        Some(depth(&d, 2.0, &HashMap::new())),
+    );
+    assert!(
+        t["RhCE"][3].contains(
+            "a prediction from c.307C>T and c.676G>C alone: RHCE null and variant alleles (for example Rhnull, D--, RHCE*CeN) are not read"
+        ),
+        "{}",
+        t["RhCE"][3]
+    );
+    for system in ["MNS", "Lutheran", "Diego", "Dombrock", "Colton"] {
+        assert!(
+            t[system][3].contains(
+                "a prediction from the antigen markers alone: null and variant alleles are not read"
+            ),
+            "{system}: {}",
+            t[system][3]
+        );
+    }
+    // Systems with null rows keep their own limit, not this one.
+    for system in ["Kell", "Kidd"] {
+        assert!(!t[system][3].contains("antigen markers alone"), "{system}");
+    }
+}
+
+#[test]
 fn abo_a1b_and_two_kidd_nulls() {
     let d = dir("abo");
     let recs = [
@@ -795,12 +828,18 @@ fn a_phased_gata_box_goes_on_the_chromosome_the_vcf_gives() {
     let r = duffy("0|1:7", "0|1:7");
     assert_eq!(r[..2], ["Fy(a+b-)", "FY*A/FY*B GATA"]);
     assert!(r[3].contains("the VCF's phase puts it on the Fyb chromosome"));
-    // Separate phase sets and unphased calls leave both phenotypes possible.
+    // Separate phase sets and unphased calls leave both phenotypes possible:
+    // the phenotype keeps the common arrangement first and names the other,
+    // and confidence is low.
     for (fy, gata) in [("0|1:7", "1|0:9"), ("0/1:.", "0/1:.")] {
         let r = duffy(fy, gata);
         assert_eq!(
             r[..3],
-            ["Fy(a+b-)", "FY*A/FY*B GATA", "medium"],
+            [
+                "Fy(a+b-); phase not read: Fy(a-b+), FY*A GATA/FY*B, if the GATA change is on FY*A",
+                "FY*A/FY*B GATA",
+                "low"
+            ],
             "{fy} {gata}"
         );
         assert!(r[3].contains("possible alternative: Fy(a-b+) (FY*A GATA/FY*B)"));
@@ -849,7 +888,14 @@ fn an_unphased_fy125_prefers_fyb_gata_consistent_with_the_other_markers() {
             None,
         );
         let r = &t["Duffy"];
-        assert_eq!(r[..3], ["Fy(a+b-)", "FY*A weak/FY*B GATA", "medium"]);
+        assert_eq!(
+            r[..3],
+            [
+                "Fy(a+b-); phase not read: Fy(a-b+w), FY*A GATA/FY*X, if the GATA change is on FY*A",
+                "FY*A weak/FY*B GATA",
+                "low"
+            ]
+        );
         assert!(r[3].contains("without shared phase the primary prediction puts it on Fyb"));
         assert!(r[3].contains("primary phase could give Fy(a+wb-)"));
         assert!(r[3].contains("possible alternative: Fy(a-b+w) (FY*A GATA/FY*X)"));
@@ -1423,7 +1469,15 @@ fn phase_without_a_phase_set_reads_as_unphased() {
             .clone()
     };
     let r = duffy("0|1:.", "1|0:.");
-    assert_eq!(r[..3], ["Fy(a+b-)", "FY*A/FY*B GATA", "medium"], "{r:?}");
+    assert_eq!(
+        r[..3],
+        [
+            "Fy(a+b-); phase not read: Fy(a-b+), FY*A GATA/FY*B, if the GATA change is on FY*A",
+            "FY*A/FY*B GATA",
+            "low"
+        ],
+        "{r:?}"
+    );
     assert!(r[3].contains("possible alternative: Fy(a-b+) (FY*A GATA/FY*B)"));
     assert_eq!(
         duffy("0|1:7", "1|0:7")[..3],

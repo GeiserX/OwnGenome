@@ -109,6 +109,25 @@ fn zygosity<T: PartialEq>(bases: &[Option<T>]) -> &'static str {
     }
 }
 
+/// Whether a normalised chromosome is the mitochondrial genome.
+fn is_mito(chrom: &str) -> bool {
+    matches!(chrom.strip_prefix("chr").unwrap_or(chrom), "M" | "MT")
+}
+
+/// [`zygosity`], except that a full call on chrM is an "mtDNA call": mtDNA
+/// has many copies per cell, so homozygous and heterozygous do not apply.
+fn zygosity_on<T: PartialEq>(chrom: &str, bases: &[Option<T>]) -> &'static str {
+    match zygosity(bases) {
+        "hemizygous" | "homozygous" | "heterozygous" if is_mito(chrom) => "mtDNA call",
+        word => word,
+    }
+}
+
+/// What a germline genotype on chrM does not show.
+const MITO_NOTE: &str = "mtDNA: a germline call on DNA with many copies per cell. It does not \
+    measure heteroplasmy and can miss a variant carried by a minority of the copies; see the \
+    mitochondrial analysis (step 20).";
+
 fn fmt_gt(bases: &[Option<&str>], phased: bool) -> String {
     if bases.is_empty() {
         return ".".into();
@@ -166,7 +185,10 @@ fn listed_call(r: &Rec, bases: &[Option<&str>], phased: bool) -> (String, String
             format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
             format!("no usable call: sample genotype failed its filter (FT={ft})"),
         ),
-        None => (fmt_gt(bases, phased), zygosity(bases).to_owned()),
+        None => (
+            fmt_gt(bases, phased),
+            zygosity_on(&r.chrom, bases).to_owned(),
+        ),
     }
 }
 
@@ -222,6 +244,12 @@ fn biologically_haploid(chrom: &str, pos: u64, summary: Option<&Summary>) -> boo
     !matches!(summary::inferred_sex(summary), Some("female"))
 }
 
+/// Said under a homozygous or homozygous-reference genotype: the gVCF holds
+/// only small-variant calls, and og lookup reads no copy-number or SV output.
+const TWO_COPIES_ASSUMED: &str = "copy number: not checked; the genotype is read from \
+     the small-variant calls with two copies assumed, and a deletion of one copy would read the \
+     same (see the structural-variant and copy-number sections of the report)";
+
 /// The genotype lines of one position of the gVCF.
 fn site_genotype(
     gvcf: &Region,
@@ -270,6 +298,9 @@ fn site_genotype(
         .unwrap_or(&cover[0]);
     let (bases, phased) = r.bases()?;
     let mut lines = Vec::new();
+    // A homozygous or homozygous-reference line from the small-variant calls
+    // alone: a deletion of one copy reads the same.
+    let mut two_copies_assumed = false;
     let at = format!("{}:{}-{}", contig_name(&r.chrom), r.pos, r.end);
     if let Some(problem) = call_problem(r)
         && bases.iter().any(Option::is_some)
@@ -302,20 +333,24 @@ fn site_genotype(
                 .collect::<Vec<_>>()
                 .join(if phased { "|" } else { "/" });
             let what = if idx.iter().all(is_ref) {
-                if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
+                if is_mito(chrom) {
+                    "mtDNA reference call"
+                } else if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
                     "hemizygous reference"
                 } else {
+                    two_copies_assumed = true;
                     "homozygous reference"
                 }
             } else {
                 let marks: Vec<Option<u8>> = idx.iter().map(|i| is_ref(i).then_some(0)).collect();
-                zygosity(&marks)
+                zygosity_on(chrom, &marks)
             };
             lines.push(format!(
                 "genotype: {gt} ({what}, inside the reference block {at})"
             ));
         }
     } else if r.pos != pos {
+        two_copies_assumed = zygosity(&bases) == "homozygous";
         lines.push(format!(
             "genotype: this position lies inside the variant called at {}:{} {}>{}, genotype {} ({})",
             contig_name(&r.chrom),
@@ -323,17 +358,21 @@ fn site_genotype(
             r.ref_,
             r.real_alts().join(","),
             fmt_gt(&bases, phased),
-            zygosity(&bases)
+            zygosity_on(chrom, &bases)
         ));
     } else {
+        two_copies_assumed = zygosity(&bases) == "homozygous";
         let alts = r.real_alts().join(",");
         lines.push(format!(
             "genotype: {} ({}; REF {}, ALT {})",
             fmt_gt(&bases, phased),
-            zygosity(&bases),
+            zygosity_on(chrom, &bases),
             r.ref_,
             if alts.is_empty() { "." } else { &alts }
         ));
+    }
+    if two_copies_assumed && !biologically_haploid(chrom, pos, summary) {
+        lines.push(TWO_COPIES_ASSUMED.into());
     }
     lines.push(format!("evidence: {}", depth_text(r)));
     if filtered(r) {
@@ -341,6 +380,9 @@ fn site_genotype(
             "filter: {} (the caller did not pass this call; read it as uncertain)",
             r.filter
         ));
+    }
+    if is_mito(chrom) {
+        lines.push(MITO_NOTE.into());
     }
     Ok(lines)
 }
@@ -385,23 +427,55 @@ fn beside_gene(e: &Entry) -> bool {
     !c.is_empty() && c.split('&').all(|t| BESIDE_GENE.contains(&t))
 }
 
+fn first_hidden_gene(genes: &str) -> Option<String> {
+    use og_summary::secondary_findings::hides;
+    genes
+        .split(['|', ',', ';', '&', ' '])
+        .map(|g| g.split(':').next().unwrap_or_default())
+        .find(|g| hides(g))
+        .map(str::to_owned)
+}
+
+/// The secondary-only ACMG SF gene named by the queried gene, step 23's
+/// `PGP_GENE`, or the variant's VEP `CSQ` consequences — independent of
+/// ClinVar's `GENEINFO` metadata. A gene that is only upstream or downstream
+/// does not count while another entry places the variant inside a gene; with
+/// no such gene, the genes beside it count.
+fn locus_withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<String> {
+    use og_summary::secondary_findings::hides;
+
+    if let Some(g) = gene.filter(|g| hides(g)) {
+        return Some(g.to_owned());
+    }
+    let inside = entries
+        .iter()
+        .any(|e| !e.get("SYMBOL").is_empty() && !beside_gene(e));
+    // Step 23's ranked gene follows the same rule: one it only places beside
+    // the variant does not count while CSQ places the variant inside a gene.
+    let ranked_beside = r
+        .info_str("PGP_CSQ")
+        .is_some_and(|c| !c.is_empty() && c.split('&').all(|t| BESIDE_GENE.contains(&t)));
+    if !(inside && ranked_beside)
+        && let Some(g) = r.info_str("PGP_GENE").and_then(first_hidden_gene)
+    {
+        return Some(g);
+    }
+    // Only beside genes (a promoter variant): every one of them counts.
+    entries
+        .iter()
+        .filter(|e| !inside || !beside_gene(e))
+        .map(|e| e.get("SYMBOL"))
+        .find(|g| hides(g))
+        .map(str::to_owned)
+}
+
 /// The secondary-only ACMG SF gene whose ClinVar classification the opt-out
-/// withholds for this record, if any. ClinVar's own gene (GENEINFO) decides
-/// when the record has one; else the genes the variant lies in (step 23's
-/// PGP_GENE, or a CSQ entry that places it in the gene). The queried gene
-/// counts in both cases. A gene that is only upstream or downstream does
-/// not withhold the classification of a gene the variant lies in; with no
-/// such gene, the genes beside it count.
+/// withholds for this record, if any. ClinVar's own gene (`GENEINFO`) decides
+/// whether ClinVar lines are withheld when the record has a real value; else
+/// [`locus_withholding_gene`] decides. The queried gene counts in both cases.
 fn withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<String> {
     use og_summary::secondary_findings::hides;
 
-    let first_hidden = |genes: &str| {
-        genes
-            .split(['|', ',', ';', '&', ' '])
-            .map(|g| g.split(':').next().unwrap_or_default())
-            .find(|g| hides(g))
-            .map(str::to_owned)
-    };
     if let Some(g) = gene.filter(|g| hides(g)) {
         return Some(g.to_owned());
     }
@@ -410,21 +484,9 @@ fn withholding_gene(r: &Rec, entries: &[Entry], gene: Option<&str>) -> Option<St
         .info_str("GENEINFO")
         .filter(|v| !v.is_empty() && *v != ".")
     {
-        return first_hidden(info);
+        return first_hidden_gene(info);
     }
-    if let Some(g) = r.info_str("PGP_GENE").and_then(first_hidden) {
-        return Some(g);
-    }
-    // Only beside genes (a promoter variant): every one of them counts.
-    let inside = entries
-        .iter()
-        .any(|e| !e.get("SYMBOL").is_empty() && !beside_gene(e));
-    entries
-        .iter()
-        .filter(|e| !inside || !beside_gene(e))
-        .map(|e| e.get("SYMBOL"))
-        .find(|g| hides(g))
-        .map(str::to_owned)
+    locus_withholding_gene(r, entries, gene)
 }
 
 fn annotation_lines(
@@ -441,9 +503,18 @@ fn annotation_lines(
         None
     };
     let hide_clinvar = withheld.is_some();
+    // Print the withheld notice only when the variant's own locus/query
+    // identifies a hidden gene, independent of ClinVar's GENEINFO, so a
+    // ClinVar-only association on a neighbouring gene cannot be disclosed
+    // through the notice.
+    let notice_gene = if hide_clinvar {
+        locus_withholding_gene(r, &entries, gene)
+    } else {
+        None
+    };
     let e = pick(entries, gene);
     let mut out = Vec::new();
-    if let Some(g) = &withheld {
+    if let Some(g) = &notice_gene {
         // Printed for every variant of such a gene, with or without a
         // ClinVar record, so the line itself says nothing about one.
         out.push(format!(
@@ -488,6 +559,36 @@ fn annotation_lines(
         out.push(format!("{indent}(no VEP annotation on this record)"));
     }
     out
+}
+
+/// For an rsID query, the line that says when an annotated record at the
+/// position is not that rsID: the table gives a position, not an allele, so
+/// another variant there (an insertion on the same anchor base, a deletion
+/// over it) would otherwise read as the rsID with its ClinVar text.
+fn other_allele(query: &str, r: &Rec, fields: &Csq) -> Option<String> {
+    if !is_rsid(query) {
+        return None;
+    }
+    let ids: Vec<String> = r.ids(fields).iter().map(|i| text::lower(i)).collect();
+    if ids.iter().any(|i| i.eq_ignore_ascii_case(query)) {
+        return None;
+    }
+    let own: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|i| is_rsid(i))
+        .collect();
+    Some(if own.is_empty() {
+        format!(
+            "    matched by position only: this record names no rsID, so it may be a different \
+             variant from {query}"
+        )
+    } else {
+        format!(
+            "    this is a different variant at the same position, not {query} (this record: {})",
+            own.join(", ")
+        )
+    })
 }
 
 fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
@@ -566,6 +667,9 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                         r.alts.join(","),
                     ),
                 );
+                if let Some(line) = other_allele(a.query, r, &ann.csq) {
+                    push(out, line);
+                }
                 for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
                     push(out, line);
                 }
@@ -729,6 +833,9 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     }
     if listed == 0 {
         push(out, "  - no variants listed in this file");
+    }
+    if is_mito(&chrom) {
+        push(out, format!("  {MITO_NOTE}"));
     }
     push(out, "  in the reports:");
     let genes = BTreeSet::from([gene.to_owned()]);
@@ -1049,6 +1156,97 @@ mod tests {
     }
 
     #[test]
+    fn an_rsid_query_names_another_variant_at_its_position() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let gvcf = Region {
+            csq: Csq::default(),
+            records: vec![rec("chr7\t100\t.\tA\tAT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50")],
+            chrom_line: String::new(),
+        };
+        let csq = Csq(
+            [
+                "Allele",
+                "Consequence",
+                "SYMBOL",
+                "Existing_variation",
+                "ClinVar_CLNSIG",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            false,
+        );
+        let row = Row {
+            kind: "site",
+            chrom: "7".into(),
+            start: 100,
+            end: 100,
+            ref_: "A".into(),
+            source: "a table".into(),
+        };
+        let answer = |line: &str, query: &str| {
+            let ann = Region {
+                csq: csq.clone(),
+                records: vec![rec(line)],
+                chrom_line: String::new(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query,
+                    row: &row,
+                    gvcf: &gvcf,
+                    ann: Some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        // A sample insertion on the anchor base of a queried SNV, known as
+        // another rsID: labelled, and its own ID shown.
+        let ins =
+            "chr7\t100\trs77\tA\tAT\t50\tPASS\tCSQ=T|frameshift_variant|GENEA||Pathogenic\tGT\t0/1";
+        let out = answer(ins, "rs5");
+        assert!(
+            out.contains(
+                "this is a different variant at the same position, not rs5 (this record: rs77)"
+            ),
+            "{out}"
+        );
+        // Named through Existing_variation only.
+        let ins_ev = "chr7\t100\t.\tA\tAT\t50\tPASS\tCSQ=T|frameshift_variant|GENEA|rs77&COSV1|Pathogenic\tGT\t0/1";
+        assert!(answer(ins_ev, "rs5").contains("not rs5 (this record: rs77)"));
+        // No rsID on the record: matched by position only.
+        let bare =
+            "chr7\t100\t.\tA\tAT\t50\tPASS\tCSQ=T|frameshift_variant|GENEA||Pathogenic\tGT\t0/1";
+        let out = answer(bare, "rs5");
+        assert!(out.contains("matched by position only"), "{out}");
+        assert!(
+            !out.contains("different variant at the same position"),
+            "{out}"
+        );
+        // The record that is the rsID, in either column or case: no line.
+        for line in [
+            "chr7\t100\trs5\tA\tC\t50\tPASS\tCSQ=C|missense_variant|GENEA||Pathogenic\tGT\t0/1",
+            "chr7\t100\t.\tA\tC\t50\tPASS\tCSQ=C|missense_variant|GENEA|rs5|Pathogenic\tGT\t0/1",
+        ] {
+            let out = answer(line, "RS5");
+            assert!(
+                !out.contains("different variant") && !out.contains("matched by position"),
+                "{out}"
+            );
+        }
+        // A position query makes no claim about an rsID.
+        let out = answer(ins, "chr7:100");
+        assert!(
+            !out.contains("different variant") && !out.contains("matched by position"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn zygosity_names() {
         assert_eq!(zygosity(&[Some("A"), Some("T")]), "heterozygous");
         assert_eq!(zygosity(&[Some("A"), None]), "half call");
@@ -1119,6 +1317,46 @@ mod tests {
         assert_eq!(
             dip[0],
             "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+    }
+
+    #[test]
+    fn homozygous_lines_say_a_one_copy_deletion_is_not_checked() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            chrom_line: String::new(),
+            records: vec![
+                rec("chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:50:25"),
+                rec("chr1\t300\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t1/1:30:50"),
+                rec("chr1\t400\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+                rec("chrM\t500\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t1/1:900:50"),
+                rec("chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25"),
+            ],
+        };
+        let caveat = "copy number: not checked; the genotype is read from the small-variant calls \
+                      with two copies assumed, and a deletion of one copy would read the same";
+        let hom_ref = site_genotype(&g, "1", 150, "A", None).unwrap();
+        assert!(hom_ref[0].contains("(homozygous reference"), "{hom_ref:?}");
+        assert!(hom_ref[1].starts_with(caveat), "{hom_ref:?}");
+        assert!(hom_ref[2].starts_with("evidence: "), "{hom_ref:?}");
+        let hom_alt = site_genotype(&g, "1", 300, "C", None).unwrap();
+        assert!(hom_alt[0].contains("(homozygous;"), "{hom_alt:?}");
+        assert!(hom_alt[1].starts_with(caveat), "{hom_alt:?}");
+        let het = site_genotype(&g, "1", 400, "C", None).unwrap();
+        assert!(!het.iter().any(|l| l.starts_with("copy number")), "{het:?}");
+        let mt = site_genotype(&g, "M", 500, "A", None).unwrap();
+        assert!(!mt.iter().any(|l| l.starts_with("copy number")), "{mt:?}");
+        let hemi = site_genotype(&g, "X", 101_399_747, "C", None).unwrap();
+        assert!(hemi[0].contains("(hemizygous reference"), "{hemi:?}");
+        assert!(
+            !hemi.iter().any(|l| l.starts_with("copy number")),
+            "{hemi:?}"
+        );
+        let none = site_genotype(&g, "1", 250, "A", None).unwrap();
+        assert!(
+            !none.iter().any(|l| l.starts_with("copy number")),
+            "{none:?}"
         );
     }
 
@@ -1278,7 +1516,7 @@ mod tests {
             ),
             "genotype: C (hemizygous reference, inside the reference block chrX:101399700-101399800)"
         );
-        // chrM is hemizygous reference regardless of sex.
+        // chrM is many copies, not one: a reference call, never hemizygous.
         assert_eq!(
             run_site(
                 "chrM",
@@ -1287,8 +1525,54 @@ mod tests {
                 "chrM\t1500\t.\tA\t<*>\t0\t.\tEND=1600\tGT:GQ:MIN_DP\t0:50:25",
                 Some("female"),
             ),
-            "genotype: A (hemizygous reference, inside the reference block chrM:1500-1600)"
+            "genotype: A (mtDNA reference call, inside the reference block chrM:1500-1600)"
         );
+    }
+
+    #[test]
+    fn a_chrm_call_has_no_diploid_words_and_says_what_it_cannot_see() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |line: &str| Region {
+            csq: Csq::default(),
+            chrom_line: String::new(),
+            records: vec![rec(line)],
+        };
+        // DeepVariant calls chrM diploid, so a block reads 0/0 and a call 0/1 or 1/1.
+        let cases = [
+            (
+                "chrM\t3200\t.\tA\t<*>\t0\t.\tEND=3300\tGT:GQ:MIN_DP\t0/0:50:900",
+                "genotype: A/A (mtDNA reference call, inside the reference block chrM:3200-3300)",
+            ),
+            (
+                "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:900",
+                "genotype: A/G (mtDNA call; REF A, ALT G)",
+            ),
+            (
+                "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t1/1:50:900",
+                "genotype: G/G (mtDNA call; REF A, ALT G)",
+            ),
+        ];
+        for (line, want) in cases {
+            let lines = site_genotype(&region(line), "MT", 3243, "A", None).unwrap();
+            assert_eq!(lines[0], want, "{lines:?}");
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.starts_with("mtDNA: ") && l.contains("heteroplasmy")),
+                "{lines:?}"
+            );
+        }
+        // A nuclear call keeps its words and gets no mtDNA line.
+        let lines = site_genotype(
+            &region("chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30"),
+            "1",
+            100,
+            "A",
+            None,
+        )
+        .unwrap();
+        assert_eq!(lines[0], "genotype: A/G (heterozygous; REF A, ALT G)");
+        assert!(!lines.iter().any(|l| l.starts_with("mtDNA")), "{lines:?}");
     }
 
     #[test]
@@ -1446,5 +1730,32 @@ mod tests {
             ),
             "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
         );
+    }
+
+    #[test]
+    fn a_vcf45_len_block_covers_every_base_it_counts() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![rec(
+                "chr7\t100\t.\tA\t<*>\t0\t.\t.\tGT:LEN:GQ:DP\t0/0:101:50:25",
+            )],
+            chrom_line: String::new(),
+        };
+        let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
+        assert!(
+            site(100)[0].contains("A/A (homozygous reference"),
+            "{:?}",
+            site(100)
+        );
+        assert_eq!(
+            site(200)[0],
+            "genotype: A/A (homozygous reference, inside the reference block chr7:100-200)"
+        );
+        assert_eq!(
+            site(201)[0],
+            "genotype: no call (no gVCF record covers this position)"
+        );
+        assert_eq!(covered(&g, "7", 100, 300).unwrap(), 101);
     }
 }
