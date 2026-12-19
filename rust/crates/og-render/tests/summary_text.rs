@@ -1146,13 +1146,12 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
             );
         }
         let caveat = og_render::sections::smn1::SMN1_MARKER_CAVEAT;
-        let text_caveat = og_render::sections::smn1::SMN1_MARKER_CAVEAT_TEXT;
         has(
             txt,
             &[
                 &format!("{after_cn}present, 5 of 40 reads carry it, about 0.5 copies\n"),
                 "  SMN1 marker reading: SMN1 g.27134T>G (rs143838139): present",
-                &format!("\n  SMN1 marker caveat: {text_caveat}\n"),
+                &format!("\n  SMN1 marker caveat: {caveat}\n"),
                 "  HBA1 and HBA2 together (alpha-globin genes, from depth): 4 (four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded; estimate 4.02)\n",
             ],
         );
