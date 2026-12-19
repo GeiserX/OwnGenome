@@ -112,6 +112,23 @@ fn an_exome_reads_the_on_target_mean_depth() {
 }
 
 #[test]
+fn an_exome_counts_its_targets_on_contigs_with_no_reads() {
+    // mosdepth writes a target on a contig with no reads to regions.bed.gz
+    // with depth 0 but leaves its bases out of `total_region`: chr21's
+    // 1,250,000 target bases here. The capture mean is over both targets.
+    let d = folder("wes-empty-contig", SUMMARY, "run\tmodel_type\tWES\n");
+    d.put(
+        "coverage/S.regions.bed.gz",
+        "chr20\t0\t1250000\t99.00\nchr21\t0\t1250000\t0.00\n",
+    );
+    assert_eq!(mean_depth(&d), Value::Float(49.5));
+    // Every target on a contig with reads: the summary's mean stands.
+    let d = folder("wes-all-read", SUMMARY, "run\tmodel_type\tWES\n");
+    d.put("coverage/S.regions.bed.gz", "chr20\t0\t1250000\t99.00\n");
+    assert_eq!(mean_depth(&d), Value::Float(99.0));
+}
+
+#[test]
 fn an_exome_without_the_manifest_row_reads_the_on_target_mean_depth() {
     // The paths that write no model_type row: run-all.sh rewrites the run
     // manifest with bin/write_manifest.sh, as does a re-render with
@@ -193,4 +210,40 @@ fn only_an_exome_says_its_mean_is_on_target() {
             );
         }
     }
+}
+
+#[test]
+fn nextflow_report_receives_the_mosdepth_regions_companion() {
+    // The exome zero-target mean-depth correction reads `<id>.regions.bed.gz`
+    // beside `<id>.mosdepth.summary.txt`, so Nextflow must plumb the regions
+    // companion from MOSDEPTH -> BAM_ANALYSIS -> main.nf -> HTML_REPORT.
+    let mosdepth = fs::read_to_string(format!("{REPO}/modules/local/mosdepth/main.nf")).unwrap();
+    assert!(
+        mosdepth.contains(r#"path("*.regions.bed.gz")"#) && mosdepth.contains("emit: regions_bed"),
+        "MOSDEPTH must emit regions_bed"
+    );
+
+    let bam_wf = fs::read_to_string(format!("{REPO}/workflows/bam_analysis.nf")).unwrap();
+    assert!(
+        bam_wf.contains("ch_mosdepth_regions = MOSDEPTH.out.regions_bed"),
+        "BAM_ANALYSIS must capture MOSDEPTH.out.regions_bed"
+    );
+    assert!(
+        bam_wf.contains("coverage_regions = ch_mosdepth_regions"),
+        "BAM_ANALYSIS must emit coverage_regions"
+    );
+
+    let main_nf = fs::read_to_string(format!("{REPO}/main.nf")).unwrap();
+    assert!(
+        main_nf.contains("BAM_ANALYSIS.out.coverage_regions.map"),
+        "main.nf must join BAM_ANALYSIS.out.coverage_regions into ch_report_inputs"
+    );
+
+    let html_nf = fs::read_to_string(format!("{REPO}/modules/local/html_report/main.nf")).unwrap();
+    assert!(
+        html_nf
+            .lines()
+            .any(|l| l.contains("${id}.regions.bed.gz") && l.contains("place coverage")),
+        "HTML_REPORT report_layout must place regions.bed.gz under coverage/"
+    );
 }
