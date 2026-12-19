@@ -1414,9 +1414,38 @@ fn the_telomere_mosaic_paralog_and_export_cards() {
     ]));
     assert!(
         txt.contains("of the cells that lost one X")
-            && txt.contains("From chrX allele fractions at 600 heterozygous sites: 31.6% (95% range 28.8% to 34.0%)")
-            && html.contains("31.6%"),
-        "mosaic: a woman shows one X and the allele-fraction line:\n{txt}"
+            && txt.contains(
+                "From chrX allele fractions at 600 heterozygous sites: 31.6% if one X was lost (95% range \
+                 28.8% to 34.0%); 18.8% if one X was lost and the other copied, copy-neutral (95% range \
+                 16.8% to 20.5%)"
+            )
+            && html.contains("31.6%")
+            && html.contains("18.8%"),
+        "mosaic: a woman shows one X and the allele-fraction line, with both readings:\n{txt}"
+    );
+    // A shift in allele fractions without a depth loss: the copy state is
+    // unresolved, and the card says so rather than a loss.
+    let (txt, html) = mosaic_table(&with(&[
+        ("sex", "female"),
+        ("chrom", "chrX"),
+        ("depth_ratio", "0.999"),
+        ("depth_ratio_expected", "1.0"),
+        ("loss_depth", "0.002"),
+        ("loss_depth_low", "-0.019"),
+        ("loss_depth_high", "0.024"),
+        ("x_het_sites", "600"),
+        ("loss_af", "0.316"),
+        ("loss_af_low", "0.288"),
+        ("loss_af_high", "0.340"),
+        ("call", "imbalance"),
+        ("reason", "copy state unresolved"),
+    ]));
+    assert!(
+        txt.contains(
+            "chrX: chrX allele fractions shifted, copy state unresolved (copy state unresolved)"
+        ) && card(&html, "Mosaic Loss of Chromosome Y or X")
+            .contains("badge-yellow\">chrX allele fractions shifted, copy state unresolved<"),
+        "mosaic: an allele shift without a depth loss reads as unresolved, not detected:\n{txt}"
     );
     let (txt, html) = mosaic_table(&with(&[
         ("depth_ratio", ""),

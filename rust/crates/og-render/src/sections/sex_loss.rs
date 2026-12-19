@@ -17,6 +17,10 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
         "detected" => Some(("detected", Colour::Yellow)),
         "not_detected" => Some(("not detected above 10%", Colour::Gray)),
         "gain" => Some(("an extra copy, not a loss", Colour::Yellow)),
+        "imbalance" => Some((
+            "chrX allele fractions shifted, copy state unresolved",
+            Colour::Yellow,
+        )),
         "not_estimated" => Some(("not estimated", Colour::Gray)),
         _ => None,
     }
@@ -30,6 +34,15 @@ fn get_str(d: &Section<'_>, key: &str) -> Result<String, Malformed> {
 /// A share as a percentage with one decimal, or `?` when it is no number.
 fn pct(v: Option<&Value>) -> String {
     num(v).map_or_else(|| "?".to_owned(), |x| format!("{}%", fixed(x * 100.0, 1)))
+}
+
+/// The allele-fraction share read as one X lost (`f = 4d / (1 + 2d)`) read
+/// instead as one X lost and the other copied (`f = 2d`): `f / (2 - f)`.
+fn pct_neutral(v: Option<&Value>) -> String {
+    num(v).filter(|x| *x < 2.0).map_or_else(
+        || "?".to_owned(),
+        |x| format!("{}%", fixed(x / (2.0 - x) * 100.0, 1)),
+    )
 }
 
 /// The estimate from depth and the one from chrX allele fractions, one line
@@ -55,12 +68,18 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         ));
     }
     if num(d.get("loss_af")?).is_some() {
+        // Allele fractions alone do not tell the copy state, and each reads
+        // the same shift as a different share: both readings, each named.
         out.push(format!(
-            "From chrX allele fractions at {} heterozygous sites: {} (95% range {} to {})",
+            "From chrX allele fractions at {} heterozygous sites: {} if one X was lost (95% range {} to \
+             {}); {} if one X was lost and the other copied, copy-neutral (95% range {} to {})",
             get_str(d, "x_het_sites")?,
             pct(d.get("loss_af")?),
             pct(d.get("loss_af_low")?),
-            pct(d.get("loss_af_high")?)
+            pct(d.get("loss_af_high")?),
+            pct_neutral(d.get("loss_af")?),
+            pct_neutral(d.get("loss_af_low")?),
+            pct_neutral(d.get("loss_af_high")?)
         ));
     }
     Ok(out)
