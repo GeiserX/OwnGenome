@@ -7,10 +7,13 @@
 //! GQ 3, DP 2 calls, and it counted in the headline. Now it carries, for
 //! each of GQ and DP, the lower of its parts' values, and `0` when a part
 //! lacks a value the VCF measures (a `##FORMAT` line with `Type=Integer`, or
-//! the other part has it while no line defines it). A metric the VCF does
+//! the other part has it while no line defines it). A fractional GQ is a
+//! value: the lower one goes on the combined record. A `Type=Float` GQ (as
+//! FreeBayes writes it) missing on one part counts as `0` when the other
+//! part has one, and stays off when neither has one. A metric the VCF does
 //! not measure at all stays off the record, as it is off every single call
-//! of that VCF, and so does one the header defines with another type (the
-//! `Type=Float` GQ FreeBayes writes) when a part has no whole number for it.
+//! of that VCF, and so does one the header defines with another type when a
+//! part has no value for it.
 //!
 //! Each check builds the combined record of two neighbouring calls on a
 //! small reference, puts ClinVar's columns on it as step 06 does, and reads
@@ -251,7 +254,8 @@ fn a_float_gq_is_never_read_as_zero() {
     );
     assert_eq!((rec[8].as_str(), rec[9].as_str()), ("GT:DP", "0/1:58"));
     assert_eq!(judged(&rec, ""), s(["58", ".", "no"]));
-    // With `-=` the values are not whole numbers, which hits never reads.
+    // With `-=` the values have a fraction. The combined record takes the
+    // lower GQ, and hits compares it with the floor.
     let rec = combined(
         "freebayes-gq",
         &vcf(
@@ -260,8 +264,74 @@ fn a_float_gq_is_never_read_as_zero() {
             ("GT:GQ:DP", "0/1:2.5:8"),
         ),
     );
-    assert_eq!((rec[8].as_str(), rec[9].as_str()), ("GT:DP", "0/1:8"));
-    assert_eq!(judged(&rec, ""), s(["8", ".", "yes"]));
+    assert_eq!(
+        (rec[8].as_str(), rec[9].as_str()),
+        ("GT:GQ:DP", "0/1:2.5:8")
+    );
+    assert_eq!(judged(&rec, ""), s(["8", "2.5", "yes"]));
+    // Good depth does not hide a weak fractional GQ: 12.5 is below a floor
+    // of 20, while 35.0 passes it.
+    let rec = combined(
+        "freebayes-weak",
+        &vcf(
+            FREEBAYES,
+            ("GT:GQ:DP", "0/1:12.5:40"),
+            ("GT:GQ:DP", "0/1:35.0:38"),
+        ),
+    );
+    assert_eq!(
+        (rec[8].as_str(), rec[9].as_str()),
+        ("GT:GQ:DP", "0/1:12.5:38")
+    );
+    assert_eq!(
+        judged(&rec, "##PGP_CALL_FLOOR=GQ=20,DP=8\n"),
+        s(["38", "12.5", "yes"])
+    );
+    let rec = combined(
+        "freebayes-strong",
+        &vcf(
+            FREEBAYES,
+            ("GT:GQ:DP", "0/1:35.0:40"),
+            ("GT:GQ:DP", "0/1:41.7:38"),
+        ),
+    );
+    assert_eq!(
+        judged(&rec, "##PGP_CALL_FLOOR=GQ=20,DP=8\n"),
+        s(["38", "35.0", "no"])
+    );
+    // A part with no GQ beside one with a fractional GQ: the header defines
+    // GQ as a Float, which is read, so the part without one counts as 0.
+    // Good depth on both parts does not hide it, nor a weak 12.5 on the
+    // other part. (With GQ on neither part, it stays off, as above.)
+    let rec = combined(
+        "freebayes-one",
+        &vcf(FREEBAYES, ("GT:GQ:DP", "0/1:35.0:40"), ("GT:DP", "0/1:38")),
+    );
+    assert_eq!((rec[8].as_str(), rec[9].as_str()), ("GT:GQ:DP", "0/1:0:38"));
+    assert_eq!(judged(&rec, ""), s(["38", "0", "yes"]));
+    let rec = combined(
+        "freebayes-weak-one",
+        &vcf(FREEBAYES, ("GT:GQ:DP", "0/1:12.5:40"), ("GT:DP", "0/1:38")),
+    );
+    assert_eq!((rec[8].as_str(), rec[9].as_str()), ("GT:GQ:DP", "0/1:0:38"));
+    assert_eq!(
+        judged(&rec, "##PGP_CALL_FLOOR=GQ=20,DP=8\n"),
+        s(["38", "0", "yes"])
+    );
+    // bcftools may re-encode a small Float as 2.5e-05: still a GQ.
+    let rec = combined(
+        "freebayes-exp",
+        &vcf(
+            FREEBAYES,
+            ("GT:GQ:DP", "0/1:2.5e-05:40"),
+            ("GT:GQ:DP", "0/1:35.0:38"),
+        ),
+    );
+    assert_eq!(
+        (rec[8].as_str(), rec[9].as_str()),
+        ("GT:GQ:DP", "0/1:2.5e-05:38")
+    );
+    assert_eq!(judged(&rec, ""), s(["38", "2.5e-05", "yes"]));
     // A Description that mentions Type=Integer does not make GQ whole.
     let said = FREEBAYES.replace("\"Genotype Quality\"", "\"Previously Type=Integer\"");
     let rec = combined(

@@ -19,7 +19,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use crate::text::{info_get, is_digits, nth, split, underscores_as_spaces};
+use crate::text::{info_get, is_digits, is_quality, nth, split, underscores_as_spaces};
 use crate::{CallFloor, ReviewStatus, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
@@ -206,7 +206,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
         let v = nth(&sample, i + 1);
         if k == b"DP" && is_digits(v) {
             dp = v;
-        } else if k == b"GQ" && is_digits(v) {
+        } else if k == b"GQ" && is_quality(v) {
             gq = v;
         }
     }
@@ -425,6 +425,21 @@ mod tests {
             let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
             let f: Vec<&str> = got.split('\t').collect();
             assert_eq!((f[7], f[8]), (stars, words), "{status}");
+        }
+    }
+
+    /// A fractional GQ (FreeBayes's Float) is judged against the floor.
+    #[test]
+    fn a_fractional_gq_is_judged_against_the_floor() {
+        let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
+        // bcftools may re-encode 0.000025 as 2.5e-05: a GQ, and a weak one.
+        for (gq, low) in [("2.5", "yes"), ("2.5e-05", "yes"), ("35.0", "no")] {
+            let line = format!("{real}\tGT:GQ:DP\t0/1:{gq}:30");
+            let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
+            assert!(
+                got.ends_with(&format!("\t30\t{gq}\t{low}")),
+                "GQ {gq}: {got}"
+            );
         }
     }
 
