@@ -57,6 +57,19 @@ fn value(row: &[(&str, &str)], kind: &str, idx: usize) -> (Option<i64>, String) 
     (n, text)
 }
 
+/// The resolved psCN in a psCN text that [`value`] wrote (`2 (quality 40,
+/// filter PASS)`), or `None` for one that is not resolved or not a count.
+pub fn pscn_of_text(text: &str) -> Option<i64> {
+    let (v, rest) = text.split_once(' ')?;
+    if !rest.starts_with("(quality ") || rest.ends_with(", not resolved") {
+        return None;
+    }
+    if v.is_empty() || !v.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    v.parse().ok()
+}
+
 /// The row's region and its homologous regions, 1-based closed.
 fn regions(row: &[(&str, &str)]) -> Option<Vec<(String, i64, i64)>> {
     let get = |k: &str| row.iter().rev().find(|(h, _)| *h == k).map(|(_, v)| *v);
