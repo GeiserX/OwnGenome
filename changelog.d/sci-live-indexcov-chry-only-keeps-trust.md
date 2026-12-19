@@ -1,0 +1,1 @@
+- `og live`: a step 33 sex check that passes from chrY depth only (when chrX could not tell) no longer clears a separate indexcov sex mismatch. The live report keeps the "Declared and measured sex differ" trust finding and its headline warning instead of reporting that the checks raised no flag.
