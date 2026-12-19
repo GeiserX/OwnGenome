@@ -321,6 +321,52 @@ process FAMILY_RELATE {
     """
 }
 
+process FAMILY_SOMALIER_GVCF {
+    // One member's gVCF with only what somalier extract may read: reference
+    // blocks and records with a site's own two alleles. somalier reads the
+    // first two AD values of any record with <*> at a site, and DeepVariant
+    // writes <*> on its calls of another ALT too (scripts/lib/somalier-gvcf-sites.awk;
+    // scripts/38-family.sh does the same).
+    tag "$meta.id"
+    label 'process_single'
+
+    input:
+    tuple val(meta), path(gvcf), path(gvcf_index)
+    path(sites)
+    path(site_filter)
+
+    output:
+    tuple val(meta), path("somalier/${meta.id}.g.vcf.gz"), path("somalier/${meta.id}.g.vcf.gz.tbi"), emit: gvcf
+    path "versions.yml",                                                                         emit: versions
+
+    when:
+    task.ext.when == null || task.ext.when
+
+    script:
+    """
+    set -o pipefail
+    mkdir somalier
+    awk -f ${site_filter} <(gzip -dc ${sites}) <(gzip -dc ${gvcf}) | bcftools view -Oz -o somalier/${meta.id}.g.vcf.gz
+    bcftools index -f -t somalier/${meta.id}.g.vcf.gz
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+
+    stub:
+    """
+    mkdir somalier
+    touch somalier/${meta.id}.g.vcf.gz somalier/${meta.id}.g.vcf.gz.tbi
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+}
+
 process FAMILY_CHECK {
     label 'process_single'
 
