@@ -537,7 +537,7 @@ fn an_incomplete_gene_gets_no_all_clear_in_the_uncallable_section() {
     assert!(!sec.contains("successfully called"), "{sec}");
     assert!(
         sec.contains(
-            "  None in this category. The ambiguous, incomplete or unclassified genes above get no drug guidance either."
+            "  None in this category. The genes marked incomplete in the positions-not-read section above get no drug guidance either."
         ),
         "{sec}"
     );
