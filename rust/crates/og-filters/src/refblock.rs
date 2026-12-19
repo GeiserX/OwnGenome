@@ -274,13 +274,19 @@ fn depth_mark(c: &[&str]) -> DepthMark {
 /// the position.
 type Blocks = HashMap<String, (Vec<(i128, i128, bool, DepthMark)>, Vec<i128>)>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockDepth {
+    Deep,
+    Shallow,
+    Ambiguous,
+}
+
 /// The depth a record of the expanded stream at `pos` takes from the block
 /// it came from: `None` when no reference block over `pos` has the record's
 /// [`DepthMark`] (a single-site call, such as a RefCall inside a block's
-/// span, judged by its own depth), else whether that block's MIN_DP meets
-/// [`MIN_DP`]. Two reference blocks over one base leave it ambiguous which
-/// one the record came from: `Some(false)`, so it is held.
-fn block_depth(blocks: &Blocks, chrom: &str, pos: i128, mark: &DepthMark) -> Option<bool> {
+/// span, judged by its own depth). Two reference blocks over one base leave
+/// it ambiguous which one the record came from, so that record is held.
+fn block_depth(blocks: &Blocks, chrom: &str, pos: i128, mark: &DepthMark) -> Option<BlockDepth> {
     let (spans, reach) = blocks.get(chrom)?;
     let mut k = spans.partition_point(|(start, ..)| *start <= pos);
     let (mut over, mut from) = (0, None);
@@ -294,7 +300,16 @@ fn block_depth(blocks: &Blocks, chrom: &str, pos: i128, mark: &DepthMark) -> Opt
             }
         }
     }
-    from.map(|deep| deep && over == 1)
+    let deep = from?;
+    Some(if over == 1 {
+        if deep {
+            BlockDepth::Deep
+        } else {
+            BlockDepth::Shallow
+        }
+    } else {
+        BlockDepth::Ambiguous
+    })
 }
 
 #[derive(PartialEq, Eq)]
@@ -303,6 +318,8 @@ enum Call {
     WeakReference,
     /// A gVCF reference call with read depth below [`MIN_DP`], or none.
     ShallowReference,
+    /// A reference call that could have come from more than one block.
+    AmbiguousReference,
     FilteredReference,
     FailedAlternate,
     Other,
@@ -310,7 +327,7 @@ enum Call {
 
 /// `block` is [`block_depth`] at the record's position, for a record of the
 /// expanded stream; `None` reads the record as a single-site call.
-fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call {
+fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<BlockDepth>) -> Call {
     let (Some(keys), Some(vals)) = (c.get(8), c.get(9)) else {
         return Call::Other;
     };
@@ -340,7 +357,9 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call 
             return Call::WeakReference;
         }
         let deep = match block {
-            Some(deep) => deep,
+            Some(BlockDepth::Deep) => true,
+            Some(BlockDepth::Shallow) => false,
+            Some(BlockDepth::Ambiguous) => return Call::AmbiguousReference,
             None => depth_of(min_dp, dp, true).is_some_and(|d| d >= MIN_DP),
         };
         if from_gvcf && !deep {
@@ -368,6 +387,7 @@ struct Coverage {
     bad: bool,
     gt_at_start: Option<String>,
     min_gq: Option<i128>,
+    overlap: bool,
 }
 
 impl Coverage {
@@ -377,13 +397,19 @@ impl Coverage {
             bad: false,
             gt_at_start: None,
             min_gq: None,
+            overlap: false,
         }
     }
 
-    fn cover(&mut self, from: usize, to: usize) {
+    fn cover(&mut self, from: usize, to: usize) -> bool {
+        let mut overlap = false;
         for k in from..=to {
-            self.covered[k / 64] |= 1 << (k % 64);
+            let word = &mut self.covered[k / 64];
+            let bit = 1 << (k % 64);
+            overlap |= *word & bit != 0;
+            *word |= bit;
         }
+        overlap
     }
 
     fn count(&self) -> usize {
@@ -536,7 +562,10 @@ fn scan_calls(
             if lo <= hi {
                 // Both inside the span: lo >= start and hi <= end.
                 let off = |x: i128| usize::try_from(x - t.start).unwrap_or(0);
-                s.cover(off(lo), off(hi));
+                let overlapping = s.cover(off(lo), off(hi));
+                if reference_block && overlapping {
+                    s.overlap = true;
+                }
             }
             if lo == t.start {
                 s.gt_at_start = Some(gt.to_owned());
@@ -554,6 +583,7 @@ fn scan_calls(
         let covered = s.count();
         if let (false, Some(gt), Some(gq)) = (s.bad, s.gt_at_start, s.min_gq)
             && covered == span
+            && !s.overlap
             && !gt.is_empty()
         {
             ok.insert((ci, j), (gt, gq));
@@ -609,6 +639,8 @@ pub struct Outcome {
     pub weak_at: Vec<String>,
     pub shallow: usize,
     pub shallow_at: Vec<String>,
+    pub ambiguous: usize,
+    pub ambiguous_at: Vec<String>,
     pub rejected_alternates: usize,
     pub filtered_references: usize,
     pub held_references: usize,
@@ -734,12 +766,10 @@ fn filter(
         if i < fills.len() && fills[i].key == key && c.len() < 5 {
             return Err(short(5));
         }
-        let call = call(
-            &c,
-            min_gq,
-            from_gvcf,
-            block_depth(&blocks, c[0], key.1, &depth_mark(&c)),
-        );
+        let block = (c[6] != "RefCall")
+            .then(|| block_depth(&blocks, c[0], key.1, &depth_mark(&c)))
+            .flatten();
+        let call = call(&c, min_gq, from_gvcf, block);
         if call == Call::FailedAlternate {
             outcome.rejected_alternates += 1;
             // Keep this position occupied even if the expanded stream and
@@ -772,13 +802,17 @@ fn filter(
             outcome.filtered_references += 1;
             continue;
         }
-        if call == Call::WeakReference || call == Call::ShallowReference {
-            // A reference call below the floor: left out, so PharmCAT reads
-            // the position as missing, as it reads a ./. block.
-            let (n, at) = if call == Call::WeakReference {
-                (&mut outcome.weak, &mut outcome.weak_at)
-            } else {
-                (&mut outcome.shallow, &mut outcome.shallow_at)
+        if matches!(
+            call,
+            Call::WeakReference | Call::ShallowReference | Call::AmbiguousReference
+        ) {
+            // A reference call below the floor, or whose block origin is
+            // ambiguous, is left out so PharmCAT reads the position as missing.
+            let (n, at) = match call {
+                Call::WeakReference => (&mut outcome.weak, &mut outcome.weak_at),
+                Call::ShallowReference => (&mut outcome.shallow, &mut outcome.shallow_at),
+                Call::AmbiguousReference => (&mut outcome.ambiguous, &mut outcome.ambiguous_at),
+                _ => unreachable!(),
             };
             *n += 1;
             if let Some(gene) = targets.genes.get(&(c[0].to_owned(), key.1)) {
@@ -843,6 +877,17 @@ pub fn cli(argv: &[String]) -> u8 {
                 eprintln!(
                     "{PREFIX}: {} reference calls with GQ below {min_gq} (or none) left out, so PharmCAT reads them as missing{at}",
                     o.weak
+                );
+            }
+            if o.ambiguous > 0 {
+                let at = if o.ambiguous_at.is_empty() {
+                    "; none at a PharmCAT position".to_owned()
+                } else {
+                    format!("; at PharmCAT positions: {}", o.ambiguous_at.join(", "))
+                };
+                eprintln!(
+                    "{PREFIX}: {} reference calls overlapped more than one reference block and were left out, so PharmCAT reads them as missing{at}",
+                    o.ambiguous
                 );
             }
             if o.shallow > 0 {
