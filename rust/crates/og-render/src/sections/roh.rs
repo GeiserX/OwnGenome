@@ -13,19 +13,19 @@ use crate::{html, text};
 
 const PATH: &str = "sections.roh.data";
 
-/// docs/11-roh-analysis.md's single-segment table: a run over 10 MB means
+/// docs/11-roh-analysis.md's single-segment table: a run over 10 Mb means
 /// recent shared ancestry.
 const ROH_RECENT_MB: f64 = 10.0;
 
 /// One long run: its region and length, and the part left out in a band.
 pub fn region(r: &Value, path: &str) -> Result<String, Malformed> {
     let mut out = format!(
-        "{}  {}MB",
+        "{}  {} Mb",
         py(need(r, "region", path)?)?,
         py(need(r, "mb", path)?)?
     );
     if let Some(m) = get(r, "masked_mb", path)?.filter(|v| truthy(v)) {
-        out += &format!(" ({} MB in a band left out)", py(m)?);
+        out += &format!(" ({} Mb in a band left out)", py(m)?);
     }
     Ok(out)
 }
@@ -66,7 +66,7 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
             String::new()
         };
         out.push(Item::Text(format!(
-            "F_ROH: {} ({long} MB in runs of 5 MB or more{over}); nearest: {band}",
+            "F_ROH: {} ({long} Mb in runs of 5 Mb or more{over}); nearest: {band}",
             pycompat::fmt::fixed(num(Some(f)).unwrap_or_default(), 4)
         )));
     }
@@ -88,7 +88,7 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
             "points to recent shared ancestry between the parents, whatever the band"
         };
         out.push(Item::Text(format!(
-            "Largest autosomal run {} MB: a run of 10 MB or more {reading}",
+            "Largest autosomal run {} Mb: a run of 10 Mb or more {reading}",
             pycompat::fmt::fixed(largest, 1)
         )));
     }
@@ -101,7 +101,7 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
         let p = format!("{PATH}.upd_flag");
         let chrom = py(need(u, "chrom", &p)?)?;
         out.push(Item::Text(format!(
-            "** {chrom} carries {} MB, more than 50% of the length in runs of 5 MB or more: both copies may \
+            "** {chrom} carries {} Mb, more than 50% of the length in runs of 5 Mb or more: both copies may \
              come from one parent (uniparental isodisomy) **",
             py(need(u, "mb", &p)?)?
         )));
@@ -143,7 +143,7 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
     }
     if let Some(m) = d.get("masked_mb")?.filter(|v| truthy(v)) {
         out.push(Item::Text(format!(
-            "Left out in centromere and heterochromatin bands: {} MB",
+            "Left out in centromere and heterochromatin bands: {} Mb",
             py(m)?
         )));
     }
@@ -182,12 +182,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             &format!("{PATH}.autosomal_over_5mb"),
         )?;
         w.push(format!(
-            "  Segments: {}  Total: {} MB  Largest: {} MB",
+            "  Segments: {}  Total: {} Mb  Largest: {} Mb",
             py(d.need("segments")?)?,
             py(d.need("total_mb")?)?,
             py(d.need("largest_mb")?)?
         ));
-        w.push(format!("  Autosomal ROH > 5MB: {}", long.len()));
+        w.push(format!("  Autosomal ROH > 5 Mb: {}", long.len()));
         for r in long {
             w.push(format!(
                 "    {}",
@@ -200,13 +200,13 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(w)
 }
 
-/// `f"{d.get(key, 0):.1f} MB"`.
+/// `f"{d.get(key, 0):.1f} Mb"`.
 fn mb(d: &Section<'_>, key: &str) -> Result<String, Malformed> {
     let x = match d.get(key)? {
         None => 0.0,
         v => num(v).ok_or_else(|| Malformed(format!("{PATH}.{key} is not a number")))?,
     };
-    Ok(format!("{} MB", pycompat::fmt::fixed(x, 1)))
+    Ok(format!("{} Mb", pycompat::fmt::fixed(x, 1)))
 }
 
 /// The HTML report's card, shown whether or not the step ran.
@@ -238,7 +238,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "Segments",
                 d.get("segments")?.map_or(Ok("0".to_owned()), py)?,
             ),
-            stat("Autosomal ROH > 5 MB", long.len().to_string()),
+            stat("Autosomal ROH > 5 Mb", long.len().to_string()),
         ];
         for r in long {
             card.body.push(Line::Note(region(

@@ -121,7 +121,7 @@ The cards, by chapter (cards not listed here are named in the chapter table abov
 - **Fine-Grained Ancestry** — when step 26b ran: the continental and regional fractions with their bootstrap ranges, and the chromosome painting
 - **Mitochondrial Haplogroup** — haplogrep3's call, and haplocheck's contamination status ("not checked" when step 12 read the step 03 VCF instead of step 20's calls)
 - **Y-Chromosome Haplogroup** — Yleaf's call, its marker count and QC-score, or "insufficient markers" (step 37, when it ran)
-- **Runs of Homozygosity** — total, largest segment, segments, autosomal runs over 5 MB
+- **Runs of Homozygosity** — total, largest segment, segments, autosomal runs over 5 Mb
 
 **Traits and scores**
 
