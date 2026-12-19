@@ -282,14 +282,30 @@ if [ -n "$GVCF" ]; then
   rm -f "$REF_REGIONS" "$REF_WINDOWS"
 else
   INPUT_KIND=vcf
-  echo "[3/5] No gVCF beside the VCF: scoring the variant sites only (sites where you match the reference are missing)..."
+  echo "[3/5] No gVCF beside the VCF: scoring the eligible calls the VCF holds (a site where you match the reference counts only when the VCF writes it, as a chip VCF does; a variant-only VCF has none)..."
   # A record with a missing genotype (./.) is left out: it adds nothing to
   # the sum, but pgsc_calc would count it toward the score's overlap.
+  # A chip VCF (scripts/chip-to-vcf.sh) writes a 0/0 probe with ALT '.',
+  # which pgsc_calc cannot match to a two-allele score row. The same helper
+  # as the gVCF path gives it the score's (or panel's) other allele; a
+  # variant-only VCF has no such record and passes unchanged. Without the
+  # reference windows an unoriented insertion is not filled.
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
   run_in --cpus 1 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c 'bcftools view --no-version -f PASS,. -T "$1" -Ov "$2"' \
-    _ "$(cpath "$SITES")" "$(cpath "$VCF")" \
-  | awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-called-gt.awk" | gzip -c > "${TARGET}.tmp"
+    _ "$(cpath "$SITES")" "$(cpath "$VCF")" > "${TARGET}.unfiltered.vcf"
+  GENOTYPE_FIELD=$(awk -f "${PGP_ROOT}/scripts/lib/prs-genotype-field.awk" "${TARGET}.unfiltered.vcf")
+  if [ "$GENOTYPE_FIELD" = DS ]; then
+    awk -v genotype_field="$GENOTYPE_FIELD" -f "${PGP_ROOT}/scripts/lib/prs-selected-genotype.awk" "${TARGET}.unfiltered.vcf"
+  else
+    # A chip VCF's 0/0 probes with ALT '.' get the score's (or panel's)
+    # other allele; an imputed DS VCF keeps its dosages as they are.
+    awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-called-gt.awk" "${TARGET}.unfiltered.vcf" \
+      | awk -v pairs="$ALLELES" -v reference_windows= \
+          -v with_panel="$($USE_PANEL && printf 1 || printf 0)" \
+          -f "${PGP_ROOT}/scripts/lib/prs-reference-alleles.awk"
+  fi | gzip -c > "${TARGET}.tmp"
+  rm -f "${TARGET}.unfiltered.vcf"
 fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
@@ -297,6 +313,24 @@ rm -f "$ALLELES" "$SITES"
 # "no line" (exit 1) means zero records (tests/test_prs_zero_matches.sh).
 N_TARGET=$(gzip -dc "$TARGET" | { grep -vc '^#' || { grc=$?; [ "$grc" -eq 1 ] || exit "$grc"; }; })
 echo "  ${N_TARGET} genotype records for pgsc_calc"
+# >>> genotype field (tests/test_prs_genotype_field.sh runs this block)
+# pgsc_calc reads GT unless told otherwise. An imputed VCF that declares
+# FORMAT/DS (the Michigan and TOPMed servers write it) is scored on its
+# dosages, as pgsc_calc's samplesheet guide says (vcf_genotype_field).
+# PLINK2 2.00a5.10 refuses dosage=DS on multiallelic records, so keep GT when
+# any record in the target VCF has more than one ALT allele.
+GENOTYPE_FIELD=GT
+if [ "$INPUT_KIND" = vcf ] &&
+  { gzip -dc "$TARGET" 2> /dev/null || true; } |
+  awk -F '\t' '/^##FORMAT=<ID=DS,/ {ds = 1; next} /^#/ {next} !ds {exit 1} $5 ~ /,/ {multi = 1; exit 1} END {exit !(ds && !multi)}'; then
+  GENOTYPE_FIELD=DS
+fi
+# <<< genotype field
+INPUT_LABEL=$INPUT_KIND
+if [ "$GENOTYPE_FIELD" = DS ]; then
+  INPUT_LABEL="${INPUT_KIND} (DS dosages)"
+  echo "  The VCF declares FORMAT/DS (imputed dosages): pgsc_calc scores the dosages, not the GT hard calls."
+fi
 
 # --- 4. pgsc_calc ------------------------------------------------------------------
 echo ""
@@ -392,7 +426,7 @@ OWN_LINE=$(bash "${PGP_ROOT}/modules/local/prs/pgsc_error_override.sh" "$PGSC_CA
   # shellcheck disable=SC2016  # $(id -u) is expanded by the task's shell
   echo 'docker.runOptions = '"'"'-u $(id -u):$(id -g) --network none'"${MOUNT}'"
 } > "${WORK}/images.config"
-printf 'sampleset,path_prefix,chrom,format\n%s,%s,,vcf\n' "$SAMPLESET" "${WORK}/target" > "${WORK}/samplesheet.csv"
+printf 'sampleset,path_prefix,chrom,format,vcf_genotype_field\n%s,%s,,vcf,%s\n' "$SAMPLESET" "${WORK}/target" "$GENOTYPE_FIELD" > "${WORK}/samplesheet.csv"
 # --keep_multiallelic: a called record with two ALTs (GT 1/2) stays whole.
 # pgsc_calc's default drops it, losing the effect allele copies it holds.
 PGSC_ARGS=(--keep_multiallelic)
@@ -455,7 +489,7 @@ fi
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
   /pgp-bin/og prs table \
     --sample "$SAMPLE" --results "$(cpath "${WORK}/results")" --sampleset "$SAMPLESET" \
-    --scores "$(cpath "${WORK}/scores")" --input-kind "$INPUT_KIND" --sex "$SEX" \
+    --scores "$(cpath "${WORK}/scores")" --input-kind "$INPUT_LABEL" --sex "$SEX" \
     --target "$(cpath "$TARGET")" ${ZERO[@]+"${ZERO[@]}"} ${ANC_ARGS[@]+"${ANC_ARGS[@]}"} --out "$(cpath "$RESULTS_FILE")"
 # This run's summary under its time too, so the next run keeps it; an earlier
 # summary of the same minute keeps its name and this one gets -2, -3...

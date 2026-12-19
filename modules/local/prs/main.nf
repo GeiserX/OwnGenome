@@ -104,6 +104,8 @@ process PRS_SCORE_SITES {
     def panel_extract = file("${helpers}/gvcf-panel-sites.sh", checkIfExists: true).text
     def reference_alleles = file("${helpers}/prs-reference-alleles.awk", checkIfExists: true).text
     def called_gt = file("${helpers}/prs-called-gt.awk", checkIfExists: true).text
+    def genotype_field = file("${helpers}/prs-genotype-field.awk", checkIfExists: true).text
+    def selected_genotype = file("${helpers}/prs-selected-genotype.awk", checkIfExists: true).text
     """
     {
         ${panel}
@@ -115,20 +117,40 @@ process PRS_SCORE_SITES {
         exit 1
     fi
 
+    cat > prs-reference-alleles.awk <<'OG_PRS_REFERENCE_ALLELES'
+${reference_alleles}
+OG_PRS_REFERENCE_ALLELES
     if [ "${input_kind}" = vcf ]; then
         # A missing genotype (./.) adds nothing to the sum but would count
         # toward pgsc_calc's overlap: keep only fully called records.
         cat > prs-called-gt.awk <<'OG_PRS_CALLED_GT'
 ${called_gt}
 OG_PRS_CALLED_GT
-        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} | awk -F '\\t' -f prs-called-gt.awk | gzip -c > ${meta.id}_score_sites.vcf.gz
+        # A chip VCF writes a 0/0 probe with ALT '.': give it the score's (or
+        # panel's) other allele, as the gVCF path does. A variant-only VCF
+        # has no such record. Without reference windows an unoriented
+        # insertion is not filled. An imputed VCF that selects DS keeps its
+        # dosages as they are: the probe fill applies to called genotypes.
+        cat > prs-genotype-field.awk <<'OG_PRS_GENOTYPE_FIELD'
+${genotype_field}
+OG_PRS_GENOTYPE_FIELD
+        cat > prs-selected-genotype.awk <<'OG_PRS_SELECTED_GENOTYPE'
+${selected_genotype}
+OG_PRS_SELECTED_GENOTYPE
+        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} > ${meta.id}_score_sites.unfiltered.vcf
+        GENOTYPE_FIELD=\$(awk -f prs-genotype-field.awk ${meta.id}_score_sites.unfiltered.vcf)
+        if [ "\$GENOTYPE_FIELD" = DS ]; then
+            awk -v genotype_field="\$GENOTYPE_FIELD" -f prs-selected-genotype.awk ${meta.id}_score_sites.unfiltered.vcf
+        else
+            awk -F '\\t' -f prs-called-gt.awk ${meta.id}_score_sites.unfiltered.vcf \\
+                | awk -v pairs=alleles.tsv -v reference_windows= \\
+                    -v with_panel=${with_panel} -f prs-reference-alleles.awk
+        fi | gzip -c > ${meta.id}_score_sites.vcf.gz
+        rm -f ${meta.id}_score_sites.unfiltered.vcf
     else
         cat > gvcf-panel-sites.sh <<'OG_GVCF_PANEL_SITES'
 ${panel_extract}
 OG_GVCF_PANEL_SITES
-        cat > prs-reference-alleles.awk <<'OG_PRS_REFERENCE_ALLELES'
-${reference_alleles}
-OG_PRS_REFERENCE_ALLELES
         # Read the reference span for each score insertion candidate. Keep the
         # probe coordinates fixed and let bcftools supply the FASTA bases.
         awk -F'\\t' -v OFS='\\t' '
@@ -247,7 +269,20 @@ process PRS {
         *.vcf.gz) PREFIX=\${VCF%.vcf.gz} ;;
         *) echo "ERROR: PRS needs a .vcf.gz, got \$VCF" >&2; exit 1 ;;
     esac
-    printf 'sampleset,path_prefix,chrom,format\\nsample,%s,,vcf\\n' "\$PREFIX" > samplesheet.csv
+    # >>> genotype field (tests/test_prs_genotype_field.sh runs this block)
+    # pgsc_calc reads GT unless told otherwise. An imputed VCF that declares
+    # FORMAT/DS (the Michigan and TOPMed servers write it) is scored on its
+    # dosages, as pgsc_calc's samplesheet guide says (vcf_genotype_field).
+    # PLINK2 2.00a5.10 refuses dosage=DS on multiallelic records, so keep GT when
+    # any record in the target VCF has more than one ALT allele.
+    GENOTYPE_FIELD=GT
+    if [ "${input_kind}" = vcf ] &&
+        { gzip -dc "\$VCF" 2> /dev/null || true; } |
+        awk -F '\\t' '/^##FORMAT=<ID=DS,/ {ds = 1; next} /^#/ {next} !ds {exit 1} \$5 ~ /,/ {multi = 1; exit 1} END {exit !(ds && !multi)}'; then
+        GENOTYPE_FIELD=DS
+    fi
+    # <<< genotype field
+    printf 'sampleset,path_prefix,chrom,format,vcf_genotype_field\\nsample,%s,,vcf,%s\\n' "\$PREFIX" "\$GENOTYPE_FIELD" > samplesheet.csv
     SEX_LINE=''
     MOUNT=''
     if [ -n "${sex_code}" ]; then
@@ -297,6 +332,8 @@ process PRS {
     cat images.config
     rc=0
     mkdir -p pgsc_calc
+    # The field pgsc_calc scored, for PRS_SUMMARY's Input column.
+    echo "\$GENOTYPE_FIELD" > pgsc_calc/GENOTYPE_FIELD
     # >>> score positions in the input (tests/test_prs_zero_matches.sh runs this block)
     # The records of the input. A read error (a truncated or corrupt file)
     # fails the task: only grep's own "no line" (exit 1) means zero. Any
@@ -395,8 +432,10 @@ process PRS_SUMMARY {
     FLAGS=()
     if [ -f ${results}/ZERO_MATCHES ]; then FLAGS=(--zero-matches); fi
     if [ -f ${results}/BELOW_THRESHOLD ]; then FLAGS=(--below-threshold ${results}/pgsc_calc.log); fi
+    KIND='${input_kind}'
+    if [ "\$(cat ${results}/GENOTYPE_FIELD 2> /dev/null || true)" = DS ]; then KIND="\$KIND (DS dosages)"; fi
     og prs table --sample ${meta.id} --results ${results} --sampleset sample \\
-        --scores pgs --input-kind ${input_kind} --sex '${sex}' --target ${target} \${FLAGS[@]+"\${FLAGS[@]}"} ${anc} --out ${meta.id}_prs_summary.tsv
+        --scores pgs --input-kind "\$KIND" --sex '${sex}' --target ${target} \${FLAGS[@]+"\${FLAGS[@]}"} ${anc} --out ${meta.id}_prs_summary.tsv
     cp -p ${meta.id}_prs_summary.tsv ${meta.id}_prs_summary.\$(date -r ${meta.id}_prs_summary.tsv +%Y%m%d-%H%M).tsv
 
     og_tree=\$(og --tree-hash)
