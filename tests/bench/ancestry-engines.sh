@@ -337,7 +337,8 @@ scenario() {
 }
 
 genome() {
-  local s=$1 i=$2 n="${1}_g${2}" mu t seed c d="g/${1}_g${2}"
+  local s=$1 i=$2 n="${1}_g${2}" mu t seed c d="g/${1}_g${2}" min_auto
+  local -a chrom_list
   read -r mu t <<< "$(scenario "$s" "$i")"
   seed=$(( ${s#S} * 100 + i ))
   mkdir -p "${WORK}/${d}/phase" "${WORK}/${d}/paint" "${WORK}/${d}/rfmix" "${WORK}/${d}/frac" "${WORK}/${d}/adm"
@@ -350,8 +351,13 @@ genome() {
     mark "${d}/sim"
   fi
   if ! finished "${d}/project"; then
+    # A short BENCH_CHROMS (e.g. chr9) emits fewer than 3 chromosomes; lower
+    # only the benchmark floor while keeping the 3-autosome production default.
+    read -r -a chrom_list <<< "$CHROMS"
+    min_auto=${#chrom_list[@]}
+    [ "$min_auto" -le 3 ] || min_auto=3
     run "${n}.og-project" "$OG_IMAGE" /og ancestry-fine project --model /work/model --vcf "/work/${d}/sim.vcf.gz" \
-      --sample "$n" --bootstrap 0 --threads "$THREADS" --out-dir "/work/${d}/frac" > /dev/null
+      --sample "$n" --bootstrap 0 --min-autosomes "$min_auto" --threads "$THREADS" --out-dir "/work/${d}/frac" > /dev/null
     mark "${d}/project"
   fi
   if ! finished "${d}/admixture"; then
