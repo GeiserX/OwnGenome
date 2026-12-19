@@ -1,0 +1,1 @@
+- The E2E planner now stops and names test helpers and fixtures under `tests/e2e/` that no case covers in the path selection table.

@@ -13,7 +13,8 @@
 #   check    exits 1 unless every case of tests/e2e has exactly one row in
 #            e2e-case-paths.tsv, every row names a case, a base case's row is
 #            "-" and every glob matches a tracked file, and only files inside
-#            the e2e scope. It names each fault.
+#            the e2e scope. Each tracked helper and fixture under tests/e2e
+#            must be shared wiring or covered by a row. It names each fault.
 #   scope    prints the e2e push path globs and single files, sorted.
 #   rows     reads `git diff -U0` output of the two case tables
 #            (e2e-case-paths.tsv, e2e-case-times.tsv) on stdin and prints the
@@ -119,7 +120,7 @@ check() {
     }
     END { for (k in known) if (!(k in seen)) print "case " k " has no row: add one with the globs of the files it runs" }' | sort)
   local -A have=()
-  local scope_globs=() p
+  local scope_globs=() case_globs=() p
   for p in "${SCOPE_DIRS[@]}"; do scope_globs+=("${p}/*"); done
   scope_globs+=("${SCOPE_FILES[@]}")
   mapfile -t files < <(tracked)
@@ -127,6 +128,7 @@ check() {
   while IFS=$'\t' read -r c globs; do
     [ "$globs" = "-" ] && continue
     read -ra gl <<< "$globs"
+    case_globs+=("${gl[@]}")
     for g in "${gl[@]}"; do
       hit=0
       if [[ $g != *[*?[]* ]]; then
@@ -152,6 +154,19 @@ check() {
       [ -z "$out" ] || bad+=$'\n'"case ${c}: ${g} matches ${out}, which is outside the e2e scope (SCOPE_DIRS, SCOPE_FILES): a change to it would run no case"
     done
   done < <(rows_of "$PATHS" | awk -F'\t' 'NF == 2')
+  # A custom case directory describes a different suite from the tracked tree.
+  if [[ $CASE_DIR -ef $REPO/tests/e2e ]]; then
+    for f in "${files[@]}"; do
+      [[ $f == tests/e2e/* ]] || continue
+      # Only top-level .sh files are cases. Nested scripts can be helpers.
+      case "$f" in
+        tests/e2e/README.md) continue ;;
+        tests/e2e/*/*) ;;
+        tests/e2e/*.sh) continue ;;
+      esac
+      in_list "$f" "${FULL[@]}" "${case_globs[@]}" || bad+=$'\n'"no case covers $f in the paths table"
+    done
+  fi
   bad=$(sed '/^$/d' <<< "$bad")
   [ -z "$bad" ] || die "$(printf '%s\n' "in ${PATHS}:" "$bad")"
   echo "Every one of the $(wc -l <<< "$all" | tr -d ' ') cases has one paths row, and every glob matches a file, inside the e2e scope."
