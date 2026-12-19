@@ -75,6 +75,11 @@ body "${WORK}/one_x_haploid.vcf" 0 300 1  # haploid calls: one X
 body "${WORK}/two_x.vcf" 140 160          # 47% het: two X
 body "${WORK}/unclear.vcf" 75 225         # 25% het: not decided
 body "${WORK}/sparse.vcf" 40 40           # 80 calls: too few
+: > "${WORK}/no_gt.vcf"
+for ((i = 0; i < 150; i++)); do
+  printf 'chrX\t%d\t.\tA\tG\t50\tPASS\t.\tDP:GQ\t30:50\n' $((10000000 + i * 1000)) >> "${WORK}/no_gt.vcf"
+done
+printf 'chrY\t%d\t.\tA\tG\t50\tPASS\t.\tDP:GQ\t30:50\n' 3000000 3001000 >> "${WORK}/no_gt.vcf"
 
 check() {  # check NAME WANT_STATUS PATTERN DECLARED MODE BODY
   local name=$1 want=$2 pattern=$3 out status=0
@@ -108,6 +113,8 @@ check "80 calls: not checked" 0 "sex not checked against the VCF: 80 ALT SNV cal
   female fail "${WORK}/sparse.vcf"
 check "no sex declared: not checked" 0 "no sex declared" \
   "" fail "${WORK}/one_x.vcf"
+check "records without GT are skipped" 0 "sex not checked against the VCF: 0 ALT SNV calls" \
+  female fail "${WORK}/no_gt.vcf"
 
 if [ "$FAILS" -gt 0 ]; then
   echo "$FAILS failure(s)"
